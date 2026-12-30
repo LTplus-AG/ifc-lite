@@ -117,9 +117,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Parse and validate `studio.json`. Throws on a foreign or newer format. */
-export function parseSidecar(json: string): StudioSidecar {
-  const value: unknown = JSON.parse(json);
+/** Establishes the sidecar shape checked by `validateSidecarShape`; the snapshot is deliberately checked only in part. */
+function assertStudioSidecar(value: unknown): asserts value is StudioSidecar {
   if (!isRecord(value) || value.format !== SIDECAR_FORMAT) throw new Error('not an IDS Studio sidecar');
   if (value.schemaVersion !== STUDIO_SCHEMA_VERSION) {
     throw new Error(`unsupported sidecar schemaVersion ${String(value.schemaVersion)}`);
@@ -128,8 +127,13 @@ export function parseSidecar(json: string): StudioSidecar {
   if (errors.length) {
     throw new Error(`IDS Studio sidecar is incomplete or invalid: ${errors[0].path} ${errors[0].message}`);
   }
-  // `validateSidecarShape` checked the shape above; the snapshot is deliberately checked only in part.
-  return value as unknown as StudioSidecar;
+}
+
+/** Parse and validate `studio.json`. Throws on a foreign or newer format. */
+export function parseSidecar(json: string): StudioSidecar {
+  const value: unknown = JSON.parse(json);
+  assertStudioSidecar(value);
+  return value;
 }
 
 /** Stamp node ids onto parsed content positionally; undefined if the shape differs. */

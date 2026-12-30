@@ -90,7 +90,12 @@ export interface Mutation {
    * target class's enum domain at export; an unknown value falls back to
    * USERDEFINED + ObjectType (mirrors IfcOpenShell's reassign_class). */
   predefinedType?: string | null;
-
+  /** Overlay slots immediately before a class or PredefinedType edit (#15380). */
+  predefinedBefore?: {
+    type: EntityTypeMutation | null;
+    named: AttributeMutation | null;
+    positional?: { index: number; value: IfcAttributeValue };
+  };
   /**
    * The touched set's overlay state right before and right after a whole-set
    * edit (`CREATE_PROPERTY_SET`, `DELETE_PROPERTY_SET`, whole-set

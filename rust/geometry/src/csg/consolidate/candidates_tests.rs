@@ -329,7 +329,7 @@ fn issue_14833_cancellation_after_retry_skips_candidate_physical_scoring() {
         "cancelled retry must skip physical_cleanup_defects on candidate (got {cancel_calls} calls)"
     );
     crate::router::processing::scale_positions(&mut out_cancelled, 0.001);
-    out_cancelled.clean_degenerate_watertight();
+    out_cancelled.clean_degenerate_by_splits();
     assert!(
         !crate::exact_topology::strict_closed_mesh(&out_cancelled),
         "cancelled run must retain raw without adopting candidate"

@@ -98,7 +98,7 @@ export async function exportChangedModelToIfcx(
   // An empty pset has no IFCX wire representation (#5201); the exporter
   // counts it instead of dropping it silently, and the count travels with
   // the artifact so the success toast can say so.
-  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount, elementNotes: ifcxElementNotes(result.stats, false) };
+  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount, elementNotes: ifcxElementNotes(result.stats, false), warnings: result.stats.warnings ?? [] };
 }
 
 /**

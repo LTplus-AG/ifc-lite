@@ -18,7 +18,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Point2D, DrawingLine, Bounds2D, VisibilityState, SectionPlaneConfig } from './types.js';
-import { point2DLerp, point2DDistance, EPSILON } from './math.js';
+import { EPSILON } from './math.js';
 import { ownSurfaceHides } from './smooth-silhouette.js';
 import { buildDepthRaster, createDepthRaster, isDepthSampleVisible, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
 
@@ -91,25 +91,14 @@ const DEFAULT_OPTIONS: Required<HiddenLineOptions> = {
 const MIN_TRANSITION_BISECTION_STEPS = 7;
 const MAX_TRANSITION_BISECTION_STEPS = 32;
 
-/**
- * View depth along a line as an affine function of the line parameter t
- * (0 = start, 1 = end). An absent `depthEnd` means constant depth - `??`,
- * never `||`: `depthEnd: 0` is a real value, an endpoint exactly ON the cut
- * plane. Single source for sampling (classifySingleLine) and for re-deriving
- * split-segment depths (applyVisibility), so the two cannot disagree.
- */
-function lineDepthAt(line: DrawingLine): (t: number) => number {
-  const depthStart = line.depth;
-  const depthEnd = line.depthEnd ?? line.depth;
-  return (t: number) => depthStart + (depthEnd - depthStart) * t;
-}
-
 export class HiddenLineClassifier {
   private options: Required<HiddenLineOptions>;
 
   /** Null after build when no occluder rasterized: everything is visible. */
   private raster: DepthRaster | null = null;
   private built = false;
+  /** Reused scratch point for `ownSurfaceHides` (reads `.x`/`.y` synchronously, never retains). */
+  private readonly ownProbePoint: Point2D = { x: 0, y: 0 };
 
   constructor(options: Partial<HiddenLineOptions> = {}) {
     this.options = {
@@ -159,7 +148,11 @@ export class HiddenLineClassifier {
   /** Classify lines as visible or hidden based on depth buffer. */
   classifyLines(lines: DrawingLine[]): VisibilityResult[] {
     if (!this.built) throw new Error('Depth buffer not built. Call buildDepthBuffer first.');
-    return lines.map((line) => this.classifySingleLine(line));
+    const results: VisibilityResult[] = new Array(lines.length);
+    for (let i = 0; i < lines.length; i++) {
+      results[i] = this.classifySingleLine(lines[i]);
+    }
+    return results;
   }
 
   /**
@@ -167,11 +160,18 @@ export class HiddenLineClassifier {
    * Returns new array with visibility set
    */
   applyVisibility(lines: DrawingLine[]): DrawingLine[] {
-    const results = this.classifyLines(lines);
+    if (!this.built) throw new Error('Depth buffer not built. Call buildDepthBuffer first.');
 
     const output: DrawingLine[] = [];
 
-    for (const result of results) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!this.raster && !line.ownOccluders) {
+        output.push({ ...line, visibility: 'visible' });
+        continue;
+      }
+
+      const result = this.classifySingleLine(line);
       if (result.overallVisibility === 'visible') {
         output.push({ ...result.line, visibility: 'visible' });
       } else if (result.overallVisibility === 'hidden') {
@@ -179,15 +179,14 @@ export class HiddenLineClassifier {
       } else {
         // Partial visibility - split into segments, re-deriving each split
         // segment's depth/depthEnd AT ITS OWN ENDPOINTS via the same affine
-        // parameterisation the classifier sampled with. Spreading the parent
-        // line's original pair onto every split (the pre-fix behaviour)
-        // attached depths describing the PARENT's endpoints to segments that
-        // start or end elsewhere, and line-merger then faithfully propagated
-        // those stale values into merged output (PR #2644 review).
-        const depthAt = lineDepthAt(result.line);
-        for (const seg of result.segments) {
-          const depth = depthAt(seg.tStart);
-          const depthEnd = depthAt(seg.tEnd);
+        // parameterisation the classifier sampled with.
+        const depthStart = result.line.depth;
+        const depthDelta = (result.line.depthEnd ?? depthStart) - depthStart;
+        const segs = result.segments;
+        for (let s = 0; s < segs.length; s++) {
+          const seg = segs[s];
+          const depth = depthStart + depthDelta * seg.tStart;
+          const depthEnd = depthStart + depthDelta * seg.tEnd;
           const split: DrawingLine = {
             ...result.line,
             line: { start: seg.start, end: seg.end },
@@ -210,63 +209,78 @@ export class HiddenLineClassifier {
   }
 
   private classifySingleLine(line: DrawingLine): VisibilityResult {
+    const start = line.line.start;
+    const end = line.line.end;
+    const own = line.ownOccluders;
+
+    // Fast path: no occluders rasterized and no own curved surface occluders.
+    if (!this.raster && !own) {
+      return {
+        line,
+        segments: [{ start, end, visible: true, tStart: 0, tEnd: 1 }],
+        overallVisibility: 'visible',
+      };
+    }
+
     const { samplesPerLine, depthBias } = this.options;
     // A nearest-extent line (#12711) and a curved outline are never hidden by their own element in the raster.
-    const owner = line.nearestExtent || line.ownOccluders ? ownerKey(line.modelIndex, line.entityId) : undefined;
-    const lineLength = point2DDistance(line.line.start, line.line.end);
+    const owner = line.nearestExtent || own ? ownerKey(line.modelIndex, line.entityId) : undefined;
+    const sx = start.x;
+    const sy = start.y;
+    const dx = end.x - sx;
+    const dy = end.y - sy;
+    const lineLength = Math.sqrt(dx * dx + dy * dy);
 
     // View depth varies along the line when the producer supplied a
     // per-endpoint `depthEnd` (e.g. a sloped edge); lerp it per sample.
-    const depthAt = lineDepthAt(line);
-    const pointAt = (t: number) => point2DLerp(line.line.start, line.line.end, t);
-    // A curved outline is tested against other elements in the raster and against its own element exactly
-    // (`ownOccluders`, see `smooth-silhouette.ts`): its own surface lies within a raster pixel of it.
-    const own = line.ownOccluders;
-    const visibleAt = (p: Point2D, t: number) => {
-      const depth = depthAt(t);
-      return !(own && ownSurfaceHides(own, p, depth, depthBias)) && this.sampleVisibility(p, depth, depthBias, owner);
-    };
+    const depthStart = line.depth;
+    const depthDelta = (line.depthEnd ?? depthStart) - depthStart;
 
     // A degenerate line gets one sample interval (both endpoints).
     const numSamples = lineLength < EPSILON ? 1 : Math.max(2, samplesPerLine);
-    const bisectionSteps = this.transitionBisectionSteps(line, numSamples);
+    let bisectionSteps = -1;
 
     const segments: VisibilitySegment[] = [];
-    let currentStart = line.line.start;
+    let currentStart = start;
     let currentT = 0;
-    let currentVisible = visibleAt(line.line.start, 0);
+    let currentVisible = this.isSampleVisibleXY(sx, sy, depthStart, depthBias, owner, own);
     let visibleCount = currentVisible ? 1 : 0;
 
     for (let i = 1; i <= numSamples; i++) {
       const t = i / numSamples;
       // The final sample is the EXACT endpoint: a lerp at t = 1 can
-      // overshoot it by one ulp on sign-straddling coordinates (e.g.
-      // -0.3 + (0.1 - -0.3) > 0.1) and land outside the raster bounds,
-      // misreading a fully occluded endpoint as visible (PR #2644 review).
-      const point =
-        i === numSamples ? line.line.end : pointAt(t);
-      const isVisible = visibleAt(point, t);
+      // overshoot it by one ulp on sign-straddling coordinates.
+      const px = i === numSamples ? end.x : sx + t * dx;
+      const py = i === numSamples ? end.y : sy + t * dy;
+      const depth = depthStart + depthDelta * t;
+      const isVisible = this.isSampleVisibleXY(px, py, depth, depthBias, owner, own);
 
       if (isVisible) visibleCount++;
 
-      // Open a transition on any visibility change - INCLUDING one at the
-      // final sample. The previous `i < numSamples` guard swallowed a flip
-      // there, so `overallVisibility` (counted over ALL samples) could say
-      // 'partial' while the emitted segments were one uniform run; now the
-      // two derive from the same transitions and cannot disagree.
+      // Open a transition on any visibility change - INCLUDING one at the final sample.
       if (isVisible !== currentVisible) {
+        if (bisectionSteps < 0) {
+          bisectionSteps = this.transitionBisectionSteps(line, numSamples);
+        }
         // Bisect between the two disagreeing samples so the split lands on
         // the occluder's edge, not half a sample spacing away from it.
         let lo = (i - 1) / numSamples;
         let hi = t;
         for (let step = 0; step < bisectionSteps; step++) {
           const mid = (lo + hi) / 2;
-          const midVisible = visibleAt(pointAt(mid), mid);
+          const midVisible = this.isSampleVisibleXY(
+            sx + mid * dx,
+            sy + mid * dy,
+            depthStart + depthDelta * mid,
+            depthBias,
+            owner,
+            own,
+          );
           if (midVisible === currentVisible) lo = mid;
           else hi = mid;
         }
         const transitionT = (lo + hi) / 2;
-        const transitionPoint = pointAt(transitionT);
+        const transitionPoint: Point2D = { x: sx + transitionT * dx, y: sy + transitionT * dy };
 
         segments.push({
           start: currentStart,
@@ -285,21 +299,33 @@ export class HiddenLineClassifier {
     // Final segment
     segments.push({
       start: currentStart,
-      end: line.line.end,
+      end,
       visible: currentVisible,
       tStart: currentT,
       tEnd: 1,
     });
 
-    // Determine overall visibility. With transitions opened on every flip
-    // this is equivalent to deriving it from the segments: all samples
-    // visible = one visible segment, none visible = one hidden segment,
-    // anything else opened at least one transition.
     const overallVisibility: VisibilityState = visibleCount === numSamples + 1
       ? 'visible'
       : visibleCount === 0 ? 'hidden' : 'partial';
 
     return { line, segments, overallVisibility };
+  }
+
+  private isSampleVisibleXY(
+    x: number,
+    y: number,
+    depth: number,
+    depthBias: number,
+    owner: number | undefined,
+    own: readonly number[] | undefined,
+  ): boolean {
+    if (own) {
+      this.ownProbePoint.x = x;
+      this.ownProbePoint.y = y;
+      if (ownSurfaceHides(own, this.ownProbePoint, depth, depthBias)) return false;
+    }
+    return this.sampleVisibilityXY(x, y, depth, depthBias, owner);
   }
 
   /**
@@ -322,39 +348,29 @@ export class HiddenLineClassifier {
     return Math.min(MAX_TRANSITION_BISECTION_STEPS, Math.max(MIN_TRANSITION_BISECTION_STEPS, steps));
   }
 
-  private sampleVisibility(
-    point: Point2D,
+  private sampleVisibilityXY(
+    x: number,
+    y: number,
     lineDepth: number,
     depthBias: number,
     owner: number | undefined,
   ): boolean {
     const raster = this.raster;
-    // No raster means no occluder rasterized into the kept half: nothing can
-    // hide the line (issue #2639 - the previous code indexed the buffer with
-    // NaN here and classified everything hidden).
     if (!raster) return true;
 
     const { bounds, width, height } = raster;
+    const minX = bounds.min.x;
+    const maxX = bounds.max.x;
+    const minY = bounds.min.y;
+    const maxY = bounds.max.y;
 
-    // A sample outside the raster bounds has no occluder information: the
-    // raster only covers where occluders rasterized (plus margin), so had it
-    // extended here the pixels would read Infinity (visible). Clamping onto
-    // a border pixel instead can wrongly HIDE a line far from any occluder,
-    // e.g. when a straddling occluder's self-computed bounds collapse to a
-    // sliver of in-window vertices. Visible is the only safe default: it can
-    // at worst under-hide, never erase real geometry.
-    if (
-      point.x < bounds.min.x ||
-      point.x > bounds.max.x ||
-      point.y < bounds.min.y ||
-      point.y > bounds.max.y
-    ) {
+    if (x < minX || x > maxX || y < minY || y > maxY) {
       return true;
     }
 
     // Convert to pixel coordinates
-    const px = ((point.x - bounds.min.x) / (bounds.max.x - bounds.min.x)) * (width - 1);
-    const py = ((point.y - bounds.min.y) / (bounds.max.y - bounds.min.y)) * (height - 1);
+    const px = ((x - minX) / (maxX - minX)) * (width - 1);
+    const py = ((y - minY) / (maxY - minY)) * (height - 1);
     if (!Number.isFinite(px) || !Number.isFinite(py)) return true;
 
     // Clamp to guard the floating-point edge at bounds.max.

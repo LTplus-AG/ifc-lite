@@ -69,6 +69,16 @@
    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);"
+  ],
+  "filled type with two sets of another name": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+   "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Q',$,(#43));",
+   "#43=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+   "#44=IFCPROPERTYSET('1A00000000000000000044',$,'Q',$,(#45));",
+   "#45=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31,#41,#44),$,$,$,.STANDARD.);"
   ]
  },
  "cases": [
@@ -1374,6 +1384,176 @@
      ]
     }
    ]
+  },
+  {
+   "name": "a restored set takes in a written property beside two edited sets of another name",
+   "source": "filled type with two sets of another name",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31",
+      "#41",
+      "#44"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "P",
+     "propName": "B",
+     "newValue": "b",
+     "valueType": 0
+    },
+    {
+     "type": "CREATE_PROPERTY",
+     "entityId": 50,
+     "psetName": "Q",
+     "propName": "New",
+     "newValue": "n",
+     "valueType": 0
+    }
+   ],
+   "sets": {
+    "#50": [
+     [
+      "#33",
+      "#34",
+      "IFCLABEL('b')"
+     ],
+     [
+      "#43",
+      "IFCLABEL('n')"
+     ],
+     [
+      "#45"
+     ]
+    ]
+   },
+   "keep": [
+    "#33=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#34=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('c'),$);",
+    "#43=IFCPROPERTYLISTVALUE('A',$,(IFCLABEL('x'),IFCLABEL('y')),$);",
+    "#45=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);"
+   ],
+   "gone": [
+    "#31=",
+    "#41=",
+    "#44="
+   ],
+   "text": [
+    "IFCPROPERTYSET('1A00000000000000000041',$,'Q',",
+    "IFCPROPERTYSET('1A00000000000000000044',$,'Q',"
+   ]
+  },
+  {
+   "name": "a restored set stays beside a written property while its namesake stays deleted",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "B",
+     "newValue": "b",
+     "valueType": 0
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34"
+     ],
+     [
+      "IFCLABEL('b')"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);"
+   ],
+   "gone": [
+    "#41=",
+    "#42="
+   ]
+  },
+  {
+   "name": "two restored sets of one name stay beside a written property",
+   "source": "filled occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 42,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    },
+    {
+     "type": "UPDATE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "B",
+     "newValue": "b",
+     "valueType": 0
+    }
+   ],
+   "sets": {
+    "#10": [
+     [
+      "#33",
+      "#34"
+     ],
+     [
+      "#43"
+     ],
+     [
+      "IFCLABEL('b')"
+     ]
+    ]
+   },
+   "keep": [
+    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,(#33,#34));",
+    "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+    "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
+    "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10),#41);"
+   ],
+   "gone": []
   }
  ]
 }

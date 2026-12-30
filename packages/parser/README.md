@@ -61,7 +61,10 @@ the same conversion as an `IfcConversionBasedUnit`, including when another
 unit refers to it. A one-yard edge measures 0.9144 metres.
 
 A nonzero or unreadable length offset, or an `IfcContextDependentUnit` used
-for length, leaves the scale unconfirmed. The parser reports a unit diagnostic
+for length, leaves the scale unconfirmed. So does a conversion-based length unit
+whose chain of units cannot be followed to metres: a unit it is given in is
+missing or cannot be read as a length, the chain loops, or it names more than eight further
+conversion-based units. The parser reports a unit diagnostic
 and sets `store.lengthUnitSource` to `'default'`. Geometry processing refuses
 to generate meshes for those declarations.
 

@@ -13,13 +13,45 @@
  */
 
 import { EntityExtractor } from './entity-extractor.js';
-import { getAttributeNames, getAttributeNamesAcrossSchemas } from './ifc-schema.js';
+import {
+    getAttributeNames,
+    getAttributeNamesAcrossSchemas,
+    getInheritanceChain,
+    isKnownType,
+    resolveAttributeNamesForSchema,
+} from './ifc-schema.js';
 import { attrIndex, attributeNamesFor } from './structural-step-values.js';
 import { getSchemaRegistryForVersion, type SchemaRegistry, type SchemaVersionWithRegistry } from './generated/schema-registry-by-version.js';
 import { SKIP_DISPLAY_ATTRS } from './columnar-parser-indexes.js';
+import { extractRootAttributesFromEntity, getRootAttrIndices, pickLongName } from './root-attribute-indices.js';
+import { registerLiveSchemaFallback } from './worker-schema-facts.js';
 import type { EntityRef } from './types.js';
 import type { IfcEntity, IfcAttributeValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+
+export { extractRootAttributesFromEntity, getRootAttrIndices, pickLongName };
+
+let liveSchemaFallbackRegistered = false;
+
+/**
+ * Connect main-thread schema lookups to the live EXPRESS registries so runtime
+ * custom IFC4 classes registered on `getSchemaRegistry().entities` remain
+ * visible without pulling the full registries into `parser.worker.ts`.
+ * Stores function references only; decodes no schema registry eagerly.
+ */
+export function ensureLiveSchemaFallback(): void {
+    if (liveSchemaFallbackRegistered) return;
+    liveSchemaFallbackRegistered = true;
+    registerLiveSchemaFallback({
+        isKnownType,
+        getInheritanceChain,
+        getAttributeNames,
+        getAttributeNamesAcrossSchemas,
+        resolveAttributeNamesForSchema,
+    });
+}
+
+ensureLiveSchemaFallback();
 
 export function getEntityRefFromStore(store: IfcDataStore, expressId: number): EntityRef | undefined {
     // @raw-entity-enumeration-ok point lookup of one source byte range; overlay-created records have no source range
@@ -252,97 +284,4 @@ export function getRawNamedAttributes(
         result.push({ name: attrName, raw: attrs[i] });
     }
     return result;
-}
-
-interface RootAttrIndices {
-    known: boolean;
-    globalId: number;
-    name: number;
-    description: number;
-    objectType: number;
-    tag: number;
-    longName: number;
-}
-
-// getAttributeNames() walks the schema registry (an O(types) scan for the
-// UPPERCASE STEP names entities carry), so memoise the per-type index lookup.
-// There are only a few hundred distinct types but potentially millions of
-// entities, keeping the on-demand path cheap even when called per entity.
-const rootAttrIndexCache = new Map<string, RootAttrIndices>();
-
-export function getRootAttrIndices(type: string): RootAttrIndices {
-    let idx = rootAttrIndexCache.get(type);
-    if (!idx) {
-        const names = getAttributeNames(type);
-        idx = {
-            known: names.length > 0,
-            globalId: names.indexOf('GlobalId'),
-            name: names.indexOf('Name'),
-            description: names.indexOf('Description'),
-            objectType: names.indexOf('ObjectType'),
-            tag: names.indexOf('Tag'),
-            longName: names.indexOf('LongName'),
-        };
-        rootAttrIndexCache.set(type, idx);
-    }
-    return idx;
-}
-
-/**
- * Resolve the common IfcRoot-family display attributes (GlobalId, Name,
- * Description, ObjectType, Tag) from an entity's raw attribute array.
- *
- * These are mapped by schema-derived attribute *name*, not fixed index. The
- * fixed indices `[0],[2],[3],[4],[7]` only hold for the IfcElement layout: for
- * a spatial element `attrs[7]` is LongName (not Tag), and for a resource entity
- * like IfcMaterial `attrs[0]` is Name (not GlobalId). Name-mapping keeps all of
- * these correct for every entity type, returning '' for attributes the type
- * does not declare.
- *
- * For types the schema registry does not recognise (e.g. an IFC4x3 infra leaf
- * outside the codegen pin, or a vendor extension) we fall back to the canonical
- * IfcRoot/IfcElement positions so we never regress vs. the old fixed-index path.
- */
-export function extractRootAttributesFromEntity(
-    entity: IfcEntity
-): { globalId: string; name: string; description: string; objectType: string; tag: string } {
-    const attrs = entity.attributes || [];
-    const enumIdx = entity.enumAttrIndices;
-    const idx = getRootAttrIndices(entity.type);
-    const pick = (schemaIndex: number, fallbackIndex: number): string => {
-        const i = idx.known ? schemaIndex : fallbackIndex;
-        const raw = i >= 0 ? attrs[i] : undefined;
-        if (typeof raw !== 'string') return '';
-        // Unknown-type fallback only: a fixed index can land on a STEP bare-enum
-        // token — e.g. a PredefinedType at attr 7 for a non-IfcElement layout —
-        // which must not leak into a Tag/Description cell. Reject by token KIND
-        // via the extractor's side channel (#1799), not by dotted-string shape:
-        // a quoted string that merely looks like an enum ('.USERDEFINED.')
-        // survives, exactly matching the Rust server path (string_at accepts
-        // AttributeValue::String and rejects ::Enum, #1779). Skipped for known
-        // types, whose schema indices point at genuine string slots.
-        if (!idx.known && enumIdx !== undefined && enumIdx.includes(i)) return '';
-        return raw;
-    };
-    return {
-        globalId: pick(idx.globalId, 0),
-        name: pick(idx.name, 2),
-        description: pick(idx.description, 3),
-        objectType: pick(idx.objectType, 4),
-        tag: pick(idx.tag, 7),
-    };
-}
-
-/**
- * Resolve an entity's LongName (IfcZone, IfcSystem subtypes, IfcSpatialZone,
- * IfcBuildingSystem, …) by schema attribute name. Groups frequently leave Name
- * empty and carry their human label in LongName, so consumers fall back to this
- * for the display label. Returns '' when the type does not declare LongName.
- * (#1075)
- */
-export function pickLongName(entity: IfcEntity): string {
-    const idx = getRootAttrIndices(entity.type);
-    if (!idx.known || idx.longName < 0) return '';
-    const raw = (entity.attributes || [])[idx.longName];
-    return typeof raw === 'string' ? raw : '';
 }

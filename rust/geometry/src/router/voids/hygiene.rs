@@ -14,6 +14,16 @@ pub(crate) fn clean_opening_item(mut mesh: Mesh, hygiene: super::SourceHygiene) 
 }
 
 pub(crate) fn clean_void_output(mesh: &mut Mesh) {
+    clean_unless_closed(mesh, Mesh::clean_degenerate_watertight);
+}
+
+/// [`clean_void_output`] for a mesh the cut still judges: every sliver goes, so
+/// the hole one leaves is seen (#14343).
+pub(crate) fn clean_cut_candidate(mesh: &mut Mesh) {
+    clean_unless_closed(mesh, Mesh::clean_degenerate_by_splits);
+}
+
+fn clean_unless_closed(mesh: &mut Mesh, clean: fn(&mut Mesh)) {
     if !mesh.needs_degenerate_cleanup() {
         return;
     }
@@ -24,7 +34,7 @@ pub(crate) fn clean_void_output(mesh: &mut Mesh) {
     if strict_closed_mesh(mesh) {
         return;
     }
-    mesh.clean_degenerate_watertight();
+    clean(mesh);
 }
 
 #[cfg(test)]

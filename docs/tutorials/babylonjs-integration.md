@@ -64,7 +64,10 @@ Two contracts to respect when consuming `MeshData`:
   translating the mesh (`mesh.position.set(...)`), or by adding it to the
   vertices when you merge geometry. Absent means positions are already absolute.
 - **Winding order is unreliable**: IFC triangle winding is not consistently
-  outward. If faces appear missing, set `material.backFaceCulling = false`.
+  outward, so set `material.backFaceCulling = false` even for opaque materials.
+- **Handedness**: the positions are right-handed (Y-up) and Babylon.js is
+  left-handed by default, which renders the model mirrored. Set
+  `scene.useRightHandedSystem = true` when you create the scene.
 
 You only need `@ifc-lite/geometry` (and its dependency `@ifc-lite/wasm`) — skip `@ifc-lite/renderer` entirely.
 
@@ -112,10 +115,9 @@ function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
   const material = new StandardMaterial('mat-' + meshData.expressId, scene);
   material.diffuseColor = new Color3(r, g, b);
   material.specularColor = new Color3(0.15, 0.15, 0.15);
-  if (a < 1) {
-    material.alpha = a;
-    material.backFaceCulling = false;
-  }
+  // Double-sided even when opaque: IFC triangle winding is not reliably outward.
+  material.backFaceCulling = false;
+  if (a < 1) material.alpha = a;
 
   mesh.material = material;
   mesh.metadata = { expressId: meshData.expressId };
@@ -232,6 +234,7 @@ function batchWithVertexColors(
   const material = new StandardMaterial('batched-mat', scene);
   material.diffuseColor = new Color3(1, 1, 1);
   material.specularColor = new Color3(0.15, 0.15, 0.15);
+  material.backFaceCulling = false;
   mesh.material = material;
 
   return mesh;
@@ -253,6 +256,8 @@ const canvas = document.getElementById('viewer') as HTMLCanvasElement;
 
 const engine = new Engine(canvas, true);
 const scene = new Scene(engine);
+// IFC-Lite meshes are right-handed; without this the model is mirrored
+scene.useRightHandedSystem = true;
 scene.clearColor = new Color4(0.1, 0.1, 0.18, 1);
 
 // ArcRotateCamera handles orbit/pan/zoom with no extra library
@@ -390,7 +395,9 @@ function findEntityByFace(
   return null;
 }
 
-// Usage with scene.pick()
+// Usage with scene.pick(). `triangleMaps` is a Map<Mesh, TriangleRange[]> you
+// fill while batching: for each source mesh, push
+// { expressId, start: iOffset / 3, count: m.indices.length / 3 }.
 const pickResult = scene.pick(x, y);
 if (pickResult.hit && pickResult.faceId >= 0) {
   const ranges = triangleMaps.get(pickResult.pickedMesh as Mesh);
@@ -451,6 +458,8 @@ function toWorldCoords(renderFramePoint: Vector3) {
 for (const mesh of scene.meshes) {
   mesh.freezeWorldMatrix();
 }
+// A frozen material ignores later changes such as the hover highlight's
+// `emissiveColor`, so skip this loop for materials you still restyle
 for (const mat of scene.materials) {
   mat.freeze();
 }

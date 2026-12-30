@@ -73,7 +73,7 @@ export function ifc5ElementIds(rows: readonly Ifc5EntityRow[], kindOf: (row: Ifc
   return ids;
 }
 
-/** Written elements whose parametric data (`ifcxparam::*`) in the IFCX source is not in the export (#14872). */
+/** Of the elements `written` without parametric data (`ifcxparam::*`), those that have some in the IFCX source (#14872). */
 export function parametricDataLeftOut(dataStore: IfcDataStore, written: readonly Ifc5EntityRow[]): Ifc5ElementRef[] {
   const parametric = dataStore.derivedEntities?.parametric;
   if (!parametric?.size) return [];

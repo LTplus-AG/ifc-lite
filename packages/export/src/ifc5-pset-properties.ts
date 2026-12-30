@@ -25,8 +25,8 @@
  *    measure, which is in SI units (`ifc5-property-units.ts`). It has no official schema, which is
  *    why the default (`onlyKnownProperties: true`, official keys only) does
  *    not write it. The one exception is the set of a parametric object's
- *    stored inputs: the file carries no parametric data, so it must not claim
- *    that reserved name and gets the `user::` form `IfcxWriter` writes.
+ *    stored inputs, when the file has the object without its parametric data: it
+ *    must not claim that reserved name and gets the `user::` form `IfcxWriter` writes.
  *
  * An integer beyond 2^53 keeps every digit under both keys (#14585): as text in
  * the typed record, and as a bare JSON number under the flat and `user::` keys,
@@ -126,7 +126,7 @@ function typeNameOf(type: PropertyValueType, dataType: string | undefined, value
 }
 
 const IFCX_PROJECTED_SET = 'IFC Properties';
-const IFCX_ROOT_PROP_NAMES: ReadonlySet<string> = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName']);
+const IFCX_ROOT_PROP_NAMES: ReadonlySet<string> = new Set(['Name', 'Description', 'ObjectType', 'ElementType', 'Tag', 'LongName', 'PredefinedType']);
 const TYPED_VALUE_TYPES: Readonly<Record<string, PropertyValueType>> = {
   IFCLABEL: PropertyValueType.Label,
   IFCIDENTIFIER: PropertyValueType.Identifier,
@@ -167,7 +167,7 @@ function qualifiedIfcxProperty(name: string, v5aKey: string, raw: unknown): (Uni
 }
 
 /**
- * Strip root attributes (`Name`, `Description`, `ObjectType`, `Tag`, `LongName`) that the
+ * Strip root attributes (`Name`, `Description`, `ObjectType`, `ElementType`, `Tag`, `LongName`, `PredefinedType`) that the
  * IFCX reader projected from flat `bsi::ifc::prop::*` keys into the synthetic `IFC Properties`
  * set, while restoring any independently authored `bsi::ifc::v5a::IFC Properties::*` value,
  * type, and unit directly from the composed source node regardless of key/layer order (#15115).

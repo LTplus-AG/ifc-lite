@@ -17,6 +17,20 @@ the scaled number. The source store identifies the unit of a generic
 `IfcReal` even when the file uses a custom unit name. An unreadable explicit
 unit stays unknown. The three-argument form still returns a scalar.
 
+## Compare two revisions in the viewer
+
+1. Open both IFC files together in the viewer and open **Compare models**.
+   If the panel says **Two models needed**, load the second revision alongside the first.
+2. Set **A** to the older revision and **B** to the newer one. **Added**
+   means present only in B, and **Deleted** means present only in A.
+3. Choose **Both** for data and geometry. If the exporter regenerated
+   GlobalIds, enable **Match re-exported elements by content**. Click
+   **Run comparison**.
+4. Check for a geometry warning before treating a model as unchanged.
+   With placement information alone, the viewer can detect moves but
+   cannot establish a change of shape. If one revision lacks geometry
+   fingerprints, choose **Data** and rerun for a property comparison.
+
 ## Filtering viewer results
 
 After running **Compare models**, click **Changed**, **Added**, **Deleted**, or

@@ -55,8 +55,8 @@
  * measured number for a tidier one.
  */
 
-/** A point of a footprint: world `[x, z]` metres. Y is the extrusion axis. */
-export type FootprintPoint = readonly [x: number, z: number];
+import { footprintBounds, isConvexFootprint, normalizePrismBounds, type FootprintPoint } from './prism-bounds.js';
+export { footprintBounds, isConvexFootprint, normalizePrismBounds, type FootprintPoint };
 
 /**
  * One strip of the trapezoidal decomposition: between `z0` and `z1` the
@@ -86,57 +86,6 @@ export interface CompiledPrism {
 /** Strips thinner than this contribute nothing and are skipped: they are the
  *  degenerate output of two vertices at the same z, not real area. */
 const MIN_STRIP_M = 1e-12;
-
-/**
- * Is `poly` convex and non-self-intersecting, walked in one consistent turn
- * direction?
- *
- * Everything below (the chord being a single interval, exactly two edges
- * crossing each strip, the SAT overlap test) is true for convex polygons and
- * silently wrong for others, so this is a gate rather than a nicety. Collinear
- * vertices are allowed: they are common in a polygon traced off a plan and they
- * break nothing.
- */
-export function isConvexFootprint(poly: readonly FootprintPoint[]): boolean {
-  if (poly.length < 3) return false;
-  if (!poly.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))) return false;
-  let sign = 0;
-  let turn = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % poly.length];
-    const c = poly[(i + 2) % poly.length];
-    const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
-    const dot = (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]);
-    turn += Math.atan2(cross, dot);
-    if (Math.abs(cross) < 1e-12) continue;
-    const s = cross > 0 ? 1 : -1;
-    if (sign === 0) sign = s;
-    else if (s !== sign) return false;
-  }
-  // `sign !== 0`: all cross products vanished, so the "polygon" is a line, which
-  // has no area and cannot contain anything.
-  //
-  // The TURNING NUMBER is what makes this a self-intersection test rather than
-  // only a convexity test. A star polygon (a pentagram traced point to point)
-  // turns the same way at every vertex, so the sign check alone accepts it,
-  // and `trapezoidsOfFootprint` then finds more than two spanning edges in a
-  // strip and silently reports the volume of the HULL. A simple polygon turns
-  // exactly once; a star turns twice or more.
-  return sign !== 0 && Math.abs(Math.abs(turn) - 2 * Math.PI) < 1e-6;
-}
-
-/** Axis-aligned bounds of a footprint, `[minX, minZ, maxX, maxZ]`. */
-export function footprintBounds(poly: readonly FootprintPoint[]): [number, number, number, number] {
-  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
-  for (const [x, z] of poly) {
-    if (x < minX) minX = x;
-    if (z < minZ) minZ = z;
-    if (x > maxX) maxX = x;
-    if (z > maxZ) maxZ = z;
-  }
-  return [minX, minZ, maxX, maxZ];
-}
 
 /**
  * Decompose a convex footprint into trapezoidal strips between consecutive
@@ -173,34 +122,6 @@ export function trapezoidsOfFootprint(poly: readonly FootprintPoint[]): Trapezoi
     traps.push({ z0, z1, aLo: lo.a, bLo: lo.b, aHi: hi.a, bHi: hi.b });
   }
   return traps;
-}
-
-/**
- * The single place a prism zone's box fields are derived from its footprint.
- *
- * `Zone.center` / `Zone.size` stay the footprint's bounding box (see the type's
- * doc) so every bounds consumer keeps working. Deriving that in one function
- * rather than at each entry point is what makes the invariant true rather than
- * hoped for: an importer, a future drawing tool and a test would otherwise each
- * compute it, and one of them would drift.
- */
-export function normalizePrismBounds<T extends {
-  center: [number, number, number];
-  size: [number, number, number];
-  rotationY: number;
-  footprint?: ReadonlyArray<FootprintPoint>;
-}>(zone: T): T {
-  if (!zone.footprint) return zone;
-  const [minX, minZ, maxX, maxZ] = footprintBounds(zone.footprint);
-  return {
-    ...zone,
-    center: [(minX + maxX) / 2, zone.center[1], (minZ + maxZ) / 2],
-    size: [maxX - minX, zone.size[1], maxZ - minZ],
-    // Not a stored orientation: the footprint is already in world coordinates,
-    // so leaving a stale angle here would let a box-path consumer rotate a
-    // bounding box that is not rotated.
-    rotationY: 0,
-  };
 }
 
 /** Compile a prism zone for repeated integration. */

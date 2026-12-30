@@ -105,13 +105,13 @@ class ValueReader {
   readonly values: ExportValue[] = [];
   fault: ReadValues['fault'];
   private readonly node: ComposedNode;
-  /** Whether the node says it, and not its type. A type node says all of its inputs, wherever it has them from. */
+  /** Whether the node says it, and not its type. Of what a type node has from its own edges, only the inputs count. */
   private readonly holds: (key: string) => boolean;
 
   constructor({ node, type, otherType, taken, inputs }: ValueSource, private readonly context: ValueContext, private readonly report: Report) {
     this.node = node;
     const own = ownKeys(node);
-    this.holds = key => own.has(key) || (STORED.test(key) ? !!taken && inputs.has(key) : !(type?.attributes.has(key) || otherType?.has(key)));
+    this.holds = key => own.has(key) || (STORED.test(key) ? !!taken && inputs.has(key) : !taken && !(type?.attributes.has(key) || otherType?.has(key)));
   }
 
   /** The keys it holds that pass the test, sorted. */

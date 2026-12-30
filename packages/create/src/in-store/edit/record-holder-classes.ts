@@ -19,7 +19,7 @@ import {
   type SchemaVersionWithRegistry,
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveReferencers, sourceReferencers } from '@ifc-lite/export';
+import { effectiveReferencers, hasOtherSourceReferencer, prefetchSourceReferencers, sourceReferencers } from '@ifc-lite/export';
 
 type Referencers = (id: number) => readonly number[];
 /** Receives the uppercase STEP class of a source record. */
@@ -94,13 +94,18 @@ const PLACEMENT_TARGETS: ReadonlySet<string> = new Set([...PLACEMENT_CHAIN, 'IFC
 const scanFor = (targetClass: string): ClassFilter | undefined => (
   PLACEMENT_TARGETS.has(targetClass.toUpperCase()) ? placementScan : undefined);
 
+/** The scan for the holders of `id`, by its class in the immutable source. */
+function scanOf(store: IfcDataStore, id: number): ClassFilter | undefined {
+  // @raw-entity-enumeration-ok point lookup of the target's own class in the immutable source
+  const type = (store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id))?.type;
+  return type ? scanFor(type) : undefined;
+}
+
 /** Ask `readerFor` once per scan. An id without a source record keeps the complete reader. */
 function byTargetClass(store: IfcDataStore, readerFor: (filter: ClassFilter | undefined) => Referencers): Referencers {
   const readers = new Map<ClassFilter | undefined, Referencers>();
   return (id) => {
-    // @raw-entity-enumeration-ok point lookup of the target's own class in the immutable source
-    const type = (store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id))?.type;
-    const filter = type ? scanFor(type) : undefined;
+    const filter = scanOf(store, id);
     let reader = readers.get(filter);
     if (!reader) readers.set(filter, reader = readerFor(filter));
     return reader(id);
@@ -117,11 +122,36 @@ export function effectiveHolders(store: IfcDataStore, view: MutablePropertyView)
   return byTargetClass(store, (filter) => effectiveReferencers(store, view, filter));
 }
 
-/**
- * The relations that say which parts belong to an element, among other holders.
- * A session that changed a class may have turned another relation into one of
- * them, so it reads every class.
- */
+/** Whether the source names `targetId` in any record but `knownHolderId`. */
+export function hasOtherSourceHolder(store: IfcDataStore, targetId: number, knownHolderId: number): boolean {
+  return hasOtherSourceReferencer(store, targetId, knownHolderId, scanOf(store, targetId));
+}
+
+/** A session that changed a class may have turned another relation into an ownership one, so it reads every class. */
+const ownershipScan = (view: MutablePropertyView | null): ClassFilter | undefined => (
+  !view || view.getTypeMutations?.().size === 0 ? placementScan : undefined);
+
+/** The holders of placement records for a walk of the placement graph; without a view, those in the source. */
+export function placementHolders(store: IfcDataStore, view: MutablePropertyView | null): Referencers {
+  if (!view) return sourceHolders(store);
+  // @raw-entity-enumeration-ok presence check: a partial store without an index only has created records
+  return ownershipScan(view) && store.entityIndex?.byId ? effectiveHolders(store, view) : effectiveReferencers(store, view);
+}
+
+/** Read the holders of placement records and the relations of elements together where one pass answers them all (#15459). */
+export function prefetchHolders(
+  store: IfcDataStore, view: MutablePropertyView | null, ids: Iterable<readonly [id: number | null, knownHolderId?: number]>,
+): void {
+  if (!store.source?.isResident) return;
+  const targets = new Map<number, { sourceClass?: ClassFilter; knownHolderId?: number }>();
+  for (const [id, knownHolderId] of ids) {
+    if (id === null || targets.has(id) || view?.hasNewEntity(id)) continue;
+    targets.set(id, { sourceClass: scanOf(store, id) ?? ownershipScan(view), knownHolderId });
+  }
+  prefetchSourceReferencers(store, targets);
+}
+
+/** The relations that say which parts belong to an element, among other holders. */
 export function ownershipRelations(store: IfcDataStore, view: MutablePropertyView): Referencers {
-  return effectiveReferencers(store, view, view.getTypeMutations?.().size === 0 ? placementScan : undefined);
+  return effectiveReferencers(store, view, ownershipScan(view));
 }

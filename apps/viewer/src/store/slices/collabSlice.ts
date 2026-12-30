@@ -137,7 +137,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     };
     const { attachRemoteApply, createRemoteSetDeleter, noteTheirs, watchUnsentEdits } = rt;
     const remoteSetDeleter = createRemoteSetDeleter(api);
-    const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
+    let theirs: ReturnType<typeof noteTheirs>; // Set within the call, where the room-model guard looks for these handlers.
+    const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), theirs = noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
       onRejectedWrite: rejectRemoteWrite,
       onPeerEdit: path => rt.invalidateHeldCreation(session, path),
@@ -159,18 +160,18 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
         } : null;
       },
-      onProperty: (modelId, entityId, pset, prop, value, type, dataType, unit) => {
+      onProperty: (modelId, entityId, pset, prop, value, type, dataType, unit, explicit) => {
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
-        view.setProperty(entityId, pset, prop, value, type, unit === undefined ? null : unit, false, dataType);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        rt.applyRemoteProperty(view, entityId, pset, prop, value, type, dataType, unit, explicit);
+        get().invalidateHistoryForEntity(modelId, entityId, { group: 'property', set: pset, name: prop });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPropertyDelete: (modelId, entityId, pset, prop) => {
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
         view.deleteProperty(entityId, pset, prop);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, { group: 'property', set: pset, name: prop });
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPsetDelete: (modelId, entityId, pset, kept) => remoteSetDeleter.deleteSet(modelId, entityId, 'property', pset, kept),
@@ -182,7 +183,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         if (rt.isUnchangedRemoteAttribute(view, store, entityId, attrName, value, previous)) return;
         const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value);
         if (rejected) return rejectRemoteWrite(rejected);
-        get().invalidateHistoryForEntity(modelId, entityId);
+        get().invalidateHistoryForEntity(modelId, entityId, rt.attributePlace(attrName));
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
       onPlacement,
@@ -201,6 +202,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       },
     }), rt.takeEarlierEdits(api, session));
 
+    rt.attachRoomTreeReconcile(attempt, session, apis, get, theirs);
     if (seed) rt.takeEarlierPlacements(get, apis, session.doc, onPlacement);
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
     attempt.onRetire(rt.watchRoomStoreyToasts(session, collabMod, roomId, () => current() && get().collabSession === session));
@@ -241,8 +243,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   mirrorPropertyEdit: (modelId, entityId, psetName, propName, value, valueType, dataType) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    const unit = get().getMutationView(modelId)?.getForEntity(entityId, undefined, { asked: (n) => n === psetName }).flatMap((s) => s.properties).find((p) => p.name === propName)?.unit;
-    if (!rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType, unit)) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property');
+    const mirrored = rt.sendProperty(get().getMutationView(modelId), docApi, session, store, entityId, psetName, propName, value, valueType, dataType);
+    if (!mirrored) return reportUnpublishedRoomEdit((msg) => set({ collabGeometryNotice: msg }), modelId, entityId, 'property');
     took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
     return true;
   },
@@ -282,12 +284,12 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     return readRoomEntityPlacement(session, store, apis, entityId);
   },
 
-  collabTranslateEntity: (modelId, entityId, deltaIfc) => {
+  collabTranslateEntity: (modelId, entityId, deltaIfc, to) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
     return rt.applyCollabTranslateEntity({
-      session, store, apis, rt, entityId, deltaIfc,
+      session, store, apis, rt, entityId, deltaIfc, to,
       reconcile: (next) => rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, next),
     });
   },

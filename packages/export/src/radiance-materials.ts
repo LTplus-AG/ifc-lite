@@ -30,7 +30,8 @@ const VLT_PROPERTY_NAMES = new Set([
   'visualtransmittance', 'glazingtransmittance', 'vlt',
 ]);
 
-function clamp(v: number, lo: number, hi: number): number {
+function clamp(v: number, lo: number, hi: number, fallback: number = lo): number {
+  if (!Number.isFinite(v)) return fallback;
   return v < lo ? lo : v > hi ? hi : v;
 }
 
@@ -154,16 +155,17 @@ export class RadianceMaterialLibrary {
     options?: { readonly hasTransparentSibling?: boolean },
   ): RadianceMaterialInfo {
     const typeUpper = (mesh.ifcType || 'IfcBuildingElement').toUpperCase();
-    const srgbR = clamp(mesh.color[0] ?? 0.7, 0, 1);
-    const srgbG = clamp(mesh.color[1] ?? 0.7, 0, 1);
-    const srgbB = clamp(mesh.color[2] ?? 0.7, 0, 1);
-    const alpha = clamp(mesh.color[3] ?? 1, 0, 1);
+    const srgbR = clamp(mesh.color[0] ?? 0.7, 0, 1, 0.7);
+    const srgbG = clamp(mesh.color[1] ?? 0.7, 0, 1, 0.7);
+    const srgbB = clamp(mesh.color[2] ?? 0.7, 0, 1, 0.7);
+    const alpha = clamp(mesh.color[3] ?? 1, 0, 1, 1);
     const linR = srgbToLinear(srgbR);
     const linG = srgbToLinear(srgbG);
     const linB = srgbToLinear(srgbB);
 
-    const metallic = clamp(mesh.material?.metallic ?? 0, 0, 1);
-    const roughness = clamp(mesh.material?.roughness ?? (metallic >= 0.5 ? 0.1 : 0.15), 0, 1);
+    const metallic = clamp(mesh.material?.metallic ?? 0, 0, 1, 0);
+    const defaultRoughness = metallic >= 0.5 ? 0.1 : 0.15;
+    const roughness = clamp(mesh.material?.roughness ?? defaultRoughness, 0, 1, defaultRoughness);
 
     const styleTransparency = clamp(1 - alpha, 0, 1);
     const vltOverride = this.lookupVlt(mesh.expressId, store);
@@ -367,7 +369,8 @@ export class RadianceMaterialLibrary {
     ];
 
     for (const m of this.ordered) {
-      lines.push(`# ${m.id} (${m.sourceLabel}) reflectance=${m.reflectance.toFixed(3)} transmittance=${m.transmittance.toFixed(3)}`);
+      const safeLabel = m.sourceLabel.replace(/[\r\n]+/g, ' ');
+      lines.push(`# ${m.id} (${safeLabel}) reflectance=${m.reflectance.toFixed(3)} transmittance=${m.transmittance.toFixed(3)}`);
       if (m.primitive === 'glass') {
         lines.push(`void glass ${m.id}`, '0', '0', `3 ${fmt(m.rgb[0])} ${fmt(m.rgb[1])} ${fmt(m.rgb[2])}`, '');
       } else if (m.primitive === 'trans') {

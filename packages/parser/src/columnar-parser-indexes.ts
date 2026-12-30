@@ -15,6 +15,7 @@ import {
     QuantityType,
 } from '@ifc-lite/data';
 import { getAllConcreteRelationshipTypes } from './relationship-schema-slots.js';
+export { isRootDescendantType } from './worker-schema-facts.js';
 export { SKIP_DISPLAY_ATTRS } from './attribute-helpers.js';
 
 /**

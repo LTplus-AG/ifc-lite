@@ -164,7 +164,7 @@ fn closed_edge_curve_sense_survives_oriented_edge_resolution() {
         &mut decoder,
         crate::TessellationQuality::Medium,
         0,
-        &mut HashSet::new(),
+        &mut FxHashSet::default(),
     )
     .unwrap();
     assert_eq!(direct_points[1], Point3::new(0.0, 1.0, 1.0));
@@ -175,7 +175,7 @@ fn closed_edge_curve_sense_survives_oriented_edge_resolution() {
         &mut decoder,
         crate::TessellationQuality::Medium,
         0,
-        &mut HashSet::new(),
+        &mut FxHashSet::default(),
     )
     .unwrap();
     assert_eq!(oriented_points[1], Point3::new(2.0, 0.0, 0.0));

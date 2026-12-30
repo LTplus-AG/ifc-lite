@@ -688,7 +688,7 @@ Unsupported effective types remain excluded.
 
 Within a tier, a direct body type such as `SweptSolid` excludes shapes
 typed `MappedRepresentation` in either order, before testing drawability.
-The first drawable item among the remaining shapes wins in document order.
+The first drawable item among the remaining shapes determines the map hint in document order.
 For example, a solid with both labels absent has no type that excludes
 mapped shapes. If it precedes a mapped `Body-FallBack`, its zero hint wins.
 In reverse order, the map ID wins. Giving that legacy solid the
@@ -747,10 +747,13 @@ recovers a block's byte offset. The remaining columns use the following types.
 products one placement and put the real place into the coordinates. `prodPoints`
 then tells where a product is: its first point, and the lowest and the highest
 corner of the box around all its points, through the placement and in the length
-unit of the file. It is known when the first drawable item of the product is a
-triangulated, triangulated irregular or polygonal face set, and the scanner has
-passed that item, its point list and the placement, within the same `pushChunk()`
-or recently before. Otherwise the nine values are `NaN`.
+unit of the file. When the first drawable item is a triangulated, triangulated
+irregular or polygonal face set, it supplies the first point. The box includes
+every such face set in the selected representation. Reordering those face sets
+can change the first point while preserving the box. The scanner combines the
+local boxes before applying the complete placement once. If an item is unknown,
+a required point list is unavailable, the first drawable has no face-set points,
+or the placement is incomplete, all nine values are `NaN`.
 
 If only the placement is incomplete, `pendingPoints` retains up to 65,536
 rows per push. Each holds the product row index, the row-major 3×4 affine

@@ -161,6 +161,30 @@ describe('placements the scanner cannot follow', { skip }, () => {
     }
   });
 
+  it('frames both distant face sets of one Body on open and Home in either order (#14545)', async () => {
+    const { scoutFile } = await load();
+    const sets = '#10=IFCCARTESIANPOINTLIST3D(((2000.,1.,2.),(2010.,9.,1.),(2003.,3.,8.)));'
+      + '#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);'
+      + '#30=IFCCARTESIANPOINTLIST3D(((5000.,-4.,0.),(5007.,6.,10.),(4997.,2.,-2.)));'
+      + '#31=IFCTRIANGULATEDFACESET(#30,$,.F.,((1,2,3)),$);';
+    // The two rotations cancel, leaving a translation of (103, 16, 32) in IFC axes.
+    const bounds = [[2103, 30, -25], [5110, 42, -12]];
+    const parent = lateParent + direction;
+    for (const items of ['#11,#31', '#31,#11']) {
+      const product = childPlacement + sets
+        + `#12=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(${items}));`
+        + '#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));#14=IFCWALL($,$,$,$,$,#3,#13,$);';
+      for (const file of [fileOf(product + parent), fileOf(product, parent)]) {
+        const scout = await scoutFile(file);
+        assert.deepEqual([scout.window0BoundsMin, scout.window0BoundsMax], bounds, items);
+        const { batches, result, tile } = await scan(file);
+        assert.deepEqual(batches.flat(), [14]);
+        assert.deepEqual([result.boundsMinYup, result.boundsMaxYup], bounds, items);
+        assert.deepEqual([tile(14).min, tile(14).max], bounds, items);
+      }
+    }
+  });
+
   it('preserves face bounds when both placement levels follow the product in separate windows (#14545)', async () => {
     // Neither placement is present when the face is scanned. The scout sees
     // the child, but only the full scan can compose both rotations.

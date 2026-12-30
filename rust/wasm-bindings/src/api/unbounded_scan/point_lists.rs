@@ -209,8 +209,34 @@ impl UnboundedStreamScannerCore {
 
     /// Keep the local box until every parent is known. Rotating an intermediate
     /// axis-aligned box again would enlarge it even for cancelling rotations.
-    pub(super) fn local_points(&self, item: u32) -> Option<&[f64; ROW]> {
-        let list = self.face_set_list(item)?;
+    pub(super) fn local_points(&self, items: &[u32]) -> Option<[f64; ROW]> {
+        // The first drawable still owns the first point. A mapped item or
+        // solid cannot supply that point in this coordinate frame.
+        let (&first, rest) = items.split_first()?;
+        let mut bounds = *self.list_row(self.face_set_list(first)?)?;
+        // At most 64 items share the shape slab. Fold in place so even a
+        // late parent needs only one local box, never a row per face set.
+        for &item in rest {
+            let Some(list) = self.face_set_list(item) else {
+                // An unknown item could be another face set. Do not publish
+                // a partial box when its record or coordinates are missing.
+                if self.drawable_map_id(item).is_none() && self.non_drawable_kind(item).is_none()
+                    && !self.is_placement_item(item)
+                {
+                    return None;
+                }
+                continue;
+            };
+            let row = self.list_row(list)?;
+            for axis in 0..3 {
+                bounds[3 + axis] = bounds[3 + axis].min(row[3 + axis]);
+                bounds[6 + axis] = bounds[6 + axis].max(row[6 + axis]);
+            }
+        }
+        Some(bounds)
+    }
+
+    fn list_row(&self, list: u32) -> Option<&[f64; ROW]> {
         let row = match (self.m_get(M_POINT_LISTS, list), self.m_get(M_POINT_LISTS_OLD, list)) {
             (Some(at), _) => self.points.rows.get(at as usize..),
             (None, Some(at)) => self.points.old_rows.get(at as usize..),

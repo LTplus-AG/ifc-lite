@@ -145,11 +145,46 @@ fn polygonal_and_irregular_face_sets_have_a_place_too() {
 }
 
 #[test]
-fn only_the_first_item_drawn_counts() {
-    let base = format!("{SHARED}{}{}{}{}", list(10, LIST), faces(11, 10), list(30, "((5.,5.,5.))"), faces(31, 30));
+fn every_face_set_of_the_selected_body_contributes_to_the_box_14545() {
+    let near = "((2000.,1.,2.),(2010.,9.,1.),(2003.,3.,8.))";
+    let far = "((5000.,-4.,0.),(5007.,6.,10.),(4997.,2.,-2.))";
+    let sets = format!("{}{}{}{}", list(10, near), faces(11, 10), list(30, far), faces(31, 30));
+    let child = "#1=IFCCARTESIANPOINT((3.,0.,2.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCLOCALPLACEMENT(#100,#2);";
+    let parent = "#100=IFCLOCALPLACEMENT($,#101);#101=IFCAXIS2PLACEMENT3D(#102,$,$);#102=IFCCARTESIANPOINT((100.,16.,30.));";
+    for (items, first) in [("#11,#31", [2000., 1., 2.]), ("#31,#11", [5000., -4., 0.])] {
+        let body = format!("{sets}#12=IFCSHAPEREPRESENTATION($,'Body','Tessellation',({items}));\
+            #13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));{}", product(14, 13));
+        let [x, y, z] = first;
+        let direct = points(&format!("{child}{parent}{body}"));
+        assert_eq!(direct, [103. + x, 16. + y, 32. + z, 2103., 12., 30., 5110., 25., 42.], "{items}");
+
+        let out = scan(&[&format!("{child}{body}")]).remove(0);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
+        assert!(unknown(&out.prod_points));
+        let mut request = out.pending_points;
+        assert_eq!(request.len(), 22, "one pending row per product");
+        assert_eq!(request[0], 0.);
+        request[0] = 100.;
+        let mut replay = UnboundedStreamScanner::new(true);
+        replay.process_chunk_internal(parent.as_bytes(), 0, false);
+        let resolved = replay.resolve_late_products(&request);
+        assert_eq!(&resolved[..3], &[103., 16., 32.]);
+        assert_eq!(&resolved[3..], direct.as_slice(), "{items}");
+    }
+}
+
+#[test]
+fn face_bounds_stay_with_the_selected_body_and_require_all_its_lists_14545() {
+    let base = format!("{SHARED}{}{}{}", list(10, LIST), faces(11, 10), faces(31, 30));
     let body = |items: &str| format!("#12=IFCSHAPEREPRESENTATION($,'Body',$,({items}));#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));{}", product(14, 13));
-    assert_eq!(points(&format!("{base}{}", body("#11,#31"))), PLACED);
-    assert_eq!(points(&format!("{base}{}", body("#31,#11"))), [5.0; 9]);
+    // A missing later list or item must not produce a partial box.
+    assert!(unknown(&points(&format!("{base}{}", body("#11,#31")))));
+    assert!(unknown(&points(&format!("{base}{}", body("#11,#99")))));
+    assert_eq!(points(&format!("{base}{}", body("#11,#1"))), PLACED);
+    let other = list(30, "((5000.,1.,0.),(5001.,0.,0.),(5000.,0.,1.))");
+    let filtered = format!("{base}{other}#32=IFCSHAPEREPRESENTATION($,'Body-FallBack','Tessellation',(#31));\
+        #12=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#11));#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#32,#12));{}", product(14, 13));
+    assert_eq!(points(&filtered), PLACED);
     // A point is not drawn. A solid is, but says nothing about its place here.
     assert_eq!(points(&format!("{base}{}", body("#1,#11"))), PLACED);
     let solid = "#40=IFCEXTRUDEDAREASOLID(#41,#2,#42,1.);";

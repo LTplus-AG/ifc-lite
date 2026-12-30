@@ -267,16 +267,16 @@ impl UnboundedStreamScannerCore {
             // prodRepMapIds is an optional single-pass hint; missing or evicted
             // representation hints do not lose the product or its block span,
             // and real record defects are already counted when parsed (#15083).
-            let (rep_map_id, item) = self.resolve_rep_hint(rep, flags & PRODUCT_MEMBER != 0).unwrap_or((0, 0));
+            let (rep_map_id, items) = self.resolve_rep_hint(rep, flags & PRODUCT_MEMBER != 0).unwrap_or_default();
             let (mut fx, mut fy, mut fz) = (acc[3] as f32, acc[7] as f32, acc[11] as f32);
             if !(fx.is_finite() && fy.is_finite() && fz.is_finite()) {
                 if unresolved == 0 { unresolved = if place != 0 { place } else { pid }; }
                 (fx, fy, fz) = (0.0, 0.0, 0.0);
             }
             let mut points = [f32::NAN; 9];
-            if let Some(local) = self.local_points(item) {
+            if let Some(local) = self.local_points(items) {
                 if unresolved == 0 {
-                    points = Self::placed_points(local, &acc);
+                    points = Self::placed_points(&local, &acc);
                 } else if unresolved != pid && out.pending_points.len() < MAX_PENDING_POINTS * PENDING_STRIDE
                     && [acc[3], acc[7], acc[11]].iter().all(|&v| (v as f32).is_finite())
                 {
@@ -284,7 +284,7 @@ impl UnboundedStreamScannerCore {
                     // column stays unknown until the missing chain resolves.
                     extend_f64(&mut out.pending_points, &[(out.prod_world_xyz.len() / 3) as f64]);
                     extend_f64(&mut out.pending_points, &acc);
-                    extend_f64(&mut out.pending_points, local);
+                    extend_f64(&mut out.pending_points, &local);
                 }
             }
             out.push_product([fx, fy, fz], points, [pid, rgba, unresolved, rep_map_id, s_lo, s_hi, rlen]);

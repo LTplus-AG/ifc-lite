@@ -23,7 +23,7 @@ const isOneOf = (words: string): Test => {
   const set = new Set(words.split(' '));
   return value => typeof value === 'string' && set.has(value);
 };
-const isDigest: Test = value => typeof value === 'string' && /^sha256-[0-9a-f]{64}$/.test(value);
+export const isDigest: Test = value => typeof value === 'string' && /^sha256-[0-9a-f]{64}$/.test(value);
 
 /** One name as a part of a JSON Pointer. */
 export const pointerToken = (name: string) => name.replaceAll('~', '~0').replaceAll('/', '~1');

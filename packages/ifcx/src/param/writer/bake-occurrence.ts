@@ -10,7 +10,8 @@
 import type { ComposedNode, IfcxNode } from '../../types.js';
 import { checkOutputEdges } from '../baked-nodes.js';
 import { carrier, matchesProfile } from '../carrier.js';
-import { bakeDefinition, effectiveProfile, projectContext } from '../evaluate-occurrences.js';
+import { bakeDefinition } from '../bake-profile.js';
+import { effectiveProfile, projectContext } from '../evaluate-occurrences.js';
 import { matchesRecordedOutputs, readEvaluationResult } from '../evaluated-meshes.js';
 import { embeddedDefinitionReader } from '../embedded-definitions.js';
 import { evaluationNodes } from '../evaluation-nodes.js';

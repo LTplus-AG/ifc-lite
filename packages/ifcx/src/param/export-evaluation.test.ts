@@ -308,3 +308,47 @@ it('ifcx-param#95 defaults an absent project profile to Body and checks each def
   assert.deepEqual(scene.elements.filter(e => e.fault).map(e => e.name), ['Basin_1', 'Basin_2', 'Basin_3']);
   assert.deepEqual(asked.requests.map(r => r.representations), [['Body']]);
 });
+
+it('#15934 refuses a missing unconditional clearance even if the stored output names agree', async () => {
+  const file = structuredClone(catalog);
+  const target = nodeOf(file, 'Basin_3');
+  const { outputDigest } = target.attributes!['ifcxparam::derived'] as { outputDigest: Record<string, string> };
+  const key = 'Clearance.installation';
+  assert.ok(target.children![key] && outputDigest[key]);
+  delete target.children![key];
+  delete outputDigest[key];
+  const asked = evaluator(file);
+  for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+    assert.deepEqual(scene.elements.filter(e => e.fault).map(e => [e.path, e.fault?.code]), [[target.path, 'instanceStatus']]);
+  }
+  assert.deepEqual(asked.requests.map(r => r.values.width), [0.6, undefined]);
+});
+
+it('#15934 requires a valid profile stamp even if the pinned definition is unavailable', async () => {
+  const file = structuredClone(catalog);
+  const elbow = nodeOf(file, 'Elbow_1');
+  const type = file.data.find(({ path }) => path === Object.values(elbow.inherits!)[0])!;
+  const { digest } = type.attributes!['ifcxparam::ref'] as { digest: string };
+  const embedded = nodeOf(file, `definition:${digest.slice(7)}`);
+  file.data = file.data.filter(node => node !== embedded);
+  const fault = (scene: ReturnType<typeof readExportScene>) => scene.elements.find(e => e.path === elbow.path)!.fault;
+  assert.equal(fault(readExportScene([file])), undefined);
+  for (const stamp of [undefined, 'bad']) {
+    if (stamp === undefined) Reflect.deleteProperty(recordOf(elbow), 'bakeProfileDigest');
+    else Object.assign(recordOf(elbow), { bakeProfileDigest: stamp });
+    for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], evaluator(file))]) {
+      assert.match(fault(scene)!.message, /bake profile/);
+    }
+  }
+});
+
+it('#15934 refuses a mixed representation array before dispatching any evaluations', async () => {
+  const file = structuredClone(catalog);
+  const project = file.data.find(node => node.attributes?.['ifcxparam::bakeProfile'])!;
+  project.attributes!['ifcxparam::bakeProfile'] = { representations: ['Clearance', 7, null] };
+  const asked = evaluator(file);
+  for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+    assert.equal(scene.elements.filter(e => e.fault?.code === 'instanceStatus').length, 4);
+  }
+  assert.equal(asked.requests.length, 0);
+});

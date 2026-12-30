@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ComposedNode } from '../types.js';
-import { bakeProfileDigest } from './bake-profile.js';
-import { RECORD_LANGUAGE } from './derived-record.js';
-import { carrier, missingReferences, ownKeys } from './carrier.js';
+import { bakeDefinition, effectiveProfile, profileRequirements, projectProfile } from './bake-profile.js';
+import { isDigest, RECORD_LANGUAGE } from './derived-record.js';
+import { carrier, matchesProfile, missingReferences, ownKeys } from './carrier.js';
 import type { EmbeddedDefinition, EmbeddedDefinitionReader } from './embedded-definitions.js';
 import type { ExportElement } from './export-scene-types.js';
 import { canReadDeclarations, CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord, storedInputsHash } from './inputs-hash.js';
@@ -45,6 +45,7 @@ export function instanceFault(
   inputs: ReadonlyMap<string, unknown>,
   type: ComposedNode | undefined,
   profile: unknown,
+  outputs: ReadonlySet<string>,
 ): ExportElement['fault'] {
   const fault = (message: string): ExportElement['fault'] => ({ code: 'instanceStatus', message });
   const stale = node.attributes.get('ifcxparam::stale');
@@ -61,8 +62,17 @@ export function instanceFault(
   // The pin is one of the inputs, so a record with a hash is compared even where the pin is gone.
   if (!pinned && record.inputsHash === undefined) return undefined;
   try {
-    if (definition && record.language === RECORD_LANGUAGE && record.bakeProfileDigest !== bakeProfileDigest(definition, profile)) {
-      return fault('The stored geometry has no matching bake profile. Evaluate this occurrence again before exporting.');
+    if (pinned && record.language === RECORD_LANGUAGE) {
+      // A missing definition prevents comparison, but a 1.0 occurrence still needs its stamp.
+      if (!isDigest(record.bakeProfileDigest) || projectProfile(profile)[0] === 'invalid') {
+        return fault('The occurrence has an invalid or missing bake profile or digest.');
+      }
+      if (definition) {
+        const expected = profileRequirements(bakeDefinition(definition), effectiveProfile(definition, profile));
+        if (record.bakeProfileDigest !== expected.digest || !matchesProfile([...outputs], expected)) {
+          return fault('The stored geometry has no matching bake profile. Evaluate this occurrence again before exporting.');
+        }
+      }
     }
     const isCurrent = storedInputsHash(inputs) === record.inputsHash;
     try {

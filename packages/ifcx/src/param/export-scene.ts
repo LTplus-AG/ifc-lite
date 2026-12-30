@@ -223,9 +223,8 @@ function elementReader(
     const { values, fault } = readValues({ node, inputs, type: typeNode, otherType }, definition, typePath ? ['instance'] : ['type', 'instance'], context, lost);
     const element: ExportElement = {
       path: node.path, name, className, order: visits, matrix, host, spatial,
-      fault: typeFault(node, className) ?? instanceFault(node, composed, definition, inputs, typeNode, profile) ?? fault,
-      values, ports: readPorts(node, lost),
-      material: node.inherits?.material,
+      fault: typeFault(node, className),
+      values, ports: readPorts(node, lost), material: node.inherits?.material,
       library: typePath || !own.has(PARAM_REF) ? undefined : libraryOf(node, definition?.uri),
       generated: !!parent && isGeneratedChild(parent, name, node.path, host && enclosing.get(host), getDefinition),
       parametric: node.attributes.has(PARAM_REF) || node.attributes.has(PARAM_DERIVED),
@@ -234,6 +233,7 @@ function elementReader(
     instances?.push({ element, node, inputs });
     enclosing.set(element, definition ?? (host && enclosing.get(host)));
     const outputs = addBakedMeshes(element, node, bakes.get(node), faultOf, lost, output => definedMaterial(output, definition, inputs, composed));
+    element.fault ??= instanceFault(node, composed, definition, inputs, typeNode, profile, outputs) ?? fault;
     for (const output of outputs) setRole(node.children.get(output)?.path ?? node.path, 'geometry');
     if (outputs.size && !element.fault && inputsUnknown(node)) {
       report(node.path, 'notice')('instanceStatus', 'The file does not say from which inputs the stored geometry was made, so it may be out of date');

@@ -371,7 +371,7 @@ fn many_gaps_in_a_row_in_tight_bends_stay_full_width() {
                 let offs = gaps
                     .iter()
                     .find(|gap| gap.0 == i)
-                    .map_or(vec![[0.0, 0.0]], |gap| gap.1.to_vec());
+                    .map_or_else(|| vec![[0.0, 0.0]], |gap| gap.1.to_vec());
                 offs.into_iter().map(move |off| [bend(i)[0] + off[0], bend(i)[1] + off[1]])
             };
             let points = [[-12.0, 0.0]].into_iter().chain((0..=steps).flat_map(ends));

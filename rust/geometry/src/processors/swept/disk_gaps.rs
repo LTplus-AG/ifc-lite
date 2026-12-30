@@ -190,10 +190,11 @@ impl GapChain {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn pop_worst_dirty(&mut self) -> Option<usize> {
         while !self.dirty.is_empty() {
-            let mut pick = self.dirty.len() - 1;
+            let last = self.dirty.len() - 1;
+            let mut pick = last;
             if self.dirty.len() <= WORST_SCAN_LIMIT {
-                let mut best_c = self.nodes[self.dirty[pick]].crowd;
-                for idx in 0..pick {
+                let mut best_c = self.nodes[self.dirty[last]].crowd;
+                for idx in 0..last {
                     let c = self.nodes[self.dirty[idx]].crowd;
                     if c > best_c {
                         best_c = c;

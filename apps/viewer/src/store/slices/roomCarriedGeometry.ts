@@ -51,10 +51,10 @@ export function recordFrames(
   state: ViewerState, modelId: string, { store, view, bodies }: RoomModel, entityId: number,
   fill: HostedFillRead | null, storeyId: number | undefined,
 ): RecordFrames | null {
-  const ids = new Set([entityId]), attempt = liveCollabAttempt();
+  const roots = fill ? [entityId, fill.hostId] : [entityId];
+  const ids = new Set(roots), attempt = liveCollabAttempt();
   const key = (id: number) => toGlobalIdFromModels(state.models, modelId, id);
-  if (fill) ids.add(fill.hostId);
-  for (const id of [...ids]) {
+  for (const id of roots) {
     const whole = bodies.wholeOf(id);
     if (whole !== null) ids.add(whole);
     for (const carrier of roomPlacementCarriers(store, view, id)) ids.add(carrier);

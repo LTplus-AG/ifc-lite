@@ -133,7 +133,9 @@ function follow(room: Room, id: number, ...slots: number[]): number {
 /** The body solid of a new element. */
 function solidOf(room: Room, id: number): number {
   const shape = follow(room, id, 6), view = state().mutationViews.get(room.modelId);
-  const body = (view?.getNewEntity(shape)?.attributes[2] as unknown[]).map((ref) => Number(String(ref).replace('#', '')))
+  const representations = view?.getNewEntity(shape)?.attributes[2];
+  assert.ok(Array.isArray(representations), 'the product shape has a list of representations');
+  const body = representations.map((ref) => Number(String(ref).replace('#', '')))
     .find((ref) => view?.getNewEntity(ref)?.attributes[1] === 'Body');
   assert.ok(body);
   return follow(room, body, 3);

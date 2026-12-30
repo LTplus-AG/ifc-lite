@@ -67,6 +67,7 @@ function projectDocument(value: unknown) {
  * duplicate and make an ambiguous download match look unique.
  */
 export const INDEX_RECORD_LIMIT = 5000;
+const INDEX_PAGE_MAX_BYTES = 8 * 1024 * 1024;
 export async function readIndex(
   send: (init: RequestInit) => Promise<Response>,
   authorizationHeaders: Headers,
@@ -87,11 +88,24 @@ export async function readIndex(
       error: response.status === 401 ? 'unauthorized' : 'upstream_error',
       detail: await readLimitedText(response, 4096),
     } };
+    // An HTML 200 on the JSON index endpoint is a login or error page, never an index.
+    if (/^text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
+      await response.body?.cancel();
+      return { status: 401, body: { error: 'unauthorized' } };
+    }
+    if (response.status === 204) break;
     // Detect truncation rather than interpreting a partial page as success.
-    const pageText = await readLimitedText(response, 2 * 1024 * 1024 + 1);
-    if (new TextEncoder().encode(pageText).length > 2 * 1024 * 1024) throw new Error('Index page too large');
+    const pageText = await readLimitedText(response, INDEX_PAGE_MAX_BYTES + 1);
+    if (new TextEncoder().encode(pageText).length > INDEX_PAGE_MAX_BYTES) throw new Error('Index page too large');
     const page = object(JSON.parse(pageText));
-    const total = integer(page.recordsTotal);
+    const recordsTotal = integer(page.recordsTotal);
+    // DataTables reports `recordsTotal` (unfiltered) alongside `recordsFiltered`
+    // (rows matching the query and caller permissions). Paginate against
+    // `recordsFiltered` when present so archived or permission-filtered rows in
+    // a location do not look like a truncated page or exceed the record cap.
+    const total = page.recordsFiltered !== undefined && page.recordsFiltered !== null
+      ? integer(page.recordsFiltered)
+      : recordsTotal;
     if (total > INDEX_RECORD_LIMIT) {
       return { status: 502, body: { error: 'upstream_error', detail: `index_too_large: ${total} records exceed ${INDEX_RECORD_LIMIT}` } };
     }

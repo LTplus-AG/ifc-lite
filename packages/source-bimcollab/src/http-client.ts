@@ -7,10 +7,11 @@ import type { BimcollabSession } from './types.js';
 
 export class BimcollabHttpError extends Error {
   readonly reauthenticationRequired: boolean;
-  constructor(readonly status: number, readonly downloadUnavailable = false) {
+  constructor(readonly status: number, readonly downloadUnavailable = false, indexTooLarge = false) {
     super(status === 401 ? 'BIMcollab session expired or not accepted; sign in again.'
       : status === 403 ? 'BIMcollab: no document access in this space.'
       : downloadUnavailable ? 'BIMcollab: no download URL available for this document.'
+      : indexTooLarge ? 'BIMcollab legacy download: a location index exceeds the 5,000-document limit; download it in BIMcollab.'
       : `BIMcollab request failed (${status}).`);
     this.name = 'BimcollabHttpError';
     this.reauthenticationRequired = status === 401;
@@ -25,8 +26,10 @@ export interface BimcollabTransport {
 
 export async function checked(response: Response): Promise<Response> {
   if (response.ok) return response;
-  const unavailable = response.status === 404 && /No download URL available for this document/i.test(await response.text());
-  throw new BimcollabHttpError(response.status, unavailable);
+  const body = response.status === 404 || response.status === 502 ? await response.text() : '';
+  const unavailable = response.status === 404 && /No download URL available for this document/i.test(body);
+  const indexTooLarge = response.status === 502 && /index_too_large/i.test(body);
+  throw new BimcollabHttpError(response.status, unavailable, indexTooLarge);
 }
 
 /**

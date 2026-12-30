@@ -292,6 +292,22 @@ describe('BIMcollab source provider (fake transport only)', () => {
     await expect(broken.provider.download(broken.ctx, ref)).rejects.toThrow(BimcollabHttpError);
     expect(broken.fetchFn.mock.calls.some(call => /\/space\/demo\/download\//.test(String(call[0])))).toBe(false);
   });
+  it('explains an over-limit index 502 without reflecting upstream details (#15947)', async () => {
+    const { provider, ctx, fetchFn } = setup();
+    const baseImpl = fetchFn.getMockImplementation()!;
+    fetchFn.mockImplementation(async (input, init) => {
+      if (String(input).endsWith('locationId=3')) {
+        return json({ error: 'upstream_error', detail: 'index_too_large: 6123 records exceed 5000 secret-token' }, 502);
+      }
+      return baseImpl(input, init);
+    });
+    const error = await provider.download(ctx, ref).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(BimcollabHttpError);
+    expect((error as BimcollabHttpError).status).toBe(502);
+    expect(String(error)).toContain('5,000-document limit');
+    expect(String(error)).not.toContain('secret-token');
+    expect(String(error)).not.toContain('6123');
+  });
   it('refuses (never guesses) when two projects have a same-named phase holding the same document number', async () => {
     const phaseRecord = { ...record, projectId: null, projectName: null, projectPhaseName: 'Design' };
     const { provider, ctx, fetchFn } = setup({ records: [phaseRecord, { ...phaseRecord, versionId: 66 }] });

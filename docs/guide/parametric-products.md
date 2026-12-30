@@ -6,7 +6,8 @@ ports and property sets. Keep the IFCX source if you plan to change the product 
 
 ## Try a change in the viewer
 
-1. [Open the interactive example](https://www.ifclite.com/?model=/samples/param-slice.ifcx)
+1. Choose **Try parametric objects** on the welcome screen. It opens the example
+   and selects its handle. You can also [open the interactive example](https://www.ifclite.com/?model=/samples/param-slice.ifcx)
    or download the [handle and basin example](https://github.com/LTplus-AG/ifc-lite/blob/main/apps/viewer/public/samples/param-slice.ifcx)
    and open the IFCX file in a viewer built with the matching parameter runtime.
 2. Select **handle** in the tree. In **Properties → Parameters**, change **Lever length**
@@ -22,8 +23,8 @@ Shared sessions support preview in this panel. The read-only property set
 selected an occurrence with an embedded definition and that your viewer includes the
 [parameter controls](web-viewer-controls.md#parameters-of-an-object).
 
-To change the definition itself, open **Analyze → Script Editor**, choose
-**Parametric definition**, then **Copy from model**. This edits a copy.
+To change the definition itself, choose **Author → Parametric** or search for
+**Parametric** in the command palette. Choose **Copy from model**. This edits a copy.
 See [definition editing](web-viewer-controls.md#parametric-definitions) and
 [programmatic drafts](exporting.md#editing-parametric-ifcx-objects-in-a-draft).
 

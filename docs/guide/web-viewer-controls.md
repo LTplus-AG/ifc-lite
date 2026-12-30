@@ -423,6 +423,7 @@ The reader accepts version 1 portable files and the original single native saved
 
 ### Parametric definitions
 
+Choose **Author → Parametric** or search for **Parametric** to open the definition editor.
 The Script panel also edits [ifcx-param](https://github.com/LTplus-AG/ifcx-param)
 definitions. Choose **Parametric definition** at the top of the panel, then open a
 JSON file, or use **Copy from model** to edit a copy of a definition that a loaded
@@ -435,6 +436,8 @@ definition is reported as unresolved. Definitions larger than 4 MiB are not
 opened. **Save as file** downloads the text. The loaded model is never changed.
 
 ### Parameters of an object
+
+Try [changing the length of a handle](parametric-products.md#try-a-change-in-the-viewer).
 
 Select an object of an IFCX file that was made from an
 [ifcx-param](https://github.com/LTplus-AG/ifcx-param) definition. The

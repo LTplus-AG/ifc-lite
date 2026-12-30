@@ -761,6 +761,22 @@ its placement or its geometry. The simplified mesh can still contain the
 original cut. Check `report.warnings` before using the exported shape.
 Resetting the session does not undo edits already applied to a view.
 
+#### Negative quantities
+
+Check `edited.stats.warnings` for rejected quantity edits. A length, area,
+volume, count, weight or time must be at least zero. Both the TypeScript
+and Rust STEP writers name the element, set and quantity for a set edit.
+For a direct edit, the warning identifies the quantity record and its value
+attribute, such as `CountValue`.
+They keep the original value for a rejected edit and omit a rejected
+addition to a set. If a newly created STEP record has a negative physical
+quantity, the writer leaves its value unset (`$`) and reports the attribute.
+Other members still export. An untouched negative value in the
+file stays as it is, and IFC4X3 allows a negative `IfcQuantityNumber`.
+IFCX applies the same rule before converting units. A rejected edit appears
+in `stats.quantitiesLeftOut` with its `warning`, even when the original value
+is still present in the export.
+
 #### Whole-number properties
 
 A property such as `IfcInteger` holds whole numbers only. When an edited value

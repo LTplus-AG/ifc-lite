@@ -44,6 +44,31 @@ impl WriteAs {
 /// The attributes declared as `IfcCountMeasure`. They have the same place in every schema.
 pub(crate) const COUNT_SLOTS: [(&str, usize); 2] = [("IFCQUANTITYCOUNT", 3), ("IFCREINFORCEMENTBARPROPERTIES", 5)];
 
+/// Direct edits of a simple quantity's value are checked before rounding (#14820).
+pub(crate) fn negative_named_slot(upper: &str, index: usize, value: &str) -> Option<String> {
+    negative_slot(upper, index, || js_to_number(&Value::from(value)))
+}
+
+pub(crate) fn negative_positional_slot(upper: &str, index: usize, value: &Value) -> Option<String> {
+    negative_slot(upper, index, || {
+        let raw = value.get("real").or_else(|| value.get("typed")?.get("value")).unwrap_or(value);
+        js_to_number(raw)
+    })
+}
+
+fn negative_slot(upper: &str, index: usize, value: impl FnOnce() -> f64) -> Option<String> {
+    if index != 3 || !upper.starts_with("IFCQUANTITY") {
+        return None;
+    }
+    let ty = super::base::quantity_type_of(upper);
+    let number = value();
+    if super::generate::quantity_entity(ty) != upper || !super::quantity_values::negative_quantity(number, ty) {
+        return None;
+    }
+    let class = ifc_lite_core::IfcType::from_str(upper);
+    Some(format!("{} is negative, and {} must be at least 0", js_number_to_string(number), class.name()))
+}
+
 /// The INTEGER form of slot `index` of `upper` (`getWholeTypedSlots`).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Whole {

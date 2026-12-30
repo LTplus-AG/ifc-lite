@@ -514,3 +514,105 @@ describe('tabular server-opened quantity units (#15311)', () => {
     ]);
   });
 });
+
+it('#14820 keeps the source value and unit after a rejected edit and names rejected additions', async () => {
+  const store = await model(MM, `#50=IFCQUANTITYAREA('Legacy',$,$,-9.,$);
+#51=IFCELEMENTQUANTITY('${guid(51)}',$,'Old',$,$,(#50));
+#52=IFCRELDEFINESBYPROPERTIES('${guid(52)}',$,$,$,(#20),#51);`);
+  const view = viewOf(store);
+  view.setQuantity(20, 'Qto_WallBaseQuantities', 'Width', -2, QuantityType.Length);
+  view.setQuantity(20, 'Qto_WallBaseQuantities', 'Length', 5000, QuantityType.Length);
+  const kinds = ['Length', 'Area', 'Volume', 'Count', 'Weight', 'Time'] as const;
+  view.createQuantitySet(20, 'Mine', kinds.map(name => ({ name, value: -2, quantityType: QuantityType[name] })));
+  view.setQuantity(20, 'Mine', 'Balance', -2, QuantityType.Number);
+  view.setQuantity(20, 'Mine', 'Zero', 0, QuantityType.Count);
+  const exporter = new Ifc5Exporter(store, null, view);
+  for (const changesOnly of [false, true]) {
+    const { content, stats } = exporter.export({ ...all, changesOnly });
+    const attrs = wallAttributes(content);
+    expect(attrs['bsi::ifc::prop::Width']).toBe(0.57);
+    expect(attrs['bsi::ifc::prop::Length']).toBe(5);
+    expect(attrs['bsi::ifc::v5a::Old::Legacy']).toMatchObject({ value: -9 });
+    expect(attrs['bsi::ifc::v5a::Mine::Balance']).toMatchObject({ value: -2 });
+    expect(attrs['bsi::ifc::v5a::Mine::Zero']).toMatchObject({ value: 0 });
+    for (const kind of kinds) expect(attrs[`bsi::ifc::v5a::Mine::${kind}`]).toBeUndefined();
+    expect(stats.quantitiesLeftOut).toHaveLength(7);
+    expect(stats.quantitiesLeftOut).toContainEqual({
+      entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'Width', reason: 'not-writable',
+      warning: "Element #20, set 'Qto_WallBaseQuantities': Quantity 'Width': -2 is negative, and IfcQuantityLength must be at least 0",
+    });
+  }
+  expect(exporter.export({ ...all, applyMutations: false }).stats.quantitiesLeftOut).toEqual([]);
+});
+
+it('#14820 replaces refused additions with typed zeros in full IFCX and changes only', async () => {
+  const store = await model();
+  const view = viewOf(store);
+  view.setQuantity(20, 'Qto_WallBaseQuantities', 'Length', 5000, QuantityType.Length);
+  const kinds = ['Length', 'Area', 'Volume', 'Count', 'Weight', 'Time'] as const;
+  for (const value of [-0.25, 0]) {
+    for (const kind of kinds) view.setQuantity(20, 'Retry', kind, value, QuantityType[kind]);
+    for (const changesOnly of [false, true]) {
+      const { content, stats } = new Ifc5Exporter(store, null, view).export({ ...all, changesOnly });
+      const attrs = wallAttributes(content);
+      expect(attrs['bsi::ifc::prop::Length']).toBe(5);
+      expect(stats.quantitiesLeftOut).toHaveLength(value < 0 ? kinds.length : 0);
+      for (const kind of kinds) {
+        const entry = attrs[`bsi::ifc::v5a::Retry::${kind}`];
+        if (value < 0) {
+          expect(entry).toBeUndefined();
+          expect(stats.quantitiesLeftOut).toContainEqual(expect.objectContaining({
+            entityId: 20, setName: 'Retry', quantityName: kind,
+            warning: expect.stringContaining(`-0.25 is negative, and IfcQuantity${kind} must be at least 0`),
+          }));
+        } else {
+          expect(entry).toMatchObject({ type: `IfcQuantity${kind}`, value: 0 });
+        }
+      }
+    }
+  }
+});
+
+it('#14820 keeps a renamed native negative quantity while still refusing a negative value change', async () => {
+  const store = await model(MM, `#50=IFCQUANTITYAREA('Legacy',$,$,-9.,$);
+#51=IFCELEMENTQUANTITY('${guid(51)}',$,'Old',$,$,(#50));
+#52=IFCRELDEFINESBYPROPERTIES('${guid(52)}',$,$,$,(#20),#51);`);
+  const renamed = viewOf(store);
+  renamed.setAttribute(50, 'Name', 'Old area');
+  for (const changesOnly of [false, true]) {
+    const { content, stats } = new Ifc5Exporter(store, null, renamed).export({ ...all, changesOnly });
+    const attrs = wallAttributes(content);
+    expect(attrs['bsi::ifc::v5a::Old::Old area']).toMatchObject({ type: 'IfcQuantityArea', value: -9, unit: 'm²' });
+    expect(stats.quantitiesLeftOut).toEqual([]);
+  }
+
+  const colliding = viewOf(store);
+  colliding.setAttribute(50, 'Name', 'Old area');
+  colliding.setQuantity(20, 'Old', 'Legacy', -9, QuantityType.Area);
+  for (const changesOnly of [false, true]) {
+    const { content, stats } = new Ifc5Exporter(store, null, colliding).export({ ...all, changesOnly });
+    const attrs = wallAttributes(content);
+    expect(attrs['bsi::ifc::v5a::Old::Old area']).toMatchObject({ type: 'IfcQuantityArea', value: -9, unit: 'm²' });
+    expect(attrs['bsi::ifc::v5a::Old::Legacy']).toBe(changesOnly ? null : undefined);
+    expect(stats.quantitiesLeftOut).toEqual([{
+      entityId: 20, setName: 'Old', quantityName: 'Legacy', reason: 'not-writable',
+      warning: "Element #20, set 'Old': Quantity 'Legacy': -9 is negative, and IfcQuantityArea must be at least 0",
+    }]);
+  }
+
+  for (const edit of ['attribute', 'overlay'] as const) {
+    const view = viewOf(store);
+    view.setAttribute(50, 'Name', 'Old area');
+    if (edit === 'attribute') view.setAttribute(50, 'AreaValue', '-2');
+    else view.setQuantity(20, 'Old', 'Old area', -2, QuantityType.Area);
+    for (const changesOnly of [false, true]) {
+      const { content, stats } = new Ifc5Exporter(store, null, view).export({ ...all, changesOnly });
+      const attrs = wallAttributes(content);
+      expect(attrs['bsi::ifc::v5a::Old::Old area'], edit).toMatchObject({ type: 'IfcQuantityArea', value: -9, unit: 'm²' });
+      expect(stats.quantitiesLeftOut, edit).toEqual([{
+        entityId: 20, setName: 'Old', quantityName: 'Old area', reason: 'not-writable',
+        warning: "Element #20, set 'Old': Quantity 'Old area': -2 is negative, and IfcQuantityArea must be at least 0",
+      }]);
+    }
+  }
+});

@@ -55,6 +55,19 @@ export function isLiteralMarker(value: IfcAttributeValue): value is { literal: s
   return typeof value === 'object' && value !== null && !Array.isArray(value) && 'literal' in value;
 }
 
+/** Check simple quantities before marker formatting or slot rounding (#14820). */
+export function negativeQuantitySlot(entityType: string, index: number, value: IfcAttributeValue): string | undefined {
+  if (index !== 3) return;
+  const upper = entityType.toUpperCase();
+  if (!/^IFCQUANTITY(LENGTH|AREA|VOLUME|COUNT|WEIGHT|TIME)$/.test(upper)) return;
+  const raw = value && typeof value === 'object' && !Array.isArray(value)
+    ? 'real' in value ? value.real : 'typed' in value ? value.typed.value : undefined
+    : value;
+  if (typeof raw !== 'string' && typeof raw !== 'number') return;
+  const n = Number(raw);
+  if (Number.isFinite(n) && n < 0) return `${n} is negative, and ${IFC_ENTITY_NAMES[upper]} must be at least 0`;
+}
+
 /**
  * Serialize one positional attribute slot to its STEP token, composing the
  * schema-aware passes in priority order:
@@ -72,6 +85,11 @@ export function serializeAttributeSlot(
   countSchema?: IfcSchemaVersion,
   onRejected?: OnSlotRejected,
 ): string {
+  const reason = negativeQuantitySlot(entityType, index, value);
+  if (reason) {
+    onRejected?.(schemaAttributeNames(entityType, version)[index] ?? String(index), reason);
+    return '$';
+  }
   const form = { note, registry: typeRegistry(version, countSchema) };
   // Shared STEP log parity (#14981) preserves bare booleans in the initial
   // IFC2X3 IfcAppliedValue.AppliedValue slot. Keep positional edits strict.

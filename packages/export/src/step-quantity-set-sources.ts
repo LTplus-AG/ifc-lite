@@ -25,6 +25,7 @@ import { sameSourceText, sourceSetText, type SourceSetText } from './step-proper
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { quantitySetDeleted } from './step-renamed-quantity-sets.js';
 import { quantityTypeToIfcType } from './step-serialization.js';
+import { acceptedQuantityEdit } from './quantity-values.js';
 import { editsInSets } from './step-unit-reference.js';
 
 /** One member of a regenerated set: a source record that stays (`id`), a row to write, or a record with the row that stands in when it is not written. */
@@ -187,7 +188,9 @@ export function collectElementQuantitySets(
   const sources = sourceSetsOf(ctx, entityId, rels, sets);
   const pairs = pairSources(qsets, sources);
   const written = pass.willBeEmitted(entityId);
-  const editIn = editsInSets(ctx.mutationView, entityId, sets);
+  // Claims are by object identity. A refused quantity can give the accepted
+  // siblings a new set object, so claim them on the rows being written.
+  const editIn = editsInSets(ctx.mutationView, entityId, qsets);
   const textOf = (source: SourceSet) => sourceSetText(ctx, source.setId, true, !written);
   // Withheld without a replacement only when the session deleted the set: an undone edit still names it (#2487).
   const replaced = new Set(sources.filter(source => source.deleted));
@@ -207,8 +210,8 @@ export function collectElementQuantitySets(
       if (source.empty && !source.deleted && qset.quantities.length === 0) continue;
       // A view of the file alone records an edit under the set's old name (#14842).
       const oldName = setNameOfLine(entityLineText(ctx, source.setId), 'IFCELEMENTQUANTITY') ?? qset.name;
-      const editOf: QuantityEdits = name => editIn(qset, name)
-        ?? (oldName === qset.name ? undefined : ctx.mutationView?.getQuantityMutation?.(entityId, oldName, name));
+      const editOf: QuantityEdits = name => acceptedQuantityEdit(editIn(qset, name)
+        ?? (oldName === qset.name ? undefined : ctx.mutationView?.getQuantityMutation?.(entityId, oldName, name)), qset.quantities.find(row => row.name === name));
       // A set created anew under the name of a deleted one owes the old one no member.
       const plan = source.deleted ? undefined
         : written ? membersOf(pass, ctx, qset, source.setId, editOf) : readable(() => membersOf(pass, ctx, qset, source.setId, editOf)) ?? undefined;

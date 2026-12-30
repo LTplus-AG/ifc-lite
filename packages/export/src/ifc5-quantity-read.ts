@@ -7,6 +7,7 @@
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView, QuantityBaseRevision } from '@ifc-lite/mutations';
 import { OccurrenceQuantityReadError, type IfcDataStore } from '@ifc-lite/parser';
+import { writableQuantitySets, type QuantityRefusal } from './quantity-values.js';
 import { Ifc5QuantityRecords, type OpenMember } from './ifc5-quantity-records.js';
 
 /**
@@ -38,7 +39,10 @@ export class Ifc5QuantityReader {
   /** The sets of the file that the session measured again after an edit of the shape; `null` where it cannot list them. */
   private remeasured: ReadonlyMap<number, readonly QuantityBaseRevision[]> | null | undefined;
 
-  constructor(store: IfcDataStore, private readonly view: MutablePropertyView | null) {
+  constructor(
+    private readonly store: IfcDataStore, private readonly view: MutablePropertyView | null,
+    private readonly report?: QuantityRefusal,
+  ) {
     // Older integrations can supply shims that cannot answer for single records.
     this.records = new Ifc5QuantityRecords(store, typeof view?.getPositionalMutationsForEntity === 'function' ? view : undefined);
   }
@@ -52,20 +56,36 @@ export class Ifc5QuantityReader {
     const baseId = view?.resolveBaseEntityId?.(entityId) ?? entityId;
     const isNew = Boolean(view?.getNewEntity?.(baseId));
     const inFile = isNew ? null : this.records.setsOf(baseId);
-    if (typeof view?.getQuantitiesForEntity !== 'function') return this.rows(inFile ?? []);
+    if (typeof view?.getQuantitiesForEntity !== 'function') return this.rows(entityId, inFile ?? [], undefined, undefined, inFile ?? undefined);
     if (inFile) {
       const sets = view.getQuantitiesForEntity(entityId, () => inFile);
-      return entityId === baseId ? this.withRemeasured(view, entityId, sets) : this.rows(sets);
+      return entityId === baseId ? this.withRemeasured(view, entityId, sets, inFile) : this.rows(entityId, sets, undefined, undefined, inFile);
     }
     const sets = view.getQuantitiesForEntity(entityId);
-    if (!isNew) return this.rows(sets);
+    if (!isNew) return this.rows(entityId, sets);
     const typedSets = new Set(view.getQuantitiesForEntity(entityId, () => []).map(({ name }) => name));
-    return this.rows(sets, (setName, { name }) => (typedSets.has(setName) ? FILE : [measuredOrEntered(view, entityId, setName, name)]));
+    return this.rows(entityId, sets, (setName, { name }) => (typedSets.has(setName) ? FILE : [measuredOrEntered(view, entityId, setName, name)]));
   }
 
-  private rows(sets: readonly QuantitySet[], originsOf?: OriginsOf, inDoubt?: ReadonlySet<Quantity>): QuantityRow[] {
+  private rows(
+    entityId: number, sets: QuantitySet[], originsOf?: OriginsOf, inDoubt?: ReadonlySet<Quantity>,
+    inFile?: readonly QuantitySet[],
+  ): QuantityRow[] {
     const groups = new Set<number>();
-    return sets.flatMap(({ name: setName, quantities }) => quantities.flatMap((quantity): QuantityRow[] => {
+    // Compare the final measured/edited projection against the opened file,
+    // before applying SI conversion. A restored member has file units.
+    const { view } = this;
+    let writable = sets;
+    if (view) {
+      let sourceRecords: Ifc5QuantityRecords | undefined;
+      let linked: Map<Quantity, number> | undefined;
+      writable = writableQuantitySets(view, entityId, sets, () => {
+        sourceRecords = new Ifc5QuantityRecords(this.store, undefined);
+        if (inFile) linked = this.linkMemberIds(view, entityId, inFile, sets);
+        return sourceRecords.setsOf(view.resolveBaseEntityId?.(entityId) ?? entityId) ?? [];
+      }, this.report, 'IFCX', q => linked?.get(q) ?? this.records.memberId(q) ?? sourceRecords?.memberId(q));
+    }
+    return writable.flatMap(({ name: setName, quantities }) => quantities.flatMap((quantity): QuantityRow[] => {
       const open = this.records.openMember(quantity);
       const origins = originsOf?.(setName, quantity) ?? FILE;
       if (!open) return [{ setName, quantity, origins, missing: inDoubt?.has(quantity) ? 'unreadable' : undefined }];
@@ -81,17 +101,17 @@ export class Ifc5QuantityReader {
    * The rows of `entityId`, with what the session measured again in place of the record's value. Only its own list says
    * so. Without the list no row is replaced: where the session shows another value than the record, it is named.
    */
-  private withRemeasured(view: MutablePropertyView, entityId: number, sets: readonly QuantitySet[]): QuantityRow[] {
+  private withRemeasured(view: MutablePropertyView, entityId: number, sets: QuantitySet[], inFile: readonly QuantitySet[]): QuantityRow[] {
     const listed = this.remeasuredSets(view);
     const revisions = listed?.get(entityId);
-    if (listed && !revisions) return this.rows(sets);
+    if (listed && !revisions) return this.rows(entityId, sets, undefined, undefined, inFile);
     let shown: QuantitySet[];
     try {
       shown = [...view.getQuantitiesForEntity(entityId)];
     } catch (error) {
       // An unreadable record: the session shows nothing at all for this element, so there is nothing measured to take over.
       if (!(error instanceof OccurrenceQuantityReadError)) throw error;
-      return this.rows(sets);
+      return this.rows(entityId, sets, undefined, undefined, inFile);
     }
     const revisionOf = new Map<QuantitySet, QuantityBaseRevision>();
     for (const revision of revisions ?? []) {
@@ -130,7 +150,45 @@ export class Ifc5QuantityReader {
       if (!revision) for (const quantity of rest) inDoubt.add(quantity);
       return { ...set, quantities: [...quantities, ...rest] };
     });
-    return this.rows(result, (_setName, quantity) => origins.get(quantity), inDoubt);
+    return this.rows(entityId, result, (_setName, quantity) => origins.get(quantity), inDoubt, inFile);
+  }
+
+  /** Carry native member record ids onto rows that overlay edits or remeasurement cloned from `inFile`. */
+  private linkMemberIds(
+    view: MutablePropertyView, entityId: number, inFile: readonly QuantitySet[], sets: readonly QuantitySet[],
+  ): Map<Quantity, number> {
+    const ids = new Map<Quantity, number>();
+    const byGuid = new Map(inFile.filter(set => set.globalId).map(set => [set.globalId, set]));
+    const byName = new Map<string, QuantitySet[]>();
+    for (const set of inFile) {
+      const group = byName.get(set.name) ?? [];
+      group.push(set);
+      byName.set(set.name, group);
+    }
+    const positions = new Map<string, number>();
+    for (const set of sets) {
+      const index = positions.get(set.name) ?? 0;
+      positions.set(set.name, index + 1);
+      if (view.isQuantitySetDeleted?.(entityId, set.name)) continue;
+      const base = set.globalId ? byGuid.get(set.globalId) : byName.get(set.name)?.[index];
+      if (!base) continue;
+      const direct = new Set(set.quantities);
+      const pending = new Map<string, number[]>();
+      for (const q of base.quantities) {
+        if (direct.has(q)) continue;
+        const id = this.records.memberId(q);
+        if (id === undefined) continue;
+        const queue = pending.get(q.name);
+        if (queue) queue.push(id);
+        else pending.set(q.name, [id]);
+      }
+      for (const q of set.quantities) {
+        if (this.records.memberId(q) !== undefined) continue;
+        const id = pending.get(q.name)?.shift();
+        if (id !== undefined) ids.set(q, id);
+      }
+    }
+    return ids;
   }
 
   private remeasuredSets(view: MutablePropertyView): ReadonlyMap<number, readonly QuantityBaseRevision[]> | null {

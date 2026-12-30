@@ -19,7 +19,7 @@
   "workspaces": {
     ".": {
       "entry": [
-        "api/*.ts",
+        "api/**/*.ts",
         "scripts/dev-chat-api.ts"
       ]
     },

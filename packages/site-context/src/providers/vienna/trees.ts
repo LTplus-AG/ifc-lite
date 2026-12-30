@@ -28,7 +28,7 @@ export const VIENNA_TREES_DATASET: ContextDatasetDescriptor = {
   priority: 100, expectedWork: 1,
 };
 
-interface ViennaTreePoint {
+export interface ViennaTreePoint {
   id: string;
   kind: 'tree';
   geometry: { type: 'Point'; coordinates: [number, number] };
@@ -38,7 +38,7 @@ interface ViennaTreePoint {
   species: string | null;
 }
 
-interface ViennaTreeOptions {
+export interface ViennaTreeOptions {
   /** WGS84 longitude/latitude bounds, at most 0.014° east/west and 0.009° north/south. */
   bounds: ContextBounds;
   signal?: AbortSignal;

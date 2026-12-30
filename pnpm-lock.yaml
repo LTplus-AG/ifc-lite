@@ -3145,6 +3145,9 @@ importers:
       earcut:
         specifier: ^3.2.4
         version: 3.2.5
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.4
       fzstd:
         specifier: 0.1.1
         version: 0.1.1
@@ -3157,6 +3160,9 @@ importers:
       pbf:
         specifier: ^5.2.1
         version: 5.2.1
+      saxes:
+        specifier: ^5.0.1
+        version: 5.0.1
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8

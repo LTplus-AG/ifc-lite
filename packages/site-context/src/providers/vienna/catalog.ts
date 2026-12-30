@@ -5,17 +5,23 @@
 import type { ContextBounds, ContextDatasetDescriptor } from '../../catalog/types.js';
 import type { CityModelSource } from '../../city-model.js';
 import type { ContextSourceFrame } from '../../snapshot-types.js';
-import { inTriesteHeights } from './heights.js';
+import { inTriesteHeights, toTrieste } from './heights.js';
+import { VIENNA_DOWNLOADS } from './zip-transport.js';
 
 export const VIENNA_INDEX = 'https://data.wien.gv.at/daten/geo';
-const VIENNA_DOWNLOADS = 'https://www.wien.gv.at/ma41datenviewer/downloads/geodaten/';
 /** The city's map sheets 1:1000 in EPSG:31256. */
 export const VIENNA_NATIVE_BOUNDS: ContextBounds = [-11_500, 331_000, 18_500, 354_000];
 /** As the city publishes its models: heights above "Wiener Null", 156.68 m above the zero of the Trieste (Adriatic) heights. */
-const VIENNA_FRAME: ContextSourceFrame = {
+export const VIENNA_FRAME: ContextSourceFrame = {
   crs: 'EPSG:31256', verticalCrs: 'EPSG:8881', horizontalUnitToMetres: 1,
   verticalUnitToMetres: 1, axes: ['east', 'north', 'up'],
 };
+
+/** Convert EPSG:8881 to Austrian heights above the Trieste tide gauge (EPSG:5778). */
+export function viennaHeightToAdria(height: number): number {
+  if (!Number.isFinite(height)) throw new RangeError('Expected a finite Wiener Null height');
+  return toTrieste(height);
+}
 
 const credit = (datasetId: string): ContextDatasetDescriptor['attribution'] => [{
   datasetId, text: 'Datenquelle: Stadt Wien – data.wien.gv.at', licence: 'CC BY 4.0',
@@ -29,7 +35,7 @@ function dataset(
   geometry: string, folder: string, capability: string,
 ): ContextDatasetDescriptor {
   return {
-    providerId: 'stadt-wien', datasetId, adapterId, adapterRevision: '1',
+    providerId: 'stadt-wien', datasetId, adapterId, adapterRevision: '2',
     sourceRevision: 'ma41-geobasisdaten-live', release: null, layers: [layer],
     coverage: { bounds: [[16.18, 48.11, 16.59, 48.33]], confidence: 'hint' },
     status: 'degraded', health: 'unknown', requiredCapabilities: [capability, 'vienna-download-transport'],
@@ -51,7 +57,7 @@ export const VIENNA_BUILDINGS_DATASET = dataset(
 /** Answers browsers directly, so it needs no relay. Kept up to date by the city, but without roof shapes. */
 export const VIENNA_BLOCKS_DATASET: ContextDatasetDescriptor = {
   ...VIENNA_BUILDINGS_DATASET,
-  datasetId: 'wien-baukoerpermodell', adapterId: 'stadt-wien-bkm-v1',
+  datasetId: 'wien-baukoerpermodell', adapterId: 'stadt-wien-bkm-v1', adapterRevision: '1',
   status: 'supported', requiredCapabilities: [],
   attribution: credit('wien-baukoerpermodell'),
   endpoint: { urls: [VIENNA_INDEX], hosts: ['data.wien.gv.at'], credentialScope: null },
@@ -64,7 +70,7 @@ export const VIENNA_BLOCKS_TRIESTE_DATASET = inTriesteHeights(VIENNA_BLOCKS_DATA
 
 export const VIENNA_TERRAIN_DATASET = dataset(
   'terrain', 'wien-dgm-1m', 'stadt-wien-dgm-v1',
-  'Municipal 1 m bare-earth DGM', 'dgm_tif', 'height-grid',
+  'Municipal 1 m bare-earth DGM, sampled at 4 m', 'dgm_tif', 'height-grid',
 );
 
 export function viennaSource(entry: ContextDatasetDescriptor, provenance: CityModelSource['provenance']) {

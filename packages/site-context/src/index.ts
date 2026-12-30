@@ -147,7 +147,7 @@ export { loadHelsinkiTerrain, type HelsinkiBounds, type HelsinkiTerrainResult } 
 
 export { readDutchBagFootprints } from './providers/dutch-bag-footprints.js';
 export { loadHelsinkiVectors } from './providers/helsinki/street-vectors.js';
-export { readViennaTrees } from './providers/vienna/trees.js';
+export { VIENNA_TREES_DATASET, readViennaTrees, type ViennaTreeOptions, type ViennaTreePoint } from './providers/vienna/trees.js';
 export { readBerlinStreetscape } from './providers/berlin/streetscape.js';
 
 export { fetchFranceStreetscape } from './providers/france-streetscape.js';
@@ -158,5 +158,9 @@ export { loadDutchTerrain } from './providers/dutch-ahn.js';
 export { loadAustriaTerrain } from './providers/austria-bev.js';
 export { ENGLAND_TERRAIN_DATASET_ID, loadEnglandSurface } from './providers/england-surface.js';
 export { fetchViennaBlocks, type ViennaBlocksOptions } from './providers/vienna/blocks.js';
-export { VIENNA_BLOCKS_DATASET } from './providers/vienna/catalog.js';
+export { VIENNA_BLOCKS_DATASET, VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET, viennaHeightToAdria } from './providers/vienna/catalog.js';
 export type { ViennaHeights } from './providers/vienna/heights.js';
+export { fetchViennaBuildings, type ViennaBuildingsOptions } from './providers/vienna/buildings.js';
+export { fetchViennaTerrain, type ViennaTerrainOptions } from './providers/vienna/terrain.js';
+export type { ViennaAreaOptions, ViennaTransport } from './providers/vienna/tiles.js';
+export { createViennaSameOriginFetch, VIENNA_ZIP_RELAY_PATH } from './providers/vienna/zip-transport.js';

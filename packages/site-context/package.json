@@ -28,10 +28,12 @@
     "@ifc-lite/tiles3d": "workspace:^",
     "@mapbox/vector-tile": "^3.0.0",
     "earcut": "^3.2.4",
+    "fflate": "^0.8.3",
     "fzstd": "0.1.1",
     "geotiff": "^3.0.5",
     "hyparquet": "1.35.2",
-    "pbf": "^5.2.1"
+    "pbf": "^5.2.1",
+    "saxes": "^5.0.1"
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",

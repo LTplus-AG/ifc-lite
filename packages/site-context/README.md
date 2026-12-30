@@ -768,7 +768,7 @@ compares real buildings at three places in London with and without the surface.
 
 ## Vienna municipal context
 
-The catalogue lists the city's LoD2.1 buildings and terrain model. The package has no reader for them yet. The city's downloads send no CORS header, so a browser needs a relay for them.
+The [Vienna provider guide](../../docs/guide/site-context-vienna.md) documents `fetchViennaBuildings`, `fetchViennaTerrain`, `createViennaSameOriginFetch`, the native M34 and Wiener Null frame, tested survey controls, asset budgets and browser transport requirements. The city's archive downloads send no CORS header, so browser use requires a same-origin relay.
 
 `readViennaTrees({ bounds, signal, fetch })` reads the municipal [tree inventory](https://www.data.gv.at/katalog/dataset/c91a4635-8b7d-43fe-9b27-d95dec8392a7) for a WGS84 rectangle of at most 0.014° by 0.009°. That service answers browsers directly. A query is limited to 1,500 records, 4 MiB and ten seconds. When the city does not return every tree, the reader also asks for the inner half of the area, and reports the gap. Each point keeps its municipal ID, position and, if given, species. The points carry no elevation.
 

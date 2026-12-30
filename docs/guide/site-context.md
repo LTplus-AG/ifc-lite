@@ -61,7 +61,8 @@ and the model declares its height reference:
 
 All other places use the worldwide sources for both layers. Where detailed buildings stand on
 worldwide terrain, or the reverse, the two may not meet exactly. **Regional coverage** in
-the panel lists the same areas.
+the panel lists the same areas. The [Vienna municipal provider guide](site-context-vienna.md)
+documents the LoD2.1 and DGM archive adapters, Wiener Null placement and same-origin download transport.
 
 The Dutch terrain is measured ground, read from PDOK at 1 to 3 m spacing depending on the
 radius. AHN4 has no ground under buildings or on water. The viewer interpolates such gaps up

@@ -73,12 +73,13 @@ export function duplicateSourceStoreyId(store: IfcDataStore, sourceExpressId: nu
   // produce, including edited/deleted containment and aggregate ancestors.
   const view = editor?.getMutationView();
   const spatialContext = view?.hasPendingChanges() ? sourceSpatialContext(store, view, sourceExpressId, scope?.placing) : null;
-  // A room can know a storey without having its complete project chain. Its cached
-  // membership is only evidence while the source and its route to that storey survive.
-  const roomStorey = store.sharedFile && spatialContext && !spatialContext.removedParent && !view?.isDeleted(sourceExpressId)
-    ? store.spatialHierarchy?.elementToStorey.get(sourceExpressId) : undefined;
-  const storeyId = effectiveStoreyId(store, sourceExpressId, spatialContext)
-    ?? (roomStorey !== undefined && !view?.isDeleted(roomStorey) ? roomStorey : null);
+  let storeyId = effectiveStoreyId(store, sourceExpressId, spatialContext) ?? null;
+  // A room can know the storey without having its complete project chain. Consult
+  // that original assignment only while the source and its route are still live.
+  if (storeyId === null && store.sharedFile && spatialContext && !spatialContext.removedParent && !spatialContext.isDeleted(sourceExpressId)) {
+    const original = effectiveStoreyId(store, sourceExpressId);
+    if (original !== undefined && !spatialContext.isDeleted(original)) storeyId = original;
+  }
   scope?.storeys.set(sourceExpressId, storeyId);
   return storeyId;
 }

@@ -21,14 +21,14 @@
  */
 
 import { editOwnershipRefusal, expandAffectedSet } from '@ifc-lite/export';
-import { dropReplacedSourceAxes } from './wall-join-axis-cleanup.js';
+import { dropReplacedRoomAxes, dropReplacedSourceAxes } from './wall-join-axis-cleanup.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { toNativeLength } from './anchor.js';
-import { resolveAuthoringAnchor } from './resolve-relations.js';
+import { liveEntityType, resolveAuthoringAnchor } from './resolve-relations.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
-import { applyWallJoinToStore, rewriteWall, type JoinAnchor, type WallJoinApplyOptions, type WallJoinApplyResult } from './wall-join-apply.js';
+import { applyWallJoinToStore, rewriteWall, UnownedWallError, type JoinAnchor, type WallJoinApplyOptions, type WallJoinApplyResult } from './wall-join-apply.js';
 import { readWallJoinRels, readWallJoinTarget, type WallJoinRead, type WallJoinRel } from './wall-join-read.js';
 import { computeWallJoin, reshapeWallAxis, type PlanPoint, type WallJoinWall } from './wall-join.js';
 import { assertWallOpeningsFit } from './wall-opening-fit.js';
@@ -60,6 +60,9 @@ export interface WallJoinInStoreResult extends WallJoinApplyResult {
  * (its name and priorities carried over) and the wall that ran through then
  * still does, unless `options.priority` says otherwise. Nothing is written
  * when the join is refused.
+ *
+ * With `options.ownsRecord` the walls may be records of a shared room, which
+ * the editor has no STEP index for, and only the records it names are changed.
  */
 export function joinWallsInStore(
   editor: StoreEditor,
@@ -75,7 +78,7 @@ export function joinWallsInStore(
 function joinWalls(
   editor: StoreEditor, store: IfcDataStore, anchor: JoinAnchor, aId: number, bId: number, options: WallJoinApplyOptions,
 ): WallJoinInStoreResult {
-  const op = 'joinWallsInStore';
+  const op = 'joinWallsInStore', { ownsRecord } = options;
   const a = mustRead(store, editor, aId, anchor.lengthUnitScale ?? 1, op);
   const b = mustRead(store, editor, bId, anchor.lengthUnitScale ?? 1, op);
   if (a.parentPlacementId !== b.parentPlacementId) throw new Error(`${op}: walls #${aId} and #${bId} are not placed in the same frame`);
@@ -94,9 +97,18 @@ function joinWalls(
   const join = computeWallJoin(a.wall, b.wall, joinOptions);
   assertWallOpeningsFit(store, editor.getMutationView(), a, join.a.wall, anchor.lengthUnitScale ?? 1);
   assertWallOpeningsFit(store, editor.getMutationView(), b, join.b.wall, anchor.lengthUnitScale ?? 1);
-  for (const rel of existing) editor.removeEntity(rel.relId);
-  const applied = applyWallJoinToStore(editor, anchor, a, b, joinOptions);
-  dropReplacedSourceAxes(store, editor, [a.axisRepId, b.axisRepId]);
+  if (ownsRecord) for (const [wall, { connection }] of [[a, join.a], [b, join.b]] as const) {
+    // The wall a T ends on keeps its body, and its shape too when it has an Axis (`ensureAxis`).
+    const changed = connection !== 'ATPATH' ? [wall.productShapeId, wall.solidId] : wall.axisRepId === null ? [wall.productShapeId] : [];
+    if (!changed.every(ownsRecord)) throw new UnownedWallError(wall.wallId);
+  }
+  // A record of a rebuilt room is only in the view: the editor knows no such entity.
+  for (const { relId } of existing) if (!editor.removeEntity(relId) && ownsRecord) editor.getMutationView().deleteEntity(relId);
+  const applied = applyWallJoinToStore(editor, ownsRecord
+    ? { ...anchor, sharedType: (id) => liveEntityType(store, id, editor.getMutationView()) } : anchor, a, b, joinOptions);
+  const axes = [a.axisRepId, b.axisRepId];
+  if (ownsRecord && store.sharedFile) dropReplacedRoomAxes(store, editor, axes, ownsRecord);
+  else dropReplacedSourceAxes(store, editor, axes);
   return { ...applied, replacedRelIds: existing.map((rel) => rel.relId) };
 }
 

@@ -25,7 +25,7 @@
 
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { SpatialAnchor } from './anchor.js';
-import { relConnectsPathElementsAttributes } from './rel-connects-path.js';
+import { connectableType, relConnectsPathElementsAttributes, type RelConnectsAnchor } from './rel-connects-path.js';
 import { schemaRegistry } from './schema-attributes.js';
 import { emitWallAxisRepresentation, emitWallBodyProfile, wallJoinWallFromParams, type WallBuildResult, type WallInStoreParams } from './wall.js';
 import { computeWallJoin, type PlanPoint, type WallJoin, type WallJoinOptions, type WallJoinWall } from './wall-join.js';
@@ -63,9 +63,24 @@ export interface WallJoinApplyOptions extends WallJoinOptions {
   priorities?: { a?: readonly number[]; b?: readonly number[] };
   /** Name for the IfcRelConnectsPathElements. */
   Name?: string;
+  /**
+   * For a model rebuilt from a shared room: whether the join may change this
+   * record of a wall's shape (its product shape, solid or Axis). A join that
+   * has to change any other is refused with {@link UnownedWallError}.
+   */
+  ownsRecord?: (id: number) => boolean;
 }
 
-export type JoinAnchor = Pick<SpatialAnchor, 'ownerHistoryId' | 'axisContextId' | 'schema' | 'lengthUnitScale' | 'guidRandom'>;
+/** A join that would change a wall whose shape someone else owns. Nothing was written. */
+export class UnownedWallError extends Error {
+  constructor(readonly wallId: number) {
+    super(`joinWallsInStore: the shape of wall #${wallId} belongs to the shared file`);
+    this.name = 'UnownedWallError';
+  }
+}
+
+export type JoinAnchor = Pick<SpatialAnchor, 'ownerHistoryId' | 'axisContextId' | 'schema' | 'lengthUnitScale' | 'guidRandom'>
+  & Pick<RelConnectsAnchor, 'sharedType'>;
 
 /** The join target for a wall `addWallToStore` just built from `params`. */
 export function wallJoinTargetFromBuild(build: WallBuildResult, params: WallInStoreParams): WallJoinTarget {
@@ -98,9 +113,9 @@ export function applyWallJoinToStore(
   if (a.wallId === b.wallId) throw new Error(`${op}: a wall cannot join itself`);
   for (const target of [a, b]) {
     for (const id of [target.wallId, target.solidId, target.profileId, target.productShapeId]) {
-      if (!editor.hasEntity(id)) throw new Error(`${op}: #${id} of wall #${target.wallId} is not a live entity`);
+      if (!editor.hasEntity(id) && !connectableType(editor, id, anchor.sharedType)) throw new Error(`${op}: #${id} of wall #${target.wallId} is not a live entity`);
     }
-    if (editor.getEntityType(target.solidId)?.toUpperCase() !== 'IFCEXTRUDEDAREASOLID') {
+    if (connectableType(editor, target.solidId, anchor.sharedType)?.toUpperCase() !== 'IFCEXTRUDEDAREASOLID') {
       throw new Error(`${op}: wall #${target.wallId} body #${target.solidId} is not an IfcExtrudedAreaSolid`);
     }
   }

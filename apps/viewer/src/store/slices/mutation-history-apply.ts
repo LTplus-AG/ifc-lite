@@ -16,6 +16,7 @@ import {
 } from '@ifc-lite/mutations';
 import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
+import { toGlobalIdFromModels } from '../globalId.js';
 import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js';
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
@@ -241,7 +242,14 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
       restoreStashedEntityMesh(get, set, modelId, mutation.entityId);
       // Also un-hide — covers the (no-mesh) fallback path in removeEntity.
       const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
-      if (cross.toGlobalId && cross.showEntity) cross.showEntity(cross.toGlobalId(modelId, mutation.entityId));
+      if (cross.toGlobalId && cross.showEntity) {
+        const dataStore = authoredDataStore(get(), modelId);
+        const entity = dataStore && readEffectiveEntity(dataStore, mutation.entityId, view);
+        // A record that is never drawn (the Axis a join replaced) may have no published id, and asking for one throws.
+        // Its own deletion can still have hidden it, under the plain id (`completeEntityRemoval`).
+        const drawn = !entity || mayBeDrawn(entity);
+        cross.showEntity(drawn ? cross.toGlobalId(modelId, mutation.entityId) : toGlobalIdFromModels(get().models, modelId, mutation.entityId));
+      }
     }
   } else if (mutation.type === 'UPDATE_ENTITY_TYPE') {
     // `oldValue` is the class right before this retype: restore it when an

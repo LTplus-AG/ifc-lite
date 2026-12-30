@@ -10,12 +10,13 @@ import { resolve as translate } from '@/i18n/registry';
 import type { RoomEntityResolver } from './mutation-bridge';
 import { entityForPath, pathForEntity, registerEntityPath } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
+import { fitsBetweenEnds, PROP, ref, wallEnds, type RoomEntities as Entities, type WallEnds } from './room-hosted-ends';
 
-const PROP = 'bsi::ifc::prop::';
 const HOST = 'ifc-lite::wallHost';
 /** The elements that a joiner can place an opening in: their placement and body are shared too. */
 export const OPENING_HOST_CLASS = /^Ifc(Wall|Slab)(StandardCase|ElementedCase)?$/i;
-type Entities = ReturnType<CollabSession['doc']['getMap']>;
+/** Whether a room path is that of a record of the file without a GlobalId, and not of one drawn in the room. */
+export const isFileRecordPath = (path: string): boolean => path.slice(path.lastIndexOf('/') + 1).startsWith('ifc-lite-ref-');
 type Row = { get(key: string): unknown };
 export interface WallDependency {
   /** The path of the wall, or of the slab that has the opening. */
@@ -23,20 +24,18 @@ export interface WallDependency {
   placement: string;
   body: string;
   shape?: string;
+  /** In a wall: its body without the ends that a join changes, its two faces, and the path of the opening. */
+  sides?: { shape: string; faces: [number, number]; opening: string };
   product: string;
   name: string;
-}
-
-function ref(value: unknown): string | null {
-  const path = (value as Record<string, unknown> | null)?.['ifc-lite::entityPath'];
-  return typeof path === 'string' ? path : null;
 }
 
 // Capture the body itself, not only the path to its root. A change to
 // IfcExtrudedAreaSolid.Depth can leave every path intact. Encode values
 // iteratively, in a stable order, and store the comparison once per product.
-// Contexts and the host's placement are outside the shape.
-function bodySnapshot(entities: Entities, body: string, observed?: Set<string>): string | null {
+// Contexts and the host's placement are outside the shape. `without` leaves
+// out references to these records: one in a list as if it were not there.
+function bodySnapshot(entities: Entities, body: string, observed?: Set<string>, without?: ReadonlySet<string>): string | null {
   const pending = new Set([body]), tokens: string[] = [];
   let remaining = 131_072, work = 32_768;
   for (const path of pending) {
@@ -46,7 +45,9 @@ function bodySnapshot(entities: Entities, body: string, observed?: Set<string>):
     if (!row) return null;
     const values = Object.entries(row.attributes)
       .filter(([key]) => key.startsWith(PROP) && key !== PROP + 'ContextOfItems')
-      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([key, value]) => [key, !without ? value : Array.isArray(value) ? value.filter(item => !without.has(ref(item) ?? ''))
+        : without.has(ref(value) ?? '') ? 'replaced' : value]);
     const stack: unknown[] = [[path, row.ifcClass, values]];
     while (stack.length) {
       if (--work < 0) return null;
@@ -73,8 +74,8 @@ function bodySnapshot(entities: Entities, body: string, observed?: Set<string>):
 
 export function hostedRecordMeta(host: WallDependency | undefined, path: string) {
   if (!host) return {};
-  const { shape, ...link } = host;
-  return { [HOST]: path === host.product ? { ...link, shape } : link };
+  const { shape, sides, ...link } = host;
+  return { [HOST]: path === host.product ? { ...link, shape, ...(sides ? { sides } : {}) } : link };
 }
 
 /** The graph is one edit. Tag its private rows, never the wall or any
@@ -97,7 +98,25 @@ export function wallDependency(
   const name = attributes[primary]?.[PROP + 'Name'];
   const shape = bodySnapshot(entities, body);
   if (!shape) throw new Error('The body of this wall or slab is incomplete or too large to check for changes.');
-  return { wall, placement, body, shape, product, name: typeof name === 'string' && name ? name : product };
+  const opening = ref(attributes[index][PROP + 'RelatedOpeningElement']);
+  const ends = opening && /^IfcWall/i.test(host.ifcClass) ? wallEnds(entities, body) : null;
+  const between = ends && bodySnapshot(entities, body, undefined, ends.replaced);
+  return {
+    wall, placement, body, shape, product, name: typeof name === 'string' && name ? name : product,
+    ...(opening && ends && between ? { sides: { shape: between, faces: [ends.across[0], ends.across[1]], opening } } : {}),
+  };
+}
+
+/** Whether only the ends of the wall changed, as by a join, and the opening is still between them. */
+function betweenEnds(entities: Entities, held: WallDependency, observed: Set<string>, bodies: Map<string, { ends: WallEnds; shape: string | null } | null>): boolean {
+  const { sides, body } = held;
+  if (!sides || !Array.isArray(sides.faces) || sides.faces.length !== 2) return false;
+  let wall = bodies.get(body);
+  if (wall === undefined) {
+    const ends = wallEnds(entities, body, observed);
+    bodies.set(body, wall = ends && { ends, shape: bodySnapshot(entities, body, undefined, ends.replaced) });
+  }
+  return !!wall && wall.shape === sides.shape && fitsBetweenEnds(entities, wall.ends, sides.faces, sides.opening, held.placement, observed);
 }
 
 function dependency(row: unknown): WallDependency | undefined {
@@ -167,12 +186,14 @@ export class RoomHosts {
     const before = this.held, held = new Map<string, WallDependency>();
     this.observed.clear();
     const snapshots = new Map<string, string | null>(), checked = new Map<string, boolean>();
+    const walls = new Map<string, { ends: WallEnds; shape: string | null } | null>();
     for (const [path, host] of this.records) {
       let valid = checked.get(host.product);
       if (valid === undefined) {
         const product = this.records.get(host.product);
         if (!snapshots.has(host.body)) snapshots.set(host.body, bodySnapshot(this.entities, host.body, this.observed));
-        valid = !!product?.shape && product.shape === snapshots.get(host.body) && usable(this.entities, host);
+        valid = !!product?.shape && usable(this.entities, host)
+          && (product.shape === snapshots.get(host.body) || betweenEnds(this.entities, product, this.observed, walls));
         checked.set(host.product, valid);
       }
       if (!valid) held.set(path, host);

@@ -283,17 +283,11 @@ pub(super) fn type_parts(
     decoder: &mut EntityDecoder,
 ) -> Vec<ProducedMesh> {
     let styles = ctx.geometry_style_index;
-    let (color, style) = if styles.is_empty() {
-        fallback
-    } else {
-        representation_map_style_source(map, &|item| styles.contains_key(&item), decoder)
-            .and_then(|source| {
-                styles
-                    .get(&source)
-                    .map(|style| (style.color, StyleSource::Style(source)))
-            })
-            .unwrap_or(fallback)
-    };
+    // Geometry can reject a mapped item before reading its source. Even with no
+    // styles, the bounded walk must account for refused nested records (#15820).
+    let (color, style) = representation_map_style_source(map, &|item| styles.contains_key(&item), decoder)
+        .and_then(|source| styles.get(&source).map(|style| (style.color, StyleSource::Style(source))))
+        .unwrap_or(fallback);
     let mut out = Vec::new();
     for (mesh, uvs, texture) in parts {
         if mesh.is_empty() {

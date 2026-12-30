@@ -300,6 +300,36 @@ fn opening_filter_modes_and_skip_voids_handle_absent_and_present_fillings() {
         filtered_opaque.meshes.iter().all(|m| m.express_id != 120),
         "IgnoreOpaque must suppress the opaque window"
     );
+    // #15820: remove just the host relation for #50. Keep its styled filling
+    // and cut #70 and #100 normally so this reference does not use IgnoreOpaque.
+    let void_50 = with_styled_opaque
+        .lines()
+        .find(|line| line.contains("IFCRELVOIDSELEMENT") && line.ends_with(",#30,#50);"))
+        .expect("fixture must relate wall #30 to opening #50");
+    let without_void_50 = with_styled_opaque.replacen(void_50, "", 1);
+    let reference = process(
+        without_void_50.as_bytes(),
+        &ProcessingRequest::full_pass(),
+        &mut (),
+    );
+    let unfiltered = process(
+        with_styled_opaque.as_bytes(),
+        &ProcessingRequest::full_pass(),
+        &mut (),
+    );
+    let expected = mesh_for(&reference, 30);
+    let all_cuts = mesh_for(&unfiltered, 30);
+    let actual = mesh_for(&filtered_opaque, 30);
+    assert_ne!(
+        (&all_cuts.positions, &all_cuts.indices),
+        (&expected.positions, &expected.indices),
+        "cutting opening #50 must change the wall geometry"
+    );
+    assert_eq!(
+        (&actual.positions, &actual.indices),
+        (&expected.positions, &expected.indices),
+        "IgnoreOpaque must omit only the filled opening #50"
+    );
     assert_ne!(
         mesh_for(&filtered_opaque, 30).positions,
         mesh_for(&gross_skip_voids, 30).positions,
@@ -663,4 +693,37 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         vec![40],
         "unindexed cache hit on earlier clean #40 must reconcile against later malformed #40"
     );
+}
+
+#[test]
+fn unstyled_type_map_preserves_nested_strict_real_refusal() {
+    // #15820 r5095551643: #203 renders the fixture's wall representation.
+    // Geometry drops #204 at its missing MappingTarget before reading #208.
+    // The type's style walk follows MappingSource regardless of the target,
+    // reaching #212 through #209 even with no IfcStyledItem in the file.
+    let finite = append_data(
+        &plain_wall_ifc(),
+        "#200=IFCWALLTYPE('2n5ASfQfT84eP9h$zLLJ4A',$,'Mapped wall',$,$,$,(#201),$,$,.NOTDEFINED.);\n\
+         #201=IFCREPRESENTATIONMAP(#5,#202);\n\
+         #202=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#203,#204));\n\
+         #203=IFCMAPPEDITEM(#205,#206);\n\
+         #204=IFCMAPPEDITEM(#207,#999);\n\
+         #205=IFCREPRESENTATIONMAP(#5,#27);\n\
+         #206=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);\n\
+         #207=IFCREPRESENTATIONMAP(#5,#208);\n\
+         #208=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#209));\n\
+         #209=IFCMAPPEDITEM(#210,#206);\n\
+         #210=IFCREPRESENTATIONMAP(#5,#211);\n\
+         #211=IFCSHAPEREPRESENTATION(#7,'Body','SweptSolid',(#212));\n\
+         #212=IFCEXTRUDEDAREASOLID(#23,#25,#4,1.E0);",
+    );
+    let malformed = finite.replace("1.E0);", "1.E400);");
+    let detached = malformed.replace("(#203,#204)", "(#203)");
+    for (source, expected) in [(&finite, 0), (&detached, 0), (&malformed, 1)] {
+        let result = process(source.as_bytes(), &ProcessingRequest::full_pass(), &mut ());
+        let mesh = mesh_for(&result, 200);
+        assert_eq!(mesh.geometry_class, 1);
+        assert!(!mesh.indices.is_empty(), "valid sibling must still render");
+        assert_eq!(result.stats.refused_input_elements, expected);
+    }
 }

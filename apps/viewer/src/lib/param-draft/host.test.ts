@@ -55,9 +55,9 @@ it('ifcx-param#95 a worker trap terminates its worker and does not stamp a later
   broken.reply({ id: broken.sent[0].id, error: 'trap' });
   await assert.rejects(first, /trap/);
   const retry = host.canonical!({}, file);
-  next.reply({ id: next.sent[0].id, ask: 'canonical', answer: { status: 'ok', json: '{}' }, evaluator: 'ifcx-param@0.5.0' });
+  next.reply({ id: next.sent[0].id, ask: 'canonical', answer: { status: 'ok', json: '{}' }, evaluator: 'ifcx-param@0.6.0' });
   assert.deepEqual(await retry, { status: 'ok', json: '{}' });
-  assert.equal(host.id, 'ifcx-param@0.5.0');
+  assert.equal(host.id, 'ifcx-param@0.6.0');
   host.dispose();
   assert.deepEqual([broken.stops(), next.stops()], [1, 1]);
 });
@@ -84,7 +84,7 @@ for (const reply of ['result', 'error'] as const) {
     const actions = createDraftActions(f.source, () => createDraftHost(shared, () => w.transport));
     t.after(actions.dispose);
     w.transport.postMessage = ({ id }) => {
-      w.reply({ id, ask: 'values', evaluator: 'ifcx-param@0.5.0',
+      w.reply({ id, ask: 'values', evaluator: 'ifcx-param@0.6.0',
         answer: { status: 'ok', sourceHash: 'unused', derived: {}, properties: {} } });
     };
     const pending = actions.changeDraft('m', [{ op: 'set_inputs', path: 'cabinet', inputs: { width: 0.9 } }]);

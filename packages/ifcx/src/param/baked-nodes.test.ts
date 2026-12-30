@@ -36,6 +36,7 @@ function sample({ body = bake(triangle()), embed = true, n = 4 } = {}) {
   const derived = {
     language: 'ifcx-param/1.0', evaluator: 'fixture@1.0.0', sourceHash: sha('source'), inputsHash,
     dependencies: { definition: pin.digest, uses: {}, packages: {} }, outputDigest: { Body: digestOf(body) },
+    bakeProfileDigest: sha('{"bakeProfile":{"representations":["Body"]},"v":"ifcx-param-profile/1"}'),
   };
   const type: IfcxNode = {
     path: 'type', attributes: { 'bsi::ifc::class': { code: 'IfcValve' }, 'ifcxparam::ref': pin, [input]: n },
@@ -218,10 +219,10 @@ it('ifcx-param#34 a child that fails verification is counted once', () => {
   assert.deepEqual(codes(5), [['valve', 'outputDigest'], ['shared', 'outputDigest'], ['last', 'limitMesh']]);
 });
 
-it('ifcx-param#34 a mismatch is reported although another check cannot finish', async () => {
+it('ifcx-param#34 a mismatch is reported first, before a missing node', async () => {
   const { nodes, body } = sample();
   nodes[3].inherits = { ...nodes[3].inherits, material: 'missing' };
-  assert.deepEqual(await report([nodes]), [['valve', 'unverified', 'unverified']]);
+  assert.deepEqual(await report([nodes]), [['valve', 'invalid', 'inheritsMissing']]);
   body.attributes['usd::usdgeom::mesh'] = triangle(1.5);
   assert.deepEqual(await report([nodes]), [['valve', 'invalid', 'outputDigest']]);
 });

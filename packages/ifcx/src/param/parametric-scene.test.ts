@@ -262,7 +262,7 @@ it('ifcx-param#95 a missing type remains missing in the retained scene', async (
     nodes.delete('type');
     nodes.get('first')!.attributes!['ifcxparam::ref'] = pin;
   });
-  assert.equal(scene.occurrence(id('first'))?.fault?.code, 'invalidTypeEdge');
+  assert.equal(scene.occurrence(id('first'))?.fault?.code, 'inheritsMissing');
 });
 
 it('ifcx-param#95 retaining a wide occurrence does not pass its children as function arguments', async () => {
@@ -314,4 +314,17 @@ it('ifcx-param#95 says before any change that a child the file does not mark as 
   const asked = recorder();
   const result = await scene.evaluate(id('first'), { width: 3 }, asked.evaluator);
   assert.deepEqual([result.status, 'code' in result && result.code, asked.requests.length], ['failed', 'authoredChild', 0]);
+});
+
+it('ifcx-param#95 previews with Body by default and refuses a mismatched evaluator profile', async () => {
+  const { scene, id } = await open(nodes => {
+    nodes.get('project')!.attributes!['ifcxparam::bakeProfile'] = { representations: ['Clearance'] };
+  });
+  const asked = recorder({
+    status: 'ok', sourceHash: digest('changed'), bakeProfileDigest: digest('wrong profile'), records: {},
+    meshes: [{ name: 'Body', positions: new Float64Array(9), indices: new Uint32Array([0, 1, 2]) }],
+  });
+  const result = await scene.evaluate(id('first'), { width: 3 }, asked.evaluator);
+  assert.deepEqual(asked.requests[0].profile, ['Body']);
+  assert.deepEqual([result.status, 'code' in result && result.code], ['failed', 'profile']);
 });

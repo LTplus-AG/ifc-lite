@@ -8,6 +8,8 @@
 
 use crate::csg::ClippingProcessor;
 use crate::program::openings::execute::Execution;
+use crate::router::voids::admission::{aabb_engulfs, ENGULF_TOLERANCE};
+use crate::router::voids::covered_host::box_covers_original;
 use crate::router::voids::strategy::inner::HostPose;
 use crate::router::voids::CutterKind;
 use crate::{Mesh, Point3};
@@ -56,6 +58,27 @@ impl ExactState {
     /// then the host counts as it was before (#15126).
     fn triangles_before(&self, host: &Mesh) -> usize {
         if self.host_mutated { host.triangle_count() } else { self.unsplit_triangles }
+    }
+
+    /// A successful union skips the individual coverage checks in cut_one.
+    /// A finer retry against the welded wall can then retain a strip beyond
+    /// the authored face (#14988). Only a contributing box that independently
+    /// covers the original host proves the remainder empty. A cluster's bounds
+    /// or the bounds of a notched cutter cannot prove that.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn union_covers_host(&self, openings: &[&CutterKind], context: CutContext<'_>) -> bool {
+        self.host_mutated && openings.iter().zip(&self.consumed).any(|(opening, &used)| {
+            if !used { return false; }
+            let Some(mesh) = opening.cutter().mesh() else { return false; };
+            let (lo, hi) = mesh.bounds();
+            aabb_engulfs(
+                lo.cast::<f64>().into(),
+                hi.cast::<f64>().into(),
+                context.wall_min.into(),
+                context.wall_max.into(),
+                ENGULF_TOLERANCE,
+            ) && box_covers_original(context.original_host, mesh, (lo, hi))
+        })
     }
 
     /// The coaxial footprint-union prepass over the whole opening set, which
@@ -126,6 +149,9 @@ impl<'a> ExactTail<'a> {
         // openings so the batch + sequential loops skip them; a cluster that fails
         // any guard is left unconsumed for the exact path (never worse than exact).
         state.coaxial_union(execution, host, all_openings, clipper);
+        if state.union_covers_host(all_openings, context) {
+            return (Mesh::default(), true);
+        }
         state.plan_groups(execution, host, all_openings, wall_min, wall_max);
         for (opening_idx, opening) in all_openings.iter().enumerate() {
             if state.consumed[opening_idx] {

@@ -302,6 +302,73 @@ impl Mesh {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Watertight);
     }
 
+    /// As for ordinary watertight cleanup, but do not erase an entire
+    /// closed shell whose faces are all below the cutoff (#14988).
+    pub(crate) fn clean_source_watertight(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SourceWatertight);
+    }
+
+    /// A shell with no surviving triangles leaves no open edges for the
+    /// usual repair to detect. Keep its faces without bypassing repair of
+    /// ordinary slivers in other shells of the same product.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn keep_subgrid_shells(&self, stay: &mut [bool], slivers: &mut Vec<u32>) {
+        if !crate::exact_topology::strict_closed_mesh(self) {
+            return;
+        }
+        let Some(mut sets) = self.closed_face_components() else {
+            stay.fill(true);
+            slivers.clear();
+            return;
+        };
+        let mut survives = vec![false; stay.len()];
+        for (i, &keep) in (0_u32..).zip(stay.iter()) {
+            if keep {
+                survives[sets.find(i) as usize] = true;
+            }
+        }
+        slivers.retain(|&i| {
+            let drop_face = survives[sets.find(i) as usize];
+            stay[i as usize] = !drop_face;
+            drop_face
+        });
+    }
+
+    /// Group the faces of an already strictly closed mesh by shared edges.
+    /// A shared corner alone does not join two solids.
+    #[inline(never)]
+    pub(crate) fn closed_face_components(&self) -> Option<crate::union_find::UnionFind> {
+        use crate::mesh_check::bits_zero_folded;
+        use crate::union_find::UnionFind;
+        use rustc_hash::FxHashMap;
+
+        let (faces, _) = self.indices.as_chunks::<3>();
+        if faces.len() > (u32::MAX as usize) / 3 {
+            return None;
+        }
+        let mut vids: FxHashMap<[u32; 3], u32> = FxHashMap::default();
+        let mut vid_of = |i: u32| -> u32 {
+            let start = i as usize * 3;
+            let key = bits_zero_folded([0, 1, 2].map(|k| self.positions[start + k]))
+                .map(|v| v as u32);
+            let next = vids.len() as u32;
+            *vids.entry(key).or_insert(next)
+        };
+        let mut sets = UnionFind::new(faces.len());
+        let mut open: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+        for (i, face) in (0_u32..).zip(faces) {
+            let [a, b, c] = face.map(&mut vid_of);
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                if let Some(other) = open.remove(&(to, from)) {
+                    sets.union(i, other);
+                } else {
+                    open.insert((from, to), i);
+                }
+            }
+        }
+        Some(sets)
+    }
+
     /// [`clean_degenerate_watertight`](Self::clean_degenerate_watertight), but
     /// every sliver goes. The steps of a cut use it: they judge a candidate by
     /// the hole its cleanup leaves and then take another way. A sliver that

@@ -76,7 +76,7 @@ impl Plan {
         let spelled = valid_splits(edges.table(false), stay, spelled);
         let mut first = Vec::new();
         let mut links = Vec::new();
-        if repair == Repair::Watertight && (spelled.edges != 0 || folded.edges != 0) {
+        if matches!(repair, Repair::Watertight | Repair::SourceWatertight) && (spelled.edges != 0 || folded.edges != 0) {
             let table = edges.table(true);
             // Only a sliver corner can be the apex of a proposed split.
             first.resize(table.ends.len() * 2, usize::MAX);

@@ -29,7 +29,7 @@ mod plan;
 const MAX_REPEAT_PASSES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Repair { None, Split, Watertight, ExactIndexed }
+pub(super) enum Repair { None, Split, Watertight, SourceWatertight, ExactIndexed }
 
 impl Mesh {
     /// Index-only source cleanup, retaining exact collinear boundary subdivisions
@@ -73,6 +73,7 @@ impl Mesh {
         for &k in slivers.iter().chain(&gone) {
             stay[k as usize] = false;
         }
+        if repair == Repair::SourceWatertight && !slivers.is_empty() { self.keep_subgrid_shells(&mut stay, &mut slivers); }
         let (kept, new_restored) = if repair == Repair::None || slivers.is_empty() {
             let restored_set = self.restored_index_set();
             let mut new_restored = Vec::new();
@@ -111,7 +112,7 @@ impl Mesh {
         loop {
             let (positions, normals) = (self.positions.len(), self.normals.len());
             let tris = split_across_dropped_slivers(self, &mut edges, &stay, &slivers, h_eps, repair, MAX_REPEAT_PASSES);
-            if repair != Repair::Watertight {
+            if !matches!(repair, Repair::Watertight | Repair::SourceWatertight) {
                 return tris;
             }
             let opened = opened::opened_edges(self, edges.folded(), &tris, &slivers, h_eps);

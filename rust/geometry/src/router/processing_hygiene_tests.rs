@@ -401,3 +401,67 @@ fn issue_7292_per_item_opening_omits_cleaned_zero_triangle_items() {
         }
     }
 }
+
+#[test]
+fn watertight_keeps_the_rim_of_a_thin_plate_beside_a_cube_14988() {
+    use crate::exact_topology::strict_closed_mesh;
+    use crate::kernel::{arrangement::box_mesh, mesh_bridge::tris_to_mesh};
+
+    for width in [1.0, 8e-6] {
+        let mut mesh = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+        mesh.merge(&tris_to_mesh(&box_mesh([2.0, 0.0, 0.0], [3.0, width, 4e-6])));
+        assert!(strict_closed_mesh(&mesh));
+        let mut plain = mesh.clone();
+        plain.clean_degenerate_watertight();
+        assert!(strict_closed_mesh(&plain));
+        if width == 1.0 {
+            // The broad caps need their rim, so watertight repair puts it
+            // back. Index-only cleanup shows the open edges it would leave.
+            assert_eq!(plain.triangle_count(), 24, "the broad caps still need their rim");
+            plain.clean_degenerate();
+            assert!(!strict_closed_mesh(&plain));
+        } else {
+            // At 8 µm even the caps are sub-grid. Dropping the entire
+            // separate strip opens no edges for watertight repair to see.
+            assert_eq!(plain.triangle_count(), 12, "only the cube remains");
+        }
+        assert!(plain.triangle_count() < 24, "ordinary cleanup drops the rim");
+
+        SourceHygiene::Watertight.apply(&mut mesh);
+        assert!(strict_closed_mesh(&mesh));
+        assert_eq!(mesh.triangle_count(), 24, "both six-sided solids must survive");
+    }
+}
+
+#[test]
+fn watertight_repairs_a_cap_even_beside_a_wholly_subgrid_strip_14988() {
+    use crate::exact_topology::strict_closed_mesh;
+    use crate::kernel::{arrangement::box_mesh, mesh_bridge::tris_to_mesh};
+
+    // The cap apex is just off the long edge. Both ears have positive area
+    // and pair exactly, but each should split the neighbouring cap triangle.
+    let prism = collinear_cap_prism(-2.0_f32.powi(-20), false);
+    assert!(strict_closed_mesh(&prism));
+    let mut repaired = prism.clone();
+    repaired.clean_degenerate_watertight();
+    assert!(!repaired.needs_degenerate_cleanup());
+    assert_eq!(repaired.triangle_count(), prism.triangle_count());
+    assert_ne!(repaired.indices, prism.indices);
+
+    let strip = tris_to_mesh(&box_mesh([2.0, 0.0, 0.0], [3.0, 8e-6, 4e-6]));
+    for beside_strip in [false, true] {
+        let mut source = prism.clone();
+        let mut expected = repaired.clone();
+        if beside_strip {
+            source.merge(&strip);
+            expected.merge(&strip);
+        }
+        assert!(strict_closed_mesh(&source));
+        SourceHygiene::Watertight.apply(&mut source);
+        assert!(strict_closed_mesh(&source));
+        assert_eq!(source.triangle_count(), if beside_strip { 24 } else { 12 });
+        assert_eq!(source.indices, expected.indices);
+        assert_eq!(array_bits(&source.positions), array_bits(&expected.positions));
+        assert_eq!(array_bits(&source.normals), array_bits(&expected.normals));
+    }
+}

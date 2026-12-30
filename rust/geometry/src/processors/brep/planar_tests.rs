@@ -254,3 +254,58 @@ fn same_sense_false_planar_faces_keep_the_loop_winding() {
     let flipped = cube_signed_volume(&[1, 3, 5]);
     assert!((flipped - 1.0).abs() < 1e-6, "signed volume {flipped}, want +1");
 }
+
+/// A ring keeps its fan from vertex 0, a mid-edge flat ear included, unless a
+/// flat ear has a near-end corner (#14343) — both axis-aligned and tilted.
+#[test]
+fn issue_14343_only_a_near_end_corner_moves_the_fan_start() {
+    use super::super::helpers::FaceData;
+    use crate::Point3;
+    let tilted = nalgebra::Rotation3::from_euler_angles(0.3, 0.5, 0.7);
+    let round9 = |p: Point3<f64>| Point3::new((p.x * 1e9).round() / 1e9, (p.y * 1e9).round() / 1e9, (p.z * 1e9).round() / 1e9);
+    for (y, want) in [
+        (20.0, [0, 1, 2, 0, 2, 3, 0, 3, 4]),
+        (0.0, [0, 1, 2, 0, 2, 3, 0, 3, 4]),
+        (0.0007, [1, 2, 3, 1, 3, 4, 1, 4, 0]),
+    ] {
+        let ring = [(3800.0, 0.0), (3800.0, y), (3800.0, 45.0), (0.0, 45.0), (0.0, 0.0)];
+        for outer_points in [
+            ring.map(|(x, y)| Point3::new(x, y, 145.0)).to_vec(),
+            ring.map(|(x, y)| round9(tilted * Point3::new(x, y, 145.0))).to_vec(),
+        ] {
+            let face = FaceData { outer_points, hole_points: Vec::new() };
+            assert_eq!(FacetedBrepProcessor::triangulate_face(&face, (0., 0., 0.)).indices, want, "y {y}");
+            let tri = || FaceData {
+                outer_points: vec![Point3::origin(), Point3::new(1., 0., 0.), Point3::new(0., 1., 0.)],
+                hole_points: Vec::new(),
+            };
+            let batch = FacetedBrepProcessor::triangulate_faces(&[tri(), face, tri()], (0., 0., 0.));
+            assert!(!batch.refused && batch.positions.len() == 11 * 3);
+            assert_eq!((&batch.indices[..3], &batch.indices[3..12], &batch.indices[12..]), (&[0, 1, 2][..], &want.map(|i| i + 3)[..], &[8, 9, 10][..]));
+        }
+    }
+}
+
+/// Sub-1e-10 reflex turns pass `is_convex_3d`: rerooting rejects any root with
+/// a flipped or non-finite ear and falls back to root 0 when none qualifies (#14343).
+#[test]
+fn issue_14343_reroot_never_flips_ear_on_near_convex_ring() {
+    use super::super::helpers::FaceData;
+    use crate::Point3;
+    let ce = [(0., 0.), (5e-5, -1e-9), (1., 0.), (1., 1.), (3e-6, 1.00003), (1.5e-6, 1.), (0., 1.000018)];
+    let pts: Vec<_> = ce.into_iter().map(|(x, y)| Point3::new(x, y, 0.)).collect();
+    let res = FacetedBrepProcessor::triangulate_face(&FaceData { outer_points: pts.clone(), hole_points: Vec::new() }, (0., 0., 0.));
+    assert_eq!(res.indices, [5, 6, 0, 5, 0, 1, 5, 1, 2, 5, 2, 3, 5, 3, 4]);
+    for t in res.indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| pts[i as usize]);
+        assert!((b - a).cross(&(c - a)).z > 0.0, "flipped ear {t:?}");
+    }
+    for ring in [
+        [(0., 0.), (1e-5, 0.), (1., 0.), (2., 0.), (3., 0.)],
+        [(0., 0.), (5e-5, 0.), (1., 0.), (1., 1.), (f64::NAN, 1.)],
+    ] {
+        let outer_points = ring.into_iter().map(|(x, y)| Point3::new(x, y, 0.)).collect();
+        let fb = FacetedBrepProcessor::triangulate_face(&FaceData { outer_points, hole_points: Vec::new() }, (0., 0., 0.));
+        assert_eq!(fb.indices, [0, 1, 2, 0, 2, 3, 0, 3, 4]);
+    }
+}

@@ -183,7 +183,7 @@ impl Execution {
         let wall = (Point3::from(host.half.map(|h| -h)), Point3::from(host.half));
         for (lo, hi, axis) in authored {
             let k = *axis;
-            if host.r[(2, k)].abs() > 0.2 || lo[k] <= -host.half[k] || hi[k] >= host.half[k] {
+            if host.r[(2, k)].abs() > 0.2 || lo[k] <= -host.half[k] + 1.0e-9 || hi[k] >= host.half[k] - 1.0e-9 {
                 return false;
             }
             let mut dir = Vector3::zeros();

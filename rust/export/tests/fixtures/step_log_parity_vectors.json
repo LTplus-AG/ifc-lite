@@ -4456,6 +4456,7 @@
     "#45=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#19),#44);",
     "#46=IFCPROPERTYSET('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Pset_SharedAtom',$,(#43));",
     "#47=IFCRELDEFINESBYPROPERTIES('1aB2c3D4e5F6g7H8i9J0kL',#5,$,$,(#18),#46);",
+    "#48=IFCQUANTITYCOUNT('Count',$,$,3.,$);",
     "#49=IFCQUANTITYWEIGHT('Weight',$,$,1.5E-3,$);",
     "#50=IFCQUANTITYTIME('Time',$,$,60.,$);",
     "#51=IFCPHYSICALCOMPLEXQUANTITY('Complex',$,(#48),'X',$,$);",

@@ -95,6 +95,30 @@ test('the token field also serves the 3D World, only when asked to', async () =>
   assert.deepEqual([kept(), cesiumIonToken, cesiumDataSource], [null, '', 'osm-buildings'], 'clearing the box must forget the token and what needs it');
 });
 
+test('a one-off upload token never overwrites a saved read-only token on blur or upload', async () => {
+  const model = { ...fixtureModel('one-off.ifc'), ifcDataStore: await parseFixtureModel(), schemaVersion: 'IFC4' as const };
+  useViewerStore.setState({ ...fixtureModels(model), cesiumIonToken: 'saved-read-token', cesiumDataSource: 'osm-buildings',
+    mutationViews: new Map(), georefMutations: new Map(), scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null });
+  localStorage.setItem('ifc-lite:cesium-ion-token', 'saved-read-token');
+  const used: string[] = [];
+  render(<CesiumIonExportDialog surface="ribbon" upload={async ({ token }) => { used.push(token); return { assetId: 99, status: 'COMPLETE' }; }} />);
+  click(button('Upload to Cesium ion'));
+  const field = () => document.querySelector<HTMLInputElement>('#ion-token')!;
+  const keep = () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  assert.deepEqual([field().value, keep().checked], ['saved-read-token', true]);
+  type(field(), 'one-off-write-token');
+  field().dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+  assert.deepEqual([keep().checked, localStorage.getItem('ifc-lite:cesium-ion-token'), useViewerStore.getState().cesiumIonToken],
+    [false, 'saved-read-token', 'saved-read-token'], 'blur must never persist a changed token');
+  click(button('Upload'));
+  await waitFor(() => used.length === 1, 'upload ran with temporary token');
+  assert.deepEqual([used, localStorage.getItem('ifc-lite:cesium-ion-token'), useViewerStore.getState().cesiumIonToken],
+    [['one-off-write-token'], 'saved-read-token', 'saved-read-token']);
+  click(button('Close'));
+  click(button('Upload to Cesium ion'));
+  assert.deepEqual([field().value, keep().checked], ['saved-read-token', true]);
+});
+
 test('ion refuses image-bearing IFC before creating a remote asset (#6587)', async () => {
   const model = { ...fixtureModel('textured.ifc'), ifcDataStore: await parseFixtureModel(), schemaVersion: 'IFC4' as const };
   useViewerStore.setState({ ...fixtureModels(model), mutationViews: new Map(), georefMutations: new Map(),

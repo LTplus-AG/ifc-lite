@@ -25,6 +25,9 @@ export interface OpenTerrainHost {
 const readPublicTile: NonNullable<OpenTerrainHost['readTile']> = (zoom, x, y, signal) =>
   readTerrainTile(zoom, x, y, { decodeTile: decodeTerrainTile, signal });
 
+const modulo = (value: number, size: number) => (value % size + size) % size;
+type SourceCoord = { key: string; column: number; row: number };
+
 /**
  * Worldwide terrain from the Site panel's own source, streamed by level of detail. Heights are above
  * the WGS84 ellipsoid, as Cesium's terrain sources have them, so readers of the globe need no case for it.
@@ -40,23 +43,24 @@ export function createOpenTerrain(C: typeof import('cesium'), host: OpenTerrainH
     const zoom = Math.max(0, level - LEVELS_PER_TILE), shift = level - zoom;
     return { zoom, shift, column: x >> shift, row: y >> shift };
   };
+  /** Source tiles needed for one globe tile, including border neighbours so shared edges match. */
+  const sourcesFor = (x: number, y: number, level: number) => {
+    const { zoom, shift, column, row } = sourceOf(x, y, level);
+    const side = 2 ** zoom, perSource = 2 ** shift, localX = x - column * perSource, localY = y - row * perSource;
+    const cols = [...new Set([column, ...(localX === 0 ? [modulo(column - 1, side)] : []), ...(localX === perSource - 1 ? [modulo(column + 1, side)] : [])])];
+    const rows = [row, ...(localY === 0 && row > 0 ? [row - 1] : []), ...(localY === perSource - 1 && row + 1 < side ? [row + 1] : [])];
+    const needed: SourceCoord[] = rows.flatMap((r) => cols.map((c) => ({ key: `${zoom}/${c}/${r}`, column: c, row: r })));
+    return { zoom, shift, primary: needed[0], needed };
+  };
+
   const load = (key: string, zoom: number, column: number, row: number) => {
     const known = kept.get(key);
-    if (known) {
-      kept.delete(key);
-      kept.set(key, known);
-      return known;
-    }
-    // Undefined makes CesiumJS ask again later.
-    if (loading >= MAX_LOADS) return undefined;
+    if (known) { kept.delete(key); kept.set(key, known); return known; }
     loading++;
     const tile = read(zoom, column, row, host.signal).catch((error: unknown) => {
       kept.delete(key);
       throw error;
-    }).finally(() => {
-      loading--;
-      host.requestRender();
-    });
+    }).finally(() => { loading--; host.requestRender(); });
     kept.set(key, tile);
     for (const oldest of kept.keys()) {
       if (kept.size <= MAX_KEPT_TILES) break;
@@ -65,22 +69,31 @@ export function createOpenTerrain(C: typeof import('cesium'), host: OpenTerrainH
     return tile;
   };
 
-  const heights = (x: number, y: number, level: number, tile: TerrainTile | null): Float32Array => {
-    const { shift, column, row } = sourceOf(x, y, level);
-    const size = tile?.size ?? 0, span = size / 2 ** shift, step = span / STEPS;
-    const left = (x - column * 2 ** shift) * span - 0.5, top = (y - row * 2 ** shift) * span - 0.5;
-    const inside = (pixel: number) => Math.min(size - 1, Math.max(0, pixel));
-    const world = 2 ** level;
+  const heights = (x: number, y: number, level: number, zoom: number, shift: number, primary: SourceCoord,
+    tiles: ReadonlyMap<string, TerrainTile | null>): Float32Array => {
+    const primaryTile = tiles.get(primary.key) ?? null;
+    const size = (primaryTile ?? [...tiles.values()].find((tile) => tile !== null))?.size ?? 0;
+    const worldPixels = size * 2 ** zoom, span = size / 2 ** shift, world = 2 ** level;
+    const clamp = (pixel: number) => Math.min(size - 1, Math.max(0, pixel));
+    const samplePixel = (gx: number, gy: number): number => {
+      const wx = modulo(gx, worldPixels), wy = Math.min(worldPixels - 1, Math.max(0, gy));
+      const col = Math.floor(wx / size), row = Math.floor(wy / size);
+      const tile = tiles.get(`${zoom}/${col}/${row}`);
+      if (tile) return tile.heightAt(wx - col * size, wy - row * size);
+      // Up to the worldwide zoom, an absent tile is sea (0 m); above it, clamp to primary so lidar borders never cliff to 0.
+      return zoom <= TERRAIN_GLOBAL_ZOOM || !primaryTile ? 0
+        : primaryTile.heightAt(clamp(gx - primary.column * size), clamp(gy - primary.row * size));
+    };
     const grid = new Float32Array((STEPS + 1) ** 2);
     for (let j = 0; j <= STEPS; j++) {
       const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + j / STEPS) / world))) * 180 / Math.PI;
-      const py = inside(top + j * step), y0 = Math.floor(py), y1 = inside(y0 + 1), fy = py - y0;
+      const gy = (y + j / STEPS) * span - 0.5, y0 = Math.floor(gy), y1 = y0 + 1, fy = gy - y0;
       for (let i = 0; i <= STEPS; i++) {
         let height = egm96Undulation(lat, (x + i / STEPS) / world * 360 - 180);
-        if (tile) {
-          const px = inside(left + i * step), x0 = Math.floor(px), x1 = inside(x0 + 1), fx = px - x0;
-          height += (tile.heightAt(x0, y0) * (1 - fx) + tile.heightAt(x1, y0) * fx) * (1 - fy)
-            + (tile.heightAt(x0, y1) * (1 - fx) + tile.heightAt(x1, y1) * fx) * fy;
+        if (size > 0) {
+          const gx = (x + i / STEPS) * span - 0.5, x0 = Math.floor(gx), x1 = x0 + 1, fx = gx - x0;
+          height += (samplePixel(x0, y0) * (1 - fx) + samplePixel(x1, y0) * fx) * (1 - fy)
+            + (samplePixel(x0, y1) * (1 - fx) + samplePixel(x1, y1) * fx) * fy;
         }
         grid[j * (STEPS + 1) + i] = height;
       }
@@ -93,20 +106,21 @@ export function createOpenTerrain(C: typeof import('cesium'), host: OpenTerrainH
     width: STEPS + 1, height: STEPS + 1, tilingScheme: new C.WebMercatorTilingScheme(),
     credit: onScreenCredit(C, creditLink(MAPTERHORN_CREDIT.termsUrl, '© Mapterhorn')),
     callback: (x, y, level) => {
-      const { zoom, column, row } = sourceOf(x, y, level);
-      const key = `${zoom}/${column}/${row}`;
-      return load(key, zoom, column, row)?.then((tile) => {
-        // Up to the worldwide zoom, no tile means open sea.
-        if (tile || zoom <= TERRAIN_GLOBAL_ZOOM) return heights(x, y, level, tile);
-        missing.add(key);
-        throw new Error('No finer terrain is published here');
-      }, (error: unknown) => {
-        if (!warned && !host.signal.aborted) console.warn('[globe] terrain unavailable:', error);
-        warned = true;
-        // A globe without its first tile draws nothing at all.
-        if (level === 0) return heights(x, y, level, null);
-        throw error;
-      });
+      const { zoom, shift, primary, needed } = sourcesFor(x, y, level);
+      // Undefined makes CesiumJS ask again later.
+      if (loading + needed.filter(({ key }) => !kept.has(key)).length > MAX_LOADS) return undefined;
+      return Promise.all(needed.map((coord) => load(coord.key, zoom, coord.column, coord.row).then((tile) => [coord.key, tile] as const)))
+        .then((entries) => {
+          const tiles = new Map(entries);
+          if (tiles.get(primary.key) || zoom <= TERRAIN_GLOBAL_ZOOM) return heights(x, y, level, zoom, shift, primary, tiles);
+          missing.add(primary.key);
+          throw new Error('No finer terrain is published here');
+        }, (error: unknown) => {
+          if (!warned && !host.signal.aborted) console.warn('[globe] terrain unavailable:', error);
+          warned = true;
+          if (level === 0) return heights(x, y, level, zoom, shift, primary, new Map());
+          throw error;
+        });
     },
   });
   // A failed tile is drawn from its parent. Without a listener CesiumJS logs each one.

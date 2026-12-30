@@ -9,6 +9,8 @@ import proj4 from 'proj4';
 import { egm96Undulation } from '@ifc-lite/geo';
 import { encodeContextSnapshotGlb, type ContextSnapshot } from '@ifc-lite/site-context';
 import { loadOpenBuildings, mergeBuildings, siteToGlobe, utmAt } from './open-buildings';
+import { OpenBuildingsSession } from './open-buildings-session';
+import { CesiumViewerLifetime } from './cesium-viewer-lifetime';
 
 test('every place has its UTM zone', () => {
   assert.deepEqual([utmAt(8.54, 47.37), utmAt(-74, 40.7), utmAt(36.8, -1.29), utmAt(180, 0)].map(({ crs }) => crs),
@@ -83,4 +85,28 @@ test('the request does not carry the exact position', async () => {
   }
   assert.equal(bounds.length, 2);
   assert.deepEqual(bounds[0], bounds[1], 'two places in one cell must ask for the same box');
+});
+
+test('OpenBuildingsSession clears an earlier incomplete warning when a new location loads buildings', async () => {
+  const primitives: unknown[] = [], credits: unknown[] = [];
+  const viewer = {
+    scene: { primitives: { add: (p: unknown) => { primitives.push(p); return p; }, remove: (p: unknown) => primitives.splice(primitives.indexOf(p), 1) }, requestRender() {} },
+    creditDisplay: { addStaticCredit: (c: unknown) => credits.push(c), removeStaticCredit: (c: unknown) => credits.splice(credits.indexOf(c), 1) },
+  } as unknown as InstanceType<typeof Cesium.Viewer>;
+  const lifetime = new CesiumViewerLifetime(viewer);
+  const tilesetRef: { current: { shadows?: unknown } | null } = { current: null };
+  let incomplete = false, loaded = 0;
+  const fake = { destroy() {} } as unknown as Cesium.Primitive;
+  const session = new OpenBuildingsSession(Cesium, lifetime, tilesetRef, () => { loaded++; }, () => { incomplete = true; }, () => { incomplete = false; },
+    async (_C, place) => (place.latitude > 47 ? fake : null));
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); };
+  session.update({ latitude: 46, longitude: 8 });
+  await until(() => incomplete);
+  assert.equal(incomplete, true, 'empty site raises warning');
+  session.update({ latitude: 47.37, longitude: 8.54 });
+  await until(() => loaded === 1);
+  assert.deepEqual([incomplete, loaded, primitives.length, credits.length], [false, 1, 1, 1], 'recovered site clears warning and attaches buildings');
+  session.update(null);
+  assert.deepEqual([primitives.length, credits.length, tilesetRef.current], [0, 0, null]);
+  lifetime.retire();
 });

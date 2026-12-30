@@ -81,7 +81,8 @@ test('open globe defaults to osm-buildings and normalizes photorealistic on load
   assert.equal(useViewerStore.getState().cesiumDataSource, 'osm-buildings');
   assert.equal(localStorage.getItem(key), 'osm-buildings');
 
-  setCesiumIonToken('user-token');
+  setCesiumIonToken(' user-token ');
+  assert.equal(useViewerStore.getState().cesiumIonToken, 'user-token');
   setCesiumDataSource('google-photorealistic');
   assert.equal(useViewerStore.getState().cesiumDataSource, 'google-photorealistic');
   assert.equal(restoredSource(), 'google-photorealistic');

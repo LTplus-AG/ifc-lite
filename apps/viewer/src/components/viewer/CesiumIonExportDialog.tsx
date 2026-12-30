@@ -45,6 +45,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
   /** The token the 3D World uses. This is the only place to enter one. */
   const keptToken = useViewerStore(s => s.cesiumIonToken);
   const keepToken = useViewerStore(s => s.setCesiumIonToken);
+  const isCurrentTokenKept = keptToken !== '' && token.trim() === keptToken;
   const [assetId, setAssetId] = useState<number>();
   const [assetName, setAssetName] = useState('');
   const [phase, setPhase] = useState<'serialize' | IonUploadPhase>();
@@ -172,11 +173,10 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
     </div>
     <div className="grid gap-2">
       <Label htmlFor="ion-token">{t('ionUpload.token')}</Label>
-      <Input id="ion-token" type="password" autoComplete="off" value={token} disabled={isExporting} onChange={event => setToken(event.target.value)}
-        onBlur={() => { if (keptToken) keepToken(token); }} />
+      <Input id="ion-token" type="password" autoComplete="off" value={token} disabled={isExporting} onChange={event => setToken(event.target.value)} />
       <p className="text-xs text-muted-foreground">{t('ionUpload.tokenHelp')}{' '}<a className="underline" href="https://ion.cesium.com/tokens" target="_blank" rel="noopener noreferrer">{t('ionUpload.createToken')}</a></p>
       <Label className="flex items-start gap-2 text-xs font-normal">
-        <Checkbox checked={keptToken !== ''} disabled={!token.trim() && !keptToken} onCheckedChange={keep => keepToken(keep === true ? token : '')} />
+        <Checkbox checked={isCurrentTokenKept} disabled={!token.trim() && !keptToken} onCheckedChange={keep => keepToken(keep === true ? token : '')} />
         {t('ionUpload.keepToken')}
       </Label>
     </div>

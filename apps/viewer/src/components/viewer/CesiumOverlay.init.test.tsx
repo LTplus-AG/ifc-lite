@@ -156,11 +156,17 @@ for (const source of ['osm-buildings', 'osm-map'] as const) {
 }
 
 test("the user's own token is used for terrain, as before", async () => {
-  useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: 'osm-map', cesiumIonToken: 'own-token', cesiumTerrainEnabled: true });
-  render(<CesiumOverlay mapConversion={TEST_MAP_CONVERSION} projectedCRS={TEST_PROJECTED_CRS} />);
-  await waitFor(() => pendingTerrain.length === 1, 'terrain is asked of ion');
-  assert.equal(Ion.defaultAccessToken, 'own-token');
-  assert.match(CreditDisplay.cesiumCredit.html, /ion/i);
+  const tiles = stubTerrainTiles(545.5, { zoom: 16 });
+  try {
+    useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: 'osm-map', cesiumIonToken: 'own-token', cesiumTerrainEnabled: true });
+    render(<CesiumOverlay mapConversion={TEST_MAP_CONVERSION} projectedCRS={TEST_PROJECTED_CRS} />);
+    await waitFor(() => pendingTerrain.length === 1, 'terrain is asked of ion');
+    assert.equal(Ion.defaultAccessToken, 'own-token');
+    assert.match(CreditDisplay.cesiumCredit.html, /ion/i);
+  } finally {
+    cleanup();
+    tiles.restore();
+  }
 });
 
 test('attaches live custom-3dtiles tilesets and destroys cancelled ones instead of leaking primitives', async () => {

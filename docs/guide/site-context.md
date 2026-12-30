@@ -593,6 +593,22 @@ not certify neighborhood coverage.
 has the frames and limits of these readers. The catalogue also lists Vienna's LoD2.1 roof
 model and 1 m DGM, which remain degraded until a CORS relay is configured.
 
+For hosts that stream a globe tile by tile, `readTerrainTile` reads one 512×512
+Web Mercator Terrarium tile from Mapterhorn (worldwide to `TERRAIN_GLOBAL_ZOOM`, finer up
+to `TERRAIN_MAX_ZOOM` where open national lidar exists; `null` for 404/open sea) and
+`readStreetMapTile` reads one zoom-`STREETSCAPE_ZOOM` (14) OpenFreeMap vector tile as
+normalized shapes to draw:
+
+```ts
+import { MAPTERHORN_CREDIT, OSM_STREETSCAPE_CREDITS, readStreetMapTile, readTerrainTile, STREETSCAPE_ZOOM, TERRAIN_GLOBAL_ZOOM, type DecodeTile } from '@ifc-lite/site-context';
+
+async function loadGlobeTiles(decodeTile: DecodeTile) {
+  const terrain = await readTerrainTile(TERRAIN_GLOBAL_ZOOM, 2145, 1434, { decodeTile });
+  const streets = await readStreetMapTile(8580, 5736);
+  console.log(terrain?.heightAt(256, 256) ?? 0, streets.length, STREETSCAPE_ZOOM, MAPTERHORN_CREDIT.text, OSM_STREETSCAPE_CREDITS.length);
+}
+```
+
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the
 viewer file path. See [worldwide context architecture](../architecture/worldwide-context.md)

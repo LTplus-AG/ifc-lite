@@ -208,6 +208,7 @@ export function CesiumOverlay({
             tilesetRef,
             () => setBuildingsEpoch((value) => value + 1),
             () => setOsmIncomplete(true),
+            () => setOsmIncomplete(false),
           )
           : null;
         setStatus('ready');

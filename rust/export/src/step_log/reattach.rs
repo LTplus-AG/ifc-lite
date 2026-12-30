@@ -16,9 +16,9 @@ use super::attrs::attr_index;
 use super::base::{definition_refs, refs, BaseSets, PSet, HAS_PROPERTIES_SLOT};
 use super::collect::is_type_class;
 use super::cow::is_deleted_self_set;
-use super::jsval::{json_to_js_string, JsVal};
-use super::live_members::{current_line, current_set_name, live_set_members, LiveMembers, UnwritableMembers};
-use super::overlay::Overlay;
+use super::jsval::json_to_js_string;
+use super::live_members::{current_line, current_set_name};
+use super::overlay::{Op, Overlay};
 use super::pass::Pass;
 use super::readers::has_empty_source_members;
 use super::ref_lists::{list_value, named_list};
@@ -40,24 +40,34 @@ type Offer = (String, u32, Option<u32>);
 pub(crate) struct AttachmentEdits {
     /// Attachments to explicit empty source sets that stay deleted.
     pub(crate) deleted_empty: HashMap<u32, HashSet<Attachment>>,
-    /// Attachments written after a deletion of the name their set has.
-    restored: HashMap<u32, HashSet<Attachment>>,
-    deleted_names: HashSet<(u32, String)>,
+    /// When an attachment was written after a deletion on its owner.
+    restored_at: HashMap<(u32, Attachment), u64>,
+    /// Attachments that stay deleted while a later one of their name takes edits (#15377).
+    detached: HashMap<u32, HashSet<Attachment>>,
+    /// When `DELETE_PROPERTY_SET` last deleted each name on an owner.
+    deleted_at: HashMap<u32, HashMap<String, u64>>,
+    /// Monotonic counter shared by `deleted_at` and `restored_at`.
+    clock: u64,
     /// Restored body -> the `id` of the row that creates it, and whether it is a property relation.
     creations: HashMap<u32, (String, bool)>,
 }
 
 impl AttachmentEdits {
-    pub(crate) fn is_restored(&self, owner: u32, attachment: Attachment) -> bool {
-        self.restored.get(&owner).is_some_and(|attachments| attachments.contains(&attachment))
+    fn tick(&mut self) -> u64 {
+        self.clock += 1;
+        self.clock
     }
-}
 
-/// The Name property set `set` has now.
-fn live_name(base: &BaseSets<'_, '_>, o: &Overlay, set: u32) -> Option<String> {
-    let (ty, attrs) = base.live(o, set)?;
-    let name = attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str)?;
-    (ty == "IFCPROPERTYSET").then(|| name.to_string())
+    pub(crate) fn is_restored(&self, owner: u32, name: &str, attachment: Attachment) -> bool {
+        self.restored_at
+            .get(&(owner, attachment))
+            .zip(self.deleted_at.get(&owner).and_then(|names| names.get(name)))
+            .is_some_and(|(&attached, &deleted)| attached > deleted)
+    }
+
+    pub(crate) fn is_detached(&self, owner: u32, attachment: Attachment) -> bool {
+        self.detached.get(&owner).is_some_and(|attachments| attachments.contains(&attachment))
+    }
 }
 
 impl Overlay {
@@ -98,7 +108,7 @@ impl Overlay {
         let id = row.entity_id;
         let Some((creation, relation)) = self.attachments.creations.get(&id) else { return };
         let relation = *relation;
-        if *creation == row.id && self.pending_creates.remove(&id) && relation && !self.attachments.deleted_names.is_empty() {
+        if *creation == row.id && self.pending_creates.remove(&id) && relation && !self.attachments.deleted_at.is_empty() {
             self.restore_relation(base, id);
         }
     }
@@ -106,7 +116,7 @@ impl Overlay {
     /// `row` wrote an attribute: restore the attachments it lists. An unchanged list restores them too.
     pub(crate) fn note_attachment_write(&mut self, base: &BaseSets<'_, '_>, row: &LogMutation) {
         let id = row.entity_id;
-        if self.attachments.deleted_names.is_empty() || self.pending_creates.contains(&id) {
+        if self.attachments.deleted_at.is_empty() || self.pending_creates.contains(&id) {
             return;
         }
         let name = row.attribute_name.as_deref().unwrap_or("");
@@ -130,7 +140,7 @@ impl Overlay {
                 self.restore_relation(base, id);
             }
         } else if slot == HAS_PROPERTY_SETS && is_type_class(&ty) && whole_list() {
-            self.restore_attachments(base, id, None, &written);
+            self.restore_attachments(id, None, &written);
         }
     }
 
@@ -154,31 +164,74 @@ impl Overlay {
         }
         let sets = definition_refs(attrs.get(DEFINITION));
         for owner in refs(attrs.get(RELATED_OBJECTS)) {
-            self.restore_attachments(base, owner, Some(id), &sets);
+            self.restore_attachments(owner, Some(id), &sets);
         }
     }
 
-    fn restore_attachments(&mut self, base: &BaseSets<'_, '_>, owner: u32, rel: Option<u32>, sets: &[u32]) {
+    fn restore_attachments(&mut self, owner: u32, rel: Option<u32>, sets: &[u32]) {
+        if !self.attachments.deleted_at.contains_key(&owner) {
+            return;
+        }
         for &set in sets {
-            if let Some(deleted) = self.attachments.deleted_empty.get_mut(&owner) {
-                deleted.remove(&(set, rel));
+            for deleted in [&mut self.attachments.deleted_empty, &mut self.attachments.detached] {
+                if let Some(deleted) = deleted.get_mut(&owner) {
+                    deleted.remove(&(set, rel));
+                }
             }
-            let Some(name) = live_name(base, self, set) else { continue };
-            if self.attachments.deleted_names.contains(&(owner, name)) {
-                self.attachments.restored.entry(owner).or_default().insert((set, rel));
-            }
+            let at = self.attachments.tick();
+            self.attachments.restored_at.insert((owner, (set, rel)), at);
         }
     }
 
     /// `deletePropertySet` detaches what `owner` has under `name` now, restored attachments included.
-    pub(crate) fn delete_attachments(&mut self, base: &BaseSets<'_, '_>, owner: u32, name: &str, empty: Vec<Attachment>) {
-        self.attachments.deleted_names.insert((owner, name.to_string()));
+    pub(crate) fn delete_attachments(&mut self, owner: u32, name: &str, empty: Vec<Attachment>) {
+        let at = self.attachments.tick();
+        self.attachments.deleted_at.entry(owner).or_default().insert(name.to_string(), at);
         if !empty.is_empty() {
             self.attachments.deleted_empty.entry(owner).or_default().extend(empty);
         }
-        if let Some(mut restored) = self.attachments.restored.remove(&owner) {
-            restored.retain(|&(set, _)| live_name(base, self, set).as_deref() != Some(name));
-            self.attachments.restored.insert(owner, restored);
+    }
+
+    /// An edit is about to reach `owner`'s set `name`. If a set of that name was
+    /// attached after the name was deleted, the edit is one of that set. The
+    /// deletion then covers just the sets that were attached before it, record
+    /// by record, and no longer the name (#15377, `later-sets.ts`).
+    pub(crate) fn settle_restored(&mut self, base: &mut BaseSets<'_, '_>, owner: u32, name: &str) {
+        let key = (owner, name.to_string());
+        if !self.deleted_psets.contains(&key) {
+            return;
+        }
+        let (later, earlier): (Vec<_>, Vec<_>) = base
+            .pset_attachments(self, owner, name)
+            .into_iter()
+            .partition(|&attachment| self.attachments.is_restored(owner, name, attachment));
+        if later.is_empty() {
+            return;
+        }
+        self.deleted_psets.remove(&key);
+        self.attachments.detached.entry(owner).or_default().extend(earlier);
+        // The deletion left these for the members of the sets it covers.
+        let left: Vec<String> = self.prop_keys.get(&owner).into_iter().flatten()
+            .filter(|(set, _)| set == name)
+            .map(|(_, member)| member.clone())
+            .collect();
+        for member in left {
+            if self.props.get(&(owner, name.to_string(), member.clone())).is_some_and(|row| row.op == Op::Delete) {
+                self.drop_prop(owner, name, &member);
+            }
+        }
+        self.entity_revision += 1;
+    }
+
+    /// At the end of the log: a set the session wrote before a set of its name
+    /// was attached joins that set.
+    pub(crate) fn settle_written(&mut self, base: &mut BaseSets<'_, '_>) {
+        let written: Vec<(u32, String)> = self.deleted_psets.iter()
+            .filter(|(owner, name)| self.new_psets.get(owner).is_some_and(|sets| sets.iter().any(|set| set.name == *name)))
+            .cloned()
+            .collect();
+        for (owner, name) in written {
+            self.settle_restored(base, owner, &name);
         }
     }
 }
@@ -193,7 +246,7 @@ pub(crate) struct Offers {
     /// Attached again after a deletion of their name.
     restored: Vec<Offer>,
     pub(crate) detached: Vec<Attachment>,
-    /// Empty sets a type drops from its own list.
+    /// Deleted sets a type drops from its own list, record by record.
     pub(crate) removed_empty_owned: HashSet<u32>,
     /// Sets that stay in a type's own list as their record says.
     pub(crate) retained_empty_owned: HashSet<u32>,
@@ -210,7 +263,7 @@ impl Offers {
         let empty = |line: &str| has_empty_source_members(line, "IFCPROPERTYSET", HAS_PROPERTIES_SLOT);
         let related = index.attachments(entity).map(|(rel, set)| (set, Some(rel)));
         for (set, rel) in related.chain(owned.iter().map(|&set| (set, None))) {
-            if deleted_empty.is_some_and(|attachments| attachments.contains(&(set, rel))) {
+            if deleted_empty.is_some_and(|attachments| attachments.contains(&(set, rel))) || edits.is_detached(entity, (set, rel)) {
                 out.detached.push((set, rel));
                 if rel.is_none() { out.removed_empty_owned.insert(set); }
                 continue;
@@ -222,7 +275,7 @@ impl Offers {
                 && (!pass.overlay.has_record_edits(set) || current_line(pass, set).ok().flatten().as_deref().is_some_and(empty))
             {
                 out.empty.push((name, set, rel));
-            } else if is_deleted_self_set(pass, entity, &name) && edits.is_restored(entity, (set, rel)) {
+            } else if is_deleted_self_set(pass, entity, &name) && edits.is_restored(entity, &name, (set, rel)) {
                 out.restored.push((name, set, rel));
             } else {
                 out.detached.push((set, rel));
@@ -233,29 +286,11 @@ impl Offers {
     }
 
     /// Decide the empty and restored sets once the sets to write are known.
-    pub(crate) fn settle(
-        &mut self,
-        pass: &Pass<'_, '_>,
-        base: &BaseSets<'_, '_>,
-        entity: u32,
-        relevant: &mut [PSet],
-        live: &mut LiveMembers,
-        unwritable: &mut UnwritableMembers,
-    ) {
-        let mut populated: HashSet<String> = self.sources.iter().map(|(name, ..)| name.clone()).collect();
-        // A set attached again after its deletion stays as its record says. A
-        // set the session wrote under the same name takes in the only one (#15365).
-        let restored = std::mem::take(&mut self.restored);
-        for offer in &restored {
-            let alone = !populated.contains(&offer.0) && restored.iter().filter(|other| other.0 == offer.0).count() == 1;
-            if alone && merge_restored(pass, base, entity, offer, relevant, live, unwritable) {
-                populated.insert(offer.0.clone());
-                self.detached.push((offer.1, offer.2));
-                self.sources.push(offer.clone());
-            } else if offer.2.is_none() {
-                self.retained_empty_owned.insert(offer.1);
-            }
-        }
+    pub(crate) fn settle(&mut self, relevant: &[PSet]) {
+        // A set attached again after its deletion that no edit reached stays as its record says (#15365).
+        let kept = std::mem::take(&mut self.restored);
+        self.retained_empty_owned.extend(kept.into_iter().filter(|(_, _, rel)| rel.is_none()).map(|(_, set, _)| set));
+        let populated: HashSet<String> = self.sources.iter().map(|(name, ..)| name.clone()).collect();
         let filled: HashSet<&str> = relevant.iter().filter(|s| !s.properties.is_empty()).map(|s| s.name.as_str()).collect();
         for (name, set, rel) in std::mem::take(&mut self.empty) {
             if filled.contains(name.as_str()) && !populated.contains(&name) {
@@ -266,30 +301,4 @@ impl Offers {
             }
         }
     }
-}
-
-/// `mergeReattachedSet`: the session wrote a set of this name beside a
-/// restored one. Give that copy the members the session did not write, and
-/// list them in `live`, so one set of the name holds both. False when the
-/// session wrote none.
-fn merge_restored(
-    pass: &Pass<'_, '_>,
-    base: &BaseSets<'_, '_>,
-    entity: u32,
-    offer: &Offer,
-    relevant: &mut [PSet],
-    live: &mut LiveMembers,
-    unwritable: &mut UnwritableMembers,
-) -> bool {
-    let (name, set, _) = offer;
-    let Some(session) = relevant.iter_mut().find(|s| s.name == *name && !s.properties.is_empty()) else { return false };
-    let (_, mut source, refused) = live_set_members(pass, base, entity, Vec::new(), std::slice::from_ref(offer));
-    unwritable.extend(refused);
-    let mut members = source.remove(name).unwrap_or_default();
-    members.retain(|member| session.properties.iter().all(|p| p.name != member.name));
-    let mut rows = base.member_rows(&pass.overlay, *set, &members);
-    rows.append(&mut session.properties);
-    session.properties = rows;
-    live.insert(name.clone(), members);
-    true
 }

@@ -69,7 +69,7 @@ fn index_styled_items(
     styled_items: Vec<(u32, usize, usize)>,
 ) -> HashMap<u32, Vec<u32>> {
     // Presentation-style-assignment wrapper map (active-index records only).
-    let mut wrappers: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut wrappers: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     for (id, start, end) in assignments {
         if !span_selected_by_decoder(content, decoder, id, start, end) {
             continue;

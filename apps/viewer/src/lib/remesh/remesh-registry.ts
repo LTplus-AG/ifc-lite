@@ -54,6 +54,11 @@ export function rememberRemesh(get: Get, batchId: string, modelId: string, expre
   if (map.size > MAX_ENTRIES) map.delete(map.keys().next().value!);
 }
 
+/** The model was built again: the elements noted for `batchId` have other numbers now, and its replay moves what is drawn. */
+export function forgetRemesh(get: Get, batchId: string): void {
+  entries(get).delete(batchId);
+}
+
 /**
  * Record a just-committed geometry edit and re-mesh it now: the one call an
  * authoring action makes after writing its batch. A null batch (nothing was

@@ -23,6 +23,7 @@ export function WorldContextToggle({ forBaseMap = false }: { forBaseMap?: boolea
   const cesiumAvailable = useViewerStore((s) => s.cesiumAvailable);
   const cesiumEnabled = useViewerStore((s) => s.cesiumEnabled);
   const cesiumDataSource = useViewerStore((s) => s.cesiumDataSource);
+  const cesiumIonToken = useViewerStore((s) => s.cesiumIonToken);
   const setCesiumEnabled = useViewerStore((s) => s.setCesiumEnabled);
   const setCesiumDataSource = useViewerStore((s) => s.setCesiumDataSource);
   const setEnvSkyEnabled = useViewerStore((s) => s.setEnvSkyEnabled);
@@ -35,9 +36,8 @@ export function WorldContextToggle({ forBaseMap = false }: { forBaseMap?: boolea
     if (next) setEnvSkyEnabled(true);
   };
 
-  const activeSource: WorldTileChoice = cesiumDataSource === 'osm-buildings'
-    ? 'osm-buildings'
-    : 'google-photorealistic';
+  const activeSource = cesiumDataSource === 'osm-buildings' || cesiumDataSource === 'google-photorealistic'
+    ? cesiumDataSource : undefined;
 
   return (
     <div className="space-y-1.5" data-testid="site-context-world-toggle">
@@ -53,8 +53,8 @@ export function WorldContextToggle({ forBaseMap = false }: { forBaseMap?: boolea
         {t('siteContext.world3d.toggle')}
       </Button>
       {forBaseMap && !cesiumEnabled && <p className="text-2xs text-muted-foreground">{t('siteContext.world3d.baseMapHint')}</p>}
-      {!forBaseMap && cesiumEnabled && (
-        <SegmentedControl
+      {!forBaseMap && cesiumEnabled && Boolean(cesiumIonToken) && (
+        <SegmentedControl<WorldTileChoice>
           label={t('siteContext.world3d.source')}
           size="sm"
           value={activeSource}
@@ -62,7 +62,7 @@ export function WorldContextToggle({ forBaseMap = false }: { forBaseMap?: boolea
             { value: 'google-photorealistic', label: t('siteContext.world3d.photorealistic') },
             { value: 'osm-buildings', label: t('siteContext.world3d.osm') },
           ]}
-          onValueChange={(value) => setCesiumDataSource(value as WorldTileChoice)}
+          onValueChange={setCesiumDataSource}
         />
       )}
     </div>

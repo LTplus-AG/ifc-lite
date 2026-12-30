@@ -23,7 +23,7 @@ import type { ZoneApportionmentEntry } from '../../lib/zones/apportionment-cache
 import { serializeZoneSets, parseZoneSetFile } from '../../lib/zones/persistence.js';
 import { startupFailure } from '../../lib/startup-refusals.js';
 import type { FailedResult } from '../../lib/refusal.js';
-import { isConvexFootprint, normalizePrismBounds } from '../../lib/zones/prism.js';
+import { isConvexFootprint, normalizePrismBounds } from '../../lib/zones/prism-bounds.js';
 import { defineSliceTeardown, notApplicable } from '../teardown.js';
 
 const ZONE_SETS_STORAGE_KEY = 'ifc-lite:zone-sets';

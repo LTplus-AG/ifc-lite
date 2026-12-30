@@ -15,16 +15,16 @@
  * view, so an element authored this session is labelled like any other (#6233).
  */
 
-import { getAggregatedChildren, collectAggregatedDescendants } from '@/utils/aggregation';
+import { getAggregatedChildren, collectAggregatedDescendants, type AggregationRelationships } from '@/utils/aggregation';
 import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-ownership';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
 import { gridAxisOwners } from '@/lib/grids/grid-axis-owners';
 import { isPhysicalObjectType } from '@/lib/physical-objects';
-import { makeAssemblyGeometry, resolveTreeGlobalId } from './productTree';
+import { createTreeGlobalIdResolver, makeAssemblyGeometry } from './productTree';
 import { effectiveTreeEntityName } from './effectiveTreeEntityName.js';
-import { effectiveRowType } from './treeOverlay.js';
+import { activeTreeView, effectiveRowType } from './treeOverlay.js';
 import type { TreeNode, HierarchySortMode, ExpansionLookup } from './types';
 
 /** One model's mutation view as the spatial tree reads it; absent = no edits. */
@@ -60,12 +60,14 @@ export function makeShapeTest(
   geometryKnown = !!geometricIds && geometricIds.size > 0,
 ): ((id: number) => boolean) | null {
   if (!geometryKnown) return null;
-  const assemblyGeometry = makeAssemblyGeometry(dataStore, modelId, models, geometricIds, true, view);
+  const activeView = activeTreeView(view);
+  const assemblyGeometry = makeAssemblyGeometry(dataStore, modelId, models, geometricIds, true, activeView);
+  const toGlobal = createTreeGlobalIdResolver(modelId, models);
   return (id: number) =>
     assemblyGeometry.renders(
-      elementRowType(dataStore, view, id),
+      elementRowType(dataStore, activeView, id),
       id,
-      resolveTreeGlobalId(modelId, id, models),
+      toGlobal(id),
     );
 }
 
@@ -104,13 +106,124 @@ export function orderElementIdsByName(
   if ((mode !== 'name-asc' && mode !== 'name-desc') || elementIds.length < 2) {
     return elementIds;
   }
+  const activeView = activeTreeView(view);
   const dir = mode === 'name-desc' ? -1 : 1;
   // Decorate-sort-undecorate: resolve each display name exactly once rather than
   // O(n log n) times inside the comparator.
-  return elementIds
-    .map((id) => ({ id, name: getElementDisplayName(id, dataStore, view) }))
-    .sort((a, b) => dir * nameCollator.compare(a.name, b.name))
-    .map((e) => e.id);
+  const decorated = new Array<{ id: number; name: string }>(elementIds.length);
+  for (let i = 0; i < elementIds.length; i++) {
+    const id = elementIds[i];
+    decorated[i] = { id, name: getElementDisplayName(id, dataStore, activeView) };
+  }
+  decorated.sort((a, b) => dir * nameCollator.compare(a.name, b.name));
+  const ordered = new Array<number>(decorated.length);
+  for (let i = 0; i < decorated.length; i++) ordered[i] = decorated[i].id;
+  return ordered;
+}
+
+interface SubtreeEmitContext {
+  modelId: string;
+  dataStore: IfcDataStore;
+  view: MutablePropertyView | null;
+  expandedNodes: ExpansionLookup;
+  nodes: TreeNode[];
+  sortMode: HierarchySortMode;
+  owns: (id: number) => boolean;
+  relationships: AggregationRelationships | undefined;
+  toGlobal: (expressId: number) => number;
+}
+
+const NO_CHILDREN: number[] = [];
+
+function emitElementSubtreeWithContext(
+  elementId: number,
+  ctx: SubtreeEmitContext,
+  depth: number,
+  ancestors: Set<number>,
+  noGeometry: boolean,
+  skipOwnershipCheck: boolean,
+): void {
+  if (!skipOwnershipCheck && !ctx.owns(elementId)) return;
+  const globalId = ctx.toGlobal(elementId);
+  const entityType = elementRowType(ctx.dataStore, ctx.view, elementId);
+  // Reuse entityType so an unnamed element resolves its type name only once.
+  const entityName = getElementDisplayName(elementId, ctx.dataStore, ctx.view, entityType);
+
+  // Direct decomposition children, minus anything already on the path (cycle
+  // guard), ordered by the active name sort so it reaches inside a decomposing
+  // assembly too, not just the storey rows (issue #1476).
+  const rawChildren = getAggregatedChildren(ctx.relationships, elementId);
+  let childIds: number[];
+  if (rawChildren.length === 0) {
+    childIds = NO_CHILDREN;
+  } else {
+    const filtered: number[] = [];
+    for (let i = 0; i < rawChildren.length; i++) {
+      const id = rawChildren[i];
+      if (id !== elementId && !ancestors.has(id)) filtered.push(id);
+    }
+    childIds = orderElementIdsByName(filtered, ctx.dataStore, ctx.view, ctx.sortMode);
+  }
+  const hasChildren = childIds.length > 0;
+  const nodeId = `element-${ctx.modelId}-${elementId}`;
+  const isExpanded = hasChildren && ctx.expandedNodes.has(nodeId);
+
+  // All descendant parts carry the geometry — stash their global IDs so a click
+  // on the (geometry-less) assembly can highlight / frame / isolate the whole
+  // thing at once, even while the row is collapsed. A grid is drawn by its axes
+  // the same way, so its row acts on the ids its class row acts on (#14108).
+  let assemblyChildGlobalIds: number[] | undefined;
+  if (hasChildren) {
+    const descendants = collectAggregatedDescendants(ctx.relationships, elementId);
+    assemblyChildGlobalIds = new Array<number>(descendants.length);
+    for (let i = 0; i < descendants.length; i++) {
+      assemblyChildGlobalIds[i] = ctx.toGlobal(descendants[i]);
+    }
+  } else if (entityType === 'IfcGrid') {
+    const axes = gridAxisOwners(ctx.dataStore, ctx.view).axesOf.get(elementId);
+    if (axes) {
+      assemblyChildGlobalIds = new Array<number>(axes.length);
+      for (let i = 0; i < axes.length; i++) {
+        assemblyChildGlobalIds[i] = ctx.toGlobal(axes[i].expressId);
+      }
+    }
+  }
+
+  ctx.nodes.push({
+    id: nodeId,
+    expressIds: [elementId],
+    globalIds: [globalId],
+    modelIds: [ctx.modelId],
+    modelId: ctx.modelId,
+    name: entityName,
+    type: 'element',
+    ifcType: entityType,
+    depth,
+    hasChildren,
+    isExpanded,
+    isVisible: true, // Computed lazily during render
+    elementCount: hasChildren ? childIds.length : undefined,
+    assemblyChildGlobalIds,
+    noGeometry,
+  });
+
+  if (isExpanded) {
+    // Backtrack in place on a single ancestor set instead of cloning a Set per
+    // recursion frame across thousands of elements.
+    ancestors.add(elementId);
+    try {
+      for (let i = 0; i < childIds.length; i++) {
+        // A geometry-less element by definition has no geometry-bearing
+        // aggregated part either (else `hasShape`/`renders` would have said
+        // yes), so in practice this row has no children whenever `noGeometry`
+        // is true. Propagate anyway rather than assume it, so a future caller
+        // can never end up with a normal-looking child under a grayed parent.
+        emitElementSubtreeWithContext(childIds[i], ctx, depth + 1, ancestors, noGeometry, false);
+      }
+    } finally {
+      ancestors.delete(elementId);
+    }
+  }
 }
 
 /**
@@ -142,68 +255,19 @@ export function emitElementSubtree(
   sortMode: HierarchySortMode,
   noGeometry = false,
 ): void {
-  if (!entityOwnership(dataStore, view)(elementId)) return;
-  const relationships = ownedAggregationRelationships(dataStore, view);
-  const globalId = resolveTreeGlobalId(modelId, elementId, models);
-  const entityType = elementRowType(dataStore, view, elementId);
-  // Reuse entityType so an unnamed element resolves its type name only once.
-  const entityName = getElementDisplayName(elementId, dataStore, view, entityType);
-
-  // Direct decomposition children, minus anything already on the path (cycle
-  // guard), ordered by the active name sort so it reaches inside a decomposing
-  // assembly too, not just the storey rows (issue #1476).
-  const childIds = orderElementIdsByName(
-    getAggregatedChildren(relationships, elementId).filter(
-      (id) => id !== elementId && !ancestors.has(id),
-    ),
-    dataStore,
-    view,
-    sortMode,
-  );
-  const hasChildren = childIds.length > 0;
-  const nodeId = `element-${modelId}-${elementId}`;
-  const isExpanded = hasChildren && expandedNodes.has(nodeId);
-
-  // All descendant parts carry the geometry — stash their global IDs so a click
-  // on the (geometry-less) assembly can highlight / frame / isolate the whole
-  // thing at once, even while the row is collapsed. A grid is drawn by its axes
-  // the same way, so its row acts on the ids its class row acts on (#14108).
-  const drawnBy = hasChildren
-    ? collectAggregatedDescendants(relationships, elementId)
-    : entityType === 'IfcGrid'
-      ? gridAxisOwners(dataStore, view).axesOf.get(elementId)?.map((axis) => axis.expressId)
-      : undefined;
-  const assemblyChildGlobalIds = drawnBy?.map((id) => resolveTreeGlobalId(modelId, id, models));
-
-  nodes.push({
-    id: nodeId,
-    expressIds: [elementId],
-    globalIds: [globalId],
-    modelIds: [modelId],
+  const activeView = activeTreeView(view);
+  const ctx: SubtreeEmitContext = {
     modelId,
-    name: entityName,
-    type: 'element',
-    ifcType: entityType,
-    depth,
-    hasChildren,
-    isExpanded,
-    isVisible: true, // Computed lazily during render
-    elementCount: hasChildren ? childIds.length : undefined,
-    assemblyChildGlobalIds,
-    noGeometry,
-  });
-
-  if (isExpanded) {
-    const nextAncestors = new Set(ancestors).add(elementId);
-    for (const childId of childIds) {
-      // A geometry-less element by definition has no geometry-bearing
-      // aggregated part either (else `hasShape`/`renders` would have said
-      // yes), so in practice this row has no children whenever `noGeometry`
-      // is true. Propagate anyway rather than assume it, so a future caller
-      // can never end up with a normal-looking child under a grayed parent.
-      emitElementSubtree(childId, modelId, models, dataStore, view, depth + 1, expandedNodes, nodes, nextAncestors, sortMode, noGeometry);
-    }
-  }
+    dataStore,
+    view: activeView,
+    expandedNodes,
+    nodes,
+    sortMode,
+    owns: entityOwnership(dataStore, activeView),
+    relationships: ownedAggregationRelationships(dataStore, activeView),
+    toGlobal: createTreeGlobalIdResolver(modelId, models),
+  };
+  emitElementSubtreeWithContext(elementId, ctx, depth, new Set(ancestors), noGeometry, false);
 }
 
 /**
@@ -238,18 +302,41 @@ export function emitElementsWithOtherBucket(
   hasShape: ((id: number) => boolean) | null,
   otherNodeId: string,
 ): void {
-  const ordered = orderElementIdsByName(elementIds.filter(entityOwnership(dataStore, view)), dataStore, view, sortMode);
+  if (elementIds.length === 0) return;
+  const activeView = activeTreeView(view);
+  const owns = entityOwnership(dataStore, activeView);
+  const ownedIds: number[] = [];
+  for (let i = 0; i < elementIds.length; i++) {
+    const id = elementIds[i];
+    if (owns(id)) ownedIds.push(id);
+  }
+  if (ownedIds.length === 0) return;
+
+  const ordered = orderElementIdsByName(ownedIds, dataStore, activeView, sortMode);
+  const ctx: SubtreeEmitContext = {
+    modelId,
+    dataStore,
+    view: activeView,
+    expandedNodes,
+    nodes,
+    sortMode,
+    owns,
+    relationships: ownedAggregationRelationships(dataStore, activeView),
+    toGlobal: createTreeGlobalIdResolver(modelId, models),
+  };
+  const ancestors = new Set<number>();
 
   if (!hasShape) {
-    for (const elementId of ordered) {
-      emitElementSubtree(elementId, modelId, models, dataStore, view, depth, expandedNodes, nodes, new Set(), sortMode);
+    for (let i = 0; i < ordered.length; i++) {
+      emitElementSubtreeWithContext(ordered[i], ctx, depth, ancestors, false, true);
     }
     return;
   }
 
   const shaped: number[] = [];
   const other: number[] = [];
-  for (const elementId of ordered) {
+  for (let i = 0; i < ordered.length; i++) {
+    const elementId = ordered[i];
     if (hasShape(elementId)) {
       shaped.push(elementId);
       continue;
@@ -258,21 +345,24 @@ export function emitElementsWithOtherBucket(
     // physical element with no shape belongs in "Other". A non-physical row
     // (an annotation, for instance) with no representation is normal and
     // stays a plain row instead of being swept into the bucket.
-    const typeName = elementRowType(dataStore, view, elementId);
+    const typeName = elementRowType(dataStore, activeView, elementId);
     (isPhysicalObjectType(typeName) ? other : shaped).push(elementId);
   }
 
-  for (const elementId of shaped) {
-    emitElementSubtree(elementId, modelId, models, dataStore, view, depth, expandedNodes, nodes, new Set(), sortMode);
+  for (let i = 0; i < shaped.length; i++) {
+    emitElementSubtreeWithContext(shaped[i], ctx, depth, ancestors, false, true);
   }
 
   if (other.length === 0) return;
+
+  const otherGlobalIds = new Array<number>(other.length);
+  for (let i = 0; i < other.length; i++) otherGlobalIds[i] = ctx.toGlobal(other[i]);
 
   const isOtherExpanded = expandedNodes.has(otherNodeId);
   nodes.push({
     id: otherNodeId,
     expressIds: other,
-    globalIds: other.map((id) => resolveTreeGlobalId(modelId, id, models)),
+    globalIds: otherGlobalIds,
     modelIds: [modelId],
     modelId,
     name: 'Other',
@@ -286,8 +376,8 @@ export function emitElementsWithOtherBucket(
 
   if (isOtherExpanded) {
     // Already in `orderElementIdsByName` order as a subsequence of `ordered`.
-    for (const elementId of other) {
-      emitElementSubtree(elementId, modelId, models, dataStore, view, depth + 1, expandedNodes, nodes, new Set(), sortMode, true);
+    for (let i = 0; i < other.length; i++) {
+      emitElementSubtreeWithContext(other[i], ctx, depth + 1, ancestors, true, true);
     }
   }
 }

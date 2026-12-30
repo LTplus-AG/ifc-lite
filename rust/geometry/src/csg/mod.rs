@@ -24,6 +24,7 @@ mod half;
 mod normals;
 mod open_host;
 pub(crate) mod plane_eps;
+mod source_cleanup;
 mod topology_diagnostic;
 mod union;
 mod work_refusal;
@@ -333,8 +334,8 @@ impl ClippingProcessor {
         // crack-family fix lives upstream (`promote_cutter_verts_onto_host_faces`'s
         // exact-plane lift). `consolidate_coplanar` can still re-open a closed
         // cut along a µm-offset plane pair (each bucket earcuts independently,
-        // breaking the shared boundary chain). An opening's cut then stays as
-        // the kernel made it (`consolidate_opening_cut`, #14698), with the thin
+        // breaking the shared boundary chain). The cut then stays as the
+        // kernel made it (`consolidate_cut`, #14698, #14933), with the thin
         // fragments merging would have removed (`csg_quality_regression`).
         crate::kernel::budget::begin();
         let (raw, changed, conforming) =

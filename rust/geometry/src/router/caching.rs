@@ -16,7 +16,8 @@ impl GeometryRouter {
     /// For meshes with >MAX_HASH_ELEMENTS values, samples positions evenly
     /// instead of hashing all data. Combined with vertex/index count matching,
     /// this gives excellent collision resistance at O(1) cost per mesh.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn compute_mesh_hash(mesh: &Mesh) -> u64 {
         use rustc_hash::FxHasher;
         let mut hasher = FxHasher::default();
@@ -103,7 +104,8 @@ impl GeometryRouter {
     /// mesh, so they are verified behind the key instead: `group` reconstructs
     /// each occurrence from (template, `rel`) and checks it against its own baked
     /// vertices (#3666).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn compute_mesh_hash_full(mesh: &Mesh) -> u128 {
         let Mesh {
             positions,

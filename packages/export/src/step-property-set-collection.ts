@@ -21,6 +21,7 @@ import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import { collectElementQuantitySets, retainQuantityMembers } from './step-quantity-set-sources.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
+import { separateSameNameSets } from './step-same-name-sets.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits, retainTypeQuantityMembers } from './step-type-owned-quantities.js';
 import type { EmptyPropertySetDeletions } from './step-empty-source-psets.js';
 import { isVacatedByRenames, mergeReattachedSet, reattachedMembers, type ReattachedSet, type SetOffer } from './step-reattached-psets.js';
@@ -267,7 +268,12 @@ export function* collectPropertyAndQuantitySetMutations(
     refuseUnwritableMembers(mutationView, entityId, relevantPsets, refused, sourceMembers,
       pass.willBeEmitted(entityId), options.deltaOnly === true, destination, renames?.moved);
     if (renames?.unrecoverable && pass.willBeEmitted(entityId)) throw renames.unrecoverable;
-    if (relevantPsets.length > 0) pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
+    if (relevantPsets.length > 0) {
+      const regenerated = { entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText };
+      // A rename moves members between sets, so its owner's sets of one name keep the lookup by name.
+      pass.newPropertySets.push(...(renames ? [regenerated]
+        : separateSameNameSets(ctx, mutationView, regenerated, sourceSetOffers, base, allowUnwritableText)));
+    }
   }
 
   // Collect modified quantity sets (only if quantities are included)

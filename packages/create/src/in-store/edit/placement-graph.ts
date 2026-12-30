@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { effectiveReferencers, sourceReferencers } from '@ifc-lite/export';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { getAttributeNamesForSchema, type IfcDataStore } from '@ifc-lite/parser';
 import { readPlacementAttributes } from './placement-read.js';
 import { asExpressIdRef } from './placement-reference.js';
+import { placementHolders, prefetchHolders } from './record-holder-classes.js';
 
 interface PlacementGridLinks {
   dependents(gridIds: ReadonlySet<number>): Iterable<number>;
@@ -15,9 +15,8 @@ interface PlacementGridLinks {
 
 /** A synchronous view of the placement graph, including overlay reference edits. */
 export function placementGraph(store: IfcDataStore, view: MutablePropertyView | null, gridLinks?: PlacementGridLinks) {
-  const references = () => view ? effectiveReferencers(store, view) : sourceReferencers(store);
-  let referencers: ReturnType<typeof references> | undefined;
-  const referrers = (id: number) => (referencers ??= references())(id);
+  let referencers: ReturnType<typeof placementHolders> | undefined;
+  const referrers = (id: number) => (referencers ??= placementHolders(store, view))(id);
   const rows = new Map<number, { object: number | null; parent: number | null; type?: string }>();
   function row(id: number) {
     const cached = rows.get(id);
@@ -59,7 +58,12 @@ export function placementGraph(store: IfcDataStore, view: MutablePropertyView | 
         }
         if (type === 'IFCGRID' && !view?.isDeleted(root)) grids.add(root);
       }
-      for (let i = 0; i < queue.length; i++) {
+      for (let i = 0, read = 0; i < queue.length; i++) {
+        if (i === read) {
+          // A large resident file is read once per nesting level, not once per placement (#15459).
+          prefetchHolders(store, view, queue.slice(read).map((id): [number] => [id]));
+          read = queue.length;
+        }
         const placement = queue[i];
         const root = rootByPlacement?.get(placement);
         for (const id of referrers(placement)) {

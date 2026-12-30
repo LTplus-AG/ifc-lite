@@ -5,6 +5,8 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
+import { PropertyValueType } from '@ifc-lite/data';
+import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { resolve as t } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
@@ -105,5 +107,90 @@ describe('#15335 replayWorkspaceHistory memory refusal handling', () => {
     );
     assert.equal(state().modelPlacement, beforeRedo);
     assert.deepEqual(getToasts(), []);
+  });
+});
+
+describe('#14874 federated bulk replay preflights gaps on all matching models', () => {
+  const PLACE = { group: 'property', set: 'Pset_Bulk', name: 'Code' } as const;
+  const setCode = (view: MutablePropertyView, entityId: number, code: string): Mutation =>
+    view.setProperty(entityId, 'Pset_Bulk', 'Code', code, PropertyValueType.Label);
+
+  function setupFederated(): { viewA: MutablePropertyView; viewB: MutablePropertyView } {
+    const viewA = new MutablePropertyView(null, 'A');
+    const viewB = new MutablePropertyView(null, 'B');
+    useViewerStore.setState({
+      models: new Map([['A', fixtureModel('A')], ['B', fixtureModel('B')]]),
+      activeModelId: 'A',
+      modelPlacement: emptyPlacementState(),
+      mutationViews: new Map([['A', viewA], ['B', viewB]]),
+      undoStacks: new Map(),
+      redoStacks: new Map(),
+      mutationBatchTags: new Map(),
+      dirtyModels: new Set(),
+      collabGeometryNotice: null,
+      editEnabled: true,
+      collabRoomId: null,
+    });
+    return { viewA, viewB };
+  }
+
+  it('consumes a blocking undo gap on a non-active matching model before undoing the bulk run', () => {
+    const { viewA, viewB } = setupFederated();
+    const state = useViewerStore.getState;
+    const bulkId = state().recordMutationBatch('A', [setCode(viewA, 101, 'A-bulk')])!;
+    state().recordMutationBatch('B', [setCode(viewB, 201, 'B-bulk')], bulkId);
+    state().recordMutationBatch('B', [setCode(viewB, 202, 'B-lost')]);
+    state().invalidateHistoryForEntity('B', 202, PLACE);
+
+    replayWorkspaceHistory(state(), 'undo');
+    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
+    assert.equal(viewA.getPropertyValue(101, 'Pset_Bulk', 'Code'), 'A-bulk', 'active model stays applied until blocking notice is consumed');
+    assert.equal(viewB.getPropertyValue(201, 'Pset_Bulk', 'Code'), 'B-bulk', 'blocked model stays applied until blocking notice is consumed');
+    assert.equal(state().undoStacks.get('A')?.length, 1);
+    assert.equal(state().undoStacks.get('B')?.length, 1);
+    assert.equal(state().redoStacks.get('A')?.length ?? 0, 0);
+    assert.equal(state().redoStacks.get('B')?.length ?? 0, 0);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    replayWorkspaceHistory(state(), 'undo');
+    assert.equal(state().collabGeometryNotice, null);
+    assert.equal(viewA.getPropertyValue(101, 'Pset_Bulk', 'Code'), null, 'active model bulk edit undone');
+    assert.equal(viewB.getPropertyValue(201, 'Pset_Bulk', 'Code'), null, 'second model bulk edit undone together');
+    assert.equal(state().undoStacks.get('A')?.length, 0);
+    assert.equal(state().undoStacks.get('B')?.length, 0);
+    assert.equal(state().redoStacks.get('A')?.length, 1);
+    assert.equal(state().redoStacks.get('B')?.length, 1);
+  });
+
+  it('consumes a blocking redo gap on a non-active matching model before redoing the bulk run', () => {
+    const { viewA, viewB } = setupFederated();
+    const state = useViewerStore.getState;
+    state().recordMutationBatch('B', [setCode(viewB, 202, 'B-lost')]);
+    const bulkId = state().recordMutationBatch('A', [setCode(viewA, 101, 'A-bulk')])!;
+    state().recordMutationBatch('B', [setCode(viewB, 201, 'B-bulk')], bulkId);
+
+    replayWorkspaceHistory(state(), 'undo');
+    state().undo('B');
+    state().invalidateHistoryForEntity('B', 202, PLACE);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    replayWorkspaceHistory(state(), 'redo');
+    assert.match(String(state().collabGeometryNotice), /can no longer be redone/);
+    assert.equal(viewA.getPropertyValue(101, 'Pset_Bulk', 'Code'), null, 'active model stays undone until blocking notice is consumed');
+    assert.equal(viewB.getPropertyValue(201, 'Pset_Bulk', 'Code'), null, 'blocked model stays undone until blocking notice is consumed');
+    assert.equal(state().redoStacks.get('A')?.length, 1);
+    assert.equal(state().redoStacks.get('B')?.length, 1);
+    assert.equal(state().undoStacks.get('A')?.length ?? 0, 0);
+    assert.equal(state().undoStacks.get('B')?.length ?? 0, 0);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    replayWorkspaceHistory(state(), 'redo');
+    assert.equal(state().collabGeometryNotice, null);
+    assert.equal(viewA.getPropertyValue(101, 'Pset_Bulk', 'Code'), 'A-bulk', 'active model bulk edit redone');
+    assert.equal(viewB.getPropertyValue(201, 'Pset_Bulk', 'Code'), 'B-bulk', 'second model bulk edit redone together');
+    assert.equal(state().redoStacks.get('A')?.length, 0);
+    assert.equal(state().redoStacks.get('B')?.length, 0);
+    assert.equal(state().undoStacks.get('A')?.length, 1);
+    assert.equal(state().undoStacks.get('B')?.length, 1);
   });
 });

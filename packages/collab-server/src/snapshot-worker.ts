@@ -84,7 +84,7 @@ export class SnapshotWorker {
       for (const t of targets) {
         const room = await this.options.roomManager.getOrCreate(t.roomId);
         const start = this.now();
-        const ifcx = readableSnapshot(snapshotToIfcx(room.doc));
+        const ifcx = readableSnapshot(snapshotToIfcx(room.doc), room.doc);
         const content = serializeIfcx(ifcx, false);
         const stamp = new Date(this.now()).toISOString().replace(/[:.]/g, '-');
         // Reversible and collision-free, matching `FilePersistence.logPath`

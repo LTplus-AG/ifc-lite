@@ -19,6 +19,7 @@ import { useContext, useMemo } from 'react';
 import { Rule, type FilterRule, type ListConditionRule } from '@ifc-lite/rules';
 import { ENTITY_ATTRIBUTES, isZoneVolumeMode, type ConditionOperator, type PropertyCondition } from '@ifc-lite/lists';
 import { ComboInput } from '@/components/ui/combo-input';
+import { CompactSelect } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { propValueKey } from '@/lib/search/filter-schema';
 import { LIST_OPERATOR_LABEL_KEYS } from '@/lib/filter-operator-labels';
@@ -117,6 +118,8 @@ export function ListConditionEditor({ rule, onChange }: { rule: ListConditionRul
     ? SPATIAL_LEVELS : [...SPATIAL_LEVELS, rule.propertyName];
   const modes: readonly string[] = ZONE_MODES.includes(mode as (typeof ZONE_MODES)[number]) ? ZONE_MODES : [...ZONE_MODES, mode];
   const systems = options?.classificationSystems ?? NO_OPTIONS;
+  const systemNames = rule.source === 'classification' && rule.psetName && !systems.includes(rule.psetName)
+    ? [rule.psetName, ...systems] : systems;
   const attributes: readonly string[] = (ENTITY_ATTRIBUTES as readonly string[]).includes(rule.propertyName)
     ? ENTITY_ATTRIBUTES : [...ENTITY_ATTRIBUTES, rule.propertyName];
 
@@ -168,12 +171,16 @@ export function ListConditionEditor({ rule, onChange }: { rule: ListConditionRul
 
       {rule.source === 'classification' && (
         // #14403: empty is every system, what a rule saved before the picker existed reads.
-        <select value={rule.psetName ?? ''} onChange={(e) => set({ psetName: e.target.value || undefined })}
-          aria-label={t('lists.builder.classificationSystemAriaLabel')} className={SELECT_CLASS}>
-          <option value="">{t('lists.builder.allClassificationSystems')}</option>
-          {rule.psetName && !systems.includes(rule.psetName) && <option value={rule.psetName}>{rule.psetName}</option>}
-          {systems.map((system) => <option key={system} value={system}>{system}</option>)}
-        </select>
+        <CompactSelect
+          aria-label={t('lists.builder.classificationSystemAriaLabel')}
+          className="w-auto bg-transparent px-1"
+          value={rule.psetName ?? ''}
+          onValueChange={system => set({ psetName: system || undefined })}
+          options={[
+            { value: '', label: t('lists.builder.allClassificationSystems') },
+            ...systemNames.map(system => ({ value: system, label: system })),
+          ]}
+        />
       )}
 
       {isSet && (

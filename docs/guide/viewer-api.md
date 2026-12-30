@@ -30,9 +30,25 @@ ifc-lite view --empty --port 3456
 | `--empty` | Start with an empty scene (no IFC file) |
 | `--send <json>` | Send a command to an already-running viewer (requires `--port`) |
 
+### Check the browser connection
+
+Leave the viewer running in the first terminal. With `--no-open`, open the
+printed URL yourself. Wait for the model to appear or for **Empty scene —
+waiting for geometry**. In another terminal, check the same port.
+
+```bash
+curl -sS http://127.0.0.1:3456/api/status
+```
+
+Check `model` and look for at least one connected client. A browser connects
+to the event stream before it finishes loading the model. If `clients` is
+zero, open the URL and wait for loading to finish before sending commands.
+The server only broadcasts to current clients. It does not replay commands
+when a tab opens or reconnects.
+
 ### Interactive Console
 
-While the viewer is running, type commands directly in the terminal:
+In an interactive terminal, enter one command per line at the viewer prompt. Omit the comments. For scripts or redirected input, use `--send` or the REST API.
 
 ```
 colorize IfcWall red        # Color all walls red
@@ -78,7 +94,11 @@ curl -X POST http://127.0.0.1:3456/api/command \
   -d '{"action":"colorize","type":"IfcWall","color":[1,0,0,1]}'
 ```
 
-Returns `{"ok": true, "action": "colorize", "clients": 1}` on success.
+A response of `{"ok":true,"action":"colorize","clients":1}` means the server
+accepted the action and broadcast it to one connected client. The browser
+does not acknowledge rendering. If `clients` was zero, connect the browser
+and resend the command. An unknown action returns HTTP 400 with a
+`validActions` list.
 
 #### Type-Level Actions
 
@@ -126,7 +146,10 @@ Three more actions are accepted for the viewer's own use: `addGeometry` (sent by
 
 ### `POST /api/create` — Live Element Creation
 
-Create IFC elements and inject them into the viewer in real time. Accepts a single object or an array for batch creation.
+Create IFC elements and inject them into the viewer in real time. Choose
+**one** of the requests below. To export several elements as one STEP file,
+send them together in a single array on a fresh server. Each successful
+request adds one segment to the export, even if it contains many elements.
 
 ```bash
 # Single element
@@ -144,29 +167,44 @@ curl -X POST http://127.0.0.1:3456/api/create \
   ]'
 ```
 
-Each element may also carry `storey` and `project` names; the first element's values name the storey (default `Created`) and project (default `Live Edit`) for the whole call. Returns entity list and IFC size:
-
-```json
-{"ok":true,"count":3,"entities":[...],"ifcSize":3646}
-```
+The first element's optional `storey` and `project` fields name the storey
+and project for the whole request. The defaults are `Created` and `Live Edit`.
+For the batch above, expect `ok` to be true and `count` to be 3. The response
+also includes `entities` and `ifcSize`. Check `createdSegments` on
+`/api/status` before exporting. If the browser missed the broadcast, the
+server still holds the segment. Repeating the request adds another copy.
 
 All 29 element types from the [`create` command](cli.md#create-create-ifc-files) are supported. Coordinates use IFC Z-up convention.
 
+### `GET /api/export` — Download Created Geometry
+
+Check `/api/status` first. Run the download when `createdSegments` is 1
+and choose an unused filename.
+
+```bash
+curl -sS -f -o created.ifc http://127.0.0.1:3456/api/export
+```
+
+The export contains only geometry from `/api/create`. It excludes the original model and geometry
+sent directly to the browser with `ifc-lite create --viewer`.
+
+- With **zero segments**, the server returns HTTP 200 with `{"ok":false,"error":"No geometry has been created yet"}`.
+  Even `curl -f` would save this JSON as `created.ifc`. Create a segment first.
+- With **multiple segments**, the server joins complete STEP files with newlines.
+  To produce one file, preserve any work you need, then submit a single batch
+  to a fresh empty viewer.
+
 ### `POST /api/clear-created` — Remove Live Geometry
+
+Export first if you want to keep the geometry. This removes created geometry
+from connected viewers and clears the server’s export.
 
 ```bash
 curl -X POST http://127.0.0.1:3456/api/clear-created
 ```
 
-Hides all geometry added via `/api/create` in the viewer, clears it from server state, and returns `{"ok":true,"cleared":N}`.
-
-### `GET /api/export` — Download Created Geometry
-
-```bash
-curl http://127.0.0.1:3456/api/export > created.ifc
-```
-
-Downloads the geometry from every `/api/create` call. Each call is its own complete IFC STEP file, and the export joins them with newlines, so after more than one call the download holds several STEP files back to back. With nothing created it returns `{"ok":false,"error":"No geometry has been created yet"}`. Geometry sent with `ifc-lite create --viewer` goes straight to the browser and is not included.
+The response field `cleared` counts discarded segments, so clearing a single
+three-element batch returns `{"ok":true,"cleared":1}`.
 
 ### `GET /api/status` — Server Status
 
@@ -185,9 +223,16 @@ curl http://127.0.0.1:3456/api/status
 Query entities by type and properties, then push the results as color overlays to a running viewer. Requires a viewer to be running first.
 
 ```bash
-# Start the viewer
-ifc-lite view model.ifc --port 3456 --no-open &
+# Terminal 1
+ifc-lite view model.ifc --port 3456
+```
 
+Once the model appears, run an analysis in a second terminal. Use the same
+IFC file so that the matched express IDs identify the same elements in the
+browser. Try each example separately and enter `reset` in the first terminal
+between examples.
+
+```bash
 # Find walls missing fire rating — color them red
 ifc-lite analyze model.ifc --viewer 3456 \
   --type IfcWall --missing "Pset_WallCommon.FireRating" --color red
@@ -295,26 +340,28 @@ Key design decisions:
 
 ## Programmatic Usage (`@ifc-lite/viewer-core`)
 
-The viewer server can be used as a library in your own Node.js tools:
+Install `@ifc-lite/viewer-core` in your Node.js project. From the directory
+containing `model.ifc`, start `node` and enter the following in the REPL
+**one step at a time**. Port `0` lets the operating system choose a free port.
 
 ```typescript
-import { startViewerServer } from '@ifc-lite/viewer-core';
-
+// 1. Start the server and open the printed URL in a browser.
+const { startViewerServer } = await import('@ifc-lite/viewer-core');
 const viewer = await startViewerServer({
   filePath: 'model.ifc',
-  fileName: 'My Model',
-  port: 3456,
-  onReady: (port, url) => console.log(`Viewer at ${url}`),
+  fileName: 'model.ifc',
+  port: 0,
+  onReady: (_port, url) => console.log(url),
 });
 
-// Send commands programmatically
-viewer.broadcast({ action: 'colorize', type: 'IfcWall', color: [1, 0, 0, 1] });
-viewer.broadcast({ action: 'setView', view: 'iso' });
+// 2. Once the model is visible, check the connection and send a command.
+if (viewer.clientCount() > 0) {
+  viewer.broadcast({ action: 'setView', view: 'top' });
+} else {
+  console.log('Open the viewer URL and repeat step 2.');
+}
 
-// Check connected clients
-console.log(`${viewer.clientCount()} browsers connected`);
-
-// Clean up
+// 3. After checking the top view, close the browser tab, then stop the server.
 viewer.close();
 ```
 

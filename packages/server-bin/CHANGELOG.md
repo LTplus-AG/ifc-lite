@@ -1,19 +1,5 @@
 # @ifc-lite/server-bin
 
-## 6.1.0
-
-### Minor Changes
-
-- [#15421](https://github.com/LTplus-AG/ifc-lite/pull/15421) [`95d5f86`](https://github.com/LTplus-AG/ifc-lite/commit/95d5f869271620b62a08b4d21ed83d5fd353b6ab) Thanks [@louistrue](https://github.com/louistrue)! - The server now sends declared area, volume, time and mass unit scales, and each quantity or numeric property carries its unit scale, status and symbol. An undeclared unit is reported as undeclared rather than as the SI default. Cache keys for JSON, Parquet metadata and the data model move one version; geometry keys stay.
-
-### Patch Changes
-
-- [#15417](https://github.com/LTplus-AG/ifc-lite/pull/15417) [`e1effe5`](https://github.com/LTplus-AG/ifc-lite/commit/e1effe5537bf7dd8444b7da7228229317e236e9d) Thanks [@louistrue](https://github.com/louistrue)! - A thin wall that a box-shaped opening covers completely is now removed at more positions, as long as the opening lies parallel to the axes the cut works in. The wall or one of its end faces could stay when one of its sides lay exactly halfway between two points of the kernel's 15 µm grid. That is most frequent in world coordinates, the default of the server, the Python package and the C interface, from 32 to 128 m from the origin. In the viewer and the CLI it was rare. In the public test models one element disappears: wall [#5801642](https://github.com/LTplus-AG/ifc-lite/issues/5801642) in `O-S1-BWK-BIM architectural`.
-
-- [#15417](https://github.com/LTplus-AG/ifc-lite/pull/15417) [`e1effe5`](https://github.com/LTplus-AG/ifc-lite/commit/e1effe5537bf7dd8444b7da7228229317e236e9d) Thanks [@louistrue](https://github.com/louistrue)! - A slab or wall whose openings leave its faces split at different points along a shared edge now comes out closed in more cases. A slab with a BREP body and three round shafts had 40 open edges at low quality; the missing points are now added to the other side of each edge.
-
-- [#15510](https://github.com/LTplus-AG/ifc-lite/pull/15510) [`944f264`](https://github.com/LTplus-AG/ifc-lite/commit/944f2648d8e81004197daebf0c0793d83f420ecc) Thanks [@louistrue](https://github.com/louistrue)! - Geometry now uses the declared length conversion for an IfcConversionBasedUnitWithOffset with zero offset, including when another unit refers to it. A one-yard cube measures 0.9144 metres on each side. A nonzero or unreadable offset or a context-dependent length unit now triggers the existing unusable-unit warning and stops geometry generation.
-
 ## 6.0.2
 
 ### Patch Changes

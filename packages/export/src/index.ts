@@ -151,6 +151,7 @@ export { validatePropertyDataType } from './declared-property-type.js';
 export { expandAffectedSet, type RemeshCause } from './affected-set.js';
 export { serializeStepValue } from './step-serialization.js';
 export { editOwnershipRefusal, effectiveReferencers, sourceReferencers } from './edit-ownership.js';
+export { hasOtherSourceReferencer, prefetchSourceReferencers } from './edit-ownership-source.js';
 
 export { exportSectionedStep, type SectionExportPlane, type SectionExportOptions } from './section-export-entry.js';
 

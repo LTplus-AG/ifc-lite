@@ -24,5 +24,8 @@ const ENTITIES_BY_VERSION: Record<IfcSchemaVersion, () => readonly IfcEntityInfo
 };
 
 export function entitiesForVersion(v: IfcSchemaVersion): readonly IfcEntityInfo[] {
+  if (!Object.hasOwn(ENTITIES_BY_VERSION, v)) {
+    throw new Error(`Unsupported IFC schema version: ${String(v)}`);
+  }
   return ENTITIES_BY_VERSION[v]();
 }

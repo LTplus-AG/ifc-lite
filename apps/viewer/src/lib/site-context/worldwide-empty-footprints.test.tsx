@@ -13,7 +13,9 @@ import {
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextSnapshot,
 } from '@ifc-lite/site-context';
-import { resolve } from '@/i18n/registry';
+import { act } from 'react';
+import de from '@/i18n/locales/de';
+import { registerLocale, resolve, setLocale } from '@/i18n/registry';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
 import { resetFeaturesForTest } from '@/lib/features';
@@ -21,10 +23,10 @@ import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { loadSiteContextModel } from '@/hooks/ingest/siteContextLoad';
 import type { EmptyFootprintPreviewDetail, SiteContextArrival } from '@/hooks/modelLoadOptions';
 import { useViewerStore, type FederatedModel } from '@/store';
-import { APPROXIMATE_HEIGHTS } from './site-context-model';
+import { APPROXIMATE_HEIGHTS, siteContextSpatialReference } from './site-context-model';
 import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from './site-context-snapshot';
 import { clearWorldwideContextPlanCache, type WorldwideContextPlanResult } from './worldwide-context-plan';
-import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-snapshot';
+import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, OVERTURE_BUILDINGS_EMPTY } from './site-context-snapshot';
 import { loadWorldwideContext } from './worldwide-context-load';
 import { WorldwideContextSection } from '@/components/viewer/site-context/WorldwideContextSection';
 
@@ -293,7 +295,7 @@ test('loadWorldwideContext preserves terrain, previously valid buildings layer, 
     verticalCrs: null,
     placementKey: `${anchor.id}:EPSG:2154:none`,
     layers: [{ kind: 'buildings', dataset: footprintDataset, bounds: [2.36, 48.85, 2.37, 48.86], approximatePreview: true }],
-    unavailable: [],
+    unavailable: [], detailedWithin: {},
     streetscape: { queries: [], unplaced: [] },
     streetscapeFallback: { bounds: [2.36, 48.85, 2.37, 48.86] },
   };
@@ -340,9 +342,11 @@ test('loadWorldwideContext preserves terrain, previously valid buildings layer, 
   );
 });
 
-test('a failed preferred source stays reported when its footprint fallback comes back empty', async () => {
-  const anchor = parisNoVDatumModel();
+test('a failed preferred source stays reported when its estimated footprint fallback comes back empty (#15825)', async () => {
+  const anchor = parisNoVDatumModel('paris-anchor', 'EPSG:5720');
   useViewerStore.setState({ models: new Map([[anchor.id, anchor]]) });
+  const buildings = WORLDWIDE_CONTEXT_CATALOG.datasets.find(d => d.datasetId === 'bd-topo-buildings')!;
+  const projected: WorldwideContextPlanResult['bounds'] = [653110, 6861910, 653310, 6862110];
   const footprintDataset = WORLDWIDE_CONTEXT_CATALOG.datasets.find(d => d.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID)!;
   const { captureSiteContextAnchorInputs } = await import('./site-context-anchor');
   const bounds: [number, number, number, number] = [2.36, 48.85, 2.37, 48.86];
@@ -353,34 +357,39 @@ test('a failed preferred source stays reported when its footprint fallback comes
     crs: 'EPSG:2154',
     projectedCenter: [653210, 6862010],
     bounds,
-    area: { cell: bounds, radius: 100, projected: {} },
-    verticalCrs: null,
+    area: { cell: bounds, radius: 100, projected: { 'EPSG:2154': projected } },
+    verticalCrs: 'EPSG:5720',
     placementKey: captureSiteContextAnchorInputs(anchor.id).placement,
-    layers: [{ ...footprints, fallback: footprints }],
-    unavailable: [],
+    layers: [{ kind: 'buildings', dataset: buildings, bounds: projected, fallback: footprints }],
+    unavailable: [], detailedWithin: {},
     streetscape: { queries: [], unplaced: [] },
     streetscapeFallback: { bounds },
   };
 
-  let attempts = 0;
-  await loadWorldwideContext(anchor.id, plan, 100, plan.layers, 'source-heights', async (_file, options) => {
-    attempts += 1;
-    if (attempts === 1) {
+  const requests: Array<[string, string | undefined]> = [];
+  await loadWorldwideContext(anchor.id, plan, 100, plan.layers, 'source-heights', async (file, options) => {
+    const { provider, massing } = JSON.parse(await file.text()) as { provider: string; massing?: string };
+    requests.push([provider, massing]);
+    if (provider === 'ign-france') {
       options.onError?.('City building service is down.');
       return null;
     }
     options.siteContextArrival?.onEmptyFootprintPreview?.({
-      kind: 'buildings', unplacedCount: 5, totalCount: 5, message: '5 footprints were omitted.', issues: [], attribution: [],
+      kind: 'buildings', reason: 'no-buildings', unplacedCount: 0, totalCount: 0,
+      message: 'Overture lists no buildings in this area.', issues: [], attribution: [],
     });
     return null;
   }, () => {}, false);
 
-  assert.equal(attempts, 2, 'the fallback was tried');
+  assert.deepEqual(requests, [
+    ['ign-france', undefined],
+    ['prepared-footprints', 'estimated'],
+  ]);
   assert.deepEqual(
     useViewerStore.getState().siteContextCategories.buildings?.issues.map(issue => [issue.code, issue.message]),
     [
       ['site-context-load-failed', 'City building service is down.'],
-      [FOOTPRINT_SOURCE_HEIGHTS_EMPTY, '5 footprints were omitted.'],
+      [OVERTURE_BUILDINGS_EMPTY, resolve('siteContext.worldwide.noBuildingsInArea')],
     ],
   );
 });
@@ -424,6 +433,10 @@ test('WorldwideContextSection displays inline 0/119 reason and explicit Estimate
   const notice = root.querySelector('[data-testid="worldwide-footprints-unplaced-notice"]');
   assert.ok(notice, 'the notice is shown');
   assert.match(notice.textContent ?? '', /119 footprints lacked a usable ground sample or height/);
+  registerLocale('de', de);
+  act(() => setLocale('de'));
+  assert.match(notice.textContent ?? '', /119 Grundrisse haben keine brauchbare/, 'the notice speaks the language of the user');
+  act(() => setLocale('en'));
   assert.ok(root.querySelector('[data-testid="worldwide-try-estimated-3d"]'), 'Estimated 3D is offered');
   assert.ok(root.querySelector('[data-testid="worldwide-try-flat-2d"]'), 'Flat 2D is offered');
   assert.equal(invokedMassings.length, 0, 'rendering the notice must never auto-load or silently estimate');
@@ -487,4 +500,63 @@ test('the recovery buttons also appear when the footprints stood in for a detail
   click(button);
   await waitFor(() => requests.length === 1, 'the buildings are requested');
   assert.equal(requests[0].massing, 'estimated', 'the footprints are loaded, not the detailed source that failed');
+});
+
+test('terrain that loads while Natural is selected asks for its aerial images; other styles ask for none', async () => {
+  const { captureSiteContextAnchorInputs } = await import('./site-context-anchor');
+  const terrainDataset = WORLDWIDE_CONTEXT_CATALOG.datasets.find(d => d.adapterId.includes('elevation'))!;
+  const bounds: [number, number, number, number] = [2.36, 48.85, 2.37, 48.86];
+  const { fetch: originalFetch, OffscreenCanvas: originalCanvas } = globalThis;
+  globalThis.OffscreenCanvas = class { getContext() { return {}; } } as unknown as typeof OffscreenCanvas;
+  try {
+    for (const style of ['satellite-natural', 'architectural-clay'] as const) {
+      // With heights of its own the model stays the reference once the terrain, which has some too, is there.
+      const anchor = parisNoVDatumModel('paris-anchor', 'EPSG:5720');
+      useViewerStore.setState({ ...initialState, models: new Map([[anchor.id, anchor]]), siteContextVisualStyle: style }, true);
+      const requested: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        requested.push(new URL(input instanceof Request ? input.url : String(input)).host);
+        return new Response('gone', { status: 503 });
+      }) as typeof globalThis.fetch;
+      const plan: WorldwideContextPlanResult = {
+        lon: 2.3622, lat: 48.8564, crs: 'EPSG:2154', projectedCenter: [653210, 6862010], bounds, verticalCrs: null,
+        area: { cell: bounds, radius: 100, projected: {} },
+        placementKey: captureSiteContextAnchorInputs(anchor.id).placement,
+        layers: [{ kind: 'terrain', dataset: terrainDataset, bounds }],
+        unavailable: [], detailedWithin: {}, streetscape: { queries: [], unplaced: [] }, streetscapeFallback: { bounds },
+      };
+      await loadWorldwideContext(anchor.id, plan, 100, plan.layers, 'source-heights', async (_file, options) => {
+        const box = { min: { x: 0, y: 0, z: -80 }, max: { x: 80, y: 10, z: 0 } };
+        const origin: [number, number, number] = [653210, 6862010, 0];
+        const terrain: FederatedModel = {
+          ...fixtureModel('terrain'),
+          spatialReference: siteContextSpatialReference({ crs: 'EPSG:2154', verticalCrs: 'EPSG:3855', origin }, 'terrain', true),
+          geometryResult: {
+            meshes: [{
+              expressId: 1, color: [0.5, 0.5, 0.5, 1], positions: new Float32Array([0, 0, 0, 40, 0, -40, 80, 0, -80]),
+              normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]),
+            }],
+            totalVertices: 3, totalTriangles: 1, coordinateInfo: { ...COORD_INFO, shiftedBounds: box, originalBounds: box },
+          },
+        };
+        const state = useViewerStore.getState();
+        useViewerStore.setState({ models: new Map([...state.models, [terrain.id, terrain]]) });
+        state.registerSiteContextModel(terrain.id, { kind: 'terrain', attribution: [], issues: [], complete: true, origin });
+        state.setSiteContextCategory(options.siteContextArrival!.run, 'terrain', { status: 'done', modelId: terrain.id, anchorModelId: anchor.id });
+        return terrain.id;
+      }, () => {}, false);
+      assert.equal(useViewerStore.getState().siteContextCategories.terrain?.modelId, 'terrain');
+      if (style === 'satellite-natural') {
+        for (let wait = 0; wait < 100 && !requested.length; wait += 1) await new Promise(done => setTimeout(done, 20));
+        assert.deepEqual([...new Set(requested)], ['data.geopf.fr'], 'Paris is covered by the French service');
+      }
+      else {
+        await settle();
+        assert.deepEqual(requested, []);
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.OffscreenCanvas = originalCanvas;
+  }
 });

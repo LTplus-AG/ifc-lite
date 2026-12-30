@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
-use crate::color_space::{material_key as color_key, srgba_to_linear};
+use crate::color_space::srgba_to_linear;
 use crate::material_key::MaterialKey;
 
 use super::chunker::Chunker;
@@ -76,7 +76,7 @@ pub(super) fn geom_color_key(
     indices: &[u32],
     color: [f32; 4],
 ) -> u128 {
-    let (r, g, b, a) = color_key(color);
+    let [r, g, b, a] = MaterialKey::color_bits(color);
     let mut h = ifc_lite_core::hash::ContentHash::new();
     h.write_f32s(positions).write_f32s(normals).write_u32s(indices);
     h.write(&r.to_le_bytes())

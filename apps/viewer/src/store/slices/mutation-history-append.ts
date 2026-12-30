@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Mutation } from '@ifc-lite/mutations';
+import { bottomGapLike } from './mutation-history-gap.js';
 
 interface Segment {
   readonly previous?: Segment;
@@ -22,7 +23,7 @@ const tails = new WeakMap<Mutation[], Segment>();
  * a structured-clone boundary would need an ordinary array, e.g. stack.slice().
  */
 export function appendHistory(prefix: Mutation[], edits: readonly Mutation[]): Mutation[] {
-  if (prefix.length < 32 || !edits.length) return [...prefix, ...edits];
+  if (prefix.length < 32 || !edits.length) return bottomGapLike([...prefix, ...edits], prefix);
 
   // Take ownership once when starting from a plain stack, e.g. after undo or
   // import. Do not retain the producer's batch array, which it may reuse.
@@ -75,5 +76,5 @@ export function appendHistory(prefix: Mutation[], edits: readonly Mutation[]): M
     },
   });
   tails.set(snapshot, tail);
-  return snapshot;
+  return bottomGapLike(snapshot, prefix);
 }

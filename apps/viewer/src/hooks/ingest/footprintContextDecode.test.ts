@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { resolveTransformOperation } from '@ifc-lite/geo';
 import { encodeContextSnapshotGlb, decodeContextSnapshotGlb, freezeContextSnapshot } from '@ifc-lite/site-context';
 import { decodeFootprintContext } from './footprintContextDecode';
+import { assertIssuesTranslated } from '@/test/translated-issues';
 import { snapshotAdmissionRefusal } from '@/lib/site-context/site-context-snapshot';
 
 // #13091: real HTTP transport + actual shared decoder + snapshot GLB replay.
@@ -151,6 +152,7 @@ test('decodeFootprintContext omits unplaced footprints outside the ground grid r
     assert.equal(layer.complete, false);
     assert.equal(layer.coverage.status, 'partial');
     assert.ok(layer.issues.some((i) => i.code === 'footprint-preview-unplaced'));
+    assertIssuesTranslated(layer.issues);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

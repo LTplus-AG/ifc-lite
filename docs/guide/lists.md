@@ -194,6 +194,44 @@ const csv = listResultToCSV(result);
 // listResultToCSV(result, delimiter?) - default delimiter is ','
 ```
 
+The first line should be
+`Name,Class,ObjectType,FireRating,IsExternal,AcousticRating,Width,Height,Area`.
+The CSV contains one record per result row, even when the definition groups
+the display. It does not add the row’s `modelId` or `entityId` to the columns.
+
+**Header only.** Check that the provider returns `IfcDoor` IDs. If you
+started from a saved selection, check the model key as well.
+
+**Blank width or height.** The schedule checks the occurrence quantity set,
+then the type’s quantity set. For `Qto_DoorBaseQuantities` it can fall back
+to the door’s `OverallWidth` and `OverallHeight` if the provider implements
+`getEntityNumericAttribute`. This fallback needs a finite number and does
+not infer area. An empty CSV cell can represent a missing value. Keep it
+distinct from a measured zero.
+
+### Limit a schedule to selected doors
+
+Use the same model key when capturing the selection and running the list.
+This example assumes that 42 and 57 are local door express IDs in `office.ifc`.
+
+```typescript
+import { executeList, LIST_PRESETS } from '@ifc-lite/lists';
+
+const modelId = 'office.ifc';
+const selected = {
+  ...LIST_PRESETS[1],
+  expressIdsByModel: { [modelId]: [42, 57, 42] },
+};
+const result = executeList(selected, provider, modelId);
+console.log(result.rows.map(row => row.entityId)); // [42, 57] if both exist
+```
+
+An explicit `expressIdsByModel` **replaces** the class selection. Supply
+only door IDs if you want a door schedule. The engine keeps the first
+occurrence of each ID and drops IDs with an empty type name. A missing
+model key gives no rows. Omitting the third argument looks up `default`,
+so it would miss the selection above.
+
 ### CSV Safety
 
 `listResultToCSV` guards against spreadsheet formula injection (CWE-1236): a cell that starts with `=`, `+`, `-`, `@`, tab, or carriage return is prefixed with a single quote so Excel and Google Sheets treat it as text rather than a formula. The trigger is looked for past any leading invisible characters, so a zero-width space in front of `=` does not slip through.

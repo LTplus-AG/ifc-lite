@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Install an evaluated layer after the stack changed during cleanup, replacing the previously pending draft.",
+  "key": "apps/viewer/src/lib/param-draft/actions.ts",
+  "mutation": "tests/evidence/ifcx-viewer-draft-actions/regression.oracle.patch",
+  "test": "apps/viewer/src/lib/param-draft/actions.test.ts"
+}

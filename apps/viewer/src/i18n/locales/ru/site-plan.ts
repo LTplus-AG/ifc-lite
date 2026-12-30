@@ -25,4 +25,5 @@ export const sitePlanRu = {
   "siteContext.worldwide.next": "При следующей загрузке: {source}",
   "siteContext.worldwide.fallback": "Если источник не загрузится: {source}",
   "siteContext.worldwide.standsIn": "Предусмотренный источник не загрузился. Вместо него используется другой; причина указана в разделе «Замечания».",
+  "siteContext.worldwide.standsInWholeArea": "Подробные здания здесь не удалось загрузить полностью. На всей территории вместо них показаны упрощённые; часть их высот оценочная.",
 } as const;

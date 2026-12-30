@@ -58,17 +58,19 @@ export function blockStoreByteSource(
     : DEFAULT_WORKER_BLOCK_CACHE_BYTES;
   const maxCachedBlocks = Math.max(1, Math.floor(effectiveCacheBytes / blockSize));
   const cache = new Map<number, Uint8Array>();
-  const pool: Uint8Array[] = [];
+  const fullPool: Uint8Array[] = [];
+  const tailPool: Uint8Array[] = [];
   let lastIdx = -1;
   let lastBlock: Uint8Array | null = null;
 
   const blockLength = (i: number): number => Math.min(blockSize, totalLength - i * blockSize);
 
   const takeExact = (length: number): Uint8Array | null => {
-    for (let i = pool.length - 1; i >= 0; i--) {
-      if (pool[i].byteLength === length) {
-        const buf = pool[i];
-        pool.splice(i, 1);
+    if (length === blockSize) return fullPool.pop() ?? null;
+    for (let i = tailPool.length - 1; i >= 0; i--) {
+      if (tailPool[i].byteLength === length) {
+        const buf = tailPool[i];
+        tailPool.splice(i, 1);
         return buf;
       }
     }
@@ -120,7 +122,10 @@ export function blockStoreByteSource(
       const evicted = cache.get(oldest);
       cache.delete(oldest);
       if (oldest === lastIdx) { lastIdx = -1; lastBlock = null; }
-      if (evicted !== undefined && pool.length < MAX_POOLED_BUFFERS) pool.push(evicted);
+      if (evicted !== undefined && fullPool.length + tailPool.length < MAX_POOLED_BUFFERS) {
+        if (evicted.byteLength === blockSize) fullPool.push(evicted);
+        else tailPool.push(evicted);
+      }
     }
     lastIdx = i;
     lastBlock = out;

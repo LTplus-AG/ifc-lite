@@ -228,7 +228,7 @@ node scripts/queue/replay.mjs [--strict-checks]    # the bot on the same week, a
   - Each job has a name, status, conclusion, `failedStep`, `logExcerpt` and `url`.
 - **`Command`**
   - Holds the raw `/queue` comment.
-  - Parsing it is C-6 (`commands.ts`, not in this PR), and `plan` does not read commands yet.
+  - `src/core/commands.ts` parses it and `step` applies it (see [`/queue` commands](#queue-commands-srccorecommandsts-srccoreplan-commandsts)).
 - **`Action`**
   - `buildBatch` carries `ref` as well as `base`, and `base` is a commit sha.
   - `queueCheck` carries `headSha` and `title` (the one blocking reason) as well as `summary`.
@@ -351,7 +351,7 @@ The sweep also covers the staging namespace the tree builder uses: `queue/main/`
 
 ## Not yet covered
 
-- Commands (C-6), decision timeouts beyond admission (C-7), and the train (C-9).
+- Release trains (C-9). `/queue train` is accepted and replies that the train is starting, but the runtime skips the `startTrain` action.
 
 ## Runtime
 
@@ -417,7 +417,7 @@ When every tick has failed for 30 minutes, the bot pages the control issue once 
 - `POST /webhook` verifies `X-Hub-Signature-256` in constant time. It returns 401 on a bad signature and 503 without a secret. Every verified delivery gets a 202 (see Webhooks). Webhooks only make the next tick come sooner, and a tick always reads GitHub itself.
 - `GET /status` serves JSON by default and HTML when the request accepts `text/html`.
 - `POST /control` applies the command inside the Durable Object before it answers: the change is written to storage and to the `/status` snapshot, an audit row goes to the D1 decision log inside the same lock (so a pause and a resume land as two rows, in order), and a state change brings the next tick forward to now. A maintainer's pause that arrives while a tick runs is seen by that tick before its next action: from then on it starts no new batch or train (a manual pause still lets running batches merge). A pause is also accepted while an interrupted journal awaits recovery; it is folded into the journal's memory, so the recovery keeps it and starts none of the journal's pending builds. Other state changes get 409 until the recovery is done.
-- `POST /control` takes a bearer token from `CONTROL_TOKENS` (`name:token` pairs, tokens of at least 32 characters). The verbs are `status`, `tick`, `hold`, `release`, `priority`, `decide`, `pause`, `resume`, `grok-halt` and `grok-enable`. There is no merge verb. `resume` lifts the manual pause. `{"command": "resume", "scope": "safety"}` is the explicit human lift of a safety pause, and it adopts the current `main`. `retry` and `train` return 501 until C-5 and C-9 land. A token whose name starts with `grok` may only hold, release, set priority, decide and read status, and only while `grokManagerEnabled` is true.
+- `POST /control` takes a bearer token from `CONTROL_TOKENS` (`name:token` pairs, tokens of at least 32 characters). The verbs are `status`, `tick`, `hold`, `release`, `priority`, `decide`, `pause`, `resume`, `grok-halt` and `grok-enable`. There is no merge verb. `resume` lifts the manual pause. `{"command": "resume", "scope": "safety"}` is the explicit human lift of a safety pause, and it adopts the current `main`. `retry` and `train` return 501 on `/control`; `/queue retry` works as a PR comment. A token whose name starts with `grok` may only hold, release, set priority, decide and read status, and only while `grokManagerEnabled` is true.
 
 ### Going live: `main` must have one writer
 

@@ -6,6 +6,19 @@ Use **Page heading** and **Page footer** to set the text, standard font, text si
 
 The shared composer reserves the measured bands before laying out body blocks. Preview and PDF repeat the same text, logo and truthful counters on explicit page breaks and pages created by text or tables overflowing. If an enlarged block heading cannot fit between the bands, reduce the band height or block size before exporting.
 
+## Print a model summary
+
+1. Load one IFC file and open **Analyze → Document**. In the document
+   selector choose **New from preset → Blank page**.
+2. Keep the `{IfcProject.Name}` title. In the empty text block below it,
+   enter `File {Model.Name} ({Model.Schema}) · {Model.Elements} elements`.
+3. Check the file name, schema and count in the preview. If the project
+   has no name, replace the title with `{Model.Name}`. An unresolved field
+   prints its diagnostic in the PDF.
+4. Choose **Export PDF**. To reuse the layout with another revision,
+   also export the template from **⋯**. The PDF keeps the values you
+   printed and the template keeps the field expressions.
+
 ## Blocks
 
 Select blocks with the checkboxes in the editor list or by clicking them on the page. Click again to deselect; Enter or Space toggles a focused page block. Selection is shared across every page fragment of a block and clears when you switch documents.
@@ -64,7 +77,7 @@ Model-qualified fields use the exact model name, so they survive a reload with t
 | `{Model["Architecture.ifc"].Name}` … `.Schema` `.Elements` `.Count` | Model metadata scoped to that model (`Count` is 1) |
 | `{Today}` | The date |
 
-A binding the model cannot answer is never printed as an empty string: the preview marks it and the PDF prints `[path: reason]` — `no IfcBuildingStorey "Roof"`, `no element with GlobalId …`, `no Pset_WallCommon.LoadBearing on this element` — and the export toast counts them. Elements and topics are addressed by GlobalId, which is what survives a new IFC revision; a topic block over a BCF file that is not loaded says so in place.
+A binding the model cannot answer is never printed as an empty string: the preview marks it and the PDF prints `[path: reason]` — `no IfcBuildingStorey "Roof"`, `no element with GlobalId …`, `no Pset_WallCommon.LoadBearing on this element` — and the export toast counts them. Element bindings use the IFC `GlobalId`. If a revision regenerated it, select the replacement element and insert its field again. BCF blocks use the topic GUID and report a missing topic in place. Check that the matching BCF file is loaded.
 
 ## Templates
 

@@ -11,12 +11,18 @@ use crate::math::geom2d::segments_intersect;
 use crate::math::v2::{point_in_polygon, P2};
 use crate::{UnionFind, Vector3};
 
-/// Order-preserving IEEE-754 f64 bit bijection matching `f64::total_cmp`.
+/// Encode the numeric sweep order for the shared integer heap. Both zeros
+/// and all NaNs must tie within their group so the source index breaks ties.
 #[inline]
 fn f64_sort_key(x: f64) -> u64 {
-    let bits = x.to_bits();
-    let mask = ((bits as i64) >> 63) as u64 | 0x8000_0000_0000_0000;
-    bits ^ mask
+    use std::cmp::Ordering;
+    const SIGN: u64 = 1 << 63;
+    match crate::cmp_f64_nan_last(x, 0.0) {
+        Ordering::Less => !x.to_bits(),
+        Ordering::Equal => SIGN,
+        Ordering::Greater if x.is_nan() => u64::MAX,
+        Ordering::Greater => x.to_bits() | SIGN,
+    }
 }
 
 /// Iterative in-place heapsort for `(key, tag)` pairs. Worst-case O(n log n)
@@ -194,7 +200,7 @@ fn nearby(parts: &[Cut], fragments: &[seams::Fragment], spacing: Option<f64>) ->
     }
     let mut axis = 0;
     for k in 1..3 {
-        if (high[k] - low[k]).total_cmp(&(high[axis] - low[axis])).is_ge() {
+        if crate::cmp_f64_nan_last(high[k] - low[k], high[axis] - low[axis]).is_ge() {
             axis = k;
         }
     }
@@ -381,3 +387,7 @@ pub(super) fn overlapping(parts: &mut [Cut], plane: &Plane, eps: f64) -> Vec<Vec
     let indices: Vec<u32> = (0..parts.len() as u32).collect();
     groups(&mut sets, &indices, None)
 }
+
+#[cfg(test)]
+#[path = "half_space_sections_tests.rs"]
+mod tests;

@@ -278,7 +278,8 @@ it('#14618 origin-placed suppressHlod tiles whose drawn mesh sits kilometres awa
   assert.deepEqual(residentWhenCleared, [false, true], 'only the second clear follows a successful upload');
 });
 
-it('#14618 eviction at Home keeps a never-refused mesh visible after its scan falls below one pixel', async t => {
+/** Pause the move to Home with tile 1 still resident and tile 2 waiting on its cache read. */
+async function pendingHomeUpload(t: TestContext) {
   const controller = new AbortController();
   t.after(() => controller.abort());
   const tiles: UnboundedTileMeta[] = [
@@ -325,12 +326,36 @@ it('#14618 eviction at Home keeps a never-refused mesh visible after its scan fa
   demand.update(eye, 800, 200, [0, 0, -1], lens);
   await setImmediate();
   assert.deepEqual(missing, [false], 'loading the new target is not an eviction');
-  release();
+  return {
+    demand, tiles, eye, lens, uploads, resident, missing, warnings, release,
+    get boxes() { return boxes; },
+    makeRoom() { room = 2; },
+  };
+}
+
+it('#14618 a tile lost while the Home read is pending is not an eviction by the next upload', async t => {
+  const view = await pendingHomeUpload(t);
+  view.makeRoom();
+  assert.ok(view.resident.delete(1));
+  // No camera update between the asynchronous loss and the upload.
+  view.release();
+  await settleTicks();
+  assert.deepEqual([view.uploads, [...view.resident], view.warnings], [[1, 2], [2], []]);
+  assert.deepEqual([view.missing, view.boxes], [[false], []], 'a loss with room needs neither a warning nor stand-ins');
+  view.demand.update([5001, 1, 48000], 800, 400, [0, 0, -1], view.lens);
+  await settleTicks();
+  assert.deepEqual([view.missing, view.boxes], [[false], []], 'the loss stays cleared on the next view');
+});
+
+it('#14618 eviction at Home keeps a never-refused mesh visible after its scan falls below one pixel', async t => {
+  const view = await pendingHomeUpload(t);
+  const { demand, tiles, eye, lens, uploads, resident, missing, warnings } = view;
+  view.release();
   await settleTicks();
   assert.deepEqual([uploads, [...resident], warnings], [[1, 2], [2], []]);
   // The 2 m scan radius now projects to 0.03 px, the 1001 m measured radius to 17 px.
   assert.deepEqual(missing, [false, true], 'the measured mesh is still in the picture');
-  const proxies = boxes.filter(box => box.tileId === 1);
+  const proxies = view.boxes.filter(box => box.tileId === 1);
   assert.deepEqual(proxies.map(box => box.sampleProductId).sort(), [1001, 1002]);
   assert.ok(proxies.some(box => box.min[0] <= 4001 && box.max[0] >= 4001));
 
@@ -341,11 +366,11 @@ it('#14618 eviction at Home keeps a never-refused mesh visible after its scan fa
   await settleTicks();
   assert.deepEqual(missing, [false, true, false, true]);
   assert.deepEqual(uploads, [1, 2], 'the measured extent does not promote a new demand target');
-  room = 2;
+  view.makeRoom();
   demand.setProbeTile(tiles[0]);
   await settleTicks();
   assert.deepEqual([[...resident], missing, warnings], [[2, 1], [false, true, false, true, false], []]);
-  assert.deepEqual(boxes.filter(box => box.tileId === 1), proxies, 'returning does not duplicate stand-ins');
+  assert.deepEqual(view.boxes.filter(box => box.tileId === 1), proxies, 'returning does not duplicate stand-ins');
 
   demand.setProbeTile();
   resident.delete(1);

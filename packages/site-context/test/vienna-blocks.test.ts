@@ -93,6 +93,23 @@ describe('Vienna block model', () => {
     expect(layer).toMatchObject({ complete: false, coverage: { status: 'partial', receivedExtent: null, reasons: ['6 building parts could not be drawn and were left out.'] } });
   });
 
+  // #15932: an invalid eave is not a gateway, and an invalid underside must not fill a passage.
+  it.each(['O_KOTE', 'U_KOTE'])('reports a malformed %s as a gap and keeps the valid building', async field => {
+    const [layer] = (await load(serve(answer([part(), part({ BW_GEB_ID: 7, [field]: 'bad' })])))).layers;
+    expect(layer.features.map(feature => feature.sourceObjectId)).toEqual(['building-5478196']);
+    const message = '1 building part could not be drawn and was left out.';
+    expect(layer).toMatchObject({ complete: false, coverage: { status: 'partial', receivedExtent: null, reasons: [message] } });
+    expect(layer.issues).toContainEqual({ code: 'vienna-blocks-gap', severity: 'warning', message });
+  });
+
+  it('omits gateways without eaves and uses ground only when the underside is missing', async () => {
+    const [layer] = (await load(serve(answer([
+      part({ O_KOTE: null }), part({ O_KOTE: undefined }), part({ U_KOTE: undefined }),
+    ])))).layers;
+    expect(layer.features).toMatchObject([{ origin: [2400, 341000, 19.4], provenance: { parts: 1 } }]);
+    expect(layer).toMatchObject({ complete: true, coverage: { status: 'complete', reasons: [] } });
+  });
+
   it('says so when the city held parts back', async () => {
     const [layer] = (await load(serve(answer([part()], { numberMatched: 20_000 })))).layers;
     expect(layer.coverage).toMatchObject({ status: 'partial', reasons: [expect.stringContaining('did not return every building part')] });

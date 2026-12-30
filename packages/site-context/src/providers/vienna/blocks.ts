@@ -46,12 +46,14 @@ interface Block extends Prism { terrain: number | null }
 
 /** Null for what is no building mass: gateways and telephone boxes come without heights. */
 function block(props: Record<string, unknown>, geometry: unknown): Block | null {
+  if (props.O_KOTE === null || props.O_KOTE === undefined) return null;
   const top = height(props.O_KOTE);
   const terrain = height(props.HOEHE_DGM);
-  // Parts that bridge a passage state their underside; the others stand on the lowest ground at their edge.
-  const bottom = height(props.U_KOTE) ?? height(props.T_KOTE) ?? terrain;
-  if (top === null) return null;
-  if (bottom === null || top <= bottom) throw new Error('Vienna block without a usable height');
+  // Only a missing underside permits ground contact. Guessing one could fill a passage.
+  const bottom = props.U_KOTE === null || props.U_KOTE === undefined
+    ? height(props.T_KOTE) ?? terrain
+    : height(props.U_KOTE);
+  if (top === null || bottom === null || top <= bottom) throw new Error('Vienna block without a usable height');
   return { polygons: footprintRings(geometry, FOOTPRINTS), bottom, top, terrain };
 }
 
@@ -153,7 +155,8 @@ export async function fetchViennaBlocks(options: ViennaBlocksOptions): Promise<C
   if (!buildings.size) throw new Error("Vienna's block model has no buildings in this area.");
   const reasons: string[] = [];
   if (data.numberMatched !== data.features.length) reasons.push('The city did not return every building part of the area, or did not confirm the count.');
-  if (invalid) reasons.push(`${invalid} building parts could not be drawn and were left out.`);
+  if (invalid === 1) reasons.push('1 building part could not be drawn and was left out.');
+  else if (invalid) reasons.push(`${invalid} building parts could not be drawn and were left out.`);
   const source = viennaSource(VIENNA_BLOCKS_DATASET, {
     url: `${VIENNA_INDEX}?${query}`, geometry: 'Vertical blocks from the underside or the lowest ground at the edge up to the eaves.',
     changes: 'Parts of one building joined; parts without heights omitted.',

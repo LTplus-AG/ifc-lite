@@ -1,5 +1,11 @@
 # @ifc-lite/ifcx
 
+## 7.1.0
+
+### Minor Changes
+
+- [#15934](https://github.com/LTplus-AG/ifc-lite/pull/15934) [`f3f9095`](https://github.com/LTplus-AG/ifc-lite/commit/f3f9095c2055a89c0ee1459d2eddfea6d91f5eb2) Thanks [@louistrue](https://github.com/louistrue)! - Use ifcx-param 0.6.0 in the CLI, viewer, MCP and geometry runtime. Batch output and evaluated drafts record the effective bake profile. Readers check stored geometry against the project profile and report missing material nodes. Regenerate older language-1.0 bakes from their original inputs before using the product exporter.
+
 ## 7.0.0
 
 ### Major Changes

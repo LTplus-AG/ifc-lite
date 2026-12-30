@@ -119,7 +119,7 @@ export function namedSetValue(value: unknown): string {
   return typeof value === 'string' && value.trim() !== '$' ? value : '';
 }
 
-function readOverrideName(ctx: Pick<RenameState, 'attributeMutations' | 'positionalAttrMutations' | 'newEntities'>, setId: number): string | undefined {
+export function readOverrideName(ctx: Pick<RenameState, 'attributeMutations' | 'positionalAttrMutations' | 'newEntities'>, setId: number): string | undefined {
   const named = ctx.attributeMutations.get(attributeKey(setId, 'Name'));
   if (named !== undefined) return namedSetValue(named.value);
   const positional = ctx.positionalAttrMutations.get(setId)?.get(2);

@@ -365,13 +365,25 @@ describe('#15089 renaming a set keeps pending edits', () => {
     expect(s.view.getQuantityMutation(WALL1, 'RQ', 'L')?.value).toBe(9);
   });
 
-  it('moves the sibling edit made under a reused name without moving a file-only retained edit', async () => {
+  it.each(['Final', 'Q'])('keeps the file-only sibling edit before and after renaming After to %s', async finalName => {
     const s = await open(MODEL);
     s.view.setQuantityExtractor(id => extractQuantitiesOnDemand(s.store, id));
     s.view.setQuantity(WALL1, 'Q', 'L', 9, QuantityType.Length);
     s.view.setAttribute(Q1, 'Name', 'Mid');
     s.view.setAttribute(Q2, 'Name', 'Q');
     s.view.setQuantity(WALL1, 'Q', 'W', 11, QuantityType.Length);
+    const reused = ['Mid{KeepQ=3,L=9}', 'Q{SharedQ=2,W=11}'];
+    const checkReusedName = async () => {
+      // The file reader still uses Q and RQ. Verify which record exposes
+      // each edit before the writer replaces those names with Mid and Q.
+      const sets = s.view.getQuantitiesForEntity(WALL1);
+      const values = (id: number) => sets.find(set => set.globalId === guid(id))?.quantities
+        .map(q => [q.name, q.value]);
+      expect(values(Q1)).toEqual([['L', 9], ['KeepQ', 3]]);
+      expect(values(Q2)).toEqual([['W', 11], ['SharedQ', 2]]);
+      expect(qsets(await open(save(s)))).toEqual(reused);
+    };
+    await checkReusedName();
     s.view.setAttribute(Q2, 'Name', 'After');
 
     expect(s.view.getQuantityMutation(WALL1, 'Q', 'L')?.value).toBe(9);
@@ -382,8 +394,9 @@ describe('#15089 renaming a set keeps pending edits', () => {
     expect(qsets(await open(save(s)))).toEqual(expected);
 
     // The temporary set that exposes the edit to the file reader cannot linger.
-    s.view.setPositionalAttribute(Q2, 2, 'Final');
-    expect(qsets(await open(save(s)))).toEqual(['Final{SharedQ=2,W=11}', 'Mid{KeepQ=3,L=9}']);
+    s.view.setPositionalAttribute(Q2, 2, finalName);
+    if (finalName === 'Q') await checkReusedName();
+    else expect(qsets(await open(save(s)))).toEqual(['Final{SharedQ=2,W=11}', 'Mid{KeepQ=3,L=9}']);
   });
 
   const twoTypeSets = MODEL.replace('(#11,#19)', '(#11,#19,#17)');

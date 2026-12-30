@@ -7,7 +7,8 @@
  */
 
 import type { ShapelessEdit } from './overlay-revisions.js';
-import { attached, withSetRecordId, type DetachedSets } from './detached-sets.js';
+import { attached, recordId, withSetRecordId, type DetachedSets } from './detached-sets.js';
+import { readOverrideName, type SetRenameContext } from './set-rename-edits.js';
 import { isBaseSetMasked, type DeletedSetRecords } from './deleted-set-records.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
@@ -26,7 +27,7 @@ import {
   type Mutation, type QuantityMutation, type SetOverlaySnapshot,
 } from './types.js';
 
-export interface QuantityOverlayContext {
+export interface QuantityOverlayContext extends Pick<SetRenameContext, 'attributeMutations' | 'positionalAttrMutations' | 'newEntities'> {
   detachedSets: DetachedSets;
   originalQuantitySets(id: number): QuantitySet[];
   modelId: string;
@@ -48,6 +49,50 @@ export interface QuantityOverlayContext {
   pushHistory: (mutation: Mutation) => void;
 }
 
+/** A file-only reader lists the original names. If a sibling has taken a
+ * vacated name, join its later edits to its own file record for this read.
+ * Keep retained edits on their original record and the journal untouched. */
+function quantityRowsForRead(ctx: QuantityOverlayContext, id: number, sets: QuantitySet[]) {
+  const keys = ctx.quantityKeysByEntity.get(id);
+  const original = { rows: ctx.quantityMutations, keys };
+  if (!keys?.size || sets.length < 2 || (!ctx.attributeMutations.size && !ctx.positionalAttrMutations.size)) return original;
+  const vacated = new Set<string>();
+  const unchanged = new Set<string>();
+  const renamed = new Map<string, QuantitySet[]>();
+  for (const set of sets) {
+    if (isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, id, set)) continue;
+    const setId = recordId(set);
+    const live = setId === undefined ? undefined : readOverrideName(ctx, setId);
+    if (live === undefined || live === set.name) {
+      unchanged.add(set.name);
+      continue;
+    }
+    vacated.add(set.name);
+    const owners = renamed.get(live) ?? [];
+    owners.push(set);
+    renamed.set(live, owners);
+  }
+  if (![...vacated].some(name => renamed.has(name) && !unchanged.has(name))) return original;
+  const rows = new Map<string, QuantityMutation>();
+  const redirected = new Map<string, QuantityMutation>();
+  for (const key of keys) {
+    const edit = ctx.quantityMutations.get(key);
+    if (!edit) continue;
+    const target = ctx.quantityTargets.get(key);
+    const owners = target && edit.retainedSetId === undefined && vacated.has(target[0]) && !unchanged.has(target[0])
+      ? renamed.get(target[0]) : undefined;
+    if (!target || !owners) {
+      rows.set(key, edit);
+      continue;
+    }
+    const owner = owners.find(set => set.quantities.some(q => q.name === target[1])) ?? owners[0];
+    redirected.set(overlayRowKey(id, owner.name, target[1]), edit);
+  }
+  if (!redirected.size) return original;
+  for (const [key, edit] of redirected) rows.set(key, edit);
+  return { rows, keys: new Set(rows.keys()) };
+}
+
 /** Merge base quantity sets with overlay mutations and newly created quantity sets. */
 export function readQuantitiesForEntity(
   ctx: QuantityOverlayContext,
@@ -62,6 +107,7 @@ export function readQuantitiesForEntity(
     ? attached(ctx.detachedSets, entityId, 'quantity', baseProvider(ctx.resolveBaseEntityId(entityId)),
       () => ctx.originalQuantitySets(entityId))
     : ctx.getBaseQuantitiesForEntity(entityId);
+  const { rows, keys } = quantityRowsForRead(ctx, entityId, baseQsets);
   const claims = computeSetClaims(
     baseQsets,
     qset => qset.quantities,
@@ -84,8 +130,8 @@ export function readQuantitiesForEntity(
       qset,
       qset.quantities,
       claims,
-      ctx.quantityMutations,
-      ctx.quantityKeysByEntity.get(entityId),
+      rows,
+      keys,
       (q, mutation) => {
         const effective = resolvePendingRow(qset.name, q.name, (mutation.quantityType ?? q.type) as QuantityType, mutation, q);
         return {

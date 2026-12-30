@@ -1,0 +1,9 @@
+diff --git a/rust/geometry/src/mesh_tjunction_ledger.rs b/rust/geometry/src/mesh_tjunction_ledger.rs
+--- a/rust/geometry/src/mesh_tjunction_ledger.rs
++++ b/rust/geometry/src/mesh_tjunction_ledger.rs
+@@ -35,4 +35,4 @@
+     pub(super) fn uses(&self, ledger: &EdgeLedger, ends: [u32; 2]) -> u32 {
+         let [a, b] = ends.map(|place| self.0[place as usize]);
+-        ledger.directed_uses(a, b).0
++        ledger.undirected_uses(a, b)
+     }

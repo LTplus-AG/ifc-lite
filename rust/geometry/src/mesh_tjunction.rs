@@ -20,6 +20,8 @@ use plan::{Apex, Plan};
 
 #[path = "mesh_tjunction_edges.rs"]
 mod edges;
+#[path = "mesh_tjunction_ledger.rs"]
+mod ledger;
 #[path = "mesh_tjunction_opened.rs"]
 mod opened;
 #[path = "mesh_tjunction_plan.rs"]
@@ -109,15 +111,14 @@ impl Mesh {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Tris {
         let mut edges = Edges::new(self, &slivers);
-        let mut balance = opened::Balance::new(self, edges.table(true), &slivers, repair);
+        let mut before = (repair == Repair::Watertight)
+            .then(|| opened::Original::new(self, edges.table(true), &slivers));
         let mut round = 0;
         loop {
             let (positions, normals) = (self.positions.len(), self.normals.len());
             let tris = split_across_dropped_slivers(self, &mut edges, &stay, &slivers, h_eps, repair, MAX_REPEAT_PASSES);
-            if repair != Repair::Watertight {
-                return tris;
-            }
-            let opened = opened::opened_edges(self, edges.folded(), &tris, &slivers, h_eps, balance.as_mut());
+            let Some(before) = &mut before else { return tris };
+            let opened = opened::opened_edges(self, edges.folded(), &tris, &slivers, h_eps, before);
             if opened.is_empty() {
                 return tris;
             }
@@ -148,7 +149,7 @@ impl Mesh {
                     stay[k as usize] = needed;
                 }
             }
-            if let Some(balance) = &mut balance {
+            if let Some(balance) = &mut before.balance {
                 balance.mark_restored(edges.table(true), &slivers, &stay);
             }
             slivers.retain(|&k| !stay[k as usize]);

@@ -113,36 +113,53 @@ impl EdgeLedger {
 
     /// [`build`](Self::build) over raw `positions` (xyz triples) and `indices`.
     pub fn build_raw(positions: &[f32], indices: &[u32], key: VertexKey, degenerate: Degenerate) -> Self {
-        // One monomorphised walk per key spelling: the key is a closure, not a
-        // branch in the loop.
+        Self::build_raw_filtered(positions, indices, key, degenerate, |_| true)
+    }
+
+    /// [`build_raw`](Self::build_raw) restricted to edges whose endpoints both satisfy `include`.
+    #[inline]
+    pub fn build_raw_filtered(
+        positions: &[f32], indices: &[u32], key: VertexKey, degenerate: Degenerate,
+        include: impl Fn(u32) -> bool,
+    ) -> Self {
         let at = |i: u32| position(positions, i);
         match key {
-            VertexKey::Bits => Self::walk(indices, degenerate, |i| bits(at(i))),
-            VertexKey::BitsZeroFolded => Self::walk(indices, degenerate, |i| bits_zero_folded(at(i))),
-            VertexKey::GridDiv(q) => Self::walk(indices, degenerate, |i| grid_div(at(i), q)),
-            VertexKey::GridMul(k) => Self::walk(indices, degenerate, |i| grid_mul(at(i), k)),
-            VertexKey::Index => Self::walk(indices, degenerate, |i| [i64::from(i), 0, 0]),
+            VertexKey::Bits => Self::walk(indices, degenerate, |i| bits(at(i)), &include),
+            VertexKey::BitsZeroFolded => Self::walk(indices, degenerate, |i| bits_zero_folded(at(i)), &include),
+            VertexKey::GridDiv(q) => Self::walk(indices, degenerate, |i| grid_div(at(i), q), &include),
+            VertexKey::GridMul(k) => Self::walk(indices, degenerate, |i| grid_mul(at(i), k), &include),
+            VertexKey::Index => Self::walk(indices, degenerate, |i| [i64::from(i), 0, 0], &include),
         }
     }
 
     #[inline]
-    fn walk(indices: &[u32], degenerate: Degenerate, key: impl Fn(u32) -> Key3) -> Self {
+    fn walk(
+        indices: &[u32], degenerate: Degenerate, key: impl Fn(u32) -> Key3,
+        include: &impl Fn(u32) -> bool,
+    ) -> Self {
         let mut ledger = Self { uses: FxHashMap::default(), rejected: false };
-        for t in indices.chunks_exact(3) {
-            let (ka, kb, kc) = (key(t[0]), key(t[1]), key(t[2]));
-            if degenerate != Degenerate::SkipEdge && (ka == kb || kb == kc || kc == ka) {
-                if degenerate == Degenerate::Reject {
-                    ledger.rejected = true;
-                    break;
+        for &[i0, i1, i2] in indices.as_chunks::<3>().0 {
+            let [in0, in1, in2] = [include(i0), include(i1), include(i2)];
+            let count = u8::from(in0) + u8::from(in1) + u8::from(in2);
+            if degenerate == Degenerate::SkipEdge {
+                if count == 3 {
+                    let (ka, kb, kc) = (key(i0), key(i1), key(i2));
+                    for (x, y) in [(ka, kb), (kb, kc), (kc, ka)] { if x != y { ledger.record_edge(x, y); } }
+                } else if count == 2 {
+                    let (u, v) = if !in0 { (i1, i2) } else if !in1 { (i2, i0) } else { (i0, i1) };
+                    let (ku, kv) = (key(u), key(v));
+                    if ku != kv { ledger.record_edge(ku, kv); }
                 }
                 continue;
             }
-            for (x, y) in [(ka, kb), (kb, kc), (kc, ka)] {
-                // The other policies already checked all three pairs above.
-                if degenerate == Degenerate::SkipEdge && x == y {
-                    continue;
-                }
-                ledger.record_edge(x, y);
+            if degenerate == Degenerate::SkipTriangle && count < 2 { continue; }
+            let (ka, kb, kc) = (key(i0), key(i1), key(i2));
+            if ka == kb || kb == kc || kc == ka {
+                if degenerate == Degenerate::Reject { ledger.rejected = true; break; }
+                continue;
+            }
+            for ((x, in_x), (y, in_y)) in [((ka, in0), (kb, in1)), ((kb, in1), (kc, in2)), ((kc, in2), (ka, in0))] {
+                if in_x && in_y { ledger.record_edge(x, y); }
             }
         }
         ledger
@@ -152,11 +169,7 @@ impl EdgeLedger {
     pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
         let (lo, hi, forward) = if from < to { (from, to, true) } else { (to, from, false) };
         let slot = self.uses.entry((lo, hi)).or_insert((0, 0));
-        if forward {
-            slot.0 += 1;
-        } else {
-            slot.1 += 1;
-        }
+        if forward { slot.0 += 1; } else { slot.1 += 1; }
         slot
     }
 
@@ -315,6 +328,12 @@ impl EdgeLedger {
         self.uses.get(&(lo, hi)).map_or(0, |&(f, r)| sign * (i64::from(f) - i64::from(r)))
     }
 
+    /// Total undirected uses of edge `{a, b}` (`uses a->b + uses b->a`). Zero if never seen.
+    pub fn undirected_uses(&self, a: Key3, b: Key3) -> u32 {
+        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        self.uses.get(&(lo, hi)).map_or(0, |&(f, r)| f + r)
+    }
+
     /// How often the edge is used `(a -> b, b -> a)`.
     pub(crate) fn directed_uses(&self, a: Key3, b: Key3) -> (u32, u32) {
         let (f, r) = self.uses.get(&(a.min(b), a.max(b))).copied().unwrap_or_default();
@@ -376,25 +395,5 @@ impl EdgeLedger {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::EdgeLedger;
-
-    #[test]
-    fn indexed_boundary_skips_only_collapsed_edges_13373() {
-        // The two nonzero edges of a collapsed triangle use the same edge
-        // in opposite directions. It is distinct but no longer open.
-        assert_eq!(EdgeLedger::indexed_boundary_counts([[0, 0, 1]].into_iter()), (0, 1));
-        assert_eq!(EdgeLedger::indexed_boundary_counts([[0, 0, 0]].into_iter()), (0, 0));
-    }
-
-    #[test]
-    fn indexed_boundary_counts_only_single_uses_13373() {
-        // Three faces share edge 0–1. Each contributes two more boundary
-        // edges, and the third use must leave the shared edge off the boundary.
-        let faces = [[0, 1, 2], [1, 0, 3], [0, 1, 4]];
-        for (n, expected) in [(1, (3, 3)), (2, (4, 5)), (3, (6, 7))] {
-            let counts = EdgeLedger::indexed_boundary_counts(faces[..n].iter().copied());
-            assert_eq!(counts, expected, "{n} face(s)");
-        }
-    }
-}
+#[path = "ledger_tests.rs"]
+mod tests;

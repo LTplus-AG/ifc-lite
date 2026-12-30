@@ -32,8 +32,9 @@ pub struct ProjectUnitWire {
 pub struct ProjectUnitPlan {
     classes: Vec<UnitScales>,
     /// Non-class-0 entity id → class index (`1..classes.len()`).
-    /// Empty whenever `classes.len() <= 1`.
-    entity_classes: FxHashMap<u32, usize>,
+    /// Stored as `u32` (not `usize`) to reuse the existing `FxHashMap<u32, u32>`
+    /// monomorphization in `wasm32`. Empty whenever `classes.len() <= 1`.
+    entity_classes: FxHashMap<u32, u32>,
 }
 
 impl Default for ProjectUnitPlan {
@@ -61,39 +62,48 @@ impl ProjectUnitPlan {
         if project_ids.len() <= 1 {
             return Self::uniform(*first_scales);
         }
+        Self::resolve_multi_project(content, project_ids, first_scales, decoder)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn resolve_multi_project(
+        content: &[u8],
+        project_ids: &[u32],
+        first_scales: &UnitScales,
+        decoder: &mut EntityDecoder,
+    ) -> Self {
         let mut classes = vec![*first_scales];
-        let mut class_keys: FxHashMap<(bool, u64, u64), usize> = FxHashMap::default();
-        class_keys.insert(scale_key(first_scales), 0);
+        // Unique `(project_id, class_idx)` pairs in file order; the slice index is rank.
+        let mut projects: Vec<(u32, u32)> = Vec::with_capacity(project_ids.len());
+        projects.push((project_ids[0], 0));
 
-        let mut project_class: FxHashMap<u32, usize> = FxHashMap::default();
-        let mut project_order: FxHashMap<u32, usize> = FxHashMap::default();
-        project_class.insert(project_ids[0], 0);
-        project_order.insert(project_ids[0], 0);
-
-        for (rank, &pid) in project_ids.iter().enumerate().skip(1) {
-            if project_class.contains_key(&pid) {
+        for &pid in &project_ids[1..] {
+            if projects.iter().any(|&(id, _)| id == pid) {
                 continue;
             }
             let scales = resolve_later_project_scales(decoder, pid, *first_scales);
             let key = scale_key(&scales);
-            let class_idx = *class_keys.entry(key).or_insert_with(|| {
-                let idx = classes.len();
-                classes.push(scales);
-                idx
-            });
-            project_class.insert(pid, class_idx);
-            project_order.insert(pid, rank);
+            let class_idx = match classes.iter().position(|c| scale_key(c) == key) {
+                Some(idx) => idx as u32,
+                None => {
+                    let idx = classes.len() as u32;
+                    classes.push(scales);
+                    idx
+                }
+            };
+            projects.push((pid, class_idx));
         }
         if classes.len() <= 1 {
             return Self::uniform(*first_scales);
         }
 
         let graph = OwnershipGraph::scan(content);
-        let entity_classes = resolve_entity_classes(&graph, &project_class, &project_order);
+        let entity_classes = resolve_entity_classes(&graph, &projects);
         Self { classes, entity_classes }
     }
 
     /// Standalone helper for readers that did not pre-collect `project_ids`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn from_decoder(
         content: &[u8],
         first_scales: &UnitScales,
@@ -127,7 +137,7 @@ impl ProjectUnitPlan {
         if self.entity_classes.is_empty() {
             return 0;
         }
-        self.entity_classes.get(&entity_id).copied().unwrap_or(0)
+        self.entity_classes.get(&entity_id).copied().unwrap_or(0) as usize
     }
 
     /// Unit scales for a specific class index.
@@ -142,7 +152,28 @@ impl ProjectUnitPlan {
         &self.classes[self.class_for(entity_id)]
     }
 
+    /// Resolve `entity_id`'s length scale (seeding `decoder` when non-uniform),
+    /// returning `None` if the owning project's length unit is refused.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub fn resolve_element_scale(
+        &self,
+        entity_id: u32,
+        default_scale: f64,
+        decoder: &mut EntityDecoder,
+    ) -> Option<f64> {
+        if self.is_uniform() {
+            return Some(default_scale);
+        }
+        let scales = self.scales_for(entity_id);
+        if scales.length_unit_refused.is_some() {
+            return None;
+        }
+        decoder.seed_unit_scales(scales.length_unit_scale, scales.plane_angle_to_radians);
+        Some(scales.length_unit_scale)
+    }
+
     /// Build compact wire columns for two job-span slices, or `None` when uniform.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn wire_columns(
         &self,
         first_jobs: &[(u32, usize, usize, IfcType)],
@@ -163,12 +194,12 @@ impl ProjectUnitPlan {
                 }
             }
         }
-        let length_scales = self
-            .classes
-            .iter()
-            .map(|c| if c.length_unit_refused.is_some() { f64::NAN } else { c.length_unit_scale })
-            .collect();
-        let plane_angles = self.classes.iter().map(|c| c.plane_angle_to_radians).collect();
+        let mut length_scales = Vec::with_capacity(self.classes.len());
+        let mut plane_angles = Vec::with_capacity(self.classes.len());
+        for c in &self.classes {
+            length_scales.push(if c.length_unit_refused.is_some() { f64::NAN } else { c.length_unit_scale });
+            plane_angles.push(c.plane_angle_to_radians);
+        }
         Some(ProjectUnitWire { job_ids, job_classes, length_scales, plane_angles })
     }
 }
@@ -179,6 +210,7 @@ fn scale_key(scales: &UnitScales) -> (bool, u64, u64) {
     (refused, len_bits, scales.plane_angle_to_radians.to_bits())
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn resolve_later_project_scales(
     decoder: &mut EntityDecoder,
     project_id: u32,
@@ -203,11 +235,11 @@ fn resolve_later_project_scales(
 #[derive(Default)]
 struct OwnershipGraph {
     parents: FxHashMap<u32, Vec<u32>>,
-    type_of_occ: FxHashMap<u32, Vec<u32>>,
-    occs_of_type: FxHashMap<u32, Vec<u32>>,
+    type_peers: FxHashMap<u32, Vec<u32>>,
 }
 
 impl OwnershipGraph {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn scan(content: &[u8]) -> Self {
         let mut graph = Self::default();
         let mut refs = Vec::new();
@@ -227,21 +259,19 @@ impl OwnershipGraph {
             {
                 add_parent_to_single(raw, 4, 5, &mut graph.parents);
             } else if kw.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
-                let Some(rec) = StepRecord::parse(raw) else { continue };
-                let Some(type_id) = rec.ref_at(5) else { continue };
-                refs.clear();
-                if rec.ref_list_at(4, &mut refs).is_some() {
-                    for &occ_id in &refs {
-                        graph.type_of_occ.entry(occ_id).or_default().push(type_id);
-                        graph.occs_of_type.entry(type_id).or_default().push(occ_id);
-                    }
-                }
+                add_type_peers(raw, &mut refs, &mut graph.type_peers);
             }
         }
         graph
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn push_edge(map: &mut FxHashMap<u32, Vec<u32>>, key: u32, val: u32) {
+    map.entry(key).or_default().push(val);
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn add_parent_to_list(
     raw: &[u8],
     parent_idx: usize,
@@ -254,11 +284,12 @@ fn add_parent_to_list(
     refs.clear();
     if rec.ref_list_at(children_idx, refs).is_some() {
         for &child in refs.iter() {
-            parents.entry(child).or_default().push(parent);
+            push_edge(parents, child, parent);
         }
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn add_parent_to_single(
     raw: &[u8],
     parent_idx: usize,
@@ -267,25 +298,42 @@ fn add_parent_to_single(
 ) {
     let Some(rec) = StepRecord::parse(raw) else { return };
     if let (Some(parent), Some(child)) = (rec.ref_at(parent_idx), rec.ref_at(child_idx)) {
-        parents.entry(child).or_default().push(parent);
+        push_edge(parents, child, parent);
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn add_type_peers(raw: &[u8], refs: &mut Vec<u32>, type_peers: &mut FxHashMap<u32, Vec<u32>>) {
+    let Some(rec) = StepRecord::parse(raw) else { return };
+    let Some(type_id) = rec.ref_at(5) else { return };
+    refs.clear();
+    if rec.ref_list_at(4, refs).is_some() {
+        for &occ_id in refs.iter() {
+            push_edge(type_peers, occ_id, type_id);
+            push_edge(type_peers, type_id, occ_id);
+        }
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn climb_earliest_project(
     start: u32,
     parents: &FxHashMap<u32, Vec<u32>>,
-    project_order: &FxHashMap<u32, usize>,
-) -> Option<u32> {
-    let mut visited = FxHashSet::default();
-    let mut stack = vec![start];
+    projects: &[(u32, u32)],
+    visited: &mut FxHashSet<u32>,
+    stack: &mut Vec<u32>,
+) -> Option<(usize, u32)> {
+    visited.clear();
+    stack.clear();
+    stack.push(start);
     let mut best: Option<(usize, u32)> = None;
     while let Some(node) = stack.pop() {
         if !visited.insert(node) {
             continue;
         }
-        if let Some(&rank) = project_order.get(&node) {
+        if let Some((rank, &(_, cls))) = projects.iter().enumerate().find(|(_, &(id, _))| id == node) {
             if best.is_none_or(|(best_rank, _)| rank < best_rank) {
-                best = Some((rank, node));
+                best = Some((rank, cls));
             }
             // Never climb through a project into another project.
             continue;
@@ -298,47 +346,38 @@ fn climb_earliest_project(
             }
         }
     }
-    best.map(|(_, pid)| pid)
+    best
 }
 
-fn resolve_entity_classes(
-    graph: &OwnershipGraph,
-    project_class: &FxHashMap<u32, usize>,
-    project_order: &FxHashMap<u32, usize>,
-) -> FxHashMap<u32, usize> {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn resolve_entity_classes(graph: &OwnershipGraph, projects: &[(u32, u32)]) -> FxHashMap<u32, u32> {
     let mut candidates = FxHashSet::default();
-    candidates.extend(project_class.keys().copied());
-    candidates.extend(graph.parents.keys().copied());
-    candidates.extend(graph.type_of_occ.keys().copied());
-    candidates.extend(graph.occs_of_type.keys().copied());
+    for &(pid, _) in projects {
+        candidates.insert(pid);
+    }
+    for map in [&graph.parents, &graph.type_peers] {
+        for &id in map.keys() {
+            candidates.insert(id);
+        }
+    }
 
+    let mut visited = FxHashSet::default();
+    let mut stack = Vec::new();
     let mut entity_classes = FxHashMap::default();
     for id in candidates {
-        let mut owner = climb_earliest_project(id, &graph.parents, project_order);
-        if owner.is_none() {
+        let mut best = climb_earliest_project(id, &graph.parents, projects, &mut visited, &mut stack);
+        if best.is_none() {
             // One-hop type fallback: occurrence -> type, or type -> occurrences.
-            let mut best: Option<(usize, u32)> = None;
-            let fallback_iter = graph
-                .type_of_occ
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .chain(graph.occs_of_type.get(&id).into_iter().flatten());
-            for &peer in fallback_iter {
-                if let Some(pid) = climb_earliest_project(peer, &graph.parents, project_order) {
-                    let rank = project_order[&pid];
-                    if best.is_none_or(|(r, _)| rank < r) {
-                        best = Some((rank, pid));
-                    }
+            for &peer in graph.type_peers.get(&id).into_iter().flatten() {
+                if let Some(cand) = climb_earliest_project(peer, &graph.parents, projects, &mut visited, &mut stack)
+                    .filter(|cand| best.is_none_or(|(r, _)| cand.0 < r))
+                {
+                    best = Some(cand);
                 }
             }
-            owner = best.map(|(_, pid)| pid);
         }
-        if let Some(pid) = owner {
-            let cls = project_class[&pid];
-            if cls != 0 {
-                entity_classes.insert(id, cls);
-            }
+        if let Some((_, cls)) = best.filter(|&(_, cls)| cls != 0) {
+            entity_classes.insert(id, cls);
         }
     }
     entity_classes

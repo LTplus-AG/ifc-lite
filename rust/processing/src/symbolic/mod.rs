@@ -199,8 +199,16 @@ fn extract_symbolic_data_into_frame<T>(
 ) where
     T: AsRef<[u8]> + ?Sized,
 {
+    extract_symbolic_data_into_frame_bytes(content.as_ref(), frame, out);
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn extract_symbolic_data_into_frame_bytes(
+    content: &[u8],
+    frame: Option<crate::MeshFrame>,
+    out: &mut SymbolicAccumulator,
+) {
     if out.is_exhausted() { return; }
-    let content = content.as_ref();
     let entity_index = build_entity_index(content);
     // Symbolic geometry refuses unrepresentable reals (#7678, D15).
     let mut decoder = EntityDecoder::with_index(content, entity_index).with_strict_reals();
@@ -251,15 +259,8 @@ fn extract_symbolic_data_into_frame<T>(
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
             continue;
         };
-        let unit_scale = if unit_plan.is_uniform() {
-            default_scale
-        } else {
-            let scales = unit_plan.scales_for(id);
-            if scales.length_unit_refused.is_some() {
-                continue;
-            }
-            decoder.seed_unit_scales(scales.length_unit_scale, scales.plane_angle_to_radians);
-            scales.length_unit_scale
+        let Some(unit_scale) = unit_plan.resolve_element_scale(id, default_scale, &mut decoder) else {
+            continue;
         };
 
         if is_grid {

@@ -25,6 +25,7 @@ impl GeometryRouter {
         self.shared_brep_signatures = Some(cache);
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn meshed_item_key(
         &self,
         structural: u128,

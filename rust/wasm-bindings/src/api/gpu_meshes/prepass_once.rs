@@ -116,19 +116,23 @@ impl IfcAPI {
         pre_pass.complex_jobs.extend(columns.type_plan.jobs());
         self.install_prepass_columns(columns);
 
-        let first_scales = ifc_lite_core::UnitScales {
-            length_unit_scale: meta.length_unit_scale,
-            plane_angle_to_radians: meta.plane_angle_to_radians,
-            project_id: pre_pass.project_id,
-            length_unit_refused: meta.length_unit_refused,
+        let project_units = if pre_pass.project_ids.len() > 1 {
+            let first_scales = ifc_lite_core::UnitScales {
+                length_unit_scale: meta.length_unit_scale,
+                plane_angle_to_radians: meta.plane_angle_to_radians,
+                project_id: pre_pass.project_id,
+                length_unit_refused: meta.length_unit_refused,
+            };
+            let unit_plan = ifc_lite_processing::project_units::ProjectUnitPlan::resolve(
+                content,
+                &pre_pass.project_ids,
+                &first_scales,
+                &mut decoder,
+            );
+            unit_plan.wire_columns(&pre_pass.simple_jobs, &pre_pass.complex_jobs)
+        } else {
+            None
         };
-        let unit_plan = ifc_lite_processing::project_units::ProjectUnitPlan::resolve(
-            content,
-            &pre_pass.project_ids,
-            &first_scales,
-            &mut decoder,
-        );
-        let project_units = unit_plan.wire_columns(&pre_pass.simple_jobs, &pre_pass.complex_jobs);
 
         self.collect_pipeline_refusals(&decoder);
         self.note_omitted_type_records(&omitted_type_records);
@@ -210,11 +214,7 @@ impl PrepassOnceData {
         crate::api::set_js_prop(&result, "materialColorCounts", &material_color_counts);
         crate::api::set_js_prop(&result, "materialColors", &material_colors);
         if let Some(units) = self.project_units {
-            let pu = js_sys::Object::new();
-            crate::api::set_js_prop(&pu, "jobIds", &js_sys::Uint32Array::from(units.job_ids.as_slice()));
-            crate::api::set_js_prop(&pu, "jobClasses", &js_sys::Uint32Array::from(units.job_classes.as_slice()));
-            crate::api::set_js_prop(&pu, "lengthScales", &js_sys::Float64Array::from(units.length_scales.as_slice()));
-            crate::api::set_js_prop(&pu, "planeAngles", &js_sys::Float64Array::from(units.plane_angles.as_slice()));
+            let pu = super::prepass_events::project_units_to_js(&units, None);
             crate::api::set_js_prop(&result, "projectUnits", &pu);
         }
 

@@ -36,6 +36,7 @@ impl LengthUnit {
     }
 
     /// Preserve an exhausted search separately from a declared metre (#14634).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn declared_or_refused(decoder: &mut EntityDecoder, project_id: u32) -> Option<Self> {
         let scale = super::declared_length_scale(decoder, project_id).transpose()?;
         Some(admit(scale).unwrap_or(Self {

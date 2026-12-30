@@ -297,8 +297,7 @@ impl IfcAPI {
         // `set_tessellation_quality`, which clears its per-router `mapped_item_cache`
         // for the same reason. (The content-dedup cache folds quality INTO its key,
         // so it needs no such clear.)
-        content_lifetime::discard(&self.content.cached_mapped_item);
-        content_lifetime::discard(&self.content.cached_mapped_item_by_unit);
+        self.content.clear_mapped_item_caches();
         Ok(())
     }
 
@@ -320,8 +319,7 @@ impl IfcAPI {
         // toggle would otherwise serve stale-fidelity source meshes (e.g. a worker
         // reused by a full-fidelity export after a `fast` load). Drop it here,
         // mirroring `set_tessellation_quality`.
-        content_lifetime::discard(&self.content.cached_mapped_item);
-        content_lifetime::discard(&self.content.cached_mapped_item_by_unit);
+        self.content.clear_mapped_item_caches();
     }
 }
 

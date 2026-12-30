@@ -89,22 +89,17 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
         let Ok(grid) = decoder.decode_at_with_id(id, start, end) else {
             continue;
         };
-        let (unit_scale, matrix) = if unit_plan.is_uniform() {
-            let Ok(m) = router.resolve_scaled_placement(&grid, &mut decoder) else {
-                continue; // #7779 W1: an unreadable placement cannot draw at the origin.
-            };
-            (default_scale, m)
-        } else {
-            let scales = unit_plan.scales_for(id);
-            if scales.length_unit_refused.is_some() {
-                continue;
-            }
-            decoder.seed_unit_scales(scales.length_unit_scale, scales.plane_angle_to_radians);
-            let item_router = GeometryRouter::with_scale(scales.length_unit_scale);
-            let Ok(m) = item_router.resolve_scaled_placement(&grid, &mut decoder) else {
-                continue;
-            };
-            (scales.length_unit_scale, m)
+        let Some(unit_scale) = unit_plan.resolve_element_scale(id, default_scale, &mut decoder) else {
+            continue;
+        };
+        let Some(matrix) = resolve_element_placement(
+            &router,
+            &unit_plan,
+            unit_scale,
+            &grid,
+            &mut decoder,
+        ) else {
+            continue; // #7779 W1: an unreadable placement cannot draw at the origin.
         };
         append_grid_axes(
             &grid,
@@ -118,6 +113,25 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
         );
     }
     out
+}
+
+/// Resolve an element's world placement using the shared router when units are
+/// uniform, or a per-scale router on the cold multi-project path (#14634).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn resolve_element_placement(
+    router: &GeometryRouter,
+    unit_plan: &ifc_lite_processing::project_units::ProjectUnitPlan,
+    unit_scale: f64,
+    entity: &ifc_lite_core::DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Option<[f64; 16]> {
+    if unit_plan.is_uniform() {
+        router.resolve_scaled_placement(entity, decoder).ok()
+    } else {
+        GeometryRouter::with_scale(unit_scale)
+            .resolve_scaled_placement(entity, decoder)
+            .ok()
+    }
 }
 
 /// Walk an `IfcGrid`'s U/V/W axis lists, resolve each `IfcGridAxis` curve's

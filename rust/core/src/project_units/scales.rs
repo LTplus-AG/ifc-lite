@@ -58,6 +58,7 @@ impl UnitScales {
     }
 
     /// The flag distinguishes an admitted or refused length from the metre default.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn resolve_with_length_source(decoder: &mut EntityDecoder, project_id: u32) -> (Self, bool) {
         // Data-path lossless real admission (#7678 D13): an overflowing
         // ConversionFactor (`1.E400`) must parse as `f64::INFINITY` so
@@ -188,6 +189,7 @@ impl ProjectUnits {
     /// Resolve a later project's geometry length (#14634). Keep both valid
     /// scales and explicit refusals. If the search ran out of candidates,
     /// only an omitted length may inherit from the first project.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn length_unit_or_inherit(&self, first: LengthUnit) -> LengthUnit {
         if self.has_geometry_length {
             self.length_unit()

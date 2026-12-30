@@ -112,12 +112,7 @@ pub(super) fn emit_scanned(
             &mut decoder,
         );
         if let Some(units) = unit_plan.wire_columns(buffered_jobs, &discovery.type_candidate_spans) {
-            let ev = js_sys::Object::new();
-            crate::api::set_js_prop(&ev, "type", &"project-units".into());
-            crate::api::set_js_prop(&ev, "jobIds", &js_sys::Uint32Array::from(units.job_ids.as_slice()));
-            crate::api::set_js_prop(&ev, "jobClasses", &js_sys::Uint32Array::from(units.job_classes.as_slice()));
-            crate::api::set_js_prop(&ev, "lengthScales", &js_sys::Float64Array::from(units.length_scales.as_slice()));
-            crate::api::set_js_prop(&ev, "planeAngles", &js_sys::Float64Array::from(units.plane_angles.as_slice()));
+            let ev = super::prepass_events::project_units_to_js(&units, Some("project-units"));
             crate::js_catch::call1(on_event, &JsValue::NULL, &ev.into())?;
         }
     }

@@ -125,15 +125,8 @@ fn extract_lines(content: &str, frame: Option<MeshFrame>) -> Vec<f32> {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
             continue;
         };
-        let unit_scale = if unit_plan.is_uniform() {
-            default_scale
-        } else {
-            let scales = unit_plan.scales_for(id);
-            if scales.length_unit_refused.is_some() {
-                continue;
-            }
-            decoder.seed_unit_scales(scales.length_unit_scale, scales.plane_angle_to_radians);
-            scales.length_unit_scale
+        let Some(unit_scale) = unit_plan.resolve_element_scale(id, default_scale, &mut decoder) else {
+            continue;
         };
         let Some(axis) = locate_axis_curve(&entity, &mut decoder) else {
             continue;
@@ -147,12 +140,13 @@ fn extract_lines(content: &str, frame: Option<MeshFrame>) -> Vec<f32> {
                 continue;
             }
         };
-        let placement_res = if unit_plan.is_uniform() {
-            router.resolve_scaled_placement(&entity, &mut decoder)
-        } else {
-            GeometryRouter::with_scale(unit_scale).resolve_scaled_placement(&entity, &mut decoder)
-        };
-        let Ok(placement) = placement_res else {
+        let Some(placement) = super::grid_lines::resolve_element_placement(
+            &router,
+            &unit_plan,
+            unit_scale,
+            &entity,
+            &mut decoder,
+        ) else {
             continue;
         };
         append_alignment_segments(&alignment, unit_scale, &placement, rtc, max_segments, &mut out);

@@ -101,6 +101,7 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
 }
 
 // None means the search exhausted the assignment without resolving a scale.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn declared_length_scale(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option<f64>> {
     let Some(units) = assigned_units(decoder, project_id)? else { return Ok(None) };
     let mut unreadable = None;

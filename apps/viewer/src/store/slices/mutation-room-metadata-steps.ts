@@ -78,11 +78,12 @@ const withMember = (members: RoomMembers, name: string, member: RoomMember | und
   return next;
 };
 
-/** Whether a property edit adds or removes a unit; single-property overlay writes cannot hide a base file's unit. */
+/** Only a change to an existing property needs to hide the base unit. Creation and deletion replay one member. */
 const togglesPropertyUnit = (kind: Kind, name: string | undefined, sides: Sides): boolean => {
   if (kind !== 'property' || name === undefined) return false;
-  const before = sides.before.get(name)?.unit, after = sides.after.get(name)?.unit;
-  return before !== after && (before === undefined || after === undefined);
+  const before = sides.before.get(name), after = sides.after.get(name);
+  if (!before || !after) return false;
+  return (before.unit === undefined) !== (after.unit === undefined);
 };
 
 /** The steps of one stack, asked for from its top. */

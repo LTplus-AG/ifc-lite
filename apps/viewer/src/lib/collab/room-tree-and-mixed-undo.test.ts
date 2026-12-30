@@ -659,6 +659,43 @@ describe('mixed actions combining new elements with metadata after a rebuild (#1
 });
 
 describe('property unit changes and panel + whole-set mixes after a rebuild (#14874)', () => {
+  it('keeps a peer sibling visible when undo removes the first property created with a unit', async () => {
+    const room = await join();
+    recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => {
+      draft.getMutationView().setProperty(room.id(WALL), 'Pset_Span', 'Span', 2, PropertyValueType.Real, 'm', false, 'IfcLengthMeasure');
+    });
+    await room.rebuild();
+    room.peer(doc => {
+      collab.setPropertyValue(doc, roomPath(WALL), 'Pset_Span', 'Width', { type: 'IfcLengthMeasure', value: 3 });
+    });
+    const check = (hasSpan: boolean) => {
+      const view = state().getMutationView(room.modelId)!;
+      const visible = view.getForEntity(room.id(WALL)).find(set => set.name === 'Pset_Span')?.properties;
+      const shared = room.propsOf(WALL);
+      assert.equal(visible?.find(p => p.name === 'Width')?.value, 3);
+      assert.equal(shared['Pset_Span.Width']?.value, 3);
+      const span = visible?.find(p => p.name === 'Span');
+      if (hasSpan) {
+        assert.equal(span?.value, 2);
+        assert.deepEqual(shared['Pset_Span.Span'], { type: 'IFCLENGTHMEASURE', value: 2, unit: 'm' });
+      } else {
+        assert.equal(span, undefined);
+        assert.equal(shared['Pset_Span.Span'], undefined);
+      }
+    };
+    check(true);
+    room.undo();
+    check(false);
+    room.redo();
+    check(true);
+    room.undo();
+    await room.rebuild();
+    check(false);
+    room.redo();
+    await room.rebuild();
+    check(true);
+  });
+
   for (const local of [true, false]) it(`keeps a ${local ? 'carried' : 'peer'} sibling through unit undo and redo`, async () => {
     const room = await join();
     await room.rebuild(doc => {

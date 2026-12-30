@@ -223,9 +223,9 @@ export function ensureSourceRoomEntities(
     try {
       const session = store.getState().collabSession;
       const entities = dataStore.sharedFile && session ? session.doc.getMap('entities') : null, types = entries.map(entry => entry.type);
-      const parts = entities ? hostedParts(types, entries.map(entry => candidates.get(entry.expressId)), encoded) : [{ rows: [...entries.keys()], hosted: false }];
-      for (const { rows, hosted } of parts) {
-        const host = entities ? wallDependency(entities, rows.map(row => types[row]), rows.map(row => encoded[row]), hosted) : undefined;
+      const parts = entities ? hostedParts(types, entries.map(entry => candidates.get(entry.expressId)), encoded) : [[...entries.keys()]];
+      for (const rows of parts) {
+        const host = entities ? wallDependency(entities, rows.map(row => types[row]), rows.map(row => encoded[row])) : undefined;
         for (const row of rows) {
           const entry = entries[row];
           store.getState().mirrorEntityCreate(modelId, entry.expressId, entry.type, entry.roomKey, null, {}, entry.sourceExpressId, host);

@@ -28,5 +28,8 @@ export function roomCopyRefusal(state: ViewerState, ctx: CopyContext, ids: reado
   if (!store.sharedFile) return null;
   const copied = copiedProductsInStore(ctx, ids).filter((id) => !view.isDeleted(id));
   if (copied.some((id) => !view.getNewEntity(id) && !drawnInRoom(store, id))) return refusal('notices.edit.copySharedFileElement');
-  return copied.some((id) => isMoved(state, store, id)) ? refusal('notices.edit.copyMovedInRoom') : null;
+  // A bare opening travels with its host but is not a separately selectable copy product.
+  const moved = (id: number) => isMoved(state, store, id);
+  const movedWithHost = (id: number) => ctx.voids.get(id)?.some(({ id: opening }) => !view.isDeleted(opening) && moved(opening));
+  return copied.some((id) => moved(id) || movedWithHost(id)) ? refusal('notices.edit.copyMovedInRoom') : null;
 }

@@ -407,14 +407,27 @@ describe('someone who joined a shared room sees what they add in 3D (#14903)', (
   it('moves a small through opening even when its volume and the wall bounds stay the same', async () => {
     const room = await joinRoom(fileOf('IFC4', 'metre')), wall = await addWall(room);
     const hatch = state().addHostedFill(room.modelId, wall, {
-      kind: 'opening', params: { Offset: 0.2, Sill: 0.17, Width: 0.05, Height: 0.05, Name: 'Vent' },
+      kind: 'opening', params: { Offset: 3.8, Sill: 0.17, Width: 0.05, Height: 0.05, Name: 'Vent' },
     });
     assert.ok('expressId' in hatch, JSON.stringify(hatch));
     await settleRemesh();
-    const through = () => [-21.21, -21.30].map(z => facesAlongX(meshesOf(room, wall), 3.19, z));
+    const through = () => [-24.81, -24.72].map(z => facesAlongX(meshesOf(room, wall), 3.19, z));
     assert.deepEqual(through(), [0, 2]);
-    await editDoor(room, hatch.expressId, { Offset: 0.29 });
+    await editDoor(room, hatch.expressId, { Offset: 3.71 });
     assert.deepEqual(through(), [2, 0]);
+  });
+
+  it('refuses a filling before creating records when a moved wall has no room pivot', async () => {
+    const { room, wall } = await wallWithDoor();
+    await moveWall(room, wall);
+    const row = room.doc.getMap('entities').get(roomPath(wall)) as { get(key: string): { delete(key: string): void } };
+    row.get('meta').delete('placementPoint');
+    const before = new Set(room.doc.getMap('entities').keys());
+    const result = state().addHostedFill(room.modelId, room.id(wall), {
+      kind: 'door', params: { Offset: 3, Width: 0.9, Height: 2.1, Name: 'Door' },
+    });
+    assert.match('error' in result ? result.error : 'added', /cannot determine where to place/);
+    assert.deepEqual(new Set(room.doc.getMap('entities').keys()), before);
   });
 
   it('shares a new door and its cut after a wall move and a local model heading change', async () => {

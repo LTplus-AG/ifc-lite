@@ -12,14 +12,8 @@
 
 import { PROP, ref } from './room-hosted-ends';
 
-export interface RoomPart {
-  readonly rows: readonly number[];
-  /** Whether this is an opening whose host is in an earlier part. */
-  readonly hosted: boolean;
-}
-
 /** `paths` are those of the records `types` and `attributes` describe, in the same order. */
-export function hostedParts(types: readonly string[], paths: readonly (string | undefined)[], attributes: readonly Record<string, unknown>[]): RoomPart[] {
+export function hostedParts(types: readonly string[], paths: readonly (string | undefined)[], attributes: readonly Record<string, unknown>[]): number[][] {
   const all = types.map((_, row) => row), rowAt = new Map<string, number>();
   paths.forEach((path, row) => { if (path !== undefined) rowAt.set(path, row); });
   const at = (row: number, name: string): number | undefined => rowAt.get(ref(attributes[row][PROP + name]) ?? '');
@@ -29,7 +23,7 @@ export function hostedParts(types: readonly string[], paths: readonly (string | 
     const host = at(relation, 'RelatingBuildingElement'), opening = at(relation, 'RelatedOpeningElement');
     return host === undefined || opening === undefined ? [] : [{ relation, host, opening }];
   });
-  if (openings.length === 0) return [{ rows: all, hosted: false }];
+  if (openings.length === 0) return [all];
   const fills = new Map<number, number[]>();
   for (const relation of ofType('IFCRELFILLSELEMENT')) {
     const opening = at(relation, 'RelatingOpeningElement');
@@ -67,8 +61,8 @@ export function hostedParts(types: readonly string[], paths: readonly (string | 
   const rows = openings.map((): number[] => []);
   for (const [row, part] of partOf) rows[part].push(row);
   return [
-    { rows: all.filter((row) => !partOf.has(row)), hosted: false },
-    ...rows.filter((part) => part.length > 0).map((part) => ({ rows: part.sort((a, b) => a - b), hosted: true })),
+    all.filter((row) => !partOf.has(row)),
+    ...rows.filter((part) => part.length > 0).map((part) => part.sort((a, b) => a - b)),
   ];
 }
 

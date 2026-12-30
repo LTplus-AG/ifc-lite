@@ -20,6 +20,8 @@ import { pathForEntity } from '@/lib/collab/entity-paths.js';
 import { roomPlacementCarriers } from '@/lib/collab/placement-dependents.js';
 import { liveCollabAttempt } from '@/lib/collab/session-attempt.js';
 import { withoutPlacement } from '@/lib/collab/unplaced-shape.js';
+import { rotateWorkspacePoint } from '@/lib/model-placement/rotation.js';
+import { toRenderTranslation } from '@/lib/model-placement/translation.js';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { ViewerState } from '../index.js';
@@ -77,7 +79,7 @@ export function recordFrames(
   if (!isMove(move) && !yaw && !turn?.angle) return identity;
 
   const session = state.collabSession, path = pathForEntity(store, wall);
-  if (!session || !path || storeyId === undefined || modelRotationBaker.turnOf(modelId)?.heading
+  if (!session || !path || storeyId === undefined
     || !/^IFCWALL(STANDARDCASE|ELEMENTEDCASE)?$/i.test(bodies.typeOf(wall) ?? '') || !bodies.isExact(wall)) return null;
   const start = attempt?.apis?.placement.getPlacementPoint(session.doc, path), origin = bodies.originOf(wall, storeyId);
   if (!start || !origin) return null;
@@ -89,18 +91,26 @@ export function recordFrames(
   // All viewers apply the full placement to a shared mesh. Locally a newly added door may
   // have no queued turn even when its host is waiting for the next renderer frame.
   const pending = state.pendingElementMoves?.get(globalId)?.inModel ?? STILL;
+  // Meshes and pending moves are already in model space. The renderer queues
+  // a turn about a displayed point, including the local model heading.
+  let queuedPivot = turn?.pivot ?? pivot;
+  const heading = modelRotationBaker.appliedRotation(modelId);
+  if (turn && heading.angle) {
+    const [x, y, z] = turn.pivot;
+    queuedPivot = toRenderTranslation(rotateWorkspacePoint([x, -z, y], { angle: -heading.angle, pivot: heading.pivot }));
+  }
   const toRoom = (meshes: MeshData[]) => withoutPlacement(meshes, baked, recorded, origin);
   return {
     placed: true,
     toRoom,
     toRecords(meshes) {
-      const shown = turned(moved(meshes, pending), turn?.angle ?? 0, turn?.pivot ?? pivot);
+      const shown = turned(moved(meshes, pending), turn?.angle ?? 0, queuedPivot);
       const baseline = withoutPlacement(shown, move, yaw, pivot);
       return turned(moved(baseline, baked), recorded, origin);
     },
     toLocal(meshes) {
       const shown = turned(moved(toRoom(meshes), move), yaw, pivot);
-      return withoutPlacement(shown, pending, turn?.angle ?? 0, turn?.pivot ?? pivot);
+      return withoutPlacement(shown, pending, turn?.angle ?? 0, queuedPivot);
     },
   };
 }

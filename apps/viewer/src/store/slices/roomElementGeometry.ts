@@ -49,8 +49,23 @@ function storeyOf(store: IfcDataStore, entityId: number): number | undefined {
   return store.spatialHierarchy?.elementToStorey.get(entityId);
 }
 
+/** Check the host before adding a fill. Once committed, its records are already shared. */
+export function canPlaceRoomFill(state: ViewerState, modelId: string, hostId: number): boolean {
+  const room = roomModel(state, modelId);
+  if (!room) return true;
+  const storey = storeyOf(room.store, hostId);
+  return storey !== undefined && recordFrames(state, modelId, room, hostId, null, storey) !== null;
+}
+
 /** The wall or slab of a door, window or opening. */
 const hostOf = ({ store, view }: RoomModel, id: number): number | undefined => readHostedFill(store, id, view)?.hostId;
+
+/** Appending or replacing meshes can bake a local heading into their buffers
+ * synchronously. Keep the unturned vertices for the asynchronous room upload. */
+function forSharing(modelId: string, meshes: MeshData[]): MeshData[] {
+  return modelRotationBaker.appliedRotation(modelId).angle
+    ? meshes.map(mesh => modelRotationBaker.inModelFrame(mesh)) : meshes;
+}
 
 /** What is on screen of an element, in the frame of its records. Null when that cannot be replaced. */
 function drawnShape(state: ViewerState, modelId: string, room: RoomModel, entityId: number, globalId: number) {
@@ -61,7 +76,7 @@ function drawnShape(state: ViewerState, modelId: string, room: RoomModel, entity
   return {
     drawn: frames.toRecords(drawn.map(mesh => modelRotationBaker.inModelFrame(mesh))),
     replace(next: MeshData[]) {
-      const here = frames.toLocal(next), shared = frames.toRoom(next);
+      const here = frames.toLocal(next), shared = forSharing(modelId, frames.toRoom(next));
       state.replaceEntityMeshes(modelId, new Map([[globalId, here]]));
       state.mirrorEntityGeometry(modelId, entityId, shared, frames.placed ? 'room-baseline' : undefined);
     },
@@ -90,9 +105,10 @@ export function drawRoomElement(get: Get, modelId: string, entityId: number): bo
   if (missing) {
     const fill = readHostedFill(store, entityId, view);
     const frames = fill && recordFrames(state, modelId, room, entityId, fill, storeyId);
-    if (fill && !frames) console.warn('[remesh] the shape of an element in a moved wall was not sent to the room');
+    if (fill && !frames) return false;
+    const shared = forSharing(modelId, frames ? frames.toRoom([made]) : [made]);
     state.appendGeometryBatch(modelId, frames ? frames.toLocal([made]) : [made]);
-    if (!fill || frames) state.mirrorEntityGeometry(modelId, entityId, frames ? frames.toRoom([made]) : [made]);
+    state.mirrorEntityGeometry(modelId, entityId, shared, frames?.placed ? 'room-baseline' : undefined);
     return true;
   }
   const shape = drawnShape(state, modelId, room, entityId, globalId);

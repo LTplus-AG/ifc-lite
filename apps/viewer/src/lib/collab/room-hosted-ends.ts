@@ -24,8 +24,8 @@ type Read = (value: unknown, type: string) => ((name: string) => unknown) | null
 
 /** How much the two faces of a wall may differ after a join wrote them again, as a part of its thickness. */
 const FACE_ROUNDING = 1 / 1000;
-/** How far an opening may stand out at an end of the wall, as a part of its width: a join allows it a millimetre. */
-const END_ROUNDING = 1 / 100;
+/** A join allows one millimetre at either end, regardless of the opening width. */
+const END_TOLERANCE_METRES = 0.001;
 
 export interface WallEnds {
   /** The profile and Axis records that a join replaces. */
@@ -118,6 +118,7 @@ export function wallEnds(entities: RoomEntities, shape: string, observed?: Set<s
 /** Whether the wall still has the faces it had, and `opening`, placed in the wall at `placement`, is between its ends. */
 export function fitsBetweenEnds(
   entities: RoomEntities, ends: WallEnds, faces: Span, opening: string, placement: string, observed: Set<string>,
+  lengthUnitScale: unknown,
 ): boolean {
   const thickness = faces[1] - faces[0];
   if (!faces.every((face, i) => Math.abs(face - ends.across[i]) <= thickness * FACE_ROUNDING)) return false;
@@ -127,6 +128,10 @@ export function fitsBetweenEnds(
   if (!shape || !at || ref(local?.('PlacementRelTo')) !== placement || !isDefault(read, at('RefDirection'), [1, 0, 0])) return false;
   const start = point(read, at('Location'), 3)?.[0], cut = wallEnds(entities, shape, observed)?.along;
   if (start === undefined || !cut) return false;
-  const slack = (cut[1] - cut[0]) * END_ROUNDING;
-  return start + cut[0] >= ends.along[0] - slack && start + cut[1] <= ends.along[1] + slack;
+  // With no reliable metres-per-unit scale, require a fit without any allowance.
+  const slack = typeof lengthUnitScale === 'number' && Number.isFinite(lengthUnitScale) && lengthUnitScale > 0
+    ? END_TOLERANCE_METRES / lengthUnitScale : 0;
+  // Adding the allowance to a rounded end can land one floating-point step short of the opening.
+  const roundoff = Number.EPSILON * Math.max(Math.abs(start), Math.abs(cut[0]), Math.abs(cut[1]));
+  return start + cut[0] >= ends.along[0] - slack - roundoff && start + cut[1] <= ends.along[1] + slack + roundoff;
 }

@@ -71,12 +71,16 @@ export function dropReplacedRoomAxes(
   if (candidates.length === 0) return;
   const parents = new Map<number, number[]>();
   const note = (id: number, attributes: unknown) => {
-    for (const ref of referencesIn(attributes)) parents.set(ref, [...parents.get(ref) ?? [], id]);
+    for (const ref of referencesIn(attributes)) {
+      const list = parents.get(ref);
+      if (list) list.push(id);
+      else parents.set(ref, [id]);
+    }
   };
   for (const [id, record] of records) {
     if (!view.isDeleted(id)) note(id, view.getPositionalMutationsForEntity(id) ? reader.entity(id)?.attributes : record.attributes);
   }
-  for (const { expressId, attributes } of view.getNewEntities()) note(expressId, attributes);
+  for (const { expressId } of view.readNewEntityKinds()) note(expressId, reader.entity(expressId)?.attributes);
   const onlyFrom = (id: number, owners: ReadonlySet<number>) => (parents.get(id) ?? []).every(parent => owners.has(parent));
   for (const repId of candidates) {
     if (parents.get(repId)?.length) continue;

@@ -108,7 +108,10 @@ export function wallDependency(
 }
 
 /** Whether only the ends of the wall changed, as by a join, and the opening is still between them. */
-function betweenEnds(entities: Entities, held: WallDependency, observed: Set<string>, bodies: Map<string, { ends: WallEnds; shape: string | null } | null>): boolean {
+function betweenEnds(
+  entities: Entities, held: WallDependency, observed: Set<string>,
+  bodies: Map<string, { ends: WallEnds; shape: string | null } | null>, lengthUnitScale: unknown,
+): boolean {
   const { sides, body } = held;
   if (!sides || !Array.isArray(sides.faces) || sides.faces.length !== 2) return false;
   let wall = bodies.get(body);
@@ -116,7 +119,7 @@ function betweenEnds(entities: Entities, held: WallDependency, observed: Set<str
     const ends = wallEnds(entities, body, observed);
     bodies.set(body, wall = ends && { ends, shape: bodySnapshot(entities, body, undefined, ends.replaced) });
   }
-  return !!wall && wall.shape === sides.shape && fitsBetweenEnds(entities, wall.ends, sides.faces, sides.opening, held.placement, observed);
+  return !!wall && wall.shape === sides.shape && fitsBetweenEnds(entities, wall.ends, sides.faces, sides.opening, held.placement, observed, lengthUnitScale);
 }
 
 function dependency(row: unknown): WallDependency | undefined {
@@ -171,7 +174,7 @@ export class RoomHosts {
   private held = new Map<string, WallDependency>();
   private readonly observed = new Set<string>();
   observes(path: unknown): boolean { return typeof path === 'string' && this.observed.has(path); }
-  constructor(private readonly entities: Entities) {
+  constructor(private readonly entities: Entities, private readonly lengthScaleOf: (path: string) => unknown) {
     entities.forEach((row, path) => this.read(path, row));
   }
 
@@ -193,7 +196,7 @@ export class RoomHosts {
         const product = this.records.get(host.product);
         if (!snapshots.has(host.body)) snapshots.set(host.body, bodySnapshot(this.entities, host.body, this.observed));
         valid = !!product?.shape && usable(this.entities, host)
-          && (product.shape === snapshots.get(host.body) || betweenEnds(this.entities, product, this.observed, walls));
+          && (product.shape === snapshots.get(host.body) || betweenEnds(this.entities, product, this.observed, walls, this.lengthScaleOf(product.wall)));
         checked.set(host.product, valid);
       }
       if (!valid) held.set(path, host);

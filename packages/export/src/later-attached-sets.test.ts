@@ -355,3 +355,12 @@ describe('a session saved before attached sets showed (#15377)', () => {
     expect(await saved(store, view, TYPE)).toEqual(both);
   });
 });
+
+it('matches zero-padded relation endpoints in the view and STEP export (#15377)', async () => {
+  const store = await parse(SOURCE), view = viewOf(store);
+  view.deletePropertySet(WALL, 'P');
+  view.setPositionalAttribute(36, 4, ['#0030']);
+  view.setPositionalAttribute(36, 5, '#035');
+  expect(shown(view, WALL)).toEqual(NEW);
+  expect(await saved(store, view, WALL)).toEqual(NEW);
+});

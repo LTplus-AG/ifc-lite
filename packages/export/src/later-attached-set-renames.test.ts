@@ -40,8 +40,8 @@ ${owner === WALL ? "#36=IFCRELDEFINESBYPROPERTIES('0relprops0000000000002',$,$,$
 ENDSEC;
 END-ISO-10303-21;`;
 
-async function open(owner: number) {
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source(owner)).buffer, { disableWorkerScan: true });
+async function open(owner: number, input = source(owner)) {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'model');
   view.setAttributeSource(store);
   view.setExpressIdWatermark(Math.max(...store.entityIndex.byId.keys()));
@@ -108,8 +108,21 @@ it.each([false, true])('keeps the renamed records when HasPropertySets lists onl
   view.setPositionalAttribute(TYPE, 5, ['#35']);
   if (edited) view.deleteProperty(TYPE, 'P', 'Reference');
   const { P, Q } = saved();
-  expect(Q.members).toEqual(expect.arrayContaining([LAYERS, RANGE]));
-  expect(Q.globalId).not.toBe(LATER);
+  expect(Q).toEqual({ globalId: FIRST, description: "'First'",
+    members: [LAYERS, RANGE, "IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('old'),$)"].sort() });
   expect(P).toEqual({ globalId: LATER, description: "'Later'",
     members: [SPAN, ...(edited ? [] : ["IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('new'),$)"])].sort() });
+});
+
+it('refuses a replayed rename when the same id and name belong to another set (#15377)', async () => {
+  const { view } = await open(WALL);
+  view.renameProperty([WALL], { psetName: 'P', propName: 'Range' }, { psetName: 'X', propName: 'Limits' });
+  view.deletePropertySet(WALL, 'P');
+  attach(view, WALL);
+  view.deleteProperty(WALL, 'P', 'Reference');
+  const target = source(WALL).replace('#41,#42', '#41,#40')
+    .replace('#42=' + RANGE, `#40=${RANGE};\n#42=${RANGE.replace('9.', '99.')};\n#39=IFCPROPERTYSET('0other0000000000000001',$,'Other',$,(#42))`);
+  const replay = await open(WALL, target);
+  replay.view.importMutations(view.exportMutations());
+  expect(replay.saved).toThrow(/Cannot recover source record for "X.Limits"/);
 });

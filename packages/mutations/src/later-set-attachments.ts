@@ -28,11 +28,9 @@ function listsReferences(value: unknown): boolean {
 
 /** Whether `value` names `#id` as a complete reference token. */
 function mentions(value: unknown, id: number): boolean {
-  const token = `#${id}`;
   const has = (text: string) => {
-    for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + token.length)) {
-      const next = text.charCodeAt(at + token.length);
-      if (!(next >= 48 && next <= 57)) return true;
+    for (const match of text.matchAll(/#([0-9]+)/g)) {
+      if (Number(match[1]) === id) return true;
     }
     return false;
   };

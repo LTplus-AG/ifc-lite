@@ -93,7 +93,7 @@ export function collectRenameSources(
       const source = byIdentity.get(origin.sourceId ?? origin.property.name)
         ?? (origin.sourceId === undefined ? undefined : detached?.member(origin.sourceId, origin.property.name, origin.psetName));
       if (!source) {
-        if (prop.structure) unrecoverable ??= new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
+        if (prop.structure || origin.sourceId !== undefined) unrecoverable ??= new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
         continue;
       }
       moved.set(source.id, set.name);

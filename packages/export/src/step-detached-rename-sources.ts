@@ -51,6 +51,26 @@ export function detachedRenameSources(
     if (relId !== undefined) source.relIds.push(relId);
   }
 
+  // A journal can come from a different file with the same record numbers.
+  // Index only members of sets actually detached from this owner.
+  const members = new Map<string, Set<number>>();
+  function belongsTo(id: number, name: string): boolean {
+    let ids = members.get(name);
+    if (!ids) {
+      ids = new Set<number>();
+      for (const source of byRecord.values()) {
+        if (source.name !== name) continue;
+        try {
+          for (const memberId of getPropertyIdsInSet(ctx, source.setId)) ids.add(memberId);
+        } catch (error) {
+          refuse(name, { id: source.setId, name: '', setLevel: true, error });
+        }
+      }
+      members.set(name, ids);
+    }
+    return ids.has(id);
+  }
+
   const whole = new Map<string, DetachedSource>(), reusedNames = new Set<string>();
   for (const set of sets) {
     const from = set.renamedFrom;
@@ -78,7 +98,7 @@ export function detachedRenameSources(
 
   const member = (id: number, name: string, setName: string): LiveMember | undefined => {
     const extractor = ctx.entityExtractor;
-    if (!extractor || view.isDeleted?.(id) === true) return undefined;
+    if (!extractor || view.isDeleted?.(id) === true || !belongsTo(id, setName)) return undefined;
     const edited = isEditedMember(view, id);
     const read = memberRecord(ctx, extractor, view, id, edited);
     if (!read.record || !PROPERTY_CLASS.test(read.record.type)) return undefined;

@@ -1,6 +1,6 @@
 # Layer Stack
 
-An IFC5 (IFCX) model can be composed from several files, each a **layer** that adds to or overrides the layers below it. The **Layer stack** panel shows that composition, who wrote each layer, what each layer changes, and lets you publish your own edits as a new layer and merge layers into a ref. Open it from the **Check** group of the panel rail. A deployment can switch it off with the `data.layers` feature (see [Configuring a Deployment](./viewer-deployment-config.md)).
+An IFC5 (IFCX) model can be composed from several files, each a **layer** that adds to or overrides the layers below it. The **Layer stack** panel shows that composition, who wrote each layer, what each layer changes, and lets you publish your own edits as a new layer and merge layers into a ref. Open it from the **Coordinate** group of the panel rail. A deployment can switch it off with the `data.layers` feature (see [Configuring a Deployment](./viewer-deployment-config.md)).
 
 The same layer model is available on the command line as `ifc-lite layer` (see [CLI Toolkit](./cli.md)). [Layer PRs](../architecture/layer-prs/index.md) describes the design.
 

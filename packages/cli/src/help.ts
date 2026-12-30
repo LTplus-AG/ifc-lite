@@ -28,8 +28,12 @@ export function buildHelp(version: string): string {
               [--select "IfcWall, Pset_WallCommon.FireRating=2HR"]  IfcOpenShell-style selector (classes union with --type; properties AND with --where)
     structural <file.ifc> [--json]                Read analysis models, members, connections, loads, reactions and physical links
     props     <file.ifc> --id <N>                 All properties for a single entity
-    export    <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet  Export data / geometry / energy / city model
+    export    <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|radiance|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet  Export data / geometry / daylight / energy / city model
               usdz: --out <file.usdz> [--units centimeters|meters] [--up-axis Y|Z] [--no-center] [--no-textures]
+              radiance: --out <dir|file.zip> [--latitude D --longitude D] [--elevation M] [--date ISO]
+                        [--sky cie-clear|cie-overcast|uniform] [--turbidity 1.5-8.5] [--horizontal-illuminance LUX]
+                        [--workplane-height M] [--grid-spacing M] [--wall-offset M] [--north DEG]
+                        [--ground-reflectance R] [--glazing-transmittance T]
               3dm: --units source|meters|millimeters|centimeters|feet|inches
                    --coordinates local|world --layers spatial-class|class|presentation
                    --properties all|attributes|none --3dm-version 7|8
@@ -71,6 +75,10 @@ export function buildHelp(version: string): string {
     schema                                        Dump SDK API schema (for LLM tools)
     merge     <f1.ifc> <f2.ifc> --out F           Merge multiple IFC files
     convert   <file.ifc|file.ifcx> --schema VER --out F  Convert between IFC schemas (--schema required for IFC/IFCX)
+              [--ifcx-mode embed|products]  For IFCX to IFC4 or IFC4X3, embed (default) preserves the document.
+                                    products writes IFC types, ports and properties without the original document.
+              [--ifcx-geometry stored|solids]  With products, use stored triangles (default) or evaluate extrusions
+                                    and revolutions. Reports where triangles are retained.
               <file.ags> [--schema IFC4X3] [--crs CRS] [--diameter M] [--no-rebase] --out F  Convert AGS 4 ground data -> IFC4X3
     diff      <f1.ifc> <f2.ifc>                   Compare two IFC files
               [--by-content] [--identity-out F] [--identity-in F]  Match re-GUIDed elements by content; save/replay the identity map
@@ -128,6 +136,8 @@ export function buildHelp(version: string): string {
     layer     <publish|diff|merge|log|bake|...>    Layered change tracking over a local store (.ifc-lite/)
     ref       <list|create|move|protect>           Manage named refs in the layer store
     param     batch <definition.json> --package F [--rows ID,...] [--out F.ifcx] [--report F]  Rows of a data package for a parametric definition (ifcx-param) as products in IFCX files ("param --help")
+              import-etim <catalogue.json> --definition F --profile F --package-version V --licence L --output-grant G [--out DIR]
+              Import ETIM xChange V2.0 products as catalogue rows. Untested on real manufacturer data.
     oci       push <oci://host/repo:tag> <model.ifc>  Publish an IFC file to an OCI registry (any model argument may also be oci://...)
               [--overwrite] [--annotation key=value]... [--json]  replace an existing tag; extra manifest annotations
     gym       --model <file.ifc> | --seed <n>      reset/step/reward environment loop (JSONL over stdin/stdout)

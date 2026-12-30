@@ -208,7 +208,7 @@ export async function computeZoneApportionmentAsync(
 ): Promise<ZoneApportionmentEntry> {
   const pin = captureZoneWaitPin(zoneSet, signal);
   const waited = await waitZoneReads(pin, signal);
-  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited);
   const checkedSet = settled.zoneSet!;
   const ids = straddlerIdsFor(checkedSet.id, settled.assignments);
   const loaded = await readZoneStoredPieces(ids, signal);
@@ -265,7 +265,7 @@ export async function computeZoneApportionmentForElementAsync(
 ): Promise<ApportionOneResult> {
   const pin = captureZoneWaitPin(zoneSet);
   const waited = await waitZoneReads(pin);
-  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true, requireScene: true });
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireScene: true });
   const checkedSet = settled.zoneSet!;
   const loaded = await readZoneStoredPieces([globalId]);
   const liveSet = assertZoneInputsCurrent(checkedSet, settled.snapshot!);

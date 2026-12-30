@@ -161,11 +161,14 @@ impl ClippingProcessor {
         Self::consolidate_coplanar_with_unit_scale(mesh, self.length_unit_scale)
     }
 
-    /// [`Self::consolidate`] for a caller that keeps `mesh`; `None` where
-    /// `mesh` itself is the result.
-    pub(super) fn consolidated(&self, mesh: &Mesh) -> Option<Mesh> {
+    /// The merged cut of an opening, or of an `IfcBooleanResult` step, for a
+    /// caller that keeps `mesh`; `None` where `mesh` itself is the result. Boolean
+    /// steps receive source hygiene after scaling to metres; openings instead
+    /// retain represented closed subgrid boundaries.
+    pub(super) fn consolidated(&self, mesh: &Mesh, opening: bool) -> Option<Mesh> {
+        let usage = if opening { ConsolidationUse::ClosedOutput } else { ConsolidationUse::BooleanOperand };
         Self::consolidate_closing_gaps_borrowed(mesh, self.length_unit_scale, true, true,
-            ConsolidationUse::ClosedOutput, true, None).map(|outcome| outcome.mesh)
+            usage, true, None).map(|outcome| outcome.mesh)
     }
 
     fn consolidate_coplanar_with_unit_scale(mesh: Mesh, length_unit_scale: f64) -> Mesh {
@@ -180,18 +183,18 @@ impl ClippingProcessor {
             ConsolidationUse::ClosedOutput, true, Some(host))
     }
 
-    /// IFC boolean operands receive source hygiene after scaling to metres;
-    /// void outputs instead retain represented closed subgrid boundaries.
-    pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
-        Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
-            ConsolidationUse::BooleanOperand, true)
-    }
-
     fn consolidate_with_supported_cells(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool, preserve_folds: bool, prism_host: Option<&Mesh>) -> Mesh {
         Self::consolidate_closing_gaps(mesh, length_unit_scale, preserve_supported, preserve_folds,
             ConsolidationUse::ClosedOutput, true, prism_host).mesh
     }
 
+    #[cfg(test)]
+    pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
+        Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
+            ConsolidationUse::BooleanOperand, true)
+    }
+
+    #[cfg(any(test, feature = "csg_manifold_gate"))]
     fn consolidate_with_use(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool,
         preserve_folds: bool, usage: ConsolidationUse, preserve_connected: bool) -> Mesh {
         Self::consolidate_closing_gaps(mesh, length_unit_scale, preserve_supported, preserve_folds,
@@ -226,10 +229,13 @@ impl ClippingProcessor {
         let mut planned = plans::build_with_cache(
             buckets, &shared.merged_bucket_keys, &supported, length_unit_scale, usage, subs.baseline_plans(),
         );
-        let output = candidates::emit(&mut planned, buckets, &supported)?;
+        let retry_ok = preserve_folds && matches!(usage, ConsolidationUse::BooleanOperand);
+        let output = candidates::emit(
+            Some(mesh), &mut planned, buckets, &supported, retry_ok, length_unit_scale,
+        )?;
         if output.is_empty() { return None; }
         subs.dropped.append(&mut planned.dropped);
-        let output = candidates::prefer_raw_if_cleaner(mesh, output, buckets, &supported);
+        subs.retried |= planned.retried;
         // Fold retention may leave the fold's own boundary open, never the rest
         // of the host: where it does, the fold-free result is the better one.
         // The fold-free consolidation is the same call in both checks below, so
@@ -285,10 +291,14 @@ impl ClippingProcessor {
             let baseline = subs.run(mesh, length_unit_scale,
                 supported.has_connected_patch, preserve_folds, usage, false);
             // An already closed ordinary boundary needs no source-cell rescue.
-            if crate::exact_topology::strict_closed_mesh(&baseline) { return Some(ConsolidationOutcome::established(baseline)); }
+            let baseline_closed = crate::exact_topology::strict_closed_mesh(&baseline);
+            if baseline_closed && !subs.retried { return Some(ConsolidationOutcome::established(baseline)); }
             let exact = crate::exact_topology::strict_closed_mesh(&output);
             let certified = !supported_cells::has_uncertified_needle(&output, &supported);
             let public = preservation::public_weld_closed(&output);
+            // The retry closes by moving corners onto the seam (#14833), so it
+            // gives way to certified cells that are closed as they are.
+            if baseline_closed && !(exact && certified && public) { return Some(ConsolidationOutcome::established(baseline)); }
             // Connected thin patches change the input to subsequent boolean
             // cuts. A partial boundary improvement cannot certify that input
             // (#8051): require closure before adopting a connected rescue.
@@ -310,6 +320,7 @@ impl ClippingProcessor {
             {
                 return Some(ConsolidationOutcome::established(baseline));
             }
+            subs.retried = false; // the retried baseline is not the result
         }
         let mut output = recovery::retry_closed_input(
             mesh, output, buckets, planned, length_unit_scale, &supported, prism_host,
@@ -366,7 +377,7 @@ fn complete_conformed_candidate(
         return None; // nothing was dropped, so there is nothing to repair
     }
     candidate.indices = original;
-    candidate.clean_degenerate_watertight();
+    candidate.clean_degenerate_by_splits();
     closed(&candidate).then_some(candidate)
 }
 

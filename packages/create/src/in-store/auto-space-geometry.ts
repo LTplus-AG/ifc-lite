@@ -26,6 +26,19 @@ function lineIntersection(a1: Vec2, b1: Vec2, a2: Vec2, b2: Vec2): Vec2 | null {
   return [a1[0] + t * d1x, a1[1] + t * d1y];
 }
 
+const MAX_GRID_CELLS_PER_SEG = 256;
+
+function isSafeGridRange(x0: number, x1: number, y0: number, y1: number): boolean {
+  if (
+    !Number.isSafeInteger(x0) || !Number.isSafeInteger(x1)
+    || !Number.isSafeInteger(y0) || !Number.isSafeInteger(y1)
+    || !Number.isSafeInteger(x1 + 1) || !Number.isSafeInteger(y1 + 1)
+  ) return false;
+  const dx = x1 - x0 + 1;
+  const dy = y1 - y0 + 1;
+  return dx > 0 && dy > 0 && dx <= MAX_GRID_CELLS_PER_SEG && dy <= MAX_GRID_CELLS_PER_SEG && dx * dy <= MAX_GRID_CELLS_PER_SEG;
+}
+
 /**
  * Pull each wall-end onto the true line-intersection with the nearest crossing
  * wall within `tol`, so offset centrelines close into clean (e.g. rectangular)
@@ -34,27 +47,105 @@ function lineIntersection(a1: Vec2, b1: Vec2, a2: Vec2, b2: Vec2): Vec2 | null {
  * Returns a fresh array — inputs untouched.
  */
 export function snapCornersToIntersections(segments: Segment[], tol: number): Segment[] {
-  const lines = segments.map((s) => [s.a, s.b] as const);
   const n = segments.length;
+  if (n === 0) return [];
+  const absTol = Math.abs(tol);
+  if (n === 1 || !(absTol > 0)) return segments.map((s) => ({ a: s.a, b: s.b }));
+
   const tol2 = tol * tol;
+  // By the triangle inequality, dist(e, p) < |tol| and dist(p, seg_j) <= |tol|
+  // implies dist(e, seg_j) < 2 * |tol|. Add a 1e-9 IEEE-754 safety margin.
+  const margin = 2 * absTol * (1 + 1e-9) + 1e-12;
+  const minX = new Float64Array(n);
+  const maxX = new Float64Array(n);
+  const minY = new Float64Array(n);
+  const maxY = new Float64Array(n);
+  let lenSum = 0;
+  for (let i = 0; i < n; i++) {
+    const a = segments[i].a;
+    const b = segments[i].b;
+    const ax = a[0], ay = a[1], bx = b[0], by = b[1];
+    minX[i] = ax < bx ? ax : bx;
+    maxX[i] = ax > bx ? ax : bx;
+    minY[i] = ay < by ? ay : by;
+    maxY[i] = ay > by ? ay : by;
+    lenSum += Math.hypot(bx - ax, by - ay);
+  }
+
+  const avgLen = lenSum / n;
+  const cellSize = Math.max(margin, avgLen > 0 && Number.isFinite(avgLen) ? avgLen : margin);
+  const invCell = 1 / cellSize;
+  const cells = new Map<string, number[]>();
+  const everywhere: number[] = [];
+
+  for (let j = 0; j < n; j++) {
+    const x0 = Math.floor((minX[j] - margin) * invCell);
+    const x1 = Math.floor((maxX[j] + margin) * invCell);
+    const y0 = Math.floor((minY[j] - margin) * invCell);
+    const y1 = Math.floor((maxY[j] + margin) * invCell);
+    if (!isSafeGridRange(x0, x1, y0, y1)) {
+      everywhere.push(j);
+      continue;
+    }
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cy = y0; cy <= y1; cy++) {
+        const key = `${cx},${cy}`;
+        const bucket = cells.get(key);
+        if (bucket) bucket.push(j);
+        else cells.set(key, [j]);
+      }
+    }
+  }
+
   const snapEnd = (e: Vec2, i: number): Vec2 => {
+    const ex = e[0], ey = e[1];
+    if (!Number.isFinite(ex) || !Number.isFinite(ey)) return e;
+    const segI = segments[i];
+    const ia = segI.a, ib = segI.b;
+    const qx = Math.floor(ex * invCell);
+    const qy = Math.floor(ey * invCell);
+    const local = Number.isSafeInteger(qx) && Number.isSafeInteger(qy)
+      ? cells.get(`${qx},${qy}`)
+      : undefined;
+
     let best: Vec2 | null = null;
     let bestD2 = tol2;
-    for (let j = 0; j < n; j++) {
-      if (j === i) continue;
-      const p = lineIntersection(lines[i][0], lines[i][1], lines[j][0], lines[j][1]);
-      if (!p) continue;
-      // The intersection must lie near segment j's FINITE extent, not just its
-      // infinite line — else a distant aligned wall could pull this end onto a
-      // phantom corner and fabricate a room that was never there.
-      const host = closestPointOnSegment(p, lines[j][0], lines[j][1]);
-      if (!host || (host.point[0] - p[0]) ** 2 + (host.point[1] - p[1]) ** 2 > tol2) continue;
-      const d2 = (p[0] - e[0]) ** 2 + (p[1] - e[1]) ** 2;
-      if (d2 < bestD2) { bestD2 = d2; best = p; }
-    }
+    let bestJ = n;
+
+    const testBucket = (bucket: readonly number[] | undefined): void => {
+      if (!bucket) return;
+      for (let k = 0; k < bucket.length; k++) {
+        const j = bucket[k];
+        if (j === i) continue;
+        if (ex < minX[j] - margin || ex > maxX[j] + margin || ey < minY[j] - margin || ey > maxY[j] + margin) continue;
+        const segJ = segments[j];
+        const p = lineIntersection(ia, ib, segJ.a, segJ.b);
+        if (!p) continue;
+        // The intersection must lie near segment j's FINITE extent, not just its
+        // infinite line — else a distant aligned wall could pull this end onto a
+        // phantom corner and fabricate a room that was never there.
+        const host = closestPointOnSegment(p, segJ.a, segJ.b);
+        if (!host || (host.point[0] - p[0]) ** 2 + (host.point[1] - p[1]) ** 2 > tol2) continue;
+        const d2 = (p[0] - ex) ** 2 + (p[1] - ey) ** 2;
+        if (d2 < bestD2 || (best !== null && d2 === bestD2 && j < bestJ)) {
+          bestD2 = d2;
+          best = p;
+          bestJ = j;
+        }
+      }
+    };
+
+    testBucket(local);
+    if (everywhere.length > 0) testBucket(everywhere);
     return best ?? e;
   };
-  return segments.map((s, i) => ({ a: snapEnd(s.a, i), b: snapEnd(s.b, i) }));
+
+  const out: Segment[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const s = segments[i];
+    out[i] = { a: snapEnd(s.a, i), b: snapEnd(s.b, i) };
+  }
+  return out;
 }
 
 /**

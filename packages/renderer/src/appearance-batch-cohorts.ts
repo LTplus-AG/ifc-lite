@@ -23,6 +23,40 @@ const meshOwner = (part: MeshData) => ({
 const vertexBytes = (part: MeshData) =>
   (part.positions.length / 3) * BATCH_CONSTANTS.BYTES_PER_VERTEX;
 
+interface PartScan {
+  next: number;
+  first: Map<MeshData, number>;
+}
+
+// Each registration sees stable source lists. Keep the first lookup cheap
+// for owners represented by just one part in the bucket. On a second lookup
+// remember the first position of each reference up to the furthest match.
+function sourceIndex(
+  source: readonly MeshData[],
+  part: MeshData,
+  scans: Map<readonly MeshData[], PartScan | null>,
+): number {
+  if (source.length <= 1) return source.indexOf(part);
+  let scan = scans.get(source);
+  if (scan === undefined) {
+    scans.set(source, null);
+    return source.indexOf(part);
+  }
+  if (scan === null) {
+    scan = { next: 0, first: new Map() };
+    scans.set(source, scan);
+  }
+  const known = scan.first.get(part);
+  if (known !== undefined) return known;
+  while (scan.next < source.length) {
+    const index = scan.next++;
+    const candidate = source[index];
+    if (!scan.first.has(candidate)) scan.first.set(candidate, index);
+    if (candidate === part) return index;
+  }
+  return -1;
+}
+
 /** Metadata only: original GPU resources and source arrays are never retained.
  * Only buckets descended from the same original batch can be rejoined. */
 export class AppearanceBatchCohorts {
@@ -34,15 +68,16 @@ export class AppearanceBatchCohorts {
     private readonly parts: (id: number) => readonly MeshData[] | undefined,
   ) {}
 
-  private slot(part: MeshData): string {
-    const index = this.parts(part.expressId)?.indexOf(part) ?? -1;
-    if (index < 0)
-      throw new Error('Appearance batch lost its source part identity');
-    return ownerKey(meshOwner(part)) + index;
-  }
   register(bucket: AppearanceBucket): void {
     if (this.buckets.has(bucket)) return;
-    const slots = bucket.meshData.map((part) => this.slot(part));
+    const scans = new Map<readonly MeshData[], PartScan | null>();
+    const slots = bucket.meshData.map((part) => {
+      const source = this.parts(part.expressId);
+      const index = source ? sourceIndex(source, part, scans) : -1;
+      if (index < 0)
+        throw new Error('Appearance batch lost its source part identity');
+      return ownerKey(meshOwner(part)) + index;
+    });
     const cohort: Cohort = {
       id: ++this.sequence,
       live: new Set([bucket]),

@@ -471,7 +471,7 @@ describe('GlobalId index regression and differential parity', () => {
     }
   });
 
-  it('matches main when STEP record ids repeat with another class or the same class', async () => {
+  it('resolves GlobalIds in surviving record order when STEP ids repeat (#15456)', async () => {
     const otherClassBody = [
       `#1=IFCMATERIAL('m',$,$);`,
       `#2=IFCWALL('000000000000000000000A',$,'W',$,$,$,$,$,.STANDARD.);`,
@@ -486,8 +486,8 @@ describe('GlobalId index regression and differential parity', () => {
     const m2 = await loadIfcModelFromBytes(makeStep(sameClassBody), 'repeat-same.ifc');
     try {
       assertDifferentialParity(m1, ['000000000000000000000A', 'm', 'missing']);
-      expect(findByGlobalId(m1, '000000000000000000000A')).toBe(1);
-      expect(resolveGlobalIds(m1, ['000000000000000000000A']).get('000000000000000000000A')).toEqual([1, 2, 1]);
+      expect(findByGlobalId(m1, '000000000000000000000A')).toBe(2);
+      expect(resolveGlobalIds(m1, ['000000000000000000000A']).get('000000000000000000000A')).toEqual([2, 1]);
       assertDifferentialParity(m2, ['000000000000000000000B', '000000000000000000000C', 'missing']);
     } finally {
       m1.backend.dispose();

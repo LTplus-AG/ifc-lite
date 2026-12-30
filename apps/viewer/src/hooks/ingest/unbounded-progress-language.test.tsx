@@ -187,6 +187,7 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
     },
     terminate() {},
   };
+  let committedLengthScale: number | undefined;
   const opfs: Options['opfs'] = {
     deferAbortForRollback() { return undefined; },
     async beginCold() { return { folder: 'm_i18n-test' }; },
@@ -194,7 +195,7 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
       return new Promise<void>((ack) => { acks.push(ack); });
     },
     async writeCachedTile() { return true; },
-    async finalizeCold() {},
+    async finalizeCold({ manifestBase }) { committedLengthScale = manifestBase.lengthScale; },
     async invalidate() {},
   };
 
@@ -324,9 +325,11 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
       blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0],
       spatialTree: { nodes: [], truncated: false },
       shadowedRecords: new File([new Uint8Array(1)], 'shadowed.bin'),
+      replayUnits: { lengthScale: 0.001, planeAngleToRadians: 1, unitReports: [] },
     },
   });
   await scanPromise;
+  assert.equal(committedLengthScale, 0.001, '#15458 the merged index uses replay units instead of the scout scale');
 
   const merging = {
     en: 'Merging external OPFS indices…',

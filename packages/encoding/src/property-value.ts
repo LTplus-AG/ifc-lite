@@ -72,23 +72,36 @@ const IFC_TYPE_DISPLAY_NAMES: Record<string, string> = {
  * defensively wherever a string is displayed".
  */
 export function parsePropertyValue(value: unknown): ParsedPropertyValue {
+  // Iteratively unwrap typed value arrays [IFCTYPENAME, actualValue] while
+  // preserving the outermost IFC type and guarding against circular tuples.
+  let cur: unknown = value;
+  let outerIfcType: string | undefined;
+  let seen: Set<unknown> | undefined;
+
+  while (Array.isArray(cur) && cur.length === 2 && typeof cur[0] === 'string') {
+    if (seen?.has(cur)) {
+      return outerIfcType !== undefined
+        ? { displayValue: '\u2014', ifcType: outerIfcType }
+        : { displayValue: '\u2014' };
+    }
+    (seen ??= new Set()).add(cur);
+    if (outerIfcType === undefined) {
+      const typeName = cur[0].toUpperCase();
+      outerIfcType = IFC_TYPE_DISPLAY_NAMES[typeName] || typeName.replace(/^IFC/, '');
+    }
+    cur = cur[1];
+  }
+
+  const parsed = parseLeafPropertyValue(cur);
+  return outerIfcType !== undefined
+    ? { displayValue: parsed.displayValue, ifcType: outerIfcType }
+    : parsed;
+}
+
+function parseLeafPropertyValue(value: unknown): ParsedPropertyValue {
   // Handle null/undefined
   if (value === null || value === undefined) {
     return { displayValue: '\u2014' };
-  }
-
-  // Handle typed value arrays [IFCTYPENAME, actualValue]
-  if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string') {
-    const [ifcType, innerValue] = value;
-    const typeName = ifcType.toUpperCase();
-    const friendlyType = IFC_TYPE_DISPLAY_NAMES[typeName] || typeName.replace(/^IFC/, '');
-
-    // Recursively parse the inner value
-    const parsed = parsePropertyValue(innerValue);
-    return {
-      displayValue: parsed.displayValue,
-      ifcType: friendlyType,
-    };
   }
 
   // Handle boolean enumeration values
@@ -100,7 +113,7 @@ export function parsePropertyValue(value: unknown): ParsedPropertyValue {
 
     // Handle string that contains typed value pattern (from String(array) conversion)
     // Pattern: "IFCTYPENAME,actualValue" or just "IFCTYPENAME," (empty value)
-    const typedMatch = value.match(/^(IFC[A-Z0-9_]+),(.*)$/i);
+    const typedMatch = value.match(/^(IFC[A-Z0-9_]+),([\s\S]*)$/i);
     if (typedMatch) {
       const [, ifcType, innerValue] = typedMatch;
       const typeName = ifcType.toUpperCase();
@@ -138,6 +151,11 @@ export function parsePropertyValue(value: unknown): ParsedPropertyValue {
     return { displayValue: formatted };
   }
 
-  // Fallback for other types
-  return { displayValue: String(value) };
+  // Fallback for other types (guard null-prototype objects where String() throws)
+  try {
+    return { displayValue: String(value) };
+  } catch {
+    // swallow-ok: null-prototype or custom-toPrimitive objects throw on String()
+    return { displayValue: Object.prototype.toString.call(value) };
+  }
 }

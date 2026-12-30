@@ -20,7 +20,7 @@ use ifc_lite_processing::SymbolicDataWithProvenance;
 /// hundreds of metres from the geometry they annotate.
 /// v5 adds each fill's authored `style` (#12726); v4 entries lack it.
 /// v6 draws grid axes on an `IfcIndexedPolyCurve` (#14117); v5 entries lack those axes.
-/// v7 to v11 move with viewer output revisions 8 to 12. v10 also covers curved grid axes (#14579/#15050).
+/// v7 to v12 move with viewer output revisions 8 to 13. v10 also covers curved grid axes (#14579/#15050).
 ///
 /// The 2D symbol stream (`IfcAnnotation` + `IfcGrid`) is cached separately
 /// from geometry so binary-transport endpoints (Parquet, optimized Parquet,
@@ -29,10 +29,10 @@ use ifc_lite_processing::SymbolicDataWithProvenance;
 /// is the full `{hash}-{opening_filter}` key, matching the value embedded in
 /// each response's metadata header.
 pub(crate) fn symbolic_cache_key(cache_key: &str) -> String {
-    format!("{}-symbolic-v11", cache_key)
+    format!("{}-symbolic-v12", cache_key)
 }
 
-/// Serialize symbolic data and write it to the cache under `{cache_key}-symbolic-v11`.
+/// Serialize symbolic data and write it to the cache under `{cache_key}-symbolic-v12`.
 ///
 /// Always stores the JSON (even when empty) so the fetch endpoint can return a
 /// definitive `200` with empty arrays rather than looping on `202`.

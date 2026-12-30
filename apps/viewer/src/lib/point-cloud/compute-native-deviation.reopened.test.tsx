@@ -7,7 +7,7 @@
  * On reopen, flat meshes stay in OPFS (`geometryResult.meshes` is empty) while GPU-instanced
  * shapes live in the Scene. Deviation must read back stored flat meshes, include instanced
  * occurrences and placement, never mutate `geometryResult.meshes`, preserve cached BVH across
- * COPC LOD refreshes, and refuse cleanly when shapes are unreadable, displaced or changed.
+ * COPC LOD refreshes, and refuse cleanly when shapes are unreadable or changed.
  */
 
 import 'fake-indexeddb/auto';
@@ -56,7 +56,6 @@ Object.assign(globalThis, {
   GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 },
 });
 
-const DISPLACED = /“house” was turned, or moved to line up with another model/;
 const UNREADABLE = /Some shapes of “house” could not be read/;
 const CHANGED = /The model changed while the result was being prepared/;
 const state = () => useViewerStore.getState();
@@ -293,18 +292,6 @@ it('#14770 active appearance preview refuses deviation on reopened model and suc
   await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), /appearance preview/);
   assert.equal(harness.dispatches, 0);
   preview.setSuppressed(false);
-  const run = await computeNativeDeviation(harness.renderer, 1.0);
-  assert.equal(run.result.bvhTriangles, 72);
-});
-
-it('#14770 turned reopened model refuses deviation until heading 0', async () => {
-  await firstOpening();
-  const scene = await reopen();
-  const harness = installDeviationRenderer(scene);
-  place(0, Math.PI / 2);
-  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), DISPLACED);
-  assert.equal(harness.dispatches, 0);
-  place(0, 0);
   const run = await computeNativeDeviation(harness.renderer, 1.0);
   assert.equal(run.result.bvhTriangles, 72);
 });

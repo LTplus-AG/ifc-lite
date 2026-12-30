@@ -21,7 +21,7 @@ import { boundOutboxMessage, isValidOutboxGuid, MAX_OUTBOX_GUID } from './outbox
 import { classifyWriteError } from './outbox-dispatch.js';
 import { entryDigest, normalizeServerUrl } from './outbox-plan.js';
 import { markDone, markFailed, markUncertain, replaceEntry } from './outbox-state.js';
-import { inFlightEntries, mutatePublication } from './outbox-store.js';
+import { inFlightEntries, mutatePublication, withFlowSendLock } from './outbox-store.js';
 import type { BcfPublication, OutboxEntry, OutboxFailure, PublicationTarget } from './outbox-types.js';
 
 const UNRESOLVED = new Set<OutboxEntry['state']>(['queued', 'sending', 'uncertain', 'blocked']);
@@ -245,23 +245,23 @@ function admitIntent(intent: BcfWriteIntent, secrets: readonly string[]): void {
 }
 
 export function createViewerBcfWriteGateway(now: () => Date = () => new Date()): BcfWriteGateway {
-  return {
-    async write<T extends { guid: string }>(intent: BcfWriteIntent, send: () => Promise<T>, secrets: readonly string[] = []): Promise<T> {
-      const sensitive = secrets.filter(secret => secret.length > 0);
-      admitIntent(intent, sensitive);
-      const representations = secretRepresentations(sensitive);
-      if (SETTLEMENT_ENUMS.some(value => representations.some(secret => value.includes(secret)))
-        || !FALLBACK_UNCERTAIN_CODES.some(code => !representations.some(secret => code.includes(secret)))
-        || !FALLBACK_FAILED_CODES.some(code => !representations.some(secret => code.includes(secret)))) {
-        throw new BcfWriteRefusedError(flowRefusal('bcf.journalCredential'));
-      }
-      const target: PublicationTarget = { serverUrl: normalizeServerUrl(intent.baseUrl), projectId: intent.projectId, userId: '' };
-      const id = flowPublicationId(target);
-      const topicKey = intent.topicGuid ?? '';
-      const payload = JSON.parse(JSON.stringify(intent.payload)) as Record<string, unknown>;
-      const digest = entryDigest(target, intent.operation, topicKey, payload);
-      const entryId = safeEntryId(sensitive);
-      const claimedAt = now().toISOString();
+  async function write<T extends { guid: string }>(intent: BcfWriteIntent, send: () => Promise<T>, secrets: readonly string[] = []): Promise<T> {
+    const sensitive = secrets.filter(secret => secret.length > 0);
+    admitIntent(intent, sensitive);
+    const representations = secretRepresentations(sensitive);
+    if (SETTLEMENT_ENUMS.some(value => representations.some(secret => value.includes(secret)))
+      || !FALLBACK_UNCERTAIN_CODES.some(code => !representations.some(secret => code.includes(secret)))
+      || !FALLBACK_FAILED_CODES.some(code => !representations.some(secret => code.includes(secret)))) {
+      throw new BcfWriteRefusedError(flowRefusal('bcf.journalCredential'));
+    }
+    const target: PublicationTarget = { serverUrl: normalizeServerUrl(intent.baseUrl), projectId: intent.projectId, userId: '' };
+    const id = flowPublicationId(target);
+    const topicKey = intent.topicGuid ?? '';
+    const payload = JSON.parse(JSON.stringify(intent.payload)) as Record<string, unknown>;
+    const digest = entryDigest(target, intent.operation, topicKey, payload);
+    const entryId = safeEntryId(sensitive);
+    const claimedAt = now().toISOString();
+    return withFlowSendLock(id, async () => {
       let unresolved: OutboxEntry | undefined;
       const claimed = await mutatePublication(id, current => {
         const record: BcfPublication = current ?? { version: 1, id, origin: 'flow', target, createdAt: claimedAt, updatedAt: claimedAt, entries: [] };
@@ -372,8 +372,9 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
       } finally {
         inFlightEntries.delete(entryId);
       }
-    },
-  };
+    });
+  }
+  return { write };
 }
 
 /** Record the attempt's own answer; if storage refuses, the entry stays `sending` and becomes `uncertain` on reload. */

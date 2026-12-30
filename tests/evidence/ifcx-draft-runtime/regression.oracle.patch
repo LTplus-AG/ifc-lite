@@ -1,0 +1,7 @@
+diff --git a/packages/param-runtime/src/local.ts b/packages/param-runtime/src/local.ts
+--- a/packages/param-runtime/src/local.ts
++++ b/packages/param-runtime/src/local.ts
+@@ -67,2 +67,3 @@
+     if (disposed) throw new Error('The local IFCX evaluator is disposed');
++    if (released.has(file)) throw new Error('The IFCX evaluation file was released');
+   }

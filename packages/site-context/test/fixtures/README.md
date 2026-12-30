@@ -62,3 +62,12 @@ block lengths at byte 2112 and the block at byte 3712.
 Float32 samples at 1 m, averaged by the service from 0.5 m, over E/N `84509.5,447509.5,84640.5,447640.5`: the
 area `84560,447560,84590,447590` with the 50 m margin that `loadDutchTerrain` reads around it. A third of the
 area has no ground, under buildings and on water. Repeat it with the address the test expects.
+
+`bev-dtm-file.tif.gz` is made up. Unpacked, it has the layout of one 50 km file of the BEV's Austrian terrain model
+(`ALS_DTM_CRS3035RES50000mN2800000E4750000.tif`): BigTIFF, 50,001 × 50,001 Float32 samples at 1 m in EPSG:3035, the
+overviews of 25,000 and 12,500 samples, and blocks of 512 × 512. It holds no survey data. GDAL 3 packed its one block with
+LZW and the floating point predictor; every entry of every level points at it. The height is `150 + row / 4 + column / 8`
+within the block, and the sample at row 20, column 110 is missing. The block is the last 15,880 of 168,548 bytes.
+
+`bev-height-grid.zip` is made up too, by `heightArchive` in `test/bev-files.ts`: the archive and raster layout of the BEV's
+Höhen-Grid with -0.463 m in every sample, the value of the worked example that EPSG gives for EPSG:9275.

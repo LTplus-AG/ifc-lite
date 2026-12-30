@@ -292,27 +292,27 @@ impl<'a> LayerControl<'a> {
     }
 
     fn sliced(&self, collection: SubMeshCollection, sliced: bool) -> State<'a> {
-        let id = self.element.id;
-        let count = collection.sub_meshes.len();
+        let _id = self.element.id;
+        let _count = collection.sub_meshes.len();
         if matches!(self.mode, Mode::Buildup(_)) {
             return State::Complete(Ok(Some(collection)));
         }
         if !sliced {
             crate::diag::diag_warn!(
-                { element_id = id, sub_meshes = count, reason = "fewer-than-two-sub-meshes",
+                { element_id = _id, sub_meshes = _count, reason = "fewer-than-two-sub-meshes",
                   "material-layers: sliceable element produced too few sub-meshes, keeping single solid" }
                 else {
                     eprintln!(
-                        "[material-layers] #{id}: sliceable but produced {count} sub-mesh(es) (<2) — keeping single solid"
+                        "[material-layers] #{_id}: sliceable but produced {_count} sub-mesh(es) (<2) — keeping single solid"
                     );
                 }
             );
             return State::Complete(Ok(None));
         }
         crate::diag::diag_debug!(
-            { element_id = id, sub_meshes = count, "material-layers: sliced element into layer sub-meshes" }
+            { element_id = _id, sub_meshes = _count, "material-layers: sliced element into layer sub-meshes" }
             else {
-                eprintln!("[material-layers] #{id}: sliced into {count} layer sub-meshes");
+                eprintln!("[material-layers] #{_id}: sliced into {_count} layer sub-meshes");
             }
         );
         State::Clean(collection)

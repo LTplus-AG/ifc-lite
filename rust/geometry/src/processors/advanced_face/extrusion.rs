@@ -37,7 +37,7 @@ use crate::placement::Axis2Placement;
 use crate::profiles::ProfileProcessor;
 use crate::{Error, Point2, Point3, Result, TessellationQuality, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema};
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 #[path = "extrusion_seam.rs"]
 mod seam;
@@ -194,7 +194,7 @@ fn sample_leaf_curve(curve: &DecodedEntity, decoder: &mut EntityDecoder, quality
 }
 
 /// An `IfcIndexedPolyCurve`'s authored points, by coordinate bits.
-fn indexed_points(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> std::result::Result<HashSet<[u64; 3]>, Refused> {
+fn indexed_points(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> std::result::Result<FxHashSet<[u64; 3]>, Refused> {
     let list = resolve_present(curve.get(slot::IfcIndexedPolyCurve::POINTS.index()), decoder)?.ok_or(Refused)?;
     // 2D and 3D point lists both hold their rows at CoordList.
     let rows = list.get(slot::IfcCartesianPointList3D::COORD_LIST.index()).and_then(|a| a.as_list()).ok_or(Refused)?;

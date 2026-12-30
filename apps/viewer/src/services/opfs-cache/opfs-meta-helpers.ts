@@ -201,6 +201,7 @@ class LazyUtf8StringTable extends StringTable {
   private readonly rawData: Uint8Array;
   private readonly extra: string[] = [];
   private reverseIndex: Map<string, number> | undefined;
+  private indexedCount = 0;
 
   constructor(offsets: Uint32Array, data: Uint8Array) {
     super();
@@ -229,26 +230,28 @@ class LazyUtf8StringTable extends StringTable {
     return extraIdx < this.extra.length ? this.extra[extraIdx] : '';
   }
 
-  private ensureReverse(): Map<string, number> {
-    if (this.reverseIndex) return this.reverseIndex;
-    const map = new Map<string, number>();
-    for (let i = 0; i < this.cache.length; i++) {
+  // Stop at the first match so a common name near the start does not force
+  // decoding the rest of the snapshot. Each subsequent search resumes here.
+  private ensureReverseThrough(value: string): Map<string, number> {
+    this.reverseIndex ??= new Map<string, number>();
+    const map = this.reverseIndex;
+    if (this.indexedCount === this.cache.length || map.has(value)) return map;
+    while (this.indexedCount < this.cache.length) {
+      const i = this.indexedCount;
       const s = this.get(i);
       if (!map.has(s)) map.set(s, i);
+      this.indexedCount++;
+      if (s === value) break;
     }
-    for (let i = 0; i < this.extra.length; i++) {
-      const s = this.extra[i];
-      if (!map.has(s)) map.set(s, this.cache.length + i);
-    }
-    this.reverseIndex = map;
     return map;
   }
 
   override intern(value: string | null | undefined): number {
     if (value === null || value === undefined) return this.NULL_INDEX;
-    const rev = this.ensureReverse();
+    const rev = this.ensureReverseThrough(value);
     const existing = rev.get(value);
     if (existing !== undefined) return existing;
+    // A miss exhausts the snapshot. Appended entries go straight into the index.
     const idx = this.cache.length + this.extra.length;
     this.extra.push(value);
     rev.set(value, idx);
@@ -256,11 +259,11 @@ class LazyUtf8StringTable extends StringTable {
   }
 
   override has(value: string): boolean {
-    return this.ensureReverse().has(value);
+    return this.ensureReverseThrough(value).has(value);
   }
 
   override indexOf(value: string): number {
-    return this.ensureReverse().get(value) ?? -1;
+    return this.ensureReverseThrough(value).get(value) ?? -1;
   }
 
   override getAll(): string[] {

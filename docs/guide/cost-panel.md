@@ -1,15 +1,17 @@
 # Cost Panel
 
-The viewer's **Cost** panel is a read-only inspector for IFC 5D cost data — `IfcCostSchedule`, `IfcCostItem`, `IfcCostValue`, and the quantities, currency, and product/task assignments attached to them. Open it from the activity bar (grouped under "Inspect").
+The viewer's **Cost** panel is a read-only inspector for IFC 5D cost data — `IfcCostSchedule`, `IfcCostItem`, `IfcCostValue`, and the quantities, currency, and product/task assignments attached to them. Open it from the **Quantify** group of the panel rail, or with **Analyze → Cost** in the ribbon. A deployment can switch it off with the `data.cost` feature (see [Configuring a Deployment](./viewer-deployment-config.md)).
 
 It reads the same cost graph and decimal evaluation the SDK exposes as `bim.cost`, so anything the panel shows is reproducible from a script (see [Scripting a cost report](#scripting-a-cost-report) below) or from the CLI/MCP surfaces.
 
-**Spreadsheet-style cost editing is out of scope.** Nothing in this panel writes to the model — every action either selects an element in 3D or reads a value.
+**Spreadsheet-style cost editing is out of scope.** Nothing in this panel writes to the model — the panel's actions select elements in 3D, read values, export a CSV or open the Assistant.
 
 ## Layout
 
 - **Left: schedule/item tree.** One section per loaded model. Each `IfcCostSchedule` lists the cost items assigned to it (`IfcRelAssignsToControl`); nested items (`IfcRelNests`) appear as children under their parent. Items that belong to no schedule and are not nested under another item still appear, under **Unassigned cost items** — nothing a model declares is silently dropped from the tree.
 - **Right: detail.** Selecting a cost item shows its resolved amount and currency (or, if it could not be evaluated, the evaluator's own diagnostic), its quantities, its owning schedule, and its assigned products/tasks. A **Select in 3D** action selects every assigned product/task in the viewport and frames the camera on them.
+
+**Export CSV** in the panel header downloads one row per cost item of every loaded model: `GlobalId`, `Name`, `IfcClass`, `Identification`, `Amount`, `Currency`, `QuantityApplied` and `Diagnostics`, with a leading `Model` column when more than one model is loaded. It is disabled while no loaded model has a cost item.
 
 ## Five states, shown explicitly
 

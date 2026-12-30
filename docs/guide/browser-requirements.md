@@ -1,58 +1,49 @@
 # Browser Requirements
 
-IFClite uses modern web technologies that require recent browser versions.
-
 ## WebGPU Support
 
-The renderer requires **WebGPU**, a next-generation graphics API.
+The 3D viewer checks for WebGPU before it lets you open a model. Wait for
+**Checking WebGPU...** to finish. In the standalone viewer, choose **Open model file**
+or, on a first visit, **Explore sample building**. Once the sample opens,
+click a wall to inspect its properties. Press `Z` in the viewport to fit the
+model if you lose sight of it. Press `?` to open or close the shortcut list.
 
 ### Supported Browsers
 
-| Browser | Minimum Version | Status |
-|---------|----------------|--------|
-| Chrome | 113+ | :material-check-circle:{ .success } Stable |
-| Edge | 113+ | :material-check-circle:{ .success } Stable |
-| Firefox | 141+ (Windows; other platforms in later releases) | :material-check-circle:{ .success } Stable |
-| Safari | 26+ | :material-check-circle:{ .success } Stable |
+The viewer lists Chrome, Edge, Firefox and Safari. If you see
+**WebGPU Not Available**, choose **Check Browser Support** to look up your
+browser version.
+Even a supported browser needs access to a GPU adapter in the current session.
 
-!!! tip "No WebGPU on any browser?"
-    That is usually one of three causes, and only one of them is about your
-    device:
+### When opening a model is disabled
 
-    - **The page is not a secure context.** `navigator.gpu` is undefined on
-      plain HTTP served from an IP address or hostname (HTTPS and
-      `http://localhost` are fine). This looks identical to "unsupported"
-      in every browser you try, but has nothing to do with your GPU.
-    - **The browser doesn't expose the API.** An embedded webview, an
-      enterprise/MDM policy, or a version older than the table above.
-    - **No usable GPU adapter.** A blocklisted GPU, a VM or remote-desktop
-      session without GPU passthrough, or a machine with no working
-      Vulkan/Metal/D3D12 driver. This is the only case a browser flag can
-      fix — see the in-app troubleshooting panel for the flags.
+Choose **Show Troubleshooting** in the banner. Follow the row that matches the
+message, then reload the viewer and check whether **Open model file** is enabled.
 
-    Whichever it is, the 3D viewport is the only part of ifc-lite that
-    needs WebGPU. Parsing, querying, IDS validation, export, clash
-    detection, and BCF all run on the CPU with no browser at all — see the
-    [CLI Toolkit](cli.md) and [MCP for AI Agents](mcp.md).
+| Message | What to try |
+| --- | --- |
+| This page is not a secure context | Open the viewer over HTTPS. For local development, use `http://localhost` on the machine serving the page. A plain HTTP address on your LAN can cause this even on a computer with a working GPU. |
+| WebGPU API not available in this browser | Open the same URL directly in an up-to-date browser outside the embedded window. On a managed device, check whether your organization allows WebGPU. |
+| No compatible GPU adapter found | Check hardware acceleration and the graphics driver. If you are in a remote session or a virtual machine, try the same URL directly on the host computer. |
+
+If the sample opens but your file fails, check the file's load error. If you
+only need to query or validate a file, the [CLI Toolkit](cli.md) and
+[MCP for AI Agents](mcp.md) work without a 3D viewport.
 
 ### Checking WebGPU Support
 
+For an app that embeds the viewer, check for an adapter before mounting the
+viewport. A successful check still leaves device creation to the renderer.
+
 ```typescript
 async function checkWebGPU(): Promise<boolean> {
-  if (!navigator.gpu) {
-    console.error('WebGPU not supported');
+  if (!navigator.gpu) return false;
+  try {
+    return (await navigator.gpu.requestAdapter()) !== null;
+  } catch (error) {
+    console.warn('WebGPU adapter request failed', error);
     return false;
   }
-
-  const adapter = await navigator.gpu.requestAdapter();
-  if (!adapter) {
-    console.error('No WebGPU adapter found');
-    return false;
-  }
-
-  const device = await adapter.requestDevice();
-  console.log('WebGPU device:', device);
-  return true;
 }
 ```
 
@@ -61,13 +52,13 @@ async function checkWebGPU(): Promise<boolean> {
 ```mermaid
 flowchart TD
     Start([Start]) --> CheckAPI{navigator.gpu<br/>exists?}
-    CheckAPI -->|No| Fallback[Viewer: show the WebGPU error banner<br/>Your app: load a WebGL template]
+    CheckAPI -->|No| Fallback[Show WebGPU troubleshooting]
     CheckAPI -->|Yes| RequestAdapter[Request Adapter]
     RequestAdapter --> AdapterFound{Adapter<br/>found?}
     AdapterFound -->|No| Fallback
     AdapterFound -->|Yes| RequestDevice[Request Device]
     RequestDevice --> DeviceReady{Device<br/>ready?}
-    DeviceReady -->|No| Fallback
+    DeviceReady -->|No| DeviceError[Report renderer initialization failure]
     DeviceReady -->|Yes| Ready([WebGPU Ready])
 
     style Ready fill:#16a34a,stroke:#14532d,color:#fff
@@ -133,10 +124,9 @@ can [provide a worker factory and WASM binary](geometry.md#workers-without-cross
 
 ## Feature Detection Example
 
-```typescript
-import { IfcParser } from '@ifc-lite/parser';
-import { Renderer } from '@ifc-lite/renderer';
+To check the graphics and parsing requirements together, run this example in a browser module.
 
+```typescript
 interface BrowserCapabilities {
   webgpu: boolean;
   wasm: boolean;
@@ -145,11 +135,11 @@ interface BrowserCapabilities {
 }
 
 async function detectCapabilities(): Promise<BrowserCapabilities> {
-  // WebGPU
   let webgpu = false;
-  if (navigator.gpu) {
-    const adapter = await navigator.gpu.requestAdapter();
-    webgpu = adapter !== null;
+  try {
+    webgpu = Boolean(await navigator.gpu?.requestAdapter());
+  } catch (error) {
+    console.warn('WebGPU adapter request failed', error);
   }
 
   // WASM
@@ -173,16 +163,13 @@ async function detectCapabilities(): Promise<BrowserCapabilities> {
   return { webgpu, wasm, simd, sharedArrayBuffer };
 }
 
-// Usage
-const caps = await detectCapabilities();
-if (!caps.webgpu) {
-  showFallbackUI();
-} else {
-  initializeViewer();
-}
+void detectCapabilities().then(caps => console.log(caps));
 ```
 
 ## Fallback Strategies
+
+If you are building your own app, choose which viewer to load after checking
+for an adapter. The hosted viewer requires WebGPU.
 
 ```mermaid
 flowchart LR
@@ -210,38 +197,14 @@ npx create-ifc-lite my-viewer --template threejs
 npx create-ifc-lite my-viewer --template babylonjs
 ```
 
-You can still detect WebGPU at runtime to decide which viewer to load:
-
-```typescript
-import { Renderer } from '@ifc-lite/renderer';
-
-async function createRenderer(canvas: HTMLCanvasElement) {
-  if (navigator.gpu) {
-    const adapter = await navigator.gpu.requestAdapter();
-    if (adapter) {
-      const renderer = new Renderer(canvas); // WebGPU
-      await renderer.init();
-      return renderer;
-    }
-  }
-
-  // No WebGPU: load a WebGL viewer built from the threejs or
-  // babylonjs template instead (see the integration guides).
-  console.warn('WebGPU not available, use a Three.js or Babylon.js (WebGL) viewer');
-  return null;
-}
-```
-
 See the [Three.js](../tutorials/threejs-integration.md) and
 [Babylon.js](../tutorials/babylonjs-integration.md) integration guides.
 
 ## Mobile Support
 
-| Platform | Browser | Status |
-|----------|---------|--------|
-| iOS | Safari 26+ | :material-check-circle:{ .success } |
-| Android | Chrome 121+ | :material-check-circle:{ .success } |
-| Android | Firefox | Not enabled by default (behind a flag) |
+Open the viewer directly in the device's browser and try the sample building
+before loading a large file. If a link opens inside another app, copy it into
+the browser and repeat the check there.
 
 !!! tip "Mobile Performance"
     For mobile devices, keep parsing columnar and stream geometry in batches:

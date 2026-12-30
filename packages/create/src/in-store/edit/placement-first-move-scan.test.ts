@@ -9,7 +9,12 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { StoreEditor, recordCompoundMutation, undoRecordedMutationOperations } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import {
+  compressSource,
+  compressSourceInPlace,
+  sourceBlockStats,
+  type IfcDataStore,
+} from '@ifc-lite/parser';
 import { parse, session, type Session } from '../__test__/storey-fixtures.oracle.js';
 import { ensureOwnedRecord, resolvePlacementChain, translateProduct } from './placement-core.js';
 import { rotateProductYaw } from './placement-rotate.js';
@@ -192,5 +197,140 @@ describe('the first move of an element (#15459)', () => {
     s.view.setEntityType(96, 'IfcRelAggregates');
     expect(sorted(move(s, WALL)?.carried)).toEqual([OPENING, DOOR, 95]);
     expect(pointOf(s, 95).localPlacementId).toBe(51);
+  });
+
+  it('inflates only matching blocks on a compressed multi-geometry model across move, resize, and retype (#15459)', async () => {
+    const geom = Array.from({ length: 420 }, (_, i) => {
+      const pId = 2000 + i * 3;
+      return `#${pId}=IFCCARTESIANPOINT((${i}.0,${i + 1}.0,0.));
+#${pId + 1}=IFCCARTESIANPOINT((${i + 2}.0,${i + 3}.0,0.));
+#${pId + 2}=IFCPOLYLOOP((#${pId},#${pId + 1},#${pId}));`;
+    }).join('\n');
+    const text = model(`${BULK}
+#95=IFCBUILDINGELEMENTPART('7aUkl32yn9qRSPvBJVyWYa',$,'Part',$,$,#51,$,$,$);
+#96=IFCRELDEFINESBYOBJECT('7bUkl32yn9qRSPvBJVyWYb',$,$,$,(#95),#50);
+#110=IFCPOLYLINE((#53,#63));
+#111=IFCSHAPEREPRESENTATION(#10,'Axis','Curve2D',(#110));
+#112=IFCSHAPEREPRESENTATION(#10,'Axis','Curve2D',(#110));
+${geom}`);
+    const s = session(await parse(text));
+    const raw = s.store.source.materialize();
+    const payload = compressSource(raw, 512);
+    const totalBlocks = payload.storedMask.length;
+    expect(totalBlocks).toBeGreaterThanOrEqual(80);
+    expect(compressSourceInPlace(s.store.source, payload)).toBe(true);
+
+    const inflates = () => sourceBlockStats(s.store.source)!.counters.inflates;
+    expect(sorted(move(s, WALL)?.carried)).toEqual([OPENING, DOOR]);
+    expect(pointOf(s, WALL).coordinates).toEqual([3, 1, 0]);
+    const afterFirstMove = inflates();
+    // The 40 property relations of the wall alone fill more than 25 blocks.
+    expect(afterFirstMove).toBeLessThanOrEqual(45);
+
+    // Non-placement record ownership (e.g. wall axis IfcPolyline) stays targeted too.
+    const owned = ensureOwnedRecord(s.store, s.view, s.editor, 110, 111, 3);
+    expect(owned.ok && owned.copied).toBe(true);
+    expect(inflates() - afterFirstMove).toBeLessThanOrEqual(15);
+
+    // Second element move and post-retype move both avoid full-file scans.
+    const beforeShelf = inflates();
+    move(s, SHELF);
+    expect(pointOf(s, SHELF).coordinates).toEqual([6, 5, 0]);
+    expect(inflates() - beforeShelf).toBeLessThanOrEqual(20);
+
+    const beforeRetypeMove = inflates();
+    s.view.setEntityType(96, 'IfcRelAggregates');
+    expect(sorted(move(s, WALL, [0, 1, 0])?.carried)).toEqual([OPENING, DOOR]);
+    expect(inflates() - beforeRetypeMove).toBeLessThanOrEqual(20);
+  });
+
+  it('builds and reuses the reverse index on a large uncompressed file without repeated passes (#15459)', async () => {
+    const windows = [0, 1, 2, 3, 4].map((i) => 200 + i * 20);
+    const parts = windows.map((id, i) => `#${id}=IFCOPENINGELEMENT('1cUkl32yn9qRSPvBJVyW${i}a',$,'Opening',$,$,#${id + 1},$,$,.OPENING.);
+#${id + 1}=IFCLOCALPLACEMENT(#51,#62);
+#${id + 2}=IFCRELVOIDSELEMENT('0cUkl32yn9qRSPvBJVyW${i}b',$,$,$,#50,#${id});
+#${id + 3}=IFCWINDOW('0dUkl32yn9qRSPvBJVyW${i}c',$,'Window',$,$,#${id + 4},$,$,2.,1.,$,$,$);
+#${id + 4}=IFCLOCALPLACEMENT(#${id + 1},#72);
+#${id + 5}=IFCRELFILLSELEMENT('0eUkl32yn9qRSPvBJVyW${i}d',$,$,$,#${id},#${id + 3});`).join('\n');
+    const s = session(await parse(model(`${BULK}\n${parts}\n/*${' '.repeat(256 * 1024)}*/`)));
+    const slices = vi.spyOn(s.store.source, 'slice');
+    try {
+      expect(sorted(move(s, WALL)?.carried)).toEqual(sorted([OPENING, DOOR, ...windows, ...windows.map((id) => id + 3)]));
+      expect(slices.mock.calls.filter(([start, end]) => end - start >= s.store.source.byteLength).length).toBe(0);
+    } finally {
+      slices.mockRestore();
+    }
+    expect(scannedBy(s.store, () => { move(s, SHELF); })).toEqual(new Set());
+    expect(pointOf(s, WALL).coordinates).toEqual([3, 1, 0]);
+    expect(pointOf(s, SHELF).coordinates).toEqual([6, 5, 0]);
+    expect(s.view.getNewEntities()).toHaveLength(0);
+  });
+
+  it('early-exits on a globally shared origin point without inflating every block (#15459)', async () => {
+    const sharedOriginGeom = Array.from({ length: 500 }, (_, i) => {
+      const pId = 2000 + i * 2;
+      return `#${pId}=IFCCARTESIANPOINT((${i}.0,1.,0.));
+#${pId + 1}=IFCPOLYLOOP((#4,#${pId},#4));`;
+    }).join('\n');
+    const text = model(`${BULK}
+#95=IFCWALL('5aUkl32yn9qRSPvBJVyWYa',$,'OriginWall',$,$,#96,$,$,.STANDARD.);
+#96=IFCLOCALPLACEMENT(#41,#97);
+#97=IFCAXIS2PLACEMENT3D(#4,#54,#55);
+#98=IFCWALL('5bUkl32yn9qRSPvBJVyWYb',$,'OriginPeer',$,$,#99,$,$,.STANDARD.);
+#99=IFCLOCALPLACEMENT(#41,#100);
+#100=IFCAXIS2PLACEMENT3D(#4,#54,#55);
+${sharedOriginGeom}`);
+    const s = session(await parse(text));
+    const payload = compressSource(s.store.source.materialize(), 512);
+    expect(payload.storedMask.length).toBeGreaterThanOrEqual(80);
+    expect(compressSourceInPlace(s.store.source, payload)).toBe(true);
+
+    const before = session(await parse(text)).text();
+    recordCompoundMutation(s.view, (draft) => {
+      const result = translateProduct(s.store, draft, new StoreEditor(s.store, draft), 95, [1, 0, 0]);
+      expect(result.ok).toBe(true);
+    });
+    // `#4` appears in every single block; early-exit must stop after the first other holder.
+    expect(sourceBlockStats(s.store.source)!.counters.inflates).toBeLessThanOrEqual(25);
+    expect(s.view.getNewEntities().map((e) => e.type.toUpperCase())).toContain('IFCCARTESIANPOINT');
+    expect(s.view.getPositionalMutationsForEntity(4)?.size ?? 0).toBe(0);
+    expect(pointOf(s, 95).coordinates).toEqual([1, 0, 0]);
+    expect(pointOf(s, 98).coordinates).toEqual([0, 0, 0]);
+
+    undoRecordedMutationOperations(s.view, 1, () => { throw new Error('Expected one compound edit'); });
+    expect(s.text()).toBe(before);
+  });
+
+  it('copies a shared point when its reference straddles a compressed block boundary or uses leading zeros (#15459)', async () => {
+    const baseText = model(BULK);
+    const tail = 'ENDSEC;\nEND-ISO-10303-21;';
+    const prefix = baseText.slice(0, baseText.indexOf(tail));
+    const encoder = new TextEncoder();
+    const beforePad = `${prefix}/*`;
+    const afterPad = '*/\n#95=IFCPOLYLOOP((';
+    const minOffset = encoder.encode(beforePad).byteLength + encoder.encode(afterPad).byteLength + 2;
+    const targetBoundary = Math.ceil(minOffset / 512) * 512;
+    const padLen = targetBoundary - minOffset;
+    const splitText = `${beforePad}${'x'.repeat(padLen)}${afterPad}#53,#4,#63));\n${tail}`;
+    const splitBytes = encoder.encode(splitText);
+    expect(splitBytes[targetBoundary - 2]).toBe(0x23); // '#'
+    expect(splitBytes[targetBoundary - 1]).toBe(0x35); // '5'
+    expect(splitBytes[targetBoundary]).toBe(0x33);     // '3'
+
+    const splitSession = session(await parse(splitText));
+    expect(compressSourceInPlace(splitSession.store.source, compressSource(splitSession.store.source.materialize(), 512))).toBe(true);
+    move(splitSession, WALL);
+    expect(splitSession.view.getNewEntities().map((e) => e.type.toUpperCase())).toEqual(['IFCCARTESIANPOINT']);
+    expect(splitSession.view.getPositionalMutationsForEntity(53)?.size ?? 0).toBe(0);
+    expect(pointOf(splitSession, WALL).coordinates).toEqual([3, 1, 0]);
+
+    const leadingZeroSession = session(await parse(model(`${BULK}\n#95=IFCPOLYLOOP((#053,#4,#63));`)));
+    expect(compressSourceInPlace(
+      leadingZeroSession.store.source,
+      compressSource(leadingZeroSession.store.source.materialize(), 512),
+    )).toBe(true);
+    move(leadingZeroSession, WALL);
+    expect(leadingZeroSession.view.getNewEntities().map((e) => e.type.toUpperCase())).toEqual(['IFCCARTESIANPOINT']);
+    expect(leadingZeroSession.view.getPositionalMutationsForEntity(53)?.size ?? 0).toBe(0);
   });
 });

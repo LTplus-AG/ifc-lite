@@ -104,7 +104,7 @@ export async function exportZoneTable(
 ): Promise<ZoneTableExportResult> {
   const pin = captureZoneWaitPin(zoneSet);
   const waited = await waitZoneReads(pin);
-  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { checkDisplaced: true });
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited);
   const liveSet = settled.zoneSet!;
   const before = settled.snapshot!;
   await ensureZoneApportionmentAsync(liveSet);

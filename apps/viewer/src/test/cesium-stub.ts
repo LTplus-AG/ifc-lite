@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The one piece of CesiumJS that cannot run under `tsx --test`, replaced —
- * and nothing else.
+ * Replace the WebGL viewer and network-backed Cesium services under `tsx --test`.
  *
  * `new Cesium.Viewer(...)` builds a `Scene`, which builds a `Context`, which
  * calls `canvas.getContext('webgl2')`. happy-dom has no WebGL, so the
@@ -14,7 +13,7 @@
  * whole wall: the rest of Cesium — `Event`, `Color`, `ShadowMode`, the
  * imagery providers — is plain JavaScript that imports and runs fine.
  *
- * So this module re-exports the REAL `cesium` and shadows exactly two names.
+ * So this module re-exports the real `cesium` except for the stand-ins below.
  * `resolve` in `vite-module-hooks-impl.mjs` points the bare `cesium`
  * specifier here, which reaches precisely one runtime import in the whole app
  * (`components/viewer/cesium/cesium-module.ts`); every other mention of
@@ -100,7 +99,10 @@ export const CesiumTerrainProvider = {
   },
 };
 
-/** Outstanding {@link CesiumTerrainProvider.fromIonAssetId} calls. */
+// Both terrain entry points must be observable without reaching the network (#14678).
+export const createWorldTerrainAsync = CesiumTerrainProvider.fromIonAssetId;
+
+/** Outstanding ion terrain requests, including createWorldTerrainAsync. */
 export const pendingTerrain: Array<{ promise: Promise<unknown>; resolve: (v: unknown) => void; reject: (r?: unknown) => void }> = [];
 
 /** A pending `Cesium3DTileset.fromUrl(...)` call (#3607). */
@@ -113,6 +115,16 @@ export interface StubTilesetRequest {
 /** Every {@link Cesium3DTileset.fromUrl} call since the last reset, newest last. */
 export const pendingCustomTilesets: StubTilesetRequest[] = [];
 
+// Let a keyed placement scene open offline. Tests spy on the retry and
+// search methods so a forbidden request fails without network access (#14678).
+export async function createGooglePhotorealistic3DTileset() {
+  return { destroy() {} };
+}
+
+export class IonGeocoderService {
+  async geocode() { return []; }
+}
+
 /**
  * Stands in for `Cesium3DTileset.fromUrl` — the real one fetches a live
  * tileset.json over the network, which this environment cannot do. Kept
@@ -120,6 +132,7 @@ export const pendingCustomTilesets: StubTilesetRequest[] = [];
  * {@link CesiumTerrainProvider.fromIonAssetId}.
  */
 export const Cesium3DTileset = {
+  async fromIonAssetId() { return { destroy() {} }; },
   fromUrl(url: string): Promise<unknown> {
     const d = defer<unknown>();
     pendingCustomTilesets.push({ url, resolve: d.resolve, reject: d.reject });

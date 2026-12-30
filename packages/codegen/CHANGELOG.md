@@ -1,13 +1,5 @@
 # @ifc-lite/codegen
 
-## 1.21.7
-
-### Patch Changes
-
-- [#15446](https://github.com/LTplus-AG/ifc-lite/pull/15446) [`cca758b`](https://github.com/LTplus-AG/ifc-lite/commit/cca758bde94a9b0e8af5ad3c88f78cd57b6096de) Thanks [@louistrue](https://github.com/louistrue)! - Reuse schema name indexes across property edits while keeping bundled registries mutable and directly cloneable with `structuredClone` and `postMessage`. Lookups continue to respect the first matching name in registry order ([#15344](https://github.com/LTplus-AG/ifc-lite/issues/15344)).
-- Updated dependencies [[`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c)]:
-  - @ifc-lite/data@7.5.2
-
 ## 1.21.6
 
 ### Patch Changes

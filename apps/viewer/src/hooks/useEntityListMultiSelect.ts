@@ -49,6 +49,13 @@ export interface ListMultiSelect {
   select: MultiSelectClickHandler;
   /** Select rows whose visible item represents several IFC entities. */
   selectGroups: (items: ReadonlyArray<ReadonlyArray<MultiSelectItem>>, index: number, modifiers: SelectModifiers) => void;
+  /** Select rows from a lazy indexed group source so large virtualized lists never eagerly materialize all rows. */
+  selectGroupFromSource: (
+    count: number,
+    getGroup: (index: number) => ReadonlyArray<MultiSelectItem> | undefined,
+    index: number,
+    modifiers: SelectModifiers,
+  ) => void;
   /**
    * Record the anchor for a row index WITHOUT changing the selection. A panel
    * that routes plain clicks through its own (legacy) selection path calls this
@@ -99,9 +106,28 @@ export function useEntityListMultiSelect(): ListMultiSelect {
     (rows: ReadonlyArray<MultiSelectItem>) => {
       clearEntitySelection();
       if (rows.length === 0) return;
-      const unique = [...new Map(rows.map((row) => [row.globalId, row])).values()];
-      setSelectedEntityIds(unique.map((r) => r.globalId));
-      addEntitiesToSelection(unique.map((r) => ({ modelId: r.modelId, expressId: r.expressId })));
+      if (rows.length === 1) {
+        const only = rows[0];
+        setSelectedEntityIds([only.globalId]);
+        addEntitiesToSelection([{ modelId: only.modelId, expressId: only.expressId }]);
+        return;
+      }
+      const indexByGlobalId = new Map<number, number>();
+      const globalIds: number[] = [];
+      const refs: Array<{ modelId: string; expressId: number }> = [];
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const existing = indexByGlobalId.get(row.globalId);
+        if (existing !== undefined) {
+          refs[existing] = { modelId: row.modelId, expressId: row.expressId };
+        } else {
+          indexByGlobalId.set(row.globalId, globalIds.length);
+          globalIds.push(row.globalId);
+          refs.push({ modelId: row.modelId, expressId: row.expressId });
+        }
+      }
+      setSelectedEntityIds(globalIds);
+      addEntitiesToSelection(refs);
     },
     [clearEntitySelection, setSelectedEntityIds, addEntitiesToSelection],
   );
@@ -135,44 +161,66 @@ export function useEntityListMultiSelect(): ListMultiSelect {
     [selectExact, toggleSelection, toggleEntitySelection],
   );
 
-  const selectGroups = useCallback<ListMultiSelect['selectGroups']>((items, index, modifiers) => {
-    const group = items[index];
-    if (!group || group.length === 0) return;
-    const intent = resolveListSelection(anchorRef.current, index, items.length, modifiers);
-    if (intent.kind === 'range') {
-      selectExact(items.slice(intent.lo, intent.hi + 1).flat());
-      return;
-    }
-    if (intent.kind === 'single') {
-      selectExact(group);
-      anchorRef.current = index;
-      return;
-    }
-
-    const state = useViewerStore.getState();
-    const selectedIds = new Set(state.selectedEntityIds);
-    if (state.selectedEntityId !== null) selectedIds.add(state.selectedEntityId);
-    const selectedRefs = new Map(
-      [...state.selectedEntitiesSet].map((key) => [key, stringToEntityRef(key)] as const),
-    );
-    if (state.selectedEntity) selectedRefs.set(entityRefToString(state.selectedEntity), state.selectedEntity);
-    const remove = group.every((row) => selectedIds.has(row.globalId));
-    for (const row of group) {
-      const ref = { modelId: row.modelId, expressId: row.expressId };
-      const key = entityRefToString(ref);
-      if (remove) {
-        selectedIds.delete(row.globalId);
-        selectedRefs.delete(key);
-      } else {
-        selectedIds.add(row.globalId);
-        selectedRefs.set(key, ref);
+  const selectGroupFromSource = useCallback<ListMultiSelect['selectGroupFromSource']>(
+    (count, getGroup, index, modifiers) => {
+      const group = getGroup(index);
+      if (!group || group.length === 0) return;
+      const intent = resolveListSelection(anchorRef.current, index, count, modifiers);
+      if (intent.kind === 'range') {
+        const rangeRows: MultiSelectItem[] = [];
+        for (let i = intent.lo; i <= intent.hi; i++) {
+          const rows = getGroup(i);
+          if (!rows) continue;
+          for (let j = 0; j < rows.length; j++) rangeRows.push(rows[j]);
+        }
+        selectExact(rangeRows);
+        return;
       }
-    }
-    clearEntitySelection();
-    setSelectedEntityIds([...selectedIds]);
-    addEntitiesToSelection([...selectedRefs.values()]);
-    anchorRef.current = index;
-  }, [clearEntitySelection, setSelectedEntityIds, addEntitiesToSelection, selectExact]);
+      if (intent.kind === 'single') {
+        selectExact(group);
+        anchorRef.current = index;
+        return;
+      }
 
-  return { select, selectGroups, setAnchor };
+      const state = useViewerStore.getState();
+      const selectedIds = new Set(state.selectedEntityIds);
+      if (state.selectedEntityId !== null) selectedIds.add(state.selectedEntityId);
+      const selectedRefs = new Map<string, { modelId: string; expressId: number }>();
+      for (const key of state.selectedEntitiesSet) {
+        selectedRefs.set(key, stringToEntityRef(key));
+      }
+      if (state.selectedEntity) selectedRefs.set(entityRefToString(state.selectedEntity), state.selectedEntity);
+      let remove = true;
+      for (let i = 0; i < group.length; i++) {
+        if (!selectedIds.has(group[i].globalId)) {
+          remove = false;
+          break;
+        }
+      }
+      for (let i = 0; i < group.length; i++) {
+        const row = group[i];
+        const ref = { modelId: row.modelId, expressId: row.expressId };
+        const key = entityRefToString(ref);
+        if (remove) {
+          selectedIds.delete(row.globalId);
+          selectedRefs.delete(key);
+        } else {
+          selectedIds.add(row.globalId);
+          selectedRefs.set(key, ref);
+        }
+      }
+      clearEntitySelection();
+      setSelectedEntityIds([...selectedIds]);
+      addEntitiesToSelection([...selectedRefs.values()]);
+      anchorRef.current = index;
+    },
+    [clearEntitySelection, setSelectedEntityIds, addEntitiesToSelection, selectExact],
+  );
+
+  const selectGroups = useCallback<ListMultiSelect['selectGroups']>(
+    (items, index, modifiers) => selectGroupFromSource(items.length, (i) => items[i], index, modifiers),
+    [selectGroupFromSource],
+  );
+
+  return { select, selectGroups, selectGroupFromSource, setAnchor };
 }

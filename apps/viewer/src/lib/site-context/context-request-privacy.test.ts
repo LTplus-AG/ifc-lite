@@ -84,6 +84,8 @@ for (const { city, crs, verticalDatum, cell: [east, north], hosts } of [
   { city: 'Paris', crs: 'EPSG:2154', verticalDatum: 'IGN69', cell: [652_600, 6_861_700], hosts: ['data.geopf.fr'] },
   { city: 'Helsinki', crs: 'EPSG:3879', verticalDatum: 'N2000', cell: [25_497_000, 6_672_800], hosts: ['kartta.hel.fi'] },
   { city: 'London', crs: 'EPSG:27700', verticalDatum: 'ODN', cell: [531_200, 180_700], hosts: ['data.source.coop'] },
+  { city: 'Vienna with EVRF2000 heights', crs: 'EPSG:32633', verticalDatum: 'EVRF2000 Austria', cell: [601_700, 5_340_200], hosts: ['data.bev.gv.at', 'data.wien.gv.at'] },
+  { city: 'Vienna with Trieste heights', crs: 'EPSG:32633', verticalDatum: 'EPSG:5778', cell: [601_700, 5_340_200], hosts: ['data.bev.gv.at', 'data.wien.gv.at'] },
   { city: 'Vienna', crs: 'EPSG:32633', verticalDatum: undefined, cell: [601_700, 5_340_200], hosts: ['data.wien.gv.at'] },
 ] as const) {
   test(`no provider can place a site in ${city} more closely than a 100 m cell, whatever is loaded`, async t => {

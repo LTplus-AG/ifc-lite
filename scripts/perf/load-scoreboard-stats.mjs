@@ -17,12 +17,14 @@
  * relative scatter, or the scatter of the paired per-round differences
  * (`ownNoiseFloor`). An A/A run's floor additionally includes its own |gain|,
  * the systematic difference between two identical builds. A verdict needs
- * |gain| >= 2 x floor and at least 5 successful samples per side.
+ * |gain| >= 2 x floor and at least 5 complete pairs for the metric.
  */
 
 import { seededRand } from './ab-order.mjs';
 
 export const VERDICT_MULTIPLIER = 2;
+
+const completePair = ([a, b]) => Number.isFinite(a) && Number.isFinite(b);
 
 export function median(xs) {
   const s = xs.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
@@ -51,7 +53,7 @@ export function gainOf(base, branch) {
  * one [base, branch] per round; rounds with a missing side are dropped.
  */
 export function bootstrapHalfWidth(pairs, { resamples = 2000, level = 0.9, seed = 1 } = {}) {
-  const ok = pairs.filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b));
+  const ok = pairs.filter(completePair);
   if (ok.length < 2) return null;
   const rand = seededRand(seed);
   const gains = [];
@@ -112,15 +114,17 @@ export function robustSpread(xs) {
  * bootstrap half-width stays in the verdict as information only.
  */
 export function ownNoiseFloor(pairs) {
-  const ok = pairs.filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && a > 0);
+  const complete = pairs.filter(completePair);
+  const ok = complete.filter(([a]) => a > 0);
   if (ok.length < 2) return null;
-  const sideSpread = (i) => robustSpread(pairs.map((p) => p[i]).filter(Number.isFinite)) ?? 0;
+  const sideSpread = (i) => robustSpread(complete.map((p) => p[i])) ?? 0;
   const pairedSpread = robustSd(ok.map(([a, b]) => b / a - 1)) ?? 0;
   return Math.max(sideSpread(0), sideSpread(1), pairedSpread);
 }
 
 /** The floor an A/A run contributes: the larger of its own |gain| and its own floor (`ownNoiseFloor`). */
-export function aaNoiseFloor(pairs, options) {
+export function aaNoiseFloor(rounds) {
+  const pairs = rounds.filter(completePair);
   const g = gainOf(pairs.map((p) => p[0]), pairs.map((p) => p[1]));
   const hw = ownNoiseFloor(pairs);
   if (g === null && hw === null) return null;
@@ -134,13 +138,14 @@ export function aaNoiseFloor(pairs, options) {
  * difference, in the metric's unit, that can count at all (timer resolution).
  */
 export function verdictFor(pairs, { failures = { base: 0, branch: 0 }, underLoad = { base: 0, branch: 0 }, aaFloor = null, minAbs = 1, minSamples = 5, seed = 1 } = {}) {
-  const base = pairs.map((p) => p[0]).filter(Number.isFinite);
-  const branch = pairs.map((p) => p[1]).filter(Number.isFinite);
+  const complete = pairs.filter(completePair);
+  const base = complete.map(([a]) => a);
+  const branch = complete.map(([, b]) => b);
   const out = {
     baseMedian: median(base), branchMedian: median(branch),
     baseSpread: relativeSpread(base), branchSpread: relativeSpread(branch),
     samples: { base: base.length, branch: branch.length }, failures,
-    gain: gainOf(base, branch), ownFloor: ownNoiseFloor(pairs), bootstrapHalfWidth: bootstrapHalfWidth(pairs, { seed }), aaFloor,
+    gain: gainOf(base, branch), ownFloor: ownNoiseFloor(complete), bootstrapHalfWidth: bootstrapHalfWidth(complete, { seed }), aaFloor,
     noiseFloor: null, ratio: null, verdict: 'inconclusive', pass: false, regression: false,
   };
   if (failures.branch > failures.base) {
@@ -152,7 +157,7 @@ export function verdictFor(pairs, { failures = { base: 0, branch: 0 }, underLoad
   if (busy > 0) {
     return { ...out, underLoad, verdict: `inconclusive: ${busy} sample(s) taken under host load; rerun those rounds as complete units` };
   }
-  if (base.length < minSamples || branch.length < minSamples || out.gain === null || out.ownFloor === null) {
+  if (complete.length < minSamples || out.gain === null || out.ownFloor === null) {
     return { ...out, verdict: 'inconclusive: too few successful samples' };
   }
   out.noiseFloor = Math.max(out.ownFloor, aaFloor ?? 0);

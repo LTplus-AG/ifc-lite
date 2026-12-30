@@ -16,30 +16,49 @@ import { isLocalRule } from './local-rules.js';
 import { literalInt, toTypeRef } from './meta-emitter.js';
 import type { SchemaIndex } from './schema-index.js';
 
+interface SelectLeaves {
+  entities: boolean;
+  values: string[];
+  complete: boolean;
+}
+
 class ZodWriter {
+  private readonly selects = new Map<string, SelectLeaves>();
   private readonly deferred = new Set<string>();
 
   constructor(readonly index: SchemaIndex) {}
 
-  /** Select members flattened through nested selects: entity names and value-type names. */
-  selectLeaves(name: string, seen = new Set<string>()): { entities: boolean; values: string[] } {
-    const out = { entities: false, values: [] as string[] };
+  /** Dependency ordering and schema emission both need the same first-seen leaf order. */
+  private selectLeaves(name: string, seen = new Set<string>()): SelectLeaves {
+    const cached = this.selects.get(name);
+    if (cached) return cached;
+
     const decl = this.index.type(name);
-    if (!decl || decl.spec.k !== 'select' || seen.has(decl.name)) return out;
+    if (!decl || decl.spec.k !== 'select' || seen.has(decl.name)) {
+      return { entities: false, values: [], complete: false };
+    }
     seen.add(decl.name);
+    const values = new Set<string>();
+    let entities = false;
+    let complete = true;
     for (const item of decl.spec.items) {
-      if (this.index.entity(item)) out.entities = true;
+      if (this.index.entity(item)) entities = true;
       const t = this.index.type(item);
       if (!t) continue;
       if (t.spec.k === 'select') {
         const inner = this.selectLeaves(t.name, seen);
-        out.entities ||= inner.entities;
-        for (const v of inner.values) if (!out.values.includes(v)) out.values.push(v);
-      } else if (!out.values.includes(t.name)) {
-        out.values.push(t.name);
+        entities ||= inner.entities;
+        complete &&= inner.complete;
+        for (const value of inner.values) values.add(value);
+      } else {
+        values.add(t.name);
       }
     }
-    return out;
+    // A back edge cuts the walk short. Its result and all callers on that
+    // path depend on the starting SELECT, so never reuse them for another root.
+    const leaves = { entities, values: [...values], complete };
+    if (complete) this.selects.set(name, leaves);
+    return leaves;
   }
 
   spec(spec: TypeSpec): string {

@@ -128,14 +128,16 @@ export function applyCollabTranslateEntity(params: {
   rt: CollabSessionRuntime;
   entityId: number;
   deltaIfc: [number, number, number];
+  /** Where it goes, in place of `deltaIfc`. */
+  to?: LocalPlacement;
   reconcile: (next: LocalPlacement) => void;
 }): boolean {
-  const { session, store, apis, rt, entityId, deltaIfc, reconcile } = params;
+  const { session, store, apis, rt, entityId, deltaIfc, to, reconcile } = params;
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) return false;
   const prev = placementToMoveFrom(placementApi, session, path);
-  const next: LocalPlacement = {
+  const next: LocalPlacement = to ?? {
     location: [
       prev.location[0] + deltaIfc[0],
       prev.location[1] + deltaIfc[1],

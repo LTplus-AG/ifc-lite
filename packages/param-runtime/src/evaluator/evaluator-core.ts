@@ -8,7 +8,7 @@ import type { EvaluatorWorkerInbound, EvaluatorWorkerOutbound, WorkerInput, Work
 type EvaluateMessage = Extract<EvaluatorWorkerInbound, { type: 'evaluate' }>;
 type ParamFile = Pick<IfcxParamFile, 'evaluate' | 'free'>;
 
-function evaluateOnApi(file: ParamFile, { definitionDigest, path, nodesJson, profile }: WorkerInput): WorkerResult {
+export function evaluateOnApi(file: ParamFile, { definitionDigest, path, nodesJson, profile }: WorkerInput): WorkerResult {
   const result = file.evaluate(definitionDigest, path, nodesJson, [...profile]);
   if (result.status === 'ok') {
     const meshes = result.children.map(({ name, invisible, mesh }) => ({ name, invisible, ...mesh }));

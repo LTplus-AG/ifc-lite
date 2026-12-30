@@ -1919,6 +1919,9 @@ importers:
       '@ifc-lite/parser':
         specifier: workspace:^
         version: link:../parser
+      '@ifc-lite/solar':
+        specifier: workspace:^
+        version: link:../solar
       apache-arrow:
         specifier: ^21.2.0
         version: 21.2.0
@@ -2482,6 +2485,9 @@ importers:
       '@ifc-lite/oci':
         specifier: workspace:^
         version: link:../oci
+      '@ifc-lite/param-runtime':
+        specifier: workspace:^
+        version: link:../param-runtime
       '@ifc-lite/parser':
         specifier: workspace:^
         version: link:../parser
@@ -2642,6 +2648,9 @@ importers:
         specifier: workspace:^
         version: link:../wasm-lifecycle
     devDependencies:
+      ifcx-param:
+        specifier: 0.5.0
+        version: 0.5.0
       tsx:
         specifier: ^4.23.15
         version: 4.23.16

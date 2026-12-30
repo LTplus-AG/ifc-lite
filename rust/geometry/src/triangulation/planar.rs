@@ -210,7 +210,8 @@ fn axis_earcut_into(
 
 /// Project 3D points onto a 2D plane defined by a normal
 /// Returns 2D points and the coordinate system (u_axis, v_axis, origin)
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn project_to_2d(
     points_3d: &[Point3<f64>],
     normal: &Vector3<f64>,
@@ -279,7 +280,8 @@ pub fn project_to_2d_with_basis(
 /// Newell's method like every larger ring: the cross product of its first two
 /// edges points AGAINST the ring there (-Z for a CCW dart, #7686 GEOM-3) and
 /// mirrored the projection and the winding built on it.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn calculate_polygon_normal(points: &[Point3<f64>]) -> Vector3<f64> {
     let n = points.len();
 

@@ -883,6 +883,10 @@
     "value": "Splats",
     "reason": "French uses the same spelling « Splats » for this contextual label; reviewed against its feature meaning."
   },
+  "geometryExport.daylight.placeCoordinates": {
+    "value": "Latitude {latitude}°, longitude {longitude}°",
+    "reason": "French uses the same words and the same order for geographic coordinates."
+  },
   "geometryExport.editCard.axisX": {
     "value": "X",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."

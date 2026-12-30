@@ -35,7 +35,8 @@ interface UseHierarchyActionsParams {
   planModels: Map<string, FederatedModel> | undefined;
   unifiedStoreys: readonly UnifiedStorey[];
   groupingMode: HierarchyMode;
-  selectionRows: Record<SelectionSection, MultiSelectItem[][]>;
+  sectionNodes: Record<SelectionSection, readonly TreeNode[]>;
+  getRowSelection: (node: TreeNode) => MultiSelectItem[];
   getNodeElements: (node: TreeNode) => number[];
   /** From `useEffectiveHidden`: the hidden set the rows are drawn from, and its Show. */
   hiddenIds: ReadonlySet<number>;
@@ -55,7 +56,8 @@ export function useHierarchyActions({
   planModels,
   unifiedStoreys,
   groupingMode,
-  selectionRows,
+  sectionNodes,
+  getRowSelection,
   getNodeElements,
   hiddenIds,
   showIds,
@@ -81,7 +83,7 @@ export function useHierarchyActions({
   const clearSelection = useViewerStore((s) => s.clearSelection);
 
   const [syncingSourceModelIds, setSyncingSourceModelIds] = useState<Set<string>>(new Set());
-  const { selectGroups, setAnchor: setMultiSelectAnchor } = useEntityListMultiSelect();
+  const { selectGroupFromSource, setAnchor: setMultiSelectAnchor } = useEntityListMultiSelect();
   const anchorSection = useRef('');
 
   // Toggle visibility for a node
@@ -177,7 +179,9 @@ export function useHierarchyActions({
     section: SelectionSection,
     index: number,
   ) => {
-    const rows = selectionRows[section][index];
+    const nodes = sectionNodes[section];
+    const targetNode = nodes[index];
+    const rows = targetNode ? getRowSelection(targetNode) : undefined;
     if (!rows?.length) return;
     try {
       const sectionKey = section === 'filtered' ? `filtered:${groupingMode}` : section;
@@ -185,7 +189,15 @@ export function useHierarchyActions({
         setMultiSelectAnchor(-1);
         anchorSection.current = sectionKey;
       }
-      selectGroups(selectionRows[section], index, event);
+      selectGroupFromSource(
+        nodes.length,
+        (rowIndex) => {
+          const itemNode = nodes[rowIndex];
+          return itemNode ? getRowSelection(itemNode) : undefined;
+        },
+        index,
+        event,
+      );
       const refs = rows.map(({ modelId, expressId }) => ({ modelId, expressId }));
       setHierarchyBasketSelection(refs);
       if (node.type === 'unified-storey' && refs.length > 1 &&
@@ -193,15 +205,21 @@ export function useHierarchyActions({
         // Preserve the combined properties view for a multi-model storey.
         setSelectedEntities(refs);
       }
-      const owners = new Set(rows.map((row) => row.modelId));
-      if (owners.size === 1) {
-        const modelId = rows[0].modelId;
-        if (modelId !== 'legacy') setActiveModel(modelId);
+      const firstModelId = rows[0].modelId;
+      let singleOwner = true;
+      for (let i = 1; i < rows.length; i++) {
+        if (rows[i].modelId !== firstModelId) {
+          singleOwner = false;
+          break;
+        }
+      }
+      if (singleOwner && firstModelId !== 'legacy') {
+        setActiveModel(firstModelId);
       }
     } finally {
       markFromTreeClick();
     }
-  }, [selectionRows, groupingMode, selectGroups, setMultiSelectAnchor, setHierarchyBasketSelection, setSelectedEntities, setActiveModel, markFromTreeClick]);
+  }, [sectionNodes, getRowSelection, groupingMode, selectGroupFromSource, setMultiSelectAnchor, setHierarchyBasketSelection, setSelectedEntities, setActiveModel, markFromTreeClick]);
 
   // Use the full inventory so collapsing or filtering a branch doesn't lose
   // a chosen floor. Names, displayed elevations and local ids can all repeat.

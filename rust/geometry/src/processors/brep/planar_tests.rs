@@ -262,7 +262,14 @@ fn issue_14343_only_a_near_end_corner_moves_the_fan_start() {
     use super::super::helpers::FaceData;
     use crate::Point3;
     let tilted = nalgebra::Rotation3::from_euler_angles(0.3, 0.5, 0.7);
-    let round9 = |p: Point3<f64>| Point3::new((p.x * 1e9).round() / 1e9, (p.y * 1e9).round() / 1e9, (p.z * 1e9).round() / 1e9);
+    // Match IFC mm->m scaling (0.001) after 9-decimal mm STEP rounding.
+    let round9_m = |p: Point3<f64>| {
+        Point3::new(
+            (p.x * 1e9).round() * 1e-12,
+            (p.y * 1e9).round() * 1e-12,
+            (p.z * 1e9).round() * 1e-12,
+        )
+    };
     for (y, want) in [
         (20.0, [0, 1, 2, 0, 2, 3, 0, 3, 4]),
         (0.0, [0, 1, 2, 0, 2, 3, 0, 3, 4]),
@@ -270,8 +277,8 @@ fn issue_14343_only_a_near_end_corner_moves_the_fan_start() {
     ] {
         let ring = [(3800.0, 0.0), (3800.0, y), (3800.0, 45.0), (0.0, 45.0), (0.0, 0.0)];
         for outer_points in [
-            ring.map(|(x, y)| Point3::new(x, y, 145.0)).to_vec(),
-            ring.map(|(x, y)| round9(tilted * Point3::new(x, y, 145.0))).to_vec(),
+            ring.map(|(x, y)| Point3::new(x * 1e-3, y * 1e-3, 0.145)).to_vec(),
+            ring.map(|(x, y)| round9_m(tilted * Point3::new(x, y, 145.0))).to_vec(),
         ] {
             let face = FaceData { outer_points, hole_points: Vec::new() };
             assert_eq!(FacetedBrepProcessor::triangulate_face(&face, (0., 0., 0.)).indices, want, "y {y}");

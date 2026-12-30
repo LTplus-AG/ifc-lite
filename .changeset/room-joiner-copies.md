@@ -1,6 +1,6 @@
 ---
 "@ifc-lite/viewer": patch
-"@ifc-lite/create": major
+"@ifc-lite/create": minor
 "@ifc-lite/mutations": minor
 ---
 
@@ -10,6 +10,6 @@ A grid drawn in a shared room stays visible in 3D after the room refreshes, and 
 
 `@ifc-lite/create`: the copy functions read the elements that a model rebuilt from a shared room has records of, `extractGridAxesForStorey` uses the length unit of the shared file for such a model, and `addStoreyInStore` writes `Elevation` in the shared file's native length unit.
 
-**Breaking change for shared room copies.** `copyProductInStore` and `copyBatchInStore` now throw and roll back the whole call when the total exceeds 50,000. Each copy counts its source’s non-predefined property sets, quantity sets and their entries before deduplication. Split large batches into smaller calls when individual copies fit the limit. Each call starts with a fresh budget, even on the same editor. File-only copies are unaffected.
+Earlier versions could not copy records rebuilt from a shared room. For these newly supported sources, `copyProductInStore`, `copyBatchInStore` and `copyToStoreysInStore` count each non-predefined property set, quantity set and their members once per copy before deduplication. If the total exceeds 50,000, the call throws and rolls back all its copies. Split large batches into smaller calls when individual copies fit. Each call starts with a fresh limit. Ordinary file records and elements still in the editor’s local overlay do not count toward it.
 
 `@ifc-lite/mutations`: `StoreEditor.getSharedEntityRecord(id)` exposes one rebuilt room record for read-only relationship integrity checks.

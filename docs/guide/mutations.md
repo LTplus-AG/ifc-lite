@@ -1333,13 +1333,20 @@ conversion and placement composition also refuse nonfinite output atomically. Th
 its compound Undo
 batch and re-meshes returned products after success.
 
-For a model rebuilt from a shared room, `copyProductInStore` and
-`copyBatchInStore` also carry property and quantity sets stored on the source
-elements. Each call can process up to 50,000 entries across all copies. Each
-non-predefined property set, quantity set and each member counts once per copy,
-before checking which sets are already supplied by relationships. Exceeding
-the limit throws and rolls back the entire call. A later call on the same
-editor starts with a fresh budget.
+When copying records rebuilt from a shared room, `copyProductInStore` and
+`copyBatchInStore` carry property and quantity sets stored on the source
+elements. Each call can process up to 50,000 entries across all copies.
+Each non-predefined property set, each quantity set and each member counts
+once per copy, even when a relationship already supplies the set. Ordinary
+file records and elements created locally that are still in the editor’s
+overlay do not count toward this limit.
+
+`copyToStoreysInStore` uses one batch across all target storeys.
+`mirrorElementsInStore` also uses a batch when `copy` is enabled.
+Exceeding the limit throws and rolls back the entire call. If each copy
+fits on its own, split the transforms or target storeys across smaller calls.
+Each call gets a fresh limit on the same editor. If a later call fails,
+copies from earlier successful calls remain.
 
 ### Physical command edits on loaded models
 

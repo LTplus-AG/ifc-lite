@@ -102,6 +102,16 @@ describe.each([['an element', WALL], ['a type', TYPE]])('a set attached to %s un
   });
 });
 
+it('keeps the replacement identity when a type replaces P before renaming it (#15377)', async () => {
+  const { view, saved } = await open(TYPE);
+  view.setPositionalAttribute(TYPE, 5, ['#35']);
+  view.renameProperty([TYPE], { psetName: 'P' }, { psetName: 'Q' });
+  expect(saved()).toEqual({
+    Q: { globalId: LATER, description: "'Later'",
+      members: [SPAN, "IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('new'),$)"].sort() },
+  });
+});
+
 it.each([false, true])('keeps the renamed records when HasPropertySets lists only the later set (edited: %s, #15377)', async edited => {
   const { view, saved } = await open(TYPE);
   view.renameProperty([TYPE], { psetName: 'P' }, { psetName: 'Q' });

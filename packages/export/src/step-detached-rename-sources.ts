@@ -81,7 +81,6 @@ export function detachedRenameSources(
     // Replacing HasPropertySets can leave the mask in place even when the
     // original set has been removed from the type's current list.
     if (!namesakes.length && view.isPropertySetDeleted?.(entityId, from) !== false) continue;
-    reusedNames.add(from);
     const moved = new Set<number>();
     for (const { name } of set.properties) {
       const origin = view.getPropertyMutation?.(entityId, set.name, name)?.renamedFrom;
@@ -97,6 +96,10 @@ export function detachedRenameSources(
         return namesakes.length === 1;
       }
     });
+    // A type can replace P before renaming the replacement. If none of
+    // the moved members belong to the removed P, keep the live P → Q map.
+    if (namesakes.length && !own.length) continue;
+    reusedNames.add(from);
     if (own.length === 1) whole.set(set.name, own[0]);
   }
 

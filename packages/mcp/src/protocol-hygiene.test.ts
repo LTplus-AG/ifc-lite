@@ -243,7 +243,7 @@ describe('instructions and manifest', () => {
     expect(init.instructions.indexOf('Parametric definitions')).toBeGreaterThan(init.instructions.indexOf('\nConventions\n'));
     const registered = new Set(buildDefaultToolRegistry().list().map((t) => t.name));
     const named = [...init.instructions.matchAll(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g)].map((m) => m[0]);
-    const notTools = new Set(['model_id', 'global_id', 'express_id', 'list_changed', 'spatial-tree', 'property-sets']);
+    const notTools = new Set(['model_id', 'draft_id', 'global_id', 'express_id', 'list_changed', 'spatial-tree', 'property-sets']);
     expect(named.filter((n) => !registered.has(n) && !notTools.has(n))).toEqual([]);
   });
 

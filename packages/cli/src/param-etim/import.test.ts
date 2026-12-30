@@ -6,12 +6,18 @@ import { describe, expect, it } from 'vitest';
 import { loadEvaluator, type Evaluator } from '../param/evaluator.js';
 import { ANSWERS_FORMAT, importEtim, mergeAnswers, readAnswers, readRowIds, type ImportRequest, type ImportResult } from './import.js';
 import { InputError } from '../param/json-input.js';
+import { readPartNames } from './packages.js';
 import { at, catalogue, fixture, MAKER, point, product, request, type TestProduct } from '../../test/param-etim/catalogue.js';
 import { catalogueRows, gtin, type Kind } from '../../test/param/package.js';
 
 const evaluator = await loadEvaluator();
 const run = (r: ImportRequest): ImportResult => importEtim(r, evaluator);
-const rowsOf = (result: ImportResult): Record<string, Record<string, unknown>> => (JSON.parse(result.files!.package) as { rows: Record<string, Record<string, unknown>> }).rows;
+const rowsOf = (result: ImportResult): Record<string, Record<string, unknown>> => (JSON.parse(onlyPackage(result)) as { rows: Record<string, Record<string, unknown>> }).rows;
+/** The text of the package of an import that is not split. */
+function onlyPackage({ files }: ImportResult): string {
+  expect(files!.packages).toHaveLength(1);
+  return files!.packages[0]!.text;
+}
 const mm = (q: string) => ({ q, u: 'mm' });
 const codes = (result: ImportResult, i = 0) => result.report.rows[i]!.problems.map((p) => p.code);
 const notes = (result: ImportResult, i = 0) => result.report.rows[i]!.notes.map((n) => n.code);
@@ -41,7 +47,7 @@ function withDocument(change: (packages: readonly string[]) => Record<string, un
 describe('one import per reference definition (LTplus-AG/ifcx-param#94)', () => {
   it.each(['charging-device', 'duct-valve', 'expansion-vessel'] as Kind[])('%s: writes the package that the tests of param batch read', (kind) => {
     const result = run(request(kind, [product(kind, 'MT-100', 1), product(kind, 'MT-200', 2)]));
-    const { columns, rows } = JSON.parse(result.files!.package) as Record<string, unknown>;
+    const { columns, rows } = JSON.parse(onlyPackage(result)) as Record<string, unknown>;
     expect({ columns, rows }).toEqual(catalogueRows(kind, ['MT-100', 'MT-200']));
   });
 
@@ -69,7 +75,7 @@ describe('one import per reference definition (LTplus-AG/ifcx-param#94)', () => 
     });
 
     // The two files, read again as a reader finds them.
-    const { definition, package: text } = result.files!;
+    const [{ definition }, text] = [result.files!, onlyPackage(result)];
     const digest = evaluator.digest(text);
     expect(result.report.packages).toEqual([{ id: `muster.example/test/${kind}-catalog`, version: '2026.1.0', digest: digest.ok && digest.digest, rows: 1, bytes: Buffer.byteLength(text) }]);
     const loaded = evaluator.load(definition!, [text]);
@@ -145,7 +151,7 @@ describe('a refused row (LTplus-AG/ifcx-param#94)', () => {
     expect(bad!.written).toBe(false);
     // Nothing of the row is written, and the row beside it is not touched.
     expect(Object.keys(rowsOf(result))).toEqual(['GOOD']);
-    expect(result.files!.package).not.toContain('BAD');
+    expect(onlyPackage(result)).not.toContain('BAD');
     expect(good).toMatchObject({ written: true, problems: [] });
     expect(result.report.counts).toMatchObject({ written: 1, refused: 1 });
   });
@@ -225,7 +231,7 @@ describe('a refused row (LTplus-AG/ifcx-param#94)', () => {
 
   it('writes no package when every row is refused', () => {
     const result = run(request('charging-device', [product('charging-device', 'BAD', 1, refusals[0]![2])]));
-    expect([result.files, result.report.packages, result.report.rows[0]!.package]).toEqual([null, [], null]);
+    expect([result.files, result.report.packages]).toEqual([null, []]);
   });
 });
 
@@ -386,6 +392,241 @@ describe('what a row changes or leaves out is in the report (LTplus-AG/ifcx-para
   });
 });
 
+describe('a catalogue in several packages (LTplus-AG/ifcx-param#94)', () => {
+  const kind = 'charging-device';
+  const family = 'muster.example/test/charging-device-catalog';
+  const power = (kw: string, more?: (p: TestProduct) => void) => (p: TestProduct) => { at(p, 'EF002136').EtimValueNumeric = kw; more?.(p); };
+  const parts = (result: ImportResult) => Object.fromEntries((result.files?.packages ?? []).map(({ id, text }) => [id, JSON.parse(text) as { id: string; for: string; rows: Record<string, { successor: unknown }> }]));
+  const to = (number: string) => (p: TestProduct) => { p.ProductRelations = [{ RelationType: 'SUCCESSOR', RelatedProducts: [{ RelatedManufacturerProductNumber: number }] }]; };
+  /** The packages of a release as the next import reads them. */
+  const released = (result: ImportResult) => result.files!.packages.map(({ id, text }) => ({ name: `${id}.json`, value: JSON.parse(text) as unknown }));
+
+  it('writes one package for each value, each of which the evaluator takes alone', () => {
+    const result = run(request(kind, [product(kind, 'B', 1, power('22.0')), product(kind, 'A', 2, power('11', to('B'))), product(kind, 'C', 3, power('11', to('A')))], { splitBy: 'power' }));
+    expect(result.report.rows.flatMap((r) => r.problems)).toEqual([]);
+    const written = parts(result);
+    expect(Object.entries(written).map(([id, p]) => [id, p.id, p.for, Object.keys(p.rows).sort()])).toEqual([
+      [`${family}/11`, `${family}/11`, 'muster.example/test/charging-device', ['A', 'C']],
+      [`${family}/22`, `${family}/22`, 'muster.example/test/charging-device', ['B']],
+    ]);
+    // A row of its own package goes by its id, a row of another one with the package.
+    expect([written[`${family}/11`]!.rows.A!.successor, written[`${family}/11`]!.rows.C!.successor]).toEqual([`${family}/22#B`, 'A']);
+    expect(result.report.packages.map((p) => [p.id, p.rows])).toEqual([[`${family}/11`, 2], [`${family}/22`, 1]]);
+    expect(result.report.rows.map((r) => r.package)).toEqual([`${family}/22`, `${family}/11`, `${family}/11`]);
+
+    for (const [i, row] of ['A', 'B'].entries()) {
+      const { text } = result.files!.packages[i]!;
+      const loaded = evaluator.load(result.files!.definition!, [text]);
+      if (!loaded.ok) throw new Error(JSON.stringify(loaded));
+      expect(loaded.document.checkPackage(text)).toEqual({ ok: true, catalog: true });
+      const { id, digest } = result.report.packages[i]!;
+      expect(evaluator.digest(text)).toEqual({ ok: true, digest });
+      expect(loaded.document.typeNode(row, {}, { catalog: { package: `${id}@2026.1.0`, digest } }).ok).toBe(true);
+    }
+  });
+
+  it.each([
+    ['a number', kind, 'power', '11'], ['an enum member', kind, 'phases', 'three'], ['a boolean', 'expansion-vessel', 'withLegs', 'true'],
+    ['a feature of the product class', kind, 'EF002136', '11'], ['a feature of a port', kind, 'EF000008@0', '310'],
+  ] as [string, Kind, string, string][])('takes the value of %s as the part', (_, of, by, part) => {
+    expect(Object.keys(parts(run(request(of, [product(of, 'A', 1)], { splitBy: by }))))).toEqual([`muster.example/test/${of}-catalog/${part}`]);
+  });
+
+  it('gives one part for a number in two spellings, by the input and by the feature', () => {
+    const both = [product(kind, 'A', 1, power('11')), product(kind, 'B', 2, power('011.0'))];
+    for (const splitBy of ['power', 'EF002136']) expect(run(request(kind, both, { splitBy })).report.packages).toMatchObject([{ id: `${family}/11`, rows: 2 }]);
+  });
+
+  it.each([
+    ['a decimal', kind, 'EF000040@0', /EF000040@0 has the value "455\.5", which cannot stand in the id/],
+    ['a code with capitals', kind, 'EF002991', /"EV000460"/], ['a member with a capital', 'expansion-vessel', 'connection', /"outerR"/],
+    ['a range', kind, 'EF003840', /EF003840 has no single value/], ['a point', kind, 'EF010979@0', /no single value/],
+    ['an input without a value', kind, 'voltageNominal', /voltageNominal has no single value/], ['a feature at another port', kind, 'EF000008@7', /no single value/],
+  ] as [string, Kind, string, RegExp][])('refuses a row whose part would be %s, by name', (_, of, by, message) => {
+    const result = run(request(of, [product(of, 'A', 1)], { splitBy: by }));
+    expect(result.files).toBeNull();
+    expect(result.report.rows[0]).toMatchObject({ package: null, written: false, problems: [{ code: 'part', message: expect.stringMatching(message) as string }] });
+  });
+
+  it.each(['status', 'constructor', 'EF00040', 'EF000008@', 'EF000008@00'])('does not split by %s', (by) => {
+    expect(() => run(request(kind, [product(kind, 'A', 1)], { splitBy: by }))).toThrow(/--split-by .* is no input of the definition and no feature/);
+  });
+
+  it('names the parts that --part gives, puts values of one name together, and lists the names for the next release', () => {
+    const supply = (code: string, more?: (p: TestProduct) => void) => (p: TestProduct) => { at(p, 'EF002991').EtimValueCode = code; more?.(p); };
+    const refused = run(request(kind, [product(kind, 'A', 1)], { splitBy: 'EF002991' })).report;
+    expect(refused.rows[0]!.problems[0]!.message).toContain('Name its part with --part EV000460=<name>');
+    expect(refused.split).toEqual({ by: 'EF002991', names: {} });
+
+    const products = [product(kind, 'A', 1, power('11')), product(kind, 'B', 2, power('22')), product(kind, 'C', 3, power('7.4')), product(kind, 'D', 4, power('3'))];
+    const partNames = readPartNames(['22=strong', ' 7.4 = small-7 ', '11=strong', '99=none']);
+    const result = run(request(kind, products, { splitBy: 'power', partNames }));
+    expect(Object.entries(parts(result)).map(([id, p]) => [id, Object.keys(p.rows).sort()])).toEqual([[`${family}/3`, ['D']], [`${family}/small-7`, ['C']], [`${family}/strong`, ['A', 'B']]]);
+    expect(result.report.split).toEqual({ by: 'power', names: { 11: 'strong', 22: 'strong', '7.4': 'small-7' } });
+    expect(result.report.notes).toEqual(['--part names values that no product has: "99"']);
+
+    // The names of the report give the same parts again, and another name is another part.
+    const again = (names: string[]) => run(request(kind, products, { splitBy: 'power', partNames: readPartNames(names), previous: released(result) })).report;
+    expect(again(Object.entries(result.report.split!.names).map((e) => e.join('='))).counts).toMatchObject({ written: 4, refused: 0 });
+    expect(again(['11=strong', '22=strong', '7.4=little']).rows.map((r) => r.problems.map((p) => p.code))).toEqual([[], [], ['partMoved'], []]);
+
+    const byCode = run(request(kind, [product(kind, 'A', 1, supply('EV000460'))], { splitBy: 'EF002991', partNames: readPartNames(['EV000460=ac']) }));
+    expect(Object.keys(parts(byCode))).toEqual([`${family}/ac`]);
+    expect(run(request(kind, [product(kind, 'A', 1)])).report.split).toBeNull();
+  });
+
+  it.each([
+    [['EV000460'], /another form than EV000460=stainless-steel/], [['=steel'], /another form/], [['EV000460='], /"" is no name of a part/],
+    [['EV000460=Steel'], /"Steel" is no name of a part/], [['a=b=c'], /"b=c" is no name/], [['11=a', '11=b'], /names the value "11" twice/],
+  ] as [string[], RegExp][])('does not take the part names %j', (given, message) => {
+    expect(() => readPartNames(given)).toThrow(message);
+  });
+
+  it('takes names of parts only for a split', () => {
+    expect(() => run(request(kind, [product(kind, 'A', 1)], { partNames: readPartNames(['11=small']) }))).toThrow(/--split-by, which is not given/);
+  });
+
+  it('does not name a part like another value of the file, unless that value is named too', () => {
+    const products = [product(kind, 'A', 1, power('11')), product(kind, 'B', 2, power('22'))];
+    const named = (...names: string[]) => run(request(kind, products, { splitBy: 'power', partNames: readPartNames(names) })).report.packages.map((p) => [p.id, p.rows]);
+    expect(() => named('22=11')).toThrow(/--part 22=11: 11 is also a value of power in the file\. .* add --part 11=11 if both/);
+    expect(() => named('22=11', '11=small')).toThrow(/11 is also a value/);
+    expect(named('22=11', '11=11')).toEqual([[`${family}/11`, 2]]);
+    expect(named('22=22')).toEqual([[`${family}/11`, 1], [`${family}/22`, 1]]);
+  });
+
+  it('reads a zero as no part where the profile reads it as not stated, and else as a value', () => {
+    const zero = (code: string) => product(kind, 'A', 1, (p) => {
+      p.EtimClassification[0]!.EtimFeatures.push({ EtimFeatureCode: 'EF999999', EtimValueNumeric: '0' });
+      at(p, 'EF002136').EtimValueNumeric = code;
+    });
+    for (const splitBy of ['power', 'EF002136']) expect(run(request(kind, [zero('0.0')], { splitBy })).report.rows[0]!.problems).toMatchObject([{ code: 'part', message: `${splitBy} has no single value, so the row has no part` }]);
+    expect(Object.keys(parts(run(request(kind, [zero('11')], { splitBy: 'EF999999' }))))).toEqual([`${family}/0`]);
+  });
+
+  it('follows the zero rule of the port that --split-by names', () => {
+    const profile = fixture('profiles/duct-valve') as { features: { feature: string; portCode?: string; zeroIsUndefined: boolean }[] };
+    profile.features.find((f) => f.feature === 'EF010038' && f.portCode === '2')!.zeroIsUndefined = false;
+    const valve = product('duct-valve', 'A', 1, (p) => { for (const port of [1, 2]) at(p, 'EF010038', port).EtimValueNumeric = '0'; });
+    const refused = (splitBy: string) => codes(run(request('duct-valve', [valve], { splitBy, profile }))).includes('part');
+    expect([refused('EF010038@1'), refused('EF010038@2')]).toEqual([true, false]);
+  });
+
+  it('gives a product whose class cannot be read no second problem about its part', () => {
+    const other = product(kind, 'A', 1, (p) => { p.EtimClassification[0]!.EtimClassVersion = 3; });
+    expect(codes(run(request(kind, [other], { splitBy: 'power' })))).toEqual(['classVersion']);
+  });
+
+  it('holds more than one package does, and names the part that is still too large', () => {
+    const both = [product(kind, 'A', 1, power('11', longTexts)), product(kind, 'B', 2, power('22', longTexts))];
+    expect(Object.keys(parts(run(request(kind, both, { splitBy: 'power' }))))).toHaveLength(2);
+    expect(() => run(request(kind, both, { splitBy: 'phases' }))).toThrow(/package muster\S*-catalog\/three of 2 rows .* hold about 1 of them/);
+    const many = Array.from({ length: 10_002 }, (_, i) => product(kind, `A${i}`, i + 1, power(i === 0 ? '22' : '11')));
+    expect(() => run(request(kind, many, { splitBy: 'power' }))).toThrow(/10001 rows are more than the 10000 of one package \(\S*-catalog\/11\)/);
+  });
+
+  it('refuses two products with one row id also when they are in two parts', () => {
+    const result = run(request(kind, [product(kind, 'A-1', 1, power('11')), product(kind, 'A_1', 2, power('22'))], { splitBy: 'power' }));
+    expect([codes(result, 0), codes(result, 1)]).toEqual([['rowIdTwice'], ['rowIdTwice']]);
+  });
+
+  it('builds the parts again without a row the evaluator refuses, and the successors with them', () => {
+    const refusing = withDocument((packages) => (packages[0]?.includes('"articleNumber":"B"') ? { checkPackage: () => ({ ok: false, diagnostics: [{ diagnostic: { path: '#/rows/B' }, message: 'refused' }], unsupported: [] }) } : {}));
+    const products = [product(kind, 'A', 1, power('11', to('B'))), product(kind, 'B', 2, power('22'))];
+    const result = importEtim(request(kind, products, { splitBy: 'power' }), refusing);
+    expect(Object.keys(parts(result))).toEqual([`${family}/11`]);
+    expect(parts(result)[`${family}/11`]!.rows.A!.successor).toBeNull();
+    expect([result.report.counts.written, notes(result, 0).filter((c) => c === 'successor')]).toEqual([1, ['successor']]);
+  });
+
+  it('refuses a row that leaves its part, and takes it when the earlier part keeps it', () => {
+    const products = (kw: string) => [product(kind, 'A', 1, power(kw)), product(kind, 'B', 2, power('11')), product(kind, 'NEW', 3, power('11'))];
+    const before = released(run(request(kind, products('11').slice(0, 2), { splitBy: 'power' })));
+    const next = (previous: ImportRequest['previous'], kw = '22') => run(request(kind, products(kw), { splitBy: 'power', previous }));
+    expect(next(before, '11').report.counts).toMatchObject({ written: 3, refused: 0 });
+
+    const moved = next(before);
+    expect(moved.report.rows.map((r) => r.problems.map((p) => p.code))).toEqual([['partMoved'], [], []]);
+    expect(moved.report.rows[0]!.problems[0]!.message).toContain(`the row A was in ${family}/11 and would move to ${family}/22`);
+    expect(moved.report.rows[0]!.problems[0]!.message).toContain(`successor ${family}/22#A`);
+
+  });
+
+  describe('a row that has moved', () => {
+    const one = (kw: string) => [product(kind, 'A', 1, power(kw)), product(kind, 'B', 2, power('11'))];
+    const release = (kw: string) => released(run(request(kind, one(kw), { splitBy: 'power' })));
+    /** The package with A in it as the maker keeps it: discontinued, with its successor. */
+    const sentOn = (files: ReturnType<typeof released>, to: string) => files.map(({ name, value }) => {
+      const changed = structuredClone(value) as { rows: Record<string, Record<string, unknown>> };
+      Object.assign(changed.rows.A ?? {}, { status: 'discontinued', successor: `${family}/${to}#A` });
+      return { name, value: changed };
+    });
+    const [first, second] = [release('11'), release('22')];
+    const [part11, part22] = [sentOn(first, '22')[0]!, second.find((f) => f.name.endsWith('/22.json'))!];
+    const next = (kw: string, previous: ImportRequest['previous']) => run(request(kind, one(kw), { splitBy: 'power', previous })).report;
+
+    it.each([['the package that sends it on', [part11]], ['both packages', [part11, part22]], ['both, the other way round', [part22, part11]]])('stays where it went, and does not come back without a word, with %s', (_, previous) => {
+      expect(next('22', previous).rows.map((r) => r.problems)).toEqual([[], []]);
+      const back = next('11', previous).rows.map((r) => r.problems);
+      expect(back).toMatchObject([[{ code: 'partMoved', message: expect.stringContaining(`was in ${family}/22 and would move to ${family}/11`) as string }], []]);
+    });
+
+    it('is in the last part when it was sent on twice', () => {
+      const chain = [part11, sentOn([part22], '33')[0]!];
+      for (const previous of [chain, [...chain].reverse()]) {
+        expect(next('33', previous).rows[0]!.problems).toEqual([]);
+        expect(next('22', previous).rows[0]!.problems).toMatchObject([{ code: 'partMoved', message: expect.stringContaining(`was in ${family}/33 and`) as string }]);
+      }
+    });
+
+    it('is refused when the last release has it in two parts and does not say which counts', () => {
+      const twice = [first[0]!, part22];
+      for (const kw of ['11', '22']) expect(next(kw, twice).rows[0]!.problems).toMatchObject([{ code: 'partTwice', message: expect.stringContaining(`${family}/11 and ${family}/22`) as string }]);
+      // Each sends it to the other one.
+      expect(next('11', [part11, sentOn([part22], '11')[0]!]).rows[0]!.problems).toMatchObject([{ code: 'partTwice' }]);
+    });
+
+    it('does not count as moved by a successor with another id, in another family or outside the grammar', () => {
+      const to = (successor: string) => [{ name: 'last.json', value: { ...(part11.value as object), rows: { A: { successor } } } }];
+      for (const successor of [`${family}/22#B`, 'B', 'muster.example/test/other-catalog#A', `${family}/22\u001b[31m#A`]) expect(next('22', to(successor)).rows[0]!.problems).toMatchObject([{ code: 'partMoved', message: expect.stringContaining(`the row A was in ${family}/11 and`) as string }]);
+    });
+
+    it('is in the report with all others, of which a note names the first 50', () => {
+      const rows = Object.fromEntries(['B', ...Array.from({ length: 120 }, (_, i) => `L${i}`)].map((row) => [row, {}]));
+      const { previous, notes } = next('11', [{ name: 'last.json', value: { kind: 'package', id: `${family}/11`, rows } }]);
+      expect(previous).toEqual([{ package: `${family}/11`, written: true, lost: Array.from({ length: 120 }, (_, i) => ({ row: `L${i}`, nowIn: null })) }]);
+      expect(notes).toEqual([expect.stringMatching(/ 120 rows .*L49 and 70 more\. The report lists all of them under "previous"$/)]);
+      expect(next('22', [part11]).previous).toEqual([{ package: `${family}/11`, written: true, lost: [{ row: 'A', nowIn: `${family}/22` }] }]);
+    });
+
+    it('is named in a note with every row and package of the last release that is not written', () => {
+      const only = (kw: string, previous: ImportRequest['previous']) => run(request(kind, one(kw).slice(0, 1), { splitBy: 'power', previous })).report.notes;
+      expect(only('22', [part11, part22])).toEqual([`${family}/11 of the last release is not written this time, and 2 rows of the last release are not in it: A (now in ${family}/22), B`]);
+      expect(next('22', [part11, part22]).notes).toEqual([`${family}/11 is written, and one row of the last release is not in it: A (now in ${family}/22)`]);
+      expect(only('11', first)).toEqual([`${family}/11 is written, and one row of the last release is not in it: B`]);
+      // A refused row is in no package of this import.
+      expect(next('22', first).notes).toEqual([`${family}/11 is written, and one row of the last release is not in it: A`]);
+      expect(next('11', first).notes).toEqual([]);
+    });
+  });
+
+  it('refuses rows that were in the one package of a family that is now split', () => {
+    const one = [product(kind, 'A', 1)];
+    expect(codes(run(request(kind, one, { splitBy: 'power', previous: released(run(request(kind, one))) })))).toEqual(['partMoved']);
+  });
+
+  it.each([
+    ['a file that is no package', { kind: 'definition', id: family, rows: {} }, /last\.json is not a data package/],
+    ['a package of another family', { kind: 'package', id: `${family}2/11`, rows: {} }, /not of the family/],
+    ['a package with a row id that no package has', { kind: 'package', id: `${family}/11`, rows: { 'x\u001b[31m': {} } }, /last\.json is not a data package: "x\\u001b\[31m" is no id/],
+    ['a package with an id that no package has', { kind: 'package', id: `${family}/11\u001b[31m`, rows: {} }, /\\u001b\[31m" is no id/],
+    ['one package twice', { kind: 'package', id: `${family}/22`, rows: {} }, /last\.json is the package .*\/22, which --previous names twice/],
+  ])('does not take %s as an earlier package', (_, value, message) => {
+    const before = { name: 'first.json', value: { kind: 'package', id: `${family}/22`, rows: {} } };
+    expect(() => run(request(kind, [product(kind, 'A', 1)], { previous: [before, { name: 'last.json', value }] }))).toThrow(message);
+  });
+});
+
 describe('what a product says beside the class (LTplus-AG/ifcx-param#94)', () => {
   const kind = 'charging-device';
   const messages = (result: ImportResult, code: string) => result.report.rows[0]!.notes.filter((n) => n.code === code).map((n) => n.message);
@@ -405,16 +646,28 @@ describe('what a product says beside the class (LTplus-AG/ifcx-param#94)', () =>
     expect(rows.filter((r) => !r.notes.some((n) => n.code === 'status') || r.notes.some((n) => n.code === 'more'))).toEqual([]);
   });
 
-  it('stops when a row would be written with changes that the report cannot list', () => {
+  it('refuses a row with more changes than the report can list, and writes the others', () => {
     const texts = (n: number) => (p: TestProduct) => { p.ProductDetails.ProductDescriptions = Array.from({ length: n }, () => ({ DescriptionLanguage: 'en-GB', MinimalProductDescription: 'again' })); };
-    expect(run(request(kind, [product(kind, 'A', 1, texts(900))])).report.rows[0]!.notes.length).toBeGreaterThan(898);
-    expect(() => run(request(kind, [product(kind, 'A', 1, texts(1_100))]))).toThrow(/no room for [0-9]+ notes about the product "A"\. It lists up to 1000 notes for one product, .* Take this product out of the file$/);
-    expect(() => importEtim(request(kind, [product(kind, 'B', 2, texts(20))]), evaluator, { problems: 1_000, notes: 5 })).toThrow(/no room for [0-9]+ notes about the product "B"\. It lists up to 5 notes for all products, .* Split the file$/);
-    // Past both limits, a split of the file would not help.
-    expect(() => importEtim(request(kind, [product(kind, 'B', 2, texts(1_100))]), evaluator, { problems: 1_000, notes: 5 })).toThrow(/ Take this product out of the file$/);
+    // The largest number that is written, and one more. The rest of the notes of this product are the same.
+    const others = run(request(kind, [product(kind, 'A', 1, texts(2))])).report.rows[0]!.notes.length - 1;
+    const written = (n: number) => run(request(kind, [product(kind, 'A', 1, texts(n - others + 1))])).report.rows[0]!;
+    expect([written(999).written, written(999).notes.length]).toEqual([true, 999]);
+    expect([written(1_000).written, written(1_000).problems.map((p) => p.code)]).toEqual([false, ['notesMany']]);
+    const { rows } = run(request(kind, [product(kind, 'A', 1, texts(1_100)), product(kind, 'B', 2)])).report;
+    expect(rows.map((r) => [r.written, r.problems.map((p) => p.code)])).toEqual([[false, ['notesMany']], [true, []]]);
+    expect(rows[0]!.problems[0]!.message).toMatch(/1[01][0-9]{2} things of this product, more than the 999/);
     // A refused row writes no change, so its report may be cut.
     const refused = run(request(kind, [product(kind, 'A', 1, (p) => { texts(1_100)(p); delete at(p, 'EF000008', 0).EtimValueNumeric; }), product(kind, 'B', 2)])).report;
     expect(refused.rows.map((r) => [r.written, r.notes.at(-1)!.code])).toEqual([[false, 'more'], [true, expect.not.stringMatching('more')]]);
+  });
+
+  it('stops when all products together have more changes than the report can list, which problems do not count to', () => {
+    const texts = (p: TestProduct) => { p.ProductDetails.ProductDescriptions = Array.from({ length: 20 }, () => ({ DescriptionLanguage: 'en-GB', MinimalProductDescription: 'again' })); };
+    const faulty = product(kind, 'A', 1, (p) => { Object.assign(p, Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`Unknown${i}`, 1]))); });
+    const both = request(kind, [faulty, product(kind, 'B', 2, texts)]);
+    const { rows } = importEtim(both, evaluator, { problems: 5, notes: 1_000 }).report;
+    expect([rows[0]!.problems.at(-1)!.code, rows[1]!.written, rows[1]!.notes.some((n) => n.code === 'more')]).toEqual(['more', true, false]);
+    expect(() => importEtim(both, evaluator, { problems: 1_000, notes: 5 })).toThrow(/no room for [0-9]+ notes about the product "B".*Split the file/);
   });
 
   it('says that a product was read in another version the profile accepts', () => {
@@ -518,7 +771,7 @@ describe('an import that cannot start (LTplus-AG/ifcx-param#94)', () => {
     ['a profile that accepts other versions of the modelling class', { profile: acceptsMore() }, /alsoAccepted/],
     ['more products of the class than one import takes', { catalogue: { ...catalogue([]), Supplier: [{ SupplierName: MAKER, Product: Array.from({ length: 50_001 }, () => ({ EtimClassification: null })) }] } }, /more than 50000 products/],
     ['more rows than a package holds', { catalogue: catalogue(Array.from({ length: 10_001 }, (_, i) => product(kind, `A${i}`, i + 1))) }, /10001 rows are more than the 10000/],
-    ['more bytes than a package holds', { catalogue: catalogue([product(kind, 'A', 1, longTexts), product(kind, 'B', 2, longTexts)]) }, /package of 2 rows .* larger than 4194304 bytes, which hold about 1 of them/],
+    ['more bytes than a package holds', { catalogue: catalogue([product(kind, 'A', 1, longTexts), product(kind, 'B', 2, longTexts)]) }, /package muster.* of 2 rows .* larger than 4194304 bytes, which hold about 1 of them/],
   ] as [string, Partial<ImportRequest>, RegExp][])('%s', (_, change, message) => {
     const attempt = () => run(request(kind, one, change));
     expect(attempt).toThrow(InputError);
@@ -545,7 +798,7 @@ describe('an import that cannot start (LTplus-AG/ifcx-param#94)', () => {
   it('fills the definition of the maker in a second import, with the same rows', () => {
     const first = run(request(kind, one));
     const second = run(request(kind, one, { copy: undefined, definition: JSON.parse(first.files!.definition!) }));
-    expect(second.files).toEqual({ definition: null, package: first.files!.package });
+    expect(second.files).toEqual({ definition: null, packages: first.files!.packages });
     expect(second.report.definition).toMatchObject({ digest: first.report.definition.digest });
   });
 });

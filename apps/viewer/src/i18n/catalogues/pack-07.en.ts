@@ -110,16 +110,16 @@ export const pack07En = {
   'commands.chat.focusInput': 'Focus the chat input (AI chat)',
   'commands.chat.close': 'Close chat when the input is empty',
   // Help
-  'commands.help.shortcuts': 'Show keyboard shortcuts',
+  'commands.help.shortcuts': 'Open or close the shortcuts list',
   // Pointer gestures
   'commands.gesture.flightLook.keys': 'Right mouse (hold)',
-  'commands.gesture.flightLook': 'Fly: move the mouse to look around; add W/A/S/D and E/Q to move',
+  'commands.gesture.flightLook': 'Move the mouse to look around. Use W/A/S/D to fly and E/Q to rise or descend.',
   'commands.gesture.flightSpeed.keys': 'Right mouse + wheel',
   'commands.gesture.flightSpeed': 'Change fly speed',
   'commands.gesture.panDrag.keys': 'Middle mouse drag',
-  'commands.gesture.panDrag': 'Pan',
+  'commands.gesture.panDrag': 'Pan, or use Shift + left drag in Select.',
   'commands.gesture.fineZoom.keys': '{mod} + wheel',
-  'commands.gesture.fineZoom': 'Zoom in finer steps',
+  'commands.gesture.fineZoom': 'Zoom in finer steps. With the Trackpad preset, use Ctrl + wheel.',
   'gantt.workCalendar.toggle.ariaLabel': 'Respect work calendar',
   'gantt.workCalendar.toggle.tooltipOn':
     'Non-working days shaded, animation skips them — click to ignore the work calendar',

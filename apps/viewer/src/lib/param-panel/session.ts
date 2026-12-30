@@ -44,8 +44,8 @@ export interface PanelState {
   /** The panel shows other values than the file has, or text that is no value. */
   changed: boolean;
   report?: ValueReport;
-  /** Inputs whose typed text is no value. */
-  unreadable: ReadonlySet<string>;
+  /** Keep the typed text with its error, even while a check hides or locks the field. */
+  unreadable: ReadonlyMap<string, string>;
   /** Tables none of whose rows has the values. */
   misses: ReadonlySet<string>;
 }
@@ -61,7 +61,7 @@ export interface PanelSession {
   /** `undefined` unsets an input. */
   set(values: Values): void;
   /** The text typed for an input is no value: the last valid geometry stays. */
-  setUnreadable(input: string): void;
+  setUnreadable(input: string, text: string): void;
   reset(): void;
   dispose(): void;
 }
@@ -89,13 +89,14 @@ export function openPanelSession(
   let revision = 0;
   let running = false;
   let disposed = false;
-  let state: PanelState = { values: stated, status: { is: 'busy' }, view: 'file', changed: false, unreadable: new Set(), misses: new Set() };
+  let state: PanelState = { values: stated, status: { is: 'busy' }, view: 'file', changed: false, unreadable: new Map(), misses: new Set() };
   const listeners = new Set<() => void>();
 
   function update(next: Partial<PanelState>): void {
     if (disposed) return;
     state = { ...state, ...next };
-    for (const listener of [...listeners]) listener();
+    // Subscribers may detach and reattach during notification. Only visit the original set.
+    for (const listener of Array.from(listeners)) listener();
   }
 
   const isFile = () => definition.inputs.every(({ id }) => sameValue(own[id], fileOwn[id]));
@@ -103,7 +104,7 @@ export function openPanelSession(
   const present = (values: Values) => Object.fromEntries(
     Object.entries(values).filter((entry): entry is [string, StoredValue] => entry[1] !== undefined));
 
-  function change(nextOwn: Values, unreadable: ReadonlySet<string>): void {
+  function change(nextOwn: Values, unreadable: ReadonlyMap<string, string>): void {
     if (disposed) return;
     own = nextOwn;
     revision++;
@@ -188,14 +189,15 @@ export function openPanelSession(
       return () => listeners.delete(listener);
     },
     set(values) {
-      const unreadable = new Set([...state.unreadable].filter((id) => !Object.hasOwn(values, id)));
+      const unreadable = new Map(state.unreadable);
+      for (const id of Object.keys(values)) unreadable.delete(id);
       change({ ...own, ...values }, unreadable);
     },
-    setUnreadable(input) {
-      change(own, new Set([...state.unreadable, input]));
+    setUnreadable(input, text) {
+      change(own, new Map(state.unreadable).set(input, text));
     },
     reset() {
-      change(fileOwn, new Set());
+      change(fileOwn, new Map());
     },
     dispose() {
       disposed = true;
@@ -204,6 +206,6 @@ export function openPanelSession(
     },
   };
   // The values of the file are checked too: they decide which inputs are hidden, and may be at fault themselves.
-  change(fileOwn, new Set());
+  change(fileOwn, new Map());
   return session;
 }

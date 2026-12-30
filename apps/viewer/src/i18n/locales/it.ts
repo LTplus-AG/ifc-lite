@@ -18,6 +18,7 @@ import { terrainRefusalsIt } from './it/terrain-refusals';
 import { exportWarningsIt } from './it/export-warnings';
 import { fileOpeningIt } from './it/file-opening';
 import { captureValidationRefusalsIt } from './it/capture-validation-refusals';
+import { paramPanelIt } from './it/param-panel';
 import { productEditorIt } from './it/product-editor';
 import { ifcrenderIt } from './it/ifcrender';
 import { pack01It } from './it/pack-01';
@@ -151,4 +152,5 @@ export default {
   ...exportWarningsIt,
   ...fileOpeningIt,
   ...captureValidationRefusalsIt,
+  ...paramPanelIt,
 } satisfies Catalogue;

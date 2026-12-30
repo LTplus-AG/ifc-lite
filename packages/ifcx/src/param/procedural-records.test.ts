@@ -77,3 +77,17 @@ it('does not emit degenerate profile holes or parallel frame axes', () => {
   const parallel = { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [0, 0, 1] };
   assert.equal(readRecord(extrude(circle, { frames: [parallel] })), undefined);
 });
+
+it('propagates undefined when frame composition or block base transform overflows to non-finite', () => {
+  const overflowFrames = [{ origin: [1e308, 0, 0] }, { origin: [1e308, 0, 0] }];
+  assert.equal(readRecord(extrude(rectangle, { frames: overflowFrames })), undefined);
+  assert.equal(
+    readRecord(block(0, { frames: [{ origin: [0, 0, 1e308] }], block: { x: [0, 1], y: [0, 1], z: [1e308, 1.5e308] } })),
+    undefined,
+  );
+  // Valid non-overflowing frame composition and block z-offset still resolve cleanly.
+  const validExtrude = readRecord(extrude(rectangle, { frames: [{ origin: [1, 2, 3] }, { origin: [4, 5, 6] }] }));
+  assert.deepEqual(validExtrude?.solid?.matrix[3], [5, 7, 9, 1]);
+  const validBlock = readRecord(block(0, { frames: [{ origin: [0, 0, 5] }], block: { x: [0, 1], y: [0, 1], z: [2, 6] } }));
+  assert.deepEqual(validBlock?.solid?.matrix[3], [0, 0, 7, 1]);
+});

@@ -52,7 +52,9 @@ function composedFrames(value: unknown): Matrix | undefined {
   for (const entry of value) {
     const frame = frameMatrix(entry);
     if (!frame) return undefined;
-    composed = multiply(composed, frame);
+    const next = multiply(composed, frame);
+    if (!next) return undefined;
+    composed = next;
   }
   return composed;
 }
@@ -143,6 +145,7 @@ function readLeaf(record: Record<string, unknown> | undefined): RecordShape | un
     if (!isNumbers(x, 2) || !isNumbers(y, 2) || !isNumbers(z, 2)) return undefined;
     const outlines: ExportOutline[] = [{ kind: 'polygon', points: [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]] }];
     const base = multiply([...IDENTITY.slice(0, 3), [0, 0, z[0], 1]], matrix);
+    if (!base) return undefined;
     return shape('block', { kind: 'extrusion', matrix: base, outlines, depth: z[1] - z[0] });
   }
   const outlines = outlinesOf(record.profile);

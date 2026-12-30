@@ -23,6 +23,8 @@ export interface RowValues {
   notes: Findings;
   /** The readings this row needs and the user has not accepted. */
   asks: string[];
+  /** The classification the row was read from. */
+  entry?: XEntry;
 }
 
 export interface RowContext {
@@ -42,6 +44,7 @@ export function readRow(product: XProduct, context: RowContext): RowValues {
   }
   const entry = theEntry(product, profile, row);
   if (!entry) return row;
+  row.entry = entry;
   const found = features(entry, profile, row);
   for (const feature of profile.features) {
     for (const input of inputsOf(feature)) row.cells[input] = null;

@@ -228,6 +228,13 @@ it('startup metadata matches every lazy definition-editor key and placeholder (L
   }
 });
 
+it('startup metadata matches every lazy parameter panel key and placeholder (LTplus-AG/ifcx-param#95)', async () => {
+  const { paramPanelEn } = await requiredModule(() => import('./catalogues/param-panel.en'), 'the parameter panel catalogue exists');
+  for (const [key, value] of Object.entries(paramPanelEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+});
+
 it('startup metadata matches the lazy workflow, reading and panel texts and their placeholders (#14911)', async () => {
   const [{ workflowRefusalsEn }, { readingRefusalsEn }, { panelHintsEn }] = await requiredModule(() => Promise.all([
     import('./catalogues/workflow-refusals.en'), import('./catalogues/reading-refusals.en'), import('./catalogues/panel-hints.en'),

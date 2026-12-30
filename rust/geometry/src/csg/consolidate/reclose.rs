@@ -34,6 +34,7 @@ const MAX_WORK: usize = 1 << 22;
 
 /// A stopped conform retry can still leave a merged mesh. Keep it if stopped
 /// before the boundary scan, before repair, or before adopting the repair.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn repair_operand(kernel: &Mesh, merged: Mesh, length_unit_scale: f64) -> Mesh {
     if crate::resource::is_stopped() || !tears_for_good(&merged, length_unit_scale) {
         return merged;
@@ -108,7 +109,10 @@ fn open_edges(mesh: &Mesh) -> Vec<(Key3, Key3, i64)> {
 /// Whether an open edge has no partner even where ends within `reach` are one point.
 fn lost_a_point(open: Vec<(Key3, Key3, i64)>, reach: f64) -> bool {
     let mut ends: Vec<Key3> = open.iter().flat_map(|&(a, b, _)| [a, b]).collect();
+    #[cfg(not(target_arch = "wasm32"))]
     ends.sort_unstable();
+    #[cfg(target_arch = "wasm32")]
+    crate::router::voids::compact_sort_by(&mut ends, Ord::cmp);
     ends.dedup();
     // Too many to compare here. The repair has its own limits, and may stay within
     // them: it first puts corners back, which can leave few edges open.
@@ -139,6 +143,7 @@ fn lost_a_point(open: Vec<(Key3, Key3, i64)>, reach: f64) -> bool {
 
 /// `merged` with the boundary of `kernel`, or `None` where `merged` is closed
 /// already, `kernel` is not, or the result would not be the same closed solid.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn reclose(kernel: &Mesh, merged: &Mesh, length_unit_scale: f64) -> Option<Mesh> {
     // About 15 µm, in the unit of the mesh.
     let reach = SNAP_GRID / length_unit_scale;
@@ -158,6 +163,7 @@ fn reclose(kernel: &Mesh, merged: &Mesh, length_unit_scale: f64) -> Option<Mesh>
     (kept && usable_in_metres(&closed, kernel, merged, length_unit_scale)).then_some(closed)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn in_metres(mesh: &Mesh, length_unit_scale: f64) -> Mesh {
     let mut mesh = mesh.clone();
     scale_positions(&mut mesh, length_unit_scale);
@@ -172,6 +178,7 @@ fn in_metres(mesh: &Mesh, length_unit_scale: f64) -> Mesh {
 ///
 /// Source cleanup can drop a triangle that only the split made thin (#8051).
 /// Check both the finished body and its use as an operand.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn usable_in_metres(closed: &Mesh, kernel: &Mesh, merged: &Mesh, length_unit_scale: f64) -> bool {
     let physical = |mesh: &Mesh| in_metres(mesh, length_unit_scale);
     let closed = physical(closed);
@@ -203,6 +210,7 @@ fn usable_in_metres(closed: &Mesh, kernel: &Mesh, merged: &Mesh, length_unit_sca
 /// Identify shells before cleanup can disconnect them. The restored mesh keeps
 /// the merged vertex indices (edge splits only append vertices). The kernel can
 /// have a different triangulation and order, so match by restored positions.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn preserves_shells(closed: &Mesh, operand: &Mesh, mut kernel: Mesh, mut merged: Mesh) -> Option<bool> {
     let (original, shared) = connected_parts(&kernel);
     let (restored, touching) = connected_parts(closed);
@@ -255,6 +263,7 @@ fn preserves_shells(closed: &Mesh, operand: &Mesh, mut kernel: Mesh, mut merged:
 
 /// BooleanOperand changes indices only. Group its surviving triangles in one
 /// pass so even a cut with many shells needs just one cleanup per input.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn shell_defects(mesh: &Mesh, owner: &[usize], count: usize) -> Option<Vec<usize>> {
     let mut shells = vec![Vec::new(); count];
     for &[a, b, c] in mesh.indices.as_chunks::<3>().0 {
@@ -284,6 +293,7 @@ fn cell_of(p: [f32; 3], reach: f64) -> Option<[i64; 3]> {
 /// go to the lower position, so the triangle order decides nothing. `None` where
 /// that turns a triangle over, a coordinate has no cell or the work runs out.
 /// Normals stay: they are those of the merged plane, which has not changed.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn restore_corners(mesh: &Mesh, kernel: &Mesh, reach: f64) -> Option<Mesh> {
     let mut work = MAX_WORK;
     let mut cells: FxHashMap<[i64; 3], Vec<[f32; 3]>> = FxHashMap::default();

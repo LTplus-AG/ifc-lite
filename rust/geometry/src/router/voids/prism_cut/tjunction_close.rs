@@ -111,6 +111,7 @@ fn vertex_key(cut: &Mesh, lattice: VertexKey, i: u32) -> Key3 {
 }
 
 /// Candidate split points on open edge `(a, b)`, ordered along `a -> b`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn edge_split_hits(
     cut: &Mesh,
     a: u32,
@@ -144,7 +145,12 @@ fn edge_split_hits(
         hits.push((s, q));
     }
     // Deterministic: by position along the edge, then by index.
+    #[cfg(not(target_arch = "wasm32"))]
     hits.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+    #[cfg(target_arch = "wasm32")]
+    crate::router::voids::compact_sort_by(&mut hits, |x, y| {
+        x.0.total_cmp(&y.0).then(x.1.cmp(&y.1))
+    });
     hits.dedup_by(|x, y| vertex_key(cut, lattice, x.1) == vertex_key(cut, lattice, y.1));
     hits
 }
@@ -186,6 +192,7 @@ fn append_split_attributes(closed: &mut Mesh, cut: &Mesh, attributes: Vec<(u32, 
 /// its endpoint band; on the exact keys even a very short sub-edge is real.
 /// Callers certify the resulting boundary in its original frame. Every open edge
 /// is compared with every endpoint; above `max_pairs` nothing is done.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn close_t_junctions(
     cut: &Mesh,
     tol: f64,

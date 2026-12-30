@@ -1,8 +1,8 @@
 diff --git a/rust/geometry/src/router/voids/volume.rs b/rust/geometry/src/router/voids/volume.rs
-index 91ce267fb75..f8d38973fb6 100644
+index 0023ba3b82f..03e9679dc54 100644
 --- a/rust/geometry/src/router/voids/volume.rs
 +++ b/rust/geometry/src/router/voids/volume.rs
-@@ -234,5 +234,5 @@ pub(super) fn record_retained_misses(
+@@ -238,5 +238,5 @@ pub(super) fn record_retained_misses(
      let skip = Some((missed, ctx.rect_opening_count()));
      if let Some(cap) = upper_bound(execution, &ctx.merged_openings, skip, wall, [0.0; 3], None, &flat) {
 -        if false { execution.record_exact_volume_cap(ctx.openings.len(), cap.boxes, cap.solids); }

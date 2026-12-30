@@ -159,6 +159,7 @@ struct Wall {
 }
 
 impl Wall {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn capture(
         execution: &Execution,
         host: &Mesh,
@@ -186,6 +187,7 @@ impl Wall {
     }
 
     #[cold]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn allowance(self, execution: &Execution, ctx: &VoidContext, origin: [f64; 3]) -> Option<Allowance> {
         // Use the cut's reclassification, including the wall normal for
         // an inferred depth, exact meshes for arched lights, near-axis
@@ -207,6 +209,7 @@ impl Wall {
 /// cavities turn together. Projecting each box into world axes independently
 /// can almost double its footprint. The bounds retry of a near-axis box
 /// really can cut its world bounds, so keep those in the estimate.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn common_axes(ctx: &VoidContext) -> Option<Axes> {
     let frame = ctx.merged_openings.first()?.cutter().frame()?;
     ctx.merged_openings
@@ -218,6 +221,7 @@ fn common_axes(ctx: &VoidContext) -> Option<Axes> {
 /// Recompute from surviving merged inputs, never by subtracting a miss's
 /// entire box from a union. That could also erase a later cutter's overlap.
 #[cold]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn record_retained_misses(
     execution: &Execution,
     ctx: &VoidContext,
@@ -287,14 +291,14 @@ fn upper_bound(
             let (lo, hi) = cutter.world_bounds();
             (lo - origin, hi - origin, cutter.authored_depth())
         };
-        if !lo.iter().chain(hi.iter()).all(|v| v.is_finite()) {
+        if !finite3([lo.x, lo.y, lo.z]) || !finite3([hi.x, hi.y, hi.z]) {
             return None;
         }
         // Use the production short-window policy, including its recess and
         // covered-slab exceptions. Never grant every opening full depth.
         let authored = (lo, hi);
         if let Some(dir) = direction {
-            if !dir.iter().all(|v| v.is_finite()) {
+            if !finite3([dir.x, dir.y, dir.z]) {
                 return None;
             }
             let axis = dir.iamax();
@@ -337,10 +341,18 @@ fn solid_volume(mesh: &Mesh) -> Option<f64> {
         .then_some(measures.volume)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn overlap(a: Aabb3, b: Aabb3) -> f64 {
-    (0..3)
-        .map(|k| (a.max[k].min(b.max[k]) - a.min[k].max(b.min[k])).max(0.0))
-        .product()
+    let mut v = 1.0;
+    for k in 0..3 {
+        v *= (a.max[k].min(b.max[k]) - a.min[k].max(b.min[k])).max(0.0);
+    }
+    v
+}
+
+#[inline]
+fn finite3(v: [f64; 3]) -> bool {
+    v[0].is_finite() && v[1].is_finite() && v[2].is_finite()
 }
 
 #[cfg(test)]

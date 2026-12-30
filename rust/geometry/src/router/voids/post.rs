@@ -206,14 +206,11 @@ fn has_unbalanced_exact_edge(mesh: &Mesh) -> bool {
     let positions = &mesh.positions;
     let mut sum: u64 = 0;
     for tri in mesh.indices.chunks_exact(3) {
-        let b0 = (tri[0] as usize).saturating_mul(3);
-        let b1 = (tri[1] as usize).saturating_mul(3);
-        let b2 = (tri[2] as usize).saturating_mul(3);
-        let (Some(pa), Some(pb), Some(pc)) = (
-            positions.get(b0..b0.saturating_add(3)),
-            positions.get(b1..b1.saturating_add(3)),
-            positions.get(b2..b2.saturating_add(3)),
-        ) else {
+        let corner = |idx: u32| -> Option<[f32; 3]> {
+            let b = (idx as usize).saturating_mul(3);
+            positions.get(b..b.saturating_add(3))?.try_into().ok()
+        };
+        let (Some(pa), Some(pb), Some(pc)) = (corner(tri[0]), corner(tri[1]), corner(tri[2])) else {
             return false;
         };
         sum = sum.wrapping_add(crate::mesh_check::triangle_balance(pa, pb, pc));

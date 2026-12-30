@@ -13,6 +13,7 @@ const SKIN_MAX: f64 = 1.0e-3;
 
 /// Enumerate the same eight corners in X, Y, Z bit order for both boxes.
 /// Using opposite corners alone fails for axes with mixed signs.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn projected_span(
     lo: Point3<f64>,
     hi: Point3<f64>,
@@ -52,6 +53,27 @@ impl crate::program::openings::execute::Execution {
         extrusion_direction: Vector3<f64>, // World-space, normalized
         lies_flat: impl FnOnce() -> bool,
     ) -> (Point3<f64>, Point3<f64>) {
+        let mut lies_flat = Some(lies_flat);
+        extend_opening_along_direction_inner(
+            open_min,
+            open_max,
+            wall_min,
+            wall_max,
+            extrusion_direction,
+            &mut || lies_flat.take().is_some_and(|f| f()),
+        )
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn extend_opening_along_direction_inner(
+    open_min: Point3<f64>,
+    open_max: Point3<f64>,
+    wall_min: Point3<f64>,
+    wall_max: Point3<f64>,
+    extrusion_direction: Vector3<f64>,
+    lies_flat: &mut dyn FnMut() -> bool,
+) -> (Point3<f64>, Point3<f64>) {
         // Use opening center as reference point for projection
         let open_center = Point3::new(
             (open_min.x + open_max.x) * 0.5,
@@ -144,11 +166,11 @@ impl crate::program::openings::execute::Execution {
             extend_backward + pad,
             extend_forward + pad,
         )
-    }
 }
 
 /// Translate both corners at both ends of the extrusion. For a mixed-sign
 /// direction the furthest X and Y can belong to opposite translations.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn extended_bounds(
     open_min: Point3<f64>,
     open_max: Point3<f64>,

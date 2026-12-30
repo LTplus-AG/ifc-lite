@@ -10,15 +10,15 @@ pub(super) fn corners(mesh: &Mesh, t: &[u32; 3]) -> Option<[V3; 3]> {
 }
 
 #[inline]
-fn widen(p: &[f32]) -> V3 {
+fn widen(p: [f32; 3]) -> V3 {
     [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]
 }
 
 #[inline]
-fn stored_corners<'a>(mesh: &'a Mesh, t: &[u32; 3]) -> Option<[&'a [f32]; 3]> {
-    let point = |i: u32| -> Option<&'a [f32]> {
+fn stored_corners(mesh: &Mesh, t: &[u32; 3]) -> Option<[[f32; 3]; 3]> {
+    let point = |i: u32| -> Option<[f32; 3]> {
         let start = (i as usize).checked_mul(3)?;
-        mesh.positions.get(start..start.checked_add(3)?)
+        mesh.positions.get(start..start.checked_add(3)?)?.try_into().ok()
     };
     Some([point(t[0])?, point(t[1])?, point(t[2])?])
 }
@@ -26,6 +26,7 @@ fn stored_corners<'a>(mesh: &'a Mesh, t: &[u32; 3]) -> Option<[&'a [f32]; 3]> {
 /// Total triangle area in the mesh's local frame. Invalid geometry has no
 /// measurement: an index past the positions, a non-finite sum, or an index
 /// buffer that is not whole triangles (its trailing indices are unchecked).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn surface_area(mesh: &Mesh) -> Option<f64> {
     let (triangles, rest) = mesh.indices.as_chunks::<3>();
     if !rest.is_empty() {
@@ -74,8 +75,9 @@ pub(crate) fn cut_measures(mesh: &Mesh, reference: &[f64; 3]) -> Option<CutMeasu
 
 /// Opposite directed edges cancel mod 2^64. A nonzero sum proves an
 /// unmatched exact edge. Zero is a fast screen, not a topology certificate.
-#[inline]
-pub(crate) fn triangle_balance(pa: &[f32], pb: &[f32], pc: &[f32]) -> u64 {
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn triangle_balance(pa: [f32; 3], pb: [f32; 3], pc: [f32; 3]) -> u64 {
     let ha = vertex_tag(pa);
     let hb = vertex_tag(pb);
     let hc = vertex_tag(pc);
@@ -89,7 +91,7 @@ pub(crate) fn triangle_balance(pa: &[f32], pb: &[f32], pc: &[f32]) -> u64 {
 }
 
 #[inline]
-fn vertex_tag(p: &[f32]) -> u64 {
+fn vertex_tag(p: [f32; 3]) -> u64 {
     let x = u64::from((p[0] + 0.0_f32).to_bits());
     let y = u64::from((p[1] + 0.0_f32).to_bits());
     let z = u64::from((p[2] + 0.0_f32).to_bits());

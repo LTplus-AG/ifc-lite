@@ -196,6 +196,7 @@ impl Execution {
     /// whose openings can all be expressed in it, else `None` (the host keeps
     /// the world path). Translation-invariant, so it gives the same answer for a
     /// world-stored host and a local-frame one (#5739).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn wall_frame_axes(
         &self,
         mesh: &Mesh,
@@ -288,6 +289,7 @@ fn off_axis(dir: &Vector3<f64>) -> f64 {
 /// The merged openings re-expressed in the wall frame `axes` around `center`,
 /// each reclassified there without changing its authored depth. `None` when
 /// an opening has no cutter mesh to carry into the frame.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector3<f64>) -> Option<VoidContext> {
     let z = Vector3::new(0.0, 0.0, 1.0);
     let mut local_openings: Vec<CutterKind> = Vec::with_capacity(ctx.merged_openings.len());

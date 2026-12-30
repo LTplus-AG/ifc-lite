@@ -37,6 +37,7 @@ impl GeometryRouter {
     /// the part of this file most likely to need a new arm alongside a new
     /// failure reason — keeping it next to `HostOpeningDiagnostic` above
     /// avoids that touching two files.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn record_host_failure_summary(&self, host_id: u32, failures: &[BoolFailure]) {
         if failures.is_empty() {
             return;

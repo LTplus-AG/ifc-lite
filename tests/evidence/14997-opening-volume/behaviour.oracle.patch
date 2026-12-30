@@ -1,5 +1,5 @@
 diff --git a/rust/geometry/src/router/voids/volume.rs b/rust/geometry/src/router/voids/volume.rs
-index 3a46896387a..f8d38973fb6 100644
+index 9b7d098355a..03e9679dc54 100644
 --- a/rust/geometry/src/router/voids/volume.rs
 +++ b/rust/geometry/src/router/voids/volume.rs
 @@ -118,5 +118,5 @@ pub(crate) fn after(

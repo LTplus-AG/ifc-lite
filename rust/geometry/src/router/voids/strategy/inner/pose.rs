@@ -30,6 +30,7 @@ impl<'a> HostPose<'a> {
     /// Whether the host is a lying plate, such as a floor: its thickness, the
     /// direction most of its surface faces, is vertical. That is read off the
     /// placed body, so neither its class nor its own axes matter.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(in crate::router::voids) fn lies_flat(&self) -> bool {
         *self.lies_flat.get_or_init(|| {
             let up = if self.turned { Vector3::y() } else { Vector3::z() };

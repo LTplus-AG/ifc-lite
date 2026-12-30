@@ -192,6 +192,55 @@ fn tracked_weld_judges_a_merge_against_the_neighbour_the_closing_merge_leaves_it
     assert_eq!(welded, [Welded { kept: first, dropped: d, before: true }]);
 }
 
+/// #15450: a mitre from (8, 0) to (8 - 1/128, 0.25) crosses the cap's diagonal
+/// 244 um short of the corner it ends at. The corner stays, wherever the ring
+/// starts and whichever way it runs: the two caps of a wall run opposite ways.
+#[test]
+fn a_crossing_beside_a_corner_is_merged_onto_the_corner_15450() {
+    let p = |x: f32, y: f32| nalgebra::Point2::new(f64::from(x), f64::from(y));
+    let (crossing, corner) = (p(7.992_195, 0.249_756_1), p(7.992_187_5, 0.25));
+    let mut ring = vec![p(0.0, 0.0), p(8.0, 0.0), crossing, corner, p(0.0, 0.25)];
+    for direction in ["along", "against"] {
+        for start in 0..ring.len() {
+            let (kept, welded) = weld_near_coincident_2d_tracked(&ring);
+            assert_eq!(kept.len(), 4, "{direction}, start {start}: {kept:?}");
+            assert!(kept.contains(&corner), "{direction}, start {start}: kept {kept:?}");
+            let [gone] = welded[..] else { panic!("one merge, got {welded:?}") };
+            assert_eq!((gone.kept, gone.dropped), (corner, crossing));
+            ring.rotate_left(1);
+        }
+        ring.reverse();
+    }
+}
+
+/// #15450 control: two real corners 200 um apart. Neither is a point of the
+/// other's edge, so the vertex met first stays, as before.
+#[test]
+fn of_two_real_corners_the_weld_still_keeps_the_first_15450() {
+    let p = nalgebra::Point2::new;
+    let (first, second) = (p(4.0, 0.0), p(4.0 + 1.5e-4, 1.5e-4));
+    let ring = [p(0.0, 0.0), first, second, p(4.0, 4.0), p(0.0, 4.0)];
+    let (kept, welded) = weld_near_coincident_2d_tracked(&ring);
+    assert_eq!(kept, [ring[0], first, ring[3], ring[4]]);
+    assert_eq!(welded, [Welded { kept: first, dropped: second, before: false }]);
+}
+
+/// #15450 control: how far off the edge a point may be to count as a point of it.
+/// Within one step of the kernel's grid the corner stays; two steps off, the
+/// vertex met first stays, as before.
+#[test]
+fn a_vertex_off_the_edge_by_more_than_a_grid_step_is_no_crossing_15450() {
+    let p = nalgebra::Point2::new;
+    let (step, corner) = (1.0 / 65_536.0, p(4.0, 0.0));
+    for (off, takes_over) in [(step / 2.0, true), (step * 2.0, false)] {
+        let near = p(4.0 - 2.0e-4, -off);
+        let ring = [p(0.0, 0.0), near, corner, p(4.0, 4.0), p(0.0, 4.0)];
+        let (kept, _) = weld_near_coincident_2d_tracked(&ring);
+        let stays = if takes_over { corner } else { near };
+        assert_eq!(kept, [ring[0], stays, ring[3], ring[4]], "{off} m off the edge");
+    }
+}
+
 /// A NaN coordinate makes the shoelace area NaN, and every `<` against NaN is
 /// false: the gate used to call such a ring a valid, non-noise region.
 #[test]

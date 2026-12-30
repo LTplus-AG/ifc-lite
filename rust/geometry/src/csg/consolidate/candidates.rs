@@ -13,6 +13,7 @@ use super::{
     count_open_boundary_edges, count_spike_triangles,
     plans::Planned,
     source_boundary,
+    source_corners,
     supported_cells,
 };
 use crate::math::tol::PHYSICAL_WELD_M;
@@ -161,6 +162,7 @@ pub(super) fn emit(
                 }
             }
         }
+        let conformed = accepted;
         // The established retries keep their output. Only a failed conform
         // tries the certified original source-boundary partition.
         if !accepted {
@@ -183,6 +185,7 @@ pub(super) fn emit(
                 }
             }
         }
+        output = source_corners::reseat(output, plans, buckets, conformed);
         // Only when the entire established pipeline (ordinary conform,
         // source-boundary partition, and raw-if-cleaner) still leaves open
         // boundary edges — or returns a raw mesh whose physical-scale cleanup
@@ -227,6 +230,8 @@ pub(super) fn emit(
                 }
             }
         }
+    } else {
+        output = source_corners::reseat(output, plans, buckets, false);
     }
     if !ran_prefer_raw && !output.is_empty() {
         if let Some(raw) = raw_input {

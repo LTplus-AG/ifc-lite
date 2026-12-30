@@ -11,6 +11,10 @@
 mod topology;
 #[path = "ring_regions.rs"]
 mod regions;
+#[path = "ring_corner.rs"]
+mod corner;
+pub(super) use corner::crossing_seam_ends;
+use corner::is_crossing_beside_corner;
 #[cfg(test)]
 pub(super) use regions::clean_shapes;
 
@@ -43,10 +47,28 @@ pub(super) fn within_conform_tol(p: nalgebra::Point2<f64>, q: nalgebra::Point2<f
 pub(super) struct Welded {
     pub(super) kept: nalgebra::Point2<f64>,
     pub(super) dropped: nalgebra::Point2<f64>,
-    /// `dropped` came before `kept` in ring order: the last vertex, merged
-    /// onto the first by the closing merge, and whatever had been merged onto
-    /// that last vertex. Otherwise it came after `kept`.
+    /// `dropped` came before `kept` in ring order: a crossing merged onto the
+    /// corner after it, or the last vertex, merged onto the first by the closing
+    /// merge, with whatever had been merged onto that last vertex. Otherwise it
+    /// came after `kept`.
     pub(super) before: bool,
+}
+
+/// How close two consecutive vertices of `ring` must be to merge. `None` for a
+/// ring without a finite, positive extent.
+fn weld_reach(ring: &[nalgebra::Point2<f64>]) -> Option<f64> {
+    let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in ring {
+        minx = minx.min(p.x);
+        miny = miny.min(p.y);
+        maxx = maxx.max(p.x);
+        maxy = maxy.max(p.y);
+    }
+    let extent = (maxx - minx).max(maxy - miny);
+    // extent · 2⁻¹³ rounded DOWN to a power of two, capped at an absolute
+    // 2⁻¹² m so big rings can't swallow mm-scale features ⇒ exact, deterministic.
+    (extent.is_finite() && extent > 0.0)
+        .then(|| (floor_pow2(extent) * RIM_NOISE_OF_SIZE).min(RIM_NOISE_CAP))
 }
 
 /// Merge consecutive near-coincident 2D contour vertices BEFORE the union/earcut.
@@ -75,6 +97,9 @@ pub(super) struct Welded {
 /// non-exact consolidation post-pass; it does NOT touch the exact kernel's
 /// interner/predicates (no float weld in the determinism path).
 ///
+/// The vertex met first is kept, unless it is only a point of the edge that runs
+/// into the other one, and that other one is a real corner (`ring_corner.rs`, #15450).
+///
 /// Also returns each vertex merged away from more than `CONFORM_TOL` off its
 /// kept neighbour, in the order `conform::restore` reads it back.
 pub(super) fn weld_near_coincident_2d_tracked(
@@ -84,27 +109,17 @@ pub(super) fn weld_near_coincident_2d_tracked(
     if n < 4 {
         return (ring.to_vec(), Vec::new());
     }
-    let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for p in ring {
-        minx = minx.min(p.x);
-        miny = miny.min(p.y);
-        maxx = maxx.max(p.x);
-        maxy = maxy.max(p.y);
-    }
-    let extent = (maxx - minx).max(maxy - miny);
-    if !extent.is_finite() || extent <= 0.0 {
+    let Some(eps) = weld_reach(ring) else {
         return (ring.to_vec(), Vec::new());
-    }
-    // extent · 2⁻¹³ rounded DOWN to a power of two, capped at an absolute
-    // 2⁻¹² m so big rings can't swallow mm-scale features ⇒ exact, deterministic.
-    let eps = (floor_pow2(extent) * RIM_NOISE_OF_SIZE).min(RIM_NOISE_CAP);
+    };
     let eps2 = eps * eps;
     // Every merge is recorded, near or far, and `welded[tail..]` is what was
     // merged onto the last vertex of `kept`: the closing merge can still move
     // that onto `first`. The near ones go once every `kept` is final.
     let (mut welded, mut tail): (Vec<Welded>, usize) = (Vec::new(), 0);
     let mut kept: Vec<nalgebra::Point2<f64>> = Vec::with_capacity(n);
-    for &p in ring {
+    let mut points = ring.iter();
+    while let Some(&p) = points.next() {
         let dup = kept.last().is_some_and(|q| {
             let dx = p.x - q.x;
             let dy = p.y - q.y;
@@ -113,8 +128,17 @@ pub(super) fn weld_near_coincident_2d_tracked(
         if !dup {
             kept.push(p);
             tail = welded.len();
-        } else if let Some(&q) = kept.last() {
-            welded.push(Welded { kept: q, dropped: p, before: false });
+        } else if let Some((last, prefix)) = kept.split_last_mut() {
+            let q = *last;
+            let from = *prefix.last().unwrap_or(&ring[n - 1]);
+            if tail == welded.len()
+                && is_crossing_beside_corner(from, q, p, *points.as_slice().first().unwrap_or(&ring[0]), eps)
+            {
+                *last = p;
+                welded.push(Welded { kept: p, dropped: q, before: true });
+            } else {
+                welded.push(Welded { kept: q, dropped: p, before: false });
+            }
         }
     }
     // close-the-loop check: last vs first.
@@ -124,14 +148,23 @@ pub(super) fn weld_near_coincident_2d_tracked(
         let dy = last.y - first.y;
         if dx * dx + dy * dy < eps2 {
             kept.pop();
-            // What was merged onto `last` now sits ahead of `first`. Reversed,
-            // because the restore walks the record backwards and inserts each
-            // one directly before `first`.
-            welded[tail..].reverse();
-            for w in &mut welded[tail..] {
-                *w = Welded { kept: first, before: true, ..*w };
+            let lone = !welded.iter().any(|w| w.kept == first || w.kept == last);
+            if lone && kept.len() > 2
+                && is_crossing_beside_corner(kept[1], first, last, kept[kept.len() - 1], eps)
+            {
+                kept[0] = last;
+                welded.push(Welded { kept: last, dropped: first, before: false });
+            } else {
+                // What was merged onto `last` now sits ahead of `first`. Reversed,
+                // because the restore walks the record backwards and inserts each
+                // one directly before `first`. None of it is `before` yet: nothing
+                // merges onto a corner that took over from a crossing.
+                welded[tail..].reverse();
+                for w in &mut welded[tail..] {
+                    *w = Welded { kept: first, before: true, ..*w };
+                }
+                welded.push(Welded { kept: first, dropped: last, before: true });
             }
-            welded.push(Welded { kept: first, dropped: last, before: true });
         }
     }
     welded.retain(|w| !within_conform_tol(w.dropped, w.kept));

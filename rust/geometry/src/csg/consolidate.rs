@@ -19,6 +19,7 @@ mod preservation;
 mod supported_cells;
 mod source_boundary;
 mod source_boundary_graph;
+mod source_corners;
 mod sub_results;
 
 use super::ClippingProcessor;

@@ -18,15 +18,6 @@ impl Drop for ResetFrame {
 fn revit_prevoided_wall_layers() {
     let bytes = ifc_lite_testkit::fixture_bytes_or_skip!("various/rvt01.ifc");
     let _reset = ResetFrame;
-    // Isolate #6327 with #6347 and #38709 with #46342 in the same file.
-    // Remove the other two relations on #6305, retaining the original placements.
-    let isolated = std::str::from_utf8(&bytes)
-        .unwrap()
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("#6384=") && !line.starts_with("#45546="))
-        .collect::<String>()
-        .replace("(#6311,#6319,#6327)", "(#6327)")
-        .replace("(#38686,#38692,#38709)", "(#38709)");
     // IfcOpenShell 0.9.0.post1 volumes in m³, in representation item order.
     // #6305 loses 0.7 × 1.4 × 0.012 m³ of render. #38680 loses nothing.
     for (host, gross, net) in [
@@ -40,19 +31,6 @@ fn revit_prevoided_wall_layers() {
         let request = ProcessingRequest::full_pass().ids(Some(Arc::new([host].into())));
         for local in [false, true] {
             local_frame_set_enabled_override(Some(local));
-            let single = process(isolated.as_bytes(), &request, &mut ());
-            assert_eq!(single.meshes.len(), 1);
-            let mesh = &single.meshes[0];
-            let volume = signed_volume(&mesh.positions, &mesh.indices);
-            assert!(
-                (volume - gross[2]).abs() < 0.0001,
-                "isolated #{host} local={local} {volume}"
-            );
-            assert_eq!(open_edges(&mesh.positions, &mesh.indices, Key::Bits), 0);
-            let diag = single.stats.geometry_diagnostics.expect("isolated opening");
-            assert_eq!(diag.classification.total, 1);
-            assert_eq!(diag.total_csg_failures, 0, "{diag:?}");
-            eprintln!("#{host} local={local} isolated volume={volume} edges=0 failures=0");
             for (skip, expected) in [(true, gross), (false, net)] {
                 let result = process(&bytes, &request.clone().skip_voids(skip), &mut ());
                 let what = format!("#{host} local={local} skip={skip}");

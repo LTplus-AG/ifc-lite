@@ -28,7 +28,7 @@ import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { toNativeLength } from './anchor.js';
 import { liveEntityType, resolveAuthoringAnchor } from './resolve-relations.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
-import { applyWallJoinToStore, rewriteWall, UnownedWallError, type JoinAnchor, type WallJoinApplyOptions, type WallJoinApplyResult } from './wall-join-apply.js';
+import { applyWallJoinToStore, prepareWallJoin, rewriteWall, type JoinAnchor, type WallJoinApplyOptions, type WallJoinApplyResult } from './wall-join-apply.js';
 import { readWallJoinRels, readWallJoinTarget, type WallJoinRead, type WallJoinRel } from './wall-join-read.js';
 import { computeWallJoin, reshapeWallAxis, type PlanPoint, type WallJoinWall } from './wall-join.js';
 import { assertWallOpeningsFit } from './wall-opening-fit.js';
@@ -94,18 +94,13 @@ function joinWalls(
     : undefined);
   const joinOptions: WallJoinApplyOptions = { ...options, priority, priorities, Name: options.Name ?? first?.name ?? undefined };
   // Refuse before the old relationship is touched.
-  const join = computeWallJoin(a.wall, b.wall, joinOptions);
+  const { join, apply } = prepareWallJoin(editor, ownsRecord
+    ? { ...anchor, sharedType: (id) => liveEntityType(store, id, editor.getMutationView()) } : anchor, a, b, joinOptions);
   assertWallOpeningsFit(store, editor.getMutationView(), a, join.a.wall, anchor.lengthUnitScale ?? 1);
   assertWallOpeningsFit(store, editor.getMutationView(), b, join.b.wall, anchor.lengthUnitScale ?? 1);
-  if (ownsRecord) for (const [wall, { connection }] of [[a, join.a], [b, join.b]] as const) {
-    // The wall a T ends on keeps its body, and its shape too when it has an Axis (`ensureAxis`).
-    const changed = connection !== 'ATPATH' ? [wall.productShapeId, wall.solidId] : wall.axisRepId === null ? [wall.productShapeId] : [];
-    if (!changed.every(ownsRecord)) throw new UnownedWallError(wall.wallId);
-  }
   // A record of a rebuilt room is only in the view: the editor knows no such entity.
   for (const { relId } of existing) if (!editor.removeEntity(relId) && ownsRecord) editor.getMutationView().deleteEntity(relId);
-  const applied = applyWallJoinToStore(editor, ownsRecord
-    ? { ...anchor, sharedType: (id) => liveEntityType(store, id, editor.getMutationView()) } : anchor, a, b, joinOptions);
+  const applied = apply();
   const axes = [a.axisRepId, b.axisRepId];
   if (ownsRecord && store.sharedFile) dropReplacedRoomAxes(store, editor, axes, ownsRecord);
   else dropReplacedSourceAxes(store, editor, axes);

@@ -133,7 +133,9 @@ function follow(room: Room, id: number, ...slots: number[]): number {
 /** The body solid of a new element. */
 function solidOf(room: Room, id: number): number {
   const shape = follow(room, id, 6), view = state().mutationViews.get(room.modelId);
-  const body = (view?.getNewEntity(shape)?.attributes[2] as unknown[]).map((ref) => Number(String(ref).replace('#', '')))
+  const representations = view?.getNewEntity(shape)?.attributes[2];
+  assert.ok(Array.isArray(representations), 'the product shape has a list of representations');
+  const body = representations.map((ref) => Number(String(ref).replace('#', '')))
     .find((ref) => view?.getNewEntity(ref)?.attributes[1] === 'Body');
   assert.ok(body);
   return follow(room, body, 3);
@@ -203,6 +205,37 @@ describe('someone who joined a shared room sees what they add in 3D (#14903)', (
     state().redo(room.modelId);
     await settleRemesh();
     assert.equal(through(), 0);
+  });
+
+  it('cuts both faces when CutDepth equals the wall thickness', async () => {
+    const room = await joinRoom(fileOf('IFC4', 'metre')), wall = await addWall(room);
+    const result = state().addHostedFill(room.modelId, wall, {
+      kind: 'opening', params: { Offset: 2, Sill: 0.5, Width: 1, Height: 1, CutDepth: WALL.Thickness, Name: 'Flush' },
+    });
+    assert.ok('expressId' in result, JSON.stringify(result));
+    await settleRemesh();
+    assert.deepEqual(across(room, wall, -22.07, -23.07, -24.07), [2, 0, 2]);
+    await undo(room);
+    assert.equal(facesAlongX(meshesOf(room, wall), 4.03, -23.07), 2);
+  });
+
+  it('recuts two equal openings whose sills swap in one redraw', async () => {
+    const room = await joinRoom(fileOf('IFC4', 'metre')), wall = await addWall(room);
+    const ids: number[] = [];
+    for (const [Offset, Sill] of [[1, 0.2], [3, 1.5]]) {
+      const result = state().addHostedFill(room.modelId, wall, {
+        kind: 'opening', params: { Offset, Sill, Width: 0.8, Height: 0.6, Name: 'Vent' },
+      });
+      assert.ok('expressId' in result, JSON.stringify(result));
+      ids.push(result.expressId);
+      await settleRemesh();
+    }
+    const holes = () => [3.53, 4.87].flatMap(y => [-22.07, -24.07].map(z => facesAlongX(meshesOf(room, wall), y, z)));
+    assert.deepEqual(holes(), [0, 2, 2, 0]);
+    const first = editHostedFillIn(useViewerStore, room.modelId, ids[0], { Sill: 1.5 });
+    assert.ok(first.ok, JSON.stringify(first));
+    await editDoor(room, ids[1], { Sill: 0.2 });
+    assert.deepEqual(holes(), [2, 0, 0, 2]);
   });
 
   it('a second door leaves the first hole open, and undo closes only its own', async () => {
@@ -375,12 +408,73 @@ describe('someone who joined a shared room sees what they add in 3D (#14903)', (
     // Whether the turn waits to be drawn or not, it is the same for both, and neither got another shape.
     assert.deepEqual(meshesOf(room, room.id(wall)), wallShape);
     assert.deepEqual(meshesOf(room, room.id(door)), doorShape);
-    const turnOf = (guid: string) => state().pendingMeshRotations?.get(toGlobalIdFromModels(state().models, room.modelId, room.id(guid)))?.angle;
-    assert.equal(turnOf(door), turnOf(wall));
-    // About the start of the wall: from there along -X.
-    const later = await comeLater(room, wall, door);
-    assertExtent(onScreen(later, wall), [[6, 10], [3, 5.5], [-21.1, -20.9]]);
-    assertExtent(onScreen(later, door), [[8.55, 9.45], [3, 5.1], [-21.025, -20.975]]);
+    const check = (viewer: Room) => {
+      assertExtent(onScreen(viewer, wall), [[6, 10], [3, 5.5], [-21.1, -20.9]]);
+      assertExtent(onScreen(viewer, door), [[8.55, 9.45], [3, 5.1], [-21.025, -20.975]]);
+    };
+    check(room);
+    check(await comeLater(room, wall, door));
+  });
+
+  for (const drained of [false, true]) {
+    it(`adds and slides a door after a quarter turn, with the turn ${drained ? 'drawn' : 'queued'}`, async () => {
+      const { room, wall, door } = await wallWithDoor();
+      const result = state().rotateEntity(room.modelId, room.id(wall), Math.PI / 2);
+      assert.ok(result.ok, JSON.stringify(result));
+      await settleRemesh();
+      if (drained) {
+        const scene = new Scene();
+        for (const guid of [wall, door]) for (const mesh of meshesOf(room, room.id(guid))) scene.addMeshData(mesh);
+        scene.rotateMeshesForEntities(state().pendingMeshRotations ?? new Map());
+        state().clearPendingMeshRotations();
+      }
+      // Intersect along Z after the turn. The wall used to run along -Z and now runs along -X.
+      const holes = (viewer: Room) => {
+        const acrossZ = onScreen(viewer, wall).map(mesh => ({
+          ...mesh, positions: mesh.positions.map((v, i, xyz) => i % 3 === 2 ? xyz[i - 2] : i % 3 === 0 ? xyz[i + 2] : v),
+        }));
+        return [8.93, 7.93, 6.93].map(x => facesAlongX(acrossZ, 4.03, x));
+      };
+      const added = pathForEntity(room.store(), await addDoor(room, room.id(wall), 3))!.split('/').pop()!;
+      assert.deepEqual(holes(room), [0, 2, 0]);
+      await editDoor(room, room.id(door), { Offset: 2 });
+      const check = (viewer: Room) => {
+        assert.deepEqual(holes(viewer), [2, 0, 0]);
+        assertExtent(onScreen(viewer, door), [[7.55, 8.45], [3, 5.1], [-21.025, -20.975]]);
+        assertExtent(onScreen(viewer, added), [[6.55, 7.45], [3, 5.1], [-21.025, -20.975]]);
+      };
+      check(room);
+      check(await comeLater(room, wall, door, added));
+    });
+  }
+
+  it('places an off-centre door once when a symmetric wall already has a half turn in its records', async () => {
+    const builder = await joinRoom(fileOf('IFC4', 'metre')), id = await addWall(builder);
+    const wall = pathForEntity(builder.store(), id)!.split('/').pop()!;
+    // Centre the rectangular profile on its placement. Rotating by pi can no longer change its bounds.
+    const centre = follow(builder, solidOf(builder, id), 0, 2, 0);
+    recordModellingEdit(useViewerStore, builder.modelId, (_methods, editor) => editor.setPositionalAttribute(centre, 0, [0, 0]));
+    remeshAfterCommit(useViewerStore.getState, builder.modelId, lastBatch(builder), [id], 'shape');
+    await settleRemesh();
+    // Start from a fully hydrated wall. A replacement store can arrive before its geometry.
+    const room = await comeLater(builder, wall);
+    const wallId = room.id(wall), records = room.store().sharedFile!.records;
+    assertExtent(onScreen(room, wall), [[9.9, 10.1], [3, 5.5], [-23, -19]]);
+    // Reproduce an edited RefDirection on an existing record alongside the room's displayed turn.
+    const dir = [5, 1, 2].reduce((from, slot) => Number(String(records.get(from)!.attributes[slot]).slice(1)), wallId);
+    assert.ok(state().collabRotateEntity(room.modelId, wallId, Math.PI));
+    state().mutationViews.get(room.modelId)!.setPositionalAttribute(dir, 0, [-1, 0, 0]);
+    const doorId = await addDoor(room, wallId, 1);
+    const door = pathForEntity(room.store(), doorId)!.split('/').pop()!;
+    assert.equal(room.id(door), doorId);
+    assert.equal(meshesOf(room, doorId).length, 1, 'the local door has a mesh before the next rebuild');
+    const check = (viewer: Room) => {
+      assertExtent(onScreen(viewer, door), DOOR_EXTENT(-20.45, -19.55));
+      assert.equal(facesAlongX(onScreen(viewer, wall), 4.03, -20.07), 0);
+      assert.equal(facesAlongX(onScreen(viewer, wall), 4.03, -22.07), 2);
+    };
+    check(room);
+    check(await comeLater(room, wall, door));
   });
 
   // #14903: a move stays separate from the shared shape. The door and its hole must change together

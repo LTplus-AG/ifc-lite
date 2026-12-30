@@ -25,9 +25,9 @@ export function boundsOf(meshes: readonly MeshData[]): Bounds {
 const near = (a: readonly number[], b: readonly number[], tolerance: number) => a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
 export const sameBounds = (a: Bounds, b: Bounds): boolean => near(a, b, 1e-3);
 
-/** The volume, and its first and second moments along each axis, from the lowest corner. A hole that moved changes them. */
+/** Volume and moments from the lowest corner, integrated over signed tetrahedra. */
 function moments(meshes: readonly MeshData[], from: Bounds): number[] {
-  const sums = [0, 0, 0, 0, 0, 0, 0];
+  const sums = new Array<number>(10).fill(0);
   for (const { positions, indices, origin = [0, 0, 0] } of meshes) for (let i = 0; i + 2 < indices.length; i += 3) {
     const [a, b, c] = [0, 1, 2].map((k) => [0, 1, 2].map((axis) => positions[indices[i + k] * 3 + axis] + origin[axis] - from[axis]));
     const volume = (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
@@ -36,6 +36,9 @@ function moments(meshes: readonly MeshData[], from: Bounds): number[] {
       const p = a[axis], q = b[axis], r = c[axis];
       sums[1 + axis] += volume * (p + q + r) / 4;
       sums[4 + axis] += volume * (p * p + q * q + r * r + p * q + p * r + q * r) / 10;
+      // A diagonal swap preserves all per-axis moments. Include xy, yz and zx as well.
+      const j = (axis + 1) % 3;
+      sums[7 + axis] += volume * ((p + q + r) * (a[j] + b[j] + c[j]) + p * a[j] + q * b[j] + r * c[j]) / 20;
     }
   }
   return sums;

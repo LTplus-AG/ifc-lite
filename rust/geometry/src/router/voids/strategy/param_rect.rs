@@ -123,7 +123,7 @@ impl Execution {
             authored.push((min, max, pen));
         }
 
-        let boxes = padded_boxes(authored, host.half);
+        let boxes = padded_boxes(authored, host.half)?;
         // No-overlap: overlapping cutter boxes can diverge from the union-subtract.
         for a in 0..boxes.len() {
             for b in (a + 1)..boxes.len() {
@@ -164,16 +164,19 @@ impl Execution {
 
 type Bounds = ([f64; 3], [f64; 3]);
 
-/// #14697: adding a margin to both sides of a shared cap makes an artificial
-/// overlap twice as wide as the overlap guard permits. Join matching halves
-/// in the authored frame first, before any f32 conversion or cap extension.
-/// Only a pair spanning the thickness can lose its internal plane.
+/// #14697 / #14843: join stacked boxes with matching in-face footprints in the
+/// authored frame before any f32 conversion or face-cap extension, align any
+/// remaining stepped joints inside the wall so rounding cannot split them across
+/// a grid step, and extend only ends that lie on or outside a wall face so a
+/// recess floor stays at its modelled depth. Defer a through cut paired with
+/// a matching exterior solid at a wall face, or incompatible stepped joints.
 fn padded_boxes(
     mut authored: Vec<([f64; 3], [f64; 3], usize)>,
     half: [f64; 3],
-) -> Vec<Bounds> {
+) -> Option<Vec<Bounds>> {
     let tol = crate::math::tol::OPENING_JOIN_EPS_M;
-    let mut boxes = Vec::with_capacity(authored.len());
+    let face_tol = 0.5 * crate::kernel::mesh_bridge::SNAP_GRID;
+    let mut merged = Vec::with_capacity(authored.len());
     let mut i = 0;
     while i < authored.len() {
         let (mut lo, mut hi, axis) = authored[i];
@@ -182,24 +185,170 @@ fn padded_boxes(
             let (a, b, other) = authored[j];
             let joint = hi[axis].min(b[axis]);
             if axis == other
-                && joint.abs() < half[axis]
                 && (joint - lo[axis].max(a[axis])).abs() <= tol
-                && lo[axis].min(a[axis]) <= -half[axis] + tol
-                && hi[axis].max(b[axis]) >= half[axis] - tol
-                && (0..3).all(|k| k == axis || ((lo[k] - a[k]).abs() <= tol && (hi[k] - b[k]).abs() <= tol))
+                && (0..3).all(|k| {
+                    k == axis || ((lo[k] - a[k]).abs() <= tol && (hi[k] - b[k]).abs() <= tol)
+                })
             {
-                lo = std::array::from_fn(|k| lo[k].min(a[k]));
-                hi = std::array::from_fn(|k| hi[k].max(b[k]));
-                authored.remove(j);
-                break;
+                if joint.abs() < half[axis] {
+                    lo = std::array::from_fn(|k| lo[k].min(a[k]));
+                    hi = std::array::from_fn(|k| hi[k].max(b[k]));
+                    authored.remove(j);
+                    // Re-scan from `i + 1`: the grown span can now touch an earlier
+                    // unmerged slice in a 3+ box stack regardless of input order.
+                    j = i + 1;
+                    continue;
+                }
+                // #14843: AC20 through doors have a matching solid outside the
+                // wall. The old two margins made this face joint defer. With
+                // one margin it sits at the overlap threshold and can switch
+                // the entire wall to a snapped cut. Preserve the later stages.
+                if joint.abs() <= half[axis] + tol
+                    && lo[axis].min(a[axis]) <= -half[axis] + tol
+                    && hi[axis].max(b[axis]) >= half[axis] - tol
+                {
+                    return None;
+                }
             }
             j += 1;
         }
-        let margin = 1.0e-4;
-        lo[axis] -= margin;
-        hi[axis] += margin;
-        boxes.push((lo, hi));
+        merged.push((lo, hi, axis));
         i += 1;
     }
-    boxes
+
+    if !align_touching_planes(&mut merged, half, face_tol, tol) {
+        return None;
+    }
+
+    let margin = 1.0e-4;
+    Some(
+        merged
+            .into_iter()
+            .map(|(mut lo, mut hi, axis)| {
+                if lo[axis] <= -half[axis] + face_tol {
+                    lo[axis] -= margin;
+                }
+                if hi[axis] >= half[axis] - face_tol {
+                    hi[axis] += margin;
+                }
+                (lo, hi)
+            })
+            .collect(),
+    )
+}
+
+/// Align interior meeting planes of stepped boxes stacked along the same
+/// penetration axis within `tol`, so world-centre rounding cannot split a
+/// shared plane across two `SNAP_GRID` steps and leave a thin wall layer.
+///
+/// Contacts are determined solely from the immutable original caps; each
+/// connected contact group snaps to the midpoint of its original cap range,
+/// keeping alignment order-independent and within `tol` of every original cap.
+/// Returns `false` if any contact group cannot share one plane within `tol`,
+/// would collapse/invert a box, or would cross two previously disjoint boxes,
+/// so the caller defers deterministically to the exact kernel.
+fn align_touching_planes(
+    boxes: &mut [([f64; 3], [f64; 3], usize)],
+    half: [f64; 3],
+    face_tol: f64,
+    tol: f64,
+) -> bool {
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+
+    let n = boxes.len();
+    if n < 2 {
+        return true;
+    }
+    let node_count = 2 * n;
+    let mut parent: Vec<usize> = (0..node_count).collect();
+
+    // Build contact edges from immutable original coordinates only.
+    for (a, &(lo_a, hi_a, axis)) in boxes.iter().enumerate() {
+        if hi_a[axis].abs() >= half[axis] - face_tol {
+            continue;
+        }
+        for (b, &(lo_b, hi_b, other)) in boxes.iter().enumerate() {
+            if a == b
+                || axis != other
+                || lo_b[axis].abs() >= half[axis] - face_tol
+                || (hi_a[axis] - lo_b[axis]).abs() > tol
+            {
+                continue;
+            }
+            let in_face_overlap = (0..3).all(|k| {
+                k == axis || (lo_a[k] < hi_b[k] - tol && lo_b[k] < hi_a[k] - tol)
+            });
+            if in_face_overlap {
+                let ra = find(&mut parent, 2 * a + 1);
+                let rb = find(&mut parent, 2 * b);
+                if ra != rb {
+                    parent[rb] = ra;
+                }
+            }
+        }
+    }
+
+    // Aggregate immutable original cap ranges per connected contact group.
+    let mut groups = vec![(f64::INFINITY, f64::NEG_INFINITY, 0usize); node_count];
+    let mut roots = vec![0usize; node_count];
+    for (i, &(lo, hi, axis)) in boxes.iter().enumerate() {
+        for (node, coord) in [(2 * i, lo[axis]), (2 * i + 1, hi[axis])] {
+            let root = find(&mut parent, node);
+            roots[node] = root;
+            let group = &mut groups[root];
+            group.0 = group.0.min(coord);
+            group.1 = group.1.max(coord);
+            group.2 += 1;
+        }
+    }
+
+    // Validate every connected group before mutating any box.
+    let mut planes = vec![None; node_count];
+    for (plane_slot, &(min_c, max_c, count)) in planes.iter_mut().zip(&groups) {
+        if count < 2 {
+            continue;
+        }
+        let plane = 0.5 * (min_c + max_c);
+        if (plane - min_c).abs() > tol || (max_c - plane).abs() > tol {
+            return false;
+        }
+        *plane_slot = Some(plane);
+    }
+
+    let aligned = |node: usize, orig: f64| planes[roots[node]].unwrap_or(orig);
+    for (a, &(lo_a, hi_a, axis)) in boxes.iter().enumerate() {
+        let new_lo_a = aligned(2 * a, lo_a[axis]);
+        let new_hi_a = aligned(2 * a + 1, hi_a[axis]);
+        if new_lo_a >= new_hi_a {
+            return false;
+        }
+        for (b, &(lo_b, hi_b, other)) in boxes.iter().enumerate() {
+            if a == b || axis != other || hi_a[axis] > lo_b[axis] {
+                continue;
+            }
+            let in_face_overlap = (0..3).all(|k| {
+                k == axis || (lo_a[k] < hi_b[k] - tol && lo_b[k] < hi_a[k] - tol)
+            });
+            if in_face_overlap && new_hi_a > aligned(2 * b, lo_b[axis]) {
+                return false;
+            }
+        }
+    }
+
+    for (i, entry) in boxes.iter_mut().enumerate() {
+        let axis = entry.2;
+        if let Some(plane) = planes[roots[2 * i]] {
+            entry.0[axis] = plane;
+        }
+        if let Some(plane) = planes[roots[2 * i + 1]] {
+            entry.1[axis] = plane;
+        }
+    }
+    true
 }

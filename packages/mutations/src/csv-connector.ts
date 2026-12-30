@@ -150,11 +150,11 @@ export class CsvConnector {
    */
   private applyMatches(matches: MatchResult[], mapping: DataMapping, warnings: string[] | undefined, applied: Mutation[]): void {
     checkMutationGuard(this.canEdit);
+    const needsClass = mapping.propertyMappings.some((m) => m.targetPset.includes('{Class}'));
     for (const match of matches) {
       if (match.matchedEntityIds.length === 0) continue;
-
       for (const entityId of match.matchedEntityIds) {
-        const ifcClass = effectiveClass(this.entities, this.mutationView, entityId);
+        const ifcClass = needsClass ? effectiveClass(this.entities, this.mutationView, entityId) : undefined;
         for (const propMapping of mapping.propertyMappings) {
           const rawValue = match.row[propMapping.sourceColumn];
           if (rawValue === undefined || rawValue === '') continue;

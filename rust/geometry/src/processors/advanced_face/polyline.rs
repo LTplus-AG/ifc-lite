@@ -30,7 +30,7 @@ pub(super) fn try_sample_curve_polyline(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
 ) -> Result<Vec<Point3<f64>>, Refused> {
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = rustc_hash::FxHashSet::default();
     sample_curve_polyline_guarded(curve, decoder, quality, 0, &mut visited)
 }
 
@@ -68,7 +68,7 @@ fn sample_curve_polyline_guarded(
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
     depth: u32,
-    visited: &mut std::collections::HashSet<u32>,
+    visited: &mut rustc_hash::FxHashSet<u32>,
 ) -> Result<Vec<Point3<f64>>, Refused> {
     if depth >= MAX_BASIS_CURVE_DEPTH || !visited.insert(curve.id) {
         return Ok(Vec::new());

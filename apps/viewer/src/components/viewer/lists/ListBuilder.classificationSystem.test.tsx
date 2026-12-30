@@ -14,12 +14,11 @@ import '@/test/setup-dom.js';
 
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { IfcTypeEnum } from '@ifc-lite/data';
 import { Rule, type ListConditionRule } from '@ifc-lite/rules';
 import { executeList, listConditionMatcher, type ListDefinition } from '@ifc-lite/lists';
-import { render, cleanup, click } from '@/test/render.js';
+import { render, cleanup, click, press } from '@/test/render.js';
 import { createListDataProvider } from '@/lib/lists/adapter';
 import { ListBuilder } from './ListBuilder.js';
 
@@ -61,11 +60,13 @@ function scopeChip(root: ParentNode, label: string, count: number): HTMLButtonEl
   return btn;
 }
 
-function chooseOption(select: HTMLSelectElement, value: string): void {
-  act(() => {
-    select.value = value;
-    select.dispatchEvent(new window.Event('change', { bubbles: true }));
-  });
+function chooseOption(picker: HTMLElement, label: string): void {
+  press(picker, 'ArrowDown');
+  const options = [...document.body.querySelectorAll('[role="option"]')];
+  assert.deepEqual(options.map(option => option.textContent?.trim()), ['All systems', 'eBKP-H', 'Uniclass 2015']);
+  const option = options.find(item => item.textContent?.trim() === label);
+  assert.ok(option);
+  press(option, 'Enter');
 }
 
 const cellsByName = (definition: ListDefinition, provider: ReturnType<typeof createListDataProvider>) =>
@@ -112,10 +113,9 @@ describe('Lists classification system (#14403)', () => {
     const ui = render(<ListBuilder providers={[provider]} stores={[store]} initial={initial}
       onSave={(def) => { saves.push(def); }} onCancel={() => {}} onExecute={() => {}} />);
 
-    const picker = ui.querySelector<HTMLSelectElement>('select[aria-label="Classification system"]');
+    const picker = ui.querySelector<HTMLElement>('[role="combobox"][aria-label="Classification system"]');
     assert.ok(picker, 'a classification rule shows the system picker');
-    assert.equal(picker.value, '');
-    assert.deepEqual(Array.from(picker.options, (o) => o.textContent), ['All systems', 'eBKP-H', 'Uniclass 2015']);
+    assert.equal(picker.textContent?.trim(), 'All systems');
 
     // Saved untouched: the rule stays the every-system rule it was.
     click(exactButton(ui, 'Save'));
@@ -130,7 +130,7 @@ describe('Lists classification system (#14403)', () => {
     assert.equal(limited.psetName, 'Uniclass 2015');
     assert.deepEqual([10, 20, 30].filter((id) => matches(id, limited)), [10]);
 
-    chooseOption(picker, '');
+    chooseOption(picker, 'All systems');
     click(exactButton(ui, 'Save'));
     assert.equal('psetName' in saves[2].groups[0].rules[0], false, 'back to All systems drops the system');
   });

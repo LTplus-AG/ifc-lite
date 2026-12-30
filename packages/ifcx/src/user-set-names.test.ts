@@ -80,3 +80,62 @@ describe('IfcxWriter: names with "::" (#15572)', () => {
     assert.deepStrictEqual(quantities.map(({ name, value }) => [name, value]).sort(), [['B::Width', 2], ['Width', 1]]);
   });
 });
+
+describe('IFCX re-export of parsed property sets (#15572)', () => {
+  const input = JSON.stringify({
+    header: { id: 'r', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' },
+    imports: [], schemas: {},
+    data: [{ path: WALL, attributes: {
+      'bsi::ifc::class': { code: 'IfcWall', uri: '' },
+      'bsi::ifc::prop::Name': 'East',
+      'bsi::ifc::prop::Description': 'Original',
+      'user::User Fidelity::Name': 'Separate property',
+      'user::::A%3A%3AB::C': 'Escaped',
+      'user::Fidelity::Mark': 'old',
+    } }],
+  });
+  it('keeps authored namespaces through three writes, edits and an attribute clear', async () => {
+    let content = input;
+    for (let pass = 0; pass < 3; pass++) {
+      const model = await parseIfcx(new TextEncoder().encode(content).buffer);
+      const id = model.pathToId.get(WALL)!;
+      const view = new MutablePropertyView(model.properties, 'r');
+      if (!pass) {
+        view.setAttribute(id, 'Name', 'West');
+        view.setAttribute(id, 'Description', '$');
+        view.setProperty(id, 'User Fidelity', 'Mark', 'new', PropertyValueType.Label);
+        view.setProperty(id, 'User Fidelity', 'Extra', 'added', PropertyValueType.Label);
+      }
+      content = new IfcxWriter({ ...model, properties: pass === 1 ? undefined : model.properties, mutationView: pass === 2 ? undefined : view }).export().content;
+      const { ['bsi::ifc::class']: classification, ...attrs } = JSON.parse(content).data[0].attributes;
+      assert.equal(classification.code, 'IfcWall');
+      assert.deepStrictEqual(attrs, {
+        'bsi::ifc::prop::Name': 'West',
+        'user::User Fidelity::Name': 'Separate property',
+        'user::::A%3A%3AB::C': 'Escaped',
+        'user::Fidelity::Mark': 'new',
+        'user::Fidelity::Extra': 'added',
+      });
+    }
+  });
+
+  it('keeps colliding literal and projected sets distinct across saves (#15859)', async () => {
+    const model = await parseIfcx(new TextEncoder().encode(input).buffer);
+    const id = model.pathToId.get(WALL)!;
+    const view = new MutablePropertyView(model.properties, 'r');
+    view.setProperty(id, 'Fidelity', 'Mark', 'literal', PropertyValueType.Label);
+    let content = new IfcxWriter({ ...model, mutationView: view }).export().content;
+    for (let pass = 0; pass < 2; pass++) {
+      const attrs = JSON.parse(content).data[0].attributes;
+      assert.equal(attrs['user::Fidelity::Mark'], 'literal');
+      assert.equal(attrs['user::User Fidelity::Mark'], 'old');
+      assert.equal(attrs['user::User User Fidelity::Name'], 'Separate property');
+      if (!pass) content = new IfcxWriter(await parseIfcx(new TextEncoder().encode(content).buffer)).export().content;
+    }
+  });
+
+  it('does not reinterpret display-like names on a STEP table', () => {
+    assert.deepStrictEqual(write([['User Fidelity', 'Name', 'literal'], ['IFC Properties', 'Name', 'stored']], false).keys,
+      ['user::User Fidelity::Name', 'user::IFC Properties::Name']);
+  });
+});

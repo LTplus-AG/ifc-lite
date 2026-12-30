@@ -11,17 +11,21 @@ export function effectiveTreeEntityName(
   store: IfcDataStore,
   view: MutablePropertyView | null | undefined,
   expressId: number,
-  fallback = `#${expressId}`,
+  fallback?: string,
 ): string {
-  const created = view?.getNewEntity(expressId);
-  const editedName = view?.getAttributeMutationsForEntity(expressId)
+  if (!view) {
+    const parsed = store.entities.getName(expressId);
+    return parsed.length > 0 ? parsed : (fallback ?? `#${expressId}`);
+  }
+  const created = view.getNewEntity(expressId);
+  const editedName = view.getAttributeMutationsForEntity(expressId)
     .find((mutation) => mutation.name === 'Name')?.value;
-  const positionalName = view?.getPositionalMutationsForEntity(expressId)?.get(2);
+  const positionalName = view.getPositionalMutationsForEntity(expressId)?.get(2);
   const raw = positionalName !== undefined ? positionalName
     : editedName !== undefined ? editedName : created?.attributes[2];
   // Parsed names are already decoded. Only a bare overlay token clears Name.
-  if (raw === '$') return fallback;
+  if (raw === '$') return fallback ?? `#${expressId}`;
   const effectiveName = raw === undefined && !created ? store.entities.getName(expressId) : authoredText(raw);
   return typeof effectiveName === 'string' && effectiveName.length > 0
-    ? effectiveName : fallback;
+    ? effectiveName : (fallback ?? `#${expressId}`);
 }

@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
-import { loadDemoProjectVia } from '@/lib/tours/demo-kit';
+import { loadDemoProjectViaLazy } from '@/lib/tours/tour-meta';
 import { useViewerStore } from '@/store';
 import type { WebGPUStatus } from '@/hooks/useWebGPU';
 import { useHasLoadedModel } from '@/lib/model-load-history';
@@ -84,7 +84,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
     trackUiEvent('onboarding_surface', { surface: 'welcome_card', action: 'load_sample' });
     setDemoLoading(true);
     try {
-      await loadDemoProjectVia(loadFile);
+      await loadDemoProjectViaLazy(loadFile);
     } catch (err) {
       if (err instanceof OpenModelsKept) return;
       console.error('[welcome] demo project failed to load', err);

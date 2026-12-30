@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { CompactSelect } from '@/components/ui/select';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { activeFace, equivalent, yieldAc } from '@/lib/solar-analysis/metrics';
 import { evaluateLayout, optimise } from '@/lib/solar-analysis/engine';
@@ -221,24 +222,22 @@ export function PanelEditor({ study }: { study: Study }) {
 
       <div className="space-y-2 border-t pt-2">
         {facePanels.length > 0 && (
-          <select
+          <CompactSelect
             aria-label={t('solarAnalysis.panels')}
-            className="h-7 w-full rounded-md border bg-background px-2"
-            value={selected ? facePanels.indexOf(selected) : ''}
+            value={selected ? facePanels.indexOf(selected) : -1}
             disabled={!canEdit || !!moving}
-            onChange={event => {
-              const index = event.target.value;
-              setSelection(index === '' ? undefined : facePanels[Number(index)]);
+            onValueChange={index => {
+              setSelection(index < 0 ? undefined : facePanels[index]);
               patch({ cell: null });
             }}
-          >
-            <option value="">{t('solarAnalysis.panels')}</option>
-            {facePanels.map((panel, index) => (
-              <option key={index} value={index}>
-                {format.format(index + 1)} · ({format.format(panel.x)}, {format.format(panel.y)}) {t('solarAnalysis.metreUnit')} · {format.format(panel.energy)} {t('solarAnalysis.acUnit')}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: -1, label: t('solarAnalysis.panels') },
+              ...facePanels.map((panel, index) => ({
+                value: index,
+                label: `${format.format(index + 1)} · (${format.format(panel.x)}, ${format.format(panel.y)}) ${t('solarAnalysis.metreUnit')} · ${format.format(panel.energy)} ${t('solarAnalysis.acUnit')}`,
+              })),
+            ]}
+          />
         )}
         <div className="flex flex-wrap gap-1.5">
           <Button size="sm" variant="outline" disabled={!canPlace || !!moving || study.placements.length >= study.spec.count}

@@ -20,14 +20,13 @@ use super::{
 };
 use crate::csg::ClippingProcessor;
 use rustc_hash::FxHashSet;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Input-only plane bucketing shared across every recursive switch pass on the
 /// same mesh so `buckets::build` and rounding-split merging run once, not 6×.
 pub(super) struct SharedGeometry {
     pub(super) buckets: Buckets,
-    pub(super) merged_bucket_keys: HashSet<BucketKey>,
+    pub(super) merged_bucket_keys: FxHashSet<BucketKey>,
 }
 
 struct SharedState {
@@ -65,6 +64,7 @@ pub(super) fn clone_plan(plan: &PlanBucket) -> PlanBucket {
                 holes_welded: r.holes_welded.clone(),
                 changed: false,
                 cached: r.cached.clone(),
+                cached_conformed: None,
             })
             .collect(),
         retry: plan.retry.clone(),
@@ -84,6 +84,8 @@ pub(super) struct SubResults {
     shared: Option<SharedState>,
     /// The needles every consolidation of this input left out of a torn result.
     pub(super) dropped: Vec<Needle>,
+    /// The last result came from the #14833 retry, which moves corners.
+    pub(super) retried: bool,
 }
 
 impl ClippingProcessor {

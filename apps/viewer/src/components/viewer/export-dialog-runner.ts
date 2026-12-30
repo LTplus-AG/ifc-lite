@@ -335,7 +335,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       const losses = unrepresentedPsetsNote(skippedCount) + lostPropertyCollisionsNote(propertyCollisions) + roundedIntegersNote(roundedIntegers);
       const ifcxMsg = t('notices.export.ifcx', { nodes, meshes, properties }) + losses;
       exportedFormat = 'ifcx';
-      const notes = [...(scheduleLeftOut ? [t(scheduleLeftOut)] : []), ...ifcxElementNotes(result.stats, changesOnly)];
+      const notes = [...(scheduleLeftOut ? [t(scheduleLeftOut)] : []), ...ifcxElementNotes(result.stats, changesOnly), ...(result.stats.warnings ?? [])];
       if (notes.length) return stepExportResult(ifcxMsg, notes, t);
       toast[losses ? 'info' : 'success'](ifcxMsg); // #5201, #5376: not a plain success
       return { success: true, message: ifcxMsg };

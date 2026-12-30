@@ -10,6 +10,7 @@
  */
 
 export { propertyValueTypeFor } from './property-type';
+import { EXPLICIT_PROPERTY_SOURCE } from './property-type';
 export { attachRemoteApply } from './remote-apply';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -91,6 +92,7 @@ export function mirrorProperty(
   valueType: PropertyValueType,
   dataType?: string,
   unit?: string,
+  explicit?: boolean,
 ): boolean {
   const path = pathForEntity(store, entityId);
   if (!path || !api.hasEntity(session.doc, path)) return false;
@@ -103,7 +105,7 @@ export function mirrorProperty(
       type,
       value: scalar,
       ...(normalizedUnit !== undefined ? { unit: normalizedUnit } : {}),
-      source: 'manual',
+      source: explicit ? EXPLICIT_PROPERTY_SOURCE : 'manual',
     });
   });
   return true;
@@ -237,7 +239,7 @@ export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
   /** Read the same overlay that receives the inbound writes. */
   viewForModel?(modelId: string): MutablePropertyView | null;
   /** Apply a remote property write to the local view (no undo tracking). */
-  onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string, unit?: string): void;
+  onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string, unit?: string, explicit?: boolean): void;
   /** Apply a remote property deletion. */
   onPropertyDelete(modelId: string, entityId: number, pset: string, prop: string): void;
   /** Apply a remote attribute write. `previous` is set on Yjs `update` events (absent on `add`). */

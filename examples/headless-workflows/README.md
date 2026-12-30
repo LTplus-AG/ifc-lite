@@ -25,15 +25,25 @@ Extraction returns five doors. The example IDS checks their `Name` attributes; i
 
 The validation script exits 0 when evaluated specifications pass, 1 when a specification fails, and 2 when no entities were evaluated. The full native report remains on stdout. Incomplete or unknown record coverage is refused before the model-wide recipes run.
 
-Start the local service:
+Start the local service from the repository root and leave it running.
 
 ```bash
 node examples/headless-workflows/dist/server.mjs
-curl -f -H 'Content-Type: application/octet-stream' --data-binary @tests/models/ara3d/AC20-FZK-Haus.ifc http://127.0.0.1:3001/doors
-curl -f http://127.0.0.1:3001/health
 ```
 
-`POST /doors` accepts IFC bytes and returns the door rows. Requests are bounded to 16 MiB, two active requests, and 30 seconds; excess capacity returns 503 and oversized inputs return 413. A disconnected or timed-out request terminates its owned Node worker, so parsing can be stopped even during synchronous work. `/health` reports active requests and workers. `PORT=0` selects an available port and the process prints its actual loopback URL.
+In another terminal at the repository root, check the idle service and then
+send the fixture. If port 3001 is busy, start the service with `PORT=0` in a
+POSIX shell and substitute the printed URL below.
+
+```bash
+curl -f http://127.0.0.1:3001/health
+curl -f -H 'Content-Type: application/octet-stream' --data-binary @tests/models/ara3d/AC20-FZK-Haus.ifc http://127.0.0.1:3001/doors
+```
+
+Expect `{"activeRequests":0,"activeWorkers":0}` before the upload and five
+door rows for this fixture. Stop the service with Ctrl+C.
+
+`POST /doors` accepts IFC bytes and returns the door rows. Requests are bounded to 16 MiB, two active requests, and 30 seconds; excess capacity returns 503 and oversized inputs return 413. A disconnected or timed-out request terminates its owned Node worker, so parsing can be stopped even during synchronous work. `/health` reports active requests and workers.
 
 Compile before running: the service starts the compiled `worker.mjs` beside it. For server-side native geometry and shared processing caches, use the [Rust server](../../docs/guide/server.md). The [developer guide](../../docs/guide/developer-workflows.md) explains package choices, identity, units, completeness, and lifecycle.
 

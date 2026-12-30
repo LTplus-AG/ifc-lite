@@ -615,7 +615,7 @@ pub enum Error {
     #[error("Entity #{0} is malformed geometry input; refused")]
     MalformedRecord(u32),
 
-    #[error("Length unit factor #{factor} is not a positive finite number; geometry refused")]
+    #[error("Length unit factor #{factor} gives no positive finite size in metres; geometry refused")]
     UnusableUnitFactor { factor: u32, overflowed: bool },
 }
 

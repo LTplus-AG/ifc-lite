@@ -400,7 +400,7 @@ describe('decodeGeometryChunk length verification', () => {
   // short of the chunk's end. Only this guard — not the uncompressedLength
   // check above — can catch that.
   it('throws when a mesh record under-consumes the declared chunk length (meshCount and uncompressedLength are both truthful)', async () => {
-    const meshes = [mesh(1, [0, 0, 0])];
+    const meshes = [{ ...mesh(1, [0, 0, 0]), normals: new Float32Array(9) }];
     const section = await buildGeometrySectionV13(meshes, coordInfo(), { compress: false });
     const open = openGeometryChunksV13(section, 0, FORMAT_VERSION);
     const realInfo = open.chunks[0];

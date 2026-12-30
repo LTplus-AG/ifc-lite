@@ -1,13 +1,5 @@
 # @ifc-lite/georef-check
 
-## 0.5.2
-
-### Patch Changes
-
-- [#15481](https://github.com/LTplus-AG/ifc-lite/pull/15481) [`9d1e78b`](https://github.com/LTplus-AG/ifc-lite/commit/9d1e78b935bf890cdc3c4f69b82344606a713108) Thanks [@louistrue](https://github.com/louistrue)! - Report the smaller angular difference for TrueNorth.
-- Updated dependencies [[`a632a9c`](https://github.com/LTplus-AG/ifc-lite/commit/a632a9c6381f6b17608bdabc8d62097536358d36), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`cca758b`](https://github.com/LTplus-AG/ifc-lite/commit/cca758bde94a9b0e8af5ad3c88f78cd57b6096de), [`30a448c`](https://github.com/LTplus-AG/ifc-lite/commit/30a448cde28307b219a36c465cbc6be6efb4ff17), [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`944f264`](https://github.com/LTplus-AG/ifc-lite/commit/944f2648d8e81004197daebf0c0793d83f420ecc)]:
-  - @ifc-lite/parser@11.9.0
-
 ## 0.5.1
 
 ### Patch Changes

@@ -4,14 +4,15 @@
 
 import { sourceWatermark } from '../../utils/source-watermark.js';
 import { buildIfcxDataStore, createSyntheticDataStore, type IfcDataStore, type PointCloudExtraction } from '@ifc-lite/parser';
-import type { IfcxParseOptions, IfcxParseResult } from '@ifc-lite/ifcx';
+import type { IfcxParseResult } from '@ifc-lite/ifcx';
 import { type GeometryResult, type MeshData, type PointCloudAsset } from '@ifc-lite/geometry';
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { parseGLB, parseGLBToMeshData, parseGLBImageResources } from '@ifc-lite/cache';
 import type { SchemaVersion } from '../../store/types.js';
+import type { IfcxDataStore } from './federatedIfcxComposition.js';
 import type { ContainerVisibilityPlan } from '../../lib/container-visibility.js';
 import { calculateMeshBounds, createCoordinateInfo, expandBoundsForPointClouds, normalizeColor, updateBoundsFromPositions } from '../../utils/localParsingUtils.js';
-import { withIfcxParamEvaluation } from './ifcxParamEvaluation.js';
+import { withIfcxParamEvaluation, type ParamOptions } from './ifcxParamEvaluation.js';
 import { loadPhase, type LoadPhaseKey } from '@/lib/file-opening-text';
 
 export { buildIfcxDataStore };
@@ -139,7 +140,7 @@ export async function parseIfcxViewerModel(
   // Dynamic: the IFCX parser carries the generated imported-geometry kernel
   // (~600 KB). Importing it on demand keeps it out of the eager startup chunks.
   const { parseIfcx } = await import('@ifc-lite/ifcx');
-  const parse = (param?: Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic'>) =>
+  const parse = (param?: ParamOptions) =>
     parseIfcx(buffer, { ...param, knownIds: opts?.knownIds, onProgress: ifcxLoadProgress(onProgress) });
   const ifcxResult = opts?.paramEvaluation === false
     ? await parse()
@@ -201,6 +202,7 @@ export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuff
   }
   expandBoundsForPointClouds(bounds, pointClouds);
   const dataStore = buildIfcxDataStore(ifcxResult, buffer);
+  if (ifcxResult.parametric) Object.assign(dataStore, { parametric: ifcxResult.parametric } satisfies Partial<IfcxDataStore>);
   // Only the small, development-only pilot needs a retained path map on single-file loads.
   if (import.meta.env?.DEV && buffer.byteLength <= 262144 && ifcxResult.pathToId?.size <= 16) {
     Object.assign(dataStore, { productPaths: ifcxResult.pathToId });

@@ -238,7 +238,7 @@ async function decodeGrid(grid: ElevationWindowGrid, bounds: [number, number, nu
     const index = row * grid.width + col;
     const point = operation.transform([grid.origin[0] + col * grid.spacing[0], grid.origin[1] + row * grid.spacing[1], grid.nodata[index] ? 0 : grid.elevations[index]]);
     if (!point || point.length !== 3) throw new Error('Elevation coordinate lies outside the admitted transform');
-    positions.push([...point]); valid.push(grid.nodata[index] === 0);
+    positions.push(point); valid.push(grid.nodata[index] === 0);
   }
   const encoded = new TextEncoder().encode(JSON.stringify({ width: grid.width, height: grid.height, positions, valid,
     metadata: { format: 'HeightGrid', referenceSystem: target, sourceKind: grid.source.kind } }));

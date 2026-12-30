@@ -269,7 +269,7 @@ fn enumeration_unit_ref(base: &BaseSets<'_, '_>, o: &Overlay, reference: Option<
     matches!(kind, Some(MeasureUnit::Typed { .. } | MeasureUnit::Monetary)).then_some(id)
 }
 
-fn source_pset_description(pass: &Pass<'_, '_>, set_id: u32) -> Option<String> {
+pub(super) fn source_pset_description(pass: &Pass<'_, '_>, set_id: u32) -> Option<String> {
     let line = current_line(pass, set_id).ok()??;
     let (_, slots) = read_slots(&line)?;
     Some(slots.get(slot::IfcPropertySet::DESCRIPTION.index()).cloned().unwrap_or_else(|| "$".to_string()))
@@ -284,7 +284,8 @@ pub(crate) fn collect_pset_descriptions(
 ) -> HashMap<String, String> {
     let mut seen: HashMap<&str, (u32, Option<String>)> = HashMap::new();
     for (name, set_id, _) in offers {
-        if !regenerated.contains(name) || super::cow::is_deleted_self_set(pass, entity, name) {
+        // A set made anew after a deletion of the name takes none of the deleted ones.
+        if super::cow::is_deleted_self_set(pass, entity, name) || !regenerated.contains(name) {
             continue;
         }
         match seen.get_mut(name.as_str()) {

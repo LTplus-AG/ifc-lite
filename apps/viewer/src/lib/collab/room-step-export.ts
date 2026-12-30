@@ -9,6 +9,7 @@ import type { IfcAttributeValue, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { entityForPath, pathForEntity, registerEntityMaps, registeredPaths } from './entity-paths';
 import { createRemoteOverlayEntity } from './remote-entity-create';
+import { sourcePropertyEdit } from './property-type';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities, type RoomQuantityGroup } from './room-export-quantities';
 import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
@@ -57,9 +58,18 @@ function sourceList(value: IfcAttributeValue | undefined, ids: ReadonlyMap<numbe
   return typeof value === 'string' ? `(${mapped.join(',')})` : mapped;
 }
 
-function sourceEdit(mutation: Mutation, file: IfcDataStore, ids: ReadonlyMap<number, number>, view?: MutablePropertyView): Mutation {
+function sourceEdit(
+  mutation: Mutation,
+  file: IfcDataStore,
+  ids: ReadonlyMap<number, number>,
+  view?: MutablePropertyView,
+  structuredPsets?: ReadonlyMap<number, Readonly<Record<string, Record<string, { type?: string; unit?: string; source?: string }>>>>,
+): Mutation {
   const entityId = ids.get(mutation.entityId)!;
-  const edit = { ...mutation, entityId };
+  const roomEntry = mutation.psetName && mutation.propName
+    ? structuredPsets?.get(entityId)?.[mutation.psetName]?.[mutation.propName]
+    : undefined;
+  const edit = sourcePropertyEdit({ ...mutation, entityId }, file, view, roomEntry);
   if (mutation.type !== 'UPDATE_ATTRIBUTE' && mutation.type !== 'UPDATE_POSITIONAL_ATTRIBUTE') return edit;
   const type = view?.getEntityTypeMutation(mutation.entityId)?.newType ?? file.entities.getTypeName(entityId);
   const name = mutation.attributeName ?? '';
@@ -179,6 +189,8 @@ function snapshotView(
       } else {
         const text = authoredText(value);
         if (typeof text !== 'string' || text === originalValue) continue;
+        // The table may lack a value that the record has, such as the ObjectType of a roof plane (#14903). That is no edit.
+        if (!originalValue && index >= 0 && text === portable.dataStore.getEntity(sourceId)?.attributes[index]) continue;
         // Keep ordinary strings on the named path; use positional only when a typed literal marker is required.
         const slotValue = index >= 0 ? roomSlotAttributeValue(portable.dataStore, type, index, text, true) : text;
         if (index >= 0 && typeof slotValue !== 'string') {
@@ -313,8 +325,9 @@ export function roomStepExportSource(
     view, quantities, attributeOmissions, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
   } = snapshot;
   const { mutations, clearAfterReplay } = filterReplayedPropertyMutations({
+    propertyUnits: snapshot.propertyUnits,
     rawEdits: quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId),
-    sourceEdit: mutation => sourceEdit(mutation, portable.dataStore, sourceIdByRoomId, roomView),
+    sourceEdit: mutation => sourceEdit(mutation, portable.dataStore, sourceIdByRoomId, roomView, portable.structuredPsets),
     sourceIdByRoomId,
     modelId,
     roomView,

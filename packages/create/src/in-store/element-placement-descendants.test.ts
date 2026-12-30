@@ -112,6 +112,72 @@ function placeUnderAssembly(s: Awaited<ReturnType<typeof setup>>, children: read
   return assembly;
 }
 
+for (const command of ['Move', 'Rotate', 'Align'] as const) {
+  it(`${command} carries an assembly's wall, cut, door and nested fitting once (#14992)`, async () => {
+    const s = await setup(), wall = s.wall([2, 0, 0], [6, 0, 0]);
+    const door = addHostedDoorToStore(s.editor, resolveHostAnchor(s.store, wall, s.view), { Offset: 2, Width: 0.9, Height: 2.1 });
+    const { item: fitting } = s.furniture(door.placementId);
+    const assembly = placeUnderAssembly(s, [wall]);
+    const children = [wall, door.opening.openingId, door.fillingId, fitting];
+    const localPoints = () => children.map(id => [...s.placement(id).coordinates]);
+    const before = localPoints();
+    const { item: reference } = s.furniture(s.anchor.storeyPlacementId);
+    const result = command === 'Align'
+      ? alignElementsInStore(s, { reference, targets: [assembly], mode: 'left' }, new Map([[assembly, box(0)], [reference, box(1)]]))
+      : transformElementsInStore({ ...s, selected: [assembly], op: command === 'Rotate' ? operations[1] : move });
+    expect(localPoints()).toEqual(before);
+    const moved = readElementTransformPlacement(s, wall, s.storeyId);
+    if ('reason' in moved) throw new Error(moved.reason);
+    expect(moved.origin[0]).toBeCloseTo(command === 'Rotate' ? 0 : 3);
+    expect(moved.origin[1]).toBeCloseTo(command === 'Rotate' ? 2 : 0);
+    expect(new Set(result.remesh)).toEqual(new Set([assembly, ...children]));
+  });
+}
+
+it('Align cannot send a wall and the filling on another assembly in different directions (#14992)', async () => {
+  const s = await setup(), wall = s.wall([2, 0, 0], [6, 0, 0]);
+  const door = addHostedDoorToStore(s.editor, resolveHostAnchor(s.store, wall, s.view), { Offset: 2, Width: 0.9, Height: 2.1 });
+  const first = placeUnderAssembly(s, [wall]), second = placeUnderAssembly(s, [door.fillingId]);
+  const { item: reference } = s.furniture(s.anchor.storeyPlacementId);
+  const before = s.snapshot();
+  const boxes = new Map([[first, box(0)], [second, box(2)], [reference, box(1)]]);
+  expect(() => alignElementsInStore(s, { reference, targets: [first, second], mode: 'left' }, boxes))
+    .toThrow('Hosted Align targets require incompatible translations');
+  expect(s.snapshot()).toEqual(before);
+});
+
+async function assemblyAndStoreyDoor() {
+  const s = await setup(), wall = s.wall([2, 0, 0], [6, 0, 0]);
+  const door = addHostedDoorToStore(s.editor, resolveHostAnchor(s.store, wall, s.view), { Offset: 2, Width: 0.9, Height: 2.1 });
+  const assembly = placeUnderAssembly(s, [wall]);
+  s.editor.setPositionalAttribute(door.placementId, 0, `#${s.anchor.storeyPlacementId}`);
+  const { item: reference } = s.furniture(s.anchor.storeyPlacementId);
+  const align = (doorX: number) => alignElementsInStore(s, { reference, targets: [assembly, door.fillingId], mode: 'left' },
+    new Map([[assembly, box(0)], [door.fillingId, box(doorX)], [reference, box(1)]]));
+  return { s, align, reference, moved: [assembly, wall, door.opening.openingId, door.fillingId] };
+}
+
+it('Align refuses opposite shifts for a carried opening and its storey-placed door before writing (#14992)', async () => {
+  const { s, align } = await assemblyAndStoreyDoor();
+  const before = s.snapshot();
+  expect(() => align(2)).toThrow('Hosted Align targets require incompatible translations');
+  expect(s.snapshot()).toEqual(before);
+});
+
+it('Align moves a carried opening and its storey-placed door once for matching shifts (#14992)', async () => {
+  const { s, align, reference, moved } = await assemblyAndStoreyDoor();
+  const x = (id: number) => {
+    const placement = readElementTransformPlacement(s, id, s.storeyId);
+    if ('reason' in placement) throw new Error(placement.reason);
+    return placement.origin[0];
+  };
+  const before = moved.map(x), fixed = x(reference);
+  const result = align(0);
+  moved.forEach((id, i) => expect(x(id)).toBeCloseTo(before[i] + 1));
+  expect(x(reference)).toBeCloseTo(fixed);
+  expect(new Set(result.remesh)).toEqual(new Set(moved));
+});
+
 it.each(['IfcWall', 'IfcWallElementedCase'] as const)('refits a generated room after its %s walls move with their assembly (#14992)', async type => {
   const s = await setup();
   const corners: [number, number, number][] = [[0, 0, 0], [6, 0, 0], [6, 4, 0], [0, 4, 0]];

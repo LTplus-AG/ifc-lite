@@ -12,6 +12,9 @@ fn normalize_type(value: &JsString) -> JsString {
     value.normalized_class()
 }
 
+// IFC classes repeat, but inputs can supply arbitrary class strings.
+const MAX_CACHED_CLASS_EXCLUSIONS: usize = 128;
+
 type KeyIndex<'a> = HashMap<&'a JsString, usize, crate::JsHash>;
 
 fn index<R>(entities: &[EntityFingerprint<R>]) -> (Vec<(JsString, usize)>, KeyIndex<'_>) {
@@ -90,7 +93,22 @@ fn diff_by_key_impl<'a, R>(
 ) -> KeyDiff<'a, R> {
     let excluded: HashSet<JsString> = options.exclude_types.iter().map(normalize_type)
         .filter(|name| !name.is_empty()).collect();
-    let is_excluded = |entity: &EntityFingerprint<R>| !excluded.is_empty() && excluded.contains(&normalize_type(&entity.ifc_type));
+    // Share decisions across both snapshots and passes within this comparison's
+    // host normalization scope. Borrow the original UTF-16 class as the key.
+    let mut class_exclusions = (!excluded.is_empty())
+        .then(HashMap::<&'a JsString, bool, crate::JsHash>::default);
+    let mut is_excluded = |entity: &'a EntityFingerprint<R>| {
+        let Some(cache) = &mut class_exclusions else { return false };
+        let class = &entity.ifc_type;
+        if let Some(&decision) = cache.get(class) {
+            return decision;
+        }
+        let decision = excluded.contains(&normalize_type(class));
+        if cache.len() < MAX_CACHED_CLASS_EXCLUSIONS {
+            cache.insert(class, decision);
+        }
+        decision
+    };
     let (base_order, base_index) = index(base);
     let (mut head_order, mut head_index) = index(head);
     let applied_key_aliases = options.key_aliases.as_ref()
@@ -117,7 +135,7 @@ fn diff_by_key_impl<'a, R>(
     for (key, i) in &base_order {
         let base_entity = &base[*i];
         let head_entity = head_index.get(key).map(|&j| { paired[j] = true; &head[j] });
-        if is_excluded(base_entity) || head_entity.is_some_and(&is_excluded) { continue; }
+        if is_excluded(base_entity) || head_entity.is_some_and(&mut is_excluded) { continue; }
         let mut entry = DiffEntry {
             key: key.clone(), state: DiffState::Deleted, change_kinds: Vec::new(),
             base: Some(base_entity), head: head_entity, changed_components: None,

@@ -1484,6 +1484,19 @@ does not change the file. `stats.meshCount` counts the mesh nodes written.
 A `changesOnly` file has no geometry, because its source keeps its own: with meshes
 in `geometryResult` it needs `includeGeometry: false`, or the export is refused.
 
+A full export of an IFCX file with ifcx-param data keeps that data (`ifcxparam::*`)
+for every parametric element the session did not change: its inputs, its stamps, its
+type, its stored shape and the definitions, so the file can be read again as
+parametric. Such an element has its placement as `usd::xformop` and its stored shape
+in child nodes, not a mesh at absolute coordinates. The stamps are checksums of the
+inputs and the shape, so after any edit of an element, also of a property, the file
+has none of this data for it. The same goes for an element that `geometryResult`
+shows in another place or shape than the stored one or with a texture, that has another
+mesh beside its stored shapes, or whose stamps do not fit its inputs, and for all elements when the project is not in the file, or with
+`includeGeometry: false`, `includeProperties: false`, `onlyTreeEntities: false` or a
+`stripPathPrefix` that changes their paths. `result.stats.parametricDataLeftOut`
+names each of them. They are written like any other element.
+
 The file has the georeferencing of the model as `ifclite::georeference::v1`, on the
 `IfcProject` node or on the node an IFCX source has it on. If the session deleted
 that node, a full file has it on the project. Edits passed as
@@ -1577,12 +1590,49 @@ the first `::`, so a property name may hold any text. A set name that contains
 as `%25`: property `C` of the set `A::B` is `user::::A%3A%3AB::C`. `parseUserKey`
 reads both forms, and the set opens as `User <Set>`.
 
+### Editing parametric IFCX objects in a draft
+
+Use `viewParamDraft(content, paths)` from `@ifc-lite/ifcx` to list the storeys,
+types and embedded definitions and preview selected occurrences. Supply
+`content.stack` in layer order, weakest first. Add either `content.draft` for
+the overlay nodes or `content.state` for a complete IFCX file.
+
+Call `await applyParamDraftOps(content, ops, host)` to prepare one batch of edits.
+A `place` operation takes a storey path, a position and either a type path or a
+definition. Positions are in metres in the storey's local frame with Z up.
+Rotation is in degrees counterclockwise from above. Use `set_inputs` with input
+ids and SI numbers or quantities such as `{ q: '900', u: 'mm' }` for a length.
+In a full state, a null input removes the override. In an overlay, if the
+underlying stack already states the input, a reset must write the inherited
+value or default instead. Without either, the writer refuses that reset.
+An existing schema retains its metadata. A conflicting data type or two
+different declared quantity kinds cause the batch to fail.
+
+Both operations require a `ParamWriterHost` with compatible value and geometry
+evaluators. To embed a new definition, supply its `canonical` checker too.
+The writer records package digests by input table name. A catalog reference
+alone adds no package dependency. A `move` or `delete` needs no evaluator.
+
+For local evaluation, initialize `ifcx-param` 0.5.0 and
+`@ifc-lite/wasm/ifcx-param` in the calling thread. Import
+`createLocalParamHost` from `@ifc-lite/param-runtime/local` and pass the
+initialized modules as `createLocalParamHost(kernel, evaluator)`. Use a fresh
+host for each batch and call `host.dispose()` in a `finally` block after
+awaiting the writer. The host rejects calls for released files. For values
+alone, `createLocalValues(evaluator)` needs only the initialized evaluator.
+
+The caller owns the draft. Apply the returned `nodes`, `removed` paths and
+`schemas` together, or use `layer` as the replacement overlay when working with
+draft nodes. Nothing is published. A refused operation rejects the whole batch
+with a `ParamDraftError` whose `index` is zero-based. Supply `content.isCurrent`
+to detect a model or draft change during evaluation and check the same revision
+again just before installing the result.
+
 ### IFCX with parametric products to IFC4 or IFC4.3
 
 `exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with
 [ifcx-param](https://www.npmjs.com/package/ifcx-param) data as IFC4 ADD2 TC1 or
-IFC4.3 ADD2. It follows the export mapping of ifcx-param and evaluates nothing:
-the geometry is the one the file stores.
+IFC4.3 ADD2. By default it uses the triangles stored in the file.
 
 ```typescript
 import { exportParametricIfcx } from '@ifc-lite/create';
@@ -1672,6 +1722,35 @@ Unicode code point order. Use the list order in place of `order` and
 Colours, georeferencing, openings and connections between ports are not written
 yet, and are reported. Unlike
 `exportIfcxToStep`, the output does not embed the IFCX document.
+On the command line, `ifc-lite convert --ifcx-mode products` runs this export.
+
+#### Evaluated solids
+
+To evaluate the definitions, pass an evaluator to `exportParametricIfcx` or add
+`--ifcx-geometry solids` to `ifc-lite convert --ifcx-mode products`. In the example
+below, `param` is the initialized `ifcx-param` module.
+
+```typescript
+import { exportParametricIfcx } from '@ifc-lite/create';
+import { ifcxParamEvaluator, type IfcxFile, type IfcxParamModule } from '@ifc-lite/ifcx';
+
+async function exportSolids(layer: IfcxFile, param: IfcxParamModule) {
+  return exportParametricIfcx([layer], {
+    schema: 'IFC4',
+    evaluator: ifcxParamEvaluator(param),
+  });
+}
+```
+
+Blocks and extrusions become `IfcExtrudedAreaSolid` entities and revolutions become
+`IfcRevolvedAreaSolid` entities. Circular profiles retain their arcs. All parts of
+one representation must support swept solids. A boolean operation with multiple
+operands or a supplied mesh keeps that representation tessellated.
+
+The evaluator reads the embedded definitions, packages and meshes that the instance
+references. A `storedGeometry` notice identifies each evaluation failure or
+representation that keeps its triangles. If the evaluated `sourceHash` differs
+from the stored record, the writer omits the occurrence and reports it.
 
 ## OpenUSD (.usda) Export
 
@@ -1738,8 +1817,109 @@ console.log(report.valid, report.upAxis, report.metersPerUnit);
 ```
 
 Also available via the SDK (`bim.export.usdz(options)`), MCP (`export_usdz`), and the viewer's
-USD export dialog (`USDA` / `USDZ` selector). A missing texture image stops the export with an error
-that names the file. Put the IFC file and its images into one `.ifczip` to include them.
+USD export dialog (`USDA` / `USDZ` selector). For UV-mapped meshes, a missing texture image stops
+the export with an error that names the file (meshes without UV coordinates export with a solid
+colour and record a warning in `result.warnings`; inspect export warnings after export). Put the
+IFC file and its images into one `.ifczip` to include them.
+
+## Radiance Daylight Simulation Export
+
+Export an IFC model for daylight simulation as a complete set of **Radiance** files:
+
+- `materials.rad` — linear-light RGB reflectance (`plastic`, `metal`), transmittance (`trans`),
+  and glazing (`glass` with transmittance-to-transmissivity conversion) from IFC surface styles
+  and optical properties.
+- `geometry.rad` and `glazing.rad` — Z-up metric `polygon` geometry with glazing separated for
+  daylight workflows (`IfcSpace`, opening volumes, `IfcVirtualElement`, `IfcAnnotation`, and
+  `IfcGrid` excluded from solid geometry). Simple closed planar window panes and stacked or
+  coplanar multi-pane glazing units within one element are simplified to single mid-plane `glass`
+  surfaces when 2D triangle-clipping coverage (within 0.1 mm edge tolerance) confirms the kept
+  part covers the removed part — preserving cutouts, rotated skylights, diagonal panes, and bent
+  bay legs; non-planar closed glazing solids split transmittance (`sqrt(T)`), and when sampled
+  normal rays detect overlapping glazing layers across surviving parts (or self-overlapping open
+  glazing parts), all parts are kept and a warning is emitted.
+  Georeferenced models are exported in the engine's shifted local coordinates (near the origin)
+  rather than large map coordinates, and image textures are not exported (each surface uses its
+  uniform material reflectance or transmittance).
+- `sky.rad` — CIE clear, CIE overcast, or uniform sky, with a `solar` source for the clear
+  sky when the sun is above the horizon, computed from site latitude/longitude (`IfcSite` or explicit
+  coordinates), site elevation (`IfcSite.RefElevation` when using the model's site, or `0` when
+  explicit coordinates are supplied without `elevation`), timestamp (`Date` or ISO-8601 string with
+  explicit `Z` or `±HH:MM` timezone), and True North offset.
+- `grids/<space>.pts` — per-`IfcSpace` workplane sensor grids (`px py pz nx ny nz`) sampled
+  across all floor faces (including split-level floors) at configurable workplane height, spacing,
+  and wall offset.
+- `scene.rif` — Radiance control file tying the scene together.
+
+For directory output, choose a **new or empty directory**. The CLI refuses a nonempty
+directory, including one from a previous export, to preserve existing files and avoid
+mixing old sensor grids with the new scene.
+
+```bash
+# Write Radiance files to a directory or a single .zip bundle
+ifc-lite export model.ifc --format radiance --latitude 47.3769 --longitude 8.5417 --date 2026-06-21T12:00:00Z --out ./daylight-scene
+ifc-lite export model.ifc --format radiance --sky cie-overcast --grid-spacing 0.5 --out daylight.zip
+ifc-lite export model.ifc --format radiance --sky uniform --horizontal-illuminance 10000 --out uniform.zip
+```
+
+```typescript
+import { exportRadianceFromIfc, packRadianceBundle, parseRadianceBundle } from '@ifc-lite/export';
+
+const rad = await exportRadianceFromIfc(bytes, {
+  latitude: 47.3769,
+  longitude: 8.5417,
+  date: '2026-06-21T12:00:00Z',
+  skyType: 'cie-clear',
+  turbidity: 3,
+  workplaneHeight: 0.8,
+  gridSpacing: 0.5,
+  wallOffset: 0.5,
+});
+
+const zip = packRadianceBundle(rad);
+await saveFile('daylight.zip', zip);
+const reopened = parseRadianceBundle(zip);
+console.log(reopened.materials.length, Object.keys(reopened.grids).length);
+```
+
+Each sky takes its brightness from a different input:
+
+| Sky | Brightness comes from | Extra option |
+|---|---|---|
+| `cie-clear` (default) | Sun altitude and turbidity, with a direct sun | `turbidity`: Linke turbidity (original Kasten scale), 1.5 to 8.5, default 3 (typical for Europe) |
+| `cie-overcast` | Sun altitude, no direct sun | none |
+| `uniform` | The illuminance you supply, no direct sun | `horizontalIlluminance`: lux on an unobstructed horizontal plane, required |
+
+An option that the chosen sky does not use is refused. The CIE intermediate sky is not supported.
+For `cie-clear`, `turbidity` uses the original Kasten Linke turbidity scale (default 3, accepted
+range 1.5–8.5). Solar altitudes outside 2°–75° or turbidity values outside 2.01–5.56 add a warning
+noting that zenith or direct-beam radiance is clamped or extrapolated.
+
+Photometric values are converted to Radiance radiance using the 179 lm/W luminous efficacy
+convention. Multiply simulated irradiance by 179 to obtain illuminance in lux; Radiance tools such
+as `falsecolor` apply the same factor by default.
+
+!!! note
+    The sky values represent daylight (photometric lux scaled by 179 lm/W). Although Radiance reports
+    them in W/m², do not use them for solar heat gain. The generated bundles have not yet been run
+    through an installed `oconv`/`rtrace` Radiance toolchain in CI.
+
+The ground reflects 20 % of the daylight by default. Set `groundReflectance` for another ground, for
+example snow. Visible light transmittance (VLT) properties are read from occurrence property sets
+first and then inherited type property sets (e.g. `IfcWindowType`). Opaque-only `IfcPlate`
+elements with an explicit VLT are exported as glazing; opaque-only `IfcDoor` elements with a VLT
+remain opaque and emit a warning; opaque-only `IfcWindow` and `IfcCurtainWall` elements without any
+transparent sibling sub-mesh fall back to `defaultGlazingTransmittance` (default 0.65) with a
+warning noting that total transmission is approximate because frames could not be separated.
+
+Also available via the SDK (`bim.export.radiance(options)`), MCP (`export_radiance`), and the
+viewer's Energy & Daylight export dialog, which always writes the clear sky with the default
+turbidity.
+
+The viewer dialog shows the date and place it writes. The date and time come from the sun study. The
+place comes from the sun study for the model the study uses, and from its own `IfcSite` for any other
+model. A model without coordinates gets the default place, Zurich, and the dialog says so. After the
+export, the dialog lists any warnings, for example a sun below the horizon.
 
 ## LandXML (terrain) Export
 

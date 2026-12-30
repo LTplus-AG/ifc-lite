@@ -3,16 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Classifications in the Groups tab (#14504): `IfcClassification`, its
+ * Classifications in the hierarchy and Groups (#14504, #15849): `IfcClassification`, its
  * `IfcClassificationReference`s as the file nests them, then the elements.
  */
 
 import { buildClassificationUsageTree, type ClassificationUsageNode, type IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
-import { entityOwnership } from '@/utils/entity-ownership';
+import { expandTypeNamesToDescendants, IFC_ENTITY_NAMES } from '@ifc-lite/data';
+import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
+import { toGlobalIdFromModels } from '@/store/globalId.js';
 import { effectiveTreeEntityName } from './effectiveTypeEntities.js';
-import { makeAssemblyGeometry, partsOrOwnIds, resolveTreeGlobalId } from './productTree.js';
-import { effectiveRowType, overlayViewFor, type TreeOverlay } from './treeOverlay.js';
+import { makeAssemblyGeometry, partsOrOwnIds } from './productTree.js';
+import { overlayViewFor, type TreeOverlay } from './treeOverlay.js';
 import type { ExpansionLookup, TreeNode } from './types.js';
 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -22,6 +24,7 @@ export interface ClassificationTreeLabels {
   noSystem: string;
   /** Root of associations whose reference or chain cannot be read. */
   unavailable: string;
+  unclassified: string;
   noCode(source: string): string;
   /** Marks a row that stands for `count` editions of one classification. */
   editions(name: string, count: number): string;
@@ -47,14 +50,58 @@ function rowLabel(node: ClassificationUsageNode, systemName: string, labels: Cla
   return { name, secondaryName: node.Name !== name ? node.Name : undefined };
 }
 
-interface MemberRow { expressId: number; globalId: number; name: string; ifcType: string; parts?: number[]; noGeometry: boolean }
+interface MemberRow {
+  modelId: string;
+  expressId: number;
+  globalId: number;
+  name: string;
+  ifcType: string;
+  parts?: number[];
+  noGeometry: boolean;
+}
+
 interface Row {
+  id: string;
   usage: ClassificationUsageNode;
   label: Pick<TreeNode, 'name' | 'secondaryName'>;
-  children: Row[];
-  own: MemberRow[];
-  /** Distinct members of the row and everything below it. */
-  all: readonly MemberRow[];
+  children: Map<string, Row>;
+  own: Set<MemberRow>;
+  all: ReadonlySet<MemberRow>;
+  owners: Set<string>;
+  missing?: Row;
+}
+
+// Mirror the parser's Name (falling back to Source) and sibling identity.
+// Anonymous systems have only a file-local id. Never join those across files.
+function identity(node: ClassificationUsageNode, modelId: string): string {
+  if (node.kind === 'system') {
+    const name = node.Name ?? node.editions[0]?.Source;
+    return name ? `name:${name.toLowerCase()}` : JSON.stringify([modelId, node.key]);
+  }
+  if (node.kind !== 'reference') return node.kind;
+  const { Identification, Name, Location } = node;
+  return JSON.stringify(Identification || Name ? [Identification, Name] : ['', '', Location]);
+}
+
+function mergeRow(siblings: Map<string, Row>, node: ClassificationUsageNode, modelId: string): Row {
+  const key = identity(node, modelId);
+  let row = siblings.get(key);
+  if (!row) {
+    // Copy the parser's memoised data before collecting other files' editions.
+    const usage = { ...node, expressIds: [], editions: [], children: [], elementIds: [] };
+    const id = node.kind === 'reference' ? JSON.stringify([modelId, node.key]) : key;
+    row = { id: `classification-${node.kind}-${id}`, usage, label: { name: '' },
+      children: new Map(), own: new Set(), all: new Set(), owners: new Set() };
+    siblings.set(key, row);
+  }
+  row.owners.add(modelId);
+  for (const id of node.expressIds) row.usage.expressIds.push(id);
+  for (const edition of node.editions) {
+    if (!row.usage.editions.some(e => e.Source === edition.Source && e.Edition === edition.Edition)) {
+      row.usage.editions.push(edition);
+    }
+  }
+  return row;
 }
 
 export function buildClassificationTree(
@@ -66,91 +113,129 @@ export function buildClassificationTree(
   labels: ClassificationTreeLabels,
   overlay?: TreeOverlay,
 ): TreeNode[] {
-  const nodes: TreeNode[] = [];
-
-  const append = (store: IfcDataStore, modelId: string) => {
+  // Composed IFCX layers share one store. A model without any associations
+  // still contributes to every other model's Unclassified bucket.
+  const stores = new Map<IfcDataStore, string>();
+  for (const [modelId, { ifcDataStore }] of models) {
+    if (ifcDataStore && !stores.has(ifcDataStore)) stores.set(ifcDataStore, modelId);
+  }
+  if (!models.size && legacyStore) stores.set(legacyStore, 'legacy');
+  const sources = Array.from(stores, ([store, modelId]) => {
     const view = overlayViewFor(overlay, modelId);
-    const usage = buildClassificationUsageTree(store, view ?? undefined);
-    if (usage.length === 0) return;
+    return { store, modelId, view, usage: buildClassificationUsageTree(store, view ?? undefined, 'direct') };
+  });
+  if (!sources.some(source => source.usage.length)) return [];
+
+  const roots = new Map<string, Row>();
+  const members = new Map<number, MemberRow>();
+  const unresolved = new Set<MemberRow>();
+  const coded = new Map<Row, Set<MemberRow>>();
+  for (const { store, modelId, view, usage } of sources) {
     const geometryKnown = geometryReadyModelIds.has(modelId);
     const geometry = makeAssemblyGeometry(store, modelId, models, geometricIds, geometryKnown, view);
-    const owns = entityOwnership(store, view);
-    const members = new Map<number, MemberRow | null>();
-    const memberOf = (expressId: number): MemberRow | null => {
-      const known = members.get(expressId);
-      if (known !== undefined) return known;
-      const ifcType = owns(expressId) ? effectiveRowType(store, view, expressId) : null;
-      let row: MemberRow | null = null;
-      if (ifcType) {
-        const globalId = resolveTreeGlobalId(modelId, expressId, models);
-        const parts = geometry.parts(expressId, ifcType);
-        row = { expressId, globalId, ifcType, parts,
-          name: effectiveTreeEntityName(store, view, expressId, `${ifcType} #${expressId}`),
-          noGeometry: geometryKnown && !geometricIds.has(globalId) && !parts?.length };
+    const types = expandTypeNamesToDescendants(['IfcElement'], store.schemaVersion);
+    const toGlobal = (id: number) => toGlobalIdFromModels(models, modelId, id);
+    for (const { expressId, type } of iterateEffectiveEntityIds(store, view, types)) {
+      const ifcType = IFC_ENTITY_NAMES[type] ?? type;
+      const globalId = toGlobal(expressId);
+      const parts = geometry.parts(expressId, ifcType);
+      members.set(globalId, { modelId, expressId, globalId, ifcType, parts,
+        name: effectiveTreeEntityName(store, view, expressId, `${ifcType} #${expressId}`),
+        noGeometry: geometryKnown && !geometricIds.has(globalId) && !parts?.length });
+    }
+
+    for (const system of usage) {
+      const root = mergeRow(roots, system, modelId);
+      let assigned = coded.get(root);
+      if (!assigned) {
+        assigned = new Set<MemberRow>();
+        coded.set(root, assigned);
       }
-      members.set(expressId, row);
-      return row;
-    };
+      const stack = [{ node: system, row: root }];
+      for (let entry = stack.pop(); entry; entry = stack.pop()) {
+        const { node, row } = entry;
+        for (const id of node.elementIds) {
+          const member = members.get(toGlobal(id));
+          if (!member) continue;
+          if (system.kind === 'unresolved') unresolved.add(member);
+          if (node.Identification) assigned.add(member);
+          // A link to the system itself supplies no code and falls into
+          // Unclassified unless this element also has a coded reference.
+          if (node.kind !== 'system') row.own.add(member);
+        }
+        for (const child of node.children) {
+          stack.push({ node: child, row: mergeRow(row.children, child, modelId) });
+        }
+      }
+    }
+  }
 
-    // Children before parents, without recursion: a file can nest references arbitrarily deep.
-    const order: { usage: ClassificationUsageNode; systemName: string }[] = [];
-    const stack = usage.map(node => ({ usage: node, systemName: node.Name ?? '' }));
-    for (let entry = stack.pop(); entry; entry = stack.pop()) {
-      order.push(entry);
-      for (const child of entry.usage.children) stack.push({ usage: child, systemName: entry.systemName });
+  // Resolve descendants before their parents without recursing on file data.
+  for (const root of roots.values()) {
+    const order = [root];
+    for (const row of order) {
+      row.label = rowLabel(row.usage, root.usage.Name ?? '', labels);
+      for (const child of row.children.values()) order.push(child);
     }
-    const rows = new Map<ClassificationUsageNode, Row>();
-    for (const { usage: node, systemName } of order.reverse()) {
-      const children = node.children.map(child => rows.get(child)!).filter(child => child.all.length > 0)
-        .sort((a, b) => names.compare(a.label.name, b.label.name)
-          || names.compare(a.label.secondaryName ?? '', b.label.secondaryName ?? ''));
-      const own = node.elementIds.map(memberOf).filter(row => row !== null);
-      const all = children.length === 0 ? own : own.length === 0 && children.length === 1 ? children[0].all
-        : [...new Set([...children.flatMap(child => child.all), ...own])];
-      rows.set(node, { usage: node, label: rowLabel(node, systemName, labels), children, own, all });
+    for (const row of order.reverse()) {
+      const children = [...row.children.values()].filter(child => child.all.size);
+      if (!row.own.size && children.length === 1) row.all = children[0].all;
+      else {
+        const all = new Set(row.own);
+        for (const child of children) for (const member of child.all) all.add(member);
+        row.all = all;
+      }
     }
+    if (root.usage.kind !== 'system') continue;
+    const assigned = coded.get(root)!;
+    const missing = new Set<MemberRow>();
+    for (const member of members.values()) {
+      if (!assigned.has(member) && !unresolved.has(member)) missing.add(member);
+    }
+    if (missing.size) {
+      const all = new Set(root.all);
+      for (const member of missing) all.add(member);
+      root.all = all;
+      root.missing = { id: `unclassified-${root.id}`, label: { name: labels.unclassified },
+        usage: { kind: 'reference', key: 'unclassified', editions: [], expressIds: [], elementIds: [], children: [] },
+        children: new Map(), own: missing, all: missing, owners: new Set() };
+    }
+  }
 
-    const rank = ({ usage: { kind } }: Row) => kind === 'system' ? 0 : kind === 'no-system' ? 1 : 2;
-    const roots = usage.map(node => rows.get(node)!).filter(row => row.all.length > 0)
-      .sort((a, b) => rank(a) - rank(b) || names.compare(a.label.name, b.label.name));
-    const pending = roots.reverse().map(row => ({ row, depth: 0 }));
-    for (let entry = pending.pop(); entry; entry = pending.pop()) {
-      const { row, depth } = entry;
-      const id = `classification-${modelId}-${row.usage.key}`;
-      const isExpanded = expandedNodes.has(id);
-      const targets = partsOrOwnIds(row.all.filter(member => !member.noGeometry));
-      nodes.push({
-        id, ...row.label, type: 'group', depth,
-        ifcType: row.usage.kind === 'system' ? 'IfcClassification' : 'IfcClassificationReference',
-        expressIds: row.usage.expressIds, entityExpressId: row.usage.expressIds[0],
-        globalIds: targets, memberGlobalIds: row.all.map(member => member.globalId),
-        modelIds: [modelId], modelId,
-        hasChildren: true, isExpanded, isVisible: true, elementCount: row.all.length,
-      });
-      if (!isExpanded) continue;
-      // Elements coded with this very reference first, then the finer references below it.
-      // Only an open row needs its elements in order.
-      const ordered = [...row.own].sort((a, b) => names.compare(a.name, b.name) || a.expressId - b.expressId);
-      for (const member of ordered) nodes.push({
-        id: `${id}-${member.expressId}`, type: 'group-member', depth: depth + 1,
-        name: member.name, ifcType: member.ifcType,
-        // The eye acts on globalIds: an assembly is drawn by its parts.
-        expressIds: [member.expressId], globalIds: [member.globalId, ...(member.parts ?? [])],
-        assemblyChildGlobalIds: member.parts, noGeometry: member.noGeometry,
-        modelIds: [modelId], modelId, hasChildren: false, isExpanded: false, isVisible: true, followsSelection: true,
-      });
-      for (let i = row.children.length - 1; i >= 0; i--) pending.push({ row: row.children[i], depth: depth + 1 });
-    }
-  };
-
-  if (models.size > 0) {
-    // Composed IFCX layers share one store; list it once, as the group rows do.
-    const processed = new Set<IfcDataStore>();
-    for (const [modelId, { ifcDataStore }] of models) {
-      if (!ifcDataStore || processed.has(ifcDataStore)) continue;
-      processed.add(ifcDataStore);
-      append(ifcDataStore, modelId);
-    }
-  } else if (legacyStore) append(legacyStore, 'legacy');
+  const nodes: TreeNode[] = [];
+  const rank = ({ usage: { kind } }: Row) => kind === 'system' ? 0 : kind === 'no-system' ? 1 : 2;
+  const compare = (a: Row, b: Row) => names.compare(a.label.name, b.label.name)
+    || names.compare(a.label.secondaryName ?? '', b.label.secondaryName ?? '');
+  const pending = [...roots.values()].filter(row => row.all.size)
+    .sort((a, b) => rank(a) - rank(b) || compare(a, b)).reverse().map(row => ({ row, depth: 0 }));
+  for (let entry = pending.pop(); entry; entry = pending.pop()) {
+    const { row, depth } = entry;
+    const { id } = row;
+    const isExpanded = expandedNodes.has(id);
+    const all = [...row.all];
+    const modelIds = [...new Set(all.map(member => member.modelId))];
+    const modelId = modelIds.length === 1 ? modelIds[0] : undefined;
+    const expressIds = modelId && row.owners.size === 1 && row.owners.has(modelId) ? row.usage.expressIds : [];
+    nodes.push({
+      id, ...row.label, type: 'group', depth,
+      ifcType: row.usage.kind === 'system' ? 'IfcClassification' : 'IfcClassificationReference',
+      expressIds, entityExpressId: expressIds[0],
+      globalIds: partsOrOwnIds(all.filter(member => !member.noGeometry)),
+      memberGlobalIds: all.map(member => member.globalId), modelIds, modelId,
+      hasChildren: true, isExpanded, isVisible: true, elementCount: all.length,
+    });
+    if (!isExpanded) continue;
+    const ordered = [...row.own].sort((a, b) => names.compare(a.name, b.name) || a.globalId - b.globalId);
+    for (const member of ordered) nodes.push({
+      id: `member-${member.globalId}-${id}`, type: 'group-member', depth: depth + 1,
+      name: member.name, ifcType: member.ifcType,
+      expressIds: [member.expressId], globalIds: [member.globalId, ...(member.parts ?? [])],
+      assemblyChildGlobalIds: member.parts, noGeometry: member.noGeometry,
+      modelIds: [member.modelId], modelId: member.modelId, hasChildren: false, isExpanded: false, isVisible: true, followsSelection: true,
+    });
+    if (row.missing) pending.push({ row: row.missing, depth: depth + 1 });
+    const children = [...row.children.values()].filter(child => child.all.size).sort(compare);
+    for (let i = children.length - 1; i >= 0; i--) pending.push({ row: children[i], depth: depth + 1 });
+  }
   return nodes;
 }

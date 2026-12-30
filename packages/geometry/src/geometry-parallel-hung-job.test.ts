@@ -260,6 +260,27 @@ describe('processParallel hung geometry call recovery (#4884)', () => {
     await drained;
   });
 
+  it('ends on abort while a mesh batch is queued behind worker progress (#4884)', async () => {
+    installFakeWorkers();
+    const controller = new AbortController();
+    const gen = processParallel(
+      new TextEncoder().encode(SOURCE),
+      new CoordinateHandler(),
+      undefined,
+      undefined,
+      { workerCountOverride: 1, signal: controller.signal },
+    );
+    for await (const event of gen) {
+      if (event.type !== 'progress' || event.phase !== 'workers') continue;
+      // A worker finishes while the generator is suspended at the progress yield.
+      created[0].reply({ type: 'batch', meshes: [mesh(1)] });
+      controller.abort();
+      expect((await gen.next()).done).toBe(true);
+      return;
+    }
+    throw new Error('Expected worker progress before cancellation');
+  });
+
   it('terminates the whole pool and ends the stream when aborted while parked on a silent worker', async () => {
     installFakeWorkers();
     const controller = new AbortController();

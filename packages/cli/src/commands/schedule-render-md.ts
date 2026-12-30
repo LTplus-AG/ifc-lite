@@ -38,7 +38,7 @@
 import { columnValueToCsv } from './export.js';
 import type { ScheduleColumn } from './schedule-columns.js';
 import type { SubtotalPlan } from './schedule-aggregate.js';
-import { subtotalCells } from './schedule-render.js';
+import { subtotalCells, subtotalColumnIndex } from './schedule-render.js';
 import type { ScheduleRow } from './schedule-render.js';
 
 /** Escape one cell's text for a GFM table: backslash, then `|`, then newline. */
@@ -69,15 +69,16 @@ export function renderScheduleMarkdown(columns: ScheduleColumn[], rows: Schedule
  * `renderScheduleCsvWithSubtotals` produces.
  */
 export function renderScheduleMarkdownWithSubtotals(columns: ScheduleColumn[], plan: SubtotalPlan): string {
+  const indices = subtotalColumnIndex(columns);
   const lines = headerAndSeparator(columns);
   if (plan.groups.length > 0) {
     for (const group of plan.groups) {
       for (const row of group.rows) lines.push(rowLine(row));
-      lines.push(rowLine(subtotalCells(columns, group.subtotal)));
+      lines.push(rowLine(subtotalCells(columns, group.subtotal, indices)));
     }
   } else {
     for (const row of plan.rows) lines.push(rowLine(row));
   }
-  lines.push(rowLine(subtotalCells(columns, plan.total)));
+  lines.push(rowLine(subtotalCells(columns, plan.total, indices)));
   return lines.join('\n');
 }

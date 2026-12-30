@@ -27,7 +27,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { blake3Digest, computeLayerId, computeStackHash, parseIfcxLayerJson as parseIfcxDocument, stringifyIfcx } from '@ifc-lite/ifcx';
+import { blake3Digest, computeLayerId, computeStackHash, parseIfcxLayerJson as parseIfcxDocument, readIfcxStack, stringifyIfcx } from '@ifc-lite/ifcx';
 import type { RefEntry } from '@ifc-lite/merge';
 import { fatal, getFlag } from '../output.js';
 
@@ -146,8 +146,27 @@ export function requireRef(store: LayerStore, name: string): RefEntry {
 
 export function setRef(store: LayerStore, name: string, entry: RefEntry): void {
   const refs = readRefs(store);
+  const previous = refs.refs[name]?.layers;
+  if (!previous || previous.length !== entry.layers.length || entry.layers.some((id, i) => id !== previous[i])) {
+    checkStack(store, entry.layers);
+  }
   refs.refs[name] = entry;
   writeRefs(store, refs);
+}
+
+/**
+ * Refuse a ref whose layers, read one by one, are fine and together are not: ifcx-param data in one puts its
+ * limits on all. A layer that is missing or damaged is reported when it is loaded.
+ */
+function checkStack(store: LayerStore, layers: readonly string[]): void {
+  const stored = layers.filter((id) => hasLayer(store, id)).map((id) => layerSource(store, id));
+  readIfcxStack(stored, ({ content }): { data?: unknown } => {
+    try {
+      return parseIfcxDocument(content.toString('utf-8')) as { data?: unknown };
+    } catch { /* swallow-ok: loading the layer reports it */
+      return {};
+    }
+  });
 }
 
 /** Stack hash of a ref's current layer list. */
@@ -164,13 +183,17 @@ function hexOf(layerId: string): string {
 }
 
 /** Persist a published layer; `file.header.id` must be its blake3 id. */
-export function storeLayer(store: LayerStore, file: IfcxFile): string {
+export function storeLayer(store: LayerStore, file: IfcxFile, base: readonly LoadedLayer[] = []): string {
   const id = file.header.id;
   if (!id.startsWith('blake3:')) {
     throw new Error(`Layer header.id must be a blake3 content address, got "${id}"`);
   }
+  // Provenance or pretty printing can put the stored bytes under limits the raw delta passed.
+  const text = `${stringifyIfcx(file, true)}\n`;
+  const source = { content: Buffer.from(text), label: `IFCX (layer ${id})`, id };
+  readIfcxStack([...base, source], (_, i) => base[i]?.file ?? verifiedLayer(store, source));
   mkdirSync(layersDir(store), { recursive: true });
-  writeFileAtomic(join(layersDir(store), `${hexOf(id)}.ifcx`), `${stringifyIfcx(file, true)}\n`);
+  writeFileAtomic(join(layersDir(store), `${hexOf(id)}.ifcx`), text);
   return id;
 }
 
@@ -193,12 +216,33 @@ export function resolveLayerId(store: LayerStore, idOrPrefix: string): string {
   throw new Error(`Layer id prefix "${idOrPrefix}" is ambiguous (${matches.length} matches)`);
 }
 
-export function loadLayer(store: LayerStore, layerId: string): IfcxFile {
+/** The bytes of an IFCX document, and the id its content must hash to if it is a stored layer. */
+interface LayerSource {
+  content: Buffer;
+  label: string;
+  id?: string;
+}
+
+function layerSource(store: LayerStore, layerId: string): LayerSource {
   const id = resolveLayerId(store, layerId);
-  const file = parseLayerJson(
-    readFileSync(join(layersDir(store), `${hexOf(id)}.ifcx`), 'utf-8'),
-    `layer ${id}`
-  );
+  const content = readFileSync(join(layersDir(store), `${hexOf(id)}.ifcx`));
+  return { content, label: `IFCX (layer ${id})`, id };
+}
+
+const fileSource = (path: string): LayerSource => ({ content: readFileSync(path), label: `IFCX (${path})` });
+
+export function loadLayer(store: LayerStore, layerId: string): IfcxFile {
+  return readSources(store, [layerSource(store, layerId)])[0];
+}
+
+/** Read documents that are composed together: ifcx-param data in one puts its limits on all. */
+function readSources(store: LayerStore, sources: LayerSource[]): IfcxFile[] {
+  return readIfcxStack(sources, (source) => verifiedLayer(store, source));
+}
+
+function verifiedLayer(store: LayerStore, { content, label, id }: LayerSource): IfcxFile {
+  const file = parseLayerJson(content.toString('utf-8'), label);
+  if (id === undefined) return file;
   // Content addressing is only protection if it is checked: a layer file
   // edited or bit-rotted on disk must fail loudly here, not compose
   // silently into refs and merges.
@@ -212,9 +256,18 @@ export function loadLayer(store: LayerStore, layerId: string): IfcxFile {
   return file;
 }
 
+type LoadedLayer = LayerSource & { file: IfcxFile };
+
+/** Keep the original bytes for checking an overlay that may activate limits on its base. */
+export function loadStack(store: LayerStore, ids: readonly string[]): LoadedLayer[] {
+  const sources = ids.map((id) => layerSource(store, id));
+  const files = readSources(store, sources);
+  return sources.map((source, i) => ({ ...source, file: files[i] }));
+}
+
 /** Load a ref's layer documents, ordered weakest first. */
 export function loadRefLayers(store: LayerStore, name: string): IfcxFile[] {
-  return requireRef(store, name).layers.map((id) => loadLayer(store, id));
+  return loadStack(store, requireRef(store, name).layers).map(({ file }) => file);
 }
 
 // ---------------------------------------------------------------------------
@@ -280,11 +333,11 @@ function parseLayerJson(text: string, label: string): IfcxFile {
   try {
     parsed = parseIfcxDocument(text);
   } catch (err) {
-    throw new Error(`Invalid IFCX (${label}): ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error(`Invalid ${label}: ${err instanceof Error ? err.message : String(err)}`);
   }
   const file = parsed as IfcxFile;
   if (typeof file !== 'object' || file === null || typeof file.header !== 'object' || !Array.isArray(file.data)) {
-    throw new Error(`Invalid IFCX (${label}): expected { header, imports, schemas, data }`);
+    throw new Error(`Invalid ${label}: expected { header, imports, schemas, data }`);
   }
   return {
     header: file.header,
@@ -294,8 +347,10 @@ function parseLayerJson(text: string, label: string): IfcxFile {
   };
 }
 
-export function readIfcxFile(path: string): IfcxFile {
-  return parseLayerJson(readFileSync(path, 'utf-8'), path);
+/** Read a document from `path` that goes on top of the ref `base`, if there is one. */
+export function readIfcxFile(store: LayerStore, path: string, base: string | null = null): IfcxFile {
+  const below = base === null ? [] : requireRef(store, base).layers.map((id) => layerSource(store, id));
+  return readSources(store, [...below, fileSource(path)])[below.length];
 }
 
 export interface ResolvedSide {
@@ -318,7 +373,7 @@ export function resolveSide(store: LayerStore, spec: string): ResolvedSide {
     return { kind: 'layer', layers: [loadLayer(store, id)], label: id };
   }
   if (existsSync(spec)) {
-    return { kind: 'file', layers: [readIfcxFile(spec)], label: spec };
+    return { kind: 'file', layers: [readIfcxFile(store, spec)], label: spec };
   }
   // Last chance: maybe it is a layer-id prefix.
   const id = resolveLayerId(store, spec);

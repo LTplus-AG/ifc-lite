@@ -4,13 +4,13 @@
 
 /**
  * Always-labeled tree grouping mode selector for the Hierarchy panel header.
- * Replaces the 6 unlabeled icons + duplicate SectionHeader strip with one
+ * Replaces the unlabeled icons + duplicate SectionHeader strip with one
  * scannable row that gives the active mode label first claim on width even at
  * the narrow ~213px pane floor on 1280×800 viewports.
  */
 
 import type { ReactNode } from 'react';
-import { Building2, ChevronDown, FileBox, Layers3, Network, Palette, Shapes } from 'lucide-react';
+import { Building2, ChevronDown, FileBox, Layers3, Network, Palette, Shapes, Tags } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -32,6 +32,7 @@ const MODE_OPTIONS: ReadonlyArray<{
   { value: 'ifc-type', labelKey: 'hierarchy.panel.grouping.type', Icon: FileBox },
   { value: 'material', labelKey: 'hierarchy.panel.grouping.materialsTooltip', Icon: Palette },
   { value: 'groups', labelKey: 'hierarchy.panel.grouping.groups', Icon: Network },
+  { value: 'classifications', labelKey: 'hierarchy.panel.groupFilter.classifications', Icon: Tags },
   { value: 'presentation-layers', labelKey: 'hierarchy.panel.grouping.presentationLayersTooltip', Icon: Layers3 },
 ];
 

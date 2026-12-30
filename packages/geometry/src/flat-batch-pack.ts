@@ -57,6 +57,13 @@ function packable(mesh: MeshData): boolean {
   return a.kind === 'canonical-item' && a.indices === mesh.indices && a.sourceIndices === mesh.indices && a.cornerIndices === undefined;
 }
 
+function queueOwnedBuffer(view: ArrayBufferView, queued: Set<ArrayBuffer>, transfers: ArrayBuffer[]): void {
+  const buffer = ownedWasmBuffer(view);
+  if (queued.has(buffer)) return;
+  queued.add(buffer);
+  transfers.push(buffer);
+}
+
 /**
  * Worker side. On entry `transfers` holds textures and side channels only.
  * Append the buffers of whole meshes and the packed streams. Clear packed
@@ -67,6 +74,7 @@ export function packFlatBatch(
   transfers: ArrayBuffer[],
 ): { meshes: PackedMesh[]; flatVertices?: PackedFlatVertices } {
   const n = meshes.length;
+  if (n === 0) return { meshes };
   const packed = new Uint8Array(n);
   let queued: Set<ArrayBuffer> | undefined;
   let p = 0, q = 0, r = 0, count = 0;
@@ -76,12 +84,9 @@ export function packFlatBatch(
       // Multiple views can share a buffer. Only batches with whole meshes
       // need a set, and packed-only buffers never enter it.
       queued ??= new Set(transfers);
-      for (const view of [m.positions, m.normals, m.indices]) {
-        const buffer = ownedWasmBuffer(view);
-        if (queued.has(buffer)) continue;
-        queued.add(buffer);
-        transfers.push(buffer);
-      }
+      queueOwnedBuffer(m.positions, queued, transfers);
+      queueOwnedBuffer(m.normals, queued, transfers);
+      queueOwnedBuffer(m.indices, queued, transfers);
       continue;
     }
     packed[k] = 1; count++;

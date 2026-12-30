@@ -39,10 +39,11 @@ function triangles(value: unknown): Pick<ExportMesh, 'points' | 'indices'> | str
   return { points, indices };
 }
 
-function place(mesh: Pick<ExportMesh, 'points' | 'indices'>, matrix: Matrix): Pick<ExportMesh, 'points' | 'indices'> {
+function place(mesh: Pick<ExportMesh, 'points' | 'indices'>, matrix: Matrix, det: number): Pick<ExportMesh, 'points' | 'indices'> | undefined {
   if (matrix === IDENTITY) return mesh;
   const points = mesh.points.map(p => transformPoint(p, matrix));
-  if (determinant(matrix) > 0) return { points, indices: mesh.indices };
+  if (!points.every(p => p.every(Number.isFinite))) return undefined;
+  if (det > 0) return { points, indices: mesh.indices };
   const indices = [...mesh.indices];
   for (let i = 0; i < indices.length; i += 3) [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
   return { points, indices };
@@ -53,12 +54,17 @@ function addMesh(
   { part, material = node.inherits?.material, ownMaterial }: Pick<ExportMesh, 'part' | 'material' | 'ownMaterial'>,
 ): void {
   if (!matrix) return report('geometryNotWritten', `The transform of ${name} cannot be read`);
-  if (!determinant(matrix)) return report('geometryNotWritten', `The transform of ${name} makes it flat`);
+  const det = determinant(matrix);
+  if (!Number.isFinite(det) || det === 0) {
+    return report('geometryNotWritten', Number.isFinite(det) ? `The transform of ${name} makes it flat` : `The transform of ${name} overflows`);
+  }
   const mesh = triangles(node.attributes.get(ATTR.MESH));
   if (typeof mesh === 'string') return report('geometryNotWritten', `The mesh of ${name} ${mesh}`);
   if (!mesh) return;
+  const placed = place(mesh, matrix, det);
+  if (!placed) return report('geometryNotWritten', `The transform of ${name} overflows its points`);
   const key = matrix === IDENTITY ? node.path : `${node.path} ${JSON.stringify(matrix)}`;
-  element.meshes.push({ name, path: node.path, key, ...(part !== undefined && { part }), ...(material && { material }), ...(ownMaterial && { ownMaterial }), ...place(mesh, matrix) });
+  element.meshes.push({ name, path: node.path, key, ...(part !== undefined && { part }), ...(material && { material }), ...(ownMaterial && { ownMaterial }), ...placed });
 }
 
 /**

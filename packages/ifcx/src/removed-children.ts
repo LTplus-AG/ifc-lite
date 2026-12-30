@@ -57,6 +57,19 @@ function noteLostChild(lost: LostEdges, child: string, holder: string, name: str
   names.set(name, byNull);
 }
 
+function defineOwnEdge(
+  target: Record<string, string | null>,
+  name: string,
+  value: string | null,
+): void {
+  Object.defineProperty(target, name, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 /** Lay stronger child opinions over a node's weaker ones and note every edge a child loses. */
 export function mergeChildren(
   node: Pick<AuthoredNode, 'path' | 'children'>,
@@ -64,9 +77,10 @@ export function mergeChildren(
   lost: LostEdges,
 ): void {
   for (const [name, child] of Object.entries(stronger)) {
+    if (child !== null && typeof child !== 'string') continue;
     const previous = Object.hasOwn(node.children, name) ? node.children[name] : null;
     if (typeof previous === 'string' && previous !== child) noteLostChild(lost, previous, node.path, name, child === null);
-    node.children[name] = child;
+    defineOwnEdge(node.children, name, child);
   }
 }
 
@@ -77,6 +91,7 @@ export function mergeInherits(
   lost: LostEdges,
 ): void {
   for (const [name, target] of Object.entries(stronger)) {
+    if (target !== null && typeof target !== 'string') continue;
     const previous = Object.hasOwn(node.inherits, name) ? node.inherits[name] : null;
     if (typeof previous === 'string' && previous !== target) {
       const former = lost.inherits.get(node.path);
@@ -84,7 +99,7 @@ export function mergeInherits(
       else lost.inherits.set(node.path, new Set([previous]));
     }
     if (target === null) delete node.inherits[name];
-    else node.inherits[name] = target;
+    else defineOwnEdge(node.inherits, name, target);
   }
 }
 

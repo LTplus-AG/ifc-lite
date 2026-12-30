@@ -93,6 +93,7 @@ const EXPECTED_EXPANDS: Record<LineOverlayChannel, boolean> = {
     grid: false,
     dxf: false,
     terrain: true,
+    roads: false,
     centreline: false,
 };
 
@@ -156,5 +157,21 @@ describe('setLineOverlay keeps each channel\'s model-bounds policy', () => {
         assert.strictEqual(h.expanded.length, 0);
         assert.strictEqual(h.cameraSyncs(), 0);
         assert.strictEqual(h.renderRequests(), 0);
+    });
+
+    it('draws every channel for the viewport in CSS pixels, which the roads take their width from', () => {
+        const drawn: unknown[][] = [];
+        const h = makeHarness();
+        (h.overlays as unknown as Record<string, unknown>)['section2DOverlayRenderer'] = {
+            hasLineOverlay: () => true,
+            hasClashBoxLines3D: () => false,
+            hasGeometry: () => false,
+            hasExtraGeometry: () => false,
+            setCapHighlight() { /* no cap */ },
+            drawLineOverlay: (...args: unknown[]) => { drawn.push([args[2], args[6]]); },
+        };
+        const frame = { options: {}, viewProj: new Float32Array(16), modelBounds: null, camera: {}, canvasWidth: 800, canvasHeight: 600, pixelRatio: 2 };
+        h.overlays.draw({} as GPURenderPassEncoder, frame as unknown as Parameters<RendererOverlays['draw']>[1]);
+        assert.deepStrictEqual(drawn, LINE_OVERLAY_CHANNELS.map((channel) => [channel, [800, 600]]));
     });
 });

@@ -89,7 +89,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       // No STEP placement chain — e.g. a recipient's IFCX-reconstructed store.
       // Route the move through the collab doc (`usd::xformop`) instead, which
       // syncs to peers and moves the local mesh. Returns false outside a room.
-      if (get().collabTranslateEntity(modelId, expressId, delta)) {
+      const [rx, ry, rz] = moveInModelAxes(get(), modelId, expressId, delta);
+      if (get().collabTranslateEntity(modelId, expressId, [rx, 0 - rz, ry])) {
         return { ok: true, newCoordinates: delta };
       }
       return refused(refusal('notices.edit.placementChain'));

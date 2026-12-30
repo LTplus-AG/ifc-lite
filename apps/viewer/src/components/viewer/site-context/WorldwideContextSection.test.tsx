@@ -753,6 +753,19 @@ test('detailed buildings with gaps are loaded when the worldwide source fails to
   expectSceneMatchesCategories();
 });
 
+test('the NYC terrain credit precedes loading and a failed USGS read gives way to marked worldwide ground', async () => {
+  const { root, loader } = await openReady(await projectAt({
+    crs: 'EPSG:32618', east: 585631, north: 4511327, height: 14, verticalDatum: 'NAVD88',
+  }));
+  assert.match(credited(root, 'terrain')[0] ?? '', /USGS 3DEP/);
+  loader.fail('terrain', 'report', 'USGS terrain unavailable.');
+  await loadAll(root);
+  assert.deepEqual(loader.calls.filter(call => call.kind === 'terrain').map(call => call.provider), ['nyc-3dep', 'copernicus-pilot']);
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'));
+  assert.deepEqual(issuesListed(root)[0], ['USGS terrain unavailable.']);
+  expectSceneMatchesCategories();
+});
+
 test('Dutch terrain says beside the layer where its ground was not measured, and gives way when its service is down', async t => {
   const loaders = configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
   t.after(() => { configureCrsLoaders(loaders); });

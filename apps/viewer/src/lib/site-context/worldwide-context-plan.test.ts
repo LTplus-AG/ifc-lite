@@ -709,9 +709,8 @@ test('street plans ask the site’s own country, in capped boxes that do not giv
   }
 });
 
-test('a declared height system without measured terrain nearby gets the approximate worldwide layers', async t => {
+test('Lower Manhattan plans USGS ground with NAVD88 and credits both possible building sources', async t => {
   restoreAfter(t);
-  // Lower Manhattan: no catalogued source has NAVD88 heights.
   const planned = await planFor(placedModel('new-york', 'EPSG:32618', [583960, 4507380], 'NAVD88'), 200);
   assert.equal(planned.verticalCrs, 'EPSG:5703');
   const buildings = planned.layers.find(layer => layer.kind === 'buildings');
@@ -722,8 +721,34 @@ test('a declared height system without measured terrain nearby gets the approxim
   ).text()));
   assert.equal(descriptor.provider, 'prepared-footprints');
   assert.deepEqual(descriptor.bounds, planned.bounds, 'both providers get the same grid box');
-  assert.deepEqual(summary(planned), APPROXIMATE_ONLY);
-  assert.deepEqual(planned.unavailable, [], 'no detailed source was tried, so none failed');
+  assert.deepEqual(summary(planned), [['terrain', 'nyc-3dep', false], APPROXIMATE_ONLY[1]]);
+  assert.equal(planned.layers[0].fallback?.approximatePreview, true);
+  assert.equal(planned.layers[0].fallback?.dataset.datasetId, 'copernicus-dsm-30m');
+});
+
+test('the NYC terrain descriptor covers the privacy cell and requires matching heights inside the city', async t => {
+  restoreAfter(t);
+  const crs = 'EPSG:32618';
+  const at: Point = [585631.396, 4511327.034];
+  const model = placedModel('midtown', crs, at, 'NAVD88');
+  for (const radius of [100, 200, 300, 500]) {
+    const plan = await planFor(model, radius);
+    assert.equal(plan.layers[0].dataset.datasetId, 'nyc-3dep');
+    if (radius !== 100) continue;
+    const file = worldwideContextPlan.buildWorldwideLayerFile(plan.layers[0], crs, 'estimated');
+    assert.deepEqual(regionalContextRequest(JSON.parse(await file.text())), {
+      provider: 'nyc-3dep', layer: 'terrain', bounds: [585502, 4511177, 585805, 4511490],
+    });
+  }
+  const undeclared = await planFor(placedModel('no-datum', crs, at), 100);
+  assert.deepEqual(summary(undeclared), APPROXIMATE_ONLY);
+  assert.deepEqual(undeclared.heightReferences, ['EPSG:5703', 'EPSG:3855']);
+  assert.deepEqual(summary(await planFor(placedModel('other-datum', crs, at, 'EPSG:3855'), 100)), APPROXIMATE_ONLY);
+  // Jersey City lies inside the catalogue rectangle but outside the city polygon.
+  const outside = await planFor(placedModel('jersey-city', crs, [580600, 4507900], 'NAVD88'), 100);
+  assert.equal(outside.verticalCrs, 'EPSG:5703');
+  assert.deepEqual(summary(outside), APPROXIMATE_ONLY);
+  assert.deepEqual(outside.unavailable, []);
 });
 
 test('every layer and radius asks for the same boxes wherever the site lies in its grid cell', async t => {

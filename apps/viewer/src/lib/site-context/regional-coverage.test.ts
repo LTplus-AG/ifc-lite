@@ -21,6 +21,7 @@ test('the coverage list names only what the viewer can load', () => {
     berlin: ['terrain', 'buildings'],
     helsinki: ['terrain'],
     vienna: ['terrain', 'buildings'],
+    nyc: ['terrain'],
     global: ['terrain', 'buildings'],
   });
 });
@@ -69,6 +70,8 @@ test('regionalHeightCandidates lists regional datums first, then EPSG:3855', () 
   assert.deepEqual(regionalHeightCandidates(around(2.2945, 48.8584), 'EPSG:2154'), ['EPSG:5720', 'EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates(around(4.8922, 52.3731), 'EPSG:28992'), ['EPSG:5709', 'EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates(around(-0.1246, 51.5007), 'EPSG:27700'), ['EPSG:5701', 'EPSG:3855']);
+  assert.deepEqual(regionalHeightCandidates([-73.9872, 40.747, -73.9836, 40.75], 'EPSG:32618'), ['EPSG:5703', 'EPSG:3855']);
+  assert.deepEqual(regionalHeightCandidates([-74.048, 40.717, -74.0444, 40.72], 'EPSG:32618'), ['EPSG:3855'], 'Jersey City');
   assert.deepEqual(regionalHeightCandidates(around(139.6917, 35.6895), 'EPSG:32654'), ['EPSG:3855']);
 });
 

@@ -57,6 +57,7 @@ and the model declares its height reference:
 | Vienna | building blocks (flat tops at the eaves) | BEV airborne laser scanning, 1 m to 4 m | up to 500 m | Wiener Null (EPSG:8881) or Trieste heights (EPSG:5778) |
 | Berlin | LoD2 | DGM1 | up to 300 m | DHHN2016 (EPSG:7837) |
 | England | worldwide source, [missing heights measured](#measured-building-heights-in-england) | Environment Agency LiDAR, 1 m up to 300 m, 2 m at 500 m | up to 500 m | ODN (EPSG:5701) |
+| New York City | [NYC Open Data for 3D](#new-york-city) | USGS 3DEP bare earth | up to 500 m | NAVD88 (EPSG:5703) |
 | Helsinki | worldwide source | elevation model 2021 | up to 300 m | N2000 (EPSG:3900) |
 
 All other places use the worldwide sources for both layers. Where detailed buildings stand on
@@ -125,6 +126,22 @@ sources:
 - **Buildings** use Overture Maps footprints, with a local source for 3D in New York City.
 
 #### New York City
+
+When the project's height reference is **NAVD88 (EPSG:5703)** and the area fits inside
+the city boundary, the viewer requests [USGS 3DEP bare-earth terrain](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer).
+It checks the catalogue for the whole export area and locks the image to primary
+[one-metre DEMs](https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e)
+that explicitly identify NAVD88. USGS returns elevations in metres on a WGS 84 / UTM zone
+18N grid (EPSG:32618), resampled by bilinear interpolation at 2 to 5 m intervals.
+The spacing describes the samples. Survey age and accuracy can vary across the site.
+The viewer applies no vertical correction.
+
+If the model has no declared height reference, confirm NAVD88 only if it matches the project.
+Otherwise the worldwide terrain remains approximate. Missing or conflicting source metadata,
+gaps and service failures also leave the approximate worldwide source as a fallback where available.
+
+Data available from U.S. Geological Survey, National Geospatial Program.
+[The National Map data are in the public domain](https://www.usgs.gov/faqs/are-there-any-costs-or-restrictions-usage-data-downloaded-national-map).
 
 For a site box wholly inside the city, the browser first requests [Building Footprints](https://data.cityofnewyork.us/d/5zhs-2jue)
 from the City of New York, Office of Technology and Innovation ([NYC Open Data, § 23-502(d)](https://legistar.council.nyc.gov/LegislationDetail.aspx?GUID=0144E84F-0BEC-4DB9-ABC6-B564DE4F717C&ID=3136796)).

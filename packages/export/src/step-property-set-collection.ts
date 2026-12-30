@@ -14,13 +14,13 @@ import { collectDetachedSets, retainDetachedReferences } from './step-detached-s
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import { writableQuantitySets } from './quantity-values.js';
 import { warnAboutRecords } from './record-warnings.js';
-import type { PropertySet, QuantitySet } from '@ifc-lite/data';
+import type { PropertySet, Quantity, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
 import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, remainsEmptySourcePropertySet } from './step-property-set-readers.js';
 import { SharedSetDetachments, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { overlayPropertyBase, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import { collectElementQuantitySets, retainQuantityMembers } from './step-quantity-set-sources.js'; import type { DefinedRelation } from './step-relation-splits.js';
+import { overlayPropertyBase, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import { collectElementQuantitySets, linkStepQuantityMemberIds, retainQuantityMembers } from './step-quantity-set-sources.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { detachedRenameSources } from './step-detached-rename-sources.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { attributeEdit } from './step-native-set-record.js';
@@ -360,9 +360,14 @@ export function* collectPropertyAndQuantitySetMutations(
     const allQsets = typeProjection?.qsets ?? withCurrentSetNames(ctx, entityId, relDefinesByEntity.get(entityId), qsetNames,
       mutationView.getQuantitiesForEntity(entityId, overlayBase?.quantities.length ? () => overlayBase.quantities : undefined, true));
     let relevantQsets = allQsets.filter((qset: QuantitySet) => qsetNames.has(qset.name));
+    let stepMembers: Map<Quantity, number> | undefined;
     relevantQsets = writableQuantitySets(mutationView, entityId, relevantQsets,
-      () => typeProjection?.base ?? overlayBase?.quantities ?? extractQuantitiesOnDemand(ctx.dataStore, entityId),
-      (id, _set, _name, warning) => warnAboutRecords(pass, [id], warning), 'STEP', undefined, typeProjection?.carried);
+      () => {
+        const source = typeProjection?.base ?? overlayBase?.quantities ?? extractQuantitiesOnDemand(ctx.dataStore, entityId);
+        stepMembers = linkStepQuantityMemberIds(pass, ctx, relevantQsets, source);
+        return source;
+      },
+      (id, _set, _name, warning) => warnAboutRecords(pass, [id], warning), 'STEP', q => stepMembers?.get(q), typeProjection?.carried);
 
     const typeCopy = typeOwned
       ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments, typeProjection?.carried) : undefined;

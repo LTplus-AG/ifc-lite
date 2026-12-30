@@ -242,3 +242,53 @@ it('#14820 a renamed set or member keeps a negative of the file without a warnin
   expect(warnings).toEqual([]);
   expect(rows).toEqual([['Original', 7, undefined], ['Old area', -9, 'mm²']]);
 });
+
+it('#14820 restores a renamed member on a refused negative edit beside a valid sibling', async () => {
+  const { view, write } = await statedUnits();
+  view.setAttribute(11, 'Name', 'Old area');
+  view.setQuantity(8, 'Base', 'Old area', -2, QuantityType.Area);
+  view.setQuantity(8, 'Base', 'Original', 7, QuantityType.Area);
+  const { text, rows, warnings } = await write();
+  expect(warnings).toEqual([
+    "Element #8, set 'Base': Quantity 'Old area': -2 is negative, and IfcQuantityArea must be at least 0",
+  ]);
+  expect(rows).toEqual([['Original', 7, undefined], ['Old area', -9, 'mm²']]);
+  expect(text).toContain("#11=IFCQUANTITYAREA('Old area',$,#30,-9.,$);");
+});
+
+it('#14820 preserves a sibling set renamed onto a deleted set name when a negative edit is refused', async () => {
+  const source = `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall',$,$,$,$,$,$);
+#111=IFCQUANTITYLENGTH('L',$,$,5.,$);
+#112=IFCQUANTITYLENGTH('KeepQ',$,$,3.,$);
+#15=IFCELEMENTQUANTITY('1deletedSetGlobalId001',$,'Q',$,$,(#111,#112));
+#113=IFCQUANTITYLENGTH('L',$,$,1.,$);
+#114=IFCQUANTITYLENGTH('W',$,$,7.,$);
+#17=IFCELEMENTQUANTITY('1renamedSetGlobalId002',$,'Q2',$,$,(#113,#114));
+#23=IFCRELDEFINESBYPROPERTIES('1relGlobalId0000000001',$,$,$,(#1),#15);
+#24=IFCRELDEFINESBYPROPERTIES('1relGlobalId0000000002',$,$,$,(#1),#17);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
+  const view = new MutablePropertyView(null, 'wall');
+  view.setAttributeSource(store);
+  view.setQuantityExtractor((id, live) => extractQuantitiesOnDemand(store, id, live));
+  view.deleteQuantitySet(1, 'Q');
+  view.setAttribute(17, 'Name', 'Q');
+  view.setQuantity(1, 'Q', 'L', -2, QuantityType.Length);
+  view.setQuantity(1, 'Q', 'Added', 4, QuantityType.Length);
+  const result = new StepExporter(store, view).export({ schema: 'IFC4' });
+  const text = new TextDecoder().decode(result.content);
+  expect(result.stats.warnings).toEqual([
+    "Element #1, set 'Q': Quantity 'L': -2 is negative, and IfcQuantityLength must be at least 0",
+  ]);
+  expect(text).not.toContain('1deletedSetGlobalId001');
+  const saved = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer);
+  const rows = extractQuantitiesOnDemand(saved, 1)
+    .map(set => [set.name, set.quantities.map(q => `${q.name}=${q.value}`).sort()]);
+  expect(rows).toEqual([['Q', ['Added=4', 'L=1', 'W=7']]]);
+});

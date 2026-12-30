@@ -2,7 +2,7 @@
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView, QuantityMutation } from '@ifc-lite/mutations';
 import type { QuantityUnitEdit } from '@ifc-lite/parser';
-import { copySetIdentity } from './step-overlay-property-base.js';
+import { copySetIdentity, setRecordId } from './step-overlay-property-base.js';
 
 export type QuantityRefusal = (entityId: number, setName: string, quantityName: string, warning: string) => void;
 
@@ -88,9 +88,13 @@ export function writableQuantitySets(
 ): QuantitySet[] {
   if (!sets.some(set => set.quantities.some(forbidden))) return sets;
   const source = sourceOf();
-  const byGuid = new Map(source.filter(set => set.globalId).map(set => [set.globalId, set]));
+  const bySetId = new Map<number, QuantitySet>();
+  const byGuid = new Map<string, QuantitySet>();
   const byName = new Map<string, QuantitySet[]>();
   for (const set of source) {
+    const id = setRecordId(set);
+    if (id !== undefined && !bySetId.has(id)) bySetId.set(id, set);
+    if (set.globalId && !byGuid.has(set.globalId)) byGuid.set(set.globalId, set);
     const group = byName.get(set.name) ?? [];
     group.push(set);
     byName.set(set.name, group);
@@ -104,8 +108,11 @@ export function writableQuantitySets(
   for (const set of sets) {
     const index = positions.get(set.name) ?? 0;
     positions.set(set.name, index + 1);
-    const masked = view?.isQuantitySetDeleted?.(entityId, set.name);
-    const original = masked ? undefined : set.globalId ? byGuid.get(set.globalId) : byName.get(set.name)?.[index];
+    const setId = setRecordId(set);
+    const masked = view?.isQuantitySetDeleted?.(entityId, set.name, setId);
+    const original = masked ? undefined
+      : (setId !== undefined ? bySetId.get(setId) : undefined)
+        ?? (set.globalId ? byGuid.get(set.globalId) : byName.get(set.name)?.[index]);
     const byId = !masked && recordIdOf && byRecordId ? matchByRecordId(set, original, byRecordId, recordIdOf) : undefined;
     // Two members can have one name. Each row takes the next unclaimed one of its name.
     const before = new Map<string, Quantity[]>();

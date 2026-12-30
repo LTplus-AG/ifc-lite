@@ -26,6 +26,7 @@ import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { quantitySetDeleted } from './step-renamed-quantity-sets.js';
 import { quantityTypeToIfcType } from './step-serialization.js';
 import { acceptedQuantityEdit } from './quantity-values.js';
+import { setRecordId } from './step-overlay-property-base.js';
 import { editsInSets } from './step-unit-reference.js';
 
 /** One member of a regenerated set: a source record that stays (`id`), a row to write, or a record with the row that stands in when it is not written. */
@@ -318,4 +319,64 @@ export function placeAnchoredQuantityRelations(
   for (let i = 0; i < rebuilt.length; i++) pass.entities[i] = rebuilt[i];
   pass.entities.length = rebuilt.length;
   return ranges;
+}
+
+/** Pair STEP quantity rows with their native member record ids so a refused negative edit on a renamed member restores that record (#14820). */
+export function linkStepQuantityMemberIds(
+  pass: ExportPass, ctx: PropertySetContext, sets: readonly QuantitySet[], source: readonly QuantitySet[],
+): Map<Quantity, number> {
+  const ids = new Map<Quantity, number>();
+  const sourceSetIdByGuid = new Map<string, number>();
+  const groupRows = (quantities: readonly Quantity[]) => {
+    const byName = new Map<string, Quantity[]>();
+    for (const q of quantities) {
+      const rows = byName.get(q.name);
+      if (rows) rows.push(q);
+      else byName.set(q.name, [q]);
+    }
+    return byName;
+  };
+  for (const set of source) {
+    const setId = setRecordId(set);
+    if (setId === undefined) continue;
+    if (set.globalId && !sourceSetIdByGuid.has(set.globalId)) sourceSetIdByGuid.set(set.globalId, setId);
+    const byName = groupRows(set.quantities);
+    for (const memberId of membersInFile(ctx, setId)) {
+      const rec = quantityRecord(memberId, () => entityLineText(ctx, memberId));
+      const name = nameOf(rec);
+      if (!rec || !name || valueOf(rec) === undefined) continue;
+      const row = byName.get(name)?.shift();
+      if (row) ids.set(row, memberId);
+    }
+  }
+  for (const set of sets) {
+    const setId = setRecordId(set) ?? (set.globalId ? sourceSetIdByGuid.get(set.globalId) : undefined);
+    if (setId === undefined) continue;
+    const liveIds = readable(() => getPropertyIdsInSet(ctx, setId));
+    if (!liveIds) continue;
+    const byName = groupRows(set.quantities);
+    const liveMembers: Array<{ id: number; current: string; file: string }> = [];
+    const currentNames = new Set<string>();
+    for (const memberId of liveIds) {
+      if (pass.effective.isDeleted(memberId)) continue;
+      const curRec = quantityRecord(memberId, () => currentSetLine(ctx, memberId));
+      const fileRec = quantityRecord(memberId, () => entityLineText(ctx, memberId));
+      const current = valueOf(curRec) === undefined ? '' : nameOf(curRec);
+      const file = valueOf(fileRec) === undefined ? '' : nameOf(fileRec);
+      if (current) currentNames.add(current);
+      if (current || file) liveMembers.push({ id: memberId, current, file });
+    }
+    const matched = new Set<number>();
+    for (const { id, current } of liveMembers) {
+      if (!current) continue;
+      const row = byName.get(current)?.shift();
+      if (row) { ids.set(row, id); matched.add(id); }
+    }
+    for (const { id, file } of liveMembers) {
+      if (matched.has(id) || !file || currentNames.has(file)) continue;
+      const row = byName.get(file)?.shift();
+      if (row) ids.set(row, id);
+    }
+  }
+  return ids;
 }

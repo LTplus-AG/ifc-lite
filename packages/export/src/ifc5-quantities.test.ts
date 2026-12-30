@@ -616,3 +616,32 @@ it('#14820 keeps a renamed native negative quantity while still refusing a negat
     }
   }
 });
+
+it('#14820 preserves a sibling set renamed onto a deleted set name in IFCX when a negative edit is refused', async () => {
+  const store = await model(MM, `#111=IFCQUANTITYLENGTH('L',$,$,5000.,$);
+#112=IFCQUANTITYLENGTH('KeepQ',$,$,3000.,$);
+#15=IFCELEMENTQUANTITY('${guid(15)}',$,'Q',$,$,(#111,#112));
+#113=IFCQUANTITYLENGTH('L',$,$,1000.,$);
+#114=IFCQUANTITYLENGTH('W',$,$,7000.,$);
+#17=IFCELEMENTQUANTITY('${guid(17)}',$,'Q2',$,$,(#113,#114));
+#23=IFCRELDEFINESBYPROPERTIES('${guid(23)}',$,$,$,(#20),#15);
+#24=IFCRELDEFINESBYPROPERTIES('${guid(24)}',$,$,$,(#20),#17);`);
+  const view = viewOf(store);
+  view.deleteQuantitySet(20, 'Q');
+  view.setAttribute(17, 'Name', 'Q');
+  view.setQuantity(20, 'Q', 'L', -2, QuantityType.Length);
+  view.setQuantity(20, 'Q', 'Added', 4000, QuantityType.Length);
+  const exporter = new Ifc5Exporter(store, null, view);
+  for (const changesOnly of [false, true]) {
+    const { content, stats } = exporter.export({ ...all, changesOnly });
+    const attrs = wallAttributes(content);
+    expect(attrs['bsi::ifc::v5a::Q::L']).toMatchObject({ type: 'IfcQuantityLength', value: 1, unit: 'm' });
+    expect(attrs['bsi::ifc::v5a::Q::W']).toMatchObject({ type: 'IfcQuantityLength', value: 7, unit: 'm' });
+    expect(attrs['bsi::ifc::v5a::Q::Added']).toMatchObject({ type: 'IfcQuantityLength', value: 4, unit: 'm' });
+    expect(attrs['bsi::ifc::v5a::Q::KeepQ']).toBe(changesOnly ? null : undefined);
+    expect(stats.quantitiesLeftOut).toEqual([{
+      entityId: 20, setName: 'Q', quantityName: 'L', reason: 'not-writable',
+      warning: "Element #20, set 'Q': Quantity 'L': -2 is negative, and IfcQuantityLength must be at least 0",
+    }]);
+  }
+});

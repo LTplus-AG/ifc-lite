@@ -9,6 +9,7 @@ import type { MutablePropertyView, QuantityBaseRevision } from '@ifc-lite/mutati
 import { OccurrenceQuantityReadError, type IfcDataStore } from '@ifc-lite/parser';
 import { writableQuantitySets, type QuantityRefusal } from './quantity-values.js';
 import { Ifc5QuantityRecords, type OpenMember } from './ifc5-quantity-records.js';
+import { copySetIdentity, setRecordId } from './step-overlay-property-base.js';
 
 /**
  * Where a value comes from, which decides its unit:
@@ -148,7 +149,7 @@ export class Ifc5QuantityReader {
       // What the session does not measure any more is out of date, and goes with its list.
       const rest = own.filter((quantity) => !revision || this.records.openMember(quantity));
       if (!revision) for (const quantity of rest) inDoubt.add(quantity);
-      return { ...set, quantities: [...quantities, ...rest] };
+      return copySetIdentity(set, { ...set, quantities: [...quantities, ...rest] });
     });
     return this.rows(entityId, result, (_setName, quantity) => origins.get(quantity), inDoubt, inFile);
   }
@@ -158,9 +159,13 @@ export class Ifc5QuantityReader {
     view: MutablePropertyView, entityId: number, inFile: readonly QuantitySet[], sets: readonly QuantitySet[],
   ): Map<Quantity, number> {
     const ids = new Map<Quantity, number>();
-    const byGuid = new Map(inFile.filter(set => set.globalId).map(set => [set.globalId, set]));
+    const bySetId = new Map<number, QuantitySet>();
+    const byGuid = new Map<string, QuantitySet>();
     const byName = new Map<string, QuantitySet[]>();
     for (const set of inFile) {
+      const id = setRecordId(set);
+      if (id !== undefined && !bySetId.has(id)) bySetId.set(id, set);
+      if (set.globalId && !byGuid.has(set.globalId)) byGuid.set(set.globalId, set);
       const group = byName.get(set.name) ?? [];
       group.push(set);
       byName.set(set.name, group);
@@ -169,8 +174,10 @@ export class Ifc5QuantityReader {
     for (const set of sets) {
       const index = positions.get(set.name) ?? 0;
       positions.set(set.name, index + 1);
-      if (view.isQuantitySetDeleted?.(entityId, set.name)) continue;
-      const base = set.globalId ? byGuid.get(set.globalId) : byName.get(set.name)?.[index];
+      const setId = setRecordId(set);
+      if (view.isQuantitySetDeleted?.(entityId, set.name, setId)) continue;
+      const base = (setId !== undefined ? bySetId.get(setId) : undefined)
+        ?? (set.globalId ? byGuid.get(set.globalId) : byName.get(set.name)?.[index]);
       if (!base) continue;
       const direct = new Set(set.quantities);
       const pending = new Map<string, number[]>();

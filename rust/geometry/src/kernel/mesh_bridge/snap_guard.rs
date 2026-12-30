@@ -102,7 +102,9 @@ fn tri_folded_or_flattened(raw: &Tri, cur: &Tri) -> bool {
 
 /// Promote vertices of snap-folded or snap-flattened triangles to `FINE_SCALE`
 /// consistently by canonical raw position key using a position-to-incident
-/// triangle worklist so cascaded promotions stay O(T) (#14980).
+/// triangle worklist so cascaded promotions stay O(T) (#14980). Distinct raw
+/// vertices that collide onto one coarse `SNAP_GRID` cell stay welded there so
+/// plain-snap vertex coincidence is never split.
 #[cold]
 #[inline(never)]
 fn repair_snap_folds(m: &Mesh, scale: f64, tris: &mut [Tri]) {
@@ -117,12 +119,23 @@ fn repair_snap_folds(m: &Mesh, scale: f64, tris: &mut [Tri]) {
             ])
         })
         .collect();
+    let mut coarse_owner: FxHashMap<[u64; 3], Option<[u64; 3]>> = FxHashMap::default();
     let mut incidents: FxHashMap<[u64; 3], Vec<(usize, u8)>> = FxHashMap::default();
     let mut queue: Vec<usize> = Vec::new();
     let mut in_queue = vec![false; tris.len()];
     for (ti, (raw, cur)) in raw_tris.iter().zip(tris.iter()).enumerate() {
-        for (k, &p) in raw.iter().enumerate() {
-            incidents.entry(pos_key(p)).or_default().push((ti, k as u8));
+        for (k, (&p, &q)) in raw.iter().zip(cur.iter()).enumerate() {
+            let raw_key = pos_key(p);
+            let snap_key = pos_key(q);
+            coarse_owner
+                .entry(snap_key)
+                .and_modify(|owner| {
+                    if *owner != Some(raw_key) {
+                        *owner = None;
+                    }
+                })
+                .or_insert(Some(raw_key));
+            incidents.entry(raw_key).or_default().push((ti, k as u8));
         }
         if tri_folded_or_flattened(raw, cur) {
             in_queue[ti] = true;
@@ -138,7 +151,12 @@ fn repair_snap_folds(m: &Mesh, scale: f64, tris: &mut [Tri]) {
             continue;
         }
         for &p in &raw_tris[ti] {
-            let Some(uses) = incidents.remove(&pos_key(p)) else {
+            let raw_key = pos_key(p);
+            let snap_key = pos_key(p.map(snap));
+            if coarse_owner.get(&snap_key).copied().flatten() != Some(raw_key) {
+                continue;
+            }
+            let Some(uses) = incidents.remove(&raw_key) else {
                 continue;
             };
             let fine = p.map(fine_snap);

@@ -1211,3 +1211,48 @@ fn issue_14980_mesh_to_tris_fan_cascade_resolves_all_waves() {
         );
     }
 }
+
+/// #14980: distinct raw vertices that collide onto the same coarse `SNAP_GRID`
+/// cell must remain welded on that cell even when an incident sliver folds,
+/// while a non-colliding folded sliver in the same mesh still promotes onto
+/// the `2^-36` fine grid.
+#[test]
+fn issue_14980_mesh_to_tris_keeps_coarse_grid_collisions_welded() {
+    let g = SNAP_GRID as f32;
+    let a = [0.0_f32, 0.0, 0.0];
+    let b = [1.0_f32, 2.0 * g, 0.0];
+    let c = [0.125_f32, 0.3 * g, 0.0];
+    let c2 = [0.125_f32, 0.2 * g, 0.0];
+    let d = [0.5_f32, 1.0, 0.0];
+    let e = [0.5_f32, -1.0, 0.0];
+
+    let a2 = [-1.5199704_f32 + 5.0, -0.68898946_f32 + 5.0, 0.0];
+    let b2 = [-0.75747573_f32 + 5.0, -1.8631283_f32 + 5.0, 0.0];
+    let mid2 = [-1.3157303_f32 + 5.0, -1.0034907_f32 + 5.0, 0.0];
+
+    let mut mesh = Mesh::new();
+    for tri in [[a, b, c], [a, c2, d], [c2, b, d], [a, e, b], [a2, b2, mid2]] {
+        let base = (mesh.positions.len() / 3) as u32;
+        for p in tri {
+            mesh.positions.extend_from_slice(&p);
+            mesh.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+        }
+        mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+
+    let tris = mesh_to_tris(&mesh);
+    assert_eq!(tris.len(), 5);
+    let welded = [0.125, 0.0, 0.0];
+    assert_eq!(
+        [tris[0][2], tris[1][1], tris[2][0]],
+        [welded; 3],
+        "distinct raw vertices sharing a coarse SNAP_GRID cell must stay welded"
+    );
+
+    let t = tris[4];
+    let nz = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
+    assert!(
+        nz > 0.0,
+        "non-colliding folded sliver in the same mesh must still stay +Z: nz={nz}"
+    );
+}

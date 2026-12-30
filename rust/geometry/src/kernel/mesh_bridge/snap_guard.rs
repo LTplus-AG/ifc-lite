@@ -100,11 +100,29 @@ fn tri_folded_or_flattened(raw: &Tri, cur: &Tri) -> bool {
     dot3(pow2_normalized(n_raw), pow2_normalized(n_cur)) <= 0.0
 }
 
+#[inline]
+fn commit_promotion(
+    uses: Vec<(usize, u8)>,
+    fine: [f64; 3],
+    tris: &mut [Tri],
+    in_queue: &mut [bool],
+    queue: &mut Vec<usize>,
+) {
+    for (adj_ti, corner) in uses {
+        tris[adj_ti][usize::from(corner)] = fine;
+        if !in_queue[adj_ti] {
+            in_queue[adj_ti] = true;
+            queue.push(adj_ti);
+        }
+    }
+}
+
 /// Promote vertices of snap-folded or snap-flattened triangles to `FINE_SCALE`
 /// consistently by canonical raw position key using a position-to-incident
 /// triangle worklist so cascaded promotions stay O(T) (#14980). Distinct raw
-/// vertices that collide onto one coarse `SNAP_GRID` cell stay welded there so
-/// plain-snap vertex coincidence is never split.
+/// vertices that collide onto one coarse `SNAP_GRID` cell stay pinned there;
+/// free corners promote first, and pinned-adjacent corners are vetoed if
+/// moving them would flip a currently healthy pinned-incident triangle.
 #[cold]
 #[inline(never)]
 fn repair_snap_folds(m: &Mesh, scale: f64, tris: &mut [Tri]) {
@@ -120,28 +138,46 @@ fn repair_snap_folds(m: &Mesh, scale: f64, tris: &mut [Tri]) {
         })
         .collect();
     let mut coarse_owner: FxHashMap<[u64; 3], Option<[u64; 3]>> = FxHashMap::default();
-    let mut incidents: FxHashMap<[u64; 3], Vec<(usize, u8)>> = FxHashMap::default();
-    let mut queue: Vec<usize> = Vec::new();
-    let mut in_queue = vec![false; tris.len()];
-    for (ti, (raw, cur)) in raw_tris.iter().zip(tris.iter()).enumerate() {
-        for (k, (&p, &q)) in raw.iter().zip(cur.iter()).enumerate() {
+    for (raw, cur) in raw_tris.iter().zip(tris.iter()) {
+        for (&p, &q) in raw.iter().zip(cur.iter()) {
             let raw_key = pos_key(p);
-            let snap_key = pos_key(q);
             coarse_owner
-                .entry(snap_key)
+                .entry(pos_key(q))
                 .and_modify(|owner| {
                     if *owner != Some(raw_key) {
                         *owner = None;
                     }
                 })
                 .or_insert(Some(raw_key));
-            incidents.entry(raw_key).or_default().push((ti, k as u8));
+        }
+    }
+    // Only non-pinned raw positions enter `incidents`; `.0` marks positions
+    // shared with at least one pinned-incident triangle.
+    let mut has_pinned = vec![false; tris.len()];
+    let mut incidents: FxHashMap<[u64; 3], (bool, Vec<(usize, u8)>)> = FxHashMap::default();
+    let mut queue: Vec<usize> = Vec::new();
+    let mut in_queue = vec![false; tris.len()];
+    for (ti, (raw, cur)) in raw_tris.iter().zip(tris.iter()).enumerate() {
+        let mut pinned = [false; 3];
+        for (k, (&p, &q)) in raw.iter().zip(cur.iter()).enumerate() {
+            pinned[k] = coarse_owner.get(&pos_key(q)).copied().flatten() != Some(pos_key(p));
+        }
+        let tri_pinned = pinned[0] || pinned[1] || pinned[2];
+        has_pinned[ti] = tri_pinned;
+        for (k, &p) in raw.iter().enumerate() {
+            if !pinned[k] {
+                let entry = incidents.entry(pos_key(p)).or_insert_with(|| (false, Vec::new()));
+                entry.0 |= tri_pinned;
+                entry.1.push((ti, k as u8));
+            }
         }
         if tri_folded_or_flattened(raw, cur) {
             in_queue[ti] = true;
             queue.push(ti);
         }
     }
+    drop(coarse_owner);
+
     let mut head = 0usize;
     while head < queue.len() {
         let ti = queue[head];
@@ -150,22 +186,40 @@ fn repair_snap_folds(m: &Mesh, scale: f64, tris: &mut [Tri]) {
         if !tri_folded_or_flattened(&raw_tris[ti], &tris[ti]) {
             continue;
         }
+        // Phase 1: promote free corners (not adjacent to any pinned cell) first.
         for &p in &raw_tris[ti] {
             let raw_key = pos_key(p);
-            let snap_key = pos_key(p.map(snap));
-            if coarse_owner.get(&snap_key).copied().flatten() != Some(raw_key) {
+            if incidents.get(&raw_key).is_none_or(|(adj_pinned, _)| *adj_pinned) {
                 continue;
             }
-            let Some(uses) = incidents.remove(&raw_key) else {
+            if let Some((_, uses)) = incidents.remove(&raw_key) {
+                commit_promotion(uses, p.map(fine_snap), tris, &mut in_queue, &mut queue);
+            }
+        }
+        if !tri_folded_or_flattened(&raw_tris[ti], &tris[ti]) {
+            continue;
+        }
+        // Phase 2: try pinned-adjacent corners at most once, vetoing any move
+        // that would irreversibly flip a healthy pinned-incident triangle.
+        for &p in &raw_tris[ti] {
+            let Some((_, uses)) = incidents.remove(&pos_key(p)) else {
                 continue;
             };
             let fine = p.map(fine_snap);
-            for (adj_ti, corner) in uses {
-                tris[adj_ti][usize::from(corner)] = fine;
-                if !in_queue[adj_ti] {
-                    in_queue[adj_ti] = true;
-                    queue.push(adj_ti);
+            let flips_healthy_pinned = uses.iter().any(|&(adj_ti, corner)| {
+                if !has_pinned[adj_ti] || tri_folded_or_flattened(&raw_tris[adj_ti], &tris[adj_ti]) {
+                    return false;
                 }
+                let mut trial = tris[adj_ti];
+                trial[usize::from(corner)] = fine;
+                tri_folded_or_flattened(&raw_tris[adj_ti], &trial)
+            });
+            if flips_healthy_pinned {
+                continue;
+            }
+            commit_promotion(uses, fine, tris, &mut in_queue, &mut queue);
+            if !tri_folded_or_flattened(&raw_tris[ti], &tris[ti]) {
+                break;
             }
         }
     }

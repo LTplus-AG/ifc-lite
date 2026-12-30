@@ -1256,3 +1256,47 @@ fn issue_14980_mesh_to_tris_keeps_coarse_grid_collisions_welded() {
         "non-colliding folded sliver in the same mesh must still stay +Z: nz={nz}"
     );
 }
+
+/// #14980: promoting a corner `A` shared with a healthy triangle `ABC` whose
+/// corner `C` is pinned on a coarse-grid weld (`C`/`C'`) can irreversibly flip
+/// `ABC`. Promoting free corners `D, E` of `ADE` first resolves `ADE` while
+/// holding `A` coarse, preserving the `C`/`C'` weld and all three `+Z` normals.
+#[test]
+fn issue_14980_mesh_to_tris_avoids_pinned_adjacent_fold() {
+    let g = SNAP_GRID as f32;
+    let a = [0.0_f32, 3.0 * g / 8.0, 0.0];
+    let b = [1.0_f32, -g, 0.0];
+    let c = [0.125_f32, 7.0 * g / 16.0, 0.0];
+    let c_prime = [0.125_f32, 5.0 * g / 16.0, 0.0];
+    let f = [0.0_f32, 1.0, 0.0];
+    let d = [-1.0_f32, 11.0 * g / 8.0, 0.0];
+    let e = [-0.5_f32, 5.0 * g / 8.0, 0.0];
+
+    let mut mesh = Mesh::new();
+    for tri in [[a, b, c], [a, c_prime, f], [a, d, e]] {
+        let base = (mesh.positions.len() / 3) as u32;
+        for p in tri {
+            mesh.positions.extend_from_slice(&p);
+            mesh.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+        }
+        mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+
+    let tris = mesh_to_tris(&mesh);
+    assert_eq!(tris.len(), 3);
+    assert_eq!(
+        [tris[0][2], tris[1][1]],
+        [[0.125, 0.0, 0.0]; 2],
+        "C and C' must remain welded on the coarse SNAP_GRID cell"
+    );
+    assert_eq!(
+        [tris[0][0], tris[1][0], tris[2][0]],
+        [[0.0, 0.0, 0.0]; 3],
+        "shared pinned-adjacent corner A must stay coarse once D and E resolve ADE"
+    );
+    for (idx, t) in tris.iter().enumerate() {
+        let nz =
+            (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
+        assert!(nz > 0.0, "triangle {idx} must preserve +Z orientation: nz={nz}");
+    }
+}

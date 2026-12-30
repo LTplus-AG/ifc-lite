@@ -23,7 +23,7 @@ pub(in crate::router::voids) struct HostPose<'a> {
 }
 
 impl<'a> HostPose<'a> {
-    pub(super) fn new(host: &'a Mesh, turned: bool) -> Self {
+    pub(in crate::router::voids) fn new(host: &'a Mesh, turned: bool) -> Self {
         Self { host, turned, lies_flat: OnceCell::new() }
     }
 

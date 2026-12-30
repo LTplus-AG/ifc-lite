@@ -216,29 +216,9 @@ fn has_unbalanced_exact_edge(mesh: &Mesh) -> bool {
         ) else {
             return false;
         };
-        let ha = vertex_tag(pa);
-        let hb = vertex_tag(pb);
-        let hc = vertex_tag(pc);
-        sum = sum
-            .wrapping_add(ha.rotate_left(17).wrapping_mul(hb))
-            .wrapping_sub(hb.rotate_left(17).wrapping_mul(ha))
-            .wrapping_add(hb.rotate_left(17).wrapping_mul(hc))
-            .wrapping_sub(hc.rotate_left(17).wrapping_mul(hb))
-            .wrapping_add(hc.rotate_left(17).wrapping_mul(ha))
-            .wrapping_sub(ha.rotate_left(17).wrapping_mul(hc));
+        sum = sum.wrapping_add(crate::mesh_check::triangle_balance(pa, pb, pc));
     }
     sum != 0
-}
-
-#[inline]
-fn vertex_tag(p: &[f32]) -> u64 {
-    let x = u64::from((p[0] + 0.0_f32).to_bits());
-    let y = u64::from((p[1] + 0.0_f32).to_bits());
-    let z = u64::from((p[2] + 0.0_f32).to_bits());
-    let h = x.wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        ^ y.wrapping_mul(0xbf58_476d_1ce4_e5b9)
-        ^ z.wrapping_mul(0x94d0_49bb_1331_11eb);
-    h ^ (h >> 31)
 }
 
 /// Whether the unbalanced-edge endpoints contain at least one distinct pair

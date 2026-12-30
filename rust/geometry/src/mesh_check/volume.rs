@@ -38,7 +38,7 @@ pub fn volume_reference(mesh: &Mesh) -> [f64; 3] {
 /// f32 bounds of the in-range corners of `mesh`'s whole triangles: the same
 /// `min`/`max` fold as `Mesh::bounds`, so a mesh without unreferenced positions
 /// gets the same bounds bit for bit. `None` when no corner is in range.
-fn referenced_bounds(mesh: &Mesh) -> Option<([f32; 3], [f32; 3])> {
+pub(crate) fn referenced_bounds(mesh: &Mesh) -> Option<([f32; 3], [f32; 3])> {
     let (mut lo, mut hi, mut any) = ([f32::MAX; 3], [f32::MIN; 3], false);
     for &i in mesh.indices.as_chunks::<3>().0.as_flattened() {
         let Some(p) = (i as usize).checked_mul(3).and_then(|b| mesh.positions.get(b..b.checked_add(3)?)) else {

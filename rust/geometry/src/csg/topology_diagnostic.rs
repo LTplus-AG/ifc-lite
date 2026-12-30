@@ -21,19 +21,10 @@ use crate::mesh_check::ClosureVerdict;
 /// re-exported from the crate root and is not `#[non_exhaustive]`, so adding a
 /// variant is a major break for `ifc-lite-geometry` (cargo-semver-checks
 /// `enum_variant_added`) — a heavy price for a counter that changes no
-/// geometry. `KernelError` is the crate's free-form catch-all and nothing else
-/// in the crate emits it, so today every `KernelError` record IS an
-/// open-topology accept.
-///
-/// This string is the CRATE-INTERNAL discriminator only. It reaches no
-/// consumer: `BoolFailureReason::label()` maps every `KernelError(_)` to the
-/// constant `"KernelError"`, and every export boundary carries the label, not
-/// the payload (`router::diagnostics::first_failure_label`, `failuresByReason`,
-/// the wasm console breakdown). So a downstream consumer telling this record
-/// apart has "KernelError" and nothing else, which holds only while this
-/// module stays the sole emitter. Step 2 of #3440, which makes the check gate,
-/// is where a dedicated public variant earns its major and gives consumers
-/// something stable to match on.
+/// geometry. This internal message keeps the generic `KernelError` label.
+/// Other errors use the same public variant, including the opening-volume
+/// diagnostic, which has a dedicated aggregation label. Identify a topology
+/// tear by this message.
 pub(crate) const OPEN_TOPOLOGY_MESSAGE: &str =
     "open topology: accepted result passed validate_mesh but failed the directed-edge closure audit (#3440 step 1 — informational, non-gating)";
 

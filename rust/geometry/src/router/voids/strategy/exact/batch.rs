@@ -60,12 +60,16 @@ impl ExactState {
                     // #6516: retain the group's validated consolidation on
                     // a conforming miss; keeping the original host instead
                     // can discard useful seam repairs made by the singles.
+                    let missed = outcome.found_no_overlap();
                     if let GroupCut::Cut(csg_result) | GroupCut::Retessellated(csg_result) = outcome {
                         if cut_retains_triangles(tri_before, &csg_result) {
                             *result = csg_result;
                             self.host_mutated = true;
                             for &(m_idx, _) in &extended {
                                 self.consumed[m_idx] = true;
+                                if missed {
+                                    self.retained_miss(m_idx);
+                                }
                             }
                         }
                     }

@@ -66,6 +66,7 @@ mod representation;
 mod post;
 mod staged;
 mod strategy;
+pub(crate) mod volume;
 #[cfg(test)]
 mod execution_tests_adapter;
 mod synthesis;

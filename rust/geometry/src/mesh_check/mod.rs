@@ -69,7 +69,8 @@ pub use closure::{closed_or_hairline, EdgeMultiplicityDefects};
 // Called there and by the opt-in manifold gate.
 #[cfg_attr(not(any(test, feature = "csg_manifold_gate", feature = "test-support")), allow(unused_imports))]
 pub use closure::edge_multiplicity_defects;
-pub(crate) use area::surface_area;
+pub(crate) use area::{cut_measures, surface_area, triangle_balance, CutMeasures};
+pub(crate) use volume::referenced_bounds;
 pub(crate) use hairline::MAX_UNMATCHED;
 pub(crate) use ledger::bits_zero_folded;
 pub use ledger::{Degenerate, EdgeLedger, Key3, VertexKey};

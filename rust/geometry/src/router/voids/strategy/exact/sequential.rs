@@ -19,7 +19,13 @@ impl ExactState {
     /// Subtract `opening` exactly. `Stop` when its solid engulfs the host
     /// (the host is consumed and no later opening runs); `Fallback` when the
     /// kernel failed on an opening that reaches the host.
-    pub(super) fn cut_one<'a>(&mut self, result: &mut Mesh, opening: &'a CutterKind, context: CutContext<'_>) -> Flow<'a> {
+    pub(super) fn cut_one<'a>(
+        &mut self,
+        result: &mut Mesh,
+        index: usize,
+        opening: &'a CutterKind,
+        context: CutContext<'_>,
+    ) -> Flow<'a> {
         let CutContext { execution, clipper, .. } = context;
         // Normalize both exact-subtract variants into the same (mesh, min,
         // max, dir) shape. `DiagonalRectangular` (a clean but tilted box —
@@ -117,6 +123,9 @@ impl ExactState {
                         *result = csg_result;
                         self.host_mutated = true;
                         csg_succeeded = true;
+                        if kernel_found_no_overlap {
+                            self.retained_miss(index);
+                        }
                     }
                 }
 

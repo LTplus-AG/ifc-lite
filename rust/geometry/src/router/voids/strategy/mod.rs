@@ -24,12 +24,14 @@ use crate::Mesh;
 mod bool2d;
 mod exact;
 mod inner;
+pub(super) use inner::HostPose;
 mod param_rect;
 mod partition;
 mod prism;
 mod rect_fast;
 mod vertical_recess;
 mod wall_local_frame;
+pub(super) use wall_local_frame::openings_in_frame;
 
 /// A whole-host strategy, tried on the host as it reached
 /// [`Execution::apply_void_context`], before any frame change.

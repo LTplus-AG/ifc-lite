@@ -161,18 +161,29 @@ describe('tree moves of existing elements after a rebuild (#14874)', () => {
     assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
   });
 
-  for (const rebuildAgain of [false, true]) {
-    it(`keeps the first and last parent when a rebuild splits a batch (another rebuild: ${rebuildAgain})`, async () => {
+  for (const mode of ['immediate', 'rebuilt', 'peer edit']) {
+    it(`checks both ends of a batch split by a rebuild (${mode})`, async () => {
       const room = await join();
       const move = (rel: string, parent: string) => recordModellingCommit(useViewerStore, room.modelId, editor => {
-        if (rel === REL_TOP) assert.ok(editor.removeEntity(room.id(REL_UP)));
+        if (rel === REL_TOP) assert.ok(editor.getMutationView().deleteEntity(room.id(REL_UP)));
         editor.addEntity('IfcRelContainedInSpatialStructure', [rel, null, null, null, [`#${room.id(WALL)}`], `#${room.id(parent)}`]);
       }, 'continued');
       move(REL_UP, UPPER);
       await room.rebuild();
       move(REL_TOP, TOP);
       assert.deepEqual(room.holdersOf(WALL), [roomPath(TOP)]);
-      if (rebuildAgain) await room.rebuild();
+      if (mode === 'peer edit') {
+        room.peer(doc => {
+          collab.setChild(doc, roomPath(UPPER), roomPath(WALL), roomPath(WALL));
+          collab.removeChild(doc, roomPath(TOP), roomPath(WALL));
+        });
+        const before = room.held();
+        room.undo();
+        assert.deepEqual(room.held(), before);
+        assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
+        return;
+      }
+      if (mode === 'rebuilt') await room.rebuild();
       room.undo();
       assert.deepEqual(room.holdersOf(WALL), [roomPath(STOREY)]);
       assert.equal(room.has(REL_UP) || room.has(REL_TOP), false);
@@ -191,7 +202,7 @@ describe('tree moves of existing elements after a rebuild (#14874)', () => {
     }, 'move-delete');
     assert.deepEqual(room.holdersOf(WALL), [roomPath(UPPER)]);
     recordModellingCommit(useViewerStore, room.modelId, editor => {
-      assert.ok(editor.removeEntity(room.id(WALL)));
+      assert.ok(editor.getMutationView().deleteEntity(room.id(WALL)));
     }, 'move-delete');
     assert.equal(room.has(WALL), false);
     await room.rebuild();
@@ -203,6 +214,8 @@ describe('tree moves of existing elements after a rebuild (#14874)', () => {
     room.redo();
     assert.equal(room.has(WALL), false);
     assert.equal(state().collabGeometryNotice, null);
+    room.undo();
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(STOREY)]);
   });
 
   function moveTwice(room: Room, destination: string) {
@@ -664,6 +677,10 @@ describe('property unit changes and panel + whole-set mixes after a rebuild (#14
       assert.equal(room.propsOf(WALL)['Pset_Span.Span'].unit, unit);
     };
     await room.rebuild();
+    check('m');
+    room.undo();
+    check(undefined);
+    room.redo();
     check('m');
     room.undo();
     check(undefined);

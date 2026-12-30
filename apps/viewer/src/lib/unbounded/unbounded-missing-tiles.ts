@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { UnboundedTileMeta } from './tile-codec.js';
+import type { UnboundedTileMeta, UnboundedTilePayload } from './tile-codec.js';
 import { DEFAULT_MIN_DEMAND_SSE, pictureWeight, type DemandLens } from './unbounded-demand-scheduler.js';
 
 type Point = readonly [number, number, number];
@@ -27,17 +27,35 @@ function tilesInPicture(tiles: readonly UnboundedTileMeta[], { eye, height, forw
 export class MissingTiles {
   private inPicture?: readonly UnboundedTileMeta[];
   private missing?: boolean;
+  private readonly refused = new Map<number, UnboundedTileMeta>();
+  private refusedInPicture?: readonly UnboundedTileMeta[];
 
   constructor(private readonly onChange?: (missing: boolean) => void) {}
 
   /** The view moved, or a tile got its place. */
-  viewChanged(): void { this.inPicture = undefined; }
+  viewChanged(): void { this.inPicture = this.refusedInPicture = undefined; }
+
+  /** A suppressed tile can have a tiny placement box even when its mesh spans a city.
+   * Keep the refused mesh's extent separately so it never changes demand or joins
+   * the two boxes across an empty gap. Do not retain the mesh or its buffers. */
+  noRoom(tile: UnboundedTileMeta, { boundsMin, boundsMax }: UnboundedTilePayload): void {
+    if (!this.onChange || !tile.suppressHlod) return;
+    if (!boundsMin.every((v, i) => Number.isFinite(v) && Number.isFinite(boundsMax[i]) && v <= boundsMax[i]!)) return;
+    this.refused.set(tile.tileId, { ...tile, min: [...boundsMin], max: [...boundsMax] });
+    this.refusedInPicture = undefined;
+  }
+
+  /** An upload, a different failure, or a split supersedes this refusal. */
+  forget(id: number): void {
+    if (this.refused.delete(id)) this.refusedInPicture = undefined;
+  }
 
   /** `atRest`: nothing is being loaded any more. Until then parts are only on their way, so the answer can change to no, but not to yes. */
   judge(view: DemandView | undefined, tiles: readonly UnboundedTileMeta[], atRest: boolean, hasNoRoom: (tile: UnboundedTileMeta) => boolean): void {
     if (!this.onChange || !view || (!atRest && !this.missing)) return;
     this.inPicture ??= tilesInPicture(tiles, view);
-    const missing = this.inPicture.some(hasNoRoom);
+    this.refusedInPicture ??= tilesInPicture([...this.refused.values()], view);
+    const missing = this.inPicture.some(hasNoRoom) || this.refusedInPicture.some(hasNoRoom);
     if (missing === this.missing || (missing && !atRest)) return;
     this.missing = missing;
     this.onChange(missing);

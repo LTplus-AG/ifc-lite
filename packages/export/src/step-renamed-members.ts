@@ -8,6 +8,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { LiveMember, LiveMembers } from './step-pset-live-members.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots } from './step-argument-parser.js';
+import type { DetachedRenameSources } from './step-detached-rename-sources.js';
 import { currentSetRecord } from './step-native-set-record.js';
 import { escapeStepString } from './step-serialization.js';
 
@@ -40,16 +41,18 @@ export function memberReuseDestination(
  * The effective overlay decides which origins still apply after later value edits. */
 export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
-  conflictLive?: LiveMembers, reattached?: LiveMembers,
+  conflictLive?: LiveMembers, reattached?: LiveMembers, detached?: DetachedRenameSources,
 ) {
   const renamedSets = new Map<string, string>();
   for (const set of sets) {
-    if (set.renamedFrom) renamedSets.set(set.renamedFrom, set.name);
+    if (set.renamedFrom && !detached?.reusedNames.has(set.renamedFrom)) renamedSets.set(set.renamedFrom, set.name);
   }
   // A deleted set that is recreated or receives a moved member keeps its source
   // GlobalId and Description; a whole-set rename destination takes identity from
   // the rename source instead.
   const destinations = new Set(renamedSets.values());
+  // Its earlier name is one of a set attached later, which keeps its own identity (#15377).
+  for (const set of sets) if (set.renamedFrom && detached?.reusedNames.has(set.renamedFrom)) destinations.add(set.name);
   const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
   const memberDestination = memberReuseDestination(view, entityId, destination, sets);
   const moved = new Map<number, string>();
@@ -87,9 +90,14 @@ export function collectRenameSources(
         }
         indexed.set(origin.psetName, byIdentity);
       }
-      const source = byIdentity.get(origin.sourceId ?? origin.property.name) ?? undefined;
+      const source = byIdentity.get(origin.sourceId ?? origin.property.name)
+        ?? (origin.sourceId === undefined ? undefined : detached?.member(origin.sourceId, origin.property.name, origin.psetName));
       if (!source) {
-        if (prop.structure) unrecoverable ??= new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
+        // Deleted or aliased live scalar members can still use their recorded value.
+        // A detached set must prove membership before a recorded id can be reused.
+        if (prop.structure || (origin.sourceId !== undefined && detached?.detachedNames.has(origin.psetName))) {
+          unrecoverable ??= new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
+        }
         continue;
       }
       moved.set(source.id, set.name);

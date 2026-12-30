@@ -27,7 +27,7 @@ function edit(value: unknown): void {
   const row = record(value);
   if (row.operation !== 'SET' && row.operation !== 'DELETE') throw new TypeError('Invalid snapshot mutation operation.');
   optionalText(row.unit); optionalText(row.dataType); optionalEnum(row.valueType); optionalEnum(row.quantityType);
-  optionalFlag(row.unitRemoved); optionalFlag(row.blindRename);
+  optionalFlag(row.unitRemoved); optionalFlag(row.blindRename); optionalFlag(row.laterSet);
   if (row.blindFrom !== undefined) { const pair = tuple(row.blindFrom, 2); text(pair[0]); text(pair[1]); }
   if (row.blindDetached !== undefined) for (const item of list(row.blindDetached)) text(item);
   if (row.unitSiScale !== undefined && !(typeof row.unitSiScale === 'number' && Number.isFinite(row.unitSiScale))) {

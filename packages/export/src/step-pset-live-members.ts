@@ -63,6 +63,12 @@ function originalMemberName(
 
 interface MemberRead { readonly record: IfcEntity | null; readonly name: string; readonly error?: unknown }
 
+/** A created member, or one the session retyped or edited by name or position. */
+export function isEditedMember(view: MutablePropertyView, id: number): boolean {
+  return !!view.getNewEntity?.(id) || !!view.getEntityTypeMutation?.(id)
+    || (view.getAttributeMutationsForEntity?.(id).length ?? 0) > 0 || (view.getPositionalMutationsForEntity?.(id)?.size ?? 0) > 0;
+}
+
 /** Set name → its live members in set order. A set name left out reuses nothing from its source. */
 export type LiveMembers = ReadonlyMap<string, readonly LiveMember[]>;
 
@@ -73,7 +79,7 @@ export type LiveMembers = ReadonlyMap<string, readonly LiveMember[]>;
  * serialization error, so regeneration validates and refuses it whenever the
  * member is not deleted (or reused untouched in a delta-only export).
  */
-function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view: MutablePropertyView, id: number, edited: boolean): MemberRead {
+export function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view: MutablePropertyView, id: number, edited: boolean): MemberRead {
   // @raw-entity-enumeration-ok point lookup: an unedited source member is its own source record
   const ref = ctx.dataStore.entityIndex.byId.get(id);
   const source = () => (ref && ctx.isReadableSourceRef(ref) ? extractor.extractEntity(ref) : null);
@@ -217,9 +223,7 @@ export function liveSetMembers(
   if (!extractor) return { base: sourceBase, live, unwritable, conflictLive };
   const readBase = () => view.getBasePropertiesForEntity?.(entityId);
   const deleted = (id: number) => view.isDeleted?.(id) === true;
-  // A created member, or one the session retyped or edited by name or position.
-  const edited = (id: number) => !!view.getNewEntity?.(id) || !!view.getEntityTypeMutation?.(id)
-    || (view.getAttributeMutationsForEntity?.(id).length ?? 0) > 0 || (view.getPositionalMutationsForEntity?.(id)?.size ?? 0) > 0;
+  const edited = (id: number) => isEditedMember(view, id);
   const metadataView = asMetadataReadView(view);
   let budget = complexBudget;
   const memberRows = (setId: number, members: readonly LiveMember[]) => {

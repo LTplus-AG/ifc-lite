@@ -20,7 +20,7 @@ import { createRetypeLookup, createSchemaSlotLookup, effectiveSourceRootFields, 
 import { parquetRelationshipOverlay, parquetRelationshipRows } from './parquet-relationship-rows.js';
 import { buildIndexBufferColumns, buildMeshColumns, buildVertexBufferColumns } from './parquet-geometry-tables.js';
 import { buildParquetMetadata } from './parquet-metadata.js';
-import { snapshotStepView } from './step-property-set-collection.js';
+import { snapshotStepView } from './step-view-snapshot.js';
 
 export interface ParquetExportOptions {
     includeGeometry?: boolean;

@@ -7,6 +7,7 @@ import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
   readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
+import { withLaterSets } from './later-sets.js';
 import { hasUnidentifiableHiddenSibling, memberId, survivingBaseMember } from './rename-member-visibility.js';
 import { hiddenIdsForSet } from './same-name-set-claims.js';
 import type { PropertyPath, PropertyMutation } from './types.js';
@@ -39,11 +40,12 @@ export function resolvePropertyPath(ctx: PropertyOverlayContext, id: number, pat
 
 /** Called only on a compound draft. Read the effective row before changing either side. */
 export function renamePropertyOverlay(
-  ctx: PropertyOverlayContext, id: number, from: PropertyPath, to: PropertyPath, operation: string,
+  given: PropertyOverlayContext, id: number, from: PropertyPath, to: PropertyPath, operation: string,
 ): void {
   if ((from.propName === undefined) !== (to.propName === undefined)) {
     throw new Error('Supply a property name on both sides or neither');
   }
+  const ctx = withLaterSets(given, id); // The whole set moves by its name, also in the overlay of the file.
   const resolved = resolvePropertyPath(ctx, id, from);
   if (resolved.status === 'missing-property-set') throw new Error(`Property set "${from.psetName}" not found on #${id}`);
   if (resolved.status === 'missing-property') throw new Error(`Property "${from.propName}" not found in "${from.psetName}" on #${id}`);
@@ -82,8 +84,8 @@ export function renamePropertyOverlay(
       if (prior?.blindFrom) blindOrigins.set(p.name, { from: prior.blindFrom, detached: prior.blindDetached });
     }
     const detachedAtRename = source.blindRename || source.blindCreated ? source.blindDetached : detachedFor(source.name);
-    deletePropertySetOverlay(ctx, id, source.name).renamedPath = renamedPath;
-    createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
+    deletePropertySetOverlay(given, id, source.name).renamedPath = renamedPath;
+    createPropertySetOverlay(given, id, to.psetName, source.properties, {
       name: source.renamedFrom ?? baseSets[0]?.name ?? blind, origins, maskBase: base.some(set => set.name === to.psetName),
       blind: !ctx.hasPropertyBase() || source.blindRename === true, blindOrigins, detachedAtRename,
     }).renamedPath = renamedPath;

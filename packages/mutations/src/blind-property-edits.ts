@@ -12,6 +12,7 @@
 import type { PropertySet } from '@ifc-lite/data';
 import { attached, liveJournal } from './detached-sets.js';
 import { historyForEntity, historyForMemberBefore } from './indexed-mutation-history.js';
+import { withLaterSets } from './later-sets.js';
 import { readPropertyMutation, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { removedMemberIds } from './rename-member-visibility.js';
 import { setPropertyMutations } from './same-name-set-claims.js';
@@ -36,8 +37,9 @@ export function markDeleted(ctx: PropertyOverlayContext, { entityId, psetName, p
 export function keepDeletion(history: Mutation[], context: () => Overlay, member: Member, undone?: Mutation): void {
   const { entityId, psetName, propName } = member;
   if (psetName === undefined || propName === undefined) return;
-  const restore = () => {
-    const ctx = context();
+  const restore = (bySet = false) => {
+    const overlay = context(), ctx = withLaterSets(overlay, entityId, psetName);
+    if (bySet && ctx !== overlay) return; // The deletion of a set is not one of a set attached after it.
     if (!ctx.hasPropertyBase() || ctx.getBasePropertiesForEntity(entityId).some(set => !set.predefined && set.name === psetName && set.properties.some(prop => prop.name === propName))) {
       markDeleted(ctx, member, true);
     }
@@ -45,7 +47,7 @@ export function keepDeletion(history: Mutation[], context: () => Overlay, member
   for (const row of historyForMemberBefore(history, entityId, psetName, propName, undone)) {
     if (row.undone) continue;
     if (row.setOverlay?.after.kind === 'property') {
-      if (ownRows(row.setOverlay.after).some(([name, entry]) => name === propName && entry.operation === 'DELETE')) restore();
+      if (ownRows(row.setOverlay.after).some(([name, entry]) => name === propName && entry.operation === 'DELETE')) restore(true);
       return;
     }
     if ((row.type !== 'CREATE_PROPERTY' && row.type !== 'UPDATE_PROPERTY' && row.type !== 'DELETE_PROPERTY') || row.propName !== propName) continue;

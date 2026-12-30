@@ -156,7 +156,6 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
 
     detachments.settle(pass, &index)?;
     split_for_ifc2x3(pass, &index);
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse, _)| reuse));
     retain_collected_qset_members(pass, &out.new_qsets);
 
     for (entity, _) in &attributes {
@@ -282,6 +281,12 @@ fn member_ids(pass: &Pass<'_, '_>, container: u32, ty: &str) -> Vec<u32> {
             }
         })
         .unwrap_or_default()
+}
+
+/// Keep the source members the regenerated sets reuse. The writer calls this once
+/// the georeferencing edits are applied, which can withhold members too.
+pub(crate) fn retain_regenerated_sources(pass: &mut Pass<'_, '_>, collected: &Collected) {
+    retain_reused_source_members(pass, collected.new_psets.iter().map(|(_, _, reuse, _)| reuse));
 }
 
 /// `retainSharedAtoms`: a withheld member that a KEPT property set, quantity

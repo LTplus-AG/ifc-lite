@@ -12,6 +12,8 @@
 //! nothing is guessed here: corners go back onto its points, and an open edge
 //! is split at the points its other side kept.
 
+#[cfg(test)]
+use super::tests::REPAIR_GATE_VISITS;
 use crate::exact_topology::strict_closed_mesh;
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::v3;
@@ -42,11 +44,6 @@ pub(super) fn repair_operand(kernel: &Mesh, merged: Mesh, length_unit_scale: f64
     reclose(kernel, &merged, length_unit_scale)
         .filter(|_| !crate::resource::is_stopped())
         .unwrap_or(merged)
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static REPAIR_GATE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether `merged` is torn in one of the two ways worth a repair.

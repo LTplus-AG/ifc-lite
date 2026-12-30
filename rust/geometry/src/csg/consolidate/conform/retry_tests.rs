@@ -6,8 +6,7 @@ use super::*;
 use crate::csg::consolidate::conform::{
     conform_plans, conform_plans_inner, emit::emit_plans_inner, record_seam_vert, PlanRegion,
 };
-use crate::csg::consolidate::reclose::REPAIR_GATE_VISITS;
-use crate::csg::consolidate::tests::needle_step_prism;
+use crate::csg::consolidate::tests::{needle_step_prism, REPAIR_GATE_VISITS};
 use crate::csg::ClippingProcessor;
 use nalgebra::{Point3, Vector3};
 use std::cell::Cell;

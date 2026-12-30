@@ -79,7 +79,7 @@ export class TileDemand {
   update(eye: Point, height: number, now = performance.now(), forward?: Point, lens?: DemandLens): void {
     if (this.options.signal.aborted) return;
     if (this.last && !sameCamera(this.last, eye, forward, lens)) this.places.cancelFit();
-    this.replaceLost();
+    if (this.syncLost()) this.pump();
     const delay = 100 - (now - this.lastRefresh);
     if (delay > 0) {
       this.latest = { eye: [...eye], height, forward, lens };
@@ -215,11 +215,10 @@ export class TileDemand {
     const { layer, signal } = this.options;
     if (signal.aborted) return;
     if (this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) this.bounds.startNext();
-    const noEvict = (id: number) => this.cannotEvictWanted(id);
     const wantedResidents = new Set<number>();
     for (const tile of this.targets) if (layer.hasTile(tile.tileId)) wantedResidents.add(tile.tileId);
     const occupied = this.sizes.totalBytes(this.targets, id => wantedResidents.has(id) || this.running.has(id), t => this.productsIn(t));
-    const worthLoading = this.sizes.inOrder(layer, this.attempted, this.running, noEvict, occupied, wantedResidents);
+    const worthLoading = this.sizes.inOrder(layer, this.attempted, this.running, this.cannotEvictWanted, occupied, wantedResidents);
     for (const tile of this.targets) {
       if (this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
@@ -278,7 +277,7 @@ export class TileDemand {
     this.rankAgain();
   }
 
-  private cannotEvictWanted(id: number): boolean { return this.stability.isOutside(id) && !this.priorityIds.has(id); }
+  private readonly cannotEvictWanted = (id: number) => this.stability.isOutside(id) && !this.priorityIds.has(id);
 
   /** Upload in place of less important tiles, as soon as the GPU has freed their memory. */
   private async upload(tile: UnboundedTileMeta, payload: UnboundedTilePayload): Promise<boolean> {
@@ -291,6 +290,7 @@ export class TileDemand {
           await this.stability.waitForRoomTurn();
           continue;
         }
+        this.syncLost(); // A tile lost during the read or wait was never a spare for this upload.
         const offscreen = this.cannotEvictWanted(id);
         const spare = this.stability.spareFor(id, this.targets, this.resident, layer.hasTile(0), offscreen);
         done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
@@ -329,15 +329,15 @@ export class TileDemand {
     }
   }
 
-  private replaceLost(): void {
+  private syncLost(): boolean {
     const lost = [...this.resident].filter(id => !this.options.layer.hasTile(id));
     for (const id of lost) {
-      this.resident.delete(id);
+      this.resident.delete(id); this.stability.markEvicted(id);
       if (!this.options.layer.isFull()) { this.unread.add(id); this.missing.forget(id); }
       this.sizes.memoryChanged();
       this.retryBelow(id);
     }
-    if (lost.length) this.pump();
+    return lost.length > 0;
   }
 
   private wanted(id: number): boolean { return !this.options.signal.aborted && this.targets.some(t => t.tileId === id); }

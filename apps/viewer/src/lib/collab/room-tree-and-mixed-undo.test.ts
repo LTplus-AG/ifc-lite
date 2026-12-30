@@ -160,25 +160,45 @@ describe('tree moves of existing elements after a rebuild (#14874)', () => {
     assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
   });
 
-  it('replays consecutive moves of one wall in a batch between its original and final storeys', async () => {
-    const room = await join();
+  function moveTwice(room: Room, destination: string) {
     const first = recordModellingCommit(useViewerStore, room.modelId, (editor) =>
       editor.addEntity('IfcRelContainedInSpatialStructure', [REL_UP, null, null, null, [`#${room.id(WALL)}`], `#${room.id(UPPER)}`]).expressId, 'move-twice');
     recordModellingCommit(useViewerStore, room.modelId, (editor) => {
       assert.ok(editor.removeEntity(first));
-      editor.addEntity('IfcRelContainedInSpatialStructure', [REL_TOP, null, null, null, [`#${room.id(WALL)}`], `#${room.id(TOP)}`]);
+      editor.addEntity('IfcRelContainedInSpatialStructure', [REL_TOP, null, null, null, [`#${room.id(WALL)}`], `#${room.id(destination)}`]);
     }, 'move-twice');
-    assert.deepEqual(room.holdersOf(WALL), [roomPath(TOP)]);
-    await room.rebuild();
+    assert.deepEqual(room.holdersOf(WALL), [roomPath(destination)]);
+  }
+
+  for (const [destination, label] of [[TOP, 'a third storey'], [STOREY, 'the original storey']]) {
+    it(`replays consecutive moves of one wall in a batch ending at ${label}`, async () => {
+      const room = await join();
+      moveTwice(room, destination);
+      await room.rebuild();
+      room.undo();
+      assert.deepEqual(room.holdersOf(WALL), [roomPath(STOREY)]);
+      assert.equal(room.has(REL_UP), false);
+      assert.equal(room.has(REL_TOP), false);
+      await room.rebuild();
+      room.redo();
+      assert.deepEqual(room.holdersOf(WALL), [roomPath(destination)]);
+      assert.equal(room.has(REL_UP), false);
+      assert.equal(room.has(REL_TOP), true);
+    });
+  }
+
+  it('checks peer changes even when a batch returned the wall to its original storey', async () => {
+    const room = await join();
+    moveTwice(room, STOREY);
+    await room.rebuild((doc) => {
+      collab.setChild(doc, roomPath(TOP), roomPath(WALL), roomPath(WALL));
+      collab.removeChild(doc, roomPath(STOREY), roomPath(WALL));
+    });
+    const before = room.held();
     room.undo();
-    assert.deepEqual(room.holdersOf(WALL), [roomPath(STOREY)]);
-    assert.equal(room.has(REL_UP), false);
-    assert.equal(room.has(REL_TOP), false);
-    await room.rebuild();
-    room.redo();
+    assert.deepEqual(room.held(), before);
     assert.deepEqual(room.holdersOf(WALL), [roomPath(TOP)]);
-    assert.equal(room.has(REL_UP), false);
-    assert.equal(room.has(REL_TOP), true);
+    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
   });
 
   it('moves an existing wall between storeys back and forward across rebuilds', async () => {

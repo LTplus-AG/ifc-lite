@@ -262,9 +262,10 @@ export function replayElementStep(get: () => ViewerState, set: (patch: Partial<V
       undo.push(rememberRoomAttributes(session, store, id));
       if (state.mirrorAttributeEdit(modelId, id, `${PROPERTY}${name}`, wire) === false) throw new Error(`the room did not take #${id}.${name}`);
     }
-    if (step.moves.length > 0) {
-      undo.push(applyRoomTreeEdgeMoves(session, step.moves, direction));
-    }
+    // A round trip still guards its holder against peer edits, but replaying
+    // its edge would remove the very edge we need to keep.
+    const moves = step.moves.filter(({ from, to }) => from !== to);
+    if (moves.length > 0) undo.push(applyRoomTreeEdgeMoves(session, moves, direction));
     for (const path of [...leaving].reverse()) {
       if (stay.has(path) || !has(path)) continue;
       const deletion = deletionOf(path);

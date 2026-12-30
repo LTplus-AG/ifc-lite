@@ -1547,6 +1547,15 @@ fn emissive_takes_precedence_over_unlit() {
 // spec-compliant external consumer (Blender, three.js, Cesium).
 
 #[test]
+fn open_house_color_decodes_to_stable_linear_green() {
+    // #15941: IfcOpenHouse_IFC4 #192. One ULP changes the GLB and USD bytes.
+    // Keep the input dynamic so the host math library handles the old powf path.
+    let rgba = std::hint::black_box([0.24, 0.08, 0.04, 1.0]);
+    let linear = crate::color_space::srgba_to_linear(rgba);
+    assert_eq!(linear[1].to_bits(), 0x3beb_bf11);
+}
+
+#[test]
 fn base_color_factor_is_srgb_decoded_to_linear() {
     // Oracle: a mid-grey (0.5) sits right at the sRGB/linear crossover, where a
     // missing transfer function is most visible (0.5 sRGB ≈ 0.214 linear, not

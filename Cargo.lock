@@ -1889,6 +1889,7 @@ dependencies = [
  "ifc-lite-landxml",
  "ifc-lite-processing",
  "ifc-lite-testkit",
+ "libm",
  "nalgebra",
  "num-bigint 0.4.6",
  "parquet",

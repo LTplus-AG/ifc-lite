@@ -203,3 +203,11 @@ it('ifcx-param#95 a body the file does not mark as evaluated is a reason up fron
   assert.equal(session.occurrence.fault?.code, 'authoredChild');
   assert.deepEqual(new Set(session.definition.inputs.map((input) => session.lock(input))), new Set(['fault']));
 });
+
+it('#15913 preview without a draft can still omit an optional value stated by the file', async () => {
+  const { session, checked, settled } = await setup({ file: { own: { gap: 0.02 } } });
+  session.set({ gap: undefined });
+  assert.equal((await settled()).status.is, 'shown');
+  assert.equal(Object.hasOwn(checked.at(-1)!, 'gap'), false);
+  session.dispose();
+});

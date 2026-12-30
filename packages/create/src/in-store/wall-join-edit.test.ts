@@ -10,6 +10,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+import { StoreEditor } from '@ifc-lite/mutations';
 import { addWallToStore, type WallInStoreParams } from './wall.js';
 import { joinWallsInStore, reshapeWallsInStore } from './wall-join-edit.js';
 import { readWallJoinRels, readWallJoinTarget } from './wall-join-read.js';
@@ -112,6 +113,38 @@ describe('joinWallsInStore', () => {
     expect(rels[0].relatingId).toBe(a);
     expect(rels[0].relatingPriorities).toEqual([10]);
     expect(rels[0].relatedPriorities).toEqual([20]);
+  });
+
+  it('checks ownership before even attempting to remove the previous join (#14903)', async () => {
+    const s = await room(), [a, b] = s.ids;
+    const first = joinWallsInStore(s.editor, s.store, s.joinAnchor, a, b);
+    const before = s.view.getMutations();
+    // runAtomic uses a draft editor. A rollback alone would hide a premature removal.
+    const remove = vi.spyOn(StoreEditor.prototype, 'removeEntity');
+    try {
+      expect(() => joinWallsInStore(s.editor, s.store, s.joinAnchor, a, b, { ownsRecord: id => id !== first.b.solidId }))
+        .toThrow(`the shape of wall #${b} belongs to the shared file`);
+      expect(remove).not.toHaveBeenCalled();
+      expect(s.view.getMutations()).toEqual(before);
+      expect(readWallJoinRels(s.store, s.view).map(rel => rel.relId)).toEqual([first.relId]);
+    } finally {
+      remove.mockRestore();
+    }
+  });
+
+  it.each([true, false])('keeps a replaced room Axis only if a positional edit still refers to it (%s, #14903)', async (keep) => {
+    const s = await room(), [a, b] = s.ids;
+    const target = readWallJoinTarget(s.store, s.view, a, 1)!;
+    const axis = 99_999;
+    s.store.sharedFile = { schemaVersion: 'IFC4', records: new Map([[axis, s.view.readNewEntity(target.axisRepId!)!]]) };
+    const body = target.representationIds.filter(id => id !== target.axisRepId).map(id => `#${id}`);
+    s.editor.setPositionalAttribute(target.productShapeId, 2, [...body, `#${axis}`]);
+    // Another new shape gains or loses the same Axis through its effective Representations list.
+    const other = s.editor.addEntity('IfcProductDefinitionShape', [null, null, keep ? body : [...body, `#${axis}`]]);
+    s.editor.setPositionalAttribute(other.expressId, 2, keep ? [...body, `#${axis}`] : body);
+    const result = joinWallsInStore(s.editor, s.store, s.joinAnchor, a, b, { ownsRecord: () => true });
+    expect(result.a.axisRepId).not.toBe(axis);
+    expect(s.view.isDeleted(axis)).toBe(!keep);
   });
 
   it('refuses without touching the existing join', async () => {

@@ -5204,6 +5204,7 @@
     "USED_AGS4_GROUPS: const",
     "USection: interface",
     "UShapeProfile: interface",
+    "UnownedWallError: class",
     "VerticalSegment: interface",
     "VerticalSegmentType: type",
     "WallAlignment: type",

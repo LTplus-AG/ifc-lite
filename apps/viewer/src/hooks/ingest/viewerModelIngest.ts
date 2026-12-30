@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { loadedSources } from '../../lib/param-draft/loaded-source.js';
 import { sourceWatermark } from '../../utils/source-watermark.js';
 import { buildIfcxDataStore, createSyntheticDataStore, type IfcDataStore, type PointCloudExtraction } from '@ifc-lite/parser';
 import type { IfcxParseResult } from '@ifc-lite/ifcx';
@@ -140,12 +141,16 @@ export async function parseIfcxViewerModel(
   // Dynamic: the IFCX parser carries the generated imported-geometry kernel
   // (~600 KB). Importing it on demand keeps it out of the eager startup chunks.
   const { parseIfcx } = await import('@ifc-lite/ifcx');
-  const parse = (param?: ParamOptions) =>
-    parseIfcx(buffer, { ...param, knownIds: opts?.knownIds, onProgress: ifcxLoadProgress(onProgress) });
+  const parse = (param?: ParamOptions) => parseIfcx(buffer, {
+    ...param, retainDraftSource: param?.retainParametric,
+    knownIds: opts?.knownIds, onProgress: ifcxLoadProgress(onProgress),
+  });
   const ifcxResult = opts?.paramEvaluation === false
     ? await parse()
     : await withIfcxParamEvaluation(parse, { isCurrent: opts?.isCurrent });
-  return ifcxViewerPayload(ifcxResult, buffer, opts);
+  const payload = ifcxViewerPayload(ifcxResult, buffer, opts);
+  if (ifcxResult.draftSource) loadedSources.set(payload.dataStore, { kind: 'single', files: [ifcxResult.draftSource] });
+  return payload;
 }
 
 /** Maps IFCX parser progress into the load's 10-90% band. */

@@ -87,6 +87,19 @@ async function reach(scene: ParametricScene, id: number, own: Record<string, unk
   return result.meshes.map(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0))).sort((a, b) => a - b);
 }
 
+it('ifcx-param#95 only an opted-in parametric parse keeps the original file for a draft', async () => {
+  assert.equal((await parseIfcx(file(), { retainDraftSource: true })).draftSource, undefined);
+  assert.equal((await open()).model.draftSource, undefined);
+  const options = { retainParametric: true, retainDraftSource: true };
+  const plain = file(nodes => { for (const path of ['first', 'second']) nodes.delete(path); });
+  assert.equal((await parseIfcx(plain, options)).draftSource, undefined);
+  const { draftSource } = await parseIfcx(file(), options);
+  const second = draftSource?.data.find(node => node.path === 'second');
+  assert.equal(second?.inherits?.buildingElementProxyType, 'type');
+  assert.equal(second?.attributes?.[key('width')], undefined, 'inherited width stays on the type');
+  assert.equal(draftSource?.data.find(node => node.path === 'type')?.attributes?.[key('width')], 1);
+});
+
 it('ifcx-param#95 a parse keeps its parametric occurrences only when asked, and nothing for a file without one', async () => {
   assert.equal((await parseIfcx(file())).parametric, undefined);
   const plain = await parseIfcx(file(nodes => { for (const path of ['first', 'second']) nodes.delete(path); }), { retainParametric: true });

@@ -162,7 +162,11 @@ export async function parseIfcx(
   const composed = composeIfcx(file);
   options.onProgress?.({ phase: 'compose', percent: 100 });
 
-  return finalizeIfcx(composed, buffer.byteLength, startTime, options);
+  const pending = finalizeIfcx(composed, buffer.byteLength, startTime, options);
+  if (!options.retainDraftSource) return pending;
+  const result = await pending;
+  if (result.parametric) result.draftSource = file;
+  return result;
 }
 
 // ============================================================================

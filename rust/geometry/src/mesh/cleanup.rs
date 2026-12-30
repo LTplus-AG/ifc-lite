@@ -6,6 +6,9 @@
 
 use super::{mesh_position_weld::weld_impl, tjunction, Mesh};
 
+#[path = "subgrid_shells.rs"]
+mod subgrid_shells;
+
 /// Longest over shortest edge, above which a triangle is a collapse leftover.
 const MAX_ASPECT: f64 = 1.0e5;
 
@@ -306,84 +309,6 @@ impl Mesh {
     /// closed shell whose faces are all below the cutoff (#14988).
     pub(crate) fn clean_source_watertight(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SourceWatertight);
-    }
-
-    /// A shell with no surviving triangles leaves no open edges for the
-    /// usual repair to detect. Keep its faces without bypassing repair of
-    /// ordinary slivers in other shells of the same product.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(super) fn keep_subgrid_shells(&self, stay: &mut [bool], slivers: &mut Vec<u32>) {
-        use crate::mesh_check::{bits_zero_folded, Degenerate, EdgeLedger, VertexKey};
-
-        if slivers.len() < 2 { return; }
-        if slivers.len() == stay.len() {
-            if crate::exact_topology::strict_closed_mesh(self) {
-                stay.fill(true);
-                slivers.clear();
-            }
-            return;
-        }
-        // Peel slivers with open edges via EdgeLedger (O(|slivers|)); normal meshes exit empty.
-        let (faces, _) = self.indices.as_chunks::<3>();
-        let mut cand = slivers.clone();
-        let mut subset = Vec::with_capacity(cand.len() * 3);
-        loop {
-            if cand.len() < 2 { return; }
-            subset.clear();
-            for &f in &cand { subset.extend_from_slice(&faces[f as usize]); }
-            let ledger = EdgeLedger::build_raw(&self.positions, &subset, VertexKey::BitsZeroFolded, Degenerate::Reject);
-            if ledger.rejected() || !ledger.each_direction_once() { return; }
-            if ledger.strictly_paired() { break; }
-            let before = cand.len();
-            cand.retain(|&f| {
-                let [a, b, c] = faces[f as usize].map(|i| {
-                    let b = i as usize * 3;
-                    bits_zero_folded([self.positions[b], self.positions[b + 1], self.positions[b + 2]])
-                });
-                ledger.directed_uses(a, b) == (1, 1)
-                    && ledger.directed_uses(b, c) == (1, 1)
-                    && ledger.directed_uses(c, a) == (1, 1)
-            });
-            if cand.len() == before { return; }
-        }
-        if !crate::exact_topology::strict_closed_mesh(self) { return; }
-        for &f in &cand { stay[f as usize] = true; }
-        slivers.retain(|&f| !stay[f as usize]);
-    }
-
-    /// Group the faces of an already strictly closed mesh by shared edges.
-    /// A shared corner alone does not join two solids.
-    #[inline(never)]
-    pub(crate) fn closed_face_components(&self) -> Option<crate::union_find::UnionFind> {
-        use crate::mesh_check::bits_zero_folded;
-        use crate::union_find::UnionFind;
-        use rustc_hash::FxHashMap;
-
-        let (faces, _) = self.indices.as_chunks::<3>();
-        if faces.len() > (u32::MAX as usize) / 3 {
-            return None;
-        }
-        let mut vids: FxHashMap<[u32; 3], u32> = FxHashMap::default();
-        let mut vid_of = |i: u32| -> u32 {
-            let start = i as usize * 3;
-            let key = bits_zero_folded([0, 1, 2].map(|k| self.positions[start + k]))
-                .map(|v| v as u32);
-            let next = vids.len() as u32;
-            *vids.entry(key).or_insert(next)
-        };
-        let mut sets = UnionFind::new(faces.len());
-        let mut open: FxHashMap<(u32, u32), u32> = FxHashMap::default();
-        for (i, face) in (0_u32..).zip(faces) {
-            let [a, b, c] = face.map(&mut vid_of);
-            for (from, to) in [(a, b), (b, c), (c, a)] {
-                if let Some(other) = open.remove(&(to, from)) {
-                    sets.union(i, other);
-                } else {
-                    open.insert((from, to), i);
-                }
-            }
-        }
-        Some(sets)
     }
 
     /// [`clean_degenerate_watertight`](Self::clean_degenerate_watertight), but

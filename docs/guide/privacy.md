@@ -163,6 +163,7 @@ The customisation system itself does not make network calls. The default local-f
    | 3D World, base map and 3D globe | By default: Mapterhorn (`tiles.mapterhorn.com`), OpenFreeMap (`tiles.openfreemap.org`), Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`), and OpenStreetMap (`tile.openstreetmap.org`) for **OSM Map** and the place picker. Cesium ion (and Google 3D tiles through it) only when you keep your own token. Your own server for the two **Custom** choices. See the list below. | When the 3D World or the globe is open. The tiles show the area you look at. |
    | Surroundings in **Solar analysis** | Overpass (`overpass-api.de`) and terrain tiles on AWS (`s3.amazonaws.com`) | When you choose **Load surroundings** or **Refresh surroundings**. Overpass receives the site's coordinates and the radius. It is not asked when you supply a local OSM file. |
    | [Site context](site-context.md) and Surface runoff in Switzerland | Federal geodata services (`geo.admin.ch`) | When you use their load, drape or run controls. The site centre and radius, or the box the flood check reads. |
+   | Optional **Site plan** in Switzerland | OpenFreeMap (`tiles.openfreemap.org`) | When you select the plan and load. Tile addresses cover a box around a grid cell at least 100 m wide. The precise centre stays in the browser for this layer. |
    | Site context outside Switzerland | See the lists below | When you load it. A box around the site. |
 
    None of these requests carries a model file, a property value or a GlobalId. bSDD lookups go through the deployment's `/api/bsdd` proxy, and the same feature turns them off.
@@ -200,7 +201,7 @@ The customisation system itself does not make network calls. The default local-f
 
    These requests name the map tiles that cover the loaded terrain. Terrain loaded from the panel covers the box described above, so its images do not carry the building's exact position either. Terrain opened from a file can have any extent, and its images are requested for exactly that extent: a file cut closely around a building shows the service where the building is. The `privacy.third-party` feature turns the images off as well.
 
-   **Site plan** in the same panel, on by default, asks these services for streets, water, bridges, trees, vegetation and, in the Netherlands and Helsinki, building outlines. The panel names them under **Data** below the checkbox before you load:
+   **Site plan** is off by default in Switzerland, where it asks only OpenFreeMap for plan layers. Elsewhere it is on by default and asks these services for streets, railways, water, bridges, trees, vegetation and, in the Netherlands and Helsinki, building outlines. The panel names them under **Data** below the checkbox before you load:
 
    - every site: OpenFreeMap (`tiles.openfreemap.org`), which serves OpenStreetMap data, for whatever the services below leave out
    - Netherlands: Kadaster BAG and BGT via PDOK (`api.pdok.nl`)
@@ -209,7 +210,7 @@ The customisation system itself does not make network calls. The default local-f
    - Helsinki: City of Helsinki (`kartta.hel.fi`)
    - Vienna: Stadt Wien (`data.wien.gv.at`)
 
-   Sites within a few kilometres of the Dutch or French border may also ask the neighbour's service. The boxes follow the same rule: they depend only on the grid cell the site lies in, and a service that is asked for more than one layer always gets boxes around the same cell.
+   Outside Switzerland, sites within a few kilometres of the Dutch or French border may also ask the neighbour's service. The boxes follow the same rule: they depend only on the grid cell the site lies in, and a service that is asked for more than one layer always gets boxes around the same cell.
 
 6. **Other services you use yourself.**
 

@@ -10,16 +10,20 @@ import { afterEach, test, type TestContext } from 'node:test';
 import proj4 from 'proj4';
 import { act, useState } from 'react';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
+import { streetscapeCredits } from '@ifc-lite/site-context';
 import type { Renderer } from '@ifc-lite/renderer';
 import { ViewportHud } from '@/components/viewport-ui/hud/ViewportHud';
+import { readPlanLayers } from '@/hooks/ingest/streetscapePlanRead';
 import { removeFederatedModel } from '@/hooks/ingest/federationRemove';
 import { applyFeatureSelection, resetFeaturesForTest } from '@/lib/features';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
-import type { OwnedStreetscapePlan, PlanPoint, StreetscapeFeature, StreetscapeLayer } from '@/lib/site-context/streetscape-plan';
+import { loadSiteContext } from '@/lib/site-context/site-context-fetch';
+import type { OwnedStreetscapePlan, StreetscapeWorkerRequest, PlanPoint, StreetscapeFeature, StreetscapeLayer } from '@/lib/site-context/streetscape-plan';
 import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
 import { worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { useViewerStore, type FederatedModel } from '@/store';
-import { cleanup, click, render, settle } from '@/test/render';
+import { installFakeWorker } from '@/test/race';
+import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { arriveInScene } from '@/test/site-context-scene';
 import { fixtureModel } from '@/test/store-fixture';
 import { SiteContextAttribution } from './site-context/SiteContextAttribution';
@@ -91,8 +95,8 @@ function load(features: StreetscapeFeature[], { layer = {}, declaration }: { lay
 
 const NONE = new Set<number>();
 /** The viewport's overlays, its credits and the Site panel. `drawn` is what the renderer holds, in scene coordinates. */
-function mount(t: TestContext) {
-  const { mock: requests } = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+function mount(t: TestContext, fetchImpl: typeof fetch = async () => new Response(null, { status: 503 })) {
+  const { mock: requests } = t.mock.method(globalThis, 'fetch', fetchImpl);
   t.mock.method(console, 'warn', () => {});
   const channels = new Map<string, Parameters<Renderer['setLineOverlay']>[1]>();
   const renderer = {
@@ -131,7 +135,7 @@ function mount(t: TestContext) {
     assert.equal(drawn().length, lines, message);
     assert.ok(note(), 'the Site panel has its note');
   };
-  return { drawn, credits, note, requests, showsLines, channels, show: (...view: Parameters<typeof show>) => show(...view) };
+  return { root, drawn, credits, note, requests, showsLines, channels, show: (...view: Parameters<typeof show>) => show(...view) };
 }
 
 test('the roads lie on the terrain, stop at its gap, and the Site panel says what is missing', async t => {
@@ -237,4 +241,204 @@ test('with third-party services switched off no roads are drawn and nothing is r
   assert.deepEqual(drawn(), []);
   assert.doesNotMatch(credits(), /Roads by the city/);
   assert.equal(requests.callCount(), 0);
+});
+
+/** The REFRAME service of swisstopo gives the control points below for LV95, easting first.
+ * The terrain origin is 10 m east of the project origin. Heights on the slope are local. */
+function swissModel(id: string, eastings: number, meshes: MeshData[] = []): FederatedModel {
+  return {
+    ...project(id), visible: true,
+    geometryResult: { meshes, totalVertices: meshes.length * 4, totalTriangles: meshes.length * 2, coordinateInfo: COORDINATES },
+    spatialReference: spatialReferenceFromIfc({
+      mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings, northings: 1_200_000, orthogonalHeight: 550 },
+      projectedCRS: { id: 3, name: 'EPSG:2056', verticalDatum: 'LN02', mapUnitScale: 1 },
+      lengthUnitScale: 1, coordinateInfo: COORDINATES,
+    }),
+  };
+}
+
+async function swissPanel(t: TestContext, fetchImpl?: typeof fetch) {
+  const workers = installFakeWorker();
+  t.after(() => workers.restore());
+  useViewerStore.setState({ models: new Map([['project', swissModel('project', 2_600_000)]]), activeModelId: 'project' });
+  const view = mount(t, fetchImpl);
+  const panel = () => view.root.querySelector('[data-testid="swiss-context-section"]');
+  const button = (text: string) => [...panel()?.querySelectorAll('button') ?? []].find(b => b.textContent?.trim() === text);
+  const choice = () => [...panel()?.querySelectorAll('label') ?? []].find(el => el.textContent?.trim() === 'Site plan');
+  await waitFor(() => Boolean(choice()), 'the Swiss panel offers the plan');
+  assert.equal(panel()?.querySelector('[data-testid="site-plan-sources"]'), null, 'no new service by default');
+  click(choice()!);
+  await waitFor(() => !!panel()?.querySelector('[data-testid="site-plan-sources"] a'), 'sources listed before loading');
+  const sources = panel()?.querySelector('[data-testid="site-plan-sources"]');
+  assert.deepEqual([...sources?.querySelectorAll('a') ?? []].map(link => link.href),
+    ['https://openfreemap.org/tos/', 'https://openmaptiles.org/', 'https://www.openstreetmap.org/copyright']);
+  assert.match(sources?.textContent ?? '', /OpenFreeMap/);
+  assert.doesNotMatch(sources?.textContent ?? '', /swisstopo|geo\.admin\.ch/i);
+  assert.match(sources?.textContent ?? '', /Radius 180 m/);
+  assert.equal(sources?.querySelector('details')?.open, true, 'the recipient is readable before anything is opened');
+  assert.equal(workers.workers.length, 0);
+  const load = async () => {
+    const before = workers.workers.length;
+    click(button('Load site context')!);
+    await waitFor(() => workers.workers.length > before, 'a load starts');
+    return workers.latest();
+  };
+  return { ...view, panel, load, button, workers };
+}
+
+test('Swiss plan-only load keeps the exact centre local and draws credited roads in the terrain frame', async t => {
+  const { root, panel, load, workers, drawn, showsLines, credits, requests } = await swissPanel(t);
+  const state = useViewerStore.getState;
+  act(() => state().setSwissContextChoice({ categories: [] }));
+  const planWorker = await load();
+  const request = planWorker.posted[0] as StreetscapeWorkerRequest;
+  assert.deepEqual(request.sources, [], 'only the OpenFreeMap reader is needed');
+  const { bounds: [w, s, e, n], fallback } = request;
+  // geodesy.geo.admin.ch/reframe/lv95towgs84 at 2600000,1200000
+  assert.ok(Math.abs((w + e) / 2 - 7.438632495) < 0.00001 && Math.abs((s + n) / 2 - 46.951082877) < 0.00001);
+  assert.equal(fallback.limitedRadius, 180);
+  assert.ok(Math.abs((fallback.bounds[1] + fallback.bounds[3]) / 2 - 46.9515) < 1e-9, 'only the cell centre is requested');
+  const line = { type: 'LineString', coordinates: [
+    [7.438369773881095, 46.95103789833543], [7.439157940452219, 46.95103790397641],
+  ] }; // REFRAME at (2599980,1199995) and (2600040,1199995).
+  const attribution = streetscapeCredits('osm', fallback.bounds);
+  act(() => planWorker.reply({ ok: true, plan: { bounds: request.bounds, layers: [
+    { kind: 'road', features: [{ id: 'a', geometry: line, onGround: true }], reasons: [], status: 'received', attribution },
+    { kind: 'bridge', features: [{ id: 'b', geometry: line }], reasons: [], status: 'received', attribution },
+    { kind: 'rail', features: [{ id: 'r', geometry: line }], reasons: [], status: 'received', attribution },
+  ] } }));
+  await waitFor(() => !!panel()?.querySelector('canvas[aria-label]'), 'the plan is visible without terrain');
+  assert.equal(state().siteContextStats, null, 'no Swiss service request counted');
+  assert.equal(workers.workers.length, 1);
+  assert.deepEqual(drawn(), []);
+
+  // #15937 keeps rail visibility independent of roads, including on the Swiss plan.
+  const toggle = (name: string) => [...panel()?.querySelectorAll('label') ?? []]
+    .find(label => label.textContent?.includes(name))?.querySelector('input');
+  const rail = toggle('Railways · 1');
+  assert.ok(rail?.checked);
+  click(rail);
+  assert.equal(toggle('Railways · 1')?.checked, false);
+  assert.equal(toggle('Roads · 1')?.checked, true);
+
+  // A later terrain-only load for the same place can use the plan.
+  const terrainCredit = [{ ...credit, datasetId: 'terrain', text: '© swisstopo' }];
+  await act(async () => {
+    const run = loadSiteContext({
+      anchorModelId: 'project', centre: { x: 2_600_000, y: 1_200_000 }, radius: 200, categories: ['terrain'], imagery: false,
+      addModel: async (_file, { siteContextArrival }) => {
+        arriveInScene('terrain', 'terrain', siteContextArrival, [], terrainCredit);
+        state().updateModel('terrain', swissModel('terrain', 2_600_010, [slope(-50, 50)]));
+        return 'terrain';
+      },
+      removeModel: removeFederatedModel,
+    });
+    const worker = workers.latest(), { id } = worker.posted[0] as { id: number };
+    worker.reply({ id, type: 'category', kind: 'terrain', bytes: new Uint8Array(1), hasGeometry: true, complete: true,
+      issues: [], attribution: terrainCredit });
+    worker.reply({ id, type: 'complete', stats: { requests: 1, bytes: 1, cacheHits: 0 } });
+    await run;
+  });
+  await showsLines(1, 'only the road is draped');
+  const ends = drawn()[0];
+  assert.deepEqual(ends.map(([x]) => Math.round(x)), [-30, 30]);
+  for (const [x, y, z] of ends) assert.ok(Math.abs(z - 5) < 0.1 && Math.abs(y - ground(x) - 0.03) < 0.02);
+  assert.match(credits(), /OpenStreetMap/);
+  assert.match(credits(), /© swisstopo/, 'the terrain keeps its own credit');
+  assert.ok(root.querySelector('[data-testid="site-context-attribution"] a[href="https://www.openstreetmap.org/copyright"]'));
+  assert.equal(requests.callCount(), 0, 'draping adds no requests');
+  act(() => {
+    arriveInScene('dropped', 'terrain');
+    // Same slope and location, but a separately opened terrain has no link to the plan.
+    state().updateModel('dropped', swissModel('dropped', 2_600_010, [slope(-50, 50)]));
+  });
+  await settle();
+  assert.deepEqual(drawn(), [], 'a dropped terrain cannot inherit the roads');
+  assert.doesNotMatch(credits(), /OpenStreetMap/);
+  act(() => state().updateModel('project', swissModel('project', 2_601_000)));
+  await waitFor(() => state().siteStreetscapePlan === null, 'moving the project retires its old plan');
+});
+
+// One synthetic OpenMapTiles POI at (2533, 3872) in z14/8530/5765, about 130 m east of the LV95 control.
+function treeTile() {
+  const field = (tag: number, bytes: number[]) => [tag << 3 | 2, bytes.length, ...bytes];
+  const text = (value: string) => [...new TextEncoder().encode(value)];
+  // MoveTo, followed by two positive zigzag-encoded offsets in the 4096-unit tile.
+  const offset = (value: number) => [(2 * value & 127) | 128, (2 * value) >> 7];
+  const geometry = [9, ...offset(2533), ...offset(3872)];
+  return Uint8Array.from(field(3, [
+    ...field(1, text('poi')), ...field(2, [...field(2, [0, 0]), 24, 1, ...field(4, geometry)]),
+    ...field(3, text('class')), ...field(4, field(1, text('tree'))), 40, 128, 32, 120, 2,
+  ]));
+}
+
+test('Swiss plan uses only OpenFreeMap and reports unknown tree coverage until a mapped point enters the view', async t => {
+  const manifest = 'https://tiles.openfreemap.org/planet';
+  const tiles = `${manifest}/20261214_190122_pt`;
+  const urls: string[] = [];
+  const { load, panel } = await swissPanel(t, async input => {
+    const url = input instanceof Request ? input.url : String(input);
+    urls.push(url);
+    if (url === manifest) return Response.json({ tiles: [`${tiles}/{z}/{x}/{y}.pbf`], maxzoom: 14 });
+    return new Response(url.endsWith('/5765.pbf') ? treeTile() : new Uint8Array(), { headers: { 'content-type': 'application/x-protobuf' } });
+  });
+  assert.deepEqual(urls, [], 'no service request before Load');
+  const state = useViewerStore.getState;
+  const show = async (radius: 100 | 200) => {
+    act(() => state().setSwissContextChoice({ categories: [], radius }));
+    const worker = await load();
+    const request = worker.posted[0] as StreetscapeWorkerRequest;
+    const plan = await readPlanLayers(request);
+    assert.equal(plan.layers.find(layer => layer.kind === 'tree')?.features.length, 1, 'the privacy box includes the point');
+    act(() => worker.reply({ ok: true, plan }));
+    await waitFor(() => state().siteStreetscapePlan?.radius === radius && !state().siteContextAbort, 'the plan finished loading');
+    const tree = state().siteStreetscapePlan?.layers.find(layer => layer.kind === 'tree');
+    assert.ok(tree);
+    return tree;
+  };
+  const empty = await show(100);
+  assert.deepEqual([empty.status, empty.features, empty.attribution], ['unknown', [], []]);
+  assert.match(panel()?.textContent ?? '', /Tree locations · Coverage unknown/);
+  const visible = await show(200);
+  assert.equal(visible.features.length, 1);
+  assert.deepEqual(visible.attribution.map(entry => entry.datasetId), ['openfreemap', 'openmaptiles', 'osm-openmaptiles']);
+  assert.match(panel()?.textContent ?? '', /Tree locations · 1/);
+  assert.deepEqual([...new Set(urls)].sort(), [manifest, `${tiles}/14/8530/5765.pbf`, `${tiles}/14/8530/5766.pbf`]);
+});
+
+test('Swiss layers and the plan fail independently, and cancelling the plan terminates its worker', async t => {
+  const { load, workers, button, panel } = await swissPanel(t);
+  const swiss = await load();
+  const { id, request } = swiss.posted[0] as { id: number; request: { categories: string[] } };
+  assert.deepEqual(request.categories, ['terrain', 'parcel', 'buildings']);
+  assert.equal('sitePlan' in request, false, 'the Swiss worker receives only its own request');
+  act(() => swiss.reply({ id, type: 'error', coverage: false, message: 'Swiss outage', stats: null }));
+  await waitFor(() => workers.workers.length === 2, 'the separate plan request still runs');
+  const plan = workers.latest();
+  assert.match(panel()?.textContent ?? '', /Swiss outage/);
+  const state = useViewerStore.getState;
+  const failures = () => Object.values(state().siteContextCategories).map(category => [category.status, category.issues.map(issue => issue.code)]);
+  const failedLayers = Array.from({ length: 3 }, () => ['error', ['site-context-failed']]);
+  assert.deepEqual(failures(), failedLayers, 'failed layers do not wait for the plan');
+  click(button('Cancel')!);
+  await waitFor(() => plan.terminated(), 'cancel stops the plan');
+  assert.equal(state().siteStreetscapeError, null);
+  assert.deepEqual(failures(), failedLayers, 'cancelling the plan does not hide the failure');
+
+  // Layers that did arrive keep their figures when only the plan is cancelled.
+  const arrived = await load();
+  const stats = { requests: 7, bytes: 1024, cacheHits: 2 };
+  act(() => arrived.reply({ id: (arrived.posted[0] as { id: number }).id, type: 'complete', stats }));
+  await waitFor(() => workers.workers.length === 4, 'the plan follows the layers');
+  click(button('Cancel')!);
+  await waitFor(() => workers.latest().terminated(), 'cancel stops the second plan');
+  const { requests, bytes, cacheHits } = state().siteContextStats ?? {};
+  assert.deepEqual({ requests, bytes, cacheHits }, stats);
+
+  act(() => useViewerStore.getState().setSwissContextChoice({ categories: [] }));
+  const failed = await load();
+  act(() => failed.crash('plan outage'));
+  await waitFor(() => panel()?.textContent?.includes('The site plan could not be loaded.') === true, 'plan failure is reported');
+  assert.equal(useViewerStore.getState().siteContextError, null, 'no Swiss service failure');
+  assert.equal(useViewerStore.getState().siteContextAbort, null);
 });

@@ -5,7 +5,10 @@
 /** Which municipal and national services the 2D site plan asks, and for which area. */
 
 import { nearCountry, WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
-import type { StreetscapeArea, StreetscapeBounds, StreetscapeQuery } from './streetscape-plan';
+import proj4 from 'proj4';
+import type { EpsgIndex } from '@/hooks/useEpsgIndex';
+import { requestCell } from './request-boxes';
+import type { StreetscapeArea, StreetscapeBounds, StreetscapeQuery, StreetscapeWorkerRequest } from './streetscape-plan';
 
 /** Every projected reader admits 1 km a side, and a grid cell takes up to 125 m of it. */
 const PROJECTED_RADIUS = 430;
@@ -40,6 +43,33 @@ export function streetscapeArea(
   const dLon = reach / metresPerLongitude, dLat = reach / metresPerDegree;
   const bounds: StreetscapeBounds = [Math.max(-180, lon - dLon), lat - dLat, Math.min(180, lon + dLon), lat + dLat];
   return reach === radius + halfCell ? { bounds } : { bounds, limitedRadius: Math.floor((reach - halfCell) / 10) * 10 };
+}
+
+/** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
+export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {
+  const clampedLat = Math.max(-79.9, Math.min(83.9, lat));
+  const dLat = radiusMetres / 111_320;
+  const cos = Math.max(0.05, Math.cos((clampedLat * Math.PI) / 180));
+  const dLon = Math.min(0.12, radiusMetres / (111_320 * cos));
+  const south = Math.max(-80, clampedLat - dLat);
+  const north = Math.min(84, clampedLat + dLat);
+  const west = Math.max(-180, lon - dLon);
+  const east = Math.min(180, lon + dLon);
+  return [west, south, east, north];
+}
+
+/** Convert LV95 locally. Only the grid cell and radius determine which OpenFreeMap tiles to load. */
+export function swissPlanRequest(index: EpsgIndex | null, centre: { x: number; y: number }, radius: number): StreetscapeWorkerRequest | null {
+  const lv95 = index?.get('2056')?.proj4;
+  if (!lv95) return null;
+  const [lon, lat] = proj4(lv95, 'EPSG:4326', [centre.x, centre.y]);
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+  const area = streetscapeArea(requestCell(lon, lat), radius, 'osm');
+  return {
+    bounds: boundsAroundWgs84(lon, lat, radius),
+    sources: [],
+    fallback: area,
+  };
 }
 
 export interface StreetscapeQueries {

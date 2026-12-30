@@ -116,7 +116,8 @@ function OfficialImageryCredit({ text }: { text: string }) {
 }
 
 /** A credit line linked to its owner, and its licence. Any other text as it is. */
-function Credit({ text }: { text: string }) {
+function Credit({ text, roadSource }: { text: string; roadSource?: string }) {
+  if (roadSource) return <a className="pointer-events-auto underline" href={roadSource} target="_blank" rel="noreferrer">{text}</a>;
   const owner = OWNERS.find(([start]) => text.startsWith(start));
   if (owner) return (
     <>
@@ -149,7 +150,7 @@ export function SiteContextAttribution() {
         {texts.map((entry, index) => (
           <Fragment key={entry}>
             {index > 0 && ' · '}
-            <Credit text={entry} />
+            <Credit text={entry} roadSource={roads?.attribution.find(credit => credit.text === entry)?.termsUrl} />
           </Fragment>
         ))}
       </p>

@@ -1343,10 +1343,15 @@ overlay do not count toward this limit.
 
 `copyToStoreysInStore` uses one batch across all target storeys.
 `mirrorElementsInStore` also uses a batch when `copy` is enabled.
-Exceeding the limit throws and rolls back the entire call. If each copy
-fits on its own, split the transforms or target storeys across smaller calls.
-Each call gets a fresh limit on the same editor. If a later call fails,
-copies from earlier successful calls remain.
+Exceeding the limit throws and rolls back the entire call. Split a large
+batch by transform or target storey. If a single transform still exceeds
+the limit, split independent source elements across calls. For example,
+two unrelated walls that each need 30,000 entries fit in separate calls.
+
+Keep elements together when their copies must stay attached. A wall whose
+top is attached to a slab can bind to the copied slab only when both are
+copied in the same call and transform. Each call gets a fresh limit on the
+same editor. If a later call fails, earlier successful copies remain.
 
 ### Physical command edits on loaded models
 

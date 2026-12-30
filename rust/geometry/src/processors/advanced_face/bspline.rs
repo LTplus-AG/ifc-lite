@@ -95,8 +95,8 @@ fn bspline_basis(i: usize, p: usize, u: f64, knots: &[f64]) -> f64 {
 }
 
 /// Keep authored index order and discard only exact zeros, NOT small values.
-/// The acceptance threshold applies to the U*V product, so filtering each axis
-/// by that threshold would change malformed/non-normalized knot behavior.
+/// Polynomial surfaces test the product. Rational surfaces need each factor
+/// separately because even a tiny basis can carry a large weight (#14733).
 fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usize, f64)> {
     bspline_basis_table(degree, t, knots, count)
         .into_iter()
@@ -106,37 +106,49 @@ fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usi
 }
 
 /// Evaluate the same ordered weighted sum using precomputed axis samples (#5321).
-/// Skipping a zero factor is safe even with nonfinite values on the other axis:
-/// their product is zero or NaN, neither of which passes the existing threshold.
 fn evaluate_bspline_surface(
     u_basis: &[(usize, f64)],
     v_basis: &[(usize, f64)],
     control_points: &[Vec<Point3<f64>>],
     weights: Option<&[Vec<f64>]>,
 ) -> Point3<f64> {
-    let samples = u_basis
-        .iter()
-        .filter_map(|&(i, u)| control_points.get(i).map(|row| (i, u, row)))
-        .flat_map(|(i, u, row)| {
-            v_basis.iter().filter_map(move |&(j, v)| {
-                let cp = row.get(j)?;
-                ((u * v).abs() > tol::BASIS_EPS).then_some((i, j, u, v, cp))
-            })
-        });
     if let Some(ws) = weights {
-        let terms = samples.map(|(i, j, u, v, cp)| {
-            let w = ws.get(i).and_then(|row| row.get(j)).copied().unwrap_or(1.0);
-            (u, v, w, cp)
-        });
+        // A rational contribution can survive even if u * v underflows (#14733).
+        let terms = u_basis
+            .iter()
+            .filter_map(|&(i, u)| {
+                if u.abs() > 0.0 {
+                    Some((u, control_points.get(i)?, ws.get(i)))
+                } else {
+                    None
+                }
+            })
+            .flat_map(|(u, row, row_w)| {
+                v_basis.iter().filter_map(move |&(j, v)| {
+                    if v.abs() > 0.0 {
+                        let cp = row.get(j)?;
+                        let w = row_w.and_then(|r| r.get(j)).copied().unwrap_or(1.0);
+                        Some((u, v, w, cp))
+                    } else {
+                        None
+                    }
+                })
+            });
         return weighted_point(terms).0;
     }
 
     let mut result = Point3::origin();
-    for (_, _, u, v, cp) in samples {
-        let basis = u * v;
-        result.x += basis * cp.x;
-        result.y += basis * cp.y;
-        result.z += basis * cp.z;
+    for &(i, u) in u_basis {
+        let Some(row) = control_points.get(i) else { continue };
+        for &(j, v) in v_basis {
+            let Some(cp) = row.get(j) else { continue };
+            let basis = u * v;
+            if basis.abs() > tol::BASIS_EPS {
+                result.x += basis * cp.x;
+                result.y += basis * cp.y;
+                result.z += basis * cp.z;
+            }
+        }
     }
     result
 }
@@ -255,6 +267,8 @@ pub(super) fn tessellate_bspline_surface(
 /// With `weights` (one per control point) the curve is rational (NURBS): the
 /// de Boor sum runs in homogeneous coordinates, `sum(N_i w_i P_i) / sum(N_i
 /// w_i)` (Piegl & Tiller eq. 4.9), as `evaluate_bspline_surface` does (#7750).
+/// Rational curves keep every nonzero basis value because a heavy weight can
+/// still move the point (#14733).
 pub(super) fn evaluate_bspline_curve(
     t: f64,
     degree: usize,
@@ -265,23 +279,23 @@ pub(super) fn evaluate_bspline_curve(
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
-    let samples = control_points
-        .iter()
-        .zip(table.iter().copied())
-        .enumerate()
-        .filter(|(_, (_, basis))| basis.abs() > tol::BASIS_EPS);
     if let Some(ws) = weights {
-        let terms = samples.map(|(i, (cp, basis))| {
-            (basis, 1.0, ws.get(i).copied().unwrap_or(1.0), cp)
-        });
+        let terms = control_points
+            .iter()
+            .zip(table.iter().copied())
+            .enumerate()
+            .filter(|(_, (_, basis))| basis.abs() > 0.0)
+            .map(|(i, (cp, basis))| (basis, 1.0, ws.get(i).copied().unwrap_or(1.0), cp));
         return weighted_point(terms).0;
     }
 
     let mut result = Point3::origin();
-    for (_, (cp, basis)) in samples {
-        result.x += basis * cp.x;
-        result.y += basis * cp.y;
-        result.z += basis * cp.z;
+    for (cp, basis) in control_points.iter().zip(table.iter().copied()) {
+        if basis.abs() > tol::BASIS_EPS {
+            result.x += basis * cp.x;
+            result.y += basis * cp.y;
+            result.z += basis * cp.z;
+        }
     }
     result
 }

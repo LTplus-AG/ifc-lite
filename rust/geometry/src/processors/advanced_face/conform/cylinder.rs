@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
+use super::flat::{self, PointIndex};
 use super::{aspect, boundary, key, pack, path, Buffers, Edge, Patch, MAX_POINTS, P};
-use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
 
 impl Patch {
     // Distance along the unrolled cylinder, and axial height.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn uv(&self, p: P) -> (f64, f64) {
         let v = self.local.transform_point(&p);
         let angle = (v.y.atan2(v.x) - self.start + PI).rem_euclid(TAU) - PI;
         (angle * self.radius, v.z)
     }
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn at(&self, u: f64, h: f64) -> P {
         let a = self.start + u / self.radius;
         self.world
@@ -17,12 +19,13 @@ impl Patch {
     }
     // Only the interior grid uses interpolated heights. The actual boundary
     // is the mate's ordered polyline, including its grid-line subdivisions.
-    fn rim_height(&self, pts: &[P], chain: &[usize], u: f64) -> Option<f64> {
-        let i = chain.partition_point(|&j| self.uv(pts[j]).0 < u);
-        let (x, a) = self.uv(pts[*chain.get(i.checked_sub(1)?)?]);
-        let (y, b) = self.uv(pts[*chain.get(i)?]);
+    fn rim_height(coords: &[[f64; 2]], chain: &[usize], u: f64) -> Option<f64> {
+        let i = chain.partition_point(|&j| coords[j][0] < u);
+        let [x, a] = coords[*chain.get(i.checked_sub(1)?)?];
+        let [y, b] = coords[*chain.get(i)?];
         (y > x).then(|| a + (b - a) * ((u - x) / (y - x)))
     }
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn generator(&self, edge: &Edge) -> bool {
         let (u, h) = self.uv(edge.from);
         let (v, k) = self.uv(edge.to);
@@ -50,6 +53,53 @@ impl Patch {
         Some(result)
     }
 
+    fn side_chains(
+        &self,
+        ring: &[P],
+        paths: &[Vec<P>],
+        coords: &[[f64; 2]],
+        width: f64,
+        mid_height: f64,
+    ) -> Option<[Vec<usize>; 4]> {
+        let ids = PointIndex::unique(ring)?;
+        // Corners may belong to two sides, but only once to each side.
+        let mut sides = vec![0u8; ring.len()];
+        for (edge, line) in self.edges.iter().zip(paths) {
+            let (u, h) = self.uv(edge.from);
+            let side = if self.generator(edge) {
+                if u < width * 0.5 {
+                    2
+                } else {
+                    3
+                }
+            } else if h < mid_height {
+                0
+            } else {
+                1
+            };
+            for &p in line {
+                sides[ids.find(p)?] |= 1 << side;
+            }
+        }
+        let mut chains: [Vec<usize>; 4] = Default::default();
+        for (i, chain) in chains.iter_mut().enumerate() {
+            for (id, &mask) in sides.iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    chain.push(id);
+                }
+            }
+            if chain.len() < 2 {
+                return None;
+            }
+            // Break station ties by ascending ring index, including on split sides.
+            let axis = usize::from(i >= 2);
+            flat::sort_ids(chain, &|a, b| {
+                coords[a][axis].total_cmp(&coords[b][axis]).then(a.cmp(&b))
+            });
+        }
+        Some(chains)
+    }
+
     pub(super) fn mesh(&self, paths: &[Vec<P>]) -> Option<Buffers> {
         let width = self.span * self.radius;
         let ring: Vec<_> = paths
@@ -69,15 +119,15 @@ impl Patch {
         {
             return None;
         }
-        let mut pts = ring.clone();
-        let mut ids = std::collections::BTreeMap::new();
+        let bands = if self.point_rims { 8 } else { 4 };
+        let mut coords = Vec::with_capacity(ring.len() + 7 * (bands + 1));
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for (i, &p) in pts.iter().enumerate() {
-            let (u, _) = self.uv(p);
-            if u < -error || u > width + error || ids.insert(key(p), i).is_some() {
+        for &p in &ring {
+            let (u, h) = self.uv(p);
+            if u < -error || u > width + error {
                 return None;
             }
-            let (_, h) = self.uv(p);
+            coords.push([u, h]);
             lo = lo.min(h);
             hi = hi.max(h);
         }
@@ -85,56 +135,23 @@ impl Patch {
         if !(width..=width * max_height).contains(&(hi - lo)) {
             return None;
         }
-        let mut sides: [BTreeSet<usize>; 4] = Default::default();
-        for (edge, line) in self.edges.iter().zip(paths) {
-            let (u, h) = self.uv(edge.from);
-            let side = if self.generator(edge) {
-                if u < width * 0.5 {
-                    2
-                } else {
-                    3
-                }
-            } else if h < (lo + hi) * 0.5 {
-                0
-            } else {
-                1
-            };
-            for &p in line {
-                sides[side].insert(*ids.get(&key(p))?);
-            }
-        }
-        let mut chains: Vec<Vec<usize>> = Vec::new();
-        for (i, set) in sides.into_iter().enumerate() {
-            let mut chain: Vec<_> = set.into_iter().collect();
-            if chain.len() < 2 {
-                return None;
-            }
-            let along = |j: &usize| {
-                let (u, h) = self.uv(pts[*j]);
-                if i < 2 {
-                    u
-                } else {
-                    h
-                }
-            };
-            chain.sort_by(|a, b| along(a).total_cmp(&along(b)));
-            chains.push(chain);
-        }
+        let chains = self.side_chains(&ring, paths, &coords, width, (lo + hi) * 0.5)?;
+        let rim_len = ring.len();
+        let mut pts = ring;
         // Eight angular intervals leave room under the six-chord limit
         // for unequal rim stations. Each end has a one-cell inset.
         let pitch = width / 8.;
-        let bands = if self.point_rims { 8 } else { 4 };
         let mut rows = [[0usize; 7]; 9];
         let grid = &mut rows[..=bands];
         let mut limits = [(lo, hi); 7];
         if self.point_rims {
-            if ring.len() + grid.len() * 7 > MAX_POINTS {
+            if rim_len + grid.len() * 7 > MAX_POINTS {
                 return None;
             }
             for (i, bounds) in limits.iter_mut().enumerate() {
                 let u = (i + 1) as f64 * pitch;
-                let low = self.rim_height(&pts, &chains[0], u)?;
-                let high = self.rim_height(&pts, &chains[1], u)?;
+                let low = Self::rim_height(&coords, &chains[0], u)?;
+                let high = Self::rim_height(&coords, &chains[1], u)?;
                 if high - low <= 2. * pitch {
                     return None;
                 }
@@ -146,36 +163,28 @@ impl Patch {
                 let (low, high) = limits[i];
                 let h = low + pitch + (high - low - 2. * pitch) * j as f64 / bands as f64;
                 *id = pts.len();
-                pts.push(self.at((i + 1) as f64 * pitch, h));
+                let p = self.at((i + 1) as f64 * pitch, h);
+                let (u, z) = self.uv(p);
+                coords.push([u, z]);
+                pts.push(p);
             }
         }
-        let mut indices = Vec::new();
-        let mut emit = |a: usize, b: usize, c: usize| {
-            let ids = [a as u32, b as u32, c as u32];
-            if self.reverse {
-                indices.extend([ids[2], ids[1], ids[0]])
-            } else {
-                indices.extend(ids)
-            }
+        let mut tris = Triangles {
+            indices: Vec::new(),
+            reverse: self.reverse,
         };
         for rows in grid.windows(2) {
             for i in 0..6 {
-                emit(rows[0][i], rows[0][i + 1], rows[1][i]);
-                emit(rows[0][i + 1], rows[1][i + 1], rows[1][i]);
+                tris.emit(rows[0][i], rows[0][i + 1], rows[1][i]);
+                tris.emit(rows[0][i + 1], rows[1][i + 1], rows[1][i]);
             }
         }
-        let u = |i: usize| self.uv(pts[i]).0;
-        let h = |i: usize| self.uv(pts[i]).1;
-        join(&chains[0], &grid[0], u, |a, b, c| emit(b, a, c));
-        join(&grid[bands], &chains[1], u, |a, b, c| emit(b, a, c));
-        join(&chains[2], &rows.map(|r| r[0])[..=bands], h, &mut emit);
-        join(&rows.map(|r| r[6])[..=bands], &chains[3], h, &mut emit);
-        let expected: BTreeSet<_> = ring
-            .iter()
-            .zip(ring.iter().cycle().skip(1))
-            .map(|(&a, &b)| (key(a), key(b)))
-            .collect();
-        let buf = pack(&pts, indices);
+        tris.join(&chains[0], &grid[0], &coords, true);
+        tris.join(&grid[bands], &chains[1], &coords, true);
+        tris.join(&chains[2], &rows.map(|r| r[0])[..=bands], &coords, false);
+        tris.join(&rows.map(|r| r[6])[..=bands], &chains[3], &coords, false);
+        let expected = flat::perimeter(&pts[..rim_len]);
+        let buf = pack(&pts, tris.indices);
         if boundary(&buf)? != expected {
             return None;
         }
@@ -223,25 +232,40 @@ impl Patch {
     }
 }
 
-// Advance the nearer diagonal between two increasing boundary chains.
-fn join(
-    left: &[usize],
-    right: &[usize],
-    at: impl Fn(usize) -> f64,
-    mut emit: impl FnMut(usize, usize, usize),
-) {
-    let (mut i, mut j) = (0, 0);
-    while i + 1 < left.len() || j + 1 < right.len() {
-        let (a, b) = (left[i], right[j]);
-        if j + 1 == right.len()
-            || (i + 1 < left.len()
-                && (at(left[i + 1]) - at(b)).abs() <= (at(a) - at(right[j + 1])).abs())
-        {
-            i += 1;
-            emit(a, b, left[i]);
-        } else {
-            j += 1;
-            emit(a, b, right[j]);
+struct Triangles {
+    indices: Vec<u32>,
+    reverse: bool,
+}
+
+impl Triangles {
+    fn emit(&mut self, a: usize, b: usize, c: usize) {
+        let (a, c) = if self.reverse { (c, a) } else { (a, c) };
+        self.indices.extend([a as u32, b as u32, c as u32]);
+    }
+
+    // Advance the nearer diagonal between two increasing boundary chains.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn join(&mut self, left: &[usize], right: &[usize], coords: &[[f64; 2]], around: bool) {
+        let axis = usize::from(!around);
+        let at = |id: usize| coords[id][axis];
+        let (mut i, mut j) = (0, 0);
+        while i + 1 < left.len() || j + 1 < right.len() {
+            let (a, b) = (left[i], right[j]);
+            let tip = if j + 1 == right.len()
+                || (i + 1 < left.len()
+                    && (at(left[i + 1]) - at(b)).abs() <= (at(a) - at(right[j + 1])).abs())
+            {
+                i += 1;
+                left[i]
+            } else {
+                j += 1;
+                right[j]
+            };
+            if around {
+                self.emit(b, a, tip);
+            } else {
+                self.emit(a, b, tip);
+            }
         }
     }
 }

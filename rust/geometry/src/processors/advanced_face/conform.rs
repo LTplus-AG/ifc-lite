@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Shell-local agreement for partial cylinders with mixed or point rims.
 //! Identify neighbours by shared IfcEdgeCurve references. Commit all edits together.
+use self::flat::{Edits, Rims, Step};
 use super::{curves::extract_vertex_coords, plan::FaceGeometry, FacePlan};
 use crate::mesh_check::{bits_zero_folded, Degenerate, EdgeLedger, Key3, VertexKey};
 use crate::{math::tol, Point3};
 use ifc_lite_core::{slot, EntityDecoder, IfcType};
 use nalgebra::{Matrix4, Vector3};
-use std::collections::{BTreeMap, BTreeSet};
 
 mod cylinder;
+mod flat;
 mod neighbours;
 
 type Buffers = (Vec<f32>, Vec<u32>);
@@ -79,7 +80,7 @@ pub(in crate::processors) fn prepare<'a>(
     if point_rims && !faces.clone().any(|(_, _, p)| point_strip(p)) {
         return None;
     }
-    let mut uses = BTreeMap::<u32, Vec<(usize, bool)>>::new();
+    let mut uses = Vec::new();
     let mut targets = Vec::new();
     let mut room = MAX_EDGES;
     for (index, id, plan) in faces {
@@ -112,7 +113,7 @@ pub(in crate::processors) fn prepare<'a>(
                 let ec = oe
                     .get(slot::IfcOrientedEdge::EDGE_ELEMENT.index())?
                     .as_entity_ref()?;
-                uses.entry(ec).or_default().push((index, planar));
+                uses.push((ec, index, planar));
                 if target {
                     edges.push((ec, oe.get_bool(slot::IfcOrientedEdge::ORIENTATION.index())?));
                 }
@@ -126,6 +127,10 @@ pub(in crate::processors) fn prepare<'a>(
             targets.push((index, plan, edges));
         }
     }
+    // Equal edge IDs retain their original face traversal order.
+    let order = flat::order(uses.len(), &|i, j| {
+        uses[i].0.cmp(&uses[j].0).then(i.cmp(&j))
+    });
     let mut patches = Vec::new();
     for (index, plan, steps) in targets {
         let FaceGeometry::Cylinder(c) = &plan.geometry else {
@@ -138,11 +143,15 @@ pub(in crate::processors) fn prepare<'a>(
         }
         let mut edges = Vec::new();
         for (edge, forward) in steps {
-            let owners = uses.get(&edge)?;
-            if owners.len() != 2 {
+            let start = order.partition_point(|&i| uses[i].0 < edge);
+            let end = order.partition_point(|&i| uses[i].0 <= edge);
+            let [a, b] = order[start..end] else {
+                return None;
+            };
+            let (_, mate, planar) = uses[if uses[a].1 == index { b } else { a }];
+            if mate == index {
                 return None;
             }
-            let &(mate, planar) = owners.iter().find(|(i, _)| *i != index)?;
             let ec = decoder.decode_by_id(edge).ok()?;
             let geom = decoder
                 .resolve_ref(ec.get(slot::IfcEdgeCurve::EDGE_GEOMETRY.index())?)
@@ -186,6 +195,7 @@ fn key(p: P) -> Key3 {
 
 // EdgeLedger assumes valid indices. Reject malformed or oversized buffers
 // before looking up positions or allocating a ledger.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn validate(buf: &Buffers) -> Option<()> {
     let n = buf.0.len() / 3;
     (n <= MAX_POINTS
@@ -197,6 +207,7 @@ fn validate(buf: &Buffers) -> Option<()> {
     .then_some(())
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn points(buf: &Buffers) -> Option<Vec<P>> {
     validate(buf)?;
     Some(
@@ -206,6 +217,7 @@ fn points(buf: &Buffers) -> Option<Vec<P>> {
             .collect(),
     )
 }
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn pack(pts: &[P], indices: Vec<u32>) -> Buffers {
     (
         pts.iter()
@@ -215,7 +227,8 @@ fn pack(pts: &[P], indices: Vec<u32>) -> Buffers {
     )
 }
 
-fn boundary(buf: &Buffers) -> Option<BTreeSet<(Key3, Key3)>> {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn boundary(buf: &Buffers) -> Option<Vec<Step>> {
     validate(buf)?;
     let ledger = EdgeLedger::build_raw(
         &buf.0,
@@ -226,25 +239,36 @@ fn boundary(buf: &Buffers) -> Option<BTreeSet<(Key3, Key3)>> {
     if ledger.rejected() || !ledger.each_direction_once() {
         return None;
     }
-    Some(ledger.unbalanced().map(|(a, b, _)| (a, b)).collect())
+    let steps = ledger.unbalanced().map(|(a, b, _)| (a, b)).collect();
+    drop(ledger);
+    Some(flat::ordered_steps(steps))
 }
 
 fn path(buf: &Buffers, from: P, to: P) -> Option<Vec<P>> {
-    let mut next = BTreeMap::new();
-    for (a, b) in boundary(buf)? {
-        if next.insert(a, b).is_some() {
-            return None;
-        }
+    trace(&boundary(buf)?, from, to)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn trace(steps: &[Step], from: P, to: P) -> Option<Vec<P>> {
+    if steps.windows(2).any(|w| w[0].0 == w[1].0) {
+        return None;
     }
     let mut walk = vec![from];
     let mut current = key(from);
     while current != key(to) {
-        current = next.remove(&current)?;
+        // Each source has just one successor. More hops than edges
+        // would repeat a source without ever reaching the destination.
+        if walk.len() > steps.len() {
+            return None;
+        }
+        let i = steps.binary_search_by_key(&current, |s| s.0).ok()?;
+        current = steps[i].1;
         walk.push(P::from(current.map(|x| f32::from_bits(x as u32) as f64)));
     }
     (walk.len() >= 2).then_some(walk)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn aspect(a: P, b: P, c: P) -> f64 {
     let l = (a - b)
         .norm_squared()
@@ -269,10 +293,10 @@ impl Shell {
         }
     }
 
-    fn build(&self, faces: &[Option<Buffers>]) -> Option<BTreeMap<usize, Buffers>> {
-        let mut edits = BTreeMap::new();
-        let mut caps = BTreeMap::<usize, Vec<Vec<P>>>::new();
-        let mut flat_rims = BTreeMap::<usize, Vec<Vec<P>>>::new();
+    fn build(&self, faces: &[Option<Buffers>]) -> Option<Edits> {
+        let mut edits = Edits::new();
+        let mut caps = Rims::new();
+        let mut flat_rims = Rims::new();
         let mut pairs = Vec::new();
         for patch in &self.0 {
             let mut paths = Vec::new();
@@ -284,7 +308,7 @@ impl Shell {
                 if edge.circle && edge.planar {
                     circles += 1;
                     chain = patch.arc(edge, mate)?;
-                    caps.entry(edge.mate).or_default().push(chain.clone());
+                    flat::add_rim(&mut caps, edge.mate, &chain);
                 } else if patch.generator(edge) {
                     generators += 1;
                     // Keep only the authored interval of a point rim. Its
@@ -294,13 +318,13 @@ impl Shell {
                         if mate.0.len() > 3 * MAX_POINTS || mate.1.len() > 6 * MAX_POINTS {
                             return None;
                         }
-                        let buf = edits.entry(edge.mate).or_insert_with(|| mate.clone());
+                        let buf = flat::split_target(&mut edits, edge.mate, mate);
                         neighbours::split(buf, &chain)?;
                     }
                 } else {
                     chain = path(mate, edge.to, edge.from)?;
                     if patch.point_rims && edge.planar {
-                        flat_rims.entry(edge.mate).or_default().push(chain.clone());
+                        flat::add_rim(&mut flat_rims, edge.mate, &chain);
                     }
                     chain.reverse();
                 }
@@ -311,33 +335,30 @@ impl Shell {
             if generators != 2 || circles != expected_circles {
                 return None;
             }
-            if edits.insert(patch.index, patch.mesh(&paths)?).is_some() {
-                return None;
-            }
+            flat::stage(&mut edits, patch.index, patch.mesh(&paths)?)?;
         }
         for (i, rims) in flat_rims {
             if let [a, b] = rims.as_slice() {
                 let mate = faces[i].as_ref()?;
                 if neighbours::rim_ear(mate, a)? || neighbours::rim_ear(mate, b)? {
                     let strip = neighbours::flat_strip(mate, a, b)?;
-                    if edits.insert(i, strip).is_some() {
-                        return None;
-                    }
+                    flat::stage(&mut edits, i, strip)?;
                 }
             }
         }
         for (i, arcs) in caps {
-            if edits.contains_key(&i) {
-                return None;
-            }
-            edits.insert(i, neighbours::cap(faces[i].as_ref()?, &arcs)?);
+            let slot = edits.binary_search_by_key(&i, |e| e.0).err()?;
+            edits.insert(slot, (i, neighbours::cap(faces[i].as_ref()?, &arcs)?));
         }
         for (i, chain) in pairs {
-            let buf = edits.get(&i).or(faces[i].as_ref())?;
+            let buf = match edits.binary_search_by_key(&i, |e| e.0) {
+                Ok(slot) => &edits[slot].1,
+                Err(_) => faces[i].as_ref()?,
+            };
             let outside = boundary(buf)?;
             if !chain
                 .windows(2)
-                .all(|w| outside.contains(&(key(w[1]), key(w[0]))))
+                .all(|w| outside.binary_search(&(key(w[1]), key(w[0]))).is_ok())
             {
                 return None;
             }

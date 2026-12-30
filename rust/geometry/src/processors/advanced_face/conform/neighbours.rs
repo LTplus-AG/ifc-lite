@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
+use super::flat::{perimeter, PointIndex, Step};
 use super::{aspect, boundary, key, pack, points, Buffers, MAX_POINTS, P};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The cap plan is one planar outer ring without holes. Refine the
 /// two sides of each original arc together. A chord fan at the old
 /// midpoint cuts a thin ear, so constrain the whole new boundary.
 pub(super) fn cap(buf: &Buffers, arcs: &[Vec<P>]) -> Option<Buffers> {
     let old = points(buf)?;
-    let mut inserts = BTreeMap::new();
+    // Each patch contributes at most two five-point arcs (two inserts each).
+    let mut inserts: Vec<(Step, P)> = Vec::new();
     for path in arcs {
         for triple in path.windows(3).step_by(2) {
             let e = (key(triple[2]), key(triple[0]));
-            if inserts.insert(e, triple[1]).is_some() {
-                return None;
-            }
+            let i = inserts.binary_search_by_key(&e, |entry| entry.0).err()?;
+            inserts.insert(i, (e, triple[1]));
         }
     }
     let mut pts = Vec::new();
     for (&a, &b) in old.iter().zip(old.iter().cycle().skip(1)) {
         pts.push(a);
-        if let Some(p) = inserts.remove(&(key(a), key(b))) {
-            pts.push(p);
+        if let Ok(i) = inserts.binary_search_by_key(&(key(a), key(b)), |entry| entry.0) {
+            pts.push(inserts.remove(i).1);
         }
     }
     if !inserts.is_empty() || pts.len() > MAX_POINTS {
@@ -40,10 +40,7 @@ pub(super) fn cap(buf: &Buffers, arcs: &[Vec<P>]) -> Option<Buffers> {
             indices.extend(tri.iter().map(|&v| v as u32));
         }
     }
-    let ring: BTreeSet<_> = edges
-        .iter()
-        .map(|&(a, b)| (key(pts[a]), key(pts[b])))
-        .collect();
+    let ring = perimeter(&pts);
     let mesh = pack(&pts, indices);
     if mesh.1.len() != 3 * (pts.len() - 2) || boundary(&mesh)? != ring {
         return None;
@@ -63,15 +60,10 @@ pub(super) fn cap(buf: &Buffers, arcs: &[Vec<P>]) -> Option<Buffers> {
 /// triangle along the entire shared chain before shell cleanup.
 pub(super) fn split(buf: &mut Buffers, chain: &[P]) -> Option<()> {
     let mut pts = points(buf)?;
-    let mut offsets = BTreeMap::new();
-    for (i, p) in pts.iter().enumerate() {
-        if offsets.insert(key(*p), i).is_some() {
-            return None;
-        }
-    }
+    let offsets = PointIndex::unique(&pts)?;
     let mut ids = Vec::new();
     for p in chain.iter().rev() {
-        ids.push(*offsets.get(&key(*p))?);
+        ids.push(offsets.find(*p)?);
     }
     if !ids.windows(2).all(|w| (w[0] + 1) % pts.len() == w[1]) {
         return None;
@@ -151,11 +143,11 @@ pub(super) fn split(buf: &mut Buffers, chain: &[P]) -> Option<()> {
 /// long support into needles, or refuse the split and leave a T-junction.
 pub(super) fn rim_ear(buf: &Buffers, rim: &[P]) -> Option<bool> {
     let pts = points(buf)?;
-    let keys: BTreeSet<_> = rim.iter().copied().map(key).collect();
+    let keys = PointIndex::new(rim);
     for t in buf.1.chunks_exact(3) {
         let mut on_rim = true;
         for &i in t {
-            on_rim &= keys.contains(&key(*pts.get(i as usize)?));
+            on_rim &= keys.find(*pts.get(i as usize)?).is_some();
         }
         if on_rim {
             return Some(true);
@@ -168,10 +160,9 @@ pub(super) fn rim_ear(buf: &Buffers, rim: &[P]) -> Option<bool> {
 /// directed perimeter, including both lateral paths. Fan each short rim to
 /// an inset on the strip centreline and join the fans at the side midpoints.
 pub(super) fn flat_strip(buf: &Buffers, a: &[P], b: &[P]) -> Option<Buffers> {
-    let original = points(buf)?;
     let expected = boundary(buf)?;
-    let ab = super::path(buf, *a.last()?, *b.first()?)?;
-    let ba = super::path(buf, *b.last()?, *a.first()?)?;
+    let ab = super::trace(&expected, *a.last()?, *b.first()?)?;
+    let ba = super::trace(&expected, *b.last()?, *a.first()?)?;
     let mut ring = Vec::new();
     let mut cuts = [0; 2];
     for (cut, (rim, side)) in cuts
@@ -186,10 +177,10 @@ pub(super) fn flat_strip(buf: &Buffers, a: &[P], b: &[P]) -> Option<Buffers> {
         ring.extend_from_slice(&side[..side.len() - 1]);
     }
     let n = ring.len();
-    if n != original.len()
+    if n != buf.0.len() / 3
         || n + 2 > MAX_POINTS
         || buf.1.len() != 3 * (n - 2)
-        || ring.iter().copied().map(key).collect::<BTreeSet<_>>().len() != n
+        || PointIndex::unique(&ring).is_none()
     {
         return None;
     }

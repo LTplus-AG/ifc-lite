@@ -110,7 +110,11 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let type_owner = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         let owned = if type_owner { type_owned_ids(pass, entity)? } else { Vec::new() };
         let mut sorted = Offers::sort(pass, &index, entity, &names, &owned);
-        let sets = base.psets(&pass.overlay, entity);
+        let sets: Vec<PSet> = base
+            .psets(&pass.overlay, entity)
+            .into_iter()
+            .filter(|set| set.source.is_none_or(|id| !sorted.is_kept_restored(id)))
+            .collect();
         let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &sorted.sources);
         let namesakes = namesake_sources(pass, entity, &sorted.sources, &base_sets);
         let relevant: Vec<PSet> =
@@ -156,7 +160,6 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
 
     detachments.settle(pass, &index)?;
     split_for_ifc2x3(pass, &index);
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse, _)| reuse));
     retain_collected_qset_members(pass, &out.new_qsets);
 
     for (entity, _) in &attributes {
@@ -282,6 +285,12 @@ fn member_ids(pass: &Pass<'_, '_>, container: u32, ty: &str) -> Vec<u32> {
             }
         })
         .unwrap_or_default()
+}
+
+/// Keep the source members the regenerated sets reuse. The writer calls this once
+/// the georeferencing edits are applied, which can withhold members too.
+pub(crate) fn retain_regenerated_sources(pass: &mut Pass<'_, '_>, collected: &Collected) {
+    retain_reused_source_members(pass, collected.new_psets.iter().map(|(_, _, reuse, _)| reuse));
 }
 
 /// `retainSharedAtoms`: a withheld member that a KEPT property set, quantity

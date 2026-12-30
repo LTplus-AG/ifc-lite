@@ -54,6 +54,7 @@ export interface OverlaySnapshotV1 {
     createdSets: { property: Array<[number, PropertySet]>; quantity: Array<[number, QuantitySet]> };
     detachedSets?: Array<[number, DetachedSet]>;
     deletedSets: { property: Array<[number, string]>; quantity: Array<[number, string]> };
+    deletedSetRecords?: { property: Array<[number, string, number[]]>; quantity: Array<[number, string, number[]]> };
     createdEntities: NewEntity[];
     /** Places in creation order (EXPRESS id, position) of created or forgotten
      * entities, where they differ from the id. Merged records get negative ones.

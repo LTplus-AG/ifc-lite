@@ -285,7 +285,7 @@ pub(crate) fn collect_pset_descriptions(
     let mut seen: HashMap<&str, (u32, Option<String>)> = HashMap::new();
     for (name, set_id, _) in offers {
         // A set made anew after a deletion of the name takes none of the deleted ones.
-        if super::cow::is_deleted_self_set(pass, entity, name) || !regenerated.contains(name) {
+        if super::cow::is_deleted_self_set(pass, entity, name, Some(*set_id)) || !regenerated.contains(name) {
             continue;
         }
         match seen.get_mut(name.as_str()) {

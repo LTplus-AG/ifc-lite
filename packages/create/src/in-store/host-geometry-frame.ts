@@ -27,7 +27,10 @@ export function refId(value: unknown): number | null {
 }
 
 export function num(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  const raw = typeof value === 'object' && value !== null && 'real' in value && !('typed' in value) && !('literal' in value)
+    ? (value as { real: unknown }).real
+    : value;
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
 }
 
 /** A 3D frame needs exactly three coordinates. A profile opts into two,

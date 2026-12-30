@@ -280,7 +280,7 @@ export interface CollabSlice {
    * baseline to identity for the new blob. No-op without a session, edit
    * rights or meshes.
    */
-  mirrorEntityGeometry: (modelId: string, entityId: number, meshes: readonly MeshData[], bakedPlacement?: BakedFilePlacement) => void;
+  mirrorEntityGeometry: (modelId: string, entityId: number, meshes: readonly MeshData[], bakedPlacement?: BakedFilePlacement | 'room-baseline') => void;
   // ── Annotation mirror (collab markup) — called by annotationsSlice after a
   //    local create/edit/delete. No-ops without a session or comment permission.
   mirrorAnnotationUpsert: (annotation: Annotation) => void;

@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 use super::base::{pvt, BaseSets, PSet, Prop, QSet};
+use super::deleted_set_records::{add_deleted_set_record_ids, is_set_record_deleted, record_deleted_set_ids, DeletedSetRecords};
 use super::jsval::{json_number, json_to_js_string};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,12 +73,14 @@ pub(crate) struct Overlay {
     pub(crate) props: HashMap<(u32, String, String), PropMut>,
     pub(crate) new_psets: HashMap<u32, Vec<PSet>>,
     pub(crate) deleted_psets: HashSet<(u32, String)>,
+    pub(crate) deleted_pset_records: DeletedSetRecords,
     pub(crate) attachments: super::reattach::AttachmentEdits,
     pub(crate) empty_only_pset_deletions: HashSet<(u32, String)>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
     pub(crate) new_qsets: HashMap<u32, Vec<QSet>>,
     pub(crate) deleted_qsets: HashSet<(u32, String)>,
+    pub(crate) deleted_qset_records: DeletedSetRecords,
     /// The quantity-set records of the file deleted before the log gave them a new name.
     pub(crate) deleted_before_rename: HashSet<(u32, u32)>,
     /// Named attribute edits, per entity in insertion order (last value wins
@@ -203,28 +206,29 @@ impl Overlay {
         self.history.push(Touched { entity: e, set_name: set.to_string(), quantity });
     }
 
-    /// Whether `set` is in `e`'s base and not masked by a `deletePropertySet`.
+    pub(crate) fn is_pset_deleted(&self, e: u32, set: &str, id: Option<u32>) -> bool {
+        is_set_record_deleted(&self.deleted_psets, &self.deleted_pset_records, e, set, id)
+    }
+
+    pub(crate) fn is_qset_deleted(&self, e: u32, set: &str, id: Option<u32>) -> bool {
+        is_set_record_deleted(&self.deleted_qsets, &self.deleted_qset_records, e, set, id)
+    }
+
     fn base_has_set(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> bool {
-        !self.deleted_psets.contains(&(e, set.to_string())) && base.psets(self, e).iter().any(|p| p.name == set)
+        base.psets(self, e).iter().any(|p| p.name == set && !self.is_pset_deleted(e, &p.name, p.source))
     }
 
-    /// Whether `set` in `e`'s unmasked base has member `name`.
     fn base_has_property(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> bool {
-        !self.deleted_psets.contains(&(e, set.to_string()))
-            && base.psets(self, e).iter().any(|p| p.name == set && p.properties.iter().any(|pr| pr.name == name))
+        base.psets(self, e).iter().any(|p| p.name == set && !self.is_pset_deleted(e, &p.name, p.source) && p.properties.iter().any(|pr| pr.name == name))
     }
 
-    /// Whether `set` is in `e`'s quantity base and not masked by a `deleteQuantitySet` (#14918).
-    /// A set the type object owns must still be listed under that name (#15104).
+    /// Whether `set` is in `e`'s quantity base and not masked by a `deleteQuantitySet` (#14918, #15104).
     pub(crate) fn base_has_qset(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> bool {
-        !self.deleted_qsets.contains(&(e, set.to_string()))
-            && base.qsets(e).iter().any(|q| q.name == set && base.still_has_qset(self, e, q))
+        base.qsets(e).iter().any(|q| q.name == set && !self.is_qset_deleted(e, &q.name, q.source) && base.still_has_qset(self, e, q))
     }
 
-    /// Whether `set` in `e`'s unmasked quantity base has member `name`.
     pub(crate) fn base_has_quantity(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> bool {
-        !self.deleted_qsets.contains(&(e, set.to_string()))
-            && base.qsets(e).iter().any(|q| q.name == set && q.quantities.iter().any(|x| x.name == name))
+        base.qsets(e).iter().any(|q| q.name == set && !self.is_qset_deleted(e, &q.name, q.source) && q.quantities.iter().any(|x| x.name == name))
     }
 
     /// `readPropertyValue(…) !== undefined`: whether the property is present
@@ -274,7 +278,7 @@ impl Overlay {
         let in_base = self.base_has_set(base, e, set);
         let in_new = self.new_pset(e, set).is_some();
         if !in_base && !in_new {
-            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: vec![prop.clone()] });
+            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), source: None, properties: vec![prop.clone()] });
         } else if in_new {
             let pset = self.new_pset(e, set).expect("checked above");
             match pset.properties.iter_mut().find(|p| p.name == prop.name) {
@@ -331,7 +335,7 @@ impl Overlay {
             let data_type = m.get("dataType").and_then(Value::as_str).map(str::to_string);
             properties.push(Prop { name, ty, value, unit, unit_si_scale: None, data_type });
         }
-        self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: properties.clone() });
+        self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), source: None, properties: properties.clone() });
         for p in properties {
             self.set_prop(e, set, &p.name, PropMut { op: Op::Set, value: p.value, value_type: Some(p.ty), unit: p.unit, data_type: p.data_type });
         }
@@ -340,39 +344,35 @@ impl Overlay {
     }
 
     /// `deletePropertySet`.
-    pub(crate) fn delete_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> Result<(), String> {
+    pub(crate) fn delete_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, recorded_ids: Option<&[u32]>) -> Result<(), String> {
         self.refuse_predefined(base, e, set, "delete", None)?;
         self.remove_new_pset(e, set);
-        // Members added to a base set live only in the override maps. Remove
-        // those too, before recording tombstones for the base members.
         if let Some(keys) = self.prop_keys.get_mut(&e) {
             keys.retain(|(s, name)| {
-                if s != set {
-                    return true;
-                }
+                if s != set { return true; }
                 self.props.remove(&(e, s.clone(), name.clone()));
                 false
             });
-            if keys.is_empty() {
-                self.prop_keys.remove(&e);
-            }
+            if keys.is_empty() { self.prop_keys.remove(&e); }
         }
         let empty_attachments = base.empty_source_pset_attachments(self, e, set);
-        let base_sets: Vec<_> = base.psets(self, e).into_iter().filter(|pset| pset.name == set).collect();
+        let base_sets: Vec<_> = base.psets(self, e).into_iter().filter(|p| p.name == set && !self.is_pset_deleted(e, &p.name, p.source)).collect();
         let name_key = (e, set.to_string());
-        if !empty_attachments.is_empty() && base_sets.is_empty() {
-            self.empty_only_pset_deletions.insert(name_key.clone());
-        } else {
-            self.empty_only_pset_deletions.remove(&name_key);
-        }
+        if !empty_attachments.is_empty() && base_sets.is_empty() { self.empty_only_pset_deletions.insert(name_key.clone()); }
+        else { self.empty_only_pset_deletions.remove(&name_key); }
         self.delete_attachments(e, set, empty_attachments);
         if !base_sets.is_empty() {
             self.deleted_psets.insert(name_key);
-        }
-        for pset in base_sets {
-            for p in pset.properties {
-                self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
+            let ids: Vec<_> = base_sets.iter().map(|p| p.source).collect();
+            if !record_deleted_set_ids(&mut self.deleted_pset_records, e, set, &ids) {
+                for pset in base_sets {
+                    for p in pset.properties { self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None }); }
+                }
             }
+            if let Some(rec) = recorded_ids { add_deleted_set_record_ids(&mut self.deleted_pset_records, e, set, rec); }
+        } else if let Some(rec) = recorded_ids {
+            self.deleted_psets.insert(name_key);
+            add_deleted_set_record_ids(&mut self.deleted_pset_records, e, set, rec);
         }
         self.touch(e, set, false);
         Ok(())

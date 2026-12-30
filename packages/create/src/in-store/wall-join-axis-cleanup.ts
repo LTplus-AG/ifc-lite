@@ -78,7 +78,9 @@ export function dropReplacedRoomAxes(
     }
   };
   for (const [id, record] of records) {
-    if (!view.isDeleted(id)) note(id, view.getPositionalMutationsForEntity(id) ? reader.entity(id)?.attributes : record.attributes);
+    if (view.isDeleted(id)) continue;
+    const edited = view.getPositionalMutationsForEntity(id) || view.getEntityTypeMutation(id) || view.getAttributeMutationsForEntity(id).length;
+    note(id, edited ? reader.entity(id)?.attributes : record.attributes);
   }
   for (const { expressId } of view.readNewEntityKinds()) note(expressId, reader.entity(expressId)?.attributes);
   const onlyFrom = (id: number, owners: ReadonlySet<number>) => (parents.get(id) ?? []).every(parent => owners.has(parent));

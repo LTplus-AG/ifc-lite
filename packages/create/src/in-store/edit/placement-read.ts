@@ -40,20 +40,16 @@ export type PlacementEditor = Pick<StoreEditor, 'getNewEntity'> & Partial<Pick<S
 /** Shared source callback baseline; effective placement reads add no decoder. */
 function baseAttributes(dataStore: IfcDataStore, editor: PlacementEditor, expressId: number): EntityAttrs | null {
   const overlay = editor.readNewEntity ? editor.readNewEntity(expressId) : editor.getNewEntity(expressId);
-  let attrs: EntityAttrs | null = null;
-  if (overlay) {
-    attrs = overlay.attributes.slice();
-  } else if (configuredSourceReader) {
-    attrs = configuredSourceReader(dataStore, expressId);
-    if (!attrs) return null;
-    attrs = attrs.slice();
-  } else {
+  if (overlay) return overlay.attributes.slice();
+  if (!configuredSourceReader) {
     // No source reader configured and no overlay entry — typical in
     // unit tests that don't wire `setSourceAttrsReader`. Treat as
     // "unknown entity" so callers fall back gracefully.
     return null;
   }
-  return attrs;
+  const attrs = configuredSourceReader(dataStore, expressId)
+    ?? dataStore.sharedFile?.records.get(expressId)?.attributes;
+  return attrs ? attrs.slice() : null;
 }
 
 /** #7315: only native placement owners use current named/retyped fields.
@@ -62,13 +58,16 @@ export function readPlacementAttributes(dataStore: IfcDataStore, view: MutablePr
   if (view.isDeleted(expressId)) return null;
   const attributes = baseAttributes(dataStore, editor, expressId);
   if (!attributes) return null;
-  const type = editor.getNewEntity(expressId)?.type ?? dataStore.getEntity(expressId)?.type ?? editor.getEntityType?.(expressId);
+  const type = editor.getNewEntity(expressId)?.type
+    ?? dataStore.getEntity(expressId)?.type
+    ?? dataStore.sharedFile?.records.get(expressId)?.type
+    ?? editor.getEntityType?.(expressId);
   if (!type) return null;
   return resolveEffectiveEntityRecord({ type, attributes }, {
     retype: view.getEntityTypeMutation(expressId)?.newType,
     named: view.getAttributeMutationsForEntity(expressId).map(({ name, value }) => [name, value] as const),
     positional: view.getPositionalMutationsForEntity(expressId) ?? [],
-  }, dataStore.schemaVersion).attributes;
+  }, dataStore.sharedFile?.schemaVersion ?? dataStore.schemaVersion).attributes;
 }
 
 /**

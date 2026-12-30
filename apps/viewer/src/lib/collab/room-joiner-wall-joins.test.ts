@@ -54,6 +54,19 @@ const guidOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const walls = (file: IfcDataStore) => file.getEntitiesByType('IFCWALL');
 const joins = (file: IfcDataStore) => readWallJoinRels(file, null).map(rel => [rel.relatingConnection, rel.relatedConnection].sort().join(' '));
 
+// A T can be written in either relationship order. Keep each connection with its own wall (#14903).
+function assertTJoins(file: IfcDataStore, ...terminating: string[]) {
+  const byId = new Map(walls(file).map(wall => [wall.expressId, wall.attributes[0]]));
+  const ends = readWallJoinRels(file, null).map(rel => {
+    const throughRelates = byId.get(rel.relatingId) === WALL;
+    assert.equal(byId.get(throughRelates ? rel.relatingId : rel.relatedId), WALL);
+    assert.equal(throughRelates ? rel.relatingConnection : rel.relatedConnection, 'ATPATH');
+    assert.equal(throughRelates ? rel.relatedConnection : rel.relatingConnection, 'ATEND');
+    return byId.get(throughRelates ? rel.relatedId : rel.relatingId);
+  });
+  assert.deepEqual(ends.sort(), terminating.map(guidOf).sort());
+}
+
 function contextOf(room: Room): CommandContext {
   const storeyId = room.id(STOREY);
   return {
@@ -159,10 +172,10 @@ describe('someone who joined a shared room draws walls that meet (#14903)', () =
     it(`ends a new wall on the side of a wall of the file without changing that one, ${when}`, async () => {
       const room = await joinRoom(FILE);
       if (rebuilt) { await draw(room, [20, 0], [24, 0]); await room.rebuilt(); }
-      await draw(room, [3, 4], [3, 0]);
+      const stem = await draw(room, [3, 4], [3, 0]);
       assert.doesNotMatch(notices(), NOTICE);
       const file = await room.file();
-      assert.deepEqual(joins(file), ['ATEND ATPATH']);
+      assertTJoins(file, stem);
       assertFileWallKept(room, file);
       assert.equal(looseShapes(file), 0);
     });
@@ -191,14 +204,15 @@ describe('someone who joined a shared room draws walls that meet (#14903)', () =
       }, ctx);
       assert.ok(outcome.ok, outcome.ok ? '' : outcome.reason);
       await settleRemesh();
+      return pathForEntity(room.store(), outcome.result.created[0])!;
     };
     const drawn = await draw(room, [2, 4], [2, 0]);
-    await offset(drawn, 2);
-    assert.deepEqual(joins(await room.file()), ['ATEND ATPATH', 'ATEND ATPATH']);
+    const copy = await offset(drawn, 2);
+    assertTJoins(await room.file(), drawn, copy);
     await offset(drawn, 4);
     const file = await room.file();
     assert.equal(walls(file).length, 4, 'the copy at the corner is kept');
-    assert.equal(joins(file).length, 2);
+    assertTJoins(file, drawn, copy);
     assert.match(notices(), NOTICE);
     assertFileWallKept(room, file);
   });

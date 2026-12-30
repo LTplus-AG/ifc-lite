@@ -1333,6 +1333,26 @@ conversion and placement composition also refuse nonfinite output atomically. Th
 its compound Undo
 batch and re-meshes returned products after success.
 
+When copying records rebuilt from a shared room, `copyProductInStore` and
+`copyBatchInStore` carry property and quantity sets stored on the source
+elements. Each call can process up to 50,000 entries across all copies.
+Each non-predefined property set, each quantity set and each member counts
+once per copy, even when a relationship already supplies the set. Ordinary
+file records and elements created locally that are still in the editor’s
+overlay do not count toward this limit.
+
+`copyToStoreysInStore` uses one batch across all target storeys.
+`mirrorElementsInStore` also uses a batch when `copy` is enabled.
+Exceeding the limit throws and rolls back the entire call. Split a large
+batch by transform or target storey. If a single transform still exceeds
+the limit, split independent source elements across calls. For example,
+two unrelated walls that each need 30,000 entries fit in separate calls.
+
+Keep elements together when their copies must stay attached. A wall whose
+top is attached to a slab can bind to the copied slab only when both are
+copied in the same call and transform. Each call gets a fresh limit on the
+same editor. If a later call fails, earlier successful copies remain.
+
 ### Physical command edits on loaded models
 
 The SDK's `bim.store` methods use the same atomic geometry edit cores as the
@@ -1782,7 +1802,9 @@ associations retain their `relId`-only input form.
 
 `StoreEditor.getSourceEntityData(id)` exposes one source record's bytes and its
 rebased entity index span for builders that need to verify source-backed relationships;
-it returns `null` when that entity has no source span.
+it returns `null` when that entity has no source span. `StoreEditor.getSharedEntityRecord(id)`
+exposes one rebuilt room record from the bound store's `sharedFile.records` for the same
+read-only relationship integrity checks when no source span exists, returning `null` otherwise.
 
 Attachment notices identify the element kind so a column, beam, member or
 curtain wall is described in its own terms. Raw authored doors or windows with

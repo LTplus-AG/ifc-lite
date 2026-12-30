@@ -140,6 +140,14 @@ async function inOwnersFile(room: Room, guid: string) {
   return { element: written(file, id), holders: holders.map((holder) => written(file, holder.expressId)) };
 }
 
+const waitForGeometryRef = async (doc: RoomDoc, path: string): Promise<boolean> => {
+  for (const end = Date.now() + 2_000; Date.now() < end;) {
+    if (collab.getGeometryRef(doc, path)) return true;
+    await new Promise((next) => setTimeout(next, 15));
+  }
+  return Boolean(collab.getGeometryRef(doc, path));
+};
+
 let mesher: ReturnType<typeof installScriptedMesher>;
 beforeEach(() => { mesher = installScriptedMesher(); });
 afterEach(async () => { await settleRemesh(); leaveRoom(); mesher.restore(); });
@@ -222,14 +230,6 @@ describe('someone who joined a shared room adds an element (#14903)', () => {
     } finally {
       peer.destroy();
     }
-  };
-
-  const waitForGeometryRef = async (doc: RoomDoc, path: string): Promise<boolean> => {
-    for (const end = Date.now() + 2_000; Date.now() < end;) {
-      if (collab.getGeometryRef(doc, path)) return true;
-      await new Promise((next) => setTimeout(next, 15));
-    }
-    return Boolean(collab.getGeometryRef(doc, path));
   };
 
   it('applies a remote Storey Manager height edit (3 m -> 7 m) to the owner export and to a joiner adding immediately before rebuild', async () => {
@@ -1414,6 +1414,43 @@ describe('the records of the file in a room (#14903)', () => {
     assert.deepEqual(paths(), placed, 'a replacement belongs to the peer');
   });
 
+  for (const cold of [false, true]) {
+    for (const [change, distance] of [['turn', 0], ['move and turn', 2], ['move without turning', 2]] as const) {
+      it(`checks a meshless file wall's room heading before adding a door: ${change}, ${cold ? 'before the first edit' : 'with a view'} (#14903)`, async () => {
+        const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
+        const wall = roomPath(existing), peer = collab.createCollabDoc();
+        const turns = change !== 'move without turning';
+        try {
+          roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(room.doc));
+          peer.transact(() => {
+            collab.setPlacementBaseline(peer, wall, { location: [0, 0, 0], refDirection: turns ? [1, 0, 0] : [0, 1, 0] });
+            collab.setEntityPlacement(peer, wall, { location: [distance, 0, 0], refDirection: [0, 1, 0] });
+          });
+          roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(peer));
+        } finally {
+          peer.destroy();
+        }
+        await room.rebuilt();
+        assert.equal(collab.getPlacementPoint(room.doc, wall), null);
+        if (cold) useViewerStore.setState({ mutationViews: new Map(), storeEditors: new Map() });
+        const paths = () => new Set(room.doc.getMap('entities').keys());
+        const before = paths();
+        const result = state().addHostedFill(room.modelId, room.id(existing), specs[0]);
+        if (turns) {
+          assert.match('error' in result ? result.error : 'added', /cannot determine where to place/);
+          assert.deepEqual(paths(), before, 'no opening, door or relationship was published');
+          if (cold) {
+            assert.equal(state().mutationViews.has(room.modelId), false);
+            assert.equal(state().storeEditors.has(room.modelId), false);
+          }
+        } else {
+          assert.ok('expressId' in result, JSON.stringify(result));
+          assert.ok(await waitForGeometryRef(room.doc, pathForEntity(room.store(), result.expressId)!));
+        }
+      });
+    }
+  }
+
   for (const order of ['move first', 'place first', 'delete concurrently'] as const) {
     it('keeps the same hosted paths through movement, deletion, rejoin and Undo: ' + order + ' (#14903)', async () => {
       const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
@@ -1438,6 +1475,9 @@ describe('the records of the file in a room (#14903)', () => {
       const paths = () => [...room.doc.getMap('entities').keys()].sort();
       const authored = paths();
       await settleRemesh();
+      if (order === 'move first') {
+        assert.ok(await waitForGeometryRef(room.doc, path), 'the door mesh reaches the room even without a wall pivot');
+      }
       const compare = async () => {
         const currentWall = displayed(room.id(existing)), currentProduct = displayed(entityForPath(room.store(), path)!);
         assert.ok(!state().hiddenEntities.has(currentWall) && !state().hiddenEntities.has(currentProduct));

@@ -82,20 +82,18 @@ export class RecordBodies {
     return this.toRender(productId, storeyId)?.([0, 0, 0]) ?? null;
   }
 
-  /** The turn already written into the wall's local placement. Compare directed axes:
-   * a half turn of a centred wall leaves even its exact footprint unchanged. */
-  recordedYaw(productId: number, storeyId: number): number | null {
+  /** Compare the local placement with the original records. A half turn of
+   * a centred wall leaves even its exact footprint unchanged. */
+  recordedPlacement(productId: number, storeyId: number): { yaw: number; unchangedId: number | null } | null {
     const storey = this.reader.storeyPlacementId(storeyId);
     if (storey === null) return null;
-    const direction = (reader: GeometryEntityReader) => {
-      const placement = refId(reader.entity(productId)?.attributes[5]);
-      return placement === null ? null : placementRelativeTo(reader, placement, storey)?.x;
-    };
-    // The original creation records and shared records precede the local attribute edits.
-    const before = direction({ entity: id => this.view.readNewEntity(id) ?? this.store.sharedFile?.records.get(id) ?? null });
-    const now = direction(this.reader);
-    if (!before || !now || Math.abs(before[2]) > 1e-6 || Math.abs(now[2]) > 1e-6) return null;
-    return Math.atan2(before[0] * now[1] - before[1] * now[0], before[0] * now[0] + before[1] * now[1]);
+    const original: GeometryEntityReader = { entity: id => this.view.readNewEntity(id) ?? this.store.sharedFile?.records.get(id) ?? null };
+    const id = refId(original.entity(productId)?.attributes[5]), current = refId(this.reader.entity(productId)?.attributes[5]);
+    if (id === null || current === null) return null;
+    const before = placementRelativeTo(original, id, storey), now = placementRelativeTo(this.reader, current, storey);
+    if (!before || !now || Math.abs(before.x[2]) > 1e-6 || Math.abs(now.x[2]) > 1e-6) return null;
+    const yaw = Math.atan2(before.x[0] * now.x[1] - before.x[1] * now.x[0], before.x[0] * now.x[0] + before.x[1] * now.x[1]);
+    return { yaw, unchangedId: id === current && yaw === 0 && before.o.every((n, i) => n === now.o[i]) ? id : null };
   }
 
   /** The element that `productId` is a part of. */

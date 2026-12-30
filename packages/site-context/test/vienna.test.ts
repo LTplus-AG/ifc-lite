@@ -192,6 +192,133 @@ describe('Vienna municipal context', () => {
     await expect(truncated.arrayBuffer()).rejects.toThrow('Truncated Vienna ZIP');
   });
 
+  it('does not generate cross-member XLinks across or within CityGML batches', async () => {
+    const shared = '<gml:Polygon gml:id="shared"><gml:exterior><gml:LinearRing gml:id="shared-ring"/></gml:exterior></gml:Polygon>';
+    const local = '<gml:Polygon gml:id="local"><gml:exterior><gml:LinearRing gml:id="local-ring"/></gml:exterior></gml:Polygon>';
+    const sharedMember = '<gml:surfaceMember>' + shared + '</gml:surfaceMember>';
+    const localMember = '<gml:surfaceMember>' + local + '</gml:surfaceMember>';
+    const filler = (n: number) =>
+      `<core:cityObjectMember><Building gml:id="b${n}"><gml:pos>325 348515 299</gml:pos></Building></core:cityObjectMember>`;
+    const xml = '<core:CityModel xmlns:core="http://www.opengis.net/citygml/1.0" xmlns="http://www.opengis.net/citygml/building/1.0" xmlns:gml="http://www.opengis.net/gml">'
+      + '<core:cityObjectMember><Building gml:id="b1"><lod2Solid>' + localMember + sharedMember + '</lod2Solid>'
+      + '<boundedBy>' + localMember + '</boundedBy><gml:pos>325 348515 299</gml:pos></Building></core:cityObjectMember>'
+      + Array.from({ length: 15 }, (_, i) => filler(i + 2)).join('')
+      + '<core:cityObjectMember><Building gml:id="b17"><boundedBy>' + sharedMember
+      + '</boundedBy><gml:pos>325 348515 299</gml:pos></Building></core:cityObjectMember>'
+      + '</core:CityModel>';
+    const batches: string[] = [];
+    const archive = zipSync({ 'sheet.gml': strToU8(xml) });
+    await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550],
+      fetch: async url => String(url).includes('data.wien.gv.at')
+        ? index([cell('100-098', 0, 348500, 500)])
+        : new Response(Uint8Array.from(archive)),
+      parseCityGml(bytes) {
+        batches.push(new TextDecoder().decode(bytes));
+        return cityModel();
+      },
+    });
+    expect(batches).toHaveLength(2);
+    expect(batches[0]).toContain('xlink:href="#local"');
+    expect(batches[0]).not.toContain('xlink:href="#shared"');
+    expect(batches[0].match(/gml:id="shared"/g)).toHaveLength(1);
+    expect(batches[1]).not.toContain('xlink:href="#shared"');
+    expect(batches[1].match(/gml:id="shared"/g)).toHaveLength(1);
+  });
+
+  it('splits adjacent members sharing a polygon ID into separate batches without dangling links', async () => {
+    const shared = '<gml:Polygon gml:id="dup"><gml:exterior><gml:LinearRing gml:id="dup-ring"/></gml:exterior></gml:Polygon>';
+    const member = '<gml:surfaceMember>' + shared + '</gml:surfaceMember>';
+    const xml = '<core:CityModel xmlns:core="http://www.opengis.net/citygml/1.0" xmlns="http://www.opengis.net/citygml/building/1.0" xmlns:gml="http://www.opengis.net/gml">'
+      + '<core:cityObjectMember><Building gml:id="a"><lod2Solid>' + member + '</lod2Solid><gml:pos>325 348515 299</gml:pos></Building></core:cityObjectMember>'
+      + '<core:cityObjectMember><Building gml:id="b"><boundedBy>' + member + '</boundedBy><gml:pos>325 348515 299</gml:pos></Building></core:cityObjectMember>'
+      + '</core:CityModel>';
+    const batches: string[] = [];
+    const archive = zipSync({ 'sheet.gml': strToU8(xml) });
+    await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550],
+      fetch: async url => String(url).includes('data.wien.gv.at')
+        ? index([cell('100-098', 0, 348500, 500)])
+        : new Response(Uint8Array.from(archive)),
+      parseCityGml(bytes) {
+        batches.push(new TextDecoder().decode(bytes));
+        return cityModel();
+      },
+    });
+    expect(batches).toHaveLength(2);
+    for (const batch of batches) {
+      expect(batch).not.toContain('xlink:href="#dup"');
+      expect(batch.match(/gml:id="dup"/g)).toHaveLength(1);
+    }
+  });
+
+  it('rolls back a sheet that hits the batch budget so provenance and features stay aligned', async () => {
+    const makeSheet = (members: number, tag: string) => zipSync({
+      'sheet.gml': strToU8(
+        '<core:CityModel xmlns:core="http://www.opengis.net/citygml/1.0" xmlns="http://www.opengis.net/citygml/building/1.0" xmlns:gml="http://www.opengis.net/gml">'
+        + Array.from({ length: members }, (_, i) =>
+          `<core:cityObjectMember><Building gml:id="${tag}-${i}"><gml:pos>325 348515 299</gml:pos></Building></core:cityObjectMember>`,
+        ).join('')
+        + '</core:CityModel>',
+      ),
+    });
+    // Sheet 1 uses 255 batches (4080 members); sheet 2 starts batch 256 then hits the 256-batch limit on batch 257.
+    const sheet1 = makeSheet(255 * 16, 's1');
+    const sheet2 = makeSheet(2 * 16, 's2');
+    let parsedBatches = 0;
+    const result = await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550],
+      fetch: async url => {
+        const href = String(url);
+        if (href.includes('data.wien.gv.at')) {
+          return index([cell('100-098', 0, 348500, 500), cell('099-098', -500, 348500, 500)]);
+        }
+        return new Response(Uint8Array.from(href.includes('100098') ? sheet1 : sheet2));
+      },
+      parseCityGml(bytes) {
+        parsedBatches++;
+        const text = new TextDecoder().decode(bytes);
+        const fromSheet2 = text.includes('gml:id="s2-');
+        const model = cityModel();
+        model.features[0].id = fromSheet2 ? 'from-failed-sheet' : 'from-loaded-sheet';
+        return model;
+      },
+    });
+    expect(parsedBatches).toBe(256);
+    expect(result.transport.tilesLoaded).toBe(1);
+    expect(result.snapshot?.layers[0].features.map(feature => feature.id)).toEqual(['from-loaded-sheet']);
+    expect(result.snapshot?.sources[0].provenance.provider).toMatchObject({
+      sheets: ['100-098'],
+      sheetExtents: [[0, 348500, 500, 349000]],
+    });
+    expect(result.coverage.reasons).toEqual(expect.arrayContaining([
+      expect.stringContaining('Vienna sheet 099-098 unavailable'),
+      expect.stringContaining('batch budget reached'),
+    ]));
+  });
+
+  it('hands back baseline buildings when the asset host returns 403 and rewrites ZIP URLs for same-origin relay', async () => {
+    const forwarded: string[] = [];
+    const sameOriginFetch = siteContext.createViennaSameOriginFetch('https://viewer.example', async input => {
+      const href = String(input);
+      forwarded.push(href);
+      return href.includes('data.wien.gv.at')
+        ? index([cell('100-098', 0, 348500, 500)])
+        : new Response(null, { status: 403 });
+    });
+    const result = await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550],
+      fetch: sameOriginFetch,
+      parseCityGml: () => { throw new Error('No decoded buildings should reach the parser'); },
+    });
+    expect(result.snapshot).toBeNull();
+    expect(result.fallback).toBe('buildings');
+    expect(result.transport.tilesLoaded).toBe(0);
+    expect(result.coverage.reasons).toEqual(expect.arrayContaining([expect.stringContaining('403')]));
+    expect(forwarded[0]).toContain('https://data.wien.gv.at/daten/geo?');
+    expect(forwarded[1]).toBe('https://viewer.example/api/context/vienna?layer=buildings&sheet=100-098');
+  });
+
   it('hands back baseline terrain when no municipal asset can be loaded', async () => {
     const result = await fetchViennaTerrain({
       bounds: [315, 348510, 350, 348550],

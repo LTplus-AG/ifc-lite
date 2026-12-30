@@ -176,7 +176,6 @@ export async function visitViennaTiles(
       decodedBytes += data.byteLength;
       signal.throwIfAborted();
       await visit(tile, data, signal);
-      signal.throwIfAborted();
       loaded.push(tile);
     } catch (error) {
       options.signal?.throwIfAborted();

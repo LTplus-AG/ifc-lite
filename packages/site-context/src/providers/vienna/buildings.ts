@@ -46,6 +46,11 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
   let selectedDisplayGeometry = false;
   let metadataRemaining = MAX_METADATA_WORK;
   const result = await visitViennaTiles({ ...options, bounds }, 'buildings', async (tile, bytes, signal) => {
+    const sheetFeatures = new Map<string, CityFeature>();
+    const sheetGaps = new Set<string>();
+    let sheetScalars = 0;
+    let sheetDisplayGeometry = false;
+    let sheetMetadataRemaining = metadataRemaining;
     for (const batch of viennaCityGmlBatches(bytes, bounds)) {
       if (++batches > 256) throw new Error('Vienna CityGML batch budget reached');
       signal.throwIfAborted();
@@ -53,15 +58,15 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
       try {
         model = options.parseCityGml(batch, '2');
       } catch (error) {
-        decoderGaps.add(`CityGML batch in sheet ${tile.id} was refused: ${String(error)}`);
+        sheetGaps.add(`CityGML batch in sheet ${tile.id} was refused: ${String(error)}`);
         continue;
       }
       signal.throwIfAborted();
       if (!['urn:ogc:def:crs,crs:EPSG::31256', 'EPSG:31256'].includes(String(model.metadata.referenceSystem))) {
         throw new Error('Vienna CityGML must declare EPSG:31256');
       }
-      selectedDisplayGeometry ||= model.metadata.geometryUse === 'display-only';
-      if (!model.complete) decoderGaps.add(`CityGML decoder reported omissions in sheet ${tile.id}.`);
+      sheetDisplayGeometry ||= model.metadata.geometryUse === 'display-only';
+      if (!model.complete) sheetGaps.add(`CityGML decoder reported omissions in sheet ${tile.id}.`);
       const byId = new Map(model.features.map(feature => [feature.id, feature]));
       const selected = model.features.filter(feature => touches(feature, bounds));
       const included = new Set(selected.map(feature => feature.id));
@@ -75,11 +80,11 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
         }
       }
       for (const feature of selected) {
-        if (features.has(feature.id)) continue;
+        if (features.has(feature.id) || sheetFeatures.has(feature.id)) continue;
         const mesh = feature.mesh;
         const cost = mesh.positions.length + mesh.normals.length + mesh.indices.length + (mesh.uvs?.length ?? 0);
-        if (features.size >= MAX_OBJECTS || scalars + cost > MAX_SCALARS) {
-          decoderGaps.add('Vienna building selection reached its object or geometry budget.');
+        if (features.size + sheetFeatures.size >= MAX_OBJECTS || scalars + sheetScalars + cost > MAX_SCALARS) {
+          sheetGaps.add('Vienna building selection reached its object or geometry budget.');
           continue;
         }
         // Keep municipal polygon IDs, ring paths and semantic names. The decoder
@@ -95,7 +100,7 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
             }
           }
         }
-        const metadataBudget = { remaining: metadataRemaining - 400 - feature.id.length };
+        const metadataBudget = { remaining: sheetMetadataRemaining - 400 - feature.id.length };
         try {
           jsonObject({
             attributes: feature.attributes, parents: feature.parents, children: feature.children,
@@ -103,14 +108,20 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
           }, 'Vienna building metadata', metadataBudget);
         } catch (error) {
           if (!(error instanceof Error)) throw error;
-          decoderGaps.add('Vienna building selection omitted metadata that exceeded the snapshot budget: ' + error.message);
+          sheetGaps.add('Vienna building selection omitted metadata that exceeded the snapshot budget: ' + error.message);
           continue;
         }
-        metadataRemaining = metadataBudget.remaining;
-        features.set(feature.id, feature);
-        scalars += cost;
+        sheetMetadataRemaining = metadataBudget.remaining;
+        sheetFeatures.set(feature.id, feature);
+        sheetScalars += cost;
       }
     }
+    signal.throwIfAborted();
+    for (const [id, feature] of sheetFeatures) features.set(id, feature);
+    for (const gap of sheetGaps) decoderGaps.add(gap);
+    scalars += sheetScalars;
+    metadataRemaining = sheetMetadataRemaining;
+    selectedDisplayGeometry ||= sheetDisplayGeometry;
   });
   const reasons = [...result.reasons, ...decoderGaps];
   // Sheet membership is assigned by owner. Overhanging buildings beyond the

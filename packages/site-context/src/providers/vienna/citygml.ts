@@ -27,10 +27,11 @@ interface Polygon {
 export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBounds): Generator<Uint8Array> {
   const xml = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const parser = new SaxesParser({ xmlns: true });
-  const polygons = new Map<string, Polygon>();
+  const scopePolygons = new Map<string, Polygon>();
+  let polygonsSeen = 0;
   const replacements: Array<{ start: number; end: number; id: string }> = [];
   const stack: Array<{ start: number; member: boolean; inSolid: boolean; coordinate: boolean; id?: string }> = [];
-  const objects: Array<{ start: number; end: number; include: boolean }> = [];
+  const objects: Array<{ start: number; end: number; include: boolean; polygonIds: Set<string> }> = [];
   let object: { start: number; bounds: ContextBounds; hasCoordinates: boolean } | undefined;
 
   let start = 0;
@@ -40,6 +41,7 @@ export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBound
     if (stack.length >= 128) throw new Error('Vienna CityGML exceeds the XML depth budget');
     const inSolid = (stack.at(-1)?.inSolid ?? false) || (tag.uri === BUILDING && tag.local === 'lod2Solid');
     if (tag.uri === CORE && tag.local === 'cityObjectMember' && stack.length === 1) {
+      scopePolygons.clear();
       object = { start, bounds: [Infinity, Infinity, -Infinity, -Infinity], hasCoordinates: false };
     }
     const coordinate = tag.uri === GML && (tag.local === 'pos' || tag.local === 'posList');
@@ -68,16 +70,24 @@ export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBound
   parser.on('closetag', () => {
     const element = stack.pop()!;
     if (object && object.start === element.start) {
-      objects.push({ start: object.start, end: parser.position, include: !object.hasCoordinates || intersects(object.bounds, requested) });
+      const include = !object.hasCoordinates || intersects(object.bounds, requested);
+      objects.push({
+        start: object.start,
+        end: parser.position,
+        include,
+        polygonIds: include ? new Set(scopePolygons.keys()) : new Set(),
+      });
+      scopePolygons.clear();
       object = undefined;
     }
     const parent = stack.at(-1);
     if (!element.id || !parent?.member) return;
     const polygon = { start: element.start, end: parser.position, memberStart: parent.start, inSolid: element.inSolid };
-    const previous = polygons.get(element.id);
+    const previous = scopePolygons.get(element.id);
     if (!previous) {
-      if (polygons.size >= MAX_POLYGONS) throw new Error('Vienna CityGML exceeds the polygon normalization budget');
-      polygons.set(element.id, polygon);
+      if (polygonsSeen >= MAX_POLYGONS) throw new Error('Vienna CityGML exceeds the polygon normalization budget');
+      polygonsSeen++;
+      scopePolygons.set(element.id, polygon);
       return;
     }
     if (previous.inSolid === polygon.inSolid || !/^[\w.-]+$/.test(element.id)) {
@@ -93,10 +103,10 @@ export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBound
       throw new Error(`Conflicting Vienna polygon definitions for ${element.id}`);
     }
     replacements.push({ start: solid.memberStart, end: solid.end + suffix[0].length, id: element.id });
-    polygons.set(element.id, semantic);
+    scopePolygons.set(element.id, semantic);
   });
   parser.write(xml).close();
-  polygons.clear();
+  scopePolygons.clear();
   if (!objects.length && !replacements.length) {
     yield bytes;
     return;
@@ -125,16 +135,20 @@ export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBound
   const footer = xml.slice(objects[objects.length - 1].end);
   let batch: string[] = [];
   let batchLength = 0;
+  const batchPolygonIds = new Set<string>();
   for (const entry of objects) {
     if (!entry.include) continue;
     const objectLength = entry.end - entry.start;
-    if (batch.length && (batch.length >= 16 || batchLength + objectLength > 2 * 1024 * 1024)) {
+    const idCollision = batch.length > 0 && [...entry.polygonIds].some(id => batchPolygonIds.has(id));
+    if (batch.length && (batch.length >= 16 || batchLength + objectLength > 2 * 1024 * 1024 || idCollision)) {
       yield encoder.encode(header + batch.join('') + footer);
       batch = [];
       batchLength = 0;
+      batchPolygonIds.clear();
     }
     batch.push(render(entry.start, entry.end));
     batchLength += objectLength;
+    for (const id of entry.polygonIds) batchPolygonIds.add(id);
   }
   if (batch.length) yield encoder.encode(header + batch.join('') + footer);
 }

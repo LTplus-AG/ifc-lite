@@ -164,7 +164,7 @@ test('#14086 only the clean writer gets the PAT, generation and install use read
   assert.equal(prepare.if, "github.ref == 'refs/heads/main'");
   assert.deepEqual(prepare.permissions, { contents: 'read', 'pull-requests': 'read' });
   assert.deepEqual(refresh.needs, ['prepare', 'protect']);
-  assert.deepEqual(refresh.permissions, { contents: 'read', 'pull-requests': 'write' });
+  assert.deepEqual(refresh.permissions, { contents: 'read', 'pull-requests': 'write', issues: 'read', checks: 'read', statuses: 'read' });
   const pat = '$' + '{{ secrets.RELEASE_PAT }}';
   const holders = job => job.steps.filter(s => Object.values({ ...s.env, ...s.with }).some(value => value === pat));
   assert.deepEqual(holders(prepare), []);

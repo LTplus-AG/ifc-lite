@@ -37,21 +37,22 @@ pub(super) struct Table {
     pub(super) ends: Vec<[u32; 2]>,
     /// By triangle of the mesh, the numbers of its edges 0-1, 1-2 and 2-0.
     pub(super) sides: Vec<[u32; 3]>,
-    /// By edge, whether an odd number of the mesh's triangles meets there.
-    pub(super) odd: Vec<bool>,
+    /// Original multiplicity. Parity alone cannot distinguish four uses from two.
+    pub(super) uses: Vec<u32>,
 }
 
 impl Table {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn new(mesh: &Mesh, place: Vec<u32>, slivers: usize) -> Self {
         let number = FxHashMap::with_capacity_and_hasher(slivers * 6, Default::default());
         let sides = Vec::with_capacity(mesh.indices.len() / 3);
-        let (ends, odd) = (Vec::with_capacity(slivers * 6), Vec::with_capacity(slivers * 6));
-        let mut table = Self { place, number, ends, sides, odd };
+        let (ends, uses) = (Vec::with_capacity(slivers * 6), Vec::with_capacity(slivers * 6));
+        let mut table = Self { place, number, ends, sides, uses };
         for t in mesh.indices.chunks_exact(3) {
             let sides = table.numbered([t[0], t[1], t[2]]);
             for edge in sides {
-                if let Some(odd) = table.odd.get_mut(edge as usize) {
-                    *odd ^= true;
+                if let Some(count) = table.uses.get_mut(edge as usize) {
+                    *count += 1;
                 }
             }
             table.sides.push(sides);
@@ -60,20 +61,24 @@ impl Table {
     }
 
     /// The numbers of the edges of `tri`, with new ones for those that have none.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn numbered(&mut self, tri: [u32; 3]) -> [u32; 3] {
         let [a, b, c] = tri.map(|i| self.place(i));
-        [(a, b), (b, c), (c, a)].map(|(a, b)| {
-            if a == NONE || b == NONE || a == b {
-                return NONE;
-            }
-            let next = self.ends.len() as u32;
-            let edge = *self.number.entry(pair(a, b)).or_insert(next);
-            if edge == next {
-                self.ends.push([a, b]);
-                self.odd.push(false);
-            }
-            edge
-        })
+        [self.number_edge(a, b), self.number_edge(b, c), self.number_edge(c, a)]
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn number_edge(&mut self, a: u32, b: u32) -> u32 {
+        if a == NONE || b == NONE || a == b {
+            return NONE;
+        }
+        let next = self.ends.len() as u32;
+        let edge = *self.number.entry(pair(a, b)).or_insert(next);
+        if edge == next {
+            self.ends.push([a, b]);
+            self.uses.push(0);
+        }
+        edge
     }
 
     pub(super) fn place(&self, vertex: u32) -> u32 {
@@ -112,6 +117,7 @@ pub(super) struct Edges {
 
 impl Edges {
     /// The edges of `mesh` around its triangles `slivers`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn new(mesh: &Mesh, slivers: &[u32]) -> Self {
         let mut number: FxHashMap<Key, u32> = FxHashMap::default();
         let mut place = vec![NONE; mesh.positions.len() / 3];
@@ -152,7 +158,9 @@ impl Edges {
 
     /// Note that a copy of vertex `source` was appended to the mesh.
     pub(super) fn push_copy(&mut self, source: u32) {
-        for table in std::iter::once(&mut self.folded).chain(&mut self.spelled) {
+        let place = self.folded.place(source);
+        self.folded.place.push(place);
+        if let Some(table) = &mut self.spelled {
             let place = table.place(source);
             table.place.push(place);
         }
@@ -160,7 +168,8 @@ impl Edges {
 
     /// Forget the copies past the first `vertices`.
     pub(super) fn truncate(&mut self, vertices: usize) {
-        for table in std::iter::once(&mut self.folded).chain(&mut self.spelled) {
+        self.folded.place.truncate(vertices);
+        if let Some(table) = &mut self.spelled {
             table.place.truncate(vertices);
         }
     }

@@ -112,7 +112,7 @@ impl Mesh {
         let mut edges = Edges::new(self, &slivers);
         let mut before = matches!(repair, Repair::Watertight | Repair::WatertightDeep)
             .then(|| opened::Original::new(self, edges.table(true), &slivers));
-        if let Some(before) = &before {
+        if let Some(before) = before.as_ref().filter(|_| repair != Repair::WatertightDeep) {
             parts::keep_sliver_parts(self, edges.folded(), before.uses(), &mut stay, &mut slivers, h_eps);
         }
         let mut round = 0;

@@ -1,5 +1,12 @@
 # ifc-lite-collab-demo
 
+## 1.0.18
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/collab@0.14.1
+
 ## 1.0.17
 
 ### Patch Changes

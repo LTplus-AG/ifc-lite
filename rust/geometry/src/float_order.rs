@@ -33,6 +33,25 @@ pub fn cmp_f64_nan_last(a: f64, b: f64) -> Ordering {
     }
 }
 
+/// Stable ascending sort, NaN last. One copy for every caller: each `sort_by`
+/// closure would otherwise bring its own std merge sort into the wasm bundle.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn sort_nan_last(values: &mut [f64]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    values.sort_by(|a, b| cmp_f64_nan_last(*a, *b));
+    #[cfg(target_arch = "wasm32")]
+    crate::router::voids::compact_sort_by(values, |a, b| cmp_f64_nan_last(*a, *b));
+}
+
+/// [`sort_nan_last`] by the first value of each pair. Ties keep their order.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn sort_pairs_nan_last(pairs: &mut [(f64, f64)]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    pairs.sort_by(|a, b| cmp_f64_nan_last(a.0, b.0));
+    #[cfg(target_arch = "wasm32")]
+    crate::router::voids::compact_sort_by(pairs, |a, b| cmp_f64_nan_last(a.0, b.0));
+}
+
 #[cfg(test)]
 #[path = "float_order_tests.rs"]
 mod tests;

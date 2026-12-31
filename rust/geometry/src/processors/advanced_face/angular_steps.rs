@@ -8,11 +8,12 @@
 //! covered span; intervals not crossed by a `follows_curve` boundary step on
 //! that rim are subdivided at `tol::EDGE_SEGMENT_ANGLE`.
 
-use super::{extent, places, Polar, Rim, RimSteps, LONGEST_STEP, ON_AXIS_REL};
+use super::{extent, places, turn, wrap, Polar, Rim, RimSteps, LONGEST_STEP, ON_AXIS_REL};
+use crate::float_order::{sort_nan_last, sort_pairs_nan_last};
 use crate::math::tol;
 use super::super::edge_loop::BoundaryLoop;
 use crate::{scale_segments, TessellationQuality};
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 struct SpanContext<'a> {
     loops: &'a [BoundaryLoop],
@@ -32,12 +33,7 @@ pub(super) fn steps(
     polars: &[Vec<Polar>],
     quality: TessellationQuality,
 ) -> RimSteps {
-    let mut raw: Vec<f64> = polars
-        .iter()
-        .flatten()
-        .filter_map(|p| p.angle.filter(|a| a.is_finite()))
-        .collect();
-    raw.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674
+    let raw = rim_angles(polars, None);
     let on_axis = polars
         .iter()
         .flatten()
@@ -48,36 +44,53 @@ pub(super) fn steps(
     let full_turn = span == TAU;
     let ctx = SpanContext { loops, polars, on_axis, start, span, full_turn, quality };
 
-    let first_opt = rim_stations(&ctx, Rim::First);
-    let second_opt = rim_stations(&ctx, Rim::Second);
-    let (first, second) = match (first_opt, second_opt) {
-        (Some(first), Some(second)) => (first, second),
-        (Some(first), None) => (first.clone(), first),
-        (None, Some(second)) => (second.clone(), second),
-        (None, None) => {
-            let fallback = build_stations(&ctx, &all_places, None);
-            (fallback.clone(), fallback)
-        }
-    };
+    // A rim without a point of its own takes the other's stations. With no
+    // point on either, both step through every angle of the face.
+    let mut first = rim_stations(&ctx, Rim::First);
+    let mut second = rim_stations(&ctx, Rim::Second);
+    if first.is_empty() && second.is_empty() {
+        first = build_stations(&ctx, &all_places, None);
+    }
+    if first.is_empty() {
+        first = second.clone();
+    } else if second.is_empty() {
+        second = first.clone();
+    }
     RimSteps { first, second, full_turn }
 }
 
-fn rim_stations(ctx: &SpanContext<'_>, rim: Rim) -> Option<Vec<(f64, f64)>> {
-    let mut rim_raw: Vec<f64> = ctx
-        .polars
-        .iter()
-        .flatten()
-        .filter(|p| p.rim == Some(rim))
-        .filter_map(|p| p.angle.filter(|a| a.is_finite()))
-        .collect();
-    if rim_raw.is_empty() {
-        return None;
+/// The finite angles on `rim`, or of every point without one, sorted (#7674).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn rim_angles(polars: &[Vec<Polar>], rim: Option<Rim>) -> Vec<f64> {
+    let mut angles = Vec::new();
+    for p in polars.iter().flatten() {
+        if rim.is_none() || p.rim == rim {
+            angles.extend(p.angle.filter(|a| a.is_finite()));
+        }
     }
-    rim_raw.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674
-    let rim_places = places(&rim_raw);
-    Some(build_stations(ctx, &rim_places, Some(rim)))
+    sort_nan_last(&mut angles);
+    angles
 }
 
+/// Empty when no boundary point lies on `rim`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn rim_stations(ctx: &SpanContext<'_>, rim: Rim) -> Vec<(f64, f64)> {
+    let angles = rim_angles(ctx.polars, Some(rim));
+    if angles.is_empty() {
+        return Vec::new();
+    }
+    build_stations(ctx, &places(&angles), Some(rim))
+}
+
+/// Sort by offset and keep the first of the stations that coincide.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn order(stations: &mut Vec<(f64, f64)>) {
+    sort_pairs_nan_last(stations);
+    stations.dedup_by(|a, b| (a.0 - b.0).abs() < tol::ANGLE_EPS);
+}
+
+/// Never empty: a full turn has a station at its origin, a part its two ends.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn build_stations(
     ctx: &SpanContext<'_>,
     rim_places: &[(f64, f64)],
@@ -104,72 +117,56 @@ fn build_stations(
             .max(if ctx.full_turn && nodes.len() == 2 { 3 } else { 1 });
             for k in 1..segs {
                 let u = u0 + gap * (k as f64) / (segs as f64);
-                stations.push((u, (origin + u).rem_euclid(TAU)));
+                stations.push((u, wrap(origin + u)));
             }
         }
     }
-    if ctx.full_turn {
-        let mut ring: Vec<(f64, f64)> = stations
-            .into_iter()
-            .map(|(_, a)| {
-                let w = a.rem_euclid(TAU);
-                let canonical = if w >= TAU { 0.0 } else { w };
-                (canonical, canonical)
-            })
-            .collect();
-        ring.sort_by(|a, b| crate::cmp_f64_nan_last(a.0, b.0));
-        ring.dedup_by(|a, b| (a.0 - b.0).abs() < tol::ANGLE_EPS);
-        if ring.len() > 2 && ring[0].0 + TAU - ring[ring.len() - 1].0 < tol::ANGLE_EPS {
-            ring.pop();
-        }
-        ring
-    } else {
-        if let Some(&last) = nodes.last() {
-            stations.push(last);
-        }
-        stations
+    if !ctx.full_turn {
+        stations.extend(nodes.last());
+        return stations;
     }
+    for station in &mut stations {
+        let w = wrap(station.1);
+        let canonical = if w >= TAU { 0.0 } else { w };
+        *station = (canonical, canonical);
+    }
+    order(&mut stations);
+    if stations.len() > 2 && stations[0].0 + TAU - stations[stations.len() - 1].0 < tol::ANGLE_EPS {
+        stations.pop();
+    }
+    stations
 }
 
 /// Ordered `(offset, angle)` boundary stations along the face's covered span,
 /// relative to the returned `origin` angle.
 fn span_nodes(start: f64, span: f64, full_turn: bool, place_angles: &[f64]) -> (f64, Vec<(f64, f64)>) {
     if full_turn {
-        if place_angles.len() >= 2 {
-            let origin = place_angles[0];
-            let mut nodes = Vec::with_capacity(place_angles.len() + 1);
-            nodes.push((0.0, origin));
-            for &a in &place_angles[1..] {
-                nodes.push((a - origin, a));
-            }
-            nodes.push((TAU, origin));
-            (origin, nodes)
-        } else {
-            let origin = place_angles.first().copied().unwrap_or(0.0);
-            (origin, vec![(0.0, origin), (TAU, origin)])
+        let origin = place_angles.first().copied().unwrap_or(0.0);
+        let mut nodes = vec![(0.0, origin)];
+        for &a in place_angles.iter().skip(1) {
+            nodes.push((a - origin, a));
         }
-    } else {
-        let end = (start + span).rem_euclid(TAU);
-        let mut interior: Vec<(f64, f64)> = place_angles
-            .iter()
-            .filter_map(|&a| {
-                let u = (a - start).rem_euclid(TAU);
-                (u > tol::ANGLE_EPS && u < span - tol::ANGLE_EPS).then_some((u, a))
-            })
-            .collect();
-        interior.sort_by(|a, b| crate::cmp_f64_nan_last(a.0, b.0));
-        interior.dedup_by(|a, b| (a.0 - b.0).abs() < tol::ANGLE_EPS);
-        let mut nodes = Vec::with_capacity(interior.len() + 2);
-        nodes.push((0.0, start));
-        nodes.extend(interior);
-        nodes.push((span, end));
-        (start, nodes)
+        nodes.push((TAU, origin));
+        return (origin, nodes);
     }
+    let mut interior = Vec::new();
+    for &a in place_angles {
+        let u = wrap(a - start);
+        if u > tol::ANGLE_EPS && u < span - tol::ANGLE_EPS {
+            interior.push((u, a));
+        }
+    }
+    order(&mut interior);
+    let mut nodes = vec![(0.0, start)];
+    nodes.extend_from_slice(&interior);
+    nodes.push((span, wrap(start + span)));
+    (start, nodes)
 }
 
 /// Sorted, disjoint `[lo, hi]` offset intervals in `[0, TAU]` (relative to
 /// `origin`) crossed by at least one `follows_curve` boundary step on `rim`
 /// (or on any point when `rim` is `None`).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn curved_intervals(
     loops: &[BoundaryLoop],
     polars: &[Vec<Polar>],
@@ -194,17 +191,12 @@ fn curved_intervals(
             let (Some(a), Some(b)) = (angle(i), angle((i + 1) % n)) else {
                 continue;
             };
-            let mut d = b - a;
-            if d > PI {
-                d -= TAU;
-            } else if d < -PI {
-                d += TAU;
-            }
+            let d = turn(a, b);
             if d.abs() < tol::ANGLE_EPS || d.abs() >= LONGEST_STEP {
                 continue;
             }
             let (from, len) = if d > 0.0 { (a, d) } else { (b, -d) };
-            let u0 = (from - origin).rem_euclid(TAU);
+            let u0 = wrap(from - origin);
             let u1 = u0 + len;
             if u1 <= TAU {
                 raw.push((u0, u1));
@@ -214,9 +206,8 @@ fn curved_intervals(
             }
         }
     }
-    raw.sort_by(|a, b| {
-        crate::cmp_f64_nan_last(a.0, b.0).then_with(|| crate::cmp_f64_nan_last(a.1, b.1))
-    });
+    // Merging takes the furthest end, so equal starts need no second key.
+    sort_pairs_nan_last(&mut raw);
     let mut merged: Vec<(f64, f64)> = Vec::with_capacity(raw.len());
     for (lo, hi) in raw {
         match merged.last_mut() {

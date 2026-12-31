@@ -32,9 +32,6 @@
 //!   large-coordinate files can miss coincidences. C3 decides whether
 //!   these become metres (scaled by `length_unit_scale`) or relative to the
 //!   coordinate magnitude.
-//! - [`PARAM_END_MARGIN`] is an absolute curve-parameter clamp, so a span
-//!   narrower than 1e-6 collapses to its start. C3 decides whether it
-//!   becomes relative to `t_max - t_min`.
 //! - [`PARTIAL_VOID_EPS`] is 1e-3 *model units* but is written as 1 mm: a
 //!   micrometre in a mm file. C3 decides whether it takes `length_unit_scale`.
 //! - The `clash` crate keeps its own copies of [`F32_ULP_SCALE`] and
@@ -203,11 +200,10 @@ pub const TRIM_SPAN_MIN: f64 = 1e-12;
 /// Stop point inversion when its whole control box is this fraction of the curve size.
 pub(crate) const TRIM_SEARCH_REL: f64 = 1e-9;
 
-/// Untrimmed samples stay this far inside the closing knot.
-/// Unit: absolute curve parameter units.
+/// Surface end margin in parameter units, scaled by domains shorter than one.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
-/// A B-spline basis value or knot-span denominator below this is zero. Unit: dimensionless.
+/// A B-spline surface basis value or weight sum below this is zero. No unit.
 pub const BASIS_EPS: f64 = 1e-10;
 
 /// A loop point farther than this fraction of its loops' size from a curved

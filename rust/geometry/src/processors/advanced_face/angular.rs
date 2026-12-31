@@ -74,6 +74,25 @@ pub(super) fn full_turn_angle(y: f64, x: f64) -> f64 {
     }
 }
 
+/// `a` brought into `[0, TAU)`, up to rounding.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn wrap(a: f64) -> f64 {
+    a.rem_euclid(TAU)
+}
+
+/// The short way round from one angle to another, negative when it runs back.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn turn(from: f64, to: f64) -> f64 {
+    let d = to - from;
+    if d > PI {
+        d - TAU
+    } else if d < -PI {
+        d + TAU
+    } else {
+        d
+    }
+}
+
 /// Shortest angular distance between two angles in `[0, TAU)`.
 pub(super) fn angle_apart(a: f64, b: f64) -> f64 {
     let d = (a - b).abs();
@@ -83,10 +102,11 @@ pub(super) fn angle_apart(a: f64, b: f64) -> f64 {
 /// Per-rim angular stations a face on a cylinder or surface of revolution
 /// covers, stepped at each rim's own boundary edge points so shared arcs match
 /// adjacent caps even when the two rims are discretized differently.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn angular_rim_steps(
     loops: &[BoundaryLoop],
     quality: TessellationQuality,
-    polar: impl Fn(&Point3<f64>) -> Polar,
+    polar: &dyn Fn(&Point3<f64>) -> Polar,
 ) -> RimSteps {
     let polars: Vec<Vec<Polar>> = loops.iter().map(|l| l.iter().map(|p| polar(&p.point)).collect()).collect();
     rim_steps::steps(loops, &polars, quality)
@@ -112,7 +132,7 @@ fn extent(
     if run.1 == TAU {
         return run;
     }
-    let takes_all = angles.iter().all(|a| (a - run.0 + tol::ANGLE_EPS).rem_euclid(TAU) < run.1 + 2.0 * tol::ANGLE_EPS);
+    let takes_all = angles.iter().all(|a| wrap(a - run.0 + tol::ANGLE_EPS) < run.1 + 2.0 * tol::ANGLE_EPS);
     let (start, span) = outside_largest_gap(angles.to_vec());
     // The points of one run all lie outside the largest gap, so a run is only
     // longer than the rest when it crosses that gap.
@@ -120,7 +140,7 @@ fn extent(
     // As long as the rest, through every angle, but not from `start`: two gaps
     // are the largest, the opening and a step of the boundary as long, and the
     // run tells them apart.
-    let same_start = (start - run.0 + tol::ANGLE_EPS).rem_euclid(TAU) < 2.0 * tol::ANGLE_EPS;
+    let same_start = wrap(start - run.0 + tol::ANGLE_EPS) < 2.0 * tol::ANGLE_EPS;
     if longer > 2.0 * tol::ANGLE_EPS || (longer > -2.0 * tol::ANGLE_EPS && takes_all && !same_start) {
         run
     } else {
@@ -166,7 +186,7 @@ fn between_places((begin, run): (f64, f64), places: &[(f64, f64)]) -> Option<(f6
     if n == 0 {
         return None;
     }
-    let (from, to) = (nearest(begin)?, nearest((begin + run).rem_euclid(TAU))?);
+    let (from, to) = (nearest(begin)?, nearest(wrap(begin + run))?);
     if run > TAU - tol::ANGLE_EPS || (from == to && run > PI) {
         return Some((0.0, TAU));
     }
@@ -208,12 +228,8 @@ fn unbroken_runs(points: &BoundaryLoop, polars: &[Polar], on_axis: f64, runs: &m
     let n = points.len();
     let angle = |i: usize| polars[i].angle.filter(|a| a.is_finite() && polars[i].radius > on_axis);
     let step = |i: usize| {
-        let mut d = angle((i + 1) % n)? - angle(i)?;
-        if d > PI {
-            d -= TAU;
-        } else if d < -PI {
-            d += TAU;
-        }
+        let to = angle((i + 1) % n)?;
+        let d = turn(angle(i)?, to);
         let known = if points[i].follows_curve { LONGEST_STEP } else { tol::ANGLE_EPS };
         (d.abs() < known).then_some(d)
     };

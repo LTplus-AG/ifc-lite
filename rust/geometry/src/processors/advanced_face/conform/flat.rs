@@ -33,6 +33,32 @@ pub(super) fn sort_ids(ids: &mut [usize], cmp: &Compare<'_>) {
     }
 }
 
+/// One binary search for every key table here. `at` reads an entry's key words,
+/// which compare in order. `Ok` is a match, `Err` the place to insert one.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn search<'a>(
+    len: usize,
+    at: &dyn Fn(usize) -> &'a [i64],
+    want: &[i64],
+) -> Result<usize, usize> {
+    let (mut low, mut high) = (0, len);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match compare(at(middle), want) {
+            Ordering::Less => low = middle + 1,
+            Ordering::Greater => high = middle,
+            Ordering::Equal => return Ok(middle),
+        }
+    }
+    Err(low)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn compare(a: &[i64], b: &[i64]) -> Ordering {
+    a.cmp(b)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn order(len: usize, cmp: &Compare<'_>) -> Vec<usize> {
     let mut ids: Vec<_> = (0..len).collect();
     sort_ids(&mut ids, cmp);
@@ -49,8 +75,8 @@ pub(super) struct PointIndex {
 impl PointIndex {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn new(points: &[P]) -> Self {
-        let keys: Vec<_> = points.iter().copied().map(key).collect();
-        let ids = order(keys.len(), &|i, j| keys[i].cmp(&keys[j]));
+        let keys: Vec<_> = points.iter().map(key).collect();
+        let ids = order(keys.len(), &|i, j| compare(&keys[i], &keys[j]));
         Self { keys, ids }
     }
 
@@ -66,30 +92,38 @@ impl PointIndex {
         Some(table)
     }
 
-    pub(super) fn find(&self, p: P) -> Option<usize> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn find(&self, p: &P) -> Option<usize> {
         let k = key(p);
-        let pos = self.ids.binary_search_by_key(&k, |&i| self.keys[i]).ok()?;
+        let pos = search(self.ids.len(), &|i| &self.keys[self.ids[i]], &k).ok()?;
         Some(self.ids[pos])
     }
 }
 
-pub(super) type Step = (Key3, Key3);
+pub(super) type Step = [Key3; 2];
 
+/// The set of `steps` in order. A ledger's unbalanced edges are distinct already.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn ordered_steps(steps: Vec<Step>) -> Vec<Step> {
-    let ids = order(steps.len(), &|i, j| steps[i].cmp(&steps[j]));
-    ids.into_iter().map(|i| steps[i]).collect()
+    let words = |i: usize| steps[i].as_flattened();
+    let ids = order(steps.len(), &|i, j| compare(words(i), words(j)));
+    let mut set: Vec<Step> = Vec::new();
+    for i in ids {
+        if set.last() != Some(&steps[i]) {
+            set.push(steps[i]);
+        }
+    }
+    set
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn perimeter(pts: &[P]) -> Vec<Step> {
-    let mut steps = Vec::with_capacity(pts.len());
-    for (a, b) in pts.iter().zip(pts.iter().cycle().skip(1)) {
-        steps.push((key(*a), key(*b)));
+    let mut steps = Vec::new();
+    for (i, a) in pts.iter().enumerate() {
+        steps.push([key(a), key(&pts[(i + 1) % pts.len()])]);
     }
     // The expected perimeter is a set, just like the ledger's unbalanced edges.
-    let mut steps = ordered_steps(steps);
-    steps.dedup();
-    steps
+    ordered_steps(steps)
 }
 
 // At most 16 patches of six edges each. Keep sparse face IDs in ascending
@@ -97,15 +131,27 @@ pub(super) fn perimeter(pts: &[P]) -> Vec<Step> {
 pub(super) type Edits = Vec<(usize, Buffers)>;
 pub(super) type Rims = Vec<(usize, Vec<Vec<P>>)>;
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn add_rim(rims: &mut Rims, face: usize, chain: &[P]) {
-    match rims.binary_search_by_key(&face, |r| r.0) {
-        Ok(i) => rims[i].1.push(chain.to_vec()),
-        Err(i) => rims.insert(i, (face, vec![chain.to_vec()])),
-    }
+    let i = match rims.binary_search_by_key(&face, |r| r.0) {
+        Ok(i) => i,
+        Err(i) => {
+            rims.insert(i, (face, Vec::new()));
+            i
+        }
+    };
+    rims[i].1.push(chain.to_vec());
 }
 
+/// Where a face's replacement is, or where it would go.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn slot(edits: &[(usize, Buffers)], face: usize) -> Result<usize, usize> {
+    edits.binary_search_by_key(&face, |e| e.0)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn stage(edits: &mut Edits, face: usize, buf: Buffers) -> Option<()> {
-    let i = edits.binary_search_by_key(&face, |e| e.0).err()?;
+    let i = slot(edits, face).err()?;
     edits.insert(i, (face, buf));
     Some(())
 }
@@ -114,13 +160,10 @@ pub(super) fn split_target<'a>(
     edits: &'a mut Edits,
     face: usize,
     mate: &Buffers,
-) -> &'a mut Buffers {
-    let i = match edits.binary_search_by_key(&face, |e| e.0) {
-        Ok(i) => i,
-        Err(i) => {
-            edits.insert(i, (face, mate.clone()));
-            i
-        }
-    };
-    &mut edits[i].1
+) -> Option<&'a mut Buffers> {
+    if slot(edits, face).is_err() {
+        stage(edits, face, mate.clone())?;
+    }
+    let i = slot(edits, face).ok()?;
+    Some(&mut edits[i].1)
 }

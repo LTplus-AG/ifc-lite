@@ -94,13 +94,13 @@ pub(super) fn lower(
                 source_reports,
             });
         }
-        let advanced = plan.faces[first..].iter().enumerate().filter_map(|(offset, entry)| {
-            match entry.face.as_ref()? {
-                SurfaceFace::Advanced { face_id, plan } => Some((first + offset, *face_id, plan)),
-                _ => None,
+        let mut advanced = Vec::new();
+        for (index, entry) in plan.faces.iter().enumerate().skip(first) {
+            if let Some(SurfaceFace::Advanced { face_id, plan }) = &entry.face {
+                advanced.push((index, *face_id, plan));
             }
-        });
-        if let Some(shell) = conform::prepare(advanced, decoder) {
+        }
+        if let Some(shell) = conform::prepare(&advanced, decoder) {
             plan.shells.push(shell);
         }
     }
@@ -164,7 +164,10 @@ impl SurfaceModelPlan {
         let mut all_positions = Vec::new();
         let mut all_indices = Vec::new();
         // Only shells with shared sloping cylinder trims need per-face buffers.
-        let mut staged = (!self.shells.is_empty()).then(|| vec![None; self.faces.len()]);
+        let mut staged = Vec::new();
+        if !self.shells.is_empty() {
+            staged.resize_with(self.faces.len(), || None);
+        }
         let mut append = |positions: Vec<f32>, indices: Vec<u32>| {
             if !positions.is_empty() {
                 let base_idx = (all_positions.len() / 3) as u32;
@@ -209,19 +212,16 @@ impl SurfaceModelPlan {
                     }
                 },
             };
-            if let Some(buffers) = &mut staged {
-                buffers[index] = Some((positions, indices));
-            } else {
-                append(positions, indices);
+            match staged.get_mut(index) {
+                Some(held) => *held = Some((positions, indices)),
+                None => append(positions, indices),
             }
         }
-        if let Some(mut buffers) = staged {
-            for shell in self.shells {
-                shell.apply(&mut buffers);
-            }
-            for (positions, indices) in buffers.into_iter().flatten() {
-                append(positions, indices);
-            }
+        for shell in self.shells {
+            shell.apply(&mut staged);
+        }
+        for (positions, indices) in staged.into_iter().flatten() {
+            append(positions, indices);
         }
         if let Some(error) = self.terminal_collection_error {
             return Err(Error::geometry(error));

@@ -4,98 +4,59 @@
 
 use std::f64::consts::{PI, TAU};
 
-fn push_start_fan(
-    bot: u32,
-    top: u32,
-    (mid_base, mid_len): (u32, usize),
-    apex: u32,
+/// Append one triangle. Every stitcher shares this one growth path on wasm.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::processors::advanced_face) fn push_tri(
     indices: &mut Vec<u32>,
+    a: u32,
+    b: u32,
+    c: u32,
 ) {
-    let mut prev = bot;
-    for k in 0..mid_len {
-        let cur = mid_base + k as u32;
-        indices.extend_from_slice(&[prev, apex, cur]);
-        prev = cur;
-    }
-    indices.extend_from_slice(&[prev, apex, top]);
+    indices.extend_from_slice(&[a, b, c]);
 }
 
-fn push_end_fan(
-    bot: u32,
-    top: u32,
+/// Fan from `apex` over one vertical generator, from its foot over its own
+/// interior samples to its head. The `end` generator runs the other way round.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn push_fan(
+    (foot, head): (u32, u32),
     (mid_base, mid_len): (u32, usize),
     apex: u32,
+    end: bool,
     indices: &mut Vec<u32>,
 ) {
-    let mut prev = bot;
-    for k in 0..mid_len {
-        let cur = mid_base + k as u32;
-        indices.extend_from_slice(&[prev, cur, apex]);
-        prev = cur;
-    }
-    indices.extend_from_slice(&[prev, top, apex]);
-}
-
-/// Stitch a partial cylindrical strip between `bottom_rim` (`0..nb`) and
-/// `top_rim` (`nb..nb+nt`), replacing the start and end triangles with fans
-/// along each vertical generator's own interior heights when present.
-pub(super) fn stitch_partial_cylinder_strip(
-    bottom_rim: &[(f64, f64)],
-    top_rim: &[(f64, f64)],
-    start_mid: (u32, usize),
-    end_mid: (u32, usize),
-    indices: &mut Vec<u32>,
-) {
-    let (nb, nt) = (bottom_rim.len(), top_rim.len());
-    let b = |i: usize| i as u32;
-    let t = |j: usize| (nb + j) as u32;
-
-    let steps = (nb - 1) + (nt - 1);
-    let (mut i, mut j) = (0usize, 0usize);
-    for step in 0..steps {
-        let advance_bottom = if i + 1 == nb {
-            false
-        } else if j + 1 == nt {
-            true
+    let mut prev = foot;
+    for k in 0..=mid_len {
+        let cur = if k < mid_len {
+            mid_base + k as u32
         } else {
-            bottom_rim[i + 1].0 <= top_rim[j + 1].0
+            head
         };
-        let is_first = step == 0;
-        let is_last = step + 1 == steps;
-        if advance_bottom {
-            if is_first && start_mid.1 > 0 {
-                push_start_fan(b(0), t(0), start_mid, b(1), indices);
-            } else if is_last && end_mid.1 > 0 {
-                push_end_fan(b(nb - 1), t(nt - 1), end_mid, b(nb - 2), indices);
-            } else {
-                indices.extend_from_slice(&[b(i), b(i + 1), t(j)]);
-            }
-            i += 1;
+        if end {
+            push_tri(indices, prev, cur, apex);
         } else {
-            if is_first && start_mid.1 > 0 {
-                push_start_fan(b(0), t(0), start_mid, t(1), indices);
-            } else if is_last && end_mid.1 > 0 {
-                push_end_fan(b(nb - 1), t(nt - 1), end_mid, t(nt - 2), indices);
-            } else {
-                indices.extend_from_slice(&[b(i), t(j + 1), t(j)]);
-            }
-            j += 1;
+            push_tri(indices, prev, apex, cur);
         }
+        prev = cur;
     }
 }
 
 /// Monotone triangle-strip stitch between two open chains of `(offset, angle)`
-/// stations covering the same angular span.
+/// stations covering the same angular span. The first and last triangle become
+/// fans along the vertical generators that carry interior samples, each given
+/// as its first vertex and its count.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn stitch_open_strip(
-    lo_base: u32,
-    lo_rim: &[(f64, f64)],
-    hi_base: u32,
-    hi_rim: &[(f64, f64)],
+    (lo_base, lo_rim): (u32, &[(f64, f64)]),
+    (hi_base, hi_rim): (u32, &[(f64, f64)]),
+    start_mid: (u32, usize),
+    end_mid: (u32, usize),
     indices: &mut Vec<u32>,
 ) {
     let (nl, nh) = (lo_rim.len(), hi_rim.len());
+    let steps = (nl - 1) + (nh - 1);
     let (mut i, mut j) = (0usize, 0usize);
-    for _ in 0..(nl - 1) + (nh - 1) {
+    for step in 0..steps {
         let advance_lo = if i + 1 == nl {
             false
         } else if j + 1 == nh {
@@ -103,25 +64,59 @@ pub(super) fn stitch_open_strip(
         } else {
             lo_rim[i + 1].0 <= hi_rim[j + 1].0
         };
-        let lo_i = lo_base + i as u32;
-        let hi_j = hi_base + j as u32;
-        if advance_lo {
-            indices.extend_from_slice(&[lo_i, lo_i + 1, hi_j]);
+        let (lo, hi) = (lo_base + i as u32, hi_base + j as u32);
+        // The station stepped to, and the one it leaves behind on that rim.
+        let (next, left) = if advance_lo {
             i += 1;
+            (lo + 1, lo)
         } else {
-            indices.extend_from_slice(&[lo_i, hi_j + 1, hi_j]);
             j += 1;
+            (hi + 1, hi)
+        };
+        if step == 0 && start_mid.1 > 0 {
+            push_fan((lo, hi), start_mid, next, false, indices);
+        } else if step + 1 == steps && end_mid.1 > 0 {
+            let ends = (lo_base + nl as u32 - 1, hi_base + nh as u32 - 1);
+            push_fan(ends, end_mid, left, true, indices);
+        } else {
+            push_tri(indices, lo, next, hi);
         }
+    }
+}
+
+/// Triangulate between two parallel lines of `(place, vertex)` stations in
+/// increasing order. The shorter new diagonal has the smaller difference in
+/// place. Advance exactly one side per triangle, the left one on a tie.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::processors::advanced_face) fn join(
+    left: &[(f64, u32)],
+    right: &[(f64, u32)],
+    indices: &mut Vec<u32>,
+) {
+    let (mut i, mut j) = (0usize, 0usize);
+    while i + 1 < left.len() || j + 1 < right.len() {
+        let (a, b) = (left[i], right[j]);
+        let advance_left = match (left.get(i + 1), right.get(j + 1)) {
+            (Some(x), Some(y)) => (x.0 - b.0).abs() <= (a.0 - y.0).abs(),
+            (x, _) => x.is_some(),
+        };
+        let tip = if advance_left {
+            i += 1;
+            left[i].1
+        } else {
+            j += 1;
+            right[j].1
+        };
+        push_tri(indices, a.1, b.1, tip);
     }
 }
 
 /// Monotone cyclic triangle-strip stitch between two closed rings of distinct
 /// angles sorted ascending in `[0, TAU)`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn stitch_cyclic_strip(
-    lo_base: u32,
-    lo_rim: &[(f64, f64)],
-    hi_base: u32,
-    hi_rim: &[(f64, f64)],
+    (lo_base, lo_rim): (u32, &[(f64, f64)]),
+    (hi_base, hi_rim): (u32, &[(f64, f64)]),
     indices: &mut Vec<u32>,
 ) {
     let (nl, nh) = (lo_rim.len(), hi_rim.len());
@@ -168,10 +163,10 @@ pub(super) fn stitch_cyclic_strip(
             ub(i + 1) <= ut(m + 1)
         };
         if advance_lo {
-            indices.extend_from_slice(&[lo_v(i), lo_v(i + 1), hi_v(m)]);
+            push_tri(indices, lo_v(i), lo_v(i + 1), hi_v(m));
             i += 1;
         } else {
-            indices.extend_from_slice(&[lo_v(i), hi_v(m + 1), hi_v(m)]);
+            push_tri(indices, lo_v(i), hi_v(m + 1), hi_v(m));
             m += 1;
         }
     }

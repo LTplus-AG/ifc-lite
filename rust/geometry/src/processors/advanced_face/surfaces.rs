@@ -5,7 +5,7 @@
 //! Source admission for planar boundaries and cylindrical patches.
 
 use super::analytic_plan::{CylinderPlan, PlanarPlan};
-use super::angular::{angle_apart, angular_rim_steps, full_turn_angle, Polar, Rim, RimSteps};
+use super::angular::{angle_apart, angular_rim_steps, full_turn_angle, wrap, Polar, Rim, RimSteps};
 use super::bounds::noting_refusal;
 use super::edge_loop::{extract_boundary_loops, BoundaryLoop};
 use super::plan::FaceGeometry;
@@ -117,7 +117,7 @@ pub(super) fn lower_cylindrical(
     };
     let z_eps = ((max_z - min_z) * tol::ANALYTIC_RIM_REL).max(tol::LENGTH_ZERO_EPS);
     let min_radius = radius * tol::CYLINDER_AXIS_REL;
-    let mut rims = angular_rim_steps(&loops, quality, |p| {
+    let mut rims = angular_rim_steps(&loops, quality, &|p| {
         let r = p.x.hypot(p.y);
         let angle = (r.is_finite() && r > min_radius)
             .then(|| full_turn_angle(p.y, p.x))
@@ -179,6 +179,7 @@ pub(super) fn lower_cylindrical(
 /// A sloping trim can touch each height extreme at just one point.
 /// With no cap arc to sample, retain the cylinder's quality-scaled angular
 /// resolution. A single full-span chord flattens narrow patches (#14983).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn refine_point_rims(
     rims: &mut RimSteps,
     loops: &[BoundaryLoop],
@@ -227,7 +228,7 @@ fn refine_point_rims(
     rims.first.truncate(1);
     for k in 1..segments {
         let offset = span * k as f64 / segments as f64;
-        rims.first.push((offset, (start + offset).rem_euclid(std::f64::consts::TAU)));
+        rims.first.push((offset, wrap(start + offset)));
     }
     rims.first.push((span, end));
     rims.second.clone_from(&rims.first);
@@ -269,6 +270,7 @@ fn z_bounds(loops: &[BoundaryLoop]) -> Option<(f64, f64)> {
 /// boundary generator at `target_angle`, sorted ascending and deduplicated
 /// (#14983). Each generator keeps its own heights so asymmetric stacked flat
 /// sides meet the cylinder without T-junctions on the opposite side.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn generator_mid_heights(
     loops: &[BoundaryLoop],
     target_angle: f64,
@@ -291,7 +293,7 @@ fn generator_mid_heights(
             zs.push(p.point.z);
         }
     }
-    zs.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
+    crate::float_order::sort_nan_last(&mut zs);
     zs.dedup_by(|a, b| (*b - *a).abs() < z_eps);
     zs
 }

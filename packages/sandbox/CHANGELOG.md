@@ -1,5 +1,12 @@
 # @ifc-lite/sandbox
 
+## 4.5.1
+
+### Patch Changes
+
+- Updated dependencies [[`bbfeebe`](https://github.com/LTplus-AG/ifc-lite/commit/bbfeebe3c95715bc3974c17202410f7203d9a83f)]:
+  - @ifc-lite/sdk@15.0.0
+
 ## 4.5.0
 
 ### Minor Changes

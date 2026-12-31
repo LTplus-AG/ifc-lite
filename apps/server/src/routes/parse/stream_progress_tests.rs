@@ -105,6 +105,7 @@ async fn issue_14048_checkpoints_from_before_the_geometry_fixes_are_not_read() {
         "-parquet-progress-v7",
         "-parquet-progress-v8",
         "-parquet-progress-v9",
+        "-parquet-progress-v10",
     ] {
         cache.set_bytes(&format!("key{retired}"), &old).await.unwrap();
     }

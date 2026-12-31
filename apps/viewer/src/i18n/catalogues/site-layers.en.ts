@@ -5,6 +5,7 @@
 import type { TranslationValue } from '../types';
 
 export const siteLayersEn = {
+  'siteContext.plan.treeCoverageUnknown': 'Tree locations · Coverage unknown',
   'siteContext.workspace.close': 'Close Site panel',
   'siteContext.worldwide.confirmHeight': 'Declare {crs}',
   'siteContext.height.trieste': 'Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778)',

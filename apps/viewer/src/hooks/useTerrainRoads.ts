@@ -24,7 +24,7 @@ import { modelPlacement } from '@/lib/site-context/site-context-anchor';
 import { groundRoadLayer, type OwnedStreetscapePlan } from '@/lib/site-context/streetscape-plan';
 import type { TerrainRoads } from '@/lib/site-context/terrain-roads';
 import { isSkirtMesh } from '@/lib/site-context/terrain-style';
-import { worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
+import { currentPlanOwner } from '@/lib/site-context/worldwide-context-lifetime';
 import { useViewerStore } from '@/store';
 
 interface RoadsUploadTarget {
@@ -55,12 +55,18 @@ function currentJob(running: Job | null, hidden: Entities, isolated: Entities | 
   if (!isFeatureEnabled('privacy.third-party')) return null;
   const { siteStreetscapePlan: plan, siteContextCategories, siteContextModels, models } = useViewerStore.getState();
   const terrainId = siteContextCategories.terrain?.modelId;
-  const terrain = terrainId ? models.get(terrainId)?.geometryResult : undefined;
-  const anchor = terrainId ? siteContextModels.get(terrainId)?.worldwideAnchor : undefined;
+  const terrainModel = terrainId ? models.get(terrainId) : undefined;
+  const terrain = terrainModel?.geometryResult;
+  const record = terrainId ? siteContextModels.get(terrainId) : undefined;
   const owner = plan ? models.get(plan.modelId) : undefined;
-  if (!plan || !terrainId || !terrain || !owner || anchor?.modelId !== plan.modelId
-    || anchor.declaration !== plan.declaration || worldwideAnchorDeclaration(plan.modelId) !== plan.declaration) return null;
-  const { frame } = modelPlacement(owner);
+  if (!plan || !terrainId || !terrainModel || !terrain || !record || !owner
+    || !currentPlanOwner(plan)) return null;
+  if (plan.swissArea) {
+    // Dropped GLBs and terrain left over from a different site cannot own this plan.
+    if (record.fetchedArea !== plan.swissArea || siteContextCategories.terrain?.anchorModelId !== plan.modelId) return null;
+  } else if (record.worldwideAnchor?.modelId !== plan.modelId || record.worldwideAnchor.declaration !== plan.declaration) return null;
+  // Swiss tiles retain their own LV95 origin unless federation baked them into another renderer frame.
+  const { frame } = modelPlacement(plan.swissArea ? terrainModel : owner);
   if (!frame) return null;
   const anyHasUvs = terrain.meshes.some(mesh => mesh.uvs);
   const meshes = terrain.meshes.filter(mesh => !isSkirtMesh(mesh, anyHasUvs)
@@ -124,7 +130,7 @@ class TerrainRoadsOverlay {
     const unsubscribe = useViewerStore.subscribe((state, before) => {
       if (state.siteStreetscapePlan !== before.siteStreetscapePlan || state.siteContextCategories !== before.siteContextCategories
         || state.siteContextModels !== before.siteContextModels || state.models !== before.models
-        || state.georefMutations !== before.georefMutations) this.lay();
+        || state.georefMutations !== before.georefMutations || state.anchorModelIdOverride !== before.anchorModelIdOverride) this.lay();
       if (state.models !== before.models || state.modelPlacement !== before.modelPlacement || state.siteRoadsVisible !== before.siteRoadsVisible) this.draw();
     });
     return () => {

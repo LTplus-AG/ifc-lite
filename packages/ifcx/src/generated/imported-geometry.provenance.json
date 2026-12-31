@@ -30,10 +30,10 @@
   ],
   "wasm2jsSha256": "fb4bc51da37e8ea8917552fdcb6edf8e1b77e9081c220579b78c50c429b29f2a",
   "wasm2jsVersion": "wasm2js version 124 (version_124-26-gcf756c929)",
-  "staticSha256": "a609db32dcff718cda5f6d15b03e812a6d7cb1730aacbbc6d8be7eeeea1f1439",
-  "staticBytes": 642516,
-  "wasmBytes": 92320,
-  "wasmSha256": "19c72513b68a7cdc70df388a315735ed99d53fefea8e40e8513df731f5a1804c",
+  "staticSha256": "631097b9608960feea2150becef73b7c62f34bbe51701ae387642790a9624d89",
+  "staticBytes": 669878,
+  "wasmBytes": 96270,
+  "wasmSha256": "1d9f71de4d5292978a65d9a6c9b9add7137af7f6c456674eac0f5371a2520437",
   "sources": {
     ".cargo/config.toml": "648f6196c824ca8d5cb14f93105f57016d9c141fdf0c90c103b7c4250e87c679",
     "scripts/build-imported-geometry.mjs": "46cfd41cd681b2fc7da50a76b4c1354df028938cfd84319710b22b268187dd92",
@@ -45,16 +45,16 @@
     "rust/imported-geometry/src/graph_packet_tests.rs": "53bdbd2451cdef4239804c9b3500f1b893b657904ebe5fe699536fce9854d69e",
     "rust/imported-geometry/src/graph_tests.rs": "beeb2221a4490217a341e9e412028525ce290730731a91c3f29e367440bb0230",
     "rust/imported-geometry/src/lib.rs": "2e0c6df5a77ac0a94d9b680a723f1182d8b170827f4b78350814034e24bb6d56",
-    "rust/imported-geometry/src/math.rs": "a9cb080bd66ea72026f2037480c1f11274eb8cfa2fea17722065be9f8c0ad855",
+    "rust/imported-geometry/src/math.rs": "644fbd122f53b93c084eb897e60e4c01be90ac68fcbc8f74c7156208c976f370",
     "rust/imported-geometry/src/packet.rs": "4bfed96e4efd68cc6e9783c190806532df96f87aa9e72ac09ad066c5a25de853",
     "rust/imported-geometry/src/scene.rs": "3b3c9975843a31be8f9a406260a079beef8457fa4c598f54ceb759a00da66333",
     "rust/imported-geometry/src/scene_tests.rs": "2a0403e5d5738da5787055e4474fac94500d14bb564cb83085286250ea032c8c",
-    "rust/imported-geometry/src/tests.rs": "31ae206aa7c988fca422ec127d8d877cb0e7ce3f54d45f1794ed859870f2605b",
+    "rust/imported-geometry/src/tests.rs": "444818d3f7d13a50adaa6a5c6a863433f42d435e59c79045d9a9d749998ec3fe",
     "Cargo.toml#profile.release": "d5c77f948d2f299f91438f13c2c5c269f6f470e1a9d963567ac7f316b4467e16"
   },
   "artifacts": {
-    "imported-geometry.ts": "1bb90f22e49d29e77f559599b5ae75244f865e5147d70d20df36f3f0681f8765",
-    "imported-geometry-static.js": "a609db32dcff718cda5f6d15b03e812a6d7cb1730aacbbc6d8be7eeeea1f1439",
+    "imported-geometry.ts": "6cd788b71442c90bce25be8ad28a13404c8a7c5e308aced7750c0200a7481a08",
+    "imported-geometry-static.js": "631097b9608960feea2150becef73b7c62f34bbe51701ae387642790a9624d89",
     "imported-geometry-static.d.ts": "ef70966d6b82a701ed2f50479ecccbf7b06cd991f28fda9d93a314d300357cb2"
   }
 }

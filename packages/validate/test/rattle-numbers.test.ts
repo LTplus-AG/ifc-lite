@@ -50,6 +50,21 @@ describe('numbers that ISO 10303-21 does not allow', () => {
     )).toEqual({ total: 0, first: undefined });
   });
 
+  // Each text tempts a scanner to end it too early or too late. Then `5e-05` inside counts, or the one behind it does not.
+  const TEXTS = [
+    String.raw`'\S\'5e-05'`, String.raw`'\S\' 5e-05 \S\' .5'`, String.raw`'5e-05\S\''`, String.raw`'\S\'''5e-05'`, String.raw`'it''s \S\'5e-05'`,
+    String.raw`'\S\A5e-05'`, String.raw`'\S\A'`, String.raw`'\S\X'`, String.raw`'\S\\'`, String.raw`'\S\S\S\'5e-05'`, String.raw`'\PB\\S\'5e-05'`,
+    String.raw`'5e-05\\'`, String.raw`'\\5e-05'`, String.raw`'\\\\'`, String.raw`'\\S\\'`, String.raw`'\\\S\'5e-05'`, String.raw`'\\S\S\'5e-05'`,
+    String.raw`'\X\A75e-05'`, String.raw`'\X\27'`, String.raw`'\X2\00A7\X0\5e-05'`, String.raw`'\X2\00A7\X0\'`, String.raw`'\X4\0001F600\X0\'`,
+    "'it''s 5e-05'", "'5e-05'''", "'''5e-05'", "''''", "''",
+  ];
+
+  it.each(TEXTS)('reads the text %s to its end', text => {
+    expect(scan(`${text},$,$`, `(${text},${text}),1.`)).toEqual({ total: 0, first: undefined });
+    for (const around of [`${text},$,@`, `${text},@,${text}`, `(${text}),IFCREAL(@)`, `@,${text}`])
+      expect(scan(around.replace('@', '5e-05')), around).toEqual({ total: 1, first: [1, '5e-05', 'no-point'] });
+  });
+
   it('counts all of them and names the first', () => {
     expect(scan('1.', "'5e1',(.5,2e3)", '1.e2')).toEqual({ total: 3, first: [2, '.5', 'no-digit-before-point'] });
   });
@@ -61,7 +76,7 @@ describe('numbers that ISO 10303-21 does not allow', () => {
     expect(clipped(value)).toEqual({ total: 1, first: [shown, fault] });
   });
 
-  it.each(['1|.e2', '1.|e2', '5|e-05', '/|*', '/*|*/', '/* *|/', "'|'", '#|1', '.T|.'])('reads nothing past the end of a record: %s', value =>
+  it.each(['1|.e2', '1.|e2', '5|e-05', '/|*', '/*|*/', '/* *|/', "'|'", String.raw`'\S\|'5e-05'`, String.raw`'\S\'|5e-05'`, '#|1', '.T|.'])('reads nothing past the end of a record: %s', value =>
     expect(clipped(value)).toEqual({ total: 0, first: undefined }));
 
   it('looks only at the records it was given', () => {

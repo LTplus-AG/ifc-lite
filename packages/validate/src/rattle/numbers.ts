@@ -17,7 +17,7 @@ export type NumberFault = 'no-point' | 'no-digit-before-point' | 'lower-case-e' 
 
 export interface OddNumber extends SourceSpan { id: number; fault: NumberFault }
 
-const QUOTE = 39, DOUBLE_QUOTE = 34, HASH = 35, STAR = 42, PLUS = 43, MINUS = 45, POINT = 46, SLASH = 47, UNDERSCORE = 95, UPPER_E = 69, LOWER_E = 101;
+const QUOTE = 39, DOUBLE_QUOTE = 34, HASH = 35, STAR = 42, PLUS = 43, MINUS = 45, POINT = 46, SLASH = 47, BACKSLASH = 92, UNDERSCORE = 95, UPPER_E = 69, UPPER_S = 83, LOWER_E = 101;
 const isDigit = (b: number): boolean => b >= 48 && b <= 57;
 const isLetter = (b: number): boolean => (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === UNDERSCORE;
 
@@ -27,6 +27,13 @@ function skipDigits(source: Uint8Array, from: number, end: number): number {
   while (i < end && isDigit(source[i])) i++;
   return i;
 }
+
+/**
+ * Whether the byte at `at`, inside a text, is the operand of `\S\`. An apostrophe there belongs to the text: `'\S\' 5'` reads "§ 5".
+ * No other valid text has `\S\` right before an apostrophe. This is the byte form of `isStepPageQuoteOperand` in `@ifc-lite/encoding`.
+ */
+const isPageOperand = (source: Uint8Array, at: number): boolean =>
+  source[at - 1] === BACKSLASH && source[at - 2] === UPPER_S && source[at - 3] === BACKSLASH;
 
 /** The verified parser accepted these records, so every literal and comment in them is closed. No byte past the end of a record is read. */
 export function oddNumbers(source: Uint8Array, rows: readonly RecordRow[]): { total: number; first?: OddNumber } {
@@ -38,9 +45,9 @@ export function oddNumbers(source: Uint8Array, rows: readonly RecordRow[]): { to
     while (i < end) {
       const b = source[i], start = i;
       if (b === QUOTE || b === DOUBLE_QUOTE) {
-        // A doubled apostrophe closes one literal and opens the next.
+        // A doubled apostrophe closes one literal and opens the next. A binary holds no backslash, so it has no operand to skip.
         i++;
-        while (i < end && source[i] !== b) i++;
+        while (i < end && (source[i] !== b || isPageOperand(source, i))) i++;
         i++;
       } else if (b === SLASH && i + 1 < end && source[i + 1] === STAR) {
         i += 2;

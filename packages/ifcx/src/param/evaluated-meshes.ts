@@ -142,7 +142,8 @@ export function applyEvaluatedMeshes(
 ): void {
   const children = new Map(owner.children);
   const bakedEdges = recordedBakes(owner, outputDigest);
-  const materials = recordedMaterials(records);
+  const hasRepresentationRecords = paramRecord(records?.representations) !== undefined;
+  const materials = hasRepresentationRecords ? recordedMaterials(records) : undefined;
   for (const { name } of meshes) {
     if (children.has(name) && !bakedEdges.has(name)) {
       throw new Error(`Evaluated IFCX mesh would replace authored child ${name}`);
@@ -165,7 +166,8 @@ export function applyEvaluatedMeshes(
     previous: ComposedNode | undefined,
     materialPath: string | undefined,
   ): void {
-    const materialNode = materialPath ? materialNodes.get(materialPath) : undefined;
+    const candidate = materialPath ? materialNodes.get(materialPath) : undefined;
+    const materialNode = candidate?.attributes.has(ATTR.MATERIAL) ? candidate : undefined;
     const prevOwn = previous ? ownKeys(previous) : undefined;
     const prevNulls = previous ? ownNullMasks(previous) : undefined;
     const prevMaterial = previous?.inherits?.material;
@@ -213,7 +215,7 @@ export function applyEvaluatedMeshes(
     bakedEdges.delete(mesh.name);
     const nonLeaf = Boolean(previous?.children.size);
     const attributes = nonLeaf ? pick(previous, APPEARANCE) : pick(previous, PRESENTATION);
-    applyMaterial(attributes, previous, materials.get(mesh.name));
+    if (materials) applyMaterial(attributes, previous, materials.get(mesh.name));
     // A new envelope has no stored visibility to copy; the bake says it is hidden.
     if (mesh.invisible && !previous?.attributes.has(ATTR.VISIBILITY)) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
     // Use an extraction-only identity so a shared baked node stays addressable.

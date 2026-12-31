@@ -152,9 +152,9 @@ export function retainParametricScene(
   const materials = new Map<string, string>();
   const materialNodes = new Map<string, ComposedNode>();
   const retainMaterial = (path: string, target: ComposedNode | undefined) => {
-    if (!target || materialNodes.has(path)) return;
+    if (!target || materialNodes.has(path) || !target.attributes.has(ATTR.MATERIAL)) return;
     const attributes = new Map<string, unknown>();
-    for (const key of [ATTR.DIFFUSE_COLOR, ATTR.OPACITY] as const) {
+    for (const key of [ATTR.MATERIAL, ATTR.DIFFUSE_COLOR, ATTR.OPACITY] as const) {
       if (target.attributes.has(key)) attributes.set(key, target.attributes.get(key));
     }
     materialNodes.set(path, { path, attributes, children: new Map() });

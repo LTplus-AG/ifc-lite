@@ -399,4 +399,17 @@ it('clears stale translucent material when live preview switches to an unstyled 
   const bodyMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
   assert.ok(bodyMesh);
   assert.deepEqual(bodyMesh.color, [0.8, 0.8, 0.8, 1]);
+
+  // Legacy evaluator omitting representation records preserves stored translucent red in live preview too.
+  const legacyAsked = recorder({
+    status: 'ok',
+    sourceHash: digest('legacy-width-only'),
+    records: {},
+    meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+  });
+  const legacyResult = await scene.evaluate(id('first'), { width: 2 }, legacyAsked.evaluator);
+  assert.equal(legacyResult.status, 'ok');
+  const legacyBody = legacyResult.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
+  assert.ok(legacyBody);
+  assert.deepEqual(legacyBody.color, [1, 0, 0, 0.3]);
 });

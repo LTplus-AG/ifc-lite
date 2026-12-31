@@ -412,4 +412,24 @@ it('clears stale material on unstyled switch, preserves own overrides/null masks
     { width: 2, color: [0.8, 0.8, 0.8, 1] },
     { width: 5, color: [1, 0, 0, 0.3] },
   ]);
+
+  // 5. Legacy evaluator returning records: {} (no representations) preserves stored red appearance.
+  const legacy = await parseIfcx(buildModel({}), {
+    evaluator: {
+      evaluate: async () => ({
+        status: 'ok',
+        sourceHash: digest('eval-legacy'),
+        records: {},
+        meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+      }),
+    },
+  });
+  assert.deepEqual(legacy.meshes[0].color, [1, 0, 0, 0.3]);
+
+  // 6. Malformed material.ref pointing to a non-material node (e.g. a green IfcWall) is ignored.
+  const malformedRef = await parseIfcx(
+    buildModel({}, [{ path: 'green-wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall' }, [ATTR.DIFFUSE_COLOR]: [0, 1, 0] } }]),
+    evalWith('green-wall'),
+  );
+  assert.deepEqual(malformedRef.meshes[0].color, [0.8, 0.8, 0.8, 1]);
 });

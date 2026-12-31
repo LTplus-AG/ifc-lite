@@ -42,3 +42,32 @@ test('the edge tolerance does not reach past the terrain’s outline', async () 
   const { counts } = await lay([[30, 0], [30.001, 0]]);
   assert.deepEqual([counts.drawn, counts.gaps], [1, 1]);
 });
+
+test('overlapping surfaces give the same placement and gap result in any triangle order', async () => {
+  const stack = (heights: readonly number[]) => {
+    const positions = new Float32Array(heights.length * 9);
+    const indices = new Uint32Array(heights.length * 3);
+    heights.forEach((y, i) => {
+      positions.set([-10, y, -10, -10, y, 10, 10, y, 0], i * 9);
+      indices.set([i * 3, i * 3 + 1, i * 3 + 2], i * 3);
+    });
+    return { positions, indices };
+  };
+  const layOn = (heights: readonly number[]) => layTreesOnTerrain(
+    { kind: 'tree', status: 'received', reasons: [], attribution: [], features: [{ id: 't', geometry: { type: 'Point', coordinates: [0, 0] } }] },
+    [-90, -90, 90, 90],
+    [stack(heights)],
+    { toViewer: ([x, z]) => [x, z], pause: async () => {} },
+  );
+
+  const conflictA = await layOn([5, 5.00075, 5.0015]);
+  const conflictB = await layOn([5.00075, 5, 5.0015]);
+  assert.deepEqual([conflictA.counts.drawn, conflictA.counts.gaps], [0, 1]);
+  assert.deepEqual([conflictB.counts.drawn, conflictB.counts.gaps], [0, 1]);
+
+  const agreeA = await layOn([5, 5.00025, 5.0005]);
+  const agreeB = await layOn([5.0005, 5.00025, 5]);
+  assert.deepEqual([agreeA.counts.drawn, agreeA.counts.gaps], [1, 0]);
+  assert.deepEqual([agreeB.counts.drawn, agreeB.counts.gaps], [1, 0]);
+  assert.equal(agreeA.origin[1], agreeB.origin[1]);
+});

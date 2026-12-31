@@ -30,6 +30,8 @@ interface Tree {
   assumed: boolean;
   /** Undefined until hit, null if different surfaces give conflicting answers. */
   height?: number | null;
+  low?: number;
+  high?: number;
 }
 
 /**
@@ -75,8 +77,15 @@ async function sampleTrees(trees: Tree[], meshes: readonly DrapeMesh[], pause: (
           const y = oy + (1 - u - v) * p[a + 1] + u * p[b + 1] + v * p[c + 1];
           if (!Number.isFinite(y) || tree.height === null) continue;
           // At a shared edge allow a millimetre of numerical noise. Never average two surfaces.
-          if (tree.height === undefined) tree.height = y;
-          else if (Math.abs(tree.height - y) >= 0.001) tree.height = null;
+          if (tree.low === undefined || tree.high === undefined) {
+            tree.low = y;
+            tree.high = y;
+            tree.height = y;
+          } else {
+            if (y < tree.low) tree.low = y;
+            if (y > tree.high) tree.high = y;
+            tree.height = tree.high - tree.low >= 0.001 ? null : tree.low;
+          }
         }
       }
     }

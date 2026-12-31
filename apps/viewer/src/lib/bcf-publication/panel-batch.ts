@@ -9,6 +9,7 @@
  */
 
 import type { BCFTopic } from '@ifc-lite/bcf';
+import { sameBcfTopicContent } from '../bcf-topic-number.js';
 import type { PublicationConnection } from './outbox-dispatch.js';
 import type { PreflightIssue } from './outbox-preflight.js';
 import { publishPanelTopic, type PanelResult, type PanelSource } from './panel-topic.js';
@@ -78,7 +79,11 @@ export async function publishPanelTopics(source: PanelSource, topics: readonly B
   { isLive, currentTopic, onProgress }: PanelBatchOptions): Promise<PanelBatchOutcome> {
   const outcome: PanelBatchOutcome = { published: 0, problems: [], local: 0, changed: 0, remaining: 0 };
   for (const [index, topic] of topics.entries()) {
-    const isCurrent = () => currentTopic(topic.guid) === topic;
+    // The create's receipt gives the topic its server number, which replaces the object before its comments are sent.
+    const isCurrent = () => {
+      const current = currentTopic(topic.guid);
+      return !!current && sameBcfTopicContent(current, topic);
+    };
     let result: TopicOutcome;
     let issues: readonly PreflightIssue[] = [];
     if (!isLive()) result = { kind: 'unsent', stop: 'target' };

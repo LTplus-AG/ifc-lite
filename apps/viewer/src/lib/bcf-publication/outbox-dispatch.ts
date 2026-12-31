@@ -19,7 +19,7 @@
 
 import type { BcfApiClient, BcfRequestOptions, BcfTopicDto } from '@ifc-lite/bcf-api';
 import { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
-import { boundOutboxMessage, isValidOutboxGuid } from './outbox-codec.js';
+import { boundOutboxMessage, isValidOutboxGuid, outboxIssueNumber } from './outbox-codec.js';
 import { ownFailure } from './outbox-text.js';
 import { RefusalError } from '../refusal.js';
 import { startupRefusal } from '../startup-refusals.js';
@@ -99,7 +99,8 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
   });
   // A topic write's receipt keeps what the server stored, the baseline of the next update's conflict check.
   const topicReceipt = (written: BcfTopicDto, sent = entry.payload): OutboxReceipt => ({ ...receipt(written.guid, written.authorization?.topic_actions),
-    fields: confirmedOwnedFields(written, sent) });
+    fields: confirmedOwnedFields(written, sent),
+    ...outboxIssueNumber({ index: written.index, serverAssignedId: written.server_assigned_id }) });
   if (entry.operation === 'createTopic') {
     if (typeof payload.title !== 'string') return invalidPayload('title');
     const write = { ...payload, title: payload.title };
@@ -126,6 +127,7 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
     if (!entry.force && !sameOwnedFields(remote, entry.baseline)) return { block: 'remote-conflict' };
     // BIMcollab replaces the topic. Only the local patch overrides the latest
     // GET. Keep the sent owned fields for recovery, never vendor data or permissions.
+    // The server's own `index` goes back unchanged with the rest: a PUT without it may clear the issue number.
     const { authorization: _authorization, ...remoteBody } = remote;
     const body: Record<string, unknown> = record.origin === 'panel' ? { ...remoteBody, ...payload } : payload;
     if (typeof body.title !== 'string') return invalidPayload('title');

@@ -36,7 +36,7 @@ import { PlainButton } from '@/components/ui/plain-button';
 import type { BCFTopic, BCFViewpoint } from '@ifc-lite/bcf';
 import { useTranslation } from '@/i18n';
 import { BCFServerTopic } from './BCFServerTopic';
-import { PriorityBadge, formatDate, formatDateTime, TOPIC_STATUSES } from './bcfHelpers';
+import { PriorityBadge, TopicNumber, formatDate, formatDateTime, TOPIC_STATUSES } from './bcfHelpers';
 // ============================================================================
 // Types
 // ============================================================================
@@ -134,6 +134,7 @@ export function BCFTopicDetail({
         <IconButton label={t('bcf.topicDetail.backToTopics')} variant="ghost" size="sm" onClick={onBack}>
           <ChevronLeft className="h-4 w-4" />
         </IconButton>
+        <TopicNumber topic={topic} />
         <h3 className="font-medium text-sm flex-1 truncate">{topic.title}</h3>
         {syncMark}
         <IconButton

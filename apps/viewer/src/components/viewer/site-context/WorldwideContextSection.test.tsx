@@ -267,7 +267,7 @@ test('unload removes fetched layers for this project and keeps a separately open
   act(() => {
     arriveInScene('separate', 'buildings');
     useViewerStore.setState({
-      siteStreetscapeError: { modelId: 'project', message: 'plan failed' },
+      siteStreetscapeError: { modelId: 'project', declaration: worldwideAnchorDeclaration('project') ?? '', message: 'plan failed' },
       siteContextRunModelId: 'project',
       siteContextError: 'run failed',
       siteContextStats: { requests: 2, bytes: 100, cacheHits: 0, elapsedMs: 10 },

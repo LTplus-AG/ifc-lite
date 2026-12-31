@@ -56,7 +56,6 @@ pub(super) struct Welded {
 
 /// How close two consecutive vertices of `ring` must be to merge. `None` for a
 /// ring without a finite, positive extent.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn weld_reach(ring: &[nalgebra::Point2<f64>]) -> Option<f64> {
     let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for p in ring {
@@ -348,7 +347,6 @@ const NOISE_AREA: f64 = 1.0e-8;
 const NOISE_PLANE_SHARE: f64 = 1.0e-4;
 
 /// `2^floor(log2(x))`, exactly, for every positive finite `x` (0 otherwise).
-#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn floor_pow2(x: f64) -> f64 {
     if !x.is_finite() || x <= 0.0 {
         return 0.0;

@@ -58,7 +58,6 @@ pub(in crate::csg::consolidate) fn sort_indices(
 
 /// The distance of `x` from the edge `a`-`b`. `None` where the foot of `x` is
 /// not strictly between the two ends, or a coordinate is not finite.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn off_edge(a: P, b: P, x: P) -> Option<f64> {
     let (edge, to_x) = (b - a, x - a);
     let len2 = edge.norm_squared();
@@ -90,7 +89,6 @@ pub(super) fn is_crossing_beside_corner(from: P, crossing: P, corner: P, to: P, 
         && off_edge(crossing, to, corner).is_none_or(|off| off > CONFORM_TOL)
 }
 
-#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn push_if_crossing(ring: &[P], at: usize, gone: Welded, eps: f64, ends: &mut Vec<P>) {
     let n = ring.len();
     let (previous, next) = (ring[(at + n - 1) % n], ring[(at + 1) % n]);

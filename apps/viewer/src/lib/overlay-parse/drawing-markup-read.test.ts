@@ -42,6 +42,7 @@ import {
   type MarkupAnchor,
 } from '@ifc-lite/create';
 
+import { IfcParser } from '@ifc-lite/parser';
 import { buildParseResult } from './symbolic-parse.js';
 import { createEmptyFlatSymbolic, type FlatSymbolic } from './symbolic-flat.js';
 import {
@@ -300,6 +301,42 @@ describe('drawing-markup-read: measure round trip', () => {
     assert.deepStrictEqual(m.start, { x: 0, y: 0 });
     assert.deepStrictEqual(m.end, { x: 3, y: 4 });
     assert.ok(Math.abs(m.distance - 5) < 1e-6, `distance was ${m.distance}`);
+  });
+});
+
+describe('drawing-markup-read: a file with several projects (#14634)', () => {
+  it('reads a measurement in the length unit of the project that owns it', async () => {
+    const PROJECT = (base: number, prefix: string, perMetre: number) => `#${base + 1}=IFCPROJECT('p${base}',$,'P',$,$,$,$,$,#${base + 2});
+#${base + 2}=IFCUNITASSIGNMENT((#${base + 3}));
+#${base + 3}=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);
+#${base + 4}=IFCBUILDINGSTOREY('s${base}',$,'S',$,$,$,$,$,.ELEMENT.,0.);
+#${base + 5}=IFCRELAGGREGATES('a${base}',$,$,$,#${base + 1},(#${base + 4}));
+#${base + 6}=IFCCARTESIANPOINT((${2 * perMetre}.,${perMetre}.,0.));
+#${base + 7}=IFCAXIS2PLACEMENT3D(#${base + 6},$,$);
+#${base + 8}=IFCLOCALPLACEMENT($,#${base + 7});
+#${base + 9}=IFCANNOTATION('n${base}',$,'N',$,$,#${base + 8},$);
+#${base + 10}=IFCRELCONTAINEDINSPATIALSTRUCTURE('c${base}',$,$,$,(#${base + 9}),#${base + 4});`;
+    for (const [first, second] of [[['$', 1], ['.MILLI.', 1000]], [['.MILLI.', 1000], ['$', 1]]] as const) {
+      const text = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${PROJECT(0, ...first)}\n${PROJECT(100, ...second)}\nENDSEC;\nEND-ISO-10303-21;\n`;
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+      for (const [annotation, perMetre] of [[9, first[1]], [109, second[1]]]) {
+        const { view, editor, contextId } = newEditor();
+        const anchor: MarkupAnchor = { ownerHistoryId: null, storeyPlacementId: 54, lengthUnitScale: 1 / perMetre };
+        const written = addMeasureMarkupToStore(editor, anchor, contextId, { start: { x: 0, y: 0 }, end: { x: 3, y: 4 }, distance: 5 });
+        const meta = metaLookupFromView(view, entitiesById(view))(written.annotationId);
+        const builder = newFlatBuilder();
+        // The parse places the points at (2, 1) m, with the plan's Y down.
+        builder.addPolyline([[2, -1], [5, -5]], annotation, 1);
+        const result = readDrawingMarkupFromParseResult(buildParseResult(builder.flat, {}), (id) => (id === annotation ? meta : undefined),
+          { lengthUnitScale: store.lengthUnitScale, store });
+        const [measure] = result.measure2DResults;
+        const label = `#${annotation}, ${perMetre} per metre: ${JSON.stringify(measure)}`;
+        assert.ok(measure, label);
+        for (const [actual, expected] of [[measure.start.x, 0], [measure.start.y, 0], [measure.end.x, 3], [measure.end.y, 4], [measure.distance, 5]]) {
+          assert.ok(Math.abs(actual! - expected!) < 1e-4, label);
+        }
+      }
+    }
   });
 });
 

@@ -1,0 +1,12 @@
+---
+"@ifc-lite/wasm": patch
+"@ifc-lite/server-bin": patch
+"@ifc-lite/parser": patch
+"@ifc-lite/create": patch
+"@ifc-lite/export": patch
+"@ifc-lite/flood-check": patch
+"@ifc-lite/cli": patch
+"@ifc-lite/viewer": patch
+---
+
+Files that hold projects in different units are read in each project's own units outside the 3D view too: section and floor plan lines, mapped plan symbols, door and window frames in drawings, grid lines and annotations of files opened out of core, alignment sampling, extrusion definitions, authored quantities, costs, structural glyphs and derivation, storey levels, walls and rooms read by the authoring tools, section, LOD0, simplified-mesh, Honeybee, Dragonfly, Rhino and Radiance exports, the rebar schedule, and the placements, storey heights and material layer thicknesses in data rows. Before, a later project in millimetres after a first one in metres came out 1000 times too large. Drawing annotations are written in the unit of the project that has the storey. Merging another model into such a file no longer puts its elements on a storey of a project with other units. Appearance editing leaves out elements of a later project with other units and says so, and the flood check refuses a file with different length units (`mixed-length-units`). Files with one project are unchanged.

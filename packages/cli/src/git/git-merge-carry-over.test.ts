@@ -401,6 +401,19 @@ describe('git-merge: contexts, units and predefined property sets', () => {
     await expect(merge(base, ours, theirs)).rejects.toMatchObject({ name: 'GitIfcInputError', code: 'unit-mismatch' });
   });
 
+  it('refuses a merge when two projects of the file traded their units (#14634)', async () => {
+    const second = [
+      `#201= IFCPROJECT('${guid('PRJ2')}',$,'Second',$,$,$,$,$,#230);`,
+      '#230= IFCUNITASSIGNMENT((#231,#32));',
+      '#231= IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    ];
+    const two = model([...INFRA, ...WALL_A, wallB(), ...second, contained('#70', '#170')]);
+    const edited = two.replace("'Wall B'", "'Wall B2'");
+    expect((await merge(two, edited, two)).result.exitCode).toBe(0);
+    const traded = two.replace('(#20),#30);', '(#20),#230);').replace("'Second',$,$,$,$,$,#230);", "'Second',$,$,$,$,$,#30);");
+    await expect(merge(two, edited, traded)).rejects.toMatchObject({ name: 'GitIfcInputError', code: 'unit-mismatch' });
+  });
+
   const door = (id: number, tag: string) => `#${id}= IFCDOOR('${guid(tag)}',$,'${tag}',$,$,#50,$,'${tag}',2.1,0.9,.DOOR.,$,$);`;
   const lining = (id: number, tag: string, depth: string) =>
     `#${id}= IFCDOORLININGPROPERTIES('${guid(tag)}',$,$,$,${depth},0.05,$,$,$,$,$,$,$,$,$,$,$);`;

@@ -58,7 +58,7 @@ impl QuickCollector {
         self,
         content: &[u8],
         index: &ProcessingIndex,
-        length_unit_scale: Option<f64>,
+        length_unit_scale_of: &dyn Fn(u32) -> Option<f64>,
         schema_version: &str,
         entity_count: usize,
     ) -> QuickMetadataBootstrap {
@@ -80,8 +80,10 @@ impl QuickCollector {
         let quick_containment_links = self.containment.into_iter().filter_map(links);
         let quick_referenced_links = self.references.into_iter().filter_map(links);
         // Keep the tree but never label a raw elevation as metres.
-        if let Some(scale) = length_unit_scale {
-            spatial_nodes.values_mut().for_each(|n| n.finish_elevation(scale));
+        for (&id, node) in &mut spatial_nodes {
+            if let Some(scale) = length_unit_scale_of(id) {
+                node.finish_elevation(scale);
+            }
         }
         // `(parent, element)` rows already written: an element named twice
         // under one structure, by one link or by containment and reference

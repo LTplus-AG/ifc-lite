@@ -5,6 +5,7 @@ import { editHostedElementInStore, readHostedElementSize, readHostedFill, type H
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
+import { entityLengthScale } from '@/lib/units/entity-owner-units';
 import { parseLength, parsePoint, record } from './model-authoring-fields';
 import type { AuthoringUnits, ModelAuthoringBatch } from './model-authoring';
 import { uniqueSplitGuid } from './model-authoring-split';
@@ -57,7 +58,7 @@ export function readExpectedHostedEdit(store: IfcDataStore, editor: StoreEditor,
   const view = editor.getMutationView(), read = readHostedFill(store, expressId, view);
   if (!read) throw new Error('The native hosted binding or placement is unavailable');
   const size = readHostedElementSize(store, expressId, view), factor = units === 'mm' ? 1000 : 1;
-  const scale = getModelLengthUnitScale(store);
+  const scale = entityLengthScale(store, expressId, getModelLengthUnitScale(store));
   return { ...read, offset: read.offset * factor, sill: read.sill * factor,
     location: read.location.map(value => value * scale * factor) as [number, number, number],
     size: size && { OverallWidth: size.OverallWidth * factor, OverallHeight: size.OverallHeight * factor } };

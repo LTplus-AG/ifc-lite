@@ -236,4 +236,24 @@ describe('extractOverlaySubgraph', () => {
     assert.ok(sub.bytes.byteLength < store.source.byteLength);
     assert.equal(sub.contentKey, null);
   });
+
+  it('#14634 reads the whole source of a file whose projects can have different units', async () => {
+    const extractOverlaySubgraph = await loadExtractor();
+    // The grid's owner is only known through relationships, which the extracted records do not include.
+    const merged = SAMPLE_IFC.replace('#10=', [
+      "#101=IFCPROJECT('0000000000000000000101',$,'Second',$,$,$,$,$,#102);",
+      '#102=IFCUNITASSIGNMENT((#103));',
+      '#103=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      '#10=',
+    ].join('\n'));
+    assert.notEqual(merged, SAMPLE_IFC);
+    const store = await parseSample(merged);
+    const options = { rootTypes: ['IFCGRID', 'IFCGRIDAXIS'], minBytes: 0 };
+    assert.equal(extractOverlaySubgraph(store, store.source, options), null);
+    const lazyStore: IfcDataStore = { ...store, entityIndex: { ...store.entityIndex, byType: lazyByTypeOf(store) } };
+    assert.equal(extractOverlaySubgraph(lazyStore, lazyStore.source, options), null);
+    const sent = await overlayParse.getOverlaySourceForWorker(lazyStore, lazyStore.source, true, options);
+    assert.ok(sent.kind === 'contiguous');
+    assert.equal(sent.bytes.byteLength, store.source.byteLength);
+  });
 });

@@ -5,6 +5,7 @@
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { elementLengthUnitScale, hasSeveralProjects } from './element-length-unit.js';
 
 /** Match `resolveEffectiveEntityRecord`'s `literalReadValues` unwrapping for `{ literal: string }`. */
 function unwrapLiteral(value: unknown): unknown {
@@ -27,7 +28,9 @@ export function effectiveStoreyElevation(
   // already in metres, so avoid extracting an unchanged source record.
   if (!created && !retype && !positional?.has(9)
     && !named.some(({ name }) => name === 'Elevation')) {
-    return store.spatialHierarchy?.storeyElevations.get(storeyId) ?? 0;
+    const parsed = store.spatialHierarchy?.storeyElevations.get(storeyId);
+    // The hierarchy holds the storeys of the file's first project (#14634).
+    if (parsed !== undefined || !hasSeveralProjects(store)) return parsed ?? 0;
   }
   // @raw-entity-enumeration-ok point lookup for the already-selected effective storey's source record
   const ref = created ? undefined : store.entityIndex.byId.get(storeyId)
@@ -67,7 +70,7 @@ export function effectiveStoreyElevation(
       : typeof tupleValue === 'number' ? tupleValue
       : typeof tupleValue === 'string' && tupleValue.trim() ? Number(tupleValue)
       : undefined;
-    if (raw !== undefined && Number.isFinite(raw)) return raw * (store.lengthUnitScale ?? 1);
+    if (raw !== undefined && Number.isFinite(raw)) return raw * (elementLengthUnitScale(store, storeyId, store.lengthUnitScale ?? 1) ?? 1);
   }
   // The parsed hierarchy also includes ObjectPlacement-Z when Elevation is null.
   return store.spatialHierarchy?.storeyElevations.get(storeyId) ?? 0;

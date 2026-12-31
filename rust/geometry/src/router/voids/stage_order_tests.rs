@@ -167,17 +167,30 @@ fn full_face_recess() -> String {
         .replace("'Recess',#121,1.0,1.0", "'Recess',#121,4.,3.")
 }
 
-/// #11423: the recess touches the core and cuts its finish sibling. ParamRect's
-/// penetration margin cuts the contact face if it runs before partitioning.
+/// #11423 / #14843: a flush recess on the finish no longer shaves the core
+/// through ParamRect's face margin; when a parametric opening does cut the
+/// core, Partition still preserves the untouched core before ParamRect runs.
 #[test]
 fn partition_preserves_the_core_before_param_rect() {
     crate::rect_fast::param_set_enabled_override(Some(true));
     let _reset = ResetOnDrop(|| crate::rect_fast::param_set_enabled_override(None));
     let router = GeometryRouter::with_scale(1.0);
-    let (core, _, ctx) = split_wall_stages(&router, &full_face_recess(), 0);
+    let (core, _, mut ctx) = split_wall_stages(&router, &full_face_recess(), 0);
+    assert!(
+        router.try_param_rect_cut(&core, &ctx).is_none(),
+        "flush recess outside the core must not shave the contact face",
+    );
+    // Offer a parametric window that penetrates the core while Partition's
+    // classified opening still leaves the core untouched, so swapping the two
+    // stages stays observable.
+    let param = ctx.param.as_mut().unwrap();
+    let mut window = param.openings[0];
+    window.center = param.host.center;
+    window.half = [0.5, 0.5, param.host.half[1]];
+    param.openings = vec![window];
     let analytic = router.try_param_rect_cut(&core, &ctx).expect("ParamRect must accept on its own");
     let removed = mesh_signed_volume(&core).abs() - mesh_signed_volume(&analytic).abs();
-    assert!((removed - 0.0012).abs() < 0.0001, "the unpartitioned margin removed {removed} m³");
+    assert!((removed - 0.2).abs() < 0.001, "the unpartitioned cut removed {removed} m³");
     router.take_rect_fast_stats();
 
     let out = router.apply_void_context(core.clone(), &ctx, 100);

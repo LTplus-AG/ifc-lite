@@ -9,8 +9,10 @@
  */
 
 import type { NotEvaluated, ValidationReport } from '@ifc-lite/validate';
-import type { OrdinaryChecks, RattleAttestation, RattleFinding, RattleOptions, RattleValidationReport } from '@ifc-lite/validate/rattle';
+import type { RattleAttestation, RattleFinding, RattleOptions, RattleValidationReport } from '@ifc-lite/validate/rattle';
 import type { ValidationIssue } from '@ifc-lite/sdk/headless/read';
+
+type OrdinaryChecks = NonNullable<RattleValidationReport['ordinary']>;
 
 /** Cap on individual findings copied into `issues`; `verified.findings` stays complete. */
 const VERIFIED_ISSUE_CAP = 50;

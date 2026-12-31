@@ -63,7 +63,7 @@ describe('buildGeometryCacheKey', () => {
 
   it('folds size, fingerprint and format version into the key', () => {
     const key = buildGeometryCacheKey(1024, 'abc123', false, 7);
-    assert.strictEqual(key, 'ifc-1024-abc123-v7-g13');
+    assert.strictEqual(key, 'ifc-1024-abc123-v7-g14');
   });
 
   it('omits the merge-layers discriminator when merging is off', () => {
@@ -73,7 +73,7 @@ describe('buildGeometryCacheKey', () => {
 
   it('appends a merge-layers discriminator when merging is on', () => {
     const key = buildGeometryCacheKey(2048, 'deadbeef', true, 5);
-    assert.strictEqual(key, 'ifc-2048-deadbeef-v5-g13-ml');
+    assert.strictEqual(key, 'ifc-2048-deadbeef-v5-g14-ml');
   });
 
   it('produces distinct keys for the two merge-layers states (issue #1107: toggle+reload must miss)', () => {
@@ -90,34 +90,34 @@ describe('buildGeometryCacheKey', () => {
   it('omits the skip-small-cuts discriminator by default', () => {
     const unset = buildGeometryCacheKey(2048, 'deadbeef', false, 5);
     const off = buildGeometryCacheKey(2048, 'deadbeef', false, 5, false);
-    assert.strictEqual(unset, 'ifc-2048-deadbeef-v5-g13');
-    assert.strictEqual(off, 'ifc-2048-deadbeef-v5-g13');
+    assert.strictEqual(unset, 'ifc-2048-deadbeef-v5-g14');
+    assert.strictEqual(off, 'ifc-2048-deadbeef-v5-g14');
   });
 
   it('appends a skip-small-cuts discriminator when on (#1286: skipped display cache must not collide with full-cut)', () => {
     const skip = buildGeometryCacheKey(2048, 'deadbeef', false, 5, true);
     const full = buildGeometryCacheKey(2048, 'deadbeef', false, 5, false);
-    assert.strictEqual(skip, 'ifc-2048-deadbeef-v5-g13-sc');
+    assert.strictEqual(skip, 'ifc-2048-deadbeef-v5-g14-sc');
     assert.notStrictEqual(skip, full);
   });
 
   it('composes the merge-layers and skip-small-cuts discriminators and stays filename-safe', () => {
     const key = buildGeometryCacheKey(4096, 'feed', true, 5, true);
-    assert.strictEqual(key, 'ifc-4096-feed-v5-g13-ml-sc');
+    assert.strictEqual(key, 'ifc-4096-feed-v5-g14-ml-sc');
     assert.match(key, /^[A-Za-z0-9_-]+$/);
   });
 
   it('omits the tessellation-tier discriminator at the medium default', () => {
     const unset = buildGeometryCacheKey(2048, 'deadbeef', false, 5, false);
     const medium = buildGeometryCacheKey(2048, 'deadbeef', false, 5, false, 'medium');
-    assert.strictEqual(unset, 'ifc-2048-deadbeef-v5-g13');
-    assert.strictEqual(medium, 'ifc-2048-deadbeef-v5-g13');
+    assert.strictEqual(unset, 'ifc-2048-deadbeef-v5-g14');
+    assert.strictEqual(medium, 'ifc-2048-deadbeef-v5-g14');
   });
 
   it('appends a tessellation-tier discriminator for a non-default tier (auto-low must not collide with medium)', () => {
     const low = buildGeometryCacheKey(2048, 'deadbeef', false, 5, false, 'low');
     const medium = buildGeometryCacheKey(2048, 'deadbeef', false, 5, false, 'medium');
-    assert.strictEqual(low, 'ifc-2048-deadbeef-v5-g13-tlow');
+    assert.strictEqual(low, 'ifc-2048-deadbeef-v5-g14-tlow');
     assert.notStrictEqual(low, medium);
   });
 
@@ -148,7 +148,7 @@ describe('buildGeometryCacheKey', () => {
     assert.strictEqual(await getCached(buildGeometryCacheKey(4096, 'feed', false, 18)), null);
 
     const opfs = buildOpfsOptionsKey({ mergeLayers: false, skipSmallCuts: false, tessellationTier: undefined, compact: false });
-    assert.deepStrictEqual(opfs.split('|').filter((part) => /^g\d+$/.test(part)), ['g13'], opfs);
+    assert.deepStrictEqual(opfs.split('|').filter((part) => /^g\d+$/.test(part)), ['g14'], opfs);
   });
 
   it('misses revision 12 meshes after the sloped opening fix (#15828, #14048)', async () => {
@@ -171,14 +171,14 @@ describe('buildGeometryCacheKey', () => {
 
   it('composes all discriminators and stays filename-safe', () => {
     const key = buildGeometryCacheKey(4096, 'feed', true, 5, true, 'lowest');
-    assert.strictEqual(key, 'ifc-4096-feed-v5-g13-ml-sc-tlowest');
+    assert.strictEqual(key, 'ifc-4096-feed-v5-g14-ml-sc-tlowest');
     assert.match(key, /^[A-Za-z0-9_-]+$/);
   });
 
   it('keys a compact-records load apart (cache v29 compact rows), and leaves every other key as it was', () => {
-    assert.strictEqual(buildGeometryCacheKey(4096, 'feed', false, 29, false, undefined, true), 'ifc-4096-feed-v29-g13-cg2');
+    assert.strictEqual(buildGeometryCacheKey(4096, 'feed', false, 29, false, undefined, true), 'ifc-4096-feed-v29-g14-cg2');
     assert.strictEqual(buildGeometryCacheKey(4096, 'feed', false, 29, false, undefined, false), buildGeometryCacheKey(4096, 'feed', false, 29));
-    assert.strictEqual(buildGeometryCacheKey(4096, 'feed', true, 29, true, 'lowest', true), 'ifc-4096-feed-v29-g13-ml-sc-tlowest-cg2');
+    assert.strictEqual(buildGeometryCacheKey(4096, 'feed', true, 29, true, 'lowest', true), 'ifc-4096-feed-v29-g14-ml-sc-tlowest-cg2');
   });
 });
 

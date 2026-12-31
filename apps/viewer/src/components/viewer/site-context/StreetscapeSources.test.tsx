@@ -216,6 +216,25 @@ async function openPlan(t: TestContext) {
   return { root, load, finish };
 }
 
+test('a plan-only load shows recipients first, can be unloaded and can be loaded again (#10481)', async t => {
+  const { root, load, finish } = await openPlan(t);
+  assert.ok(root.querySelector('[data-testid="site-plan-sources"] details[open]'));
+  assert.equal(root.querySelector('input[value="estimated"]'), null, 'no building controls for a plan alone');
+  const first = await load();
+  await finish(() => first.reply({ ok: true, plan: PLAN }));
+  assert.ok(drawn(root));
+  const unload = button(root, 'Unload surroundings');
+  assert.ok(unload);
+  click(unload);
+  assert.equal(drawn(root), false);
+  assert.equal(state().siteStreetscapePlan, null, 'terrain roads have no stale plan to use');
+  assert.ok(state().models.has('project'));
+  assert.equal(button(root, 'Unload surroundings'), undefined);
+  const retry = await load();
+  await finish(() => retry.reply({ ok: true, plan: PLAN }));
+  assert.ok(drawn(root));
+});
+
 test('a plan that fails takes the earlier one away and is reported for its own project only', async t => {
   const { root, load, finish } = await openPlan(t);
   const first = await load();

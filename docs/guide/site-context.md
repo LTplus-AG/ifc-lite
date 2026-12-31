@@ -23,7 +23,9 @@ from swisstopo's 3D Tiles through `@ifc-lite/tiles3d`.
 2. Open the **Layers** tab. The **Site context** section shows what is available for the
    site.
 3. Pick a **Radius** of 100, 200, 300 or 500 m and tick the layers to include.
-4. Choose **Load site context**. **Cancel** stops a load that is running.
+4. Choose **Load site context**. **Cancel** stops a load that is running. **Unload
+   surroundings** removes the fetched layers and site plan for this project, and keeps
+   separately opened files.
 
 The **Site context** ribbon button and the **Load site context** palette command open
 this tab. Neither fetches anything. The same section is under **Location & context** in

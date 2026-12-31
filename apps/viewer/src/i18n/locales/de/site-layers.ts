@@ -5,6 +5,8 @@
 export const siteLayersDe = {
   "siteContext.plan.treeCoverageUnknown": "Baumstandorte · Abdeckung unbekannt",
   "siteContext.workspace.close": "Standortfenster schließen",
+  "siteContext.workspace.offline": "Ebenen und Basiskarte sind nicht verfügbar, weil Dienste Dritter deaktiviert sind.",
+  "siteContext.section.unload": "Umgebung entfernen",
   "siteContext.worldwide.confirmHeight": "{crs} deklarieren",
   "siteContext.height.trieste": "Triest 1875 (Adria), Kataster und Bau (EPSG:5778)",
   "siteContext.height.vienna": "Wiener Null, Stadt Wien (EPSG:8881)",

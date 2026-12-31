@@ -56,15 +56,18 @@ on:
         type: string
 
 concurrency:
-  # Serialize server-v* releases (and manual release_tag rebuilds) in one
-  # non-cancelling group so an older release cannot publish `latest` after a
-  # newer one. Non-server-v* package releases stay outside this group.
-  group: ${{ github.workflow }}-${{ ((github.event_name == 'release' && startsWith(github.event.release.tag_name, 'server-v')) || inputs.release_tag != '') && 'release' || github.ref }}
+  # Keep each ref / release_tag in its own group so concurrent server release
+  # builds never evict a pending release in GitHub's single waiting slot.
+  # Promotion of the mutable `latest` tag is serialized separately in
+  # `promote-latest` (with `queue: max`).
+  group: ${{ github.workflow }}-${{ inputs.release_tag || github.ref }}
   # A newer push to main supersedes an in-flight image build — cancel the older
   # run rather than queueing behind it, so a slow/hung build can't jam the
   # queue (as happened when #874's large Rust diff cache-busted the build and a
   # later commit's run sat pending behind it). Never cancel a release publish.
-  cancel-in-progress: ${{ !((github.event_name == 'release' && startsWith(github.event.release.tag_name, 'server-v')) || inputs.release_tag != '') }}
+  # On non-workflow_dispatch events `inputs.release_tag` is `null`, which
+  # GitHub Actions coerces as equal to `''` (`null == ''` is true).
+  cancel-in-progress: ${{ github.event_name != 'release' && inputs.release_tag == '' }}
 
 permissions:
   contents: read
@@ -94,6 +97,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,12 +205,47 @@ jobs:
           # images stay amd64; `latest` and the version tags are multi-arch.
           platforms: ${{ (github.event_name == 'release' || inputs.release_tag != '') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
 
+  promote-latest:
+    name: Promote Latest Docker Tag
+    needs: docker
+    if: github.event_name != 'pull_request' && ((github.event_name == 'release' && startsWith(github.event.release.tag_name, 'server-v')) || inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    # Serialize `latest` promotion with an unbounded queue so concurrent
+    # release builds all build in parallel and promote in order without
+    # dropping waiting runs or letting an older release roll `latest` back.
+    concurrency:
+      group: ${{ github.workflow }}-latest
+      queue: max
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          lfs: false
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute lowercase cache ref
+        run: echo "CACHE_IMAGE=${REGISTRY}/$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
       # Re-check immediately before promoting `latest`, inside the serialized
-      # release concurrency group, so an older release cannot roll `latest`
-      # back after a newer server-v* tag is published.
+      # `latest` promotion queue, so an older release cannot roll `latest` back
+      # after a newer server-v* tag is published while its build ran.
       - name: Decide whether this release is still the newest
         id: release
-        if: github.event_name == 'release' || inputs.release_tag != ''
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
@@ -219,10 +259,10 @@ jobs:
 
       - name: Promote image digest to latest
         id: tag-latest
-        if: (github.event_name == 'release' || inputs.release_tag != '') && steps.release.outputs.latest == 'true'
+        if: steps.release.outputs.latest == 'true'
         shell: bash
         env:
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_DIGEST: ${{ needs.docker.outputs.digest }}
         run: |
           if [ -z "$IMAGE_DIGEST" ]; then echo "::error::missing image digest from build step"; exit 1; fi
           docker buildx imagetools create --tag "${CACHE_IMAGE}:latest" "${CACHE_IMAGE}@${IMAGE_DIGEST}"

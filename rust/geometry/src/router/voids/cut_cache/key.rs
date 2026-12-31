@@ -284,7 +284,7 @@ impl CutCache {
         D: Fn() -> EntityDecoder<'a>,
         X: Fn(u32) -> bool,
     {
-        if !super::cut_cache_enabled() {
+        if void_index.len() < MIN_GROUP || !super::cut_cache_enabled() {
             return None;
         }
         let mut hosts: Vec<Host> = void_index

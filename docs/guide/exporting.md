@@ -34,9 +34,8 @@ pending property, attribute, geometry, georeferencing, and schedule edits applie
 Hidden elements remain included. Uploads go directly from your browser to Cesium
 ion and its temporary S3 storage; no IFClite server receives the model or token.
 
-Use a separate write token from the token used for viewing Cesium content. The
-upload token stays in memory and is cleared when the dialog closes; it is never
-saved to browser storage or sent to analytics.
+The token stays in memory and is cleared when the dialog closes, unless you
+choose to keep it (see below). It is never sent to analytics.
 
 IFC4 and IFC4X3 uploads use the canonical compatibility exporter after applying
 edits. It normalizes map units to metres. When the physical scale is one, supported
@@ -129,6 +128,18 @@ geometry checks, actual metadata and screenshots. Mounted regressions exercise
 the selected model, pending edits, IFC2X3 schema retention, and refusal before
 transport. Earlier unchanged-source failures are historical controls; they do
 not establish a general provider defect.
+
+### Keep a token for the 3D World
+
+The 3D World needs no token. If you have a Cesium ion account and prefer its
+terrain, imagery, OSM Buildings or photorealistic tiles, tick **Keep this token
+in this browser** below the token field. **Site → Base map → Use your own Cesium
+ion token** opens the same dialog. The token is then saved in this browser's
+storage, the 3D World uses your account's sources, and **Photorealistic** appears
+among the base maps. Clear the tick to remove the token.
+
+A read-only token is enough for the 3D World and safer to keep than one with
+`assets:write`.
 
 ## Quick Start: CDN Export (No Build Required)
 
@@ -1226,18 +1237,16 @@ merged into one in kilograms keeps its numbers. `stats.warnings` names the unit
 types in which the models differ. So does an area or volume unit that `normalize`
 leaves unconverted because the length units agree.
 
-A federated file is only read correctly by software that applies each project's
-own units. ifc-lite's geometry currently reads the whole file in the first
-project's units, so it draws a federated model at the wrong scale, or with the
-wrong arcs and slopes. Load the source files side by side instead, or export
-them in the same units before merging.
+ifc-lite resolves each element's length and plane-angle units from its owning
+`IfcProject` across the native engine, browser WASM pre-pass/batching, symbolic
+2D output, grid/alignment overlays, quantities, lists, and measurements. Normal
+parsed loads (including cached files and server loads) draw every project at its
+own scale and do not show a mixed-unit warning.
 
-The viewer compares the length and angle units of all projects when it loads such
-a file. If any of them differs, a warning names the units and the one the 3D view
-uses, and the **Load report** keeps it. This also covers files reopened from the
-browser cache and read-only streaming. There is no warning for a model that a
-server parsed, since the viewer then has no source to read the units from, nor in
-the CLI, the SDK or the exports. The warning does not convert anything.
+Read-only streaming of huge files still scouts a single scale from the start or
+end of the file, so the viewer compares all projects when opening a streamed file
+and warns in both the toast and the **Load report** if their length or angle
+units differ.
 
 #### Spatial matching strategy
 

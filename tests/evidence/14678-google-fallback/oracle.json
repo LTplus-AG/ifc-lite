@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "without the switch back, a page at Google's daily limit keeps an empty globe",
+  "key": "apps/viewer/src/components/viewer/cesium/google-tiles-session.ts",
+  "mutation": "tests/evidence/14678-google-fallback/regression.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/cesium/google-tiles-session.test.tsx"
+}

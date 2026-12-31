@@ -6,6 +6,9 @@
 
 pub(crate) mod cut_frame;
 pub(crate) mod mapped;
+mod local_origin;
+mod source_points;
+pub(crate) use source_points::SourcePoints;
 mod mesh_world;
 pub(crate) use mesh_world::{WorldFrame, LARGE_MAPPED_ORIGIN_M};
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,6 +28,7 @@ use nalgebra::Matrix4;
 pub(crate) struct ObjectPlacement {
     pub(crate) transform: Matrix4<f64>,
     placed: bool,
+    pub(crate) source: Option<Box<SourcePoints>>,
 }
 
 static LOCAL_FRAME_OVERRIDE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
@@ -122,10 +126,10 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
     ) -> Result<ObjectPlacement> {
         let Some(mut transform) = self.placement_in_frame(element, decoder)? else {
-            return Ok(ObjectPlacement { transform: Matrix4::identity(), placed: false });
+            return Ok(ObjectPlacement { transform: Matrix4::identity(), placed: false, source: None });
         };
         self.scale_transform(&mut transform);
-        Ok(ObjectPlacement { transform, placed: true })
+        Ok(ObjectPlacement { transform, placed: true, source: None })
     }
 
     /// Place one mesh by a resolved [`ObjectPlacement`]; reads no source.
@@ -146,7 +150,7 @@ impl GeometryRouter {
                 im.transform = mat4::from_na(&placement.transform);
             }
         }
-        self.transform_mesh_world(mesh, &placement.transform);
+        self.place_world(mesh, &placement.transform, placement.source.as_deref());
     }
 
     /// Place every sub-mesh by a resolved [`ObjectPlacement`]; reads no source.
@@ -179,7 +183,7 @@ impl GeometryRouter {
             }
         }
         for sub in sub_meshes.subs_mut(0) {
-            self.transform_mesh_world(&mut sub.mesh, &placement.transform);
+            self.place_world(&mut sub.mesh, &placement.transform, placement.source.as_deref());
         }
     }
 

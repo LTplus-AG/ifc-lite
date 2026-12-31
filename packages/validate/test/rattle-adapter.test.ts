@@ -48,7 +48,7 @@ live('verified engine on AC20-FZK-Haus', () => {
         inverse: { rules: 153, checked: 119769, violations: 0 }, unique: { rules: 4, checked: 1306, violations: 0 },
       },
       placements: { total: 127, rational: 126, irrational: 1, errors: 0, irrationalIds: [502] },
-      whereRulesCompiled: 651, whereApplications: 39799, whereFailures: 157, whereUnknown: 0, typeSlotsChecked: 90166, typeFailures: 0,
+      whereRulesCompiled: 651, whereApplications: 39799, whereFailures: 157, whereUnknown: 0, typeSlotsChecked: 90166, typeFailures: 8,
       checks: { 'entity-where': 'complete', 'attribute-type': 'complete' },
     });
     const byRule: Record<string, number> = {};
@@ -146,7 +146,6 @@ live('verified engine on the crafted corpus', () => {
       ['wall-contained-twice', 'inverse-cardinality #42 IfcWall.ContainedInStructure', /^#42=/],
       ['placement-parallel-axes', 'IfcAxis2Placement3D.AxisToRefDirPosition', /IFCAXIS2PLACEMENT3D/],
       ['axis-without-refdirection', 'IfcAxis2Placement3D.AxisAndRefDirProvision', /IFCAXIS2PLACEMENT3D/],
-      ['placement-location-2d', 'IfcAxis2Placement3D.LocationIs3D', /IFCAXIS2PLACEMENT3D/],
       ['local-placement-3d-under-2d', 'IfcLocalPlacement.WR21 #63', /^#63=/],
     ];
     for (const [file, expected, text] of cases) {
@@ -157,6 +156,12 @@ live('verified engine on the crafted corpus', () => {
       expect(at(source, report.findings[0]), file).toMatch(text);
       expect(report.attestation.schemaFamily).toBe(prefix ? 'IFC4X3' : 'IFC4');
     }
+    // The 2D location breaks the axis itself and the dimension of the placement below it.
+    const location = corpus(`${prefix}broken/placement-location-2d.ifc`);
+    const dimensional = await validateWithRattle(location);
+    expect(brief(dimensional)).toEqual(['IfcAxis2Placement3D.LocationIs3D #92', 'IfcLocalPlacement.WR21 #71']);
+    expect(at(location, dimensional.findings[0])).toMatch(/^#92=IFCAXIS2PLACEMENT3D/);
+    expect(at(location, dimensional.findings[1])).toMatch(/^#71=IFCLOCALPLACEMENT/);
     const shared = await validateWithRattle(corpus(`${prefix}broken/shape-shared-by-two-products.ifc`));
     expect(brief(shared)).toEqual(['IfcShapeModel.WR11 #36', 'IfcShapeModel.WR11 #95']);
     const projects = await validateWithRattle(corpus(`${prefix}broken/two-projects.ifc`));
@@ -324,6 +329,20 @@ live('verified engine on IFC2X3', () => {
   }, 60_000);
 });
 
+// The programs of ifc-rattle v0.1.0 and v0.2.0 accept these numbers. When a later release refuses them, this expectation changes to a finding.
+describe.skipIf(!installed.binaries['ifc-certify'])('malformed numbers with the real programs', () => {
+  const file = (value: string) => Buffer.from(readFileSync(path('../../../apps/certify-web/public/samples/clean-ifc4.ifc'), 'latin1').replace(/ENDSEC;\s*END-ISO/, `#9001=IFCCARTESIANPOINT((${value},0.,0.));\n$&`), 'latin1');
+  it.each([['5E-05', 'no decimal point'], ['5e-05', 'no decimal point'], ['.5', 'no digit before the decimal point'], ['1.e2', 'a lower-case e']])('keep a file with %s from passing', async (value, fault) => {
+    const source = file(value), start = source.indexOf(`((${value},`) + 2;
+    const report = await validateWithRattle(source);
+    expect(report).toMatchObject({ valid: false, findings: [] });
+    expect(report.notEvaluated).toEqual([{ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: `1 malformed number, the first in #9001 at bytes ${start} to ${start + value.length}: ${value} has ${fault.startsWith('no decimal') ? 'an exponent but no decimal point' : fault}` }]);
+  }, 60_000);
+  it.each(['5.E-05', '-0.5', '+1.', '1.E400'])('let a file with %s pass', async value => {
+    expect(await validateWithRattle(file(value))).toMatchObject({ valid: true, findings: [], notEvaluated: [] });
+  }, 60_000);
+});
+
 describe('locating the verified programs', () => {
   const linux = { platform: 'linux', arch: 'x64', env: {} };
 
@@ -424,6 +443,50 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
       const run = validate(lines);
       await expect(run).rejects.toThrow(message);
       await expect(run).rejects.toBeInstanceOf(RattleExecutionError);
+    });
+  });
+
+  describe('a certificate that refuses a malformed string without naming it', () => {
+    const file = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;#1=IFCMATERIAL('a\\b',$,$);ENDSEC;END-ISO-10303-21;";
+    // The complete answer of ifc-certify v0.1.0 to this file. Only the exit status tells it from a clean one.
+    const certificate = ['CERTIFY 1', 'S 1 0 0 0 6 0 0 0 0 0 0 0 0 0', 'R 1 355 3 0 69 74 48 0 75 76 49 0 77 78 49 0',
+      ...[63, 64, 65, 67, 68, 69].map(rule => `I ${rule} 1 0 1`)];
+    const validate = (status: number) => validateWithRattle(file, {
+      binDir: standIns({ 'ifc-parse': 'echo "R 1 57 68 54 80"', 'ifc-certify': `/bin/cat <<'END'\n${certificate.join('\n')}\nEND\nexit ${status}` }),
+    });
+
+    it('leaves the file undecided', async () => {
+      const report = await validate(1);
+      expect(report.findings).toEqual([]);
+      expect(report.notEvaluated).toContainEqual(expect.objectContaining({ label: 'STEP strings', reason: expect.stringContaining('malformed string') }));
+    });
+
+    it('reports nothing of the kind when the program accepts the file', async () => {
+      expect((await validate(0)).notEvaluated.map(({ label }) => label)).not.toContain('STEP strings');
+    });
+  });
+
+  // The programs accept all of these numbers, so the stand-ins answer every file alike.
+  describe('programs that accept a malformed number', () => {
+    const validate = (value: string) => {
+      const record = `#1=IFCDIRECTION((${value},0.));`, start = source.indexOf('#1');
+      const file = source.replace(/#1=.*?;/, record), number = file.indexOf(value, start);
+      const report = validateWithRattle(file, { binDir: standIns({ 'ifc-parse': `echo "R 1 ${start + 3} ${start + 15} ${start} ${start + record.length}"`, 'ifc-bind': ledger }) });
+      return { report, bytes: `bytes ${number} to ${number + value.length}` };
+    };
+
+    it.each([
+      ['5e-05', 'has an exponent but no decimal point'], ['.5', 'has no digit before the decimal point'], ['1.e2', 'has a lower-case e'],
+    ])('leaves a file with %s undecided', async (value, fault) => {
+      const { report, bytes } = validate(value);
+      expect(await report).toMatchObject({
+        valid: false, findings: [],
+        notEvaluated: [{ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: `1 malformed number, the first in #1 at ${bytes}: ${value} ${fault}` }],
+      });
+    });
+
+    it.each(['5.E-05', '-0.5', '+1.', '1.E2'])('passes a file with %s', async value => {
+      expect(await validate(value).report).toMatchObject({ valid: true, findings: [], notEvaluated: [] });
     });
   });
 

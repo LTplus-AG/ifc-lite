@@ -499,3 +499,19 @@ fn refused_additions_to_a_type_leave_its_own_sets_in_place_14820() {
     assert!(text.contains("#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21,#22));"), "{text}");
     assert_eq!(text.matches("=IFCELEMENTQUANTITY(").count(), 1, "{text}");
 }
+
+#[test]
+fn oversized_negative_ifc4x3_count_is_refused_14820() {
+    let oversized = format!("-{}", "9".repeat(309));
+    for (label, edit) in [
+        ("named", json!({"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"CountValue","newValue":oversized})),
+        ("positional", json!({"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":10,"attributeName":"@3","newValue":oversized})),
+    ] {
+        let (text, warnings) = export_kind("IFC4X3", "Count", json!([edit]));
+        assert!(text.contains("#10=IFCQUANTITYCOUNT('Original',$,$,12,$);"), "{label}: {text}");
+        assert!(!text.contains(&oversized), "{label}: {text}");
+        assert_eq!(warnings.len(), 1, "{label}: {warnings:?}");
+        assert!(warnings[0].contains("CountValue"), "{label}: {warnings:?}");
+        assert!(warnings[0].contains("-Infinity is negative, and IfcQuantityCount must be at least 0"), "{label}: {warnings:?}");
+    }
+}

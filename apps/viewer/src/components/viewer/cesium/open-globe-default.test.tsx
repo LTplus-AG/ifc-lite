@@ -70,26 +70,26 @@ function restoredSource() {
   })).getState().cesiumDataSource;
 }
 
-test('open globe defaults to OSM and normalizes unavailable ion layers on load, selection and token removal (#14678)', () => {
-  assert.equal(INITIAL_STORE_STATE.cesiumDataSource, 'osm-map');
+test('open globe defaults to osm-buildings and normalizes photorealistic on load, selection and token removal (#14678)', () => {
+  assert.equal(INITIAL_STORE_STATE.cesiumDataSource, 'osm-buildings');
   const { setCesiumDataSource, setCesiumIonToken } = useViewerStore.getState();
   const key = 'ifc-lite:cesium-data-source';
-  for (const source of ['google-photorealistic', 'osm-buildings'] as const) {
-    localStorage.setItem(key, source);
-    assert.equal(restoredSource(), 'osm-map');
-    setCesiumDataSource(source);
-    assert.equal(useViewerStore.getState().cesiumDataSource, 'osm-map');
-    assert.equal(localStorage.getItem(key), 'osm-map');
 
-    setCesiumIonToken('user-token');
-    setCesiumDataSource(source);
-    assert.equal(useViewerStore.getState().cesiumDataSource, source);
-    assert.equal(restoredSource(), source);
-    setCesiumIonToken('');
-    assert.equal(useViewerStore.getState().cesiumIonToken, '');
-    assert.equal(useViewerStore.getState().cesiumDataSource, 'osm-map');
-    assert.equal(localStorage.getItem(key), 'osm-map');
-  }
+  localStorage.setItem(key, 'google-photorealistic');
+  assert.equal(restoredSource(), 'osm-buildings');
+  setCesiumDataSource('google-photorealistic');
+  assert.equal(useViewerStore.getState().cesiumDataSource, 'osm-buildings');
+  assert.equal(localStorage.getItem(key), 'osm-buildings');
+
+  setCesiumIonToken(' user-token ');
+  assert.equal(useViewerStore.getState().cesiumIonToken, 'user-token');
+  setCesiumDataSource('google-photorealistic');
+  assert.equal(useViewerStore.getState().cesiumDataSource, 'google-photorealistic');
+  assert.equal(restoredSource(), 'google-photorealistic');
+  setCesiumIonToken('');
+  assert.equal(useViewerStore.getState().cesiumIonToken, '');
+  assert.equal(useViewerStore.getState().cesiumDataSource, 'osm-buildings');
+  assert.equal(localStorage.getItem(key), 'osm-buildings');
 });
 
 test('createCesiumViewer clears Cesium.Ion.defaultAccessToken when ionToken is empty (#14678)', () => {
@@ -313,7 +313,7 @@ for (const initialToken of ['', 'user-token']) {
   });
 }
 
-test('MapDisplayPanel and WorldContextToggle gate both ion sources and reflect the active layer (#14678)', async () => {
+test('MapDisplayPanel and WorldContextToggle gate photorealistic on ion token while offering open buildings (#14678)', async () => {
   const photoLabel = resolve('viewportLighting.sunSkyPanel.cesium.contextSources.photorealistic.label');
   const buildingsLabel = resolve('viewportLighting.sunSkyPanel.cesium.contextSources.osmBuildings.label');
   const baseMapAria = resolve('viewportLighting.sunSkyPanel.cesium.baseMapAria');
@@ -336,7 +336,7 @@ test('MapDisplayPanel and WorldContextToggle gate both ion sources and reflect t
   await advance(0);
   const optionsWithoutKey = [...document.querySelectorAll('[role="option"]')].map((n) => n.textContent);
   assert.equal(optionsWithoutKey.includes(photoLabel), false);
-  assert.equal(optionsWithoutKey.includes(buildingsLabel), false);
+  assert.equal(optionsWithoutKey.includes(buildingsLabel), true);
   assert.ok(optionsWithoutKey.includes(resolve('viewportLighting.sunSkyPanel.cesium.contextSources.osmMap.label')));
   cleanup();
 

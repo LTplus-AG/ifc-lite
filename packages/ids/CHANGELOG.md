@@ -1,5 +1,12 @@
 # @ifc-lite/ids
 
+## 5.1.3
+
+### Patch Changes
+
+- Updated dependencies [[`bbfeebe`](https://github.com/LTplus-AG/ifc-lite/commit/bbfeebe3c95715bc3974c17202410f7203d9a83f)]:
+  - @ifc-lite/parser@11.9.1
+
 ## 5.1.2
 
 ### Patch Changes

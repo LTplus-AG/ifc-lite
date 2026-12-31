@@ -4,6 +4,14 @@
 "@ifc-lite/viewer": patch
 ---
 
-Before exporting STEP or IFCX, validate that lengths, areas, volumes, counts, weights and times are at least zero. If you used a negative value such as `-1` to mean “unknown”, omit that quantity instead. For signed, dimensionless values in IFC4X3, use `IfcQuantityNumber`.
+Edited STEP and IFCX exports now refuse negative lengths, areas, volumes, counts, weights and times: negative additions are omitted and negative edits keep the original file value, while untouched file values stay as they were and IFC4X3 `IfcQuantityNumber` remains signed.
 
-Export now skips a negative addition and keeps the original file value for a rejected edit. Untouched values stay as they were. To show users which edits were skipped, read STEP `stats.warnings` or the `warning` field on IFCX `stats.quantitiesLeftOut` entries. For a set edit, the warning names the element, set and quantity. For a direct STEP edit, it identifies the quantity record and value attribute.
+Warning format: `Element #<id>, set 'BaseQuantities': Quantity 'NetVolume': -1 is negative, and IfcQuantityVolume must be at least 0` (for set edits, in STEP `stats.warnings` and IFCX `stats.quantitiesLeftOut[].warning`) or `entity #<id>: attribute CountValue not written - -1 is negative, and IfcQuantityCount must be at least 0` (for direct STEP attribute edits).
+
+Migration (`@ifc-lite/export` 12 → 13): validate physical quantities are `>= 0` before editing (omit unknown values instead of `-1`) and inspect export warnings for rejected edits:
+
+```ts
+if (value >= 0) view.setQuantity(wallId, 'BaseQuantities', 'NetVolume', value, QuantityType.Volume);
+const exported = new StepExporter(store, view).export({ schema: 'IFC4' });
+if (exported.stats.warnings.length > 0) console.warn(exported.stats.warnings);
+```

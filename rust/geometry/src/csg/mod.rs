@@ -272,44 +272,6 @@ impl ClippingProcessor {
         overlap_x && overlap_y && overlap_z
     }
 
-    /// Subtract opening mesh from host mesh using CSG boolean operations
-    /// on the pure-Rust exact mesh-arrangement kernel.
-    ///
-    /// Returns the same [`GroupCut`] as [`Self::subtract_mesh_many`], a group
-    /// of one. It used to return the host un-cut on every bail, the shape of
-    /// a real cut, and callers guessed which one happened from the triangle
-    /// count and a 0.1 % volume test that read a small real cut as no cut
-    /// (#4692). A rejection leaves the host untouched. A cutter the kernel
-    /// classifies as not reaching the host solid still produces the
-    /// consolidated arrangement output, as it always did; it comes back as
-    /// [`GroupCut::Retessellated`], not as a cut, unless the arrangement did
-    /// not conform and the output has the host's triangle count, which comes
-    /// back as `Rejected(Nonconforming)` (#5362).
-    ///
-    /// Unlike the group path, the single cutter records a [`BoolFailure`]
-    /// (drainable via [`Self::take_failures`]) for an empty cutter
-    /// (`EmptyOperand`), a missed bounds overlap (`NoBoundsOverlap`) and a
-    /// budget trip (`OperandTooLarge`), as well as for `InvalidOutput` and
-    /// `GateRejected`. `EmptyHost` records nothing. `Cut` and `Retessellated`
-    /// pass the same validation and gates. The accept
-    /// path also runs `record_topology_tear` (#3440 step 1): diagnostic only,
-    /// never gates, in every build. `topology_gate_reject` (#3440 step 2) runs
-    /// the same closure predicate but, ONLY when the crate is built with the
-    /// `csg_topology_gate` feature (off by default; no downstream crate turns
-    /// it on), rejects a torn result the same way `KernelOutputInvalid` does.
-    ///
-    /// Weld policy (#6940): this entry point welds the cutter with the
-    /// opening-only policy (the incidence-retaining weld), the one the void
-    /// router needs. That is a change for external callers of this exported
-    /// method, which used to get the plain weld; on some hosts the two
-    /// policies produce different meshes. [`Self::subtract_operand`] keeps
-    /// the plain weld for `IfcBooleanResult` operands, and the kernel-level
-    /// `mesh_bridge::subtract` is unchanged.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub fn subtract_mesh(&self, host_mesh: &Mesh, opening_mesh: &Mesh) -> GroupCut {
-        self.subtract_single(host_mesh, opening_mesh, true)
-    }
-
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn subtract_single(&self, host_mesh: &Mesh, opening_mesh: &Mesh, opening: bool) -> GroupCut {
         #[cfg(feature = "opening-perf-trace")]

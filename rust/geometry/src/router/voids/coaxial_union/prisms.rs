@@ -173,6 +173,72 @@ impl Execution {
     }
 }
 
+/// Only a source cap in local host material can justify withholding the
+/// refund. A generated slice can extend across unrelated through-openings,
+/// and the lowest point of a wedge can be well outside the grid (#15812).
+/// On uncertain geometry or exhausted probe work keep the ordinary refund.
+pub(super) fn has_interior_cap<'a>(
+    host: &Mesh,
+    cutters: impl Iterator<Item = &'a UnionCand>,
+) -> bool {
+    use crate::kernel::mesh_bridge::SNAP_GRID;
+    use crate::router::voids::{
+        flush::flush_band_at, geom::point_inside_mesh_agreed, sweep::point_mesh_distance_exceeds,
+    };
+
+    // Bound this cold check independently of the already spent kernel.
+    // Reserve a closure scan and room for at least one pair of parity
+    // rays and a surface-distance scan before building the edge ledger.
+    const MAX_VISITS: usize = 1 << 18;
+    let faces = host.triangle_count();
+    if faces > MAX_VISITS / 4 || !mesh_is_closed_exact(host) {
+        return false;
+    }
+    let mut left = MAX_VISITS - faces;
+    for cutter in cutters {
+        let (points, _) = cutter.mesh.positions.as_chunks::<3>();
+        let (tris, _) = cutter.mesh.indices.as_chunks::<3>();
+        let scan = 1 + points.len() + tris.len();
+        if scan > left {
+            return false;
+        }
+        left -= scan;
+        let vector = |p: &[f32; 3]| Vector3::from(p.map(f64::from));
+        let cell = |p: Vector3<f64>| (p.dot(&cutter.dir) / SNAP_GRID).round();
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for p in points {
+            let z = cell(vector(p));
+            lo = lo.min(z);
+            hi = hi.max(z);
+        }
+        for &tri in tris {
+            let [Some(a), Some(b), Some(c)] = tri.map(|i| points.get(i as usize).map(vector))
+            else {
+                return false;
+            };
+            let z = cell(a);
+            if (z != lo && z != hi) || cell(b) != z || cell(c) != z {
+                continue;
+            }
+            if (b - a).cross(&(c - a)).norm_squared() == 0.0 {
+                continue;
+            }
+            if 3 * faces > left {
+                return false;
+            }
+            left -= 3 * faces;
+            let centre = crate::Point3::from((a + b + c) / 3.0);
+            if point_inside_mesh_agreed(host, centre) == Some(true)
+                && point_mesh_distance_exceeds(host, &centre, flush_band_at(centre.coords.amax()))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Orthonormal frame `(u, v, d)` with `d` the unit penetration axis. The helper
 /// world axis is the one LEAST aligned with `d` (deterministic via `total_cmp`),
 /// so `u = normalize(helper × d)` is well-conditioned. `None` for a

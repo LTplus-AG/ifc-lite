@@ -4,6 +4,11 @@
 
     use super::*;
 
+    // Keep the counter with the retry fixture so a missing repair fails the live control.
+    thread_local! {
+        pub(super) static REPAIR_GATE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     #[test]
     fn floor_pow2_is_exact_and_deterministic() {
         // Exact powers map to themselves; in-between rounds DOWN to the prev power.

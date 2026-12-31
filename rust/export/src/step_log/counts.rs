@@ -62,11 +62,11 @@ fn negative_slot(upper: &str, index: usize, value: impl FnOnce() -> f64) -> Opti
     }
     let ty = super::base::quantity_type_of(upper);
     let number = value();
-    if super::generate::quantity_entity(ty) != upper || !super::quantity_values::negative_quantity(number, ty) {
-        return None;
+    if super::generate::quantity_entity(ty) == upper && ty != qty::NUMBER && number < 0.0 {
+        let class = ifc_lite_core::IfcType::from_str(upper);
+        return Some(format!("{} is negative, and {} must be at least 0", js_number_to_string(number), class.name()));
     }
-    let class = ifc_lite_core::IfcType::from_str(upper);
-    Some(format!("{} is negative, and {} must be at least 0", js_number_to_string(number), class.name()))
+    None
 }
 
 /// The INTEGER form of slot `index` of `upper` (`getWholeTypedSlots`).

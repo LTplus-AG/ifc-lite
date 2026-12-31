@@ -374,6 +374,7 @@
     "scale_segments": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "set_alt_triangulator": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "simplify_mesh": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "stable_sort_by": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "subtract_2d": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "subtract_multiple_2d": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "subtract_multiple_2d_counted": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",

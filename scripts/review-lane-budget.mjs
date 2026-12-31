@@ -21,13 +21,13 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
  * lane has stopped, so no poll budget can expire while the reviewer is still
  * working, and the budget only has to cover API propagation of a comment
  * that was posted before the lane's job ended. The ordering is a YAML fact
- * this module cannot read; `THE COPIES` in scripts/check-review-posted.test.mjs
- * asserts `needs: review` on the gate job, and that assertion is what stands
- * where the rule used to.
+ * this module cannot read; scripts/review-posted-workflow.test.mjs asserts
+ * `needs: review` on the gate job, and that assertion is what stands where the
+ * rule used to.
  *
  * The two `timeout-minutes:` values are still copies, unavoidably: GitHub
  * evaluates them before any step runs, so no workflow can read this module for
- * them. `THE COPIES` parses both out of the YAML and fails when either drifts
+ * them. The same test file parses both out of the YAML and fails when either drifts
  * from the constant here. That test is load-bearing -- deleting it silently
  * reopens the killed-mid-wait shape this module exists to close.
  *

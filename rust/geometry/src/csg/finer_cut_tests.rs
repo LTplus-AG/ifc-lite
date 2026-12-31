@@ -35,7 +35,11 @@ fn a_rest_that_fails_validation_is_refused_without_a_record() {
 fn operands_without_an_extent_are_not_cut_again() {
     let mut point = block();
     point.positions.fill(0.0);
-    budget::begin();
-    assert!(finer_rest(&point, &point).is_none());
-    assert_eq!(budget::count(), 0);
+    let census = crate::csg::CsgCensus::new();
+    census.with_scope(|| {
+        budget::begin();
+        assert!(finer_rest(&point, &point).is_none());
+        assert_eq!(budget::count(), 0);
+    });
+    assert!(census.take().is_empty());
 }

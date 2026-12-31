@@ -35,6 +35,13 @@ export class CesiumViewerLifetime {
     return () => { this.retireListeners.delete(listener); };
   }
 
+  /** What the open sources need of the globe: when to stop, and how to have a finished download drawn. */
+  host(): { signal: AbortSignal; requestRender: () => void } {
+    const abort = new AbortController();
+    this.onRetire(() => abort.abort());
+    return { signal: abort.signal, requestRender: () => { if (!this.retired) this.viewer.scene.requestRender(); } };
+  }
+
   /** Idempotent: a source switch and unmount can retire the same viewer. */
   retire(): void {
     if (this.retired) return;

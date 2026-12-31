@@ -221,6 +221,16 @@ impl ClippingProcessor {
         }
         match cut {
             Some((result, closed)) => {
+                let (result, closed) = if result.triangle_count() < 4
+                    && live.len() <= MAX_CUTTERS_PER_ARRANGEMENT
+                {
+                    match self.finer_rest_many(host_mesh, &live, OPENING) {
+                        Some(rest) => (rest, None),
+                        None => (result, closed),
+                    }
+                } else {
+                    (result, closed)
+                };
                 self.record_final_tear(&result, closed);
                 GroupCut::Cut(result)
             }

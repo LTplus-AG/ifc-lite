@@ -201,7 +201,7 @@ fn tracked_weld_judges_a_merge_against_the_neighbour_the_closing_merge_leaves_it
 fn a_crossing_beside_a_corner_is_merged_onto_the_corner_15450() {
     let p = |x: f32, y: f32| nalgebra::Point2::new(f64::from(x), f64::from(y));
     let (crossing, corner) = (p(7.992_195, 0.249_756_1), p(7.992_187_5, 0.25));
-    let mut ring = vec![p(0.0, 0.0), p(8.0, 0.0), crossing, corner, p(0.0, 0.25)];
+    let mut ring = [p(0.0, 0.0), p(8.0, 0.0), crossing, corner, p(0.0, 0.25)];
     for direction in ["along", "against"] {
         for start in 0..ring.len() {
             let raw = ring.iter().map(|p| [p.x, p.y]).collect();

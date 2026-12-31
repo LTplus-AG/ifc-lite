@@ -168,7 +168,7 @@ fn merge_encodes_raw_control_bytes_in_header_fields_as_directives() {
     );
     assert_eq!(
         file_name_line,
-        "FILE_NAME('','',(''),(''),'app\\X2\\0007\\X0\\bell\\X2\\000B\\X0\\vt','ifc-lite-export','');"
+        "FILE_NAME('','1970-01-01T00:00:00',(''),(''),'app\\X2\\0007\\X0\\bell\\X2\\000B\\X0\\vt','ifc-lite-export','');"
     );
 }
 
@@ -226,7 +226,7 @@ fn header_fields_round_trip_apostrophe_and_backslash_per_spec() {
     let (step, _stats) = export_merged_with_stats(&[&a], &opts);
 
     // Pull the quoted application field out of
-    // FILE_NAME('','',(''),(''),'<app>','ifc-lite-export','');
+    // FILE_NAME('','1970-01-01T00:00:00',(''),(''),'<app>','ifc-lite-export','');
     let line = step
         .lines()
         .find(|l| l.starts_with("FILE_NAME("))

@@ -16,24 +16,20 @@ use crate::source_header::SourceHeader;
 use crate::step_text::quoted;
 use crate::StepOptions;
 
-/// Write one quoted, escaped list: `('a','b')`, or `()` for an empty one.
-///
-/// An empty list and an ABSENT list are different here, and the difference is
-/// the TypeScript twin's: `generateHeader`'s `toList(v, [''])` substitutes the
-/// `('')` fallback only when the field is `undefined`, so a source file that
-/// really carried `FILE_NAME(...,(),(),...)` round-trips as `()` rather than
-/// being back-filled with an empty author. Callers pass `None` for absent,
-/// which includes a source that wrote `$` there (#5470): `()` is not a valid
-/// `LIST [1:?]`, so reading `$` as an empty list wrote an invalid file.
+/// `FILE_NAME.time_stamp` when the time is not known. The field is not optional
+/// and an empty string is not a date and time; this crate has no clock to read
+/// (`SystemTime::now` is unavailable on `wasm32-unknown-unknown`). The epoch is
+/// what the TypeScript writers use for an unknown time as well.
+pub(crate) const UNKNOWN_TIME_STAMP: &str = "1970-01-01T00:00:00";
+
+/// Write one quoted, escaped list: `('a','b')`, or `('')` when the source has
+/// no list there or an empty one. The header's lists are `LIST [1:?]`, so `()`
+/// is not a valid value (#5470 is the same fault for a source that wrote `$`).
 fn quote_list(items: Option<&[String]>) -> String {
-    let items = match items {
-        None => return "('')".to_string(),
-        Some(items) => items,
-    };
-    if items.is_empty() {
-        return "()".to_string();
+    let inner: Vec<String> = items.unwrap_or_default().iter().map(|s| quoted(s)).collect();
+    if inner.is_empty() {
+        return "('')".to_string();
     }
-    let inner: Vec<String> = items.iter().map(|s| quoted(s)).collect();
     format!("({})", inner.join(","))
 }
 
@@ -56,7 +52,7 @@ fn quote_list(items: Option<&[String]>) -> String {
 /// deliberate difference is `time_stamp`: with no option the twin stamps *now*,
 /// which this half cannot do (`SystemTime::now` is not available on the
 /// `wasm32-unknown-unknown` target this exporter ships to), so it carries the
-/// source's stamp forward instead. Both halves agree whenever the caller states
+/// source's stamp forward instead, or [`UNKNOWN_TIME_STAMP`]. Both halves agree whenever the caller states
 /// a stamp, which is what the shared vectors pin.
 pub(crate) fn write_header<W: Write>(
     out: &mut W,
@@ -128,12 +124,11 @@ fn write_header_inner<W: Write>(
         .unwrap_or("2;1");
 
     let filename = opts.filename.as_deref().unwrap_or("export.ifc");
-    // No option and no source stamp leaves the field empty, as before. An empty
-    // `time_stamp` is not valid Part 21, but inventing one would be a claim
-    // about when a file nobody stamped was created.
-    let time_stamp =
-        opts.time_stamp.clone().or_else(|| source.and_then(|s| s.time_stamp.clone()));
-    let time_stamp = time_stamp.as_deref().unwrap_or("");
+    let time_stamp = opts
+        .time_stamp
+        .as_deref()
+        .or_else(|| source.and_then(|s| s.time_stamp.as_deref()).filter(|s| !s.trim().is_empty()))
+        .unwrap_or(UNKNOWN_TIME_STAMP);
 
     let author: Option<Vec<String>> = match &opts.author {
         Some(a) => Some(vec![a.clone()]),

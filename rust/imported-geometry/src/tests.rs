@@ -155,4 +155,24 @@ fn crease_normals_split_sharp_box_edges_and_keep_smooth_cylinder_walls() {
     }
     let cyl = crate::math::mesh(&RawMesh { points: pts, face_vertex_indices: idx, face_vertex_counts: None, normals: None }, &[]).unwrap();
     assert_eq!(cyl.positions.len(), segs * 2 * 3, "smooth 32-segment cylinder wall should not split vertices");
+
+    // Large coplanar n-gon fan (5,000 corners): must collapse coplanar incident triangles
+    // in O(k) without quadratic rescanning or vertex duplication.
+    let fan_n = 5_000usize;
+    let fan_pts: Vec<Vec<f64>> = (0..fan_n)
+        .map(|i| {
+            let a = (i as f64) * std::f64::consts::TAU / (fan_n as f64);
+            vec![a.cos(), a.sin(), 0.]
+        })
+        .collect();
+    let fan_idx: Vec<f64> = (0..fan_n).map(|i| i as f64).collect();
+    let fan = crate::math::mesh(
+        &RawMesh { points: fan_pts, face_vertex_indices: fan_idx, face_vertex_counts: Some(vec![fan_n as f64]), normals: None },
+        &[],
+    ).unwrap();
+    assert_eq!(fan.positions.len(), fan_n * 3);
+    assert_eq!(fan.indices.len(), (fan_n - 2) * 3);
+    for n in fan.normals.chunks_exact(3) {
+        assert!((n[1] - 1.0).abs() < 1e-5, "planar Z-up fan must have +Y normal in Y-up, got {n:?}");
+    }
 }

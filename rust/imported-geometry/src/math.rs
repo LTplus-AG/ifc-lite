@@ -83,20 +83,50 @@ fn split_crease_normals(positions: &[f32], indices: &[u32]) -> (Vec<f32>, Vec<f3
     let mut out_idx = Vec::with_capacity(indices.len());
     let mut emitted: Vec<Vec<([f32; 3], u32)>> = vec![Vec::new(); num_verts];
 
+    // Collapse coplanar incident triangles per vertex into unique normal buckets so
+    // high-valence fan vertices (e.g. large planar n-gons) run in O(k) rather than O(k^2).
+    let mut buckets: Vec<Vec<([f64; 3], [f64; 3])>> = Vec::with_capacity(num_verts);
+    for inc in &adj {
+        if inc.len() <= 8 {
+            buckets.push(inc.iter().map(|&u| (unit_n[u], face_n[u])).collect());
+        } else {
+            let mut map: std::collections::HashMap<[i32; 3], usize> = std::collections::HashMap::new();
+            let mut grouped: Vec<([f64; 3], [f64; 3])> = Vec::new();
+            for &u in inc {
+                let uu = unit_n[u];
+                let fu = face_n[u];
+                let key = [(uu[0] * 10_000.0).round() as i32, (uu[1] * 10_000.0).round() as i32, (uu[2] * 10_000.0).round() as i32];
+                if let Some(&bi) = map.get(&key) {
+                    grouped[bi].1[0] += fu[0];
+                    grouped[bi].1[1] += fu[1];
+                    grouped[bi].1[2] += fu[2];
+                } else {
+                    map.insert(key, grouped.len());
+                    grouped.push((uu, fu));
+                }
+            }
+            buckets.push(grouped);
+        }
+    }
+
     for (t, tri) in indices.chunks_exact(3).enumerate() {
         let ut = unit_n[t];
+        let ft = face_n[t];
         for &v_u32 in tri {
             let v = v_u32 as usize;
             let mut sum = [0.0_f64; 3];
-            for &u in &adj[v] {
-                let uu = unit_n[u];
+            let mut matched_self = false;
+            for &(uu, fu) in &buckets[v] {
                 let dot = ut[0] * uu[0] + ut[1] * uu[1] + ut[2] * uu[2];
-                if u == t || dot >= CREASE_COS {
-                    let fu = face_n[u];
+                if dot >= CREASE_COS {
                     sum[0] += fu[0];
                     sum[1] += fu[1];
                     sum[2] += fu[2];
+                    matched_self = true;
                 }
+            }
+            if !matched_self {
+                sum = ft;
             }
             let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
             let sn = if len > 0.0 {

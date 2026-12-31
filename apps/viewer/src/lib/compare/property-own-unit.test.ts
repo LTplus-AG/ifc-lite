@@ -65,6 +65,11 @@ describe('compare reads a property in its own unit', () => {
     assert.deepEqual(await compare(load(temperature('20.'), C), load(temperature('20.'))), { changed: true, rows: ['Size: 20 °C -> 20 K'] });
   });
 
+  it('and a plain number that becomes a length is a change, shown with the unit', async () => {
+    assert.deepEqual(await compare(load('IFCREAL(2.)'), load(length('2.'))), { changed: true, rows: ['Size: 2 -> 2 m'] });
+    assert.deepEqual(await compare(load(length('2.')), load('IFCREAL(2.)')), { changed: true, rows: ['Size: 2 m -> 2'] });
+  });
+
   it('and a change in one unit is shown as the file has it', async () => {
     assert.deepEqual(await compare(load(length('2500.'), MM), load(length('3000.'), MM)), { changed: true, rows: ['Size: 2500 -> 3000'] });
   });

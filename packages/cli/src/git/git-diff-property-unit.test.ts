@@ -50,3 +50,8 @@ it('lists a changed value as the file has it, with the units where they differ',
   expect(await changes([temperature('20.'), '#33'], [temperature('20.'), '#34'])).toEqual([{ kind: 'changed', before: '20 °C', after: '20 K' }]);
   expect(await changes([length('2500.'), '#32'], [length('3000.'), '#32'])).toEqual([{ kind: 'changed', before: '2500', after: '3000' }]);
 });
+
+it('shows the unit when a plain number becomes a length, and the other way round', async () => {
+  expect(await changes(['IFCREAL(2.)', '$'], [length('2.'), '$'])).toEqual([{ kind: 'changed', before: '2', after: '2 m' }]);
+  expect(await changes([length('2.'), '$'], ['IFCREAL(2.)', '$'])).toEqual([{ kind: 'changed', before: '2 m', after: '2' }]);
+});

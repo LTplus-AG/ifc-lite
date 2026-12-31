@@ -1,0 +1,13 @@
+diff --git b/apps/viewer/src/lib/site-context/terrain-trees.ts a/apps/viewer/src/lib/site-context/terrain-trees.ts
+index 96bb504a57b..7c0e4a7c7a8 100644
+--- b/apps/viewer/src/lib/site-context/terrain-trees.ts
++++ a/apps/viewer/src/lib/site-context/terrain-trees.ts
+@@ -71,7 +71,7 @@ async function sampleTrees(trees: Tree[], meshes: readonly DrapeMesh[], pause: (
+           if (work % PAUSE_EVERY === 0) await pause();
+           const x = tree.x - ax, z = tree.z - az;
+           const u = (x * ez - z * ex) / area, v = (dx * z - dz * x) / area;
+-          if (u < 0 || v < 0 || u + v > 1) continue;
++          if (u < -EDGE_EPSILON || v < -EDGE_EPSILON || u + v > 1 + EDGE_EPSILON) continue;
+           const y = oy + (1 - u - v) * p[a + 1] + u * p[b + 1] + v * p[c + 1];
+           if (!Number.isFinite(y) || tree.height === null) continue;
+           // At a shared edge allow a millimetre of numerical noise. Never average two surfaces.

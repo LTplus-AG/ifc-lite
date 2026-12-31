@@ -1,0 +1,12 @@
+diff --git b/apps/viewer/src/hooks/useTerrainRoads.ts a/apps/viewer/src/hooks/useTerrainRoads.ts
+index e27a863cf2e..816638747b0 100644
+--- b/apps/viewer/src/hooks/useTerrainRoads.ts
++++ a/apps/viewer/src/hooks/useTerrainRoads.ts
+@@ -202,6 +202,7 @@ class TerrainRoadsOverlay {
+       const { layTreesOnTerrain } = await import('@/lib/site-context/terrain-trees');
+       const { counts, ...lines } = await layTreesOnTerrain(trees, plan.bounds, terrain, projection);
+       if (signal.aborted) return;
++      this.trees = { terrainId, lines };
+       this.draw();
+       setSiteTerrainTrees({ ...source, counts });
+     } catch (error) {

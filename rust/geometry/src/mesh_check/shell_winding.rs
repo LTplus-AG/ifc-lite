@@ -9,7 +9,6 @@ use super::ledger::Key3;
 use super::shell_contact::{boxes_overlap, shells_disjoint, MAX_WINDING_WORK};
 use crate::kernel::signed_volume::tetra_volume6;
 use crate::mesh::Mesh;
-use crate::mesh_orient::nesting::winding;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
@@ -295,4 +294,26 @@ fn uf_find(parent: &mut [u32], mut x: u32) -> u32 {
         x = p;
     }
     x
+}
+
+/// Winding number of the closed shell `tris` about `p`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn winding(tris: &[usize], tri: &dyn Fn(usize) -> [[f64; 3]; 3], p: [f64; 3]) -> f64 {
+    let sub = |a: [f64; 3]| [a[0] - p[0], a[1] - p[1], a[2] - p[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let norm = |a: [f64; 3]| dot(a, a).sqrt();
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let total: f64 = tris
+        .iter()
+        .map(|&t| {
+            let [a, b, c] = tri(t).map(sub);
+            let (la, lb, lc) = (norm(a), norm(b), norm(c));
+            let denom = la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb;
+            // Van Oosterom-Strackee solid angle of the triangle seen from `p`.
+            2.0 * dot(a, cross(b, c)).atan2(denom)
+        })
+        .sum();
+    total / (4.0 * std::f64::consts::PI)
 }

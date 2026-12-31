@@ -224,8 +224,12 @@ fn exhausted_element_budget_does_not_turn_a_group_into_a_proven_miss_6516() {
     let _ = cut(host, vec![vertical_box(0.6, 0.6, 0.8, 0.8),
         vertical_box(0.85, 0.3, 0.95, 0.4), actual]);
     let counts = crate::opening_perf_trace::take();
-    assert_eq!(counts.group_rejections[2], 1, "group must report the trip");
-    assert_eq!(counts.single_subtract_calls, 3, "a tripped group retains every member's fallback");
+    // #15812: a spent element starts no speculative group. Every member
+    // still gets its own guarded single cut, and none counts as a miss.
+    assert_eq!(counts.group_subtract_calls, 0, "a spent element must not attempt the group");
+    assert_eq!(counts.group_rejections, [0; 7], "an unattempted group is not a rejection");
+    assert_eq!(counts.batch_conforming_misses, 0, "an unattempted group is not a proven miss");
+    assert_eq!(counts.single_subtract_calls, 3, "every member keeps its own fallback");
     assert!(budget::tripped(), "later begin calls must not reset the element budget");
 }
 

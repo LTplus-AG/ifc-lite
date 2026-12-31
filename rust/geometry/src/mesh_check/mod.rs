@@ -50,6 +50,7 @@ mod area;
 mod shell_contact;
 mod shell_winding;
 mod closure;
+mod connected;
 mod hairline;
 mod ledger;
 mod shape;
@@ -71,9 +72,8 @@ pub use closure::{closed_or_hairline, EdgeMultiplicityDefects};
 // Called there and by the opt-in manifold gate.
 #[cfg_attr(not(any(test, feature = "csg_manifold_gate", feature = "test-support")), allow(unused_imports))]
 pub use closure::edge_multiplicity_defects;
-pub(crate) use area::{cut_measures, surface_area, triangle_balance, CutMeasures};
-pub(crate) use shell_winding::has_conflicting_shell_winding;
-pub(crate) use volume::referenced_bounds;
+pub(crate) use area::surface_area;
+pub(crate) use connected::edge_connected;
 pub(crate) use hairline::MAX_UNMATCHED;
 pub(crate) use ledger::{bits_zero_folded, NumberedEdgeLedger};
 pub use ledger::{Degenerate, EdgeLedger, Key3, VertexKey};
@@ -81,3 +81,7 @@ pub use shape::triangle_shape;
 #[cfg(feature = "test-support")]
 pub use shape::TriangleShape;
 pub use volume::{signed_volume, signed_volume_about, volume_reference};
+// The opening-volume check (#14997).
+pub(crate) use area::{cut_measures, triangle_balance, CutMeasures};
+pub(crate) use shell_winding::{has_conflicting_shell_winding, winding};
+pub(crate) use volume::referenced_bounds;

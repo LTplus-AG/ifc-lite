@@ -7,7 +7,9 @@
 //!
 //! - A, whole-host strategies on the host as it arrived, first acceptance
 //!   wins (`strategy::HOST_STAGES`). VerticalRecess sees the original host.
-//!   Retries and residuals start at Partition, then ParamRect, Bool2d and Prism.
+//!   Retries start at Partition, then ParamRect, Bool2d, Idle, Sealed and
+//!   Prism. A residual a strategy leaves runs Partition then Prism on its
+//!   result.
 //! - The origin/frame step: the host's world bounds are captured and host and
 //!   cutters are moved into one origin-0 frame.
 //! - B, frame-local: WallLocalFrame (with its snapped retry), the facet weld,

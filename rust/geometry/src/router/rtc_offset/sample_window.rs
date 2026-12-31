@@ -30,7 +30,7 @@ impl GeometryRouter {
     /// candidate entity IDs (up to `MAX_SAMPLES = 50` usable samples), returning
     /// `(anchor, usable_sample_count)`.
     ///
-    /// Applies the same [`is_geometry_job`] filter as [`file_geometry_spans`] so
+    /// Applies the same [`is_geometry_job`] filter as [`Self::file_geometry_spans`] so
     /// non-geometry records (e.g., representationless `IfcSite`) cannot skew the
     /// sample window, while preserving `SparseIndex` miss recording whenever a
     /// candidate ID is not yet installed in `decoder`.
@@ -65,7 +65,7 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
         self.sample_rtc_offset_from_spans(
-            file_geometry_spans(content).map(|(_id, start, end)| (start, end)),
+            Self::file_geometry_spans(content).map(|(_id, start, end)| (start, end)),
             decoder,
         )
     }
@@ -105,7 +105,7 @@ impl GeometryRouter {
     /// back to (0,0,0) and the browser rendered f32 vertex jitter that the
     /// server never saw).
     ///
-    /// The spans are [`file_geometry_spans`] — every geometry-bearing entity of
+    /// The spans are [`Self::file_geometry_spans`] — every geometry-bearing entity of
     /// `content`, in file order, sampled lazily to the sampler's usable-sample
     /// cap. They are deliberately NOT a job list the caller passes in: a job
     /// list is a SCHEDULE, and every pipeline schedules differently, so a
@@ -151,8 +151,9 @@ impl GeometryRouter {
     /// element is not read and uses no sample.
     ///
     /// Has no placement-bounds fallback: raw points name no project, so the
-    /// caller decides whether one scale holds for all of them. The browser
-    /// pre-pass does not call this. It still samples in project 1's units.
+    /// caller decides whether one scale holds for all of them. The native
+    /// pipeline, the browser pre-passes and the overlays all come here through
+    /// `UnitRouters` in `ifc_lite_processing`.
     #[doc(hidden)]
     #[inline(never)]
     pub fn detect_rtc_offset_by_project<'r>(
@@ -172,17 +173,18 @@ impl GeometryRouter {
         (!translations.is_empty())
             .then(|| RtcVerdict::of_anchor(Self::rtc_offset_from_translations(&translations)))
     }
-}
 
-/// The `(id, start, end)` span of every entity the mesh pre-passes schedule,
-/// in file order: the canonical `geometry_flags_by_name` check, plus (#1910) a
-/// spatial container it blocks by name (`IfcBuilding` et al.) whose instance
-/// carries a non-null Representation, mirroring the entity-job scans in
-/// `rust/processing/src/processor/mod.rs` and
-/// `rust/wasm-bindings/src/api/gpu_meshes/prepass.rs`.
-fn file_geometry_spans(content: &[u8]) -> impl Iterator<Item = (u32, usize, usize)> + '_ {
-    let mut scanner = ifc_lite_core::EntityScanner::new(content);
-    std::iter::from_fn(move || scanner.next_entity()).filter_map(move |(id, type_name, start, end)| {
-        is_geometry_job(type_name, &content[start..end]).then_some((id, start, end))
-    })
+    /// The `(id, start, end)` span of every entity the mesh pre-passes schedule,
+    /// in file order: the canonical `geometry_flags_by_name` check, plus (#1910) a
+    /// spatial container it blocks by name (`IfcBuilding` et al.) whose instance
+    /// carries a non-null Representation, mirroring the entity-job scans in
+    /// `rust/processing/src/processor/mod.rs` and
+    /// `rust/wasm-bindings/src/api/gpu_meshes/prepass.rs`.
+    #[doc(hidden)]
+    pub fn file_geometry_spans(content: &[u8]) -> impl Iterator<Item = (u32, usize, usize)> + '_ {
+        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        std::iter::from_fn(move || scanner.next_entity()).filter_map(move |(id, type_name, start, end)| {
+            is_geometry_job(type_name, &content[start..end]).then_some((id, start, end))
+        })
+    }
 }

@@ -141,6 +141,7 @@ pub(super) fn cap_xor(pf: &PrismFrame, j: usize, q: V2) -> bool {
 /// Oriented-box overlap via the separating-axis theorem (15 axes), with a
 /// positive `margin` treating near-contact as overlap. Boxes given as
 /// (orthonormal axes, per-axis projection interval).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn obb_overlaps(a: &([V3; 3], V3, V3), b: &([V3; 3], V3, V3), margin: f64) -> bool {
     let centre = |x: &([V3; 3], V3, V3)| -> V3 {
         let mid = [

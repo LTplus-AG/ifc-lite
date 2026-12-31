@@ -7,6 +7,8 @@
 use super::mesh_point;
 use super::NORMALIZE_EPSILON;
 use crate::kernel::arrangement::exact_ray_hits_tri;
+use crate::kernel::predicates::orient3d_explicit;
+use crate::kernel::Sign;
 use crate::math::aabb::Aabb3f32;
 use crate::math::v3::{self, V3};
 use crate::{Mesh, Point3, Vector3};
@@ -120,6 +122,13 @@ impl ParityRay {
             }
         }
         self.crosses_exactly(t)
+    }
+
+    /// Whether the ray passes `t`, a triangle it [`Self::crosses`], from behind: out of the
+    /// solid `t` bounds. The start is then off the plane of `t`, and its exact side holds
+    /// also at an edge and on a sliver, where the rounded normal need not.
+    fn leaves_through(&self, t: &[V3; 3]) -> bool {
+        orient3d_explicit(t[0], t[1], t[2], self.origin) == Sign::Positive
     }
 
     #[cold]
@@ -237,9 +246,8 @@ pub(in crate::router::voids) fn point_inside_mesh_agreed(
     (a == b).then_some(a)
 }
 
-/// Whether both rays read `point` as outside: the same answer as
-/// `point_inside_mesh_agreed(..) == Some(false)`, but the second ray is cast
-/// only when the first says outside, so an interior probe costs one ray.
+/// Whether both rays read `point` as outside: the same answer as `point_inside_mesh_agreed(..) == Some(false)`,
+/// but the second ray is cast only when the first says outside, so an interior probe costs one ray.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn point_outside_mesh_agreed(mesh: &Mesh, point: Point3<f64>) -> bool {
     !parity_along(mesh, point, PARITY_DIR_A) && !parity_along(mesh, point, PARITY_DIR_B)
@@ -255,22 +263,35 @@ const PARITY_DIR_A: Vector3<f64> =
 /// Shares no plane with [`PARITY_DIR_A`] and no axis with those same facets.
 const PARITY_DIR_B: Vector3<f64> = Vector3::new(-0.412_889_7, 0.734_115_3, -0.538_662_1);
 
+/// Which way the shell around `point` is wound: `1` when its faces point away
+/// from the point, `-1` when they point at it. `None` when `mesh` does not
+/// enclose the point in exactly one layer, or when two independent rays
+/// disagree (see [`point_inside_mesh_agreed`], which this implies).
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+pub(in crate::router::voids) fn enclosing_winding_agreed(mesh: &Mesh, point: Point3<f64>) -> Option<i32> {
+    let winding = ray_counts(mesh, point, PARITY_DIR_A, true).1;
+    (winding.abs() == 1 && ray_counts(mesh, point, PARITY_DIR_B, true).1 == winding).then_some(winding)
+}
+
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
+    ray_counts(mesh, point, dir, false).0 % 2 == 1
+}
+
+/// Shared ray walk for crossing parity and signed shell winding.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn ray_counts(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>, want_winding: bool) -> (usize, i32) {
     let ray = ParityRay::new(point.into(), dir.into(), 1e-9);
-    let mut crossings = 0usize;
+    let (mut count, mut winding) = (0usize, 0i32);
     for tri in mesh.indices.chunks_exact(3) {
-        let (Some(a), Some(b), Some(c)) = (
-            mesh_point(mesh, tri[0]),
-            mesh_point(mesh, tri[1]),
-            mesh_point(mesh, tri[2]),
-        ) else {
-            continue;
-        };
-        let tri = [a.into(), b.into(), c.into()];
-        crossings += usize::from(ray.crosses(&tri));
+        let (Some(a), Some(b), Some(c)) = (mesh_point(mesh, tri[0]), mesh_point(mesh, tri[1]), mesh_point(mesh, tri[2])) else { continue };
+        let t = [V3::from(a), V3::from(b), V3::from(c)];
+        if ray.crosses(&t) {
+            count += 1;
+            if want_winding { winding += if ray.leaves_through(&t) { 1 } else { -1 }; }
+        }
     }
-    crossings % 2 == 1
+    (count, winding)
 }
 
 /// Forward-ray crossing parity: `true` when `point` lies inside the closed
@@ -371,26 +392,9 @@ pub(in crate::router::voids) fn mesh_vertex_centroid(mesh: &Mesh) -> Option<Poin
 mod tests;
 
 #[cfg(test)]
-mod two_ray_tests {
-    use super::*;
+#[path = "parity_two_ray_tests.rs"]
+mod two_ray_tests;
 
-    /// Two rays must agree before a point is outside. The unit box has no +x
-    /// face: the first ray leaves through the gap and misreads the point
-    /// inside, the second one meets the bottom face. No ray comes near an edge,
-    /// so this does not depend on how a hit there counts.
-    #[test]
-    fn a_point_is_outside_only_when_both_rays_say_so() {
-        let mut torn = Mesh::new();
-        for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-            torn.positions.extend_from_slice(&[x, y, 0.0, x, y, 1.0]);
-        }
-        // Even vertices are the bottom corners, each followed by its top one.
-        for [a, b, c, d] in [[0, 6, 4, 2], [1, 3, 5, 7], [0, 2, 3, 1], [4, 6, 7, 5], [0, 1, 7, 6]] {
-            torn.indices.extend_from_slice(&[a, b, c, a, c, d]);
-        }
-        let inside = Point3::new(0.5, 0.2, 0.2);
-        assert!(!point_inside_mesh(&torn, inside), "premise: the first ray misreads the point");
-        assert!(!point_outside_mesh_agreed(&torn, inside), "the second ray disagrees");
-        assert!(point_outside_mesh_agreed(&torn, Point3::new(2.0, 2.0, 2.0)), "both rays agree");
-    }
-}
+#[cfg(test)]
+#[path = "parity_winding_tests.rs"]
+mod winding_tests;

@@ -85,6 +85,16 @@ test('the credit of the Austrian terrain links to its official page and to its l
     [attribution[0].termsUrl, 'https://creativecommons.org/licenses/by/4.0/', attribution[1].termsUrl, 'https://creativecommons.org/licenses/by/4.0/']);
 });
 
+test('the credit of the New York City buildings links to the public policies of NYC Open Data', () => {
+  const text = 'City of New York, Office of Technology and Innovation · Building Footprints (NYC Open Data) · 5zhs-2jue · 2026-12-30';
+  const id = showImagery({ ...IMAGE_CREDIT, text });
+  const root = render(<><ViewportHud /><SiteContextAttribution /></>);
+  const credit = root.querySelector('[data-testid="site-context-attribution"]');
+  assert.equal(credit?.textContent, text);
+  assert.deepEqual([...credit?.querySelectorAll('a') ?? []].map(link => link.getAttribute('href')), ['https://cityofnewyork.github.io/opendatatsm/publicpolicies.html']);
+  hideImagery(id);
+});
+
 test('buildings measured by lidar credit the Environment Agency, its official record and its licence', () => {
   const licence = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';
   const text = '© Environment Agency copyright and/or database right 2022. All rights reserved. Lidar surface model (first return), surveyed 2016 to 2022';

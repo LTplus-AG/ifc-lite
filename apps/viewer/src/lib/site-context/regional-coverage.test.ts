@@ -71,6 +71,9 @@ test('regionalHeightCandidates lists regional datums first, then EPSG:3855', () 
   assert.deepEqual(regionalHeightCandidates(around(4.8922, 52.3731), 'EPSG:28992'), ['EPSG:5709', 'EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates(around(-0.1246, 51.5007), 'EPSG:27700'), ['EPSG:5701', 'EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates([-73.9872, 40.747, -73.9836, 40.75], 'EPSG:32618'), ['EPSG:5703', 'EPSG:3855']);
+  // 40.7499 - 40.747 is 0.002899999999996794 in binary, yet the box is 29 steps high and allowed; 28 are too few.
+  assert.deepEqual(regionalHeightCandidates([-73.9872, 40.747, -73.9836, 40.7499], 'EPSG:32618'), ['EPSG:5703', 'EPSG:3855'], 'smallest height');
+  assert.deepEqual(regionalHeightCandidates([-73.9872, 40.747, -73.9836, 40.7498], 'EPSG:32618'), ['EPSG:3855'], 'too small');
   assert.deepEqual(regionalHeightCandidates([-74.048, 40.717, -74.0444, 40.72], 'EPSG:32618'), ['EPSG:3855'], 'Jersey City');
   assert.deepEqual(regionalHeightCandidates(around(139.6917, 35.6895), 'EPSG:32654'), ['EPSG:3855']);
 });

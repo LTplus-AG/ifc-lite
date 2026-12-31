@@ -26,7 +26,7 @@ function query([w, s, e, n]: RequestBox): string {
 }
 
 async function readBody(response: Response): Promise<Uint8Array<ArrayBuffer>> {
-  if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json'
+  if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
     || Number(response.headers.get('Content-Length')) > MAX_BYTES || !response.body) {
     await response.body?.cancel();
     throw new Error('NYC building response unavailable');

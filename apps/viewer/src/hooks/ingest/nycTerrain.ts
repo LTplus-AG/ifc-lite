@@ -23,7 +23,7 @@ async function read(path: 'query' | 'exportImage', params: URLSearchParams, sign
         signal: init.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
       });
       const mime = path === 'query' ? 'application/json' : 'image/tiff';
-      if (response.status !== 200 || !response.body || response.headers.get('Content-Type')?.split(';')[0].trim() !== mime) {
+      if (response.status !== 200 || !response.body || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mime) {
         await response.body?.cancel();
         throw new Error('USGS did not return the requested data.');
       }

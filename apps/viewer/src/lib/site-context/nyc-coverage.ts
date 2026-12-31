@@ -53,8 +53,10 @@ export function nycCovers(bounds: RequestBox): boolean {
   // A file can also supply a descriptor. Only send boxes with the viewer's
   // geographic precision and at least its minimum area to the city.
   if (bounds.some(value => value !== Number(value.toFixed(4)))) return false;
-  if (!(west >= -74.26 && east <= -73.7 && south >= 40.47 && north <= 40.92
-    && east - west >= 0.003 && north - south >= 0.0029 && east - west <= 0.015 && north - south <= 0.012)) return false;
+  if (!(west >= -74.26 && east <= -73.7 && south >= 40.47 && north <= 40.92)) return false;
+  // Whole steps of 0.0001 degrees: subtracting the degrees themselves gives 0.00289999… for 0.0029.
+  const [width, height] = [Math.round((east - west) * 10_000), Math.round((north - south) * 10_000)];
+  if (width < 30 || height < 29 || width > 150 || height > 120) return false;
 
   // Crossings to the east of the SW corner determine containment. Reject any
   // boundary segment entering the box, even between four interior corners.

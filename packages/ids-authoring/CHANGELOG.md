@@ -1,5 +1,12 @@
 # @ifc-lite/ids-authoring
 
+## 0.4.9
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/ids@5.1.3
+
 ## 0.4.8
 
 ### Patch Changes

@@ -82,6 +82,12 @@ describe.skipIf(!RATTLE_BIN_DIR)('live certification', { timeout: 60_000 }, () =
     expect(receipt.coverage.notEvaluated.length).toBeGreaterThan(0);
   });
 
+  it('does not pass a file whose rules partly gave no answer, and says how many', async () => {
+    const { receipt } = await certify(readFileSync(root('rust/processing/tests/fixtures/issue_14108_indexed_grid.ifc')));
+    expect(receipt).toMatchObject({ verdict: 'incomplete', findingsTotal: 0, coverage: { whereUnknown: 3 } });
+    expect(receipt.coverage.notEvaluated).toEqual([expect.stringContaining('UNKNOWN result: 3')]);
+  });
+
   it('does not pass a file with a malformed string, which the full report does not name', async () => {
     const withName = (name: string) => Buffer.from(sample('clean-ifc4').toString('latin1').replace(/ENDSEC;\s*END-ISO/, `#9000=IFCMATERIAL('${name}',$,$);\n$&`), 'latin1');
     for (const name of ['a\\b', '\\X\\e9', '\\X2\\00E9', '\\Q\\', '\xe9']) {

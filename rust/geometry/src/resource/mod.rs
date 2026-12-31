@@ -170,7 +170,8 @@ fn current_terminal() -> Option<ProgramStop> {
 /// Poll live stop state without constructing an aggregate result for a live
 /// source-only authority. Presence and the source's atomic stop are read afresh.
 /// A raised request token counts; `check_stopped` then reports it as `Cancelled`.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn is_stopped() -> bool {
     if cancellation_requested() {
         return true;

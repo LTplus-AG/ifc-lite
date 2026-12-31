@@ -8,6 +8,16 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Compact integer widths for internal geometry and prepass sort keys (#13918)
+
+**Shipped: compact internal sorting keys to fixed integer widths across CDT spokes, retriangulation constraints, prepass wire/styled tables, and global GPU mesh key plans.**
+Wide and tuple-keyed internal sorts across `rust/geometry`, `rust/processing`, and `rust/wasm-bindings` monomorphized redundant sort instantiations into the capped single-thread core engine WASM binary. Compacting those internal keys into fixed integer widths removed duplicated sort code across both raw and Brotli core WASM payloads while keeping JS glue, TypeScript declarations, and inline snippets identical. Matched base-vs-branch native and WASM verification established identical mesh/vertex/triangle counts, fingerprints, and CSG diagnostics across small architectural, CSG-heavy, and large models (including Holter), identical arm64 and wasm32 determinism snapshots, unchanged native allocator peaks and WASM peak pages under high-volume prepass stress tests, and overlapping shared-VM timing ranges with no speed claim.
+
+Lessons:
+
+- **Narrow internal sort keys to fixed integer widths before touching hot algorithms.** Consolidating key widths cuts core WASM codegen substantially without altering sort stability, float ordering, or runtime memory peaks.
+- **Pair size measurements with wire-equality and high-volume memory harnesses on the exact retained WASM artifact.** Checking zero-skip paired WASM contract tests and peak allocator/page counts (`D4`) alongside interleaved multi-model probes catches silent build-artifact drift and memory regressions early.
+
 ## Core WASM non-sort size trim (`perf/wasm-size-trim-non-sort`)
 
 **Pending measurement (bit-identical refactor, disjoint from sort compaction).**
@@ -44,6 +54,16 @@ API surfaces, or native hot-loop codegen:
   `#[inline]`), moves `set_js_prop` and `js_serialize` field setters out of
   line, and converts order-independent internal `std::collections::HashMap`/
   `HashSet` instances to `FxHashMap`/`FxHashSet`.
+
+## Shared wasm32 stable sort for rare geometry and bindings sorts (#13918)
+
+**Shipped: route rare and short-list sorts through one shared `wasm32` index sort (`rust/geometry/src/shared_sort.rs`).**
+Seventeen rarely executed or short-list sort sites across `rust/geometry` and `rust/wasm-bindings` previously monomorphized separate copies of `core::slice::sort` into the capped single-thread engine WASM and extras bundles. Wrapping the existing `compact_sort_by` index sort on `wasm32` while keeping standard `slice::sort_by` / `slice::sort_unstable` on native removed sixteen compiled sort copies (fifteen stable and one plain-integer unstable copy), shrank both the capped engine and extras WASM bundles substantially, and kept native fingerprints, four-route WASM outputs, and cross-platform determinism pins bit-identical with noise-level timing on standard fixtures (very large single faces remained unmeasured after a synthetic stress timeout). `kernel/broadphase.rs` (`build_node`), `core/columnar_index.rs` (`from_hashmap_consuming`), and budget-charging `kernel/arrangement/mixed.rs` intentionally stayed on standard `slice::sort`, with `mixed.rs` shrinking only its per-call comparison helper.
+
+Lessons:
+
+- **Profile the capped `--profile wasm-core --no-default-features --features core,console_error_panic_hook` artifact, not an all-features unstripped binary.** Unstripped all-features dumps include `ifc_lite_export` and other crates absent from the capped engine, overstating available sort savings by several times.
+- **Reuse an existing `wasm32` sort helper and leave hot or side-effecting comparators on standard `slice::sort`.** Preserving stability, exact float comparators (`total_cmp` vs `cmp_f64_nan_last`), and comparison-count semantics in budget-charging paths keeps outputs byte-identical without adding a second sort implementation.
 
 ## Large-pack IDS linting (`perf/ids-lint-large-packs`)
 

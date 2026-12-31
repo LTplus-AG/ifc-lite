@@ -6,6 +6,10 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { decodeContextSnapshotGlb, encodeContextSnapshotGlb } from '@ifc-lite/site-context';
+import { registerLocale, setLocale } from '@/i18n';
+import de from '@/i18n/locales/de';
+import { resolve } from '@/i18n/registry';
+import { shownIssue } from '@/lib/site-context/shown-issue';
 import { inspectFootprintGroundState } from '@/lib/site-context/site-context-snapshot';
 import { decodeFootprintContext } from './footprintContextDecode';
 
@@ -126,6 +130,41 @@ test('incomplete, unbounded and unusable city responses fall back as a whole', a
     }), /worldwide/);
     assert.ok(response.bodyUsed || !response.body);
   }
+});
+
+test('worldwide footprints that stand in for the city say so in the language of the viewer', async t => {
+  const outline = tower.the_geom.coordinates[0][0].slice(0, 3).flatMap(([x, y]) => [x - bounds[0], y - bounds[1], 0]);
+  const snapshot = await decodeFootprintContext(bounds, crs, '', 'estimated', undefined, {
+    fetch: async () => new Response(null, { status: 503 }),
+    readTerrainGround: async () => { throw new Error('missing terrain'); },
+    readPublicFootprints: async () => ({
+      release: 'test', transport: { requests: 1, bytes: 1 },
+      model: {
+        version: '2.0', complete: true, diagnostics: [],
+        metadata: {
+          artifact_kind: 'context-footprint-intermediate-v1', horizontal_crs: 'OGC:CRS84', height_reference: 'unknown',
+          massing: 'disabled', trusted_placement: false, license: 'ODbL-1.0', attribution: '© OpenStreetMap contributors, Overture Maps Foundation',
+          terms_url: 'https://docs.overturemaps.org/attribution/',
+        },
+        features: [{
+          id: 'overture-1', object_type: 'Building', parents: [], children: [], attributes: {}, origin: [bounds[0], bounds[1], 0],
+          mesh: {
+            positions: outline, normals: [0, 0, 1, 0, 0, 1, 0, 0, 1], indices: [0, 1, 2],
+            parts: [{ name: 'GroundSurface', first_index: 0, index_count: 3, geometry_index: 0, surface_index: 0, boundary_path: [0], lod: '0', semantic: null }],
+          },
+        }],
+      },
+    }),
+  });
+  const { issues, attribution } = snapshot.layers[0];
+  assert.deepEqual([snapshot.sources[0].providerId, attribution.some(credit => /New York/.test(credit.text))], ['overture-maps', false]);
+  const notice = issues.find(issue => issue.code === 'nyc-buildings-fallback');
+  assert.ok(notice);
+  assert.match(notice.message, /New York City.*Overture Maps.*whole area/);
+  t.after(() => setLocale('en'));
+  registerLocale('de', de);
+  setLocale('de');
+  assert.match(shownIssue(notice, resolve), /^Die Gebäudedaten der Stadt New York konnten nicht verwendet werden/);
 });
 
 test('no city request for Flat 2D, New Jersey, or a box straddling the Hudson boundary', async () => {

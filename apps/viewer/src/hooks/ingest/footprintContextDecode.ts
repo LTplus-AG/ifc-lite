@@ -5,6 +5,7 @@
 import type { CrsEngine } from '@ifc-lite/geo';
 import { createContextCrsEngine } from '@/lib/geo/context-crs';
 import { NYC_CREDIT, nycCovers } from '@/lib/site-context/nyc-coverage';
+import { NYC_BUILDINGS_FALLBACK } from '@/lib/site-context/site-context-issue-codes';
 import { readNycFootprints } from './nycFootprints';
 import { validateFootprintRequest } from './footprintContextRequest';
 import {
@@ -230,6 +231,7 @@ export async function decodeFootprintContext(
   if (deps.signal?.aborted) throw deps.signal.reason ?? new Error('Footprint context load cancelled');
   validateFootprintRequest(bounds, targetCrs);
   const configuredEndpoint = endpoint?.trim() || undefined;
+  let cityUnavailable = false;
   if (!configuredEndpoint && massingMode !== 'planar' && nycCovers(bounds)) {
     try {
       const nyc = await readNycFootprints(bounds, deps.signal, deps.fetch);
@@ -239,6 +241,7 @@ export async function decodeFootprintContext(
       deps.signal?.throwIfAborted();
       // Never combine partial city coverage with another set of outlines.
       console.warn('[site-context] NYC buildings unavailable. Using worldwide footprints.', error);
+      cityUnavailable = true;
     }
   }
   let prepared: PreparedFootprints;
@@ -261,7 +264,12 @@ export async function decodeFootprintContext(
       },
     };
   }
-  return placeFootprints(prepared, bounds, targetCrs, massingMode, groundGrid, deps, configuredEndpoint);
+  const snapshot = await placeFootprints(prepared, bounds, targetCrs, massingMode, groundGrid, deps, configuredEndpoint);
+  if (cityUnavailable) for (const layer of snapshot.layers) {
+    layer.issues.unshift({ code: NYC_BUILDINGS_FALLBACK, severity: 'warning',
+      message: 'New York City’s building data could not be used. Overture Maps footprints are shown for the whole area.' });
+  }
+  return snapshot;
 }
 
 async function placeFootprints(

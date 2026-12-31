@@ -155,8 +155,9 @@ The viewer converts it to metres and raises a flat roof above the context terrai
 not use the city's ground elevations or reproduce roof details and setbacks.
 
 Zero and missing heights follow the choice below. Flat 2D, boxes crossing the boundary,
-and unavailable, empty or oversized responses use Overture for the whole area. A configured
-footprint service still takes precedence.
+and unavailable, empty or oversized responses use Overture for the whole area. When the city's
+data was asked for and could not be used, the buildings layer says so under **Issues**. A
+configured footprint service still takes precedence.
 
 #### Building heights
 

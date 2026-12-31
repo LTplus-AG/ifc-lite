@@ -24,7 +24,8 @@ pub(in crate::csg::consolidate) fn clean_shapes(
     for shape in shapes {
         indices.push(shape.iter().map(|r|{
             let id=rings.len();let p:Vec<_>=r.iter().map(|p|Point2::new(p[0],p[1])).collect();
-            let (ring,gone)=weld_near_coincident_2d_tracked(&p);rings.push(ring);merged.push(gone);id
+            let (ring,gone,deferred)=weld_near_coincident_2d_tracked(&p);
+            rings.push(ring);merged.push((gone,deferred));id
         }).collect::<Vec<_>>());
     }
     // Retain original source footprints while cleaning adjacent regions; earlier
@@ -43,7 +44,7 @@ pub(in crate::csg::consolidate) fn clean_shapes(
                 continue;
             }
             let welded=std::mem::take(&mut rings[id]);
-            let simplified=simplify_with_guard(&welded,|ring,keep,prev,i,next,live|
+            let simplified=simplify_with_guard(&welded,&merged[id].1,|ring,keep,prev,i,next,live|
                 topology::admissible(ring,keep,prev,i,next,live,
                     rings.iter().enumerate().filter(|(j,_)|*j!=id&&active[*j]).map(|(_,r)|r.as_slice())
                         .chain(originals.iter().map(Vec::as_slice))));
@@ -61,11 +62,11 @@ pub(in crate::csg::consolidate) fn clean_shapes(
     for (ids,valid) in indices.into_iter().zip(shape_active) {
         if !valid {continue;}
         let outer_id=ids[0];let outer=std::mem::take(&mut rings[outer_id]);
-        let outer_welded=std::mem::take(&mut merged[outer_id]);
+        let outer_welded=std::mem::take(&mut merged[outer_id].0);
         let (mut holes,mut holes_welded)=(Vec::new(),Vec::new());
         for id in ids.into_iter().skip(1).filter(|&id|active[id]) {
             holes.push(std::mem::take(&mut rings[id]));
-            holes_welded.push(std::mem::take(&mut merged[id]));
+            holes_welded.push(std::mem::take(&mut merged[id].0));
         }
         out.push(CleanShape{outer,holes,outer_welded,holes_welded});
     }

@@ -174,8 +174,8 @@ describe.skipIf(!built)('ifc-lite-mcp --bridge binary', () => {
       expect(out.stderr).not.toMatch(/ws:\/\/127\.0\.0\.1:\d+/);
       client.send({ id: 2, method: 'tools/list' });
       const before = ((await client.reply(2)).result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
-      expect(before).toEqual(expect.arrayContaining(['model_info', 'model_load', 'export_ifc', BRIDGE_STATUS_TOOL]));
-      expect(before.some((n) => n.startsWith('tab_'))).toBe(false);
+      expect(before).toEqual(expect.arrayContaining(['model_info', 'model_load', 'export_ifc', BRIDGE_STATUS_TOOL, tabTool('query_entities')]));
+      const nonTabBefore = before.filter((n) => !n.startsWith('tab_'));
 
       const unpaired = await status(client, 3);
       const fragment = parsePairingFragment(new URL(unpaired.structuredContent.pairingUrl as string).hash)!;
@@ -185,7 +185,7 @@ describe.skipIf(!built)('ifc-lite-mcp --bridge binary', () => {
       await expect.poll(() => client.lines.some((l) => l.method === 'notifications/tools/list_changed')).toBe(true);
       client.send({ id: 4, method: 'tools/list' });
       const after = ((await client.reply(4)).result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
-      expect(after).toEqual([...before, tabTool(READ_TOOL.name)]);
+      expect(after).toEqual([...nonTabBefore, tabTool(READ_TOOL.name)]);
 
       // The headless tool answers from the file loaded here; the tab_ one from the tab.
       client.send({ id: 5, method: 'tools/call', params: { name: 'count_entities', arguments: { type: 'IfcWall' } } });

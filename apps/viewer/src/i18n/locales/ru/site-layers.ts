@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const siteLayersRu = {
+  "siteContext.plan.treeCoverageUnknown": "Расположение деревьев · Охват неизвестен",
   "siteContext.workspace.close": "Закрыть панель Участок",
   "siteContext.worldwide.confirmHeight": "Указать {crs}",
   "siteContext.height.trieste": "Триест 1875 (Адриатика), кадастр и строительство (EPSG:5778)",

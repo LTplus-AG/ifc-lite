@@ -8,10 +8,10 @@ import { usePendingPropertyFocus } from './properties/usePendingPropertyFocus';
 import { useTranslation } from '@/i18n';
 import { ModelBadge } from './ModelBadge';
 import { useViewerStore } from '@/store';
-import { revealUnderStructuralMode } from '@/lib/visibility/structural-view';
 import { mutationDenialKey } from '@/store/mutation-permission';
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { useSelectAssembly } from './properties/useSelectAssembly';
+import { useSelectRelatedEntity } from './properties/useSelectRelatedEntity';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { useIfc } from '@/hooks/useIfc';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
@@ -25,7 +25,7 @@ import { HideContextBuilding } from './site-context/ContextBuildingVisibility';
 import { AssemblyBadge } from './properties/AssemblyBadge';
 import { isFeatureEnabled } from '@/lib/features';
 import { TriangleCountRow } from './properties/TriangleCountRow';
-import { EntityHeader } from './properties/EntityHeader';
+import { EntityHeader, EntityHeaderDetails } from './properties/EntityHeader';
 import { EntityPositionSection } from './properties/EntityPositionSection';
 import { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { groupMembersForRef } from './properties/merge-relationship-data';
@@ -38,6 +38,7 @@ import { useEntitySpatialAndCoords } from './properties/useEntitySpatialAndCoord
 import { PropertiesEmptyOrModelView, PropertiesOverviewSections } from './properties/PropertiesOverviewSections';
 import { useSelectedEntityData } from './properties/useSelectedEntityData';
 import { filterPostalAddress, isAddressReference } from './properties/postalAddress';
+import { PropertiesScrollLayout } from './properties/PropertiesScrollLayout';
 import { PropertiesTabsContent } from './properties/PropertiesTabsContent';
 
 export function PropertiesPanel() {
@@ -51,9 +52,7 @@ export function PropertiesPanel() {
   const selectedEntities = useViewerStore((s) => s.selectedEntities);
   const selectedModelId = useViewerStore((s) => s.selectedModelId);
   const cameraCallbacks = useViewerStore((s) => s.cameraCallbacks);
-  // Relationship navigation: select a related entity (e.g. an IfcZone) to show
-  // its attributes, or isolate a group's members in 3D (#1075).
-  const setSelectedEntity = useViewerStore((s) => s.setSelectedEntity);
+  // Relationship navigation: isolate a group's members in 3D (#1075).
   const setSelectedEntityIds = useViewerStore((s) => s.setSelectedEntityIds);
   const isolateEntities = useViewerStore((s) => s.isolateEntities);
   const typeVisibility = useViewerStore((s) => s.typeVisibility);
@@ -140,22 +139,7 @@ export function PropertiesPanel() {
     documents, quantityUnitContext, projectUnits, typeProperties, occurrenceProperties, inheritedTypeProperties,
   } = data;
 
-  // Select a related entity by express id (e.g. click an IfcZone in the
-  // Relationships card to inspect its Name/attributes). Resolves in the same
-  // model as the currently-selected entity. Frames geometric targets; a no-op
-  // frame for non-geometric ones like IfcZone (#1075). A target the structural view mode hides shows both (#10604).
-  const handleSelectRelatedEntity = useCallback((expressId: number) => {
-    if (!selectedEntity) return;
-    const globalId = toGlobalIdFromModels(models, selectedEntity.modelId, expressId);
-    setSelectedEntityIds([globalId]);
-    setSelectedEntity({ modelId: selectedEntity.modelId, expressId });
-    revealUnderStructuralMode(useViewerStore.getState(), selectedEntity.modelId, expressId);
-    if (useViewerStore.getState().selectedEntitiesSet.size > 0) {
-      useViewerStore.setState({ selectedEntitiesSet: new Set<string>() });
-    }
-    if (cameraCallbacks.frameSelection) window.setTimeout(() => cameraCallbacks.frameSelection?.(), 50);
-  }, [selectedEntity, models, setSelectedEntity, setSelectedEntityIds, cameraCallbacks]);
-
+  const handleSelectRelatedEntity = useSelectRelatedEntity();
   const handleSelectAssembly = useSelectAssembly();
 
   // Isolate + select all member objects of a group/zone (the IfcSpace /
@@ -309,14 +293,13 @@ export function PropertiesPanel() {
   const unboundedPredefinedOmitted = hasUnboundedOmittedPredefinedSets(activeDataStore, selectedEntity?.expressId);
 
   return (
-    <div className="h-full flex flex-col bg-background">
+    <PropertiesScrollLayout header={
       <EntityHeader
         name={entityName}
         entityType={entityType}
         typeLine={!renderedIsTypeEntity && renderedTypeProperties ? `${activeDataStore?.entities.getTypeName(renderedTypeProperties.typeId) || t('properties.panel.associatedTypeFallback')}: ${renderedTypeProperties.typeName}` : null}
-        layersMerged={mergeLayersActive && entityType?.toLowerCase().startsWith('ifcwall')}
-        globalId={entityGlobalId}
-      >
+        layersMerged={mergeLayersActive && entityType?.toLowerCase().startsWith('ifcwall')} />}>
+      <EntityHeaderDetails globalId={entityGlobalId}>
         <SpatialLocationBadge spatialInfo={renderedSpatialInfo} />
         {selectedEntityId !== null && <TriangleCountRow modelId={model?.id ?? selectedEntity?.modelId ?? 'legacy'} globalId={selectedEntityId} />}
         {selectedEntity && <PresentationLayersSection entityRef={selectedEntity} />}
@@ -346,7 +329,7 @@ export function PropertiesPanel() {
             <ModelBadge modelId={model.id} className="gap-2 text-2xs max-w-full" />
           </div>
         )}
-      </EntityHeader>
+      </EntityHeaderDetails>
 
       <PropertyFindBox value={find} onChange={setFind} hasMatches={hasPropertyHits || foundQuantities.length + foundInheritedQuantities.length > 0} />
 
@@ -395,6 +378,6 @@ export function PropertiesPanel() {
         visibleDocumentCount={visibleDocumentCount} onSelectRelatedEntity={handleSelectRelatedEntity}
         onIsolateGroupMembers={handleIsolateGroupMembers}
       />
-    </div>
+    </PropertiesScrollLayout>
   );
 }

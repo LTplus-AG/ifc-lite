@@ -285,20 +285,16 @@ function finalizer(kind: 'primary' | 'federated') {
   return { modelId, finalize: createModelFinalizer(ctx) };
 }
 
-describe('the load warns about them (#14566)', () => {
+describe('parsed loads no longer warn once each project draws in its own units (#14634)', () => {
   for (const kind of ['primary', 'federated'] as const) {
     for (const loadPath of ['wasm', 'cache'] as const) {
-      it(`${kind} ${loadPath} load: a notice that stays, and a line in the load report`, async () => {
+      it(`${kind} ${loadPath} load: stays quiet and leaves load report clean`, async () => {
         const { modelId, finalize } = finalizer(kind);
         await finalize(await parse(step([[M], [MM]])), { ...EMPTY_GEOMETRY }, 'IFC4', { loadPath });
-        const notices = getToasts();
-        assert.equal(notices.length, 1);
-        assert.match(notices[0]!.message, /"merged\.ifc".*\(m, mm\).*in one unit \(m\)/);
-        assert.equal(notices[0]!.type, 'error', 'only an error stays until it is dismissed');
-        assert.deepEqual(useViewerStore.getState().models.get(modelId)?.mixedProjectUnits, [length('m', 'mm')]);
+        assert.deepEqual(getToasts(), []);
+        assert.deepEqual(useViewerStore.getState().models.get(modelId)?.mixedProjectUnits, []);
         const panel = render(createElement(LoadReportPanel, {}));
-        assert.match(panel.textContent ?? '', /Issues found/);
-        assert.ok(panel.textContent?.includes(notices[0]!.message));
+        assert.doesNotMatch(panel.textContent ?? '', /projects in different length units/);
       });
     }
   }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Rectangular profile admission and its exact oriented box.
-use super::{unwrap_solid, GeometryRouter, RectParam, RectProbe, UnwrapPolicy};
+use super::{sweep, unwrap_solid, GeometryRouter, RectParam, RectProbe, UnwrapPolicy};
 use crate::placement::Axis2Placement;
 use crate::{Point3, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -71,22 +71,26 @@ impl GeometryRouter {
     ) -> Option<RectProfile> {
         match profile.ifc_type {
             IfcType::IfcRectangleProfileDef => {
-                let x_dim = profile.get_float(3)?;
-                let y_dim = profile.get_float(4)?;
+                let x_dim = profile.real_at(slot::IfcRectangleProfileDef::X_DIM)?;
+                let y_dim = profile.real_at(slot::IfcRectangleProfileDef::Y_DIM)?;
                 let (off_x, off_y, cos_t, sin_t) = rect_profile_position(profile, decoder)?;
                 Some(RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular: true })
             }
             IfcType::IfcArbitraryClosedProfileDef => {
-                // OuterCurve (attr 2) must be an axis-aligned rectangle polyline.
-                let curve = decoder.resolve_ref(profile.get(2)?).ok()??;
+                // OuterCurve must be an axis-aligned rectangle polyline.
+                let curve = decoder.resolve_ref(profile.attr(slot::IfcArbitraryClosedProfileDef::OUTER_CURVE)?).ok()??;
                 if curve.ifc_type != IfcType::IfcPolyline {
                     return None;
                 }
-                let pts = decoder.resolve_ref_list(curve.get(0)?).ok()?;
+                let pts = decoder.resolve_ref_list(curve.attr(slot::IfcPolyline::POINTS)?).ok()?;
                 let mut coords: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
                 for p in &pts {
-                    let c = p.get(0).and_then(|x| x.as_list())?;
-                    coords.push((c.first()?.as_float()?, c.get(1)?.as_float()?));
+                    // `index()`: a member's type is not checked here, and a typed slot
+                    // asserts it in debug builds.
+                    let [x, y, ..] = p.list_at(slot::IfcCartesianPoint::COORDINATES.index())? else {
+                        return None;
+                    };
+                    coords.push((x.as_float()?, y.as_float()?));
                 }
                 // Drop a repeated closing vertex.
                 if coords.len() >= 2 {
@@ -188,25 +192,16 @@ impl GeometryRouter {
         let (solid, chain) = unwrap_solid(item, Some(Matrix4::identity()), UnwrapPolicy::FIRST, decoder).ok()??;
         let chain = chain?;
 
-        let profile = decoder.resolve_ref(solid.get(0)?).ok()??;
+        let profile = decoder.resolve_ref(solid.attr(slot::IfcExtrudedAreaSolid::SWEPT_AREA)?).ok()??;
         let RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular } =
             self.read_rect_profile_for(&profile, decoder, purpose)?;
-        let depth = solid.get_float(3)?;
+        let depth = solid.real_at(slot::IfcExtrudedAreaSolid::DEPTH)?;
         if !(x_dim.is_finite() && y_dim.is_finite() && depth.is_finite() && x_dim > 0.0 && y_dim > 0.0 && depth > 0.0) {
             return None;
         }
         // A refused solid Position defers to the exact kernel, like the profile's.
-        let solid_pos = match solid.get(1) {
-            Some(a) if !a.is_null() => {
-                let e = decoder.resolve_ref(a).ok()??;
-                Axis2Placement::read_3d(&e, decoder).ok()?.matrix()
-            }
-            _ => Matrix4::identity(),
-        };
-        let dir_local = {
-            let e = decoder.resolve_ref(solid.get(2)?).ok()??;
-            EntityDecoder::direction3_of(&e).map(Vector3::from)?
-        };
+        let solid_pos = sweep::position(&solid, decoder)?;
+        let dir_local = sweep::direction(&solid, decoder)?;
 
         let u = Vector3::new(cos_t, sin_t, 0.0);
         let v = Vector3::new(-sin_t, cos_t, 0.0);

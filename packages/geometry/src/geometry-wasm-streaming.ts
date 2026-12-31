@@ -18,6 +18,11 @@ import {
 } from './geometry-coordinate.js';
 import { resolveRtcFrame, type RtcFrame } from './rtc-frame.js';
 import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result.js';
+import {
+  buildProjectUnitLookup,
+  hasRefusedProjectUnitClass,
+  splitJobsByProjectUnits,
+} from './project-unit-batches.js';
 import { buildPrePassWithFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
@@ -71,30 +76,36 @@ export function collectMeshesViaPrePass(
     const totalJobs = prePass.totalJobs ?? 0;
 
     if (prePass.jobs && totalJobs > 0) {
-      // One batch over all jobs — synchronous callers want the full set.
-      const collection = api.processGeometryBatch(
-        buffer,
+      for (const unitBatch of splitJobsByProjectUnits(
         prePass.jobs,
         prePass.unitScale,
-        rtc.x,
-        rtc.y,
-        rtc.z,
-        rtc.needsShift,
-        prePass.voidKeys,
-        prePass.voidCounts,
-        prePass.voidValues,
-        prePass.styleIds,
-        prePass.styleColors,
         prePass.planeAngleToRadians,
-        prePass.materialElementIds,
-        prePass.materialColorCounts,
-        prePass.materialColors,
-      );
-      // Loop, not `push(...batch)`: spreading passes one ARGUMENT per mesh,
-      // and past V8's ~65k argument ceiling that throws RangeError "Maximum
-      // call stack size exceeded" — Holter Tower (~110k meshes) hits it.
-      const batch = convertMeshCollectionToBatch(collection);
-      for (let i = 0; i < batch.length; i++) meshes.push(batch[i]);
+        prePass.projectUnits,
+      )) {
+        const collection = api.processGeometryBatch(
+          buffer,
+          unitBatch.jobs,
+          unitBatch.unitScale,
+          rtc.x,
+          rtc.y,
+          rtc.z,
+          rtc.needsShift,
+          prePass.voidKeys,
+          prePass.voidCounts,
+          prePass.voidValues,
+          prePass.styleIds,
+          prePass.styleColors,
+          unitBatch.planeAngleToRadians,
+          prePass.materialElementIds,
+          prePass.materialColorCounts,
+          prePass.materialColors,
+        );
+        // Loop, not `push(...batch)`: spreading passes one ARGUMENT per mesh,
+        // and past V8's ~65k argument ceiling that throws RangeError "Maximum
+        // call stack size exceeded" — Holter Tower (~110k meshes) hits it.
+        const batch = convertMeshCollectionToBatch(collection);
+        for (let i = 0; i < batch.length; i++) meshes.push(batch[i]);
+      }
     }
 
     return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords };
@@ -133,7 +144,7 @@ export async function* processStreamingBytes(
 
     // Always publish the selected frame, including authoritative false/zero.
     yield { type: 'rtcOffset', rtcOffset: { x: rtc.x, y: rtc.y, z: rtc.z }, hasRtc: rtc.needsShift };
-    if (prePass.unitRefused) yield { type: 'unitRefused' };
+    if (prePass.unitRefused || hasRefusedProjectUnitClass(prePass.projectUnits)) yield { type: 'unitRefused' };
 
     const buildingRotation = prePass.buildingRotation ?? undefined;
     if (!prePass.jobs || prePass.totalJobs === 0) {
@@ -149,43 +160,51 @@ export async function* processStreamingBytes(
     // Cap at ~30 batches max to avoid excessive per-batch overhead
     const maxBatches = 30;
     const effectiveBatchSize = Math.max(batchSize, Math.ceil(prePass.totalJobs / maxBatches));
+    const projectUnitLookup = buildProjectUnitLookup(prePass.projectUnits);
     let totalMeshes = 0;
 
     for (let startJob = 0; startJob < prePass.totalJobs; startJob += effectiveBatchSize) {
       const endJob = Math.min(startJob + effectiveBatchSize, prePass.totalJobs);
       const jobSlice = prePass.jobs.slice(startJob * 3, endJob * 3);
-      let collection: ReturnType<typeof api.processGeometryBatch>;
-      // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
-      // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
-      if (gpuParametric) configureGpuParametric(api, gpuParametric);
-      try {
-        collection = api.processGeometryBatch(
-          buffer, jobSlice, prePass.unitScale, rtc.x, rtc.y, rtc.z, rtc.needsShift,
-          prePass.voidKeys, prePass.voidCounts, prePass.voidValues, prePass.styleIds, prePass.styleColors,
-          prePass.planeAngleToRadians, prePass.materialElementIds, prePass.materialColorCounts, prePass.materialColors,
-        );
-      } catch (error) {
-        // After a trap the handle is dropped; another call on it could throw over the trap.
-        if (gpuParametric && !isWasmRuntimeTrap(error)) configureGpuParametric(api, false);
-        throw error;
+      for (const unitBatch of splitJobsByProjectUnits(
+        jobSlice,
+        prePass.unitScale,
+        prePass.planeAngleToRadians,
+        projectUnitLookup,
+      )) {
+        let collection: ReturnType<typeof api.processGeometryBatch>;
+        // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
+        // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
+        if (gpuParametric) configureGpuParametric(api, gpuParametric);
+        try {
+          collection = api.processGeometryBatch(
+            buffer, unitBatch.jobs, unitBatch.unitScale, rtc.x, rtc.y, rtc.z, rtc.needsShift,
+            prePass.voidKeys, prePass.voidCounts, prePass.voidValues, prePass.styleIds, prePass.styleColors,
+            unitBatch.planeAngleToRadians, prePass.materialElementIds, prePass.materialColorCounts, prePass.materialColors,
+          );
+        } catch (error) {
+          // After a trap the handle is dropped; another call on it could throw over the trap.
+          if (gpuParametric && !isWasmRuntimeTrap(error)) configureGpuParametric(api, false);
+          throw error;
+        }
+        let gp: ReturnType<typeof extractCollectionGpuParametric>;
+        try {
+          if (gpuParametric) configureGpuParametric(api, false);
+          gp = extractCollectionGpuParametric(collection);
+        } catch (error) {
+          freeWasmInstanceQuietly(collection); // the conversion below frees it otherwise
+          throw error;
+        }
+        const batch = convertMeshCollectionToBatch(collection);
+        if (batch.length === 0 && !gp.gpuParametricBlobs) { await yieldForPaint(); continue; }
+        coordinateHandler.processMeshesIncremental(batch);
+        if (gp.gpuParametricBlobs) coordinateHandler.processGpuParametricBlobs(gp.gpuParametricBlobs);
+        totalMeshes += batch.length + (gp.gpuParametricItems ?? 0);
+        const currentCoordinateInfo = coordinateHandler.getCurrentCoordinateInfo();
+        const coordinateInfo = currentCoordinateInfo ? withBuildingRotation(currentCoordinateInfo, buildingRotation) : null;
+        yield { type: 'batch', meshes: batch, totalSoFar: totalMeshes, coordinateInfo: coordinateInfo || undefined, ...gp };
+        await yieldForPaint();
       }
-      let gp: ReturnType<typeof extractCollectionGpuParametric>;
-      try {
-        if (gpuParametric) configureGpuParametric(api, false);
-        gp = extractCollectionGpuParametric(collection);
-      } catch (error) {
-        freeWasmInstanceQuietly(collection); // the conversion below frees it otherwise
-        throw error;
-      }
-      const batch = convertMeshCollectionToBatch(collection);
-      if (batch.length === 0 && !gp.gpuParametricBlobs) { await yieldForPaint(); continue; }
-      coordinateHandler.processMeshesIncremental(batch);
-      if (gp.gpuParametricBlobs) coordinateHandler.processGpuParametricBlobs(gp.gpuParametricBlobs);
-      totalMeshes += batch.length + (gp.gpuParametricItems ?? 0);
-      const currentCoordinateInfo = coordinateHandler.getCurrentCoordinateInfo();
-      const coordinateInfo = currentCoordinateInfo ? withBuildingRotation(currentCoordinateInfo, buildingRotation) : null;
-      yield { type: 'batch', meshes: batch, totalSoFar: totalMeshes, coordinateInfo: coordinateInfo || undefined, ...gp };
-      await yieldForPaint();
     }
 
     const coordinateInfo = withBuildingRotation(

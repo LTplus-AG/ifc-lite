@@ -6,17 +6,19 @@
 
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
 use super::bspline_weights::weighted_point;
+use super::curve_refine::upper_bound;
 use crate::math::tol;
 use crate::Point3;
 
 /// Evaluate every basis function `N_{i,degree}(u)` for `i` in `0..count` in
 /// one bottom-up (memoized) pass — see `bspline_budget.rs` for why the old
 /// naive-recursive form was exponential in `degree`. Bit-identical to calling
-/// it once per `i` (same recurrence, same epsilon guard), just computing each
+/// it once per `i` (same recurrence, same 0/0 rule), just computing each
 /// `(level, index)` cell once. Local support bounds the table to level-0
 /// width `count + degree` regardless of `knots.len()`. `degree` is clamped to
 /// [`MAX_BSPLINE_DEGREE`] here, not just at call sites, so every caller is
 /// protected (#4901).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Vec<f64> {
     let degree = degree.min(MAX_BSPLINE_DEGREE);
     if count == 0 || knots.len() < 2 {
@@ -30,6 +32,31 @@ fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Ve
         .map(|i| if knots[i] <= u && u < knots[i + 1] { 1.0 } else { 0.0 })
         .collect();
     close_end_span(&mut cur, degree, u, knots);
+    // Over sorted knots a cell is non-zero only above a non-zero level-0 span,
+    // so level `k` needs `first - k ..= last` alone: at most `degree + 1` cells
+    // of a curve with any number of control points. Unsorted knots, and one NaN
+    // or infinitely far from `u`, take the whole table: there a skipped cell
+    // could be NaN or a negative zero.
+    let (mut first, mut last) = (0, width - 1);
+    let used = &knots[..=width];
+    let sorted_finite = (used[0] - u).is_finite()
+        && used.windows(2).all(|w| w[0] <= w[1] && (w[1] - u).is_finite());
+    if sorted_finite {
+        let mut found = false;
+        for (i, &span) in cur.iter().enumerate() {
+            if span != 0.0 {
+                if !found {
+                    first = i;
+                    found = true;
+                }
+                last = i;
+            }
+        }
+        if !found {
+            cur.resize(count, 0.0);
+            return cur;
+        }
+    }
 
     for k in 1..=degree {
         if cur.len() <= 1 {
@@ -39,20 +66,14 @@ fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Ve
         let next_len = cur.len() - 1;
         // Each cell reads only i and i + 1 from the previous level.
         // Walking left to right leaves both untouched until their last use.
-        for i in 0..next_len {
+        for i in first.saturating_sub(k)..next_len.min(last + 1) {
             let left = if i + k < knots.len() {
-                let denom = knots[i + k] - knots[i];
-                if denom.abs() < tol::BASIS_EPS { 0.0 } else { (u - knots[i]) / denom * cur[i] }
+                basis_term(u - knots[i], knots[i + k] - knots[i], cur[i])
             } else {
                 0.0
             };
             let right = if i + k + 1 < knots.len() && i + 1 < cur.len() {
-                let denom = knots[i + k + 1] - knots[i + 1];
-                if denom.abs() < tol::BASIS_EPS {
-                    0.0
-                } else {
-                    (knots[i + k + 1] - u) / denom * cur[i + 1]
-                }
+                basis_term(knots[i + k + 1] - u, knots[i + k + 1] - knots[i + 1], cur[i + 1])
             } else {
                 0.0
             };
@@ -62,6 +83,16 @@ fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Ve
     }
     cur.resize(count, 0.0);
     cur
+}
+
+/// One Cox-de Boor term, `numerator / denominator * lower`, where 0/0 is 0
+/// (Piegl & Tiller eq. 2.5). Only an exact 0 is a repeated knot: a floor on
+/// the denominator gave every basis inside a shorter knot span 0 (#14262).
+/// Inside the support the ratio is at most 1, so one that overflows belongs
+/// to a parameter outside it, whose `lower` is 0.
+fn basis_term(numerator: f64, denominator: f64, lower: f64) -> f64 {
+    let ratio = numerator / denominator;
+    if denominator == 0.0 || ratio.is_infinite() { 0.0 } else { ratio * lower }
 }
 
 /// Close the last non-empty level-0 span at the domain end `t_max =
@@ -95,8 +126,8 @@ fn bspline_basis(i: usize, p: usize, u: f64, knots: &[f64]) -> f64 {
 }
 
 /// Keep authored index order and discard only exact zeros, NOT small values.
-/// The acceptance threshold applies to the U*V product, so filtering each axis
-/// by that threshold would change malformed/non-normalized knot behavior.
+/// Polynomial surfaces test the product. Rational surfaces need each factor
+/// separately because even a tiny basis can carry a large weight (#14733).
 fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usize, f64)> {
     bspline_basis_table(degree, t, knots, count)
         .into_iter()
@@ -106,37 +137,49 @@ fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usi
 }
 
 /// Evaluate the same ordered weighted sum using precomputed axis samples (#5321).
-/// Skipping a zero factor is safe even with nonfinite values on the other axis:
-/// their product is zero or NaN, neither of which passes the existing threshold.
 fn evaluate_bspline_surface(
     u_basis: &[(usize, f64)],
     v_basis: &[(usize, f64)],
     control_points: &[Vec<Point3<f64>>],
     weights: Option<&[Vec<f64>]>,
 ) -> Point3<f64> {
-    let samples = u_basis
-        .iter()
-        .filter_map(|&(i, u)| control_points.get(i).map(|row| (i, u, row)))
-        .flat_map(|(i, u, row)| {
-            v_basis.iter().filter_map(move |&(j, v)| {
-                let cp = row.get(j)?;
-                ((u * v).abs() > tol::BASIS_EPS).then_some((i, j, u, v, cp))
-            })
-        });
     if let Some(ws) = weights {
-        let terms = samples.map(|(i, j, u, v, cp)| {
-            let w = ws.get(i).and_then(|row| row.get(j)).copied().unwrap_or(1.0);
-            (u, v, w, cp)
-        });
+        // A rational contribution can survive even if u * v underflows (#14733).
+        let terms = u_basis
+            .iter()
+            .filter_map(|&(i, u)| {
+                if u.abs() > 0.0 {
+                    Some((u, control_points.get(i)?, ws.get(i)))
+                } else {
+                    None
+                }
+            })
+            .flat_map(|(u, row, row_w)| {
+                v_basis.iter().filter_map(move |&(j, v)| {
+                    if v.abs() > 0.0 {
+                        let cp = row.get(j)?;
+                        let w = row_w.and_then(|r| r.get(j)).copied().unwrap_or(1.0);
+                        Some((u, v, w, cp))
+                    } else {
+                        None
+                    }
+                })
+            });
         return weighted_point(terms).0;
     }
 
     let mut result = Point3::origin();
-    for (_, _, u, v, cp) in samples {
-        let basis = u * v;
-        result.x += basis * cp.x;
-        result.y += basis * cp.y;
-        result.z += basis * cp.z;
+    for &(i, u) in u_basis {
+        let Some(row) = control_points.get(i) else { continue };
+        for &(j, v) in v_basis {
+            let Some(cp) = row.get(j) else { continue };
+            let basis = u * v;
+            if basis.abs() > tol::BASIS_EPS {
+                result.x += basis * cp.x;
+                result.y += basis * cp.y;
+                result.z += basis * cp.z;
+            }
+        }
     }
     result
 }
@@ -185,6 +228,11 @@ pub(super) fn tessellate_bspline_surface(
     let v_min = v_knots[v_degree];
     let v_max = v_knots[v_knots.len() - v_degree - 1];
 
+    // The margin scales down with a domain shorter than one unit: a fixed one
+    // moved every sample of a tiny domain onto its start (#14262).
+    let end = |min: f64, max: f64| max - tol::PARAM_END_MARGIN * (max - min).min(1.0);
+    let (u_end, v_end) = (end(u_min, u_max), end(v_min, v_max));
+
     // U is reused across a row; V is reused across all rows. Store only the
     // nonzero entries of each V sample, retaining the original summation order.
     // Use the longest row just as the dense evaluator did for ragged grids.
@@ -197,7 +245,7 @@ pub(super) fn tessellate_bspline_surface(
     let v_bases: Vec<_> = (0..=v_segments)
         .map(|j| {
             let v = v_min + (v_max - v_min) * (j as f64 / v_segments as f64);
-            let v = v.min(v_max - tol::PARAM_END_MARGIN).max(v_min);
+            let v = v.min(v_end).max(v_min);
             let basis = surface_basis(v_degree, v, v_knots, n_v_max);
             let cached = if basis.len() <= remaining {
                 remaining -= basis.len();
@@ -210,7 +258,7 @@ pub(super) fn tessellate_bspline_surface(
         .collect();
     for i in 0..=u_segments {
         let u = u_min + (u_max - u_min) * (i as f64 / u_segments as f64);
-        let u = u.min(u_max - tol::PARAM_END_MARGIN).max(u_min);
+        let u = u.min(u_end).max(u_min);
         let u_basis = surface_basis(u_degree, u, u_knots, n_u);
         for (j, (v, cached)) in v_bases.iter().enumerate() {
             let scratch;
@@ -250,11 +298,50 @@ pub(super) fn tessellate_bspline_surface(
     Some((positions, indices))
 }
 
+/// A parsed polynomial with ordered, complete knots has one active span.
+/// Locate it once per probe and build only its degree + 1 basis values.
+/// Other curves and parameters without a full support window use the table.
+pub(super) fn evaluate_parsed_curve(t: f64, curve: &super::curves::BSplineCurve) -> Point3<f64> {
+    let (p, knots, controls) = (curve.degree, &curve.knots, &curve.control_points);
+    if curve.ordered_polynomial && p <= MAX_BSPLINE_DEGREE {
+        let end = upper_bound(knots, t);
+        if p < end && end <= controls.len() {
+            // The parser bounds p and checks that the entire knot range is
+            // finite. Each width below straddles knots[end-1] <= t < knots[end],
+            // so both ratios are finite even beside repeated or subnormal spans.
+            let mut basis = [0.0; MAX_BSPLINE_DEGREE + 1];
+            basis[0] = 1.0;
+            for k in 1..=p {
+                let mut left = 0.0;
+                for ((value, &a), &b) in basis[..k]
+                    .iter_mut()
+                    .zip(&knots[end - k..end])
+                    .zip(&knots[end..end + k])
+                {
+                    let width = b - a;
+                    // Preserve the table's divide-then-multiply and addition order.
+                    let right = (b - t) / width * *value;
+                    let next = (t - a) / width * *value;
+                    *value = left + right;
+                    left = next;
+                }
+                basis[k] = left;
+            }
+            return polynomial_point(&controls[end - p - 1..end], &basis[..=p]);
+        }
+    }
+    evaluate_bspline_curve(t, p, controls, curve.weights.as_deref(), knots)
+}
+
 /// Evaluate a B-spline CURVE at parameter t (1D, not surface).
 ///
 /// With `weights` (one per control point) the curve is rational (NURBS): the
 /// de Boor sum runs in homogeneous coordinates, `sum(N_i w_i P_i) / sum(N_i
 /// w_i)` (Piegl & Tiller eq. 4.9), as `evaluate_bspline_surface` does (#7750).
+/// Every nonzero basis value counts (polynomial or rational), however small:
+/// a distant pole or heavy weight can still move the point (#14733, #14262).
+/// Rational sums use per-axis power-of-two scaling so extreme weights or
+/// coordinates neither overflow nor collapse (#14225).
 pub(super) fn evaluate_bspline_curve(
     t: f64,
     degree: usize,
@@ -265,23 +352,30 @@ pub(super) fn evaluate_bspline_curve(
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
-    let samples = control_points
-        .iter()
-        .zip(table.iter().copied())
-        .enumerate()
-        .filter(|(_, (_, basis))| basis.abs() > tol::BASIS_EPS);
     if let Some(ws) = weights {
+        let samples = control_points
+            .iter()
+            .zip(table.iter().copied())
+            .enumerate()
+            .filter(|(_, (_, basis))| basis.abs() > 0.0);
         let terms = samples.map(|(i, (cp, basis))| {
             (basis, 1.0, ws.get(i).copied().unwrap_or(1.0), cp)
         });
         return weighted_point(terms).0;
     }
 
+    polynomial_point(control_points, &table)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn polynomial_point(controls: &[Point3<f64>], basis: &[f64]) -> Point3<f64> {
     let mut result = Point3::origin();
-    for (_, (cp, basis)) in samples {
-        result.x += basis * cp.x;
-        result.y += basis * cp.y;
-        result.z += basis * cp.z;
+    for (cp, &value) in controls.iter().zip(basis) {
+        if value.abs() > 0.0 {
+            result.x += value * cp.x;
+            result.y += value * cp.y;
+            result.z += value * cp.z;
+        }
     }
     result
 }

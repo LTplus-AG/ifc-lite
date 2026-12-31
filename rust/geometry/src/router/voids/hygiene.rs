@@ -14,13 +14,13 @@ pub(crate) fn clean_opening_item(mut mesh: Mesh, hygiene: super::SourceHygiene) 
 }
 
 pub(crate) fn clean_void_output(mesh: &mut Mesh) {
-    clean_unless_closed(mesh, Mesh::clean_degenerate_watertight);
+    clean_unless_closed(mesh, Mesh::clean_degenerate_watertight_deep);
 }
 
 /// [`clean_void_output`] for a mesh the cut still judges: every sliver goes, so
 /// the hole one leaves is seen (#14343).
 pub(crate) fn clean_cut_candidate(mesh: &mut Mesh) {
-    clean_unless_closed(mesh, Mesh::clean_degenerate_by_splits);
+    clean_unless_closed(mesh, Mesh::clean_degenerate_by_splits_deep);
 }
 
 fn clean_unless_closed(mesh: &mut Mesh, clean: fn(&mut Mesh)) {
@@ -41,6 +41,51 @@ fn clean_unless_closed(mesh: &mut Mesh, clean: fn(&mut Mesh)) {
 mod tests {
     use super::*;
     use crate::kernel::{arrangement::box_mesh, mesh_bridge::tris_to_mesh};
+
+    /// #14763 / #15031: keep the doubled thin shell while splitting an
+    /// independent T-junction. Rejecting the entire cleanup loses the split.
+    #[test]
+    fn void_output_balances_a_shared_edge_and_repairs_a_separate_seam_14763() {
+        use crate::mesh_check::{bits_zero_folded, Degenerate, EdgeLedger, VertexKey};
+
+        let points = [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [0., 5e-6, 0.],
+            [0., 0., -1.],
+            [2., 0., 0.],
+            [3., 0., 0.],
+            [2., 1., 0.],
+            [2., 0., -1.],
+            [2.5, 0., 0.],
+        ];
+        let key = points.map(bits_zero_folded);
+        let mut mesh = Mesh::new();
+        mesh.positions = points.into_iter().flatten().collect();
+        // Each thin tetrahedron loses two faces under split-only cleanup.
+        mesh.indices = [0, 1, 2, 1, 0, 3, 2, 1, 3, 0, 2, 3].repeat(2);
+        // The zero-area bridge 5-4-8 should split 4-5-6 at its midpoint 8.
+        mesh.indices.extend([4, 5, 6, 5, 4, 8, 5, 8, 7, 8, 4, 7, 6, 5, 7, 4, 6, 7]);
+        let ledger = |m: &Mesh| EdgeLedger::build(m, VertexKey::BitsZeroFolded, Degenerate::Reject);
+        let before = ledger(&mesh);
+        assert!(before.directed_closed());
+        assert_eq!(before.directed_uses(key[0], key[1]), (2, 2));
+        assert_eq!(before.directed_uses(key[4], key[5]), (1, 1));
+
+        // The split alone repairs the seam but leaves even, unbalanced uses.
+        let mut candidate = mesh.clone();
+        clean_cut_candidate(&mut candidate);
+        let split = ledger(&candidate);
+        assert_eq!(split.directed_uses(key[0], key[1]), (0, 2));
+        assert_eq!(split.directed_uses(key[6], key[8]), (1, 1));
+
+        clean_void_output(&mut mesh);
+        let after = ledger(&mesh);
+        assert!(after.directed_closed());
+        assert_eq!(after.directed_uses(key[0], key[1]), (2, 2));
+        assert_eq!(after.directed_uses(key[4], key[5]), (0, 0));
+        assert_eq!(after.directed_uses(key[6], key[8]), (1, 1));
+    }
 
     #[test]
     fn issue_7292_void_hygiene_preserves_a_separate_closed_subgrid_component() {

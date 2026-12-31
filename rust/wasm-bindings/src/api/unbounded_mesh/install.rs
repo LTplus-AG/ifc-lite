@@ -183,6 +183,27 @@ pub(super) fn order_spans(spans: &mut PrepassSpans, offsets: &FxHashMap<u32, u64
         &mut spans.aggregate_rels,
         &mut spans.defines_by_type,
     ] {
-        list.sort_by_key(|&(id, _, _)| offsets.get(&id).copied());
+        // One lookup per span: the sort then compares plain offsets.
+        let mut keyed: Vec<_> = list.iter().map(|&span| (offsets.get(&span.0).copied(), span)).collect();
+        ifc_lite_geometry::stable_sort_by(&mut keyed, |a, b| a.0.cmp(&b.0));
+        list.clear();
+        list.extend(keyed.into_iter().map(|(_, span)| span));
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn spans_without_an_offset_stay_first_and_equal_offsets_keep_their_order() {
+        let offsets: FxHashMap<u32, u64> = [(1, 40), (2, 10), (3, 40), (5, 10)].into_iter().collect();
+        let list = [3, 9, 1, 2, 7, 5, 3].into_iter().zip(0..).map(|(id, at)| (id, at, at + 1)).collect();
+        let mut spans = PrepassSpans { styled_items: list, ..Default::default() };
+        let mut expected = spans.styled_items.clone();
+        expected.sort_by_key(|&(id, _, _)| offsets.get(&id).copied());
+        order_spans(&mut spans, &offsets);
+        assert_eq!(spans.styled_items, expected);
+        assert_eq!(expected.iter().map(|s| s.0).collect::<Vec<_>>(), [9, 7, 2, 5, 3, 1, 3]);
     }
 }

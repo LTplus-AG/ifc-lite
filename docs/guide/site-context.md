@@ -1,8 +1,8 @@
 # Site Context
 
-Site context puts the real surroundings around a georeferenced model: terrain,
-neighbouring buildings, in Switzerland the cadastral parcel, and elsewhere a 2D site
-plan. In the viewer it works worldwide. Some places have detailed public data. All
+Site context shows terrain, neighbouring buildings and a 2D site plan around a
+georeferenced model. In Switzerland it also shows cadastral parcels. In the viewer
+it works worldwide. Some places have detailed public data. All
 others use worldwide data with approximate heights.
 
 !!! warning "Surroundings are not a survey"
@@ -92,11 +92,21 @@ says so. A model that names another one is refused, because the height systems a
 
 ### Switzerland
 
-The layers are **Terrain**, **Parcel** and **Buildings**. **Drape aerial imagery** puts the
-federal aerial image on the terrain. Requests go from the browser straight to
-geo.admin.ch, only when you use the controls. A layer you did not request, or one that
-fails to load, keeps its earlier model, which may still sit around a different building;
-the section names that model when it does.
+**Terrain**, **Parcel**, **Buildings** and **Drape aerial imagery**
+use Swiss services. The browser contacts geo.admin.ch when you use the controls.
+If you skip a layer or its load fails, the earlier model stays in the scene. The
+panel names the project it belongs to.
+
+Select **Site plan** and click **Load site context** to add the [2D plan](#site-plan).
+You can load it alone. The viewer converts the LV95 centre (EPSG:2056) to longitude
+and latitude locally. [OpenFreeMap](https://openfreemap.org/tos/) supplies
+the plan from tiles around the site's grid cell. These tiles are excluded
+from the Swiss 3D layer statistics.
+
+Tree locations come from OpenStreetMap through OpenFreeMap. Where no tree
+points are visible, the panel reports unknown coverage. Trees may still be
+present on site. These points carry no measured heights or crown sizes.
+Swiss context files can also contain a separate VECTOR25 vegetation layer.
 
 ### Worldwide surroundings
 
@@ -218,11 +228,11 @@ as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy 
 
 ### Site plan
 
-Outside Switzerland, **Site plan** also draws a 2D plan of streets, railways, water,
+**Site plan** draws a 2D plan of streets, railways, water,
 bridges, trees and vegetation around the site, with a cross at the project centre. The plan
 is a drawing in the panel. On loaded terrain its roads are also drawn in 3D, as described
-below; its other layers stay in the plan. In the Netherlands and Helsinki it also draws
-building outlines. It is on by default. The panel lists the services it will ask, with
+below. Its other layers stay in the plan. In the Netherlands and Helsinki it also draws
+building outlines. It is off by default in Switzerland and on elsewhere. The panel lists the services it will ask, with
 their licences, under **Data** before you load. Untick it to ask none of them.
 
 | Site | Services |
@@ -232,12 +242,14 @@ their licences, under **Data** before you load. Untick it to ask none of them.
 | Berlin | the city's roads, water, bridges and trees |
 | Helsinki | the city's street areas and building outlines |
 | Vienna | the city's tree inventory |
+| Switzerland | OpenFreeMap only |
 | Everywhere | OpenFreeMap (OpenStreetMap data) for whatever the others leave out |
 
-A site within a few kilometres of the Dutch or French border may also ask the neighbour's
-service. **Radius** beside a service, before loading, or beside a loaded layer means that
-it covers less than the selected radius: OpenFreeMap and Berlin accept at most 500 m per
-side, Vienna about 1 km, and the others are asked for at most 430 m around the site.
+Outside Switzerland a site near the Dutch or French border may also ask the
+neighbour's service. **Radius** beside a service, before loading, or beside a loaded layer means that
+it covers less than the selected radius. OpenFreeMap and Berlin use boxes
+up to 500 m per side. Vienna accepts about 1 km. The other services are asked for at most
+430 m around the site.
 
 Each layer shows its count, its coverage details and its credit. A service that fails or
 does not answer in time costs only its own layers, and OpenFreeMap stands in where it
@@ -260,8 +272,10 @@ height is not the terrain's. Helsinki's own data does not say which roads lie on
 the roads on its terrain come from OpenFreeMap. The Site panel can hide the roads. It also says
 what is missing from them: bridges and tunnels, gaps in the terrain, and, in a very dense area,
 how far from the site the drawing reaches, as the nearest roads are drawn first. The lines are
-for orientation only: they are not part of a model, an export or a measurement. Switzerland has
-no site plan, so its terrain shows no roads.
+for orientation only. They are excluded from models, exports and measurements.
+In Switzerland, load **Terrain** and **Site plan** for the same project, position
+and radius to see the lines. Heights come from the loaded LN02 terrain (EPSG:5728).
+A terrain file opened separately has no such link to the project.
 
 ### Surface runoff
 
@@ -285,6 +299,49 @@ It is a screening against a published hazard map, not a flood simulation, and
 the map is not legally binding. The section is hidden with the
 `privacy.third-party` feature off, like Site context, because both fetch from
 geo.admin.ch.
+
+## 3D World
+
+**3D World** in **Site → Layers** or **Site → Base map** shows the model on a globe, anywhere in the world and
+without an account:
+
+- terrain from Mapterhorn, finer where a country publishes an open elevation model
+- satellite images from afar. Close up, sharp aerial images where they are published
+  (Switzerland today), and a street map everywhere else. A site with an
+  [ArcGIS key](environment-variables.md#viewer-build-vite_) shows satellite images from Esri
+  instead of the street map. When Esri does not answer or the site's monthly limit is reached, the
+  street map comes back with a notice
+- buildings from Overture Maps within about 500 m of the model. Many have an estimated
+  height. Farther away the street map shows building outlines only
+
+The first view of a place loads about 15 to 25 MB, most of it for the buildings. Moving
+around adds little. With [your own Cesium ion token](exporting.md#keep-a-token-for-the-3d-world)
+the 3D World uses that account's sources instead and also offers photorealistic tiles.
+
+### Photorealistic tiles
+
+A site with a [Google Maps key](environment-variables.md#viewer-build-vite_) offers
+**Photorealistic** as an extra choice under **3D World**: Google's textured 3D tiles around
+your model, from Google Maps. The line at the top shows the Google Maps logo or name, whose data you
+see, and which part is your model. Without a key the choice is not there.
+
+While Google Maps is shown, the location map, the globe for picking a place, and the open
+terrain, images and buildings are hidden. IFClite goes back to the open 3D World by itself,
+with a notice, when
+
+- the site's daily limit is reached
+- Google does not answer or refuses the key
+- Google has no 3D data at this place
+- you load surroundings with **Site context**
+
+Google Maps is never the default. After a reload the 3D World starts with the base map you had before.
+
+Google's terms set two more limits while its map is shown:
+
+- **Images.** **Screenshot** and the Render panel's **Save viewport as PNG** are off, and a
+  notice says why. Choose another base map first.
+- **Placement.** You place the model by hand. The viewer never reads a height or a position
+  from Google's surface. The suggested ground height still comes from the open terrain.
 
 ## Attribution is required
 
@@ -577,6 +634,22 @@ not certify neighborhood coverage.
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
 has the frames and limits of these readers. The catalogue also lists Vienna's LoD2.1 roof
 model and 1 m DGM, which remain degraded until a CORS relay is configured.
+
+For hosts that stream a globe tile by tile, `readTerrainTile` reads one 512×512
+Web Mercator Terrarium tile from Mapterhorn (worldwide to `TERRAIN_GLOBAL_ZOOM`, finer up
+to `TERRAIN_MAX_ZOOM` where open national lidar exists; `null` for 404/open sea) and
+`readStreetMapTile` reads one zoom-`STREETSCAPE_ZOOM` (14) OpenFreeMap vector tile as
+normalized shapes to draw:
+
+```ts
+import { MAPTERHORN_CREDIT, OSM_STREETSCAPE_CREDITS, readStreetMapTile, readTerrainTile, STREETSCAPE_ZOOM, TERRAIN_GLOBAL_ZOOM, type DecodeTile } from '@ifc-lite/site-context';
+
+async function loadGlobeTiles(decodeTile: DecodeTile) {
+  const terrain = await readTerrainTile(TERRAIN_GLOBAL_ZOOM, 2145, 1434, { decodeTile });
+  const streets = await readStreetMapTile(8580, 5736);
+  console.log(terrain?.heightAt(256, 256) ?? 0, streets.length, STREETSCAPE_ZOOM, MAPTERHORN_CREDIT.text, OSM_STREETSCAPE_CREDITS.length);
+}
+```
 
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the

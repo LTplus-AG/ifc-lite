@@ -99,19 +99,6 @@ const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATI
 export const isBlocks = (attribution: readonly { datasetId: string }[] | undefined): boolean =>
   attribution !== undefined && attribution.some(credit => credit.datasetId === VIENNA_BLOCKS_DATASET.datasetId);
 
-/** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
-export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {
-  const clampedLat = Math.max(-79.9, Math.min(83.9, lat));
-  const dLat = radiusMetres / 111_320;
-  const cos = Math.max(0.05, Math.cos((clampedLat * Math.PI) / 180));
-  const dLon = Math.min(0.12, radiusMetres / (111_320 * cos));
-  const south = Math.max(-80, clampedLat - dLat);
-  const north = Math.min(84, clampedLat + dLat);
-  const west = Math.max(-180, lon - dLon);
-  const east = Math.min(180, lon + dLon);
-  return [west, south, east, north];
-}
-
 /** Resolve WGS84 site coordinates and run declarative worldwide provider planning. */
 export async function resolveWorldwideContextPlan(
   modelId: string,

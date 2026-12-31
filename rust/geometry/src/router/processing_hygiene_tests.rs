@@ -4,6 +4,9 @@
 use super::SourceHygiene;
 use crate::Mesh;
 
+#[path = "processing_hygiene_small_part_tests.rs"]
+mod small_part;
+
 // Analytic triangular prism with a collinear point in each cap boundary. The
 // zero-area cap ears join one long edge to two short side-wall edges (#7292).
 fn collinear_cap_prism(apex_offset: f32, copied_cap_edge: bool) -> Mesh {
@@ -399,5 +402,25 @@ fn issue_7292_per_item_opening_omits_cleaned_zero_triangle_items() {
         if !preserve_order {
             assert!(crate::exact_topology::strict_closed_mesh(&per_item[0]));
         }
+    }
+}
+
+// #15939. Through the real product walk, the same long face set must stay
+// on the reconcile lattice when it is used as a void host or cutter.
+#[test]
+fn long_face_set_boolean_operands_keep_the_snapped_origin() {
+    let source = "#492=IFCBUILDINGELEMENTPROXY('test',$,$,$,$,$,#500,$,$);
+        #500=IFCPRODUCTDEFINITIONSHAPE($,$,(#501));
+        #501=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#502));
+        #502=IFCTRIANGULATEDFACESET(#503,$,.F.,((1,2,3)),$);
+        #503=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(800.000025,0.,0.),(0.,1.00001,0.)),$);";
+    let mut decoder = ifc_lite_core::EntityDecoder::new(source);
+    let host = decoder.decode_by_id(492).unwrap();
+    let router = super::GeometryRouter::with_scale_and_local_frame(1., true);
+    for hygiene in [SourceHygiene::BooleanOperand, SourceHygiene::IndexOnly] {
+        let parts = router.process_element_parts_with_hygiene(&host, &mut decoder, hygiene).unwrap();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].indices.len(), 3);
+        assert_eq!(parts[0].origin, [400., 0.5, 0.]);
     }
 }

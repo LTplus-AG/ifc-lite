@@ -24,7 +24,9 @@ impl ExactState {
         wall_min: Point3<f64>,
         wall_max: Point3<f64>,
     ) {
-        if all_openings.len() >= 2 {
+        // A refused fusion may have spent the element allowance. No batch
+        // can succeed then, so skip extension and pairwise grouping (#14136).
+        if all_openings.len() >= 2 && !crate::kernel::budget::element_tripped() {
             // Inflation pad: ≥ 2×(promote band 8·2⁻¹⁶ ≈ 122 µm + snap radius);
             // 1 mm is conservative and far below any real opening separation.
             // Touching/overlapping cutters land in DIFFERENT groups, cut in

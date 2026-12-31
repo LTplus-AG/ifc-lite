@@ -18,6 +18,7 @@ pub(super) struct ColumnsDiscovery {
     pub buffered_jobs: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     pub total_jobs: u32,
     pub project_id: Option<u32>,
+    pub project_ids: Vec<u32>,
     pub site_position: Option<(u32, usize, usize)>,
     pub prepass_spans: ifc_lite_processing::prepass::PrepassSpans,
     pub mapped_item_spans: Vec<(u32, usize, usize)>,
@@ -57,6 +58,9 @@ impl ColumnsDiscovery {
         }
         let job = shared.observe_browser(content, class, id, kw, start, end);
         self.project_id = shared.project_id;
+        if class == ScanClass::Project {
+            self.project_ids.push(id);
+        }
         if class == ScanClass::Site {
             self.site_position.get_or_insert((id, start, end));
         }
@@ -164,7 +168,7 @@ pub(super) fn discover_from_columns(
         // Named rows need no keyword or native-only TypeScan allocations.
         d.prepass_spans.stash_class(kind, id, start, end);
         match kind {
-            ScanClass::Project => { d.project_id.get_or_insert(id); }
+            ScanClass::Project => { d.project_id.get_or_insert(id); d.project_ids.push(id); }
             ScanClass::Site => { d.site_position.get_or_insert((id, start, end)); }
             ScanClass::MappedItem => d.mapped_item_spans.push((id, start, end)),
             ScanClass::MaterialLayerSet => d.has_layer_set = true,

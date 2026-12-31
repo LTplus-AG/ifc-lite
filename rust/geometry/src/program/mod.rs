@@ -4,7 +4,7 @@
 
 pub(crate) mod constructor;
 mod boolean;
-pub(crate) use boolean::is_boolean;
+pub(crate) use boolean::{connected_parts, fold_straight_points, is_boolean, MAX_RELATIVE_CHANGE};
 mod execute;
 mod inner;
 // Refs #7955: first cross-crate consumer.

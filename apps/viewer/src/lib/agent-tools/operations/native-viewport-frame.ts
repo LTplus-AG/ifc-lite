@@ -10,11 +10,14 @@
  */
 
 import { getGlobalRenderer } from '@/hooks/useBCF';
+import { googleBlocksImages } from '@/lib/geo/google-image-export';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { unavailable } from './refusals';
 
 /** No renderer is mounted (no viewport on screen, or not yet initialised). */
 export const NO_NATIVE_RENDERER = 'Native viewport renderer is not ready.';
+/** The terms of Google Maps. */
+const NO_IMAGE_WITH_GOOGLE = 'Images cannot be exported while Google Maps is shown in the 3D World. Choose another base map first.';
 
 /**
  * Render one owned frame and serialise it with `read`, which must copy the
@@ -25,6 +28,7 @@ export async function captureNativeViewport(
   read: (canvas: HTMLCanvasElement) => string,
   signal?: AbortSignal,
 ): Promise<string | null> {
+  if (googleBlocksImages()) throw unavailable(NO_IMAGE_WITH_GOOGLE);
   const renderer = getGlobalRenderer();
   if (!renderer) throw unavailable(NO_NATIVE_RENDERER);
   return captureViewportFrame(renderer, { read, signal });

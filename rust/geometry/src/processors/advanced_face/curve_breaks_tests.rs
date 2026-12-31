@@ -285,6 +285,25 @@ fn assert_near_any(points: &[Point3<f64>], wanted: [f64; 2]) {
     assert!(points.iter().any(|p| (p - wanted).norm() < 1e-9), "{wanted:?} is missing from {points:?}");
 }
 
+// #14732: identical degree-one peak on two nonunit parameter ranges.
+// Adjacent gaps straddle the old absolute merge threshold of 1e-10.
+#[test]
+fn issue_14732_peak_survives_nonunit_rescaling() {
+    for (first, second, third, end) in [
+        ("431.", "431.00000002", "431.00000004", "1000."),
+        ("0.862", "0.86200000004", "0.86200000008", "2."),
+    ] {
+        let points = sample(&format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCCARTESIANPOINT((2.,1.,0.));\n\
+#4=IFCCARTESIANPOINT((3.,0.,0.));\n#5=IFCCARTESIANPOINT((4.,0.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(2,1,1,1,2),(0.,{first},{second},{third},{end}),.UNSPECIFIED.);\n"
+        ));
+        for corner in [[2.0, 1.0], [1.0, 0.0], [3.0, 0.0]] {
+            assert_near_any(&points, corner);
+        }
+    }
+}
+
 #[test]
 fn a_spike_between_corners_near_f64_max_keeps_its_peak() {
     // The spike above, its knots moved to 1e308..1.5e308: the sum of two

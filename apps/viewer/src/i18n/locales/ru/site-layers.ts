@@ -5,6 +5,8 @@
 export const siteLayersRu = {
   "siteContext.plan.treeCoverageUnknown": "Расположение деревьев · Охват неизвестен",
   "siteContext.workspace.close": "Закрыть панель Участок",
+  "siteContext.workspace.offline": "Слои и базовая карта недоступны, так как сторонние сервисы отключены.",
+  "siteContext.section.unload": "Выгрузить окружение",
   "siteContext.worldwide.confirmHeight": "Указать {crs}",
   "siteContext.height.trieste": "Триест 1875 (Адриатика), кадастр и строительство (EPSG:5778)",
   "siteContext.height.vienna": "Wiener Null, город Вена (EPSG:8881)",

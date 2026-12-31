@@ -246,9 +246,9 @@ pub(in crate::router::voids) fn point_inside_mesh_agreed(
     (a == b).then_some(a)
 }
 
-/// Whether both rays read `point` as outside: the same answer as
-/// `point_inside_mesh_agreed(..) == Some(false)`, but the second ray is cast
-/// only when the first says outside, so an interior probe costs one ray.
+/// Whether both rays read `point` as outside: the same answer as `point_inside_mesh_agreed(..) == Some(false)`,
+/// but the second ray is cast only when the first says outside, so an interior probe costs one ray.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn point_outside_mesh_agreed(mesh: &Mesh, point: Point3<f64>) -> bool {
     !parity_along(mesh, point, PARITY_DIR_A) && !parity_along(mesh, point, PARITY_DIR_B)
 }

@@ -11,6 +11,7 @@
 //! dropping one turns it red:
 //!
 //! - VerticalRecess before the retryable chain on a tilted split-wall pocket;
+//! - Partition before Sealed when a sibling body is preserved;
 //! - ParamRect before Sealed on a host with a plan for its openings;
 //! - Sealed before Prism and the frame-local cut;
 //! - Partition before ParamRect on the untouched core of a two-body wall;
@@ -248,6 +249,47 @@ fn a_cut_that_leaves_a_tear_keeps_the_slab_as_without_the_cavity_stage_14136() {
     assert_eq!(run_stages(&strategy::HOST_STAGES.retryable, &host, &ctx), (expected.positions, expected.indices));
 }
 
+/// Partition holds a touching finish sibling while cutting the core: Sealed
+/// must stay off while a sibling is preserved, or merging the sibling back
+/// creates non-manifold shared edges that make outward orientation flip the
+/// sealed cavity into added volume (#14136).
+#[test]
+fn partition_skips_sealed_while_sibling_is_preserved_14136() {
+    use ifc_lite_core::{build_entity_index, EntityDecoder};
+    let mut text = split_wall::wall_with_finish(
+        [0.0; 2],
+        0.5,
+        2.274,
+        split_wall::Recess::FromInterface,
+        4.0,
+    );
+    for (from, to) in [
+        ("#110=IFCCARTESIANPOINT((1.,0.2,2.))", "#110=IFCCARTESIANPOINT((1.,0.1,1.))"),
+        ("#111=IFCAXIS2PLACEMENT3D(#110,#15,#17)", "#111=IFCAXIS2PLACEMENT3D(#110,#14,#17)"),
+        ("#120=IFCCARTESIANPOINT((0.5,0.5))", "#120=IFCCARTESIANPOINT((0.,0.))"),
+        ("'Recess',#121,1.0,1.0", "'Recess',#121,0.5,0.1"),
+        ("#123=IFCEXTRUDEDAREASOLID(#122,#11,#14,0.012)", "#123=IFCEXTRUDEDAREASOLID(#122,#11,#14,0.5)"),
+    ] {
+        assert!(text.contains(from), "{from}");
+        text = text.replace(from, to);
+    }
+    let mut decoder = EntityDecoder::with_index(&text, build_entity_index(&text));
+    let router = GeometryRouter::with_units(&text, &mut decoder);
+    let wall = decoder.decode_by_id(100).unwrap();
+    let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(100, vec![200])].into_iter().collect();
+    let mut mesh = router.process_element_with_voids(&wall, &mut decoder, &voids).unwrap();
+    let verdict = crate::orient_mesh_outward_verdict(&mut mesh);
+    let volume = mesh_signed_volume(&mesh);
+    assert!(
+        verdict.all_closed,
+        "partitioned wall must stay closed after orientation (vol={volume:.4})",
+    );
+    assert!(
+        (volume - 2.5190).abs() < 0.005,
+        "expected ~2.5190 m³ after orientation, got {volume:.4} m³",
+    );
+}
+
 /// ParamRect is tried before Bool2d: on a host both can cut, the parametric
 /// cut is the one emitted (it is the only stage that records rect_fast stats).
 #[test]
@@ -299,17 +341,30 @@ fn full_face_recess() -> String {
         .replace("'Recess',#121,1.0,1.0", "'Recess',#121,4.,3.")
 }
 
-/// #11423: the recess touches the core and cuts its finish sibling. ParamRect's
-/// penetration margin cuts the contact face if it runs before partitioning.
+/// #11423 / #14843: a flush recess on the finish no longer shaves the core
+/// through ParamRect's face margin; when a parametric opening does cut the
+/// core, Partition still preserves the untouched core before ParamRect runs.
 #[test]
 fn partition_preserves_the_core_before_param_rect() {
     crate::rect_fast::param_set_enabled_override(Some(true));
     let _reset = ResetOnDrop(|| crate::rect_fast::param_set_enabled_override(None));
     let router = GeometryRouter::with_scale(1.0);
-    let (core, _, ctx) = split_wall_stages(&router, &full_face_recess(), 0);
+    let (core, _, mut ctx) = split_wall_stages(&router, &full_face_recess(), 0);
+    assert!(
+        router.try_param_rect_cut(&core, &ctx).is_none(),
+        "flush recess outside the core must not shave the contact face",
+    );
+    // Offer a parametric window that penetrates the core while Partition's
+    // classified opening still leaves the core untouched, so swapping the two
+    // stages stays observable.
+    let param = ctx.param.as_mut().unwrap();
+    let mut window = param.openings[0];
+    window.center = param.host.center;
+    window.half = [0.5, 0.5, param.host.half[1]];
+    param.openings = vec![window];
     let analytic = router.try_param_rect_cut(&core, &ctx).expect("ParamRect must accept on its own");
     let removed = mesh_signed_volume(&core).abs() - mesh_signed_volume(&analytic).abs();
-    assert!((removed - 0.0012).abs() < 0.0001, "the unpartitioned margin removed {removed} m³");
+    assert!((removed - 0.2).abs() < 0.001, "the unpartitioned cut removed {removed} m³");
     router.take_rect_fast_stats();
 
     let out = router.apply_void_context(core.clone(), &ctx, 100);

@@ -5,6 +5,8 @@
 export const siteLayersFr = {
   "siteContext.plan.treeCoverageUnknown": "Emplacement des arbres · Couverture inconnue",
   "siteContext.workspace.close": "Fermer le panneau Site",
+  "siteContext.workspace.offline": "Les couches et le fond de carte sont indisponibles car les services tiers sont désactivés.",
+  "siteContext.section.unload": "Retirer les alentours",
   "siteContext.worldwide.confirmHeight": "Déclarer {crs}",
   "siteContext.height.trieste": "Trieste 1875 (Adriatique), cadastre et construction (EPSG:5778)",
   "siteContext.height.vienna": "Wiener Null, Ville de Vienne (EPSG:8881)",

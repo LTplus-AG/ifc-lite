@@ -27,8 +27,10 @@ import {
   siteContextPlacementKey,
   type SiteContextAnchor,
 } from '@/lib/site-context/site-context-anchor';
+import { openGeorefSection } from '@/lib/site-context/site-context-command';
 import { UnknownPosition } from './UnknownPosition';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
+import { UnloadSurroundings } from './UnloadSurroundings';
 import type { SwissContextLoader } from './SwissLayersPanel';
 
 const SwissLayersPanel = lazyChunk(() => import('./SwissLayersPanel').then((m) => ({ default: m.SwissLayersPanel })));
@@ -87,6 +89,7 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
   const sectionRef = useRef<HTMLElement>(null);
   const titleId = useId();
   const isContextModel = useViewerStore((s) => s.siteContextModels.has(modelId));
+  const running = useViewerStore((s) => s.siteContextAbort !== null);
   const { addModel, removeModel } = useIfc();
 
   useGeorefSectionFocus(modelId, 'siteContext', sectionRef, anchor !== null && !isContextModel);
@@ -123,7 +126,10 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
           {t(anchor.reason === 'loading' ? 'siteContext.worldwide.planning' : 'unboundedStreaming.readOnlyReason')}
         </p>
       ) : anchor.reason === 'position-unknown' ? (
-        <UnknownPosition modelId={modelId} crs={anchor.detail ?? ''} />
+        <>
+          <UnknownPosition modelId={modelId} crs={anchor.detail ?? ''} />
+          <UnloadSurroundings modelId={modelId} removeModel={removeModel} disabled={running} />
+        </>
       ) : (
         <>
           <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
@@ -138,7 +144,13 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
                   : t('siteContext.refusal.notGeoreferenced')}
             </p>
             {editable && anchor.reason === 'not-georeferenced' && (
-              <p className="text-xs text-muted-foreground">{t('siteContext.refusal.addHint')}</p>
+              <>
+                <p className="text-xs text-muted-foreground">{t('siteContext.refusal.addHint')}</p>
+                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs"
+                  onClick={() => openGeorefSection(modelId, 'addGeoref')}>
+                  {t('siteContext.worldwide.openLocation')}
+                </Button>
+              </>
             )}
             {editable && anchor.reason === 'height-unknown' && onConfirmVerticalDatum && (
               <Button
@@ -154,6 +166,7 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
             {editable && (anchor.reason === 'unknown-crs' || anchor.reason === 'height-unknown' || anchor.reason === 'height-datum') && (
               <p className="text-xs text-muted-foreground">{t('siteContext.refusal.crsHint')}</p>
             )}
+            <UnloadSurroundings modelId={modelId} removeModel={removeModel} disabled={running} />
           </div>
           <RegionalCoverageSummary defaultOpen />
         </>

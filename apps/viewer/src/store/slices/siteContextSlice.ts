@@ -123,10 +123,7 @@ export interface SiteContextModelInfo {
   origin: [number, number, number];
   /** Terrain only: the plan box `[minE, minN, maxE, maxN]` (EPSG:2056) the meshes' UVs span, for the aerial drape. */
   planBox?: [number, number, number, number];
-  /**
-   * Buildings only: the model's own building as found among the neighbours,
-   * hidden at load so the model stands in its place (model-local express ids).
-   */
+  /** Buildings only: the model's own building among the neighbours, hidden at load (model-local express ids). */
   hiddenSubject?: { expressIds: number[]; name: string; /** The source gives no name: `name` is its record id. */ unnamed?: boolean; method: string; overlap?: number };
   /** The anchor states no vertical datum, so its heights were taken as LN02 (owner's rule). */
   heightAssumed?: boolean;
@@ -140,11 +137,13 @@ export interface SiteContextModelInfo {
   legacySwiss?: boolean;
   /** Retire a live-derived layer when its project's declared location changes. */
   worldwideAnchor?: WorldwideAnchor;
-  /** Panel-loaded Swiss layers: the position and area they were fetched for (see site-context-fetch.ts). */
+  /** Host model a panel-fetched layer belongs to (absent for manually opened files). */
+  anchorModelId?: string;
+  /** Panel-loaded Swiss layers: the position and area they were fetched for. */
   fetchedArea?: string;
 }
 
-/** What the Swiss section offers to load, kept here for the same reason as `WorldwideContextChoice`. */
+/** What the Swiss section offers to load. */
 export interface SwissContextChoice {
   radius: SiteContextRadius;
   categories: readonly SiteContextLayerKind[];

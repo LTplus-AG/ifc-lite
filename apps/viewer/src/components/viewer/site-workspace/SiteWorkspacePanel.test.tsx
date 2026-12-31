@@ -165,6 +165,40 @@ describe('Site workspace navigation', () => {
     } finally { useViewerStore.setState({ cesiumIonToken, cesiumDataSource, cesiumEnabled: false }); }
   });
 
+  it('switching from a located host to an unlocated one removes Load and opens Location for the new host (#10603)', async t => {
+    const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 6, y: 5, z: 4 } };
+    const coordinateInfo: CoordinateInfo = {
+      shiftedBounds: bounds, originalBounds: bounds, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false,
+    };
+    const geometryResult = { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo };
+    const located = {
+      ...fixtureModel('Zurich.ifc'), geometryResult,
+      spatialReference: spatialReferenceFromIfc({
+        coordinateInfo, lengthUnitScale: 1,
+        projectedCRS: { id: 3, name: 'EPSG:2056', verticalDatum: 'LN02', mapUnitScale: 1 },
+        mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: 2683000, northings: 1247000, orthogonalHeight: 410 },
+      }),
+    };
+    const local = { ...fixtureModel('Unlocated.ifc', { idOffset: 1_000_000 }), geometryResult, schemaVersion: 'IFC4' as const };
+    useViewerStore.setState({ ...fixtureModels(located, local), selectedModelId: located.id, editEnabled: true });
+    requestSiteWorkspace('layers', located.id);
+    const ui = render(<SiteWorkspacePanel onClose={() => undefined} />);
+    const action = (name: string) => [...ui.querySelectorAll('button')].find(b => b.textContent?.trim() === name);
+    await waitFor(() => !!action('Load site context'), 'the first site has a load action');
+    const fetches = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+    await choose(ui, 'Model', local.name);
+    await waitFor(() => !!ui.querySelector('[data-reason="not-georeferenced"]'), 'the unplaced model is identified');
+    assert.equal(action('Load site context'), undefined);
+    assert.equal(ui.querySelector('[data-testid="swiss-context-section"]'), null);
+    assert.equal(fetches.mock.callCount(), 0, 'switching hosts sends no request for the previous site');
+    const open = action('Open Location');
+    assert.ok(open);
+    click(open);
+    assert.equal(getSiteWorkspaceRequest().modelId, local.id);
+    assert.equal(ui.querySelector('#site-workspace-tab-location')?.getAttribute('aria-selected'), 'true');
+    assert.ok(action('Add Georeferencing'));
+  });
+
   it('allows declaring a vertical datum in Layers tab immediately after assigning a mutation-only CRS on a formerly ungeoreferenced IFC', async () => {
     proj4.defs('EPSG:2154', '+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
     const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 12, z: 20 } };
@@ -422,6 +456,7 @@ describe('Site workspace navigation', () => {
       const mapTab = ui.querySelector<HTMLButtonElement>('#site-workspace-tab-map');
       const envTab = ui.querySelector<HTMLButtonElement>('#site-workspace-tab-environment');
 
+      assert.ok(ui.textContent?.includes('third-party services are disabled'), 'offline tabs explain why they are disabled');
       assert.equal(layersTab?.disabled, true, 'Layers tab disabled when privacy.third-party is off');
       assert.equal(mapTab?.disabled, true, 'Map tab disabled when privacy.third-party is off');
       assert.equal(locationTab?.disabled, false, 'Location tab stays enabled offline');

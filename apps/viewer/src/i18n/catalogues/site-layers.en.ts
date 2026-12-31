@@ -7,6 +7,8 @@ import type { TranslationValue } from '../types';
 export const siteLayersEn = {
   'siteContext.plan.treeCoverageUnknown': 'Tree locations · Coverage unknown',
   'siteContext.workspace.close': 'Close Site panel',
+  'siteContext.workspace.offline': 'Layers and Base map are unavailable because third-party services are disabled.',
+  'siteContext.section.unload': 'Unload surroundings',
   'siteContext.worldwide.confirmHeight': 'Declare {crs}',
   'siteContext.height.trieste': 'Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778)',
   'siteContext.height.vienna': 'Wiener Null, City of Vienna (EPSG:8881)',

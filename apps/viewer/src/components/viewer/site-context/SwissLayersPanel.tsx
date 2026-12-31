@@ -8,6 +8,7 @@
  * The Swiss layers load through the canonical `loadSiteContext` -> `addModel` path.
  */
 
+import { useSyncExternalStore } from 'react';
 import { Mountain, X } from 'lucide-react';
 import { SWISS_CONTEXT_CATALOG, type SiteContextLayerKind, type SiteContextProgress } from '@ifc-lite/site-context';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -37,6 +38,7 @@ import { currentPlanOwner } from '@/lib/site-context/worldwide-context-lifetime'
 import { StreetscapeError, StreetscapeSources } from './StreetscapeCredit';
 import { StreetscapePlanView } from './StreetscapePlanView';
 import { IssueList } from './IssueList';
+import { UnloadSurroundings } from './UnloadSurroundings';
 import { LabeledChoice } from './LabeledChoice';
 import { WorldContextToggle } from './WorldContextToggle';
 
@@ -88,6 +90,17 @@ function defaultSwissAttribution(kind: SiteContextLayerKind) {
 
 /** Load stays available while an attempt still prepares, so an earlier one can fail after a later one has loaded. */
 let latestAttempt = 0;
+let preparingCount = 0;
+const preparingListeners = new Set<() => void>();
+const subscribePreparing = (listener: () => void) => {
+  preparingListeners.add(listener);
+  return () => { preparingListeners.delete(listener); };
+};
+const isPreparing = () => preparingCount > 0;
+const bumpPreparing = (delta: number) => {
+  preparingCount = Math.max(0, preparingCount + delta);
+  for (const listener of preparingListeners) listener();
+};
 
 export function SwissLayersPanel({
   modelId,
@@ -116,6 +129,7 @@ export function SwissLayersPanel({
 
   const plan = useViewerStore(s => s.siteStreetscapePlan);
   const planError = useViewerStore(s => s.siteStreetscapeError);
+  const preparing = useSyncExternalStore(subscribePreparing, isPreparing, () => false);
   const { radius, categories: selected, imagery, sitePlan } = useViewerStore((s) => s.swissContextChoice);
   const choose = useViewerStore((s) => s.setSwissContextChoice);
 
@@ -133,6 +147,7 @@ export function SwissLayersPanel({
 
   const start = () => {
     const attempt = ++latestAttempt;
+    bumpPreparing(1);
     useViewerStore.getState().setSiteContextError(null, modelId, null);
     void runForCurrentSiteContextAnchor(
       modelId,
@@ -155,6 +170,8 @@ export function SwissLayersPanel({
     ).catch((failure: unknown) => {
       console.warn('[site-context] load failed:', failure);
       if (attempt === latestAttempt) useViewerStore.getState().setSiteContextError(null, modelId, failure instanceof Error ? failure.message : String(failure));
+    }).finally(() => {
+      bumpPreparing(-1);
     });
   };
 
@@ -267,7 +284,7 @@ export function SwissLayersPanel({
       {anchor.mapUnitAssumed && (
         <p className="text-xs text-warn">{t('siteContext.section.mapUnitAssumed')}</p>
       )}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
           size="sm"
@@ -278,6 +295,7 @@ export function SwissLayersPanel({
           <Mountain className="h-3 w-3" />
           {t('siteContext.section.load')}
         </Button>
+        <UnloadSurroundings modelId={modelId} removeModel={removeModel} disabled={running || preparing} />
         {running && (
           <Button
             type="button"

@@ -46,6 +46,7 @@ struct Candidate {
     indices: [usize; 3],
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn simplify_with_guard(
     ring: &[Point2<f64>],
     mut deferred: &[usize],

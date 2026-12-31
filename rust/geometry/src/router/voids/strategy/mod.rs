@@ -33,6 +33,8 @@ mod sealed;
 mod vertical_recess;
 mod wall_local_frame;
 
+pub(super) use exact::prepare::triangle_intersects_inset_box;
+
 /// A whole-host strategy, tried on the host as it reached
 /// [`Execution::apply_void_context`], before any frame change.
 #[derive(Clone, Copy)]
@@ -105,6 +107,13 @@ impl Execution {
         let mut ctx = ctx;
         let result = 'cut: {
             for stage in stages {
+                // Skip Sealed while Partition holds a sibling body: rejoin only
+                // checks the active body, and merging a touching sibling back
+                // afterwards creates non-manifold shared edges that make later
+                // outward orientation flip the cavity (#14136).
+                if matches!(stage, HostStage::Sealed) && preserved.is_some() {
+                    continue;
+                }
                 // The stages before the prism read the authored boxes.
                 if let HostStage::Prism = stage {
                     let authored = ctx;

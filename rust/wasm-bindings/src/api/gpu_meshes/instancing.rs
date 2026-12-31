@@ -158,7 +158,7 @@ pub(super) fn resolve_batch_occurrences(
     }
     // Deterministic shard-instance order (occurrences arrive in job order, already
     // deterministic, but sort defensively so the wire bytes are stable run to run).
-    shard.sort_by_key(|o| (o.entity_id, o.rep_identity));
+    ifc_lite_geometry::stable_sort_by(&mut shard, |a, b| (a.entity_id, a.rep_identity).cmp(&(b.entity_id, b.rep_identity)));
     shard
 }
 
@@ -170,7 +170,7 @@ fn group_paired_by_rep(raw: Vec<(RawInstanceOccurrence, StyleSource)>) -> Vec<(u
         by_rep.entry(paired.0.rep_identity).or_default().push(paired);
     }
     let mut groups: Vec<_> = by_rep.into_iter().collect();
-    groups.sort_by_key(|(rep, _)| *rep);
+    ifc_lite_geometry::stable_sort_by(&mut groups, |a, b| a.0.cmp(&b.0));
     groups
 }
 

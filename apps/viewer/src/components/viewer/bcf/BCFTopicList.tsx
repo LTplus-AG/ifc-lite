@@ -34,6 +34,8 @@ import {
 } from '@/components/ui/select';
 import { PlainButton } from '@/components/ui/plain-button';
 import type { BCFTopic } from '@ifc-lite/bcf';
+import { PublishAllBar, TopicSyncMark } from './BCFTopicSync';
+import type { BcfPanelSync } from './useBcfPanelSync';
 import { useTranslation } from '@/i18n';
 import { compareBcfTopics, matchesBcfTopicSearch } from '@/lib/bcf-topic-number';
 import { StatusBadge, PriorityBadge, TopicNumber, formatDate, TOPIC_STATUSES } from './bcfHelpers';
@@ -44,6 +46,8 @@ import { StatusBadge, PriorityBadge, TopicNumber, formatDate, TOPIC_STATUSES } f
 
 export interface BCFTopicListProps {
   projectName?: string;
+  /** Only for a project loaded from a live BCF server. */
+  sync?: BcfPanelSync | null;
   topics: BCFTopic[];
   onSelectTopic: (topicId: string) => void;
   onCreateTopic: () => void;
@@ -62,6 +66,7 @@ export interface BCFTopicListProps {
 
 export function BCFTopicList({
   projectName,
+  sync,
   topics,
   onSelectTopic,
   onCreateTopic,
@@ -106,6 +111,7 @@ export function BCFTopicList({
       // An empty workspace has no outcome to qualify: the empty state below says what to do instead.
       coverage={topics.length > 0 && <ResultCoverage status="uncertain" counts={t('bcf.resultChrome.shown', { count: sortedTopics.length })}
         incomplete={[t('bcf.resultChrome.coverageUnknown')]} />}
+      actions={sync && topics.length > 0 && <PublishAllBar sync={sync} />}
       filters={(
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border">
         {topics.length > 0 && (
@@ -157,6 +163,7 @@ export function BCFTopicList({
               <h4 className="font-medium text-sm line-clamp-1 flex-1">
                 {topic.title}
               </h4>
+              <TopicSyncMark status={sync?.statuses.get(topic.guid)} />
               <StatusBadge status={topic.topicStatus} />
             </div>
             {topic.description && (

@@ -29,6 +29,13 @@ export function bcfTopicNumber({ index, serverAssignedId }: NumberedTopic): stri
   return /^\d+$/.test(id) ? `#${id}` : id;
 }
 
+/** Same topic with the same edits. A number adopted from the server replaces the topic object but is no edit (#15994). */
+export function sameBcfTopicContent(left: BCFTopic, right: BCFTopic): boolean {
+  const { index: _leftIndex, serverAssignedId: _leftId, ...a } = left;
+  const { index: _rightIndex, serverAssignedId: _rightId, ...b } = right;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(key => Reflect.get(a, key) === Reflect.get(b, key));
+}
+
 /**
  * Whether a topic matches the list's search text. `42` and `#42` find issue 42
  * exactly, not 142 or 421; any text also matches inside the title, the

@@ -9,7 +9,10 @@ import { bcfTopicNumber } from '../bcf-topic-number.js';
 import { clipOutboxText, outboxIssueNumber } from './outbox-codec.js';
 import { dispatchPublication, sameTarget, type DispatchReport, type PublicationConnection } from './outbox-dispatch.js';
 import { entryDigest, ownedFields, sameOwnedFields } from './outbox-plan.js';
+import { markFailed } from './outbox-state.js';
 import { mutatePublication, withPanelLock } from './outbox-store.js';
+import { ownFailure } from './outbox-text.js';
+import { panelTopicEntry, stagePanelComments } from './panel-comments.js';
 import type { BcfPublication, OutboxEntry, PublicationTarget } from './outbox-types.js';
 
 // Only a live pull of the same target can make a cleared local create publishable again.
@@ -19,8 +22,8 @@ export function keepClearedCreates(pulled: BCFProject, local: BCFProject | null,
   if (!local || local.projectId !== source.target.projectId) return pulled;
   let topics: Map<string, BCFTopic> | undefined;
   for (const record of records) {
-    const [entry] = record.entries;
-    if (!entry || record.origin !== 'panel' || record.imported || record.entries.length !== 1
+    const entry = panelTopicEntry(record);
+    if (!entry || record.origin !== 'panel' || record.imported
       || entry.operation !== 'createTopic' || entry.state !== 'failed' || entry.receipt || entry.remoteTopicGuid
       || (entry.failure?.code !== 'confirmed-absent' && entry.failure?.cause !== 'matches-rejected')
       || record.target.projectId !== source.target.projectId || record.target.serverUrl !== source.target.serverUrl
@@ -45,8 +48,8 @@ export function panelRecordId({ target }: PanelSource, guid: string): string {
   return 'panel-' + digestStrings([JSON.stringify([target.serverUrl, target.userId, target.projectId, guid])]);
 }
 
-export function needsDecision(entry: OutboxEntry | undefined): boolean {
-  return entry?.state === 'sending' || entry?.state === 'uncertain' || entry?.state === 'blocked';
+export function needsDecision(entry: OutboxEntry): boolean {
+  return entry.state === 'sending' || entry.state === 'uncertain' || entry.state === 'blocked';
 }
 
 export type PanelResult = 'storage' | 'decision' | 'unchanged' | 'target' | DispatchReport;
@@ -77,6 +80,13 @@ function localHistoryFor(source: PanelSource, guid: string): TopicLocalHistory {
     perTopic.set(guid, history);
   }
   return history;
+}
+
+/** Local values of the last confirmed write in this pull session, by the rule `publishLocked` applies to `last`. Reads only. */
+export function confirmedLocalFields(source: PanelSource, guid: string, last: OutboxEntry | undefined): Record<string, unknown> | undefined {
+  const history = sessionLocalHistory.get(source)?.get(guid);
+  if (!last?.receipt) return history?.confirmed;
+  return history?.submitted?.entryId === last.id ? history.submitted.fields : history?.confirmed ?? ownedFields(last.payload);
 }
 
 function hasFieldValue(source: OwnedFieldMap | undefined, field: OwnedField): boolean {
@@ -113,7 +123,7 @@ function buildUpdatePayload(
 }
 
 /**
- * Each click authorizes one snapshot of one topic. A subsequent edit of a
+ * Each click authorizes one snapshot of one topic and its new comments. A subsequent edit of a
  * locally created topic uses the server-assigned GUID, never a second POST.
  * A new pull supersedes older receipts as the baseline for loaded topics.
  */
@@ -136,15 +146,20 @@ async function publishLocked(id: string, source: PanelSource, topic: BCFTopic, c
   const history = localHistoryFor(source, topic.guid);
   const trimmedTitle = topic.title.trim();
   const batchName = trimmedTitle ? clipOutboxText(trimmedTitle, 200) : undefined;
-  const entryId = crypto.randomUUID();
   const at = new Date().toISOString();
   let reason: 'storage' | 'decision' | 'unchanged' = 'storage';
   let confirmedLocal: Record<string, unknown> | undefined;
+  let topicEntryId: string | undefined;
+  let staged: string[] = [];
   const record = await mutatePublication(id, current => {
-    const last = current?.entries[0];
+    // The change may run again after a concurrent write; only the last run counts.
+    reason = 'storage';
+    topicEntryId = undefined;
+    staged = [];
+    const last = current && panelTopicEntry(current);
     if (current && (current.origin !== 'panel' || current.target.projectId !== target.projectId
-      || !sameTarget(current, connection) || last?.topicGuid !== topic.guid || current.entries.length !== 1)) return null;
-    if (needsDecision(last)) {
+      || !sameTarget(current, connection) || current.entries.some(entry => entry.topicGuid !== topic.guid))) return null;
+    if (current?.entries.some(needsDecision)) {
       reason = 'decision';
       return null;
     }
@@ -156,29 +171,43 @@ async function publishLocked(id: string, source: PanelSource, topic: BCFTopic, c
       ? (history.submitted?.entryId === previous.id ? history.submitted.fields : history.confirmed ?? ownedFields(previous.payload))
       : history.confirmed;
     const lastLocal = confirmedLocal ?? (originalFields ? ownedFields(originalFields) : baseline ? ownedFields(baseline) : undefined);
-    if (remoteTopicGuid && (!baseline || (lastLocal && sameOwnedFields(currentLocal, lastLocal)))) {
-      reason = baseline ? 'unchanged' : 'storage';
+    if (remoteTopicGuid && !baseline) return null;
+    let topicEntry: OutboxEntry | undefined;
+    if (remoteTopicGuid && lastLocal && sameOwnedFields(currentLocal, lastLocal)) {
+      // Keep the server GUID and baseline of the last topic write, but never send an edit the user has since taken back.
+      topicEntry = previous?.state === 'queued' ? markFailed(previous, ownFailure(at, { code: 'discarded' })) : previous;
+    } else {
+      const operation = remoteTopicGuid ? 'updateTopic' : 'createTopic';
+      const payload: Record<string, unknown> = operation === 'createTopic'
+        ? { ...fields }
+        : buildUpdatePayload(fields, currentLocal, lastLocal, baseline);
+      const numbered = [original, receipt, previous].find(item => item && bcfTopicNumber(item));
+      topicEntryId = crypto.randomUUID();
+      topicEntry = {
+        id: topicEntryId, topicGuid: topic.guid, operation, payload, remoteTopicGuid, ...outboxIssueNumber(numbered ?? {}),
+        baseline: baseline ? { ...baseline } : undefined, state: 'queued', attempts: 0, queuedAt: at,
+        digest: entryDigest(target, operation, topic.guid, payload),
+        force: previous?.force && previous.state === 'queued' && JSON.stringify(payload) === JSON.stringify(previous.payload),
+      };
+    }
+    const { confirmed, queued } = stagePanelComments({
+      topic, original, target, at, entries: current?.entries ?? [], viewpointToApi: api.viewpointToApi,
+      ...(remoteTopicGuid ? { remoteTopicGuid } : { dependsOn: topicEntryId }),
+    });
+    staged = [...(topicEntryId ? [topicEntryId] : []), ...queued.map(entry => entry.id)];
+    if (!staged.length) {
+      reason = 'unchanged';
       return null;
     }
-    const numbered = [original, receipt, previous].find(item => item && bcfTopicNumber(item));
-    const operation = remoteTopicGuid ? 'updateTopic' : 'createTopic';
-    const payload: Record<string, unknown> = operation === 'createTopic'
-      ? { ...fields }
-      : buildUpdatePayload(fields, currentLocal, lastLocal, baseline);
-    const entry: OutboxEntry = {
-      id: entryId, topicGuid: topic.guid, operation, payload, remoteTopicGuid, ...outboxIssueNumber(numbered ?? {}),
-      baseline: baseline ? { ...baseline } : undefined, state: 'queued', attempts: 0, queuedAt: at,
-      digest: entryDigest(target, operation, topic.guid, payload),
-      force: previous?.force && previous.state === 'queued' && JSON.stringify(payload) === JSON.stringify(previous.payload),
-    };
     return {
       version: 1, id, origin: 'panel', batchId: source.id,
       ...(batchName !== undefined ? { batchName } : {}),
-      target, createdAt: current?.createdAt ?? at, updatedAt: at, entries: [entry],
+      target, createdAt: current?.createdAt ?? at, updatedAt: at,
+      entries: [...(topicEntry ? [topicEntry] : []), ...confirmed, ...queued],
     } satisfies BcfPublication;
   });
-  if (record?.entries[0]?.id !== entryId) return reason;
+  if (!record || !staged.length) return reason;
   if (confirmedLocal) history.confirmed = confirmedLocal;
-  history.submitted = { entryId, fields: currentLocal };
-  return dispatchPublication(id, connection, { signal, onlyEntryId: entryId, canSend });
+  if (topicEntryId) history.submitted = { entryId: topicEntryId, fields: currentLocal };
+  return dispatchPublication(id, connection, { signal, onlyEntryIds: staged, canSend });
 }

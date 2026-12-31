@@ -545,7 +545,7 @@ ${validTri.repeat(80)}
     const mixed = await fetchMontrealLod2({ bounds: OUTREMONT_PITCHED, fetch: rangeFetch(mixedArchive) });
     expect(mixed.usage.buildings).toBe(1);
     expect(mixed.usage.archives).toBe(1);
-    expect(mixed.source.provenance.archives).toEqual(['outremont-01-03']);
+    expect(mixed.source.provenance?.archives).toEqual(['outremont-01-03']);
     expect(mixed.coverage.status).toBe('partial');
 
     // Probe exhausting remaining transfer budget records an omission reason when probe cannot unpack.
@@ -624,7 +624,7 @@ ${validTri.repeat(80)}
     const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     let seed = 0x2468ace1;
     let noise = '';
-    for (let i = 0; i < 65_410; i++) {
+    for (let i = 0; i < 65_250; i++) {
       seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
       noise += alphabet[seed % alphabet.length];
     }
@@ -643,6 +643,29 @@ ${validTri.repeat(80)}
     expect(unfinishedRes.bytes).toBeNull();
     expect(unfinishedRes.usage.validSamples).toBe(0);
     expect(unfinishedRes.coverage.reasons[0]).toMatch(/missing <\/CityModel>/);
+
+    // Unclosed srsName at EOF in MNT is rejected before committing samples.
+    const unclosedSrsMnt = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml"><gml:Envelope srsName="EPSG:2950`;
+    await expect(fetchMontrealMnt({
+      bounds: OUTREMONT_TIN_BOX,
+      fetch: async (_u, init) => init?.method === 'HEAD' ? new Response(null, { status: 405 }) : new Response(singleZip('unclosed-srs.gml', unclosedSrsMnt)),
+    })).rejects.toThrow(/unclosed srsName/);
+
+    // XML-escaped HTTP crs-compound and MTM 8 + CGVD28 are accepted; bare MTM 8 alone is rejected.
+    for (const ok of [
+      'http://www.opengis.net/def/crs-compound?1=http://www.opengis.net/def/crs/EPSG/0/2950&amp;2=http://www.opengis.net/def/crs/EPSG/0/5713',
+      'MTM 8 + CGVD28',
+    ]) {
+      const okRes = await fetchMontrealLod2({
+        bounds: OUTREMONT_PITCHED,
+        fetch: rangeFetch(singleZip('ok-crs.gml', sampleCityGml(sampleBuilding('ok1'), `srsName="${ok}"`))),
+      });
+      expect(okRes.usage.buildings).toBe(1);
+    }
+    await expect(fetchMontrealLod2({
+      bounds: OUTREMONT_PITCHED,
+      fetch: rangeFetch(singleZip('bare-mtm8.gml', sampleCityGml(sampleBuilding('b1'), 'srsName="MTM 8"'))),
+    })).rejects.toThrow(/mismatch/);
   });
 
   it('matches an analytical sloped plane at cell centres and leaves uncovered corners invalid', async () => {

@@ -29,6 +29,16 @@ export class MontrealDatumError extends Error {
 /** Matches single- or double-quoted `srsName` attributes in XML, including multiline values. */
 export const SRS_NAME_ATTR = /\bsrsName\s*=\s*(["'])([\s\S]*?)\1/g;
 
+const FORBIDDEN_CRS_RE = /(6647|CGVD2013|5703|NAVD88|3855|EGM2008|4326|32188|3857|7837|5728|5709|5720|5701|3900)/;
+const H_2950 = '(?:EPSG[:\\s]*2950|URN:OGC:DEF:CRS:EPSG:[^:,\\s+]*:2950|HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/,\\s+]+\\/2950|NAD83\\(CSRS\\)\\s*\\/\\s*MTM\\s*zone\\s*8)';
+const H_2950_COMPOUND = `(?:${H_2950}|MTM[\\s_-]*8)`;
+const V_5713 = '(?:(?:EPSG[:\\s]*)?5713|URN:OGC:DEF:CRS:EPSG:[^:,\\s+]*:5713|HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/,\\s+]+\\/5713|CGVD28)';
+const EXACT_HORIZONTAL_RE = new RegExp(`^${H_2950}$`, 'i');
+const EXACT_COMPOUND_RE = new RegExp(
+  `^(?:${H_2950_COMPOUND}\\s*(?:\\+|,|\\/|\\s)\\s*${V_5713}|URN:OGC:DEF:CRS,CRS:EPSG:[^:,\\s]*:2950,CRS:EPSG:[^:,\\s]*:5713|HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS-COMPOUND\\?1=HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/&\\s]+\\/2950(?:&amp;|&)2=HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/&\\s]+\\/5713)$`,
+  'i',
+);
+
 /**
  * Verify a declared XML `srsName` when present. Montréal RhinoCity exports often omit `srsName`,
  * in which case coordinate bounds and catalog datum metadata govern admission; any explicit foreign
@@ -39,18 +49,10 @@ export function verifyMontrealSrsName(srsName: string | undefined, label: string
   if (!srsName || !srsName.trim()) return;
   const trimmed = srsName.trim();
   const upper = trimmed.toUpperCase();
-  const forbidden = /(6647|CGVD2013|5703|NAVD88|3855|EGM2008|4326|32188|3857|7837|5728|5709|5720|5701|3900)/;
-  if (forbidden.test(upper)) {
+  if (FORBIDDEN_CRS_RE.test(upper)) {
     throw new MontrealDatumError(`${label} vertical or horizontal datum mismatch: declared "${trimmed}", expected ${MONTREAL_CRS} / ${MONTREAL_VERTICAL_CRS} (CGVD28).`);
   }
-  const H_2950 = '(?:EPSG[:\\s]*2950|URN:OGC:DEF:CRS:EPSG:[^:,\\s+]*:2950|HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/,\\s+]+\\/2950|NAD83\\(CSRS\\)\\s*\\/\\s*MTM\\s*zone\\s*8|MTM[\\s_-]*8)';
-  const V_5713 = '(?:(?:EPSG[:\\s]*)?5713|URN:OGC:DEF:CRS:EPSG:[^:,\\s+]*:5713|HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/,\\s+]+\\/5713|CGVD28)';
-  const exactHorizontal = new RegExp(`^${H_2950}$`, 'i');
-  const exactCompound = new RegExp(
-    `^(?:${H_2950}\\s*(?:\\+|,|\\/|\\s)\\s*${V_5713}|URN:OGC:DEF:CRS,CRS:EPSG:[^:,\\s]*:2950,CRS:EPSG:[^:,\\s]*:5713|HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS-COMPOUND\\?1=HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/&\\s]+\\/2950&2=HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/&\\s]+\\/5713)$`,
-    'i',
-  );
-  if (!exactHorizontal.test(trimmed) && !exactCompound.test(trimmed)) {
+  if (!EXACT_HORIZONTAL_RE.test(trimmed) && !EXACT_COMPOUND_RE.test(trimmed)) {
     throw new MontrealDatumError(`${label} CRS mismatch: declared "${trimmed}", expected ${MONTREAL_CRS} / ${MONTREAL_VERTICAL_CRS} (CGVD28).`);
   }
 }

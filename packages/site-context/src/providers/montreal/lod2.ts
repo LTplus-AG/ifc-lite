@@ -219,7 +219,7 @@ export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<M
           reasons.push(`Montréal LoD2 omitted ${cropped.omittedBuildings} invalid or out-of-range building(s) in tile ${unpacked.tileName}.`);
         }
         if (cropped.members.length) {
-          usedTiles.push(unpacked.tileName);
+          let tileUsed = false;
           const prefix = encode.encode(cropped.header);
           const suffix = encode.encode(cropped.closeTag);
           let parts: Uint8Array[] = [prefix];
@@ -237,6 +237,10 @@ export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<M
             if (!archiveUsed) {
               archiveUsed = true;
               usedArchives.push(archive.id);
+            }
+            if (!tileUsed) {
+              tileUsed = true;
+              usedTiles.push(unpacked.tileName);
             }
             outputBytes += length;
             parts = [prefix];

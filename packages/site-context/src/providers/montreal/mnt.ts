@@ -110,6 +110,14 @@ function nextScanTail(window: string, lastEnd: number, final: boolean): string {
     if (carry.length > MAX_SRS_CARRY) throw new Error('Montréal MNT srsName declaration exceeds header scan budget');
     return carry;
   }
+  if (!final) {
+    const trailingKey = /\bsrsName\s*$/.exec(after);
+    if (trailingKey) {
+      const carry = after.slice(trailingKey.index);
+      if (carry.length > MAX_SRS_CARRY) throw new Error('Montréal MNT srsName declaration exceeds header scan budget');
+      return carry;
+    }
+  }
   return final ? '' : after.slice(Math.max(0, after.length - KEYWORD_OVERLAP));
 }
 

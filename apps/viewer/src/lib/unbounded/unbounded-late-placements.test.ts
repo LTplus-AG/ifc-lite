@@ -153,7 +153,8 @@ describe('placements the scanner cannot follow', { skip }, () => {
       assert.deepEqual([...scout.firstProductIds], [14]);
       const { metered, reads } = meter(file);
       const { batches, tile, result } = await scan(metered);
-      assert.deepEqual(batches[batch], [14]);
+      // It is drawn far from its placement, so it is assigned once, after the scan, with its neighbours.
+      assert.deepEqual(batches.flat(), [14]);
       if (batch === 1) assert.ok(reads.length > 2, 'the earlier direction was recovered by a lookup');
       assert.deepEqual([result.boundsMinYup, result.boundsMaxYup], expected);
       assert.deepEqual([tile(14).min, tile(14).max], expected);

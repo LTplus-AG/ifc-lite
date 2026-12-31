@@ -6,12 +6,11 @@
  * Tracks true drawn-point bounds during an unbounded scan so opening and Home
  * cameras frame models whose placements do not match their geometry (#14545).
  *
- * Existing `SpatialTileBinner` tile assignment, streaming OPFS writes, and
- * tile residency order stay unchanged (zero post-scan regrouping). When more
- * than one in ten resolved products has a box extending over 16 m from its placement,
- * the model bounds use the transformed point-list extents and displaced tiles
- * inherit those bounds (with `suppressHlod: true`) so demand selection keeps
- * loading them in exact `tileId` order from the framed whole-model camera.
+ * When more than one in ten resolved products has a box extending over 16 m from
+ * its placement, the model bounds use the transformed point-list extents, and
+ * `MisplacedProducts` puts those products into tiles by where they are drawn. A
+ * displaced product that was already in a tile when that became clear leaves the
+ * tile with the bounds of the whole model, since it can be anywhere in it.
  */
 
 import type { UnboundedTileMeta } from './tile-codec.js';
@@ -21,6 +20,7 @@ import { PRODUCT_HALF_EXTENT_M, type SpatialTileBinner } from './unbounded-tile-
 
 export type Point3 = [number, number, number];
 interface Box3 { min: Point3; max: Point3 }
+export type DrawnFrame = Pick<ScanFrame, 'lengthScale' | 'needsShift' | 'rtcZup'>;
 
 /** Use the cell size of the smallest grid as the displacement threshold. */
 const FAR_M = 16;
@@ -48,6 +48,18 @@ export function drawnAt(
   };
   const far = Math.hypot(reach(0), reach(1), reach(2)) > FAR_M;
   return { min, max, far };
+}
+
+/** The box `drawnAt` finds, in the axes of the viewer and from its origin. */
+export function drawnBoxYup(
+  products: Pick<ProductColumns, 'prodPoints' | 'prodWorldXyz'>,
+  row: number,
+  { lengthScale, needsShift, rtcZup }: DrawnFrame,
+): (Box3 & { far: boolean }) | null {
+  const drawn = drawnAt(products, row, lengthScale);
+  if (!drawn) return null;
+  const [x, y, z] = needsShift ? rtcZup : [0, 0, 0], { min, max, far } = drawn;
+  return { min: [min[0] - x, min[2] - z, y - max[1]], max: [max[0] - x, max[2] - z, y - min[1]], far };
 }
 
 /** Whether a file's placements do not reflect where its drawn geometry actually sits. */
@@ -79,19 +91,22 @@ export class DrawnBoundsTracker {
   private resolved = 0;
   private far = 0;
 
-  constructor(private readonly frame: Pick<ScanFrame, 'lengthScale' | 'needsShift' | 'rtcZup'>) {
+  constructor(private readonly frame: DrawnFrame) {
     this.rtc = frame.needsShift ? [...frame.rtcZup] : [0, 0, 0];
   }
 
-  /** Inspect one already-binned batch without retaining product rows. */
-  observeBatch(products: ProductColumns, tileKeys: Uint32Array): void {
+  /** Whether the placements seen so far say little about where the products are drawn. */
+  get misled(): boolean { return placementsMislead(this.far, this.resolved); }
+
+  /** Inspect one batch without retaining product rows. Returns the rows drawn far from their placement. */
+  observe(products: ProductColumns): number[] {
     const { prodIds, prodWorldXyz, prodUnresolvedParent } = products;
-    const { lengthScale } = this.frame, [x, y, z] = this.rtc;
+    const { lengthScale } = this.frame, [x, y, z] = this.rtc, rows: number[] = [];
     for (let row = 0; row < prodIds.length; row++) {
       if (prodUnresolvedParent[row]) continue;
       this.resolved++;
-      const points = drawnAt(products, row, lengthScale);
-      if (!points) {
+      const box = drawnBoxYup(products, row, this.frame);
+      if (!box) {
         const wx = prodWorldXyz[3 * row]! * lengthScale - x;
         const wy = prodWorldXyz[3 * row + 1]! * lengthScale - y;
         const wz = prodWorldXyz[3 * row + 2]! * lengthScale - z;
@@ -99,14 +114,15 @@ export class DrawnBoundsTracker {
         this.drawn.add(at, at, PRODUCT_HALF_EXTENT_M);
         continue;
       }
-      const { min, max, far } = points;
-      this.drawn.add([min[0] - x, min[2] - z, y - max[1]], [max[0] - x, max[2] - z, y - min[1]]);
-      if (far) {
-        this.far++;
-        this.displacedTiles.add(tileKeys[row]!);
-      }
+      this.drawn.add(box.min, box.max);
+      if (box.far) rows.push(row);
     }
+    this.far += rows.length;
+    return rows;
   }
+
+  /** This tile has a displaced product, but its box is around the placements. */
+  displace(tileId: number): void { this.displacedTiles.add(tileId); }
 
   /** Return final tiles and model bounds, leaving valid-placement models identical to `binner`. */
   resolve(binner: Pick<SpatialTileBinner, 'tiles' | 'getBoundsMinYup' | 'getBoundsMaxYup'>): {
@@ -115,7 +131,7 @@ export class DrawnBoundsTracker {
     boundsMaxYup: Point3;
   } {
     const tiles = binner.tiles;
-    if (!placementsMislead(this.far, this.resolved) || !this.drawn.valid) {
+    if (!this.misled || !this.drawn.valid) {
       return { tiles, boundsMinYup: binner.getBoundsMinYup(), boundsMaxYup: binner.getBoundsMaxYup() };
     }
     const boundsMinYup: Point3 = [...this.drawn.min];

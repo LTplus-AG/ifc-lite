@@ -1,0 +1,84 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Compare and its details read a property in its own `Unit`, and list it when its value in SI changed. */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { DiffEntry } from '@ifc-lite/diff';
+import type { MeshData } from '@ifc-lite/geometry';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import type { FederatedModel } from '../../store/types.js';
+import { buildEntityFingerprints, type CompareRef } from './buildFingerprints.js';
+import { describeChange } from './describeChange.js';
+
+const WALL = 4, M = '#11', MM = '#12', K = '#13', C = '#14';
+
+function load(value: string, unit = '$', { projectUnits = `${M},${K}`, quantity = "IFCQUANTITYLENGTH('Length',$,$,3.,$)" } = {}): Promise<IfcDataStore> {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Project1aaaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((${projectUnits}));
+#${WALL}=IFCWALL('0Wall1aaaaaaaaaaaaaaaa',$,'W',$,$,$,$,$,$);
+#5=IFCPROPERTYSINGLEVALUE('Size',$,${value},${unit});
+#6=IFCPROPERTYSET('0Pset1aaaaaaaaaaaaaaaa',$,'Pset_X',$,(#5));
+#7=IFCRELDEFINESBYPROPERTIES('0RelPs1aaaaaaaaaaaaaaa',$,$,$,(#${WALL}),#6);
+#8=${quantity};
+#9=IFCELEMENTQUANTITY('0Qset1aaaaaaaaaaaaaaaa',$,'Qto_WallBaseQuantities',$,$,(#8));
+#10=IFCRELDEFINESBYPROPERTIES('0RelQt1aaaaaaaaaaaaaaa',$,$,$,(#${WALL}),#9);
+#11=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#12=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#13=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);
+#14=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);
+ENDSEC;
+END-ISO-10303-21;
+`;
+  return new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+}
+
+/** Whether the compare calls the wall changed, and the rows of its details. */
+async function compare(a: Promise<IfcDataStore>, b: Promise<IfcDataStore>) {
+  const stores = [await a, await b];
+  const hashes = await Promise.all(stores.map(async (store) => (await buildEntityFingerprints({
+    modelId: 'A', store, meshes: [{ expressId: WALL, geometryHash: 7n } as MeshData], idOffset: 0,
+  })).find((f) => f.ref.localId === WALL)!.dataHash));
+  const side = (modelId: string) => ({ key: 'k', ifcType: 'IfcWall', dataHash: modelId, ref: { modelId, localId: WALL, globalId: WALL } });
+  const entry: DiffEntry<CompareRef> = { key: 'k', state: 'modified', changeKinds: ['data'], base: side('A'), head: side('B') };
+  const detail = describeChange(entry, new Map(stores.map((store, i) => ['AB'[i], { ifcDataStore: store, geometryResult: null } as FederatedModel])));
+  return { changed: hashes[0] !== hashes[1], rows: detail!.data.map((row) => `${row.name}: ${row.before} -> ${row.after}`) };
+}
+
+const length = (value: string) => `IFCLENGTHMEASURE(${value})`, temperature = (value: string) => `IFCTHERMODYNAMICTEMPERATUREMEASURE(${value})`;
+const SAME = { changed: false, rows: [] };
+
+describe('compare reads a property in its own unit', () => {
+  it('and one value in two units is no change', async () => {
+    assert.deepEqual(await compare(load(length('2.5')), load(length('2500.'), MM)), SAME);
+    assert.deepEqual(await compare(load('IFCREAL(2.5)', M), load('IFCREAL(2500.)', MM)), SAME);
+    assert.deepEqual(await compare(load(temperature('20.'), C), load(temperature('293.15'))), SAME);
+  });
+
+  it('and the same number in two units is one, shown with the units', async () => {
+    assert.deepEqual(await compare(load(length('2.5')), load(length('2.5'), MM)), { changed: true, rows: ['Size: 2.5 m -> 2.5 mm'] });
+    assert.deepEqual(await compare(load(temperature('20.'), C), load(temperature('20.'))), { changed: true, rows: ['Size: 20 °C -> 20 K'] });
+  });
+
+  it('and a change in one unit is shown as the file has it', async () => {
+    assert.deepEqual(await compare(load(length('2500.'), MM), load(length('3000.'), MM)), { changed: true, rows: ['Size: 2500 -> 3000'] });
+  });
+});
+
+describe('the details of a change', () => {
+  it('do not list one value in two project units, neither a property nor a quantity', async () => {
+    const mm = { projectUnits: `${MM},${C}`, quantity: "IFCQUANTITYLENGTH('Length',$,$,3000.,$)" };
+    assert.deepEqual(await compare(load(length('2.5')), load(length('2500.'), '$', mm)), SAME);
+    assert.deepEqual(await compare(load(temperature('293.15')), load(temperature('20.'), '$', mm)), SAME);
+  });
+
+  it('list the same number of a quantity in another unit', async () => {
+    const mm = { quantity: `IFCQUANTITYLENGTH('Length',$,${MM},3.,$)` };
+    assert.deepEqual(await compare(load(length('2.5')), load(length('2.5'), '$', mm)), { changed: true, rows: ['Length: 3 m -> 3 mm'] });
+  });
+});

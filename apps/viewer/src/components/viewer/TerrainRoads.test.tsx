@@ -483,6 +483,22 @@ test('a Berlin street tree is anchored at its mapped position in renderer metres
   assert.ok(root.querySelector('[data-testid="site-context-attribution"] a[href="https://example.com/"]'));
 });
 
+test('a tree credit names its licence also where the licence has no page of its own', async t => {
+  const odbl = 'https://opendatacommons.org/licenses/odbl/1-0/';
+  load([], { trees: { ...inventory([tree('mapped', at(20, 0))]), attribution: [
+    { ...credit, datasetId: 'city', text: 'Trees by the city', licence: 'ODbL-1.0', termsUrl: odbl },
+    { ...credit, datasetId: 'survey', text: 'Survey (CC0-1.0)', licence: 'CC0-1.0' },
+  ] } });
+  const { waitForTrees, credits, root } = mount(t);
+  await waitForTrees();
+  assert.match(credits(), /Trees by the city · ODbL-1\.0/);
+  assert.match(credits(), /Survey \(CC0-1\.0\)/);
+  assert.doesNotMatch(credits(), /Survey \(CC0-1\.0\) · CC0-1\.0/, 'a licence in the credit is not repeated');
+  const links = [...root.querySelectorAll('[data-testid="site-context-attribution"] a')]
+    .map(link => [link.textContent, link.getAttribute('href')]);
+  assert.deepEqual(links.filter(([, href]) => href === odbl), [['Trees by the city', odbl], ['ODbL-1.0', odbl]]);
+});
+
 test('only individual points with one terrain height are drawn, independently of road outlines', async t => {
   const trees = inventory([
     tree('mapped', at(-15, -7), true), tree('mapped', at(-15, -7), true),

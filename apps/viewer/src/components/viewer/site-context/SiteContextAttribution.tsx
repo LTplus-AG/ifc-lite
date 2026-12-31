@@ -128,7 +128,7 @@ function Credit({ text, roadSource, tree }: { text: string; roadSource?: string;
     const licenceUrl = tree.licence === CC_BY_4[0] ? CC_BY_4[1] : tree.termsUrl;
     return <>
       <a className="pointer-events-auto underline" href={url} target="_blank" rel="noreferrer">{text}</a>
-      {licenceUrl !== url && <> · <a className="pointer-events-auto underline" href={licenceUrl} target="_blank" rel="noreferrer">{tree.licence}</a></>}
+      {tree.licence && !text.includes(tree.licence) && <> · <a className="pointer-events-auto underline" href={licenceUrl} target="_blank" rel="noreferrer">{tree.licence}</a></>}
     </>;
   }
   const owner = OWNERS.find(([start]) => text.startsWith(start));

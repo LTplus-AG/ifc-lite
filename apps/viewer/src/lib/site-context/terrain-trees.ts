@@ -12,6 +12,8 @@ const GRID = 64;
 // Count triangles, visited grid cells and point tests, including misses.
 const MAX_WORK = 24_000_000;
 const PAUSE_EVERY = 16_384;
+// Barycentric slack, so that rounding cannot drop a point on an edge out of both triangles that share it.
+const EDGE_EPSILON = 1e-9;
 
 export interface TreeCounts {
   drawn: number;
@@ -32,7 +34,7 @@ interface Tree {
 
 /**
  * Index the small set of points instead of building another copy of a large terrain.
- * A hit needs a triangle containing the exact point, including at a shared edge.
+ * A hit needs a triangle containing the point, up to rounding, including at a shared edge.
  * An unfinished scan has not ruled out a second surface, so discard it in full.
  */
 async function sampleTrees(trees: Tree[], meshes: readonly DrapeMesh[], pause: () => Promise<void>): Promise<boolean> {
@@ -69,7 +71,7 @@ async function sampleTrees(trees: Tree[], meshes: readonly DrapeMesh[], pause: (
           if (work % PAUSE_EVERY === 0) await pause();
           const x = tree.x - ax, z = tree.z - az;
           const u = (x * ez - z * ex) / area, v = (dx * z - dz * x) / area;
-          if (u < 0 || v < 0 || u + v > 1) continue;
+          if (u < -EDGE_EPSILON || v < -EDGE_EPSILON || u + v > 1 + EDGE_EPSILON) continue;
           const y = oy + (1 - u - v) * p[a + 1] + u * p[b + 1] + v * p[c + 1];
           if (!Number.isFinite(y) || tree.height === null) continue;
           // At a shared edge allow a millimetre of numerical noise. Never average two surfaces.

@@ -61,6 +61,7 @@ impl State {
         } else {
             let count = self.values[index].as_ref().expect("live dependency").diagnostics.len();
             self.charge(count)?;
+            // Still there: `charge` only spends the budget.
             Ok(self.values[index].as_ref().unwrap().clone())
         }
     }

@@ -367,6 +367,7 @@ impl AlignmentCurve {
             let local = (station - h_cum_start(seg)).max(0.0).min(len);
             return h_eval(seg, local);
         }
+        // Not empty: that case returned at the top.
         let last = self.horizontal.last().unwrap();
         let len = h_length(last);
         let (x, y, h) = h_eval(last, len);

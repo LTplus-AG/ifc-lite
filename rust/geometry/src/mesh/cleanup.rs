@@ -6,6 +6,11 @@
 
 use super::{mesh_position_weld::weld_impl, tjunction, Mesh};
 
+#[path = "subgrid_shells.rs"]
+mod subgrid_shells;
+#[path = "cleanup_void_host.rs"]
+mod void_host;
+
 /// Longest over shortest edge, above which a triangle is a collapse leftover.
 const MAX_ASPECT: f64 = 1.0e5;
 
@@ -50,6 +55,7 @@ impl Mesh {
 
     /// `plane_tags` are 1:1 with the triangles, so a compaction that dropped
     /// one leaves them describing other triangles (see `Mesh::plane_tags`).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn forget_plane_tags_unless(&mut self, every_triangle_kept: bool) {
         if !every_triangle_kept {
             self.plane_tags = None;
@@ -142,6 +148,7 @@ impl Mesh {
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex
     /// pair (exact zero area), or a longest/shortest edge ratio above 1e5.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn is_degenerate_triangle(&self, t: [u32; 3]) -> bool {
         self.is_collapsed_or_longer_than(t, MAX_ASPECT)
     }
@@ -176,6 +183,7 @@ impl Mesh {
     /// Whether a later cleanup may drop triangle `t` of this mesh in metres: the
     /// aspect test above, or a height below the grid of [`Self::clean_degenerate`].
     /// Both limits are doubled, because placing the mesh rounds its corners again.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn a_cleanup_may_drop(&self, t: [u32; 3]) -> bool {
         self.is_collapsed_or_longer_than(t, 0.5 * MAX_ASPECT) || self.is_below_the_grid(t)
     }
@@ -313,6 +321,13 @@ impl Mesh {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Watertight);
     }
 
+    /// As for ordinary watertight cleanup, but do not erase an entire
+    /// closed shell whose faces are all below the cutoff (#14988).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn clean_source_watertight(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SourceWatertight);
+    }
+
     /// [`clean_degenerate_watertight`](Self::clean_degenerate_watertight), but
     /// every sliver goes. The steps of a cut use it: they judge a candidate by
     /// the hole its cleanup leaves and then take another way. A sliver that
@@ -320,5 +335,16 @@ impl Mesh {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn clean_degenerate_by_splits(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Split);
+    }
+
+    /// Void hosts and final void output may need deeper splits (#14763).
+    /// Restore any slivers still needed for closure, as for ordinary output.
+    pub(crate) fn clean_degenerate_watertight_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::WatertightDeep);
+    }
+
+    /// Keep gaps visible to the cut checks (#14343), even on nested fans.
+    pub(crate) fn clean_degenerate_by_splits_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SplitDeep);
     }
 }

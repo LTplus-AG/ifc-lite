@@ -197,6 +197,9 @@ export const pack33En = {
     'This will permanently delete this topic and all its comments and viewpoints.',
   // BCFTopicList.tsx
   'bcf.topicList.allStatuses': 'All statuses',
+  'bcf.topicList.searchLabel': 'Search topics',
+  'bcf.topicList.searchPlaceholder': 'Number, title or description',
+  'bcf.topicList.noMatches': 'No topics match the search and filter',
   'bcf.resultChrome.region': 'BCF topic workspace',
   'bcf.resultChrome.source': 'BCF topics · {name}',
   'bcf.resultChrome.unnamed': 'Unnamed workspace',

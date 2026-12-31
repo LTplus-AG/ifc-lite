@@ -72,7 +72,7 @@ async function press(page: Page, area: Locator, target: Locator, what: string) {
   await page.mouse.click(at.x, at.y);
 }
 
-const scrollAreaOf = (inner: Locator) => inner.page().locator('[data-radix-scroll-area-viewport]').filter({ has: inner }).last();
+const scrollAreaOf = (inner: Locator) => inner.page().locator('.properties-scroll-panel').filter({ has: inner }).last();
 
 for (const { size, viewport, locale, text } of SIZES) {
   test.describe(size, () => {

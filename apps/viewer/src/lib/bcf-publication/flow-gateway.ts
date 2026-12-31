@@ -41,7 +41,7 @@ const JOURNAL_KEYS = new Set([...SCHEMA_KEYS, 'id', 'origin', 'target', 'created
   'batchId', 'batchName', 'imported', 'serverUrl', 'projectName', 'userId', 'remoteTopicGuid', 'dependsOn',
   'subject', 'digest', 'state', 'attempts', 'queuedAt', 'sentAt', 'receipt', 'failure', 'blocked', 'check',
   'force', 'baseline', 'fields', 'withheld', 'topicTypeFrom', 'remoteGuid', 'at', 'evidence', 'topicActions', 'code', 'cause', 'message', 'status',
-  'result', 'candidates', 'note', 'noteCode', 'guid', 'author', 'date']);
+  'result', 'candidates', 'note', 'noteCode', 'guid', 'author', 'date', 'index', 'serverAssignedId']);
 
 /** These candidates are built from the closed outbox schema, never arbitrary server DTOs. */
 function assertJournalValues(value: BcfPublication | string, secrets: readonly string[]): void {

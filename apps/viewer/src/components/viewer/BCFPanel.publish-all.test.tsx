@@ -48,6 +48,8 @@ interface Peer {
   writes: string[];
   /** What a write of this title gets. */
   answers: Map<string, Answer>;
+  /** The numbering the server gives a topic it creates. */
+  numbering: Record<string, unknown>;
   onWrite?: (title: string) => void | Promise<void>;
 }
 
@@ -62,7 +64,7 @@ let projects = 0;
 async function load(): Promise<Peer> {
   const projectId = `p${++projects}`;
   Object.defineProperty(navigator, 'locks', { configurable: true, value: new FolderOpfs().env({}).locks });
-  const peer: Peer = { topics: new Map(), writes: [], answers: new Map() };
+  const peer: Peer = { topics: new Map(), writes: [], answers: new Map(), numbering: {} };
   for (const guid of ['a', 'b', 'c']) {
     peer.topics.set(guid, { guid, title: `Topic ${guid}`, topic_type: 'Query', topic_status: 'Active' });
   }
@@ -72,6 +74,12 @@ async function load(): Promise<Peer> {
     const { pathname } = new URL(String(input));
     if (pathname === root) return json({ project_id: projectId, name: 'Coordination', authorization: { project_actions: ['createTopic'] } });
     if (pathname === `${root}/extensions`) return json({ topic_type: ['Query'], topic_status: ['Active', 'Closed'], priority: ['High'] });
+    const commented = new RegExp(`^${root}/topics/([^/]+)/comments$`).exec(pathname)?.[1];
+    if (commented && init?.method === 'POST') {
+      peer.writes.push(`POST comment on ${commented}`);
+      await peer.onWrite?.('comment');
+      return json({ ...JSON.parse(String(init.body)), guid: `comment-${peer.writes.length}` }, 201);
+    }
     const guid = new RegExp(`^${root}/topics(?:/([^/]+))?$`).exec(pathname)?.[1];
     if (init?.method !== 'POST' && init?.method !== 'PUT') return json(guid ? peer.topics.get(guid) : [...peer.topics.values()]);
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -80,7 +88,7 @@ async function load(): Promise<Peer> {
     await peer.onWrite?.(title);
     const answer = peer.answers.get(title) ?? 'ok';
     if (answer === 'refuse') return json({ message: 'denied' }, 403);
-    const stored = { ...body, guid: guid ?? `server-${peer.topics.size}` };
+    const stored = { ...body, ...(guid ? {} : peer.numbering), guid: guid ?? `server-${peer.topics.size}` };
     peer.topics.set(stored.guid, stored);
     if (answer === 'lost') throw new TypeError('response lost after commit');
     return json(stored, guid ? 200 : 201);
@@ -236,6 +244,48 @@ test('#16003 a new comment marks the topic as not published', async () => {
   act(() => state().addComment('a', { guid: 'comment', author: config.userId, date: new Date().toISOString(), comment: 'Checked on site' }));
   await ready(1);
   assert.equal(marks()['Topic a'], 'unpublished');
+});
+
+/** A new topic with two comments, on a server that numbers it as soon as it is created. */
+async function newNumberedTopic(): Promise<{ peer: Peer; numbered: Promise<void> }> {
+  const peer = await load();
+  peer.numbering = { index: 43 };
+  add('new');
+  for (const guid of ['first', 'second']) {
+    act(() => state().addComment('new', { guid, author: config.userId, date: new Date().toISOString(), comment: `Checked ${guid}` }));
+  }
+  const numbered = new Promise<void>(resolve => {
+    const stop = useViewerStore.subscribe(next => {
+      if (next.bcfProject?.topics.get('new')?.index !== 43) return;
+      stop();
+      resolve();
+    });
+  });
+  await ready(1);
+  return { peer, numbered };
+}
+
+test('#15994 a number the server assigns during the run is no edit: the comments follow their new topic', async () => {
+  const { peer, numbered } = await newNumberedTopic();
+  // The panel takes the number while the first comment is under way, so the second is checked against the numbered topic.
+  peer.onWrite = name => name === 'comment' ? numbered : undefined;
+  press();
+  await outcome('Published: 1. Refused: 0. Need a decision: 0. Not sent: 0.');
+  await ready(0);
+  assert.deepEqual(peer.writes, ['POST Topic new', 'POST comment on server-3', 'POST comment on server-3']);
+  assert.equal(state().bcfProject?.topics.get('new')?.index, 43);
+  assert.equal(marks()['Topic new'], 'published');
+});
+
+test('#15994 a real edit during the run still holds the comments back when the number arrives with it', async () => {
+  const { peer, numbered } = await newNumberedTopic();
+  peer.onWrite = () => edit('new', { title: 'Renamed' });
+  press();
+  await outcome('Published: 0. Refused: 0. Need a decision: 0. Not sent: 1.');
+  await numbered;
+  assert.deepEqual(peer.writes, ['POST Topic new']);
+  await ready(1);
+  assert.equal(marks().Renamed, 'unpublished');
 });
 
 test('#16003 a project without a live server source has neither marks nor the button', async () => {

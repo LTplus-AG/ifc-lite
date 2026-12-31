@@ -30,7 +30,7 @@ mod plan;
 const MAX_REPEAT_PASSES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Repair { None, Split, Watertight, ExactIndexed }
+pub(super) enum Repair { None, Split, SplitDeep, Watertight, WatertightDeep, SourceWatertight, ExactIndexed }
 
 impl Mesh {
     /// Index-only source cleanup, retaining exact collinear boundary subdivisions
@@ -75,6 +75,7 @@ impl Mesh {
         for &k in slivers.iter().chain(&gone) {
             stay[k as usize] = false;
         }
+        if repair == Repair::SourceWatertight && gone.is_empty() && slivers.len() >= 2 { self.keep_subgrid_shells(&mut stay, &mut slivers); }
         let (kept, new_restored) = if repair == Repair::None || slivers.is_empty() {
             let restored_set = self.restored_index_set();
             let mut new_restored = Vec::new();
@@ -106,13 +107,13 @@ impl Mesh {
     }
 
     /// The triangles that `stay`, repaired where the `slivers` went.
-    /// `Repair::Watertight` keeps the slivers the surface needs.
+    /// Watertight repair keeps the slivers the surface needs.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Tris {
         let mut edges = Edges::new(self, &slivers);
-        let mut before = (repair == Repair::Watertight)
+        let mut before = matches!(repair, Repair::Watertight | Repair::WatertightDeep | Repair::SourceWatertight)
             .then(|| opened::Original::new(self, edges.table(true), &slivers));
-        if let Some(before) = &before {
+        if let Some(before) = before.as_ref().filter(|_| repair != Repair::WatertightDeep) {
             parts::keep_sliver_parts(self, edges.folded(), before.uses(), &mut stay, &mut slivers, h_eps);
         }
         let mut round = 0;
@@ -211,6 +212,7 @@ pub(super) fn pos_of(mesh: &Mesh, i: u32) -> [f64; 3] {
 
 /// Height of triangle (a, b, c) over its longest edge (= 2·area / longest),
 /// the measure a sliver is judged by. `None` when all three points coincide.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn height(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<f64> {
     // Square root preserves order. Take it once and reuse both sides of the normal.
     let (ab, ac, bc) = (v3::sub(b, a), v3::sub(c, a), v3::sub(c, b));
@@ -290,9 +292,9 @@ fn emit(
     }
 }
 
-/// Push `tri`, split along the first of its `sides` that carries apexes. Each
-/// level consumes one of the triangle's original edges, so three levels cover
-/// every edge; the cap is a backstop, not a limit real input reaches.
+/// Push `tri`, split along the first of its `sides` that carries apexes.
+/// Nested collinear fans on void hosts may require more than four splits
+/// (#14763). Keep ordinary source cleanup and exact indexed repair at four.
 ///
 /// A split whose pieces would include a sub-grid sliver is refused and the
 /// triangle kept whole (the T-junction stays). That happens when the
@@ -329,7 +331,8 @@ fn split(
         }
         let point = |i: usize| pos_of(mesh, if i < list.len() { ordered(i).source.2 } else { v });
         let is_thin = |from, to| height(from, to, pw).is_none_or(|h| h < h_eps);
-        if depth == 4
+        let max_depth = if matches!(repair, Repair::SplitDeep | Repair::WatertightDeep) { 64 } else { 4 };
+        if depth >= max_depth
             || is_thin(pos_of(mesh, u), point(0))
             || (0..list.len()).any(|i| is_thin(point(i), point(i + 1)))
             || list.iter().any(|apex| plan.already_paired(mesh, edges.table(true).place(apex.source.2), w))
@@ -377,7 +380,7 @@ fn apex_vertex(mesh: &mut Mesh, edges: &mut Edges, apex: &Apex, lo: u32, hi: u32
     let (nl, nh) = (n(lo), n(hi));
     let mix = [0, 1, 2].map(|k| nl[k] + (nh[k] - nl[k]) * apex.t);
     let len = (mix[0] * mix[0] + mix[1] * mix[1] + mix[2] * mix[2]).sqrt();
-    let normal = if len > 1e-12 { mix.map(|c| c / len) } else { nl };
+    let normal = if len > crate::math::tol::DIRECTION_MIN_LEN { mix.map(|c| c / len) } else { nl };
     let index = (mesh.positions.len() / 3) as u32;
     // The source apex's own bits, not its key: the copy must be the
     // same f32 point to bit-keyed consumers.

@@ -39,9 +39,12 @@ import { BCFCreateTopicForm } from './bcf/BCFCreateTopicForm';
 import { useBcfServerActions } from './bcf/BCFServerControl';
 import { useAssistantAction } from './assistant/AssistantAction';
 import { AnalysisPanel } from './analysis/AnalysisPanel';
+import { registerIssueNumberBinding } from '@/lib/bcf-publication/issue-number-binding';
 import { useBcfArchiveActions } from './bcf/useBcfArchiveActions';
 import { useTopicViewpointCapture } from './bcf/useTopicViewpointCapture';
 import { countSelectedEntities, useBcfTopicLifecycle } from './bcf/useBcfTopicLifecycle';
+
+registerIssueNumberBinding();
 
 interface BCFPanelProps {
   onClose: () => void;
@@ -109,6 +112,8 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
   });
 
   const [statusFilter, setStatusFilter] = useState('all');
+  // Held here, like the status filter, so it survives opening a topic and going back.
+  const [topicSearch, setTopicSearch] = useState('');
   const [showAuthorDialog, setShowAuthorDialog] = useState(false);
   const [tempAuthor, setTempAuthor] = useState(bcfAuthor);
 
@@ -233,6 +238,8 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
             onCreateTopic={() => setShowCreateForm(true)}
             statusFilter={statusFilter}
             onStatusFilterChange={setStatusFilter}
+            search={topicSearch}
+            onSearchChange={setTopicSearch}
             author={bcfAuthor}
             onSetAuthor={setBcfAuthor}
           />

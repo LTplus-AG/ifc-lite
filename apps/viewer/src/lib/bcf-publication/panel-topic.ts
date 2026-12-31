@@ -5,7 +5,8 @@
 import type { BCFProject, BCFTopic } from '@ifc-lite/bcf';
 import { loadApi } from '../../services/bcf-server-session.js';
 import { digestStrings } from '../bcf-drafts/draft-footer.js';
-import { clipOutboxText } from './outbox-codec.js';
+import { bcfTopicNumber } from '../bcf-topic-number.js';
+import { clipOutboxText, outboxIssueNumber } from './outbox-codec.js';
 import { dispatchPublication, sameTarget, type DispatchReport, type PublicationConnection } from './outbox-dispatch.js';
 import { entryDigest, ownedFields, sameOwnedFields } from './outbox-plan.js';
 import { markFailed } from './outbox-state.js';
@@ -180,9 +181,10 @@ async function publishLocked(id: string, source: PanelSource, topic: BCFTopic, c
       const payload: Record<string, unknown> = operation === 'createTopic'
         ? { ...fields }
         : buildUpdatePayload(fields, currentLocal, lastLocal, baseline);
+      const numbered = [original, receipt, previous].find(item => item && bcfTopicNumber(item));
       topicEntryId = crypto.randomUUID();
       topicEntry = {
-        id: topicEntryId, topicGuid: topic.guid, operation, payload, remoteTopicGuid,
+        id: topicEntryId, topicGuid: topic.guid, operation, payload, remoteTopicGuid, ...outboxIssueNumber(numbered ?? {}),
         baseline: baseline ? { ...baseline } : undefined, state: 'queued', attempts: 0, queuedAt: at,
         digest: entryDigest(target, operation, topic.guid, payload),
         force: previous?.force && previous.state === 'queued' && JSON.stringify(payload) === JSON.stringify(previous.payload),

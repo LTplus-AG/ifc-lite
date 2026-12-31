@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "A strict barycentric test must fail the tree on a shared terrain diagonal.",
+  "key": "apps/viewer/src/lib/site-context/terrain-trees.ts",
+  "mutation": "tests/evidence/14522-tree-shared-edge/regression.oracle.patch",
+  "test": "apps/viewer/src/lib/site-context/terrain-trees.test.ts"
+}

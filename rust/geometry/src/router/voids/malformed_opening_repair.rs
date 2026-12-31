@@ -126,6 +126,7 @@ fn cutter_is_closed_manifold_with_retain(
 
 /// Prism admission requires two uses of every welded edge, even where
 /// adjacent faces subdivide their common boundary differently.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn cutter_is_closed_manifold(m: &Mesh) -> bool {
     cutter_is_closed_manifold_with_retain(m, None)
 }

@@ -19,14 +19,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { expandJobNames, pullRequestBranchFilterKeys } from './lib/pr-review-signal.mjs';
+import { pullRequestBranchFilterKeys } from './lib/pr-review-signal.mjs';
 import { evaluate } from './check-pr-review-signal.mjs';
+import { readArtifact, shippedJson, shippedLanes } from './review/test-fixtures/shipped-inputs.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
 const GATE = join(HERE, 'check-pr-review-signal.mjs');
-const GITHUB_READS = join(HERE, 'lib/review-signal-github.mjs');
-const CONFIG = join(HERE, 'pr-review-signal.config.json');
+/** The config the gate ships with, a fresh copy each time. */
+const shippedConfig = () => shippedJson('scripts/pr-review-signal.config.json');
 const TEST_YML = join(REPO_ROOT, '.github/workflows/test.yml');
 
 const TMP = mkdtempSync(join(tmpdir(), 'pr-review-signal-'));
@@ -78,7 +79,7 @@ function run(state, extra = []) {
 
 /** Write a config variant and return its path. */
 function cfgWith(patch, tag) {
-  const cfg = { ...JSON.parse(readFileSync(CONFIG, 'utf8')), ...patch };
+  const cfg = { ...shippedConfig(), ...patch };
   const path = join(TMP, `cfg-${tag}.json`);
   writeFileSync(path, JSON.stringify(cfg));
   return path;
@@ -101,7 +102,7 @@ const LANE = (name, state = 'success') => ({ name, state });
 const HEALTHY = ['Typecheck', 'Lint', 'Node tests'];
 
 test('#3810: a poll-budget breach is visibly unknown, not a false MISSING_LANES failure', () => {
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const cfg = shippedConfig();
   const result = evaluate({
     required: HEALTHY,
     aliases: new Map(),
@@ -121,7 +122,7 @@ test('#3810: a poll-budget breach is visibly unknown, not a false MISSING_LANES 
 });
 
 test('jobs that had not appeared yet are named, with the job each waits for, and never reported as run', () => {
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const cfg = shippedConfig();
   const { ok, lines } = evaluate({
     required: HEALTHY,
     aliases: new Map(),
@@ -178,8 +179,7 @@ test('END TO END: a wholesale-skipped matrix job passes the REAL required set', 
   //
   // Omitting `required` makes `main()` derive it from the real test.yml, so this
   // runs the same wiring CI runs.
-  const wf = readFileSync(TEST_YML, 'utf8');
-  const lanes = expandJobNames(wf, { exclude: JSON.parse(readFileSync(CONFIG, 'utf8')).excludeJobKeys ?? [] })
+  const lanes = shippedLanes({ exclude: shippedConfig().excludeJobKeys })
     .filter((n) => !n.startsWith('Viewer tests (shard '))
     .map((n) => LANE(n, 'skipped'));
   lanes.push(LANE(SKIPPED_MATRIX_TEMPLATE, 'skipped'));
@@ -217,8 +217,7 @@ test('END TO END: the same rollup WITHOUT the template still fails, naming all t
   // The anti-vacuity pair. If the test above passed for any reason other than
   // the alias map -- a required set that never contained the shards, say -- this
   // one would pass too, and it must not.
-  const wf = readFileSync(TEST_YML, 'utf8');
-  const lanes = expandJobNames(wf, { exclude: JSON.parse(readFileSync(CONFIG, 'utf8')).excludeJobKeys ?? [] })
+  const lanes = shippedLanes({ exclude: shippedConfig().excludeJobKeys })
     .filter((n) => !n.startsWith('Viewer tests (shard '))
     .map((n) => LANE(n, 'skipped'));
 
@@ -231,8 +230,7 @@ test('END TO END: the same rollup WITHOUT the template still fails, naming all t
 });
 
 test('END TO END: the template at SUCCESS is not a skip, and does not cover the shards', () => {
-  const wf = readFileSync(TEST_YML, 'utf8');
-  const lanes = expandJobNames(wf, { exclude: JSON.parse(readFileSync(CONFIG, 'utf8')).excludeJobKeys ?? [] })
+  const lanes = shippedLanes({ exclude: shippedConfig().excludeJobKeys })
     .filter((n) => !n.startsWith('Viewer tests (shard '))
     .map((n) => LANE(n, 'skipped'));
   lanes.push(LANE(SKIPPED_MATRIX_TEMPLATE, 'success'));
@@ -240,40 +238,6 @@ test('END TO END: the template at SUCCESS is not a skip, and does not cover the 
   const r = run({ lanes, reviewChecks: [] });
   assert.equal(r.code, 1, r.output);
   assert.match(r.output, /MISSING_LANES: 20 of/);
-});
-
-/**
- * THE LIVE CALL SITES, ASSERTED STATICALLY, because nothing else can reach them.
- *
- * `main()` needs `gh`, so the harness drives `evaluate` only through
- * `--state-file` and never drives `pollForLanes` at all. That left both LIVE
- * wire-ups deletable with the suite green -- found in review, and the reason the
- * two functions now refuse a missing map at run time. This test moves that
- * refusal earlier, to CI, so a deleted argument is caught before it ships rather
- * than by the first real run.
- *
- * Reading source is a blunt instrument and it is the honest one here: the claim
- * is literally about what the source passes.
- */
-test('WIRING: every call to pollForLanes and evaluate passes an alias map', () => {
-  const src = readFileSync(GATE, 'utf8');
-  // `function` excludes `evaluate`'s own definition, which otherwise matches --
-  // and matches WITH an `aliases` parameter, so only the count caught it.
-  const calls = [...src.matchAll(/(?<!function )\b(pollForLanes|evaluate)\(\{/g)];
-  assert.equal(calls.length, 3, 'two live call sites and the --state-file one; update this if that changes');
-
-  for (const m of calls) {
-    // Walk from the `({` to its matching `})` so a nested object cannot end it early.
-    let depth = 0;
-    let i = src.indexOf('{', m.index);
-    const start = i;
-    for (; i < src.length; i += 1) {
-      if (src[i] === '{') depth += 1;
-      else if (src[i] === '}') { depth -= 1; if (depth === 0) break; }
-    }
-    const args = src.slice(start, i + 1);
-    assert.match(args, /\baliases\b\s*[:,]/, `${m[1]}() at index ${m.index} passes no alias map`);
-  }
 });
 
 // ------------------------------------------------- the two live failures
@@ -404,7 +368,7 @@ test('FAIL CLOSED: a missing config exits 1 as NO_CONFIG', () => {
 });
 
 test('FAIL CLOSED: an EMPTY phrase list exits 1 rather than examining nothing', () => {
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const cfg = shippedConfig();
   cfg.phrases = [];
   const path = join(TMP, 'empty-phrases.json');
   writeFileSync(path, JSON.stringify(cfg));
@@ -417,7 +381,7 @@ test('FAIL CLOSED: an EMPTY phrase list exits 1 rather than examining nothing', 
 });
 
 test('FAIL CLOSED: an EMPTY reviewer list exits 1 rather than adjudicating nobody', () => {
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const cfg = shippedConfig();
   cfg.reviewers = [];
   const path = join(TMP, 'empty-reviewers.json');
   writeFileSync(path, JSON.stringify(cfg));
@@ -430,7 +394,7 @@ test('FAIL CLOSED: an EMPTY reviewer list exits 1 rather than adjudicating nobod
 });
 
 test('FAIL CLOSED: a phrase with no `means` exits 1 — an unactionable failure is a bad failure', () => {
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const cfg = shippedConfig();
   cfg.phrases = [{ startsWith: 'Review rate limited' }];
   const path = join(TMP, 'no-means.json');
   writeFileSync(path, JSON.stringify(cfg));
@@ -509,97 +473,9 @@ test('FAIL CLOSED: live mode with no --self-name exits 1 rather than polling its
   assert.match(`${r.stdout}${r.stderr}`, /NO_SELF_NAME/);
 });
 
-// ------------------------------------------------------------ chicken-and-egg
-
-test('the gate is not in the lane set it requires — self-exclusion is structural', () => {
-  // It derives names from test.yml and lives in pr-review-signal.yml, so it
-  // cannot wait on itself. Asserted rather than intended: the failure mode if
-  // someone moves the job into test.yml is a job that blocks on its own
-  // completion forever, and `SELF_REQUIRED` is the named refusal for that.
-  const own = readFileSync(join(REPO_ROOT, '.github/workflows/pr-review-signal.yml'), 'utf8');
-  const selfName = /^ {4}name:[ \t]*(.+?)[ \t]*$/m.exec(own)?.[1];
-  assert.ok(selfName, 'the gate workflow must give its job an explicit name');
-  const testYml = readFileSync(TEST_YML, 'utf8');
-  assert.ok(
-    !testYml.includes(`name: ${selfName}`),
-    `"${selfName}" must not also be a job in test.yml, or the gate would require itself`,
-  );
-});
-
-test('the gate workflow carries NO `paths:` filter, so its own config cannot dodge it', () => {
-  // #3305's gate could not fire on the file it guarded because that file was in
-  // no path filter. A presence check that can itself be filtered out has the
-  // same defect one level up.
-  const own = readFileSync(join(REPO_ROOT, '.github/workflows/pr-review-signal.yml'), 'utf8');
-  assert.ok(!/^\s*paths(-ignore)?:/m.test(own), 'pr-review-signal.yml must have no path filter');
-});
-
-test('the gate workflow does NOT fire on `edited`: no run beats a skipped run, and a re-poll beats nothing', () => {
-  // This used to assert the opposite -- `edited` is the retarget event, and
-  // before #3429 it was the only way a PR moved onto `main` re-fired this
-  // gate. Since #3429 the gate runs on every base, so a stacked PR is already
-  // red (MISSING_LANES) before it is retargeted, and dropping `edited` leaves
-  // that fail-closed verdict standing until the next push or a manual re-run.
-  //
-  // What it buys (CI redesign, step 3): 40% of Test runs were same-SHA
-  // re-runs from `edited` waves, and this workflow was 116 runs/day at 5.2 min
-  // average, re-polling heads that already had a verdict.
-  //
-  // What it must NOT become: an `if:` that skips the job on a non-retarget
-  // edit. A skipped job still publishes a check run, GitHub's required-check
-  // evaluation takes the LATEST run per name, and `skipped` reads as a pass --
-  // a body edit on a red PR would go green. The type has to be absent.
-  const own = readFileSync(join(REPO_ROOT, '.github/workflows/pr-review-signal.yml'), 'utf8');
-  // THE `pull_request:` BLOCK, not the first `types:` in the file: #4511 once
-  // put a `merge_group: types: [checks_requested]` above it (since moved to
-  // merge-group-required-checks.yml), and the unanchored version of this pin
-  // read THAT list and turned the required check red on every PR at once.
-  const prBlock = /^  pull_request:\n((?:    [^\n]*\n)+)/m.exec(own);
-  assert.ok(prBlock, 'the workflow must declare a `pull_request` trigger');
-  const types = /^\s{4}types:\s*\[([^\]]*)\]/m.exec(prBlock[1]);
-  assert.ok(types, 'the workflow must declare explicit `pull_request` activity types');
-  const declared = types[1].split(',').map((t) => t.trim());
-  assert.ok(!declared.includes('edited'), `\`edited\` must not be a trigger; declared: ${declared.join(', ')}`);
-  for (const t of ['opened', 'synchronize', 'reopened', 'ready_for_review']) {
-    assert.ok(declared.includes(t), `the gate must still fire on \`${t}\`; declared: ${declared.join(', ')}`);
-  }
-  const code = own.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
-  assert.ok(
-    !/github\.event\.action\s*[!=]=\s*'edited'|github\.event\.changes\.base/.test(code),
-    'no job may gate on the edited action or changes.base: the skipped run would report as a pass',
-  );
-});
-
-test('test.yml fires on `edited` too, so a retargeted PR gets the lanes this gate requires', () => {
-  // #3772. This gate DERIVES its required lane set from test.yml, so a lane
-  // this file can require but that workflow cannot be triggered to produce is a
-  // permanently-absent check, not a failing one -- #3695/#3699/#3701 sat that
-  // way after being retargeted onto `main`, because `branches: [main]` dropped
-  // the pre-retarget `synchronize` and `edited` (the retarget event) was not a
-  // triggering type. Pinned here rather than left to review: the omission is
-  // invisible in the workflow file, which reads as complete without it.
-  const testYml = readFileSync(TEST_YML, 'utf8');
-  const on = /\non:\n([\s\S]*?)\n\S/.exec(testYml)?.[1] ?? '';
-  const types = /^\s{4}types:\s*\[([^\]]*)\]/m.exec(on);
-  assert.ok(types, 'test.yml must declare explicit `pull_request` activity types');
-  const declared = types[1].split(',').map((t) => t.trim());
-  for (const t of ['opened', 'synchronize', 'reopened', 'edited']) {
-    assert.ok(declared.includes(t), `test.yml must fire on \`${t}\`; declared: ${declared.join(', ')}`);
-  }
-  // The skip-gate that was NOT taken, pinned so it cannot be added back as an
-  // "optimization": `skipped` is a PASS in the aggregate at the foot of
-  // test.yml and in GitHub's required-check evaluation, so skipping the jobs on
-  // a non-retarget `edited` would let a description edit turn a red PR green.
-  const code = testYml
-    .split('\n')
-    .filter((l) => !/^\s*#/.test(l))
-    .join('\n');
-  assert.ok(
-    !/github\.event\.changes\.base/.test(code),
-    'no job may gate on `github.event.changes.base`: the skipped run would report as a pass',
-  );
-});
-
+// When the gate's workflow and test.yml fire, and what the workflow hands the
+// gate, is tested in pr-review-signal-workflow.test.mjs: this file runs in that
+// workflow before any package is installed, so it cannot parse YAML.
 
 // ------------------------------------------------------------- severity knob
 
@@ -610,7 +486,7 @@ test('the shipped config ships `warn`, and says why next to the value', () => {
   // `queued -> in progress -> success/Review rate limited` and then nothing --
   // so `fail` means red until a human pushes, on 8 of 19 open PRs the day this
   // shipped. That is the `@unwired-by-design` class this repo already ruled on.
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const cfg = shippedConfig();
   assert.equal(cfg.reviewVerdictSeverity, 'warn');
   assert.ok(
     Array.isArray(cfg.$reviewVerdictSeverityComment) &&
@@ -665,16 +541,14 @@ test('the shipped config only excludes the aggregate and the advisory shadow job
   // the 900 s budget then in force. Requiring it would false-fail half of every green PR.
   // The last NON-aggregate lane appeared at 161..845 s over the same runs: 0 of
   // 68 past the budget. Full numbers in scripts/lib/pr-review-signal.test.mjs.
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const cfg = shippedConfig();
   assert.deepEqual(cfg.excludeJobKeys, ['test', 'node-tests-selected', 'viewer-e2e-selected', 'sdk-canary']);
 });
 
 test('the shipped exclusions preserve every other required lane', () => {
   // The risk of an exclusion list is that it quietly swallows a real lane.
-  const yml = readFileSync(TEST_YML, 'utf8');
-  const all = expandJobNames(yml, { exclude: [] });
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
-  const shipped = expandJobNames(yml, { exclude: cfg.excludeJobKeys });
+  const all = shippedLanes({ exclude: [] });
+  const shipped = shippedLanes({ exclude: shippedConfig().excludeJobKeys });
   assert.deepEqual(
     all.filter((n) => !shipped.includes(n)),
     [
@@ -708,8 +582,7 @@ test('THE #3294 SHAPE STILL FAILS under the shipped exclusion, naming every lane
     reviewChecks: [],
   });
   assert.equal(r.code, 1, r.output);
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
-  const expected = expandJobNames(readFileSync(TEST_YML, 'utf8'), { exclude: cfg.excludeJobKeys });
+  const expected = shippedLanes({ exclude: shippedConfig().excludeJobKeys });
   assert.match(r.output, new RegExp(`MISSING_LANES: ${expected.length} of ${expected.length}`));
   for (const n of expected) assert.ok(r.output.includes(n), `must name the missing lane ${n}`);
   assert.ok(
@@ -770,11 +643,19 @@ test('the two diagnoses are mutually exclusive — no rollup gets both', () => {
 /** What `fakeGh`'s commit read answers with. */
 const COMMITTED_AT = '2026-09-03T04:32:55Z';
 
-function fakeGh(tag, rollup = [{ name: 'Only Lane', conclusion: 'success' }]) {
+function fakeGh(tag, rollup = [{ name: 'Only Lane', conclusion: 'success' }], pages = {}) {
   const dir = join(TMP, `gh-${tag}`);
   mkdirSync(dir, { recursive: true });
   const log = join(dir, 'argv.log');
   const sha = 'a'.repeat(40);
+  // Every page only for `--paginate --slurp`; otherwise the first, bare, as `gh api` answers.
+  const paged = (endpoint, [first, ...rest]) => {
+    const all = join(dir, `${endpoint}.all.json`);
+    const one = join(dir, `${endpoint}.first.json`);
+    writeFileSync(all, JSON.stringify([first, ...rest]));
+    writeFileSync(one, JSON.stringify(first));
+    return `  *"--paginate --slurp "*"/${endpoint}?"*) cat '${all}' ;;\n  *"/${endpoint}?"*) cat '${one}' ;;`;
+  };
   writeFileSync(
     join(dir, 'gh'),
     [
@@ -789,6 +670,8 @@ function fakeGh(tag, rollup = [{ name: 'Only Lane', conclusion: 'success' }]) {
       // `commits` — see `fetchHeadCommittedAt` in lib/review-signal-github.mjs
       // for the 242,817-vs-2,585-byte measurement.
       `  *"/git/commits/${sha} "*) printf '%s' '{"committedAt":"${COMMITTED_AT}"}' ;;`,
+      ...(pages.checkRuns ? [paged('check-runs', pages.checkRuns)] : []),
+      ...(pages.reviews ? [paged('reviews', pages.reviews)] : []),
       "  *) printf '%s' '[]' ;;",
       'esac',
     ].join('\n'),
@@ -832,8 +715,34 @@ test('live: the gate ends early behind an unfinished downstream job, never behin
   assert.doesNotMatch(stopping, /LANES_NOT_PUBLISHED_YET/);
 });
 
+test('live: a matrix job skipped as a whole covers its shards, in the poll and in the verdict', () => {
+  // The state-file tests above drive only `evaluate`. The live path hands the
+  // alias map to two calls, the poll and the verdict, and each needs it: a poll
+  // without it waits its whole budget out for shards that are never published.
+  const workflow = join(TMP, 'matrix.yml');
+  writeFileSync(workflow, [
+    'name: Test', 'jobs:', '  build:', '    name: Build', '  shards:',
+    '    name: Shard ${{ matrix.shard }}', // oxlint-disable-line no-template-curly-in-string
+    '    strategy:', '      matrix:', '        shard: [0, 1]', '',
+  ].join('\n'));
+  const gate = (tag, skipped) => {
+    const { dir } = fakeGh(tag, [{ name: 'Build', conclusion: 'SUCCESS' }, skipped, { name: 'Elsewhere', status: 'IN_PROGRESS' }]);
+    const r = spawnSync(process.execPath,
+      [GATE, '--pr', '7', '--self-name', 'PR review signal', '--workflow', workflow, '--timeout-seconds', '1', '--poll-seconds', '1'],
+      { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/repo' }, cwd: TMP });
+    return { code: r.status, output: `${r.stdout}${r.stderr}` };
+  };
+  // oxlint-disable-next-line no-template-curly-in-string
+  const covered = gate('alias', { name: 'Shard ${{ matrix.shard }}', conclusion: 'SKIPPED' });
+  assert.equal(covered.code, 0, covered.output);
+  assert.doesNotMatch(covered.output, /re-reading in/, 'nothing is missing, so there is nothing to wait for');
+  assert.match(covered.output, /was SKIPPED as a whole job/);
+  // Without the template the same shards are missing, so the poll does wait.
+  assert.match(gate('no-alias', { name: 'Unrelated', conclusion: 'SKIPPED' }).output, /re-reading in/);
+});
+
 test('a settled run that was cancelled, or lacks a job, stays red', () => {
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const cfg = shippedConfig();
   for (const lanes of [
     [LANE('Typecheck'), LANE('Build', 'cancelled')],
     [LANE('Typecheck'), LANE('Build'), LANE('Lint')],
@@ -869,7 +778,7 @@ test('the resolved repo reaches the PR read, not just the commit-status reads', 
   );
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
 
-  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  const calls = readArtifact(log).trim().split('\n');
   const prRead = calls.filter((c) => c.startsWith('pr view'));
   assert.equal(prRead.length, 1, `expected exactly one PR read, got:\n${calls.join('\n')}`);
   // Every read names the SAME repository, and names it explicitly. `gh` must
@@ -1125,7 +1034,7 @@ test('#3730: the SHIPPED config ADJUDICATES staleness — `off` passed reviews t
   // tree that no longer exists — #3720 (head 490e79e5b committed 19:01:05Z,
   // both reviews at 4d2cfbcac ~90 minutes earlier), and four PRs merged behind
   // it on 2026-09-02, all four carrying real defects.
-  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  const cfg = shippedConfig();
   assert.equal(cfg.staleReviewPolicy, 'claimed-verdict');
   // The SEVERITY is a separate, deliberately unchanged decision — see the
   // config note and #3730 item 1: surface first, promote to `fail` after the
@@ -1301,37 +1210,53 @@ test('FAIL CLOSED: an empty or malformed `reviewAuthors` refuses', () => {
   assert.match(l.output, /needs a non-empty `login`/);
 });
 
-test('WIRING: both API walks are paginated AND flattened through the refusing helper', () => {
-  // NOT reachable through `--state-file`, which is exactly why it is asserted
-  // over the source. A mutation that replaced `flattenCheckRunPages(pages, …)`
-  // with an inline `pages.flatMap((p) => p.check_runs ?? [])` survived the
-  // whole suite: the helper's refusal is tested, its USE was not. Both walks
-  // are covered, because the same hole existed on the reviews side.
-  const src = readFileSync(GITHUB_READS, 'utf8');
-  const fn = (name) => {
-    const at = src.indexOf(`function ${name}(`);
-    assert.ok(at > 0, `${name} exists`);
-    return src.slice(at, src.indexOf('\n}\n', at));
-  };
-  for (const [name, helper] of [
-    ['fetchCheckRunDescriptions', 'flattenCheckRunPages'],
-    ['fetchReviews', 'flattenReviewPages'],
-  ]) {
-    // Comments in these bodies legitimately NAME the fields, so compare code.
-    const body = fn(name)
-      .split('\n')
-      .filter((l) => !l.trim().startsWith('//'))
-      .join('\n');
-    // A truncated walk drops rows silently — a false NEGATIVE for part 2 and a
-    // false POSITIVE for part 3 — so neither may rest on a `per_page` guess.
-    assert.match(body, /'--paginate'/, `${name} must paginate`);
-    // `--slurp` is what keeps the page boundaries visible, and it is the only
-    // reason the helper can tell a short page from a stopped walk.
-    assert.match(body, /'--slurp'/, `${name} must slurp`);
-    assert.match(body, new RegExp(`${helper}\\(`), `${name} must flatten via ${helper}`);
-    // …and must not hand-roll the flatten around it.
-    assert.doesNotMatch(body, /flatMap|\.check_runs\b/, `${name} must not inline the flatten`);
-  }
+/** A one-lane live run whose answers `gh` pages, and what the gate made of them. */
+function runPaged(tag, pages) {
+  const { dir, log } = fakeGh(`paged-${tag}`, [{ name: 'Only Lane', conclusion: 'success' }], pages);
+  const workflow = join(TMP, 'paged.yml');
+  writeFileSync(workflow, 'jobs:\n  only:\n    name: Only Lane\n');
+  const r = spawnSync(
+    process.execPath,
+    [GATE, '--pr', '7', '--self-name', 'PR review signal', '--workflow', workflow],
+    { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/repo' }, cwd: TMP },
+  );
+  return { code: r.status, output: `${r.stdout}${r.stderr}`, calls: readArtifact(log).trim().split('\n') };
+}
+
+test('WIRING: both API walks read EVERY page, and refuse a walk that stopped early', () => {
+  // NOT reachable through `--state-file`. A mutation that replaced
+  // `flattenCheckRunPages(pages, …)` with an inline
+  // `pages.flatMap((p) => p.check_runs ?? [])` once survived the whole suite:
+  // the helper's refusal was tested, its USE was not. The fake `gh` pages the
+  // way the real one does: without `--paginate --slurp` it answers page one only.
+  const run1 = (name, title) => ({ check_runs: [{ name, conclusion: 'success', output: { title } }] });
+  const review = (id, commit, at) => [{ ...REVIEW_3276(commit), id, submitted_at: at }];
+  const older = review(1, 'b'.repeat(40), '2026-08-01T00:00:00Z');
+  const atHead = review(2, 'a'.repeat(40), '2026-09-04T00:00:00Z');
+  const completed = run1('CodeRabbit', 'Review completed');
+
+  // A reviewer on the second page of check runs is heard. Dropped, it is silence.
+  const limited = runPaged('limited', {
+    checkRuns: [run1('Unrelated', 'ok'), run1('CodeRabbit', 'Review rate limited')],
+    reviews: [older, atHead],
+  });
+  assert.match(limited.output, /NO_VERDICT: `CodeRabbit`/);
+
+  // The newest review is on the LAST page: reading only the first compares an
+  // older review and reports a current PR as stale.
+  const current = runPaged('current', { checkRuns: [completed], reviews: [older, atHead] });
+  assert.equal(current.code, 0, current.output);
+  assert.match(current.output, /Review events read: 2/);
+  assert.doesNotMatch(current.output, /STALE_REVIEW/);
+  // Anti-vacuity: the first page alone IS stale, so the line above means page two arrived.
+  assert.match(runPaged('stale', { checkRuns: [completed], reviews: [older] }).output, /STALE_REVIEW: `CodeRabbit`/);
+
+  const partRuns = runPaged('part-runs', { checkRuns: [completed, {}], reviews: [atHead] });
+  assert.equal(partRuns.code, 1, partRuns.output);
+  assert.match(partRuns.output, /NO_CHECK_RUNS/);
+  const partReviews = runPaged('part-reviews', { checkRuns: [completed], reviews: [atHead, { message: 'Server Error' }] });
+  assert.equal(partReviews.code, 1, partReviews.output);
+  assert.match(partReviews.output, /REVIEWS_TRUNCATED/);
 });
 
 test('POLICY: `all-authors` is reachable through the config and changes the answer', () => {
@@ -1394,23 +1319,4 @@ test('FAIL CLOSED: a bad `staleReviewPolicy` is caught EAGERLY, not masked by th
   assert.equal(a.code, 1, a.output);
   assert.match(a.output, /EMPTY_REVIEW_AUTHORS/);
   assert.doesNotMatch(a.output, /NO_ROLLUP/);
-});
-
-test('required checks have no skipped merge_group twin on pull requests', () => {
-  // A merge_group-only job in a workflow that also runs on pull_request
-  // publishes a SKIPPED run of the same name on every PR. Mergify reads the
-  // later run, so `check-success=PR review signal` in .mergify.yml never held
-  // and no PR could enter the queue (2026-11-17); a skipped twin can also mask
-  // a red required check. The merge_group reporters live in a workflow that
-  // triggers on nothing else.
-  for (const file of ['pr-review-signal.yml', 'issue-queue.yml']) {
-    const text = readFileSync(join(REPO_ROOT, '.github/workflows', file), 'utf8');
-    assert.doesNotMatch(text, /^\s*merge_group:/m, `${file} must not trigger on merge_group`);
-  }
-  const group = readFileSync(join(REPO_ROOT, '.github/workflows/merge-group-required-checks.yml'), 'utf8');
-  const on = /\non:\n([\s\S]*?)\n\S/.exec(group)?.[1] ?? '';
-  assert.deepEqual(on.split('\n').filter((l) => /^ {2}\S/.test(l)).map((l) => l.trim()), ['merge_group:'], 'triggers only on merge_group');
-  for (const name of ['PR review signal', 'Issue queue', 'CLA']) {
-    assert.match(group, new RegExp(`^ {4}name: ${name}$`, 'm'), `reports '${name}' for a merge-queue group`);
-  }
 });

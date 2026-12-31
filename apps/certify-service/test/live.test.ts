@@ -88,6 +88,26 @@ describe.skipIf(!RATTLE_BIN_DIR)('live certification', { timeout: 60_000 }, () =
     expect(receipt.coverage.notEvaluated).toEqual([expect.stringContaining('UNKNOWN result: 3')]);
   });
 
+  it('does not pass a file with a malformed string, which the full report does not name', async () => {
+    const withName = (name: string) => Buffer.from(sample('clean-ifc4').toString('latin1').replace(/ENDSEC;\s*END-ISO/, `#9000=IFCMATERIAL('${name}',$,$);\n$&`), 'latin1');
+    for (const name of ['a\\b', '\\X\\e9', '\\X2\\00E9', '\\Q\\', '\xe9']) {
+      const { receipt } = await certify(withName(name));
+      expect(receipt, name).toMatchObject({ verdict: 'incomplete', findingsTotal: 0 });
+      expect(receipt.coverage.notEvaluated, name).toEqual([expect.stringContaining('malformed string')]);
+    }
+    expect((await certify(withName('caf\\X2\\00E9\\X0\\'))).receipt.verdict).toBe('pass');
+  });
+
+  it('does not pass a file with a number that STEP does not allow', async () => {
+    const withNumber = (x: string) => certify(Buffer.from(sample('clean-ifc4').toString('latin1').replace(/ENDSEC;\s*END-ISO/, `#9001=IFCCARTESIANPOINT((${x},0.,0.));\n$&`), 'latin1'));
+    for (const x of ['5e-05', '.5', '1.e2']) {
+      const { receipt } = await withNumber(x);
+      expect(receipt, x).toMatchObject({ verdict: 'incomplete', findingsTotal: 0 });
+      expect(receipt.coverage.notEvaluated, x).toEqual([expect.stringContaining('STEP numbers: 1 malformed number, the first in #9001')]);
+    }
+    expect((await withNumber('5.E-05')).receipt.verdict).toBe('pass');
+  });
+
   it('returns a PDF directly', async () => {
     const { url } = await start({ RATTLE_BIN_DIR: RATTLE_BIN_DIR! });
     const response = await fetch(`${url}/api/certify?format=pdf`, { method: 'POST', body: new Uint8Array(sample('step21-strings')) });

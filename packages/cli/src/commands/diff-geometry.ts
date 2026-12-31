@@ -130,6 +130,14 @@ export interface GeometryPassResult {
   volumes: Map<DiffRef, number>;
   /** The first project's length unit in metres. */
   unitScale: number;
+  /** The frame the meshes were stored in. */
+  frame: GeometryFrame;
+}
+
+/** The offset (IFC metres) a mesh pass subtracts before it stores 32-bit positions, and whether it subtracts one. */
+export interface GeometryFrame {
+  readonly rtcOffset: readonly [number, number, number];
+  readonly needsShift: boolean;
 }
 
 /**
@@ -182,12 +190,16 @@ const JOBS_PER_BATCH = 512;
  * `batchFromSourceFn`): install the file ONCE, then every chunk reads it off
  * the wasm heap. Feature-detected — a wasm build that predates the `*FromSource`
  * pair falls back to the legacy per-call `bytes` argument.
+ *
+ * `sharedFrame` replaces the offset the pre-pass detects. Two files that are
+ * compared need it, see {@link runGeometryPassPair}.
  */
-export function runGeometryPass(api: WasmIfcAPI, bytes: Uint8Array): GeometryPassResult {
+export function runGeometryPass(api: WasmIfcAPI, bytes: Uint8Array, sharedFrame?: GeometryFrame): GeometryPassResult {
   const hashes = new Map<DiffRef, bigint>();
   const aabbs = new Map<DiffRef, GeometryAabb>();
   const volumes = new Map<DiffRef, number>();
   let unitScale = 1;
+  let frame: GeometryFrame = sharedFrame ?? { rtcOffset: [0, 0, 0], needsShift: false };
 
   const useSource =
     typeof api.setSourceBytes === 'function' &&
@@ -197,11 +209,14 @@ export function runGeometryPass(api: WasmIfcAPI, bytes: Uint8Array): GeometryPas
   try {
     const pre = api.buildPrePassOnce(bytes) as PrePassResult | undefined;
     unitScale = pre?.unitScale ?? 1;
+    if (!sharedFrame && pre?.rtcOffset) {
+      const offset = pre.rtcOffset;
+      frame = { rtcOffset: [offset[0], offset[1], offset[2]], needsShift: pre.needsShift ?? false };
+    }
     const total = pre?.totalJobs ?? 0;
-    if (!pre || !pre.jobs || total === 0) return { hashes, aabbs, volumes, unitScale };
+    if (!pre || !pre.jobs || total === 0) return { hashes, aabbs, volumes, unitScale, frame };
 
-    const rtcOffset = pre.rtcOffset ? Array.from(pre.rtcOffset) : [0, 0, 0];
-    const [rtcX, rtcY, rtcZ] = rtcOffset;
+    const [rtcX, rtcY, rtcZ] = frame.rtcOffset;
     const voidKeys = pre.voidKeys ?? new Uint32Array(0);
     const voidCounts = pre.voidCounts ?? new Uint32Array(0);
     const voidValues = pre.voidValues ?? new Uint32Array(0);
@@ -217,7 +232,7 @@ export function runGeometryPass(api: WasmIfcAPI, bytes: Uint8Array): GeometryPas
             rtcX,
             rtcY,
             rtcZ,
-            pre.needsShift ?? false,
+            frame.needsShift,
             voidKeys,
             voidCounts,
             voidValues,
@@ -235,7 +250,7 @@ export function runGeometryPass(api: WasmIfcAPI, bytes: Uint8Array): GeometryPas
             rtcX,
             rtcY,
             rtcZ,
-            pre.needsShift ?? false,
+            frame.needsShift,
             voidKeys,
             voidCounts,
             voidValues,
@@ -284,7 +299,28 @@ export function runGeometryPass(api: WasmIfcAPI, bytes: Uint8Array): GeometryPas
     // of leaving it resident on the wasm heap for the rest of the process.
     if (useSource) api.setSourceBytes(new Uint8Array(0));
   }
-  return { hashes, aabbs, volumes, unitScale };
+  return { hashes, aabbs, volumes, unitScale, frame };
+}
+
+/**
+ * The passes of two files that are compared, both in one frame.
+ *
+ * The engine takes a file's offset from its own elements (the median placement),
+ * so one added element can move it. Positions are stored as 32-bit floats against
+ * that offset, and a coordinate that ends on half a millimetre then lands on the
+ * other side of the 1 mm hash grid: the element would read as changed although
+ * nothing about it did. In one frame equal input is rounded equally.
+ *
+ * The base file's frame serves both. A base near the origin has none; when only
+ * the head has one, the base is meshed again in it.
+ */
+export function runGeometryPassPair(
+  api: WasmIfcAPI, baseBytes: Uint8Array, headBytes: Uint8Array,
+): { base: GeometryPassResult; head: GeometryPassResult } {
+  const base = runGeometryPass(api, baseBytes);
+  const head = runGeometryPass(api, headBytes, base.frame.needsShift ? base.frame : undefined);
+  if (base.frame.needsShift || !head.frame.needsShift) return { base, head };
+  return { base: runGeometryPass(api, baseBytes, head.frame), head };
 }
 
 /**
@@ -319,10 +355,8 @@ export function attachGeometryFingerprints(
  * or an internal wasm panic surfaced as a JS error — degrades to `'data'`
  * scope with a warning rather than aborting the whole `--by-content` command
  * (issue #4956 review): `--geometry` is opt-in extra evidence, and the
- * data-only comparison underneath it is still a useful answer. Any
- * `geometryHash`/`aabb`/`volume` a partial pass DID manage to attach before
- * throwing is harmless left attached — `scope: 'data'` takes geometry out of
- * the comparison regardless of what individual fingerprints carry.
+ * data-only comparison underneath it is still a useful answer. Nothing is
+ * attached unless the passes of both files finish.
  */
 export async function resolveGeometryScope(
   enabled: boolean,
@@ -339,8 +373,9 @@ export async function resolveGeometryScope(
     return 'data';
   }
   try {
-    attachGeometryFingerprints(baseFingerprints, runGeometryPass(runtime.runtime.api, baseBytes));
-    attachGeometryFingerprints(headFingerprints, runGeometryPass(runtime.runtime.api, headBytes));
+    const { base, head } = runGeometryPassPair(runtime.runtime.api, baseBytes, headBytes);
+    attachGeometryFingerprints(baseFingerprints, base);
+    attachGeometryFingerprints(headFingerprints, head);
     return 'both';
   } catch (error) {
     warn(`--geometry failed (${(error as Error).message}); continuing with data scope.`);

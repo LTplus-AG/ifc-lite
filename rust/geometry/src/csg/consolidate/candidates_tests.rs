@@ -467,3 +467,37 @@ fn issue_14833_welded_closed_raw_rescues_failed_retry_on_slender_step() {
         "cancelled consolidation must skip welded-closed raw rescue"
     );
 }
+
+/// A closed tetrahedron, except that one face puts its apex `gap` away from the
+/// corner the other two faces use.
+fn tetrahedron_with_gap(gap: f32) -> Mesh {
+    let (o, x, y, z) = ([0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0], [0.0, 0.0, 100.0]);
+    let mut m = Mesh::new();
+    push_tri(&mut m, o, y, x);
+    push_tri(&mut m, o, x, z);
+    push_tri(&mut m, o, z, y);
+    push_tri(&mut m, x, y, [0.0, 0.0, 100.0 + gap]);
+    m
+}
+
+#[test]
+fn rescued_raw_mesh_must_pair_exactly_or_survive_cleanup() {
+    // Both cleaned scores were read off real cuts (house #2152 and an S_Office
+    // column). 0.004 mm is 4 µm: inside the 10 µm weld, but not exact.
+    let torn_after_cleanup = PhysicalCleanupScore { strict_closed: false, exact: 16, welded: 4 };
+    let seam = tetrahedron_with_gap(0.004);
+    assert!(raw_welded_closed(&seam, 0.001), "premise: the seam is closed at 10 µm");
+    assert!(
+        !rescue_stays_closed(&seam, torn_after_cleanup),
+        "a seam that is only closed by welding, and tears in cleanup, must not be carried on"
+    );
+    let closed_after_cleanup = PhysicalCleanupScore { strict_closed: false, exact: 20, welded: 0 };
+    assert!(rescue_stays_closed(&seam, closed_after_cleanup), "cleanup keeps it 10 µm closed");
+
+    // Exactly paired, plus a triangle with two equal corners. It bounds no area
+    // and must not count, although `strict_closed_mesh` refuses the mesh for it.
+    let mut paired = tetrahedron_with_gap(0.0);
+    push_tri(&mut paired, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [100.0, 0.0, 0.0]);
+    assert!(!crate::exact_topology::strict_closed_mesh(&paired));
+    assert!(rescue_stays_closed(&paired, torn_after_cleanup), "every real edge pairs exactly");
+}

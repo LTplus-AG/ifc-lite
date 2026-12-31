@@ -32,6 +32,7 @@ mod admission;
 mod binary;
 mod mixed;
 mod boolean;
+mod box_union;
 mod classify;
 mod coincident;
 pub(super) use coincident::coincident_planes;

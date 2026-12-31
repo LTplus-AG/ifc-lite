@@ -15,7 +15,7 @@ export function watchOsmFailures(
 }
 
 /**
- * Add the selected built-in 3D context tileset to the Cesium viewer. Returns
+ * Add the 3D context tileset that a user's own ion token provides to the Cesium viewer. Returns
  * the created tileset so callers can toggle its shadow casting/receiving for
  * solar studies (`null` if none could be created).
  *
@@ -36,7 +36,7 @@ export async function addDataSourceLayer(
   onOsmFailure: () => void,
   tokenIsCurrent: () => boolean = () => true,
 ): Promise<InstanceType<typeof import('cesium').Cesium3DTileset> | null> {
-  // Both built-in tilesets use ion. Terrain may have finished after retirement.
+  // Ion is only for users who entered their own token. Terrain may have finished after retirement.
   if (!ionToken || !lifetime.isLive(viewer) || !tokenIsCurrent()) return null;
   try {
     switch (dataSource) {

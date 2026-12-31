@@ -200,6 +200,14 @@ pub(crate) fn subtract_rect_openings_from_world(
     let near_eps = (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID);
     // At most two f32 steps at that magnitude: rounding alone moves a face this far.
     let rounding = world_rounding.max(mag * f64::from(f32::EPSILON));
+    // A single near-total cut needs the authored planes on every axis (#14988).
+    // Even if the strip spans several cells, snapping the other faces can move
+    // them by micrometres. Defer within the kernel band for the finer retry.
+    let cover_eps = if openings.len() == 1 {
+        near_eps.max(crate::kernel::near_band::NEAR_BAND_FLOOR)
+    } else {
+        near_eps
+    };
     // The faces the openings were made for decide whether one of them enters.
     let (umin, umax) = unwelded.bounds();
     let umin = [umin.x, umin.y, umin.z].map(f64::from);
@@ -234,11 +242,11 @@ pub(crate) fn subtract_rect_openings_from_world(
                 || omx[k] - umin[k] <= rounding
                 || umax[k] - omn[k] <= rounding;
             // Does the clamped opening reach the host edge-to-edge on this axis?
-            if cmn[k] > smin[k] + near_eps || cmx[k] < smax[k] - near_eps {
+            if cmn[k] > smin[k] + cover_eps || cmx[k] < smax[k] - cover_eps {
                 covers_full = false;
             }
         }
-        // An opening that CONTAINS the whole host on all three axes is a
+        // Defer near-total cuts as above. A box containing the entire host is a
         // degenerate / double-encoded redundant void: the void is already baked
         // into the wall profile and re-added as an opening element (#964). The
         // exact kernel treats it as a no-op (coplanar cutter faces → host left

@@ -13,6 +13,7 @@ use super::{
     count_open_boundary_edges, count_spike_triangles,
     plans::Planned,
     source_boundary,
+    source_corners,
     supported_cells,
 };
 use crate::math::tol::PHYSICAL_WELD_M;
@@ -52,6 +53,22 @@ fn raw_welded_closed(mesh: &Mesh, length_unit_scale: f64) -> bool {
     !ledger.is_empty() && ledger.undirected_defects() == 0
 }
 
+/// An adopted raw mesh is the operand of the next cut, which sees its exact
+/// coordinates, not the 10 µm weld. Either every raw edge pairs exactly
+/// (triangles with two equal corners aside), or the mesh is still 10 µm closed
+/// after physical cleanup. With neither, the seam can stay open after the next
+/// cut where the consolidated mesh closes: the openings of
+/// `841_house_stack_overflow.ifc` #2152, alternate triangulation.
+fn rescue_stays_closed(raw: &Mesh, cleaned: PhysicalCleanupScore) -> bool {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+    let paired_as_cut = || {
+        EdgeLedger::build(raw, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle)
+            .undirected_defects()
+            == 0
+    };
+    cleaned.welded == 0 || paired_as_cut()
+}
+
 /// When conform, source-boundary, and retry all leave a faceted boolean operand
 /// torn, keep a raw mesh that is already 10 µm-welded closed and has fewer
 /// 1 mm-grid open edges than the torn consolidation if it also survives
@@ -59,6 +76,7 @@ fn raw_welded_closed(mesh: &Mesh, length_unit_scale: f64) -> bool {
 /// sections whose real flange/web faces exceed the 50:1 spike ratio in
 /// `prefer_raw_if_cleaner`). Purely axis-aligned hosts keep consolidation so
 /// intermediate cuts do not carry raw needles into later boolean steps (#8051).
+/// [`rescue_stays_closed`] must hold as well.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn adopt_welded_closed_raw(
     raw: &Mesh,
@@ -81,8 +99,10 @@ fn adopt_welded_closed_raw(
         return None;
     }
     let raw_score = physical_cleanup_defects(raw, length_unit_scale, false);
-    (!crate::resource::is_stopped() && should_adopt_physical_retry(out_score, raw_score))
-        .then(|| raw.clone())
+    (!crate::resource::is_stopped()
+        && should_adopt_physical_retry(out_score, raw_score)
+        && rescue_stays_closed(raw, raw_score))
+    .then(|| raw.clone())
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -212,6 +232,7 @@ pub(super) fn emit(
                 }
             }
         }
+        let conformed = accepted;
         // The established retries keep their output. Only a failed conform
         // tries the certified original source-boundary partition.
         if !accepted {
@@ -234,6 +255,7 @@ pub(super) fn emit(
                 }
             }
         }
+        output = source_corners::reseat(output, plans, buckets, conformed);
         // Only when the entire established pipeline (ordinary conform,
         // source-boundary partition, and raw-if-cleaner) still leaves open
         // boundary edges — or returns a raw mesh whose physical-scale cleanup
@@ -284,6 +306,8 @@ pub(super) fn emit(
                 }
             }
         }
+    } else {
+        output = source_corners::reseat(output, plans, buckets, false);
     }
     if !ran_prefer_raw && !output.is_empty() {
         if let Some(raw) = raw_input {
@@ -338,6 +362,7 @@ fn is_faceted_buckets(buckets: &Buckets) -> bool {
     nonorthogonal || offset_jittered
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn prefer_raw_if_cleaner(
     mesh: &Mesh, mut output: Mesh, buckets: &Buckets, supported: &supported_cells::Supported,
 ) -> Mesh {

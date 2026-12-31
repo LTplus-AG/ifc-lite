@@ -83,7 +83,8 @@ export function regionalContextRequest(value: unknown): RegionalContextRequest {
       throw new Error('Invalid regional area descriptor');
     }
     const kind: Partial<Record<RegionalAreaProvider, 'buildings' | 'terrain'>> = {
-      'berlin-lod2': 'buildings', 'berlin-dgm1': 'terrain', helsinki: 'terrain', 'england-cog': 'terrain', 'pdok-ahn': 'terrain', 'bev-als': 'terrain',
+      'nyc-3dep': 'terrain', 'berlin-lod2': 'buildings', 'berlin-dgm1': 'terrain', 'montreal-lod2': 'buildings', 'montreal-mnt': 'terrain',
+      helsinki: 'terrain', 'england-cog': 'terrain', 'pdok-ahn': 'terrain', 'bev-als': 'terrain',
       'bev-als-trieste': 'terrain', 'bev-als-vienna': 'terrain',
       'vienna-blocks': 'buildings', 'vienna-blocks-trieste': 'buildings',
     };

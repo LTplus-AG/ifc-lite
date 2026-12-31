@@ -14,6 +14,7 @@ import { latestPanelEntries, panelTopicEntry } from '@/lib/bcf-publication/panel
 import { useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { sameOwnedFields } from '@/lib/bcf-publication/outbox-plan';
 import type { PublicationConnection } from '@/lib/bcf-publication/outbox-dispatch';
+import { sameBcfTopicContent } from '@/lib/bcf-topic-number';
 import { BCFOutboxEntry } from './BCFOutboxEntry';
 import { useBcfConnection } from './BCFPublicationPanel';
 
@@ -33,7 +34,7 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
   const { config, connect } = useBcfConnection();
   const { busy, start } = useAsyncRun();
   const [feedback, setFeedback] = useState<{ topic: BCFTopic; result: PanelResult | 'retry' } | null>(null);
-  const result = feedback?.topic === topic ? feedback.result : null;
+  const result = feedback && sameBcfTopicContent(feedback.topic, topic) ? feedback.result : null;
   const { target } = source;
   const id = panelRecordId(source, topic.guid);
   const record = useBcfOutbox(s => s.entries.find(item => item.id === id));

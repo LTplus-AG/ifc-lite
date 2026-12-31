@@ -68,20 +68,137 @@ export async function loadGoogleTiles(C: Cesium, key: string): Promise<Tileset> 
  */
 export const tileRefused = (message: string): boolean => /Status Code: (400|401|403|429)\b/.test(message);
 
-/** The finest tile over a city spans some hundred metres. Where Google has the bare ground only, it spans kilometres. */
+/** The finest tile over a city spans some hundred metres. Where Google has only coarse ground/ocean tiles, it spans kilometres. */
 const COARSE_TILE_METRES = 1000;
+/** On non-3D land, Google still subdivides flat draped satellite terrain down to ~25–32 m tiles (depth 25). */
+const FINE_TILE_METRES = 200;
+/** Upper bound on bounding-sphere radius considered "local" for triangle detail (skips continent/ocean ancestors). */
+const MAX_LOCAL_TILE_METRES = 10_000;
+/** Nearby 3D tiles within this horizontal distance keep flat spots inside a 3D city (lakes, parks, runways) photorealistic. */
+const LOCAL_NEIGHBORHOOD_METRES = 3_000;
+/** Real bare-earth tiles stay at <= 636 tris even on steep mountains; 3D city tiles/ancestors within 3 km reach >= 1,394 tris. */
+const MIN_3D_TRIANGLES = 1000;
+/** Bounds the per-session memory of observed rich tiles so long panning sessions stay O(1). */
+const MAX_OBSERVED_RICH_TILES = 256;
 
-/**
- * Radius of the finest tile over `place`, `Infinity` where there is none, and 0 while finer ones may
- * still load. Reads which tiles exist, never what they contain.
- */
-function finestTile(C: Cesium, tile: Tile, place: import('cesium').Cartesian3): number {
-  const { center, radius } = tile.boundingSphere;
-  if (C.Cartesian3.distance(center, place) > radius) return Infinity;
-  if (!tile.children.length) return tile.content ? radius : 0;
-  const inner = Math.min(...tile.children.map((child) => finestTile(C, child, place)));
-  return inner === Infinity ? radius : inner;
+type TileNode = {
+  readonly boundingSphere: import('cesium').BoundingSphere;
+  readonly children: readonly TileNode[];
+  readonly content?: {
+    readonly ready?: boolean;
+    readonly trianglesLength?: number;
+  } | null;
+};
+
+/** Compact snapshot of a loaded local tile whose mesh proved 3D detail exists near `center`. */
+export interface ObservedGoogleTile {
+  readonly center: import('cesium').Cartesian3;
+  readonly radius: number;
+  readonly trianglesLength: number;
 }
 
-export const lacksGoogleTiles = (C: Cesium, tileset: Pick<Tileset, 'root'>, place: import('cesium').Cartesian3): boolean =>
-  finestTile(C, tileset.root, place) > COARSE_TILE_METRES;
+/**
+ * Horizontal distance from `center` to the outward radial line through `place`, ignoring altitude
+ * differences (orthometric vs. ellipsoidal offsets or tall skyscrapers) while preserving Earth-centered
+ * root tiles near `(0, 0, 0)`.
+ */
+function columnDistance(
+  C: Cesium,
+  center: import('cesium').Cartesian3,
+  up: import('cesium').Cartesian3,
+): number {
+  const along = Math.max(0, C.Cartesian3.dot(center, up));
+  const projected = C.Cartesian3.multiplyByScalar(up, along, new C.Cartesian3());
+  return C.Cartesian3.distance(center, projected);
+}
+
+/** Treat unloaded placeholders, `Tileset3DTileContent` (`ready === false`), and `Empty3DTileContent` (`trianglesLength === 0`) as not yet loaded. */
+function hasLoadedMesh(tile: TileNode): boolean {
+  const { content } = tile;
+  if (!content || content.ready === false) return false;
+  return typeof content.trianglesLength === 'number' ? content.trianglesLength > 0 : true;
+}
+
+/**
+ * Records a loaded local tile carrying 3D mesh detail so flat spots inside a 3D city stay
+ * photorealistic even if CesiumJS later unloads or replaces coarse ancestor tiles.
+ */
+export function recordRichGoogleTile(
+  observed: ObservedGoogleTile[],
+  C: Cesium,
+  tile: Pick<Tile, 'boundingSphere' | 'content'> | TileNode | undefined,
+): void {
+  if (!tile?.boundingSphere) return;
+  const { center, radius } = tile.boundingSphere;
+  if (!Number.isFinite(radius) || radius < 0 || radius > MAX_LOCAL_TILE_METRES) return;
+  if (!hasLoadedMesh({ boundingSphere: tile.boundingSphere, children: [], content: tile.content })) return;
+  const trianglesLength = tile.content?.trianglesLength;
+  if (typeof trianglesLength !== 'number' || !Number.isFinite(trianglesLength) || trianglesLength < MIN_3D_TRIANGLES) return;
+  if (observed.length >= MAX_OBSERVED_RICH_TILES) observed.shift();
+  observed.push({ center: C.Cartesian3.clone(center), radius, trianglesLength });
+}
+
+/**
+ * Returns `true` when finished Google tiles around `place` contain no local 3D mesh detail:
+ * either only coarse ocean/globe tiles (`radius > 1 km`) cover `place`, or fully subdivided
+ * local tiles (`radius <= 200 m`) carry triangle counts strictly below `MIN_3D_TRIANGLES` across
+ * the 3 km neighborhood. Returns `false` while tiles are still loading or refining.
+ */
+export function lacksGoogleTiles(
+  C: Cesium,
+  tileset: Pick<Tileset, 'root'>,
+  place: import('cesium').Cartesian3,
+  observed: readonly ObservedGoogleTile[] = [],
+): boolean {
+  if (!tileset.root || C.Cartesian3.magnitudeSquared(place) === 0) return false;
+  const up = C.Cartesian3.normalize(place, new C.Cartesian3());
+
+  for (const entry of observed) {
+    if (
+      entry.radius <= MAX_LOCAL_TILE_METRES
+      && entry.trianglesLength >= MIN_3D_TRIANGLES
+      && columnDistance(C, entry.center, up) <= entry.radius + LOCAL_NEIGHBORHOOD_METRES
+    ) {
+      return false;
+    }
+  }
+
+  let finestLoadedOverPlace = Infinity;
+  let hasUnloadedLeafOverPlace = false;
+  let sawTriangleCount = false;
+  let foundRichMesh = false;
+
+  const visit = (tile: TileNode): void => {
+    if (foundRichMesh) return;
+    const { center, radius } = tile.boundingSphere;
+    const col = columnDistance(C, center, up);
+    if (col > radius + LOCAL_NEIGHBORHOOD_METRES) return;
+
+    const coversPlace = col <= radius;
+    const loaded = hasLoadedMesh(tile);
+    const trianglesLength = tile.content?.trianglesLength;
+    if (loaded && radius <= MAX_LOCAL_TILE_METRES && typeof trianglesLength === 'number') {
+      sawTriangleCount = true;
+      if (trianglesLength >= MIN_3D_TRIANGLES) {
+        foundRichMesh = true;
+        return;
+      }
+    }
+    if (coversPlace) {
+      if (loaded) finestLoadedOverPlace = Math.min(finestLoadedOverPlace, radius);
+      if (tile.children.length === 0 && !loaded) hasUnloadedLeafOverPlace = true;
+    }
+    for (const child of tile.children) {
+      visit(child);
+      if (foundRichMesh) return;
+    }
+  };
+
+  visit(tileset.root as TileNode);
+
+  if (foundRichMesh) return false;
+  if (finestLoadedOverPlace === Infinity) return false;
+  if (finestLoadedOverPlace <= FINE_TILE_METRES) return sawTriangleCount;
+  if (finestLoadedOverPlace > COARSE_TILE_METRES) return !hasUnloadedLeafOverPlace;
+  return false;
+}

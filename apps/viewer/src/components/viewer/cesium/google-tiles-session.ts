@@ -10,7 +10,7 @@ import { useViewerStore } from '@/store';
 import { showsGoogleMaps } from '@/store/slices/cesiumSlice';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
 import { closeGoogleGlobe, closeGoogleTiles } from './google-surface';
-import { forgetGoogleRoot, GoogleTilesError, googleRootExpired, lacksGoogleTiles, loadGoogleTiles, tileRefused } from './google-tiles';
+import { forgetGoogleRoot, GoogleTilesError, googleRootExpired, lacksGoogleTiles, loadGoogleTiles, recordRichGoogleTile, tileRefused, type ObservedGoogleTile } from './google-tiles';
 
 /** So many tiles may fail before the first one arrives. */
 const FAILURES_ALLOWED = 3;
@@ -50,8 +50,13 @@ export function startGoogleTiles({ Cesium: C, lifetime, tilesetRef, origin, onLo
     const tileset = await loadGoogleTiles(C, key);
     if (over || !lifetime.isLive(viewer)) { tileset.destroy(); return; }
     closeGoogleTiles(tileset);
+    const observedRichTiles: ObservedGoogleTile[] = [];
     let arrived = false, failed = 0;
-    tileset.tileLoad.addEventListener(() => { arrived = true; });
+    tileset.tileLoad.addEventListener((tile?: import('cesium').Cesium3DTile) => {
+      arrived = true;
+      if (over || tilesetRef.current !== tileset) return;
+      recordRichGoogleTile(observedRichTiles, C, tile);
+    });
     tileset.tileFailed.addEventListener(({ message }: { message: string }) => {
       if (over || tilesetRef.current !== tileset) return;
       const refused = tileRefused(message);
@@ -65,7 +70,7 @@ export function startGoogleTiles({ Cesium: C, lifetime, tilesetRef, origin, onLo
     });
     tileset.allTilesLoaded.addEventListener(() => {
       const place = origin();
-      if (place && lacksGoogleTiles(C, tileset, C.Cartesian3.fromDegrees(place.longitude, place.latitude, place.height))) giveUp('noData');
+      if (place && lacksGoogleTiles(C, tileset, C.Cartesian3.fromDegrees(place.longitude, place.latitude, place.height), observedRichTiles)) giveUp('noData');
     });
     tilesetRef.current = viewer.scene.primitives.add(tileset);
     viewer.scene.requestRender();

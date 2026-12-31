@@ -94,7 +94,15 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
 
     // Judge the emitted mesh after repair and clipping. An intermediate
     // rebuild can have over-used edges that those passes remove.
-    let result = if let Some(canonical) = crate::facet_weld::canonicalize_cut_vertices(&result, None) {
+    // A short seam on a thick slab can fold exactly like a plate rim.
+    // Protect the thin source shell (#14988), leaving the ordinary slab
+    // rebuild to the post-repair checks below (#14136).
+    let canonical = crate::facet_weld::canonicalize_cut_vertices(&result, None).filter(|mesh| {
+        mesh.indices.len() == result.indices.len()
+            || !crate::exact_topology::strict_closed_mesh(&result)
+            || !crate::facet_weld::weld_threatens_thin_shell(&result)
+    });
+    let result = if let Some(canonical) = canonical {
         let mut candidate = finish_mesh(canonical);
         let exact_edges = |mesh: &Mesh| {
             EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle)
@@ -103,7 +111,7 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
         if rebuilt.multiplicity_defects().over_used != 0 {
             // A rebuild can leave a sub-grid triangle on a seam. Use the
             // common void cleanup to repair the seam before deciding.
-            super::hygiene::clean_void_output(&mut candidate);
+            super::hygiene::clean_cut_candidate(&mut candidate);
             rebuilt = exact_edges(&candidate);
         }
         if rebuilt.multiplicity_defects().over_used == 0 {

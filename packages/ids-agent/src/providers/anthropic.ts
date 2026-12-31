@@ -138,7 +138,13 @@ export function fromAnthropicMessage(message: BetaMessage): ToolTurn {
     usage: anthropicUsage(message.usage),
     servedModel: message.model,
     ...(message.stop_reason === 'refusal' && details
-      ? { refusal: { category: details.category ?? null, explanation: details.explanation ?? null } }
+      ? {
+          // Newer SDKs type `stop_details` as a union over stop reasons; only the refusal member has these fields.
+          refusal: {
+            category: 'category' in details && typeof details.category === 'string' ? details.category : null,
+            explanation: 'explanation' in details && typeof details.explanation === 'string' ? details.explanation : null,
+          },
+        }
       : {}),
   };
 }

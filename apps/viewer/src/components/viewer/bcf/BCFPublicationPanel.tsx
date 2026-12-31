@@ -19,6 +19,7 @@ import { useTranslation } from '@/i18n';
 import type { BcfProjectDto } from '@ifc-lite/bcf-api';
 import { createConnectedClient, listBcfServerProjects, loadBcfServerConfig, subscribeBcfServer, type BcfServerConfig } from '@/services/bcf-server';
 import type { DraftBatch } from '@/lib/bcf-drafts/draft-types';
+import { bcfTopicNumber } from '@/lib/bcf-topic-number';
 import { sameTarget, type DispatchReport, type PublicationConnection } from '@/lib/bcf-publication/outbox-dispatch';
 import { draftPublicationId, planDraftPublication } from '@/lib/bcf-publication/outbox-plan';
 import { preflightPublication, type PreflightReport } from '@/lib/bcf-publication/outbox-preflight';
@@ -233,8 +234,9 @@ export function BCFPublicationPanel({ batch, onUsers, onRecordId }: BCFPublicati
           {batch.topics.map(topic => {
             const entries = record.entries.filter(entry => entry.topicGuid === topic.guid);
             if (!entries.length) return null;
+            const issueNumber = entries.map(entry => entry.receipt && bcfTopicNumber(entry.receipt)).find(Boolean);
             return <div key={topic.guid} className="mt-1">
-              <p className="font-medium">{topic.title}</p>
+              <p className="font-medium">{issueNumber ? `${issueNumber} ${topic.title}` : topic.title}</p>
               <ul>{entries.map(entry => <BCFOutboxEntry key={entry.id} record={record} entry={entry} connection={live}
                 label={entry.receipt?.remoteGuid ?? entry.subject ?? topic.title} />)}</ul>
             </div>;

@@ -32,14 +32,16 @@ function zipEntryData(entry: JSZip.JSZipObject) {
   if (typeof data !== 'object' || data === null) return undefined;
   // JSZip drops the metadata of a zero-length entry and keeps its (empty)
   // content as a promise. Sizing it as 0 is safe: any streamed byte would
-  // overrun the empty output and be refused.
+  // overrun the empty output and be refused. Its CRC is dropped too, so 0, the
+  // CRC of no bytes, stands in: an empty entry has no content to be altered.
   if ('then' in data && typeof data.then === 'function') {
-    return { compressedSize: 0, uncompressedSize: 0, magic: STORE_MAGIC };
+    return { compressedSize: 0, uncompressedSize: 0, crc32: 0, magic: STORE_MAGIC };
   }
   const compression = 'compression' in data ? data.compression : undefined;
   return {
     compressedSize: 'compressedSize' in data ? data.compressedSize : undefined,
     uncompressedSize: 'uncompressedSize' in data ? data.uncompressedSize : undefined,
+    crc32: 'crc32' in data ? data.crc32 : undefined,
     magic: compression && typeof compression === 'object' && 'magic' in compression ? compression.magic : undefined,
   };
 }
@@ -55,6 +57,13 @@ function asSize(value: unknown): number | undefined {
 /** Central-directory uncompressed size, only when it is a usable allocation bound. */
 export function declaredUncompressedSize(entry: JSZip.JSZipObject): number | undefined {
   return asSize(zipEntryData(entry)?.uncompressedSize);
+}
+
+/** Central-directory CRC-32 of the uncompressed bytes. JSZip reads it as a
+ *  signed integer. */
+export function declaredCrc32(entry: JSZip.JSZipObject): number | undefined {
+  const crc = zipEntryData(entry)?.crc32;
+  return typeof crc === 'number' ? crc >>> 0 : undefined;
 }
 
 /** Largest output the entry's compressed bytes can produce: STORE is 1:1,

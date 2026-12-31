@@ -33,6 +33,7 @@ import { createLogger, fileSchemaIdentifier } from '@ifc-lite/data';
 import { getEffectiveEntityIndex, type EffectiveEntityIndex } from './effective-index.js';
 import {
   collectReferencedEntityIds,
+  extendReferencedEntityIds,
   filterHiddenRefsFromRelationshipLine,
   refGroupFromArg,
 } from './reference-collector.js';
@@ -170,13 +171,11 @@ export function serializeEntitySubgraph(
     const slot = line === null ? undefined : readStepSlots(line)?.slots[3];
     const material = slot === undefined ? undefined : refGroupFromArg(slot);
     if (typeof material !== 'number' || !walked.has(material)) continue;
-    for (const child of collectReferencedEntityIds(new Set([id]), store.source, index)) walked.add(child);
+    extendReferencedEntityIds(walked, [id], store.source, index);
   }
   // A colour or texture map names its shape; the shape does not name the map.
   const maps = presentationMapsOf(store, view, index, walked);
-  for (const id of maps) {
-    for (const child of collectReferencedEntityIds(new Set([id]), store.source, index)) walked.add(child);
-  }
+  if (maps.length > 0) extendReferencedEntityIds(walked, maps, store.source, index);
   const owningGrid = gridReferenceContext(index, (id) => writer.line(id, false), schema);
   const expandedGrids = new Set<number>();
   // Set iteration visits newly added ids too. Each owning grid expands once,
@@ -188,7 +187,7 @@ export function serializeEntitySubgraph(
       writer.markUnreadable(id);
     } else if (!expandedGrids.has(gridId)) {
       expandedGrids.add(gridId);
-      for (const contextId of collectReferencedEntityIds(new Set([gridId]), store.source, index)) walked.add(contextId);
+      extendReferencedEntityIds(walked, [gridId], store.source, index);
     }
   }
   const lines = new Map<number, string>();

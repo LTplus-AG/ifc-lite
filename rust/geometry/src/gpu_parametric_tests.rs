@@ -929,34 +929,37 @@ fn a_long_thin_strip_has_caps_on_both_paths() {
     }
 }
 
-/// Source hygiene drops CPU triangles lower than 15.26 micrometres; the shader
-/// draws all twelve of a box. A solid that loses faces that way stays on the
-/// CPU, whichever side is thin and whatever its proportions.
+/// Source hygiene keeps thin closed faces (#14343) so both paths draw a closed
+/// 12-triangle box for sub-15.26 micrometre solids whose f32 corners stay
+/// distinct; a solid whose f32 corners collapse and lose faces to CPU cleanup
+/// still stays on the CPU.
 #[test]
 fn a_solid_that_loses_faces_to_cpu_cleanup_stays_on_the_cpu_15210() {
     let rect = |x: f64, y: f64| format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{x:?},{y:?})");
     let ring = |id: u32| format!("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{id})");
-    for (profile, dz, depth, closed) in [
-        (rect(200., 0.01), 1., 100., false),  // 20000:1
-        (rect(50., 0.01), 1., 100., false),   // 5000:1
-        (rect(400., 200.), 1., 0.01, false),  // thin along the sweep
-        (rect(400., 200.), 0.05, 0.1, false), // 0.1 long, but it rises by less than 0.01
-        (ring(43), 1., 100., false),          // the 0.01 strip as a drawn contour
-        (rect(200., 0.02), 1., 100., true),   // just above the cleanup limit
-        (rect(200., 1.), 1., 100., true),
-        (ring(46), 1., 100., true),           // the 1 mm strip as a drawn contour
+    for (profile, item_z, dz, depth, closed) in [
+        (rect(200., 0.01), 0., 1., 100., true),       // 20000:1, kept closed by #14343
+        (rect(50., 0.01), 0., 1., 100., true),        // 5000:1, kept closed by #14343
+        (rect(400., 200.), 0., 1., 0.01, true),       // thin along the sweep, kept closed by #14343
+        (rect(400., 200.), 0., 0.05, 0.1, true),      // 0.1 long, rises < 0.01, kept closed by #14343
+        (ring(43), 0., 1., 100., true),               // the 0.01 strip as a drawn contour
+        (rect(200., 0.02), 0., 1., 100., true),       // just above the cleanup limit
+        (rect(200., 1.), 0., 1., 100., true),
+        (ring(46), 0., 1., 100., true),               // the 1 mm strip as a drawn contour
+        (rect(400., 200.), 1000., 1., 0.00001, false), // f32-collapsed sweep: CPU drops bare faces
     ] {
-        let (admitted, mesh) = extrusion_admission(&profile, [0.; 2], 0., dz, depth, 0.);
-        assert_eq!(crate::exact_topology::strict_closed_mesh(&mesh), closed, "{profile} dz {dz} depth {depth}: CPU");
-        assert_eq!(admitted, closed, "{profile} dz {dz} depth {depth}: GPU");
-        assert_eq!(mesh.indices.len() == 36, closed, "{profile} dz {dz} depth {depth}: CPU triangles");
+        let (admitted, mesh) = extrusion_admission(&profile, [0.; 2], item_z, dz, depth, 0.);
+        assert_eq!(crate::exact_topology::strict_closed_mesh(&mesh), closed, "{profile} z {item_z} dz {dz} depth {depth}: CPU");
+        assert_eq!(admitted, closed, "{profile} z {item_z} dz {dz} depth {depth}: GPU");
+        assert_eq!(mesh.indices.len() == 36, closed, "{profile} z {item_z} dz {dz} depth {depth}: CPU triangles");
     }
 }
 
 /// Profiles over 10000:1 were never GPU records while the CPU left out their
-/// caps. Each may be one now only if its CPU mesh is closed. Widths alone do
-/// not show that: the fillets of the 0.1 strip have 2.6 micrometre chords. Nor
-/// does a bounding box: turned by 0.002, the 0.4 strip has one of 480:1.
+/// caps. Each may be one now only if its CPU mesh is closed. With #14343
+/// keeping thin fillet faces closed, these filleted strips stay closed on CPU
+/// and reach the GPU; the elongated sweep verifies no open CPU mesh is ever
+/// admitted.
 #[test]
 fn elongated_profiles_reach_the_gpu_only_with_a_closed_cpu_mesh_15210() {
     for filleted in [
@@ -966,8 +969,8 @@ fn elongated_profiles_reach_the_gpu_only_with_a_closed_cpu_mesh_15210() {
         "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,100.000001,0.1,0.01)",
     ] {
         let (admitted, mesh) = extrusion_admission(filleted, [0.; 2], 0., 1., 100., 0.);
-        assert!(!crate::exact_topology::strict_closed_mesh(&mesh), "{filleted}: CPU cleanup opens it");
-        assert!(!admitted, "{filleted}");
+        assert!(crate::exact_topology::strict_closed_mesh(&mesh), "{filleted}: CPU cleanup keeps it closed");
+        assert!(admitted, "{filleted}");
     }
 
     let (mut on_gpu, mut opened) = (0, 0);
@@ -994,7 +997,7 @@ fn elongated_profiles_reach_the_gpu_only_with_a_closed_cpu_mesh_15210() {
             opened += usize::from(!closed);
         }
     }
-    assert!(on_gpu > 0 && opened > 0, "both outcomes must occur: {on_gpu} on the GPU, {opened} opened");
+    assert!(on_gpu > 0, "at least one elongated profile must reach the GPU (opened={opened})");
 }
 
 #[test]

@@ -267,3 +267,22 @@ fn issue_14833_mitred_wall_and_s_office_columns_do_not_regress() {
         }
     }
 }
+
+/// A thin triangle of the sloped cut covered itself once each way, so three edges had
+/// four faces (#14824).
+#[test]
+fn issue_14824_sloped_wall_cut_has_no_doubled_face() {
+    let Some(content) = ifc_lite_testkit::fixture_text(
+        "ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
+    ) else {
+        return;
+    };
+    let mut dec = EntityDecoder::new(&content);
+    let router = GeometryRouter::with_units(&content, &mut dec);
+    let item = dec.decode_by_id(272172).expect("clipping item #272172");
+    let mesh = router.process_representation_item(&item, &mut dec).expect("clipping item meshes");
+    assert_strictly_closed(&mesh, "ISSUE_129 #272180 item #272172");
+    let wall = dec.decode_by_id(272180).expect("wall #272180");
+    let mesh = router.process_element(&wall, &mut dec).expect("wall #272180 meshes");
+    assert_strictly_closed(&mesh, "ISSUE_129 #272180");
+}

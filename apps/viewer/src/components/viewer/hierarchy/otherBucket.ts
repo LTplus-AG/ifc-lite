@@ -19,6 +19,8 @@
 
 import type { TreeNode, ExpansionLookup } from './types';
 
+const defaultCollator = new Intl.Collator();
+
 export interface OtherBucketEntry {
   expressId: number;
   globalId: number;
@@ -47,14 +49,25 @@ export function appendOtherGroupNodes(
   otherNodeId: string,
   expandedNodes: ExpansionLookup,
 ): void {
-  if (entries.length === 0) return;
+  const count = entries.length;
+  if (count === 0) return;
+
+  const expressIds = new Array<number>(count);
+  const globalIds = new Array<number>(count);
+  const memberGlobalIds = new Array<number>(count);
+  for (let i = 0; i < count; i++) {
+    const entry = entries[i];
+    expressIds[i] = entry.expressId;
+    globalIds[i] = entry.globalId;
+    memberGlobalIds[i] = entry.globalId;
+  }
 
   const isOtherExpanded = expandedNodes.has(otherNodeId);
   nodes.push({
     id: otherNodeId,
-    expressIds: entries.map((e) => e.expressId),
-    globalIds: entries.map((e) => e.globalId),
-    memberGlobalIds: entries.map((e) => e.globalId),
+    expressIds,
+    globalIds,
+    memberGlobalIds,
     modelIds: [],
     name: 'Other',
     type: 'other-group',
@@ -62,12 +75,13 @@ export function appendOtherGroupNodes(
     hasChildren: true,
     isExpanded: isOtherExpanded,
     isVisible: true,
-    elementCount: entries.length,
+    elementCount: count,
   });
 
   if (isOtherExpanded) {
-    const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of sorted) {
+    const sorted = [...entries].sort((a, b) => defaultCollator.compare(a.name, b.name));
+    for (let i = 0; i < sorted.length; i++) {
+      const entry = sorted[i];
       nodes.push({
         id: `element-${entry.modelId}-${entry.expressId}`,
         expressIds: [entry.expressId],

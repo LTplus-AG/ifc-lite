@@ -68,17 +68,72 @@ test('a comment, a sibling name and a bare root do not make a reader', () => {
   assert.deepEqual(readers('scripts/x.mjs', { 'packages/cli/src/a.ts': "join(root, 'scripts/')" }), []);
 });
 
-test('the budget keeps the changed packages, then takes the nearest dependents, longest suite first', () => {
-  const plan = (budget) => withinBudget({
+test('the budget keeps the changed packages, then their direct dependents shortest first, then readers and the rest', () => {
+  const plan = (budget, directBudget = budget) => withinBudget({
     affected: ['app', 'big', 'core', 'far', 'reader', 'small'],
     changed: ['core'],
     always: new Set(['core']),
     dependencies: new Map([['big', ['core']], ['small', ['core']], ['app', ['big']], ['far', ['app']], ['core', []], ['reader', []]]),
     seconds: { core: 100, reader: 5, big: 50, small: 10, app: 20 },
     budget,
+    directBudget,
   });
-  assert.deepEqual(plan(1000), { ran: ['core', 'reader', 'big', 'small', 'app', 'far'], leftOut: [], estimatedSeconds: 205, untimed: ['far'] });
-  assert.deepEqual(plan(155).ran, ['core', 'reader', 'big']);
-  assert.deepEqual(plan(140).ran, ['core', 'reader', 'small', 'app'], 'what does not fit is skipped, shorter ones still run');
-  assert.deepEqual(plan(10), { ran: ['core'], leftOut: ['reader', 'big', 'small', 'app', 'far'], estimatedSeconds: 100, untimed: ['far'] });
+  assert.deepEqual(plan(1000), { ran: ['core', 'small', 'big', 'reader', 'app', 'far'], leftOut: [], directLeftOut: [], estimatedSeconds: 205, untimed: ['far'] });
+  assert.deepEqual(plan(160).ran, ['core', 'small', 'big'], 'a reader waits for the direct dependents');
+  assert.deepEqual(plan(160).directLeftOut, [], 'a reader and transitive dependents left out are not direct');
+  assert.deepEqual(plan(140).ran, ['core', 'small', 'reader', 'app'], 'what does not fit is skipped, shorter ones still run');
+  assert.deepEqual(plan(140).directLeftOut, ['big']);
+  // Two caps on one total: 160 s with the direct dependents, which leaves nothing of 140 s for the rest.
+  assert.deepEqual(plan(140, 160), { ran: ['core', 'small', 'big'], leftOut: ['reader', 'app', 'far'], directLeftOut: [], estimatedSeconds: 160, untimed: ['far'] });
+  assert.deepEqual(plan(170, 159).directLeftOut, ['big'], 'the direct cap, not the general one, limits direct dependents');
+  assert.deepEqual(plan(165, 1000).ran, ['core', 'small', 'big', 'reader'], 'the direct cap does not extend to the rest');
+  assert.deepEqual(plan(10), { ran: ['core'], leftOut: ['small', 'big', 'reader', 'app', 'far'], directLeftOut: ['small', 'big'], estimatedSeconds: 100, untimed: ['far'] });
+});
+
+test('direct dependents of a changed package come before what only Rust source reaches, and before transitive dependents', () => {
+  const plan = withinBudget({
+    affected: ['pkg', 'direct', 'transitive', 'wasm', 'rust-only'],
+    changed: ['pkg', 'wasm'],
+    always: new Set(['pkg']),
+    dependencies: new Map([['pkg', []], ['wasm', []], ['direct', ['pkg', 'wasm']], ['transitive', ['direct']], ['rust-only', ['wasm']]]),
+    seconds: { pkg: 10, direct: 20, transitive: 300, wasm: 5, 'rust-only': 400 },
+    budget: 430,
+    directBudget: 430,
+  });
+  assert.deepEqual(plan.ran, ['pkg', 'direct', 'wasm', 'transitive']);
+  assert.deepEqual([plan.leftOut, plan.directLeftOut], [['rust-only'], []]);
+});
+
+test('#15995: packages/ifcx plus rust/imported-geometry selects all 12 direct dependents, clash and cli included; past the direct cap the rest are named', () => {
+  const scope = classifyPaths(['packages/ifcx/src/imported-graph.ts', 'rust/imported-geometry/src/math.rs'], isGlobal);
+  assert.deepEqual([scope.packageDirs, [...scope.changed]], [['packages/ifcx'], ['packages/ifcx', 'packages/wasm']]);
+  // Recorded seconds and dependencies on 2026-12-31, frozen: the recorded file changes.
+  const seconds = {
+    ifcx: 11.2, wasm: 3.9, 'param-runtime': 0.7, 'viewer-embed': 1.6, 'autodesk-service': 2.8, merge: 4.2, collab: 7.3, clash: 12,
+    'collab-server': 13.6, parser: 37.6, export: 67.8, create: 152, mcp: 192.1, cli: 219.6,
+    sdk: 37.1, geometry: 13.4, diff: 11.5, semantic: 10.4, rhino3dm: 8.6, 'viewer-core': 6.3, renderer: 45, ids: 40.7, 'flow-nodes': 38.5,
+  };
+  const onIfcx = ['param-runtime', 'viewer-embed', 'autodesk-service', 'merge', 'collab', 'clash', 'collab-server', 'parser', 'export', 'create', 'mcp', 'cli'];
+  const onWasm = ['param-runtime', 'viewer-embed', 'clash', 'parser', 'export', 'create', 'mcp', 'cli', 'sdk', 'geometry', 'diff', 'semantic', 'rhino3dm', 'viewer-core'];
+  const affected = Object.keys(seconds);
+  const plan = (directBudget) => withinBudget({
+    affected,
+    changed: ['ifcx', 'wasm'],
+    always: new Set(['ifcx']),
+    dependencies: new Map(affected.map((name) => [name, [
+      ...(onIfcx.includes(name) ? ['ifcx'] : []), ...(onWasm.includes(name) ? ['wasm'] : []),
+      ...(['renderer', 'ids', 'flow-nodes'].includes(name) ? ['parser'] : []),
+    ]])),
+    seconds,
+    budget: 600,
+    directBudget,
+  });
+  const fits = plan(1050);
+  assert.equal(onIfcx.length, 12);
+  assert.deepEqual(fits.ran, ['ifcx', ...onIfcx]);
+  assert.deepEqual(fits.directLeftOut, []);
+  assert.equal(fits.estimatedSeconds, 723);
+  assert.deepEqual([...fits.leftOut].sort(), affected.filter((name) => !fits.ran.includes(name)).sort(), 'past 600 s nothing else is added');
+  assert.deepEqual(plan(700).directLeftOut, ['cli']);
+  assert.ok(plan(600).ran.includes('clash'), 'even at 600 s clash runs, because the shortest go first');
 });

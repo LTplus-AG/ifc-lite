@@ -13,7 +13,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { afterEach, before, test } from 'node:test';
+import { afterEach, before, test, type TestContext } from 'node:test';
 import { act } from 'react';
 import { configureCrsLoaders } from '@ifc-lite/geo';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
@@ -30,7 +30,7 @@ import { clearWorldwideContextPlanCache, getWorldwideContextPlanSnapshot } from 
 import { useViewerStore, type FederatedModel } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.lazy';
 import { parseIfcBytes } from '@/test/georef-check-fixture';
-import { datumGrid, WESTERTOREN } from '@/test/datum-grid';
+import { datumGrid, LONDON, WESTERTOREN, zeroShiftGrid } from '@/test/datum-grid';
 import { deferred, type Deferred } from '@/test/race';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { arriveInScene, expectSceneMatchesCategories } from '@/test/site-context-scene';
@@ -105,6 +105,10 @@ type Kind = 'terrain' | 'buildings';
  */
 class Loader {
   readonly calls: Array<{ kind: Kind; provider: string }> = [];
+  /** The calls that refuse an area with gaps. */
+  readonly requireAll: number[] = [];
+  /** How each request for footprints asks for heights. */
+  readonly massing: Array<string | undefined> = [];
   /** Every model that got as far as the scene, also those taken out again. */
   readonly arrived: string[] = [];
   finished = 0;
@@ -112,27 +116,40 @@ class Loader {
   issues: SiteContextIssue[] = [];
   /** What the next buildings lack: they arrive incomplete. */
   gaps: string[] = [];
+  emptyPreview?: 'no-buildings' | 'underground-only';
   /** The credit of every loaded layer, in place of a made-up one. */
   credit: { datasetId: string; text: string } | null = null;
   private readonly downloads = new Map<Kind, Deferred<void>>();
   private readonly arrivals = new Map<Kind, Deferred<void>>();
-  private readonly failures = new Map<Kind, { how: 'report' | 'throw'; message: string; always?: boolean }>();
+  private readonly failures = new Map<Kind, { how: 'report' | 'throw'; message: string; always?: boolean; later?: string[] }>();
 
   holdDownload(kind: Kind): Deferred<void> { return this.hold(this.downloads, kind); }
   holdAfterArrival(kind: Kind): Deferred<void> { return this.hold(this.arrivals, kind); }
   fail(kind: Kind, how: 'report' | 'throw', message: string): void { this.failures.set(kind, { how, message }); }
+  /** The next loads of this kind fail, one for each message. */
+  failEach(kind: Kind, message: string, ...later: string[]): void { this.failures.set(kind, { how: 'report', message, later }); }
   /** Every source of this kind fails from now on. */
   failAlways(kind: Kind, message: string): void { this.failures.set(kind, { how: 'report', message, always: true }); }
 
   readonly addModel = async (file: File, options: FederationAddModelOptions): Promise<string | null> => {
-    const source: { provider: string; layer?: Kind } = JSON.parse(await file.text());
+    const source: { provider: string; layer?: Kind; requireAll?: boolean; massing?: string } = JSON.parse(await file.text());
     const kind = source.layer ?? (source.provider === 'copernicus-pilot' ? 'terrain' : 'buildings');
     this.calls.push({ kind, provider: source.provider });
+    if (source.provider === 'prepared-footprints') this.massing.push(source.massing);
+    if (source.requireAll) this.requireAll.push(this.calls.length);
     const id = `${kind}-${this.calls.length}`;
     try {
       await this.next(this.downloads, kind)?.promise;
+      if (source.provider === 'prepared-footprints' && this.emptyPreview) {
+        const reason = this.emptyPreview;
+        if (options.siteContextArrival?.onEmptyFootprintPreview?.({
+          kind: 'buildings', reason, totalCount: 0, unplacedCount: 0, message: reason, issues: [], attribution: [],
+          ...(reason === 'underground-only' ? { undergroundCount: 3 } : {}),
+        })) return null;
+      }
       const failure = this.failures.get(kind);
       if (!failure?.always) this.failures.delete(kind);
+      if (failure?.later?.length) this.failEach(kind, failure.later[0], ...failure.later.slice(1));
       if (failure?.how === 'throw') throw new Error(failure.message);
       if (failure) {
         options.onError?.(failure.message);
@@ -243,6 +260,90 @@ async function letGo(step: Deferred<void>, loader: Loader, finished: number): Pr
   await waitFor(() => loader.finished === finished, 'the held load returns');
   await settle();
 }
+
+test('unload removes fetched layers for this project and keeps a separately opened layer (#10481)', async () => {
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  act(() => {
+    arriveInScene('separate', 'buildings');
+    useViewerStore.setState({
+      siteStreetscapeError: { modelId: 'project', declaration: worldwideAnchorDeclaration('project') ?? '', message: 'plan failed' },
+      siteContextRunModelId: 'project',
+      siteContextError: 'run failed',
+      siteContextStats: { requests: 2, bytes: 100, cacheHits: 0, elapsedMs: 10 },
+    });
+  });
+  await settle();
+  const unload = button(root, 'siteContext.section.unload');
+  assert.ok(unload);
+  click(unload);
+  assert.deepEqual(scene(), ['project', 'separate']);
+  assert.deepEqual(contextKinds(), ['buildings']);
+  expectSceneMatchesCategories();
+  assert.equal(state().siteStreetscapeError, null);
+  assert.equal(state().siteContextError, null);
+  assert.equal(state().siteContextStats, null);
+  assert.equal(button(root, 'siteContext.section.unload'), undefined);
+  assert.ok(canLoad(root));
+});
+
+test('unload removes fetched terrain behind a dropped replacement and keeps privacy notice while terrain is loaded (#10481)', async () => {
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  const select = (name: string) => {
+    const label = [...root.querySelectorAll('label')].find(el => el.textContent?.trim() === name);
+    assert.ok(label);
+    click(label);
+  };
+  select('Terrain');
+  select('Buildings');
+  assert.equal(says(root, 'siteContext.worldwide.privacy'), true, 'aerial imagery notice stays while terrain is loaded');
+  act(() => {
+    useViewerStore.setState(s => ({
+      models: new Map([...s.models, ['dropped-terrain', fixtureModel('dropped-terrain') as FederatedModel]]),
+    }));
+    state().registerSiteContextModel('dropped-terrain', {
+      kind: 'terrain',
+      attribution: [],
+      issues: [],
+      complete: true,
+      origin: [0, 0, 0],
+      terrainReplacement: { compatibilityKey: 'k', sourceId: 's' },
+    });
+    state().recordArrivedSiteContextCategory('terrain', {
+      status: 'done',
+      modelId: 'dropped-terrain',
+      anchorModelId: undefined,
+      issues: [],
+      attribution: [],
+    });
+  });
+  await settle();
+  const unload = button(root, 'siteContext.section.unload');
+  assert.ok(unload);
+  click(unload);
+  assert.deepEqual(scene(), ['project', 'dropped-terrain']);
+  assert.equal(state().siteContextModels.has('dropped-terrain'), true);
+  assert.equal(button(root, 'siteContext.section.unload'), undefined);
+});
+
+test('plan-only selection hides approximate building controls until buildings are requested again (#10481)', async () => {
+  const { root } = open(await projectAt(TOKYO));
+  await waitFor(() => canLoad(root), 'the panel offers Load');
+  const select = (name: string) => {
+    const label = [...root.querySelectorAll('label')].find(el => el.textContent?.trim() === name);
+    assert.ok(label);
+    click(label);
+  };
+  select('Terrain');
+  select('Buildings');
+  assert.equal(root.querySelector('input[value="estimated"]'), null);
+  assert.equal(says(root, 'siteContext.worldwide.caveat'), false);
+  assert.ok(canLoad(root));
+  select('Buildings');
+  assert.ok(root.querySelector('input[value="estimated"]'));
+  assert.ok(says(root, 'siteContext.worldwide.caveat'));
+});
 
 test('Load brings in terrain, then buildings; loading again replaces both', async () => {
   const { root, loader } = await openReady(await projectAt(TOKYO));
@@ -633,6 +734,122 @@ test('the panel credits the datum grid that places a Dutch project', async t => 
   assert.match(root.textContent ?? '', /Datum grid nl_nsgi_rdtrans2018\.tif[^·]*NSGI/);
 });
 
+/** A project in Amsterdam, where the detailed buildings are 3DBAG's. */
+async function amsterdam(t: TestContext) {
+  const loaders = configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const [east, north] = WESTERTOREN.projected;
+  return openReady(await projectAt({ crs: WESTERTOREN.crs, east, north, height: 2, verticalDatum: 'NAP' }));
+}
+const TOO_MANY = 'The 3DBAG buildings of this area cannot be loaded completely. 3DBAG reported 2001 matches.';
+const buildingCalls = (loader: Loader) => loader.calls.filter(call => call.kind === 'buildings').map(call => call.provider);
+
+test('an area the detailed buildings cannot fill gets the worldwide ones throughout, and the panel says so', async t => {
+  const { root, loader } = await amsterdam(t);
+  loader.fail('buildings', 'report', TOO_MANY);
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader), ['3dbag-area', 'prepared-footprints']);
+  assert.deepEqual(contextKinds().filter(kind => kind === 'buildings'), ['buildings'], 'one source for the whole area');
+  assert.ok(says(root, 'siteContext.worldwide.standsInWholeArea'), 'the panel says that others fill the area');
+  assert.equal(says(root, 'siteContext.worldwide.standsIn'), false);
+  assert.ok(says(root, 'siteContext.worldwide.caveat'), 'and that their heights are not measured');
+  assert.deepEqual(issuesListed(root).at(-1), [TOO_MANY]);
+  expectSceneMatchesCategories();
+
+  // Nothing failed this time, so the detailed ones fill the area.
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader).slice(2), ['3dbag-area']);
+  assert.equal(says(root, 'siteContext.worldwide.standsInWholeArea'), false);
+  expectSceneMatchesCategories();
+});
+
+for (const { cause, message, notice } of [
+  { cause: 'cannot fill the area', message: TOO_MANY, notice: 'siteContext.worldwide.standsInWholeArea' },
+  { cause: 'are unavailable', message: 'HTTP 503 from the national service', notice: 'siteContext.worldwide.standsIn' },
+] as const) for (const chosen of ['source-heights', 'planar'] as const) {
+  test(`simpler buildings have estimated heights where the detailed ones ${cause}, also after ${chosen} was chosen elsewhere`, async t => {
+    const tokyo = await openReady(await projectAt(TOKYO));
+    click(tokyo.root.querySelector(`input[type="radio"][value="${chosen}"]`)!);
+    await loadAll(tokyo.root);
+    assert.deepEqual(tokyo.loader.massing, [chosen], 'the choice applies where it was made');
+    cleanup();
+    act(() => state().clearAllModels());
+
+    const { root, loader } = await amsterdam(t);
+    assert.equal(state().worldwideContextChoice.massing, chosen, 'the choice is remembered');
+    assert.equal(root.querySelector(`input[type="radio"][value="${chosen}"]`), null, 'and cannot be seen here');
+    loader.fail('buildings', 'report', message);
+    await loadAll(root);
+    assert.deepEqual(loader.massing, ['estimated']);
+    assert.ok(says(root, notice), 'the panel says that others stand in');
+    expectSceneMatchesCategories();
+  });
+}
+
+for (const reason of ['no-buildings', 'underground-only'] as const) {
+  test(`an empty worldwide preview (${reason}) still lets partial 3DBAG buildings load (#14522)`, async t => {
+    const { root, loader } = await amsterdam(t);
+    loader.fail('buildings', 'report', TOO_MANY);
+    loader.emptyPreview = reason;
+    loader.gaps = ['Some buildings are missing'];
+    await loadAll(root);
+    assert.deepEqual(buildingCalls(loader), ['3dbag-area', 'prepared-footprints', '3dbag-area']);
+    assert.deepEqual(loader.requireAll, [2]);
+    const buildings = state().siteContextCategories.buildings;
+    assert.equal(buildings?.status, 'partial');
+    assert.ok(buildings?.modelId);
+    assert.equal(state().siteContextModels.get(buildings.modelId)?.worldwideAnchor?.hasGaps, true);
+    assert.deepEqual(buildings.issues.map(issue => issue.code), ['site-context-fallback', 'gap']);
+    expectSceneMatchesCategories();
+  });
+}
+
+test('an empty worldwide preview stays visible if the partial 3DBAG retry fails (#14522)', async t => {
+  const { root, loader } = await amsterdam(t);
+  loader.failEach('buildings', TOO_MANY, 'HTTP 503 on retry');
+  loader.emptyPreview = 'underground-only';
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader), ['3dbag-area', 'prepared-footprints', '3dbag-area']);
+  const buildings = state().siteContextCategories.buildings;
+  assert.ok(buildings);
+  assert.equal(buildings.status, 'idle');
+  assert.equal(buildings.issues[0]?.message, `${TOO_MANY} HTTP 503 on retry`);
+  assert.deepEqual(buildings.issues.map(issue => issue.code), ['site-context-load-failed', 'overture-buildings-underground-only']);
+  assert.equal(buildings.issues.at(-1)?.count, 3);
+  expectSceneMatchesCategories();
+});
+
+test('detailed buildings with gaps are loaded when the worldwide source fails too, and give way to it later', async t => {
+  const { root, loader } = await amsterdam(t);
+  loader.failEach('buildings', TOO_MANY, 'HTTP 503 from the worldwide source');
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader), ['3dbag-area', 'prepared-footprints', '3dbag-area']);
+  assert.deepEqual(loader.requireAll, [2], 'the last request takes what there is');
+  assert.ok(says(root, 'siteContext.source.buildingsMeasured'), 'the detailed buildings are credited');
+  assert.equal(says(root, 'siteContext.worldwide.standsInWholeArea'), false);
+  assert.deepEqual(issuesListed(root).at(-1), [`${TOO_MANY} HTTP 503 from the worldwide source`]);
+  expectSceneMatchesCategories();
+
+  loader.fail('buildings', 'report', TOO_MANY);
+  await loadAll(root);
+  assert.deepEqual(buildingCalls(loader).slice(3), ['3dbag-area', 'prepared-footprints'], 'the layer with gaps does not stay');
+  assert.ok(says(root, 'siteContext.worldwide.standsInWholeArea'), 'the panel says that others fill the area');
+  expectSceneMatchesCategories();
+});
+
+test('the NYC terrain credit precedes loading and a failed USGS read gives way to marked worldwide ground', async () => {
+  const { root, loader } = await openReady(await projectAt({
+    crs: 'EPSG:32618', east: 585631, north: 4511327, height: 14, verticalDatum: 'NAVD88',
+  }));
+  assert.match(credited(root, 'terrain')[0] ?? '', /USGS 3DEP/);
+  loader.fail('terrain', 'report', 'USGS terrain unavailable.');
+  await loadAll(root);
+  assert.deepEqual(loader.calls.filter(call => call.kind === 'terrain').map(call => call.provider), ['nyc-3dep', 'copernicus-pilot']);
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'));
+  assert.deepEqual(issuesListed(root)[0], ['USGS terrain unavailable.']);
+  expectSceneMatchesCategories();
+});
+
 test('Dutch terrain says beside the layer where its ground was not measured, and gives way when its service is down', async t => {
   const loaders = configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
   t.after(() => { configureCrsLoaders(loaders); });
@@ -675,7 +892,9 @@ test('Austrian terrain says beside the layer that some of its ground is missing,
   assert.ok(says(root, 'siteContext.worldwide.standsIn'), 'the panel says that another source stands in');
 });
 
-test('Austrian terrain for a project with Trieste heights names the conversion beside the layer', async () => {
+test('Austrian terrain for a project with Trieste heights names the conversion beside the layer', async t => {
+  const loaders = configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
+  t.after(() => { configureCrsLoaders(loaders); });
   const { root, loader } = await openReady(await projectAt({ crs: 'EPSG:25833', east: 602_012, north: 5_340_385, height: 171, verticalDatum: 'EPSG:5778' }));
   const note = 'Heights were converted from EVRF2000 Austria to Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778) with the height grid of the BEV.';
   assert.equal(root.textContent?.includes(note), false, 'nothing is loaded yet');
@@ -684,6 +903,23 @@ test('Austrian terrain for a project with Trieste heights names the conversion b
   assert.equal(loader.calls[0].provider, 'bev-als-trieste');
   assert.ok(root.textContent?.includes(note), 'the conversion is named');
   assert.equal(issuesListed(root)[0][0], 'converted, 5 cm', 'its accuracy is listed');
+});
+
+test('Vienna in Trieste heights loads Vienna blocks with BEV terrain and names both the flat tops and the height shift', async t => {
+  const loaders = configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const { root, loader } = await openReady(await projectAt({ crs: 'EPSG:25833', east: 602_012, north: 5_340_385, height: 175, verticalDatum: 'EPSG:5778' }));
+  assert.ok(says(root, 'siteContext.source.buildingsBlocks'), 'planned buildings are named as blocks');
+  assert.equal(says(root, 'siteContext.worldwide.heightsRaised'), false, 'nothing is loaded yet');
+  loader.issues = [
+    { code: 'vienna-blocks', severity: 'info', message: 'Flat tops at the eaves.' },
+    { code: 'vienna-heights-converted', severity: 'info', message: 'plus 156.68 m' },
+  ];
+  await loadAll(root);
+  assert.equal(loader.calls.find(call => call.kind === 'terrain')?.provider, 'bev-als-trieste');
+  assert.equal(loader.calls.find(call => call.kind === 'buildings')?.provider, 'vienna-blocks-trieste');
+  assert.ok(says(root, 'siteContext.worldwide.blocksOnly'));
+  assert.ok(says(root, 'siteContext.worldwide.heightsRaised'));
 });
 
 test('an Austrian project without a height system can declare each Austrian one by a name of its own', async () => {
@@ -698,6 +934,49 @@ test('an Austrian project without a height system can declare each Austrian one 
   ]);
   offers.forEach(offer => click(offer));
   assert.deepEqual(declared, ['EPSG:5778', 'EPSG:8881', 'EPSG:9274', 'EPSG:3855']);
+});
+
+test('English terrain at 500 m gives way when it cannot be read, and says beside the layer that it has a height every 2 m', async t => {
+  registerLocale('de', de);
+  const loaders = configureCrsLoaders({ gridFile: async () => datumGrid(LONDON) });
+  t.after(() => { configureCrsLoaders(loaders); setLocale('en'); });
+  const [east, north] = LONDON.projected;
+  const { root, loader } = await openReady(await projectAt({ crs: LONDON.crs, east, north, height: 5, verticalDatum: 'ODN' }));
+  await choose(root, 500);
+  loader.fail('terrain', 'report', 'TQ37nw_DTM_1m: DTM tile has no 2 m overview');
+  await loadAll(root);
+  const asked = () => loader.calls.filter(call => call.kind === 'terrain').map(call => call.provider);
+  assert.deepEqual(asked(), ['england-cog', 'copernicus-pilot']);
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'), 'the panel says that another source stands in');
+  assert.deepEqual(issuesListed(root)[0], ['TQ37nw_DTM_1m: DTM tile has no 2 m overview']);
+
+  const coarse = 'For an area this large the terrain has a height every 2 m, averaged from the 1 m survey. Where building heights are measured, that is done at 1 m.';
+  const beside = () => [...root.querySelectorAll('p')].filter(line => !line.closest('details')).map(line => line.textContent);
+  assert.equal(beside().includes(coarse), false, 'the worldwide terrain has no such remark');
+  loader.issues = [{ code: 'england-terrain-2m', severity: 'info', message: coarse }];
+  await loadAll(root);
+  assert.deepEqual(asked().slice(2), ['england-cog']);
+  assert.ok(beside().includes(coarse), 'the spacing is named beside the layer');
+  act(() => setLocale('de'));
+  assert.ok(beside().some(line => line?.startsWith('Bei einer so großen Fläche hat das Gelände alle 2 m einen Höhenwert')), 'also in German');
+});
+
+test('the panel says beside the buildings how many heights were measured and estimated, and why none was measured', async () => {
+  registerLocale('de', de);
+  const measured = { code: 'building-heights-measured', severity: 'info' as const, message: 'Building heights measured by lidar (Environment Agency): 96. Estimated, for lack of a usable measurement: 4.' };
+  const failed = { code: 'building-heights-not-measured', severity: 'warning' as const, message: 'No building height could be measured by lidar, so missing heights are estimated: TQ37nw_FZ_DSM_1m: HTTP 503' };
+  const { root, loader } = await openReady(await projectAt(TOKYO));
+  const beside = (code: string) => root.querySelector(`fieldset > div:nth-of-type(2) > p[data-testid="${code}"]`)?.textContent;
+  loader.issues = [measured, failed];
+  await loadAll(root);
+  assert.equal(beside(measured.code), measured.message);
+  assert.equal(beside(failed.code), failed.message);
+  try {
+    act(() => setLocale('de'));
+    assert.equal(beside(measured.code), 'Gebäudehöhen per Lidar gemessen (Environment Agency): 96. Geschätzt, weil keine brauchbare Messung vorliegt: 4.');
+  } finally {
+    act(() => setLocale('en'));
+  }
 });
 
 test('a long list of issues is cut after ten, says how many are left, and shows them when asked', async () => {

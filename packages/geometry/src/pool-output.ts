@@ -113,7 +113,7 @@ export function createPoolOutput(host: OutputHost, eventQueue: StreamingGeometry
       }
       if (msg.type === 'slice-done') {
         ledger.onSliceDone(workerIndex, msg.seq, performance.now());
-        dispatch.sparseQueue?.onSliceDone(workerIndex);
+        dispatch.onSliceDone(workerIndex);
         return;
       }
       if (msg.type === 'batch') {
@@ -212,8 +212,9 @@ export function createPoolOutput(host: OutputHost, eventQueue: StreamingGeometry
     isAborted: () => boolean): AsyncGenerator<StreamingGeometryEvent> {
     const prepassWorker = host.prepassWorker();
     while (true) {
-      if (isAborted()) return;
       while (eventQueue.length > 0) {
+        // The consumer can abort between pulls, even with more events queued.
+        if (isAborted()) return;
         yield eventQueue.shift()!;
       }
       if (isAborted()) return;

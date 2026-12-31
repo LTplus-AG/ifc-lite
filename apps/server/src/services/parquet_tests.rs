@@ -216,7 +216,34 @@
         }
     }
 
-    /// `finish_combined()` must byte-equal the old two-copy path (wrap
+    // The revert oracle feeds the same test the previous contiguous output
+    // as one slice. The candidate uses the inherent finish_for_cache method.
+    #[allow(dead_code)]
+    trait ContiguousCacheWriter {
+        fn finish_for_cache(self) -> Result<Option<ContiguousFrame>, ParquetError>;
+    }
+
+    impl ContiguousCacheWriter for StreamingParquetCacheWriter {
+        fn finish_for_cache(self) -> Result<Option<ContiguousFrame>, ParquetError> {
+            Ok(self.finish_combined()?.map(ContiguousFrame))
+        }
+    }
+
+    #[allow(dead_code)]
+    struct ContiguousFrame(Bytes);
+
+    #[allow(dead_code)]
+    impl ContiguousFrame {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+
+        fn segments(&self) -> impl Iterator<Item = &[u8]> {
+            std::iter::once(self.0.as_ref())
+        }
+    }
+
+    /// #15259: `finish_combined` must byte-equal the old two-copy path (wrap
     /// `finish()`'s inner blob with `[geo_len][geo_bytes][dm_len=0]` in a
     /// second Vec, as the parquet-stream route used to do inline) and the
     /// result must parse back to the same tables as the one-shot serializer.
@@ -246,7 +273,7 @@
         old_combined.extend_from_slice(&geometry_parquet);
         old_combined.extend_from_slice(&0u32.to_le_bytes());
 
-        // New path: finish_combined() builds the same outer framing in one pass.
+        // The finalized chunks carry the same outer framing to the cache.
         let mut writer_new = StreamingParquetCacheWriter::new(ParquetLayout::Flat).unwrap();
         writer_new.append(&meshes[0..2]).unwrap();
         writer_new.append(&meshes[2..5]).unwrap();
@@ -277,6 +304,27 @@
             assert_eq!(ta.schema(), tb.schema());
             assert_eq!(ta, tb, "decoded tables must match the one-shot serializer");
         }
+    }
+
+    /// #15259: pass bounded slices to the disk writer even when the total
+    /// payload is several chunks. A contiguous frame fails this bound.
+    #[test]
+    fn incremental_cache_frame_does_not_hand_off_a_payload_sized_segment() {
+        let mut writer = StreamingParquetCacheWriter::within(ParquetLayout::Flat, 128 << 20).unwrap();
+        for id in 0..16 {
+            let vertices = 12_000;
+            let count = vertices * 3;
+            let positions: Vec<_> = (0..count).map(|i| ((i + id) as f32 * 0.37).sin()).collect();
+            let indices = (0..vertices).collect();
+            writer.append(&[MeshData::new(
+                id, "IfcSlab".into(), positions.clone(), positions, indices, [0.5; 4],
+            )]).unwrap();
+        }
+        let framed = writer.finish_for_cache().unwrap().unwrap();
+        assert!(framed.len() > 2 << 20, "fixture must span several chunks");
+        let largest = framed.segments().map(<[u8]>::len).max().unwrap();
+        assert!(largest <= 1 << 20, "cache received a {largest}-byte slice");
+        assert_eq!(framed.segments().map(<[u8]>::len).sum::<usize>(), framed.len());
     }
 
     /// Regression + contract test for issue #1841: the mesh table MUST carry

@@ -18,6 +18,20 @@ pub(super) fn data_can_hold_pixels(info: &png::Info, encoded: usize) -> bool {
     info.raw_bytes() <= encoded.saturating_mul(MAX_INFLATE)
 }
 
+/// The most pixels one byte of a JPEG can stand for. Each block of 8 x 8 samples
+/// takes at least one bit, and the components together have at least one block
+/// for every two of the image: one of them has the full width in samples, one
+/// the full height, and the other side is reduced by at most four.
+const MAX_JPEG_PIXELS: usize = 8 * 64 * 2;
+
+/// Whether `encoded` bytes of JPEG can hold the pixels its header describes. The
+/// decoder reserves its planes from the header alone and reads missing data as
+/// zeros, so a header of a few bytes could ask for over a gigabyte. A valid
+/// image always passes.
+pub(super) fn jpeg_can_hold_pixels(width: u16, height: u16, encoded: usize) -> bool {
+    usize::from(width) * usize::from(height) <= encoded.saturating_mul(MAX_JPEG_PIXELS)
+}
+
 /// An empty buffer with room for `size` bytes, or `None` if there is no memory
 /// for them: the element is then drawn without its texture.
 pub(super) fn reserve(size: usize) -> Option<Vec<u8>> {

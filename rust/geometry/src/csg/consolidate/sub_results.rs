@@ -20,14 +20,13 @@ use super::{
 };
 use crate::csg::ClippingProcessor;
 use rustc_hash::FxHashSet;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Input-only plane bucketing shared across every recursive switch pass on the
 /// same mesh so `buckets::build` and rounding-split merging run once, not 6×.
 pub(super) struct SharedGeometry {
     pub(super) buckets: Buckets,
-    pub(super) merged_bucket_keys: HashSet<BucketKey>,
+    pub(super) merged_bucket_keys: FxHashSet<BucketKey>,
 }
 
 struct SharedState {

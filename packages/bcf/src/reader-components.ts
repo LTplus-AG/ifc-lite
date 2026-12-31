@@ -38,6 +38,9 @@ import { extractElement, parseXsBoolean, unescapeXml } from './xml-text.js';
  */
 // Match the singular name: BCF 3.0 wraps coloring members in <Components>.
 const COMPONENT_ELEMENT = /<Component\b[^>]*?\/>|<Component\b[^>]*>[\s\S]*?<\/Component>/g;
+// Only the writer's exact GUID-only form can skip both metadata lookups
+// and entity decoding. Keep the general parser for all other spellings.
+const GUID_ONLY_COMPONENT = /^<Component IfcGuid="([0-3][A-Za-z0-9_$]{21})"\/>$/;
 
 /** Parse each `<Component>` in `xml`, dropping any that does not parse. */
 function parseComponentElements(xml: string): BCFComponent[] {
@@ -64,7 +67,7 @@ export function parseComponents(
   const componentsContent = componentsMatch[1];
 
   // Parse selection
-  const selection = parseComponentList(componentsContent, 'Selection');
+  const selection = parseComponentList(componentsContent, /<Selection>([\s\S]*?)<\/Selection>/);
 
   // Parse visibility
   let visibility = parseVisibility(componentsContent, versionId);
@@ -107,8 +110,8 @@ export function parseComponents(
 /**
  * Parse a list of components
  */
-function parseComponentList(content: string, elementName: string): BCFComponent[] | undefined {
-  const match = content.match(new RegExp(`<${elementName}>([\\s\\S]*?)<\\/${elementName}>`));
+function parseComponentList(content: string, pattern: RegExp): BCFComponent[] | undefined {
+  const match = content.match(pattern);
   if (!match) return undefined;
 
   const components = parseComponentElements(match[1]);
@@ -119,6 +122,9 @@ function parseComponentList(content: string, elementName: string): BCFComponent[
  * Parse a single component
  */
 function parseComponent(content: string): BCFComponent | undefined {
+  const simple = GUID_ONLY_COMPONENT.exec(content);
+  if (simple) return { ifcGuid: simple[1], authoringToolId: undefined, originatingSystem: undefined };
+
   const ifcGuidMatch = content.match(/IfcGuid="([^"]+)"/);
 
   /** An attribute value, decoded the same way `extractElement` decodes an
@@ -135,8 +141,8 @@ function parseComponent(content: string): BCFComponent | undefined {
   // report `x`. `\b` for the same reason `reader.ts::extractAttr` has it, or
   // `XAuthoringToolId="sneaky"` satisfies a search for `AuthoringToolId`.
   const openingTag = content.slice(0, content.indexOf('>') + 1);
-  const attribute = (name: string): string | undefined => {
-    const raw = openingTag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1];
+  const attribute = (pattern: RegExp): string | undefined => {
+    const raw = openingTag.match(pattern)?.[1];
     return raw ? unescapeXml(raw) : undefined;
   };
 
@@ -147,16 +153,16 @@ function parseComponent(content: string): BCFComponent | undefined {
   // archive, ifc-lite's own included. The attribute spellings are still
   // accepted as a fallback so files from tools that emit the non-spec form
   // keep working; the element form wins when both are present.
-  // `|| undefined`, not `??`: an EMPTY element (`<AuthoringToolId></...>`) has
+  // Use `||` because an EMPTY element (`<AuthoringToolId></...>`) has
   // to read the same as an empty attribute and as an absent one. Without it
   // the element form returned `''`, which survived the identity guard below
   // with no identity at all, and `writeComponent` then wrote it back as a bare
   // `<Component/>` that the reader discards. Three spellings of "nothing"
   // disagreeing is the same defect this file exists to fix.
   const authoringToolId =
-    (extractElement(content, 'AuthoringToolId') || undefined) ?? attribute('AuthoringToolId');
+    extractElement(content, 'AuthoringToolId') || attribute(/\bAuthoringToolId="([^"]*)"/);
   const originatingSystem =
-    (extractElement(content, 'OriginatingSystem') || undefined) ?? attribute('OriginatingSystem');
+    extractElement(content, 'OriginatingSystem') || attribute(/\bOriginatingSystem="([^"]*)"/);
 
   // A component needs some identity to be meaningful. `IfcGuid` is optional
   // in the schema, so `AuthoringToolId` alone is a valid identification —
@@ -225,7 +231,7 @@ function parseVisibility(content: string, versionId: '2.1' | '3.0'): BCFVisibili
     ? parseXsBoolean(rawDefaultVis, { ifUnrecognized: true })
     : defaultVisibilityFallback(versionId);
 
-  const exceptions = parseComponentList(visibilityMatch[0], 'Exceptions');
+  const exceptions = parseComponentList(visibilityMatch[0], /<Exceptions>([\s\S]*?)<\/Exceptions>/);
 
   return {
     defaultVisibility,
@@ -266,8 +272,8 @@ function parseViewSetupHints(content: string): BCFViewSetupHints | undefined {
   if (!match) return undefined;
 
   const attrs = match[1];
-  const flag = (name: string): boolean | undefined => {
-    const raw = attrs.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1];
+  const flag = (pattern: RegExp): boolean | undefined => {
+    const raw = attrs.match(pattern)?.[1];
     // Blank (whitespace-only, or empty) is treated the same as absent -- see
     // parseXsBoolean's absent-vs-blank note -- so both stay `undefined` here
     // rather than reading as false. Unrecognized-but-non-blank content also
@@ -277,9 +283,9 @@ function parseViewSetupHints(content: string): BCFViewSetupHints | undefined {
     return parseXsBoolean(raw, { ifUnrecognized: false });
   };
 
-  const spacesVisible = flag('SpacesVisible');
-  const spaceBoundariesVisible = flag('SpaceBoundariesVisible');
-  const openingsVisible = flag('OpeningsVisible');
+  const spacesVisible = flag(/\bSpacesVisible="([^"]*)"/);
+  const spaceBoundariesVisible = flag(/\bSpaceBoundariesVisible="([^"]*)"/);
+  const openingsVisible = flag(/\bOpeningsVisible="([^"]*)"/);
 
   if (
     spacesVisible === undefined

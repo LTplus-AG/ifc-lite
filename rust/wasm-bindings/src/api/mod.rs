@@ -297,10 +297,7 @@ impl IfcAPI {
         // `set_tessellation_quality`, which clears its per-router `mapped_item_cache`
         // for the same reason. (The content-dedup cache folds quality INTO its key,
         // so it needs no such clear.)
-        self.content.cached_mapped_item
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        self.content.clear_mapped_item_caches();
         Ok(())
     }
 
@@ -322,10 +319,7 @@ impl IfcAPI {
         // toggle would otherwise serve stale-fidelity source meshes (e.g. a worker
         // reused by a full-fidelity export after a `fast` load). Drop it here,
         // mirroring `set_tessellation_quality`.
-        self.content.cached_mapped_item
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        self.content.clear_mapped_item_caches();
     }
 }
 
@@ -384,7 +378,7 @@ impl Default for IfcAPI {
 /// Returns true if successful, false otherwise.
 /// This avoids panicking on edge cases like non-extensible objects.
 #[cfg(any(feature = "core", not(feature = "extras")))]
-#[inline]
+#[inline(never)]
 fn set_js_prop(obj: &JsValue, key: &str, value: &JsValue) -> bool {
     js_sys::Reflect::set(obj, &JsValue::from_str(key), value).unwrap_or(false)
 }

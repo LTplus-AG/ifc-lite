@@ -197,6 +197,17 @@ pub fn build_material_style_index(
     orphan_styled_items: &FxHashMap<u32, [f32; 4]>,
     decoder: &mut EntityDecoder,
 ) -> FxHashMap<u32, Vec<[f32; 4]>> {
+    if material_def_reprs.is_empty() {
+        return FxHashMap::default();
+    }
+    if orphan_styled_items.is_empty() {
+        for styled_repr_ids in material_def_reprs.values() {
+            for &styled_repr_id in styled_repr_ids {
+                decoder.check_id_refusal(styled_repr_id);
+            }
+        }
+        return FxHashMap::default();
+    }
     let mut material_styles: FxHashMap<u32, Vec<[f32; 4]>> = FxHashMap::default();
     for (&material_id, styled_repr_ids) in material_def_reprs {
         for &styled_repr_id in styled_repr_ids {

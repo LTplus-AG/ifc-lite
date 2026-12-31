@@ -75,16 +75,17 @@ const reason = (r: CallToolResult) => (r.structuredContent?.details as { reason?
 describe('item 2: tab-supplied JSON is depth- and size-bounded', () => {
   it('refuses a hello whose schema is nested 20,000 deep, instead of hanging tools/list later', async () => {
     const agent = await start();
+    const before = (await agent.list()).map((t) => t.name);
     const opened = await openSocket({ port: agent.bridge.port, origin: 'https://ifclite.com' });
     if (!('tab' in opened)) throw new Error('refused');
     const tab = opened.tab;
     tabs.push(tab);
-    const deep = { ...READ_TOOL, inputSchema: { type: 'object', properties: { x: '__DEEP__' } } };
+    const deep = { ...READ_TOOL, name: 'deep_schema_tool', inputSchema: { type: 'object', properties: { x: '__DEEP__' } } };
     tab.sendRaw(withDeep({ type: 'hello', protocol: 1, pairingCode: agent.bridge.pairingCode(), permission: 'read-only', tools: [deep] }, nestedJson(20_000)));
     // The whole-frame bound (72 levels) refuses it before the per-schema one (32).
     expect((await tab.next('error')).message).toMatch(/frame is nested deeper than 72/);
     expect(await tab.closed()).toBe(BridgeCloseCode.INVALID_MESSAGE);
-    expect((await agent.list()).map((t) => t.name)).toEqual(['bridge_status']);
+    expect((await agent.list()).map((t) => t.name)).toEqual(before);
   });
 
   it('turns a result nested 20,000 deep into an error result at once', async () => {

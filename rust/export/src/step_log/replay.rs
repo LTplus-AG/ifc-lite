@@ -9,8 +9,10 @@ use serde_json::Value;
 use super::attrs::{attr_index, has, mask_column, named_attribute, row, schema_names};
 use super::counts::WriteAs;
 use super::values::{positional_override, Unwritable};
+use super::retype::leave_slot;
 use super::ref_lists::{list_value, named_list};
 use super::base::{pvt, qty, BaseSets, Prop, QSet, Quantity};
+use super::deleted_set_records::add_deleted_set_record_ids;
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
 use super::entities::is_entity_name;
@@ -90,24 +92,17 @@ impl Overlay {
         self.touch(e, set, true);
     }
 
-    /// Whether the log has given the set `id` a name so far.
-    pub(super) fn renames(&self, id: u32) -> bool {
-        let slot = ifc_lite_core::slot::IfcElementQuantity::NAME.index();
-        self.attributes.get(&id).is_some_and(|a| a.iter().any(|(name, _)| name == "Name"))
-            || self.positional.get(&id).is_some_and(|a| a.iter().any(|(index, _)| *index == slot))
-    }
-
     /// `deleteQuantitySet`, plus the replay's unconditional mask.
-    pub(crate) fn delete_quantity_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) {
+    pub(crate) fn delete_quantity_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, recorded_ids: Option<&[u32]>) {
         self.remove_new_qset(e, set);
         self.drop_set_quants(e, set);
-        for qset in base.qsets(e) {
-            if qset.name != set { continue; }
-            self.deleted_qsets.insert((e, set.to_string()));
-            if let Some(id) = qset.source.filter(|id| !self.renames(*id)) {
-                self.deleted_before_rename.insert((e, id));
-            }
-            for q in qset.quantities { self.set_quant(e, set, &q.name, del_quant()); }
+        let bound_ids: Vec<u32> = recorded_ids.map_or_else(|| base.live_qset_ids(self, e, set).into_iter().filter(|&id| !self.is_qset_deleted(e, set, Some(id))).collect(), <[u32]>::to_vec);
+        if !bound_ids.is_empty() {
+            add_deleted_set_record_ids(&mut self.deleted_qset_records, e, set, &bound_ids);
+            for id in bound_ids { if !self.renames(id) { self.deleted_before_rename.insert((e, id)); } }
+        } else if recorded_ids.is_none() {
+            let quants: Vec<_> = base.qsets(e).into_iter().filter(|s| s.name == set && !self.is_qset_deleted(e, &s.name, s.source)).flat_map(|s| s.quantities).collect();
+            for q in quants { self.set_quant(e, set, &q.name, del_quant()); }
         }
         self.deleted_qsets.insert((e, set.to_string()));
         self.touch(e, set, true);
@@ -223,25 +218,26 @@ impl Slot<'_> {
 }
 
 fn apply_named_attribute(
-    o: &mut Overlay, base: &BaseSets<'_, '_>, m: &LogMutation,
+    o: &mut Overlay, base: &mut BaseSets<'_, '_>, m: &LogMutation,
     final_types: &HashMap<u32, String>, earlier: &mut MovedValues,
 ) {
     let e = m.entity_id;
     let Some(attr) = m.attribute_name.as_deref().filter(|a| !a.is_empty()) else { return };
     let Some(value) = m.new_value.as_ref() else { return };
+    let rename = (attr == "Name").then(|| super::set_rename::capture_before_name_write(o, base, e)).flatten();
     let text = json_to_js_string(value);
-    let previous = o.attributes.get(&e).and_then(|entries| entries.iter().find(|(name, _)| name == attr));
+    let previous = o.attributes.get(&e).and_then(|entries| entries.iter().find(|(name, _)| name == attr)).map(|(_, text)| text.clone());
     let class = (o.positional.contains_key(&e) || previous.is_some()).then(|| base.attribute_class(o, e)).flatten();
     if let Some((kind, schema)) = class {
         let current = attr_index(&kind, attr, schema);
-        let displaced = current.and_then(|slot| super::entities::take_positional(&mut o.positional, e, slot));
+        let displaced = current.and_then(|slot| o.remove_positional(e, slot));
         let target = final_types.get(&e).unwrap_or(&kind);
         let key = (e, attr.to_owned());
         let refused = attr_index(target, attr, schema)
             .map(|index| Slot { class: target, index, to: WriteAs::own(schema) })
             .filter(|slot| matches!(slot.named(attr, &text), Ok(None)));
         if let Some(slot) = refused {
-            if let Some(value) = slot.prior_value(attr, displaced, previous.map(|(_, text)| text.as_str())) {
+            if let Some(value) = slot.prior_value(attr, displaced, previous.as_deref()) {
                 // Property guards need the retained value between log rows.
                 if current == Some(slot.index) {
                     earlier.remove(&key);
@@ -256,15 +252,17 @@ fn apply_named_attribute(
     }
     o.set_attribute(e, attr, text);
     o.note_attachment_write(base, m);
+    if let Some(cap) = rename { super::set_rename::migrate_after_name_write(o, base, cap); }
 }
 
 fn apply_positional_attribute(
-    o: &mut Overlay, base: &BaseSets<'_, '_>, e: u32, index: usize, value: &Value,
+    o: &mut Overlay, base: &mut BaseSets<'_, '_>, e: u32, index: usize, value: &Value,
     final_types: &HashMap<u32, String>, earlier: &mut MovedValues,
 ) {
+    let rename = (index == 2).then(|| super::set_rename::capture_before_name_write(o, base, e)).flatten();
     let prior = o.positionals(e).iter().find(|(i, _)| *i == index);
     let mut kept = None;
-    let class = (prior.is_some() || o.attributes.contains_key(&e)).then(|| base.attribute_class(o, e)).flatten();
+    let class = (prior.is_some() || o.attributes.contains_key(&e) || o.retypes.get(&e).is_some_and(|(_, p)| p.is_some())).then(|| base.attribute_class(o, e)).flatten();
     if let Some((kind, schema)) = class {
         let target = final_types.get(&e).unwrap_or(&kind);
         let slot = Slot { class: target, index, to: WriteAs::own(schema) };
@@ -286,9 +284,11 @@ fn apply_positional_attribute(
             });
             if names.is_empty() { o.attributes.remove(&e); }
         }
+        if let Some((_, choice)) = o.retypes.get_mut(&e).filter(|_| attr_index(&kind, "PredefinedType", schema) == Some(index)) { *choice = None; }
         if let Some((name, text)) = fallback { o.set_attribute(e, name, text); }
     }
     o.set_positional_after(e, index, kept, value.clone());
+    if let Some(cap) = rename { super::set_rename::migrate_after_name_write(o, base, cap); }
 }
 
 /// `applyMutationsBatch`.
@@ -326,12 +326,12 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
             }
             MutationKind::DeletePropertySet => {
                 if let Some(set) = set {
-                    o.delete_property_set(base, e, set).map_err(Unsupported)?;
+                    o.delete_property_set(base, e, set, m.deleted_record_ids()).map_err(Unsupported)?;
                 }
             }
             MutationKind::DeleteQuantitySet => {
                 if let Some(set) = set {
-                    o.delete_quantity_set(base, e, set);
+                    o.delete_quantity_set(base, e, set, m.deleted_record_ids());
                 }
             }
             MutationKind::DeleteQuantity => {
@@ -376,6 +376,7 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
                         "setEntityType: \"{new_type}\" is not a recognizable IFC entity name (entity #{e})"
                     )));
                 }
+                leave_slot(&mut o, base, e, trimmed, m.predefined_type.as_deref());
                 o.set_retype(e, trimmed.to_string(), m.predefined_type.clone());
             }
             MutationKind::CreateEntity => {
@@ -393,5 +394,6 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
             o.set_positional(e, index, value);
         }
     }
+    o.settle_written(base);
     Ok(o)
 }

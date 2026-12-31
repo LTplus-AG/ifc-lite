@@ -15,7 +15,7 @@ export function watchOsmFailures(
 }
 
 /**
- * Add the selected built-in 3D context tileset to the Cesium viewer. Returns
+ * Add the 3D context tileset that a user's own ion token provides to the Cesium viewer. Returns
  * the created tileset so callers can toggle its shadow casting/receiving for
  * solar studies (`null` if none could be created).
  *
@@ -23,7 +23,7 @@ export function watchOsmFailures(
  * `custom-3dtiles` source are NOT handled here: they are loaded inline in
  * `CesiumOverlay`'s init effect, where a failure can be surfaced as a visible
  * `basemapWarning` rather than swallowed by this function's catch-all. This
- * function owns only the three sources whose failure is non-fatal-by-design
+ * function owns only the two sources whose failure is non-fatal-by-design
  * (the caller surfaces missing OSM buildings so a study cannot mistake
  * a failed load for an unobstructed site).
  */
@@ -34,7 +34,10 @@ export async function addDataSourceLayer(
   ionToken: string,
   lifetime: CesiumViewerLifetime,
   onOsmFailure: () => void,
+  tokenIsCurrent: () => boolean = () => true,
 ): Promise<InstanceType<typeof import('cesium').Cesium3DTileset> | null> {
+  // Ion is only for users who entered their own token. Terrain may have finished after retirement.
+  if (!ionToken || !lifetime.isLive(viewer) || !tokenIsCurrent()) return null;
   try {
     switch (dataSource) {
       case 'osm-map':
@@ -51,7 +54,7 @@ export async function addDataSourceLayer(
         // OpenStreetMap Buildings — flat-shaded extruded footprints, the grey
         // massing context used for sun-path / overshadowing studies.
         const tileset = await Cesium.createOsmBuildingsAsync();
-        if (!lifetime.isLive(viewer)) {
+        if (!lifetime.isLive(viewer) || !tokenIsCurrent()) {
           tileset.destroy();
           return null;
         }
@@ -63,23 +66,22 @@ export async function addDataSourceLayer(
       default: {
         try {
           const tileset = await Cesium.createGooglePhotorealistic3DTileset();
-          if (!lifetime.isLive(viewer)) {
+          if (!lifetime.isLive(viewer) || !tokenIsCurrent()) {
             tileset.destroy();
             return null;
           }
           viewer.scene.primitives.add(tileset);
           return tileset;
-        } catch {
-          if (ionToken) {
-            const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(2275207);
-            if (!lifetime.isLive(viewer)) {
-              tileset.destroy();
-              return null;
-            }
-            viewer.scene.primitives.add(tileset);
-            return tileset;
+        } catch (err) {
+          if (!lifetime.isLive(viewer) || !tokenIsCurrent()) return null;
+          console.warn('[CesiumOverlay] createGooglePhotorealistic3DTileset failed, falling back to Ion asset:', err);
+          const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(2275207);
+          if (!lifetime.isLive(viewer) || !tokenIsCurrent()) {
+            tileset.destroy();
+            return null;
           }
-          return null;
+          viewer.scene.primitives.add(tileset);
+          return tileset;
         }
       }
     }

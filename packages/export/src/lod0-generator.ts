@@ -16,6 +16,7 @@ import { firstProjAxis, walkPlacementChain } from '@ifc-lite/data';
 import type { Lod0Json, Lod0Element, LodInput, Vec3 } from './lod-geometry-types.js';
 import {
   aabbFromPoints,
+  finiteVec3,
   mat4FromBasisTranslation,
   mat4Identity,
   mat4Mul,
@@ -130,7 +131,7 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
   const placementCache = new Map<number, Float64Array>();
   const axisCache = new Map<number, Float64Array>();
   const pointCache = new Map<number, Vec3 | null>();
-  const dirCache = new Map<number, Vec3>();
+  const dirCache = new Map<number, Vec3 | null>();
 
   const getEntity = (id: number): ReturnType<EntityExtractor['extractEntity']> => {
     if (entityCache.has(id)) return entityCache.get(id) ?? null;
@@ -155,13 +156,13 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
       y = Number(coords[1] ?? 0);
       z = Number(coords[2] ?? 0);
     }
-    const v: Vec3 = [x * unitScale, y * unitScale, z * unitScale];
+    const v = finiteVec3(x * unitScale, y * unitScale, z * unitScale);
     pointCache.set(id, v);
     return v;
   };
 
   const getDirection = (id: number): Vec3 | null => {
-    if (dirCache.has(id)) return dirCache.get(id)!;
+    if (dirCache.has(id)) return dirCache.get(id) ?? null;
     const ent = getEntity(id);
     if (!ent || String(ent.type || '').toUpperCase() !== 'IFCDIRECTION') return null;
     const ratios = ent.attributes?.[0];
@@ -171,7 +172,7 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
       y = Number(ratios[1] ?? 0);
       z = Number(ratios[2] ?? 0);
     }
-    const v: Vec3 = [x, y, z];
+    const v = finiteVec3(x, y, z);
     dirCache.set(id, v);
     return v;
   };
@@ -280,45 +281,30 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
 
   const findBoundingBoxForRepresentation = (repRef: unknown): { min: Vec3; max: Vec3 } | null => {
     if (typeof repRef !== 'number') return null;
-    const repEnt = getEntity(repRef);
-    if (!repEnt) return null;
-    const repType = String(repEnt.type || '').toUpperCase();
-
-    // IfcProductDefinitionShape: Representations (list)
-    if (repType === 'IFCPRODUCTDEFINITIONSHAPE') {
-      const reps = repEnt.attributes?.[2];
-      if (Array.isArray(reps)) {
-        for (const r of reps) {
-          const bb = findBoundingBoxForRepresentation(r);
-          if (bb) return bb;
-        }
+    const visited = new Set<number>();
+    const stack: unknown[] = [repRef];
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      if (typeof cur !== 'number' || visited.has(cur)) continue;
+      visited.add(cur);
+      const repEnt = getEntity(cur);
+      if (!repEnt) continue;
+      const repType = String(repEnt.type || '').toUpperCase();
+      if (repType === 'IFCPRODUCTDEFINITIONSHAPE' || repType === 'IFCSHAPEREPRESENTATION') {
+        const list = repEnt.attributes?.[repType === 'IFCPRODUCTDEFINITIONSHAPE' ? 2 : 3];
+        if (Array.isArray(list)) for (let i = list.length - 1; i >= 0; i--) stack.push(list[i]);
+      } else if (repType === 'IFCBOUNDINGBOX') {
+        const cornerRef = repEnt.attributes?.[0];
+        const xDim = Number(repEnt.attributes?.[1] ?? 0) * unitScale;
+        const yDim = Number(repEnt.attributes?.[2] ?? 0) * unitScale;
+        const zDim = Number(repEnt.attributes?.[3] ?? 0) * unitScale;
+        if (!Number.isFinite(xDim) || !Number.isFinite(yDim) || !Number.isFinite(zDim)) continue;
+        const corner = typeof cornerRef === 'number' ? getPoint(cornerRef) : ([0, 0, 0] as Vec3);
+        if (!corner) continue;
+        const maxL = finiteVec3(corner[0] + xDim, corner[1] + yDim, corner[2] + zDim);
+        if (maxL) return { min: [corner[0], corner[1], corner[2]], max: maxL };
       }
-      return null;
     }
-
-    // IfcShapeRepresentation: Items (list)
-    if (repType === 'IFCSHAPEREPRESENTATION') {
-      const items = repEnt.attributes?.[3];
-      if (Array.isArray(items)) {
-        for (const it of items) {
-          const bb = findBoundingBoxForRepresentation(it);
-          if (bb) return bb;
-        }
-      }
-      return null;
-    }
-
-    if (repType === 'IFCBOUNDINGBOX') {
-      const cornerRef = repEnt.attributes?.[0];
-      const xDim = Number(repEnt.attributes?.[1] ?? 0) * unitScale;
-      const yDim = Number(repEnt.attributes?.[2] ?? 0) * unitScale;
-      const zDim = Number(repEnt.attributes?.[3] ?? 0) * unitScale;
-      const corner = typeof cornerRef === 'number' ? (getPoint(cornerRef) ?? [0, 0, 0]) : [0, 0, 0];
-      const minL: Vec3 = [corner[0], corner[1], corner[2]];
-      const maxL: Vec3 = [corner[0] + xDim, corner[1] + yDim, corner[2] + zDim];
-      return { min: minL, max: maxL };
-    }
-
     return null;
   };
 
@@ -352,6 +338,10 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
       skipped.push({ expressID: id, reason: `PlacementRelTo cycle through #${placementRef as number}; element not placed.` });
       continue;
     }
+    if (!worldM.every(Number.isFinite)) {
+      skipped.push({ expressID: id, reason: `Non-finite placement transform through #${placementRef as number}; element not placed.` });
+      continue;
+    }
 
     let bboxSource: 'shape' | 'fallback' = 'fallback';
     let localAabb: { min: Vec3; max: Vec3 } | null = null;
@@ -369,9 +359,9 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
 
     const worldAabb = computeWorldAabbFromLocalAabb(worldM, localAabb.min, localAabb.max);
     const centroid: Vec3 = [
-      (worldAabb.min[0] + worldAabb.max[0]) / 2,
-      (worldAabb.min[1] + worldAabb.max[1]) / 2,
-      (worldAabb.min[2] + worldAabb.max[2]) / 2,
+      worldAabb.min[0] * 0.5 + worldAabb.max[0] * 0.5,
+      worldAabb.min[1] * 0.5 + worldAabb.max[1] * 0.5,
+      worldAabb.min[2] * 0.5 + worldAabb.max[2] * 0.5,
     ];
 
     const ifcClass = normalizeIfcTypeName(typeUpper);

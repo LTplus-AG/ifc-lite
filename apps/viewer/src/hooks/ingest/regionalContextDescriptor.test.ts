@@ -17,11 +17,19 @@ test('regional descriptor admits only fixed provider requests',()=>{
 });
 
 for (const [land, provider, bounds] of [['Dutch', 'pdok-ahn', [84560, 447560, 84590, 447590]], ['Austrian', 'bev-als', [4794126, 2808668, 4794326, 2808868]],
+  ['NYC', 'nyc-3dep', [585502, 4511177, 585805, 4511490]],
   ['Austrian (Trieste heights)', 'bev-als-trieste', [4794126, 2808668, 4794326, 2808868]], ['Austrian (Wiener Null)', 'bev-als-vienna', [4794126, 2808668, 4794326, 2808868]]] as const) test(`the ${land} terrain is admitted as terrain only`, () => {
   const source = { type: 'IfcLiteContextSource', version: 1, provider, layer: 'terrain', bounds: [...bounds] };
   assert.doesNotThrow(() => regionalContextRequest(source), 'the provider is known');
   assert.deepEqual(regionalContextRequest(source), { provider, layer: 'terrain', bounds: source.bounds });
   assert.throws(() => regionalContextRequest({ ...source, layer: 'buildings' }), /does not supply this layer/);
+  assert.throws(() => regionalContextRequest({ ...source, url: 'https://example.org' }), /Invalid regional area descriptor/);
+});
+
+for (const [label, provider] of [['Wiener Null', 'vienna-blocks'], ['Trieste heights', 'vienna-blocks-trieste']] as const) test(`Vienna blocks (${label}) are admitted as buildings only`, () => {
+  const source = { type: 'IfcLiteContextSource', version: 1, provider, layer: 'buildings', bounds: [1700, 340_700, 1800, 340_800] };
+  assert.deepEqual(regionalContextRequest(source), { provider, layer: 'buildings', bounds: source.bounds });
+  assert.throws(() => regionalContextRequest({ ...source, layer: 'terrain' }), /does not supply this layer/);
   assert.throws(() => regionalContextRequest({ ...source, url: 'https://example.org' }), /Invalid regional area descriptor/);
 });
 
@@ -45,6 +53,13 @@ test('prepared footprint descriptor bounds the site and never admits a URL or pa
   assert.equal(parsedMasked.provider, 'prepared-footprints');
   if (parsedMasked.provider === 'prepared-footprints') {
     assert.deepEqual(parsedMasked.groundGrid, maskedGrid);
+  }
+  const namedGrid = { ...sparseGrid, verticalCrs: 'EPSG:5701', sourceDatasetId: 'ea-lidar-composite-dtm-1m-cog' };
+  const parsedNamed = regionalContextRequest({ ...source, groundGrid: namedGrid });
+  assert.ok(parsedNamed.provider === 'prepared-footprints');
+  assert.deepEqual(parsedNamed.groundGrid, namedGrid);
+  for (const sourceDatasetId of [7, '', 'https://example.com/terrain']) {
+    assert.throws(() => regionalContextRequest({ ...source, groundGrid: { ...namedGrid, sourceDatasetId } }));
   }
   assert.throws(() => regionalContextRequest({ ...source, groundGrid: { ...maskedGrid, cellCovered: [true] } }));
   assert.throws(() => regionalContextRequest({ ...source, groundGrid: { ...maskedGrid, cellCovered: [false, false] } }));

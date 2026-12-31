@@ -17,6 +17,7 @@ pub(super) struct ScannedPrepass {
     pub(super) index: Arc<ColumnarEntityIndex>,
     pub(super) discovery: ColumnsDiscovery,
     pub(super) plane_angle_to_radians: f64,
+    pub(super) first_scales: ifc_lite_core::UnitScales,
     pub(super) oversized_id_count: usize,
     pub(super) malformed_record_found: bool,
     /// The host already holds the index (stitched shard columns) and resolves
@@ -31,7 +32,7 @@ fn emit_meta(
     discovery: &ColumnsDiscovery,
     decoder: &mut EntityDecoder<'_>,
     mode: MetaMode,
-) -> Result<f64, JsValue> {
+) -> Result<ifc_lite_core::UnitScales, JsValue> {
     let meta_res = resolve_stream_meta(
         mode,
         content,
@@ -46,7 +47,12 @@ fn emit_meta(
     );
     api.collect_pipeline_refusals(decoder);
     super::prepass_events::emit_meta(on_event, &meta_res, site_origin)?;
-    Ok(meta_res.plane_angle_to_radians)
+    Ok(ifc_lite_core::UnitScales {
+        length_unit_scale: meta_res.length_unit_scale,
+        plane_angle_to_radians: meta_res.plane_angle_to_radians,
+        project_id: discovery.project_id,
+        length_unit_refused: meta_res.length_unit_refused,
+    })
 }
 
 pub(super) fn scan(
@@ -74,7 +80,7 @@ pub(super) fn scan(
             }
             let index = Arc::new(index);
             let mut decoder = EntityDecoder::with_arc_columnar_index(content, index.clone());
-            let plane_angle_to_radians = emit_meta(
+            let first_scales = emit_meta(
                 api,
                 content,
                 on_event,
@@ -86,7 +92,8 @@ pub(super) fn scan(
             Ok(ScannedPrepass {
                 index,
                 discovery,
-                plane_angle_to_radians,
+                plane_angle_to_radians: first_scales.plane_angle_to_radians,
+                first_scales,
                 oversized_id_count: 0,
                 malformed_record_found: false,
                 external_styles: !sparse,
@@ -102,7 +109,7 @@ pub(super) fn scan_serial<'a>(
     content: &'a [u8],
     disabled_types: &rustc_hash::FxHashSet<String>,
     collect_sparse_facts: bool,
-    mut on_meta: impl FnMut(&ColumnsDiscovery, &mut EntityDecoder<'a>, MetaMode) -> Result<f64, JsValue>,
+    mut on_meta: impl FnMut(&ColumnsDiscovery, &mut EntityDecoder<'a>, MetaMode) -> Result<ifc_lite_core::UnitScales, JsValue>,
 ) -> Result<ScannedPrepass, JsValue> {
     let mut index = SerialIndex::new(content.len());
     let mut discovery = ColumnsDiscovery::default();
@@ -135,8 +142,8 @@ pub(super) fn scan_serial<'a>(
         }
     }
     discovery.prepass_spans = shared.prepass_spans;
-    let plane_angle_to_radians = match plane_angle {
-        Some(scale) => scale,
+    let first_scales = match plane_angle {
+        Some(scales) => scales,
         None => on_meta(
             &discovery,
             &mut index.decoder(content),
@@ -150,7 +157,8 @@ pub(super) fn scan_serial<'a>(
     Ok(ScannedPrepass {
         index,
         discovery,
-        plane_angle_to_radians,
+        plane_angle_to_radians: first_scales.plane_angle_to_radians,
+        first_scales,
         oversized_id_count,
         malformed_record_found,
         external_styles: false,

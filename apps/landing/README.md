@@ -14,7 +14,7 @@ again. Vite, TypeScript, three.js. No framework. The deployed site also carries 
   missing or has changed its format, the build fails.
 - `src/content/credits.ts`: the credits on the page, copied from `world/CREDITS.md`, and which stops say "© swisstopo".
 - `src/content/whole-files.ts`: stops the build when a file in `public/` is empty or still being written.
-- `src/content/bench-rows.html`: the results table, written by `pnpm docs:generate` from `bench-data.json`.
+- `viewer-ci.json` supplies both the page and performance guide. [Refresh and verify the snapshot](../../tests/benchmark/README.md#viewer-measurements-for-publication) before publishing. The old engine comparison stays offline.
 - `src/ui/`: title block, ruler, notes, index, callout, live demo, reload after a release. Tests: `pnpm test`. `src/main.ts` connects them to the world.
 - `src/styles/`: `document.css` is the plain page, `block.css` and `world.css` the page over the picture.
   Those two and `touch.css` are for screens only. Paper gets the plain page, and `print.css` what it needs besides.

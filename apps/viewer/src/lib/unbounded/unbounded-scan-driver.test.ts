@@ -30,7 +30,7 @@ type Options = Parameters<typeof driveFullBackgroundScan>[0];
 
 // Supply events independently of OPFS acknowledgements so the two completion
 // orders and the failure after scanComplete are deterministic.
-async function startScan(cleanupError?: Error) {
+async function startScan(cleanupError?: Error, lengthUnitPending?: true) {
   const controller = new AbortController();
   const index = new EntityBlockIndex();
   index.appendBatch(Uint32Array.of(1), Uint32Array.of(7), Uint32Array.of(0), Uint32Array.of(0), Uint32Array.of(4));
@@ -38,11 +38,14 @@ async function startScan(cleanupError?: Error) {
   const calls: string[] = [];
   const writes: Array<{ ack: () => void; reject: (err: Error) => void }> = [];
   const commits: FinalizeColdPayload[] = [];
-  let ready!: () => void;
-  const started = new Promise<void>(resolve => { ready = resolve; });
+  let ready!: (pending: true | undefined) => void;
+  const started = new Promise<true | undefined>(resolve => { ready = resolve; });
   const worker: Options['worker'] = {
     onmessage: null, onmessageerror: null, onerror: null,
-    postMessage(msg) { calls.push(msg.kind); if (msg.kind === 'scanFull') ready(); },
+    postMessage(msg) {
+      calls.push(msg.kind);
+      if (msg.kind === 'scanFull') ready(msg.frame.lengthUnitPending);
+    },
     terminate() { calls.push('terminate'); },
   };
   const opfs: Options['opfs'] = {
@@ -66,6 +69,7 @@ async function startScan(cleanupError?: Error) {
   const promise = driveFullBackgroundScan({
     worker, opfs, signal: controller.signal, fingerprint: 'test', file: new File(['STEP'], 'site.ifc'),
     scout: {
+      lengthUnitPending,
       schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, unitReports: ['units: BANANA'], rtcZup: [0, 0, 0], needsShift: false,
       blocks, preamble: new TextEncoder().encode('DATA;'), firstProductIds: empty, repMapIds: empty,
       voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty, matKeys: empty, matVals: empty,
@@ -74,7 +78,7 @@ async function startScan(cleanupError?: Error) {
     },
     takeWindow0Blob: () => new ArrayBuffer(1),
   });
-  await started;
+  assert.equal(await started, lengthUnitPending);
   function send(data: ScanReply) {
     worker.onmessage?.(new MessageEvent('message', { data }));
   }
@@ -213,6 +217,28 @@ describe('cold scan publication (#13165)', () => {
     await h.promise;
     const { lengthScale, planeAngleToRadians, unitReports } = h.commits[0]!.manifestBase;
     assert.deepEqual({ lengthScale, planeAngleToRadians, unitReports }, replayUnits);
+  });
+
+  it('publishes only the indexed length scale when a scout gap needs replay without a mask (#15458)', async () => {
+    const incomplete = await startScan(undefined, true);
+    incomplete.batch();
+    incomplete.writes[0]!.ack();
+    incomplete.complete();
+    await assert.rejects(incomplete.promise, /Incomplete IFC scan/);
+    assert.equal(incomplete.commits.length, 0);
+
+    const h = await startScan(undefined, true);
+    h.batch();
+    h.send({ kind: 'scanReplay' });
+    h.writes[0]!.ack();
+    h.writes[1]!.ack();
+    await Promise.resolve();
+    h.batch();
+    h.complete({ replayUnits: { lengthScale: 0.002, planeAngleToRadians: 1, unitReports: [] } });
+    h.writes[2]!.ack();
+    await h.promise;
+    assert.equal(h.commits[0]!.manifestBase.lengthScale, 0.002);
+    assert.ok(!h.calls.includes('tile 0'));
   });
 
   it('rejects missing or partial input before any warm publication (#13165 r4906046522)', async () => {

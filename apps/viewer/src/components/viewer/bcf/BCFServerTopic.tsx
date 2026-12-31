@@ -10,13 +10,16 @@ import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { loadBcfServerConfig, type BcfServerConfig } from '@/services/bcf-server';
 import { needsDecision, panelRecordId, publishPanelTopic, type PanelResult, type PanelSource } from '@/lib/bcf-publication/panel-topic';
+import { latestPanelEntries, panelTopicEntry } from '@/lib/bcf-publication/panel-comments';
 import { useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { sameOwnedFields } from '@/lib/bcf-publication/outbox-plan';
 import type { PublicationConnection } from '@/lib/bcf-publication/outbox-dispatch';
+import { sameBcfTopicContent } from '@/lib/bcf-topic-number';
 import { BCFOutboxEntry } from './BCFOutboxEntry';
 import { useBcfConnection } from './BCFPublicationPanel';
 
-function matches(source: PanelSource, config: BcfServerConfig | null): boolean {
+/** The signed-in account is the one the project was loaded with. */
+export function matches(source: PanelSource, config: BcfServerConfig | null): boolean {
   return !!config && config.serverUrl === source.target.serverUrl && config.userId === source.target.userId
     && config.clientId === source.clientId;
 }
@@ -31,12 +34,12 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
   const { config, connect } = useBcfConnection();
   const { busy, start } = useAsyncRun();
   const [feedback, setFeedback] = useState<{ topic: BCFTopic; result: PanelResult | 'retry' } | null>(null);
-  const result = feedback?.topic === topic ? feedback.result : null;
+  const result = feedback && sameBcfTopicContent(feedback.topic, topic) ? feedback.result : null;
   const { target } = source;
   const id = panelRecordId(source, topic.guid);
   const record = useBcfOutbox(s => s.entries.find(item => item.id === id));
-  const entry = record?.entries[0];
-  const pending = needsDecision(entry);
+  const entry = record && panelTopicEntry(record);
+  const pending = record?.entries.some(needsDecision) ?? false;
   const connected = matches(source, config);
   const [connection, setConnection] = useState<PublicationConnection | null>(null);
   useEffect(() => {
@@ -68,11 +71,13 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
     }
   });
   const report = typeof result === 'object' ? result : null;
+  // Entries that wait for a refused or undecided one are explained by its own row.
+  const unread = report?.waiting.length && !report.failed.length && !report.uncertain.length && !report.blocked.length;
   const update = source.topics.has(topic.guid) || entry?.receipt || entry?.remoteTopicGuid;
   const message = !connected || result === 'target' || report?.stopped === 'target' ? t('bcf.topicPublish.reconnect')
     : result === 'storage' ? t('bcfDrafts.publish.storageRefused')
     : report?.stopped === 'storage' || result === 'decision' ? t('bcf.topicPublish.review')
-    : result === 'retry' || report?.waiting.length ? t('bcf.topicPublish.retry')
+    : result === 'retry' || unread ? t('bcf.topicPublish.retry')
     : result === 'unchanged' ? t('bcf.topicPublish.unchanged') : null;
   return (
     <section className="space-y-1 rounded-md border border-border p-2 text-xs">
@@ -90,11 +95,14 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
           topic: topic.title, allowed: issue.allowed?.join(', ') || t('bcfDrafts.preflight.none'),
         })}</p>
       ))}
-      {record && entry && (pending || record.batchId === source.id) && (
+      {record && (pending || record.batchId === source.id) && (
         <div>
           <p>{t('bcf.topicPublish.previous')}</p>
-          <ul><BCFOutboxEntry record={record} entry={entry} label={String(entry.payload.title ?? record.batchName ?? entry.topicGuid)}
-            connection={connected ? connection : null} /></ul>
+          <ul>{latestPanelEntries(record).map(item => (
+            <BCFOutboxEntry key={item.id} record={record} entry={item}
+              label={String(item.payload.title ?? item.payload.comment ?? record.batchName ?? item.topicGuid)}
+              connection={connected ? connection : null} />
+          ))}</ul>
         </div>
       )}
       {entry?.receipt?.fields && record?.batchId === source.id && !sameOwnedFields(entry.receipt.fields, entry.payload)

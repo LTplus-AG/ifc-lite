@@ -1,4 +1,17 @@
-# Lossless model bindings (#8042, #8081)
+# ifc-lite-diff-wasm
+
+WebAssembly entry points for the [`ifc-lite-diff`](../diff/) engine, built separately
+from the main IFC WASM. This crate is not published to crates.io. `scripts/build-wasm.sh`
+builds it into `packages/wasm/pkg-diff`, which `@ifc-lite/wasm` exports as
+`@ifc-lite/wasm/diff`.
+
+Run the native tests from the repository root with `cargo test -p ifc-lite-diff-wasm`.
+
+## Implementation history
+
+The notes below record the change that introduced this boundary.
+
+### Lossless model bindings (#8042, #8081)
 
 The raw `DiffModel` constructor dictionary and comparison options now use
 `diff_transport` and native code-unit strings/documents. Lone UTF-16 units,

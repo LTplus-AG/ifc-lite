@@ -10,6 +10,7 @@ mod conform;
 mod exact_boundary;
 mod plans;
 mod plan;
+mod reclose;
 mod recovery;
 mod outcome;
 pub(crate) use outcome::{ConsolidationBoundary, ConsolidationOutcome};
@@ -19,6 +20,7 @@ mod preservation;
 mod supported_cells;
 mod source_boundary;
 mod source_boundary_graph;
+mod source_corners;
 mod sub_results;
 
 use super::ClippingProcessor;
@@ -106,6 +108,7 @@ fn count_open_boundary_edges(mesh: &Mesh) -> usize {
 /// into a "badness" score so the consolidation fallback reverts to raw ONLY when raw
 /// is the cleaner mesh overall (a curved / offset-jittered host's raw is watertight
 /// AND well-formed), never when raw carries needle fans consolidation would merge.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn count_spike_triangles(mesh: &Mesh) -> usize {
     let mut n = 0usize;
     for tri in mesh.indices.chunks_exact(3) {
@@ -161,11 +164,15 @@ impl ClippingProcessor {
         Self::consolidate_coplanar_with_unit_scale(mesh, self.length_unit_scale)
     }
 
-    /// [`Self::consolidate`] for a caller that keeps `mesh`; `None` where
-    /// `mesh` itself is the result.
-    pub(super) fn consolidated(&self, mesh: &Mesh) -> Option<Mesh> {
-        Self::consolidate_closing_gaps_borrowed(mesh, self.length_unit_scale, true, true,
-            ConsolidationUse::ClosedOutput, true, None).map(|outcome| outcome.mesh)
+    /// The merged cut of an opening, or of an `IfcBooleanResult` step, for a
+    /// caller that keeps `mesh`; `None` where `mesh` itself is the result. Boolean
+    /// steps receive source hygiene after scaling to metres; openings instead
+    /// retain represented closed subgrid boundaries.
+    pub(super) fn consolidated(&self, mesh: &Mesh, opening: bool) -> Option<Mesh> {
+        let usage = if opening { ConsolidationUse::ClosedOutput } else { ConsolidationUse::BooleanOperand };
+        let merged = Self::consolidate_closing_gaps_borrowed(mesh, self.length_unit_scale, true, true,
+            usage, true, None)?.mesh;
+        Some(if opening { merged } else { reclose::repair_operand(mesh, merged, self.length_unit_scale) })
     }
 
     fn consolidate_coplanar_with_unit_scale(mesh: Mesh, length_unit_scale: f64) -> Mesh {
@@ -180,18 +187,17 @@ impl ClippingProcessor {
             ConsolidationUse::ClosedOutput, true, Some(host))
     }
 
-    /// IFC boolean operands receive source hygiene after scaling to metres;
-    /// void outputs instead retain represented closed subgrid boundaries.
-    pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
-        Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
-            ConsolidationUse::BooleanOperand, true)
-    }
-
     fn consolidate_with_supported_cells(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool, preserve_folds: bool, prism_host: Option<&Mesh>) -> Mesh {
         Self::consolidate_closing_gaps(mesh, length_unit_scale, preserve_supported, preserve_folds,
             ConsolidationUse::ClosedOutput, true, prism_host).mesh
     }
 
+    #[cfg(test)]
+    pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
+        self.consolidated(&mesh, false).unwrap_or(mesh)
+    }
+
+    #[cfg(any(test, feature = "csg_manifold_gate"))]
     fn consolidate_with_use(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool,
         preserve_folds: bool, usage: ConsolidationUse, preserve_connected: bool) -> Mesh {
         Self::consolidate_closing_gaps(mesh, length_unit_scale, preserve_supported, preserve_folds,
@@ -352,11 +358,8 @@ impl ClippingProcessor {
 /// the side facets ending at the middle one (#8190 slab: six cap slivers, 18
 /// open edges). The candidate is then cleaned the way void output is, splitting
 /// the triangle across each dropped sliver at its apex, and judged again.
-fn complete_conformed_candidate(
-    mut candidate: Mesh,
-    complete: bool,
-    require_exact: bool,
-) -> Option<Mesh> {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn complete_conformed_candidate(mut candidate: Mesh, complete: bool, require_exact: bool) -> Option<Mesh> {
     if !complete {
         return None;
     }
@@ -374,7 +377,7 @@ fn complete_conformed_candidate(
         return None; // nothing was dropped, so there is nothing to repair
     }
     candidate.indices = original;
-    candidate.clean_degenerate_watertight();
+    candidate.clean_degenerate_by_splits_deep();
     closed(&candidate).then_some(candidate)
 }
 

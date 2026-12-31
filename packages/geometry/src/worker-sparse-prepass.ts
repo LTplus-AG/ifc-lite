@@ -388,7 +388,7 @@ export function runSparsePrepass(
       }
       if (written > 0) {
         totalJobs += written;
-        emit({ type: 'jobs', jobs: written === typeJobIds.length ? jobs : jobs.subarray(0, written * 3) });
+        emit({ type: 'jobs', jobs: written === typeJobIds.length ? jobs : jobs.slice(0, written * 3) });
       }
     }
     emit({ type: 'complete', totalJobs, omittedTypeRecords });

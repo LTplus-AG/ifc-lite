@@ -39,15 +39,16 @@ function gaps<Message extends ReviewMessage>(result: ClashResult, stale: boolean
   ];
 }
 
-function storeyOf(element: FindingElement, models: readonly ReviewModel[]): string[] {
-  const model = models.find(candidate => candidate.id === element.modelId);
+function storeyOf(element: FindingElement, modelsById: ReadonlyMap<string, ReviewModel>): string[] {
+  if (element.modelId === null) return [];
+  const model = modelsById.get(element.modelId);
   if (!model?.storeyOf) return [];
   const expressId = model.expressIdOf(element.globalId);
   const storey = expressId > 0 ? model.storeyOf(expressId) : null;
   return storey ? [storey] : [];
 }
 
-function finding<Message extends ReviewMessage>(clash: Clash, run: FindingRun<Message>, names: Readonly<Record<string, string>>, models: readonly ReviewModel[],
+function finding<Message extends ReviewMessage>(clash: Clash, run: FindingRun<Message>, names: Readonly<Record<string, string>>, modelsById: ReadonlyMap<string, ReviewModel>,
   lifecycle: FindingLifecycle, historical: boolean): ReviewFinding<Message> {
   const element = (ref: ClashElementRef): FindingElement => ({
     globalId: clashGlobalId(ref),
@@ -66,22 +67,38 @@ function finding<Message extends ReviewMessage>(clash: Clash, run: FindingRun<Me
     nativeStatus: clash.status, title: `${clash.a.tag} × ${clash.b.tag}`,
     detail: [`rule ${clash.rule}`, `severity ${clash.severity}`, `distance ${distance}${clash.distanceKind ? ` (${clash.distanceKind})` : ''}`],
     lifecycle, disciplines: [...new Set([...candidates.a, ...candidates.b])],
-    storeys: [...new Set(elements.flatMap(item => storeyOf(item, models)))],
+    storeys: [...new Set(elements.flatMap(item => storeyOf(item, modelsById)))],
     evidence: historical ? { kind: 'clash-baseline', reviewKey }
       : { kind: 'clash', clashId: clash.id, occurrenceKey: manualClashOccurrenceKey(clash), reviewKey },
   };
 }
 
 export function clashFindings<Message extends ReviewMessage = ReviewMessage>(input: ClashFindingInput, models: readonly ReviewModel[]): FindingSourceResult<Message> {
-  const liveNames = Object.fromEntries(models.map(model => [model.id, model.name]));
+  const liveNames: Record<string, string> = Object.create(null);
+  const modelsById = new Map<string, ReviewModel>();
+  for (const model of models) {
+    liveNames[model.id] = model.name;
+    if (!modelsById.has(model.id)) modelsById.set(model.id, model);
+  }
   const runs: FindingRun<Message>[] = [];
   const findings: ReviewFinding<Message>[] = [];
   const { current, baseline } = input;
-  const currentRun: FindingRun<Message> | null = current ? {
-    id: 'clash:current', source: 'clash', temporal: 'current', label: ruleLabel(current.result), capturedAt: null,
-    incomplete: gaps<Message>(current.result, current.stale), complete: gaps<Message>(current.result, current.stale).length === 0,
-    models: [...new Set(current.result.clashes.flatMap(clash => [liveNames[clash.a.model], liveNames[clash.b.model]]).filter(Boolean))],
-  } : null;
+  let currentRun: FindingRun<Message> | null = null;
+  if (current) {
+    const currentGaps = gaps<Message>(current.result, current.stale);
+    const currentModelNames = new Set<string>();
+    for (const clash of current.result.clashes) {
+      const nameA = liveNames[clash.a.model];
+      if (nameA) currentModelNames.add(nameA);
+      const nameB = liveNames[clash.b.model];
+      if (nameB) currentModelNames.add(nameB);
+    }
+    currentRun = {
+      id: 'clash:current', source: 'clash', temporal: 'current', label: ruleLabel(current.result), capturedAt: null,
+      incomplete: currentGaps, complete: currentGaps.length === 0,
+      models: [...currentModelNames],
+    };
+  }
   const baselineRun: FindingRun<Message> | null = baseline ? {
     id: 'clash:baseline', source: 'clash', temporal: 'historical', label: ruleLabel(baseline.result),
     capturedAt: new Date(baseline.takenAt).toISOString(), incomplete: gaps<Message>(baseline.result, false),
@@ -96,7 +113,7 @@ export function clashFindings<Message extends ReviewMessage = ReviewMessage>(inp
     runs.push(currentRun);
     for (const clash of current.result.clashes) {
       const lifecycle: FindingLifecycle = !revision ? 'observed' : added.has(clash.id) ? 'new' : 'persistent';
-      findings.push(finding(clash, currentRun, liveNames, models, lifecycle, false));
+      findings.push(finding(clash, currentRun, liveNames, modelsById, lifecycle, false));
     }
   }
   if (baseline && baselineRun) {
@@ -106,7 +123,7 @@ export function clashFindings<Message extends ReviewMessage = ReviewMessage>(inp
       // Only a complete current run may turn native `resolved` into a resolution candidate.
       const lifecycle: FindingLifecycle = currentLineages.has(lineage) ? 'persistent'
         : resolvedIds.has(clash.id) && currentRun?.complete ? 'no-longer-observed' : 'not-evaluated';
-      findings.push(finding(clash, baselineRun, baseline.modelNames, models, lifecycle, true));
+      findings.push(finding(clash, baselineRun, baseline.modelNames, modelsById, lifecycle, true));
     }
   }
   return { runs, findings };

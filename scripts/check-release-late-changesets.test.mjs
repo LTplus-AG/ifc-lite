@@ -329,3 +329,65 @@ test('a queue ref without a readable head parent, or without --queue-head, refus
   assert.equal(cli(repo, ['--queue-ref']).status, 2);
   assert.equal(cli(repo, ['--queue-ref', 'fix/x', '--queue-head']).status, 2);
 });
+
+const LOG = 'packages/parser/CHANGELOG.md';
+const PRIOR = '# Parser\n\n## 7.10.0\n\nPrevious release\n\n## 7.9.0\n' + 'Earlier release details.\n'.repeat(50_000);
+const VERSIONED = { ...MAIN_WITH_LATE_CHANGESET, [LOG]: PRIOR.replace('## 7.10.0', '## 8.0.0\n\nUpdate\n\n## 7.10.0') };
+const RESTORED = { '.changeset/restored.md': '---\n"@ifc-lite/parser": patch\n---\n\nParser fix\n' };
+const ROLLBACK = {
+  'package.json': '7.10.0',
+  'packages/parser/package.json': '7.10.0',
+  [LOG]: PRIOR,
+  ...RESTORED,
+};
+
+test('restoring unpublished versions and changesets selects refresh without a release bump', (t) => {
+  const repo = makeRepo(t, VERSIONED, ROLLBACK);
+  for (const context of ['merge', 'push', 'release']) {
+    const run = cli(repo, ['--context', context]);
+    assert.equal(run.status, 0);
+    assert.ok(/version rollback/.test(run.stdout));
+  }
+});
+
+test('a rollback cannot mask a forward bump, a new package or ambiguous version changes', (t) => {
+  for (const change of [
+    { 'package.json': '8.0.1' },
+    { 'packages/geometry/package.json': '7.5.1' },
+    { 'packages/extra/package.json': '1.0.0' },
+    { 'package.json': '7.9.0-rc.1' },
+    { 'package.json': 'invalid' },
+    { 'package.json': '07.9.0' },
+  ]) {
+    const repo = makeRepo(t, VERSIONED, { ...ROLLBACK, ...change });
+    assert.equal(cli(repo).status, 1, JSON.stringify(change));
+  }
+});
+
+test('a rollback must restore a pending changeset and preserve the existing ones', (t) => {
+  for (const change of [
+    { [LOG]: VERSIONED[LOG] },
+    { [LOG]: PRIOR.replace('Previous release', 'Rewritten') },
+    { 'packages/parser/package.json': '7.9.0' },
+    { 'packages/parser/package.json': '8.0.0', [LOG]: VERSIONED[LOG] },
+    { '.changeset/restored.md': null },
+    { '.changeset/cozy-seals-knock.md': null },
+    { '.changeset/cozy-seals-knock.md': 'rewritten' },
+  ]) {
+    const repo = makeRepo(t, VERSIONED, { ...ROLLBACK, ...change });
+    assert.equal(cli(repo).status, 1, JSON.stringify(change));
+  }
+});
+
+test('unreadable rollback changelogs identify the affected revision and remedy', (t) => {
+  for (const [source, before, after] of [
+    ['HEAD~1', { ...VERSIONED, [LOG]: null }, ROLLBACK],
+    ['working tree', VERSIONED, { ...ROLLBACK, [LOG]: null }],
+  ]) {
+    const run = cli(makeRepo(t, before, after));
+    assert.equal(run.status, 2);
+    assert.ok(run.stderr.includes(`Cannot read ${LOG} in ${source}`));
+    assert.ok(run.stderr.includes('Restore the changelog'));
+    assert.ok(!run.stderr.includes('package manifest'));
+  }
+});

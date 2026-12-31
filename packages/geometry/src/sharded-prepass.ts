@@ -25,6 +25,7 @@ import {
 } from './prepass-routing.js';
 import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from './shard-style-merge.js';
 import { stitchShards, type ShardColumns, type StitchedShards } from './shard-stitch.js';
+import { collectTransferableBuffers } from './worker-post.js';
 import type { FileShardBlockPiece } from './shard-stitch-index.js';
 import type { GateTracker, PhaseBoundTimers } from './stall-phase.js';
 
@@ -271,20 +272,21 @@ export class ShardedPrepass {
     if (this.finalizeDispatched || !this.mergedStylesForFinalize || !this.supportSpans || !meta) return;
     this.finalizeDispatched = true;
     const m = this.mergedStylesForFinalize;
-    host.workers[0].postMessage(
-      {
-        type: 'finalize-styles' as const, sourceSessionId: host.sourceSessionId,
-        sharedBuffer: host.sharedBuffer()!,
-        orphanIds: m.orphanIds,
-        orphanColors: m.orphanColors,
-        geomIds: m.geomIds,
-        geomColors: m.geomColors,
-        geomFinishes: m.geomFinishes,
-        ...this.supportSpans,
-        planeAngleToRadians: meta.planeAngleToRadians ?? 1,
-      },
-      [m.orphanIds.buffer, m.orphanColors.buffer, m.geomIds.buffer, m.geomColors.buffer, m.geomFinishes.buffer],
-    );
+    const spans = this.supportSpans;
+    this.mergedStylesForFinalize = null;
+    this.supportSpans = null;
+    const message = {
+      type: 'finalize-styles' as const, sourceSessionId: host.sourceSessionId,
+      sharedBuffer: host.sharedBuffer()!,
+      orphanIds: m.orphanIds,
+      orphanColors: m.orphanColors,
+      geomIds: m.geomIds,
+      geomColors: m.geomColors,
+      geomFinishes: m.geomFinishes,
+      ...spans,
+      planeAngleToRadians: meta.planeAngleToRadians ?? 1,
+    };
+    host.workers[0].postMessage(message, collectTransferableBuffers(message));
     console.log(`[stream][shard] styles finalize dispatched to worker[0] @ ${host.elapsed()}ms`);
     // #4902 bound: replay the empty-styles event (stall-phase.ts) so every
     // held chunk drains with default colours instead of never draining.

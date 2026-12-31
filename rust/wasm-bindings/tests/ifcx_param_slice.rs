@@ -19,14 +19,23 @@ fn profile_reaches_the_ifcx_param_evaluator_13035() {
         "tapHoleOffset": 0.09,
         "width": 0.6
     }"#;
-    let (_, bake) = evaluate_slice(definition, values, &["Clearance".into()]).unwrap();
+    let (clearance, bake) = evaluate_slice(definition, values, &["Clearance".into()]).unwrap();
     assert_eq!(
         bake.children()["Clearance.functional"].output_digest,
         "sha256-f2d982aa8e20e4637e32777ed2960fec9df11e92f0d98549537c1de123894859",
     );
 
-    let (_, bake) = evaluate_slice(definition, values, &[]).unwrap();
+    let (body, bake) = evaluate_slice(definition, values, &[]).unwrap();
     assert_eq!(bake.children().keys().collect::<Vec<_>>(), ["Body"]);
+
+    // #95: the stamp identifies the effective representations, regardless of request order.
+    let loaded = ifcx_param::definition::Definition::load(definition).unwrap();
+    let digest = ifcx_param_slice::profile_digest(&clearance).unwrap();
+    assert_eq!(
+        digest,
+        loaded.bake_profile_digest(&["Body".into(), "Clearance".into()])
+    );
+    assert_ne!(digest, ifcx_param_slice::profile_digest(&body).unwrap());
 }
 
 const FIXTURE: &str = include_str!("../../ifcx-kernel/tests/fixtures/wall-basin.json");

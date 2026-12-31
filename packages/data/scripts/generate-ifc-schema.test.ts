@@ -204,17 +204,12 @@ describe('generate-ifc-schema marker lookup', () => {
     // Every end lookup searches forward from its own section's start, so an
     // IFC4X3 method placed above the IFC4 one is invisible to it: IFC2X3 ran
     // to the IFC4X3 marker (1077 psets) and IFC4X3 ran to end of file (1168).
-    edit('SchemaInfo.Properties.g.cs', (text) => {
-      const i4 = text.indexOf(
-        'private static IEnumerable<PropertySetInfo> GetPropertiesIFC4()'
-      );
-      const i43 = text.indexOf(
-        'private static IEnumerable<PropertySetInfo> GetPropertiesIFC4x3()'
-      );
-      expect(i4, 'IFC4 method anchor drifted').toBeGreaterThan(-1);
-      expect(i43, 'IFC4X3 method anchor drifted').toBeGreaterThan(i4);
-      return text.slice(0, i4) + text.slice(i43) + text.slice(i4, i43);
-    });
+    edit('SchemaInfo.Properties.g.cs', (text) =>
+      text.replace(
+        /(private static IEnumerable<PropertySetInfo> GetPropertiesIFC4\(\)[\s\S]*?)(private static IEnumerable<PropertySetInfo> GetPropertiesIFC4x3\(\)[\s\S]*)$/,
+        (_whole, ifc4, ifc4x3) => ifc4x3 + ifc4
+      )
+    );
     const r = runGenerator();
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain(

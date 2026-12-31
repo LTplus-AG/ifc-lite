@@ -1,0 +1,8 @@
+diff --git a/packages/create/src/ifcx-export/solids.ts b/packages/create/src/ifcx-export/solids.ts
+--- a/packages/create/src/ifcx-export/solids.ts
++++ b/packages/create/src/ifcx-export/solids.ts
+@@ -33,3 +33,3 @@
+       // The mirror image turns the other way.
+-      Axis: records.add('IfcAxis1Placement', { Location: records.add('IfcCartesianPoint', { Coordinates: list([0, 0, 0].map(real)) }), Axis: this.direction([0, 1, 0]) }),
++      Axis: records.add('IfcAxis1Placement', { Location: records.add('IfcCartesianPoint', { Coordinates: list([0, 0, 0].map(real)) }), Axis: this.direction([0, mirrored ? -1 : 1, 0]) }),
+       Angle: real(solid.angle),

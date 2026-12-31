@@ -1,6 +1,6 @@
 {
   "name": "ifc-lite",
-  "version": "19.2.0",
+  "version": "20.0.0",
   "description": "High-performance browser IFC parser & renderer",
   "private": true,
   "type": "module",
@@ -36,7 +36,7 @@
     "test:e2e:ci": "playwright test --project=viewer-e2e-ci",
     "test:projection-depth": "pnpm build --filter=@ifc-lite/load-trace && playwright test --config=tests/e2e/projection-depth.config.ts",
     "test:e2e:collab": "playwright test --project=viewer-collab-e2e",
-    "test:api": "tsx --tsconfig tests/tsconfig.json --test \"tests/api/**/*.test.ts\"",
+    "test:api": "node scripts/run-node-test.mjs tsx --tsconfig tests/tsconfig.json --test \"tests/api/**/*.test.ts\"",
     "test:integration": "tsx --tsconfig tests/tsconfig.json tests/integration.test.ts",
     "test:wasm-contract": "node scripts/test-wasm-contract.mjs",
     "test:diff-decode-leaks": "bash scripts/test-diff-decode-leaks.sh",

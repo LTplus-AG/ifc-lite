@@ -37,6 +37,12 @@ For embedded or remote contexts, continue using `createBimContext({ backend })` 
 
 - `bim.query()` - fluent entity queries by type, property, quantity
 - `bim.model` / `bim.mutate` / `bim.store` - model info, edits, raw store access
+- `bim.store.setPositionalAttribute` / `bim.mutate.setAttribute` - renaming a
+  property set (`Name`, index 2) throws `SetRenameConflictError` from
+  `@ifc-lite/mutations` when a pending edit or deletion of one of its members
+  would land in another set of the new name. Nothing is written; catch it and
+  choose another name. New in 15.0.0, see
+  [the SDK guide](https://ifclite.dev/docs/guide/scripting-sdk/#renaming-a-property-set-with-pending-edits).
 - `bim.store.addWall` / `addColumn` / `addSlab` / `addBeam` / `addSpace` /
   `addRoof` / `addPlate` / `addMember` - ordinary loaded-model creation through
   the shared atomic core. Host adapters compose these existing methods with

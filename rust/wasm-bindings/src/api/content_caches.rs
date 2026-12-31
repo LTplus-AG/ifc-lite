@@ -64,6 +64,7 @@ type VoidIndexKey = (Vec<u32>, Vec<u32>, Vec<u32>);
 type MaterialColorsKey = (Vec<u32>, Vec<u32>, Vec<u8>);
 type CachedVoidIndex = (VoidIndexKey, Arc<rustc_hash::FxHashMap<u32, Vec<u32>>>);
 type CachedMaterialColors = (MaterialColorsKey, Arc<rustc_hash::FxHashMap<u32, Vec<[f32; 4]>>>);
+type UnitMappedItemEntry = ((u64, u64), ifc_lite_geometry::SharedMappedItemCache);
 
 content_slots! {
     cached_entity_index: Arc<ColumnarEntityIndex>,
@@ -93,6 +94,7 @@ content_slots! {
 #[derive(Default)]
 pub(super) struct ContentState {
     slots: ContentSlots,
+    pub(super) cached_mapped_item_by_unit: Mutex<Vec<UnitMappedItemEntry>>,
     pub(super) cached_source_bytes: std::sync::Mutex<Option<std::sync::Arc<Vec<u8>>>>,
     pub(super) pending_geometry_finishes: std::sync::Mutex<
         Option<rustc_hash::FxHashMap<u32, ifc_lite_processing::style::SpecularMaterial>>,
@@ -116,6 +118,19 @@ impl ContentState {
     pub(super) fn clear_derived(&self) {
         self.production_model.invalidate_source();
         self.slots.clear();
+        self.cached_mapped_item_by_unit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn clear_mapped_item_caches(&self) {
+        super::content_lifetime::discard(&self.slots.cached_mapped_item);
+        self.cached_mapped_item_by_unit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 }
 

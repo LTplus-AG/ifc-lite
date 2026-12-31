@@ -10,8 +10,9 @@
  */
 
 import type { PropertySet } from '@ifc-lite/data';
-import { attached, liveJournal } from './detached-sets.js';
+import { attached, liveJournal, recordId } from './detached-sets.js';
 import { historyForEntity, historyForMemberBefore } from './indexed-mutation-history.js';
+import { withLaterSets } from './later-sets.js';
 import { readPropertyMutation, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { removedMemberIds } from './rename-member-visibility.js';
 import { setPropertyMutations } from './same-name-set-claims.js';
@@ -36,8 +37,9 @@ export function markDeleted(ctx: PropertyOverlayContext, { entityId, psetName, p
 export function keepDeletion(history: Mutation[], context: () => Overlay, member: Member, undone?: Mutation): void {
   const { entityId, psetName, propName } = member;
   if (psetName === undefined || propName === undefined) return;
-  const restore = () => {
-    const ctx = context();
+  const restore = (bySet = false) => {
+    const overlay = context(), ctx = withLaterSets(overlay, entityId, psetName);
+    if (bySet && ctx !== overlay) return; // The deletion of a set is not one of a set attached after it.
     if (!ctx.hasPropertyBase() || ctx.getBasePropertiesForEntity(entityId).some(set => !set.predefined && set.name === psetName && set.properties.some(prop => prop.name === propName))) {
       markDeleted(ctx, member, true);
     }
@@ -45,7 +47,7 @@ export function keepDeletion(history: Mutation[], context: () => Overlay, member
   for (const row of historyForMemberBefore(history, entityId, psetName, propName, undone)) {
     if (row.undone) continue;
     if (row.setOverlay?.after.kind === 'property') {
-      if (ownRows(row.setOverlay.after).some(([name, entry]) => name === propName && entry.operation === 'DELETE')) restore();
+      if (ownRows(row.setOverlay.after).some(([name, entry]) => name === propName && entry.operation === 'DELETE')) restore(true);
       return;
     }
     if ((row.type !== 'CREATE_PROPERTY' && row.type !== 'UPDATE_PROPERTY' && row.type !== 'DELETE_PROPERTY') || row.propName !== propName) continue;
@@ -61,7 +63,7 @@ const propertyOperations = new Set<Mutation['type']>([
 ]);
 
 /** The state of one element that `refuseBlindEdits` reads. */
-type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'newPsets' | 'detachedSets'> & {
+type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'deletedPsetRecords' | 'newPsets' | 'detachedSets'> & {
   blindPropertyEntities?: ReadonlySet<number>;
   mutationHistory?: Mutation[];
 };
@@ -150,9 +152,14 @@ export function refuseBlindEdits(
     if (renamedFrom === undefined || (lazy && !blindRename)) continue;
     // A blind set rename moved none of the file's other properties; later deletes/detaches cannot retroactively move them.
     const seen = blindRename ? undefined : new Set(rowsOf(renamedFrom).map(([member]) => member));
+    const bound = blindRename ? undefined : ctx.deletedPsetRecords?.get(entityId)?.get(renamedFrom);
     const ignored = blindDetached?.length ? new Set(blindDetached) : undefined;
     const sources = blindRename ? base.filter(set => !set.predefined && !(ignored && set.globalId && ignored.has(set.globalId))) : ordinary;
-    if (masked(renamedFrom) && sources.some(set => set.name === renamedFrom && set.properties.some(property => !seen?.has(property.name)))) {
+    if (masked(renamedFrom) && sources.some(set => {
+      if (set.name !== renamedFrom) return false;
+      const id = recordId(set);
+      return !(id !== undefined && bound?.has(id)) && set.properties.some(property => !seen?.has(property.name));
+    })) {
       refuseRename(`"${renamedFrom}"`, 'so the set\'s other properties were not renamed');
     }
     if (ordinaryNames.has(name) && !masked(name)) refuseRename(`"${renamedFrom}"`, `and the file has a set "${name}" too`);

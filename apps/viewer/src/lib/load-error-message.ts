@@ -17,7 +17,9 @@ import { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError } from '@ifc-lite/parser';
 import { resolve as translate } from '../i18n/registry.js';
 import { fileOpeningRefusal, fileOpeningText } from './file-opening-text.js';
 import { RefusalError, shownRefusal } from './refusal.js';
+import { ifcxIntakeReason } from './invalid-input-errors.js';
 
+import { isDamagedArchiveError } from './invalid-archive-errors.js';
 import { isStaleDeploymentError } from './stale-deployment.js';
 import {
   classifyLoadError,
@@ -59,9 +61,18 @@ export function formatLoadError(err: unknown, fileName?: string, context?: unkno
       return fileOpeningText('error.workerCrash', params);
     case 'geometry_stream_stalled':
       return fileOpeningText('error.stalled', params);
-    case 'invalid_input':
-      return translate('viewportLighting.container.loadErrorCard.invalidInput');
+    case 'invalid_input': {
+      const invalid = translate('viewportLighting.container.loadErrorCard.invalidInput');
+      const reason = ifcxIntakeReason(messageOf(err));
+      return reason ? `${invalid} IFCX: ${reason}.` : invalid;
+    }
     case 'invalid_archive':
+      if (isDamagedArchiveError(messageOf(err))) {
+        return (
+          `Couldn't open ${subject}: the .ifcZIP archive is damaged, so the model in it can't be trusted. ` +
+          `Copy or download the file again, or ask for a new export.`
+        );
+      }
       return (
         `Couldn't open ${subject} as an .ifcZIP archive. ` +
         `It must contain exactly one .ifc/.ifcxml model within the extraction size limit. ` +

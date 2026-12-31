@@ -43,13 +43,21 @@ export function modelFieldPatch(
  * Set `visible` on every loaded model in `modelIds` in one write. Ids that
  * are not loaded are ignored; when nothing would change, nothing is written
  * (so the `models` map identity — what memoised selectors key on — holds).
+ *
+ * When at least one model is loaded, `modelIds` is snapshotted once into a
+ * `Set` (matching `isolateModelsPatch`) rather than re-iterated per model, so
+ * arrays (including proxied arrays) and single-pass iterables are consumed at
+ * most once. When no models are loaded, `modelIds` is not iterated.
  */
 export function modelsVisibilityPatch(
   state: ModelsState,
   modelIds: Iterable<string>,
   visible: boolean,
 ): Partial<ModelsState> {
-  return applyVisibility(state, (id) => (targets(modelIds).has(id) ? visible : undefined));
+  if (state.models.size === 0) return {};
+  const ids = targets(modelIds);
+  if (ids.size === 0) return {};
+  return applyVisibility(state, (id) => (ids.has(id) ? visible : undefined));
 }
 
 /**

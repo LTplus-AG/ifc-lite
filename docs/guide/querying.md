@@ -38,11 +38,29 @@ flowchart TB
 
 ### Basic Queries
 
+Start with the bytes of an IFC file in an `ArrayBuffer` named `buffer`
+(see [Parsing](parsing.md)). This example counts the walls and prints up to
+five rows so you can check the model before applying any property filters.
+
 ```typescript
+import { IfcParser } from '@ifc-lite/parser';
 import { IfcQuery } from '@ifc-lite/query';
 
-const query = new IfcQuery(store); // store from parseColumnar()
+const store = await new IfcParser().parseColumnar(buffer);
+const query = new IfcQuery(store);
+const wallQuery = query.walls().limit(5);
+console.log('Total walls', await wallQuery.count());
+console.table(wallQuery.execute().map(w => ({
+  expressId: w.expressId, type: w.type, name: w.name,
+})));
+```
 
+`count()` counts all matches even when the page is smaller. The builder keeps
+its limit, so start a fresh chain with `query.walls()` for the full set.
+If the total is zero, sample the first 20 entity types with
+`query.all().limit(20).execute().map(e => e.type)` or try another class.
+
+```typescript
 // Get all walls
 const walls = query.walls().execute();
 
@@ -216,21 +234,29 @@ graph TD
 // Get all storeys (getter, returns EntityNode[])
 const storeys = query.storeys;
 
-// Get elements on a specific storey
-const groundFloor = query.storeys.find(s => s.name === 'Ground Floor');
-const groundFloorElements = groundFloor
-  ? query.onStorey(groundFloor.expressId).execute()
-  : [];
+// Different buildings can have storeys with the same name.
+console.table(storeys.map(s => ({ expressId: s.expressId, name: s.name })));
+const groundFloors = storeys.filter(s => s.name === 'Ground Floor');
+for (const floor of groundFloors) {
+  const elements = query.onStorey(floor.expressId).execute();
+  console.log(floor.expressId, elements.length);
+}
 
-// Get the direct elements of every storey (contains() is one hop, not recursive;
-// use traverse() or decomposes() to walk nested aggregation)
-const buildingElements = query.storeys.flatMap(storey => storey.contains());
+// Direct containment only. Each contains() call follows one hop.
+const buildingElements = storeys.flatMap(storey => storey.contains());
 
-// Navigate up the hierarchy
-const wall = query.entity(123);
-const storey = wall.containedIn(); // EntityNode | null
-const building = wall.building();  // walks up to the containing IfcBuilding
+// Navigate up from a wall that exists in this model.
+const firstWall = await query.walls().first();
+if (firstWall) {
+  const wall = query.entity(firstWall.expressId);
+  console.log(wall.containedIn()?.name, wall.building()?.name);
+}
 ```
+
+If the loop prints nothing, check the names in the table. To target one
+storey, pass its express ID to `query.onStorey()`. An empty `query.storeys`
+can also mean the spatial hierarchy is missing. Check `query.hierarchy`
+before calling `onStorey()`, which throws in that case.
 
 ### Spatial Relationships
 
@@ -503,7 +529,7 @@ const alsoExternalWalls = query
   .all()
   .whereProperty('Pset_WallCommon', 'IsExternal', '=', true)
   .execute()
-  .filter(e => e.type === 'IfcWall');
+  .filter(e => e.type === 'IfcWall' || e.type === 'IfcWallStandardCase');
 ```
 
 ## Captured populations

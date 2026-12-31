@@ -44,21 +44,36 @@ export function prepareCsrRows(n: number, keys: number[] | Uint32Array) {
   if (dense) return dense;
 
   const counts = new Map<number, number>();
+  let ordered = true;
+  let last = -1;
   for (let i = 0; i < n; i++) {
     const k = keys[i];
-    counts.set(k, (counts.get(k) ?? 0) + 1);
+    const count = counts.get(k);
+    // Map iteration follows first appearances. Later edges may revisit any row.
+    if (ordered && count === undefined) {
+      ordered = Number.isInteger(k) && k > last && k <= 0xffff_ffff;
+      last = k;
+    }
+    counts.set(k, (count ?? 0) + 1);
   }
 
-  // Reuse the count map, but publish its keys in the canonical ascending order.
-  const uniqueKeys = Array.from(counts.keys()).sort((a, b) => a - b);
-  const keyCounts = uniqueKeys.map((key) => counts.get(key)!);
-  counts.clear();
   const offsets = new Map<number, number>();
   let offset = 0;
-  for (let i = 0; i < uniqueKeys.length; i++) {
-    counts.set(uniqueKeys[i], keyCounts[i]);
-    offsets.set(uniqueKeys[i], offset);
-    offset += keyCounts[i];
+  if (ordered) {
+    counts.forEach((count, key) => {
+      offsets.set(key, offset);
+      offset += count;
+    });
+  } else {
+    // Preserve the existing numeric sort for out-of-order and non-u32 keys.
+    const uniqueKeys = Array.from(counts.keys()).sort((a, b) => a - b);
+    const keyCounts = uniqueKeys.map((key) => counts.get(key)!);
+    counts.clear();
+    for (let i = 0; i < uniqueKeys.length; i++) {
+      counts.set(uniqueKeys[i], keyCounts[i]);
+      offsets.set(uniqueKeys[i], offset);
+      offset += keyCounts[i];
+    }
   }
   return { counts, offsets, first: 0, cursors: undefined };
 }

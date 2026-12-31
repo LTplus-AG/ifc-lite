@@ -692,7 +692,8 @@ fn a_narrow_face_survives_a_square_cut_and_an_opening() {
             let raw = out.clone();
             crate::router::processing::scale_positions(&mut out, 1.0 / unit);
             assert!(is_watertight(&out), "1 m = {unit} units");
-            assert!(riser_area(&out) > 0.95 * RISE * 4.375, "{} m2", riser_area(&out));
+            let area = riser_area_at(&out, 0.5 * WIDTH);
+            assert!(area > 0.95 * RISE * 4.375, "{area} m2");
             (raw, signed_volume(&out))
         };
         let end = scaled(box_mesh([-1.0, -1.0, 4.375], [1.0, 1.0, 6.0]));
@@ -705,13 +706,114 @@ fn a_narrow_face_survives_a_square_cut_and_an_opening() {
     }
 }
 
-/// Area of the faces on the plane x = 62.5 mm of a mesh in metres.
-fn riser_area(mesh: &Mesh) -> f64 {
+/// #14657: cut the actual 100 × 50 mm section and the unaffected 125 mm
+/// control. Feeding the raw sloped end to the opening is part of the case.
+fn cut_stepped_bar_twice(width: f64, unit: f64) {
+    use crate::csg::GroupCut;
+    use crate::exact_topology::strict_closed_mesh;
+
+    const RISE: f64 = 460.0 / MICROMETRES;
+    const CM3_PER_M3: f64 = 1_000_000.0;
+    let half = width / 2.0;
+    let clipper = ClippingProcessor::with_unit_scale(1.0 / unit);
+    let cutter = |min: [f64; 3], max: [f64; 3], slope: f64| {
+        let at = |p: [f64; 3]| [p[0] * unit, p[1] * unit, (p[2] + slope * p[0]) * unit];
+        let tris: Vec<_> = box_mesh(min, max).into_iter().map(|t| t.map(at)).collect();
+        tris_to_mesh(&tris)
+    };
+    let bar = stepped_bar_of(width, RISE, 1, unit);
+    let end = cutter([-1.0, -1.0, 4.4], [1.0, 1.0, 6.0], 0.2);
+    let opening = cutter([0.06, -0.1, 1.0], [0.09, 0.2, 2.0], 0.0);
+    let cut = |host: &Mesh, tool: &Mesh, stage: &str, riser_length: f64| {
+        let GroupCut::Cut(result) = clipper.subtract_mesh(host, tool) else {
+            panic!("{stage} did not cut the {width} m bar, unit {unit}");
+        };
+        assert!(
+            strict_closed_mesh(&result),
+            "open after {stage}, width {width}, unit {unit}"
+        );
+        assert!(
+            strictly_paired_at(&result, MICROMETRES / unit),
+            "unpaired at 1 µm after {stage}, unit {unit}"
+        );
+        let mut physical = result.clone();
+        crate::router::processing::scale_positions(&mut physical, 1.0 / unit);
+        crate::router::voids::hygiene::clean_void_output(&mut physical);
+        physical.drop_degenerate_triangles_unless_closed();
+        assert!(
+            strict_closed_mesh(&physical),
+            "open after {stage} cleanup, width {width}, unit {unit}"
+        );
+        let area = riser_area_at(&physical, half);
+        assert!(
+            (area - RISE * riser_length).abs() < 0.05 * RISE * riser_length,
+            "riser after {stage}: {area} m², width {width}, unit {unit}"
+        );
+        let removed = (signed_volume(host) - signed_volume(&result)) / unit.powi(3);
+        (result, removed)
+    };
+    let kernel_cut = |host: &Mesh, tool: &Mesh| {
+        crate::kernel::budget::begin();
+        let (raw, changed, _) = crate::kernel::mesh_bridge::subtract_with_change(host, tool, true);
+        assert!(changed && !crate::kernel::budget::tripped());
+        raw
+    };
+
+    // Integrate the removed length 0.1 - 0.2*x across the section and its step.
+    let length = 4.4 + 0.2 * half;
+    let (shortened, trimmed) = cut(&bar, &end, "slope", length);
+    let integral = |x: f64| 0.1 * x - 0.1 * x * x;
+    let expected = half * integral(width) + RISE * integral(half);
+    // The first cut snaps the full bar to the kernel grid. Allow 5 cm³
+    // there and 1 cm³ for the opening through the already snapped bar.
+    assert!((trimmed - expected).abs() * CM3_PER_M3 < 5.0, "trimmed {trimmed} m³");
+    if width == 0.1 {
+        let raw = kernel_cut(&bar, &end);
+        assert!(
+            shortened.positions == raw.positions && shortened.indices == raw.indices,
+            "the opening must start from the raw sloped cut, unit {unit}"
+        );
+    }
+    // Only the wider control has its riser inside the one-metre opening.
+    let overlap = (half - 0.06).clamp(0.0, 0.03);
+    let remaining = if overlap > 0.0 { length - 1.0 } else { length };
+    let (opened, removed) = cut(&shortened, &opening, "opening", remaining);
+    let expected = 0.03 * half + overlap * RISE;
+    assert!((removed - expected).abs() * CM3_PER_M3 < 1.0, "opening {removed} m³");
+    if width == WIDTH {
+        // A well-paired merge should still save triangles on the wider section.
+        let raw = kernel_cut(&shortened, &opening);
+        assert!(
+            opened.triangle_count() < raw.triangle_count(),
+            "lost the clean merge, unit {unit}"
+        );
+    }
+}
+
+#[test]
+fn second_cut_after_a_raw_slope_in_metres_14657() {
+    cut_stepped_bar_twice(0.1, 1.0);
+}
+
+#[test]
+fn second_cut_after_a_raw_slope_in_millimetres_14657() {
+    cut_stepped_bar_twice(0.1, 1000.0);
+}
+
+#[test]
+fn wider_bar_keeps_its_cut_and_narrow_face_14657() {
+    for unit in [1.0, 1000.0] {
+        cut_stepped_bar_twice(WIDTH, unit);
+    }
+}
+
+/// Area of the narrow step on the plane x = half, in metres.
+fn riser_area_at(mesh: &Mesh, half: f64) -> f64 {
     let corner = |i: u32| Point3::from([0, 1, 2].map(|k| f64::from(mesh.positions[i as usize * 3 + k])));
     mesh.indices
         .chunks_exact(3)
         .map(|t| [corner(t[0]), corner(t[1]), corner(t[2])])
-        .filter(|t| t.iter().all(|p| (p.x - 0.5 * WIDTH).abs() < 1.0e-4))
+        .filter(|t| t.iter().all(|p| (p.x - half).abs() < 100.0 / MICROMETRES))
         .map(|t| 0.5 * (t[1] - t[0]).cross(&(t[2] - t[0])).norm())
         .sum()
 }

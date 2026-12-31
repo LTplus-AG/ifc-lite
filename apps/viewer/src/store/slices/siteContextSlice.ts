@@ -3,11 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Site context state: the request the user made ("Load site context"), how
- * each category of it is doing, and what every loaded site-context model
- * carries that the viewport and the metadata panel must show (attribution,
- * issues, the height assumption).
- *
+ * Site context state for the panel and viewport.
  * Two lifetimes live here on purpose. A REQUEST belongs to the fetch the user
  * started: it has an abort handle and per-category progress, and a new
  * request replaces it. A MODEL record belongs to a loaded site-context model,
@@ -27,10 +23,12 @@ import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient'
 import type { LayerRequest } from '@/lib/site-context/request-boxes';
 import type { OwnedStreetscapePlan, StreetscapeFailure } from '@/lib/site-context/streetscape-plan';
 import type { ContextVisualStyle } from '@/lib/site-context/context-lookdev';
+import type { SiteContextRadius } from '@/lib/site-context/site-context-radii';
 import { defineSliceTeardown } from '../teardown.js';
 
-export type SiteContextRadius = 100 | 200 | 300 | 500;
-export const SITE_CONTEXT_RADII: readonly SiteContextRadius[] = [100, 200, 300, 500];
+type ViewerContextProgress = SiteContextProgress | { stage: 'site-plan' };
+
+export { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/lib/site-context/site-context-radii';
 /** The categories the viewer can request. `buildings` arrives from the core when it is built; nothing here changes then. */
 export const SITE_CONTEXT_CATEGORIES: readonly SiteContextLayerKind[] = ['terrain', 'parcel', 'buildings'];
 
@@ -106,8 +104,9 @@ export interface WorldwideAnchor {
   request?: LayerRequest;
   /** The approximate worldwide source, rather than a measured one. */
   approximate: boolean;
-  /** Set when the planned source failed and this one was loaded instead. */
-  standsIn?: boolean;
+  /** Set when the planned source failed or left gaps and this one was loaded instead. */
+  standsIn?: true | 'whole-area';
+  hasGaps?: true; // Only some of the area's buildings: a whole-area source replaces this layer next time.
 }
 
 /** What a loaded site-context model must show wherever it is shown. */
@@ -124,10 +123,7 @@ export interface SiteContextModelInfo {
   origin: [number, number, number];
   /** Terrain only: the plan box `[minE, minN, maxE, maxN]` (EPSG:2056) the meshes' UVs span, for the aerial drape. */
   planBox?: [number, number, number, number];
-  /**
-   * Buildings only: the model's own building as found among the neighbours,
-   * hidden at load so the model stands in its place (model-local express ids).
-   */
+  /** Buildings only: the model's own building among the neighbours, hidden at load (model-local express ids). */
   hiddenSubject?: { expressIds: number[]; name: string; /** The source gives no name: `name` is its record id. */ unnamed?: boolean; method: string; overlap?: number };
   /** The anchor states no vertical datum, so its heights were taken as LN02 (owner's rule). */
   heightAssumed?: boolean;
@@ -141,17 +137,20 @@ export interface SiteContextModelInfo {
   legacySwiss?: boolean;
   /** Retire a live-derived layer when its project's declared location changes. */
   worldwideAnchor?: WorldwideAnchor;
-  /** Panel-loaded Swiss layers: the position and area they were fetched for (see site-context-fetch.ts). */
+  /** Host model a panel-fetched layer belongs to (absent for manually opened files). */
+  anchorModelId?: string;
+  /** Panel-loaded Swiss layers: the position and area they were fetched for. */
   fetchedArea?: string;
 }
 
-/** What the Swiss section offers to load, kept here for the same reason as `WorldwideContextChoice`. */
+/** What the Swiss section offers to load. */
 export interface SwissContextChoice {
   radius: SiteContextRadius;
   categories: readonly SiteContextLayerKind[];
   imagery: boolean;
+  sitePlan: boolean;
 }
-const SWISS_CHOICE: SwissContextChoice = { radius: 200, categories: ['terrain', 'parcel', 'buildings'], imagery: true };
+const SWISS_CHOICE: SwissContextChoice = { radius: 200, categories: ['terrain', 'parcel', 'buildings'], imagery: true, sitePlan: false };
 
 /**
  * Run state belongs to one run. `siteContextAbort` is the run's identity: a
@@ -167,7 +166,7 @@ export interface SiteContextSlice {
   swissContextChoice: SwissContextChoice;
   worldwideContextChoice: WorldwideContextChoice;
   siteContextCategories: Partial<Record<SiteContextLayerKind, SiteContextCategoryState>>;
-  siteContextProgress: SiteContextProgress | null;
+  siteContextProgress: ViewerContextProgress | null;
   siteContextAbort: AbortController | null;
   siteContextStats: SiteContextRunStats | null;
   /** Request-level failures (coverage, network) that belong to no category. */
@@ -183,7 +182,7 @@ export interface SiteContextSlice {
   beginSiteContextRequest: (request: SiteContextRequest, abort: AbortController) => void;
   /** True while `run` is the current run: every write below from a run is ignored otherwise. */
   isSiteContextRunCurrent: (run: AbortController) => boolean;
-  setSiteContextProgress: (run: AbortController, progress: SiteContextProgress | null) => void;
+  setSiteContextProgress: (run: AbortController, progress: ViewerContextProgress | null) => void;
   setSiteContextCategory: (run: AbortController, kind: SiteContextLayerKind, patch: Partial<SiteContextCategoryState>) => void;
   /** The run ended (normally or not): categories still `fetching` become `error` with `reason`. */
   finishSiteContextRequest: (run: AbortController, stats: SiteContextRunStats | null, reason?: string) => void;

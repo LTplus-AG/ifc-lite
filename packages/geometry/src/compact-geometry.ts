@@ -135,17 +135,29 @@ export function compactBounds(ref: CompactRef): Float64Array {
   return ref.payload.bounds.subarray(ref.row * 6, ref.row * 6 + 6);
 }
 
-/** Every array of a payload. One compact mesh keeps the whole payload of its batch alive, not only its own rows. */
-function payloadArrays(p: CompactPayload): ArrayBufferView[] {
-  const arrays: ArrayBufferView[] = [p.records, p.indices, p.table, p.windows, p.bounds, p.cells];
-  if (p.lodNormals) arrays.push(p.lodNormals);
-  if (p.anchors) arrays.push(p.anchors);
-  return arrays;
+/** Every array of a payload. Single source of truth for byte accounting, transfer lists, and memory censuses. */
+function forEachPayloadArray(p: CompactPayload, visit: (array: ArrayBufferView) => void): void {
+  visit(p.records);
+  visit(p.indices);
+  visit(p.table);
+  visit(p.windows);
+  visit(p.bounds);
+  visit(p.cells);
+  if (p.lodNormals) visit(p.lodNormals);
+  if (p.anchors) visit(p.anchors);
 }
 
-/** The payload's buffers, for a transfer list (each wasm getter returned a standalone copy). */
-export function compactPayloadTransfers(p: CompactPayload): ArrayBuffer[] {
-  return payloadArrays(p).map((a) => a.buffer as ArrayBuffer);
+/** Append a payload's standalone backing buffers to `out` without allocating an intermediate array. */
+export function pushCompactPayloadTransfers(p: CompactPayload, out: ArrayBuffer[]): ArrayBuffer[] {
+  forEachPayloadArray(p, (a) => { out.push(a.buffer as ArrayBuffer); });
+  return out;
+}
+
+/** Total backing bytes retained by `p`, using the same field list as transfers and censuses. */
+export function compactPayloadByteLength(p: CompactPayload): number {
+  let bytes = 0;
+  forEachPayloadArray(p, (a) => { bytes += a.buffer.byteLength; });
+  return bytes;
 }
 
 /**
@@ -153,7 +165,7 @@ export function compactPayloadTransfers(p: CompactPayload): ArrayBuffer[] {
  * per-row tables. The one walk both censuses use (the renderer's and the viewer's), so neither undercounts.
  */
 export function visitCompactPayload(p: CompactPayload, visit: (array: ArrayBufferView, kind: 'indices' | 'other') => void): void {
-  for (const array of payloadArrays(p)) visit(array, array === p.indices ? 'indices' : 'other');
+  forEachPayloadArray(p, (array) => visit(array, array === p.indices ? 'indices' : 'other'));
 }
 
 /**

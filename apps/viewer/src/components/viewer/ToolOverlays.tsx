@@ -33,8 +33,12 @@ import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { HudHint, HudItem } from '../viewport-ui/hud';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { isSnapPicking } from '@/lib/snap/corner-assist';
 import { TOOL_HUD, isToolId } from '@/lib/viewport-ui/tool-hud-registry';
-import { SnapCornerMarkers } from './tools/SnapCornerMarkers';
+
+const SnapCornerMarkers = lazyChunk(() =>
+  import('./tools/SnapCornerMarkers').then((m) => ({ default: m.SnapCornerMarkers })),
+);
 
 const WorkplaneScene = lazyChunk(() =>
   import('./model/WorkplaneScene').then((m) => ({ default: m.WorkplaneScene })),
@@ -61,13 +65,14 @@ export function ToolOverlays(): ReactNode {
   const activeTool = useViewerStore((s) => s.activeTool);
   const repositionOpen = useViewerStore((s) => s.repositionOpen);
   const modelWorkspace = useViewerStore((s) => s.workspaceMode === 'model');
+  const snapPicking = useViewerStore((s) => s.snapEnabled && isSnapPicking(s));
   useEffect(() => {
     if (repositionOpen && activeTool !== 'select') useViewerStore.getState().closeReposition();
   }, [repositionOpen, activeTool]);
   if (repositionOpen && activeTool === 'select') return (
     <>
       <Suspense fallback={<RepositionLoading />}><RepositionRuntimeHost /></Suspense>
-      <SnapCornerMarkers />
+      {snapPicking && <Suspense fallback={null}><SnapCornerMarkers /></Suspense>}
     </>
   );
 
@@ -86,7 +91,7 @@ export function ToolOverlays(): ReactNode {
           <Suspense fallback={null}><entry.Bar /></Suspense>
         </HudItem>
       )}
-      <SnapCornerMarkers />
+      {snapPicking && <Suspense fallback={null}><SnapCornerMarkers /></Suspense>}
       {entry?.Scene && <Suspense fallback={null}><entry.Scene /></Suspense>}
       {entry?.hint && <ToolHint hint={entry.hint} />}
     </>

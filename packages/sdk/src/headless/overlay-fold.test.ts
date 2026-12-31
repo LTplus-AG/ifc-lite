@@ -122,6 +122,24 @@ describe('foldedTypeCounts', () => {
   });
 });
 
+it('gives the PredefinedType that the saved file has after a class change (#15380)', () => {
+  const store = fakeStore({ IFCWALL: [1, 2] });
+  const view = new MutablePropertyView(null, 'm');
+  view.setExpressIdWatermark(2);
+  view.setEntityType(1, 'IfcRoof', 'Mansard', 'IfcWall');
+  // A column has no PARAPET, so the file has its own value and not the edit.
+  view.setAttribute(2, 'PredefinedType', 'PARAPET');
+  view.setEntityType(2, 'IfcColumn', null, 'IfcWall');
+  const created = view.createEntity('IfcWall', ['g', null, 'Wall', null, null, null, null, null, null]).expressId;
+  view.setEntityType(created, 'IfcRoof', 'Mansard');
+  const overlay = overlayFromView(view, store);
+  expect(overlay?.attributes(1).get('PredefinedType')).toBe('USERDEFINED');
+  expect(overlay?.attributes(1).get('ObjectType')).toBe('Mansard');
+  expect(overlay?.attributes(2).has('PredefinedType')).toBe(false);
+  const attributes = overlay?.createdAll[0]?.attributes;
+  expect([attributes?.[4], attributes?.[8]]).toEqual(['Mansard', '.USERDEFINED.']);
+});
+
 describe('foldedEntityCount', () => {
   it('returns the store count unchanged when there is no overlay', () => {
     const store = fakeStore({ IFCWALL: [1, 2, 3] }, 3);

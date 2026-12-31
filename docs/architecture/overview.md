@@ -193,7 +193,7 @@ Combine the best of different data structures:
 
 ## Package Architecture
 
-The monorepo contains over 70 TypeScript packages under `packages/` and 19 Rust workspace members (18 crates under `rust/` plus `apps/server`; `rust/python` and `rust/csg-thread-bench` sit outside the workspace), plus multiple application targets. The diagram below highlights a selected subset.
+The monorepo contains over 70 TypeScript packages under `packages/` and 26 Rust workspace members (25 crates under `rust/` plus `apps/server`; `rust/python` and `rust/csg-thread-bench` sit outside the workspace), plus multiple application targets. The diagram below highlights a selected subset.
 
 ```mermaid
 graph TB
@@ -267,10 +267,12 @@ flowchart TB
 
     subgraph Server["Rust Server (Axum)"]
         Router["API Router"]
-        Parser["IFC Parser"]
-        GeoProc["Geometry Processor"]
-        DataModel["Data Model Extractor"]
-        Serializer["Parquet Serializer"]
+        subgraph Worker["Parse Worker (child process)"]
+            Parser["IFC Parser"]
+            GeoProc["Geometry Processor"]
+            DataModel["Data Model Extractor"]
+            Serializer["Parquet Serializer"]
+        end
     end
 
     subgraph Cache["Cache Layer"]
@@ -294,6 +296,11 @@ flowchart TB
     style Cache fill:#f59e0b,stroke:#7c2d12,color:#fff
 ```
 
+The server parses each upload in a worker: the same server binary started
+with `--parse-worker`, under a memory limit, returning its results to the server
+as frames (`apps/server/src/parse_worker/`). A worker that passes its limit
+fails that request (`413`), and the server keeps serving.
+
 ### Server Cache Strategy
 
 ```mermaid
@@ -304,19 +311,24 @@ sequenceDiagram
 
     Client->>Client: Compute SHA-256 hash
     Client->>Server: GET /api/v1/cache/check/{hash}
+    Server->>Cache: Lookup
 
     alt Cache Hit
-        Server->>Cache: Lookup
+        Server-->>Client: 200, empty body
+        Client->>Server: GET /api/v1/cache/geometry/{hash}
         Cache-->>Server: Parquet data
-        Server-->>Client: 200 (skip upload!)
+        Server-->>Client: Parquet response (no upload)
     else Cache Miss
         Server-->>Client: 404
-        Client->>Server: POST /api/v1/parse (or /api/v1/parse/stream)
-        Server->>Server: Parse (parallel)
+        Client->>Server: POST /api/v1/parse/parquet
+        Server->>Server: Parse in worker process
         Server->>Cache: Store
         Server-->>Client: Parquet response
     end
 ```
+
+This is the `parseParquet` path of `@ifc-lite/server-client`, which also uploads
+when the geometry fetch after a hit returns `404`.
 
 ## Data Flow
 
@@ -477,8 +489,8 @@ graph TB
         ID["ID Buffer (Picking)"]
     end
 
-    Wasm -->|"Zero-copy view"| JS
-    Wasm -->|"Direct upload"| GPU
+    Wasm -->|"Copy into TypedArrays"| JS
+    JS -->|"queue.writeBuffer"| GPU
 ```
 
 ### Memory Efficiency
@@ -524,25 +536,25 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph Axum["Axum Runtime"]
+    subgraph Server["Server Process (Axum on Tokio)"]
         Router["Async Router"]
         Handlers["Request Handlers"]
-    end
-
-    subgraph Rayon["Rayon Thread Pool"]
-        Parser1["Parser Thread 1"]
-        Parser2["Parser Thread 2"]
-        ParserN["Parser Thread N"]
-    end
-
-    subgraph Tokio["Tokio Runtime"]
         Cache["Cache I/O"]
-        Response["Response Stream"]
+        Response["Response"]
+    end
+
+    subgraph Worker["Parse Worker Process"]
+        subgraph Rayon["Rayon Thread Pool"]
+            Thread1["Geometry Thread 1"]
+            ThreadN["Geometry Thread N"]
+        end
     end
 
     Router --> Handlers
-    Handlers -->|"spawn_blocking"| Rayon
-    Handlers --> Tokio
+    Handlers -->|"job + upload"| Worker
+    Worker -->|"result frames"| Handlers
+    Handlers --> Cache
+    Handlers --> Response
 ```
 
 ## IFC5 (IFCX) Architecture

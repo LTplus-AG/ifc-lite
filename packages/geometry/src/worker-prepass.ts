@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { postWorkerMessage } from './worker-post.js';
+import { collectTransferableBuffers, postWorkerMessage } from './worker-post.js';
 import { publishPrepassFingerprint, runPrepassWithFingerprint } from './prepass-source-fingerprint.js';
 import { canReuseWorkerSource, type BytePrepassApi, type SourcePrepassApi, type FinalizeStyleArgs } from './worker-prepass-source.js';
 import { largeFilePrepassError } from './huge-file-error.js';
@@ -185,20 +185,22 @@ export class WorkerPrepass {
     }
   }
 
-  finalize(ifcApi: IfcAPI, m: Extract<GeometryWorkerRequest, { type: 'finalize-styles' }>): void {
-    const finalizeApi: BytePrepassApi = ifcApi;
+  finalize(
+    ifcApi: Pick<BytePrepassApi, 'finalizePrepassStyles' | 'setPrepassGeometryFinishes'>
+      & Pick<SourcePrepassApi, 'finalizePrepassStylesFromSource'>,
+    m: Extract<GeometryWorkerRequest, { type: 'finalize-styles' }>,
+  ): void {
     // #5582: finalize has no finishes argument and consumes this stash, so
     // it is installed before each attempt (the SAB retry below too).
-    const stashFinishes = () => m.geomFinishes && finalizeApi.setPrepassGeometryFinishes?.(m.geomIds, m.geomFinishes);
+    const stashFinishes = () => m.geomFinishes && ifcApi.setPrepassGeometryFinishes?.(m.geomIds, m.geomFinishes);
     const args: FinalizeStyleArgs = [
       m.orphanIds, m.orphanColors, m.geomIds, m.geomColors,
       m.colourMapSpans, m.materialDefSpans, m.relMaterialSpans,
       m.voidSpans, m.fillsSpans, m.aggregateSpans, m.planeAngleToRadians, m.definesByTypeSpans,
     ];
-    const sourceApi: SourcePrepassApi = ifcApi;
-    const callFinalize = (bytes: Uint8Array) => this.applied && canReuseWorkerSource(this.sessionId, m.sourceSessionId) && sourceApi.finalizePrepassStylesFromSource
-      ? sourceApi.finalizePrepassStylesFromSource(...args)
-      : finalizeApi.finalizePrepassStyles(bytes, ...args);
+    const callFinalize = (bytes: Uint8Array) => this.applied && canReuseWorkerSource(this.sessionId, m.sourceSessionId) && ifcApi.finalizePrepassStylesFromSource
+      ? ifcApi.finalizePrepassStylesFromSource(...args)
+      : ifcApi.finalizePrepassStyles(bytes, ...args);
     stashFinishes();
     let payload;
     try {
@@ -208,9 +210,10 @@ export class WorkerPrepass {
       // SAB-view rejection fallback (see scan-shard above).
       this.retry('finalize-prepass-styles', err);
       stashFinishes();
-      payload = finalizeApi.finalizePrepassStyles(materialiseSharedBytes(m.sharedBuffer), ...args);
+      payload = ifcApi.finalizePrepassStyles(materialiseSharedBytes(m.sharedBuffer), ...args);
     }
-    postWorkerMessage({ type: 'styles-final', payload });
+    const transfers = collectTransferableBuffers(payload);
+    postWorkerMessage({ type: 'styles-final', payload }, transfers.length > 0 ? transfers : undefined);
   }
 
   async sparse(ifcApi: IfcAPI, m: Extract<GeometryWorkerRequest, { type: 'prepass-streaming-sparse' }>): Promise<void> {

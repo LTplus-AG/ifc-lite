@@ -16,7 +16,8 @@ The [TypeScript reference](../api/typescript.md) lists the modular packages. [Ru
 
 ## First useful result
 
-Install the SDK and a TypeScript script runner:
+Use a [supported Node.js version](../contributing/setup.md#required-tools).
+In a separate project directory, install the SDK and a TypeScript script runner.
 
 ```bash
 npm install @ifc-lite/sdk
@@ -42,6 +43,15 @@ try {
   model.close();
 }
 ```
+
+The script prints a JSON array. A model without `IfcDoor` records produces
+`[]`. Try the checkout's `apps/viewer/public/samples/hello-wall.ifc` for
+that case or the [reference model](#reference-model-and-runnable-recipes)
+for five doors. Pass the full path if your script is outside the checkout.
+
+For the edit example below, save a model with at least one `IfcBuildingStorey`
+as `model.ifc` in your working directory. The example takes the first storey
+as the new wall's parent.
 
 Edits made through `model.bim.store` get fresh random GlobalIds. To make an edit session reproducible, pass a seeded `[0, 1)` source as `backend.guidRandom`: every GlobalId the session authors, including the property sets `bim.export.ifc()` writes, then comes from it, so the same model, edits and seed export the same `DATA` section. The header carries a timestamp, so compare from `DATA;` on. Every call that writes GlobalIds draws from the one source, an `export.ifc()` included, so the guarantee holds for the same sequence of calls: an extra export or check in between moves the GlobalIds that follow it.
 
@@ -70,13 +80,23 @@ npx @ifc-lite/cli query model.ifc --type IfcDoor --props --json
 
 ## Reference model and runnable recipes
 
-The independently authored ArchiCAD FZK reference model has five doors. From a source checkout, fetch it through the manifest-backed, hash-verified fixture command and build the examples:
+The independently authored ArchiCAD FZK reference model has five doors.
+From the repository root, fetch the model, verify its hash and run the
+extraction recipe. If you also want geometry without Rust, run
+`pnpm build:wasm:fetch` after installation and before the filtered build.
 
 ```bash
 pnpm install
-node scripts/fixtures/fetch-fixtures.mjs ara3d/AC20-FZK-Haus.ifc
+pnpm fixtures ara3d/AC20-FZK-Haus.ifc
+pnpm fixtures:check ara3d/AC20-FZK-Haus.ifc
 pnpm exec turbo build --filter=ifc-lite-headless-workflows --concurrency=2
+node examples/headless-workflows/dist/extract.mjs tests/models/ara3d/AC20-FZK-Haus.ifc
 ```
+
+Expect a JSON object with `schema` set to `IFC4` and five entries in
+`doors`. If verification fails, repeat the fixture fetch. If Node cannot
+find `dist/extract.mjs`, confirm you ran the filtered build from the root.
+Data extraction does not initialize geometry.
 
 The [complete recipe files](https://github.com/LTplus-AG/ifc-lite/tree/main/examples/headless-workflows) share one helper that opens the model, requires known complete record coverage, and closes it on success or error.
 
@@ -88,11 +108,16 @@ The [complete recipe files](https://github.com/LTplus-AG/ifc-lite/tree/main/exam
 | Extract geometry | `node examples/headless-workflows/dist/geometry.mjs tests/models/ara3d/AC20-FZK-Haus.ifc /tmp/model.glb` | A GLB assembled from the processor's meshes |
 | Run a service | `node examples/headless-workflows/dist/server.mjs` | `POST /doors`, bounded workers and request cancellation |
 
+Use a new, writable output path for each export. The edit recipe writes
+the IFC file, reopens it and checks the same door by `GlobalId`. Look for
+`"Checked":true` in its JSON output. A different input needs a door with
+a `GlobalId` for this step.
+
 The same folder also holds an experimental InfluxDB 2 telemetry mapping recipe (`dist/influx.mjs`, with a `--demo` mode that needs no database); see its [README](https://github.com/LTplus-AG/ifc-lite/tree/main/examples/headless-workflows#influxdb-2--ifc-mapping-spike-8090).
 
 The IDS recipe exits 1 for a failed specification and 2 when no entities were evaluated. It retains the native report rather than turning an empty evaluation into a success summary. Use your own IDS document to test different requirements.
 
-Geometry needs the runtime artifact. In a source checkout without Rust, run `pnpm build:wasm:fetch`; a published consumer gets the WASM package through npm. The processor recipe uses the canonical export path and always disposes the processor. To feed meshes directly into another engine, preserve per-mesh origins and the returned coordinate frame; follow the [geometry guide](geometry.md) and the [Three.js integration](../tutorials/threejs-integration.md).
+Published consumers get the WASM package through npm. The processor recipe uses the canonical export path and always disposes the processor. To feed meshes directly into another engine, preserve per-mesh origins and the returned coordinate frame; follow the [geometry guide](geometry.md) and the [Three.js integration](../tutorials/threejs-integration.md).
 
 The geometry recipe first parses data to require complete record coverage, closes that session, then initializes the geometry processor. This adds a data-parse pass before mesh processing. Its JSON result includes the scan report; complete record coverage does not imply complete geometry coverage.
 
@@ -100,13 +125,27 @@ The geometry recipe first parses data to require complete record coverage, close
 
 The service recipe accepts IFC bytes at `POST /doors` and runs each query in an owned Node worker. Disconnect and timeout terminate that worker, including synchronous parsing work. It limits uploads to 16 MiB, concurrent requests to two, and each operation to 30 seconds. These are explicit example budgets; the [Rust server](server.md) provides the native processing deployment path.
 
+Start the service in one terminal and leave it running.
+
 ```bash
 node examples/headless-workflows/dist/server.mjs
-curl -f -H 'Content-Type: application/octet-stream' --data-binary @tests/models/ara3d/AC20-FZK-Haus.ifc http://127.0.0.1:3001/doors
-curl -f http://127.0.0.1:3001/health
 ```
 
-`/health` exposes active request/worker counts. The worker input is an exact transferred allocation, so a pooled Node Buffer cannot expose unrelated bytes. Results and parse refusals are JSON; interrupted requests release their worker before the concurrency slot is reused.
+In a second terminal at the repository root, use the address printed by the
+server. The default is shown below. If the port is busy, set `PORT` to a free
+port before starting the service.
+
+```bash
+curl -i -sS -H 'Content-Type: application/octet-stream' --data-binary @tests/models/ara3d/AC20-FZK-Haus.ifc http://127.0.0.1:3001/doors
+curl -i -sS http://127.0.0.1:3001/health
+```
+
+Expect `"ok":true` and five doors. After the request finishes, an idle server
+returns `{"activeRequests":0,"activeWorkers":0}` from `/health`. A 400 response
+includes a code and message for a refused query. For 413, use a smaller file.
+For 503, wait for an active request to finish. Stop the server with Ctrl+C.
+
+The worker input is an exact transferred allocation, so a pooled Node Buffer cannot expose unrelated bytes. Results and parse refusals are JSON; interrupted requests release their worker before the concurrency slot is reused.
 
 ## Integration contracts to keep explicit
 

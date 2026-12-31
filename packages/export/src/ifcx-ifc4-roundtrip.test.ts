@@ -14,6 +14,27 @@ import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 
 const TRI = { points: [[0, 0, 0], [4.125, 0, 0], [4.125, 0, 3], [0, 0, 3]], faceVertexIndices: [0, 1, 2, 0, 2, 3] };
 
+describe('exportIfcxToStep and the limits of ifcx-param', () => {
+  const twice = (row: string) => '{"header":{"ifcxVersion":"ifcx_alpha"},"data":['
+    + `{"path":"b","path":"a","attributes":{"bsi::ifc::class":{"code":"IfcProject"},"${row}":"A"}}]}`;
+  const inputs = (text: string) => [text, `\ufeff${text}`, new TextEncoder().encode(text)];
+
+  it('apply to a file with its data', () => {
+    for (const row of ['ifcxparam::row', '\\u0069fcxparam::row']) {
+      for (const input of inputs(twice(row))) expect(() => exportIfcxToStep(input)).toThrow(/^Invalid IFCX input: .*\(duplicateMember\)$/);
+    }
+  });
+
+  it('rejects a raw byte order mark before checking duplicate members (ifcx-param#34)', () => {
+    const bytes = new TextEncoder().encode(`\ufeff${twice('ifcxparam::row')}`);
+    expect(() => exportIfcxToStep(bytes)).toThrow(/\(fileEncoding\)$/);
+  });
+
+  it('leave another file as it was', () => {
+    for (const input of inputs(twice('acme::row'))) expect(exportIfcxToStep(input).stats.entityCount).toBeGreaterThan(0);
+  });
+});
+
 async function parseStep(bytes: Uint8Array) {
   return new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { disableWorkerScan: true });
 }

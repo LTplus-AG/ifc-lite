@@ -37,6 +37,8 @@ export interface EngineReports extends CheckReports {
   types: CheckResult;
   /** The summary row of `ifc-certify`, to compare with the rows below it. A WR11 refusal is no violation in it. */
   summary?: number[];
+  /** `ifc-certify` exits with 1 although its summary counts no violation: a malformed string, which a full report does not name. */
+  unnamedViolation?: boolean;
 }
 
 /** `4` for IFC4, `3` for IFC4X3: the programs carry compiled tables for these two. */
@@ -52,13 +54,15 @@ const SUMMARY_FIELDS = 14;
 const SHAPES_FIELD = 8;
 const SHAPE_VIOLATIONS_FIELD = 9;
 const PROJECT_FIELD = 10;
+/** Violations in the summary: fields, abstract entities, attribute counts, INVERSE, UNIQUE, WR11, projects, placements. */
+const VIOLATION_FIELDS = [1, 2, 3, 5, 7, SHAPE_VIOLATIONS_FIELD, PROJECT_FIELD, 13];
 type ReportName = 'ledger' | 'shapes' | 'relations' | 'placements';
 const ROWS: Record<string, ReportName | undefined> = {
   R: 'ledger', I: 'relations', U: 'relations', N: 'relations', W: 'shapes', P: 'placements', Q: 'placements', E: 'placements',
 };
 
 /** Sorts the rows of a full `ifc-certify` report into the reports of the single-check programs. */
-function splitCertificate({ stdout }: ProgramResult): CheckReports & { summary: number[] } {
+function splitCertificate({ status, stdout }: ProgramResult): CheckReports & { summary: number[]; unnamedViolation: boolean } {
   const bad = (line: string): never => { throw new RattleExecutionError(`ifc-certify wrote an unexpected line: ${line.slice(0, 80)}`); };
   const parts: Record<ReportName, Buffer[]> = { ledger: [], shapes: [], relations: [], placements: [] };
   let summary: number[] | undefined;
@@ -86,6 +90,7 @@ function splitCertificate({ stdout }: ProgramResult): CheckReports & { summary: 
     start = end;
   }
   if (!summary) return bad('(no summary)');
+  const unnamedViolation = status === 1 && VIOLATION_FIELDS.every(field => summary![field] === 0);
   if (wr11Refused) {
     // The summary counts a refusal as one failure among no shapes, and no verdict may stand beside it.
     if (parts.shapes.length > 0 || summary[SHAPES_FIELD] !== 0 || summary[SHAPE_VIOLATIONS_FIELD] !== 1) bad(WR11_REFUSAL);
@@ -93,7 +98,7 @@ function splitCertificate({ stdout }: ProgramResult): CheckReports & { summary: 
   }
   const report = (name: ReportName): ProgramResult => ({ status: 0, stdout: Buffer.concat(parts[name]) });
   return {
-    summary, ledger: report('ledger'), relations: report('relations'), placements: report('placements'),
+    summary, unnamedViolation, ledger: report('ledger'), relations: report('relations'), placements: report('placements'),
     // Status 1 is how ifc-bind refuses the same file.
     shapes: wr11Refused ? { status: 1, stdout: Buffer.alloc(0) } : report('shapes'),
     project: { status: summary[PROJECT_FIELD], stdout: Buffer.alloc(0) },

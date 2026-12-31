@@ -48,10 +48,11 @@ import { referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
 import { entityForPath, pathForEntity, pathForGuid, unregisterEntityPath } from '@/lib/collab/entity-paths.js';
 import { ensureSourceRoomEntities, initialRoomAttributes, setSharedPositionalAttribute } from './store-adapter-collab.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
-import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { collectRoomTreeMoves, mirrorTreeMoves, type RoomTreeEdgeMove } from '@/lib/collab/room-tree-moves.js';
 import { treeBefore } from '@/lib/collab/tree-relations.js';
 import { mutationDenialMessage, mutationPermission } from '../../store/mutation-permission.js';
 import { recordResolvedModellingCommit, removeProductWithHistory } from '@/store/slices/mutation-modelling-records';
+import { rememberTreeMoves } from '@/store/slices/mutation-room-history.js';
 import { mirrorNewRoofDefinition } from '@/store/slices/mutation-roof';
 import { toast } from '@/components/ui/toast';
 import { trackImplicitWallJoins } from './store-adapter-wall-autojoin.js';
@@ -294,10 +295,11 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
         : removeProductWithHistory({ ...store, setState }, { modelId: normalizedModelId, editor, dataStore, view: editor.getMutationView() }, ref.expressId);
       if (removed && roomEntityReady) {
         if (base) {
+          let treeMoves: RoomTreeEdgeMove[] = [];
           const publish = () => {
             let takeBack = () => {}, triedRemove = false;
             try {
-              if (tree) takeBack = mirrorTreeMoves(store.getState(), normalizedModelId, dataStore, view!, tree);
+              if (tree) ({ result: takeBack, moves: treeMoves } = collectRoomTreeMoves(() => mirrorTreeMoves(store.getState(), normalizedModelId, dataStore, view!, tree)));
               triedRemove = true;
               store.getState().mirrorEntityRemove(ref.modelId, ref.expressId);
             } catch (error) {
@@ -311,6 +313,8 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
           };
           try { inRoom(shared, publish); }
           catch (error) { prepared!.rollback(); throw error; }
+          const deletion = view!.getMutations().at(-1), session = store.getState().collabSession;
+          if (deletion && session && treeMoves.length > 0) rememberTreeMoves([deletion], session, treeMoves);
         } else {
           store.getState().mirrorEntityRemove(ref.modelId, ref.expressId);
         }

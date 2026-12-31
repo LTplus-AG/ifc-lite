@@ -29,10 +29,11 @@ type ViewerWindow = typeof globalThis & {
   __ifc_lite_viewer_store__?: { getState(): {
     loading: boolean; geometryStreamingActive: boolean; error: string | null; models: Map<string, Model>;
     typeVisibility: { ifcGrid: boolean };
+    toggleTypeVisibility(type: 'ifcGrid'): void;
     cameraCallbacks: { fitAll?(): void; isCameraTweening?(): boolean };
   } };
   __ifc_lite_scene_owner__?: (globalId: number) => { corners: number[]; screen: { x: number; y: number } | null };
-  __ifc_lite_annotation_line_vertices__?: () => number;
+  __ifc_lite_grid_line_vertices__?: () => number;
   __gridLines?: Record<number, number[]>;
 };
 
@@ -125,8 +126,19 @@ function drawsWhole(title: string, place: MixedUnitCase, counts: readonly [numbe
       }, { message: `grid axis #${id} is at wall #${from.id}`, timeout: LOAD_TIMEOUT_MS }).toBeLessThan(MILLIMETRE);
     }
     expect(await page.evaluate(() => (globalThis as ViewerWindow).__ifc_lite_viewer_store__!.getState().typeVisibility.ifcGrid)).toBe(true);
-    await expect.poll(() => page.evaluate(() => (globalThis as ViewerWindow).__ifc_lite_annotation_line_vertices__?.() ?? 0),
-      { message: 'grid lines are on the 3D view' }).toBeGreaterThan(0);
+    // Each axis is one line of two points. The count follows the view: a hidden grid leaves nothing to count.
+    const gridLineVertices = () => page.evaluate(() => (globalThis as ViewerWindow).__ifc_lite_grid_line_vertices__?.() ?? 0);
+    const toggleGrid = () => page.evaluate(() => (globalThis as ViewerWindow).__ifc_lite_viewer_store__!.getState().toggleTypeVisibility('ifcGrid'));
+    const uploaded = model.axes.length * 2, seen: number[] = [];
+    await expect.poll(gridLineVertices, { message: 'grid lines are on the 3D view' }).toBe(uploaded);
+    seen.push(await gridLineVertices());
+    await toggleGrid();
+    await expect.poll(gridLineVertices, { message: 'a hidden grid leaves the 3D view' }).toBe(0);
+    seen.push(await gridLineVertices());
+    await toggleGrid();
+    await expect.poll(gridLineVertices, { message: 'the grid is back on the 3D view' }).toBe(uploaded);
+    seen.push(await gridLineVertices());
+    testInfo.annotations.push({ type: 'grid-line-vertices', description: `shown ${seen[0]}, hidden ${seen[1]}, shown again ${seen[2]}` });
 
     // `Fit all` brings the whole model into view, and it is really drawn there.
     await page.evaluate(() => (globalThis as ViewerWindow).__ifc_lite_viewer_store__!.getState().cameraCallbacks.fitAll?.());

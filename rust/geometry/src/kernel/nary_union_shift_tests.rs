@@ -40,7 +40,7 @@ fn usable(y: f64, steps: f64) -> bool {
     let [a, b] = pair(y, steps);
     let [ab, ba] = [[&a, &b], [&b, &a]].map(|order| {
         let union = union_many_unshifted(&order);
-        assert!(union.as_ref().is_none_or(|m| survives_consolidation_closed(m)), "a usable union is closed");
+        assert!(union.as_ref().is_none_or(survives_consolidation_closed), "a usable union is closed");
         // The other callers keep the union, however far a corner moved.
         assert!(survives_consolidation_closed(&union_many(&order)));
         union.is_some()

@@ -6,6 +6,7 @@
 //! Keep both recursive paths together so the reference walk check sees them.
 
 use super::{axis2_placement_location_and_x_axis_3d, ProfileProcessor, MAX_CURVE_DEPTH};
+use crate::placement::note_substitution;
 use crate::{math::tol, Error, Point2, Point3, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
@@ -319,7 +320,10 @@ impl ProfileProcessor {
 
         let sense = curve
             .logical_at(slot::IfcTrimmedCurve::SENSE_AGREEMENT)
-            .unwrap_or(true);
+            .unwrap_or_else(|| {
+                note_substitution();
+                true
+            });
 
         match basis_curve.ifc_type {
             IfcType::IfcCircle | IfcType::IfcEllipse => {

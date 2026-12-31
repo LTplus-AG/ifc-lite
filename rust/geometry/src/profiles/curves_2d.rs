@@ -5,6 +5,7 @@
 mod indexed;
 
 use super::{ProfileProcessor, TrimSelect};
+use crate::placement::note_substitution;
 use crate::{Error, Point2, Result, TessellationQuality};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use std::f64::consts::PI;
@@ -88,10 +89,24 @@ impl ProfileProcessor {
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
         let (radius, radius2) = if basis.ifc_type == IfcType::IfcEllipse {
-            let major = basis.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(1.0);
-            (major, basis.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(major))
+            let major = basis
+                .real_at(slot::IfcEllipse::SEMI_AXIS1)
+                .unwrap_or_else(|| {
+                    note_substitution();
+                    1.0
+                });
+            let minor = basis
+                .real_at(slot::IfcEllipse::SEMI_AXIS2)
+                .unwrap_or_else(|| {
+                    note_substitution();
+                    major
+                });
+            (major, minor)
         } else {
-            let radius = basis.real_at(slot::IfcCircle::RADIUS).unwrap_or(1.0);
+            let radius = basis.real_at(slot::IfcCircle::RADIUS).unwrap_or_else(|| {
+                note_substitution();
+                1.0
+            });
             (radius, radius)
         };
 
@@ -121,11 +136,14 @@ impl ProfileProcessor {
                 }
             }
         };
-        let start_angle = trim1.as_ref().map(&to_angle).unwrap_or(0.0);
-        let mut end_angle = trim2
-            .as_ref()
-            .map(&to_angle)
-            .unwrap_or(2.0 * std::f64::consts::PI);
+        let start_angle = trim1.as_ref().map(&to_angle).unwrap_or_else(|| {
+            note_substitution();
+            0.0
+        });
+        let mut end_angle = trim2.as_ref().map(&to_angle).unwrap_or_else(|| {
+            note_substitution();
+            2.0 * std::f64::consts::PI
+        });
 
         // Handle angle wrapping for arcs that cross the 0°/360° boundary.
         // Example: start=359.98°, end=0° with sense=T should be a tiny arc (~0.02°),
@@ -209,7 +227,10 @@ impl ProfileProcessor {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
-        let radius = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or(1.0);
+        let radius = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or_else(|| {
+            note_substitution();
+            1.0
+        });
         let (center, rotation, _) = self.get_placement_2d(curve, decoder)?;
 
         let segments = self.quality().circle_profile_segments(36);
@@ -235,8 +256,18 @@ impl ProfileProcessor {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
-        let semi_axis1 = curve.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(1.0);
-        let semi_axis2 = curve.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(1.0);
+        let semi_axis1 = curve
+            .real_at(slot::IfcEllipse::SEMI_AXIS1)
+            .unwrap_or_else(|| {
+                note_substitution();
+                1.0
+            });
+        let semi_axis2 = curve
+            .real_at(slot::IfcEllipse::SEMI_AXIS2)
+            .unwrap_or_else(|| {
+                note_substitution();
+                1.0
+            });
         let (center, rotation, _) = self.get_placement_2d(curve, decoder)?;
 
         let segments = self.quality().circle_profile_segments(36);

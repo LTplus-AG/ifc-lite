@@ -40,7 +40,7 @@ const WINDING_CELLS: f64 = 1.0e5;
 const MAX_SHIFT: f64 = SNAP_GRID / 2.0;
 /// Largest relative change of the volume, and of the area, of an adopted result
 /// and of each part folded in it.
-const MAX_RELATIVE_CHANGE: f64 = 1.0e-6;
+pub(crate) const MAX_RELATIVE_CHANGE: f64 = 1.0e-6;
 /// Steps one mesh may take. Every edge tried reads the mesh again and counts one
 /// step per corner, which is cheap at the size of a boolean result.
 /// A mesh that needs more is not folded, so the cleanup can still open it.
@@ -62,7 +62,7 @@ pub(crate) fn is_boolean(item: &DecodedEntity) -> bool {
 /// otherwise open it. Leaves every other mesh bit for bit as it was.
 /// `inline(never)` here and below keeps one copy of each step in the engine.
 #[inline(never)]
-pub(in crate::program) fn fold_straight_points(mesh: &mut Mesh) {
+pub(crate) fn fold_straight_points(mesh: &mut Mesh) {
     fold_within(mesh, MAX_STEPS);
 }
 
@@ -122,7 +122,7 @@ fn cleaned(mesh: &Mesh) -> Mesh {
 /// that lie in more than one, as already moved too far. Triangles that share an
 /// edge belong to one part; bodies that only touch at a point do not.
 #[inline(never)]
-fn parts(mesh: &Mesh) -> (Vec<Vec<u32>>, Vec<(Point, f64)>) {
+pub(crate) fn parts(mesh: &Mesh) -> (Vec<Vec<u32>>, Vec<(Point, f64)>) {
     const SEVERAL: usize = usize::MAX - 1;
     let key = |v| point(mesh, v).map(|c| (c + 0.0).to_bits()); // -0 is 0
     let mut first_on = FxHashMap::default();

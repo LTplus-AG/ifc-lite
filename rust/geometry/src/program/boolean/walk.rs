@@ -4,6 +4,7 @@
 //! The FirstOperand spine is walked iteratively, so chain LENGTH never counts
 //! against `MAX_BOOLEAN_DEPTH`; the cap only guards genuine operand nesting.
 //! Revit exports building-element-part chains 42 DIFFERENCE nodes deep.
+use super::lost::Operand;
 use super::state::{Batch, CutPlane};
 use super::{BooleanMachine, Frame, Walk};
 use crate::processors::boolean::{boolean_operator, BoundedPrismPlan, GroupExecution, HalfSpacePlan};
@@ -32,14 +33,14 @@ impl BooleanMachine {
             // Bottom of the spine: the base solid.
             let entity = walk.current.clone();
             let depth = walk.depth;
-            self.frames.push(Frame::AfterBase { walk, mark: recorder.failure_mark() });
+            self.frames.push(Frame::AfterBase(walk));
             self.frames.push(Frame::Operand { entity, operator: BoolOp::Unknown, depth });
             return Ok(());
         }
         if self.retained.is_none() && boolean_operator(&walk.current) == Ok(BoolOp::Difference) {
             if walk.skip_batch_steps > 0 {
                 walk.skip_batch_steps -= 1;
-                return self.next_first(walk, decoder);
+                return self.next_first(walk, recorder, decoder);
             }
             // The batched attempt meshes the base provisionally and can be
             // retried at every spine level it defers on. Those are real node
@@ -55,20 +56,34 @@ impl BooleanMachine {
                 return Ok(());
             }
         }
-        self.next_first(walk, decoder)
+        self.next_first(walk, recorder, decoder)
     }
 
-    pub(super) fn next_first(&mut self, mut walk: Walk, decoder: &mut EntityDecoder) -> Result<()> {
+    /// Step down to the node's FirstOperand. One that does not resolve inside
+    /// a cutter is a lost operand (#14734); as the item's own it is an error.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn next_first(&mut self, mut walk: Walk, recorder: &BooleanClippingProcessor,
+        decoder: &mut EntityDecoder) -> Result<()> {
         let first = if self.retained.is_some() {
             self.retained_first_operand(&walk.current, decoder)?
         } else {
-            let attr = walk
-                .current
-                .get(slot::IfcBooleanResult::FIRST_OPERAND.index())
-                .ok_or_else(|| Error::geometry("BooleanResult missing FirstOperand".to_string()))?;
-            decoder
-                .resolve_ref(attr)?
-                .ok_or_else(|| Error::geometry("Failed to resolve FirstOperand".to_string()))?
+            let attr = walk.current.get(slot::IfcBooleanResult::FIRST_OPERAND.index());
+            let first = match attr {
+                Some(attr) => decoder.resolve_ref(attr).map_err(Error::from),
+                None => Err(Error::geometry("BooleanResult missing FirstOperand")),
+            };
+            match first.and_then(|first| first.ok_or_else(|| Error::geometry("Failed to resolve FirstOperand"))) {
+                Ok(first) => first,
+                Err(error @ Error::ProgramStopped(_)) => return Err(error),
+                Err(error) if !self.in_second_operand() => return Err(error),
+                Err(_) => {
+                    recorder.record_failure(BoolOp::Unknown, BoolFailureReason::EmptyOperand);
+                    walk.spine.push(walk.current.clone());
+                    let base = self.stand_in(BoolOp::Unknown);
+                    self.frames.push(Frame::Steps(walk.steps(base, false)));
+                    return Ok(());
+                }
+            }
         };
         if self.retained.is_some() { crate::resource::reserve_headers(&mut walk.spine, 1)?.retain(); }
         walk.spine.push(walk.current);
@@ -80,15 +95,18 @@ impl BooleanMachine {
     /// The batched chain's base is meshed: admit its cutters, or return an
     /// empty base. Reads no source.
     pub(super) fn after_batch(&mut self, walk: Walk, cutters: Vec<DecodedEntity>, mark: usize) -> Result<()> {
-        let (base, explained) = self.take_value()?;
-        if base.is_empty() {
-            // Nothing to cut. Returned, not deferred (a deferral re-meshes the
-            // base at every spine level), with the flag the one-record rule needs.
-            self.frames.push(Frame::Steps(walk.steps((base, explained), true)));
-            return Ok(());
-        }
+        let (base, bound) = match self.take_value()? {
+            Operand::Solid((base, _), bound, _) if !base.is_empty() => (base, bound),
+            // Nothing to cut, or everything. Returned, not deferred (a deferral
+            // re-meshes the base at every spine level), with the flag the
+            // one-record rule needs.
+            uncut => {
+                self.frames.push(Frame::Steps(walk.steps(uncut, true)));
+                return Ok(());
+            }
+        };
         let prisms = Vec::with_capacity(cutters.len());
-        self.frames.push(Frame::BatchLower(Batch { walk, cutters, mark, base, prisms, length_unit_scale: 1.0 }));
+        self.frames.push(Frame::BatchLower(Batch { walk, cutters, mark, base, bound, prisms, length_unit_scale: 1.0 }));
         Ok(())
     }
 
@@ -157,7 +175,7 @@ impl BooleanMachine {
             }
             GroupExecution::Clipped { mesh, failures } => {
                 recorder.absorb_failures(failures);
-                self.frames.push(Frame::Steps(batch.walk.steps((mesh, false), true)));
+                self.frames.push(Frame::Steps(batch.walk.steps(Operand::Solid((mesh, false), batch.bound, 0), true)));
                 Ok(())
             }
         }

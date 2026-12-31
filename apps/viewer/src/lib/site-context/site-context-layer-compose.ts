@@ -8,6 +8,8 @@
  * guard that refuses a hazard answer transparent over the whole site.
  */
 
+import { resolve as translate } from '@/i18n/registry';
+import { translateImageryRefusal } from '@/lib/terrain-imagery/imagery-refusal';
 import { borderedTexture, type DrapeTexture } from '@/lib/terrain-imagery/raster-texture';
 
 /** True when any pixel of RGBA `data` is not fully transparent. */
@@ -26,11 +28,11 @@ export function assertHazardShowsSomething(images: readonly ImageBitmap[]): void
     const scale = Math.min(1, 1024 / Math.max(image.width, image.height));
     const w = Math.max(1, Math.round(image.width * scale)), h = Math.max(1, Math.round(image.height * scale));
     const context = new OffscreenCanvas(w, h).getContext('2d');
-    if (!context) throw new Error('This browser cannot read the overland flow map (no 2D canvas).');
+    if (!context) throw new Error(translateImageryRefusal('imagery.noHazardCanvas'));
     context.drawImage(image, 0, 0, w, h);
     if (anyVisiblePixel(context.getImageData(0, 0, w, h).data)) return;
   }
-  throw new Error('the overland flow map came back empty over the whole site. That cannot be told from a service outage, so it is not draped; try again later.');
+  throw new Error(translateImageryRefusal('imagery.hazardEmpty'));
 }
 
 /**
@@ -41,12 +43,12 @@ export function assertHazardShowsSomething(images: readonly ImageBitmap[]): void
 export function composeLayers(width: number, height: number, flat: readonly [number, number, number], imagery: ImageBitmap | null, hazard: ImageBitmap | null): DrapeTexture {
   if (!imagery || !hazard) {
     const single = imagery ?? hazard;
-    if (!single) throw new Error('No map layer arrived to drape.');
+    if (!single) throw new Error(translateImageryRefusal('imagery.noLayerArrived'));
     return borderedTexture(single, width, height, flat);
   }
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext('2d');
-  if (!context) throw new Error('This browser cannot compose the drape texture (no 2D canvas).');
+  if (!context) throw new Error(translate('terrainImagery.failure.noTextureCanvas'));
   context.drawImage(imagery, 0, 0, width, height);
   // The publisher's legend colours, unaltered (no opacity): the viewport legend shows the same swatches.
   context.drawImage(hazard, 0, 0, width, height);

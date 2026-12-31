@@ -166,3 +166,33 @@ fn bspline_sampling_spends_the_traversal_budget_14115() {
     assert!(err.to_string().contains("Curve traversal exceeded"), "{err}");
     assert!(crate::processors::take_curve_capped(), "the refusal is reported");
 }
+
+/// Closed-loop retry charges only actual retries (bow tie never overcharges
+/// after pass 5) and 3D vertical XZ closed circles resolve on pass 1 via 3D
+/// area vector without spurious XY-zero retries (#14115).
+#[test]
+fn bspline_closed_retry_budget_and_3d_area_14115() {
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let r = 0.006_f64;
+    let bowtie = "        #1=IFCCARTESIANPOINT((-0.5,-0.5));#2=IFCCARTESIANPOINT((0.,0.));        #3=IFCCARTESIANPOINT((0.5,0.5));#4=IFCCARTESIANPOINT((0.,0.5));        #5=IFCCARTESIANPOINT((-0.5,0.5));#6=IFCCARTESIANPOINT((0.5,-0.5));        #7=IFCCARTESIANPOINT((0.,-0.5));        #10=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5,#2,#6,#7,#1),.UNSPECIFIED.,.T.,.F.,        (3,2,2,2,3),(0.,0.25,0.5,0.75,1.),.UNSPECIFIED.);";
+    let xz_circle = format!(
+        "#1=IFCCARTESIANPOINT(({r},0.,0.));#2=IFCCARTESIANPOINT(({r},0.,{r}));         #3=IFCCARTESIANPOINT((0.,0.,{r}));#4=IFCCARTESIANPOINT((-{r},0.,{r}));         #5=IFCCARTESIANPOINT((-{r},0.,0.));#6=IFCCARTESIANPOINT((-{r},0.,-{r}));         #7=IFCCARTESIANPOINT((0.,0.,-{r}));#8=IFCCARTESIANPOINT(({r},0.,-{r}));         #10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5,#6,#7,#8,#1),.CIRCULAR_ARC.,.T.,.F.,         (3,2,2,2,3),(0.,0.25,0.5,0.75,1.),.UNSPECIFIED.,(1.,{w:.17},1.,{w:.17},1.,{w:.17},1.,{w:.17},1.));"
+    );
+    let processor = ProfileProcessor::new(IfcSchema::new());
+    let run = |content: &str| {
+        let mut decoder = EntityDecoder::new(content);
+        let curve = decoder.decode_by_id(10).unwrap();
+        processor.set_tessellation_quality(crate::TessellationQuality::Lowest);
+        processor.curve_budget.set(100);
+        let pts = processor.process_curve(&curve, &mut decoder).unwrap();
+        (pts.len(), 100 - processor.curve_budget.get())
+    };
+    // 1 visit + 6 curve_visits(2,9) + 4 spans + 4 actual retries (no 5th charge).
+    let (bt_pts, bt_spent) = run(bowtie);
+    assert_eq!(bt_pts, 5, "bow tie straight spans keep 5 ring points");
+    assert_eq!(bt_spent, 15, "bow tie must charge 4 actual retries, not 5");
+    // 1 visit + 6 curve_visits(2,9) + 4 spans + 4 halvings (0 retries on 3D XZ circle).
+    let (xz_pts, xz_spent) = run(&xz_circle);
+    assert_eq!(xz_pts, 9, "3D XZ 6 mm circle forms 8-gon on pass 1");
+    assert_eq!(xz_spent, 15, "3D XZ circle must not trigger XY-zero retries");
+}

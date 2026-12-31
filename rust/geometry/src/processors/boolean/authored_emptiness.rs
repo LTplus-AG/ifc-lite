@@ -27,19 +27,27 @@ const MAX_CORNERS: usize = 1 << 24;
 type Corner = v3::V3;
 
 /// True only when `first` `op` `second` is empty as the operands were given.
-pub(super) fn leaves_nothing(first: &Mesh, second: &Mesh, op: BoolOp) -> bool {
-    let test = match op {
-        BoolOp::Intersection => apart,
+/// `exact`: per-axis bitmask (`1 << k`), set only when neither operand rounded
+/// on that axis when narrowed to `f32`, so touching `f32` endpoints are true
+/// contact.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn leaves_nothing(first: &Mesh, second: &Mesh, op: BoolOp, exact: u8) -> bool {
+    let intersect = match op {
+        BoolOp::Intersection => true,
         BoolOp::Difference => {
             // `lies_inside` reads every corner once per face. Too long is known here.
             if (second.indices.len() / 3).saturating_mul(first.indices.len()) > MAX_CORNERS {
                 return false;
             }
-            lies_inside
+            false
         }
         BoolOp::Union | BoolOp::Unknown => return false,
     };
-    closed(first) && closed(second) && test(&corners(first), &corners(second))
+    if !closed(first) || !closed(second) {
+        return false;
+    }
+    let (a, b) = (corners(first), corners(second));
+    if intersect { apart(&a, &b, exact) } else { lies_inside(&a, &b) }
 }
 
 /// True only when `plane` takes all of `host` as both were given. A distance
@@ -66,6 +74,26 @@ fn closed(mesh: &Mesh) -> bool {
     mesh.indices.len() <= MAX_INDICES && directed_closed_exact(mesh)
 }
 
+/// The lower and upper corner of the box around a [`closed`] mesh.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn closed_box(mesh: &Mesh) -> Option<[Corner; 2]> {
+    if !closed(mesh) {
+        return None;
+    }
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for &i in &mesh.indices {
+        let at = i as usize * 3;
+        let p = &mesh.positions[at..at + 3];
+        for k in 0..3 {
+            let v = f64::from(p[k]);
+            low[k] = low[k].min(v);
+            high[k] = high[k].max(v);
+        }
+    }
+    Some([low, high])
+}
+
 /// The corners of the triangles, three each, of a [`closed`] mesh.
 fn corners(mesh: &Mesh) -> Vec<Corner> {
     let corner = |&i: &u32| {
@@ -75,26 +103,30 @@ fn corners(mesh: &Mesh) -> Vec<Corner> {
     mesh.indices.iter().map(corner).collect()
 }
 
-/// Whether a plane separates `a` from `b`: one across an axis, which both may
-/// touch, or one parallel to a face, with a gap wider than f64 rounding.
-fn apart(a: &[Corner], b: &[Corner]) -> bool {
+/// Whether a plane separates `a` from `b`: one across an axis (touching counts
+/// only when `exact` on that axis, since `f32` rounding can pull an overlapping
+/// face onto the other's plane), or one parallel to a face with a gap wider than
+/// rounding.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn apart(a: &[Corner], b: &[Corner], exact: u8) -> bool {
     let span = |solid: &[Corner], k: usize| {
         solid.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[k]), hi.max(p[k])))
     };
     let mut size = 0.0_f64;
     for k in 0..3 {
         let ((a_lo, a_hi), (b_lo, b_hi)) = (span(a, k), span(b, k));
-        if a_hi <= b_lo || b_hi <= a_lo {
+        if a_hi < b_lo || b_hi < a_lo || ((exact & (1 << k)) != 0 && (a_hi == b_lo || b_hi == a_lo)) {
             return true;
         }
         size = [a_lo, a_hi, b_lo, b_hi].iter().fold(size, |size, c| size.max(c.abs()));
     }
+    let unit_slack = if exact == crate::scalar::EXACT_ALL { 4e-15 } else { 2.0 * f64::from(f32::EPSILON) };
     let mut read = 0;
     for (own, other) in [(a, b), (b, a)] {
         for face in own.chunks_exact(3) {
             let normal = cross(sub(face[1], face[0]), sub(face[2], face[0]));
             // Above the rounding of two heights.
-            let slack = (normal[0].abs() + normal[1].abs() + normal[2].abs()) * size * 4e-15;
+            let slack = (normal[0].abs() + normal[1].abs() + normal[2].abs()) * size * unit_slack;
             for side in [1.0, -1.0] {
                 let height = |p: &Corner| side * dot(*p, normal);
                 // `own` reaches the face itself, so a corner of `other` below it

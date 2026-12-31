@@ -120,7 +120,7 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
 /// it instead narrows its ring until the section of the short leg and of
 /// the arc chord collapses. The leg that replaces a skipped station is a
 /// straight chord. A closed `stations` repeats its first station at the end.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn skip_stations_in_place(stations: &mut VecDeque<Station>, closed: bool, radius: f64) {
     let mut limited = 0;
     let mut omit_station = |a: Station, b: Station, c: Station| {
@@ -193,6 +193,7 @@ struct Joint {
 }
 
 impl Joint {
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn new(a: Vector3<f64>, b: Vector3<f64>, radius: f64) -> Self {
         let Some(binormal) = a.cross(&b).try_normalize(DIRECTION_MIN_LEN) else {
             return Self::default();

@@ -414,10 +414,13 @@ fn two_buffer_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) ->
 }
 
 /// #14048: the in-place build gives every cell the bits the two-buffer build
-/// did, on clamped, unclamped, non-monotone, NaN and short knot tables.
+/// did, on clamped, unclamped, non-monotone, NaN, long and short
+/// knot tables. Sorted finite tables build only the cells over `u`'s span.
 #[test]
 fn in_place_basis_table_is_bit_identical_to_the_two_buffer_build_14048() {
+    let long: Vec<f64> = clamped_knots(40, 5).iter().map(|k| k / 10.0).collect();
     let cases: &[(usize, &[f64], usize)] = &[
+        (5, &long, 40),
         (3, &[0., 0., 0., 0., 0.3, 0.7, 1., 1., 1., 1.], 6),
         (2, &[0., 1., 2., 3., 4., 5., 6.], 4),
         (3, &[0., 0.5, 0.2, 1., 0.9, 1.5, 2., 0.1, 3.], 5),
@@ -434,6 +437,95 @@ fn in_place_basis_table_is_bit_identical_to_the_two_buffer_build_14048() {
             let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
             assert_eq!(bits(&got), bits(&want), "degree {degree} knots {knots:?} u {u}");
         }
+    }
+}
+
+/// Knot spans shorter than the old 1e-10 denominator floor still partition
+/// unity (#14262): on a short range, inside a sliver between ordinary knots,
+/// and beside a subnormal span, whose far ratios overflow.
+#[test]
+fn short_knot_spans_keep_partition_of_unity_14262() {
+    let tiny = 2f64.powi(-40);
+    for (degree, u, knots) in [
+        (2, 0.5 * tiny, vec![0.0, 0.0, 0.0, tiny, tiny, tiny]),
+        (1, 0.5 + 0.5 * tiny, vec![0.0, 0.0, 0.5, 0.5 + tiny, 1.0, 1.0]),
+        (2, 0.5 + 0.5 * tiny, vec![0.0, 0.0, 0.0, 0.5, 0.5 + tiny, 1.0, 1.0, 1.0]),
+        (2, 0.5, vec![0.0, 0.0, 0.0, 1e-310, 1e-310, 1.0, 1.0, 1.0]),
+    ] {
+        let table = bspline_basis_table(degree, u, &knots, knots.len() - degree - 1);
+        let sum: f64 = table.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-12, "degree {degree} at {u:e} on {knots:?}: {table:?}");
+    }
+}
+
+/// #14262: the fixed 1e-6 end margin moved every sample of a shorter range
+/// onto its start.
+#[test]
+fn a_tiny_knot_range_tessellates_the_same_surface_14262() {
+    let cps = grid(5, 6);
+    let mesh = |u: f64, v: f64| {
+        let knots = |count: usize, scale: f64| {
+            clamped_knots(count, 2)
+                .iter()
+                .map(|k| k / (count - 2) as f64 * scale)
+                .collect::<Vec<_>>()
+        };
+        tessellate_bspline_surface(2, 2, &cps, &knots(5, u), &knots(6, v), None, 9, 11)
+            .expect("valid knots")
+    };
+    let (plain, triangles) = mesh(1.0, 1.0);
+    assert_eq!(plain.len(), 10 * 12 * 3);
+    assert_eq!(triangles.len(), 9 * 11 * 6);
+    for scale in [1e-3, 1e-7, 2f64.powi(-40)] {
+        // Equal scales alone cannot catch using one axis's margin for both.
+        for (u, v) in [(scale, 1.0), (1.0, scale), (scale, scale)] {
+            let (positions, indices) = mesh(u, v);
+            assert_eq!(indices, triangles, "U {u:e}, V {v:e}");
+            assert_eq!(positions.len(), plain.len(), "U {u:e}, V {v:e}");
+            for (k, (a, b)) in positions.iter().zip(&plain).enumerate() {
+                assert!((a - b).abs() < 1e-5, "U {u:e}, V {v:e}, value {k}: {a} is not {b}");
+            }
+        }
+    }
+}
+
+/// #14262: a polynomial curve keeps every nonzero basis contribution, even
+/// below `tol::BASIS_EPS`, where a distant pole still moves the point.
+#[test]
+fn polynomial_curve_keeps_tiny_nonzero_basis_contributions_14262() {
+    let end_knot = 2f64.powi(-34);
+    let trim_end = 2f64.powi(-68);
+    let cps = [Point3::new(0.0, 0.0, 0.0), Point3::new(16_777_216.0, 0.0, 0.0)];
+    let knots = [0.0, 0.0, end_knot, end_knot];
+    for frac in [0.25, 0.5, 0.75, 1.0] {
+        let got = evaluate_bspline_curve(trim_end * frac, 1, &cps, None, &knots);
+        let want_x = 2f64.powi(-10) * frac;
+        assert!(
+            (got.x - want_x).abs() < 1e-12 && got.y == 0.0 && got.z == 0.0,
+            "frac {frac}: got {got:?}, want x={want_x}"
+        );
+    }
+}
+
+/// #14225 / #14733: a rational curve keeps a heavy pole whose basis is below
+/// `tol::BASIS_EPS` and rescales extreme weights without overflow or collapse.
+#[test]
+fn rational_curve_keeps_tiny_basis_with_heavy_and_extreme_weights_14225() {
+    let cps = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.0, 10.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+    ];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    // At t = 1e-11, N_1 = 2e-11 <= 1e-10; weight 1e11 yields w1*N1 = 2 vs w0*N0 = 1.
+    let heavy = evaluate_bspline_curve(1e-11, 2, &cps, Some(&[1.0, 1e11, 1.0]), &knots);
+    assert!((heavy.y - 20.0 / 3.0).abs() < 1e-6, "heavy pole dropped: {heavy:?}");
+    for w in [1e-300, 1e300] {
+        let mid = evaluate_bspline_curve(0.5, 2, &cps, Some(&[w, w, w]), &knots);
+        assert!(
+            (mid - Point3::new(2.5, 5.0, 0.0)).norm() < 1e-12,
+            "weight {w:e}: {mid:?}"
+        );
     }
 }
 
@@ -574,4 +666,129 @@ fn weighted_coordinates_survive_tiny_relative_weights_14225() {
         assert!((point.y / 1e300 - 1.0).abs() < 1e-12, "y: {point:?}");
     }
     assert!((surface.z - 0.5).abs() < 1e-12, "surface: {surface:?}");
+}
+
+/// #14733. The second control has only a tiny fraction of the unweighted
+/// basis. Its rational share on a line is t*w / (1-t + t*w).
+#[test]
+fn a_small_basis_can_carry_most_of_a_rational_line_14733() {
+    let t = tol::BASIS_EPS / 10.0;
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let controls = [Point3::new(1.0, 2.0, 4.0), Point3::new(5.0, -2.0, 0.0)];
+    for weight in [1e6, 1e11, 1e20] {
+        let share = t * weight / (1.0 - t + t * weight);
+        let expected = controls[0] + (controls[1] - controls[0]) * share;
+        for scale in [1.0 / 1e100, 1.0, 1e200] {
+            let weights = [scale, scale * weight];
+            let got = evaluate_bspline_curve(t, 1, &controls, Some(&weights), &knots);
+            assert!(
+                (got - expected).norm() < 32.0 * f64::EPSILON,
+                "{weight} at {scale}: {got:?}"
+            );
+        }
+    }
+}
+
+/// #14733. Both small terms contribute. Multiplying either large mass by
+/// its control coordinate before normalising would overflow.
+#[test]
+fn two_small_bases_can_together_determine_a_curve_point_14733() {
+    let t = tol::BASIS_EPS / 10.0;
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let extent = 1e24;
+    let controls = [
+        Point3::origin(),
+        Point3::new(extent, 0.0, 0.0),
+        Point3::new(0.0, extent, 0.0),
+    ];
+    // Bernstein coefficients times weights are proportional to ((1-t)^2, 2(1-t), 1).
+    let weights = [1e286, 1e286 / t, 1e286 / (t * t)];
+    let got = evaluate_bspline_curve(t, 2, &controls, Some(&weights), &knots);
+    let sum = (2.0 - t).powi(2);
+    assert!((got.x / extent - 2.0 * (1.0 - t) / sum).abs() < 8.0 * f64::EPSILON);
+    assert!((got.y / extent - 1.0 / sum).abs() < 8.0 * f64::EPSILON);
+}
+
+/// #14733. Both one-dimensional bases clear the threshold but their product
+/// at the grid's final sample does not. The independent trim evaluator keeps it.
+#[test]
+fn the_last_surface_sample_keeps_a_heavy_corner_14733() {
+    use super::super::bspline_span::SpanSurface;
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let controls = [
+        vec![Point3::origin(), Point3::new(0.0, 1.0, 0.0)],
+        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+    ];
+    let t = 1.0 - tol::PARAM_END_MARGIN;
+    for scale in [1.0, 1.0 / 1e100] {
+        let weights = [vec![1e12 * scale, scale], vec![scale, scale]];
+        let net = SpanSurface {
+            degrees: (1, 1),
+            control_points: &controls,
+            columns: 2,
+            knots: (&knots, &knots),
+            weights: Some(&weights),
+        };
+        let expected = net.jet(t, t).point;
+        assert!((0.49..0.51).contains(&expected.x));
+        let (positions, _) = tessellate_bspline_surface(1, 1, &controls, &knots, &knots, Some(&weights), 4, 4).unwrap();
+        let last = &positions[positions.len() - 3..];
+        for axis in 0..3 {
+            assert!((f64::from(last[axis]) - expected[axis]).abs() <= f64::from(f32::EPSILON));
+        }
+    }
+
+    // A representable weighted contribution even when U*V rounds to zero.
+    let edge = surface_basis(1, 1.0 / 1e170, &knots, 2);
+    let light = 1.0 / 1e290;
+    let weights = [vec![light, light], vec![light, 1e50]];
+    let point = evaluate_bspline_surface(&edge, &edge, &controls, Some(&weights));
+    assert!((point - Point3::new(0.5, 0.5, 0.0)).norm() < 8.0 * f64::EPSILON);
+}
+
+/// #14733: a quadratic rational surface whose last grid row sits
+/// `PARAM_END_MARGIN` inside the domain has first basis `(1e-6)^2 = 1e-12`,
+/// below `tol::BASIS_EPS`. With weight 1e20 it dominates both the trim
+/// evaluator and the untrimmed grid.
+#[test]
+fn a_heavy_quadratic_surface_row_matches_trim_evaluator_14733() {
+    use super::super::bspline_span::SpanSurface;
+    let u_knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let v_knots = [0.0, 0.0, 1.0, 1.0];
+    let controls = [
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 1.0)],
+        vec![Point3::new(1.0, 1.0, 0.0), Point3::new(1.0, 1.0, 1.0)],
+        vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 1.0)],
+    ];
+    let weights = [vec![1e20, 1e20], vec![1.0, 1.0], vec![1.0, 1.0]];
+    let net = SpanSurface {
+        degrees: (2, 1),
+        control_points: &controls,
+        columns: 2,
+        knots: (&u_knots, &v_knots),
+        weights: Some(&weights),
+    };
+    let expected = net.jet(1.0 - tol::PARAM_END_MARGIN, 0.0).point;
+    assert!(expected.x.abs() < 1e-6 && expected.y.abs() < 1e-6, "{expected:?}");
+    let (positions, _) =
+        tessellate_bspline_surface(2, 1, &controls, &u_knots, &v_knots, Some(&weights), 4, 4)
+            .expect("valid knots");
+    let row_start = 4 * 5 * 3;
+    let (x, y) = (f64::from(positions[row_start]), f64::from(positions[row_start + 1]));
+    assert!(x.abs() < 1e-6 && y.abs() < 1e-6, "the last row is drawn at ({x}, {y})");
+}
+
+/// #14733: non-rational surfaces keep the `tol::BASIS_EPS` product cutoff
+/// so every bit stays unchanged.
+#[test]
+fn polynomial_surface_keeps_its_bits_at_the_cutoff_14733() {
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let controls = [Point3::new(1.0, 2.0, 4.0), Point3::new(5.0, -2.0, 0.0)];
+    let net = [vec![controls[0]], vec![controls[1]]];
+    let bits = |p: Point3<f64>| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+    for t in [tol::BASIS_EPS, tol::BASIS_EPS / 10.0] {
+        let expected = bits(controls[0] * (1.0 - t));
+        let axis = surface_basis(1, t, &knots, 2);
+        assert_eq!(bits(evaluate_bspline_surface(&axis, &[(0, 1.0)], &net, None)), expected);
+    }
 }

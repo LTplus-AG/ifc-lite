@@ -16,23 +16,17 @@
 
 use super::interner::{Interner, Vid};
 use super::retriangulate::{
-    cmp_lex_v, edge_exists, orient2d_v, sort_vids, tri_edges, Canonical, Mesh2d, SubTri,
+    cmp_lex_v, edge_exists, orient2d_v, pack_edge, sort_vids, tri_edges, Canonical, Mesh2d, SubTri,
 };
-use super::retriangulate_recover::{between, recover_via_traversal};
+use super::retriangulate_recover::{between, distinct, recover_via_traversal};
 use super::{DropAxis, Sign};
-use std::collections::BTreeSet;
 use super::budget;
 
 /// Chain decomposition of constraint `(cs,ct)` through its on-segment vertices in
 /// the CURRENT mesh (matching `enforce_constraint`).
 fn chain_of(mesh: &Mesh2d, it: &Interner, axis: DropAxis, cs: Vid, ct: Vid) -> Option<Vec<Vid>> {
     if budget::tripped() { return None; }
-    let mut on_seg: Vec<Vid> = mesh
-        .tris
-        .iter()
-        .flatten()
-        .copied()
-        .collect::<BTreeSet<Vid>>()
+    let mut on_seg: Vec<Vid> = distinct(mesh.tris.iter().flatten().copied())
         .into_iter()
         .take_while(|_| !budget::tripped())
         .filter(|&v| {
@@ -70,12 +64,12 @@ fn chain_of(mesh: &Mesh2d, it: &Interner, axis: DropAxis, cs: Vid, ct: Vid) -> O
 /// only on the small replacement set: O(k log k) sort/dedup, no HashMap
 /// (matching the kernel's platform-determinism style).
 pub(crate) fn pocket_rebuild_valid(new_tris: &[SubTri]) -> bool {
-    let mut directed: Vec<(Vid, Vid)> = Vec::with_capacity(new_tris.len() * 3);
+    let mut directed: Vec<u64> = Vec::with_capacity(new_tris.len() * 3);
     for &t in new_tris {
         if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
             return false;
         }
-        directed.extend(tri_edges(t));
+        directed.extend(tri_edges(t).map(pack_edge));
     }
     let n = directed.len();
     directed.sort_unstable();
@@ -111,3 +105,19 @@ pub(crate) fn audit_and_recover(mesh: &mut Mesh2d, it: &Interner, canon: &Canoni
 #[cfg(test)]
 #[path = "retriangulate_audit_tests.rs"]
 mod retriangulate_audit_tests;
+
+#[cfg(test)]
+mod pack_edge_tests {
+    use super::pack_edge;
+
+    #[test]
+    fn packed_edges_sort_as_their_pairs() {
+        let ids = [0, 1, 2, u32::MAX - 1, u32::MAX];
+        let mut pairs: Vec<(u32, u32)> =
+            ids.iter().rev().flat_map(|&u| ids.iter().map(move |&v| (u, v))).collect();
+        let mut packed: Vec<u64> = pairs.iter().copied().map(pack_edge).collect();
+        pairs.sort_unstable();
+        packed.sort_unstable();
+        assert_eq!(packed, pairs.into_iter().map(pack_edge).collect::<Vec<_>>());
+    }
+}

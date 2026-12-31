@@ -353,14 +353,20 @@ fn a_georeferenced_item_is_reported_once_across_frames_14192() {
     }
 }
 
-/// The wall's boolean loses one cutter, then the next cutter, a boolean without
-/// a first operand, ends the item in an error. Every strategy meets the same
-/// error: one report, whether the item is reached directly or through a map.
+/// Wall #10 whose item #30 loses its first cutter, `DIFFERENCE(#14, #31)`, and
+/// then takes off `DIFFERENCE(first, #14)`.
+fn lost_cutter_then(first: &str) -> String {
+    let records = format!("#35=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#31);\n#36=IFCBOOLEANRESULT(.DIFFERENCE.,{first},#14);\n{MAPPED}");
+    let broken = one_wall().replace("(.DIFFERENCE.,#31,#33)", "(.DIFFERENCE.,#35,#36)");
+    with_records(&broken, &records)
+}
+
+/// The wall's boolean loses one cutter, then the next cutter, a boolean that is
+/// its own first operand, ends the item in an error. Every strategy meets the
+/// same error: one report, whether the item is reached directly or through a map.
 #[test]
 fn an_item_that_fails_after_a_lost_cutter_is_reported_once_14192() {
-    let records = format!("#35=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#31);\n#36=IFCBOOLEANRESULT(.DIFFERENCE.,$,#14);\n{MAPPED}");
-    let broken = one_wall().replace("(.DIFFERENCE.,#31,#33)", "(.DIFFERENCE.,#35,#36)");
-    let source = with_records(&broken, &records);
+    let source = lost_cutter_then("#36");
     for item in ["#30", "#61"] {
         for siblings in ["", "#14,"] {
             let source = source.replace("(#14,#30)", &format!("({siblings}{item})"));
@@ -373,6 +379,24 @@ fn an_item_that_fails_after_a_lost_cutter_is_reported_once_14192() {
                 assert_eq!(unsupported_operand_count(&result), 1, "{siblings}{item}");
                 assert_eq!(result.stats.total_csg_failures, 1, "{siblings}{item}");
             }
+        }
+    }
+}
+
+/// #14734: a cutter without a first operand is left out and no longer ends the
+/// item. The wall stays, and both lost cutters are on record, once each.
+#[test]
+fn a_wall_with_two_lost_cutters_stays_and_reports_both_14734() {
+    let source = lost_cutter_then("$");
+    for item in ["#30", "#61"] {
+        let source = source.replace("(#14,#30)", &format!("({item})"));
+        for result in every_entry_point(&source) {
+            assert!(
+                result.meshes.iter().any(|m| m.express_id == 10),
+                "{item}: the wall meshes"
+            );
+            assert_eq!(unsupported_operand_count(&result), 1, "{item}");
+            assert_eq!(result.stats.total_csg_failures, 2, "{item}");
         }
     }
 }

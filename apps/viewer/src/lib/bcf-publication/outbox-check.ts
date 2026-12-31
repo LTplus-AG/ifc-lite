@@ -149,6 +149,12 @@ function safeVerdict(
   return verdict(candidatesOf(strongItems), candidatesOf(weakItems), at, noteCode);
 }
 
+/** Servers may trim a comment or change its line ends. */
+function sameCommentText(left: string | null | undefined, right: string): boolean {
+  const plain = (value: string) => value.replace(/\r\n?/g, '\n').trim();
+  return plain(left ?? '') === plain(right);
+}
+
 export async function lookupEntry(connection: PublicationConnection, record: BcfPublication, entry: OutboxEntry,
   now = new Date()): Promise<OutboxCheck> {
   const at = now.toISOString();
@@ -209,6 +215,13 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
   }
   const comments = await connection.client.getComments(projectId, topicGuid);
   const text = String(entry.payload.comment ?? '');
+  // Like panel topics, panel comments carry no marker: equal text needs human confirmation,
+  // and neither clock nor author rules a comment out. One already confirmed for another write does.
+  if (record.origin === 'panel') {
+    const taken = new Set(record.entries.flatMap(item => item.id !== entry.id && item.receipt ? [item.receipt.remoteGuid] : []));
+    const matches = comments.filter(comment => !taken.has(comment.guid) && sameCommentText(comment.comment, text));
+    return safeVerdict([], matches, at, matches.length > MAX_CANDIDATES ? 'list-incomplete' : undefined);
+  }
   if (record.origin === 'draft' && entry.subject) {
     const ours = comments.filter(comment => comment.comment?.includes(commentMarker(entry.subject ?? '')));
     return safeVerdict(ours.filter(comment => author(comment.author)), ours.filter(comment => !author(comment.author)), at);

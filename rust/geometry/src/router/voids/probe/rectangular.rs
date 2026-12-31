@@ -55,6 +55,8 @@ struct RectProfile {
     center: [f64; 2],
     direction: [f64; 2],
     rectangular: bool,
+    /// From each authored corner to the box's, in profile units.
+    corner_miss: [[f64; 2]; 4],
 }
 
 impl GeometryRouter {
@@ -74,7 +76,7 @@ impl GeometryRouter {
                 let x_dim = profile.real_at(slot::IfcRectangleProfileDef::X_DIM)?;
                 let y_dim = profile.real_at(slot::IfcRectangleProfileDef::Y_DIM)?;
                 let (off_x, off_y, cos_t, sin_t) = rect_profile_position(profile, decoder)?;
-                Some(RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular: true })
+                Some(RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular: true, corner_miss: [[0.0; 2]; 4] })
             }
             IfcType::IfcArbitraryClosedProfileDef => {
                 // OuterCurve must be an axis-aligned rectangle polyline.
@@ -166,7 +168,13 @@ impl GeometryRouter {
                 let (cos_t, sin_t) = (e0.0 / xd, e0.1 / xd);
                 let cx = (p[0].0 + p[1].0 + p[2].0 + p[3].0) * 0.25;
                 let cy = (p[0].1 + p[1].1 + p[2].1 + p[3].1) * 0.25;
-                Some(RectProfile { dimensions: [xd, yd], center: [cx, cy], direction: [cos_t, sin_t], rectangular })
+                let side = if e0.0 * e1.1 - e0.1 * e1.0 < 0.0 { -yd } else { yd };
+                let turns = [(-xd, -side), (xd, -side), (xd, side), (-xd, side)];
+                let corner_miss = std::array::from_fn(|i| {
+                    let (x, y) = turns[i];
+                    [cx + (x * cos_t - y * sin_t) * 0.5 - p[i].0, cy + (x * sin_t + y * cos_t) * 0.5 - p[i].1]
+                });
+                Some(RectProfile { dimensions: [xd, yd], center: [cx, cy], direction: [cos_t, sin_t], rectangular, corner_miss })
             }
             _ => None,
         }
@@ -193,7 +201,7 @@ impl GeometryRouter {
         let chain = chain?;
 
         let profile = decoder.resolve_ref(solid.attr(slot::IfcExtrudedAreaSolid::SWEPT_AREA)?).ok()??;
-        let RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular } =
+        let RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular, corner_miss } =
             self.read_rect_profile_for(&profile, decoder, purpose)?;
         let depth = solid.real_at(slot::IfcExtrudedAreaSolid::DEPTH)?;
         if !(x_dim.is_finite() && y_dim.is_finite() && depth.is_finite() && x_dim > 0.0 && y_dim > 0.0 && depth > 0.0) {
@@ -208,6 +216,16 @@ impl GeometryRouter {
         let w = dir_local.try_normalize(1e-12)?;
         let m = placement * chain * solid_pos;
         let rot = m.fixed_view::<3, 3>(0, 0).into_owned();
+        let s = self.unit_scale();
+        // A cut keeps the authored corners. A box that misses one by more than
+        // the grid the exact cut snaps to belongs to the outline paths. That
+        // grid is metres, and `rot` carries a mapped item's scale (#16018).
+        if matches!(purpose, RectProbe::Cut) {
+            let miss = |d: &[f64; 2]| (rot * Vector3::new(d[0], d[1], 0.0)).norm() * s;
+            if !corner_miss.iter().all(|d| miss(d) <= crate::kernel::mesh_bridge::SNAP_GRID) {
+                return None;
+            }
+        }
         let (ru, rv, rw) = (rot * u, rot * v, rot * w);
         let uu = ru.try_normalize(1e-9)?;
         let vv = rv.try_normalize(1e-9)?;
@@ -231,7 +249,6 @@ impl GeometryRouter {
         let whole_box = direct && rectangular && uu.dot(&vv).abs() <= tol && uu.dot(&ww).abs() <= tol && vv.dot(&ww).abs() <= tol;
         let center_local = Point3::new(off_x, off_y, 0.0) + w * (depth * 0.5);
         let center_native = m.transform_point(&center_local);
-        let s = self.unit_scale();
         let (rx, ry, rz) = self.rtc_offset();
         let frame = RectParam {
             r: Matrix3::from_columns(&[uu, vv, ww]),

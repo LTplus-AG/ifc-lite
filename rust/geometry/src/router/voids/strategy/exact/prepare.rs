@@ -117,7 +117,7 @@ pub(in crate::router::voids) fn cutters<'a>(
                 // through-host extension, not the box bounds).
                 let mut bounds = if extrusion_dir.is_some() {
                     execution.extend_opening_along_direction(
-                        *open_min, *open_max, wall_min, wall_max, dir, || pose.lies_flat(),
+                        (*open_min, *open_max), (wall_min, wall_max), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
                     )
                 } else {
                     (*open_min, *open_max)
@@ -177,8 +177,9 @@ fn weld_changes_rectangle_extension(
     pose: &HostPose<'_>,
 ) -> bool {
     let (host_min, host_max) = host.bounds();
-    execution.extend_opening_along_direction(min, max, host_min.cast(), host_max.cast(), dir, || pose.lies_flat())
-        == (min, max)
+    execution.extend_opening_along_direction(
+        (min, max), (host_min.cast(), host_max.cast()), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
+    ) == (min, max)
 }
 
 /// Look for a recess in the source host (#10528). Include axial offsets

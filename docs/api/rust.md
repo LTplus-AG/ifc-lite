@@ -1011,6 +1011,8 @@ pub use georeferencing::{
 pub use processor::{BuildingStorey, ModelStructure};
 // `.ifcZIP` input (default `ifczip` feature, native only)
 pub use ifczip::{unwrap_ifczip, IfcZipError, IFCZIP_MAX_MODEL_BYTES};
+// Open from a path without a heap copy of the file (native only, `unsafe`)
+pub use mapped_source::{process_path, MappedSource};
 pub use ifc_lite_geometry::TessellationQuality;
 pub use style::{default_color_for_type, Rgba};
 pub use types::mesh::{InstanceRecord, MeshData, RawInstanceOccurrence};
@@ -1052,6 +1054,25 @@ use ifc_lite_processing::{process, Batching, ProcessingRequest, TessellationQual
 let request = ProcessingRequest::full_pass().quality(TessellationQuality::High);
 let result = process(&bytes, &request, &mut ());
 ```
+
+### Low-memory loading from a path
+
+`ProcessingRequest::streaming()` (native only) is `default()` with `retain_meshes(false)`: each
+50-job chunk goes to the sink and is dropped, and the result's `meshes` stay
+empty. Use it whenever the sink writes the meshes out itself.
+
+`MappedSource::open(path)` maps the file read-only instead of copying it onto the
+heap, and dereferences to `&[u8]` for every call that takes the source bytes.
+`process_path(path, &request, &mut sink)` is `process` over such a mapping. Pipes,
+empty files and platforms other than Unix are read into memory instead, with the
+same bytes. This removes an anonymous allocation the size of the file. The pages
+that are read still count in peak RSS, but they are clean file pages the system
+can drop without swapping.
+
+Both are `unsafe`, because no file lock enforces their contract: nobody may
+truncate or write the file from the moment it is opened until the mapping is gone. Truncation raises `SIGBUS`, which
+ends the process. For files other programs may change, use `std::fs::read` and
+`process`.
 
 ### One pass, plus a symbolic walk for grids
 

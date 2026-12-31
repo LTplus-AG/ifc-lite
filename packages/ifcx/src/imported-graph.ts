@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { decodeIfcxPointSource } from '@ifc-lite/pointcloud/ifcx';
-import { ATTR, type ComposedNode } from './types.js';
+import { ATTR, type ComposedNode, type UsdMesh } from './types.js';
 import type { MeshData } from './geometry-extractor.js';
 import type { PointCloudExtraction } from './pointcloud-extractor.js';
 import { getNodeLineage, type TraversalFrame } from './traversal.js';
@@ -218,9 +218,23 @@ export function executeImportedGraph(
         }
         const wire = node.attributes.get(IFCX_APPEARANCE);
         if (wire !== undefined) {
-          const appearance = decodeIfcxAppearance(wire, mesh.positions.length / 3);
+          const evaluatedMesh = evaluated?.meshes.get(node);
+          const raw = evaluatedMesh ? undefined : validUsdMesh(node.attributes.get(ATTR.MESH));
+          const emittedVertexCount = mesh.positions.length / 3;
+          const sourceVertexCount = evaluatedMesh
+            ? evaluatedMesh.positions.length / 3
+            : raw
+              ? raw.points.length
+              : emittedVertexCount;
+          const appearance = decodeIfcxAppearance(wire, sourceVertexCount);
           const pixels = decodeImage(appearance.image.ref, composed.get(appearance.image.ref)?.attributes.get(IFCX_IMAGE));
-          mesh.uvs = stageUvs(appearance.uvs);
+          // Without authored normals the kernel renumbers points by first use, even when it splits none.
+          const uvs = evaluatedMesh
+            ? remapSplitUvs(appearance.uvs, emittedVertexCount, mesh.indices, { sourceIndices: evaluatedMesh.indices })
+            : raw && !raw.normals
+              ? remapSplitUvs(appearance.uvs, emittedVertexCount, mesh.indices, { raw })
+              : appearance.uvs;
+          mesh.uvs = stageUvs(uvs);
           mesh.texture = { ...pixels, repeatS: appearance.repeatS, repeatT: appearance.repeatT };
         }
         if (!evaluated?.meshes.has(node)) {
@@ -249,6 +263,49 @@ export function executeImportedGraph(
 
 function readColor(event: ImportReader): [number, number, number, number] | null {
   return event.u32() ? [event.f64(), event.f64(), event.f64(), event.f64()] : null;
+}
+
+/** Remap authored per-source-vertex UVs onto crease-split emitted vertices via 1-to-1 triangle order. */
+function remapSplitUvs(
+  sourceUvs: readonly number[],
+  emittedVertexCount: number,
+  emittedIndices: Uint32Array,
+  source: { raw: UsdMesh } | { sourceIndices: ArrayLike<number> },
+): number[] {
+  let sourceTriIndices: ArrayLike<number>;
+  if ('sourceIndices' in source) {
+    sourceTriIndices = source.sourceIndices;
+  } else {
+    const raw = source.raw;
+    const rawIndices = raw.faceVertexIndices ?? [];
+    sourceTriIndices = rawIndices;
+    if (raw.faceVertexCounts && raw.faceVertexCounts.length > 0) {
+      const fanned: number[] = [];
+      let offset = 0;
+      for (const count of raw.faceVertexCounts) {
+        if (!Number.isFinite(count) || count < 0 || count % 1 !== 0) break;
+        const available = rawIndices.length - offset;
+        const n = count >= available ? available : count;
+        for (let i = 1; i < n - 1; i++) {
+          fanned.push(rawIndices[offset], rawIndices[offset + i], rawIndices[offset + i + 1]);
+        }
+        offset += n;
+        if (count > available) break;
+      }
+      sourceTriIndices = fanned;
+    }
+  }
+  const out = new Array<number>(emittedVertexCount * 2).fill(0);
+  const len = Math.min(emittedIndices.length, sourceTriIndices.length);
+  for (let c = 0; c < len; c++) {
+    const dst = emittedIndices[c] * 2;
+    const src = sourceTriIndices[c] * 2;
+    if (dst + 1 < out.length && src >= 0 && src + 1 < sourceUvs.length) {
+      out[dst] = sourceUvs[src];
+      out[dst + 1] = sourceUvs[src + 1];
+    }
+  }
+  return out;
 }
 function readFrame(event: ImportReader, nodes: ComposedNode[]): { frame: TraversalFrame; transforms: TransformStack } {
   let frame: TraversalFrame | null = null;

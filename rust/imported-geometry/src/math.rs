@@ -44,6 +44,120 @@ pub(crate) fn vertex_offset(index: usize) -> Option<usize> {
     offset.checked_add(2)?;
     Some(offset)
 }
+/// Cosine of the 30-degree crease angle: adjacent triangles whose face normals
+/// differ by less than 30 degrees share a smooth normal (e.g. 32-segment cylinders
+/// at 11.25 degrees), while sharper architectural edges and CSG cuts split so
+/// flat faces shade crisply without pillowy streaks.
+const CREASE_COS: f64 = 0.866_025_403_784_438_6;
+
+fn split_crease_normals(positions: &[f32], indices: &[u32]) -> (Vec<f32>, Vec<f32>, Vec<u32>) {
+    let num_verts = positions.len() / 3;
+    let tri_count = indices.len() / 3;
+    if num_verts == 0 || tri_count == 0
+        || !indices.len().is_multiple_of(3)
+        || indices.iter().any(|&i| (i as usize) >= num_verts)
+    {
+        return (positions.to_vec(), compute_normals(positions, indices), indices.to_vec());
+    }
+
+    let mut face_n = Vec::with_capacity(tri_count);
+    let mut unit_n = Vec::with_capacity(tri_count);
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); num_verts];
+
+    for (t, tri) in indices.chunks_exact(3).enumerate() {
+        let (a, b, c) = (tri[0] as usize * 3, tri[1] as usize * 3, tri[2] as usize * 3);
+        let e1 = [at(positions, b) - at(positions, a), at(positions, b + 1) - at(positions, a + 1), at(positions, b + 2) - at(positions, a + 2)];
+        let e2 = [at(positions, c) - at(positions, a), at(positions, c + 1) - at(positions, a + 1), at(positions, c + 2) - at(positions, a + 2)];
+        let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let u = if len > 0.0 { [n[0] / len, n[1] / len, n[2] / len] } else { [0.0; 3] };
+        face_n.push(n);
+        unit_n.push(u);
+        for &v in tri {
+            adj[v as usize].push(t);
+        }
+    }
+
+    let mut out_pos = Vec::with_capacity(positions.len());
+    let mut out_nrm = Vec::with_capacity(positions.len());
+    let mut out_idx = Vec::with_capacity(indices.len());
+    let mut emitted: Vec<Vec<([f32; 3], u32)>> = vec![Vec::new(); num_verts];
+
+    // Collapse coplanar incident triangles per vertex into unique normal buckets so
+    // high-valence fan vertices (e.g. large planar n-gons) run in O(k) rather than O(k^2).
+    let mut buckets: Vec<Vec<([f64; 3], [f64; 3])>> = Vec::with_capacity(num_verts);
+    for inc in &adj {
+        if inc.len() <= 8 {
+            buckets.push(inc.iter().map(|&u| (unit_n[u], face_n[u])).collect());
+        } else {
+            let mut map: std::collections::HashMap<[i32; 3], usize> = std::collections::HashMap::new();
+            let mut grouped: Vec<([f64; 3], [f64; 3])> = Vec::new();
+            for &u in inc {
+                let uu = unit_n[u];
+                let fu = face_n[u];
+                let key = [(uu[0] * 10_000.0).round() as i32, (uu[1] * 10_000.0).round() as i32, (uu[2] * 10_000.0).round() as i32];
+                if let Some(&bi) = map.get(&key) {
+                    grouped[bi].1[0] += fu[0];
+                    grouped[bi].1[1] += fu[1];
+                    grouped[bi].1[2] += fu[2];
+                } else {
+                    map.insert(key, grouped.len());
+                    grouped.push((uu, fu));
+                }
+            }
+            buckets.push(grouped);
+        }
+    }
+
+    for (t, tri) in indices.chunks_exact(3).enumerate() {
+        let ut = unit_n[t];
+        let ft = face_n[t];
+        for &v_u32 in tri {
+            let v = v_u32 as usize;
+            let mut sum = [0.0_f64; 3];
+            let mut matched_self = false;
+            for &(uu, fu) in &buckets[v] {
+                let dot = ut[0] * uu[0] + ut[1] * uu[1] + ut[2] * uu[2];
+                if dot >= CREASE_COS {
+                    sum[0] += fu[0];
+                    sum[1] += fu[1];
+                    sum[2] += fu[2];
+                    matched_self = true;
+                }
+            }
+            if !matched_self {
+                sum = ft;
+            }
+            let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+            let sn = if len > 0.0 {
+                [(sum[0] / len) as f32, (sum[1] / len) as f32, (sum[2] / len) as f32]
+            } else {
+                [0.0_f32; 3]
+            };
+            let existing = emitted[v].iter().find(|&&(pn, _)| {
+                if len == 0.0 {
+                    pn == [0.0; 3]
+                } else {
+                    (sn[0] as f64 * pn[0] as f64 + sn[1] as f64 * pn[1] as f64 + sn[2] as f64 * pn[2] as f64) >= 0.999_995
+                }
+            });
+            let idx = if let Some(&(_, idx)) = existing {
+                idx
+            } else {
+                let idx = (out_pos.len() / 3) as u32;
+                let base = v * 3;
+                out_pos.extend_from_slice(&positions[base..base + 3]);
+                out_nrm.extend_from_slice(&sn);
+                emitted[v].push((sn, idx));
+                idx
+            };
+            out_idx.push(idx);
+        }
+    }
+
+    (out_pos, out_nrm, out_idx)
+}
+
 pub fn compute_normals(positions: &[f32], indices: &[u32]) -> Vec<f32> {
     let mut normals = vec![0.; positions.len()];
     for tri in indices.chunks(3) {
@@ -104,9 +218,9 @@ pub(crate) fn mesh(source:&RawMesh,stack:&[RawMatrix])->Result<MeshOutput,Import
             if count>available as f64 { break; }
         }
     } else { indices.extend(source.face_vertex_indices.iter().map(|x|to_uint32(*x))); }
-    let normals=match &source.normals {
-        None=>compute_normals(&positions,&indices),
-        Some(raw)=>{
+    let (positions, normals, indices) = match &source.normals {
+        None => split_crease_normals(&positions, &indices),
+        Some(raw) => {
             let normal=transform.and_then(|m|compute_normal_matrix(&m));
             let mut out=Vec::with_capacity(raw.len()*3);
             for row in raw {
@@ -118,7 +232,7 @@ pub(crate) fn mesh(source:&RawMesh,stack:&[RawMatrix])->Result<MeshOutput,Import
                 }
                 out.extend(yup(p));
             }
-            out
+            (positions, out, indices)
         }
     };
     Ok(MeshOutput{positions,normals,indices})

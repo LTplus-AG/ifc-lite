@@ -108,3 +108,71 @@ fn packet_stack_refuses_oversized_transforms_like_the_graph_path() {
     assert_eq!(status(&encode(vec![vec![0.;4];5])),1);
     assert_eq!(status(&encode(vec![vec![0.;100_000]])),1);
 }
+
+#[test]
+fn crease_normals_split_sharp_box_edges_and_keep_smooth_cylinder_walls() {
+    // Unit box with 8 shared vertices and 12 triangles (outward winding).
+    let box_mesh = RawMesh {
+        points: vec![
+            vec![0., 0., 0.], vec![1., 0., 0.], vec![1., 1., 0.], vec![0., 1., 0.],
+            vec![0., 0., 1.], vec![1., 0., 1.], vec![1., 1., 1.], vec![0., 1., 1.],
+        ],
+        face_vertex_indices: vec![
+            0., 2., 1., 0., 3., 2., // bottom (-Z -> -Y in Y-up)
+            4., 5., 6., 4., 6., 7., // top (+Z -> +Y in Y-up)
+            0., 1., 5., 0., 5., 4., // front (-Y -> +Z in Y-up)
+            2., 3., 7., 2., 7., 6., // back (+Y -> -Z in Y-up)
+            0., 4., 7., 0., 7., 3., // left (-X)
+            1., 2., 6., 1., 6., 5., // right (+X)
+        ],
+        face_vertex_counts: None,
+        normals: None,
+    };
+    let out = crate::math::mesh(&box_mesh, &[]).unwrap();
+    // 6 faces * 4 unique corners per face = 24 vertices (each corner split cleanly across 90° edges).
+    assert_eq!(out.positions.len(), 24 * 3);
+    assert_eq!(out.normals.len(), 24 * 3);
+    assert_eq!(out.indices.len(), 36);
+    for n in out.normals.chunks_exact(3) {
+        let max_axis = n[0].abs().max(n[1].abs()).max(n[2].abs());
+        assert!((max_axis - 1.0).abs() < 1e-5, "box normal must be strictly axis-aligned, got {n:?}");
+    }
+
+    // Open 32-segment cylinder side wall (11.25° per step < 30° crease threshold):
+    // must keep smooth shared vertices without duplicating along the curved wall.
+    let segs = 32usize;
+    let mut pts = Vec::with_capacity(segs * 2);
+    for i in 0..segs {
+        let a = (i as f64) * std::f64::consts::TAU / (segs as f64);
+        pts.push(vec![a.cos(), a.sin(), 0.]);
+        pts.push(vec![a.cos(), a.sin(), 1.]);
+    }
+    let mut idx = Vec::with_capacity(segs * 6);
+    for i in 0..segs {
+        let n = (i + 1) % segs;
+        let (b0, t0, b1, t1) = ((2 * i) as f64, (2 * i + 1) as f64, (2 * n) as f64, (2 * n + 1) as f64);
+        idx.extend([b0, b1, t1, b0, t1, t0]);
+    }
+    let cyl = crate::math::mesh(&RawMesh { points: pts, face_vertex_indices: idx, face_vertex_counts: None, normals: None }, &[]).unwrap();
+    assert_eq!(cyl.positions.len(), segs * 2 * 3, "smooth 32-segment cylinder wall should not split vertices");
+
+    // Large coplanar n-gon fan (5,000 corners): must collapse coplanar incident triangles
+    // in O(k) without quadratic rescanning or vertex duplication.
+    let fan_n = 5_000usize;
+    let fan_pts: Vec<Vec<f64>> = (0..fan_n)
+        .map(|i| {
+            let a = (i as f64) * std::f64::consts::TAU / (fan_n as f64);
+            vec![a.cos(), a.sin(), 0.]
+        })
+        .collect();
+    let fan_idx: Vec<f64> = (0..fan_n).map(|i| i as f64).collect();
+    let fan = crate::math::mesh(
+        &RawMesh { points: fan_pts, face_vertex_indices: fan_idx, face_vertex_counts: Some(vec![fan_n as f64]), normals: None },
+        &[],
+    ).unwrap();
+    assert_eq!(fan.positions.len(), fan_n * 3);
+    assert_eq!(fan.indices.len(), (fan_n - 2) * 3);
+    for n in fan.normals.chunks_exact(3) {
+        assert!((n[1] - 1.0).abs() < 1e-5, "planar Z-up fan must have +Y normal in Y-up, got {n:?}");
+    }
+}

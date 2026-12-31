@@ -8,6 +8,16 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Compact integer widths for internal geometry and prepass sort keys (#13918)
+
+**Shipped: compact internal sorting keys to fixed integer widths across CDT spokes, retriangulation constraints, prepass wire/styled tables, and global GPU mesh key plans.**
+Wide and tuple-keyed internal sorts across `rust/geometry`, `rust/processing`, and `rust/wasm-bindings` monomorphized redundant sort instantiations into the capped single-thread core engine WASM binary. Compacting those internal keys into fixed integer widths removed duplicated sort code across both raw and Brotli core WASM payloads while keeping JS glue, TypeScript declarations, and inline snippets identical. Matched base-vs-branch native and WASM verification established identical mesh/vertex/triangle counts, fingerprints, and CSG diagnostics across small architectural, CSG-heavy, and large models (including Holter), identical arm64 and wasm32 determinism snapshots, unchanged native allocator peaks and WASM peak pages under high-volume prepass stress tests, and overlapping shared-VM timing ranges with no speed claim.
+
+Lessons:
+
+- **Narrow internal sort keys to fixed integer widths before touching hot algorithms.** Consolidating key widths cuts core WASM codegen substantially without altering sort stability, float ordering, or runtime memory peaks.
+- **Pair size measurements with wire-equality and high-volume memory harnesses on the exact retained WASM artifact.** Checking zero-skip paired WASM contract tests and peak allocator/page counts (`D4`) alongside interleaved multi-model probes catches silent build-artifact drift and memory regressions early.
+
 ## Core WASM non-sort size trim (`perf/wasm-size-trim-non-sort`)
 
 **Pending measurement (bit-identical refactor, disjoint from sort compaction).**

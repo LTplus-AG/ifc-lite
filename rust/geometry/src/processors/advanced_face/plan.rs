@@ -30,6 +30,8 @@ pub(super) enum FaceGeometry {
     Cylinder(CylinderPlan),
     Patch(Box<super::parametric::Patch>),
     Revolution(RevolutionPlan),
+    /// A round face stepped evenly, whatever its neighbours do.
+    Even(super::even_steps::EvenGrid),
     /// A face on a surface of linear extrusion, meshed on that surface.
     Extrusion(ExtrusionMesh),
 }
@@ -53,6 +55,7 @@ impl FaceGeometry {
             Self::Cylinder(plan) => plan.evaluate(),
             Self::Patch(plan) => plan.evaluate(),
             Self::Revolution(plan) => plan.evaluate(),
+            Self::Even(grid) => Ok(grid.evaluate()),
             Self::Extrusion(mesh) => Ok(mesh.evaluate()),
         }
     }

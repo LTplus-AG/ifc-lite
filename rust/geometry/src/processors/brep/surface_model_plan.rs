@@ -12,7 +12,7 @@
 //! authored face order, exactly as the single-pass walk produced it.
 
 use super::super::advanced_face::{bounded::is_bounded_surface, note_face_refused};
-use super::super::advanced_face::{conform, lower_face, FacePlan};
+use super::super::advanced_face::{conform, lower_face, overlap, FacePlan};
 use super::super::diagnostic_capture;
 use super::super::helpers::FaceData;
 use super::faceted::FacetedBrepProcessor;
@@ -100,7 +100,15 @@ pub(super) fn lower(
                 advanced.push((index, *face_id, plan));
             }
         }
-        if let Some(shell) = conform::prepare(&advanced, decoder) {
+        // Faces filled on top of each other would be turned against each
+        // other once this solid closes, so it is left as it is (#14983).
+        if advanced.iter().any(|face| face.2.is_round()) && overlap::plane_faces_overlap(&advanced) {
+            for entry in &mut plan.faces[first..] {
+                if let Some(SurfaceFace::Advanced { plan, .. }) = &mut entry.face {
+                    plan.step_evenly(quality);
+                }
+            }
+        } else if let Some(shell) = conform::prepare(&advanced, decoder) {
             plan.shells.push(shell);
         }
     }

@@ -37,10 +37,16 @@ const CHECKS: Record<string, string> = {
   'attribute-type': 'Attribute value types',
 };
 
-export function coverageView({ coverage, verifier }: CertifyReceipt): HTMLElement {
+/** Nothing to list under findings, so the reasons are the result. */
+export const reasonsFirst = ({ verdict, findingsTotal }: CertifyReceipt): boolean => verdict === 'incomplete' && findingsTotal === 0;
+
+export function coverageView(receipt: CertifyReceipt): HTMLElement {
+  const { coverage, verifier } = receipt;
   const { placements } = coverage;
   const list = (title: string, items: readonly string[]) => (items.length ? h('div', {}, h('h3', {}, title), h('ul', {}, ...items.map(item => h('li', {}, item)))) : null);
+  const reasons = list('No answer', coverage.notEvaluated), first = reasonsFirst(receipt);
   return h('div', { class: 'stack' },
+    first ? reasons : null,
     titleBlock([
       ['WHERE rules', `${count(coverage.whereCompiled)} of ${count(coverage.whereTotal)}`],
       ['Applied', `${count(coverage.whereApplications)} times, ${count(coverage.whereUnknown)} unknown`],
@@ -48,7 +54,7 @@ export function coverageView({ coverage, verifier }: CertifyReceipt): HTMLElemen
       ['Placements', `${count(placements.total)}: ${count(placements.rational)} rational, ${count(placements.irrational)} irrational, ${count(placements.errors)} wrong`],
     ]),
     table(['Check', 'Result'], Object.entries(coverage.checks).map(([check, status]) => [CHECKS[check] ?? check, status]), 'Checks'),
-    list('No answer', coverage.notEvaluated),
+    first ? null : reasons,
     list('WHERE rules without a verified program', coverage.skippedRules),
     list('Outside this check', coverage.outOfScope),
     h('h3', {}, 'Programs and rule tables that ran'),

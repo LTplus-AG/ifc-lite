@@ -29,6 +29,7 @@ mod brep;
 pub(crate) mod csg_primitive;
 mod sphere;
 pub(crate) mod extrusion;
+pub(crate) mod extrusion_frame;
 pub(crate) mod extrusion_params;
 pub(crate) mod extrusion_tapered;
 mod helpers;

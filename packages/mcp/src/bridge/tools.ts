@@ -12,12 +12,16 @@
  *     first use and, when no tab is paired, returns the pairing code and
  *     link: Claude Desktop hides the bridge's stderr, so this is how the user
  *     gets them.
- *   - The paired tab's tools are listed under `tab_` + the tab's name, so a
- *     tab's `model_audit` (the viewer's engine, on the model open in the
- *     browser) never collides with this server's `model_audit` (on a model
- *     loaded here). Mutating ones are hidden while the effective permission
- *     is read-only, and a direct call to one is refused here without being
- *     forwarded.
+ *   - The standard viewer tools are pre-registered statically under `tab_` at
+ *     startup so MCP clients that do not refresh after
+ *     `notifications/tools/list_changed` still expose them. Calling any `tab_`
+ *     tool before a tab pairs fails at once with `VIEWER_NOT_CONNECTED`.
+ *   - Once a tab pairs, its live tools are listed under `tab_` + the tab's
+ *     name, so a tab's `model_audit` (the viewer's engine, on the model open
+ *     in the browser) never collides with this server's `model_audit` (on a
+ *     model loaded here). Mutating ones are hidden while the effective
+ *     permission is read-only, and a direct call to one is refused here
+ *     without being forwarded.
  *   - With no tab, any other `tab_` name resolves to a stand-in that fails at
  *     once with VIEWER_NOT_CONNECTED instead of "unknown tool" or a hang.
  */
@@ -32,6 +36,7 @@ import { BRIDGE_STATUS_TOOL, BRIDGE_SURFACE_TOOL, DEFAULT_BRIDGE_PORT, MAX_MCP_T
 import { isPortUnavailable } from './loopback-server.js';
 import { mcpName } from './tab-names.js';
 import { BridgeCallError, type BridgeCallFailure, type TabBridge } from './tab-bridge.js';
+import { STATIC_BRIDGE_TOOLS } from './static-tools.js';
 
 const FAILURE_CODE: Record<BridgeCallFailure, ToolErrorCodeValue> = {
   'no-viewer': ToolErrorCode.VIEWER_NOT_CONNECTED,
@@ -155,6 +160,25 @@ function forwardedTool(bridge: TabBridge, d: BridgeToolDescriptor, tools: readon
   };
 }
 
+function notConnectedMessage(name: string): string {
+  return `Viewer not connected: '${name}' needs a paired ifc-lite browser tab.`;
+}
+
+/** Static `tab_` tool listed before pairing so non-refreshing MCP clients see its schema at startup. */
+function staticTool(d: BridgeToolDescriptor, tools: readonly BridgeToolDescriptor[]): Tool {
+  const name = mcpName(d.name);
+  return {
+    name,
+    description: renamer(tools)(d.description),
+    inputSchema: renameInSchema(d.inputSchema, renamer(tools)) as JsonSchema,
+    schemaFromTab: true,
+    scope: d.readOnly ? 'read' : 'mutate',
+    ...(d.title !== undefined ? { title: d.title } : {}),
+    annotations: d.readOnly ? { readOnlyHint: true } : { readOnlyHint: false, destructiveHint: true },
+    handler: async () => bridgeFailureResult(new BridgeCallError('no-viewer', notConnectedMessage(name))),
+  };
+}
+
 /** Stand-in for a `tab_` name while no tab is paired: no schema of its own, fails at once. */
 function notConnectedTool(name: string): Tool {
   return {
@@ -163,7 +187,7 @@ function notConnectedTool(name: string): Tool {
     inputSchema: { type: 'object' },
     scope: 'read',
     // Never forwarded: a tab that pairs meanwhile is reached only through its servable tools.
-    handler: async () => bridgeFailureResult(new BridgeCallError('no-viewer', `No connected viewer: '${name}' needs a paired ifc-lite browser tab.`)),
+    handler: async () => bridgeFailureResult(new BridgeCallError('no-viewer', notConnectedMessage(name))),
   };
 }
 
@@ -293,12 +317,19 @@ export class BridgeToolRegistry extends ToolRegistry {
   private readonly status: Tool;
   private readonly surface: Tool;
   private readonly events: Tool;
+  private readonly staticTools: readonly Tool[];
 
-  constructor(private readonly bridge: TabBridge, channel = false) {
+  constructor(
+    private readonly bridge: TabBridge,
+    channel = false,
+    staticDescriptors: readonly BridgeToolDescriptor[] = STATIC_BRIDGE_TOOLS,
+  ) {
     super();
     this.status = statusTool(bridge);
     this.surface = surfacePushTool((args, signal) => forward(bridge, BRIDGE_SURFACE_TOOL, args, signal));
     this.events = uiEventsTool(bridge.uiEvents, channel);
+    const served = servable(staticDescriptors);
+    this.staticTools = served.map((d) => staticTool(d, served));
   }
 
   /** Register a tool that runs in this process. The bridge's names and the `tab_` prefix are taken. */
@@ -311,7 +342,7 @@ export class BridgeToolRegistry extends ToolRegistry {
 
   override get(name: string): Tool | null {
     if (name === BRIDGE_STATUS_TOOL) return this.status;
-    if (name === TAB_SHOW_UI_TOOL) return this.surface;
+    if (name === TAB_SHOW_UI_TOOL) return this.bridge.tab() ? this.surface : notConnectedTool(name);
     // With no tab and nothing left to read, fail at once like the other tab_ stand-ins;
     // events queued before the tab went away stay readable.
     if (name === BRIDGE_UI_EVENTS_TOOL) {
@@ -334,7 +365,10 @@ export class BridgeToolRegistry extends ToolRegistry {
     const tab = this.bridge.tab();
     // tab_ui_events stays listed while it holds news, as get() serves it.
     const news = this.bridge.uiEvents.hasNews ? [this.events] : [];
-    if (!tab) return [...own, this.status, ...news];
+    if (!tab) {
+      const surface = this.staticTools.length > 0 ? [this.surface] : [];
+      return [...own, this.status, ...surface, ...news, ...this.staticTools];
+    }
     const visible = servable(tab.tools).filter((t) => tab.permission !== 'read-only' || t.readOnly);
     return [...own, this.status, ...(tab.a2uiSurface ? [this.surface, this.events] : news), ...visible.map((d) => forwardedTool(this.bridge, d, tab.tools))];
   }

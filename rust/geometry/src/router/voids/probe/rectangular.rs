@@ -165,7 +165,7 @@ impl GeometryRouter {
                 // A cut keeps the authored corners. A box that misses one by more
                 // than the grid the exact cut snaps to belongs to the outline paths.
                 if matches!(purpose, RectProbe::Cut) {
-                    let grid = crate::kernel::mesh_bridge::SNAP_GRID / decoder.length_unit_scale();
+                    let grid = crate::kernel::mesh_bridge::SNAP_GRID / self.unit_scale();
                     let side = if e0.0 * e1.1 - e0.1 * e1.0 < 0.0 { -yd } else { yd };
                     let missed = [(-xd, -side), (xd, -side), (xd, side), (-xd, side)]
                         .map(|(x, y)| (cx + (x * cos_t - y * sin_t) * 0.5, cy + (x * sin_t + y * cos_t) * 0.5))

@@ -2,12 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! A four-cornered opening that is not quite a rectangle was cut as one when
+//! Issue #16018: a four-cornered opening that is not quite a rectangle was cut as one when
 //! its slant stayed under 1 % of the side. Every authored corner must survive.
 
 use ifc_lite_processing::{process, ProcessingRequest};
 
 /// Kernel grid, in metres: how far a cut vertex may lie from its source.
+/// A box may miss a corner by one grid step and the exact cut by 0.87 (half a
+/// step per axis, in 3D); 1.5 leaves room for f32 output.
 const GRID: f64 = 1.0 / 65_536.0;
 
 /// A 0.2 m slab with one opening through it, written in `unit` metres.
@@ -73,6 +75,19 @@ fn a_slanted_opening_keeps_its_corners() {
                 let gap = largest_gap(3.0 * size, &hole, unit);
                 assert!(gap <= 1.5 * GRID, "unit {unit}, {size} m, slant {} mm: corner {} mm off", s * 1e3, gap * 1e3);
             }
+        }
+    }
+}
+
+#[test]
+fn a_parallelogram_keeps_its_corners() {
+    // Equal opposite sides, so only the angle tells it from a rectangle. Both
+    // stay under the old limit: 110 mm over 11.13 m, 9 mm over 1 m.
+    for unit in [1.0, 0.001] {
+        for (width, length, slant) in [(1.0, 11.13, 0.11), (1.0, 1.0, 0.009)] {
+            let hole = [[1.0, 1.0], [1.0 + width, 1.0], [1.0 + width + slant, 1.0 + length], [1.0 + slant, 1.0 + length]];
+            let gap = largest_gap(length + 2.0, &hole, unit);
+            assert!(gap <= 1.5 * GRID, "unit {unit}, {width} x {length} m: corner {} mm off", gap * 1e3);
         }
     }
 }

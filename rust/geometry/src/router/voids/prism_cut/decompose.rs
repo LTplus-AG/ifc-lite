@@ -108,7 +108,7 @@ pub(super) fn decompose_tri(
             b2: face_coords(pf, faces[fi], b3),
         });
     }
-    segments.sort();
+    segments.sort_unstable();
     segments.dedup();
     let t0 = t.p[0];
     // `resolve_crossings` interns any new seam×seam / T-junction points with a

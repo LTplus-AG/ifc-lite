@@ -24,8 +24,14 @@ impl ClippingProcessor {
     pub(super) fn recut_folded(&self, first: &Mesh, batch: Pairing<'_>) -> Option<(Mesh, Option<bool>)> {
         let Pairing { host, cutters, .. } = batch;
         let folded = !cutters.is_empty()
+            && !first.is_empty()
             && (folds_on_grid(host) || cutters.iter().any(|c| folds_on_grid(c)));
         if !folded || is_closed(first) || !directed_closed_exact(host) {
+            return None;
+        }
+        // The kernel leaves out a broken triangle of a cutter. A volume cannot.
+        let whole = |c: &Mesh| c.indices.len().is_multiple_of(3) && self.validate_mesh(c);
+        if !cutters.iter().all(|c| whole(c)) {
             return None;
         }
         let raw = subtract_on_fine_grid(host, cutters)?;
@@ -53,7 +59,8 @@ fn fits(cut: &Mesh, first: &Mesh, host: &Mesh, cutters: &[&Mesh]) -> bool {
     let (left, whole) = (volume(cut), volume(host).abs());
     let removed: f64 = cutters.iter().map(|c| volume(c).abs()).sum();
     let slack = area * SNAP_GRID;
-    left <= whole + slack
+    left > 0.0
+        && left <= whole + slack
         && left >= whole - removed - slack
         && (left - volume(first)).abs() <= slack
 }

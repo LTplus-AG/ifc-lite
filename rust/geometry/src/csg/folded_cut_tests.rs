@@ -139,8 +139,43 @@ fn a_closed_cut_of_the_wrong_volume_is_refused_14980() {
     assert!(!fits(&one_piece, &left, &host, &[&cutter]), "a missing piece");
     assert!(!fits(&host, &left, &host, &[&cutter]), "nothing removed");
     // The bounds hold on their own, also where the first cut is just as wrong.
+    let mut inside_out = left.clone();
+    inside_out.indices.chunks_exact_mut(3).for_each(|t| t.swap(0, 1));
+    assert!(!fits(&inside_out, &inside_out, &small, &[&host]), "inside out");
     assert!(!fits(&larger, &larger, &host, &[&cutter]), "more than before");
     assert!(!fits(&one_piece, &one_piece, &host, &[&small]), "less than without the cutter");
+}
+
+/// The kernel leaves out a broken triangle of a cutter. The second cut needs the
+/// cutter's volume, which would panic on it, so the first cut stands.
+#[test]
+fn a_cutter_with_a_broken_triangle_is_cut_once_14980() {
+    let clipper = ClippingProcessor::new();
+    let host = slab(2f64.powi(-26), false, [0.0; 3]);
+    let sound = recess([0.3, 1.5], [-0.3, 0.0], false, [0.0; 3]);
+    let first = first_cut(&clipper, &host, &sound);
+    assert!(!is_closed(&first));
+    let again = |first: &Mesh, cutter: &Mesh| {
+        clipper.recut_folded(first, Pairing { host: &host, cutters: &[cutter], live: 1 })
+    };
+    assert!(again(&first, &sound).is_some());
+    assert!(again(&Mesh::new(), &sound).is_none(), "nothing to improve on");
+    let mut no_vertex = sound.clone();
+    no_vertex.indices.extend([0, 1, u32::MAX]);
+    let mut incomplete = sound.clone();
+    incomplete.indices.extend([0, 1]);
+    let mut not_a_number = sound.clone();
+    let next = not_a_number.vertex_count() as u32;
+    not_a_number.positions.extend([f32::NAN; 3]);
+    not_a_number.normals.extend([0.0, 0.0, 1.0]);
+    not_a_number.indices.extend([0, 1, next]);
+    for (what, cutter) in [("no vertex", no_vertex), ("incomplete", incomplete), ("not a number", not_a_number)] {
+        assert!(again(&first, &cutter).is_none(), "{what}");
+        let GroupCut::Cut(cut) = clipper.subtract_mesh(&host, &cutter) else { panic!("{what}: not cut") };
+        assert_eq!(cut.positions, first.positions, "{what}");
+        let GroupCut::Cut(cut) = clipper.subtract_mesh_many(&host, &[&cutter]) else { panic!("{what}: not cut") };
+        assert_eq!(cut.positions, first.positions, "{what}, as a group");
+    }
 }
 
 /// Turned over or flattened is a fold. Corners that fall together are a weld.

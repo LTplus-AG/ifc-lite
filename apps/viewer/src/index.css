@@ -689,6 +689,14 @@ body {
   scroll-padding-top: calc(var(--properties-sticky-top) + 72px);
 }
 
+.properties-find-box {
+  top: var(--properties-sticky-top);
+}
+
+.properties-tabs-sticky {
+  top: calc(var(--properties-sticky-top) + 2.5rem);
+}
+
 @container properties-panel (min-height: 400px) {
   .properties-scroll-panel {
     --properties-sticky-top: var(--properties-header-height, 0px);

@@ -18,6 +18,12 @@ Lessons:
 - **Narrow internal sort keys to fixed integer widths before touching hot algorithms.** Consolidating key widths cuts core WASM codegen substantially without altering sort stability, float ordering, or runtime memory peaks.
 - **Pair size measurements with wire-equality and high-volume memory harnesses on the exact retained WASM artifact.** Checking zero-skip paired WASM contract tests and peak allocator/page counts (`D4`) alongside interleaved multi-model probes catches silent build-artifact drift and memory regressions early.
 
+## File-adaptive pre-scan and post-scan skipping (`ModelNeeds`)
+
+**Measurement pending.** Reuse the scanner’s geometry spans and project ids for RTC and unit discovery. Use feature presence to skip irrelevant material, opening, layer, door and georeferencing work. Default loads move the void index instead of cloning it.
+
+A missing style index rules out a colour match. It does not rule out decoder diagnostics. A type map can include a valid item alongside a mapped item whose target is missing. Geometry stops before reading that source. Keep the bounded representation-map walk in `type_parts` so a strict decoder still records a malformed nested source. For skipped pre-pass records, preserve refusal accounting with `check_span_refusal` or `check_id_refusal`. Compare diagnostics as well as mesh output when qualifying a skip.
+
 ## Core WASM non-sort size trim (`perf/wasm-size-trim-non-sort`)
 
 **Pending measurement (bit-identical refactor, disjoint from sort compaction).**

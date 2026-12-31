@@ -126,6 +126,14 @@ impl ProjectUnitPlan {
     #[inline]
     pub fn all_refused(&self) -> bool { self.classes.iter().all(|c| c.length_unit_refused.is_some()) }
 
+    /// The one length scale of the whole file, or `None` when projects differ
+    /// in length or any length unit is refused.
+    pub(crate) fn shared_length_scale(&self) -> Option<f64> {
+        let scale = self.classes[0].length_unit_scale;
+        let shared = |c: &UnitScales| c.length_unit_refused.is_none() && c.length_unit_scale == scale;
+        self.classes.iter().all(shared).then_some(scale)
+    }
+
     /// Number of distinct unit classes (always `>= 1`).
     #[inline]
     pub fn class_count(&self) -> usize { self.classes.len() }

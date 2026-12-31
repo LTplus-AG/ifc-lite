@@ -30,7 +30,7 @@ mod plan;
 const MAX_REPEAT_PASSES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Repair { None, Split, SplitDeep, Watertight, WatertightDeep, ExactIndexed }
+pub(super) enum Repair { None, Split, SplitDeep, Watertight, WatertightDeep, SourceWatertight, ExactIndexed }
 
 impl Mesh {
     /// Index-only source cleanup, retaining exact collinear boundary subdivisions
@@ -75,6 +75,7 @@ impl Mesh {
         for &k in slivers.iter().chain(&gone) {
             stay[k as usize] = false;
         }
+        if repair == Repair::SourceWatertight && gone.is_empty() && slivers.len() >= 2 { self.keep_subgrid_shells(&mut stay, &mut slivers); }
         let (kept, new_restored) = if repair == Repair::None || slivers.is_empty() {
             let restored_set = self.restored_index_set();
             let mut new_restored = Vec::new();
@@ -110,7 +111,7 @@ impl Mesh {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Tris {
         let mut edges = Edges::new(self, &slivers);
-        let mut before = matches!(repair, Repair::Watertight | Repair::WatertightDeep)
+        let mut before = matches!(repair, Repair::Watertight | Repair::WatertightDeep | Repair::SourceWatertight)
             .then(|| opened::Original::new(self, edges.table(true), &slivers));
         if let Some(before) = &before {
             parts::keep_sliver_parts(self, edges.folded(), before.uses(), &mut stay, &mut slivers, h_eps);
@@ -211,6 +212,7 @@ pub(super) fn pos_of(mesh: &Mesh, i: u32) -> [f64; 3] {
 
 /// Height of triangle (a, b, c) over its longest edge (= 2·area / longest),
 /// the measure a sliver is judged by. `None` when all three points coincide.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn height(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<f64> {
     // Square root preserves order. Take it once and reuse both sides of the normal.
     let (ab, ac, bc) = (v3::sub(b, a), v3::sub(c, a), v3::sub(c, b));
@@ -378,7 +380,7 @@ fn apex_vertex(mesh: &mut Mesh, edges: &mut Edges, apex: &Apex, lo: u32, hi: u32
     let (nl, nh) = (n(lo), n(hi));
     let mix = [0, 1, 2].map(|k| nl[k] + (nh[k] - nl[k]) * apex.t);
     let len = (mix[0] * mix[0] + mix[1] * mix[1] + mix[2] * mix[2]).sqrt();
-    let normal = if len > 1e-12 { mix.map(|c| c / len) } else { nl };
+    let normal = if len > crate::math::tol::DIRECTION_MIN_LEN { mix.map(|c| c / len) } else { nl };
     let index = (mesh.positions.len() / 3) as u32;
     // The source apex's own bits, not its key: the copy must be the
     // same f32 point to bit-keyed consumers.

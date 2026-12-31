@@ -77,7 +77,7 @@ impl Plan {
         let spelled = valid_splits(edges.table(false), stay, spelled);
         let mut first = Vec::new();
         let mut links = Vec::new();
-        if matches!(repair, Repair::Watertight | Repair::WatertightDeep)
+        if matches!(repair, Repair::Watertight | Repair::WatertightDeep | Repair::SourceWatertight)
             && (spelled.edges != 0 || folded.edges != 0)
         {
             let table = edges.table(true);

@@ -42,7 +42,7 @@ pub(crate) fn finish_item_mesh(mesh: &mut Mesh, unit_scale: f64, rebase: Option<
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceHygiene {
     /// [`Mesh::clean_degenerate_watertight`]: drops slivers without opening a
-    /// T-junction. The default for output meshes.
+    /// T-junction. Also keep wholly sub-grid closed shells (#14988).
     Watertight,
     /// [`Mesh::clean_degenerate`]: drops slivers, indices only. For meshes that
     /// are about to be boolean operands (void hosts, opening cutters): moving
@@ -67,7 +67,7 @@ impl SourceHygiene {
 
     pub(crate) fn apply(self, mesh: &mut Mesh) {
         match self {
-            Self::Watertight => mesh.clean_degenerate_watertight(),
+            Self::Watertight => mesh.clean_source_watertight(),
             Self::IndexOnly => mesh.clean_degenerate(),
             Self::BooleanOperand => mesh.clean_degenerate_exact_indexed(),
             Self::VoidHost => mesh.clean_degenerate_void_host(),

@@ -175,6 +175,32 @@ describe('runSparsePrepass', () => {
     expect(fillEvents[0].unsupported).toBe('annotation fill areas');
   });
 
+  it('names every later IfcProject to Stage 1, so a file that mixes units goes to the whole-file pre-pass (#14634)', () => {
+    const wall = { cls: 0x80, type: 'IFCWALL' }, project = { cls: 2, type: 'IFCPROJECT' };
+    const fixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', [
+      { id: 1, text: '#1=IFCPROJECT();\n', ...project },
+      { id: 2, text: '#2=IFCWALL();\n', ...wall },
+      { id: 9, text: '#9=IFCPROJECT();\n', ...project },
+      { id: 4, text: '#4=IFCWALL();\n', ...wall },
+      { id: 6, text: '#6=IFCPROJECT();\n', ...project },
+    ]);
+    const facts = { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) };
+    const { api, stageCalls } = makeMockApi({
+      stage1: ([header]) => ({
+        meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
+        sparseFacts: header.length > 7 ? { ...facts, unsupported: 'projects in different units' } : facts,
+        rtcSampleCount: 2, rtcResolved: false, misses: new Uint32Array(0),
+      }),
+    });
+    const events: Record<string, unknown>[] = [];
+    runSparsePrepass(api, { type: 'prepass-streaming-sparse', ...fixture }, (event) => events.push(event));
+
+    // hasProject, projectId, hasSite, siteId, total, unique, allowFallback, then the later projects in file order.
+    expect(Array.from(stageCalls[1][0].slices[0])).toEqual([1, 1, 0, 0, 5, 5, 0, 9, 6]);
+    expect(events.map((event) => event.type)).toEqual(['sparse-facts']);
+    expect(events[0].unsupported).toBe('projects in different units');
+  });
+
   it.each([
     { disabledTypes: [], expectedJobIds: [5] },
     { disabledTypes: ['IFCWALLTYPE'], expectedJobIds: [] },

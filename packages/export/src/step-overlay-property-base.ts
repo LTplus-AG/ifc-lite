@@ -8,10 +8,13 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySetContext } from './step-property-set-readers.js';
 
 /** Parser record ids, and the records that attach a set, are intentionally non-enumerable and lost on spread. */
+export function setRecordId(source: object): number | undefined {
+  return 'expressId' in source && typeof source.expressId === 'number' ? source.expressId : undefined;
+}
+
 export function copySetIdentity<T extends object>(source: object, copy: T): T {
-  if ('expressId' in source && typeof source.expressId === 'number') {
-    Object.defineProperty(copy, 'expressId', { value: source.expressId });
-  }
+  const id = setRecordId(source);
+  if (id !== undefined) Object.defineProperty(copy, 'expressId', { value: id });
   if ('attachedBy' in source) Object.defineProperty(copy, 'attachedBy', { value: source.attachedBy });
   return copy;
 }

@@ -1,23 +1,17 @@
 # @ifc-lite/rattle-linux-x64
 
-Optional Linux x64 platform package carrying the standalone, formally verified [Rattle](https://github.com/anthropics/rattle) IFC validation binaries, compiled rule bundles (`.wherebin`, `.where.json`, `.typebin`), and `SHA256SUMS` manifest.
+Optional Linux x64 platform package (not published yet) carrying the standalone, formally verified [Rattle](https://github.com/anthropics/rattle) IFC validation binaries, compiled rule bundles (`.wherebin`, `.where.json`, `.typebin`), and `SHA256SUMS` manifest.
 
-## Install
+## Not published
 
-This package is not published to npm yet (its `package.json` is marked
-`private`), so the command below does not work today. Until it is published,
-pass a directory of the programs with `--rattle-bin <dir>` or
-`IFC_LITE_RATTLE_BIN`, or use the container transport described below.
-
-```bash
-npm install @ifc-lite/rattle-linux-x64
-```
-
-Once installed on Linux x64, `@ifc-lite/validate/rattle` and `ifc-lite validate --verified` discover it automatically:
+This package is not on npm (its `package.json` is marked `private`). To run the
+programs today, download and unpack the
+[v0.2.0 release](https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0)
+on Linux x86-64 with AVX2 and pass the folder:
 
 ```bash
-ifc-lite validate model.ifc --verified
-ifc-lite validate model.ifc --verified --rattle-verify-sums /path/to/SHA256SUMS
+ifc-lite validate model.ifc --verified --rattle-bin ./dist
+ifc-lite validate model.ifc --verified --rattle-bin ./dist --rattle-verify-sums ./dist/SHA256SUMS
 ```
 
 Discovery precedence in `locateRattleBinaries`:
@@ -27,13 +21,10 @@ Discovery precedence in `locateRattleBinaries`:
 3. `@ifc-lite/rattle-linux-x64` (`bin/`)
 4. `~/.cache/ifc-lite/rattle-bin` (populated via `installRattleBinaries`)
 
-## macOS and Windows
+## Other systems
 
-The verified Rattle binaries target `x86_64-linux` natively. On macOS (Intel or Apple Silicon via Docker Desktop / Rosetta) and Windows (Docker Desktop / WSL2), run the exact same verified Linux x64 binaries inside an isolated container with no network and a read-only root filesystem:
-
-```bash
-ifc-lite validate model.ifc --verified --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest
-```
+The programs run on Linux x86-64 with AVX2 only. `--rattle-docker <image>` runs
+them from an image that you built yourself with `docker/rattle/Dockerfile`.
 
 ## License
 

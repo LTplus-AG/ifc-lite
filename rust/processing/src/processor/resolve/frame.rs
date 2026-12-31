@@ -5,13 +5,11 @@
 //! Placement resolution and frame publication before the first batch.
 
 use super::super::model_needs::RtcGeometrySpans;
-use super::super::unit_routers::UnitRouters;
 use super::Scanned;
 use crate::mesh_frame::MeshFrame;
-use crate::processor::{
-    diagnostics, native_to_baked, FrameEvent, ProcessingRequest, ProcessingSink,
-};
+use crate::processor::{native_to_baked, FrameEvent, ProcessingRequest, ProcessingSink};
 use crate::project_units::ProjectUnitPlan;
+use crate::unit_routers::{unit_router, UnitRouters};
 use ifc_lite_geometry::GeometryRouter;
 
 /// The auxiliary router, the IfcSite and IfcBuilding placements and the mesh
@@ -31,7 +29,7 @@ pub(super) fn placement_phase(
     MeshFrame,
 ) {
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
-    let mut router = diagnostics::unit_router(project_units.scales_for_class(0)); // refused with the unit (#7678)
+    let mut router = unit_router(project_units.scales_for_class(0)); // refused with the unit (#7678)
     router.set_tessellation_quality(req.quality);
     let routers = UnitRouters::new(project_units, &router);
     let mut placement = |pos: Option<(usize, usize)>| -> Option<Vec<f64>> {

@@ -162,6 +162,20 @@ impl GeometryRouter {
                 let (cos_t, sin_t) = (e0.0 / xd, e0.1 / xd);
                 let cx = (p[0].0 + p[1].0 + p[2].0 + p[3].0) * 0.25;
                 let cy = (p[0].1 + p[1].1 + p[2].1 + p[3].1) * 0.25;
+                // A cut keeps the authored corners. A box that misses one by more
+                // than the grid the exact cut snaps to belongs to the outline paths.
+                if matches!(purpose, RectProbe::Cut) {
+                    let grid = crate::kernel::mesh_bridge::SNAP_GRID / decoder.length_unit_scale();
+                    let side = if e0.0 * e1.1 - e0.1 * e1.0 < 0.0 { -yd } else { yd };
+                    let missed = [(-xd, -side), (xd, -side), (xd, side), (-xd, side)]
+                        .map(|(x, y)| (cx + (x * cos_t - y * sin_t) * 0.5, cy + (x * sin_t + y * cos_t) * 0.5))
+                        .iter()
+                        .zip(p)
+                        .any(|(b, c)| !(len((b.0 - c.0, b.1 - c.1)) <= grid));
+                    if missed {
+                        return None;
+                    }
+                }
                 Some(RectProfile { dimensions: [xd, yd], center: [cx, cy], direction: [cos_t, sin_t], rectangular })
             }
             _ => None,

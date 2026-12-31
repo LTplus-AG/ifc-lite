@@ -131,14 +131,15 @@ fn lost_a_point(open: Vec<(Key3, Key3, i64)>, reach: f64) -> bool {
             kept.push(end);
         }
     }
-    let mut net: FxHashMap<(Key3, Key3), i64> = FxHashMap::default();
+    let mut remapped = EdgeLedger::build_raw(&[], &[], VertexKey::BitsZeroFolded, Degenerate::SkipEdge);
     for (a, b, uses) in open {
         let (a, b) = (point[&a], point[&b]);
-        if a != b {
-            *net.entry((a.min(b), a.max(b))).or_default() += if a < b { uses } else { -uses };
+        if a != b && remapped.record_edge_uses(a, b, uses).is_none() {
+            // As above, defer to the full repair if this screen cannot decide.
+            return true;
         }
     }
-    net.values().any(|&uses| uses != 0)
+    !remapped.directed_closed()
 }
 
 /// `merged` with the boundary of `kernel`, or `None` where `merged` is closed

@@ -154,6 +154,18 @@ fn the_open_edges_are_those_of_a_full_count() {
     }
 }
 
+/// The two copies contribute one surplus of two per edge. Each reversed
+/// face lies on its own plane until the nearby endpoints are grouped (#14762).
+#[test]
+fn remapping_preserves_boundary_multiplicity() {
+    let front = [[0.0, 0.0, 0.0], [L, 0.0, 0.0], [0.0, L, 0.0]];
+    let back = |z| [[0.0, 0.0, z], [0.0, L, z], [L, 0.0, z]];
+    let one = mesh(&[front, front, back(0.002)]);
+    let two = mesh(&[front, front, back(0.002), back(0.004)]);
+    assert!(super::lost_a_point(open_edges(&one), 0.01));
+    assert!(!super::lost_a_point(open_edges(&two), 0.01));
+}
+
 /// Too many open ends to examine, but nearly all are rounding steps. Putting the
 /// corners back leaves one lost point, which the repair can afford.
 #[test]

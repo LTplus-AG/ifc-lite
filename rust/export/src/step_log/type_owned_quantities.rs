@@ -17,6 +17,7 @@ use super::cow::SharedSetDetachments;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::pass::Pass;
+use super::quantity_values::writable_type_quantity_sets;
 use super::source::Source;
 use super::type_owned_quantities_base::{strict_ref_list, BaseUnitInfo, MAX_TYPE_QUANTITY_REFS};
 use super::type_owned_quantities_units::{deleted_unit, edit_changes_unit, same_quantities, TypeQuantityEdit};
@@ -174,7 +175,9 @@ pub(crate) fn collect_type_quantity_sets(
     };
     pass.type_owned_ids.insert(entity, own_ids.clone());
     let affected: HashSet<&str> = names.iter().map(String::as_str).collect();
-    let Projection { own_base, mut projected, resolved_edits } = project(pass, entity, &affected, &own_ids, rels)?;
+    let Projection { own_base, projected, mut resolved_edits } = project(pass, entity, &affected, &own_ids, rels)?;
+    // Before a source is matched or withheld, as `step-property-set-collection.ts` does (#14820).
+    let mut projected = writable_type_quantity_sets(pass, entity, &own_base, projected, &mut resolved_edits);
 
     let mut replacements: HashMap<u32, Option<u32>> = HashMap::new();
     let mut raw = collect_raw_sources(pass, entity, &own_ids, &affected, detachments, &mut replacements)?;

@@ -116,4 +116,7 @@ export const siteIssuesFr = {
   "siteContext.issue.plan.berlinCount": "Le service de Berlin ({kind}) n’a pas confirmé que sa réponse est complète.",
   "siteContext.issue.plan.berlinOmitted": "Service de Berlin ({kind}), entités omises car erronées ou répétées : {count}.",
   "siteContext.issue.plan.berlinDown": "Le service de Berlin ({kind}) n’est pas disponible : {error}",
+  "siteContext.issue.gsiHeights": "Terrain de contexte avec un pas d’environ {spacing} m. GSI DEM10B (maillage source de 10 m). Les altitudes par rapport au niveau moyen de la mer dans la baie de Tokyo ou autour de l’île concernée ne sont pas converties et peuvent différer des altitudes du projet. Aperçu uniquement.",
+  "siteContext.issue.gsiGaps": "GSI DEM10B présente des lacunes ici. Les altitudes manquantes restent vides.",
+  "siteContext.issue.gsiFallback": "GSI DEM10B n’était pas disponible pour ce site ({error}). Le terrain mondial a été chargé à la place.",
 } as const;

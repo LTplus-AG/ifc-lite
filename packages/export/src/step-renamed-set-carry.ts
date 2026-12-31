@@ -14,6 +14,7 @@
 
 import { getPriorSetNames, type MutablePropertyView, type QuantityMutation } from '@ifc-lite/mutations';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
+import { copySetIdentity } from './step-overlay-property-base.js';
 
 /** Set names on `entityId` that are `renamedFrom` sources of a `renameProperty` move. */
 export function renamedPropertySourceNames(view: MutablePropertyView, entityId: number): Set<string> {
@@ -110,7 +111,7 @@ export function carryRenamedTypeQuantityEdits(
     }
   }
 
-  const result = projected.map(set => ({ ...set, quantities: [...set.quantities] }));
+  const result = projected.map(set => copySetIdentity(set, { ...set, quantities: [...set.quantities] }));
   const projection = (base: QuantitySet) => result.find(s => base.globalId ? s.globalId === base.globalId : s.name === base.name);
   const consumed = new Map<string, Set<string>>();
   type Candidate = { oldName: string; mut: Readonly<QuantityMutation>; order?: number; displaced?: boolean };

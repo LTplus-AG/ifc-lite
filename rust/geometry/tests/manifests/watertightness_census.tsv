@@ -25,7 +25,7 @@ ara3d/AC20-FZK-Haus.ifc	21966	SweptSolid	0	68	0	0	0	-	0	5808017
 ara3d/AC20-FZK-Haus.ifc	27421	SweptSolid	0	68	0	0	0	-	0	6604926
 ara3d/AC20-FZK-Haus.ifc	31470	SweptSolid	0	52	0	0	0	-	0	6417058
 ara3d/AC20-FZK-Haus.ifc	32407	SweptSolid	0	72	0	0	0	-	0	7317067
-ara3d/AC20-FZK-Haus.ifc	59290	SweptSolid	0	32	0	0	0	-	0	19968257
+ara3d/AC20-FZK-Haus.ifc	59290	SweptSolid	0	32	0	0	0	-	0	19966808
 ara3d/AC20-FZK-Haus.ifc	60012	Clipping	0	98	0	0	18	-	0	5550380
 ara3d/AC20-FZK-Haus.ifc	67828	Clipping	0	98	0	0	18	-	0	5550380
 ara3d/C20-Institute-Var-2.ifc	31190	SweptSolid	0	252	0	0	0	-	0	9180077
@@ -145,7 +145,7 @@ ara3d/ISSUE_005_haus.ifc	21966	SweptSolid	0	68	0	0	0	-	0	5808017
 ara3d/ISSUE_005_haus.ifc	27421	SweptSolid	0	68	0	0	0	-	0	6604926
 ara3d/ISSUE_005_haus.ifc	31470	SweptSolid	0	52	0	0	0	-	0	6417058
 ara3d/ISSUE_005_haus.ifc	32407	SweptSolid	0	72	0	0	0	-	0	7317067
-ara3d/ISSUE_005_haus.ifc	59290	SweptSolid	0	32	0	0	0	-	0	19968257
+ara3d/ISSUE_005_haus.ifc	59290	SweptSolid	0	32	0	0	0	-	0	19966808
 ara3d/ISSUE_005_haus.ifc	60012	Clipping	0	98	0	0	18	-	0	5550380
 ara3d/ISSUE_005_haus.ifc	67828	Clipping	0	98	0	0	18	-	0	5550380
 ara3d/ISSUE_126_model.ifc	40983	SweptSolid	0	32	0	0	0	-	0	907580
@@ -425,7 +425,7 @@ ara3d/S_Office_Integrated Design Archi.ifc	458857	CSG	0	928	0	0	0	-	0	8168942
 ara3d/S_Office_Integrated Design Archi.ifc	469706	CSG	0	928	0	0	0	-	0	8168942
 ara3d/S_Office_Integrated Design Archi.ifc	489748	SweptSolid	0	32	0	0	0	-	0	5896872
 ara3d/S_Office_Integrated Design Archi.ifc	495955	SweptSolid	0	32	0	0	0	-	0	6031243
-ara3d/S_Office_Integrated Design Archi.ifc	496628	SweptSolid	0	52	0	0	0	-	0	68368125
+ara3d/S_Office_Integrated Design Archi.ifc	496628	SweptSolid	0	52	0	0	0	-	0	68376526
 ara3d/S_Office_Integrated Design Archi.ifc	503263	unknown	0	0	0	0	0	-	0	0
 ara3d/S_Office_Integrated Design Archi.ifc	503302	SweptSolid	0	172	0	0	0	-	0	8390248
 ara3d/S_Office_Integrated Design Archi.ifc	503345	SweptSolid	0	172	0	0	0	-	0	415992

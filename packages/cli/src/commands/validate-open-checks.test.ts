@@ -86,12 +86,12 @@ const installed = locateRattleBinaries();
 const complete = Boolean(installed.binaries['ifc-certify'] && installed.binaries['ifc-exp']) && Object.keys(installed.bundles).length === 6;
 
 describe.skipIf(!complete)('validate --verified with the verified programs', () => {
-  const NEVER_VALID = /^ {2}VALID:|Verified: valid/m;
+  const NEVER_VALID = /^ {2}VALID\b|Verified: valid/m;
   const verified = (file: string, ...more: string[]) => run([file, '--verified', ...more]);
   const old = (file: string) => verified(file, '--rattle-schema', IFC2X3_EXP);
 
   it('accepts a file when every check is complete', async () => {
-    expect(await verified(VALID)).toMatchObject({ exitCode: 0, banner: 'VALID' });
+    expect(await verified(VALID)).toMatchObject({ exitCode: 0, banner: 'VALID (not everything proved)' });
   }, 60_000);
 
   it('does not call a file valid whose only open point is a rule without an answer', async () => {
@@ -143,6 +143,59 @@ describe.skipIf(!complete)('validate --verified with the verified programs', () 
     const result = await verified(write('number.ifc', addRecords(readFileSync(VALID, 'latin1'), '#9001=IFCCARTESIANPOINT((5E-05,0.,0.));')));
     expect(result).toMatchObject({ exitCode: 2, banner: 'NOT EVALUATED' });
     expect(result.stdout).toMatch(/verified-not-evaluated: STEP numbers was not evaluated: 1 malformed number, the first in #9001 .*5E-05/);
+  }, 60_000);
+});
+
+const CLEAN = path('../../../../apps/certify-web/public/samples/clean-ifc4.ifc');
+const CORPUS = path('../../../validate/parity/corpus/');
+
+/** The clean sample with one change. Fails when the text to replace is not there, so no case can test an unchanged file. */
+function changed(name: string, from: string, to: string): string {
+  const text = readFileSync(CLEAN, 'latin1');
+  if (!text.includes(from)) throw new Error(`${CLEAN} does not contain ${from}`);
+  return write(`${name}.ifc`, text.replace(from, () => to));
+}
+const withRecords = (name: string, records: string) => write(`${name}.ifc`, addRecords(readFileSync(CLEAN, 'latin1'), records));
+const latitude = (name: string, value: string) => changed(name, '$,.ELEMENT.,$,$,$,$,$);', `$,.ELEMENT.,${value},$,$,$,$);`);
+
+/** Every rule here is outside the verified programs. `--express` finds it broken, so `--verified` must not exit 0, and must not exit 1 either. */
+const BROKEN_ELSEWHERE: Array<[string, string, string[]]> = [
+  ['a header author that is no list', join(CORPUS, 'broken/header-author-not-list.ifc'), ['FILE_NAME.author']],
+  ['the same header in IFC4X3', join(CORPUS, 'ifc4x3/broken/header-author-not-list.ifc'), ['FILE_NAME.author']],
+  ['99 minutes of latitude', latitude('lat-minutes-99', '(47,99,10)'), ['IfcCompoundPlaneAngleMeasure.MinutesInRange']],
+  ['a latitude with two signs', latitude('lat-mixed-sign', '(47,-9,10)'), ['IfcCompoundPlaneAngleMeasure.ConsistentSign']],
+  ['99 seconds of latitude', latitude('lat-seconds', '(47,9,99,0)'), ['IfcCompoundPlaneAngleMeasure.SecondsInRange']],
+  ['an unknown box alignment', withRecords('box-align', "#975=IFCPLANAREXTENT(1.,1.);\n#976=IFCTEXTLITERALWITHEXTENT('x',#33,.LEFT.,#975,'nowhere');"), ['IfcBoxAlignment.WR1']],
+  ['an unknown font style', withRecords('font-style', "#977=IFCTEXTSTYLEFONTMODEL('f',('Arial'),'wobbly','x','900000',IFCPOSITIVELENGTHMEASURE(1.));"), ['IfcFontStyle.WR1', 'IfcFontVariant.WR1']],
+];
+
+describe.skipIf(!complete)('validate --verified on rules that no verified program checks', () => {
+  it.each(BROKEN_ELSEWHERE)('leaves %s open: exit 2, not 0 and not 1', async (_name, file, rules) => {
+    const express = await run([file, '--express', '--json']);
+    expect(express.exitCode).toBe(1);
+    expect(JSON.parse(express.stdout).express.findings.map((f: { rule: string }) => f.rule)).toEqual(expect.arrayContaining(rules));
+
+    const text = await run([file, '--verified']);
+    expect(text).toMatchObject({ exitCode: 2, banner: 'NOT EVALUATED' });
+    for (const rule of rules) expect(text.stdout).toContain(`[ERR] verified-not-evaluated: ${rule} is open: `);
+    const json = JSON.parse((await run([file, '--verified', '--json'])).stdout);
+    expect(json).toMatchObject({ valid: false, status: 'not-evaluated', verified: { status: 'not-evaluated', findings: [] } });
+  }, 60_000);
+
+  it('keeps exit 1 when a verified error comes on top, and names both', async () => {
+    const both = write('both.ifc', addRecords(readFileSync(latitude('lat-both', '(47,99,10)'), 'latin1'), '#9000=IFCREPRESENTATIONMAP($,$);'));
+    const result = await run([both, '--verified']);
+    expect(result).toMatchObject({ exitCode: 1, banner: 'INVALID' });
+    expect(result.stdout).toContain('[ERR] not-optional: #9000');
+    expect(result.stdout).toContain('verified-not-evaluated: IfcCompoundPlaneAngleMeasure.MinutesInRange is open: ');
+  }, 60_000);
+
+  it.each([['the clean sample', CLEAN], ['a correct latitude', latitude('lat-ok', '(47,9,10)')], ['IFC4X3', join(CORPUS, 'ifc4x3/base.ifc')]])('still exits 0 for %s, and says which part is not proved', async (_name, file) => {
+    const result = await run([file, '--verified']);
+    expect(result).toMatchObject({ exitCode: 0, banner: 'VALID (not everything proved)' });
+    expect(result.stdout).toMatch(/Verified: no violation found, all 9 checks of the proved programs complete/);
+    expect(result.stdout).toMatch(/Not proved: the ordinary checker @ifc-lite\/validate checked these parts and found no broken rule \(\d+ rule evaluations\)/);
+    expect(JSON.parse((await run([file, '--verified', '--json'])).stdout)).toMatchObject({ verified: { ordinary: { checker: '@ifc-lite/validate', status: 'complete', open: 0 } } });
   }, 60_000);
 });
 

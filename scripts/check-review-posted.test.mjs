@@ -15,7 +15,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,11 +31,11 @@ import {
   assertReviewLaneBudget,
   pollSecondsArgument,
 } from './review-lane-budget.mjs';
+import { readArtifact, shippedJson } from './review/test-fixtures/shipped-inputs.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATE = join(HERE, 'check-review-posted.mjs');
-const CONFIG = join(HERE, 'review-posted.config.json');
-const SHIPPED = JSON.parse(readFileSync(CONFIG, 'utf8'));
+const SHIPPED = shippedJson('scripts/review-posted.config.json');
 
 const TMP = mkdtempSync(join(tmpdir(), 'review-posted-'));
 let seq = 0;
@@ -124,7 +124,7 @@ function runOut(payload, extra = [...ENFORCING], sha = SHA) {
     [GATE, '--pr', '1', '--sha', sha, '--repo', SAME_REPO, '--state-file', payloadPath, ...extra],
     { encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: ghPath } },
   );
-  return { code: r.status, out: `${r.stdout}${r.stderr}`, gh: readFileSync(ghPath, 'utf8') };
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, gh: readArtifact(ghPath) };
 }
 
 // ============================================================ the core verdicts
@@ -557,7 +557,7 @@ test('the `covered` output tracks the VERDICT, not the exit code', () => {
   // to an unreviewed merge. These two cases are the ones that must not agree.
   const outPath = join(TMP, `ghout-${(seq += 1)}.txt`);
   const payloadPath = join(TMP, `p-covered-${seq}.json`);
-  const readOut = () => readFileSync(outPath, 'utf8');
+  const readOut = () => readArtifact(outPath);
 
   const runWithOutput = (payload, cfgArgs) => {
     writeFileSync(outPath, '');
@@ -595,7 +595,7 @@ test('a STALE review reports covered=false, so the stand-down label is cleared',
     { encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: outPath } },
   );
   assert.equal(r.status, 1);
-  assert.match(readFileSync(outPath, 'utf8'), /covered=false/);
+  assert.match(readArtifact(outPath), /covered=false/);
 });
 
 // ====================================================== marker forgery boundary
@@ -795,8 +795,8 @@ test('THE RACE is closed by ORDERING now, and the budget contract says so', () =
   // slot-hours a day, CI redesign step 3). The gate is now a job of
   // claude-review.yml with `needs: review`: it cannot start until the lane
   // has stopped, so the race cannot occur, and the budget only covers API
-  // propagation. THE COPIES below asserts the `needs:`; this asserts the
-  // module no longer demands the long poll, and still refuses the one shape
+  // propagation. review-posted-workflow.test.mjs asserts the `needs:`; this
+  // asserts the module no longer demands the long poll, and still refuses the one shape
   // ordering does not fix (a job cap that kills the gate mid-print).
   assert.doesNotThrow(assertReviewLaneBudget);
   // THE CONCRETE NUMBER, not `String(REVIEW_POSTED_POLL_SECONDS)`: deriving the
@@ -824,14 +824,10 @@ test('THE RACE is closed by ORDERING now, and the budget contract says so', () =
   );
 });
 
-// The constants above are the AUTHORITY, but `timeout-minutes:` is evaluated by
-// GitHub before any step runs, so no workflow can read them at run time. That
-// leaves a copy in each YAML, and a copy held together only by prose drifts:
-// the very race this module exists to prevent comes back the moment someone
-// edits one number. Bind the copies to the authority here -- this is a gate on
-// the duplication the design cannot remove, not a restatement of the module.
-const GATE_STEP = 'Check a review was actually posted for this head';
-
+// The job caps are copied into claude-review.yml, because GitHub evaluates
+// `timeout-minutes:` before any step runs. review-posted-workflow.test.mjs holds
+// those copies to the constants above, and runs the step that reads the budget.
+// It is a separate file because this one runs before packages are installed.
 const BUDGET_CLI = join(HERE, 'review-lane-budget.mjs');
 const budgetCli = (...args) => {
   const r = spawnSync(process.execPath, [BUDGET_CLI, ...args], { encoding: 'utf8' });
@@ -843,9 +839,8 @@ const budgetCli = (...args) => {
  * `pollSecondsArgument()`, and all of them stayed green while the module had no
  * CLI at all: `node scripts/review-lane-budget.mjs --poll-seconds` printed
  * NOTHING and exited 0, so the workflow's command substitution would have set an
- * empty `poll_seconds` and the gate would have exited BAD_ARGS on every PR. The
- * wiring pin cannot see that -- it reads the workflow's text, and the text was
- * right. Only spawning the thing catches it. Raised by /simplify on PR #3610.
+ * empty `poll_seconds` and the gate would have exited BAD_ARGS on every PR.
+ * Only spawning the thing catches it. Raised by /simplify on PR #3610.
  */
 test('THE CLI: the spelling the workflow runs prints the poll budget', () => {
   const ok = budgetCli('--poll-seconds');
@@ -863,189 +858,6 @@ test('THE CLI: an argument it does not implement FAILS rather than printing noth
     assert.equal(r.out, '', 'nothing may reach stdout on the failure path');
     assert.match(r.err, /usage: node scripts\/review-lane-budget\.mjs --poll-seconds/);
   }
-});
-
-/**
- * The wiring the gate step's shell must actually execute, pinned to the EXACT
- * spelling that ships. A loose `[\s\S]*?` between the halves let any invocation
- * of the module count -- including the `node --input-type=module --eval` form
- * this replaced, and including a `--poll-seconds` flag the module does not
- * implement. There is one command line CI runs; this is it.
- *
- * Both halves are literal shell, so this is ORDERED SUBSTRING CONTAINMENT, not
- * a pattern: `$`, `(` and `"` are all regex metacharacters, and escaping them
- * by hand to ask a question `indexOf` already answers is how the loose bridge
- * got there in the first place.
- */
-const WIRED_ASSIGNMENT = 'poll_seconds="$(node scripts/review-lane-budget.mjs --poll-seconds)"';
-const WIRED_PASS = '--timeout-seconds "$poll_seconds"';
-
-/** Does this shell set `poll_seconds` from the module and then pass it on, in that order? */
-function isWiredPoll(script) {
-  const assigned = script.indexOf(WIRED_ASSIGNMENT);
-  return assigned !== -1 && script.indexOf(WIRED_PASS, assigned + WIRED_ASSIGNMENT.length) !== -1;
-}
-
-function stepBlock(text, stepName) {
-  const start = text.indexOf(`- name: ${stepName}`);
-  if (start === -1) return null;
-  const after = text.slice(start);
-  const nextStep = after.search(/\n {6}- /);
-  return nextStep === -1 ? after : after.slice(0, nextStep);
-}
-
-/**
- * The EXECUTED shell of one workflow step: its `run:` block scalar with comment
- * lines removed. `null` when the step is absent, `''` when it has no `run:`.
- *
- * Matching the raw YAML of the step instead let COMMENT TEXT satisfy the pin --
- * a step hard-coding `--timeout-seconds 600` passes as long as some comment
- * above it happens to name the module and the variable. Raised by CodeRabbit on
- * PR #3610; the fixture below is that exact shape.
- */
-function stepRunScript(text, stepName) {
-  const step = stepBlock(text, stepName);
-  if (step === null) return null;
-  const lines = step.split('\n');
-  const runAt = lines.findIndex((line) => /^ {8}run: \|/.test(line));
-  if (runAt === -1) return '';
-  return lines
-    .slice(runAt + 1)
-    .filter((line) => !/^\s*#/.test(line))
-    .join('\n');
-}
-
-/** The text of one job: from `  <id>:` to the next 2-space-indented key. */
-function jobBlock(text, id) {
-  const m = new RegExp(`^  ${id}:\\n([\\s\\S]*?)(?=\\n  [A-Za-z_][A-Za-z0-9_-]*:|(?![\\s\\S]))`, 'm').exec(text);
-  assert.ok(m, `claude-review.yml must carry a job with id \`${id}\``);
-  return m[1];
-}
-
-test('#14089: only a disabled, skipped lane bypasses polling and clears the label without a verdict', () => {
-  const workflow = readFileSync(join(HERE, '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const gate = jobBlock(workflow, 'review-posted');
-  const condition = (name) => {
-    const step = stepBlock(gate, name);
-    assert.ok(step, `missing review-posted step: ${name}`);
-    return /^ {8}if: (.+)$/m.exec(step)?.[1];
-  };
-
-  // Enabled fork/draft skips and failed reviews must still reach the gate.
-  assert.match(gate, /^ {6}REVIEW_LANE_DISABLED: \$\{\{ vars\.CLAUDE_REVIEW_ENABLED != 'true' && needs\.review\.result == 'skipped' \}\}$/m);
-  assert.equal(condition('Unit-test the gate itself'), undefined);
-  const shouldPoll = "env.REVIEW_LANE_DISABLED != 'true'";
-  assert.equal(condition('Take the reviewer allowlist from the base branch'), shouldPoll);
-  assert.equal(condition(GATE_STEP), shouldPoll);
-  assert.equal(condition('Mark covered so CodeRabbit can stand down'),
-    `always() && ${shouldPoll} && steps.gate.outputs.full == 'true'`);
-
-  // A skipped gate has no `full` output. Reuse the normal best-effort DELETE.
-  const clear = 'Clear the stand-down label when this head is not fully reviewed';
-  assert.equal(condition(clear), "always() && (env.REVIEW_LANE_DISABLED == 'true' || steps.gate.outputs.full == 'false')");
-  const script = stepRunScript(gate, clear);
-  assert.match(script, /::notice::Claude review lane is disabled .*skipping review-posted polling/);
-  assert.match(script, /--method DELETE --silent\s*\\\s*\|\| echo "Nothing to clear\."/);
-});
-
-// Anti-vacuity for the pin below: prove the matcher reads the SHELL, not the
-// prose around it. Without this the strengthening is untested, and the weaker
-// raw-YAML form it replaces would pass every assertion in THE COPIES.
-test('THE COPIES: a COMMENT naming the module cannot satisfy the wiring pin', () => {
-  const unwired = [
-    'jobs:',
-    '  gate:',
-    '    timeout-minutes: 30',
-    '    steps:',
-    `      - name: ${GATE_STEP}`,
-    '        run: |',
-    `          # ${WIRED_ASSIGNMENT}`,
-    `          # node scripts/check-review-posted.mjs ${WIRED_PASS}`,
-    '          node scripts/check-review-posted.mjs --timeout-seconds 600',
-    '      - name: something after',
-    '        run: echo done',
-    '',
-  ].join('\n');
-
-  assert.equal(
-    isWiredPoll(stepRunScript(unwired, GATE_STEP)),
-    false,
-    'a hard-coded --timeout-seconds must stay red however faithfully a COMMENT describes ' +
-      'the wiring: a comment is not what CI runs',
-  );
-  // The same file with those two lines uncommented IS wired, so the assertion
-  // above fails on the comments and not on some unrelated difference.
-  assert.ok(isWiredPoll(stepRunScript(unwired.replaceAll('          # ', '          '), GATE_STEP)));
-  assert.equal(stepRunScript(unwired, 'a step that is not there'), null);
-});
-
-test('THE COPIES: both jobs carry the caps the budget module assumes, and the gate is ORDERED after the lane', () => {
-  const workflow = (name) => readFileSync(join(HERE, '..', '.github/workflows', name), 'utf8');
-  const jobTimeoutSeconds = (id, block) => {
-    // Job keys sit at 4-space indent, step keys at 8: anchoring to the job
-    // level lets a step carry its own timeout-minutes without a false red.
-    const found = [...block.matchAll(/^ {4}timeout-minutes:[ \t]*(\d+)/gm)];
-    assert.equal(
-      found.length,
-      1,
-      `job ${id} must declare exactly one JOB timeout, found ${found.length}. ` +
-        'REMEDY: keep exactly one 4-space-indented `timeout-minutes:` in that job. ' +
-        'A step-level cap belongs at 8-space indent and is not what the budget module reads.',
-    );
-    return Number(found[0][1]) * 60;
-  };
-  const gateText = workflow('claude-review.yml');
-  const lane = jobBlock(gateText, 'review');
-  const gate = jobBlock(gateText, 'review-posted');
-
-  assert.equal(
-    jobTimeoutSeconds('review', lane),
-    REVIEW_LANE_TIMEOUT_SECONDS,
-    'the review job\'s timeout-minutes drifted from REVIEW_LANE_TIMEOUT_SECONDS; change both',
-  );
-  assert.equal(
-    jobTimeoutSeconds('review-posted', gate),
-    REVIEW_POSTED_JOB_TIMEOUT_SECONDS,
-    'the review-posted job\'s timeout-minutes drifted from REVIEW_POSTED_JOB_TIMEOUT_SECONDS: the ' +
-      'job would be killed mid-poll and report no verdict at all, so change both',
-  );
-  // THE ORDERING THAT REPLACED THE LONG POLL. `needs: review` is what makes a
-  // 60 s budget safe against a 20-minute lane; `if: always()` is what keeps
-  // the gate reporting on a lane that was skipped (fork, draft, disabled) or
-  // failed, which is the absence it exists to make visible.
-  assert.match(gate, /^ {4}needs:\s*review\s*$/m, 'the review-posted job must `needs: review`, or the #3593 race is back');
-  assert.match(gate, /^ {4}if:\s*always\(\)\s*$/m, 'the review-posted job must run `if: always()`, or a skipped lane is a silent pass');
-  assert.match(gate, /^ {4}name: Review posted\s*$/m, 'the check name `Review posted` must survive the move');
-  // The lane itself must not wait on the gate, or the workflow deadlocks.
-  assert.ok(!/^ {4}needs:/m.test(lane), 'the review job must not `needs:` anything');
-
-  // The gate reads its poll budget from the module rather than from a literal.
-  // Pin PRODUCER TO CONSUMER, and pin them WITHIN ONE STEP, and pin them in the
-  // EXECUTED shell. All three weaker forms were shown green against a broken
-  // workflow: asserting the two halves separately passed with the module fully
-  // unwired (`poll_seconds=1500` plus a comment naming both symbols); a
-  // whole-file match passed with the substitution moved into its own preceding
-  // step -- where a shell variable does not survive, so `$poll_seconds` expands
-  // to empty and the gate exits BAD_ARGS on every PR; and matching the raw YAML
-  // of the step passed on COMMENT TEXT alone, next to a hard-coded
-  // `--timeout-seconds 600`. The third is why `stepRunScript` strips comments.
-  const runScript = stepRunScript(gateText, GATE_STEP);
-  assert.notEqual(
-    runScript,
-    null,
-    `claude-review.yml must carry the step '${GATE_STEP}'. REMEDY: restore that step by name. ` +
-      'The budget contract is asserted against THAT step, so renaming it silently detaches ' +
-      'the contract from the thing it governs rather than failing loudly.',
-  );
-  assert.ok(
-    isWiredPoll(runScript),
-    `the '${GATE_STEP}' step must pass --timeout-seconds the value it read, in that same step, ` +
-      `from review-lane-budget.mjs. REMEDY: inside that one step, set \`${WIRED_ASSIGNMENT}\` ` +
-      `and pass \`${WIRED_PASS}\`. THE REMEDY IS BUILT FROM THE MATCHER, so it cannot ` +
-      'describe a spelling the pin would reject. IN THAT SAME STEP is the whole point: a shell ' +
-      'variable does not survive across steps, so splitting them expands to empty and the ' +
-      'gate exits BAD_ARGS on every PR while still looking wired.',
-  );
 });
 
 // =============================== drafts are never enforced either
@@ -1159,96 +971,6 @@ test('an EXEMPT run prints ONE remedy, not two that contradict each other', () =
   assert.equal(real.code, 1);
   assert.match(real.out, /REMEDY: re-run the review job/);
 });
-
-test('THE TWO OUTPUTS GO TO THE TWO CONSUMERS: `covered` dedups, `full` stands CodeRabbit down', () => {
-  // The wiring this gate's whole contract rests on, and it was held together by
-  // prose. A first attempt at the partial-review fix made `covered` false for a
-  // degraded head, which fixed the stand-down and silently broke the dedup:
-  // claude-review.yml gates EVERY step of its job on `steps.dedup.outputs.covered`,
-  // so a partial head would have been re-reviewed on each re-trigger and posted
-  // its inline comments again. Nothing failed. This is that test.
-  // One file now: the `review-posted` job (labels) and the `review` job (lane)
-  // both live in claude-review.yml, and the two step ids stay distinct.
-  const labels = readFileSync(join(HERE, '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const lane = labels;
-
-  // The label workflow reads `full` and NOTHING reads `covered` there: the
-  // stand-down is a claim about the WHOLE diff.
-  assert.match(labels, /steps\.gate\.outputs\.full == 'true'/, 'the label is not gated on `full`');
-  assert.match(labels, /steps\.gate\.outputs\.full == 'false'/, 'the clear step is not gated on `full`');
-  assert.equal(
-    [...labels.matchAll(/steps\.gate\.outputs\.covered/g)].length,
-    0,
-    'the review-posted job reads `covered`, which is the dedup key, not the coverage claim',
-  );
-
-  // The review lane dedups on `covered` and never on `full`: a partial head has
-  // been reviewed once and must not be reviewed again.
-  assert.ok(
-    [...lane.matchAll(/steps\.dedup\.outputs\.covered/g)].length > 0,
-    'claude-review.yml does not dedup on `covered`',
-  );
-  assert.equal(
-    [...lane.matchAll(/steps\.dedup\.outputs\.full/g)].length,
-    0,
-    'claude-review.yml dedups on `full`, so every degraded head would be re-reviewed',
-  );
-});
-
-test('THE LABEL NAME IS ONE NAME: the workflow that writes it and the config that reads it agree', () => {
-  // Nothing asserted this. claude-review.yml creates, applies, reads back and
-  // clears the label; `.coderabbit.yaml` is the only consumer, and no code reads
-  // that file — so producer and consumer were held together by prose alone. A
-  // rename touching one and not the other shipped green, which is exactly the
-  // shape a vendor-agnostic rename walks into.
-  //
-  // Mutation-checked when written: renaming the label in the workflow alone
-  // failed no test at all.
-  const wf = readFileSync(join(HERE, '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const cr = readFileSync(join(HERE, '..', '.coderabbit.yaml'), 'utf8');
-
-  // Every label the workflow creates or applies, taken from the commands
-  // themselves rather than from a constant this test could get wrong too.
-  const created = [...wf.matchAll(/gh label create ([A-Za-z0-9._-]+)/g)].map((m) => m[1]);
-  const applied = [...wf.matchAll(/labels\[\]=([A-Za-z0-9._-]+)/g)].map((m) => m[1]);
-  const names = new Set([...created, ...applied]);
-  assert.equal(names.size, 1, `the workflow handles more than one label name: ${[...names].join(', ')}`);
-  const label = [...names][0];
-
-  // The read-back grep and both clear paths must name the same one.
-  assert.match(wf, new RegExp(`grep -qx '${label}'`), `the read-back does not check \`${label}\``);
-  // EVERY `/labels/<name>` path, not just one of them. `includes` passed while a
-  // clear step pointed at a different name, because the other occurrence still
-  // matched -- the same "asserts less than its name claims" shape this session
-  // has already found twice.
-  const labelPaths = [...wf.matchAll(/\/labels\/([A-Za-z0-9._-]+)/g)].map((m) => m[1]);
-  // BOTH clear paths, counted. `> 0` asserted less than its own message: deleting
-  // one of the two DELETE steps outright left this green, mutation-proven. That is
-  // the second time this exact test has asserted less than it claims -- the first
-  // was `includes` passing while a path pointed elsewhere. The workflow clears the
-  // label on a new head (the `stand-down-clear` job) AND when the gate reports
-  // not-covered; losing either leaves the label stuck on a commit nothing
-  // vouches for.
-  assert.equal(
-    labelPaths.length,
-    2,
-    `the workflow has ${labelPaths.length} \`/labels/<name>\` paths; it needs both clear steps ` +
-      '(new-head and not-covered), so a count other than two means one was lost or added silently',
-  );
-  for (const p of labelPaths) {
-    assert.equal(p, label, `a label path targets \`${p}\` while the workflow applies \`${label}\``);
-  }
-
-  // And the consumer, whose rule is currently commented out under the
-  // stand-down — the name still has to match, or re-enabling it silently
-  // stops matching anything.
-  assert.ok(
-    cr.includes(`'!${label}'`),
-    `.coderabbit.yaml does not reference \`!${label}\`; the stand-down rule would match nothing when re-enabled`,
-  );
-  assert.ok(!/claude-reviewed/.test(wf + cr), 'a vendor-named label survives in the workflow or the CodeRabbit config');
-});
-
 
 // ============ `dropped`: a decision that must NOT seal the head (#3775)
 
@@ -1525,7 +1247,7 @@ test('LIVE POLL WIRING: the probe pages the issueComments-only bound, not the 3-
   const r = runLivePoll(dir);
   assert.ifError(r.error);
   const out = `${r.stdout}${r.stderr}`;
-  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  const calls = readArtifact(log).trim().split('\n');
 
   // The probe must have asked for page 1 -- the issueComments-alone bound --
   // and never for page 2, which the buggy union-sized bound would have asked

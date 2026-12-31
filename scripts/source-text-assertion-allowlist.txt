@@ -1,74 +1,22 @@
 # Test files that read a file and assert on its text (#2434).
 #
-# This list only ratchets DOWN. scripts/check-source-text-assertions.mjs fails
-# if a NEW file appears, and also fails if a file listed here no longer matches
-# — so a conversion cannot silently leave a stale entry behind.
+# EMPTY since #13382, and meant to stay that way. scripts/check-source-text-assertions.mjs
+# fails if a NEW file appears, and also fails if a file listed here no longer
+# matches. Adding a row needs ALLOWLIST_CEILING raised there in the same change.
 #
-# The baseline was 12 when the guard landed. Nine have since been converted:
-# SearchInline.wiring, SearchModal.text.wiring, measure-parity,
-# zone-apportionment-parity, using-declaration-build, the two codegen files, and
-# frameWait and export-ui-parity — whose absence sweep became scripts/check-unbounded-frame-wait.mjs,
-# because "nobody re-introduced a bare rAF" has nothing to drive.
+# Before adding one, look at what replaced the rows that looked unremovable:
+#   - wiring in a GitHub workflow: run the job's own steps and expressions with
+#     stand-in commands (scripts/review/test-fixtures/workflow-lane.mjs);
+#   - a job that installs no packages and so cannot parse YAML: put those tests in
+#     a second file that only the scripts-tests job runs;
+#   - constants shared with Rust: ask the built engine
+#     (packages/geometry/src/prepass-class-spans.test.ts);
+#   - wiring inside a React hook: load a model through the real hook
+#     (apps/viewer/src/hooks/useIfcLoader.wasmTelemetry.test.tsx).
 #
-# What made the rest convertible was not a new technique but a retired belief:
-# "this component cannot be mounted under `tsx --test`" was false for
-# HomeTab, RibbonToolbar, AnalyzeTab, ZonesPanel, PropertiesPanel,
-# FileTab and even ViewportContainer — the last two needing only a
-# `fileCommands` prop and a stubbed `navigator.gpu`.
+# One name holding file text taints every later use of that name in the file (see
+# source-text-assertion-taint.mjs), so a hit on a script's OUTPUT is usually
+# cleared by not reusing the name. A single inventory check with no behaviour to
+# drive takes a `@source-text-assertion-ok <reason>` marker, not a row here.
 #
 # Each line: path, then why it is still here.
-
-# ── Genuinely source-text, and genuinely blocked ──
-packages/geometry/src/prepass-class-spans.test.ts                           # pins TS constants against `pub const` in rust/processing/src/shard_classes.rs. TS cannot import a Rust const; the root fix is emitting them, not rewriting the test.
-apps/viewer/src/hooks/modelLoadedGeometryProps.test.ts                    # wiring into the wasm-path ifc_model_loaded capture (#2388). The builder itself has behavioural unit tests; only the two wiring checks read useIfcLoader.ts. Driving them through the real hook (harness now exists, see apps/viewer/src/hooks/useIfcLoader.sabStreaming.test.tsx) does not reach this capture: GeometryProcessor.init() throws on the file:// wasm fetch in node/happy-dom before loadStage leaves 'engine-init', so the STEP/wasm-path event.diagnostics -> ifc_model_loaded flow this PR instruments never fires. NEITHER check is comment-proof by construction -- both depend entirely on the shared stripper apps/viewer/src/test/strip-comments.ts (unit-tested), which handles block comments, whole-line AND trailing // comments, and // inside string/template literals. Scoping the first check to the capture's own balanced-paren argument span buys the OTHER half: an import line or one of the other five ifc_model_loaded call sites cannot stand in for it. Three decoys demonstrated red in #2393 review: a comment quoting the loadDiagnostics hoist, a trailing comment quoting the geometry-props spread, and a block comment quoting it. The CACHE-HIT half of #2388 is NOT covered by this exception and never reads source text -- that path IS drivable in node (the hit is decided at loadStage 'cache-lookup', before any GeometryProcessor exists) and is tested behaviourally against real posthog.capture payloads in apps/viewer/src/hooks/useIfcLoader.cacheHitTelemetry.test.tsx.
-
-# --- Added by #3639, when TEST_FILE_RE finally included .mjs ---
-# These 14 were never scanned, because scripts/ was outside SEARCH_DIRS and
-# .mjs was outside TEST_FILE_RE. They are grandfathered so the widened scan can
-# land without 268 rewrites in one commit; the ceiling moved 8 -> 22 to match.
-#
-# NOT historical debt. Every one of these files was created AFTER this gate
-# landed on 2026-08-10 -- checked with `git log --diff-filter=A` -- and five of
-# the review/ rows were written in the 48 hours before the widening, one of them
-# the same day. 106 of the 268 hits at the time came from files two days old. The gate was
-# blind for its whole life, so the debt accumulated behind it rather than
-# predating it, and the review/ rows are the ones to convert first.
-#
-# Hit counts were re-measured with analyze() in the #13376 audit (size hint
-# only). Per the stale-row rule in the header, one remaining behavioural false
-# positive keeps a row here even after its genuine hits are converted. The five
-# review/ rows are what is left of the 14.
-#
-# The review/ rows are MIXED. Most genuine hits pin workflow wiring (a step's
-# `if:`, an env key, a flag, `fetch-depth`), which has no behaviour to drive;
-# the rows name the ones that could be driven and the checked-in fixture or
-# config reads. The rest are on spawned output or values the code under test
-# returned.
-scripts/review/build-review-input.test.mjs  # 40 hits. Genuine: L355 scans claude-review.yml for the invocation and pins its --out/--base/--body-file flags; L387-394 find every workflow invoking the script and L408-420 pin fetch-depth: 0 on each checkout there.
-scripts/review/lane-canary.test.mjs  # 12 hits. Genuine: L237 (workflow stages), L238 (lane-canary.mjs runs each stage; drivable by stubbing spawnSync), L246-264 env wiring. L169-171 check the checked-in fixture patch still holds the defect. L215 is a quotableLines() result.
-scripts/review/post-review.test.mjs  # 128 hits. Genuine: L1031-1038 and L1741-1754 pin step `if:` guards and flags in claude-review.yml; L1066 pairs the workflow's --author values with review-posted.config.json, and L936 asserts the shipped config lists the posting identity.
-scripts/review/run-reviewer.test.mjs  # 13 hits. Genuine: L654-678 env wiring of the reviewer, validate and judge steps; L741 compares the workflow's grep alternation with RETRYABLE_VALIDATION_REASONS (could execute the grep instead).
-scripts/review/validate-findings.test.mjs  # 111 hits. Genuine: L1226-1253 read the validate step's retry shell and count the scripts it runs (drivable by running the step with stub scripts).
-
-# --- Added by #3754, when SOURCE_LITERAL finally included `mjs` ---
-# The scanner had walked scripts/ since #3639 and READ_NAMES/taint tracking
-# never depended on an extension, but namesASourceFile's literal allowlist did
-# -- ts/tsx/mts/rs/css/scss, no mjs -- so every one of these files, which is
-# entirely `.mjs`, failed that half of the gate and was invisible regardless of
-# which read idiom it used. A planted `readFileSync(new URL('./x.mjs',
-# import.meta.url), 'utf8'))` followed by `assert.match(...)` reported "0 new".
-#
-# Two of those files are left. The rest now run the workflow step or script they
-# used to read, or keep file text out of the names their results travel in: the
-# taint set is flat and unscoped (deliberately, see
-# source-text-assertion-taint.mjs), so one name holding file text taints every
-# later use of it. That is also most of what the two rows below count. Their
-# genuine hits pin workflow wiring, and the jobs running them install no
-# packages, so they cannot parse the YAML: scripts/issue-queue-workflow.test.mjs
-# shows the way out, a second file that only the scripts-tests job runs.
-#
-# SOURCE_LITERAL has no .toml or .yml, so Cargo.toml and workflow predicates
-# count only in a file that also names a source file. Removing that one
-# literal would unflag such a file without converting its other predicates.
-scripts/check-pr-review-signal.test.mjs  # 146 hits, mixed. Genuine: the tests that read pr-review-signal.yml, test.yml, merge-group-required-checks.yml, the gate and lib/github-reads.mjs. The rest are on gate output.
-scripts/check-review-posted.test.mjs  # 59 hits, mixed. Genuine: L885-948, L1016-1020, L1177/1178 and L1219-1249 pin claude-review.yml and .coderabbit.yaml. The rest are on gate output and the GITHUB_OUTPUT file it writes.

@@ -140,7 +140,12 @@ Documents API reads (`docs/<spaceGuid>/…` in the EU region,
 `docs/uk/<spaceGuid>/…` in the UK region), streaming web-app downloads
 (`space/<label>/download/<id>`), and a fixed, paged index request
 (`space/<label>/index?locationId=<id>&projectId=<id>`; project is optional).
-Index results contain only document/version identifiers, names and attachment
+On `space/<label>/download/<id>`, redirects to allowlisted Azure Blob (`*.blob.core.windows.net`)
+or BIMcollab (`*.bimcollab.com`, excluding the regional Documents API hosts) download hosts
+are followed without the caller's bearer token or cookies; BIMcollab login redirects and
+HTML 200 responses on both download and index endpoints map to `401`.
+Index pagination follows DataTables `recordsFiltered` when present (falling back to
+`recordsTotal`), contains only document/version identifiers, names and attachment
 metadata; an index over 5,000 records is an error (never truncated), and an
 unreadable record marks the result `incomplete`. Cookies are never forwarded and responses
 are not cached. `BIMCOLLAB_RELAY_ALLOWED_ORIGINS` overrides the comma-separated

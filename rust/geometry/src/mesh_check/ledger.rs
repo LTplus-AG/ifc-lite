@@ -49,10 +49,7 @@ fn bits(p: [f32; 3]) -> Key3 {
 
 #[inline]
 pub(crate) fn bits_zero_folded(p: [f32; 3]) -> Key3 {
-    p.map(|c| {
-        let b = c.to_bits();
-        i64::from(if b == 0x8000_0000 { 0 } else { b })
-    })
+    p.map(|c| { let b = c.to_bits(); i64::from(if b == 0x8000_0000 { 0 } else { b }) })
 }
 
 #[inline]
@@ -116,6 +113,8 @@ impl EdgeLedger {
 
     /// [`build`](Self::build) over raw `positions` (xyz triples) and `indices`.
     pub fn build_raw(positions: &[f32], indices: &[u32], key: VertexKey, degenerate: Degenerate) -> Self {
+        // One monomorphised walk per key spelling: the key is a closure, not a
+        // branch in the loop.
         let at = |i: u32| position(positions, i);
         match key {
             VertexKey::Bits => Self::walk(indices, degenerate, |i| bits(at(i))),
@@ -126,14 +125,10 @@ impl EdgeLedger {
         }
     }
 
-    /// Create an empty ledger with reserved edge capacity.
-    fn with_capacity(edges: usize) -> Self {
-        Self { uses: FxHashMap::with_capacity_and_hasher(edges, Default::default()), rejected: false }
-    }
-
     #[inline]
     fn walk(indices: &[u32], degenerate: Degenerate, key: impl Fn(u32) -> Key3) -> Self {
-        let mut ledger = Self::with_capacity((indices.len() / 2).min(4096));
+        let cap = (indices.len() / 2).min(4096);
+        let mut ledger = Self { uses: FxHashMap::with_capacity_and_hasher(cap, Default::default()), rejected: false };
         for t in indices.chunks_exact(3) {
             let (ka, kb, kc) = (key(t[0]), key(t[1]), key(t[2]));
             if degenerate != Degenerate::SkipEdge && (ka == kb || kb == kc || kc == ka) {
@@ -150,9 +145,25 @@ impl EdgeLedger {
 
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
+    fn edge_slot(&mut self, from: Key3, to: Key3) -> (&mut (u32, u32), bool) {
         let (lo, hi, forward) = if from < to { (from, to, true) } else { (to, from, false) };
-        let slot = self.uses.entry((lo, hi)).or_insert((0, 0));
+        (self.uses.entry((lo, hi)).or_default(), forward)
+    }
+
+    /// Record one oriented surplus from `unbalanced` after remapping its ends.
+    /// Several distinct edges may land on one slot. Never wrap a count to zero.
+    pub(crate) fn record_edge_uses(&mut self, from: Key3, to: Key3, uses: i64) -> Option<()> {
+        let uses = u32::try_from(uses).ok()?;
+        let (slot, forward) = self.edge_slot(from, to);
+        let count = if forward { &mut slot.0 } else { &mut slot.1 };
+        *count = count.checked_add(uses)?;
+        Some(())
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
+        let (slot, forward) = self.edge_slot(from, to);
         if forward { slot.0 += 1; } else { slot.1 += 1; }
         slot
     }
@@ -299,24 +310,20 @@ impl EdgeLedger {
     /// `usize::MAX` on a rejected ledger: the walk stopped early, so its
     /// counts describe a prefix of the mesh, not the mesh.
     pub fn undirected_defects(&self) -> usize {
-        if self.rejected {
-            return usize::MAX;
-        }
+        if self.rejected { return usize::MAX; }
         self.uses.values().filter(|&&(f, r)| f + r != 2).count()
     }
 
     /// The signed tally of directed edge `a -> b`: uses `a->b` minus uses
     /// `b->a`. Zero for an edge never seen.
     pub fn net(&self, a: Key3, b: Key3) -> i64 {
-        let (f, r) = self.directed_uses(a, b);
-        i64::from(f) - i64::from(r)
+        let (f, r) = self.directed_uses(a, b); i64::from(f) - i64::from(r)
     }
 
     /// Total undirected uses of edge `{a, b}` (`uses a->b + uses b->a`). Zero if never seen.
     #[cfg(any(test, feature = "test-support"))]
     pub fn undirected_uses(&self, a: Key3, b: Key3) -> u32 {
-        let (f, r) = self.directed_uses(a, b);
-        f + r
+        let (f, r) = self.directed_uses(a, b); f + r
     }
 
     /// How often the edge is used `(a -> b, b -> a)`.

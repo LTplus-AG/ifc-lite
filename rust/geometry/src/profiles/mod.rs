@@ -4,6 +4,7 @@
 
 //! Dynamic profile processing for parametric, arbitrary, and composite profiles.
 
+use crate::placement::note_substitution;
 use crate::profile::Profile2D;
 use crate::tessellation::TessellationQuality;
 use crate::{Error, Point2, Point3, Result};
@@ -284,12 +285,15 @@ impl ProfileProcessor {
         // its parent; treat null as the identity transform rather than
         // erroring (the parent already came back fully processed).
         let Some(operator_attr) = profile.attr(slot::IfcDerivedProfileDef::OPERATOR) else {
+            note_substitution();
             return Ok(());
         };
         if operator_attr.is_null() {
+            note_substitution();
             return Ok(());
         }
         let Some(operator) = decoder.resolve_ref(operator_attr)? else {
+            note_substitution();
             return Ok(());
         };
         self.apply_cartesian_transformation_operator_2d(region, &operator, decoder)

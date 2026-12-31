@@ -24,6 +24,18 @@ fn indexed_boundary_counts_only_single_uses_13373() {
 }
 
 #[test]
+fn remapped_surplus_cannot_wrap_to_a_closed_edge_14762() {
+    let mut ledger = EdgeLedger::build_raw(&[], &[], VertexKey::BitsZeroFolded, Degenerate::SkipEdge);
+    let (a, b) = ([1, 0, 0], [0, 0, 0]);
+    let max = i64::from(u32::MAX);
+    ledger.record_edge_uses(a, b, max).unwrap();
+    assert!(ledger.record_edge_uses(a, b, 1).is_none());
+    assert!(ledger.record_edge_uses(b, a, max + 1).is_none());
+    assert_eq!(ledger.net(a, b), max);
+    assert!(!ledger.directed_closed());
+}
+
+#[test]
 fn undirected_uses_sums_both_directions_and_folds_zero_15108() {
     let positions = [
         0.0_f32, 0.0, 0.0, // 0

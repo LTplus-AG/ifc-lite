@@ -1500,7 +1500,7 @@ With `--verified`, `validate` runs the formally verified Rattle programs on the 
 | Verified check | IFC4, IFC4X3 | IFC2X3 |
 |---|---|---|
 | STEP syntax, instance ids and references | yes | yes |
-| Contents of STEP strings, such as escapes | with `ifc-certify` | with `ifc-certify` and `--rattle-schema IFC2X3_TC1.exp` |
+| Contents of STEP strings in the DATA section, such as escapes | with `ifc-certify` | with `ifc-certify` and `--rattle-schema IFC2X3_TC1.exp` |
 | Attribute count, abstract entities, mandatory and derived attributes, sign rules, `GlobalId` form | yes | with `--rattle-schema IFC2X3_TC1.exp` |
 | `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules | yes | no |
 | Entity `WHERE` rules with a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) | with `ifc-where` and its bundle | no |
@@ -1517,7 +1517,7 @@ The verified programs do not check everything. They leave out most `WHERE` rules
 With `--verified`, a file is valid only when every check and every rule that applies to it gave an answer:
 
 1. A confirmed error gives exit code `1`: a finding of the verified programs, a structural error, or a finding of `--express` when that flag is given too. This also holds when other checks stayed open.
-2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A malformed string is a confirmed error (`string-syntax`).
+2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A malformed string in the DATA section is a confirmed error (`string-syntax`). Strings in the file header are not checked.
 3. Only a file without an error whose checks all gave an answer gives exit code `0`.
 
 **IFC2X3 files never give `0` with `--verified` today**, because no verified program checks `INVERSE` and `UNIQUE` rules, `WHERE` rules and attribute types for that schema. A CI job that requires `0` therefore fails for every IFC2X3 file. Two ways to handle that:

@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NotEvaluated } from '../src/engine/findings.js';
 import { loadSchema, type SchemaRelease } from '../src/index.js';
 import { runOrdinaryChecks } from '../src/rattle/ordinary.js';
+import { uncoveredFamilies, type Uncovered, type UncoveredFamily } from '../src/rattle/open-checks.js';
 import type { RecordRow } from '../src/rattle/protocol.js';
 import { SourceIndex, type RattleFinding } from '../src/rattle/source-index.js';
 import type { RattleAttestation, RattleCheckStatus } from '../src/rattle/validate.js';
@@ -35,21 +36,51 @@ function locate(source: Buffer): RecordRow[] {
   });
 }
 
-async function check(text: string, { release = 'IFC4', checks = {}, findings = [], refused = false }: {
-  release?: SchemaRelease; checks?: Partial<Record<keyof RattleAttestation['checks'], RattleCheckStatus>>; findings?: RattleFinding[]; refused?: boolean;
+const COMPLETE: RattleAttestation['checks'] = {
+  integrity: 'complete', 'field-ledger': 'complete', 'shape-wr11': 'complete', inverse: 'complete', unique: 'complete',
+  'single-project': 'complete', placement: 'complete', 'entity-where': 'complete', 'attribute-type': 'complete',
+};
+const NO_PROGRAM = { 'shape-wr11': 'unsupported', inverse: 'unsupported', unique: 'unsupported', 'entity-where': 'unsupported', 'attribute-type': 'unsupported' } as const;
+type Checks = Partial<Record<keyof RattleAttestation['checks'], RattleCheckStatus>>;
+
+/** Breaks a rule of every kind that only IFC2X3 leaves without a program. */
+const BROKEN_2X3 = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((1.,0.,0.));
+#3=IFCAXIS2PLACEMENT3D(#1,#2,$);
+#4=IFCAXIS2PLACEMENT3D(#1,$,$);
+#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);
+#6=IFCSHAPEREPRESENTATION(#5,'Body','Brep',(#1));
+#7=IFCMATERIAL(5);
+#8=IFCPERSON($,'A',$,$,$,$,$,$);
+#9=IFCORGANIZATION($,'B',$,$,$);
+#10=IFCAPPLICATION(#9,'1','C','D');
+#11=IFCAPPLICATION(#9,'1','C','D');
+#12=IFCPRODUCTDEFINITIONSHAPE($,$,(#6));
+#13=IFCSHAPEREPRESENTATION(#5,'Body','Brep',(#1));
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+async function check(text: string, { release = 'IFC4', checks = {}, findings = [], refused = false, uncovered }: {
+  release?: SchemaRelease; checks?: Checks; findings?: RattleFinding[]; refused?: boolean; uncovered?: Uncovered[];
 } = {}) {
   const source = Buffer.from(text, 'latin1');
   const schema = await loadSchema(release);
-  const states: RattleAttestation['checks'] = {
-    integrity: 'complete', 'field-ledger': 'complete', 'shape-wr11': 'complete', inverse: 'complete', unique: 'complete',
-    'single-project': 'complete', placement: 'complete', 'entity-where': 'complete', 'attribute-type': 'complete', ...checks,
-  };
+  const states = { ...COMPLETE, ...checks };
   const compiled = states['entity-where'] === 'complete'
     ? new Set([...schema.entities.values()].flatMap(entity => entity.rules.map(({ declaredBy, rule }) => `${declaredBy}.${rule.label}`)).filter(name => name !== 'IfcTransformer.CorrectTypeAssigned'))
     : undefined;
   const open: NotEvaluated[] = [];
   const result = runOrdinaryChecks({
-    index: new SourceIndex(source, locate(source), schema), header: text.slice(0, text.indexOf('DATA;')), findings, checks: states, compiled, notCovered: ['family A', 'family B'], refused,
+    index: new SourceIndex(source, locate(source), schema), header: text.slice(0, text.indexOf('DATA;')), findings, checks: states, compiled, refused,
+    uncovered: uncovered ?? uncoveredFamilies(states, schema.name, undefined),
   }, open);
   expect(result.open).toBe(open.length);
   return { result, open, labels: open.map(({ label }) => label) };
@@ -83,35 +114,12 @@ describe('the ordinary checker beside the verified programs', () => {
   });
 
   it('answers for the checks that no program makes in IFC2X3', async () => {
-    const unsupported = { 'shape-wr11': 'unsupported', inverse: 'unsupported', unique: 'unsupported', 'entity-where': 'unsupported', 'attribute-type': 'unsupported' } as const;
-    const text = `ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION((''),'2;1');
-FILE_NAME('','',(''),(''),'','','');
-FILE_SCHEMA(('IFC2X3'));
-ENDSEC;
-DATA;
-#1=IFCCARTESIANPOINT((0.,0.,0.));
-#2=IFCDIRECTION((1.,0.,0.));
-#3=IFCAXIS2PLACEMENT3D(#1,#2,$);
-#4=IFCAXIS2PLACEMENT3D(#1,$,$);
-#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);
-#6=IFCSHAPEREPRESENTATION(#5,'Body','Brep',(#1));
-#7=IFCMATERIAL(5);
-#8=IFCPERSON($,'A',$,$,$,$,$,$);
-#9=IFCORGANIZATION($,'B',$,$,$);
-#10=IFCAPPLICATION(#9,'1','C','D');
-#11=IFCAPPLICATION(#9,'1','C','D');
-#12=IFCPRODUCTDEFINITIONSHAPE($,$,(#6));
-ENDSEC;
-END-ISO-10303-21;
-`;
-    const { labels } = await check(text, { release: 'IFC2X3', checks: unsupported });
+    const { labels } = await check(BROKEN_2X3, { release: 'IFC2X3', checks: NO_PROGRAM });
     expect(labels).toEqual(expect.arrayContaining([
       'IfcMaterial.Name (invalid-type)', 'IfcProductDefinitionShape.ShapeOfProduct (inverse-cardinality)', 'IfcAxis2Placement3D.WR5', 'IfcApplication.UR1', 'IfcApplication.UR2',
     ]));
     // The same file, had the verified programs answered: nothing is asked of the ordinary checker, so nothing is open twice.
-    expect((await check(text, { release: 'IFC2X3', findings: [{ category: 'schema', rule: 'invalid-type', instance: 7, message: '', check: 'attribute-type' }] })).labels).toEqual([]);
+    expect((await check(BROKEN_2X3, { release: 'IFC2X3', findings: [{ category: 'schema', rule: 'invalid-type', instance: 7, message: '', check: 'attribute-type' }] })).labels).toEqual([]);
   });
 
   it('does not repeat what the verified programs confirmed', async () => {
@@ -154,11 +162,11 @@ END-ISO-10303-21;
     vi.spyOn(schema.rules, 'global', 'get').mockImplementation(() => { throw new Error('broken table'); });
     const { result, open } = await check(CLEAN);
     expect(result.status).toBe('failed');
-    expect(open).toMatchObject([{ label: 'family A; family B', reason: expect.stringContaining('stopped: broken table') }]);
+    expect(open).toMatchObject([{ label: expect.stringMatching(/entity WHERE rules.*defined-type WHERE rules.*global rules.*FILE_NAME/), reason: expect.stringContaining('stopped: broken table') }]);
   });
 
   it('stops before it fills the memory of the process, which would lose the verified answer too', async () => {
-    vi.mocked(getHeapStatistics).mockReturnValue({ heap_size_limit: 1000, used_heap_size: 900 } as ReturnType<typeof getHeapStatistics>);
+    vi.mocked(getHeapStatistics).mockReturnValueOnce({ heap_size_limit: 1000, used_heap_size: 900 } as ReturnType<typeof getHeapStatistics>);
     const { result, open } = await check(CLEAN);
     expect(result.status).toBe('failed');
     expect(open[0].reason).toContain('--max-old-space-size');
@@ -171,5 +179,42 @@ END-ISO-10303-21;
 
   it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('has a compiled rule for every rule of %s, so no family is out of its reach', async release => {
     expect((await loadSchema(release)).rules.unsupported).toEqual([]);
+  });
+});
+
+/**
+ * One file for each family that `attestation.notCovered` can name, with a broken rule of that family, and the entries
+ * that must be open. The type asks for a file when a family is added to `UncoveredFamily`.
+ */
+const BREAKS: Record<UncoveredFamily, { text: string; release?: SchemaRelease; checks?: Checks; labels: string[] }> = {
+  'attribute-types': { text: add(CLEAN, '#901=IFCMATERIAL(5,$,$);'), checks: { 'attribute-type': 'not-installed' }, labels: ['IfcMaterial.Name (invalid-type)'] },
+  'entity-where': { text: add(CLEAN, '#901=IFCDIRECTION((0.,0.,0.));'), checks: { 'entity-where': 'not-installed' }, labels: ['IfcDirection.MagnitudeGreaterZero'] },
+  'type-where': { text: latitude('(47,99,10)'), labels: ['IfcCompoundPlaneAngleMeasure.MinutesInRange'] },
+  global: { text: add(CLEAN, "#910=IFCCARTESIANPOINT((9.,9.,9.));\n#911=IFCAXIS2PLACEMENT3D(#910,#12,#13);\n#912=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',3,1.E-02,#911,$);"), labels: ['IfcRepresentationContextSameWCS.WR1'] },
+  header: { text: CLEAN.replace(/FILE_DESCRIPTION\(\(.*?\),/, 'FILE_DESCRIPTION((),').replace(/FILE_NAME\('[^']*'/, 'FILE_NAME(5'), labels: ['FILE_DESCRIPTION.description', 'FILE_NAME.name'] },
+  'wr11-inverse-unique': { text: BROKEN_2X3, release: 'IFC2X3', checks: NO_PROGRAM, labels: ['IfcShapeModel.WR11', 'IfcProductDefinitionShape.ShapeOfProduct (inverse-cardinality)', 'IfcApplication.UR1'] },
+};
+
+describe('every rule family outside the verified programs', () => {
+  const STATES: RattleCheckStatus[] = ['complete', 'timed-out', 'not-installed', 'refused', 'unsupported'];
+  /** Every list that `attestation.notCovered` can be, from every state of the checks it depends on. */
+  const possible = STATES.flatMap(where => STATES.flatMap(type => STATES.flatMap(inverse => [undefined, { total: 2, rules: [] }, { total: 0, rules: [] }].map(rules =>
+    uncoveredFamilies({ ...COMPLETE, 'entity-where': where, 'attribute-type': type, inverse, unique: inverse, 'shape-wr11': inverse }, 'IFC', rules)))));
+
+  it('has a file here that breaks one of its rules', () => {
+    expect([...new Set(possible.flat().map(({ family }) => family))].sort()).toEqual(Object.keys(BREAKS).sort());
+  });
+
+  it.each(Object.entries(BREAKS))('%s: a broken rule is open', async (family, { text, release, checks, labels }) => {
+    const { result, labels: open } = await check(text, { release, checks });
+    expect(result.families).toContain(family);
+    expect(open).toEqual(expect.arrayContaining(labels));
+  });
+
+  it('is open by itself when nothing checks it, so that a file cannot pass', async () => {
+    const forgotten = { family: 'added-later', text: 'rules that somebody added later' } as unknown as Uncovered;
+    const { result, open } = await check(CLEAN, { uncovered: [forgotten] });
+    expect(result.families).toEqual([]);
+    expect(open).toMatchObject([{ label: 'rules that somebody added later', reason: expect.stringContaining('Neither') }]);
   });
 });

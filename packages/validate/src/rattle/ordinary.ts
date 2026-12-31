@@ -15,6 +15,7 @@ import { checkInstance, type InstanceCheckCounters } from '../engine/instance-ch
 import { checkEntityRules, checkGlobalRules, checkUniqueRules } from '../engine/population-checks.js';
 import { withValidationMemo } from '../runtime/access.js';
 import { Model, type RecordProvider } from '../runtime/model.js';
+import type { Uncovered, UncoveredFamily } from './open-checks.js';
 import type { RattleFinding, SourceIndex } from './source-index.js';
 import type { RattleAttestation } from './validate.js';
 
@@ -28,6 +29,8 @@ export interface OrdinaryChecks {
    * - `failed`: it stopped, and `notEvaluated` says why.
    */
   status: 'complete' | 'not-run' | 'failed';
+  /** The entries of `attestation.notCovered` that it has a check for. Any other entry is open. */
+  families: UncoveredFamily[];
   /** Evaluations of rules on values, records or the whole file. */
   evaluations: number;
   /** Entries in `notEvaluated` that come from this checker. */
@@ -43,13 +46,19 @@ interface OrdinaryInput {
   checks: RattleAttestation['checks'];
   /** Rules that `ifc-where` decided or listed as UNKNOWN; undefined when it gave no report. */
   compiled?: ReadonlySet<string>;
-  notCovered: readonly string[];
+  /** The families this checker is asked for. */
+  uncovered: readonly Uncovered[];
   /** A defect in syntax, ids or references was found. */
   refused: boolean;
 }
 
 /** What the verified programs decide about every record they accept. A different reading here hides the rules that depend on the value. */
 const READING_RULES = new Set(['record-syntax', 'unknown-entity', 'attribute-count', 'abstract', 'not-optional', 'derived-in-subtype', 'invalid-derived-marker']);
+
+/** The families that `evaluate` checks. The type asks for an entry when a family is added; `rattle-ordinary.test.ts` then asks for a file that breaks it. */
+const CHECKED: Record<UncoveredFamily, true> = {
+  'attribute-types': true, 'entity-where': true, 'type-where': true, global: true, header: true, 'wr11-inverse-unique': true,
+};
 
 const open = (label: string, reason: string): NotEvaluated => ({ scope: 'schema', owner: ORDINARY_CHECKER, label, reason });
 
@@ -153,16 +162,19 @@ function evaluate({ index, header, findings, checks, compiled }: OrdinaryInput):
 /** Adds what it leaves open to `notEvaluated`. A failure of the checker itself is one open entry that names every family it was asked for. */
 export function runOrdinaryChecks(input: OrdinaryInput, notEvaluated: NotEvaluated[]): OrdinaryChecks {
   const started = Date.now();
+  const families = input.uncovered.map(({ family }) => family).filter(family => Object.hasOwn(CHECKED, family));
   const done = (status: OrdinaryChecks['status'], evaluations: number, entries: NotEvaluated[]): OrdinaryChecks => {
     notEvaluated.push(...entries);
-    return { checker: ORDINARY_CHECKER, status, evaluations, open: entries.length, milliseconds: Date.now() - started };
+    return { checker: ORDINARY_CHECKER, status, families, evaluations, open: entries.length, milliseconds: Date.now() - started };
   };
   if (input.refused) return done('not-run', 0, []);
   try {
     const { evaluations, open: entries } = evaluate(input);
-    return done('complete', evaluations, entries);
+    const unchecked = input.uncovered.filter(({ family }) => !families.includes(family))
+      .map(({ text }) => open(text, 'Neither a verified program nor the ordinary checker checks these rules.'));
+    return done('complete', evaluations, [...entries, ...unchecked]);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return done('failed', 0, [open(input.notCovered.join('; '), `The ordinary checker ${ORDINARY_CHECKER} stopped: ${message}`)]);
+    return done('failed', 0, [open(input.uncovered.map(({ text }) => text).join('; '), `The ordinary checker ${ORDINARY_CHECKER} stopped: ${message}`)]);
   }
 }

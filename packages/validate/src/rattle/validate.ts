@@ -19,7 +19,7 @@ import { refusalFindings } from './integrity.js';
 import type { RattleBinaries, RattleBinaryName, RattleBundleName } from './locate.js';
 import { openNumbers } from './numbers.js';
 import { runOrdinaryChecks, type OrdinaryChecks } from './ordinary.js';
-import { CHECK_LABELS, openChecks, openRuleFamilies, openRules, REFUSAL_HINT, stringFindings } from './open-checks.js';
+import { CHECK_LABELS, openChecks, openRules, REFUSAL_HINT, stringFindings, uncoveredFamilies } from './open-checks.js';
 import { placementFindings, type PlacementCounts } from './placements.js';
 import { readParseReport } from './protocol.js';
 import { typeFindings, whereFindings, type TypeCounts, type WhereCounts } from './rules.js';
@@ -105,12 +105,6 @@ export interface RattleValidationReport extends ValidationReport {
   ordinary?: OrdinaryChecks;
 }
 
-const NOT_COVERED = [
-  'defined-type WHERE rules other than sign rules on direct attributes',
-  'global rules other than IfcSingleProjectInstance',
-  'FILE_DESCRIPTION and FILE_NAME header attributes',
-];
-
 const DEFAULT_TIMEOUT_MS = 600_000;
 
 function headerText(source: Buffer): string {
@@ -151,7 +145,7 @@ function emptyAttestation(
       unique: 'unsupported', 'single-project': 'unsupported', placement: 'unsupported',
       'entity-where': 'unsupported', 'attribute-type': 'unsupported',
     },
-    notCovered: [...NOT_COVERED],
+    notCovered: [],
     counts: {
       records: 0, fields: 0, abstract: 0, wrongArity: 0, failedFields: 0, signChecks: 0, findings: 0, shapes: { checked: 0, violations: 0 },
       inverse: { rules: 0, checked: 0, violations: 0 }, unique: { rules: 0, checked: 0, unset: 0, violations: 0 },
@@ -281,12 +275,12 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   const undecided = notEvaluated.length > (reports.strings === 'not-installed' ? 1 : 0);
   notEvaluated.push(...openChecks(checks, accounted, schema.name, located.binDir));
   if (where && bundles.rules) notEvaluated.push(...openRules(index, bundles.rules, where.unknown));
-  attestation.notCovered.unshift(...openRuleFamilies(attestation, schema.name, bundles.rules));
+  const uncovered = uncoveredFamilies(checks, schema.name, bundles.rules);
+  attestation.notCovered = uncovered.map(({ text }) => text);
   attestation.bundlesUsed = bundles.used;
-  if (!mode) attestation.notCovered.push(`IfcShapeModel.WR11, INVERSE cardinalities and UNIQUE rules of ${schema.name}`);
 
   const ordinary = options.ordinaryChecks === false ? undefined
-    : runOrdinaryChecks({ index, header, findings, checks, compiled: where?.rules, notCovered: attestation.notCovered, refused: explained }, notEvaluated);
+    : runOrdinaryChecks({ index, header, findings, checks, compiled: where?.rules, uncovered, refused: explained }, notEvaluated);
 
   for (const finding of findings) finding.schema = schema.name;
   counts.findings = findings.length;

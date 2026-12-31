@@ -65,16 +65,32 @@ export function openRules(index: SourceIndex, { rules }: WhereRules, unknown: Re
   ];
 }
 
-/** What the optional checks leave open, given how they ended. */
-export function openRuleFamilies({ checks }: RattleAttestation, schemaName: string, where: WhereRules | undefined): string[] {
+/** The rule families that a run can leave outside the verified programs. `ordinary.ts` must check each one, and a test breaks a rule of each. */
+export type UncoveredFamily = 'attribute-types' | 'entity-where' | 'type-where' | 'global' | 'header' | 'wr11-inverse-unique';
+
+export interface Uncovered {
+  family: UncoveredFamily;
+  /** The sentence in `attestation.notCovered`. */
+  text: string;
+}
+
+/** The families that no verified program answered for this file. The only source of `attestation.notCovered`. */
+export function uncoveredFamilies(checks: RattleAttestation['checks'], schemaName: string, where: WhereRules | undefined): Uncovered[] {
   const why = (check: RattleCheck) => (checks[check] === 'unsupported' ? '' : ` (${check}: ${checks[check]})`);
-  const out: string[] = [];
-  if (checks['attribute-type'] !== 'complete') out.push(`attribute value types and aggregate bounds${why('attribute-type')}`);
+  const out: Uncovered[] = [];
+  if (checks['attribute-type'] !== 'complete') out.push({ family: 'attribute-types', text: `attribute value types and aggregate bounds${why('attribute-type')}` });
   const elsewhere = 'IfcShapeModel.WR11, single-attribute sign rules and the local placement rules';
-  if (checks['entity-where'] !== 'complete' || !where) out.push(`entity WHERE rules other than ${elsewhere}${why('entity-where')}`);
+  if (checks['entity-where'] !== 'complete' || !where) out.push({ family: 'entity-where', text: `entity WHERE rules other than ${elsewhere}${why('entity-where')}` });
   else if (where.total > where.rules.length) {
-    out.push(`${where.total - where.rules.length} of the ${where.total} entity WHERE rules of ${schemaName}, which have no compiled program (the sign and local placement rules among them have checks of their own)`);
+    out.push({ family: 'entity-where', text: `${where.total - where.rules.length} of the ${where.total} entity WHERE rules of ${schemaName}, which have no compiled program (the sign and local placement rules among them have checks of their own)` });
   }
+  out.push(
+    { family: 'type-where', text: 'defined-type WHERE rules other than sign rules on direct attributes' },
+    { family: 'global', text: 'global rules other than IfcSingleProjectInstance' },
+    { family: 'header', text: 'FILE_DESCRIPTION and FILE_NAME header attributes' },
+  );
+  // Only a schema without compiled tables has no program for these.
+  if (checks.inverse === 'unsupported') out.push({ family: 'wr11-inverse-unique', text: `IfcShapeModel.WR11, INVERSE cardinalities and UNIQUE rules of ${schemaName}` });
   return out;
 }
 

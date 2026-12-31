@@ -8,7 +8,7 @@
  * Tests that need the verified programs skip when IFC_LITE_RATTLE_BIN does not provide them.
  */
 
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -196,6 +196,45 @@ describe.skipIf(!complete)('validate --verified on rules that no verified progra
     expect(result.stdout).toMatch(/Verified: no violation found, all 9 checks of the proved programs complete/);
     expect(result.stdout).toMatch(/Not proved: the ordinary checker @ifc-lite\/validate checked these parts and found no broken rule \(\d+ rule evaluations\)/);
     expect(JSON.parse((await run([file, '--verified', '--json'])).stdout)).toMatchObject({ verified: { ordinary: { checker: '@ifc-lite/validate', status: 'complete', open: 0 } } });
+  }, 60_000);
+});
+
+// Runs without the verified programs, so that no CI run can skip it: shell scripts repeat their recorded answers.
+describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('validate --verified on a latitude with 99 minutes', () => {
+  const recorded = JSON.parse(readFileSync(path('../../test/fixtures/rattle-latitude.json'), 'utf8')) as Record<'source' | 'parse' | 'certify' | 'type' | 'where', string[]> & { rules: unknown };
+  const site = (name: string, minutes: '09' | '99') => write(`${name}-${minutes}.ifc`, `${recorded.source.join('\n').replace('(47,09,10)', `(47,${minutes},10)`)}\n`);
+  function programs(): string {
+    const folder = mkdtempSync(join(directory, 'recorded-'));
+    const answers = { 'ifc-parse': recorded.parse, 'ifc-certify': recorded.certify, 'ifc-type': recorded.type, 'ifc-where': recorded.where, 'ifc-check': [], 'ifc-bind': [], 'ifc-rel': [], 'ifc-project': [], 'ifc-place': [] };
+    for (const [name, lines] of Object.entries(answers)) {
+      writeFileSync(join(folder, name), `#!/bin/sh\n/bin/cat > /dev/null\n${lines.length ? `/bin/cat <<'END'\n${lines.join('\n')}\nEND\n` : ''}`);
+      chmodSync(join(folder, name), 0o755);
+    }
+    writeFileSync(join(folder, 'ifc4.where.json'), JSON.stringify(recorded.rules));
+    for (const table of ['ifc4.wherebin', 'ifc4.typebin']) writeFileSync(join(folder, table), 'recorded');
+    return folder;
+  }
+
+  it('does not exit 0, although every verified check is complete', async () => {
+    const result = await run([site('recorded', '99'), '--verified', '--rattle-bin', programs()]);
+    expect(result).toMatchObject({ exitCode: 2, banner: 'NOT EVALUATED' });
+    expect(result.stdout).toContain('all 9 checks of the proved programs complete');
+    expect(result.stdout).toContain('verified-not-evaluated: IfcCompoundPlaneAngleMeasure.MinutesInRange is open: ');
+  });
+
+  it('exits 0 with 9 minutes, so nothing else in the file is open', async () => {
+    expect(await run([site('recorded', '09'), '--verified', '--rattle-bin', programs()])).toMatchObject({ exitCode: 0, banner: 'VALID (not everything proved)' });
+  });
+
+  it.skipIf(!complete)('has the same answers from the real programs', async () => {
+    for (const minutes of ['09', '99'] as const) {
+      const answer = async (...more: string[]) => {
+        const { verified } = JSON.parse((await run([site('real', minutes), '--verified', '--json', ...more])).stdout);
+        const { counts, checks, whereApplications, typeSlotsChecked } = verified.attestation;
+        return { counts, checks, whereApplications, typeSlotsChecked, findings: verified.findings, open: verified.notEvaluated };
+      };
+      expect(await answer('--rattle-bin', programs())).toEqual(await answer());
+    }
   }, 60_000);
 });
 

@@ -347,6 +347,11 @@ live('verified engine on IFC2X3', () => {
     expect({ onlyJs, onlyRattle }).toEqual({ onlyJs: [], onlyRattle: [] });
   }, 60_000);
 
+  it.each([['IFC2X3', IFC2X3], ['IFC4', path('../parity/corpus/base-ifc4.ifc')], ['IFC4X3', path('../parity/corpus/ifc4x3/base.ifc')]])('has an ordinary check for every family that %s lists as not covered', async (_name, file) => {
+    const { attestation, ordinary } = await validateWithRattle(readFileSync(file));
+    expect(ordinary?.families).toHaveLength(attestation.notCovered.length);
+  }, 60_000);
+
   it('names each check that no program makes there, so that no file can pass', async () => {
     const { valid, notEvaluated } = await validateWithRattle(readFileSync(IFC2X3), { expressSchema: IFC2X3_EXP });
     // The ordinary checker adds what it finds broken there, but does not close these checks.
@@ -496,6 +501,12 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
     ];
     const validate = (lines: string[]) => validateWithRattle(file, {
       binDir: standIns({ 'ifc-parse': `/bin/cat <<'END'\n${rows}\nEND`, 'ifc-certify': `/bin/cat <<'END'\n${lines.join('\n')}\nEND\nexit 1` }), ordinaryChecks: false,
+    });
+
+    it('has an ordinary check for every family it lists as not covered', async () => {
+      const { attestation, ordinary } = await validateWithRattle(file, { binDir: standIns({ 'ifc-parse': `/bin/cat <<'END'\n${rows}\nEND`, 'ifc-certify': `/bin/cat <<'END'\n${certificate.join('\n')}\nEND\nexit 1` }) });
+      expect(attestation.notCovered).toHaveLength(5);
+      expect(ordinary?.families).toHaveLength(5);
     });
 
     it('leaves WR11 undecided and keeps every other finding', async () => {

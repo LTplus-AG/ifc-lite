@@ -117,24 +117,27 @@ test('OpenBuildingsSession retries same-origin failures and preserves warnings o
   const warn = console.warn;
   console.warn = () => {};
   try {
-    // 1. Null result sets warning and clears cached origin so same-origin retry runs.
+    // 1. Null result sets warning and keeps cached origin so same-origin updates do not re-download.
     session.update({ latitude: 46, longitude: 8 });
     await until(() => incomplete && calls === 1);
     assert.equal(incomplete, true, 'empty site raises warning');
-    // 2. Rejected load also clears cached origin so same-origin retry runs.
-    incomplete = false;
     session.update({ latitude: 46, longitude: 8 });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(calls, 1, 'empty site must keep cached origin without retrying');
+    // 2. Rejected load clears cached origin so same-origin retry runs.
+    incomplete = false;
+    session.update({ latitude: 46.5, longitude: 8.5 });
     await until(() => incomplete && calls === 2);
     assert.equal(incomplete, true, 'failed load raises warning');
-    // 3. Partial snapshot attaches buildings AND preserves the warning.
+    // 3. Same-origin retry runs and partial snapshot attaches buildings while preserving the warning.
     incomplete = false;
-    session.update({ latitude: 46, longitude: 8 });
+    session.update({ latitude: 46.5, longitude: 8.5 });
     await until(() => loaded === 1);
-    assert.deepEqual([incomplete, loaded, primitives.length, credits.length], [true, 1, 1, 1], 'partial site attaches buildings while keeping warning');
+    assert.deepEqual([incomplete, loaded, calls, primitives.length, credits.length], [true, 1, 3, 1, 1], 'partial site attaches buildings while keeping warning');
     // 4. Complete load at a new location clears warning.
     session.update({ latitude: 47.37, longitude: 8.54 });
     await until(() => loaded === 2);
-    assert.deepEqual([incomplete, loaded, primitives.length, credits.length], [false, 2, 1, 1], 'complete site clears warning and attaches buildings');
+    assert.deepEqual([incomplete, loaded, calls, primitives.length, credits.length], [false, 2, 4, 1, 1], 'complete site clears warning and attaches buildings');
   } finally { console.warn = warn; }
   session.update(null);
   assert.deepEqual([primitives.length, credits.length, tilesetRef.current], [0, 0, null]);

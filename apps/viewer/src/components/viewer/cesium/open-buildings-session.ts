@@ -53,11 +53,7 @@ export class OpenBuildingsSession {
       const mod = await import('./open-buildings');
       const loaded = await (this.load ?? mod.loadOpenBuildings)(this.Cesium, nextPlace, abort.signal);
       if (abort.signal.aborted || !this.lifetime.isLive(viewer)) { loaded?.primitive.destroy(); return; }
-      if (!loaded) {
-        if (this.abort === abort) this.place = null;
-        this.onIncomplete();
-        return;
-      }
+      if (!loaded) { this.onIncomplete(); return; }
       const shown = viewer.scene.primitives.add(loaded.primitive);
       this.shown = shown;
       this.tilesetRef.current = shown;

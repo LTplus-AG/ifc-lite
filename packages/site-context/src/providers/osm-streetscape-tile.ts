@@ -189,6 +189,7 @@ export function decodeStreetMapTile(bytes: Uint8Array): StreetMapShape[] {
         });
       } catch (error) {
         if (!(error instanceof Error)) throw error;
+        // swallow-ok: malformed vector tile features are skipped per feature so remaining shapes still render
       }
     }
   }

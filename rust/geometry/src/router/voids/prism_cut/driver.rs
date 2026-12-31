@@ -389,8 +389,8 @@ pub(super) fn finish_prism(
         unresolved = closed.is_none();
         out = finish::adopt_seam_closure(out, closed, boundary);
     }
-    let spans = refine_boxes.iter().map(|(lo, hi)| (lo[2], hi[2]));
-    if let Some(closed) = super::pocket_seams::repair(mesh, &out, spans, Some((tris, boundary))) {
+    let mut spans = refine_boxes.iter().map(|(lo, hi)| (lo[2], hi[2]));
+    if let Some(closed) = super::pocket_seams::repair(mesh, &out, &mut spans, Some((tris, boundary))) {
         return Ok((closed, false));
     }
     Ok((out, unresolved))

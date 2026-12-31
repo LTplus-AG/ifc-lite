@@ -28,6 +28,7 @@ const MAX_FACES: usize = 256;
 struct Quad([XY; 4]);
 
 impl Quad {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn from_prism(mesh: &Mesh, f: &Footprint) -> Option<Self> {
         if mesh.indices.len() != 36 || mesh.positions.len() > 108 || !paired(mesh) {
             return None;
@@ -45,13 +46,22 @@ impl Quad {
             return None;
         }
         // Sort cyclically using half planes and cross products. Reject
-        // repeated, collinear or nonconvex edges below.
-        points.sort_by(|a, b| {
+        // repeated, collinear or nonconvex edges below. Fixed 4-element
+        // insertion sort avoids instantiating `slice::sort_by` on `Vector2<f64>`.
+        let cmp = |a: &XY, b: &XY| {
             let (u, v) = (a - centre, b - centre);
             let half = |p: XY| p.y > 0.0 || (p.y == 0.0 && p.x >= 0.0);
-            half(v).cmp(&half(u))
+            half(v)
+                .cmp(&half(u))
                 .then_with(|| crate::cmp_f64_nan_last(0.0, u.perp(&v)))
-        });
+        };
+        for i in 1..4 {
+            let mut j = i;
+            while j > 0 && cmp(&points[j - 1], &points[j]).is_gt() {
+                points.swap(j - 1, j);
+                j -= 1;
+            }
+        }
         let quad = Self(points);
         for i in 0..4 {
             if quad.distance(i, points[(i + 2) % 4]) <= MARGIN || quad.distance(i, centre) <= MARGIN
@@ -103,6 +113,7 @@ fn xy(p: [f32; 3]) -> XY {
     XY::new(p[0] as f64, p[1] as f64)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn paired(mesh: &Mesh) -> bool {
     if mesh.indices.len() > 3 * MAX_FACES
         || mesh.positions.len() > 9 * MAX_FACES
@@ -131,6 +142,7 @@ pub(super) struct Floor {
     skin: f64,
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn partition(
     host: &Mesh,
     cands: &[UnionCand],
@@ -240,6 +252,7 @@ pub(super) fn partition(
 
 impl Floor {
     // The caller discards the entire speculative cut on any failure.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn restore(&self, mesh: &mut Mesh) -> bool {
         if !paired(mesh) || mesh.normals.len() != mesh.positions.len() {
             return false;

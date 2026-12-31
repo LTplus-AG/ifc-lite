@@ -22,12 +22,13 @@ fn bounded(mesh: &Mesh) -> bool {
 
 /// The exact tail operates in the host frame. A direction is a cheap
 /// exclusion for wall openings before scanning any diagonal cutter mesh.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn repair_exact(
     host: &Mesh,
     cut: &Mesh,
     ctx: &VoidContext,
 ) -> Option<Mesh> {
-    repair(host, cut, pocket_spans(ctx), None)
+    repair(host, cut, &mut pocket_spans(ctx), None)
 }
 
 fn pocket_spans(ctx: &VoidContext) -> impl Iterator<Item = (f64, f64)> + '_ {
@@ -45,6 +46,7 @@ fn pocket_spans(ctx: &VoidContext) -> impl Iterator<Item = (f64, f64)> + '_ {
     })
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn valid_repair(cut: &Mesh, candidate: &Mesh) -> bool {
     !candidate.is_empty()
         && bounded(candidate)
@@ -59,17 +61,35 @@ fn valid_repair(cut: &Mesh, candidate: &Mesh) -> bool {
         && result_volume_within_bounds(cut, candidate, 0.0)
 }
 
+fn is_pocket_span((a, b): (f64, f64), bottom: f32, top: f32) -> bool {
+    let inside = |z| f64::from(bottom) < z && z < f64::from(top);
+    inside(a) != inside(b)
+}
+
 /// Require one end within the host's height and the other outside.
 /// Reject through-cuts and wholly internal cavities before the edge walk.
 /// The boxes only scope the check. They never determine a floor height.
-fn has_pocket(mut spans: impl Iterator<Item = (f64, f64)>, bottom: f32, top: f32) -> bool {
-    let inside = |z| f64::from(bottom) < z && z < f64::from(top);
-    spans.any(|(a, b)| inside(a) != inside(b))
+fn has_pocket(
+    spans: &mut dyn Iterator<Item = (f64, f64)>,
+    limit: usize,
+    bottom: f32,
+    top: f32,
+) -> bool {
+    for _ in 0..limit {
+        let Some(span) = spans.next() else {
+            return false;
+        };
+        if is_pocket_span(span, bottom, top) {
+            return true;
+        }
+    }
+    false
 }
 
 /// #14980: an extruded cap can already have a T-junction between hole
 /// corners. Require one three-edge seam mirrored in reverse on the other
 /// cap before any subtraction can introduce unrelated endpoints.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn repair_host(host: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
     if !bounded(host)
         || !has_unbalanced_exact_edge(host)
@@ -80,7 +100,7 @@ pub(in crate::router::voids) fn repair_host(host: &Mesh, ctx: &VoidContext) -> O
     let (lo, hi) = host.bounds();
     // The split radius must not reach the opposite cap.
     if f64::from(hi.z) - f64::from(lo.z) <= crate::kernel::mesh_bridge::SNAP_GRID
-        || !has_pocket(pocket_spans(ctx), lo.z, hi.z)
+        || !has_pocket(&mut pocket_spans(ctx), MAX_FACES, lo.z, hi.z)
         || host
             .positions
             .chunks_exact(3)
@@ -110,19 +130,21 @@ pub(in crate::router::voids) fn repair_host(host: &Mesh, ctx: &VoidContext) -> O
     .then_some(closed)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn repair(
     host: &Mesh,
     cut: &Mesh,
-    spans: impl Iterator<Item = (f64, f64)>,
+    spans: &mut dyn Iterator<Item = (f64, f64)>,
     analytic: Option<(&[PTri], ConsolidationBoundary)>,
 ) -> Option<Mesh> {
     if !bounded(host) || !bounded(cut) || cut.is_empty() {
         return None;
     }
-    let mut spans = spans.take(MAX_FACES).peekable();
-    spans.peek()?;
+    let first = spans.next()?;
     let (lo, hi) = host.bounds();
-    if !has_pocket(spans, lo.z, hi.z) || !has_unbalanced_exact_edge(cut) {
+    if !(is_pocket_span(first, lo.z, hi.z) || has_pocket(spans, MAX_FACES - 1, lo.z, hi.z))
+        || !has_unbalanced_exact_edge(cut)
+    {
         return None;
     }
 
@@ -182,7 +204,7 @@ mod tests {
     #[test]
     fn a_pocket_rim_can_be_split_without_moving_a_corner_14980() {
         let cut = t_junction_tetrahedron(3.0);
-        let attempt = |span| repair(&cut, &cut, std::iter::once(span), None);
+        let attempt = |span| repair(&cut, &cut, &mut std::iter::once(span), None);
         assert!(attempt((-0.5, 1.5)).is_none(), "through");
         assert!(attempt((0.25, 0.75)).is_none(), "cavity");
         let closed = attempt((0.5, 1.5)).expect("split at the existing midpoint");

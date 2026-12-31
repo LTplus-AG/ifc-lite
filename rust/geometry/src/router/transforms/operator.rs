@@ -6,7 +6,7 @@
 //! `IfcMappedItem` MappingTarget operator, parsed into a 4x4.
 
 use crate::axis_projection::{operator_axis_is_replaced, operator_xz_axes};
-use crate::placement::note_axis_substitution;
+use crate::placement::note_substitution;
 use crate::kernel::{rational, Sign};
 use crate::math::tol;
 use crate::{Point3, Result, Vector3};
@@ -118,7 +118,7 @@ pub(crate) fn parse_transformation_operator(
     // takes a deterministic perpendicular X (mirrors build_axis2_matrix). Only
     // the truly degenerate operator reorients, and it always stays finite.
     if operator_axis_is_replaced(bounded_direction(z_ratios), x_axis_raw) {
-        note_axis_substitution();
+        note_substitution();
     }
     let [x_axis, z_axis] = operator_xz_axes(bounded_direction(z_ratios), x_axis_raw);
     // Y = Z × X (IfcSecondProjAxis' result whenever Axis2 agrees with the
@@ -200,7 +200,7 @@ fn second_axis(
     let mirror = along < -undecided;
     if along <= undecided && !mirror {
         // Axis2 names neither side, so `cross_y` stands in for it.
-        note_axis_substitution();
+        note_substitution();
     }
     if !mirror || !is_mirror_of(xz_ratios, ratios, along) {
         return *cross_y;
@@ -310,7 +310,7 @@ fn finite_scale(entity: &DecodedEntity, scale: slot::Slot<slot::kind::Real>, def
         return value;
     }
     if !matches!(entity.attr(scale), None | Some(AttributeValue::Null | AttributeValue::Derived)) {
-        note_axis_substitution();
+        note_substitution();
     }
     default
 }

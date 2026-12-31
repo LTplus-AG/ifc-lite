@@ -40,6 +40,7 @@ pub(super) struct Side<'a> {
 impl Side<'_> {
     /// `extent` is the host's box in the cutter's frame. Without local
     /// contact any backing suffices to leave the cap alone.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn beyond(&self, host: &Mesh, extent: (Point3<f64>, Point3<f64>), contact: Contact) -> Beyond {
         let any_host_decides = contact == Contact::Clear;
         let (lo, hi) = ([extent.0.x, extent.0.y], [extent.1.x, extent.1.y]);
@@ -107,6 +108,7 @@ impl Side<'_> {
     /// The weakest contact that makes the cap a jamb, judged behind `point`:
     /// any overlap where the deep samples see host, a facet ON the cap where
     /// only the skin sample does. `None`: no host behind the cap there.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn behind(&self, host: &Mesh, [u, v]: P2) -> Option<Contact> {
         let (from, dir) = self.cap();
         // Sample ACROSS the swept interval, not at one offset. A pier thinner
@@ -132,6 +134,7 @@ impl Side<'_> {
     /// all of them, which is the common case of an opening that exits. In a
     /// host that is not closed the points can still differ. There the nearest
     /// one decides alone, and where its two rays disagree the cap is pushed.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn undivided(&self, host: &Mesh) -> bool {
         let (f, (from, dir)) = (self.frame, self.cap());
         let axes = [f.frame.cross_a, f.frame.cross_b, f.frame.depth * dir];
@@ -152,6 +155,7 @@ impl Side<'_> {
 
     /// The triangles of the ring that moves with the cap, across the axis. The
     /// box around a cutter that has none there.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn triangles(&self) -> Vec<[P2; 3]> {
         let f = self.frame;
         let ring = f.span() * RING_BAND_FRACTION;
@@ -167,7 +171,9 @@ impl Side<'_> {
         let mut cap: Vec<[P2; 3]> = triangles
             .filter_map(|t| {
                 let mut points = [corner(t[0])?, corner(t[1])?, corner(t[2])?];
-                points.sort_unstable_by(point_order);
+                for (i, j) in [(0, 1), (1, 2), (0, 1)] {
+                    if point_order(&points[i], &points[j]).is_gt() { points.swap(i, j); }
+                }
                 Some(points)
             })
             .filter(|t| area2(*t).abs() > 1.0e-12)
@@ -176,11 +182,7 @@ impl Side<'_> {
             let [a, b, c, d] = [[f.lo.x, f.lo.y], [f.hi.x, f.lo.y], [f.hi.x, f.hi.y], [f.lo.x, f.hi.y]];
             return vec![[a, b, c], [a, c, d]];
         }
-        cap.sort_unstable_by(|a, b| {
-            point_order(&a[0], &b[0])
-                .then_with(|| point_order(&a[1], &b[1]))
-                .then_with(|| point_order(&a[2], &b[2]))
-        });
+        sort_cap_tris(&mut cap);
         cap
     }
 }
@@ -189,6 +191,24 @@ type P2 = [f64; 2];
 
 fn point_order(a: &P2, b: &P2) -> std::cmp::Ordering {
     a[0].total_cmp(&b[0]).then_with(|| a[1].total_cmp(&b[1]))
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn sort_cap_tris(cap: &mut [[P2; 3]]) {
+    let lt = |a: &[P2; 3], b: &[P2; 3]| point_order(&a[0], &b[0])
+        .then_with(|| point_order(&a[1], &b[1])).then_with(|| point_order(&a[2], &b[2])).is_lt();
+    let sift = |s: &mut [[P2; 3]], mut root: usize, end: usize| {
+        while 2 * root + 1 < end {
+            let mut child = 2 * root + 1;
+            if child + 1 < end && lt(&s[child], &s[child + 1]) { child += 1; }
+            if !lt(&s[root], &s[child]) { break; }
+            s.swap(root, child);
+            root = child;
+        }
+    };
+    let n = cap.len();
+    for start in (0..n / 2).rev() { sift(cap, start, n); }
+    for end in (1..n).rev() { cap.swap(0, end); sift(cap, 0, end); }
 }
 
 fn sub(a: P2, b: P2) -> P2 {
@@ -297,6 +317,7 @@ fn rail_inset(edges: &[Edge], way: P2, centre: P2) -> Option<P2> {
 /// Points spread over the part of the cap that lies within the host's extent
 /// `lo..hi`: its middle and its corners towards eight sides, a tenth inwards.
 /// Where a chord crosses a hole, also probe the interior of the rail.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn spread(cap: &[[P2; 3]], lo: P2, hi: P2) -> Vec<P2> {
     let mut edges = Vec::new();
     for t in cap {

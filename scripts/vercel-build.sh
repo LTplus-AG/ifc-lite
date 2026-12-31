@@ -90,6 +90,33 @@ echo "   PATH=$PATH"
 FILTER="${1:-@ifc-lite/viewer...}"
 echo "   filter:    $FILTER"
 
+# Never allow Turbo Remote Cache to replay a no-wasm-pack soft-skip build for
+# @ifc-lite/wasm or @ifc-lite/tiles3d (#15978). Both tasks key on
+# IFC_LITE_REQUIRE_WASM_RUNTIME and IFC_LITE_REQUIRE_FRESH_WASM in turbo.json:
+# - Every Vercel deploy through this script (apps/viewer and apps/viewer-embed)
+#   requires complete WASM runtime artifacts (IFC_LITE_REQUIRE_WASM_RUNTIME=1),
+#   separating its Turbo cache bucket from wasm-free typecheck/soft-skip runs.
+# - When vercel-install.sh took the from-source path (or wasm-pack is present
+#   without a prebuilt-install marker), also require a fresh wasm-pack build
+#   (IFC_LITE_REQUIRE_FRESH_WASM=1) so neither a soft-skip nor an incomplete
+#   on-disk artifact can mask a missing/failing Rust compile.
+# - When vercel-install.sh took the prebuilt-tag fast path, keep
+#   IFC_LITE_REQUIRE_FRESH_WASM unset so turbo reuses the verified prebuilt
+#   runtime installed during installCommand while still refusing soft-skip hits.
+WASM_MODE=""
+if [ -f ".cache/vercel-wasm-mode" ]; then
+  WASM_MODE="$(tr -d '[:space:]' < .cache/vercel-wasm-mode)"
+fi
+export IFC_LITE_REQUIRE_WASM_RUNTIME=1
+if [ "$WASM_MODE" = "prebuilt" ]; then
+  echo "🅰  WASM build mode: prebuilt (IFC_LITE_REQUIRE_WASM_RUNTIME=1; prebuilt-tag fast path)"
+elif [ "$WASM_MODE" = "source" ] || [ -n "$WASM_PACK_BIN" ]; then
+  export IFC_LITE_REQUIRE_FRESH_WASM="${IFC_LITE_REQUIRE_FRESH_WASM:-1}"
+  echo "🦀 WASM build mode: source (IFC_LITE_REQUIRE_WASM_RUNTIME=1 IFC_LITE_REQUIRE_FRESH_WASM=$IFC_LITE_REQUIRE_FRESH_WASM)"
+else
+  echo "🦀 WASM build mode: runtime-required (IFC_LITE_REQUIRE_WASM_RUNTIME=1)"
+fi
+
 # ── PostHog source maps ─────────────────────────────────────────────────────
 # Production stack traces are unreadable without them: every frame in error
 # tracking reads "Could not find sourcemap for source url", so diagnosing a
@@ -182,11 +209,25 @@ fi
 npx turbo build --filter="$FILTER"
 build_status=$?
 
-# tiles3d builds without its context WASM when wasm-pack is absent, and the site
-# would then deploy with broken surroundings (#14696). Refuse that.
-if [ $build_status -eq 0 ] && [ -d packages/tiles3d/dist ] && [ ! -s packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm ]; then
-  echo "❌ packages/tiles3d/dist has no context WASM; refusing to deploy"
-  exit 1
+# Verify required @ifc-lite/wasm runtime artifacts (core, extras, and every
+# declared pkg-* payload such as solar) alongside BOTH tiles3d context runtime
+# assets (binary + JS glue) (#15978, #14696). Both Vercel viewer filters
+# (@ifc-lite/viewer... and @ifc-lite/viewer-embed...) depend on @ifc-lite/tiles3d,
+# so require these unconditionally even if packages/tiles3d/dist was never emitted
+# or restored.
+if [ $build_status -eq 0 ]; then
+  if ! node scripts/run-build-wasm.mjs --verify-runtime; then
+    echo "❌ packages/wasm is missing required runtime artifacts; refusing to deploy"
+    exit 1
+  fi
+  for tiles3d_asset in \
+    packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm \
+    packages/tiles3d/dist/metadata-wasm/ifc_lite_context.js; do
+    if [ ! -f "$tiles3d_asset" ] || [ ! -s "$tiles3d_asset" ]; then
+      echo "❌ missing or empty required tiles3d context runtime asset ($tiles3d_asset); refusing to deploy"
+      exit 1
+    fi
+  done
 fi
 
 # Upload + strip. `sourcemap process` injects a chunk id, uploads, and with

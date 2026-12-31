@@ -39,6 +39,7 @@ pub(in super::super) fn flush_band(f: &CutterFrame) -> f64 {
 /// its first vertex. A facet that only reaches the pad around the footprint
 /// has no such part: it is in the band, as before, and never on the cap. A
 /// facet with a coordinate that is not a finite number keeps the pull-in.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn contact(f: &CutterFrame, triangle: [Point3<f64>; 3], cap: f64, band: f64) -> Contact {
     if !overlaps(f, triangle) {
         return Contact::Clear;
@@ -65,6 +66,7 @@ fn footprint_pad(f: &CutterFrame) -> [f64; 2] {
 /// cutter, including the same padding as `overlaps`. Any separating axis
 /// suffices. All vertices count, so no assumption about the cap triangulation
 /// or a convex profile is needed.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn cutter_contact(
     f: &CutterFrame,
     cutter: &crate::Mesh,
@@ -100,6 +102,7 @@ pub(super) fn cutter_contact(
 
 /// The part of `triangle` over the cutter's footprint, in frame coordinates.
 /// `None` when a coordinate is not a finite number.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn over_footprint(f: &CutterFrame, triangle: [Point3<f64>; 3]) -> Option<Vec<[f64; 3]>> {
     let axes = [f.frame.cross_a, f.frame.cross_b, f.depth()];
     // The facet in frame coordinates, clipped to the footprint one side at a
@@ -130,6 +133,7 @@ pub(super) fn over_footprint(f: &CutterFrame, triangle: [Point3<f64>; 3]) -> Opt
 /// The frame box contains the whole cutter profile; admitting extra contact
 /// preserves the established pull-in. Reuse its existing footprint band and
 /// retain that pull-in when arithmetic cannot establish finite separation.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn overlaps(f: &CutterFrame, triangle: [Point3<f64>; 3]) -> bool {
     let projected = triangle.map(|p| {
         [

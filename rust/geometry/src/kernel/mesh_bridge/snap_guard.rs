@@ -81,7 +81,8 @@ fn pow2_normalized(n: [f64; 3]) -> [f64; 3] {
 /// Did snapping invert a non-degenerate triangle's normal or flatten three
 /// still-distinct vertices to collinearity? Vertex-welding collapses
 /// (`cur[i] == cur[j]`) preserve manifold edge balance and are allowed.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn tri_folded_or_flattened(raw: &Tri, cur: &Tri) -> bool {
     if cur[0] == cur[1] || cur[1] == cur[2] || cur[2] == cur[0] {
         return false;
@@ -100,62 +101,77 @@ fn tri_folded_or_flattened(raw: &Tri, cur: &Tri) -> bool {
     dot3(pow2_normalized(n_raw), pow2_normalized(n_cur)) <= 0.0
 }
 
-struct Incident {
-    adj_pinned: bool,
-    fine: [f64; 3],
-    uses: Vec<(usize, u8)>,
-}
+const PINNED: u32 = u32::MAX;
+const V_ACTIVE: u8 = 1;
+const V_ADJ_PINNED: u8 = 2;
 
-/// Strict O(T) fold-repair worklist with per-key pinned-triangle blocker counts.
+/// Strict O(T) fold-repair worklist with per-vertex pinned-triangle blocker counts.
+/// Reuses `FxHashMap<[u64; 3], u32>` (`get`/`insert` only, matching `Interner`)
+/// during construction so wasm32 instantiates zero new hash-map types.
 struct FoldState {
     raw_tris: Vec<Tri>,
+    tri_vids: Vec<[u32; 3]>,
     has_pinned: Vec<bool>,
-    incidents: FxHashMap<[u64; 3], Incident>,
-    blocks: Vec<[bool; 3]>,
-    blocker_count: FxHashMap<[u64; 3], u32>,
-    waiters: FxHashMap<[u64; 3], Vec<usize>>,
-    ready_keys: Vec<[u64; 3]>,
+    vflags: Vec<u8>,
+    fine: Vec<[f64; 3]>,
+    uses: Vec<Vec<usize>>,
+    blocks: Vec<u8>,
+    blockers: Vec<u32>,
+    waiters: Vec<Vec<usize>>,
+    ready_vids: Vec<u32>,
     queue: Vec<usize>,
     in_queue: Vec<bool>,
 }
 
 impl FoldState {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn new(raw_tris: Vec<Tri>, tris: &[Tri]) -> Self {
-        let mut coarse_owner: FxHashMap<[u64; 3], Option<[u64; 3]>> = FxHashMap::default();
-        for (raw, cur) in raw_tris.iter().zip(tris.iter()) {
-            for (&p, &q) in raw.iter().zip(cur.iter()) {
-                let raw_key = pos_key(p);
-                coarse_owner
-                    .entry(pos_key(q))
-                    .and_modify(|owner| {
-                        if *owner != Some(raw_key) {
-                            *owner = None;
-                        }
-                    })
-                    .or_insert(Some(raw_key));
-            }
-        }
         let len = tris.len();
-        let mut has_pinned = vec![false; len];
-        let mut incidents: FxHashMap<[u64; 3], Incident> = FxHashMap::default();
-        let mut queue = Vec::new();
-        let mut in_queue = vec![false; len];
-        for (ti, (raw, cur)) in raw_tris.iter().zip(tris.iter()).enumerate() {
-            let mut pinned = [false; 3];
+        // Separate maps: `raw_ids` keys on RAW coordinates; `coarse_owner` keys on SNAPPED cells.
+        let mut raw_ids: FxHashMap<[u64; 3], u32> = FxHashMap::default();
+        let mut coarse_owner: FxHashMap<[u64; 3], u32> = FxHashMap::default();
+        let mut tri_vids = Vec::with_capacity(len);
+        let mut fine = Vec::new();
+        for (raw, cur) in raw_tris.iter().zip(tris.iter()) {
+            let mut vids = [PINNED; 3];
             for (k, (&p, &q)) in raw.iter().zip(cur.iter()).enumerate() {
-                pinned[k] = coarse_owner.get(&pos_key(q)).copied().flatten() != Some(pos_key(p));
+                let rk = pos_key(p);
+                let vid = if let Some(&id) = raw_ids.get(&rk) {
+                    id
+                } else if let Some(id) = u32::try_from(fine.len()).ok().filter(|&id| id != PINNED) {
+                    raw_ids.insert(rk, id);
+                    fine.push(p.map(fine_snap));
+                    id
+                } else {
+                    PINNED
+                };
+                vids[k] = vid;
+                let ck = pos_key(q);
+                match coarse_owner.get(&ck).copied() {
+                    None => { coarse_owner.insert(ck, vid); }
+                    Some(owner) if owner != vid && owner != PINNED => { coarse_owner.insert(ck, PINNED); }
+                    Some(_) => {}
+                }
+            }
+            tri_vids.push(vids);
+        }
+        let v_count = fine.len();
+        let (mut vflags, mut uses) = (vec![0u8; v_count], vec![Vec::new(); v_count]);
+        let (mut has_pinned, mut queue, mut in_queue) = (vec![false; len], Vec::new(), vec![false; len]);
+        for (ti, ((raw, cur), vids)) in raw_tris.iter().zip(tris.iter()).zip(&tri_vids).enumerate() {
+            let mut pinned = [false; 3];
+            for (k, &q) in cur.iter().enumerate() {
+                let vid = vids[k];
+                pinned[k] = vid == PINNED || coarse_owner.get(&pos_key(q)).copied() != Some(vid);
             }
             let tri_pinned = pinned[0] || pinned[1] || pinned[2];
             has_pinned[ti] = tri_pinned;
-            for (k, &p) in raw.iter().enumerate() {
+            let flag = V_ACTIVE | if tri_pinned { V_ADJ_PINNED } else { 0 };
+            for (k, &vid) in vids.iter().enumerate() {
                 if !pinned[k] {
-                    let entry = incidents.entry(pos_key(p)).or_insert_with(|| Incident {
-                        adj_pinned: false,
-                        fine: p.map(fine_snap),
-                        uses: Vec::new(),
-                    });
-                    entry.adj_pinned |= tri_pinned;
-                    entry.uses.push((ti, k as u8));
+                    let idx = vid as usize;
+                    vflags[idx] |= flag;
+                    uses[idx].push((ti << 2) | k);
                 }
             }
             if tri_folded_or_flattened(raw, cur) {
@@ -164,15 +180,12 @@ impl FoldState {
             }
         }
         let mut state = Self {
-            raw_tris,
-            has_pinned,
-            incidents,
-            blocks: vec![[false; 3]; len],
-            blocker_count: FxHashMap::default(),
-            waiters: FxHashMap::default(),
-            ready_keys: Vec::new(),
-            queue,
-            in_queue,
+            raw_tris, tri_vids, has_pinned, vflags, fine, uses,
+            blocks: vec![0; len],
+            blockers: vec![0; v_count],
+            waiters: vec![Vec::new(); v_count],
+            ready_vids: Vec::new(),
+            queue, in_queue,
         };
         for ti in 0..len {
             if state.has_pinned[ti] {
@@ -182,119 +195,124 @@ impl FoldState {
         state
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn refresh_blocks(&mut self, ti: usize, tris: &[Tri]) {
-        let raw = self.raw_tris[ti];
-        let cur = tris[ti];
+        let (raw, cur) = (self.raw_tris[ti], tris[ti]);
         let healthy = !tri_folded_or_flattened(&raw, &cur);
-        let keys = raw.map(pos_key);
-        for k in 0..3 {
-            let rk = keys[k];
-            let dup = keys[..k].contains(&rk);
-            let new_block = if !dup && healthy {
-                self.incidents.get(&rk).is_some_and(|inc| {
-                    let mut trial = cur;
-                    trial[k] = inc.fine;
-                    tri_folded_or_flattened(&raw, &trial)
-                })
+        let vids = self.tri_vids[ti];
+        for (k, &vid) in vids.iter().enumerate() {
+            if vid == PINNED {
+                continue;
+            }
+            let idx = vid as usize;
+            let dup = vids[..k].contains(&vid);
+            let new_block = if !dup && healthy && self.vflags[idx] & V_ACTIVE != 0 {
+                let mut trial = cur;
+                trial[k] = self.fine[idx];
+                tri_folded_or_flattened(&raw, &trial)
             } else {
                 false
             };
-            let old_block = self.blocks[ti][k];
-            if new_block != old_block {
-                self.blocks[ti][k] = new_block;
-                let count = self.blocker_count.entry(rk).or_insert(0);
+            let bit = 1u8 << k;
+            if new_block != ((self.blocks[ti] & bit) != 0) {
+                self.blocks[ti] ^= bit;
                 if new_block {
-                    *count += 1;
+                    self.blockers[idx] += 1;
                 } else {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 && self.waiters.get(&rk).is_some_and(|w| !w.is_empty()) {
-                        self.ready_keys.push(rk);
+                    self.blockers[idx] = self.blockers[idx].saturating_sub(1);
+                    if self.blockers[idx] == 0 && !self.waiters[idx].is_empty() {
+                        self.ready_vids.push(vid);
                     }
                 }
             }
         }
     }
 
-    fn promote_key(&mut self, key: [u64; 3], tris: &mut [Tri]) {
-        self.waiters.remove(&key);
-        let Some(entry) = self.incidents.remove(&key) else {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn promote_vid(&mut self, vid: u32, tris: &mut [Tri]) {
+        let idx = vid as usize;
+        self.waiters[idx].clear();
+        if self.vflags[idx] & V_ACTIVE == 0 {
             return;
-        };
-        for &(adj_ti, corner) in &entry.uses {
-            tris[adj_ti][usize::from(corner)] = entry.fine;
+        }
+        self.vflags[idx] &= !V_ACTIVE;
+        let fine = self.fine[idx];
+        let uses = std::mem::take(&mut self.uses[idx]);
+        for &packed in &uses {
+            let adj_ti = packed >> 2;
+            tris[adj_ti][packed & 3] = fine;
             if !self.in_queue[adj_ti] {
                 self.in_queue[adj_ti] = true;
                 self.queue.push(adj_ti);
             }
         }
-        for &(adj_ti, _) in &entry.uses {
+        for &packed in &uses {
+            let adj_ti = packed >> 2;
             if self.has_pinned[adj_ti] {
                 self.refresh_blocks(adj_ti, tris);
             }
         }
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn process_triangle(&mut self, ti: usize, tris: &mut [Tri]) {
         let raw = self.raw_tris[ti];
         if !tri_folded_or_flattened(&raw, &tris[ti]) {
             return;
         }
+        let vids = self.tri_vids[ti];
         // Phase 1: promote free corners (not shared with any pinned-incident triangle).
-        for p in raw {
-            let rk = pos_key(p);
-            if self.incidents.get(&rk).is_some_and(|inc| !inc.adj_pinned) {
-                self.promote_key(rk, tris);
+        for vid in vids {
+            if vid != PINNED && self.vflags[vid as usize] == V_ACTIVE {
+                self.promote_vid(vid, tris);
             }
         }
         if !tri_folded_or_flattened(&raw, &tris[ti]) {
             return;
         }
         // Phase 2: promote unblocked pinned-adjacent corners; record waiters on blocked ones.
-        for p in raw {
-            let rk = pos_key(p);
-            if !self.incidents.contains_key(&rk) {
+        for vid in vids {
+            if vid == PINNED || self.vflags[vid as usize] & V_ACTIVE == 0 {
                 continue;
             }
-            if self.blocker_count.get(&rk).copied().unwrap_or(0) > 0 {
-                self.waiters.entry(rk).or_default().push(ti);
+            let idx = vid as usize;
+            if self.blockers[idx] > 0 {
+                self.waiters[idx].push(ti);
                 continue;
             }
-            self.promote_key(rk, tris);
+            self.promote_vid(vid, tris);
             if !tri_folded_or_flattened(&raw, &tris[ti]) {
                 break;
             }
         }
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn run(mut self, tris: &mut [Tri]) {
-        let mut head = 0usize;
-        let mut ready_head = 0usize;
-        while head < self.queue.len() || ready_head < self.ready_keys.len() {
+        let (mut head, mut ready_head) = (0usize, 0usize);
+        while head < self.queue.len() || ready_head < self.ready_vids.len() {
             while head < self.queue.len() {
                 let ti = self.queue[head];
                 head += 1;
                 self.in_queue[ti] = false;
                 self.process_triangle(ti, tris);
             }
-            while ready_head < self.ready_keys.len() {
-                let key = self.ready_keys[ready_head];
+            while ready_head < self.ready_vids.len() {
+                let vid = self.ready_vids[ready_head];
                 ready_head += 1;
-                if self.blocker_count.get(&key).copied().unwrap_or(0) != 0
-                    || !self.incidents.contains_key(&key)
-                {
+                let idx = vid as usize;
+                if self.blockers[idx] != 0 || self.vflags[idx] & V_ACTIVE == 0 {
                     continue;
                 }
-                let raw_tris = &self.raw_tris;
-                let needs_key = self.waiters.get_mut(&key).is_some_and(|list| {
-                    while let Some(w_ti) = list.pop() {
-                        if tri_folded_or_flattened(&raw_tris[w_ti], &tris[w_ti]) {
-                            return true;
-                        }
+                let mut needs_vid = false;
+                while let Some(w_ti) = self.waiters[idx].pop() {
+                    if tri_folded_or_flattened(&self.raw_tris[w_ti], &tris[w_ti]) {
+                        needs_vid = true;
+                        break;
                     }
-                    false
-                });
-                if needs_key {
-                    self.promote_key(key, tris);
+                }
+                if needs_vid {
+                    self.promote_vid(vid, tris);
                     break;
                 }
             }
@@ -326,6 +344,7 @@ fn repair_snap_folds(m: &Mesh, scale: f64, tris: &mut [Tri]) {
 
 /// Convert `m` into snapped kernel triangles, promoting only vertices whose
 /// coarse `SNAP_GRID` snap would invert or flatten a non-degenerate triangle.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn mesh_to_tris_checked(m: &Mesh, scale: f64, drop_invalid: bool) -> Option<Vec<Tri>> {
     let mut tris = Vec::with_capacity(m.indices.len() / 3);
     let mut folded = false;
@@ -352,6 +371,7 @@ pub(super) fn mesh_to_tris_checked(m: &Mesh, scale: f64, drop_invalid: bool) -> 
 
 /// Strict `SNAP_GRID` conversion without fine-grid promotion, for callers
 /// (`capped_host`) that index corners in integer `SNAP_GRID` steps.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn mesh_to_tris_on_grid(m: &Mesh, scale: f64) -> Option<Vec<Tri>> {
     let mut tris = Vec::with_capacity(m.indices.len() / 3);
     for chunk in m.indices.chunks_exact(3) {

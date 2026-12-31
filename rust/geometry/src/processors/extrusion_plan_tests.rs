@@ -68,6 +68,7 @@ fn owned_oblique_holed_plan_replays_without_source_or_decoder() {
         direction,
         depth,
         position,
+        ..
     } = &plan
     else {
         panic!("nonempty holed source must have regions")
@@ -321,4 +322,179 @@ fn upward_local_transform_is_still_the_plain_shear() {
         (p1 - nalgebra::Point3::new(1., 2., 0.)).norm() < 1e-12,
         "{p1}"
     );
+}
+
+/// #15208. A quarter turn maps the profile's (x, y) offset to (-y, x).
+/// The shear then shifts the top by -3 in placed X. The eccentric second
+/// region and the hollow circle must keep their relative positions.
+fn returned_profile(offset: f64, placement: f64) -> String {
+    format!(
+        "#1=IFCCARTESIANPOINT(({offset:?},{y:?}));
+#2=IFCAXIS2PLACEMENT2D(#1,$);
+#3=IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,#2,1.,0.2);
+#4=IFCCARTESIANPOINT(({side:?},{y:?}));
+#5=IFCAXIS2PLACEMENT2D(#4,$);
+#6=IFCRECTANGLEPROFILEDEF(.AREA.,$,#5,1.,0.2);
+#11=IFCCOMPOSITEPROFILEDEF(.AREA.,$,(#3,#6),$);
+#12=IFCDIRECTION((0.,3.,4.));
+#13=IFCCARTESIANPOINT(({tx:?},{ty:?},2.));
+#14=IFCAXIS2PLACEMENT3D(#13,$,#16);
+#15=IFCEXTRUDEDAREASOLID(#11,#14,#12,5.);
+#16=IFCDIRECTION((0.,1.,0.));",
+        y = -offset / 2.,
+        side = offset + 3.,
+        tx = 1.25 - placement / 2.,
+        ty = -0.5 - placement,
+    )
+}
+
+#[test]
+fn a_returned_oblique_composite_keeps_its_curve_and_void_15208() {
+    let mesh = |d| {
+        owned_plan(&returned_profile(d, d))
+            .unwrap()
+            .evaluate()
+            .unwrap()
+    };
+    let local = mesh(0.);
+    let far = mesh(5000.);
+    assert!(crate::mesh_check::is_watertight(&far));
+    assert_eq!(bounds(&far), bounds(&local));
+    assert!((signed_volume(&far) - signed_volume(&local)).abs() < 1e-5);
+    // The tessellated annulus is a little smaller than the exact one.
+    let expected = 4. * (std::f64::consts::PI * (1. - 0.8_f64.powi(2)) + 0.2);
+    assert!((signed_volume(&far) - expected).abs() < 0.1);
+}
+
+/// Compare the unchanged cases against the original mesh operation order,
+/// including its two f32 roundings. Check actual bits, including signed zero.
+#[test]
+fn nearby_and_uncancelled_profiles_keep_their_mesh_bits_15208() {
+    use crate::{
+        extrusion::{apply_transform, extrude_regions},
+        ProfileProcessor,
+    };
+    for (offset, placement) in [(0., 0.), (2., 2.), (2., -50000.), (5000., 0.)] {
+        let data = returned_profile(offset, placement);
+        let mut decoder = EntityDecoder::new(&data);
+        let profile = decoder.decode_by_id(11).unwrap();
+        let regions = ProfileProcessor::new(IfcSchema::new())
+            .process_regions(&profile, &mut decoder, TessellationQuality::Medium)
+            .unwrap();
+        let shear =
+            super::super::extrusion_local_transform(&nalgebra::Vector3::new(0., 3., 4.), 5.);
+        let mut expected = extrude_regions(&regions, 5., shear).unwrap();
+        let item = decoder.decode_by_id(15).unwrap();
+        let params = crate::processors::extrusion_params::ExtrusionParams::decode(
+            &item,
+            &mut decoder,
+            "ExtrudedAreaSolid",
+        )
+        .unwrap();
+        apply_transform(&mut expected, &params.position.unwrap());
+        let actual = owned_plan(&data).unwrap().evaluate().unwrap();
+        assert_eq!(actual.indices, expected.indices);
+        for (a, b) in [
+            (&actual.positions, &expected.positions),
+            (&actual.normals, &expected.normals),
+        ] {
+            assert!(
+                a.iter()
+                    .map(|v| v.to_bits())
+                    .eq(b.iter().map(|v| v.to_bits())),
+                "{offset}/{placement}"
+            );
+        }
+    }
+}
+
+/// #15208: one shift serves all regions of a composite. It must not round a
+/// thin region near the origin more coarsely than where it was drawn, nor put
+/// two neighbouring f32 corners on a rounding tie. Either erases the region.
+#[test]
+fn a_distant_region_does_not_erase_a_thin_near_one_15208() {
+    let tie = 2_f64.powi(-15);
+    // Near side, its width, far side and the translation along X.
+    for (near, width, far, back) in [
+        (0.99999, 0.00002, 1024.00001, -1.),
+        (256., tie, 1056. + tie, -256.),
+    ] {
+        let data = format!(
+            "#1=IFCCARTESIANPOINT(({:?},0.));
+#2=IFCAXIS2PLACEMENT2D(#1,$);
+#3=IFCRECTANGLEPROFILEDEF(.AREA.,$,#2,{width:?},1.);
+#4=IFCCARTESIANPOINT(({:?},0.));
+#5=IFCAXIS2PLACEMENT2D(#4,$);
+#6=IFCRECTANGLEPROFILEDEF(.AREA.,$,#5,1.,1.);
+#11=IFCCOMPOSITEPROFILEDEF(.AREA.,$,(#3,#6),$);
+#12=IFCDIRECTION((0.,0.,1.));
+#13=IFCCARTESIANPOINT(({back:?},0.,0.));
+#14=IFCAXIS2PLACEMENT3D(#13,$,$);
+#15=IFCEXTRUDEDAREASOLID(#11,#14,#12,1.);",
+            near + width / 2.,
+            far - 0.5,
+        );
+        let mesh = owned_plan(&data).unwrap().evaluate().unwrap();
+        let side = |pick: fn(f64, f64) -> f64, start| {
+            let xs = mesh.positions.chunks_exact(3).map(|p| f64::from(p[0]));
+            xs.filter(|&x| x < 1.).fold(start, pick)
+        };
+        let (low, high) = (side(f64::min, f64::MAX), side(f64::max, f64::MIN));
+        let step = f64::from((near as f32).next_up() - near as f32);
+        assert!(low < high, "the region at {near} lost its width");
+        assert!((high - low - width).abs() <= step, "{low}..{high}, drawn {width} wide");
+    }
+}
+
+/// #15208: a recentered oblique extrusion must not suffer intermediate f32
+/// shear rounding before Position is applied; the far cap at
+/// [-8191, -8190.99951171875] must keep its two distinct edges.
+#[test]
+fn a_sheared_returned_profile_keeps_distinct_far_cap_edges_15208() {
+    for direction in ["(-3.,0.,4.)", "(-3.,0.,-4.)"] {
+        let source = format!(
+            "#1=IFCCARTESIANPOINT((5000.000244140625,0.5));
+#2=IFCAXIS2PLACEMENT2D(#1,$);
+#11=IFCRECTANGLEPROFILEDEF(.AREA.,$,#2,0.00048828125,1.);
+#12=IFCDIRECTION({direction});
+#13=IFCCARTESIANPOINT((-4998.,0.,0.));
+#14=IFCAXIS2PLACEMENT3D(#13,$,$);
+#15=IFCEXTRUDEDAREASOLID(#11,#14,#12,13655.);"
+        );
+        let mesh = owned_plan(&source).unwrap().evaluate().unwrap();
+        let far_x = || {
+            mesh.positions
+                .chunks_exact(3)
+                .filter(|p| p[2].abs() > 10_000.)
+                .map(|p| p[0])
+        };
+        let low = far_x().fold(f32::INFINITY, f32::min);
+        let high = far_x().fold(f32::NEG_INFINITY, f32::max);
+        assert!(low < high, "{direction}: far cap collapsed to {low}");
+        assert_eq!(low.to_bits(), (-8191.0_f32).to_bits(), "{direction}: low");
+        assert_eq!(
+            high.to_bits(),
+            (-8191.0_f32).next_up().to_bits(),
+            "{direction}: high"
+        );
+    }
+}
+
+/// #15208: a long orthogonal span must not suppress precision recovery on a
+/// narrow axis whose offset Position cancels.
+#[test]
+fn a_narrow_cancelled_axis_recovers_precision_beside_a_long_orthogonal_span_15208() {
+    let source = "#1=IFCCARTESIANPOINT((5000.,0.));
+#2=IFCAXIS2PLACEMENT2D(#1,$);
+#11=IFCRECTANGLEPROFILEDEF(.AREA.,$,#2,0.0002,5000.);
+#12=IFCDIRECTION((0.,0.,1.));
+#13=IFCCARTESIANPOINT((-5000.,0.,0.));
+#14=IFCAXIS2PLACEMENT3D(#13,$,$);
+#15=IFCEXTRUDEDAREASOLID(#11,#14,#12,1.);";
+    let mesh = owned_plan(source).unwrap().evaluate().unwrap();
+    let (min, max) = bounds(&mesh);
+    assert!(min[0] < max[0], "narrow cancelled X axis collapsed to {}", min[0]);
+    assert!((f64::from(min[0]) + 0.0001).abs() < 1e-6, "min_x={}", min[0]);
+    assert!((f64::from(max[0]) - 0.0001).abs() < 1e-6, "max_x={}", max[0]);
+    assert!((signed_volume(&mesh) - 1.0).abs() < 1e-4, "vol={}", signed_volume(&mesh));
 }

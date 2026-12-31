@@ -29,6 +29,7 @@ impl Pairing<'_> {
 /// corners all lie beyond the host must keep consolidation's removal of
 /// needle triangles (#1007) and redundant mitre vertices (#4692). This is
 /// only a scope check. Coincidence alone says nothing about edge pairing.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn retains_corner(raw: &Mesh, batch: Pairing<'_>) -> bool {
     use crate::kernel::{broadphase::tris_aabb, mesh_bridge::mesh_to_tris};
     use rustc_hash::FxHashSet;
@@ -65,6 +66,7 @@ impl ClippingProcessor {
     /// One share per live cutter, capped at eight (6,144 edge uses per
     /// ledger). A single cut still stops at 256 triangles. Corner and host
     /// bounds only walk indexed triangles from this arrangement.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn loses_pairing(&self, raw: &Mesh, merged: &Mesh, batch: Pairing<'_>) -> bool {
         let limit = 256 * batch.live.min(8);
         let cutters = batch.cutters;
@@ -79,6 +81,7 @@ impl ClippingProcessor {
 
     /// None means the walk cannot certify either result. Reject collapsed
     /// and collinear triangles before interpreting any edge multiplicity.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn exact_pairing(&self, mesh: &Mesh) -> Option<bool> {
         let (points, tail) = mesh.positions.as_chunks::<3>();
         let (tris, rest) = mesh.indices.as_chunks::<3>();

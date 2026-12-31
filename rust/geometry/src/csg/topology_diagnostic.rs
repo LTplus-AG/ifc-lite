@@ -105,8 +105,11 @@ impl ClippingProcessor {
         &self, raw: Mesh, merged: Mesh, opening: bool, check_shells: bool, batch: Option<Pairing<'_>>,
     ) -> CutCandidates {
         let closed = self.closed_or_hairline(&merged);
+        // A restored thin face can hide a split seam within the hairline tolerance
+        // even for a single opening (#14657). Keep a closed kernel cut in that case.
+        let check_edges = opening && (check_shells || !merged.restored_needles.is_empty());
         let torn = !closed
-            || (opening && check_shells && Self::opens_shell(&raw, &merged))
+            || (check_edges && Self::opens_shell(&raw, &merged))
             || batch.is_some_and(|b| self.loses_pairing(&raw, &merged, b));
         if torn && self.closed_or_hairline(&raw) && (opening || self.stays_closed(&raw, &merged)) {
             return CutCandidates { cut: raw, closed: Some(true), spare: Some(merged) };

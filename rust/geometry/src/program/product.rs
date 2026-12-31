@@ -24,6 +24,7 @@ use rustc_hash::FxHashMap;
 
 mod accept;
 mod admission;
+mod precise;
 mod retained;
 mod retained_structure;
 use super::item::{ItemControl, ItemStep};
@@ -176,6 +177,7 @@ pub(super) struct ProductControl<'a> {
     /// `None` for the merged walk.
     styled: Option<Styled<'a>>,
     plan: Option<AdmittedProduct>,
+    direct_coordinates: Option<u32>,
     allowance: u32,
     fallback: Option<Box<crate::representation::ProductFallback>>,
     /// The next representation index the cursor examines.
@@ -208,6 +210,7 @@ impl<'a> ProductControl<'a> {
             hygiene,
             styled,
             plan: None,
+            direct_coordinates: None,
             allowance: crate::representation::MAX_WALK_LEVELS,
             fallback: None,
             next_rep: 0,
@@ -295,7 +298,7 @@ impl<'a> ProductControl<'a> {
                 };
             }
             Action::Placement => {
-                return Ok(ProductReply::Placement(router.resolve_object_placement(element, decoder)));
+                return Ok(ProductReply::Placement(self.product_placement(router, decoder)));
             }
             _ => {}
         }

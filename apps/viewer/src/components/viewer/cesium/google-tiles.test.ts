@@ -305,6 +305,37 @@ test('switches across camera distances 100-800 m on flat land, waits when zoomed
       assert.equal(lacksGoogleTiles(C, { root } as never, place), false, `${label} at ${distLabel}`);
     }
   }
+
+  // Far-away off-centre neighbour tiles must not trigger the coarse (> 1 km) fallback while finer or same-level tiles over place are unloaded
+  const zrhPlace = C.Cartesian3.fromDegrees(8.538, 47.378, 455);
+  assert.equal(lacksGoogleTiles(C, {
+    root: WORLD_ROOT([
+      chain(zrhPlace, [[8234.0, 838], [4122.4, 857]], [unloadedTile(zrhPlace, 2067.5)]),
+      { boundingSphere: new C.BoundingSphere(offset(8.538, 47.378, 455, 4000, 0), 4122.4), children: [], content: { ready: true, trianglesLength: 500 } },
+    ]),
+  } as never, zrhPlace), false, 'Zurich HB far-away view with off-centre loaded neighbour stays on Google');
+
+  assert.equal(lacksGoogleTiles(C, {
+    root: WORLD_ROOT([
+      chain(zrhPlace, [[8234.0, 838]], [unloadedTile(zrhPlace, 4122.4)]),
+      { boundingSphere: new C.BoundingSphere(offset(8.538, 47.378, 455, 0, 4000), 4113.3), children: [], content: { ready: true, trianglesLength: 534 } },
+    ]),
+  } as never, zrhPlace), false, 'Zurich HB with slightly smaller loaded north neighbour and unloaded same-level tile stays on Google');
+
+  assert.equal(lacksGoogleTiles(C, {
+    root: WORLD_ROOT([
+      chain(ubSurface, ubLevels.slice(0, 5), [unloadedTile(ubSurface, 255.5)]),
+      { boundingSphere: new C.BoundingSphere(offset(106.9177, 47.9184, 1270, 4000, 0), 4091.0), children: [], content: { ready: true, trianglesLength: 129 } },
+    ]),
+  } as never, ubPlace), false, 'Ulaanbaatar at 3 km with off-centre coarse neighbour waits until closer zoom');
+
+  const pacPlace = C.Cartesian3.fromDegrees(-140.0, 0.0, 0);
+  assert.equal(lacksGoogleTiles(C, {
+    root: WORLD_ROOT([
+      { boundingSphere: new C.BoundingSphere(pacPlace, 13_813), children: [], content: { ready: true, trianglesLength: 88 } },
+      unloadedTile(offset(-140.0, 0.0, 0, 20_000, 0), 27_600),
+    ]),
+  } as never, pacPlace), true, 'Mid-Pacific still falls back despite coarser off-screen unloaded neighbour');
 });
 
 test('never switches without loaded mesh or during in-flight loading, and isolates distant cities', () => {

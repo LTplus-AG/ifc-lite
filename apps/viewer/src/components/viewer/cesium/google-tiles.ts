@@ -80,6 +80,8 @@ const LOCAL_NEIGHBORHOOD_METRES = 3_000;
 const MIN_3D_TRIANGLES = 1000;
 /** Bounds the per-session memory of observed rich tiles so long panning sessions stay O(1). */
 const MAX_OBSERVED_RICH_TILES = 256;
+/** Sibling-radius margin so a slightly larger unloaded same-level tile (e.g. lower latitude or higher relief) still guards against a coarse neighbouring leaf, while staying well below the ~2x parent level. */
+const UNLOADED_SIBLING_TOLERANCE = 1.1;
 
 type TileNode = {
   readonly boundingSphere: import('cesium').BoundingSphere;
@@ -124,6 +126,15 @@ function isPendingTile(tile: TileNode): boolean {
   return tile.content === null;
 }
 
+/**
+ * Whether `tile` exists in the hierarchy without currently loaded content because CesiumJS has not
+ * requested it yet (`UNLOADED`) or evicted it from cache (`EXPIRED`). Permanently empty and failed
+ * tiles are excluded.
+ */
+function isUnloadedTile(tile: TileNode): boolean {
+  return tile.contentUnloaded === true || tile.contentExpired === true;
+}
+
 /** Compact snapshot of a loaded local tile whose mesh proved 3D detail exists near `center`. */
 export interface ObservedGoogleTile {
   readonly center: import('cesium').Cartesian3;
@@ -146,7 +157,7 @@ function columnDistance(
   return C.Cartesian3.distance(center, projected);
 }
 
-/** Treat unloaded placeholders, `Tileset3DTileContent` (`ready === false`), and `Empty3DTileContent` (`trianglesLength === 0`) as not yet loaded. */
+/** Whether `tile` has a ready mesh with at least one triangle (excludes unloaded, unready, failed, and empty content). */
 function hasLoadedMesh(tile: TileNode): boolean {
   const { content } = tile;
   if (!content || content.ready === false) return false;
@@ -174,11 +185,12 @@ export function recordRichGoogleTile(
 
 /**
  * Returns `true` when finished Google tiles around `place` contain no local 3D mesh detail:
- * either only coarse ocean/globe leaves (`radius > 1 km`, no children covering `place`) remain,
- * or loaded local tiles fine enough for the triangle rule (`radius <= 200 m`) carry triangle counts
- * strictly below `MIN_3D_TRIANGLES` across tiles whose bounding-sphere edge is within 3 km of `place`.
+ * either loaded local tiles fine enough for the triangle rule (`radius <= 200 m`) carry triangle
+ * counts strictly below `MIN_3D_TRIANGLES` across tiles whose bounding-sphere edge is within 3 km
+ * of `place`, or every loaded tile over `place` is coarse (`radius > 1 km`) with a terminal loaded
+ * leaf and no unrequested/expired tile over `place` of comparable or finer radius awaiting zoom-in.
  * Returns `false` while any covering tile is actively loading/processing, when an external tileset
- * is unready, or when the view only has coarser land tiles awaiting closer camera distance.
+ * is unready, or when the view only has coarser tiles awaiting closer camera distance.
  */
 export function lacksGoogleTiles(
   C: Cesium,
@@ -201,6 +213,7 @@ export function lacksGoogleTiles(
 
   let finestLoadedOverPlace = Infinity;
   let finestTerminalLoadedOverPlace = Infinity;
+  let finestUnloadedOverPlace = Infinity;
   let hasPendingOverPlace = false;
   let sawTriangleCount = false;
   let foundRichMesh = false;
@@ -223,6 +236,7 @@ export function lacksGoogleTiles(
     }
     if (coversPlace) {
       if (isPendingTile(tile)) hasPendingOverPlace = true;
+      if (isUnloadedTile(tile)) finestUnloadedOverPlace = Math.min(finestUnloadedOverPlace, radius);
       if (loaded) finestLoadedOverPlace = Math.min(finestLoadedOverPlace, radius);
     }
     let childCoversPlace = false;
@@ -242,6 +256,8 @@ export function lacksGoogleTiles(
   if (hasPendingOverPlace) return false;
   if (finestLoadedOverPlace === Infinity) return false;
   if (finestLoadedOverPlace <= FINE_TILE_METRES) return sawTriangleCount;
-  if (finestTerminalLoadedOverPlace > COARSE_TILE_METRES && finestTerminalLoadedOverPlace < Infinity) return true;
-  return false;
+  if (finestLoadedOverPlace <= COARSE_TILE_METRES) return false;
+  if (finestTerminalLoadedOverPlace === Infinity) return false;
+  if (finestUnloadedOverPlace <= finestTerminalLoadedOverPlace * UNLOADED_SIBLING_TOLERANCE) return false;
+  return finestTerminalLoadedOverPlace > COARSE_TILE_METRES;
 }

@@ -4,6 +4,15 @@
 
 name: Docker Image
 
+# Which image tags move, and when (scripts/docker-image-tags.test.mjs pins it):
+#   server-v* release   <version>, <commit>, and `latest` for the newest release
+#   push to main        `main`, <commit>
+#   manual, no tag      <commit>, plus `main` when run on main
+#   manual, release_tag same as that release; an older release leaves `latest`
+#   pull_request        nothing is published
+# `latest` is what the docs and `create-ifc-lite` tell people to run, so an
+# unreleased build from main must never move it.
+
 on:
   release:
     types:
@@ -100,6 +109,23 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
+      # `latest` follows the newest stable server-v* tag. Rebuilding an older
+      # release would otherwise roll every `latest` user back to it, and no push
+      # to main would correct that. A pre-release tag never matches either.
+      - name: Decide whether this release is the newest
+        id: release
+        if: github.event_name == 'release' || inputs.release_tag != ''
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+        run: |
+          newest=$(git ls-remote --tags --refs origin 'refs/tags/server-v*' \
+            | sed -nE 's#^.*refs/tags/(server-v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n 1)
+          if [ -z "$newest" ]; then echo "::error::no server-v* release tag found"; exit 1; fi
+          if [ "$RELEASE_TAG" = "$newest" ]; then latest=true; else latest=false; fi
+          echo "$RELEASE_TAG, newest release $newest: latest=$latest"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
       # QEMU is only needed to emulate the non-native arm64 build, which we
       # now only do on `release: published` (see the `platforms` expression
       # below). Skipping it on main pushes shaves setup time off the frequent
@@ -123,14 +149,18 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # `type=match` would add `latest` by itself, for old releases too.
+          flavor: |
+            latest=false
           tags: |
             # tag release as version (e.g. server-v2.0.1 or legacy v1.22.1 -> 2.0.1 / 1.22.1)
             type=match,pattern=^(server-)?v(.*)$,group=2,event=tag
             # workflow_dispatch recovery for a release that exceeded its cap
             type=match,pattern=^(server-)?v(.*)$,group=2,value=${{ inputs.release_tag }},enable=${{ inputs.release_tag != '' }}
-            # tag release also as latest
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' || inputs.release_tag != '' }}
+            # the newest release, and nothing else, is also latest
+            type=raw,value=latest,enable=${{ steps.release.outputs.latest == 'true' }}
+            # a build of main; not a release rebuild that was started on main
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
             # Preserve the normal event SHA tag except when recovery mode
             # replaces it with the checked-out release commit below.
             type=sha,prefix=,enable=${{ inputs.release_tag == '' }}
@@ -184,6 +214,6 @@ jobs:
           # Build arm64 only for actual releases (distribution images). On the
           # frequent push-to-main builds (~1/3 of commits touch rust/** and
           # trigger this workflow) we build amd64 only — the arm64 leg runs
-          # under slow QEMU emulation and roughly doubled build time. The `latest`/sha main
-          # images stay amd64; multi-arch manifests ship on release.
+          # under slow QEMU emulation and roughly doubled build time. The `main`/sha
+          # images stay amd64; `latest` and the version tags are multi-arch.
           platforms: ${{ (github.event_name == 'release' || inputs.release_tag != '') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}

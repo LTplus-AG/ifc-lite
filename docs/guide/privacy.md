@@ -160,12 +160,21 @@ The customisation system itself does not make network calls. The default local-f
    | Place search | OpenStreetMap Nominatim (`nominatim.openstreetmap.org`). The 3D globe with Photorealistic tiles uses Google through Cesium ion instead. | When you search for a place. The text you type. |
    | Ground height | Mapterhorn (`tiles.mapterhorn.com`) | When the viewer suggests a ground height for a model or a picked place. The terrain tiles covering the point. |
    | Coordinate systems | epsg.io and `cdn.proj.org` | When a model needs a coordinate system or datum grid that the viewer does not carry. The EPSG code or the name of the grid file. |
-   | 3D World, base map and 3D globe | Cesium ion, with the imagery and Google 3D tiles it provides. OpenStreetMap (`tile.openstreetmap.org`) for **OSM Map**. Your own server for the two **Custom** choices. | When the 3D World or the globe is open. The tiles show the area you look at. |
+   | 3D World, base map and 3D globe | By default: Mapterhorn (`tiles.mapterhorn.com`), OpenFreeMap (`tiles.openfreemap.org`), Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`), and OpenStreetMap (`tile.openstreetmap.org`) for **OSM Map** and the place picker. Cesium ion (and Google 3D tiles through it) only when you keep your own token. Your own server for the two **Custom** choices. See the list below. | When the 3D World or the globe is open. The tiles show the area you look at. |
    | Surroundings in **Solar analysis** | Overpass (`overpass-api.de`) and terrain tiles on AWS (`s3.amazonaws.com`) | When you choose **Load surroundings** or **Refresh surroundings**. Overpass receives the site's coordinates and the radius. It is not asked when you supply a local OSM file. |
    | [Site context](site-context.md) and Surface runoff in Switzerland | Federal geodata services (`geo.admin.ch`) | When you use their load, drape or run controls. The site centre and radius, or the box the flood check reads. |
    | Site context outside Switzerland | See the lists below | When you load it. A box around the site. |
 
    None of these requests carries a model file, a property value or a GlobalId. bSDD lookups go through the deployment's `/api/bsdd` proxy, and the same feature turns them off.
+
+   The **3D World** asks these services while it is on, for the area you look at:
+
+   - terrain, and satellite and aerial images: Mapterhorn (`tiles.mapterhorn.com`)
+   - streets, where there are no sharp images: OpenFreeMap (`tiles.openfreemap.org`)
+   - buildings around the model: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`), for a box around the grid cell the site lies in
+   - the base map **OSM Map**, and the globe for picking a place: OpenStreetMap (`tile.openstreetmap.org`)
+
+   A search for a place sends your search text to Nominatim (`nominatim.openstreetmap.org`), or to Google through Cesium ion when **Photorealistic** tiles are selected and your saved token is active. A custom base map or tileset asks the address you entered. Cesium ion is asked for nothing, unless you [keep a token of your own](exporting.md#keep-a-token-for-the-3d-world) in this browser; then terrain, images and buildings come from your ion account, and photorealistic tiles from Google through it.
 
    Outside Switzerland, Site context loads its [worldwide surroundings](site-context.md#worldwide-surroundings) from the services the site and the chosen layers call for:
 

@@ -13,7 +13,6 @@ This page lists the environment variables that IFClite code reads and that no fe
 | `VITE_LLM_IMAGE_MODELS` | none | Comma-separated free-model ids that accept images. Without it, free models accept no images. |
 | `VITE_LLM_FILE_ATTACHMENT_MODELS` | none | Comma-separated free-model ids that accept file attachments. Without it, every free model accepts them. |
 | `VITE_SOURCE_BIMCOLLAB` | on | `false` removes the BIMcollab Documents source, for a deployment without the `/api/bimcollab` relay. |
-| `VITE_CESIUM_ION_TOKEN` | none | Default Cesium ion token for the 3D Tiles context overlay. A token the user enters in the viewer overrides it. |
 | `VITE_SERVER_URL` | none | Older name for `VITE_IFC_SERVER_URL`. Used only when `VITE_IFC_SERVER_URL` is not set. |
 | `VITE_BCF_APP_<PRESET>_CLIENT_ID` | none | OAuth client id the deployment registered with a BCF server vendor. |
 | `VITE_BCF_APP_<PRESET>_REDIRECT_URI` | `<viewer origin>/oauth/bcf/callback` | Only when the vendor registered a different redirect URI. |
@@ -21,6 +20,8 @@ This page lists the environment variables that IFClite code reads and that no fe
 | `VITE_BUNDLE_ANALYSIS` | off | `1` makes `vite build` write `bundle-analysis.json` (chunk and module sizes) into the output. |
 
 The two capability lists apply only to free models; models used with your own API key have fixed capabilities. Outside the browser (in Node, for tests), the model list also falls back to the unprefixed `LLM_FREE_MODELS`, `LLM_IMAGE_MODELS` and `LLM_FILE_ATTACHMENT_MODELS`.
+
+`VITE_CESIUM_ION_TOKEN` is no longer read. The 3D World works without a token, on open terrain, ground images and buildings. A deployment that set the variable loses Cesium World Terrain, Bing imagery and photorealistic tiles for its users; each user can bring them back with a [token of their own](./exporting.md#keep-a-token-for-the-3d-world). Remove the variable from your build.
 
 `VITE_SOURCEMAP` and `VITE_BUNDLE_ANALYSIS` are read from the shell environment of the build, not from a `.env` file.
 

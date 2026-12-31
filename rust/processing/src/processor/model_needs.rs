@@ -9,6 +9,7 @@
 //! skipping the phase is bit-identical to running it.
 
 use super::job::EntityJob;
+use super::unit_routers::UnitRouters;
 use super::{OpeningFilterMode, ProcessingRequest};
 use crate::prepass::{PrepassSpans, PrepassStages};
 use ifc_lite_core::{EntityDecoder, IfcType, RtcVerdict};
@@ -70,58 +71,123 @@ impl ModelNeeds {
 /// File-order geometry spans used by RTC offset detection without a second
 /// whole-file `EntityScanner` walk.
 pub(super) enum RtcGeometrySpans {
-    /// `Scanned::jobs` is still in original file order (not priority-sorted,
-    /// allow-list filtered, or cleared), so spans can be read directly without
-    /// allocating a copy.
+    /// `Scanned::jobs` is still in original file order (not priority-sorted or
+    /// allow-list filtered), so spans can be read directly without allocating
+    /// a copy. Unit refusal drops only the jobs of refused projects, which
+    /// give no RTC sample anyway, and keeps the order of the rest.
     LiveJobs,
     /// Snapshot captured before `lookup_phase` / `filter_phase` /
-    /// `door_topology` / unit refusal mutated `Scanned::jobs`.
-    Snapshot(Vec<(usize, usize)>),
+    /// `door_topology` mutated `Scanned::jobs`.
+    Snapshot {
+        spans: Vec<(usize, usize)>,
+        /// The express id of each span, to find its project. Empty, and never
+        /// allocated, in a file with fewer than two projects.
+        ids: Vec<u32>,
+    },
 }
 
 impl RtcGeometrySpans {
     /// Snapshot original file-order geometry spans when a later pre-placement
     /// phase will reorder or filter `jobs`.
-    pub(super) fn capture_if_needed(req: &ProcessingRequest, jobs: &[EntityJob]) -> Self {
+    pub(super) fn capture_if_needed(
+        req: &ProcessingRequest,
+        jobs: &[EntityJob],
+        project_count: usize,
+    ) -> Self {
         if !req.is_cancelled()
             && (req.batching.fast_first || req.entity_ids.is_some() || req.door_topology)
         {
-            Self::Snapshot(file_order_spans(jobs).collect())
+            Self::Snapshot {
+                spans: file_order_jobs(jobs)
+                    .map(|job| (job.start, job.end))
+                    .collect(),
+                ids: if project_count > 1 {
+                    file_order_jobs(jobs).map(|job| job.id).collect()
+                } else {
+                    Vec::new()
+                },
+            }
         } else {
             Self::LiveJobs
         }
     }
 
-    /// Snapshot before `refuse_jobs_for_unit` clears `jobs`.
-    pub(super) fn snapshot_before_clear(&mut self, will_clear: bool, jobs: &[EntityJob]) {
-        if will_clear && matches!(self, Self::LiveJobs) {
-            *self = Self::Snapshot(file_order_spans(jobs).collect());
-        }
-    }
-
     /// Run canonical RTC offset detection over the scanned file-order spans.
+    ///
+    /// Only an element whose own project has a usable length unit may give a
+    /// sample. The plan answers that for the whole file when all projects
+    /// share one unit class; only a mixed file asks per element.
     pub(super) fn detect(
         &self,
-        router: &GeometryRouter,
+        routers: &UnitRouters<'_>,
         content: &[u8],
         jobs: &[EntityJob],
         decoder: &mut EntityDecoder<'_>,
     ) -> Option<RtcVerdict> {
+        if routers.units().all_refused() {
+            return None;
+        }
+        if !routers.units().is_uniform() {
+            return self.detect_by_project(routers, content, jobs, decoder);
+        }
+        let router = routers.first();
         match self {
             Self::LiveJobs => {
-                router.detect_rtc_offset_for_spans(content, file_order_spans(jobs), decoder)
+                let spans = file_order_jobs(jobs).map(|job| (job.start, job.end));
+                router.detect_rtc_offset_for_spans(content, spans, decoder)
             }
-            Self::Snapshot(spans) => {
+            Self::Snapshot { spans, .. } => {
                 router.detect_rtc_offset_for_spans(content, spans.iter().copied(), decoder)
             }
         }
     }
+
+    /// [`Self::detect`] for projects in different units: each sample is read
+    /// in the units of its own project, and refused projects give none.
+    #[inline(never)]
+    fn detect_by_project(
+        &self,
+        routers: &UnitRouters<'_>,
+        content: &[u8],
+        jobs: &[EntityJob],
+        decoder: &mut EntityDecoder<'_>,
+    ) -> Option<RtcVerdict> {
+        let mut live;
+        let mut snapshot;
+        let spans: &mut dyn Iterator<Item = (u32, usize, usize)> = match self {
+            Self::LiveJobs => {
+                live = file_order_jobs(jobs).map(|job| (job.id, job.start, job.end));
+                &mut live
+            }
+            Self::Snapshot { spans, ids } => {
+                debug_assert_eq!(
+                    spans.len(),
+                    ids.len(),
+                    "a mixed file has two or more projects"
+                );
+                snapshot = ids
+                    .iter()
+                    .zip(spans)
+                    .map(|(&id, &(start, end))| (id, start, end));
+                &mut snapshot
+            }
+        };
+        let sampled =
+            GeometryRouter::detect_rtc_offset_by_project(spans, decoder, &mut |id, decoder| {
+                routers.of(id, decoder)
+            });
+        // The bounds fallback reads raw points, which name no project: it can
+        // only answer when one scale holds for all of them.
+        sampled.or_else(|| {
+            let scale = routers.units().shared_length_scale()?;
+            ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale)
+        })
+    }
 }
 
-fn file_order_spans(jobs: &[EntityJob]) -> impl Iterator<Item = (usize, usize)> + '_ {
+fn file_order_jobs(jobs: &[EntityJob]) -> impl Iterator<Item = &EntityJob> + '_ {
     jobs.iter()
         .filter(|job| job.representation_map_id.is_none())
-        .map(|job| (job.start, job.end))
 }
 
 /// Build the material-layer index only when slicing is requested and the scan

@@ -11,9 +11,9 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder};
 /// The walk of a host that has openings to cut.
 pub(super) fn host_walk(host: &DecodedEntity, styled: bool) -> ProductControl<'_> {
     if styled {
-        ProductControl::styled(host, false, None, SourceHygiene::BooleanOperand)
+        ProductControl::styled(host, false, None, SourceHygiene::VoidHost)
     } else {
-        ProductControl::merged(host, SourceHygiene::BooleanOperand)
+        ProductControl::merged(host, SourceHygiene::VoidHost)
     }
 }
 

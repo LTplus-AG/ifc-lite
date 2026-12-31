@@ -11,7 +11,7 @@
 //! M-C, the next face of a brep), the neighbours end at M while the triangle
 //! across AC ends at A and C, and the surface is open along A-M-C. The repair
 //! splits the kept triangle across AC at M. Where it can't, and the surface
-//! would get a hole it did not have, the sliver stays (`opened`).
+//! would get a hole it did not have, the sliver stays (`opened`; all-sliver parts: `parts`).
 
 use super::Mesh;
 use crate::math::v3;
@@ -22,6 +22,7 @@ use plan::{Apex, Plan};
 mod edges;
 #[path = "mesh_tjunction_opened.rs"]
 mod opened;
+#[path = "mesh_tjunction_parts.rs"] mod parts;
 #[path = "mesh_tjunction_plan.rs"]
 mod plan;
 
@@ -29,7 +30,7 @@ mod plan;
 const MAX_REPEAT_PASSES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Repair { None, Split, Watertight, ExactIndexed }
+pub(super) enum Repair { None, Split, SplitDeep, Watertight, WatertightDeep, ExactIndexed }
 
 impl Mesh {
     /// Index-only source cleanup, retaining exact collinear boundary subdivisions
@@ -105,12 +106,15 @@ impl Mesh {
     }
 
     /// The triangles that `stay`, repaired where the `slivers` went.
-    /// `Repair::Watertight` keeps the slivers the surface needs.
+    /// Watertight repair keeps the slivers the surface needs.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Tris {
         let mut edges = Edges::new(self, &slivers);
-        let mut before = (repair == Repair::Watertight)
+        let mut before = matches!(repair, Repair::Watertight | Repair::WatertightDeep)
             .then(|| opened::Original::new(self, edges.table(true), &slivers));
+        if let Some(before) = &before {
+            parts::keep_sliver_parts(self, edges.folded(), before.uses(), &mut stay, &mut slivers, h_eps);
+        }
         let mut round = 0;
         loop {
             let (positions, normals) = (self.positions.len(), self.normals.len());
@@ -286,9 +290,9 @@ fn emit(
     }
 }
 
-/// Push `tri`, split along the first of its `sides` that carries apexes. Each
-/// level consumes one of the triangle's original edges, so three levels cover
-/// every edge; the cap is a backstop, not a limit real input reaches.
+/// Push `tri`, split along the first of its `sides` that carries apexes.
+/// Nested collinear fans on void hosts may require more than four splits
+/// (#14763). Keep ordinary source cleanup and exact indexed repair at four.
 ///
 /// A split whose pieces would include a sub-grid sliver is refused and the
 /// triangle kept whole (the T-junction stays). That happens when the
@@ -325,7 +329,8 @@ fn split(
         }
         let point = |i: usize| pos_of(mesh, if i < list.len() { ordered(i).source.2 } else { v });
         let is_thin = |from, to| height(from, to, pw).is_none_or(|h| h < h_eps);
-        if depth == 4
+        let max_depth = if matches!(repair, Repair::SplitDeep | Repair::WatertightDeep) { 64 } else { 4 };
+        if depth >= max_depth
             || is_thin(pos_of(mesh, u), point(0))
             || (0..list.len()).any(|i| is_thin(point(i), point(i + 1)))
             || list.iter().any(|apex| plan.already_paired(mesh, edges.table(true).place(apex.source.2), w))

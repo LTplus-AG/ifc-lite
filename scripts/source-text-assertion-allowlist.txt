@@ -18,14 +18,6 @@
 #
 # Each line: path, then why it is still here.
 
-# ── NOT source-text: the guard's three conditions co-occur by accident ──
-# These trip READS_A_FILE, SOURCE_LITERAL and TEXT_PREDICATE without the three
-# being related to each other. That is a limitation of a file-level heuristic,
-# not a property of the test. Separating them needs to track which variable
-# holds file contents, which is real static analysis; two cheaper rules were
-# measured and both lost coverage on entries above (4 of 7 and 3 of 7 caught).
-packages/data/scripts/generate-ifc-schema.test.ts                          # behavioural, and carefully so: spawns the generator against a temp copy of the vendored .g.cs data with one marker renamed, then asserts `r.status` is non-zero BEFORE the stderr message, and that stdout lacks "Done.". Its rename/edit helpers assert the mutation changed something, so a no-op edit cannot make a case vacuous. What trips the guard: reads are fixture setup, the .ts literal is a copyFileSync of the script under test, and the .indexOf() calls splice fixture text. Not one assertion touches source text.
-
 # ── Genuinely source-text, and genuinely blocked ──
 packages/geometry/src/prepass-class-spans.test.ts                           # pins TS constants against `pub const` in rust/processing/src/shard_classes.rs. TS cannot import a Rust const; the root fix is emitting them, not rewriting the test.
 apps/viewer/src/hooks/modelLoadedGeometryProps.test.ts                    # wiring into the wasm-path ifc_model_loaded capture (#2388). The builder itself has behavioural unit tests; only the two wiring checks read useIfcLoader.ts. Driving them through the real hook (harness now exists, see apps/viewer/src/hooks/useIfcLoader.sabStreaming.test.tsx) does not reach this capture: GeometryProcessor.init() throws on the file:// wasm fetch in node/happy-dom before loadStage leaves 'engine-init', so the STEP/wasm-path event.diagnostics -> ifc_model_loaded flow this PR instruments never fires. NEITHER check is comment-proof by construction -- both depend entirely on the shared stripper apps/viewer/src/test/strip-comments.ts (unit-tested), which handles block comments, whole-line AND trailing // comments, and // inside string/template literals. Scoping the first check to the capture's own balanced-paren argument span buys the OTHER half: an import line or one of the other five ifc_model_loaded call sites cannot stand in for it. Three decoys demonstrated red in #2393 review: a comment quoting the loadDiagnostics hoist, a trailing comment quoting the geometry-props spread, and a block comment quoting it. The CACHE-HIT half of #2388 is NOT covered by this exception and never reads source text -- that path IS drivable in node (the hit is decided at loadStage 'cache-lookup', before any GeometryProcessor exists) and is tested behaviourally against real posthog.capture payloads in apps/viewer/src/hooks/useIfcLoader.cacheHitTelemetry.test.tsx.
@@ -44,22 +36,19 @@ apps/viewer/src/hooks/modelLoadedGeometryProps.test.ts                    # wiri
 #
 # Hit counts were re-measured with analyze() in the #13376 audit (size hint
 # only). Per the stale-row rule in the header, one remaining behavioural false
-# positive keeps a row here even after its genuine hits are converted.
+# positive keeps a row here even after its genuine hits are converted. The five
+# review/ rows are what is left of the 14.
 #
 # The review/ rows are MIXED. Most genuine hits pin workflow wiring (a step's
 # `if:`, an env key, a flag, `fetch-depth`), which has no behaviour to drive;
 # the rows name the ones that could be driven and the checked-in fixture or
 # config reads. The rest are on spawned output or values the code under test
 # returned.
-scripts/check-clash-degenerate-reason-parity.test.mjs  # 14 hits, behavioural: copies clash_solid.rs and intersection-solid.ts to a temp root, mutates them, spawns the checker and asserts on its exit code and `out`. The reads and .rs/.ts literals are fixture setup; L61 checks the mutation anchor still exists in the real input so a case cannot go vacuous.
-scripts/check-collab-room-model-target.test.mjs  # 13 hits, behavioural: six viewer files (four slices, two lib modules) copied to a temp root, mutated, checker spawned; every assertion is on its `out`. L77 guards a mutation anchor and L82 locates the mirrorEntityRemove span to mutate, both in the real input.
-scripts/check-server-bin-targets.test.mjs  # 16 hits, behavioural: writes platform.ts, package.json and server-binaries.yml (optionally mutated) to a temp tree, runs the checker (a fake gh in --release mode) and asserts on code and output. L70 is a mutation-anchor guard; L548 and L594 build inputs.
-scripts/lib/module-size-ratchet.test.mjs  # 3 hits, mixed. Genuine: L283 regex-extracts ALLOWLIST_DIGESTS from rust/processing/tests/module_size_ratchet.rs (L284 asserts it was found) for comparison with the JS digests; JS cannot import a Rust const, so the fix is emitting it from Rust (deferred). L269/270 assert the JSON vectors cover a packages/ path and the falsy-first-segment fallback.
 scripts/review/build-review-input.test.mjs  # 40 hits. Genuine: L355 scans claude-review.yml for the invocation and pins its --out/--base/--body-file flags; L387-394 find every workflow invoking the script and L408-420 pin fetch-depth: 0 on each checkout there.
 scripts/review/lane-canary.test.mjs  # 12 hits. Genuine: L237 (workflow stages), L238 (lane-canary.mjs runs each stage; drivable by stubbing spawnSync), L246-264 env wiring. L169-171 check the checked-in fixture patch still holds the defect. L215 is a quotableLines() result.
 scripts/review/post-review.test.mjs  # 128 hits. Genuine: L1031-1038 and L1741-1754 pin step `if:` guards and flags in claude-review.yml; L1066 pairs the workflow's --author values with review-posted.config.json, and L936 asserts the shipped config lists the posting identity.
 scripts/review/run-reviewer.test.mjs  # 13 hits. Genuine: L654-678 env wiring of the reviewer, validate and judge steps; L741 compares the workflow's grep alternation with RETRYABLE_VALIDATION_REASONS (could execute the grep instead).
-scripts/review/validate-findings.test.mjs  # 100 hits. Genuine: L1226-1253 read the validate step's retry shell and count the scripts it runs (drivable by running the step with stub scripts).
+scripts/review/validate-findings.test.mjs  # 111 hits. Genuine: L1226-1253 read the validate step's retry shell and count the scripts it runs (drivable by running the step with stub scripts).
 
 # --- Added by #3754, when SOURCE_LITERAL finally included `mjs` ---
 # The scanner had walked scripts/ since #3639 and READ_NAMES/taint tracking
@@ -69,44 +58,17 @@ scripts/review/validate-findings.test.mjs  # 100 hits. Genuine: L1226-1253 read 
 # which read idiom it used. A planted `readFileSync(new URL('./x.mjs',
 # import.meta.url), 'utf8'))` followed by `assert.match(...)` reported "0 new".
 #
-# NOT historical debt in the sense #3639's rows were: these files were already
-# being scanned, just never opened, so the debt is exactly as old as each file.
-# Grandfathered here so the widened literal set can land without converting
-# nine files in the same commit; the ceiling moved 22 -> 31 to match.
-#
-# Two shapes (rows marked behavioural or mixed below were reclassified in the
-# #13376 audit):
-#   - check-issue-queue, check-pr-review-signal and check-review-posted: the
-#     taint set is flat and unscoped (deliberately, see
-#     source-text-assertion-detect.mjs), and a config object read once at
-#     module scope (SHIPPED, the workflow text) shares a parameter name --
-#     `payload`, `r`, `wf` -- with an unrelated spawnSync() result destructured
-#     the same way `packages/data/scripts/generate-ifc-schema.test.ts` already
-#     is: `{ code: r.status, output: \`${r.stdout}${r.stderr}\` }`. The
-#     predicates that fire are on that behavioural output, not on the file
-#     text the taint traces back to.
-#   - check-rust-semver and release-tag-commit: genuinely read a script's
-#     source, Cargo.toml or a workflow YAML and assert on the text with a
-#     regex, the shape this gate exists to flag. release-crates-order was here
-#     until #13376 imported CRATES instead of parsing crates-io.mjs; its
-#     Cargo.toml dependency and license-field checks are still regex-based,
-#     outside SOURCE_LITERAL (below), and its LICENSE copies are compared byte
-#     for byte.
-#     check-agents-md-size, release-version-changed and sync-versions were
-#     listed too, but their assertions run mostly on files the code under
-#     test wrote into a temp tree; their rows name the exceptions.
+# Two of those files are left. The rest now run the workflow step or script they
+# used to read, or keep file text out of the names their results travel in: the
+# taint set is flat and unscoped (deliberately, see
+# source-text-assertion-taint.mjs), so one name holding file text taints every
+# later use of it. That is also most of what the two rows below count. Their
+# genuine hits pin workflow wiring, and the jobs running them install no
+# packages, so they cannot parse the YAML: scripts/issue-queue-workflow.test.mjs
+# shows the way out, a second file that only the scripts-tests job runs.
 #
 # SOURCE_LITERAL has no .toml or .yml, so Cargo.toml and workflow predicates
 # count only in a file that also names a source file. Removing that one
 # literal would unflag such a file without converting its other predicates.
-#
-# The three held rows keep their #3754 counts; the rest were re-measured in
-# the #13376 audit.
-scripts/check-agents-md-size.test.mjs  # 6 hits, mixed. L313-366 assert on the budget file the checker's --update writes into a temp repo. Genuine: L394-417 parse the shipped agents-md-budget.txt (L403 is the flagged comment filter) and assert it covers every tracked AGENTS.md.
-scripts/check-issue-queue.test.mjs  # 70 hits (stale; row held by its owning PR)
-scripts/check-pr-review-signal.test.mjs  # 109 hits (stale; row held by its owning PR)
-scripts/check-review-posted.test.mjs  # 13 hits (stale; row held by its owning PR)
-scripts/check-rust-semver.test.mjs  # 12 hits, all genuine: L676-682 assert on STEPS entries regex-parsed out of release-all.mjs at L673 (not importable: the module runs its publish loop on import); L693-711 pin release.yml, test.yml and setup-rust-semver wiring; L610 reads a Cargo.toml name.
-scripts/release-tag-commit.test.mjs  # 8 hits, mixed. Genuine: L263 scans every `git tag` line in release.yml for a missing commit-ish, a guard on lines not yet written. L197-205 lift release.yml's bash to execute it; L96 and L172/173 are on git and stderr output.
-scripts/release-version-changed.test.mjs  # 6 hits, behavioural: L352-358 run regexes over the real release.yml only to locate the VERSION_CHANGED lines in release.yml so the test can run them under bash with stub scripts; L386/406 assert on the GITHUB_OUTPUT file they write.
-scripts/sync-versions.test.mjs  # 20 hits, behavioural: builds a temp workspace from the real [workspace.dependencies] names and asserts on the manifests and lockfiles sync-versions.js rewrites, and on `out`. L234 checks the independently parsed name list still includes ifcx-kernel (#13017).
+scripts/check-pr-review-signal.test.mjs  # 146 hits, mixed. Genuine: the tests that read pr-review-signal.yml, test.yml, merge-group-required-checks.yml, the gate and lib/github-reads.mjs. The rest are on gate output.
+scripts/check-review-posted.test.mjs  # 59 hits, mixed. Genuine: L885-948, L1016-1020, L1177/1178 and L1219-1249 pin claude-review.yml and .coderabbit.yaml. The rest are on gate output and the GITHUB_OUTPUT file it writes.

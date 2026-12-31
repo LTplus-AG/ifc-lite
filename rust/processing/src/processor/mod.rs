@@ -65,6 +65,7 @@ mod sink;
 pub use sink::ClosureSink;
 pub use sink::{FrameEvent, OnBatch, ProcessingSink};
 mod site_local;
+mod unit_routers;
 
 pub use quick_metadata::is_quick_spatial_type_ci;
 pub use schema_detection::detect_schema_version;

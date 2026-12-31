@@ -143,6 +143,35 @@ impl GeometryRouter {
             .map(RtcVerdict::of_anchor)
             .or_else(|| ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale))
     }
+
+    /// The same sample window for a file whose projects use different units
+    /// (#14634). `spans` are `(id, start, end)` in file order. `router_of`
+    /// answers the router of the element's own project and seeds the decoder
+    /// for it, or `None` when that project's length unit is refused; such an
+    /// element is not read and uses no sample.
+    ///
+    /// Has no placement-bounds fallback: raw points name no project, so the
+    /// caller decides whether one scale holds for all of them. The browser
+    /// pre-pass does not call this. It still samples in project 1's units.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn detect_rtc_offset_by_project<'r>(
+        spans: &mut dyn Iterator<Item = (u32, usize, usize)>,
+        decoder: &mut EntityDecoder,
+        router_of: &mut dyn FnMut(u32, &mut EntityDecoder) -> Option<&'r GeometryRouter>,
+    ) -> Option<RtcVerdict> {
+        let mut translations = Vec::new();
+        for (id, start, end) in spans {
+            let Some(router) = router_of(id, decoder) else { continue };
+            let Ok(entity) = decoder.decode_at_uncached(start, end) else { continue };
+            translations.extend(router.sample_element_translation(&entity, decoder));
+            if translations.len() == MAX_SAMPLES {
+                break;
+            }
+        }
+        (!translations.is_empty())
+            .then(|| RtcVerdict::of_anchor(Self::rtc_offset_from_translations(&translations)))
+    }
 }
 
 /// The `(id, start, end)` span of every entity the mesh pre-passes schedule,

@@ -29,6 +29,8 @@
  * VERDICTS.
  *   OBSERVED      assertions went red -> the change is covered. Exit 0.
  *   UNOBSERVED    everything still passes -> THE FINDING. Exit 1.
+ *   BASELINE-BROKEN  a changed test fails BEFORE the revert, even if another
+ *                 changed file is a valid witness. Exit 3.
  *   INCONCLUSIVE  the reverted tests never ran (REVERT-BROKE-BUILD: never loaded). Exit 3.
  *
  * THE INCONCLUSIVE CASE IS THE POINT. A blunt revert usually also deletes

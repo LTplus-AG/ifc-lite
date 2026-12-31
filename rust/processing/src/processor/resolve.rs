@@ -48,7 +48,7 @@ pub(super) struct Facts {
     pub(super) total_entities: usize,
     pub(super) geometry_entity_count: usize,
     pub(super) unit_scales: UnitScales,
-    /// Jobs dropped because the length unit was refused (#7678).
+    pub(super) project_units: crate::project_units::ProjectUnitPlan,
     pub(super) refused_unit_jobs: u64,
     pub(super) site_transform: Option<Vec<f64>>,
     pub(super) building_transform: Option<Vec<f64>>,
@@ -91,6 +91,7 @@ struct Scanned<'c> {
     jobs: Vec<EntityJob>,
     spans: crate::prepass::PrepassSpans,
     project_id: Option<u32>,
+    project_ids: Vec<u32>,
     layers: FxHashMap<u32, String>,
     rel_defines_spans: Vec<(usize, usize)>,
     georef_candidates: Vec<(u32, IfcType)>,
@@ -143,9 +144,9 @@ pub(super) fn resolve<'c>(
 ) -> Resolved<'c> {
     let (mut scanned, entity_scan_time) = run_scan_phase(content, req, sink);
 
-    let mut rtc_spans = RtcGeometrySpans::capture_if_needed(req, &scanned.jobs);
+    let rtc_spans = RtcGeometrySpans::capture_if_needed(req, &scanned.jobs, scanned.project_ids.len());
     let cancellation::Prepared {
-        lookup_time, skipped_entity_ids, filtered_void_index, schema_version, unit_scales,
+        lookup_time, skipped_entity_ids, filtered_void_index, schema_version, unit_scales, project_units,
     } = cancellation::prepare(content, req, &mut scanned);
     if let Some(quick) = scanned.quick.take().filter(|_| !req.is_cancelled()) {
         let length_unit_scale = unit_scales.length_unit_refused.is_none().then_some(unit_scales.length_unit_scale);
@@ -180,13 +181,12 @@ pub(super) fn resolve<'c>(
         collect_door_topology(content, &mut scanned, sink, None, req.spatial_topology);
     }
     let mut geometry_entity_count = scanned.jobs.len();
-    rtc_spans.snapshot_before_clear(unit_scales.length_unit_refused.is_some(), &scanned.jobs);
-    let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&unit_scales, &mut scanned.jobs);
+    let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&project_units, &mut scanned.jobs);
     if req.is_cancelled() {
         scanned.jobs.clear();
     }
     let (router, site_transform, building_transform, frame) =
-        placement_phase(content, req, sink, &mut scanned, &unit_scales, &rtc_spans);
+        placement_phase(content, req, sink, &mut scanned, &project_units, &rtc_spans);
     if filter_nearby && !req.is_cancelled() {
         collect_door_topology(content, &mut scanned, sink, Some((&router, &frame)), false);
         geometry_entity_count = scanned.jobs.len();
@@ -236,36 +236,16 @@ pub(super) fn resolve<'c>(
         element_material_colors: std::mem::take(&mut prepass.element_material_colors),
         deferred_styled_item_positions: std::mem::take(&mut prepass.deferred_attached_styled_spans),
         facts: Facts {
-            schema_version,
-            total_entities,
-            geometry_entity_count,
-            unit_scales,
-            refused_unit_jobs,
-            site_transform,
-            building_transform,
-            frame,
+            schema_version, total_entities, geometry_entity_count, unit_scales, project_units,
+            refused_unit_jobs, site_transform, building_transform, frame,
             georeferencing_candidates: georef_candidates,
-            times: Times {
-                entity_scan: entity_scan_time,
-                lookup: lookup_time,
-                preprocess: preprocess_time,
-                parse: parse_time,
-            },
-            prepass_spans: spans,
-            _prepass_rest: prepass,
-            _rel_defines_spans: rel_defines_spans,
-            router,
-            material_layers,
-            has_texture_maps,
+            times: Times { entity_scan: entity_scan_time, lookup: lookup_time, preprocess: preprocess_time, parse: parse_time },
+            prepass_spans: spans, _prepass_rest: prepass, _rel_defines_spans: rel_defines_spans,
+            router, material_layers, has_texture_maps,
         },
-        decoder,
-        entity_index,
-        entity_jobs: jobs,
-        defer_style_updates,
-        void_index: filtered_void_index,
-        skipped_entity_ids,
-        presentation_layer_by_assigned_id: layers,
-        mapped_item_plan,
+        decoder, entity_index, entity_jobs: jobs, defer_style_updates,
+        void_index: filtered_void_index, skipped_entity_ids,
+        presentation_layer_by_assigned_id: layers, mapped_item_plan,
     }
 }
 
@@ -289,6 +269,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         entity_jobs,
         prepass_spans,
         project_id,
+        project_ids,
         presentation_layer_by_assigned_id,
         rel_defines_spans,
         georeferencing_candidates,
@@ -326,6 +307,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         jobs: entity_jobs,
         spans: prepass_spans,
         project_id,
+        project_ids,
         layers: presentation_layer_by_assigned_id,
         rel_defines_spans,
         georef_candidates: georeferencing_candidates,
@@ -344,21 +326,11 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
 }
 
 /// Resolve BOTH unit scales once via the shared resolver, before the quick
-/// bootstrap so its storey elevations come out in metres (PROCESSING-18). The
-/// scan recorded IFCPROJECT's id, so this is an O(1) decode. Seed the shared
-/// decoder so every later consumer (opening filter, metadata phase,
-/// deferred-style replay) inherits them.
-fn unit_phase(content: &[u8], s: &mut Scanned<'_>) -> UnitScales {
+/// Resolve Project 1's scales and (for multi-project files) per-project classes.
+fn unit_phase(content: &[u8], s: &mut Scanned<'_>) -> (UnitScales, crate::project_units::ProjectUnitPlan) {
     let unit_scales = tracing::debug_span!(target: "ifc_lite_processing::processor", "unit_scale")
         .in_scope(|| crate::prepass::resolve_unit_scales(content, s.project_id, &mut s.decoder));
-    tracing::debug!(target: "ifc_lite_processing::processor",
-        length_unit_scale = unit_scales.length_unit_scale,
-        plane_angle_to_radians = unit_scales.plane_angle_to_radians,
-        "Resolved unit scales"
-    );
-    s.decoder.seed_unit_scales(
-        unit_scales.geometry_length_scale(),
-        unit_scales.plane_angle_to_radians,
-    );
-    unit_scales
+    let plan = crate::project_units::ProjectUnitPlan::resolve(content, &s.project_ids, &unit_scales, &mut s.decoder);
+    s.decoder.seed_unit_scales(unit_scales.geometry_length_scale(), unit_scales.plane_angle_to_radians);
+    (unit_scales, plan)
 }

@@ -82,6 +82,12 @@ describe.skipIf(!RATTLE_BIN_DIR)('live certification', { timeout: 60_000 }, () =
     expect(receipt.coverage.notEvaluated.length).toBeGreaterThan(0);
   });
 
+  it('does not pass a file whose rules partly gave no answer, and says how many', async () => {
+    const { receipt } = await certify(readFileSync(root('rust/processing/tests/fixtures/issue_14108_indexed_grid.ifc')));
+    expect(receipt).toMatchObject({ verdict: 'incomplete', findingsTotal: 0, coverage: { whereUnknown: 3 } });
+    expect(receipt.coverage.notEvaluated).toEqual([expect.stringContaining('UNKNOWN result: 3')]);
+  });
+
   it('returns a PDF directly', async () => {
     const { url } = await start({ RATTLE_BIN_DIR: RATTLE_BIN_DIR! });
     const response = await fetch(`${url}/api/certify?format=pdf`, { method: 'POST', body: new Uint8Array(sample('step21-strings')) });

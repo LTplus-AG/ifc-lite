@@ -14,7 +14,7 @@
  * input / size limit / usage errors.
  */
 
-import { getFlag, hasFlag, positionals, printJson, splitInlineValues } from '../output.js';
+import { getFlag, hasFlag, positionals, printJson, routeConsoleDiagnosticsToStderr, splitInlineValues } from '../output.js';
 import {
   GitIfcError,
   GitIfcInputError,
@@ -148,6 +148,8 @@ export function parseGitDiffArgs(rawArgs: readonly string[]): ParsedGitDiffArgs 
 }
 
 export async function gitDiffCommand(args: string[]): Promise<void> {
+  // The engine's log lines go to stderr; stdout holds only the payload.
+  routeConsoleDiagnosticsToStderr();
   try {
     const parsed = parseGitDiffArgs(args);
     const result = await runGitDiff(parsed.input);

@@ -4,7 +4,7 @@
 
 /**
  * STEP-line builders for `schedule-serializer.ts` — the low-level string
- * encoding helpers (`escStr`, `optStr`, `optEnum`, `optBool`, `optReal`,
+ * encoding helpers (`optStr`, `optEnum`, `optBool`, `optReal`,
  * `ownerRef`, `refList`, `ensureGlobalId`) and the per-entity builders that
  * turn one `WorkScheduleInfo` / `ScheduleTaskInfo` record into its
  * `#N=IFC...(...);` line (`buildWorkControl`, `buildTaskTime`, `buildTask`,
@@ -18,15 +18,12 @@
  * read side: single-entity encoding kept apart from cross-entity wiring.
  */
 
+import { escapeStepString } from '@ifc-lite/data';
 import type { ScheduleTaskInfo, WorkScheduleInfo } from './schedule-extractor.js';
 import { deterministicGlobalId } from './deterministic-global-id.js';
 
-export function escStr(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/'/g, "''");
-}
-
 export function optStr(v: string | undefined | null): string {
-  return v === undefined || v === null || v === '' ? '$' : `'${escStr(v)}'`;
+  return v === undefined || v === null || v === '' ? '$' : `'${escapeStepString(v)}'`;
 }
 
 export function optEnum(v: string | undefined | null): string {
@@ -82,17 +79,17 @@ export function buildWorkControl(id: number, ws: WorkScheduleInfo, owner: string
     `#${id}=${entity}(`,
     `'${globalId}',`,
     `${owner},`,
-    `'${escStr(ws.name)}',`,
+    `'${escapeStepString(ws.name)}',`,
     `${optStr(ws.description)},`,
     `$,`,
     `${optStr(ws.identification)},`,
-    `'${escStr(creationDate)}',`,
+    `'${escapeStepString(creationDate)}',`,
     `$,`,
     `${optStr(ws.purpose)},`,
     `${optStr(ws.duration)},`,
     `$,`,
-    `'${escStr(startTime)}',`,
-    `'${escStr(finishTime)}',`,
+    `'${escapeStepString(startTime)}',`,
+    `'${escapeStepString(finishTime)}',`,
     `${optEnum(ws.predefinedType)});`,
   ].join('');
 }
@@ -154,7 +151,7 @@ export function buildTask(
     `#${id}=IFCTASK(`,
     `'${globalId}',`,
     `${owner},`,
-    `'${escStr(task.name)}',`,
+    `'${escapeStepString(task.name)}',`,
     `${optStr(task.description)},`,
     `${optStr(task.objectType)},`,
     `${optStr(task.identification)},`,

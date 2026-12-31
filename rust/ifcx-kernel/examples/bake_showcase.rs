@@ -361,7 +361,13 @@ const MIXER_SOURCE: &str = r#"{
       "default": { "q": "185", "u": "mm" },
       "range": [{ "q": "140", "u": "mm" }, { "q": "260", "u": "mm" }],
       "step": { "q": "5", "u": "mm" },
-      "label": { "en": "Mixer height" }
+      "label": {
+        "de": "Armaturenhöhe",
+        "en": "Mixer height",
+        "fr": "Hauteur du mitigeur",
+        "it": "Altezza del miscelatore",
+        "ru": "Высота смесителя"
+      }
     },
     "leverLength": {
       "type": "length",

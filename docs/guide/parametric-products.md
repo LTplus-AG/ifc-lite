@@ -10,12 +10,12 @@ ports and property sets. Keep the IFCX source if you plan to change the product 
    and selects its mixer faucet. You can also [open the interactive example](https://www.ifclite.com/?model=/samples/param-showcase.ifcx)
    or download the [washbasin station example](https://github.com/LTplus-AG/ifc-lite/blob/main/apps/viewer/public/samples/param-showcase.ifcx)
    and open the IFCX file in a viewer built with the matching parameter runtime.
-2. Select **handle** in the tree. In **Properties → Parameters**, change **Lever length**
-   from 120 mm to 150 mm, or from 0.12 m to 0.15 m if the control shows metres.
-3. Check that the lever grows and the basin stays put. **Restore the values of the file**
+2. Select **mixer** in the tree. In **Properties → Parameters**, change **Mixer height**
+   from 185 mm to 230 mm, or from 0.185 m to 0.23 m if the control shows metres.
+3. Check that the mixer body rises and the basin stays put. **Restore the values of the file**
    ends the preview. Previewing leaves the source, exports and clash checks unchanged.
 4. In a locally opened model, choose **Apply to draft** after the preview updates.
-   Reselect the handle and use **Undo last apply** to reverse the change.
+   Reselect the mixer and use **Undo last apply** to reverse the change.
    The draft belongs to this tab. Closing the model or reloading the page discards it.
 
 Shared sessions support preview in this panel. The read-only property set

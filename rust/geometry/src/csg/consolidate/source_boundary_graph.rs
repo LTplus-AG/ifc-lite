@@ -69,7 +69,7 @@ pub(super) fn partition(tris: &[PlaneTri]) -> Option<Partition> {
 
 /// Cancel only opposed original edges, then require directed degree one.
 /// Every surviving segment is retained verbatim, including collinear corners.
-pub(super) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec<usize>>> {
+pub(crate) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec<usize>>> {
     let mut edges = BTreeSet::new();
     for &face in component {
         let t = faces[face];

@@ -7,7 +7,7 @@
 use super::simplify::simplify_smooth_curve_polyline;
 use super::ProfileProcessor;
 use crate::profile::Profile2D;
-use crate::{Error, Result};
+use crate::{Error, Point2, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 impl ProfileProcessor {
@@ -37,10 +37,7 @@ impl ProfileProcessor {
 
         // Process outer curve
         let raw_outer = self.process_curve(&curve, decoder)?;
-        // Issue #635 — downsample over-tessellated smooth curves so round/
-        // curved openings produce compact extrusions (a big perf win on the
-        // exact kernel; historically also the deleted BSP polygon budget).
-        let outer_points = simplify_smooth_curve_polyline(&raw_outer, decoder.length_unit_scale());
+        let outer_points = self.outline_points(raw_outer, decoder.length_unit_scale());
         let mut result = Profile2D::new(outer_points);
 
         // Check if this is IfcArbitraryProfileDefWithVoids (has inner curves)
@@ -52,13 +49,26 @@ impl ProfileProcessor {
                 let inner_curves = decoder.resolve_ref_list(inner_curves_attr)?;
                 for inner_curve in inner_curves {
                     let raw_hole = self.process_curve(&inner_curve, decoder)?;
-                    let hole_points =
-                        simplify_smooth_curve_polyline(&raw_hole, decoder.length_unit_scale());
-                    result.add_hole(hole_points);
+                    result.add_hole(self.outline_points(raw_hole, decoder.length_unit_scale()));
                 }
             }
         }
 
         Ok(result)
+    }
+
+    /// The outline to mesh for the sampled curve `raw`.
+    ///
+    /// The preview levels thin a dense outline by up to 10 mm, because each
+    /// corner of a round opening costs the exact kernel time (#635). From
+    /// `Medium` on every point stays: thinning there cut round openings
+    /// smaller than the file says, into their own window frames (#16016).
+    fn outline_points(&self, raw: Vec<Point2<f64>>, length_unit_scale: f64) -> Vec<Point2<f64>> {
+        match self.quality() {
+            TessellationQuality::Lowest | TessellationQuality::Low => {
+                simplify_smooth_curve_polyline(&raw, length_unit_scale)
+            }
+            TessellationQuality::Medium | TessellationQuality::High | TessellationQuality::Highest => raw,
+        }
     }
 }

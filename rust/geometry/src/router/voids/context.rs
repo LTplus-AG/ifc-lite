@@ -41,6 +41,19 @@ pub(crate) struct VoidContext {
 }
 
 impl VoidContext {
+    /// The openings of `all` that a cut left over, for the stages after it.
+    /// `None` if it left none.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn residual(all: &[CutterKind], left: &[usize]) -> Option<VoidContext> {
+        let openings: Vec<CutterKind> = left.iter().map(|&i| all[i].clone()).collect();
+        (!openings.is_empty()).then(|| VoidContext {
+            merged_openings: openings.clone(),
+            openings,
+            param: None,
+            bool2d: None,
+        })
+    }
+
     pub(crate) fn is_noop(&self) -> bool {
         self.openings.is_empty()
     }

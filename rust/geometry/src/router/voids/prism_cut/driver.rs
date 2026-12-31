@@ -7,7 +7,7 @@
 //! the residual context for downstream stages.
 
 use super::super::admission::{aabb_engulfs, min_opening_volume, ENGULF_TOLERANCE};
-use super::super::{CutterKind, VoidContext};
+use super::super::VoidContext;
 use super::checks::{consolidated_change_is_measurable, result_volume_within_bounds};
 use super::cut::cut_prism_mode;
 use super::detect::{opening_aabb_obb, try_merge_prisms};
@@ -324,30 +324,14 @@ impl Execution {
         }
 
         residual_idx.sort_unstable();
-        let residual: Vec<CutterKind> = residual_idx
-            .iter()
-            .map(|&i| ctx.merged_openings[i].clone())
-            .collect();
-
         if !result_volume_within_bounds(mesh, &out, committed_cutter_volume) {
             defers.push(8);
             return PassResult { outcome: None, committed_ops: 0, residual_len: 0, defers, used_ext };
         }
-        let residual_len = residual.len();
-        let residual_ctx = if residual.is_empty() {
-            None
-        } else {
-            Some(VoidContext {
-                openings: residual.clone(),
-                merged_openings: residual,
-                param: None,
-                bool2d: None,
-            })
-        };
         PassResult {
-            outcome: Some((out, residual_ctx)),
+            outcome: Some((out, VoidContext::residual(&ctx.merged_openings, &residual_idx))),
             committed_ops,
-            residual_len,
+            residual_len: residual_idx.len(),
             defers,
             used_ext,
         }

@@ -11,12 +11,19 @@
 //! dropping one turns it red:
 //!
 //! - VerticalRecess before the retryable chain on a tilted split-wall pocket;
+//! - Partition before Sealed when a sibling body is preserved;
+//! - ParamRect before Sealed on a host with a plan for its openings;
+//! - Sealed before Prism and the frame-local cut;
 //! - Partition before ParamRect on the untouched core of a two-body wall;
 //! - ParamRect before Bool2d (both fixtures eligible on one host);
 //! - malformed recut before the flap clip;
 //! - a rejected frame retry restoring the first run's diagnostics;
 //! - the coaxial union before the disjoint-batch plan;
 //! - the touching-shell retry before the open-rim fallback.
+//!
+//! Idle has no place to pin: it accepts only a host whose openings all have
+//! nothing left to remove, and Sealed never accepts such a host. The tests here
+//! pin what it leaves alone.
 //!
 //! Not pinned here: the shard sweep's `host_mutated` gate. Forcing the sweep
 //! always on or always off changes no output in this crate's tests, and no
@@ -114,6 +121,173 @@ fn plate_with_both_fast_paths() -> (Mesh, VoidContext) {
         residual: None,
     });
     (host, ctx)
+}
+
+/// Sealed cavities are taken out before the cut in the host's frame, which
+/// would otherwise handle both boxes in its cellular rectangular fast path.
+#[test]
+fn sealed_cavities_are_taken_out_before_the_host_frame_cut() {
+    let host = box_mesh([-2.0, -2.0, -0.4], [2.0, 2.0, 0.0]);
+    let rect = |x: f64, z0: f64, z1: f64| {
+        CutterKind::Rectangular(Point3::new(x, -0.25, z0), Point3::new(x + 0.5, 0.25, z1), Some(Vector3::z()))
+    };
+    let ctx = context(vec![rect(-1.0, -0.3, -0.088), rect(0.5, -0.5, 0.1)]);
+    let removed = |out: &Mesh| 4.0 * 4.0 * 0.4 - mesh_signed_volume(out).abs();
+    let staged_router = GeometryRouter::new();
+    let _staged = staged_router.cut_in_frame(host.clone(), &ctx, 1, world_host_bounds(&host), false);
+    assert_eq!(staged_router.take_rect_fast_stats().fired, 1, "alone, the host-frame cut must take rect_fast");
+    let out_router = GeometryRouter::new();
+    let out = out_router.apply_void_context(host, &ctx, 1);
+    assert_eq!(out_router.take_rect_fast_stats().fired, 0, "Sealed must take the cavity out before the host-frame cut");
+    assert!(crate::exact_topology::strict_closed_mesh(&out));
+    assert!((removed(&out) - 0.25 * (0.212 + 0.4)).abs() < 1e-3, "removed {}", removed(&out));
+}
+
+/// A plan captured for all the openings is used before any is taken out as a
+/// cavity: the parametric cut is the only stage that records rect_fast stats.
+#[test]
+fn a_planned_cut_is_tried_before_sealed_cavities_14136() {
+    crate::rect_fast::param_set_enabled_override(Some(true));
+    let _reset = ResetOnDrop(|| crate::rect_fast::param_set_enabled_override(None));
+    let (host, mut ctx) = plate_with_both_fast_paths();
+    let enclosed = CutterKind::Rectangular(Point3::new(3.0, 1.0, 0.05), Point3::new(3.5, 1.5, 0.15), Some(Vector3::z()));
+    ctx.openings.push(enclosed.clone());
+    ctx.merged_openings.push(enclosed);
+    let taken = |ctx: &VoidContext| {
+        let router = GeometryRouter::new();
+        router.apply_void_context(host.clone(), ctx, 1);
+        router.take_rect_fast_stats().fired
+    };
+    assert_eq!(taken(&ctx), 1, "the parametric stage must cut first");
+    (ctx.param, ctx.bool2d) = (None, None);
+    assert!(prism_cut::sealed::split(&host, &ctx, Default::default()).is_some(), "the fixture has a cavity");
+}
+
+/// The plate with a second hole in its profile, and a second opening that lies
+/// in that hole.
+fn plate_with_an_idle_opening(other: CutterKind) -> (Mesh, VoidContext) {
+    let (_, planned) = plate_with_both_fast_paths();
+    let mut profile = planned.bool2d.unwrap().host_profile;
+    let hole = [[3.0, 1.0], [3.0, 2.0], [3.5, 2.0], [3.5, 1.0]];
+    profile.add_hole(hole.map(|[x, y]| Point2::new(x, y)).to_vec());
+    let host = crate::extrusion::extrude_profile_watertight(&profile, 0.2, None).unwrap();
+    let ctx = context(vec![other, mesh_cutter([3.0, 1.0, 0.0], [3.5, 2.0, 0.2], Some(Vector3::z()))]);
+    assert_eq!(prism_cut::idle::idle(&host, &ctx), Some(vec![false, true]), "the fixture has an idle opening");
+    (host, ctx)
+}
+
+fn run_stages(stages: &[strategy::HostStage], host: &Mesh, ctx: &VoidContext) -> (Vec<f32>, Vec<u32>) {
+    let out = Execution::new(Default::default()).run_stages(stages, host.clone(), ctx, 1);
+    (out.positions, out.indices)
+}
+
+/// Beside an opening that has to be cut, an idle one goes through the stages
+/// with it: without it the cut of the other is a different one, which left two
+/// walls of a local model open.
+#[test]
+fn an_idle_opening_beside_a_cut_changes_nothing_14136() {
+    let (host, ctx) = plate_with_an_idle_opening(mesh_cutter([1.0, 1.0, -0.5], [2.0, 2.0, 0.7], Some(Vector3::z())));
+    let without: Vec<_> = strategy::HOST_STAGES.retryable.into_iter().filter(|s| !matches!(s, strategy::HostStage::Idle)).collect();
+    assert_eq!(run_stages(&strategy::HOST_STAGES.retryable, &host, &ctx), run_stages(&without, &host, &ctx));
+    let shorter = ctx.without(&[false, true]);
+    assert_ne!(run_stages(&without, &host, &ctx), run_stages(&without, &host, &shorter), "the fixture tells the two apart");
+}
+
+/// Beside a cavity it is left out: the host has nothing to cut, and keeps its
+/// own triangles beside the cavity's twelve.
+#[test]
+fn an_idle_opening_beside_a_cavity_is_not_cut_14136() {
+    let (host, ctx) = plate_with_an_idle_opening(mesh_cutter([1.0, 1.0, 0.05], [2.0, 2.0, 0.15], Some(Vector3::z())));
+    let out = GeometryRouter::new().apply_void_context(host.clone(), &ctx, 1);
+    assert_eq!(out.triangle_count(), host.triangle_count() + 12);
+    assert!((mesh_signed_volume(&host).abs() - mesh_signed_volume(&out).abs() - 0.1).abs() < 1e-6);
+}
+
+/// A slab with a cavity whose other cut leaves an open seam (`!all_closed`):
+/// the cavity stage drops its attempt and keeps the slab bit-identical to
+/// running without the cavity stage, since a cavity added to an open shell
+/// would be oriented outward as a solid.
+#[test]
+fn a_cut_that_leaves_a_tear_keeps_the_slab_as_without_the_cavity_stage_14136() {
+    let profile = Profile2D::new(vec![
+        Point2::new(-2.0, -2.0), Point2::new(2.0, -2.0), Point2::new(2.0, 1.2),
+        Point2::new(1.2, 1.2), Point2::new(1.2, 2.0), Point2::new(-2.0, 2.0),
+    ]);
+    let mut host = crate::extrusion::extrude_profile_watertight(&profile, 0.4, None).unwrap();
+    // Split the -X side face along its top edge (z = 0.4) at a midpoint lifted
+    // 140 um (+Z): 1 grid unit on the 0.1 mm hairline grid (<= COLLINEAR_TOL =
+    // 2, so `closed_enough_to_emit` admits the slab), yet past `SNAP_GRID`
+    // (15.3 um) and `CONFORM_TOL` (100 um) so neither `close_dropped_slivers`
+    // nor consolidation closes the seam. `Sealed::rejoin` then sees an open
+    // result and must drop its attempt.
+    let at = |m: &Mesh, i: u32| [0, 1, 2].map(|k| f64::from(m.positions[i as usize * 3 + k]));
+    let is_left_top = |t: &[u32]| {
+        let on_left = |i: u32| (at(&host, i)[0] + 2.0).abs() < 1.0e-5;
+        let on_top = |i: u32| (at(&host, i)[2] - 0.4).abs() < 1.0e-5;
+        t.iter().all(|&i| on_left(i)) && t.iter().filter(|&&i| on_top(i)).count() == 2
+    };
+    let t = host.indices.chunks_exact(3).position(is_left_top).expect("a -X side triangle on the top edge");
+    let mut tri = [0, 1, 2].map(|k| host.indices[t * 3 + k]);
+    while (at(&host, tri[2])[2] - 0.4).abs() < 1.0e-5 {
+        tri.rotate_left(1);
+    }
+    let [a, b, c] = tri;
+    let (pa, pb) = (at(&host, a), at(&host, b));
+    let mid = Point3::new(-2.0, 0.5 * (pa[1] + pb[1]), 0.4 + 1.4e-4);
+    let m = (host.positions.len() / 3) as u32;
+    host.add_vertex(mid, -Vector3::x());
+    host.indices[t * 3..t * 3 + 3].copy_from_slice(&[a, m, c]);
+    host.add_triangle(m, b, c);
+
+    let former = mesh_cutter([0.4, 0.3, 0.1], [0.9, 0.8, 0.3], Some(Vector3::z()));
+    let shaft = mesh_cutter([-1.0, -1.0, -0.5], [-0.4, -0.4, 0.9], Some(Vector3::z()));
+    let ctx = context(vec![shaft, former]);
+    assert!(prism_cut::sealed::split(&host, &ctx, Default::default()).is_some(), "the fixture has a cavity");
+    let without: Vec<_> = strategy::HOST_STAGES.retryable.into_iter().filter(|s| !matches!(s, strategy::HostStage::Sealed)).collect();
+    let expected = Execution::new(Default::default()).run_stages(&without, host.clone(), &ctx, 1);
+    assert!(!crate::exact_topology::strict_closed_mesh(&expected), "the fixture's cut leaves a tear");
+    assert_eq!(run_stages(&strategy::HOST_STAGES.retryable, &host, &ctx), (expected.positions, expected.indices));
+}
+
+/// Partition holds a touching finish sibling while cutting the core: Sealed
+/// must stay off while a sibling is preserved, or merging the sibling back
+/// creates non-manifold shared edges that make outward orientation flip the
+/// sealed cavity into added volume (#14136).
+#[test]
+fn partition_skips_sealed_while_sibling_is_preserved_14136() {
+    use ifc_lite_core::{build_entity_index, EntityDecoder};
+    let mut text = split_wall::wall_with_finish(
+        [0.0; 2],
+        0.5,
+        2.274,
+        split_wall::Recess::FromInterface,
+        4.0,
+    );
+    for (from, to) in [
+        ("#110=IFCCARTESIANPOINT((1.,0.2,2.))", "#110=IFCCARTESIANPOINT((1.,0.1,1.))"),
+        ("#111=IFCAXIS2PLACEMENT3D(#110,#15,#17)", "#111=IFCAXIS2PLACEMENT3D(#110,#14,#17)"),
+        ("#120=IFCCARTESIANPOINT((0.5,0.5))", "#120=IFCCARTESIANPOINT((0.,0.))"),
+        ("'Recess',#121,1.0,1.0", "'Recess',#121,0.5,0.1"),
+        ("#123=IFCEXTRUDEDAREASOLID(#122,#11,#14,0.012)", "#123=IFCEXTRUDEDAREASOLID(#122,#11,#14,0.5)"),
+    ] {
+        assert!(text.contains(from), "{from}");
+        text = text.replace(from, to);
+    }
+    let mut decoder = EntityDecoder::with_index(&text, build_entity_index(&text));
+    let router = GeometryRouter::with_units(&text, &mut decoder);
+    let wall = decoder.decode_by_id(100).unwrap();
+    let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(100, vec![200])].into_iter().collect();
+    let mut mesh = router.process_element_with_voids(&wall, &mut decoder, &voids).unwrap();
+    let verdict = crate::orient_mesh_outward_verdict(&mut mesh);
+    let volume = mesh_signed_volume(&mesh);
+    assert!(
+        verdict.all_closed,
+        "partitioned wall must stay closed after orientation (vol={volume:.4})",
+    );
+    assert!(
+        (volume - 2.5190).abs() < 0.005,
+        "expected ~2.5190 m³ after orientation, got {volume:.4} m³",
+    );
 }
 
 /// ParamRect is tried before Bool2d: on a host both can cut, the parametric

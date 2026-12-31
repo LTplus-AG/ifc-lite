@@ -78,8 +78,13 @@ pub(super) fn host_thickness_wall_frame(
     if openings.is_empty() || openings.iter().any(|opening| opening.cutter().authored_depth().is_some()) {
         return None;
     }
-    let normal = dominant_horizontal_normal(host)?;
-    thin_wall_frame(host, normal)
+    inferred_wall_frame(host)
+}
+
+/// A turned wall can supply its thickness axis for a cutter without a depth.
+/// Other cutters in the same host may carry their own authored axes.
+pub(super) fn inferred_wall_frame(host: &Mesh) -> Option<[Vector3<f64>; 3]> {
+    thin_wall_frame(host, dominant_horizontal_normal(host)?)
 }
 
 /// The frame of a wall turned by more than 1°. A smaller turn needs an opening

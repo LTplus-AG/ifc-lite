@@ -110,14 +110,14 @@ impl Mesh {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Tris {
         let mut edges = Edges::new(self, &slivers);
+        let mut before = matches!(repair, Repair::Watertight | Repair::SourceWatertight)
+            .then(|| opened::Original::new(self, edges.table(true), &slivers));
         let mut round = 0;
         loop {
             let (positions, normals) = (self.positions.len(), self.normals.len());
             let tris = split_across_dropped_slivers(self, &mut edges, &stay, &slivers, h_eps, repair, MAX_REPEAT_PASSES);
-            if !matches!(repair, Repair::Watertight | Repair::SourceWatertight) {
-                return tris;
-            }
-            let opened = opened::opened_edges(self, edges.folded(), &tris, &slivers, h_eps);
+            let Some(before) = &mut before else { return tris };
+            let opened = opened::opened_edges(self, edges.folded(), &tris, &slivers, h_eps, before);
             if opened.is_empty() {
                 return tris;
             }
@@ -147,6 +147,9 @@ impl Mesh {
                 for (&k, needed) in slivers.iter().zip(selected) {
                     stay[k as usize] = needed;
                 }
+            }
+            if let Some(balance) = &mut before.balance {
+                balance.mark_restored(edges.table(true), &slivers, &stay);
             }
             slivers.retain(|&k| !stay[k as usize]);
             round += 1;
@@ -274,8 +277,8 @@ fn split_across_dropped_slivers(
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn emit(
-    mesh: &mut Mesh, edges: &mut Edges, plan: &mut Plan,
-    tri: [u32; 3], origin: u32, depth: u32, h_eps: f64, repair: Repair, out: &mut Tris,
+    mesh: &mut Mesh, edges: &mut Edges, plan: &mut Plan, tri: [u32; 3], origin: u32,
+    depth: u32, h_eps: f64, repair: Repair, out: &mut Tris,
 ) {
     let sides = edges.table(plan.fold).sides_of(tri, origin);
     if sides.iter().all(|&side| plan.apexes(side).is_empty())
@@ -298,8 +301,8 @@ fn emit(
 #[allow(clippy::too_many_arguments, reason = "The state of one pass, and the triangle")]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn split(
-    mesh: &mut Mesh, edges: &mut Edges, plan: &mut Plan,
-    tri: [u32; 3], sides: [u32; 3], depth: u32, h_eps: f64, repair: Repair, out: &mut Tris,
+    mesh: &mut Mesh, edges: &mut Edges, plan: &mut Plan, tri: [u32; 3], sides: [u32; 3],
+    depth: u32, h_eps: f64, repair: Repair, out: &mut Tris,
 ) -> bool {
     for (e, side) in sides.into_iter().enumerate() {
         let list = plan.apexes(side);

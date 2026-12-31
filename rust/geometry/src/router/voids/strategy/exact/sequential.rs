@@ -10,7 +10,7 @@ use crate::kernel::{mesh_bridge::SNAP_GRID, near_band::NEAR_BAND_FLOOR};
 use crate::router::voids::admission::{
     aabb_engulfs, admit_cutter, cut_retains_triangles, min_opening_volume, CutterRejection, ENGULF_TOLERANCE_F32,
 };
-use crate::router::voids::covered_host::{box_covers_original, opening_covers_host};
+use crate::router::voids::covered_host::{box_covers_original, opening_covers_rounded_host};
 use crate::router::voids::geom::opening_engulfs_host_solid;
 use crate::router::voids::sweep::mesh_to_keep;
 use crate::router::voids::CutterKind;
@@ -77,8 +77,9 @@ impl ExactState {
                 // Within the near band plus the two half-cell snaps, feed
                 // the authored planes to both coverage and the finer retry.
                 // Never replay the uncut wall after a batch or earlier cut.
+                let lost = context.pose.coverage_rounding();
                 let cut_host = if host_aabb_engulfed && !self.host_mutated && (0..3).all(|k| {
-                    let margin = NEAR_BAND_FLOOR + SNAP_GRID;
+                    let margin = (NEAR_BAND_FLOOR + SNAP_GRID).max(lost[k]);
                     f64::from(open_min_f32[k] - result_min[k]) <= margin
                         && f64::from(result_max[k] - open_max_f32[k]) <= margin
                 }) {
@@ -88,8 +89,8 @@ impl ExactState {
                 };
                 let bounds = (open_min_f32, open_max_f32);
                 if host_aabb_engulfed
-                    && (opening_covers_host(result, cut_host, opening_mesh, bounds)
-                        || (self.host_mutated && box_covers_original(context.original_host, opening_mesh, bounds)))
+                    && (opening_covers_rounded_host(result, cut_host, opening_mesh, bounds, lost)
+                        || (self.host_mutated && box_covers_original(context.original_host, opening_mesh, bounds, lost)))
                 {
                     // The empty result marks the host consumed
                     // (`program::openings::execute`).

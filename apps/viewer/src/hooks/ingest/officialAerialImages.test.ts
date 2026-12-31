@@ -348,6 +348,14 @@ test('says why when the download or the drawing fails', async () => {
   assert.equal(messages.length, 1);
   assert.match(messages[0], /^The official aerial images could not be reached \(service\.pdok\.nl answered HTTP 503\)/);
   messages = [];
+  setLocale('de');
+  loadTerrain('utrecht');
+  await natural();
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /^Die amtlichen Luftbilder sind nicht erreichbar \(service\.pdok\.nl antwortete mit HTTP 503\)/);
+  assert.doesNotMatch(messages[0], /\banswered\b/i);
+  setLocale('en');
+  messages = [];
   status = 200;
   onTexture = () => { throw new Error('no memory left'); };
   loadTerrain('utrecht');

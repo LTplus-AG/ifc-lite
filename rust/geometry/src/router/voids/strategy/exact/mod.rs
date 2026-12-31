@@ -77,7 +77,7 @@ impl ExactState {
                 context.wall_min.into(),
                 context.wall_max.into(),
                 ENGULF_TOLERANCE,
-            ) && box_covers_original(context.original_host, mesh, (lo, hi))
+            ) && box_covers_original(context.original_host, mesh, (lo, hi), context.pose.coverage_rounding())
         })
     }
 

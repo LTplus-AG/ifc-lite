@@ -12,6 +12,8 @@ import type { NotEvaluated, ValidationReport } from '@ifc-lite/validate';
 import type { RattleAttestation, RattleFinding, RattleOptions, RattleValidationReport } from '@ifc-lite/validate/rattle';
 import type { ValidationIssue } from '@ifc-lite/sdk/headless/read';
 
+type OrdinaryChecks = NonNullable<RattleValidationReport['ordinary']>;
+
 /** Cap on individual findings copied into `issues`; `verified.findings` stays complete. */
 const VERIFIED_ISSUE_CAP = 50;
 
@@ -35,6 +37,8 @@ export interface VerifiedSummary {
   notEvaluated: NotEvaluated[];
   stats?: ValidationReport['stats'];
   attestation?: RattleAttestation;
+  /** What the unproved TypeScript checker did for the rules outside the verified programs. */
+  ordinary?: OrdinaryChecks;
   /** Why the engine did not run, for `unavailable` and `error`. */
   error?: string;
   /** Set when `--fallback` replaced an unavailable engine: its result is in `express` and is not verified. */
@@ -63,12 +67,13 @@ export async function runVerifiedValidation(source: Uint8Array, flags: VerifiedF
       ...(flags.rattleSchema !== undefined ? { expressSchema: flags.rattleSchema } : {}),
     });
     const status = report.schema === 'unsupported' ? 'unsupported'
-      : report.notEvaluated.length > 0 ? 'not-evaluated'
-        : report.valid ? 'valid' : 'invalid';
+      : report.findings.length > 0 ? 'invalid'
+        : report.valid && report.notEvaluated.length === 0 ? 'valid' : 'not-evaluated';
     return {
       status, valid: status === 'valid', schema: report.schema, schemaIdentifiers: report.schemaIdentifiers ?? [],
       ...(report.schemaNote !== undefined ? { schemaNote: report.schemaNote } : {}),
       findings: report.findings, notEvaluated: report.notEvaluated, stats: report.stats, attestation: report.attestation,
+      ...(report.ordinary !== undefined ? { ordinary: report.ordinary } : {}),
     };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
@@ -78,6 +83,18 @@ export async function runVerifiedValidation(source: Uint8Array, flags: VerifiedF
     return { ...none, status: 'error', error };
   }
 }
+
+/** The result of the whole command, and with it the exit code: 0, 1 or 2. */
+export type VerifiedOutcome = 'valid' | 'invalid' | 'not-evaluated';
+
+/** A confirmed error comes first. Without one, only a file with an answer to every check is valid. `other` stands for the checks beside the verified ones. */
+export function verifiedOutcome({ status }: VerifiedSummary, other: { confirmedError: boolean; complete: boolean }): VerifiedOutcome {
+  if (status === 'invalid' || other.confirmedError) return 'invalid';
+  return status === 'valid' && other.complete ? 'valid' : 'not-evaluated';
+}
+
+/** Whether an open entry comes from the ordinary checker, and not from the verified programs. */
+const isOrdinary = (entry: NotEvaluated, { ordinary }: VerifiedSummary): boolean => ordinary !== undefined && entry.owner === ordinary.checker;
 
 export function verifiedIssues(verified: VerifiedSummary): VerifiedIssue[] {
   if (verified.fallback) {
@@ -106,21 +123,35 @@ export function verifiedIssues(verified: VerifiedSummary): VerifiedIssue[] {
     });
   }
   for (const entry of verified.notEvaluated) {
-    issues.push({ severity: 'error', rule: 'verified-not-evaluated', source: 'rattle', message: `${entry.label} was not evaluated: ${entry.reason}` });
+    const message = isOrdinary(entry, verified) ? `${entry.label} is open: ${entry.reason}`
+      : `${entry.owner === 'rattle' ? '' : `${entry.owner} `}${entry.label} was not evaluated: ${entry.reason}`;
+    issues.push({ severity: 'error', rule: 'verified-not-evaluated', source: 'rattle', message });
   }
   return issues;
+}
+
+function ordinaryResult({ status, open, evaluations }: OrdinaryChecks): string {
+  if (status === 'not-run') return 'did not check these parts, because the syntax, ids or references are broken';
+  if (status === 'failed') return 'stopped, so these parts are open';
+  return `checked these parts and ${open === 0 ? 'found no broken rule' : `leaves ${open} open, listed below`} (${evaluations} rule evaluations)`;
 }
 
 export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
   const { attestation } = verified;
   if (!attestation) {
-    process.stdout.write(`  Verified: ${verified.status} (${verified.error})\n`);
+    process.stdout.write(`  Verified: ${verified.fallback ? 'no, the verified programs did not run' : verified.status} (${verified.error})\n`);
     return;
   }
   const { counts, placements } = attestation;
-  process.stdout.write(`  Verified: ${verified.status} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
+  // This line is about the Rattle programs alone; the ordinary checker has its own line below.
+  const open = verified.notEvaluated.some(entry => !isOrdinary(entry, verified));
+  const result = verified.findings.length > 0 || verified.status === 'unsupported' ? `${verified.status}${open ? ', and not fully checked' : ''}`
+    : open ? 'not fully checked, no violation found'
+      : `no violation found, all ${Object.keys(attestation.checks).length} checks of the Rattle programs complete`;
+  process.stdout.write(`  Verified: ${result} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
   if (attestation.transport === 'docker') {
     process.stdout.write(`  Transport: docker (${attestation.dockerImage})\n`);
+    if (attestation.dockerImageId) process.stdout.write(`  Image id: ${attestation.dockerImageId}\n`);
   }
   if (attestation.manifestSha256) {
     process.stdout.write(`  Manifest SHA-256: ${attestation.manifestSha256}\n`);
@@ -135,4 +166,6 @@ export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
     ? `${attestation.typeSlotsChecked} values, ${attestation.typeFailures} failures` : checks['attribute-type']}\n`);
   if (verified.schemaNote) process.stdout.write(`  Note: ${verified.schemaNote}\n`);
   process.stdout.write(`  Not covered: ${attestation.notCovered.join('; ')}\n`);
+  const { ordinary } = verified;
+  if (ordinary) process.stdout.write(`  Not proved: the ordinary checker ${ordinary.checker} ${ordinaryResult(ordinary)}\n`);
 }

@@ -4,7 +4,7 @@
 
 /** Per-instance schema checks: record syntax, abstractness, attribute presence and types, INVERSE cardinality, and defined-type WHERE rules. */
 
-import { violated } from '../runtime/logic.js';
+import { logical, violated } from '../runtime/logic.js';
 import type { Model } from '../runtime/model.js';
 import type { TypeRef } from '../runtime/schema-meta.js';
 import type { ResolvedEntity } from '../runtime/schema-runtime.js';
@@ -15,6 +15,10 @@ import { guard } from './guard.js';
 
 export interface InstanceCheckCounters {
   typeRuleEvaluations: number;
+  /** Called for a rule whose result is UNKNOWN. EXPRESS does not count it as a violation, so it is no finding. */
+  unknown?: (rule: string, instance: number, entity: string, attribute: string) => void;
+  /** Leave the INVERSE cardinalities out, for a caller that has their answer already. */
+  skipInverse?: boolean;
 }
 
 const qualifiedNamesCache = new WeakMap<ResolvedEntity, { attributes: Set<string>; inverses: Set<string> }>();
@@ -101,7 +105,7 @@ function checkTypeRules(m: Model, id: number, entity: ResolvedEntity, attribute:
     });
     if (result.ok && violated(result.value)) {
       out.push({ category: 'simpletype_rule', rule: ruleId, instance: id, entity: entity.name, attribute, message: `${rule.source} is FALSE for ${describe(v)}` });
-    }
+    } else if (result.ok && counters.unknown && logical(result.value) === UNKNOWN) counters.unknown(ruleId, id, entity.name, attribute);
   }
   const underlying = m.schema.underlyingType(type);
   if (underlying?.k === 'named' && m.schema.type(underlying.name)?.kind === 'select' && v instanceof Typed) {
@@ -170,6 +174,7 @@ export function checkInstance(m: Model, id: number, out: ValidationFinding[], co
     }
     checkTypeRules(m, id, entity, attribute, v, a.type, out, counters);
   });
+  if (counters.skipInverse) return;
   for (const inv of entity.inverses) {
     const count = m.inverse(inst, inv).length;
     const high = inv.high;

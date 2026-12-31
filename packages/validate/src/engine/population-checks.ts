@@ -7,36 +7,51 @@
 import { attr } from '../runtime/access.js';
 import type { EntityInstance } from '../runtime/instance.js';
 import { same, uniqueTupleBucket } from '../runtime/compare.js';
-import { violated } from '../runtime/logic.js';
+import { logical, violated } from '../runtime/logic.js';
 import type { Model } from '../runtime/model.js';
+import { UNKNOWN } from '../runtime/values.js';
 import type { ValidationFinding } from './findings.js';
 import { guard } from './guard.js';
 
-export function checkEntityRules(m: Model, out: ValidationFinding[], include?: (entity: string) => boolean): number {
+/** For a caller that needs only some rules, or also the UNKNOWN results, which are no violation and so no finding. */
+export interface RuleHooks {
+  /** Whether to evaluate `Owner.Label`, or for a global rule its name. */
+  applies?: (rule: string) => boolean;
+  unknown?: (rule: string, instance?: number, entity?: string) => void;
+}
+
+export function checkEntityRules(m: Model, out: ValidationFinding[], include?: (entity: string) => boolean, hooks: RuleHooks = {}): number {
   let evaluations = 0;
   for (const id of m.ids()) {
     const inst = m.get(id);
     if (!inst || (include && !include(inst.entity.name))) continue;
     for (const { declaredBy, rule } of inst.entity.rules) {
-      evaluations++;
       const ruleId = `${declaredBy}.${rule.label}`;
+      if (hooks.applies && !hooks.applies(ruleId)) continue;
+      evaluations++;
       const result = guard(out, ruleId, id, inst.entity.name, () => rule.check(inst, m));
       if (result.ok && violated(result.value)) {
         out.push({ category: 'entity_rule', rule: ruleId, instance: id, entity: inst.entity.name, message: rule.source });
-      }
+      } else if (result.ok && hooks.unknown && logical(result.value) === UNKNOWN) hooks.unknown(ruleId, id, inst.entity.name);
     }
   }
   return evaluations;
 }
 
-export function checkGlobalRules(m: Model, out: ValidationFinding[]): void {
+export function checkGlobalRules(m: Model, out: ValidationFinding[], hooks: RuleHooks = {}): number {
+  let evaluations = 0;
   for (const rule of m.schema.rules.global) {
+    if (hooks.applies && !hooks.applies(rule.name)) continue;
+    const failed = new Set<string>();
     guard(out, rule.name, undefined, undefined, () => {
       const results = rule.run(m, (label, check) => {
         const result = guard(out, `${rule.name}.${label}`, undefined, undefined, check);
+        evaluations++;
+        if (!result.ok) failed.add(label);
         return [label, result.ok ? result.value : undefined];
       });
       for (const [label, value] of results) {
+        if (hooks.unknown && !failed.has(label) && logical(value) === UNKNOWN) hooks.unknown(`${rule.name}.${label}`);
         if (!violated(value)) continue;
         const source = rule.rules.find((r) => r.label === label)?.source ?? label;
         out.push({ category: 'global_rule', rule: `${rule.name}.${label}`, message: `${source} is FALSE for the population of ${rule.appliesTo.join(', ')}` });
@@ -44,6 +59,7 @@ export function checkGlobalRules(m: Model, out: ValidationFinding[]): void {
       return undefined;
     });
   }
+  return evaluations;
 }
 
 /** UNIQUE rules: within the population of the declaring entity, no two instances share the attribute value tuple. */

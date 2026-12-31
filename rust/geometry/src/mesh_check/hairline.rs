@@ -58,13 +58,18 @@ pub(super) fn hairline_closed(bad: &[Unmatched]) -> bool {
     // Sorted by endpoint key, NOT left in ledger iteration order: `FxHashMap`
     // iterates target-dependently, and the grouping below is greedy, so an
     // arbitrary seed order could reach a different verdict on native than on
-    // wasm32. Every `(a, b)` is unique, so the sort key is tie-free: an
-    // unstable sort with a tie-free key yields one deterministic sequence
+    // wasm32. Every `(a, b)` is unique, so the sort key is tie-free
+    // and yields one deterministic sequence
     // whatever order the map was walked in.
-    let mut bad = bad.to_vec();
-    bad.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    // Ordered insertion: at most `MAX_UNMATCHED` edges, and a sort of this
+    // wide tuple would compile 11 KB of WASM for them.
+    let mut sorted: Vec<&Unmatched> = Vec::with_capacity(bad.len());
+    for edge in bad {
+        let at = sorted.partition_point(|other| (other.0, other.1) < (edge.0, edge.1));
+        sorted.insert(at, edge);
+    }
     let p = |k: Key3| [k[0] as f64, k[1] as f64, k[2] as f64]; // grid units (0.1 mm)
-    let segs: Vec<Seg> = bad.iter().map(|&(a, b, c)| Seg { a: p(a), b: p(b), m: c }).collect();
+    let segs: Vec<Seg> = sorted.iter().map(|&&(a, b, c)| Seg { a: p(a), b: p(b), m: c }).collect();
     match group_collinear(&segs) {
         Some(lines) => lines.iter().all(|line| line_nets_to_zero(&segs, line)),
         None => false,
@@ -142,7 +147,7 @@ fn line_nets_to_zero(segs: &[Seg], line: &Line) -> bool {
     // non-finite: every coordinate is an `i64` grid key (the quantiser
     // saturates infinities and sends NaN to 0), and `unit` refused any
     // direction that was not finite before this line was built.
-    breaks.sort_by(|x, y| x.total_cmp(y));
+    breaks.sort_by(f64::total_cmp);
     let mut run = 0.0_f64;
     for w in breaks.windows(2) {
         let (lo, hi) = (w[0], w[1]);

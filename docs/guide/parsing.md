@@ -527,6 +527,49 @@ template edge inspections and nested alias expansions combined. Exceeding
 that budget raises a `RangeError` with `IFCX path resolution work limit exceeded`
 so callers can distinguish exhaustion from an explicit child removal.
 
+### Limits of files with parametric data
+
+An IFCX file that holds [ifcx-param](https://github.com/LTplus-AG/ifcx-param)
+data has to stay within the
+[limits of ifcx-param](https://github.com/LTplus-AG/ifcx-param/blob/main/spec/limits.md),
+and so does every file that is composed with one. `parseIfcx`,
+`parseFederatedIfcx` and `addIfcxOverlay` check the bytes before they parse them,
+and throw an `IfcxIntakeError` for any of the following violations.
+
+| `code` | Requirement or maximum |
+|--------|-------------------------|
+| `limitFileBytes` | 500,000,000 bytes |
+| `fileEncoding` | Valid UTF-8 without a leading byte order mark |
+| `limitStructure` | 1,000,000 entries in `data`, 10,000,000 attributes, 64 levels of nested JSON |
+| `limitMesh` | 1,000,000 points in one mesh, 50,000,000 in all |
+| `limitEmbedded` | 4 MiB in one embedded definition or mesh, 64 MiB in all |
+| `limitJsonDepth` | 600 levels in an embedded mesh |
+| `duplicateMember` | one member of each name in an object |
+
+The checks apply to every file in a stack if any file contains the literal text
+`ifcxparam::`, even in a note. An escaped attribute name can trigger the checks
+after parsing. A standalone file without parametric data keeps its existing behavior.
+
+The reader checks file size first, then encoding, then structure and duplicate names.
+Supply raw bytes to check encoding. When passing decoded strings, the caller is
+responsible for checking the original encoding.
+
+`exportIfcxToStep` and the CLI commands `convert` and `layer` follow the same rules.
+The checks do not yet cover `seedFromIfcx` in `@ifc-lite/collab`, the layer registry
+in `@ifc-lite/collab-server` or objects passed to `exportIfcxToStep` after parsing.
+
+To read files with your own parser, pass all files of a stack to `readIfcxStack`.
+The callback must return the parsed file itself.
+
+```typescript
+import { readIfcxStack, parseIfcxJson, type IfcxFile } from '@ifc-lite/ifcx';
+
+const files = readIfcxStack(
+  [{ content: bytes, label: 'IFCX file "a.ifcx"' }],
+  ({ content }) => parseIfcxJson(new TextDecoder().decode(content)) as IfcxFile,
+);
+```
+
 ### Direct IFCX Parsing
 
 ```typescript
@@ -572,10 +615,12 @@ none, because IFC's temperature measure is absolute. Other `ifcxparam::` keys
 are not properties. The set is read-only: `MutablePropertyView` and the MCP
 draft layer tools refuse to change it, since a changed input needs the object to
 be evaluated again. If a layer states the same set itself, in any form, the
-stored inputs win. The IFCX exporters (`Ifc5Exporter` with
-`onlyKnownProperties: false`, and `IfcxWriter`) write no parametric data and put
-these values under a `user::` prefix, so their file reopens with an ordinary,
-editable `User IfcxParam_Values` set.
+stored inputs win. `Ifc5Exporter` keeps the parametric data of an object the
+session did not change (see [the export guide](exporting.md#ifc5-ifcx-export)).
+For any other one, `Ifc5Exporter` with `onlyKnownProperties: false` and
+`IfcxWriter`, which writes no parametric data, put these values under a `user::`
+prefix, so their file reopens with an ordinary, editable
+`User IfcxParam_Values` set.
 
 Express ids are given in document order, so an entity can get another id when
 the document changes. An application that reads a changing document again and
@@ -629,6 +674,10 @@ evaluates: a value of the wrong kind, or values that no row of the catalog has,
 report `failed` with the code of ifcx-param, such as `valueType` or `rowNoMatch`,
 and the stored geometry stays.
 
+To use the embedded documents yourself, pass `onEmbeddedDocuments` to `parseIfcx`,
+or call `embeddedDocuments` with a composed scene. Both give the canonical text of
+each definition, data package and mesh.
+
 An evaluation that needs too much is `pending`, which is no error of the file:
 
 | Watchdog | Value | Option of `createIfcxEvaluator` |
@@ -640,6 +689,32 @@ An evaluation that needs too much is `pending`, which is no error of the file:
 
 The bake and its boolean operations have no memory watchdog. The output limit of
 ifcx-param and the operation budget of the geometry kernel bound them.
+
+To evaluate one occurrence with other values after the parse, set
+`retainParametric`. The result then has `parametric`, or nothing when the file has
+no parametric occurrence:
+
+```typescript
+import { parseIfcx } from '@ifc-lite/ifcx';
+import { createIfcxEvaluator } from '@ifc-lite/param-runtime';
+
+const evaluator = createIfcxEvaluator();
+const { parametric } = await parseIfcx(buffer, { retainParametric: true });
+for (const expressId of parametric?.expressIds ?? []) {
+  const occurrence = parametric?.occurrence(expressId);
+  if (!occurrence?.own.has('width')) continue;
+  // Keep the other values stated by this occurrence and change only its width, in metres.
+  const own = Object.fromEntries([...occurrence.own].map(id => [id, occurrence.values[id]]));
+  const result = await parametric?.evaluate(expressId, { ...own, width: 0.9 }, evaluator);
+  if (result?.status === 'ok') console.log(result.meshes.length);
+}
+evaluator.dispose();
+```
+
+`evaluate` leaves the parse result and file unchanged. Pass the full set of values
+the occurrence should state. Omitted inputs inherit the type value or use their
+default. Undeclared inputs fail the preview. Overriding a type-only input reports
+`failed` with `typeOverride`.
 
 The per-file limits of ifcx-param, such as 100,000 instances, count over all
 occurrences of a parse. Occurrences are evaluated in the order of their paths, so
@@ -677,8 +752,18 @@ owns its mesh. The missing information could affect placement or visibility.
 A child IfcProduct owns its own geometry. A representation entity remains
 part of its owner's geometry. Stamps without a language still undergo output
 and profile checks. They may also have separate unmarked, unclassified leaf
-details outside Body and Clearance. The evaluator receives the
-authored representation list. The effective profile includes Body even when
+details outside Body and Clearance.
+
+Use `bakeProfileDigest(definition, profile)` from `@ifc-lite/ifcx` to compute the
+digest for a pinned definition and the project's `ifcxparam::bakeProfile`.
+Pass `undefined` for a project without a profile. For a 1.0 record, a missing
+digest leaves freshness unverified. Regenerate the bake from the inputs before
+product export. See [migration steps](parametric-products.md#migrate-a-stored-bake).
+The optional `missingMaterials` array identifies material references with no
+node in the loaded layers. These warnings leave the stored values intact.
+
+The evaluator receives the applicable representation names. A nested definition
+can need names the root does not declare. The effective profile includes Body even when
 omitted and includes requested Clearance only when declared. A stored bake
 can omit Body or a conditional envelope that emitted no geometry. The stamp
 lists emitted children only, so their absence alone cannot establish a
@@ -715,8 +800,10 @@ Each occurrence reports at most one status, and at most one fault of its stored
 ports beside it. An occurrence whose stamps and digests match its inputs reports
 `unverified` without a code, because matching stamps do not show that the geometry follows from the inputs. With a code, a
 check could not finish: `unverified` for the cases above, or `limitMesh` for a
-baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
-the evaluator refreshed is current and reports nothing. If the evaluator finds
+baked mesh of more than 1,000,000 points (50,000,000 in one file). A record may name
+the data packages its definition pins by table name and digest. A different
+package, a nested definition or a supplied mesh leaves the record `unverified`
+with code `unverified`. An occurrence the evaluator refreshed is current and reports nothing. If the evaluator finds
 the same source hash but other geometry, the stored geometry stays and the
 occurrence reports `unverified` with code `outputDigest`. A bake whose digests do
 not match is `invalid`, also when the file does not hold its definition or
@@ -1211,7 +1298,7 @@ Most read one entity from an `IfcDataStore`. The table lists the common ones;
 | `extractTypeEntityOwnProperties(store, typeEntityId, view?)` | A type's own property sets, the property counterpart of `extractTypeEntityOwnQuantities` |
 | `mergeInheritedQuantitySets(ownSets, inheritedSets)` | Occurrence quantity sets merged over inherited ones, the quantity counterpart of `mergeInheritedPropertySets` |
 | `extractProjectUnits(source, entityIndex, projectId?)` | The project's unit assignment, read from source bytes without a full store |
-| `resolveLengthUnit(source, entityIndex, projectId?, onDiagnostic?)` | The project's length unit as geometry reads it (`ResolvedLengthUnit`): `scale` in metres, `source`, and `unusableFactor: true` when a conversion factor in its chain is unusable, so that no geometry can be built |
+| `resolveLengthUnit(source, entityIndex, projectId?, onDiagnostic?, onWarning?)` | The project's length unit as geometry reads it (`ResolvedLengthUnit`): `scale` in metres, `source`, and `unusableFactor: true` when a conversion factor in its chain is unusable or the chain cannot be followed to metres, so that no geometry can be built. Optional `onWarning` receives the once-per-index warning in place of the console, so a partial reader can defer it until the unit chain is complete. |
 | `declaredPlaneAngleToRadians(source, entityIndex, projectId, onDiagnostic?)` | The size of the project's angle unit in radians as geometry reads it, or `undefined` when it declares none that can be used, where the radian applies |
 | `extractCostOnDemand(store, options?)` | The 5D cost graph (`CostGraphExtraction`) |
 
@@ -1290,7 +1377,8 @@ worker transport preserves these fields when reconstructing a store.
 `'declared'` when the first `IFCPROJECT`'s `IFCUNITASSIGNMENT` declares a
 `LENGTHUNIT` that resolves, and `'default'` when the scale is the unconfirmed
 `1.0` (metres) assumed otherwise, for example with no `IFCPROJECT`, no
-`UnitsInContext` or no `LENGTHUNIT`. An SI prefix IFC does not define, such as
+`UnitsInContext` or no `LENGTHUNIT`, or with a conversion-based unit whose chain
+of units is broken, loops or is too long. An SI prefix IFC does not define, such as
 `.BANANA.`, is left out and also gives `'default'`; if a conversion factor is
 stated in such a unit, `lengthUnitScale` is that factor rather than `1.0`.
 Prefixes and unit types are read in any case. A defaulted unit is also reported once per
@@ -1309,7 +1397,7 @@ reading `computeTransformMatrix` uses.
 
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
 
-`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. A reference on a type is listed under the type's occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
+`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. By default a reference on a type is listed under the type's occurrences. Pass `buildClassificationUsageTree(store, mutationView, 'direct')` to keep each reference on its assigned entity, including types. Direct mode also includes unassigned systems declared in the STEP file. To browse direct assignments to elements only, intersect each node's `elementIds` with the model's `IfcElement` occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
 
 ## Material occurrence precedence
 

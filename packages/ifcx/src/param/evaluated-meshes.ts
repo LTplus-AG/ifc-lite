@@ -77,7 +77,8 @@ export function readEvaluationResult(value: unknown): EvaluationResult {
     }
   }
   if (result?.status === 'ok') {
-    const { sourceHash, meshes } = result;
+    const { sourceHash, meshes, bakeProfileDigest } = result;
+    if (bakeProfileDigest !== undefined && typeof bakeProfileDigest !== 'string') throw new Error('Invalid IFCX evaluator profile digest');
     const records = paramRecord(result.records);
     if (typeof sourceHash === 'string' && records && Array.isArray(meshes)) {
       const validated: EvaluationMesh[] = [];
@@ -87,10 +88,17 @@ export function readEvaluationResult(value: unknown): EvaluationResult {
         names.add(mesh.name);
         validated.push(mesh);
       }
-      return { status: 'ok', sourceHash, records, meshes: validated };
+      return { status: 'ok', sourceHash, ...(bakeProfileDigest !== undefined && { bakeProfileDigest }), records, meshes: validated };
     }
   }
   throw new Error('Invalid IFCX evaluator result');
+}
+
+/** The children of an occurrence that its record names as evaluated, by edge. An evaluation replaces these and no other. */
+export function recordedBakes(owner: ComposedNode, outputDigest: unknown): Map<string, ComposedNode> {
+  const digests = paramRecord(outputDigest);
+  return new Map([...owner.children].filter(([name, child]) =>
+    digests && Object.hasOwn(digests, name) && typeof digests[name] === 'string' && child.attributes.has(PARAM_BAKED)));
 }
 
 /** Change the extraction edges for this occurrence only, leaving composition intact. */
@@ -101,14 +109,8 @@ export function applyEvaluatedMeshes(
   outputDigest: unknown,
   meshes: readonly EvaluationMesh[],
 ): void {
-  const digests = paramRecord(outputDigest);
   const children = new Map(owner.children);
-  const bakedEdges = new Map<string, ComposedNode>();
-  for (const [name, child] of owner.children) {
-    if (digests && Object.hasOwn(digests, name) && typeof digests[name] === 'string' && child.attributes.has(PARAM_BAKED)) {
-      bakedEdges.set(name, child);
-    }
-  }
+  const bakedEdges = recordedBakes(owner, outputDigest);
   for (const { name } of meshes) {
     if (children.has(name) && !bakedEdges.has(name)) {
       throw new Error(`Evaluated IFCX mesh would replace authored child ${name}`);

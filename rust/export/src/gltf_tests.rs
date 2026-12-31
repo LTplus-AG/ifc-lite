@@ -1547,6 +1547,25 @@ fn emissive_takes_precedence_over_unlit() {
 // spec-compliant external consumer (Blender, three.js, Cesium).
 
 #[test]
+fn open_house_color_decodes_to_stable_linear_green() {
+    // #15941: IfcOpenHouse_IFC4 #192. One ULP changes the GLB and USD bytes.
+    // Keep the input dynamic so the host math library handles the old powf path.
+    let rgba = std::hint::black_box([0.24, 0.08, 0.04, 1.0]);
+    let linear = crate::color_space::srgba_to_linear(rgba);
+    assert_eq!(linear[1].to_bits(), 0x3beb_bf11);
+}
+
+#[test]
+fn linear_color_rounds_a_16_bit_srgb_swatch_to_the_nearest_f32() {
+    // #15941: the shared GLB/USD decoder must preserve this last bit too.
+    // The exact power of the f32 inputs is just below the midpoint between
+    // 0x3f78_a6ba and 0x3f78_a6bb. A one-ULP tolerance would hide the drift.
+    let gray = std::hint::black_box(64_701.0_f32 / 65_535.0);
+    let linear = crate::color_space::srgba_to_linear([gray, gray, gray, 1.0]);
+    assert_eq!(linear[0].to_bits(), 0x3f78_a6ba);
+}
+
+#[test]
 fn base_color_factor_is_srgb_decoded_to_linear() {
     // Oracle: a mid-grey (0.5) sits right at the sRGB/linear crossover, where a
     // missing transfer function is most visible (0.5 sRGB ≈ 0.214 linear, not
@@ -3177,6 +3196,28 @@ fn triangles_glb(colors: &[[f32; 4]], origins: &[f64]) -> Result<(Vec<u8>, GltfS
         &positions, &normals, &indices, &vec![3; n], &vec![3; n], &colors, origins, &ids, false,
         true, false, None,
     )
+}
+
+#[test]
+fn glb_preserves_adjacent_swatches_and_the_opaque_boundary_in_both_orders() {
+    let gray = |v: f32, a| [v / 255., v / 255., v / 255., a];
+    let colors = [gray(199., 1.), gray(200., 1.), gray(200., 0.996)];
+    for order in [[0, 1, 2], [2, 1, 0]] {
+        let (glb, stats) = triangles_glb(&order.map(|i| colors[i]), &[0.; 9]).expect("three triangles");
+        let (doc, _) = parse_glb(&glb);
+        assert_eq!(stats.materials, 3);
+        assert_eq!(doc["meshes"].as_array().unwrap().len(), 3);
+        for (mesh, i) in doc["meshes"].as_array().unwrap().iter().zip(order) {
+            let id = mesh["primitives"][0]["material"].as_u64().unwrap() as usize;
+            let material = &doc["materials"][id];
+            let actual = &material["pbrMetallicRoughness"]["baseColorFactor"];
+            let expected = crate::color_space::srgba_to_linear(colors[i]);
+            for (c, value) in expected.iter().enumerate() {
+                assert!((actual[c].as_f64().unwrap() - f64::from(*value)).abs() < 1e-6);
+            }
+            assert_eq!(material["alphaMode"] == "BLEND", colors[i][3] < 1.);
+        }
+    }
 }
 
 /// The JSON path of every `null` reachable from `v`.

@@ -107,16 +107,20 @@ export function readRelationships(reader: BufferReader, version: number): Relati
     forward,
     inverse,
 
+    // Target-only queries do not need edge objects or copies of shadowed ids.
     getRelated: (entityId, relType, direction) => {
-      const edges = direction === 'forward'
-        ? forward.getEdges(entityId, relType)
-        : inverse.getEdges(entityId, relType);
-      return edges.map((e: Edge) => e.target);
+      return (direction === 'forward' ? forward : inverse).getTargets(entityId, relType);
     },
 
     hasRelationship: (sourceId, targetId, relType) => {
-      const edges = forward.getEdges(sourceId, relType);
-      return edges.some((e: Edge) => e.target === targetId);
+      const start = forward.offsets.get(sourceId);
+      if (start === undefined) return false;
+      const end = start + forward.counts.get(sourceId)!;
+      for (let i = start; i < end; i++) {
+        if (forward.edgeTargets[i] === targetId &&
+            (relType === undefined || forward.edgeTypes[i] === relType)) return true;
+      }
+      return false;
     },
 
     getRelationshipsBetween: (sourceId, targetId) => {
@@ -307,7 +311,14 @@ function readEdges(reader: BufferReader, version: number): {
     },
 
     getTargets(entityId: number, type?: RelationshipType): number[] {
-      return this.getEdges(entityId, type).map((e) => e.target);
+      const start = offsets.get(entityId);
+      if (start === undefined) return [];
+      const end = start + counts.get(entityId)!;
+      const targets: number[] = [];
+      for (let i = start; i < end; i++) {
+        if (type === undefined || edgeTypes[i] === type) targets.push(edgeTargets[i]);
+      }
+      return targets;
     },
 
     hasAnyEdges(entityId: number): boolean {

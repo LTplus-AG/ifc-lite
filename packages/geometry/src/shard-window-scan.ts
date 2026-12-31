@@ -183,10 +183,12 @@ export function mergeSubWindowShards(parts: ShardScanColumns[], handoff: number)
     const strMap = new Map<string, number>();
     const names: string[] = [];
     const remaps: Uint16Array[] = [];
+    const identityRemap: boolean[] = [];
     let overflow = false;
     for (const p of parts) {
       const strs = p.typeStrings!;
       const remap = new Uint16Array(strs.length);
+      let isIdentity = true;
       for (let k = 0; k < strs.length; k++) {
         let idx = strMap.get(strs[k]);
         if (idx === undefined) {
@@ -195,10 +197,12 @@ export function mergeSubWindowShards(parts: ShardScanColumns[], handoff: number)
           names.push(strs[k]);
           strMap.set(strs[k], idx);
         }
+        if (idx !== k) isIdentity = false;
         remap[k] = idx;
       }
       if (overflow) break;
       remaps.push(remap);
+      identityRemap.push(isIdentity);
     }
     if (!overflow) {
       typeIndices = new Uint16Array(total);
@@ -206,8 +210,13 @@ export function mergeSubWindowShards(parts: ShardScanColumns[], handoff: number)
       let o = 0;
       for (let i = 0; i < parts.length; i++) {
         const src = parts[i].typeIndices!;
-        const remap = remaps[i];
-        for (let k = 0; k < src.length; k++) typeIndices[o++] = remap[src[k]];
+        if (identityRemap[i]) {
+          typeIndices.set(src, o);
+          o += src.length;
+        } else {
+          const remap = remaps[i];
+          for (let k = 0; k < src.length; k++) typeIndices[o++] = remap[src[k]];
+        }
       }
     }
   }

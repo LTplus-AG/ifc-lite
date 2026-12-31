@@ -27,6 +27,8 @@
 import { cloneShape, type CopyShape } from './copy-shape.js';
 import { cloneEffectiveMetadata } from './edit/metadata-clone-effective.js';
 import { copyRoofPlaneParts } from './roof-plane-copy.js';
+import { carrySharedSets } from './copy-shared-sets.js';
+import { recordSchemaOf } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
@@ -235,6 +237,7 @@ export function copyProductGraph(ctx: CopyContext, sourceId: number, transform: 
     copyRoofPlaneParts(ctx.store, ctx.editor, original, target, acc.copiedFrom, ctx.guidRandom);
   }
   for (const [copiedId, originalId] of acc.copiedFrom) cloneEffectiveMetadata(ctx.editor.getMutationView(), ctx.editor, originalId, [copiedId], ctx.store);
+  carrySharedSets(ctx, acc.copiedFrom);
   return {
     copyId: copy.id, openingIds: acc.openingIds, fillingIds: acc.fillingIds, partIds: acc.partIds, storeyId: targetStoreyId,
     meshed: [copy.id, ...acc.partIds, ...acc.fillingIds], copiedFrom: acc.copiedFrom, carriedBy: acc.carriedBy,
@@ -300,7 +303,7 @@ function writeCopy(ctx: CopyContext, source: SourceAttributes, placed: Placed, s
   };
   const attributes = [...source.attributes];
   // IFC2X3 gives a shape one product (`ShapeOfProduct SET [1:1]`): the copy needs its own (#12378).
-  const shape = cloneShape(ctx, source.representationId, ctx.store.schemaVersion === 'IFC2X3' && shapeMode !== 'own' ? 'records' : shapeMode);
+  const shape = cloneShape(ctx, source.representationId, recordSchemaOf(ctx.store) === 'IFC2X3' && shapeMode !== 'own' ? 'records' : shapeMode);
   if (shape !== null) attributes[6] = `#${shape}`;
   const built = duplicateInStore(ctx.editor, {
     ...source,

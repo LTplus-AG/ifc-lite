@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IFC interoperability benchmark v1 adapter output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "cases"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "cases": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "renumbered", "reassigned"],
+      "properties": {
+        "base": { "$ref": "#/$defs/rows" },
+        "renumbered": { "$ref": "#/$defs/rows" },
+        "reassigned": { "$ref": "#/$defs/rows" }
+      }
+    }
+  },
+  "$defs": {
+    "rows": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/row" }
+    },
+    "id": {
+      "type": "string",
+      "minLength": 22,
+      "maxLength": 22,
+      "pattern": "^[0-3][0-9A-Za-z_$]{21}$"
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["GlobalId", "type", "Name", "storey", "Mark", "Factor"],
+      "properties": {
+        "GlobalId": { "$ref": "#/$defs/id" },
+        "type": { "enum": ["IfcWall", "IfcBeam"] },
+        "Name": { "type": "string" },
+        "storey": { "$ref": "#/$defs/id" },
+        "Mark": { "type": "string" },
+        "Factor": { "type": "number" }
+      }
+    }
+  }
+}

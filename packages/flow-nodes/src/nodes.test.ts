@@ -348,6 +348,35 @@ describe('table.readXlsx / table.writeXlsx', () => {
     expect(readBack.rows).toEqual(table.rows);
     expect(readBack.columns.map((c) => c.type)).toEqual(['identifier', 'real', 'boolean']);
   });
+
+  it('reads a Node Buffer subview without leaking out-of-view workbook bytes', async () => {
+    const outOfViewTable: Table = {
+      columns: [{ name: 'Room', type: 'string' }],
+      rows: [{ Room: 'OutOfView' }],
+      key: 'Room',
+    };
+    const inViewTable: Table = {
+      columns: [{ name: 'Room', type: 'string' }],
+      rows: [{ Room: 'InView' }],
+      key: 'Room',
+    };
+    const outOfViewBytes = await writeXlsxTable(outOfViewTable, 'Other');
+    const inViewBytes = await writeXlsxTable(inViewTable, 'Target');
+
+    const backing = Buffer.concat([outOfViewBytes, inViewBytes, outOfViewBytes]);
+    const subview = backing.subarray(
+      outOfViewBytes.byteLength,
+      outOfViewBytes.byteLength + inViewBytes.byteLength,
+    );
+    expect(Buffer.isBuffer(subview)).toBe(true);
+    expect(subview.byteOffset).toBe(backing.byteOffset + outOfViewBytes.byteLength);
+    expect(subview.byteLength).toBe(inViewBytes.byteLength);
+    expect(subview.buffer.byteLength).toBeGreaterThan(subview.byteLength);
+
+    const { table, problems } = await readXlsxTable(subview);
+    expect(problems).toEqual([]);
+    expect(table.rows).toEqual(inViewTable.rows);
+  }, 30_000);
 });
 
 describe('table.joinByKey', () => {

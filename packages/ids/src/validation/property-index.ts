@@ -29,11 +29,17 @@ import {
   isStrictNumericLiteral,
   isBooleanLiteral,
 } from '../constraints/comparators.js';
+import { isStringOnlyValue } from '../facets/property-facet-helpers.js';
 
 const KEY_SEP = '\u0000';
 
 function isCoercible(literal: string): boolean {
   return isStrictNumericLiteral(literal) || isBooleanLiteral(literal);
+}
+
+function isNumericCode(facet: IDSPropertyFacet): boolean {
+  return !facet.dataType && facet.value?.type === 'simpleValue' &&
+    isStrictNumericLiteral(facet.value.value);
 }
 
 /** Indexable = simpleValue pset + baseName whose literals can only
@@ -50,6 +56,9 @@ function indexKeyFor(facet: IDSPropertyFacet): string | undefined {
 export class ApplicabilityPropertyIndex {
   /** (pset␀prop) keys the document's applicability facets need. */
   private readonly keys = new Set<string>();
+  /** One facet without a dataType constraint per numeric code key, removed permanently
+   * on the first property that permits coercion. */
+  private readonly stringOnlyCodes = new Map<string, IDSPropertyFacet>();
   /** Entities already folded into the buckets. */
   private readonly indexed = new Set<number>();
   /** key → entityIds that carry the property at all (any value). */
@@ -59,13 +68,18 @@ export class ApplicabilityPropertyIndex {
 
   constructor(
     private readonly accessor: IFCDataAccessor,
-    document: IDSDocument
+    document: IDSDocument,
+    trackNumericCodes = false
   ) {
     for (const spec of document.specifications) {
       for (const facet of spec.applicability.facets) {
         if (facet.type !== 'property') continue;
         const key = indexKeyFor(facet);
-        if (key !== undefined) this.keys.add(key);
+        if (key === undefined) continue;
+        this.keys.add(key);
+        if (trackNumericCodes && spec.applicability.facets.length === 1 && isNumericCode(facet)) {
+          this.stringOnlyCodes.set(key, facet);
+        }
       }
     }
   }
@@ -104,6 +118,21 @@ export class ApplicabilityPropertyIndex {
         for (const prop of pset.properties) {
           const key = pset.name + KEY_SEP + prop.name;
           if (!this.keys.has(key)) continue;
+
+          // Every fold contributes, even if a different spec triggered it.
+          // Don't invoke a lazy dataType getter here: its error belongs to
+          // the spec that actually checks this property.
+          const code = this.stringOnlyCodes.get(key);
+          if (code && 'dataType' in prop) {
+            const type = Object.getOwnPropertyDescriptor(prop, 'dataType');
+            if (
+              !type || !('value' in type) ||
+              (type.value !== undefined && typeof type.value !== 'string') ||
+              !isStringOnlyValue(code, prop, this.accessor.getSchemaVersion?.())
+            ) {
+              this.stringOnlyCodes.delete(key);
+            }
+          }
 
           let has = this.hasProp.get(key);
           if (!has) {
@@ -148,7 +177,8 @@ export class ApplicabilityPropertyIndex {
     facet: IDSPropertyFacet,
     candidates: number[],
     maybeYield: () => Promise<void> | undefined,
-    onScanProgress?: (processed: number, total: number) => void
+    onScanProgress?: (processed: number, total: number) => void,
+    soleFacet = false
   ): Promise<number[] | undefined> {
     const key = indexKeyFor(facet);
     if (key === undefined || !this.keys.has(key)) return undefined;
@@ -158,10 +188,13 @@ export class ApplicabilityPropertyIndex {
     const value = facet.value;
     let superset: Set<number> | undefined;
 
-    if (value && value.type === 'simpleValue' && !isCoercible(value.value)) {
-      // Exact-string bucket. Coercible literals ('42', 'true') can also
-      // match stored values via numeric/boolean comparison, so they get
-      // the conservative hasProp superset below instead.
+    // With other facets, dropping a nonmatch could hide an earlier
+    // facet's error. Only a sole numeric code can use the extra proof.
+    if (
+      value?.type === 'simpleValue' &&
+      (!isCoercible(value.value) ||
+        (soleFacet && this.stringOnlyCodes.has(key) && isNumericCode(facet)))
+    ) {
       superset = this.byValue.get(key)?.get(value.value) ?? new Set();
     } else if (
       value &&

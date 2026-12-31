@@ -17,6 +17,15 @@ export function isInvalidInputError(err: unknown, message: string): boolean {
   return CONTENT_REFUSALS.some((pattern) => pattern.test(message));
 }
 
+// IfcxIntakeError inserts names verbatim. Only the name can contain double quotes,
+// so use its last closing quote even when the name itself contains '": '.
+const IFCX_INTAKE = /^Invalid IFCX (?:file|overlay)(?: "[^\r\n]*")?: ([^"\r\n]+ \((?:limit(?:FileBytes|Embedded|Mesh|Structure|JsonDepth)|fileEncoding|duplicateMember)\))$/;
+
+/** Why an IFCX file with parametric data was refused, such as `a mesh has more than 1,000,000 points (limitMesh)`. */
+export function ifcxIntakeReason(message: string): string | undefined {
+  return IFCX_INTAKE.exec(message)?.[1];
+}
+
 const CONTENT_REFUSALS = [
   /^E57: header truncated \(need 48 bytes\)$/,
   /^E57: bad magic "[\s\S]*" \(expected "ASTM-E57"\)$/,
@@ -41,6 +50,7 @@ const CONTENT_REFUSALS = [
   /^PLY: vertex property "[^"\r\n]*" must not be declared more than once$/,
   /^(?:XYZ|PTS|CSV): file does not look like ASCII point data$/,
   /^Invalid IFCX file(?: "[^"\r\n]*")?: (?:JSON parse error - SyntaxError: [\s\S]+|missing or invalid header\.ifcxVersion)$/,
+  IFCX_INTAKE,
   /^Unknown file format\. Expected IFC \(STEP\) or IFCX \(JSON\)\.$/,
   NON_MODEL_MESSAGE, // #9523: built from the reasons themselves, so a reworded reason stays classified
 ];

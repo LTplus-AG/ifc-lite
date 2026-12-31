@@ -27,6 +27,7 @@ mod bspline_rings;
 mod bspline_span;
 mod bspline_trim;
 mod bspline_trim_mesh;
+mod bspline_weights;
 mod conics;
 mod curve_breaks;
 mod curve_refine;
@@ -104,7 +105,10 @@ fn note_untrimmed_bspline_face(face_id: u32, bound_count: usize) {
         return;
     }
     UNTRIMMED_BSPLINE_FACES.fetch_add(1, Ordering::Relaxed);
-    #[cfg(not(any(feature = "debug_geometry", feature = "observability")))]
+    #[cfg(any(
+        not(any(feature = "debug_geometry", feature = "observability")),
+        all(not(feature = "observability"), target_arch = "wasm32", target_os = "unknown")
+    ))]
     let _ = face_id;
     crate::diag::diag_debug!(
         { face_id = face_id, bounds = bound_count,

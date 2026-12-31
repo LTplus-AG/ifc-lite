@@ -4,8 +4,10 @@
 
 //! Pure B-spline / NURBS surface and curve math, plus B-spline attribute parsing.
 
-use crate::math::tol;
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
+use super::bspline_weights::weighted_point;
+use super::curve_refine::upper_bound;
+use crate::math::tol;
 use crate::Point3;
 
 /// Evaluate every basis function `N_{i,degree}(u)` for `i` in `0..count` in
@@ -16,6 +18,7 @@ use crate::Point3;
 /// width `count + degree` regardless of `knots.len()`. `degree` is clamped to
 /// [`MAX_BSPLINE_DEGREE`] here, not just at call sites, so every caller is
 /// protected (#4901).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Vec<f64> {
     let degree = degree.min(MAX_BSPLINE_DEGREE);
     if count == 0 || knots.len() < 2 {
@@ -36,12 +39,23 @@ fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Ve
     // could be NaN or a negative zero.
     let (mut first, mut last) = (0, width - 1);
     let used = &knots[..=width];
-    if used.is_sorted() && used.iter().all(|&knot| (knot - u).is_finite()) {
-        let Some(low) = cur.iter().position(|&span| span != 0.0) else {
-            return vec![0.0; count];
-        };
-        first = low;
-        last = cur.iter().rposition(|&span| span != 0.0).unwrap_or(last);
+    let sorted_finite = (used[0] - u).is_finite()
+        && used.windows(2).all(|w| w[0] <= w[1] && (w[1] - u).is_finite());
+    if sorted_finite {
+        let mut found = false;
+        for (i, &span) in cur.iter().enumerate() {
+            if span != 0.0 {
+                if !found {
+                    first = i;
+                    found = true;
+                }
+                last = i;
+            }
+        }
+        if !found {
+            cur.resize(count, 0.0);
+            return cur;
+        }
     }
 
     for k in 1..=degree {
@@ -131,31 +145,29 @@ fn evaluate_bspline_surface(
     control_points: &[Vec<Point3<f64>>],
     weights: Option<&[Vec<f64>]>,
 ) -> Point3<f64> {
-    let mut result = Point3::new(0.0, 0.0, 0.0);
-    let mut weight_sum = 0.0;
-    for &(i, n_i) in u_basis {
-        let Some(row) = control_points.get(i) else { continue };
-        for &(j, n_j) in v_basis {
-            let Some(cp) = row.get(j) else { continue };
-            let basis = n_i * n_j;
-            if basis.abs() > tol::BASIS_EPS {
-                let w = weights
-                    .and_then(|ws| ws.get(i))
-                    .and_then(|row_w| row_w.get(j))
-                    .copied()
-                    .unwrap_or(1.0);
-                let weighted_basis = basis * w;
-                result.x += weighted_basis * cp.x;
-                result.y += weighted_basis * cp.y;
-                result.z += weighted_basis * cp.z;
-                weight_sum += weighted_basis;
-            }
-        }
+    let samples = u_basis
+        .iter()
+        .filter_map(|&(i, u)| control_points.get(i).map(|row| (i, u, row)))
+        .flat_map(|(i, u, row)| {
+            v_basis.iter().filter_map(move |&(j, v)| {
+                let cp = row.get(j)?;
+                ((u * v).abs() > tol::BASIS_EPS).then_some((i, j, u, v, cp))
+            })
+        });
+    if let Some(ws) = weights {
+        let terms = samples.map(|(i, j, u, v, cp)| {
+            let w = ws.get(i).and_then(|row| row.get(j)).copied().unwrap_or(1.0);
+            (u, v, w, cp)
+        });
+        return weighted_point(terms).0;
     }
-    if weights.is_some() && weight_sum.abs() > tol::BASIS_EPS {
-        result.x /= weight_sum;
-        result.y /= weight_sum;
-        result.z /= weight_sum;
+
+    let mut result = Point3::origin();
+    for (_, _, u, v, cp) in samples {
+        let basis = u * v;
+        result.x += basis * cp.x;
+        result.y += basis * cp.y;
+        result.z += basis * cp.z;
     }
     result
 }
@@ -274,6 +286,41 @@ pub(super) fn tessellate_bspline_surface(
     Some((positions, indices))
 }
 
+/// A parsed polynomial with ordered, complete knots has one active span.
+/// Locate it once per probe and build only its degree + 1 basis values.
+/// Other curves and parameters without a full support window use the table.
+pub(super) fn evaluate_parsed_curve(t: f64, curve: &super::curves::BSplineCurve) -> Point3<f64> {
+    let (p, knots, controls) = (curve.degree, &curve.knots, &curve.control_points);
+    if curve.ordered_polynomial && p <= MAX_BSPLINE_DEGREE {
+        let end = upper_bound(knots, t);
+        if p < end && end <= controls.len() {
+            // The parser bounds p and checks that the entire knot range is
+            // finite. Each width below straddles knots[end-1] <= t < knots[end],
+            // so both ratios are finite even beside repeated or subnormal spans.
+            let mut basis = [0.0; MAX_BSPLINE_DEGREE + 1];
+            basis[0] = 1.0;
+            for k in 1..=p {
+                let mut left = 0.0;
+                for ((value, &a), &b) in basis[..k]
+                    .iter_mut()
+                    .zip(&knots[end - k..end])
+                    .zip(&knots[end..end + k])
+                {
+                    let width = b - a;
+                    // Preserve the table's divide-then-multiply and addition order.
+                    let right = (b - t) / width * *value;
+                    let next = (t - a) / width * *value;
+                    *value = left + right;
+                    left = next;
+                }
+                basis[k] = left;
+            }
+            return polynomial_point(&controls[end - p - 1..end], &basis[..=p]);
+        }
+    }
+    evaluate_bspline_curve(t, p, controls, curve.weights.as_deref(), knots)
+}
+
 /// Evaluate a B-spline CURVE at parameter t (1D, not surface).
 ///
 /// With `weights` (one per control point) the curve is rational (NURBS): the
@@ -281,8 +328,8 @@ pub(super) fn tessellate_bspline_surface(
 /// w_i)` (Piegl & Tiller eq. 4.9), as `evaluate_bspline_surface` does (#7750).
 /// Every nonzero basis value counts (polynomial or rational), however small:
 /// a distant pole or heavy weight can still move the point (#14733, #14262).
-/// Where the largest product `N_i w_i` is near an end of the f64 range, all
-/// take one power of two, so their sum neither overflows nor vanishes (#14225).
+/// Rational sums use per-axis power-of-two scaling so extreme weights or
+/// coordinates neither overflow nor collapse (#14225).
 pub(super) fn evaluate_bspline_curve(
     t: f64,
     degree: usize,
@@ -290,44 +337,33 @@ pub(super) fn evaluate_bspline_curve(
     weights: Option<&[f64]>,
     knots: &[f64],
 ) -> Point3<f64> {
-    /// 2^-664, about 1e-200. Rescale rational basis terms by 2^±600 when their
-    /// largest product approaches underflow or overflow.
-    const TINY: f64 = f64::from_bits((1023 - 664) << 52);
-    let mut result = Point3::new(0.0, 0.0, 0.0);
-    let mut weight_sum = 0.0;
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
-    let mut scale = 1.0;
-    if let Some(weights) = weights {
-        let largest = table
+    if let Some(ws) = weights {
+        let samples = control_points
             .iter()
-            .zip(weights)
-            .fold(0.0, |largest: f64, (basis, weight)| {
-                largest.max(basis.abs() * weight)
-            });
-        if largest < TINY {
-            scale = 2f64.powi(600);
-        } else if largest > 1.0 / TINY {
-            scale = 2f64.powi(-600);
-        }
+            .zip(table.iter().copied())
+            .enumerate()
+            .filter(|(_, (_, basis))| basis.abs() > 0.0);
+        let terms = samples.map(|(i, (cp, basis))| {
+            (basis, 1.0, ws.get(i).copied().unwrap_or(1.0), cp)
+        });
+        return weighted_point(terms).0;
     }
-    for (i, cp) in control_points.iter().enumerate() {
-        let basis = table.get(i).copied().unwrap_or(0.0);
-        if basis.abs() > 0.0 {
-            let weighted = basis * scale * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0);
-            result.x += weighted * cp.x;
-            result.y += weighted * cp.y;
-            result.z += weighted * cp.z;
-            weight_sum += weighted;
+
+    polynomial_point(control_points, &table)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn polynomial_point(controls: &[Point3<f64>], basis: &[f64]) -> Point3<f64> {
+    let mut result = Point3::origin();
+    for (cp, &value) in controls.iter().zip(basis) {
+        if value.abs() > 0.0 {
+            result.x += value * cp.x;
+            result.y += value * cp.y;
+            result.z += value * cp.z;
         }
-    }
-    // Weights are validated > 0, so any positive sum is a real denominator:
-    // a fixed floor collapsed a NURBS whose weights are all uniformly tiny.
-    if weights.is_some() && weight_sum > 0.0 {
-        result.x /= weight_sum;
-        result.y /= weight_sum;
-        result.z /= weight_sum;
     }
     result
 }

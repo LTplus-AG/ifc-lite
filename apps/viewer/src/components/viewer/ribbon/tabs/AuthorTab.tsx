@@ -12,7 +12,7 @@ import { hasWorkspaceHistory } from '@/lib/model-placement/history';
  * toolbar (viewer/commenter roles cannot unlock authoring).
  */
 
-import { Extension, Profiles, EditProperty, ImportData, Undo, Redo, Appearance, Layer, Changes } from '@/icons';
+import { Extension, Profiles, EditProperty, ImportData, Undo, Redo, Appearance, Layer, Changes, Script } from '@/icons';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
@@ -61,10 +61,11 @@ export function AuthorTab() {
   const shown = {
     edit: anyRibbonCommandAvailable(AUTHOR_GROUPS.edit),
     create: anyRibbonCommandAvailable(AUTHOR_GROUPS.create),
+    definitions: anyRibbonCommandAvailable(AUTHOR_GROUPS.definitions),
     properties: anyRibbonCommandAvailable(AUTHOR_GROUPS.properties),
     customize: anyRibbonCommandAvailable(AUTHOR_GROUPS.customize),
   };
-  const firstShown = (['edit', 'create', 'properties', 'customize'] as const).find((group) => shown[group]);
+  const firstShown = (['edit', 'create', 'definitions', 'properties', 'customize'] as const).find((group) => shown[group]);
   const divider = (group: keyof typeof shown) => (group === firstShown ? null : <RibbonGroupDivider />);
 
   return (
@@ -115,6 +116,15 @@ export function AuthorTab() {
               active={activeWorkspacePanels.has('appearance')}
               commandContext={{ activateRightPanel: () => handleToggleRightPanel('appearance') }}
             />
+          </RibbonGroup>
+        </>
+      )}
+
+      {shown.definitions && (
+        <>
+          {divider('definitions')}
+          <RibbonGroup label={t('ribbon.author.definitionsGroup')}>
+            <RibbonCommandLargeButton commandId="panel:parametric" icon={Script} />
           </RibbonGroup>
         </>
       )}

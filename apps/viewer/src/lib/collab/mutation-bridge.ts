@@ -10,11 +10,12 @@
  */
 
 export { propertyValueTypeFor } from './property-type';
+import { EXPLICIT_PROPERTY_SOURCE } from './property-type';
 export { attachRemoteApply } from './remote-apply';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { withRemoteApply, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, CreateEntityOptions, LocalPlacement, QuantityDeclaration } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { pathForEntity } from './entity-paths';
@@ -91,6 +92,7 @@ export function mirrorProperty(
   valueType: PropertyValueType,
   dataType?: string,
   unit?: string,
+  explicit?: boolean,
 ): boolean {
   const path = pathForEntity(store, entityId);
   if (!path || !api.hasEntity(session.doc, path)) return false;
@@ -103,7 +105,7 @@ export function mirrorProperty(
       type,
       value: scalar,
       ...(normalizedUnit !== undefined ? { unit: normalizedUnit } : {}),
-      source: 'manual',
+      source: explicit ? EXPLICIT_PROPERTY_SOURCE : 'manual',
     });
   });
   return true;
@@ -191,38 +193,40 @@ export function applyRemoteAttribute(
   view: MutablePropertyView, store: IfcDataStore, entityId: number,
   attrName: string, value: unknown, previous?: RemoteAttributePrevious,
 ): string | null {
-  view.setAttributeSource(store);
-  const slot = resolveRemoteAttributeSlot(view, store, entityId, attrName, value);
-  const { plainName, entityType, index, sourceMixed, hasSlot } = slot;
-  // A live retype can introduce a slot the original class did not have.
-  if (hasSlot || (index >= 0 && view.getEntityTypeMutation(entityId) != null)) {
-    const canonical = attrName.startsWith('bsi::ifc::prop::');
-    const refusal = canonical ? refusedReferenceListText(store, entityType, index, value) : undefined;
-    if (refusal !== undefined) {
-      view.setAttribute(entityId, plainName, refusal);
+  return withRemoteApply(view, () => {
+    view.setAttributeSource(store);
+    const slot = resolveRemoteAttributeSlot(view, store, entityId, attrName, value);
+    const { plainName, entityType, index, sourceMixed, hasSlot } = slot;
+    // A live retype can introduce a slot the original class did not have.
+    if (hasSlot || (index >= 0 && view.getEntityTypeMutation(entityId) != null)) {
+      const canonical = attrName.startsWith('bsi::ifc::prop::');
+      const refusal = canonical ? refusedReferenceListText(store, entityType, index, value) : undefined;
+      if (refusal !== undefined) {
+        view.setAttribute(entityId, plainName, refusal);
+        return null;
+      }
+      const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
+      const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
+      if (!decoded.ok) return decoded.reason;
+      if (typeof decoded.value === 'string' && listAttributeSlotsForStore(store, entityType)[index]) {
+        const edit = view.setAttribute(entityId, plainName, decoded.value);
+        rememberRoomList(view, edit, value);
+        return null;
+      }
+      const positional = roomSlotAttributeValue(store, entityType, index, decoded.value, canonical);
+      const edit = view.setPositionalAttribute(entityId, index, positional as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+      if (Array.isArray(value)) rememberRoomList(view, edit, value);
       return null;
     }
-    const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
-    const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
-    if (!decoded.ok) return decoded.reason;
-    if (typeof decoded.value === 'string' && listAttributeSlotsForStore(store, entityType)[index]) {
-      const edit = view.setAttribute(entityId, plainName, decoded.value);
-      rememberRoomList(view, edit, value);
-      return null;
+    if (attrName === 'bsi::ifc::class') return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;
+    if (value === null || value === undefined) return null;
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+      if (isUnchangedRemoteStructuredAttribute(view, store, entityId, attrName, value, previous)) return null;
+      return `no IFC slot for structured attribute ${plainName}`;
     }
-    const positional = roomSlotAttributeValue(store, entityType, index, decoded.value, canonical);
-    const edit = view.setPositionalAttribute(entityId, index, positional as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
-    if (Array.isArray(value)) rememberRoomList(view, edit, value);
+    view.setAttribute(entityId, plainName, String(value));
     return null;
-  }
-  if (attrName === 'bsi::ifc::class') return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;
-  if (value === null || value === undefined) return null;
-  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
-    if (isUnchangedRemoteStructuredAttribute(view, store, entityId, attrName, value, previous)) return null;
-    return `no IFC slot for structured attribute ${plainName}`;
-  }
-  view.setAttribute(entityId, plainName, String(value));
-  return null;
+  });
 }
 
 /**
@@ -237,7 +241,7 @@ export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
   /** Read the same overlay that receives the inbound writes. */
   viewForModel?(modelId: string): MutablePropertyView | null;
   /** Apply a remote property write to the local view (no undo tracking). */
-  onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string, unit?: string): void;
+  onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string, unit?: string, explicit?: boolean): void;
   /** Apply a remote property deletion. */
   onPropertyDelete(modelId: string, entityId: number, pset: string, prop: string): void;
   /** Apply a remote attribute write. `previous` is set on Yjs `update` events (absent on `add`). */

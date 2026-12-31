@@ -14,6 +14,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeContextSnapshotGlb } from '@ifc-lite/site-context';
 import { IfcAPI, initSync } from '@ifc-lite/wasm';
+import { assertIssuesTranslated } from '@/test/translated-issues';
 import { decodeThreeDBagArea } from './threeDBagAreaDecode';
 
 const wasmPath = fileURLToPath(new URL('../../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url));
@@ -111,8 +112,35 @@ test('surfaces the decoder refuses, and buildings the service left out, make the
   assert.match(said, /refused 1 source surfaces/);
   assert.match(said, /reported 2 matches .* returned 1 unique parent buildings/);
   assert.deepEqual(layer.issues.filter(issue => issue.code === '3dbag-area-partial').map(issue => issue.message), layer.coverage.reasons);
+  // The decoder's own remark on a single surface stays in English.
+  assertIssuesTranslated(layer.issues.filter(issue => issue.code === '3dbag-area-partial'));
   assert.equal(freed.callCount(), 1);
   assert.ok((await encodeContextSnapshotGlb(snapshot)).byteLength > 0);
+});
+
+test('an area filled up to its metadata limit still fits the snapshot', { skip }, async t => {
+  const pages = Array.from({ length: 6 }, (_, number) => page(Array.from({ length: 8 }, (_, i) => {
+    const id = `NL.IMBAG.Pand.${String(8 * number + i).padStart(16, '0')}`;
+    EAST[id] = 8 * number + i;
+    const feature = building(id);
+    Object.assign(feature.CityObjects[id], { attributes: { sourceNote: 'x'.repeat(53_000) } });
+    return feature;
+  }), { matched: 48, next: 101 + 100 * number }));
+  serve(t, ...pages);
+  const snapshot = await decodeThreeDBagArea(bounds);
+  assert.equal(snapshot.layers[0].features.length, 78, '39 buildings with one part each fit');
+  assert.match(snapshot.layers[0].coverage.reasons.join(' '), /metadata work budget reached/);
+  assert.ok((await encodeContextSnapshotGlb(snapshot)).byteLength > 2_000_000, 'the snapshot can be written');
+});
+
+test('an area with too many matches fails immediately when all buildings are required, without starting a decoder', async t => {
+  const { requested, freed } = serve(t, page([building(FIRST)], { matched: 2001, next: 101 }));
+  await assert.rejects(
+    decodeThreeDBagArea(bounds, { requireAll: true }),
+    /The 3DBAG buildings of this area cannot be loaded completely\. 3DBAG reported 2001 matches/,
+  );
+  assert.equal(requested.length, 1);
+  assert.equal(freed.callCount(), 0);
 });
 
 test('an area without buildings fails with what the service said, without starting a decoder', async t => {

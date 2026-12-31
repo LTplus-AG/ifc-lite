@@ -1,7 +1,10 @@
 # @ifc-lite/pointcloud
 
-Renderer-agnostic point cloud decoders for ifc-lite. Phase 0 covers the three
-IFCx pointcloud schemas authored by buildingSMART:
+Renderer-agnostic point cloud decoders for ifc-lite. It reads LAS, LAZ, PLY,
+PCD, E57, PTS and XYZ files (see
+[Streaming decode worker](#streaming-decode-worker-zero-vite-config)), COPC
+octrees, and the three IFCx point cloud attribute schemas authored by
+buildingSMART:
 
 - `pcd::base64` — full PCD file (PCL format) embedded as base64. Supports
   ASCII, binary, and LZF-compressed `binary_compressed` payloads.

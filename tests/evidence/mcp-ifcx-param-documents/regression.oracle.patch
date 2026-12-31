@@ -1,0 +1,8 @@
+diff --git a/packages/mcp/src/tools/param-documents.ts b/packages/mcp/src/tools/param-documents.ts
+--- a/packages/mcp/src/tools/param-documents.ts
++++ b/packages/mcp/src/tools/param-documents.ts
+@@ -48,3 +48,3 @@
+   if (model) {
+-    files.push(...open.map((entry) => entry.embedded));
++    files.push(model.embedded);
+     places.push(`the open model '${model.id}'`);

@@ -62,7 +62,26 @@ The proxy forwards free-model requests to an OpenAI-compatible endpoint and coun
 |---|---|---|
 | `DALUX_RELAY_ALLOWED_ORIGINS` | `APP_URL` | Comma-separated origins allowed to call the relay. |
 
-The other relays are documented with their sources: the BIMcollab relay (`BIMCOLLAB_RELAY_ALLOWED_ORIGINS`) in the [Dalux package README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-dalux/README.md), the buildagil relay (`BUILDAGIL_*`) in the [buildagil package README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-buildagil/README.md), and the BCF token relay (`BCF_*`) in [BCF Collaboration](./bcf.md).
+### BIMcollab Documents relay (`/api/bimcollab`)
+
+| Variable | Default | Effect |
+|---|---|---|
+| `BIMCOLLAB_RELAY_ALLOWED_ORIGINS` | `APP_URL` and the origins of the registered BIMcollab redirect URIs | Comma-separated origins allowed to call the relay. |
+
+Both relay variables **replace** their defaults. For example, to allow a
+production viewer and a preview on the Dalux relay, set the following in
+the deployment's server environment.
+
+```ini
+DALUX_RELAY_ALLOWED_ORIGINS=https://viewer.example.com,https://preview.example.com
+```
+
+For HTTP 403 with `Origin not allowed`, compare the browser's `Origin` header
+with the list, including scheme and port. Omit paths and trailing slashes.
+Unset the override to restore the defaults. An empty string leaves the list
+empty.
+
+See the [buildagil package README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-buildagil/README.md) for `BUILDAGIL_*` and [BCF Collaboration](./bcf.md) for the BCF token relay.
 
 ## CLI and MCP server
 
@@ -80,22 +99,26 @@ The example scripts that `create-ifc-lite` writes for the `server` and `server-n
 
 ## Collaboration server
 
-These complete the table in [Collaboration Server](./collab-server.md#configuration).
+See [Collaboration Server](./collab-server.md#configuration) for the complete configuration, including signing and storage.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `PORT` | none | Listen port when `COLLAB_PORT` is not set. |
+| `PORT` | `1234` if both ports are unset | The relay uses `COLLAB_PORT` first, then `PORT`. |
 | `COLLAB_IDLE_UNLOAD_MS` | `300000` (5 min) | Unload a room after it has had no peers for this long. It reloads from disk on the next connect. `0` turns unloading off. |
 | `COLLAB_TRUST_PROXY` | off | `1` or `true` trusts `X-Forwarded-For` for the token-mint rate limit (only with `COLLAB_TOKEN_SECRET`). Set it only behind a reverse proxy you control. |
 | `COLLAB_BLOB_GC` | on | `0` or `false` turns off the sweep that deletes unreferenced geometry blobs. |
-| `COLLAB_BLOB_GC_INTERVAL_MS` | `21600000` (6 h) | Time between sweeps. |
+| `COLLAB_BLOB_GC_INTERVAL_MS` | `21600000` (6 h) | Time between sweeps in milliseconds, from `1` to `2147483647`. The first sweep runs at startup when enabled. |
 | `COLLAB_BLOB_GC_GRACE_MS` | `86400000` (24 h) | Minimum age before an unreferenced blob is deleted. At least `60000`. |
 | `COLLAB_LAYER_REGISTRY` | off | `1` or `true` turns on the layer registry. It stores its data in `COLLAB_DATA_DIR`. |
 | `COLLAB_REGISTRY_TOKEN` | unset | Dedicated operator bearer credential. An enabled registry returns `401` when this credential is unset. |
 | `COLLAB_REGISTRY_WEBHOOK_URL` | none | URL the layer registry notifies of changes. |
 | `COLLAB_REGISTRY_WEBHOOK_SECRET` | none | Secret for that webhook. Used only with `COLLAB_REGISTRY_WEBHOOK_URL`. |
 
-An invalid sweep interval or grace period stops the server at start-up.
+The relay validates both durations even with `COLLAB_BLOB_GC=0`. If it
+refuses to start with a `[blob-gc]` error, set the named variable in
+milliseconds or unset it to restore the default. For an enabled registry,
+`COLLAB_REGISTRY_TOKEN` must differ from `COLLAB_TOKEN_SECRET` or startup
+also fails.
 
 ## Cloud gateway
 
@@ -130,7 +153,8 @@ Each `0` switch turns off one fast path, and its cases go to the general path in
 |---|---|
 | `IFC_LITE_REQUIRE_FIXTURES` | `1` makes Rust tests fail when a catalogued fixture is missing instead of skipping. `0` or empty skips. Any other value fails. CI sets `1`. |
 | `IFC_LITE_ALLOW_MISSING_CONTEXT_WASM` | `1` lets the `tiles3d`, `site-context` and CLI tests that need the tiles3d context WASM skip when it was not built. Otherwise a missing file fails them. CI sets `1` only in the advisory package-test job, whose build has no `wasm-pack`. The revert oracle sets it for a test file it cannot run without the WASM. |
-| `IFC_LITE_REQUIRE_FRESH_WASM` | `1` makes the engine and tiles3d WASM builds fail when `wasm-pack` is missing, instead of keeping the files already on disk. The release build and CI's cached WASM build set it. |
+| `IFC_LITE_REQUIRE_FRESH_WASM` | `1` makes the engine and tiles3d WASM builds fail when `wasm-pack` is missing, instead of keeping the files already on disk. The release build, CI's cached WASM build, and `scripts/vercel-build.sh` on from-source deploys set it. |
+| `IFC_LITE_REQUIRE_WASM_RUNTIME` | `1` makes `@ifc-lite/wasm#build` and `@ifc-lite/tiles3d#build` fail when required runtime JS/WASM assets are missing (disallowing the `.d.ts`-only soft-skip while still allowing a complete prebuilt runtime on disk), and keys their Turbo cache entries separately from wasm-free `typecheck` runs. `scripts/vercel-build.sh` sets it for all Vercel viewer deploys (`apps/viewer` and `apps/viewer-embed`). |
 | `IFCLITE_TRIANGULATION_ALT` | Any value switches triangulation to the second ear-clipper. It has an effect only when the `ifc-lite-geometry` crate is built with the test-only `triangulation-alt` feature. |
 
 ## Covered in other guides

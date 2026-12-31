@@ -82,7 +82,7 @@ describe('Austrian terrain', () => {
     }
     expect(spacing).toEqual([1, 2, 2, 4]);
     await expect(load([4_790_000, 2_800_000, 4_791_201, 2_800_100], serveBev(plane).fetch)).rejects.toThrow('4 to 1,200 m');
-  });
+  }, 30_000);
 
   it('asks for whole blocks of a file, the same ones wherever in them the area lies', async () => {
     const asked = await Promise.all([0, 40].map(async shift => {

@@ -322,9 +322,24 @@ export function* iterateEffectiveEntities(
     }
   }
 
-  // A source record retyped INTO a requested bucket was absent from that
-  // bucket's parsed list. Only queued retypes need this second pass.
-  if (!sourceIds && wanted && retypes) {
+  // Also emit source records retyped into a requested class, in retype order.
+  if (!sourceIds && wanted && retypes?.size) {
+    // Resume bucket scans for initial retypes; fall back to includes for live entries added mid-walk.
+    const initial = new Set(retypes.keys());
+    const scans = new Map<readonly number[], { next: number; hits: Set<number> }>();
+    const inBucket = (ids: readonly number[], id: number): boolean => {
+      if (initial.size === 1 || !initial.has(id)) return ids.includes(id);
+      let scan = scans.get(ids);
+      if (!scan) {
+        scan = { next: 0, hits: new Set<number>() };
+        scans.set(ids, scan);
+      }
+      while (scan.next < ids.length && !scan.hits.has(id)) {
+        const candidate = ids[scan.next++];
+        if (initial.has(candidate)) scan.hits.add(candidate);
+      }
+      return scan.hits.has(id);
+    };
     for (const [expressId, mutation] of retypes) {
       if (expressId === 0 || isCreated(expressId) || overlay?.isDeleted(expressId)) continue;
       const type = mutation.newType.toUpperCase();
@@ -332,7 +347,9 @@ export function* iterateEffectiveEntities(
       // @raw-entity-enumeration-ok the canonical accessor checks source bucket membership before adding retypes
       const sourceType = (source.entityIndex.byId.get(expressId)
         ?? source.deferredEntityIndex?.get(expressId))?.type.toUpperCase();
-      if (!sourceType || wanted.has(sourceType) || !(byType.get(sourceType)?.includes(expressId))) continue;
+      if (!sourceType || wanted.has(sourceType)) continue;
+      const ids = byType.get(sourceType);
+      if (!ids || !inBucket(ids, expressId)) continue;
       yield { expressId, type, overlayCreated: false };
     }
   }

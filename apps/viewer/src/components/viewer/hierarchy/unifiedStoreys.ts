@@ -5,14 +5,15 @@
 import { IfcTypeEnum, isSpaceLikeSpatialType, isStoreyLikeSpatialType, type SpatialNode } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
+import { effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
 import { entityOwnership } from '@/utils/entity-ownership';
 import { createStoreyDisplayElevationResolver } from '@/lib/geo/storey-elevation';
 import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef';
-import { overlayViewFor, type TreeOverlay } from './treeOverlay.js';
+import { activeTreeView, overlayViewFor, type TreeOverlay } from './treeOverlay.js';
 import { effectiveSpatialProject, liveStoreyRows } from './effectiveStoreyNodes.js';
 import { mergeObjectCounts, summarizeObjects } from './objectCountSummary';
 import { elementRowType, makeShapeTest } from './elementSubtree';
-import { resolveTreeGlobalId } from './productTree';
+import { createTreeGlobalIdResolver } from './productTree';
 import { directSpatialElements, indexSpatialNodes } from './spatialElements';
 import { DEFAULT_HIERARCHY_SORT, type HierarchySortMode, type NodeType, type StoreyData, type UnifiedStorey } from './types';
 
@@ -100,18 +101,21 @@ export function buildUnifiedStoreys(
     if (!dataStore?.spatialHierarchy) continue;
 
     const hierarchy = dataStore.spatialHierarchy;
-    const view = overlayViewFor(overlay, modelId);
+    const view = activeTreeView(overlayViewFor(overlay, modelId));
     const project = effectiveSpatialProject(dataStore, view);
     const spatialNodes = project ? indexSpatialNodes(project) : new Map<number, SpatialNode>();
+    const membersOf = effectiveSpatialMembersReader(dataStore, view);
     const descendantSpaceCache = new Map<number, Set<number>>();
     const displayElevationOf = storeyDisplayElevationFor(modelId, dataStore, model, georefMutations);
+    const hasShape = makeShapeTest(dataStore, view, modelId, models, geometricIds, geometryReadyModelIds?.has(modelId));
+    const owns = entityOwnership(dataStore, view);
 
     for (const { storeyId, elements, name, elevation } of liveStoreyRows(dataStore, view, hierarchy, project, spatialNodes)) {
       const key = elevationKey(elevation);
       const storeyNode = spatialNodes.get(storeyId);
       const directElements = storeyNode
-        ? directSpatialElements(storeyNode, dataStore, 'IfcBuildingStorey', descendantSpaceCache, view)
-        : (elements as number[]).filter(entityOwnership(dataStore, view));
+        ? directSpatialElements(storeyNode, dataStore, 'IfcBuildingStorey', descendantSpaceCache, view, membersOf)
+        : (elements as number[]).filter(owns);
       const spacesNotCounted = storeyNode
         ? (storeyNode.children ?? []).filter((child) => isSpaceLikeSpatialType(child.type)).length
         : 0;
@@ -123,7 +127,7 @@ export function buildUnifiedStoreys(
         objects: summarizeObjects(
           directElements,
           (id) => elementRowType(dataStore, view, id),
-          makeShapeTest(dataStore, view, modelId, models, geometricIds, geometryReadyModelIds?.has(modelId)),
+          hasShape,
           spacesNotCounted,
         ),
       };
@@ -161,8 +165,9 @@ export function getUnifiedStoreyElements(
   const allElements = new Array<number>(totalLength);
   let idx = 0;
   for (const storey of unifiedStorey.storeys) {
-    for (const id of storey.elements) {
-      allElements[idx++] = resolveTreeGlobalId(storey.modelId, id, models);
+    const toGlobal = createTreeGlobalIdResolver(storey.modelId, models);
+    for (let i = 0; i < storey.elements.length; i++) {
+      allElements[idx++] = toGlobal(storey.elements[i]);
     }
   }
   return allElements;

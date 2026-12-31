@@ -8,11 +8,11 @@ import type { EvaluatorWorkerInbound, EvaluatorWorkerOutbound, WorkerInput, Work
 type EvaluateMessage = Extract<EvaluatorWorkerInbound, { type: 'evaluate' }>;
 type ParamFile = Pick<IfcxParamFile, 'evaluate' | 'free'>;
 
-function evaluateOnApi(file: ParamFile, { definitionDigest, path, nodesJson, profile }: WorkerInput): WorkerResult {
+export function evaluateOnApi(file: ParamFile, { definitionDigest, path, nodesJson, profile }: WorkerInput): WorkerResult {
   const result = file.evaluate(definitionDigest, path, nodesJson, [...profile]);
   if (result.status === 'ok') {
     const meshes = result.children.map(({ name, invisible, mesh }) => ({ name, invisible, ...mesh }));
-    return { status: 'ok', sourceHash: result.sourceHash, records: result.records, meshes };
+    return { status: 'ok', sourceHash: result.sourceHash, bakeProfileDigest: result.bakeProfileDigest, records: result.records, meshes };
   }
   if (result.status === 'pending') {
     // `#` is the whole definition, which says nothing.

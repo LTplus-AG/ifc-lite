@@ -17,9 +17,13 @@ use crate::math::mat4;
 use crate::program::mapping_budget::{LogicalBudget, SourceResult};
 use super::GeometryRouter;
 use crate::{Error, InstanceMeta, Mesh, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Matrix4;
 use std::sync::Arc;
+
+/// Items [`GeometryRouter::maps_only_booleans`] reads for one occurrence. It runs
+/// on cache hits too, which must stay cheap for a source with many items.
+const MAX_BOOLEAN_ITEMS: usize = 64;
 
 /// A mapped item's admitted source: a cached source-coords mesh, or the
 /// source's representation and items to walk. `transform` is the scaled
@@ -114,6 +118,36 @@ impl GeometryRouter {
         budget.materialize_items(representation.id, items_attr.as_list().unwrap_or(&[]))?;
         let items = decoder.resolve_ref_list(items_attr)?;
         Ok((source_id, MappedOccurrence::Source { representation, items, transform }))
+    }
+
+    /// Whether the mapped item `root` places nothing but booleans, through nested
+    /// maps. Read from the source and not from the walk, so a source served from
+    /// the cache gets the same answer. Every map counts once, so a cycle ends;
+    /// `false` past [`MAX_BOOLEAN_ITEMS`] items or for a source it cannot read,
+    /// whose mesh then stays as it is.
+    pub(crate) fn maps_only_booleans(root: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
+        let (mut maps, mut seen, mut has_boolean, mut reads) = (vec![root.clone()], Vec::new(), false, 0);
+        while let Some(item) = maps.pop() {
+            let Ok(source) = source::mapping_source(&item, decoder) else { return false };
+            if seen.contains(&source.id) {
+                continue;
+            }
+            seen.push(source.id);
+            let Ok(representation) = source::mapped_representation(&source, decoder) else { return false };
+            let items = source::items(&representation).and_then(|items| items.as_list()).unwrap_or(&[]);
+            if items.len() > MAX_BOOLEAN_ITEMS - reads {
+                return false;
+            }
+            reads += items.len();
+            for item in items {
+                match item.as_entity_ref().map(|id| decoder.decode_by_id(id)) {
+                    Some(Ok(item)) if item.ifc_type == IfcType::IfcMappedItem => maps.push(item),
+                    Some(Ok(item)) if crate::program::is_boolean(&item) => has_boolean = true,
+                    _ => return false,
+                }
+            }
+        }
+        has_boolean
     }
 
     /// Admit one styled mapped item: its `MappingSource`, the source's

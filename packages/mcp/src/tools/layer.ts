@@ -33,11 +33,8 @@ import type { Tool } from './types.js';
 import type { ToolContext } from '../context.js';
 import { okResult, fmtCount } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import {
-  createDraft,
-  getLayerWorkspace,
-  resolveBase,
-} from './layer-store.js';
+import { getLayerWorkspace } from './layer-store.js';
+import { openBasedDraft } from './layer-base.js';
 import { requireOwnedDraft } from './layer-access.js';
 import type { DraftLayer } from './layer-store.js';
 import {
@@ -106,14 +103,12 @@ function requireEntity(draft: DraftLayer, op: DraftOpInput, index: number): void
 
 const createDraftLayer: Tool = {
   name: 'create_draft_layer', title: 'Create draft layer', annotations: EDIT,
-  description:
-    'Open a draft layer (CRDT session) bound to a base ref or layer. All writes land in drafts; ' +
-    '`scope` is a list of capability scope-claims that bound what the draft may touch.',
+  description: 'Open a session draft. Scope claims limit what it can change.',
   scope: 'mutate',
   inputSchema: {
     type: 'object',
     properties: {
-      base: { type: 'string', description: 'Ref name (e.g. "main") or published layer id. Omit for a baseless draft.' },
+      base: { type: 'string', description: 'Ref, published layer id or loaded IFCX model id without unsaved edits. Omit for an empty draft.' },
       intent: { type: 'string', minLength: 1, description: 'Human-readable why — the layer log line.' },
       scope: {
         type: 'array',
@@ -124,7 +119,7 @@ const createDraftLayer: Tool = {
     required: ['intent'],
     additionalProperties: false,
   },
-  handler(input, ctx) {
+  async handler(input, ctx) {
     const ws = getLayerWorkspace(ctx.session?.id);
     const rawClaims = (input.scope as string[] | undefined) ?? [];
     const parsed = parseScopeClaims(rawClaims);
@@ -136,15 +131,13 @@ const createDraftLayer: Tool = {
         hint: 'Claims follow "scope.action[:target][@IfcType[&key=value]]".',
       });
     }
-    const { base, files } = resolveBase(ws, input.base as string | undefined);
-    const draft = createDraft(ws, {
-      base,
-      baseFiles: files,
+    const draft = await openBasedDraft(ws, ctx, input.base as string | undefined, {
       intent: input.intent as string,
       claims: parsed.value,
       rawClaims,
       owner: ctx.session?.principal,
     });
+    const { base } = draft;
     return okResult(
       `Draft ${draft.id} created${base ? ` on ${base.kind} ${base.id}` : ' (no base)'}; ${fmtCount(rawClaims.length, 'scope claim')}.`,
       { draft_id: draft.id, base, scope: rawClaims },

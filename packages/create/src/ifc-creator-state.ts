@@ -67,6 +67,11 @@ export class IfcCreatorState {
   private readonly projectParams: ProjectParams;
   private readonly fixedTimestampMs: number | null;
   private readonly guidSource: (() => string) | null;
+  private cachedGeometryCtx?: GeometryContext;
+  private cachedElementCtx?: ElementEmitterContext;
+  private cachedDefinitionCtx?: DefinitionContext;
+  private cachedSchedulingCtx?: SchedulingContext;
+  private cachedMaterialCtx?: MaterialContext;
 
   constructor(params: ProjectParams) {
     this.projectParams = params;
@@ -244,18 +249,18 @@ export class IfcCreatorState {
   }
 
   geometryContext(): GeometryContext {
-    return {
+    return (this.cachedGeometryCtx ??= {
       emit: this.emitEntity,
       dirZ: this.dirZ,
       subContextBody: this.subContextBody,
       subContextAxis: this.subContextAxis,
       ifc4Only: (v: string) => this.ifc4Only(v),
       ifc2x3Only: (v: string) => this.ifc2x3Only(v),
-    };
+    });
   }
 
   elementContext(): ElementEmitterContext {
-    return {
+    return (this.cachedElementCtx ??= {
       ...this.geometryContext(),
       schema: this.schema,
       ownerRef: this.ownerRef,
@@ -278,21 +283,21 @@ export class IfcCreatorState {
         ownerRef: this.ownerRef,
       }),
       pushEntity: (expressId, type, Name) => this.entities.push({ expressId, type, Name }),
-    };
+    });
   }
 
   definitionContext(): DefinitionContext {
-    return {
+    return (this.cachedDefinitionCtx ??= {
       schema: this.schema,
       emit: this.emitEntity,
       newGlobalId: () => this.newGlobalId(),
       ownerRef: this.ownerRef,
       ifc4Only: (v: string) => this.ifc4Only(v),
-    };
+    });
   }
 
   schedulingContext(): SchedulingContext {
-    return {
+    return (this.cachedSchedulingCtx ??= {
       schema: this.schema,
       ownerRef: this.ownerRef,
       allocId: () => this.nextId++,
@@ -300,16 +305,16 @@ export class IfcCreatorState {
       emit: this.emitEntity,
       newGlobalId: () => this.newGlobalId(),
       ifc4Only: (v: string) => this.ifc4Only(v),
-    };
+    });
   }
 
   materialContext(): MaterialContext {
-    return {
+    return (this.cachedMaterialCtx ??= {
       emit: this.emitEntity,
       ifc4Only: (v: string) => this.ifc4Only(v),
       materialCache: this.materialCache,
       elementMaterials: this.elementMaterials,
-    };
+    });
   }
 
   finalizeToIfc(): CreateResult {

@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync, gunzipSync } from 'node:zlib';
 import { encodeContextSnapshotGlb, type ContextSnapshot } from '@ifc-lite/site-context';
 import { IfcAPI, initSync } from '@ifc-lite/wasm';
+import { assertIssuesTranslated } from '@/test/translated-issues';
 import { decodeRegionalArea } from './regionalAreaDecode';
 import { REGIONAL_AREA_PROVIDERS, type RegionalAreaProvider, type RegionalAreaRequest } from './regionalContextClient';
 
@@ -77,6 +78,7 @@ test('IGN buildings load at their Lambert-93 positions, and say which ones have 
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['ign-buildings-missing-height', 4]]);
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 0, 'this source needs no WASM decoder');
   await assertEncodes(snapshot);
 });
@@ -110,6 +112,7 @@ test('IGN ground leaves out the cells next to a missing sample', async t => {
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['ign-terrain-nodata', 1]]);
+  assertIssuesTranslated(layer.issues);
   await assertEncodes(snapshot);
 });
 
@@ -160,6 +163,7 @@ test('Berlin ground outside the city raster is a gap, not a height of zero', { s
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.ok(layer.issues.some(issue => issue.code === 'native-terrain-gap' && /1 missing samples/.test(issue.message)));
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 1);
   await assertEncodes(snapshot);
 });
@@ -228,6 +232,7 @@ test('a Berlin tile the decoder cannot read is reported, and the decoder handle 
   assert.equal(layer.coverage.status, 'partial');
   assert.match(layer.coverage.reasons.join(' '), /unreadable tile/);
   assert.ok(layer.issues.some(issue => issue.code === 'berlin-lod2-gap' && /unreadable tile/.test(issue.message)));
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 1);
 });
 
@@ -308,6 +313,7 @@ test('Helsinki samples without a height leave a gap in the ground', { skip }, as
   assert.equal(layer.complete, false);
   assert.equal(layer.coverage.status, 'partial');
   assert.ok(layer.issues.some(issue => issue.code === 'native-terrain-gap' && issue.message === 'WCS returned missing terrain samples.'));
+  assertIssuesTranslated(layer.issues);
   assert.equal(freed.callCount(), 1);
   await assertEncodes(snapshot);
 });
@@ -456,6 +462,8 @@ const UNREACHABLE: Record<RegionalAreaProvider, Array<Omit<RegionalAreaRequest, 
   'england-cog': [{ layer: 'terrain', bounds: [530_900, 179_900, 531_100, 180_100], says: /503/ }],
   'pdok-ahn': [{ layer: 'terrain', bounds: DELFT, says: /The Dutch terrain \(AHN\) was not loaded: PDOK answered with HTTP 503/ }],
   'bev-als': BEV_DOWN, 'bev-als-trieste': BEV_DOWN, 'bev-als-vienna': BEV_DOWN,
+  'vienna-blocks': [{ layer: 'buildings', bounds: [1700, 340_700, 1800, 340_800], says: /Vienna's block model is not available/ }],
+  'vienna-blocks-trieste': [{ layer: 'buildings', bounds: [1700, 340_700, 1800, 340_800], says: /Vienna's block model is not available/ }],
   helsinki: [{ layer: 'terrain', bounds: HELSINKI, says: /Helsinki elevation unavailable: source-unavailable/ }],
 };
 
@@ -478,3 +486,29 @@ for (const provider of REGIONAL_AREA_PROVIDERS) {
     });
   }
 }
+
+const VIENNA_CITY: Bounds = [1700, 340_700, 1800, 340_800];
+const viennaBlock = {
+  type: 'FeatureCollection', numberMatched: 1, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::31256' } },
+  features: [{
+    type: 'Feature', properties: { FMZK_ID: 1, BW_GEB_ID: 2, O_KOTE: 28, U_KOTE: null, T_KOTE: 20, HOEHE_DGM: 20.2 },
+    geometry: { type: 'Polygon', coordinates: [[[1740, 340_740], [1750, 340_740], [1750, 340_748], [1740, 340_748], [1740, 340_740]]] },
+  }],
+};
+
+test('Vienna blocks come directly from data.wien.gv.at in Wiener Null and Trieste heights', { skip }, async t => {
+  for (const [provider, verticalCrs, baseZ, expectedCodes] of [
+    ['vienna-blocks', 'EPSG:8881', 20, ['vienna-blocks']],
+    ['vienna-blocks-trieste', 'EPSG:5778', 176.68, ['vienna-blocks', 'vienna-heights-converted']],
+  ] as const) {
+    const { requested, freed } = serve(t, () => new Response(JSON.stringify(viennaBlock), { headers: { 'content-type': 'application/json' } }));
+    const snapshot = await decodeRegionalArea({ provider, layer: 'buildings', bounds: VIENNA_CITY });
+    assert.equal(requested.length, 1);
+    assert.match(String(requested[0]), /^https:\/\/data\.wien\.gv\.at\/daten\/geo\?/);
+    assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:31256', verticalCrs]);
+    assert.equal(snapshot.layers[0].features.length, 1);
+    assert.ok(Math.abs(snapshot.layers[0].features[0].origin[2] - baseZ) < 1e-6);
+    assert.deepEqual(snapshot.layers[0].issues.map(issue => issue.code), expectedCodes);
+    assert.equal(freed.callCount(), 0);
+  }
+});

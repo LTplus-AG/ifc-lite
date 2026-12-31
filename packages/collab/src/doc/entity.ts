@@ -9,6 +9,7 @@
  * Callers are expected to wrap multi-step edits in `ydoc.transact()`.
  */
 
+import { effectiveProperty } from './entity-structured.js';
 import type * as Y from 'yjs';
 import {
   ENTITY_KEY,
@@ -107,7 +108,7 @@ export function entityToJSON(entity: Y.Map<unknown>): {
       if (pset.size === 0) continue;
       const props: Record<string, PropertyValue> = Object.create(null);
       for (const [propName, val] of pset.entries()) {
-        props[propName] = val;
+        props[propName] = effectiveProperty(meta, psetName, propName, val);
       }
       psetsJson[psetName] = props;
     }

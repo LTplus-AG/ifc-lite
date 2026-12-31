@@ -80,7 +80,6 @@
 # doc prose - this file had no inline test module to move out, and the new tests
 # went straight to classify_tests.rs (ratchet-exempt) rather than offsetting the
 # growth. The AABB helper went to broadphase.rs next to `tri_aabb`; 633 -> 720.
-     720 rust/geometry/src/kernel/arrangement/classify.rs
 # -39: implicit-point materialisation moved to kernel/fixed_materialize.rs (#8156).
 # fixed.rs row removed: repeated fixed-width ops collapsed into generic fixed_ops.rs (527 -> 300 <= 400).
 # NEW (#1655): register-resident FixedInt<K> newtype backing the exact predicate cascade; large because it is a drop-in for bnum's I512 and must carry the full num_traits + std::ops trait surface (16 impls) the fixed_impl! macro binds. Its differential fuzz is split into the sibling tests.rs, kept under budget.

@@ -9,16 +9,19 @@
  * with the existing ifc-lite pipeline.
  */
 
-import type { IfcxFile } from './types.js';
 import type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type {
   EvaluationFile, EvaluationMesh, EvaluationRequest, EvaluationResult, Evaluator, ParamDiagnostic,
 } from './param/evaluator.js';
+export type {
+  ParametricEvaluation, ParametricOccurrence, ParametricPin, ParametricScene, ParametricType,
+} from './param/parametric-scene.js';
 import { composeIfcx } from './composition.js';
 import { finalizeIfcx, finalizeFederatedResult } from './finalize.js';
-import { safeUtf8Decode } from '@ifc-lite/data';
-import { parseIfcxJson } from './integer-json.js';
+import { parseIfcxSource, readIfcxOverlay, readIfcxStack } from './read-file.js';
+export { readIfcxStack, type IfcxSource } from './read-file.js';
+export { IfcxIntakeError, type IntakeCode } from './intake.js';
 
 // Federated composition imports
 import { LayerStack, createLayerStack } from './layer-stack.js';
@@ -35,11 +38,20 @@ export { detectFormat } from './detect-format.js';
 export { guessQuantityType } from './quantity-type-guess.js';
 export * from './types.js';
 export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
+export { embeddedDocuments } from './param/embedded-definitions.js';
+export { applyParamDraftOps, ParamDraftError } from './param/writer/draft-ops.js';
+export type { ParamDraftContent, ParamDraftOp, ParamDraftResult, ParamInputs, ParamPoint } from './param/writer/draft-ops.js';
+export { viewParamDraft, type ParamDraftObject, type ParamDraftStorey, type ParamDraftView } from './param/writer/draft-view.js';
+export type { ParamFailure, ParamValues, ParamWriterHost, ValuesRequest as ParamValuesRequest } from './param/writer/bake-occurrence.js';
+export type { MissingMaterial } from './param/missing-materials.js';
+export { bakeProfileDigest } from './param/bake-profile.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
 export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-constants.js';
 export { parseUserKey } from './user-key.js';
 export { IDENTITY_NAMESPACE } from './param/generated-use.js';
-export { readExportScene } from './param/export-scene.js';
+export { readEvaluatedExportScene, readExportScene } from './param/export-scene.js';
+export { ifcxParamEvaluator } from './param/definition-evaluator.js';
+export type { DefinitionEvaluator, DefinitionRequest, DefinitionResult, EvaluatedInstance, IfcxParamModule } from './param/definition-evaluator.js';
 export { parseBakedName } from './param/export-meshes.js';
 export type * from './param/export-scene-types.js';
 export type { Matrix } from './param/matrix.js';
@@ -141,22 +153,9 @@ export async function parseIfcx(
 ): Promise<IfcxParseResult> {
   const startTime = performance.now();
 
-  // Phase 1: Parse JSON. SAB-safe in case the upload entry path streamed
-  // the file directly into a SharedArrayBuffer.
+  // Phase 1: check and parse the JSON
   options.onProgress?.({ phase: 'parse', percent: 0 });
-  const text = safeUtf8Decode(new Uint8Array(buffer));
-  let file: IfcxFile;
-
-  try {
-    file = parseIfcxJson(text) as IfcxFile;
-  } catch (e) {
-    throw new Error(`Invalid IFCX file: JSON parse error - ${e}`);
-  }
-
-  // Validate header
-  if (!file.header?.ifcxVersion?.toLowerCase().includes('ifcx')) {
-    throw new Error('Invalid IFCX file: missing or invalid header.ifcxVersion');
-  }
+  const [file] = readIfcxStack([{ content: new Uint8Array(buffer), label: 'IFCX file' }], parseIfcxSource);
 
   options.onProgress?.({ phase: 'parse', percent: 100 });
 
@@ -165,7 +164,11 @@ export async function parseIfcx(
   const composed = composeIfcx(file);
   options.onProgress?.({ phase: 'compose', percent: 100 });
 
-  return finalizeIfcx(composed, buffer.byteLength, startTime, options);
+  const pending = finalizeIfcx(composed, buffer.byteLength, startTime, options);
+  if (!options.retainDraftSource) return pending;
+  const result = await pending;
+  if (result.parametric) result.draftSource = file;
+  return result;
 }
 
 // ============================================================================
@@ -251,27 +254,17 @@ export async function parseFederatedIfcx(
     throw new Error('At least one IFCX file is required');
   }
 
-  const inputs = files.map(({ buffer, name }) => ({ buffer, name }));
+  const sources = files.map(({ buffer, name }) => ({
+    content: new Uint8Array(buffer), label: `IFCX file "${name}"`, buffer, name,
+  }));
   options.onProgress?.({ phase: 'parse', percent: 0 });
 
   // Phase 1: Parse all files and build layer stack
   const layerStack = createLayerStack();
-  for (let i = 0; i < inputs.length; i++) {
-    const { buffer, name } = inputs[i];
+  readIfcxStack(sources, (source, i) => {
+    const { buffer, name } = source;
 
-    const text = safeUtf8Decode(new Uint8Array(buffer));
-    let file: IfcxFile;
-
-    try {
-      file = parseIfcxJson(text) as IfcxFile;
-    } catch (e) {
-      throw new Error(`Invalid IFCX file "${name}": JSON parse error - ${e}`);
-    }
-
-    // Validate header
-    if (!file.header?.ifcxVersion?.toLowerCase().includes('ifcx')) {
-      throw new Error(`Invalid IFCX file "${name}": missing or invalid header.ifcxVersion`);
-    }
+    const file = parseIfcxSource(source);
 
     // Add as layer (first file is weakest, last is strongest)
     // We add at position 0 so later files become strongest
@@ -283,9 +276,10 @@ export async function parseFederatedIfcx(
 
     options.onProgress?.({
       phase: 'parse',
-      percent: Math.round(((i + 1) / inputs.length) * 100),
+      percent: Math.round(((i + 1) / sources.length) * 100),
     });
-  }
+    return file;
+  });
 
   return composeAndFinalize(layerStack, startTime, options);
 }
@@ -313,23 +307,12 @@ export async function addIfcxOverlay(
   overlayName: string,
   options: FederatedParseOptions = {}
 ): Promise<FederatedIfcxParseResult> {
-  // Parse overlay file (SAB-safe).
-  const text = safeUtf8Decode(new Uint8Array(overlayBuffer));
-  let file: IfcxFile;
-
-  try {
-    file = parseIfcxJson(text) as IfcxFile;
-  } catch (e) {
-    throw new Error(`Invalid IFCX overlay "${overlayName}": JSON parse error - ${e}`);
-  }
-
-  // Validate header
-  if (!file.header?.ifcxVersion?.toLowerCase().includes('ifcx')) {
-    throw new Error(`Invalid IFCX overlay "${overlayName}": missing or invalid header.ifcxVersion`);
-  }
+  const layerStack = baseResult.layerStack;
+  const file = readIfcxOverlay(layerStack, {
+    content: new Uint8Array(overlayBuffer), label: `IFCX overlay "${overlayName}"`,
+  });
 
   // Add to layer stack (at top = strongest)
-  const layerStack = baseResult.layerStack;
   const addedLayerId = layerStack.addLayer(file, overlayBuffer, overlayName, {
     type: 'file',
     filename: overlayName,

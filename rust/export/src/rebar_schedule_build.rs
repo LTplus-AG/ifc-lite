@@ -43,7 +43,7 @@ fn length_scale(project_units: &ProjectUnits, diagnostics: &mut Vec<String>) -> 
         ));
     } else if let Some(factor) = project_units.length_unit().unusable_factor {
         diagnostics.push(format!(
-            "project length unit unresolved: ConversionFactor #{factor} is not a positive finite number; bar lengths are not in metres"
+            "project length unit unresolved: ConversionFactor #{factor} gives no usable size in metres; bar lengths are not in metres"
         ));
     }
     project_units.length_unit_scale()

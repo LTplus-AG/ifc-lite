@@ -105,6 +105,8 @@ pub(crate) struct Budget<'a> {
     pub indices: usize,
     /// Problems that a reader counted instead of listing them.
     pub unlisted: usize,
+    /// Notes that a reader recorded among the diagnostics. They are no problems.
+    pub noted: usize,
     metadata_bytes: usize,
     source_vertices: usize,
 }
@@ -117,6 +119,7 @@ impl<'a> Budget<'a> {
             vertices: 0,
             indices: 0,
             unlisted: 0,
+            noted: 0,
             metadata_bytes: 0,
             source_vertices: 0,
         }

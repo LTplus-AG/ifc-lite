@@ -7,6 +7,7 @@
 
 use std::cell::Cell;
 
+use super::curve_refine::{lower_bound, upper_bound};
 use crate::math::tol;
 use crate::Point3;
 
@@ -38,6 +39,18 @@ pub(super) fn with_knot_breaks(
     corner: impl Fn(usize, usize) -> bool,
     bends: impl Fn(f64, f64, f64) -> bool,
 ) -> (Vec<f64>, bool) {
+    with_knot_breaks_impl(grid, knots, degree, cap, &corner, &bends)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn with_knot_breaks_impl(
+    grid: &[f64],
+    knots: &[f64],
+    degree: usize,
+    cap: usize,
+    corner: &dyn Fn(usize, usize) -> bool,
+    bends: &dyn Fn(f64, f64, f64) -> bool,
+) -> (Vec<f64>, bool) {
     let (lo, hi) = (grid[0], grid[grid.len() - 1]);
     // An overflowing knot range (a NaN or infinite grid end) has no order
     // to break the grid in.
@@ -47,38 +60,45 @@ pub(super) fn with_knot_breaks(
     let distinct = distinct_knots(knots);
     // A rejected bend costs a full curve evaluation too. Check the budget
     // before probing so long straight runs cannot make this scan quadratic.
-    let ends = distinct.iter().scan(0, |end, &(_, count)| {
-        *end += count;
-        Some(*end)
-    });
-    let candidates = distinct.iter().zip(ends).filter_map(|(&(t, count), end)| {
-        let (a, b) = chord(t, grid).filter(|_| count >= degree && corner(end - 1, count))?;
-        Some((t, a, b))
-    });
-    if candidates.clone().nth(cap).is_some() {
-        return (grid.to_vec(), true);
-    }
     let mut corners = Vec::new();
-    for (knot, a, b) in candidates {
-        if bends(knot, a, b) {
-            corners.push(knot);
-            if corners.len() >= cap {
-                return (grid.to_vec(), true);
+    let mut probe = false;
+    loop {
+        let (mut seen, mut end) = (0usize, 0usize);
+        for &(t, count) in &distinct {
+            end += count;
+            if count < degree { continue; }
+            let Some((a, b)) = chord(t, grid) else { continue };
+            if !corner(end - 1, count) { continue; }
+            if !probe {
+                seen += 1;
+                if seen > cap { return (grid.to_vec(), true); }
+            } else if bends(t, a, b) {
+                corners.push(t);
+                if corners.len() >= cap { return (grid.to_vec(), true); }
             }
         }
+        if probe || seen == 0 { break; }
+        probe = true;
     }
-    let (mut breaks, spans_capped) = skipped_span_ends(&distinct, grid, cap, &bends);
+    let (mut breaks, spans_capped) = skipped_span_ends(&distinct, grid, cap, bends);
     breaks.extend_from_slice(&corners);
     if breaks.is_empty() {
         return (grid.to_vec(), spans_capped);
     }
-    if let Some(settled) = settle(grid, breaks, &distinct, cap, &bends) {
+    if let Some(settled) = settle(grid, breaks, &distinct, cap, bends) {
         return (settled, spans_capped);
     }
     // Over the cap: the corners, which a chord cuts worst, plus the ends
     // of any span a corner empties.
-    let fallback = settle(grid, corners, &distinct, cap, &bends).unwrap_or_else(|| grid.to_vec());
+    let fallback = settle(grid, corners, &distinct, cap, bends).unwrap_or_else(|| grid.to_vec());
     (fallback, true)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn push_if_bends(t: f64, prefix_len: usize, merged: &mut Vec<f64>, bends: &dyn Fn(f64, f64, f64) -> bool) {
+    if chord(t, &merged[..prefix_len]).is_some_and(|(a, b)| bends(t, a, b)) {
+        merged.push(t);
+    }
 }
 
 /// `grid` with `breaks` joined ([`take_grid_slots`]), plus the bending ends
@@ -91,7 +111,7 @@ fn settle(
     breaks: Vec<f64>,
     distinct: &[(f64, usize)],
     cap: usize,
-    bends: &impl Fn(f64, f64, f64) -> bool,
+    bends: &dyn Fn(f64, f64, f64) -> bool,
 ) -> Option<Vec<f64>> {
     let mut merged = take_grid_slots(grid, breaks, cap)?;
     let (lo, hi) = (grid[0], grid[grid.len() - 1]);
@@ -101,21 +121,15 @@ fn settle(
     // that the robbed span's ends and midpoint miss. Only displaced slots
     // trigger an evaluation.
     for &t in grid {
-        if let Some((a, b)) = chord(t, &merged[..original_len]) {
-            if bends(t, a, b) {
-                merged.push(t);
-            }
-        }
+        push_if_bends(t, original_len, &mut merged, bends);
     }
     for pair in distinct.windows(2) {
         let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
         if holds(grid, a, b) && !holds(&merged[..original_len], a, b) {
             // Test against the same sorted prefix throughout this pass.
-            for t in [a, b, f64::midpoint(a, b)] {
-                if chord(t, &merged[..original_len]).is_some_and(|(a, b)| bends(t, a, b)) {
-                    merged.push(t);
-                }
-            }
+            push_if_bends(a, original_len, &mut merged, bends);
+            push_if_bends(b, original_len, &mut merged, bends);
+            push_if_bends(f64::midpoint(a, b), original_len, &mut merged, bends);
         }
     }
 
@@ -134,18 +148,20 @@ fn order(points: &mut Vec<f64>) {
 /// need no probe.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn chord(t: f64, samples: &[f64]) -> Option<(f64, f64)> {
-    let i = samples.partition_point(|&s| s < t);
+    let i = lower_bound(samples, t);
     (0 < i && i < samples.len() && samples[i] != t).then(|| (samples[i - 1], samples[i]))
 }
 
 /// Whether increasing `samples` hold a parameter strictly between `a` and `b`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn holds(samples: &[f64], a: f64, b: f64) -> bool {
-    samples.get(samples.partition_point(|&t| t <= a)).is_some_and(|&t| t < b)
+    samples.get(upper_bound(samples, a)).is_some_and(|&t| t < b)
 }
 
 /// `grid` with `breaks` (strictly inside it) joined, increasing: each takes
 /// the place of its nearest interior grid parameter while that one is still
 /// the grid's, else joins beside it. `None` past `cap` spans.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn take_grid_slots(grid: &[f64], mut breaks: Vec<f64>, cap: usize) -> Option<Vec<f64>> {
     order(&mut breaks);
     // Every break is a sample besides both ends.
@@ -159,7 +175,7 @@ fn take_grid_slots(grid: &[f64], mut breaks: Vec<f64>, cap: usize) -> Option<Vec
     let mut taken = 0;
     for knot in breaks {
         // An end is no slot: a break nearer to one than to its neighbour joins.
-        let after = grid.partition_point(|&t| t < knot);
+        let after = lower_bound(grid, knot);
         let (left, right) = (knot - grid[after - 1], grid[after] - knot);
         let near = if right < left || (right == left && after <= last) { after } else { after - 1 };
         if (1..=last).contains(&near) && near != taken {
@@ -196,6 +212,7 @@ pub(super) fn bend_test(
 }
 
 /// Distance from `p` to the segment `a`-`b`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
     let ab = b - a;
     let len_sq = ab.norm_squared();
@@ -207,6 +224,7 @@ pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) 
 /// repeats a knot, matching the evaluator's `denominator == 0.0` rule (#14262):
 /// any positive knot difference is an evaluable span checked independently of
 /// knot scale.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn distinct_knots(knots: &[f64]) -> Vec<(f64, usize)> {
     let mut distinct: Vec<(f64, usize)> = Vec::new();
     for &knot in knots {
@@ -221,6 +239,7 @@ fn distinct_knots(knots: &[f64]) -> Vec<(f64, usize)> {
 /// Whether the curve's control polygon turns at its point `i`, by more than
 /// authoring noise. At a knot of multiplicity `degree` the curve passes
 /// through a control point along both its legs, whatever the weights.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn turns_at(points: &[Point3<f64>], i: usize) -> bool {
     /// A hundredth of a circle edge's segment.
     const NOISE: f64 = 0.01 * tol::EDGE_SEGMENT_ANGLE;
@@ -234,6 +253,17 @@ pub(super) fn turns_at(points: &[Point3<f64>], i: usize) -> bool {
     !(along > 0.0 && leg.cross(&next).norm() <= NOISE * along)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn skipped_span(k0: f64, k1: f64, lo: f64, hi: f64, long: f64, samples: &[f64]) -> Option<(f64, f64, f64, f64)> {
+    let (a, b) = (k0.max(lo), k1.min(hi));
+    if b <= a || k1 - k0 >= long {
+        return None;
+    }
+    let i = upper_bound(samples, a);
+    let (before, after) = (samples[i - 1], samples[i]);
+    (after >= b && (before, after) != (a, b)).then_some((a, b, before, after))
+}
+
 /// Both ends, strictly inside the sampled span, of every knot span that is
 /// shorter than a quarter of a grid step, holds no parameter of `samples`
 /// (increasing, both span ends) and is not bounded by two of them, kept where
@@ -244,45 +274,39 @@ pub(super) fn turns_at(points: &[Point3<f64>], i: usize) -> bool {
 /// is no detail to break the grid for. Each test costs curve evaluations, so
 /// more than `cap` such spans give none: the grid stands there, as past
 /// the cap.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn skipped_span_ends(
     distinct: &[(f64, usize)],
     samples: &[f64],
     cap: usize,
-    bends: &impl Fn(f64, f64, f64) -> bool,
+    bends: &dyn Fn(f64, f64, f64) -> bool,
 ) -> (Vec<f64>, bool) {
     let (lo, hi) = (samples[0], samples[samples.len() - 1]);
     let long = (hi - lo) / (samples.len() - 1) as f64 / 4.0;
-    // Check the budget before evaluating the curve. Keep only a cursor
-    // into the knots instead of allocating four parameters per skipped span.
-    let spans = distinct.windows(2).filter_map(|pair| {
-        let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
-        if b <= a || pair[1].0 - pair[0].0 >= long {
-            return None;
-        }
-        let i = samples.partition_point(|&t| t <= a);
-        let (before, after) = (samples[i - 1], samples[i]);
-        (after >= b && (before, after) != (a, b)).then_some((a, b, before, after))
-    });
-    if spans.clone().nth(cap).is_some() {
-        return (Vec::new(), true);
-    }
+    // Check the budget before evaluating the curve without duplicating the loop.
     let mut ends = Vec::new();
-    for (a, b, before, after) in spans {
-        let mid = f64::midpoint(a, b);
-        let bent_mid = bends(mid, before, after);
-        if bent_mid || bends(a, before, after) || bends(b, before, after) {
-            // The emitted chord now joins a and b. A dip on the old grid
-            // chord can lie far from this one and get no refinement budget.
-            if a > lo {
-                ends.push(a);
-            }
-            if mid > a && mid < b && (bent_mid || bends(mid, a, b)) {
-                ends.push(mid);
-            }
-            if b < hi {
-                ends.push(b);
+    let mut probe = false;
+    loop {
+        let mut seen = 0usize;
+        for pair in distinct.windows(2) {
+            let Some((a, b, before, after)) = skipped_span(pair[0].0, pair[1].0, lo, hi, long, samples) else { continue };
+            if !probe {
+                seen += 1;
+                if seen > cap { return (Vec::new(), true); }
+            } else {
+                let mid = f64::midpoint(a, b);
+                let bent_mid = bends(mid, before, after);
+                if bent_mid || bends(a, before, after) || bends(b, before, after) {
+                    // The emitted chord now joins a and b. A dip on the old grid
+                    // chord can lie far from this one and get no refinement budget.
+                    if a > lo { ends.push(a); }
+                    if mid > a && mid < b && (bent_mid || bends(mid, a, b)) { ends.push(mid); }
+                    if b < hi { ends.push(b); }
+                }
             }
         }
+        if probe || seen == 0 { break; }
+        probe = true;
     }
     (ends, false)
 }
@@ -296,6 +320,7 @@ fn skipped_span_ends(
 /// overruns `cap`, the deepest span, shortest first, gives up a level.
 /// `breaks` holds at most `cap + 1` values ([`with_knot_breaks`]), so the
 /// cap is always reachable.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn span_depths(breaks: &[f64], cap: usize, seeds: usize, knotted: bool) -> Vec<u32> {
     let spans = breaks.len() - 1;
     if !knotted {

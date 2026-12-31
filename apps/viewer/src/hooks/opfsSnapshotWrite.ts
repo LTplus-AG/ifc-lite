@@ -226,6 +226,7 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
         storedMask: compressed.storedMask,
         blockSize: compressed.blockSize,
         totalLength: compressed.totalLength,
+        refBloom: compressed.refBloom,
         contentKey: contentKey ?? `${file.size.toString(16)}-${sampledFingerprint}`,
       };
     }

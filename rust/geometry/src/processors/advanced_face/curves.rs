@@ -10,11 +10,11 @@ use crate::{scale_segments, Point3, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use std::cell::Cell;
 
-use super::bspline::evaluate_bspline_curve;
+use super::bspline::evaluate_parsed_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::bspline_parse::{expand_knots, numbers, point_row};
-use super::curve_breaks::{bend_test, chord_distance, span_depths, turns_at, with_knot_breaks};
-use super::curve_refine::refine_span;
+use super::curve_breaks::{bend_test, span_depths, turns_at, with_knot_breaks};
+use super::curve_refine::{refine_span, ChordRule};
 
 pub(super) fn finite_point(p: &Point3<f64>) -> bool {
     p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
@@ -41,6 +41,7 @@ pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut Entity
 /// An entry of the matched layout that is not a finite number refuses the
 /// curve (#7687): it used to be dropped, shifting every later knot. So does
 /// a knot range whose length overflows f64, which no sampler can step over.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64>, Vec<f64>)>, Refused> {
     use slot::IfcBSplineCurveWithKnots as Spline;
     for shift in 0..=1 {
@@ -68,19 +69,11 @@ pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64
 /// one finite weight > 0 per control point, the rule the rational surface
 /// path applies (#7687). A missing, short, non-numeric or non-positive entry
 /// refuses the curve (#7750): sampling it unweighted drew a different curve.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn parse_curve_weights(curve: &DecodedEntity, control_points: usize) -> Result<Vec<f64>, Refused> {
-    let weights = curve
-        .list_at(slot::IfcRationalBSplineCurveWithKnots::WEIGHTS_DATA)
-        .ok_or(Refused)?
-        .iter()
-        .map(|v| v.as_float().filter(|w| w.is_finite() && *w > 0.0))
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Refused)?;
-    if weights.len() == control_points {
-        Ok(weights)
-    } else {
-        Err(Refused)
-    }
+    let row = curve.list_at(slot::IfcRationalBSplineCurveWithKnots::WEIGHTS_DATA).ok_or(Refused)?;
+    let weights = numbers(row, |v| v.as_float().filter(|w| w.is_finite() && *w > 0.0)).ok_or(Refused)?;
+    if weights.len() == control_points { Ok(weights) } else { Err(Refused) }
 }
 
 /// Read a parameter trim from an `IfcTrimmedCurve.Trim1/Trim2` SELECT list:
@@ -147,6 +140,10 @@ pub(super) struct BSplineCurve {
     pub(super) control_points: Vec<Point3<f64>>,
     pub(super) weights: Option<Vec<f64>>,
     pub(super) knots: Vec<f64>,
+    /// Validated once so each probe can search the knot vector directly.
+    pub(super) ordered_polynomial: bool,
+    /// Whether every authored knot multiplicity was strictly positive.
+    pub(super) positive_multiplicities: bool,
     /// Set once [`Self::at`] gave a point that is not finite. The sampler
     /// skips a NaN, so its points alone do not show it.
     overflowed: Cell<bool>,
@@ -163,8 +160,8 @@ impl BSplineCurve {
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn at(&self, t: f64) -> Point3<f64> {
-        let point = evaluate_bspline_curve(t, self.degree, &self.control_points, self.weights.as_deref(), &self.knots);
-        if !point.coords.iter().all(|c| c.is_finite()) {
+        let point = evaluate_parsed_curve(t, self);
+        if !finite_point(&point) {
             self.overflowed.set(true);
         }
         point
@@ -185,6 +182,7 @@ impl BSplineCurve {
 /// control points, or an unusable knot vector. `Err(Refused)` is a control
 /// point that does not resolve; it was skipped, shifting every later point
 /// against the knots.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn parse_bspline_curve(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,
@@ -194,11 +192,8 @@ pub(super) fn parse_bspline_curve(
         .attr(slot::IfcBSplineCurve::DEGREE)
         .and_then(|a| a.as_float())
         .unwrap_or(3.0) as usize;
-    // Same bound as the surface path (#4901): `evaluate_bspline_curve`'s table
-    // build is safe at any degree (internally clamped too), but a huge
-    // file-supplied degree is never legitimate, so reject it the same way
-    // every other malformed-curve guard here does, rather than spend the
-    // (still-bounded, but pointless) table-build cost.
+    // The local basis buffer has space for exactly this degree plus one
+    // (#4901). Reject oversized degrees before decoding any control points.
     if degree > MAX_BSPLINE_DEGREE {
         super::bspline_budget::note_curve_capped();
         return Ok(None);
@@ -240,6 +235,10 @@ pub(super) fn parse_bspline_curve(
         return Ok(None);
     }
     Ok(Some(BSplineCurve {
+        ordered_polynomial: weights.is_none()
+            && knots.len() == control_points.len() + degree + 1
+            && knots.is_sorted(),
+        positive_multiplicities: mults.iter().all(|&count| count > 0),
         degree,
         control_points,
         weights,
@@ -301,6 +300,7 @@ pub(super) fn sample_bspline_curve_polyline(
 }
 
 /// A decoded curve sampled over its whole domain, both endpoints included.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn sample_whole(
     parsed: &BSplineCurve,
     decoder: &mut EntityDecoder,
@@ -321,6 +321,7 @@ pub(super) fn sample_whole(
 ///
 /// Sample in curve order and reverse only the interior when walking
 /// backwards, so adjacent faces share bit-identical edge points.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn sample_between(
     parsed: &BSplineCurve,
     start: &Point3<f64>,
@@ -348,16 +349,15 @@ fn sample_between(
     // Reconstructing the last parameter from the range can lose t_hi to cancellation.
     let mut grid = Vec::with_capacity(seeds + 1);
     grid.push(t_lo);
-    grid.extend((1..seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64)));
+    for i in 1..seeds {
+        grid.push(t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64));
+    }
     grid.push(t_hi);
     let refine = tolerance.is_finite() && tolerance > 0.0;
     // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
     let turn_ratio = (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0;
-    let off_chord = |p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>| {
-        let sagitta = chord_distance(p, a, b);
-        sagitta > tolerance && sagitta > turn_ratio * (b - a).norm()
-    };
-    let bends = bend_test(|t| parsed.at(t), &off_chord);
+    let rule = ChordRule { tolerance, turn_ratio };
+    let bends = bend_test(|t| parsed.at(t), |p, a, b| rule.off_chord(p, a, b));
     // A knot repeated past the degree lets the curve jump, a corner anyway.
     let p = parsed.degree;
     let corner = |last: usize, count: usize| count > p || turns_at(&parsed.control_points, last.saturating_sub(p));
@@ -375,7 +375,7 @@ fn sample_between(
     let mut prev = lo.1;
     for (&t, &depth) in breaks[1..].iter().zip(&depths) {
         let hi = (t, parsed.at(t));
-        refine_span(parsed, lo, hi, None, depth, &off_chord, &mut |t, pt| {
+        refine_span(parsed, lo, hi, None, depth, rule, &mut |t, pt| {
             if t < t_hi && (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
                 points.push(pt);
                 prev = pt;

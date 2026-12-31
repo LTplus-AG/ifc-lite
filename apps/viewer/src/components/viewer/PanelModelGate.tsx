@@ -41,7 +41,8 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { trackUiEvent } from '@/lib/analytics';
 import { OpenModelsKept } from '@/lib/load-request';
 import { getPanelDef, panelTitleKey, type PanelModelGateMode, type WorkspacePanelId } from '@/lib/panels/registry';
-import { isViewerEmpty, loadDemoProject } from '@/lib/tours/demo-kit';
+import { isViewerEmpty } from '@/lib/tours/viewer-empty';
+import { loadDemoProjectLazy } from '@/lib/tours/tour-meta';
 import { useViewerStore } from '@/store';
 
 /** No model at all: nothing loaded, nothing loading. A load in flight
@@ -111,7 +112,7 @@ function useNoModelActions(id: WorkspacePanelId) {
     trackUiEvent('onboarding_surface', { surface: 'panel_empty_state', action: 'load_sample', panel_id: id });
     setLoading(true);
     try {
-      await loadDemoProject();
+      await loadDemoProjectLazy();
     } catch (err) {
       if (err instanceof OpenModelsKept) return;
       console.error('[panel-no-model] demo project failed to load', err);

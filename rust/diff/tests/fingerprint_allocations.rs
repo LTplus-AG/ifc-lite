@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Real allocation observables for fingerprint set construction and length checks (#14057).
+//! Real allocation observables for fingerprint construction (#14057) and diff (#15259).
 //!
 //! Uses a thread-local counting `GlobalAlloc` in this isolated integration test
 //! binary (matching the repository pattern in `retained_finishes_from_source.rs`
@@ -12,13 +12,16 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use ifc_lite_diff::engine::{diff_models_for_transport, DiffOptions};
 use ifc_lite_diff::fingerprint::{
     build_data_fingerprint, check_property_sets, check_quantity_sets,
 };
 use ifc_lite_diff::input::{
     DataFingerprintInput, PropertyEntryInput, PropertySetInput, PropertyValue, QuantitySetInput,
 };
+use ifc_lite_diff::model::{EntityFingerprint, KeyDiffOptions};
 use ifc_lite_diff::sparse_collection::SparseCollection;
+use ifc_lite_diff::JsString;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct AllocStats {
@@ -119,6 +122,74 @@ fn measure<T>(f: impl FnOnce() -> T) -> (T, AllocStats) {
     let stats = ACTIVE.with(|cell| cell.replace(None).unwrap_or_default());
     drop(guard);
     (output, stats)
+}
+
+fn diff_row(i: usize, ifc_type: JsString) -> EntityFingerprint<usize> {
+    EntityFingerprint {
+        key: format!("3fF7BVde2HUaC3X{i:07X}").into(),
+        ifc_type,
+        data_hash: "data".into(),
+        geometry_hash: Some("geometry".into()),
+        aabb: None,
+        volume: None,
+        components: None,
+        container: None,
+        reference: i,
+    }
+}
+
+fn exclusions(class: &str) -> DiffOptions {
+    DiffOptions {
+        key: KeyDiffOptions { exclude_types: vec![class.into()], ..Default::default() },
+        ..Default::default()
+    }
+}
+
+#[test]
+fn issue_15259_repeated_class_exclusions_do_not_allocate_per_row() {
+    let snapshot = || (0..1024).map(|i| {
+        diff_row(i, ["IfcWall", "IfcDoor", "IfcSlab", "IfcBeam"][i % 4].into())
+    }).collect::<Vec<_>>();
+    let (base, head) = (snapshot(), snapshot());
+    let empty = DiffOptions::default();
+    let filtered = exclusions(" ifcspace ");
+    let blank = exclusions("\u{feff} ");
+    let _ = diff_models_for_transport(&base, &head, &empty);
+    let (unfiltered, baseline) = measure(|| diff_models_for_transport(&base, &head, &empty));
+    let (result, stats) = measure(|| diff_models_for_transport(&base, &head, &filtered));
+    assert_eq!(result.core.counts, unfiltered.core.counts);
+    assert_eq!(result.core.counts.unchanged, base.len());
+    assert_eq!(result.core.excluded_types, ["IFCSPACE"]);
+    assert!(
+        stats.allocs <= baseline.allocs + 64,
+        "four repeated classes should add at most 64 allocation requests: unfiltered={baseline:?}, filtered={stats:?}"
+    );
+    let (result, stats) = measure(|| diff_models_for_transport(&base, &head, &blank));
+    assert!(result.core.excluded_types.is_empty());
+    assert_eq!(result.core.counts, unfiltered.core.counts);
+    assert!(
+        stats.allocs <= baseline.allocs + 2,
+        "blank exclusions should only allocate during option normalization: unfiltered={baseline:?}, blank={stats:?}"
+    );
+}
+
+#[test]
+fn issue_15259_distinct_classes_keep_exclusion_memory_bounded() {
+    let snapshot = || (0..4096)
+        .map(|i| diff_row(i, format!("SyntheticClass{i}").into()))
+        .collect::<Vec<_>>();
+    let (base, head) = (snapshot(), snapshot());
+    let empty = DiffOptions::default();
+    let filtered = exclusions(" syntheticclass4095 ");
+    let (_, baseline) = measure(|| diff_models_for_transport(&base, &head, &empty));
+    let (result, stats) = measure(|| diff_models_for_transport(&base, &head, &filtered));
+    let last = base.last().unwrap();
+    assert_eq!(result.core.counts.unchanged, base.len() - 1);
+    assert!(result.core.entries.iter().all(|entry| entry.key != last.key));
+    assert!(
+        stats.peak_live_bytes <= baseline.peak_live_bytes + 12 * 1024,
+        "4,096 distinct raw classes should add at most 12 KiB of live allocation: unfiltered={baseline:?}, filtered={stats:?}"
+    );
 }
 
 fn make_entries(count: usize, holes: usize) -> SparseCollection<PropertyEntryInput> {

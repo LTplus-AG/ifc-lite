@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/kernel/arrangement/classify/components.rs b/rust/geometry/src/kernel/arrangement/classify/components.rs
+--- a/rust/geometry/src/kernel/arrangement/classify/components.rs
++++ b/rust/geometry/src/kernel/arrangement/classify/components.rs
+@@ -136,5 +136,5 @@ impl<'a> BComponents<'a> {
+     /// faster: escalation counts and the boolean manifest are unaffected.
+     pub(super) fn inside(&self, p: [f64; 3]) -> bool {
+-        self.comps.iter().enumerate().all(|(k, comp)| {
++        self.comps.iter().enumerate().any(|(k, comp)| {
+             self.ray_may_hit(k, p) && self.component_inside(k, comp, p)
+         })

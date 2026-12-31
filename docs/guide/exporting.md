@@ -1484,6 +1484,19 @@ does not change the file. `stats.meshCount` counts the mesh nodes written.
 A `changesOnly` file has no geometry, because its source keeps its own: with meshes
 in `geometryResult` it needs `includeGeometry: false`, or the export is refused.
 
+A full export of an IFCX file with ifcx-param data keeps that data (`ifcxparam::*`)
+for every parametric element the session did not change: its inputs, its stamps, its
+type, its stored shape and the definitions, so the file can be read again as
+parametric. Such an element has its placement as `usd::xformop` and its stored shape
+in child nodes, not a mesh at absolute coordinates. The stamps are checksums of the
+inputs and the shape, so after any edit of an element, also of a property, the file
+has none of this data for it. The same goes for an element that `geometryResult`
+shows in another place or shape than the stored one or with a texture, that has another
+mesh beside its stored shapes, or whose stamps do not fit its inputs, and for all elements when the project is not in the file, or with
+`includeGeometry: false`, `includeProperties: false`, `onlyTreeEntities: false` or a
+`stripPathPrefix` that changes their paths. `result.stats.parametricDataLeftOut`
+names each of them. They are written like any other element.
+
 The file has the georeferencing of the model as `ifclite::georeference::v1`, on the
 `IfcProject` node or on the node an IFCX source has it on. If the session deleted
 that node, a full file has it on the project. Edits passed as
@@ -1577,12 +1590,56 @@ the first `::`, so a property name may hold any text. A set name that contains
 as `%25`: property `C` of the set `A::B` is `user::::A%3A%3AB::C`. `parseUserKey`
 reads both forms, and the set opens as `User <Set>`.
 
+### Editing parametric IFCX objects in a draft
+
+Use `viewParamDraft(content, paths)` from `@ifc-lite/ifcx` to list the storeys,
+types and embedded definitions and preview selected occurrences. Supply
+`content.stack` in layer order, weakest first. Add either `content.draft` for
+the overlay nodes or `content.state` for a complete IFCX file.
+
+For a single file, pass both `retainParametric: true` and `retainDraftSource: true`
+to `parseIfcx`. If the model has parametric occurrences, `result.draftSource`
+holds the original parsed file, including which values came from a type.
+Use `[result.draftSource]` as `content.stack` to edit it without parsing it again.
+
+Call `await applyParamDraftOps(content, ops, host)` to prepare one batch of edits.
+A `place` operation takes a storey path, a position and either a type path or a
+definition. Positions are in metres in the storey's local frame with Z up.
+Rotation is in degrees counterclockwise from above. Use `set_inputs` with input
+ids and SI numbers or quantities such as `{ q: '900', u: 'mm' }` for a length.
+In a full state, a null input removes the override. In an overlay, if the
+underlying stack already states the input, a reset must write the inherited
+value or default instead. Without either, the writer refuses that reset.
+An existing schema retains its metadata. A conflicting data type or two
+different declared quantity kinds cause the batch to fail.
+
+Both operations require a `ParamWriterHost` with compatible value and geometry
+evaluators. To embed a new definition, supply its `canonical` checker too.
+The writer records package digests by input table name. A catalog reference
+alone adds no package dependency. A `move` or `delete` needs no evaluator.
+
+For local evaluation, initialize `ifcx-param` 0.6.0 and
+`@ifc-lite/wasm/ifcx-param` in the calling thread. Import
+`createLocalParamHost` from `@ifc-lite/param-runtime/local` and pass the
+initialized modules as `createLocalParamHost(kernel, evaluator)`. Use a fresh
+host for each batch and call `host.dispose()` in a `finally` block after
+awaiting the writer. The host rejects calls for released files. For values
+alone, `createLocalValues(evaluator)` needs only the initialized evaluator.
+
+The caller owns the draft. Apply the returned `nodes`, `removed` paths and
+`schemas` together, or use `layer` as the replacement overlay when working with
+draft nodes. Nothing is published. A refused operation rejects the whole batch
+with a `ParamDraftError` whose `index` is zero-based. Supply `content.isCurrent`
+to detect a model or draft change during evaluation and check the same revision
+again just before installing the result.
+
 ### IFCX with parametric products to IFC4 or IFC4.3
+
+See [Parametric products in IFCX](parametric-products.md) for inputs, migration and validation.
 
 `exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with
 [ifcx-param](https://www.npmjs.com/package/ifcx-param) data as IFC4 ADD2 TC1 or
-IFC4.3 ADD2. It follows the export mapping of ifcx-param and evaluates nothing:
-the geometry is the one the file stores.
+IFC4.3 ADD2. By default it uses the triangles stored in the file.
 
 ```typescript
 import { exportParametricIfcx } from '@ifc-lite/create';
@@ -1672,6 +1729,35 @@ Unicode code point order. Use the list order in place of `order` and
 Colours, georeferencing, openings and connections between ports are not written
 yet, and are reported. Unlike
 `exportIfcxToStep`, the output does not embed the IFCX document.
+On the command line, `ifc-lite convert --ifcx-mode products` runs this export.
+
+#### Evaluated solids
+
+To evaluate the definitions, pass an evaluator to `exportParametricIfcx` or add
+`--ifcx-geometry solids` to `ifc-lite convert --ifcx-mode products`. In the example
+below, `param` is the initialized `ifcx-param` module.
+
+```typescript
+import { exportParametricIfcx } from '@ifc-lite/create';
+import { ifcxParamEvaluator, type IfcxFile, type IfcxParamModule } from '@ifc-lite/ifcx';
+
+async function exportSolids(layer: IfcxFile, param: IfcxParamModule) {
+  return exportParametricIfcx([layer], {
+    schema: 'IFC4',
+    evaluator: ifcxParamEvaluator(param),
+  });
+}
+```
+
+Blocks and extrusions become `IfcExtrudedAreaSolid` entities and revolutions become
+`IfcRevolvedAreaSolid` entities. Circular profiles retain their arcs. All parts of
+one representation must support swept solids. A boolean operation with multiple
+operands or a supplied mesh keeps that representation tessellated.
+
+The evaluator reads the embedded definitions, packages and meshes that the instance
+references. A `storedGeometry` notice identifies each evaluation failure or
+representation that keeps its triangles. If the evaluated `sourceHash` differs
+from the stored record, the writer omits the occurrence and reports it.
 
 ## OpenUSD (.usda) Export
 

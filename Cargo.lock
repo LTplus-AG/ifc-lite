@@ -1889,6 +1889,7 @@ dependencies = [
  "ifc-lite-landxml",
  "ifc-lite-processing",
  "ifc-lite-testkit",
+ "libm",
  "nalgebra",
  "num-bigint 0.4.6",
  "parquet",
@@ -2152,9 +2153,9 @@ dependencies = [
 
 [[package]]
 name = "ifcx-param"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d79ae6931a2f3f4f1be293e83a5102028dd970ba15ca626a9248285638f6403"
+checksum = "55481dec00ab1b6febdd9ea4979770b9439b82f94cf7324f766b2431d71a3b64"
 dependencies = [
  "unicode-normalization",
 ]

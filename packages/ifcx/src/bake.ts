@@ -83,23 +83,34 @@ export function bakeLayers(layers: IfcxFile[], options: BakeOptions = {}): IfcxF
   };
 }
 
+function defineOwn<T>(target: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function materializeNode(node: ComposedNode): IfcxNode {
   const out: IfcxNode = { path: node.path };
 
   if (node.children.size > 0) {
     const children: Record<string, string> = {};
     for (const [name, child] of node.children) {
-      children[name] = child.path;
+      defineOwn(children, name, child.path);
     }
     out.children = children;
   }
 
   const attributes: Record<string, unknown> = {};
+  let hasAttributes = false;
   for (const [key, value] of node.attributes) {
     if (BAKE_STRIPPED_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
-    attributes[key] = value;
+    defineOwn(attributes, key, value);
+    hasAttributes = true;
   }
-  if (Object.keys(attributes).length > 0) {
+  if (hasAttributes) {
     out.attributes = attributes;
   }
 
@@ -124,7 +135,10 @@ function dedupeImports(layers: IfcxFile[]): ImportNode[] {
 function mergeSchemas(layers: IfcxFile[]): Record<string, IfcxSchema> {
   const schemas: Record<string, IfcxSchema> = {};
   for (const layer of layers) {
-    Object.assign(schemas, layer.schemas);
+    if (!layer.schemas) continue;
+    for (const [key, schema] of Object.entries(layer.schemas)) {
+      defineOwn(schemas, key, schema);
+    }
   }
   return schemas;
 }

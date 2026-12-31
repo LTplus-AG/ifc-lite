@@ -134,19 +134,17 @@ pub enum BoolFailureReason {
     /// was ignored because it emptied a host near its own faces (#821).
     DifferenceEmptiedHost,
     /// A boolean operand's `IfcRepresentationItem` type has no meshing branch
-    /// in `BooleanClippingProcessor::leaf_operand`, so the operand resolved
-    /// to an EMPTY mesh; or (#14115) an operand inside a SECOND operand
-    /// could not be meshed, so the SecondOperand of the enclosing step the
-    /// continuation picks (never one whose loss could over-cut) resolved to
-    /// an EMPTY mesh. Carries the IFC type name of the operand that did not
-    /// mesh.
+    /// in `BooleanClippingProcessor::leaf_operand`, or (#14115) an operand
+    /// inside a SECOND operand could not be meshed, so the operand resolved to
+    /// an EMPTY mesh. In the hole of a cutter it then counts as everything, so
+    /// that the cutter never cuts too much (#14734). Carries the operand's IFC
+    /// type name.
     ///
     /// As a FIRST operand this is a real element-geometry loss: the base solid
     /// is empty, the whole boolean result is empty, and the element renders
     /// nothing from that item. As a SECOND operand it means "unsupported
-    /// cutter" — the host renders un-cut, and the pre-existing `EmptyOperand`
-    /// record for the same step is also emitted (one record for the cause, one
-    /// for the consequence).
+    /// cutter": the host renders un-cut. This is the only record of the dropped
+    /// step; no `EmptyOperand` follows it.
     UnsupportedOperand(String),
     /// #3440 step 2: the kernel result passed `validate_mesh` (finite,
     /// in-bounds) but failed the directed-edge closure audit

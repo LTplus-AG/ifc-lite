@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
-import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { StoreEditor } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
@@ -97,7 +96,6 @@ export async function prepareScanSession(sourceModelId: string, selector: ScanSo
       || appearanceRevision(targetModelId) !== revision
       || now.mutationVersion !== initial.mutationVersion || now.modelPlacement !== placement || placementFrameKey(now) !== frame
       || now.collabRoomId || now.modelPlacement.preview) throw new Error('The scan, IFC model or coordinate frame changed. Restart alignment.');
-    if (stored.size && storedShapesDisplaced(now, currentTarget)) throw new Error('A paired IFC surface changed. Restart alignment.');
     for (const { mesh, guid } of stored.values()) {
       if (scanTargetGlobalId(mesh.expressId) !== guid || currentTarget.geometryResult?.meshes.some(m => m.expressId === mesh.expressId))
         throw new Error('A paired IFC surface changed. Restart alignment.');

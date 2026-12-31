@@ -279,10 +279,12 @@ fn issue_14115_a_cutter_with_an_unmeshable_hole_is_dropped_whole() {
     assert_eq!(meshed.failures, vec![BoolFailureReason::UnsupportedOperand("IfcExtrudedAreaSolid".into())]);
 
     // What the dropped cutter's subtree recorded goes with it: here an
-    // unsupported surface its inner step dropped. One cutter, one record.
+    // unsupported surface added by its inner UNION step (a DIFFERENCE hole
+    // already drops the cutter at #79 under #14734 before #56 is read).
+    // One cutter, one record.
     let data = format!(
         "{HOST}{CUTTER}{BROKEN_CUTTER}#78=IFCSURFACEOFLINEAREXTRUSION(#42,#44,#2,1.);\n\
-#79=IFCBOOLEANRESULT(.DIFFERENCE.,#45,#78);\n#57=IFCBOOLEANRESULT(.DIFFERENCE.,#79,#56);\n\
+#79=IFCBOOLEANRESULT(.UNION.,#45,#78);\n#57=IFCBOOLEANRESULT(.DIFFERENCE.,#79,#56);\n\
 #46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#57);\n"
     );
     let meshed = mesh_item(&data, 46);
@@ -417,11 +419,11 @@ fn issue_14115_a_bspline_whose_knots_do_not_fit_its_points_refuses_the_profile()
     }
 }
 
-/// Weights whose sums overflow give points that are not finite. The sampler
-/// skips a NaN, so the first case kept only its two ends and read as the
-/// straight line between them.
+/// Extreme rational weights rescale per sample instead of overflowing to NaN
+/// (#14225), so the profile follows the rational cubic rather than dropping
+/// interior points or refusing a valid curve.
 #[test]
-fn issue_14115_a_bspline_with_a_non_finite_point_refuses_the_profile() {
+fn issue_14115_a_bspline_with_huge_weights_reads_as_written() {
     // A rectangle whose lower side bulges down by a cubic, extruded 1.
     let solid = |size: f64, weights: &str| {
         let data = format!(
@@ -438,13 +440,38 @@ fn issue_14115_a_bspline_with_a_non_finite_point_refuses_the_profile() {
     };
     // The rectangle's 2 size^2 and the bulge's 1.2 size^2.
     solid(1000.0, "(1.,1.,1.,1.)").assert_volume(3.2e6, 3.2e4, "ordinary weights");
-    for (what, size, weights) in [
-        ("every interior sample NaN", 1000.0, "(1.,1.E308,1.E308,1.)"),
-        ("some interior samples infinite", 10.0, "(1.,1.E308,1.E308,1.)"),
-        ("the start infinite", 1000.0, "(1.E308,1.,1.,1.)"),
-        ("the end infinite", 1000.0, "(1.,1.,1.,1.E308)"),
+    // The two inner control points outweigh the ends so the curve follows its
+    // lower control polygon (2 size^2 above and ~2 size^2 below, vs 2 size^2
+    // alone if interior samples were dropped).
+    for size in [10.0, 1000.0] {
+        solid(size, "(1.,1.E308,1.E308,1.)")
+            .assert_volume(4.0 * size * size, 0.05 * size * size, "heavy inner points");
+    }
+    // One end outweighs the rest, so the curve runs along the line y = 0.
+    for weights in ["(1.E308,1.,1.,1.)", "(1.,1.,1.,1.E308)"] {
+        solid(1000.0, weights).assert_volume(2.0e6, 10.0, weights);
+    }
+}
+
+/// Non-finite profile B-spline inputs (an overflowing knot range or a
+/// non-finite control point) are still refused rather than flattened to a chord.
+#[test]
+fn issue_14115_a_bspline_with_a_non_finite_point_refuses_the_profile() {
+    for (what, p33, knots) in [
+        ("overflowing knot range", "(-1000.,-1000.)", "(-1.E308,1.E308)"),
+        ("non-finite control point", "(-1000.,-1.E309)", "(0.,1.)"),
     ] {
-        let error = solid(size, weights).result.expect_err(what).to_string();
+        let data = format!(
+            "{HOST}#30=IFCCARTESIANPOINTLIST2D(((1000.,0.),(1000.,1000.),(-1000.,1000.),(-1000.,0.)));\n\
+#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n\
+#32=IFCCARTESIANPOINT((-1000.,0.));\n#33=IFCCARTESIANPOINT({p33});\n\
+#34=IFCCARTESIANPOINT((1000.,-1000.));\n#35=IFCCARTESIANPOINT((1000.,0.));\n\
+#36=IFCRATIONALBSPLINECURVEWITHKNOTS(3,(#32,#33,#34,#35),.UNSPECIFIED.,.F.,.F.,(4,4),{knots},.UNSPECIFIED.,(1.,1.,1.,1.));\n\
+#37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#31);\n#38=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);\n\
+#39=IFCCOMPOSITECURVE((#37,#38),.F.);\n#40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#39);\n\
+#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n"
+        );
+        let error = mesh_item(&data, 41).result.expect_err(what).to_string();
         assert!(error.contains("does not describe a profile segment"), "{what}: {error}");
     }
 }

@@ -39,7 +39,8 @@ impl GeometryRouter {
     /// Use this for nested representation transforms (for example IfcMappedItem
     /// mapping targets). RTC belongs to the final model/world coordinate step, not
     /// intermediate local transforms.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn transform_mesh_local(&self, mesh: &mut Mesh, transform: &Matrix4<f64>) {
         // Published object-frame bounds (set on RTC-rebased items, #5698)
         // must follow the geometry into the mapped frame: the enclosing box

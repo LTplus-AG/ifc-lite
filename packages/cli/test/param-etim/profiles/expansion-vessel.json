@@ -1,0 +1,427 @@
+{
+  "format": "ifcx-param-etim-profile/0",
+  "status": "draft",
+  "note": "Belongs to the importer, not to the standard. Not tested on real manufacturer data.",
+  "definition": "example.org/heating/expansion-vessel@1.0.0",
+  "dictionary": {
+    "source": "bSDD API, read by the URI of each class and property",
+    "checked": "2026-12-22"
+  },
+  "classes": {
+    "product": {
+      "code": "EC010958",
+      "version": "6",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/class/EC010958"
+    },
+    "modelling": {
+      "code": "MC000037",
+      "version": "2",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/MC000037"
+    }
+  },
+  "axes": {
+    "x": {
+      "from": "x",
+      "sign": 1,
+      "confirmed": false,
+      "note": "To the right in both views of the drawing."
+    },
+    "y": {
+      "from": "y",
+      "sign": 1,
+      "confirmed": false,
+      "note": "Up the page in the plan, so away from the viewer of the front view. The class has no coordinate. The sign decides only on which side one leg stands and from where the angle of the first bolt hole counts."
+    },
+    "z": {
+      "from": "z",
+      "sign": 1,
+      "confirmed": false,
+      "note": "Drawn upwards from the origin, though the letter stands below it."
+    }
+  },
+  "origin": {
+    "at": "centre of the body, on the floor",
+    "confirmed": false,
+    "note": "The class has no coordinate, so a wrong origin shifts the whole vessel and no part of it."
+  },
+  "readings": [
+    {
+      "id": "height",
+      "reading": "EF000040 runs from the floor to the top of the body, legs included and connection not. EF022519 starts there and ends at the end of the connection.",
+      "confirmed": false,
+      "refuseUnlessAccepted": true,
+      "note": "The drawing shows a size line at the connection for EF022519 and none for EF000040, and the dictionary calls the first a length and the second a height only. If the height includes the connection, the body and the port come out too high by the length of the connection. If it leaves out the legs, the whole vessel comes out too low by what the legs add. No check finds either, since every such row is a possible vessel. The drawing starts the size line on a short stub on the dome, for which the class has no size. If the height ends at the dome below it, the port comes out too low by the stub."
+    },
+    {
+      "id": "innerThread",
+      "reading": "The port of an inside thread lies at the end of the connection, as with every other kind.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "The drawing puts it deeper, by the sleeve length EF010520. A pipe placed on the port therefore ends at the rim of the thread and not inside it."
+    },
+    {
+      "id": "legRadius",
+      "reading": "EF010706 runs to the outside of a leg.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "From the arrow in the plan. The definition fixes the section of a leg, so the inside of a leg is not from the data. Without a value the legs stand at 0.4 times the diameter, which is ours."
+    },
+    {
+      "id": "boltAngle",
+      "reading": "EF010524 runs anticlockwise from the back, seen from above.",
+      "confirmed": false,
+      "refuseUnlessAccepted": false,
+      "note": "From the view of the flange. If it runs clockwise, a flange whose first hole lies on a line of symmetry or halfway between two looks the same."
+    }
+  ],
+  "features": [
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF000040",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000040",
+      "type": "number",
+      "unit": "mm",
+      "to": "height",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF000551",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000551",
+      "type": "number",
+      "unit": "mm",
+      "to": "diameter",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF010707",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010707",
+      "type": "number",
+      "unit": "mm",
+      "to": "rimDiameter",
+      "required": false,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF010709",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010709",
+      "type": "number",
+      "unit": "mm",
+      "to": "rimHeight",
+      "required": false,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF022185",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF022185",
+      "type": "logical",
+      "to": "withLegs",
+      "required": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF010706",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010706",
+      "type": "number",
+      "unit": "mm",
+      "to": "legRadius",
+      "required": false,
+      "zeroIsUndefined": true,
+      "onlyWhen": {
+        "input": "withLegs",
+        "is": [
+          true
+        ]
+      }
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF000443",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000443",
+      "type": "value",
+      "to": "connection",
+      "required": false,
+      "values": {
+        "EV020452": "outerFlare",
+        "EV020239": "outerG",
+        "EV020238": "outerR",
+        "EV020240": "outerM",
+        "EV020241": "outerNpt",
+        "EV020473": "innerFlare",
+        "EV020235": "innerG",
+        "EV020027": "innerRc",
+        "EV020236": "innerM",
+        "EV020237": "innerNpt",
+        "EV000106": "flange"
+      },
+      "note": "The drawing lists two more values, EV004441 and EV004442, that the dictionary does not give for this class. They are refused like any other value."
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF022359",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF022359",
+      "type": "value",
+      "to": "tradeSize",
+      "required": true,
+      "values": {
+        "EV005372": "dn15",
+        "EV005373": "dn20",
+        "EV005374": "dn25",
+        "EV005922": "dn32",
+        "EV020112": "dn40",
+        "EV020113": "dn50",
+        "EV020114": "dn65",
+        "EV020115": "dn80",
+        "EV020116": "dn100",
+        "EV020117": "dn125",
+        "EV020209": "in1_2",
+        "EV020210": "in3_4",
+        "EV020211": "in1",
+        "EV020212": "in1_1_4",
+        "EV020213": "in1_1_2",
+        "EV020214": "in2"
+      },
+      "note": "The class has more sizes, from 1/8 inch to DN 500. A row with one of them is refused until a copy of the definition adds it."
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF022360",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF022360",
+      "type": "number",
+      "unit": "mm",
+      "to": "pipeDiameter",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF022519",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF022519",
+      "type": "number",
+      "unit": "mm",
+      "to": "connectionLength",
+      "required": true,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF010546",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010546",
+      "type": "number",
+      "unit": "mm",
+      "to": "wallThickness",
+      "required": false,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF021531",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF021531",
+      "type": "number",
+      "unit": "mm",
+      "to": "flangeDiameter",
+      "required": false,
+      "zeroIsUndefined": true,
+      "onlyWhen": {
+        "input": "connection",
+        "is": [
+          "flange"
+        ]
+      }
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF010525",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010525",
+      "type": "number",
+      "unit": "mm",
+      "to": "flangeThickness",
+      "required": false,
+      "zeroIsUndefined": true,
+      "onlyWhen": {
+        "input": "connection",
+        "is": [
+          "flange"
+        ]
+      }
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF021643",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF021643",
+      "type": "number",
+      "unit": "mm",
+      "to": "boltCircle",
+      "required": false,
+      "zeroIsUndefined": true,
+      "onlyWhen": {
+        "input": "connection",
+        "is": [
+          "flange"
+        ]
+      }
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF021780",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF021780",
+      "type": "number",
+      "unit": "mm",
+      "to": "boltHole",
+      "required": false,
+      "zeroIsUndefined": true,
+      "onlyWhen": {
+        "input": "connection",
+        "is": [
+          "flange"
+        ]
+      }
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF021779",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF021779",
+      "type": "number",
+      "to": "boltCount",
+      "required": false,
+      "zeroIsUndefined": true,
+      "onlyWhen": {
+        "input": "connection",
+        "is": [
+          "flange"
+        ]
+      },
+      "note": "The class has a real number; the input is an integer, so a value that is not whole is refused."
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF010524",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010524",
+      "type": "number",
+      "unit": "deg",
+      "to": "boltAngle",
+      "required": false,
+      "zeroIsUndefined": false,
+      "onlyWhen": {
+        "input": "connection",
+        "is": [
+          "flange"
+        ]
+      },
+      "note": "Zero is a possible angle, so an importer takes it over and reports it."
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF010527",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010527",
+      "type": "number",
+      "unit": "mm",
+      "to": "faceDiameter",
+      "required": false,
+      "zeroIsUndefined": true,
+      "onlyWhen": {
+        "input": "connection",
+        "is": [
+          "flange"
+        ]
+      }
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF010528",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010528",
+      "type": "number",
+      "unit": "mm",
+      "to": "faceHeight",
+      "required": false,
+      "zeroIsUndefined": true,
+      "onlyWhen": {
+        "input": "connection",
+        "is": [
+          "flange"
+        ]
+      }
+    },
+    {
+      "classOf": "product",
+      "feature": "EF000880",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000880",
+      "type": "number",
+      "unit": "l",
+      "to": "volume",
+      "required": false,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "product",
+      "feature": "EF020449",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020449",
+      "type": "number",
+      "unit": "bar",
+      "to": "maxPressure",
+      "required": false,
+      "zeroIsUndefined": true
+    },
+    {
+      "classOf": "product",
+      "feature": "EF020016",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020016",
+      "type": "number",
+      "unit": "bar",
+      "to": "gasPressure",
+      "required": false,
+      "zeroIsUndefined": true
+    }
+  ],
+  "ignored": [
+    {
+      "classOf": "modelling",
+      "portCode": "0",
+      "feature": "EF021399",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF021399",
+      "reason": "Says that the vessel can stand upright. The definition always draws it upright, and no size depends on it."
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF010520",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010520",
+      "reason": "The depth of an inside thread. The connection is drawn solid with its port at the end."
+    },
+    {
+      "classOf": "modelling",
+      "portCode": "1",
+      "feature": "EF010521",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF010521",
+      "reason": "The length of the thread, which is not drawn."
+    }
+  ],
+  "otherFeatures": {
+    "product": "report",
+    "modelling": "refuse"
+  }
+}

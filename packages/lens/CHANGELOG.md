@@ -4,8 +4,15 @@
 
 ### Patch Changes
 
-- [#15476](https://github.com/LTplus-AG/ifc-lite/pull/15476) [`48d81ec`](https://github.com/LTplus-AG/ifc-lite/commit/48d81ecef937d7f975effb62362c51b71e68490e) Thanks [@louistrue](https://github.com/louistrue)! - Trim classification labels without losing leading zeros.
-- Updated dependencies [[`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3), [`073f3a8`](https://github.com/LTplus-AG/ifc-lite/commit/073f3a872278878f8d0197622bde5755247bdb1e)]:
+- [#15807](https://github.com/LTplus-AG/ifc-lite/pull/15807) [`d737627`](https://github.com/LTplus-AG/ifc-lite/commit/d737627345944672298b7ebcf07a055da21cb824) Thanks [@louistrue](https://github.com/louistrue)! - Accelerate large-model 2D drawing generation and lens evaluation with zero output or API changes:
+  
+  - **@ifc-lite/drawing-2d:** Replace quadratic segment-chaining and deduplication scans with uniform spatial hash grids (`PolygonBuilder`, `deduplicateLines`), eliminate O(K^2) collinear line grouping via perpendicular-offset range search (`mergeCollinearLines`, `mergeDrawingLines`), pre-classify mesh vertices once per mesh to fast-reject non-straddling geometry (`SectionCutter`), add a face-box spatial grid for connected cut-join clusters (`joinLikeCuts`), remove per-sample point/closure allocations in hidden-line classification (`HiddenLineClassifier`), and fuse SVG line partitioning and ring path emission into single passes with per-export style caching (`SVGExporter`).
+  - **@ifc-lite/lens:** Precompile active lens rules and RGBA color tuples once per evaluation instead of per entity (`evaluateLens`), fuse auto-color value grouping and classification absence detection into a single zero-wrapper pass with one classification lookup per entity (`evaluateAutoColorLens`), and add a zero-allocation ASCII fast path for canonical 6-digit hex color parsing (`hexToRgba`).
+
+- [#15881](https://github.com/LTplus-AG/ifc-lite/pull/15881) [`1d8f054`](https://github.com/LTplus-AG/ifc-lite/commit/1d8f054844d6eb59e4da9adbaa662cc58c2f91c6) Thanks [@louistrue](https://github.com/louistrue)! - Reduce memory use when building auto-color legends by storing separate labels only for classifications. Model names and other legend labels stay unchanged.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Trim classification labels without losing leading zeros.
+- Updated dependencies [[`5fd4d61`](https://github.com/LTplus-AG/ifc-lite/commit/5fd4d61ae9d1d429f819bb3d4c904b92d55e3549), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692), [`47c2a04`](https://github.com/LTplus-AG/ifc-lite/commit/47c2a04d2b9a9abbcdca350e74abc392a1895ffe), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`75b8d93`](https://github.com/LTplus-AG/ifc-lite/commit/75b8d93427c15dd7a4d473105a9a7e8f86198440)]:
   - @ifc-lite/rules@0.10.1
 
 ## 2.2.4

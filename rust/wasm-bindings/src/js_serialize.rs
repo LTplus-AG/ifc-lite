@@ -23,12 +23,27 @@ use ifc_lite_processing::{
 };
 use wasm_bindgen::JsValue;
 
-#[inline]
+#[inline(never)]
 fn set(obj: &js_sys::Object, key: &str, value: JsValue) {
     let _ = js_sys::Reflect::set(obj, &JsValue::from_str(key), &value);
 }
 
-#[inline]
+#[inline(never)]
+fn set_u64(obj: &js_sys::Object, key: &str, v: u64) {
+    set(obj, key, js_u64(v));
+}
+
+#[inline(never)]
+fn set_f64(obj: &js_sys::Object, key: &str, v: f64) {
+    set(obj, key, JsValue::from_f64(v));
+}
+
+#[inline(never)]
+fn set_str(obj: &js_sys::Object, key: &str, v: &str) {
+    set(obj, key, JsValue::from_str(v));
+}
+
+#[inline(never)]
 fn js_u64(v: u64) -> JsValue {
     const MAX_SAFE_INT: u64 = (1u64 << 53) - 1;
     if v <= MAX_SAFE_INT {
@@ -50,14 +65,14 @@ fn rect_fast_to_js(rf: &RectFastSummary) -> JsValue {
         defer_too_many_openings,
     } = *rf;
     let obj = js_sys::Object::new();
-    set(&obj, "fired", js_u64(fired));
-    set(&obj, "openingsCut", js_u64(openings_cut));
-    set(&obj, "deferHostNotBox", js_u64(defer_host_not_box));
-    set(&obj, "deferNotThrough", js_u64(defer_not_through));
-    set(&obj, "deferOffFace", js_u64(defer_off_face));
-    set(&obj, "deferNearEdge", js_u64(defer_near_edge));
-    set(&obj, "deferNoOpenings", js_u64(defer_no_openings));
-    set(&obj, "deferTooManyOpenings", js_u64(defer_too_many_openings));
+    set_u64(&obj, "fired", fired);
+    set_u64(&obj, "openingsCut", openings_cut);
+    set_u64(&obj, "deferHostNotBox", defer_host_not_box);
+    set_u64(&obj, "deferNotThrough", defer_not_through);
+    set_u64(&obj, "deferOffFace", defer_off_face);
+    set_u64(&obj, "deferNearEdge", defer_near_edge);
+    set_u64(&obj, "deferNoOpenings", defer_no_openings);
+    set_u64(&obj, "deferTooManyOpenings", defer_too_many_openings);
     obj.into()
 }
 
@@ -69,10 +84,10 @@ fn classification_to_js(c: &ClassificationSummary) -> JsValue {
         total,
     } = *c;
     let obj = js_sys::Object::new();
-    set(&obj, "rectangular", js_u64(rectangular));
-    set(&obj, "diagonal", js_u64(diagonal));
-    set(&obj, "nonRectangular", js_u64(non_rectangular));
-    set(&obj, "total", js_u64(total));
+    set_u64(&obj, "rectangular", rectangular);
+    set_u64(&obj, "diagonal", diagonal);
+    set_u64(&obj, "nonRectangular", non_rectangular);
+    set_u64(&obj, "total", total);
     obj.into()
 }
 
@@ -81,8 +96,8 @@ fn reason_counts_to_js(items: &[ReasonCount]) -> JsValue {
     for (i, rc) in items.iter().enumerate() {
         let ReasonCount { reason, count } = rc;
         let obj = js_sys::Object::new();
-        set(&obj, "reason", JsValue::from_str(reason));
-        set(&obj, "count", js_u64(*count));
+        set_str(&obj, "reason", reason);
+        set_u64(&obj, "count", *count);
         arr.set(i as u32, obj.into());
     }
     arr.into()
@@ -117,18 +132,18 @@ fn worst_hosts_to_js(hosts: &[WorstHost]) -> JsValue {
             triangle_count,
         } = h;
         let obj = js_sys::Object::new();
-        set(&obj, "productId", JsValue::from_f64(*product_id as f64));
-        set(&obj, "ifcType", JsValue::from_str(ifc_type));
-        set(&obj, "openings", js_u64(*openings));
-        set(&obj, "csgFailures", js_u64(*csg_failures));
+        set_f64(&obj, "productId", *product_id as f64);
+        set_str(&obj, "ifcType", ifc_type);
+        set_u64(&obj, "openings", *openings);
+        set_u64(&obj, "csgFailures", *csg_failures);
         if let Some(label) = first_failure_label {
-            set(&obj, "firstFailureLabel", JsValue::from_str(label));
+            set_str(&obj, "firstFailureLabel", label);
         }
         if let Some(bbox) = bbox {
             set(&obj, "bbox", bbox_to_js(bbox));
         }
         if let Some(tris) = *triangle_count {
-            set(&obj, "triangleCount", js_u64(tris));
+            set_u64(&obj, "triangleCount", tris);
         }
         arr.set(i as u32, obj.into());
     }
@@ -149,10 +164,10 @@ fn budget_refusals_to_js(refusals: &[BudgetRefusal]) -> JsValue {
             ..
         } = r;
         let obj = js_sys::Object::new();
-        set(&obj, "budget", JsValue::from_str(budget));
-        set(&obj, "limit", JsValue::from_f64(*limit as f64));
-        set(&obj, "reached", js_u64(*reached));
-        set(&obj, "sourceId", JsValue::from_f64(*source_id as f64));
+        set_str(&obj, "budget", budget);
+        set_f64(&obj, "limit", *limit as f64);
+        set_u64(&obj, "reached", *reached);
+        set_f64(&obj, "sourceId", *source_id as f64);
         set(
             &obj,
             "productId",
@@ -191,22 +206,22 @@ pub(crate) fn geometry_diagnostics_to_js(d: &GeometryDiagnostics) -> JsValue {
         total_budget_refusals,
     } = d;
     let obj = js_sys::Object::new();
-    set(&obj, "schemaVersion", JsValue::from_f64(*schema_version as f64));
-    set(&obj, "totalCsgFailures", js_u64(*total_csg_failures));
-    set(&obj, "productsWithFailures", js_u64(*products_with_failures));
-    set(&obj, "hostsWithOpenings", js_u64(*hosts_with_openings));
+    set_f64(&obj, "schemaVersion", *schema_version as f64);
+    set_u64(&obj, "totalCsgFailures", *total_csg_failures);
+    set_u64(&obj, "productsWithFailures", *products_with_failures);
+    set_u64(&obj, "hostsWithOpenings", *hosts_with_openings);
     set(&obj, "classification", classification_to_js(classification));
     set(&obj, "failuresByReason", reason_counts_to_js(failures_by_reason));
-    set(&obj, "silentNoOps", js_u64(*silent_no_ops));
+    set_u64(&obj, "silentNoOps", *silent_no_ops);
     set(&obj, "rectFast", rect_fast_to_js(rect_fast));
     set(&obj, "worstHosts", worst_hosts_to_js(worst_hosts));
-    set(&obj, "oversizedRefDrops", js_u64(*oversized_ref_drops));
-    set(&obj, "totalUnsupportedItems", js_u64(*total_unsupported_items));
+    set_u64(&obj, "oversizedRefDrops", *oversized_ref_drops);
+    set_u64(&obj, "totalUnsupportedItems", *total_unsupported_items);
     set(&obj, "unsupportedItemsByType", reason_counts_to_js(unsupported_items_by_type));
     if !budget_refusals.is_empty() {
         set(&obj, "budgetRefusals", budget_refusals_to_js(budget_refusals));
     }
-    set(&obj, "totalBudgetRefusals", js_u64(*total_budget_refusals));
+    set_u64(&obj, "totalBudgetRefusals", *total_budget_refusals);
     obj.into()
 }
 
@@ -244,31 +259,31 @@ pub(crate) fn pipeline_diagnostics_to_js(report: &PipelineDiagnosticsReport) -> 
         total_ms,
     } = *phase_ms;
     let obj = js_sys::Object::new();
-    set(&obj, "schemaVersion", JsValue::from_f64(*schema_version as f64));
-    set(&obj, "batches", js_u64(*batches));
-    set(&obj, "elementCount", js_u64(*element_count));
-    set(&obj, "meshCount", js_u64(*mesh_count));
-    set(&obj, "triangleCount", js_u64(*triangle_count));
-    set(&obj, "backstopCount", js_u64(*backstop_count));
-    set(&obj, "totalCsgFailures", js_u64(*total_csg_failures));
-    set(&obj, "productsWithFailures", js_u64(*products_with_failures));
-    set(&obj, "hostsWithOpenings", js_u64(*hosts_with_openings));
-    set(&obj, "silentNoOps", js_u64(*silent_no_ops));
+    set_f64(&obj, "schemaVersion", *schema_version as f64);
+    set_u64(&obj, "batches", *batches);
+    set_u64(&obj, "elementCount", *element_count);
+    set_u64(&obj, "meshCount", *mesh_count);
+    set_u64(&obj, "triangleCount", *triangle_count);
+    set_u64(&obj, "backstopCount", *backstop_count);
+    set_u64(&obj, "totalCsgFailures", *total_csg_failures);
+    set_u64(&obj, "productsWithFailures", *products_with_failures);
+    set_u64(&obj, "hostsWithOpenings", *hosts_with_openings);
+    set_u64(&obj, "silentNoOps", *silent_no_ops);
     set(&obj, "rectFast", rect_fast_to_js(rect_fast));
-    set(&obj, "pointCacheHits", js_u64(*point_cache_hits));
-    set(&obj, "pointCacheMisses", js_u64(*point_cache_misses));
-    set(&obj, "facetedBrepMs", js_u64(*faceted_brep_ms));
+    set_u64(&obj, "pointCacheHits", *point_cache_hits);
+    set_u64(&obj, "pointCacheMisses", *point_cache_misses);
+    set_u64(&obj, "facetedBrepMs", *faceted_brep_ms);
     let phase = js_sys::Object::new();
-    set(&phase, "entityScanMs", js_u64(entity_scan_ms));
-    set(&phase, "lookupMs", js_u64(lookup_ms));
-    set(&phase, "preprocessMs", js_u64(preprocess_ms));
-    set(&phase, "parseMs", js_u64(parse_ms));
-    set(&phase, "geometryMs", js_u64(geometry_ms));
-    set(&phase, "totalMs", js_u64(total_ms));
+    set_u64(&phase, "entityScanMs", entity_scan_ms);
+    set_u64(&phase, "lookupMs", lookup_ms);
+    set_u64(&phase, "preprocessMs", preprocess_ms);
+    set_u64(&phase, "parseMs", parse_ms);
+    set_u64(&phase, "geometryMs", geometry_ms);
+    set_u64(&phase, "totalMs", total_ms);
     set(&obj, "phaseMs", phase.into());
-    set(&obj, "refusedInputElements", js_u64(*refused_input_elements));
-    set(&obj, "refusedPrepassRecords", js_u64(*refused_prepass_records));
-    set(&obj, "omittedTypeRecords", js_u64(*omitted_type_records));
+    set_u64(&obj, "refusedInputElements", *refused_input_elements);
+    set_u64(&obj, "refusedPrepassRecords", *refused_prepass_records);
+    set_u64(&obj, "omittedTypeRecords", *omitted_type_records);
     obj.into()
 }
 

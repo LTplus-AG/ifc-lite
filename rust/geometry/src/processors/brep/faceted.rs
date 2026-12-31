@@ -22,67 +22,75 @@ impl FacetedBrepProcessor {
         Self
     }
 
-    /// Triangulate a single face (can be called in parallel)
-    /// Optimized with fast paths for simple faces.
-    ///
-    /// `rtc`: RTC offset subtracted from f64 coordinates BEFORE f32 conversion.
-    /// For infrastructure models with world-space coordinates (e.g. Y ≈ 6.2M),
-    /// f32 only has ~0.5m precision. Subtracting RTC in f64 first brings
-    /// values near origin where f32 has sub-mm precision, eliminating jitter.
-    #[inline]
+    /// Surface models interleave simple faces with other kinds of geometry.
     pub(super) fn triangulate_face(face: &FaceData, rtc: (f64, f64, f64)) -> FaceResult {
-        use crate::triangulation::{
-            calculate_polygon_normal, quad_split_3d, triangulate_planar_face,
-        };
-        let n = face.outer_points.len();
-        let mut positions = Vec::with_capacity(n * 3);
+        Self::triangulate_faces(std::slice::from_ref(face), rtc)
+    }
 
-        // FAST PATH: triangle, or convex polygon of up to 8 corners, without
-        // holes: a fan, no triangulation needed. A quad takes the interior
-        // diagonal (a concave quad's `0-2` split lies outside the ring,
-        // #7686 GEOM-3 / PROC-S10).
-        if face.hole_points.is_empty() && (3..=8).contains(&n) {
-            let fan =
-                |n: usize| -> Vec<u32> { (1..n as u32 - 1).flat_map(|i| [0, i, i + 1]).collect() };
-            let indices = match n {
-                3 => Some(vec![0, 1, 2]),
-                4 => Some(quad_split_3d(&face.outer_points).to_vec()),
-                _ => Self::is_convex_3d(
-                    &face.outer_points,
-                    &calculate_polygon_normal(&face.outer_points),
-                )
-                .then(|| fan(n)),
-            };
-            if let Some(indices) = indices {
-                push_rebased(&mut positions, &face.outer_points, rtc);
-                return FaceResult {
-                    positions,
-                    indices,
-                    refused: false,
-                };
+    /// One pair of output buffers per shell (or ordered Rayon chunk). Size
+    /// for the common hole-free case. A failed hole must not reserve space
+    /// for all its vertices or leave a gap in the next face's index base.
+    pub(super) fn triangulate_faces(faces: &[FaceData], rtc: (f64, f64, f64)) -> FaceResult {
+        let mut vertices = 0;
+        let mut triangles = 0;
+        for face in faces {
+            if face.hole_points.is_empty() {
+                let n = face.outer_points.len();
+                vertices += n;
+                triangles += n.saturating_sub(2);
             }
         }
-
-        // SLOW PATH: complex polygon or polygon with holes. A failed holed
-        // triangulation refuses the face; it is never filled over its
-        // authored openings (#7686 PROC-S5).
-        let Ok(indices) = triangulate_planar_face(&face.outer_points, &face.hole_points) else {
-            return FaceResult {
-                positions: Vec::new(),
-                indices: Vec::new(),
-                refused: true,
-            };
-        };
-        let all_points = face
-            .outer_points
-            .iter()
-            .chain(face.hole_points.iter().flatten());
-        push_rebased(&mut positions, all_points, rtc);
-        FaceResult {
-            positions,
-            indices,
+        let mut result = FaceResult {
+            positions: Vec::with_capacity(vertices * 3),
+            indices: Vec::with_capacity(triangles * 3),
             refused: false,
+        };
+        let mut scratch = crate::triangulation::PlanarScratch::default();
+        for face in faces {
+            let ring = &face.outer_points;
+            let base = (result.positions.len() / 3) as u32;
+            if face.hole_points.is_empty() && Self::append_simple(ring, base, &mut result.indices) {
+                push_rebased(&mut result.positions, ring, rtc);
+                continue;
+            }
+
+            // Never fill over a failed opening (#7686 PROC-S5). Conversely,
+            // successful empty triangulations still contribute their points.
+            let Ok(indices) = scratch.triangulate(ring, &face.hole_points) else {
+                result.refused = true;
+                continue;
+            };
+            result
+                .indices
+                .extend(indices.into_iter().map(|i| base + i as u32));
+            // The sizing pass skips holed faces: grow once for all their rings.
+            let points = ring.len() + face.hole_points.iter().map(Vec::len).sum::<usize>();
+            result.positions.reserve(points * 3);
+            // Subtract RTC in f64 before narrowing, including every hole.
+            push_rebased(&mut result.positions, ring, rtc);
+            for hole in &face.hole_points {
+                push_rebased(&mut result.positions, hole, rtc);
+            }
         }
+        result
+    }
+
+    /// Emit only the original fast paths. In particular a concave quad
+    /// needs the interior diagonal, not necessarily 0-2 (#7686 GEOM-3).
+    #[inline]
+    fn append_simple(ring: &[Point3<f64>], base: u32, indices: &mut Vec<u32>) -> bool {
+        use crate::triangulation::{calculate_polygon_normal, quad_split_3d};
+        match ring.len() {
+            3 => indices.extend_from_slice(&[base, base + 1, base + 2]),
+            4 => indices.extend_from_slice(&quad_split_3d(ring).map(|i| base + i)),
+            n @ 5..=8 if Self::is_convex_3d(ring, &calculate_polygon_normal(ring)) => {
+                for i in 1..n as u32 - 1 {
+                    indices.extend_from_slice(&[base, base + i, base + (i + 1)]);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Whether every corner of the ring turns the same way about `normal`.

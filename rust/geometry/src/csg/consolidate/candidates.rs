@@ -44,7 +44,7 @@ fn physical_cleanup_defects(
     tests::notify_physical_score();
     let mut physical = mesh.clone();
     crate::router::processing::scale_positions(&mut physical, length_unit_scale);
-    physical.clean_degenerate_watertight();
+    physical.clean_degenerate_by_splits();
     let strict_closed = crate::exact_topology::strict_closed_mesh(&physical);
     if short_circuit_strict_closed && strict_closed {
         return PhysicalCleanupScore { strict_closed: true, exact: 0, welded: 0 };

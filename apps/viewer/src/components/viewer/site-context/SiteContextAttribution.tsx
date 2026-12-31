@@ -16,6 +16,7 @@
 
 import { Fragment, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
+import { officialImageryByCredit } from '@/lib/terrain-imagery/official-imagery';
 import { useViewerStore } from '@/store';
 import { visibleSiteContextModels } from '@/store/slices/siteContextSlice';
 import type { SiteTerrainRoads } from '@/store/slices/siteRoadsSlice';
@@ -39,12 +40,16 @@ export function siteContextAttributionTexts(
   return texts;
 }
 
-const CC_BY_4 = 'CC BY 4.0';
-/** Owners of CC BY 4.0 data by the start of their credit line, and the official page it links to. */
-const CC_BY_OWNERS = [
-  ['© 3DBAG by tudelft3d and 3DGI', 'https://docs.3dbag.nl/en/copyright/'],
-  ['Bundesamt für Eich- und Vermessungswesen (BEV), Höhen-Grid', 'https://www.bev.gv.at/Services/Produkte/Grundlagenvermessung/Hoehen-Grid.html'],
-  ['Bundesamt für Eich- und Vermessungswesen (BEV)', 'https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html'],
+const CC_BY_4 = ['CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'] as const;
+const OGL_3 = ['OGL v3.0', 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/'] as const;
+/** Data owners by the start of their credit line, the official page it links to, and the licence. */
+const OWNERS = [
+  ['© 3DBAG by tudelft3d and 3DGI', 'https://docs.3dbag.nl/en/copyright/', CC_BY_4],
+  ['Bundesamt für Eich- und Vermessungswesen (BEV), Höhen-Grid', 'https://www.bev.gv.at/Services/Produkte/Grundlagenvermessung/Hoehen-Grid.html', CC_BY_4],
+  ['Bundesamt für Eich- und Vermessungswesen (BEV)', 'https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html', CC_BY_4],
+  ['© Environment Agency copyright and/or database right 2022. All rights reserved. Lidar surface model', 'https://www.data.gov.uk/dataset/92534f24-0b92-4b28-9986-347cf6678b39/lidar-composite-first-return-digital-surface-model-fz-dsm-1m', OGL_3],
+  ['© Environment Agency copyright and/or database right 2022.', 'https://www.data.gov.uk/dataset/f0db0249-f17b-4036-9e65-309148c97ce4/national-lidar-programme', OGL_3],
+  ['Datenquelle: Stadt Wien – data.wien.gv.at', 'https://digitales.wien.gv.at/ogd-nutzungsbedingungen/', CC_BY_4],
 ] as const;
 
 /**
@@ -78,17 +83,49 @@ function keepMessagesAbove(credits: HTMLParagraphElement): () => void {
   };
 }
 
+/** An official image service's own credit line, linked as it asks, and its licence. Any other text as it is. */
+function OfficialImageryCredit({ text }: { text: string }) {
+  const source = officialImageryByCredit(text);
+  if (!source) return text;
+  const { licence, termsUrl } = source.attribution;
+  const licenceAt = text.indexOf(licence);
+  if (licenceAt !== -1) {
+    const before = text.slice(0, licenceAt);
+    const beforeText = before.trimEnd();
+    const beforeSpace = before.slice(beforeText.length);
+    const after = text.slice(licenceAt + licence.length);
+    const afterText = after.trimStart();
+    const afterSpace = after.slice(0, after.length - afterText.length);
+    return (
+      <>
+        {beforeText && <a className="pointer-events-auto underline" href={source.creditUrl} target="_blank" rel="noreferrer">{beforeText}</a>}
+        {beforeSpace}
+        <a className="pointer-events-auto underline" href={termsUrl} target="_blank" rel="noreferrer">{licence}</a>
+        {afterSpace}
+        {afterText && <a className="pointer-events-auto underline" href={source.creditUrl} target="_blank" rel="noreferrer">{afterText}</a>}
+      </>
+    );
+  }
+  return (
+    <>
+      <a className="pointer-events-auto underline" href={source.creditUrl} target="_blank" rel="noreferrer">{text}</a>
+      {' · '}
+      <a className="pointer-events-auto underline" href={termsUrl} target="_blank" rel="noreferrer">{licence}</a>
+    </>
+  );
+}
+
 /** A credit line linked to its owner, and its licence. Any other text as it is. */
 function Credit({ text }: { text: string }) {
-  const owner = CC_BY_OWNERS.find(([start]) => text.startsWith(start));
+  const owner = OWNERS.find(([start]) => text.startsWith(start));
   if (owner) return (
     <>
       <a className="pointer-events-auto underline" href={owner[1]} target="_blank" rel="noreferrer">{text}</a>
       {' · '}
-      <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">{CC_BY_4}</a>
+      <a className="pointer-events-auto underline" href={owner[2][1]} target="_blank" rel="noreferrer">{owner[2][0]}</a>
     </>
   );
-  return text;
+  return <OfficialImageryCredit text={text} />;
 }
 
 export function SiteContextAttribution() {

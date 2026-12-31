@@ -193,9 +193,10 @@ gh() {
   esac
 }
 `;
-  for (const [VERDICT, state] of [['1', 'failure'], ['0', 'success']]) {
+  for (const [VERDICT, state] of [['1', 'failure'], ['3', 'failure'], ['0', 'success']]) {
     const result = runStep(judge, doubles, { REPO: 'o/r', OWNER: 'o', FENCED: 'false', VERDICT });
     const status = ['api', 'repos/o/r/statuses/prsha', '-f', 'state=' + state, '-f', 'context=Version Packages freshness v2', '-f',
+      VERDICT === '3' ? 'description=Release baseline unverified against npm or crates.io for mainsha (#5951)' :
       state === 'failure' ? 'description=Stale version inputs, conflict or unverified squash against mainsha (#5951)' : 'description=Base mainsha'];
     assert.deepEqual(result.stderr.trim().split('\n'), state === 'failure' ? ['pr', 'ready', '42', '--repo', 'o/r', '--undo', ...status] : status);
   }

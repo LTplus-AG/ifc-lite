@@ -44,7 +44,7 @@ fn axis_direction(axis1: &Axis1Placement) -> nalgebra::Vector3<f64> {
         .try_normalize(1e-12)
         .unwrap_or_else(|| {
             // Only a supplied Axis can be this short.
-            crate::placement::note_axis_substitution();
+            crate::placement::note_substitution();
             nalgebra::Vector3::z()
         })
 }
@@ -200,7 +200,7 @@ pub(super) fn lower_revolution(
 #[cfg(test)]
 mod tests {
     use super::super::lower_face;
-    use crate::placement::substituted_axes;
+    use crate::placement::substitutions;
     use ifc_lite_core::EntityDecoder;
 
     /// A quarter dome about +Z, whose surface has its own axis to revolve about.
@@ -221,9 +221,9 @@ mod tests {
 #18=IFCDIRECTION((0.,0.,1.));#19=IFCDIRECTION((1.E-13,0.,0.));");
             let mut decoder = EntityDecoder::new(&source);
             let face = decoder.decode_by_id(1).unwrap();
-            let before = substituted_axes();
+            let before = substitutions();
             lower_face(&face, &mut decoder, Default::default(), None).unwrap();
-            assert_eq!(substituted_axes() != before, replaced, "{what}");
+            assert_eq!(substitutions() != before, replaced, "{what}");
         }
     }
 }

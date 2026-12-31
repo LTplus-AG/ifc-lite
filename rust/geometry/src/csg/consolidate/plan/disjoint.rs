@@ -41,7 +41,12 @@ pub(super) fn separated_groups(
                 (lo, hi, i)
             })
             .collect();
+        #[cfg(not(target_arch = "wasm32"))]
         intervals.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+        #[cfg(target_arch = "wasm32")]
+        crate::router::voids::compact_sort_by(&mut intervals, |a, b| {
+            a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2))
+        });
         let mut groups: Vec<Vec<usize>> = Vec::new();
         let mut end = i32::MIN;
         for (lo, hi, i) in intervals {
@@ -57,7 +62,10 @@ pub(super) fn separated_groups(
             for group in &mut groups {
                 group.sort_unstable();
             }
+            #[cfg(not(target_arch = "wasm32"))]
             groups.sort_by_key(|g| g[0]);
+            #[cfg(target_arch = "wasm32")]
+            crate::router::voids::compact_sort_by(&mut groups, |a, b| a[0].cmp(&b[0]));
             return Some(groups);
         }
     }

@@ -122,7 +122,10 @@ pub(super) fn close_t_junctions(contours: &mut [Vec<Point2<f64>>], tau: f64) -> 
                     hits.push((t, *q));
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+            #[cfg(target_arch = "wasm32")]
+            crate::router::voids::compact_sort_by(&mut hits, |x, y| x.0.total_cmp(&y.0));
             hits.dedup_by(|x, y| x.1 == y.1);
             added += hits.len();
             out.extend(hits.into_iter().map(|(_, q)| q));

@@ -7,12 +7,11 @@
 use crate::kernel::interner::{Interner, Vid};
 use crate::kernel::retriangulate::{cmp_lex_v, coord2d_cached, edge_exists, orient2d_v, sort_vids, Mesh2d, PREFILTER_MIN};
 use crate::kernel::Sign;
-use super::{between, recover_subsegment, recover_via_traversal};
-use std::collections::BTreeSet;
+use super::{between, distinct, recover_subsegment, recover_via_traversal};
 
 pub(crate) fn enforce_constraint(mesh: &mut Mesh2d, it: &Interner, s: Vid, t: Vid) -> bool {
     let axis = mesh.axis;
-    let verts: BTreeSet<Vid> = mesh.tris.iter().flatten().copied().collect();
+    let verts = distinct(mesh.tris.iter().flatten().copied());
     // Broadphase: a vertex collinear with AND between s,t must lie in the
     // segment's 2D f64 AABB. Skip the (i1024, WASM-emulated) exact orient2d for
     // vertices outside the widened box. Same conservative margin as the

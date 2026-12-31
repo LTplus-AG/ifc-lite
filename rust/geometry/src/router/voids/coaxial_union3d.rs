@@ -50,9 +50,11 @@ fn subtract_union(
     let refs: Vec<&Mesh> = extended.iter().collect();
     // Preserve the existing accepted union: choosing an unpromoted candidate
     // first changes valid large-model cuts. Only an unusable union gets a retry.
-    let mut union =
-        ClippingProcessor::consolidate_coplanar(crate::kernel::mesh_bridge::union_many(&refs));
-    if union.is_empty() || !mesh_is_closed_exact(&union) {
+    // One is also unusable if its promotion moved a corner of an opening too far
+    // (#14824). If the retry fails too, the exact cuts take the openings one by one.
+    let (promoted, shifted) = crate::kernel::mesh_bridge::union_many_with_shift(&refs);
+    let mut union = ClippingProcessor::consolidate_coplanar(promoted);
+    if shifted || union.is_empty() || !mesh_is_closed_exact(&union) {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.coaxial_promoted_refusals = c.coaxial_promoted_refusals.saturating_add(1));
         // Never conceal an exhausted operation behind another candidate.

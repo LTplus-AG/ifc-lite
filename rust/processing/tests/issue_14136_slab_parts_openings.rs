@@ -22,6 +22,10 @@ use std::collections::HashMap;
 /// the openings, times the 250 mm depth, computed outside ifc-lite (Shapely).
 const PARTS: [(u32, f64); 2] = [(148, 4.885521), (194, 4.459608)];
 
+/// A corner of part #194, where an opening's side meets that of a hole in the profile, in
+/// metres. Worked out from the lines in the file.
+const CORNER_14824: [f64; 2] = [9.893_885_6, 0.864_939_0];
+
 fn position(mesh: &MeshData, i: u32) -> [f64; 3] {
     let b = i as usize * 3;
     [0, 1, 2].map(|k| f64::from(mesh.positions[b + k]))
@@ -69,4 +73,16 @@ fn issue_14136_every_part_of_a_voided_slab_is_cut_exactly() {
         assert_eq!(unpaired_edges(meshes[0]), 0, "part #{part} is closed");
     }
     assert_eq!(result.stats.total_csg_failures, 0, "no opening cut fails");
+
+    // #14824: uniting the openings moved this corner 71 um along the hole's side, once that
+    // union closed. Two steps of the kernel's grid are 31 um.
+    let part = result.meshes.iter().find(|m| m.express_id == 194).expect("part #194");
+    for z in [0.0, 0.25] {
+        let off = (0..part.positions.len() as u32 / 3)
+            .map(|i| position(part, i))
+            .filter(|p| (p[2] - z).abs() < 1.0e-6)
+            .map(|p| (p[0] - CORNER_14824[0]).hypot(p[1] - CORNER_14824[1]))
+            .fold(f64::INFINITY, f64::min);
+        assert!(off < 3.1e-5, "the corner at z = {z} is {:.1} um off", off * 1.0e6);
+    }
 }

@@ -4,7 +4,7 @@
 
 //! Shared N-ary arrangement and an explicit coordinate-preserving candidate.
 
-use super::{mesh_to_tris, orient_outward, tris_to_mesh};
+use super::{mesh_to_tris, orient_outward, tris_to_mesh, SNAP_GRID};
 use crate::csg::ClippingProcessor;
 use crate::kernel::{
     arrangement::{union_all, Tri},
@@ -17,14 +17,25 @@ use crate::Mesh;
 /// Retain the existing mutually reconciled N-ary union. Cutter consumers
 /// validate this result before deciding whether another candidate is needed.
 pub fn union_many(meshes: &[&Mesh]) -> Mesh {
+    arrange(meshes, true).0
+}
+
+/// [`union_many`], and whether its reconciliation moved a corner of an operand by more
+/// than [`FAR_SHIFT`]. It puts a corner on any near plane of another operand, up to
+/// eight grid steps away, so a real corner beside such a plane can be cut off (#14824).
+pub(crate) fn union_many_with_shift(meshes: &[&Mesh]) -> (Mesh, bool) {
     arrange(meshes, true)
 }
+
+/// Two steps of the kernel's grid: what snapping each of two operands can put between
+/// faces that were authored flush.
+const FAR_SHIFT: f64 = 2.0 * SNAP_GRID;
 
 /// Omit cross-operand promotion, preserving the supplied coordinates apart
 /// from the kernel's existing snap and f32 emission. Used only by consumers
 /// that validate the union through their actual subtraction (#3925).
 pub(crate) fn union_many_preserving_coordinates(meshes: &[&Mesh]) -> Mesh {
-    arrange(meshes, false)
+    arrange(meshes, false).0
 }
 
 /// #3917: only a 3-operand union has a measured order-dependence (the
@@ -97,7 +108,7 @@ fn survives_consolidation_closed(mesh: &Mesh) -> bool {
     closed
 }
 
-fn arrange(meshes: &[&Mesh], reconcile: bool) -> Mesh {
+fn arrange(meshes: &[&Mesh], reconcile: bool) -> (Mesh, bool) {
     #[cfg(feature = "opening-perf-trace")]
     crate::opening_perf_trace::record(|c| {
         if reconcile { c.union_calls_by_arity[meshes.len().min(4)] = c.union_calls_by_arity[meshes.len().min(4)].saturating_add(1); }
@@ -107,7 +118,7 @@ fn arrange(meshes: &[&Mesh], reconcile: bool) -> Mesh {
     // candidates for that same operation, so they must share its counter.
     budget::begin();
     if budget::tripped() {
-        return Mesh::new();
+        return (Mesh::new(), false);
     }
     let out = arrange_once(meshes, reconcile);
     if budget::tripped() {
@@ -148,7 +159,7 @@ fn arrange(meshes: &[&Mesh], reconcile: bool) -> Mesh {
     // 746 of 882 configurations included), so it carries none of the
     // triangulation-invariance / golden-fixture risk a change that always
     // re-picks among candidates would.
-    if survives_consolidation_closed(&out) {
+    if survives_consolidation_closed(&out.0) {
         return out;
     }
     for order in REORDER_POSITIONS.into_iter().skip(1) {
@@ -156,7 +167,7 @@ fn arrange(meshes: &[&Mesh], reconcile: bool) -> Mesh {
         crate::opening_perf_trace::record(|c| c.union_retries = c.union_retries.saturating_add(1));
         let permuted = [meshes[order[0]], meshes[order[1]], meshes[order[2]]];
         let candidate = arrange_once(&permuted, reconcile);
-        if survives_consolidation_closed(&candidate) {
+        if survives_consolidation_closed(&candidate.0) {
             #[cfg(feature = "opening-perf-trace")]
             crate::opening_perf_trace::record(|c| c.union_retry_successes = c.union_retry_successes.saturating_add(1));
             return candidate;
@@ -173,26 +184,32 @@ fn arrange(meshes: &[&Mesh], reconcile: bool) -> Mesh {
     out
 }
 
-fn arrange_once(meshes: &[&Mesh], reconcile: bool) -> Mesh {
+fn arrange_once(meshes: &[&Mesh], reconcile: bool) -> (Mesh, bool) {
     #[cfg(feature = "opening-perf-trace")]
     crate::opening_perf_trace::record(|c| {
         c.union_arrangements = c.union_arrangements.saturating_add(1);
         c.union_operand_triangles = c.union_operand_triangles.saturating_add(meshes.iter().fold(0u64, |n, m| n.saturating_add(m.triangle_count() as u64)));
     });
     if budget::tripped() {
-        return Mesh::new();
+        return (Mesh::new(), false);
     }
     let mut operands: Vec<Vec<Tri>> = meshes.iter().map(|m| mesh_to_tris(m)).collect();
+    let mut shifted = false;
     if reconcile {
+        let before = operands.clone();
         promote_operands_mutually(&mut operands);
+        let corners = |o: &[Vec<Tri>]| o.iter().flatten().flatten().copied().collect::<Vec<_>>();
+        shifted = corners(&before).iter().zip(corners(&operands)).any(|(a, b)| {
+            (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum::<f64>() > FAR_SHIFT * FAR_SHIFT
+        });
     }
     let operands: Vec<Vec<Tri>> = operands.into_iter().map(orient_outward).collect();
     let refs: Vec<&[Tri]> = operands.iter().map(Vec::as_slice).collect();
     let (out, _) = union_all(&refs);
     if budget::tripped() {
-        Mesh::new()
+        (Mesh::new(), false)
     } else {
-        tris_to_mesh(&out)
+        (tris_to_mesh(&out), shifted)
     }
 }
 

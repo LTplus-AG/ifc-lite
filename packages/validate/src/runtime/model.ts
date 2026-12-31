@@ -161,6 +161,11 @@ export class Model {
     return inst ?? undefined;
   }
 
+  /** Drops the decoded record, for a caller that visits each record once. Not while a population is in use: the next `get` makes a new object. */
+  forget(id: number): void {
+    this.instances.delete(id);
+  }
+
   decode(id: number): Value[] {
     const text = this.records.text(id);
     if (text === undefined) {

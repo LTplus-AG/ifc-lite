@@ -20,13 +20,19 @@ Lessons:
 
 ## File-adaptive pre-scan and post-scan skipping (`ModelNeeds`)
 
-**Measurement pending.** Reuse the scanner’s geometry spans and project ids for RTC and unit discovery. Use feature presence to skip irrelevant material, opening, layer, door and georeferencing work. Default loads move the void index instead of cloning it.
+**Shipped: large native `preprocess` and `parse` instruction-count reductions and a small total instruction reduction on `AC20-FZK-Haus` vs `main` directly before it, with a small core WASM increase (overall bundle remains well below the committed ceiling); multi-model worker-pool wall-clock timing unmeasured.** Reuse the scanner’s geometry spans and project ids for RTC and unit discovery. Use feature presence to skip irrelevant material, opening, layer, door and georeferencing work. Default loads move the void index instead of cloning it.
 
 A missing style index rules out a colour match. It does not rule out decoder diagnostics. A type map can include a valid item alongside a mapped item whose target is missing. Geometry stops before reading that source. Keep the bounded representation-map walk in `type_parts` so a strict decoder still records a malformed nested source. For skipped pre-pass records, preserve refusal accounting with `check_span_refusal` or `check_id_refusal`. Compare diagnostics as well as mesh output when qualifying a skip.
 
 ## Core WASM non-sort size trim (`perf/wasm-size-trim-non-sort`)
 
-**Pending measurement (bit-identical refactor, disjoint from sort compaction).**
+**Verdict: bit-identical refactor; core WASM size reduction stands; timing and peak RSS neutral across all four models.**
+Matched parent-vs-commit native worker-pool A-B-B-A probes on Pop!_OS preserved
+identical counts and ordered fingerprints across all four models with overlapping
+timing ranges and flat peak RSS on the three larger models. A follow-up
+quiet-host alternating `AC20` repeat at larger sample size resolved the initial
+small-sample spread as noise, confirming neutral `AC20` timing and peak RSS
+with identical fingerprints.
 Trims single-thread core WASM code size without altering geometry output, public
 API surfaces, or native hot-loop codegen:
 - **Scoped `[profile.wasm-core]` cold leaf overrides:** moves cold image/deflate
@@ -70,6 +76,61 @@ Lessons:
 
 - **Profile the capped `--profile wasm-core --no-default-features --features core,console_error_panic_hook` artifact, not an all-features unstripped binary.** Unstripped all-features dumps include `ifc_lite_export` and other crates absent from the capped engine, overstating available sort savings by several times.
 - **Reuse an existing `wasm32` sort helper and leave hot or side-effecting comparators on standard `slice::sort`.** Preserving stability, exact float comparators (`total_cmp` vs `cmp_f64_nan_last`), and comparison-count semantics in budget-charging paths keeps outputs byte-identical without adding a second sort implementation.
+
+## Demand-driven worker work-queue and eager IFCX isolation (#13918)
+
+**Eager JS bundle reduction proven; browser cold-load timing unmeasured.**
+Replacing static whole-file worker batching with demand-driven work-stealing
+dispatch, zero-copy transfers across pre-pass and style finalization, and eager
+`@ifc-lite/ifcx` isolation left Rust and core WASM unchanged while trimming the
+viewer's eager JS bundle (raw and Brotli). Browser cold-load wall-clock timing
+was not measured in this closeout and is carried forward in the `#13918`
+follow-up issue alongside `geomWorkers` scaling.
+
+## `#13918` closeout verification summary (Pop!_OS 32c & CI)
+
+### Matched `(parent, commit)` worker-pool A-B-B-A (`--iters 5`, `n=10/arm`, `wait4` peak RSS, `16/16` bit-identical fingerprints)
+
+| PR | Fixture | Base med (min–max) ms | Cand med (min–max) ms | Delta | Base spread | RSS B→C MiB | Core WASM / Fingerprint / Notes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **#15196** (`bc0b87e1`→`27a717a9`) | `AC20` | 24.0 (17–27) | 25.0 (21–32) | +4.2% | 41.7% | 35.3→35.7 | `−92,342 B` raw (`−7,533 B` Br11); speed/RSS neutral |
+| **#15196** | `ISSUE_129` | 723.5 (691–751) | 728.5 (708–753) | +0.7% | 8.3% | 229.9→235.5 | FP `1ef539db37021d69` identical |
+| **#15196** | `advanced_model` | 98.5 (92–132) | 102.0 (91–114) | +3.6% | 40.6% | 303.9→299.6 | FP `97d459fc9749e6e3` identical |
+| **#15196** | `Holter` | 548.0 (523–616) | 554.0 (532–615) | +1.1% | 17.0% | 1260.9→1256.8 | FP `aa8490a5aef23f37` identical |
+| **#15808** (`466a34ae`→`80ad353a`) | `AC20` | 19.0 (17–23) | 26.0 (17–37) | +36.8% | 31.6% | 36.3→37.0 | `−52,101 B` raw (`−11,902 B` Br11); see `n=50/arm` repeat below |
+| **#15808** | `ISSUE_129` | 699.0 (671–729) | 714.5 (687–743) | +2.2% | 8.3% | 241.3→240.7 | FP `fe2434893b965c18` identical |
+| **#15808** | `advanced_model` | 111.0 (95–122) | 104.5 (99–119) | −5.9% | 24.3% | 310.5→303.9 | FP `97d459fc9749e6e3` identical |
+| **#15808** | `Holter` | 532.5 (525–608) | 540.5 (520–603) | +1.5% | 15.6% | 1287.0→1257.6 | FP `195f85ba86d96544` identical |
+| **#15809** (`b8284a42`→`d8357381`) | `AC20` | 24.5 (16–35) | 29.5 (20–36) | +20.4% | 77.6% | 35.6→35.7 | `−986,337 Ir`; see `n=50/arm` repeat below |
+| **#15809** | `ISSUE_129` | 699.0 (686–716) | 693.5 (666–719) | −0.8% | 4.3% | 236.9→246.1 | `−12.88M Ir`; no clear wall-time delta |
+| **#15809** | `advanced_model` | 100.5 (91–117) | 104.0 (93–123) | +3.5% | 25.9% | 306.7→305.8 | FP `97d459fc9749e6e3` identical |
+| **#15809** | `Holter` | 543.5 (518–638) | 558.5 (513–605) | +2.8% | 22.1% | 1258.4→1256.2 | FP `195f85ba86d96544` identical |
+| **#15787** (`a2003a43`→`c1794239`) | `AC20` | 20.5 (17–30) | 21.5 (18–32) | +4.9% | 63.4% | 35.3→35.2 | `+1,058 B` raw (`+255 B` Br11, `.d.ts` identical) |
+| **#15787** | `ISSUE_129` | 710.0 (668–759) | 696.0 (680–717) | −2.0% | 12.8% | 245.2→244.2 | `−6.23M Ir`; overlapping ranges |
+| **#15787** | `advanced_model` | 102.0 (93–113) | 99.0 (88–125) | −2.9% | 19.6% | 305.4→307.4 | Overlapping ranges |
+| **#15787** | `Holter` | 544.5 (517–617) | 529.0 (524–602) | −2.8% | 18.4% | 1256.5→1280.2 | Overlapping ranges; no proven wall-time win |
+
+### Quiet-host `AC20` alternating repeat (`perf-13918-ac20-repeat`, `SHA256SUMS 720a4ae3e8f3c243b778d10d257693f0e1b8dc832b6c0e92aec391baf918c1d9`, `load_start=1.79`, `elapsed_s=15.93`, `OUT_DIR=/home/louistrue/build-workers/perf-13918-ac20-repeat/out-20261231T181659Z`)
+
+| PR | Mode | n/arm | Base med (IQR, min–max) ms | Cand med (IQR, min–max) ms | Delta | Base spread | Paired-quad med Δ | Quads S/E/F | Geom B→C ms | RSS B→C MiB | FP |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | --- |
+| `pr15808` | `iters=1` | 50 | 25.0 (21.0–28.0, 18–38) | 23.0 (22.0–26.0, 19–39) | −8.0% | 80.0% | −1.00 ms (−4.4%) | 10/0/15 | 17.5→16.0 | 22.5→22.7 | `062a63cfc3cabb10` |
+| `pr15808` | `iters=5` | 50 | 23.0 (20.0–26.0, 17–37) | 23.0 (19.2–27.0, 16–37) | +0.0% | 87.0% | −1.00 ms (−4.8%) | 2/0/3 | 12.5→11.0 | 36.7→36.8 | `062a63cfc3cabb10` |
+| `pr15809` | `iters=1` | 50 | 25.5 (22.0–30.0, 18–36) | 25.5 (22.0–29.0, 19–36) | +0.0% | 70.6% | −1.00 ms (−4.1%) | 10/1/14 | 18.0→17.0 | 22.6→22.5 | `062a63cfc3cabb10` |
+| `pr15809` | `iters=5` | 50 | 24.0 (20.0–27.0, 17–37) | 24.0 (21.2–27.0, 15–40) | +0.0% | 83.3% | +0.40 ms (+1.8%) | 3/0/2 | 12.5→11.5 | 36.6→36.6 | `062a63cfc3cabb10` |
+
+### Additional `#13918` receipts (host attribution, WASM shrinkers, CI ratchets, GLB & `dense4-4`)
+
+- **#14020 (`b2efb7f457f0`, `native_memory_probe`):** On `ISSUE_129` (1 worker), wall `#61300` (`301.10 ms`, `311.41→3.80 ms` without link) and slab `#12381` (`292.49 ms`, `307.50→0.32 ms` without links; final 3-cutter cluster `193.54 ms`) account for `66.7%` of job time (`593.59 / 890.26 ms`). On `advanced_model` (12 workers), geometry peak RSS measured `233.6` (`full`), `190.3` (`batched`), and `101.6 MiB` (`stream`, `−88.7 MiB` at 50-job batch size); `schependomlaan` `156.6 / 146.6 / 128.1 MiB` (`−18.5 MiB`). Opening-count scheduler trial (`7ad1feab983f` vs `3f15cbca0d07`, 240 runs) **rejected** (identical fingerprints; base spreads `FZK` `30.0%/70.6%`, `FZK-reporter` `61.1%/64.7%`, `advanced_model` `18.4%/32.3%`).
+- **#15183 (`144e3da5b246`):** core WASM `5,219,993 → 5,042,205 B` (`−177,788 B` raw, `−32,648 B` Br11); `FZK` unchanged; 5-round A/B inconclusive.
+- **#15991 (`4d01c58028e5`):** core WASM `5,359,357 → 5,281,840 B` (`−77,517 B` raw, `−11,517 B` Br11); bit-identical outputs, `.d.ts`, `determinism.yml`; shared-VM timing overlapping (no speed claim).
+- **#16004 (`781b19a86b7a`):** standalone `5,359,419 → 5,260,227 B` (`−99,192 B`); combined with `#15991` on `d4476dd4ef56`: `5,188,063 B` raw (`−171,306 B` vs `5,359,369 B`, `171,937 B` spare; `1,451,896 B` Br11); bit-identical.
+- **#15820 (`5e863a857b83`, head `66175d42c853`, CI job `164109963898` on base `dce6287519cd`):**
+  - **Vs `main` directly before `#15820` (`#16032` job `164113744980`):** `preprocess 18,399,273 → 3,752,203 Ir` (`−79.6%`, ~80%), `parse 69,522,017 → 54,799,770 Ir` (`−21.2%`), `total 302,222,307 → 287,476,251 Ir` (`−4.9%`); matched core WASM on `781b19a8`: `5,188,063 → 5,191,723 B` (`+3,660 B`, `+3.7 KB`).
+  - **Distance to committed CI ceilings (separate from `#15820`'s own delta):** `bundle/engine-wasm-bytes = 5,235,446 B` (`−119,200 B` / `−2.23%` vs `5,354,646 B` ceiling, `124,554 B` spare below `5,360,000 B` cap, `1,466,298 B` Br11; unrelated geometry/units fixes landed between `781b19a8` and `dce6287519cd` added `~44 KB`); `fzk-haus.preprocess = 3,752,203 Ir` (`−81.96%` vs `20,801,053 Ir`), `fzk-haus.parse = 54,799,770 Ir` (`−25.12%` vs `73,185,077 Ir`), `fzk-haus.geometry = 232,674,562 Ir` (`−2.88%`), `fzk-haus.total = 287,476,251 Ir` (`−7.45%` vs `310,605,096 Ir`). Bit-identical meshes & refusal accounting; worker-pool wall-clock timing unmeasured.
+- **#15794 (`0ef32f220278`, TS-only):** `viewer-eager-js-bytes = 3,869,090 → 3,802,855 B` (`−66,235 B`; eager Br `−16,661 B`); Rust/WASM unchanged; browser cold-load timing unmeasured.
+- **#15811 (`1de5762`):** byte-identical GLB across default and `parquet-bos` modes; faster bounded/multi-buffer exports on PC WSL (`AC20`, `Holter`, `O-S1`), small overhead on tiny `AC20` in-memory export.
+- **#15812 (`f2cfeec` vs `681c1d9dfee2`):** `dense4-4` `20.59 s` wall / `19.77 s` CPU / `37,561` tris / `12,643` open edges / `3` refusals (`2 KernelError`, `1 OperandTooLarge`) → `0.33 s` / `107` open edges; `AC20`, `ISSUE_129`, `Holter` bit-identical (`fp 778a84118115ec78` on `AC20`); worker-pool timing inconclusive on loaded PC (`loadavg > 12`).
 
 ## Large-pack IDS linting (`perf/ids-lint-large-packs`)
 
@@ -729,6 +790,17 @@ of Rust’s stable sort in WASM. Reuse a closure or slice helper where both the
 element type and ordering match. Keep NaN-last and `total_cmp` separate and
 preserve insertion order for equal keys.
 
+**Verdict: speed and peak RSS neutral; core WASM size reduction stands.**
+Matched parent-vs-commit native worker-pool A-B-B-A probes on Pop!_OS preserved
+identical counts and ordered fingerprints across small architectural, CSG-heavy,
+and large models with overlapping timing ranges and flat peak RSS; the core WASM
+reduction carries no measured wall-time regression.
+
+For CSG records with different layouts, sharing a heap sort over indices
+reduced the raw core WASM size (#15652). Break ties by original index, then
+apply the permutation in place. This costs one temporary index per record
+on wasm32. Native builds keep the standard stable sort.
+
 ## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
 
 Compacting generated `IfcType` dispatch tables (replacing per-variant match
@@ -764,8 +836,7 @@ Dead ends refuted during this work (do not re-spike without a new mechanism):
 
 ## Faceted BREP output: one buffer pair per shell (#13918)
 
-**Verified native instruction-count win (`Ir`); end-to-end worker-pool timing,
-WASM size, and peak-memory checks still pending.** Each face used to return its
+**Verdict: no proven end-to-end wall-time win; small core WASM size increase; peak RSS neutral.** Each face used to return its
 own vertex and index vectors, which a second pass concatenated. A shell, or an
 ordered Rayon chunk of it, now writes one pair, and hole-free faces share their
 projection scratch. Positions, indices and refusal records are unchanged: a
@@ -773,12 +844,13 @@ refused face still leaves no gap in the index base. Holed faces are left out of
 the sizing pass, and resource accounting charges capacity, so the finished mesh
 is shrunk to its lengths.
 
-- **Evidence status:** Paired native instruction-count runs on the Pop!_OS
-  benchmark host verified lower instruction counts on both `AC20-FZK-Haus` and
-  `ISSUE_129` with unchanged mesh output. End-to-end worker-pool throughput,
-  WASM binary size, and peak memory (since a chunk buffer can grow while it
-  fills, before shrinking to its lengths) remain pending before closing the
-  end-to-end perf verdict.
+- **Evidence status:** Paired native instruction-count runs verified lower
+  instruction counts on both `AC20-FZK-Haus` and `ISSUE_129`, and matched
+  parent-vs-commit A-B-B-A probes on Pop!_OS preserved identical counts and
+  ordered fingerprints across `AC20`, `ISSUE_129`, `advanced_model`, and
+  `Holter`. The three larger models leaned slightly faster within overlapping
+  ranges (no proven wall-time win), peak RSS stayed flat, and a matched
+  production WASM build grew slightly with an identical `.d.ts` surface.
 
 ## Indexed curves in IFC2X3 export (#12611)
 
@@ -3418,7 +3490,11 @@ keep the existing void routing.
 
 ## Opening unions after element budget exhaustion
 
-**Unmeasured.** A refused slab fusion can spend the element allowance.
+**Large speedup and far fewer open edges on the dense opening host; output bit-identical on ordinary models; worker-pool timing inconclusive.**
+Against `main` `681c1d9dfee2`, `dense4-4` ran far faster with far fewer open
+edges and replaced kernel errors with explicit `OperandTooLarge` fallbacks.
+`AC20`, `ISSUE_129`, and `Holter` remained bit-identical; interleaved
+worker-pool timing ran on a loaded host and is recorded as inconclusive. A refused slab fusion can spend the element allowance.
 Returning that work lets each overlapping cutter split the previous cut's
 already torn mesh. A limit on fusion size misses small sets of intricate
 outlines. Keep the work charged, stop speculative unions and disjoint
@@ -4894,7 +4970,13 @@ measuring the new call when a frequent caller exists.
 
 ## Extrusion cap storage and repeated normals
 
-**Unmeasured.** Emit both caps from the original rings and reserve space for
+**Verdict: no clear end-to-end wall-time difference; peak RSS neutral across all four models.**
+Despite lower single-thread instruction counts, matched parent-vs-commit native
+worker-pool A-B-B-A probes on Pop!_OS preserved identical counts and ordered
+fingerprints across all four models with overlapping timing ranges and flat peak
+RSS on the three larger models. A follow-up quiet-host alternating `AC20` repeat
+at larger sample size resolved the initial small-sample spread as noise,
+confirming neutral `AC20` timing and peak RSS with identical fingerprints. Emit both caps from the original rings and reserve space for
 the wall quads of every ring. For a single quadrilateral, reuse the ordered
 indices only when the pinned ear clipper's winding and strict turn tests
 prove its clip order. Recheck that proof when upgrading the triangulator.
@@ -9790,5 +9872,7 @@ indices unchanged), skips normal and index conversion during multi-buffer
 first-pass bounds collection, hoists the model-wide instancing conjugation basis
 out of per-occurrence loops, replaces per-node `serde_json::Value` maps with
 typed `NodeExtras` and `AssetExtras` structs using interned `Arc<str>` fields,
-and pre-sizes node lists and the JSON serialization buffer. Output bytes are
-unchanged (unmeasured; pending runner verification).
+and pre-sizes node lists and the JSON serialization buffer. Output bytes are unchanged across both default and `parquet-bos` modes. Five
+interleaved rounds on PC WSL measured faster bounded and multi-buffer exports
+across `AC20`, `Holter`, and `O-S1`, with a small overhead on tiny `AC20`
+in-memory export.

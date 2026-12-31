@@ -88,12 +88,11 @@ describe.skipIf(!RATTLE_BIN_DIR)('live certification', { timeout: 60_000 }, () =
     expect(receipt.coverage.notEvaluated).toEqual([expect.stringContaining('UNKNOWN result: 3')]);
   });
 
-  it('does not pass a file with a malformed string, which the full report does not name', async () => {
+  it('does not pass a file with a malformed string, and names it', async () => {
     const withName = (name: string) => Buffer.from(sample('clean-ifc4').toString('latin1').replace(/ENDSEC;\s*END-ISO/, `#9000=IFCMATERIAL('${name}',$,$);\n$&`), 'latin1');
     for (const name of ['a\\b', '\\X\\e9', '\\X2\\00E9', '\\Q\\', '\xe9']) {
       const { receipt } = await certify(withName(name));
-      expect(receipt, name).toMatchObject({ verdict: 'incomplete', findingsTotal: 0 });
-      expect(receipt.coverage.notEvaluated, name).toEqual([expect.stringContaining('malformed string')]);
+      expect(receipt, name).toMatchObject({ verdict: 'fail', findings: [{ rule: 'string-syntax', instance: 9000 }], coverage: { notEvaluated: [] } });
     }
     expect((await certify(withName('caf\\X2\\00E9\\X0\\'))).receipt.verdict).toBe('pass');
   });

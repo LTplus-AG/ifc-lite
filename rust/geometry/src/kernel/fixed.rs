@@ -88,14 +88,6 @@ type Big = crate::kernel::fixed_int::FixedInt<8>;
 pub type Lam = ([Big; 3], Big);
 
 #[inline]
-fn bmul(a: Big, b: Big) -> Option<Big> {
-    num_traits::CheckedMul::checked_mul(&a, &b)
-}
-#[inline]
-fn bsub(a: Big, b: Big) -> Option<Big> {
-    num_traits::CheckedSub::checked_sub(&a, &b)
-}
-#[inline]
 fn bsign(x: &Big) -> Sign {
     use num_traits::Signed;
     if x.is_negative() {
@@ -198,11 +190,11 @@ pub fn orient2d_from_lam(a: &Lam, b: &Lam, c: &Lam, axis: DropAxis) -> Option<Si
             }
         }
     }
-    let u_i = bsub(bmul(*d1, lam2[i])?, bmul(*d2, lam1[i])?)?;
-    let u_j = bsub(bmul(*d1, lam2[j])?, bmul(*d2, lam1[j])?)?;
-    let v_i = bsub(bmul(*d1, lam3[i])?, bmul(*d3, lam1[i])?)?;
-    let v_j = bsub(bmul(*d1, lam3[j])?, bmul(*d3, lam1[j])?)?;
-    let det = bsub(bmul(u_i, v_j)?, bmul(u_j, v_i)?)?;
+    let u_i = ops::minor(d1, &lam2[i], d2, &lam1[i])?;
+    let u_j = ops::minor(d1, &lam2[j], d2, &lam1[j])?;
+    let v_i = ops::minor(d1, &lam3[i], d3, &lam1[i])?;
+    let v_j = ops::minor(d1, &lam3[j], d3, &lam1[j])?;
+    let det = ops::minor(&u_i, &v_j, &u_j, &v_i)?;
     Some(super::assemble_sign(bsign(&det), &[bsign(d2), bsign(d3)]))
 }
 
@@ -233,7 +225,7 @@ pub fn cmp_lex_from_lam(a: &Lam, b: &Lam) -> Option<Sign> {
         }
     }
     for k in 0..3 {
-        let s = bsub(bmul(la[k], *db)?, bmul(lb[k], *da)?)?;
+        let s = ops::minor(&la[k], db, &lb[k], da)?;
         let sg = super::assemble_sign(bsign(&s), &[bsign(da), bsign(db)]);
         if sg != Sign::Zero {
             return Some(sg);

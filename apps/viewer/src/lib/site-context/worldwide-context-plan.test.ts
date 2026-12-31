@@ -780,6 +780,13 @@ test('a detailed source that cannot serve the whole radius gives way to the appr
   // Berlin and Helsinki serve up to 1000 m a side. 500 m around the grid cell needs more.
   const berlin = placedModel('berlin', 'EPSG:25833', [391730, 5819960], 'DHHN2016');
   assert.deepEqual(summary(await planFor(berlin, 300)), [['terrain', 'berlin-dgm1', false], ['buildings', 'berlin-lod2', false]]);
+  // Montréal stays degraded without `montreal-download-transport`, so browser-direct planning falls back honestly to worldwide layers.
+  const montreal = await planFor(placedModel('montreal', 'EPSG:2950', [295620, 5041610], 'CGVD28'), 300);
+  assert.equal(montreal.verticalCrs, 'EPSG:5713');
+  assert.deepEqual(summary(montreal), APPROXIMATE_ONLY);
+  const cgvd2013 = await planFor(placedModel('montreal-2013', 'EPSG:2950', [295620, 5041610], 'CGVD2013'), 300);
+  assert.equal(cgvd2013.verticalCrs, 'EPSG:6647');
+  assert.deepEqual(summary(cgvd2013), APPROXIMATE_ONLY);
   const helsinki = placedModel('helsinki', 'EPSG:3879', [25496730, 6672940], 'N2000');
   assert.deepEqual(summary(await planFor(helsinki, 300)), [['terrain', 'elevation-model', false], APPROXIMATE_ONLY[1]]);
   const within = { terrain: 300, buildings: 300 };
@@ -996,4 +1003,15 @@ test('Vienna plans blocks then worldwide footprints with BEV terrain in Wiener N
     assert.equal(planned.terrain, terrain);
     for (const layer of planned.layers) if (!layer.approximatePreview) assert.equal(layer.dataset.frame.verticalCrs, planned.verticalCrs);
   }
+});
+
+test('the Tokyo plan discloses GSI before loading and keeps its credit out of other sites', async t => {
+  restoreAfter(t);
+  const terrain = async (id: string, crs: string, at: Point) =>
+    (await planFor(placedModel(id, crs, at), 500)).layers.find(layer => layer.kind === 'terrain');
+  const tokyo = await terrain('tokyo', 'EPSG:32654', [388433, 3949290]);
+  assert.equal(tokyo?.approximatePreview, true);
+  assert.equal(tokyo?.dataset.attribution[0].datasetId, 'gsi-dem10b');
+  const london = await terrain('london', 'EPSG:32630', [699316, 5710163]);
+  assert.ok(london && london.dataset.attribution.every(credit => credit.datasetId !== 'gsi-dem10b'));
 });

@@ -362,3 +362,40 @@ fn issue_7943_planar_height_certificate_matches_rational_oracle_on_every_axis() 
         assert_eq!(certify_height_span(&source,2), exact);
     }
 }
+
+/// Every boundary segment is owed exactly one directed use: a repeated ring, a
+/// reversed ring and a dropped corner all refuse.
+#[test]
+fn constraints_need_each_boundary_segment_once() {
+    let ids = [0, 1, 2, 3];
+    let square = [0, 1, 2, 0, 2, 3];
+    let ring = vec![0, 1, 2, 3];
+    assert!(constraints_preserved(std::slice::from_ref(&ring), &ids, &square));
+    assert!(!constraints_preserved(&[ring.clone(), ring.clone()], &ids, &square));
+    assert!(!constraints_preserved(&[vec![3, 2, 1, 0]], &ids, &square));
+    assert!(!constraints_preserved(&[vec![0, 1, 3]], &ids, &square));
+    assert!(!constraints_preserved(&[], &ids, &square));
+}
+
+/// Direct checks for `rings()` ordering, edge cancellation, and broken graphs.
+#[test]
+fn rings_orders_multiple_loops_and_refuses_broken_graphs() {
+    assert_eq!(
+        rings(&[[4, 5, 6], [1, 2, 3]], &[0, 1]),
+        Some(vec![vec![1, 2, 3], vec![4, 5, 6]])
+    );
+    assert_eq!(
+        rings(&[[0, 1, 2], [0, 2, 3]], &[0, 1]),
+        Some(vec![vec![0, 1, 2, 3]])
+    );
+    assert_eq!(
+        rings(&[[5, 6, 7], [5, 7, 8], [0, 1, 2], [0, 2, 3]], &[0, 1, 2, 3]),
+        Some(vec![vec![0, 1, 2, 3], vec![5, 6, 7, 8]])
+    );
+    assert_eq!(rings(&[], &[]), None);
+    assert_eq!(rings(&[[0, 1, 2], [0, 2, 1]], &[0, 1]), None);
+    assert_eq!(rings(&[[0, 1, 2], [0, 1, 2]], &[0, 1]), None);
+    assert_eq!(rings(&[[0, 1, 2], [0, 3, 4]], &[0, 1]), None);
+    assert_eq!(rings(&[[0, 0, 1]], &[0]), None);
+    assert_eq!(rings(&[[0, 1, 1]], &[0]), None);
+}

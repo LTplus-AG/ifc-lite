@@ -6,7 +6,7 @@ import { runContextWorker } from './runContextWorker';
 import type { TerrainGroundGrid } from './terrainGroundGrid';
 
 export type FootprintMassingMode = 'planar' | 'source-heights' | 'estimated';
-export const REGIONAL_AREA_PROVIDERS = ['nyc-3dep', 'ign-france', 'berlin-lod2', 'berlin-dgm1', 'helsinki', 'england-cog', 'pdok-ahn', 'bev-als', 'bev-als-trieste', 'bev-als-vienna', 'vienna-blocks', 'vienna-blocks-trieste'] as const;
+export const REGIONAL_AREA_PROVIDERS = ['nyc-3dep', 'ign-france', 'berlin-lod2', 'berlin-dgm1', 'montreal-lod2', 'montreal-mnt', 'helsinki', 'england-cog', 'pdok-ahn', 'bev-als', 'bev-als-trieste', 'bev-als-vienna', 'vienna-blocks', 'vienna-blocks-trieste'] as const;
 export type RegionalAreaProvider = typeof REGIONAL_AREA_PROVIDERS[number];
 export interface RegionalAreaRequest {
   provider: RegionalAreaProvider;

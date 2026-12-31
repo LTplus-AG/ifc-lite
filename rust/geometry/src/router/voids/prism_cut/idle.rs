@@ -99,19 +99,25 @@ fn is_blocked(opening: &CutterKind, host: &Mesh) -> bool {
 /// Whether the opening ends before the host begins, or begins after it, along
 /// its depth. It is not extended then: only one that ends between the two faces
 /// of a host is (`synthesis::extend`), or one that is flush with a face. The gap
-/// has to be wider than what counts as flush.
+/// has to be wider than what counts as flush, also where the opening is stored:
+/// moving it into the host's frame does not undo its rounding there.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn stops_short(opening: &CutterKind, host: &Mesh) -> bool {
     let Some(depth) = opening.cutter().depth() else { return false };
     let d = V3::from(depth);
     let shells = shells_of(opening, host.origin);
     let mut reach = 0.0_f64;
+    if let Some(m) = opening.cutter().mesh() {
+        for &c in &m.positions { reach = reach.max(f64::from(c).abs()); }
+    }
     let mut span = |mesh: &Mesh| {
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for p in mesh.positions.chunks_exact(3) {
             let p = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
             for c in p { reach = reach.max(c.abs()); }
             let w = dot(p, d);
+            // A corner without a place can be anywhere.
+            if !w.is_finite() { return (f64::NEG_INFINITY, f64::INFINITY); }
             lo = lo.min(w);
             hi = hi.max(w);
         }

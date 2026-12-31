@@ -6,20 +6,24 @@
 //! material, or cannot be decided.
 
 use super::super::sealed::contact_tests::{block, cells, placed, slab, turned, Placement, P, PLACEMENTS};
+use super::super::super::flush::flush_band_at;
 use super::super::tests::ctx_of;
 use super::*;
 
 const Z: P = [0.0, 0.0, 1.0];
+
+fn mesh_opening(mesh: Mesh, depth: P) -> CutterKind {
+    let (lo, hi) = mesh.bounds();
+    let o = Vector3::from(mesh.origin);
+    CutterKind::NonRectangular(mesh, lo.cast::<f64>() + o, hi.cast::<f64>() + o, Some(depth.into()))
+}
 
 /// The host and its openings, given with their depth, at `at`.
 fn at_place(host: &Mesh, openings: &[(Mesh, P)], at: &Placement) -> (Mesh, VoidContext) {
     let openings: Vec<CutterKind> = openings
         .iter()
         .map(|(mesh, depth)| {
-            let mesh = placed(mesh, at.degrees, at.host_origin, at.opening_offset);
-            let (lo, hi) = mesh.bounds();
-            let o = Vector3::from(mesh.origin);
-            CutterKind::NonRectangular(mesh, lo.cast::<f64>() + o, hi.cast::<f64>() + o, Some(turned(*depth, at.degrees).into()))
+            mesh_opening(placed(mesh, at.degrees, at.host_origin, at.opening_offset), turned(*depth, at.degrees))
         })
         .collect();
     (placed(host, at.degrees, at.host_origin, [0.0; 3]), ctx_of(openings))
@@ -314,6 +318,67 @@ fn a_gap_counts_only_above_the_rounding_of_the_stored_coordinates_15940() {
     assert!(idle_at(0.0, 7.0e-5));
     assert!(!idle_at(200.0, 7.0e-5));
     assert!(idle_at(200.0, 1.0e-3));
+}
+
+/// The same groove with the same gap, stored near the layer and stored from an
+/// origin 2 km away, where the gap is a single f32 step.
+#[test]
+fn a_gap_counts_only_above_the_rounding_of_the_openings_own_coordinates_15940() {
+    const FAR: f64 = 2_000.0;
+    let step = f64::from(f32::EPSILON) * 1_024.0;
+    let mut host = core_with_window();
+    host.origin = [0.0, FAR, 0.0];
+    let idle_at = |origin: f64, gap: f64| {
+        let opening = |(lo, hi): (P, P), origin: f64| {
+            let by = [0.0, FAR - origin, 0.0];
+            let mut mesh = super::super::sealed::contact_tests::moved(&block(lo, hi), by);
+            mesh.origin = [0.0, origin, 0.0];
+            mesh_opening(mesh, Y)
+        };
+        let groove = ([1.0, -0.125, 0.9], [1.5, -gap, 2.1]);
+        all_idle(&host, &ctx_of(vec![opening(WINDOW, FAR), opening(groove, origin)]))
+    };
+    assert!(idle_at(FAR, step), "stored near the layer, the gap is real");
+    assert!(!idle_at(0.0, step), "stored 2 km away, it can be rounding");
+    assert!(idle_at(0.0, 8.0 * step), "a gap well above the rounding");
+}
+
+/// Every part of an opening has to miss the layer, on whichever side it lies.
+#[test]
+fn an_opening_misses_a_layer_only_with_all_its_parts_15940() {
+    let front = block([1.0, -0.2, 0.9], [1.5, -0.1, 2.1]);
+    let behind = block([1.0, 0.4, 0.9], [1.5, 0.5, 2.1]);
+    let through = block([2.0, -0.1, 0.9], [2.5, 0.4, 2.1]);
+    let both = |a: &Mesh, b: &Mesh| {
+        let mut mesh = a.clone();
+        mesh.merge(b);
+        mesh
+    };
+    let mut broken = front.clone();
+    broken.positions[1] = f32::NAN;
+    let window = || mesh_opening(block(WINDOW.0, WINDOW.1), Y);
+    let host = core_with_window();
+    for (what, mesh, idle) in [
+        ("behind it", behind.clone(), true),
+        ("in front and behind", both(&front, &behind), true),
+        ("in front and through", both(&front, &through), false),
+        ("a corner without a place", broken, false),
+    ] {
+        for depth in [Y, [0.0, -1.0, 0.0]] {
+            let ctx = ctx_of(vec![window(), mesh_opening(mesh.clone(), depth)]);
+            assert_eq!(all_idle(&host, &ctx), idle, "{what}, depth {depth:?}");
+        }
+    }
+    let boxed = |y: [f64; 2], depth: Option<P>| {
+        CutterKind::Rectangular([1.0, y[0], 0.9].into(), [1.5, y[1], 2.1].into(), depth.map(Into::into))
+    };
+    for (what, opening, idle) in [
+        ("a box in front", boxed([-0.2, -0.1], Some(Y)), true),
+        ("a box through", boxed([-0.2, 0.4], Some(Y)), false),
+        ("a box without a depth", boxed([-0.2, -0.1], None), false),
+    ] {
+        assert_eq!(all_idle(&host, &ctx_of(vec![window(), opening])), idle, "{what}");
+    }
 }
 
 #[test]

@@ -169,7 +169,7 @@ fn catalogue_dir() -> PathBuf {
 /// Ways a doc comment names a unit. The bare word "unit" is not one of them,
 /// because "a unit vector" says nothing about the constant.
 const UNIT_PHRASES: &[&str] = &[
-    "unit:", "no unit", "metres", "radians", "dimensionless", "relative", "ulps", "length^", "model units",
+    "no unit", "metres", "radians", "dimensionless", "relative", "ulps", "length^", "model units",
     "parameter units", "fraction of",
 ];
 
@@ -177,11 +177,16 @@ const UNIT_PHRASES: &[&str] = &[
 /// the `Unit: ...` sentence to say what the value is for.
 fn states_unit_and_reason(doc: &str) -> bool {
     let doc = doc.to_lowercase();
-    let reason = match doc.split_once("unit:") {
-        Some((before, after)) => format!("{before} {}", after.split_once(". ").map_or("", |(_, rest)| rest)),
-        None => doc.clone(),
+    let (has_unit_label, reason) = match doc.split_once("unit:") {
+        Some((before, after)) => {
+            let (unit_text, rest) = after.split_once(". ").unwrap_or((after, ""));
+            let has_unit = unit_text.chars().any(char::is_alphanumeric);
+            (has_unit, format!("{before} {rest}"))
+        }
+        None => (false, doc.clone()),
     };
-    UNIT_PHRASES.iter().any(|phrase| doc.contains(phrase)) && reason.split_whitespace().count() >= 6
+    (has_unit_label || UNIT_PHRASES.iter().any(|phrase| doc.contains(phrase)))
+        && reason.split_whitespace().count() >= 6
 }
 
 /// Everything in one catalogue file that is not a documented constant or, in
@@ -264,6 +269,7 @@ fn catalogue_rules_refuse_undocumented_constants_and_code() {
         ("no comment", "pub const B: f64 = 1e-9;"),
         ("plain comment", "// Points this close are one point in a profile. Unit: metres.\npub const B: f64 = 1e-9;"),
         ("no unit", "/// Smallest sum of normals accepted as a unit vector here.\npub const B: f64 = 1e-9;"),
+        ("empty unit", "/// Points this close are one point in a profile. Unit:\npub const B: f64 = 1e-9;"),
         ("no reason", "/// Unit: metres.\npub(crate) const B: f64 = 1e-9;"),
         ("function", "pub fn foo() -> f64 { 1e-9 }"),
         ("static", "pub static B: f64 = 1e-9;"),

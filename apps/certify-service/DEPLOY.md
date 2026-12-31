@@ -117,11 +117,19 @@ The health answer must have `"ephemeralKey": false`, the commit from step 1 as `
      git fetch origin main
      test -z "$(git status --porcelain)"          # stops if there are uncommitted changes
      git merge-base --is-ancestor HEAD origin/main  # stops if the commit is not on main
+     # link and pull can write a login token into these files. Stops if one of them is already there.
+     for f in .env.local apps/certify-web/.env.local .vercel/.env.production.local; do
+       if [ -e "$f" ]; then echo "STOP: $f exists. Move it away first"; exit 1; fi
+     done
+     trap 'rm -f .env.local apps/certify-web/.env.local .vercel/.env.production.local' EXIT
      git rev-parse HEAD                           # the commit you are about to publish
      vercel inspect certify.ifclite.dev --scope ltplus  # note the ID: the way back
      vercel link --yes --project ifc-lite-certify --scope ltplus
      vercel pull --yes --environment=production --scope ltplus
      vercel build --prod
+     rm -f .env.local apps/certify-web/.env.local .vercel/.env.production.local  # before the upload
+     test -f .vercel/output/config.json
+     if grep -rlE 'VERCEL_OIDC_TOKEN|eyJ[A-Za-z0-9_-]{10,}\.eyJ' .vercel/output; then echo "STOP: a token is in the build"; exit 1; fi
      vercel deploy --prebuilt --prod --skip-domain --scope ltplus
    )
    ```

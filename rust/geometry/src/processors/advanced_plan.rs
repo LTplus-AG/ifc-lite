@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned advanced-shell faces and standalone spline surface construction.
 use super::advanced_face::{
-    lower_bspline, lower_face, note_face_refused, parse_rational_weights, BSplinePlan, FacePlan,
+    lower_bspline, lower_face, note_face_refused, overlap, parse_rational_weights, BSplinePlan, FacePlan,
 };
 use crate::{Error, Mesh, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -97,6 +97,8 @@ pub(crate) fn lower_brep(
             surface_kind,
         });
     }
+    let mut shell: Vec<_> = plans.iter_mut().filter_map(|entry| entry.plan.as_mut()).collect();
+    overlap::keep_even_steps(&mut shell, quality);
     Ok(AdvancedBrepPlan {
         faces: plans,
         rtc_applied: rtc_file_units.is_some(),

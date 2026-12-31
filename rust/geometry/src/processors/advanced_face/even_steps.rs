@@ -71,14 +71,14 @@ fn extent(rim: &[(f64, f64)], full_turn: bool) -> Option<(f64, f64)> {
 }
 
 impl FacePlan {
-    pub(in crate::processors) fn is_round(&self) -> bool {
+    pub(super) fn is_round(&self) -> bool {
         matches!(self.geometry, FaceGeometry::Cylinder(_) | FaceGeometry::Revolution(_))
     }
 
     /// Step a cylindrical or revolved face evenly round its axis, about every
     /// ten degrees, instead of at the points of its own edges.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(in crate::processors) fn step_evenly(&mut self, quality: TessellationQuality) {
+    pub(super) fn step_evenly(&mut self, quality: TessellationQuality) {
         let grid = match &self.geometry {
             FaceGeometry::Cylinder(c) => extent(&c.bottom_rim, c.full_turn).map(|(start, span)| {
                 let height = c.max_z - c.min_z;

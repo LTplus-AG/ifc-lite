@@ -7,6 +7,7 @@ use super::bounds::inside_2d;
 use super::plan::FaceGeometry;
 use super::{analytic_plan::PlanarPlan, FacePlan};
 use crate::math::tol;
+use crate::TessellationQuality;
 use nalgebra::{Point2, Vector3};
 
 type Ring = Vec<Point2<f64>>;
@@ -110,11 +111,10 @@ impl Region<'_> {
     }
 }
 
-/// Whether two plane faces of the shell cover the same place.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(in crate::processors) fn plane_faces_overlap(faces: &[(usize, u32, &FacePlan)]) -> bool {
+fn plane_faces_overlap(shell: &[&mut FacePlan]) -> bool {
     let mut regions = Vec::new();
-    for (_, _, face) in faces {
+    for face in shell {
         match &face.geometry {
             FaceGeometry::Planar(plan) => regions.extend(region(plan)),
             FaceGeometry::PlanarRegions(plans) => regions.extend(plans.iter().filter_map(region)),
@@ -125,6 +125,20 @@ pub(in crate::processors) fn plane_faces_overlap(faces: &[(usize, u32, &FacePlan
         .iter()
         .enumerate()
         .any(|(i, a)| regions[i + 1..].iter().any(|b| a.overlaps(b)))
+}
+
+/// Step the round faces of a shell evenly if two of its plane faces cover the
+/// same place. Closed at its round seams, such a shell would have those two
+/// turned against each other. Whether it was one.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::processors) fn keep_even_steps(shell: &mut [&mut FacePlan], quality: TessellationQuality) -> bool {
+    if !shell.iter().any(|face| face.is_round()) || !plane_faces_overlap(shell) {
+        return false;
+    }
+    for face in shell {
+        face.step_evenly(quality);
+    }
+    true
 }
 
 #[cfg(test)]

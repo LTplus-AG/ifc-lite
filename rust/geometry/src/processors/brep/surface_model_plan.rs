@@ -94,21 +94,22 @@ pub(super) fn lower(
                 source_reports,
             });
         }
+        let mut shell = Vec::new();
+        for entry in &mut plan.faces[first..] {
+            if let Some(SurfaceFace::Advanced { plan, .. }) = &mut entry.face {
+                shell.push(plan);
+            }
+        }
+        if overlap::keep_even_steps(&mut shell, quality) {
+            continue;
+        }
         let mut advanced = Vec::new();
         for (index, entry) in plan.faces.iter().enumerate().skip(first) {
             if let Some(SurfaceFace::Advanced { face_id, plan }) = &entry.face {
                 advanced.push((index, *face_id, plan));
             }
         }
-        // Faces filled on top of each other would be turned against each
-        // other once this solid closes, so it is left as it is (#14983).
-        if advanced.iter().any(|face| face.2.is_round()) && overlap::plane_faces_overlap(&advanced) {
-            for entry in &mut plan.faces[first..] {
-                if let Some(SurfaceFace::Advanced { plan, .. }) = &mut entry.face {
-                    plan.step_evenly(quality);
-                }
-            }
-        } else if let Some(shell) = conform::prepare(&advanced, decoder) {
+        if let Some(shell) = conform::prepare(&advanced, decoder) {
             plan.shells.push(shell);
         }
     }

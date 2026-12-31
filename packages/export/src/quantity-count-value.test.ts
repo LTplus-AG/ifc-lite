@@ -62,13 +62,14 @@ const countLines = (text: string): string[] => text.match(/IFCQUANTITYCOUNT\('N\
 
 describe('a count set in the session (#14817)', () => {
   for (const [id, what, guid] of [[8, 'an element', WALL], [33, 'a type', TYPE]] as const) {
-    it(`IFC4X3: is whole on ${what}, and a fraction is rounded and listed`, async () => {
+    it(`IFC4X3 on ${what}: rounds 2.5 and refuses -2.5 before rounding (#14820)`, async () => {
       const { text, warnings, changed } = await exported('IFC4X3', counts(id, 'Qto_New', 3, 2.5, -2.5));
 
-      expect(countLines(text)).toEqual(["IFCQUANTITYCOUNT('N0',$,$,3,$)", "IFCQUANTITYCOUNT('N1',$,$,3,$)", "IFCQUANTITYCOUNT('N2',$,$,-2,$)"]);
+      expect(countLines(text)).toEqual(["IFCQUANTITYCOUNT('N0',$,$,3,$)", "IFCQUANTITYCOUNT('N1',$,$,3,$)"]);
       const message = `Quantity 'N1' in 'Qto_New' of #${id} (${guid}): 2.5 was written as 3, because this quantity holds whole numbers only.`;
       expect(warnings).toContain(message);
-      expect(changed).toHaveLength(2);
+      expect(warnings).toContain(`Element #${id}, set 'Qto_New': Quantity 'N2': -2.5 is negative, and IfcQuantityCount must be at least 0`);
+      expect(changed).toHaveLength(1);
       expect(changed[0]).toMatchObject({ entityId: id, attribute: 'CountValue', written: '3', message });
       expect(text).toContain(`#${changed[0].recordId}=IFCQUANTITYCOUNT('N1',`);
     });
@@ -223,4 +224,14 @@ describe('an IfcCountMeasure in IFC4X3 (#14817)', () => {
     expect(older.text).toContain('IFCCOUNTMEASURE(2.5)');
     expect(older.changed).toEqual([]);
   });
+});
+
+it.each(['named', 'slot', 'text slot'])('#14820 rejects a negative %s CountValue before rounding', async (path) => {
+  const { text, warnings, changed } = await exported('IFC4X3', view => {
+    if (path === 'named') view.setAttribute(30, 'CountValue', '-2.5');
+    else view.setPositionalAttribute(30, 3, path === 'slot' ? -2.5 : '-2.5');
+  });
+  expect(text).toContain("#30=IFCQUANTITYCOUNT('Holes',$,$,7,$);");
+  expect(changed).toEqual([]);
+  expect(warnings).toContainEqual(expect.stringMatching(/#30.*CountValue.*-2\.5 is negative.*IfcQuantityCount/));
 });

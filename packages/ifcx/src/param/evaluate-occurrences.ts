@@ -300,7 +300,7 @@ async function evaluateInto(
         result = { status: 'failed', code: 'profile', message: 'The evaluator used a different bake profile' };
       } else if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
         if (matchesEvaluationProfile(result, effective, profileChanged)) {
-          applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);
+          applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes, result.records);
         } else {
           result = { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };
         }

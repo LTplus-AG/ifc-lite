@@ -164,3 +164,16 @@ test('messages in the viewport stay above the credits, at any height of theirs, 
     window.innerHeight = innerHeight;
   }
 });
+
+test('processed GSI terrain links the visible credit to the official tile list', async () => {
+  const { JAPAN_GSI_TERRAIN } = await import('@ifc-lite/site-context');
+  const terrain = { ...fixtureModel('terrain'), visible: true };
+  useViewerStore.setState({ models: new Map([[terrain.id, terrain]]) });
+  useViewerStore.getState().registerSiteContextModel(terrain.id, {
+    kind: 'terrain', attribution: [JAPAN_GSI_TERRAIN.credit], issues: [], complete: true, origin: [0, 0, 0],
+  });
+  const root = render(<><ViewportHud /><SiteContextAttribution /></>);
+  const link = root.querySelector('[data-testid="site-context-attribution"] a');
+  assert.equal(link?.getAttribute('href'), 'https://maps.gsi.go.jp/development/ichiran.html');
+  assert.match(link?.textContent ?? '', /国土地理院.*加工/);
+});

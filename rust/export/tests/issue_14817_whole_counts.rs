@@ -132,3 +132,15 @@ fn a_merge_writes_a_count_for_the_merged_file_and_names_a_rounded_one_14817() {
         assert_eq!(rounded(&stats.warnings).len(), usize::from(whole), "{from} to {to:?}");
     }
 }
+
+#[test]
+fn negative_count_by_name_or_slot_is_refused_before_rounding_14820() {
+    let named = log(json!({"type":"UPDATE_ATTRIBUTE","entityId":30,"attributeName":"CountValue","newValue":"-2.5"}));
+    for edit in [named, positional(30, "@3", json!(-2.5)), positional(30, "@3", json!("-2.5"))] {
+        let (text, warnings) = export("IFC4X3", "IFC4X3", &edit);
+        assert!(text.contains("#30=IFCQUANTITYCOUNT('Holes',$,$,7,$);"), "{text}");
+        assert!(rounded(&warnings).is_empty());
+        assert!(warnings.iter().any(|w| w.contains("#30") && w.contains("CountValue")
+            && w.contains("-2.5 is negative") && w.contains("IfcQuantityCount")), "{warnings:?}");
+    }
+}

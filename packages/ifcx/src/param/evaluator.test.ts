@@ -262,3 +262,174 @@ it('ifcx-param#95 keeps the stored geometry when the evaluator used another prof
     assert.deepEqual(model.paramDiagnostics?.filter(d => d.path === 'changed').map(d => [d.status, d.code]), [['failed', 'profile']]);
   }
 });
+
+it('resolves material colour and opacity from recorded material refs for new and switched evaluated parts', async () => {
+  const ceramicBodyAttrs = { [ATTR.MESH]: triangle };
+  const ceramicInherits = { material: 'mat-ceramic' };
+  const ceramicOutput = digest(jcsCanonicalString({ attributes: ceramicBodyAttrs, inherits: ceramicInherits }));
+  const ceramicPath = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', `baked/${ceramicOutput}`);
+  const buffer = file([
+    {
+      path: 'project',
+      attributes: {
+        [ATTR.CLASS]: { code: 'IfcProject' },
+        'ifcxparam::bakeProfile': { representations: ['Body'] },
+      },
+      children: { changed: 'changed', [`definition:${pin.digest.slice(7)}`]: 'definition' },
+    },
+    { path: 'definition', attributes: { 'ifcxparam::definition': definitionJson } },
+    { path: 'type', attributes: { 'ifcxparam::ref': pin, [widthKey]: 1 } },
+    { path: 'mat-ceramic', attributes: { [ATTR.MATERIAL]: { code: 'Ceramic' }, [ATTR.DIFFUSE_COLOR]: [0.95, 0.94, 0.92] } },
+    { path: 'mat-water', attributes: { [ATTR.MATERIAL]: { code: 'Water' }, [ATTR.DIFFUSE_COLOR]: [0.1, 0.5, 0.8], [ATTR.OPACITY]: 0.35 } },
+    { path: 'mat-slate', attributes: { [ATTR.MATERIAL]: { code: 'Slate' }, [ATTR.DIFFUSE_COLOR]: [0.15, 0.16, 0.18] } },
+    {
+      path: 'changed',
+      inherits: { buildingElementProxyType: 'type' },
+      attributes: {
+        [ATTR.CLASS]: { code: 'IfcBuildingElementProxy' },
+        [widthKey]: 2,
+        'ifcxparam::derived': { ...stamp, outputDigest: { 'Body.ceramic': ceramicOutput } },
+      },
+      children: { 'Body.ceramic': ceramicPath, Detail: 'authored' },
+    },
+    {
+      path: ceramicPath,
+      inherits: ceramicInherits,
+      attributes: { ...ceramicBodyAttrs, 'ifcxparam::baked': { outputDigest: ceramicOutput } },
+    },
+    { path: 'authored', attributes: { [ATTR.MESH]: { ...triangle, points: [[0, 0, 0], [3, 0, 0], [0, 1, 0]] } } },
+  ]);
+  const model = await parseIfcx(buffer, {
+    evaluator: {
+      evaluate: async () => ({
+        status: 'ok',
+        sourceHash: digest('water-and-slate'),
+        records: {
+          representations: {
+            Body: [
+              { part: 'ceramic', material: { ref: 'mat-slate' } },
+              { part: 'water', material: { ref: 'mat-water' } },
+            ],
+          },
+        },
+        meshes: [
+          { name: 'Body.ceramic', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+          { name: 'Body.water', positions: new Float64Array([0, 0, 0, 4, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+        ],
+      }),
+    },
+  });
+  const changedId = model.pathToId.get('changed');
+  const evaluated = model.meshes
+    .filter(mesh => mesh.expressId === changedId)
+    .map(mesh => ({ width: Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)), color: mesh.color }))
+    .sort((a, b) => a.width - b.width);
+  // Width 2: switched from mat-ceramic to mat-slate; Width 3: authored child; Width 4: new Body.water part.
+  assert.deepEqual(evaluated[0], { width: 2, color: [0.15, 0.16, 0.18, 1] });
+  assert.deepEqual(evaluated[2], { width: 4, color: [0.1, 0.5, 0.8, 0.35] });
+});
+
+it('clears stale material on unstyled switch, preserves own overrides/null masks, and isolates non-leaf replacements', async () => {
+  const redAttrs = { [ATTR.MESH]: triangle };
+  const redInherits = { material: 'mat-red' };
+
+  const buildModel = (extraBake: Partial<IfcxNode>, extraNodes: IfcxNode[] = []) => {
+    const rawAttrs: Record<string, unknown> = { ...redAttrs, ...extraBake.attributes };
+    const redOutput = digest(jcsCanonicalString({ attributes: rawAttrs, inherits: redInherits }));
+    const redPath = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', `baked/${redOutput}`);
+    return file([
+      {
+        path: 'project',
+        attributes: { [ATTR.CLASS]: { code: 'IfcProject' }, 'ifcxparam::bakeProfile': { representations: ['Body'] } },
+        children: { changed: 'changed', [`definition:${pin.digest.slice(7)}`]: 'definition' },
+      },
+      { path: 'definition', attributes: { 'ifcxparam::definition': definitionJson } },
+      { path: 'type', attributes: { 'ifcxparam::ref': pin, [widthKey]: 1 } },
+      { path: 'mat-red', attributes: { [ATTR.MATERIAL]: { code: 'Red' }, [ATTR.DIFFUSE_COLOR]: [1, 0, 0], [ATTR.OPACITY]: 0.3 } },
+      { path: 'mat-plain', attributes: { [ATTR.MATERIAL]: { code: 'Plain' } } },
+      {
+        path: 'changed',
+        inherits: { buildingElementProxyType: 'type' },
+        attributes: {
+          [ATTR.CLASS]: { code: 'IfcBuildingElementProxy' },
+          [widthKey]: 2,
+          'ifcxparam::derived': { ...stamp, outputDigest: { Body: redOutput } },
+        },
+        children: { Body: redPath },
+      },
+      {
+        path: redPath,
+        inherits: redInherits,
+        attributes: { ...rawAttrs, 'ifcxparam::baked': { outputDigest: redOutput } },
+        ...(extraBake.children ? { children: extraBake.children } : {}),
+      },
+      ...extraNodes,
+    ]);
+  };
+
+  const evalWith = (materialRef: string): IfcxParseOptions => ({
+    evaluator: {
+      evaluate: async () => ({
+        status: 'ok',
+        sourceHash: digest(`eval-${materialRef}`),
+        records: { representations: { Body: [{ material: { ref: materialRef } }] } },
+        meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+      }),
+    },
+  });
+
+  // 1. Switch from translucent red to unstyled material clears colour and opacity.
+  const unstyled = await parseIfcx(buildModel({}), evalWith('mat-plain'));
+  assert.deepEqual(unstyled.meshes[0].color, [0.8, 0.8, 0.8, 1]);
+
+  // 2. Authored presentation override on baked child survives a material switch.
+  const overridden = await parseIfcx(
+    buildModel({ attributes: { [ATTR.DIFFUSE_COLOR]: [0.2, 0.4, 0.6], [ATTR.OPACITY]: 0.9 } }),
+    evalWith('mat-plain'),
+  );
+  assert.deepEqual(overridden.meshes[0].color, [0.2, 0.4, 0.6, 0.9]);
+
+  // 3. Explicit null mask on baked child stays masked even when material is unchanged.
+  const masked = await parseIfcx(
+    buildModel({ attributes: { [ATTR.DIFFUSE_COLOR]: null, [ATTR.OPACITY]: null } }),
+    evalWith('mat-red'),
+  );
+  assert.deepEqual(masked.meshes[0].color, [0.8, 0.8, 0.8, 1]);
+
+  // 4. Non-leaf bake switching to unstyled material does not leak old red into replacement,
+  //    while retained nested product keeps the old red presentation.
+  const nonLeaf = await parseIfcx(
+    buildModel(
+      { children: { Nested: 'nested' } },
+      [{ path: 'nested', attributes: { [ATTR.CLASS]: { code: 'IfcBuildingElementProxy' }, [ATTR.MESH]: { ...triangle, points: [[0, 0, 0], [5, 0, 0], [0, 1, 0]] } } }],
+    ),
+    evalWith('mat-plain'),
+  );
+  const byWidth = nonLeaf.meshes
+    .map(m => ({ width: Math.max(...m.positions.filter((_, i) => i % 3 === 0)), color: m.color }))
+    .sort((a, b) => a.width - b.width);
+  assert.deepEqual(byWidth, [
+    { width: 2, color: [0.8, 0.8, 0.8, 1] },
+    { width: 5, color: [1, 0, 0, 0.3] },
+  ]);
+
+  // 5. Legacy evaluator returning records: {} (no representations) preserves stored red appearance.
+  const legacy = await parseIfcx(buildModel({}), {
+    evaluator: {
+      evaluate: async () => ({
+        status: 'ok',
+        sourceHash: digest('eval-legacy'),
+        records: {},
+        meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+      }),
+    },
+  });
+  assert.deepEqual(legacy.meshes[0].color, [1, 0, 0, 0.3]);
+
+  // 6. Malformed material.ref pointing to a non-material node (e.g. a green IfcWall) is ignored.
+  const malformedRef = await parseIfcx(
+    buildModel({}, [{ path: 'green-wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall' }, [ATTR.DIFFUSE_COLOR]: [0, 1, 0] } }]),
+    evalWith('green-wall'),
+  );
+  assert.deepEqual(malformedRef.meshes[0].color, [0.8, 0.8, 0.8, 1]);
+});

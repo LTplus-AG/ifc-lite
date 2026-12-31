@@ -8,13 +8,14 @@
  */
 
 import type { UnboundedTileMeta } from './tile-codec.js';
+import { pictureAxes, pictureShare, seenFrom } from './unbounded-picture-part.js';
 
 export const DEFAULT_MAX_CONCURRENT_DEMAND = 2;
 export const DEFAULT_MAX_RESIDENT_TILES = 96;
 export const DEFAULT_MIN_DEMAND_SSE = 12;
 const BEHIND_CAMERA_PENALTY = 0.25;
 /** What a tile counts that is well outside the picture. Never 0: it is kept, or loaded, while there is room. */
-export const OUTSIDE_PICTURE_WEIGHT = 0.1;
+const OUTSIDE_PICTURE_WEIGHT = 0.1;
 /**
  * The weight falls to that over this many picture heights beyond the edge, about 6 degrees. So a tile at the edge does
  * not drop at once when the camera turns a little, and what a turn shows first comes first. A wider margin costs
@@ -63,18 +64,10 @@ function isFiniteVec3(v: readonly [number, number, number]): boolean {
  * `undefined` when lens and direction give no picture.
  */
 export function pictureWeight(forward: readonly [number, number, number], lens: DemandLens | undefined) {
-  if (!lens || !isFiniteVec3(lens.up) || !(lens.aspect > 0) || !Number.isFinite(lens.aspect)) return undefined;
-  const [fx, fy, fz] = forward, [ux, uy, uz] = lens.up;
-  let rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;
-  const length = Math.hypot(rx, ry, rz);
-  // Looking along `up`: no horizontal direction to measure from.
-  if (length < 1e-6) return undefined;
-  rx /= length; ry /= length; rz /= length;
-  // Right by forward: the upward direction in the picture.
-  const vx = ry * fz - rz * fy, vy = rz * fx - rx * fz, vz = rx * fy - ry * fx;
-  const half = lens.orthoHalfHeight, ortho = half !== undefined;
-  const tanY = ortho ? 0 : Math.tan(lens.fovY / 2), tanX = tanY * lens.aspect;
-  if (ortho ? !(half > 0 && Number.isFinite(half)) : !(lens.fovY > 0 && lens.fovY < Math.PI)) return undefined;
+  const axes = pictureAxes(forward, lens);
+  if (!axes || !lens) return undefined;
+  const [fx, fy, fz] = forward, [rx, ry, rz] = axes.right, [vx, vy, vz] = axes.up, { tanX, tanY } = axes;
+  const half = axes.half ?? 0, ortho = axes.half !== undefined;
   const slantY = Math.hypot(1, tanY), slantX = Math.hypot(1, tanX);
   return (dx: number, dy: number, dz: number, dist: number, radius: number): number => {
     const ahead = dx * fx + dy * fy + dz * fz;
@@ -90,7 +83,8 @@ export function pictureWeight(forward: readonly [number, number, number], lens: 
 
 /**
  * Select the next batch of non-resident, non-in-flight tiles to refine, ordered
- * by view-weighted screen-space error descending.
+ * by view-weighted screen-space error descending. With a `lens`, every tile in the picture comes before
+ * those outside it, and counts by the part of it that is there.
  */
 export function selectDemandTiles(input: DemandSelectionInput): UnboundedTileMeta[] {
   const maxConcurrent = input.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_DEMAND;
@@ -112,7 +106,6 @@ export function selectDemandTiles(input: DemandSelectionInput): UnboundedTileMet
   ));
   if (budget <= 0 || input.tiles.length === 0) return [];
 
-  const [ex, ey, ez] = input.eye;
   let fx = 0, fy = 0, fz = 0;
   let hasFwd = false;
   if (input.forward && isFiniteVec3(input.forward)) {
@@ -126,35 +119,34 @@ export function selectDemandTiles(input: DemandSelectionInput): UnboundedTileMet
   }
 
   const weight = hasFwd ? pictureWeight([fx, fy, fz], input.lens) : undefined;
-  const candidates: Array<{ tile: UnboundedTileMeta; score: number }> = [];
+  const inPicture = weight && pictureShare([fx, fy, fz], input.lens);
+  // For a loaded tile the picture is a little wider, so that it does not take turns with one at the other edge.
+  const aroundPicture = weight && input.isLoaded && pictureShare([fx, fy, fz], input.lens, PICTURE_MARGIN);
+  const candidates: Array<{ tile: UnboundedTileMeta; score: number; shown: boolean }> = [];
   for (let i = 0; i < input.tiles.length; i++) {
     const t = input.tiles[i]!;
     if (input.hasTile(t.tileId) || input.isInFlight(t.tileId)) continue;
     if (!isFiniteVec3(t.min) || !isFiniteVec3(t.max)) continue;
-    const cx = (t.min[0] + t.max[0]) * 0.5;
-    const cy = (t.min[1] + t.max[1]) * 0.5;
-    const cz = (t.min[2] + t.max[2]) * 0.5;
-    const radius = Math.max(2, Math.hypot(t.max[0] - cx, t.max[1] - cy, t.max[2] - cz));
-    const dx = cx - ex;
-    const dy = cy - ey;
-    const dz = cz - ez;
+    const seen = seenFrom(input.eye, t), [dx, dy, dz] = seen.middle, { radius } = seen;
     const dist = Math.max(1, Math.hypot(dx, dy, dz));
-    let score = (radius / dist) * input.vpH;
+    let score = (radius / dist) * input.vpH, shown = false;
     if (score < minSse) continue;
 
     // Deprioritize tiles clearly behind the camera unless the camera is close
     // enough to the tile sphere that orbiting could immediately expose it.
     if (weight) {
-      score *= weight(dx, dy, dz, dist, radius);
-      if (input.isLoaded?.(t.tileId)) score *= LOADED_BONUS;
+      const loaded = !!input.isLoaded?.(t.tileId), share = (loaded ? aroundPicture : inPicture)?.(seen);
+      // The square root, because `score` is a length in the picture and the share tells how much area is left of it.
+      if (share !== undefined) { score *= Math.sqrt(share); shown = true; } else score *= weight(dx, dy, dz, dist, radius);
+      if (loaded) score *= LOADED_BONUS;
     } else if (hasFwd && dist > radius * 2) {
       const cosAngle = (dx * fx + dy * fy + dz * fz) / dist;
       if (cosAngle < -0.15) score *= BEHIND_CAMERA_PENALTY;
     }
-    candidates.push({ tile: t, score });
+    candidates.push({ tile: t, score, shown });
   }
 
-  candidates.sort((a, b) => b.score - a.score || a.tile.tileId - b.tile.tileId);
+  candidates.sort((a, b) => Number(b.shown) - Number(a.shown) || b.score - a.score || a.tile.tileId - b.tile.tileId);
   const out: UnboundedTileMeta[] = [];
   const take = Math.min(budget, candidates.length);
   for (let i = 0; i < take; i++) out.push(candidates[i]!.tile);

@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { UnboundedTileMeta, UnboundedTilePayload } from './tile-codec.js';
-import { DEFAULT_MIN_DEMAND_SSE, pictureWeight, type DemandLens } from './unbounded-demand-scheduler.js';
+import { DEFAULT_MIN_DEMAND_SSE, type DemandLens } from './unbounded-demand-scheduler.js';
+import { pictureShare, seenFrom } from './unbounded-picture-part.js';
 
 type Point = readonly [number, number, number];
 export interface DemandView { eye: Point; height: number; forward?: Point; lens?: DemandLens }
@@ -12,12 +13,11 @@ export interface DemandView { eye: Point; height: number; forward?: Point; lens?
 function tilesInPicture(tiles: readonly UnboundedTileMeta[], { eye, height, forward, lens }: DemandView): UnboundedTileMeta[] {
   const length = forward ? Math.hypot(...forward) : 0;
   const ahead = forward && length > 1e-6 ? forward.map(v => v / length) as [number, number, number] : undefined;
-  const weight = ahead && pictureWeight(ahead, lens);
-  return tiles.filter(({ min, max }) => {
-    const [x, y, z] = [0, 1, 2].map(i => (min[i]! + max[i]!) / 2 - eye[i]!) as [number, number, number];
-    const radius = Math.max(2, Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2), distance = Math.max(1, Math.hypot(x, y, z));
-    if (radius / distance * height < DEFAULT_MIN_DEMAND_SSE) return false;
-    if (weight) return weight(x, y, z, distance, radius) === 1;
+  const inPicture = ahead && pictureShare(ahead, lens);
+  return tiles.filter(tile => {
+    const seen = seenFrom(eye, tile), [x, y, z] = seen.middle, { radius } = seen;
+    if (radius / Math.max(1, Math.hypot(x, y, z)) * height < DEFAULT_MIN_DEMAND_SSE) return false;
+    if (inPicture) return inPicture(seen) !== undefined;
     // Without a picture only the direction tells.
     return !ahead || x * ahead[0] + y * ahead[1] + z * ahead[2] > -radius;
   });

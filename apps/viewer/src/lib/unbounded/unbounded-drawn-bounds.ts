@@ -23,7 +23,7 @@ interface Box3 { min: Point3; max: Point3 }
 export type DrawnFrame = Pick<ScanFrame, 'lengthScale' | 'needsShift' | 'rtcZup'>;
 
 /** Use the cell size of the smallest grid as the displacement threshold. */
-const FAR_M = 16;
+export const FAR_M = 16;
 /** Placements are not trusted for model bounds if more than one in this many products is displaced. */
 const FAR_SHARE = 10;
 

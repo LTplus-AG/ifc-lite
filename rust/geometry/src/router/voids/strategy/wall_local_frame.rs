@@ -26,7 +26,6 @@ use nalgebra::Matrix3;
 
 const MAX_CUT_VOLUME_CHANGE: f64 = 1.0 / 1000.0;
 const MAX_SHEET_VOLUME_LOSS: f64 = 1.0 / 200.0;
-
 type WallFrame = ([Vector3<f64>; 3], Vector3<f64>, (Point3<f32>, Point3<f32>));
 
 impl Execution {
@@ -91,7 +90,7 @@ impl Execution {
         let split = frame_snap::split_boxes(&local_ctx.openings, snap_tolerance);
         let has_split = !split.indices.is_empty();
         let result_local = self
-            .cut_in_frame(host_local, &local_ctx, element_id, host_world_bounds, false);
+            .cut_in_frame_with_axes(host_local, &local_ctx, element_id, host_world_bounds, false, Some(axes));
         // Rotation-only positions retain the far centre in `Mesh::origin`.
         let mut result = rotate_mesh_from_frame(&result_local, &frame, &center_point);
         // #5635: retry an open cut on shared planes, retaining the 0.1%
@@ -117,12 +116,13 @@ impl Execution {
             touching.extend_from_slice(&split.indices);
             let only = closed.then_some(touching.as_slice());
             let snapped_ctx = frame_snap::snapped_context(&mut host_snapped, &local_ctx, only, snap_tolerance);
-            let retry = self.cut_in_frame(
+            let retry = self.cut_in_frame_with_axes(
                 host_snapped,
                 &snapped_ctx,
                 element_id,
                 host_world_bounds,
                 false,
+                Some(axes),
             );
             let retry_volume = frame_snap::enclosed_volume(&retry);
             // A different opening may have been skipped on both attempts.
@@ -182,14 +182,11 @@ impl Execution {
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(in crate::router::voids) fn wall_frame(&self, mesh: &Mesh, ctx: &VoidContext) -> Option<WallFrame> {
-        // Most hosts never need a wall frame. Scan the stored positions on the
-        // first use, then share those bounds with the frame and closure checks.
         let stored_bounds = std::cell::LazyCell::new(|| mesh.bounds());
         let axes = self.wall_frame_axes(mesh, ctx, || *stored_bounds)?;
         let (mn, mx) = *stored_bounds;
         let mid = |a: f32, b: f32| ((a + b) * 0.5) as f64;
-        let center = Vector3::new(mid(mn.x, mx.x), mid(mn.y, mx.y), mid(mn.z, mx.z));
-        Some((axes, center, (mn, mx)))
+        Some((axes, Vector3::new(mid(mn.x, mx.x), mid(mn.y, mx.y), mid(mn.z, mx.z)), (mn, mx)))
     }
 
     /// The #1167 wall frame `[run, height, normal]` for a plan-rotated wall

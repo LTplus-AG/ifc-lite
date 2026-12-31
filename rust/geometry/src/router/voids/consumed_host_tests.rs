@@ -501,3 +501,33 @@ fn param_rect_reconciles_the_host_position_not_only_its_extent() {
         assert_eq!(out.is_some(), cuts, "host shifted {shift} m along the run");
     }
 }
+
+/// A flush full-depth overhanging door whose wall thickness carries ~1e-15 m
+/// export fuzz must not slip past the short-opening guard into `ParamRect`,
+/// while genuine overhanging short through-openings (11 um / 2 mm inside both
+/// faces) still pass (#14570).
+#[test]
+fn param_rect_defers_flush_overhanging_door_with_f64_fuzz_14570() {
+    let host = param_box([0.0, 0.0, 1.5], [2.0, 1.5, 0.1 + 1.0e-15]);
+    let router = GeometryRouter::new();
+    // Overhangs 30 mm below the wall bottom (Z in [-0.03, 2.25]), full 0.2 m depth.
+    let flush_door = ParamRectCut {
+        host,
+        openings: vec![param_box([0.0, 0.0, 1.11], [0.6, 1.14, 0.1])],
+    };
+    assert!(
+        router.try_param_rect_cut(&wall(), &context(vec![], Some(flush_door))).is_none(),
+        "flush overhanging door with 1e-15 m wall fuzz must defer out of ParamRect"
+    );
+    // Genuine overhanging short through-openings (2 mm and 11 um inside both faces) still cut.
+    for inset in [2.0e-3, 1.1e-5] {
+        let short_through = ParamRectCut {
+            host,
+            openings: vec![param_box([0.0, 0.0, 1.11], [0.6, 1.14, 0.1 - inset])],
+        };
+        assert!(
+            router.try_param_rect_cut(&wall(), &context(vec![], Some(short_through))).is_some(),
+            "overhanging short through-opening ({inset} m inset) must cut in ParamRect"
+        );
+    }
+}

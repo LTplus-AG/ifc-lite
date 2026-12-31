@@ -27,7 +27,7 @@
     "build": "pnpm exec tsc",
     "typecheck": "node ../../scripts/typecheck-tests.mjs",
     "dev": "pnpm exec tsc --watch",
-    "test": "tsx --test src/*.test.ts"
+    "test": "node ../../scripts/run-node-test.mjs tsx --test src/*.test.ts"
   },
   "dependencies": {
     "@ifc-lite/data": "workspace:^",

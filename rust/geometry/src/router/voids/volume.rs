@@ -6,6 +6,7 @@ use super::flush::flush_band_at;
 use super::geom::project_aabb_in_frame;
 use super::strategy::{openings_in_frame, HostPose};
 use super::{CutterKind, VoidContext};
+use crate::csg::plane_eps::PlaneEps;
 use crate::math::aabb::Aabb3;
 use crate::mesh_check::{cut_measures, directed_closed, referenced_bounds, CutMeasures};
 use crate::program::openings::execute::Execution;
@@ -33,16 +34,24 @@ struct Allowance {
     solids: f64,
 }
 
-enum Flatness<'a, 'h> {
-    Pose(&'a HostPose<'h>),
-    Known(bool),
+enum FramePolicy<'a, 'h> {
+    Host { pose: &'a HostPose<'h>, frame: Option<(PlaneEps, &'a Axes)> },
+    Wall { eps: &'a PlaneEps, axes: &'a Axes, flat: bool },
 }
 
-impl Flatness<'_, '_> {
+impl FramePolicy<'_, '_> {
+    fn rounding(&self, dir: &Vector3<f64>) -> f64 {
+        match self {
+            Self::Host { frame: Some((eps, axes)), .. } => HostPose::rounding_in_frame(eps, axes, dir),
+            Self::Host { pose, frame: None } => pose.world_rounding_along(dir),
+            Self::Wall { eps, axes, .. } => HostPose::rounding_in_frame(eps, axes, dir),
+        }
+    }
+
     fn lies_flat(&self) -> bool {
         match self {
-            Self::Pose(pose) => pose.lies_flat(),
-            Self::Known(flat) => *flat,
+            Self::Host { pose, .. } => pose.lies_flat(),
+            Self::Wall { flat, .. } => *flat,
         }
     }
 }
@@ -59,15 +68,20 @@ pub(crate) fn before(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> O
     // f32 positions are local. A large f64 origin by itself loses no f32
     // precision and must not hide an impossible cut in a small local mesh.
     let magnitude = bounds.to_array6().into_iter().map(f64::abs).fold(0.0, f64::max);
-    let pose = HostPose::new(host, false);
+    // Only the cutter extension needs world rounding. Keep the volume
+    // comparison itself in the original stored frame.
+    let pose = HostPose::with_world_bounds(host, false, None, super::world_host_bounds(host));
     let allowance = if !unbalanced || directed_closed(host) {
         let axes = common_axes(ctx);
         let wall = match &axes {
             Some(axes) => project_aabb_in_frame(host, axes, Vector3::zeros())?,
             None => (Point3::from(bounds.min), Point3::from(bounds.max)),
         };
-        let flat = Flatness::Pose(&pose);
-        upper_bound(execution, &ctx.merged_openings, None, wall, host.origin, axes.as_ref(), &flat)
+        let policy = FramePolicy::Host {
+            pose: &pose,
+            frame: axes.as_ref().map(|basis| (pose.frame_eps(), basis)),
+        };
+        upper_bound(execution, &ctx.merged_openings, None, wall, host.origin, axes.as_ref(), &policy)
     } else {
         None
     };
@@ -155,6 +169,7 @@ struct Wall {
     axes: Axes,
     center: Vector3<f64>,
     bounds: Bounds,
+    world_eps: PlaneEps,
     flat: bool,
 }
 
@@ -182,6 +197,7 @@ impl Wall {
             center,
             bounds,
             // The original mesh is consumed before the deferred allowance.
+            world_eps: pose.frame_eps(),
             flat: pose.lies_flat(),
         })
     }
@@ -200,8 +216,10 @@ impl Wall {
             &local
         };
         let turned = openings_in_frame(ctx, &self.axes, self.center)?;
-        let flat = Flatness::Known(self.flat);
-        upper_bound(execution, &turned.merged_openings, None, self.bounds, [0.0; 3], None, &flat)
+        // The cutters are already in the wall frame. Transform only the
+        // penetration direction back to world space for the rounding term.
+        let policy = FramePolicy::Wall { eps: &self.world_eps, axes: &self.axes, flat: self.flat };
+        upper_bound(execution, &turned.merged_openings, None, self.bounds, [0.0; 3], None, &policy)
     }
 }
 
@@ -234,9 +252,9 @@ pub(super) fn record_retained_misses(
     if missed.len() != ctx.merged_openings.len() {
         return;
     }
-    let flat = Flatness::Pose(pose);
+    let policy = FramePolicy::Host { pose, frame: None };
     let skip = Some((missed, ctx.rect_opening_count()));
-    if let Some(cap) = upper_bound(execution, &ctx.merged_openings, skip, wall, [0.0; 3], None, &flat) {
+    if let Some(cap) = upper_bound(execution, &ctx.merged_openings, skip, wall, [0.0; 3], None, &policy) {
         execution.record_exact_volume_cap(ctx.openings.len(), cap.boxes, cap.solids);
     }
 }
@@ -255,7 +273,7 @@ fn upper_bound(
     wall: Bounds,
     origin: [f64; 3],
     axes: Option<&Axes>,
-    flat: &Flatness<'_, '_>,
+    policy: &FramePolicy<'_, '_>,
 ) -> Option<Allowance> {
     let mut boxes = 0.0;
     let mut solids = 0.0;
@@ -304,7 +322,7 @@ fn upper_bound(
             let axis = dir.iamax();
             if lo[axis] > wall.0[axis] || hi[axis] < wall.1[axis] {
                 (lo, hi) = execution.extend_opening_along_direction(
-                    lo, hi, wall.0, wall.1, dir, || flat.lies_flat(),
+                    (lo, hi), wall, dir, policy.rounding(&dir), &|| policy.lies_flat(),
                 );
             }
         }

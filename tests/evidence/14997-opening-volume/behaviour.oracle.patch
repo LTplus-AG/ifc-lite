@@ -1,8 +1,8 @@
 diff --git a/rust/geometry/src/router/voids/volume.rs b/rust/geometry/src/router/voids/volume.rs
-index 9b7d098355a..03e9679dc54 100644
+index c35490abc8e..af3f155cea0 100644
 --- a/rust/geometry/src/router/voids/volume.rs
 +++ b/rust/geometry/src/router/voids/volume.rs
-@@ -118,5 +118,5 @@ pub(crate) fn after(
+@@ -132,5 +132,5 @@ pub(crate) fn after(
      {
          Verdict::Unchecked
 -    } else if false && suspect {

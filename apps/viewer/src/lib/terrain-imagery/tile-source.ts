@@ -20,6 +20,7 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import { translateImageryRefusal } from './imagery-refusal.js';
 import type { GeoRasterPlacement, Parsed } from './georaster.js';
 
 /** Half the EPSG:3857 world width, metres. */
@@ -42,15 +43,15 @@ export type PlanBounds = readonly [number, number, number, number];
 /** Only http(s) endpoints, and an XYZ template must name all three indices. */
 export function validateTileSource(spec: TileSourceSpec): string | null {
   const url = spec.kind === 'xyz' ? spec.urlTemplate : spec.url;
-  if (!/^https?:\/\//i.test(url.trim())) return 'The tile source must be an http(s) URL.';
+  if (!/^https?:\/\//i.test(url.trim())) return translateImageryRefusal('imagery.urlScheme');
   if (spec.kind === 'xyz') {
     if (!['{z}', '{x}', '{y}'].every((token) => spec.urlTemplate.includes(token))) {
-      return 'An XYZ template must contain {z}, {x} and {y}.';
+      return translateImageryRefusal('imagery.xyzTokens');
     }
-    if (!Number.isInteger(spec.zoom) || spec.zoom < 0 || spec.zoom > 24) return 'The zoom must be a whole number from 0 to 24.';
+    if (!Number.isInteger(spec.zoom) || spec.zoom < 0 || spec.zoom > 24) return translateImageryRefusal('imagery.xyzZoom');
   } else {
-    if (!spec.layers.trim()) return 'A WMS request needs at least one layer.';
-    if (!(spec.resolution > 0)) return 'The WMS resolution must be a positive ground distance per pixel.';
+    if (!spec.layers.trim()) return translateImageryRefusal('imagery.wmsLayers');
+    if (!(spec.resolution > 0)) return translateImageryRefusal('imagery.wmsResolution');
   }
   return null;
 }

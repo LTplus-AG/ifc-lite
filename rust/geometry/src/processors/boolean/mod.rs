@@ -55,7 +55,7 @@ pub(crate) const MAX_BOOLEAN_DEPTH: u32 = 10;
 pub(crate) const MAX_OPERAND_PATH_NODES: usize = 64;
 
 pub(crate) use operand::{boolean_operator, OperandPath, MAX_OPERAND_VISITS};
-pub(crate) use authored_emptiness::plane_takes_all;
+pub(crate) use authored_emptiness::{closed_box, plane_takes_all};
 pub(crate) use bounded_prism_plan::BoundedPrismPlan;
 pub(crate) use failures::records_a_loss;
 pub(crate) use half_space_plan::HalfSpacePlan;

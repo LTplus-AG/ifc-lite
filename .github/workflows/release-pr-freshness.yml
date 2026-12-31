@@ -55,6 +55,12 @@ on:
     # which (unlike GITHUB_TOKEN) does trigger workflows: that push is the
     # refresh this workflow must see to un-draft the PR.
     branches: [main, changeset-release/main]
+  # A pending predecessor can finish without either git ref moving.
+  # Re-evaluate current main + PR, never the triggering run's artifacts.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -68,15 +74,16 @@ permissions:
   # The explanatory commit status on the PR head.
   statuses: write
 
-concurrency:
-  # One group for BOTH branches: the verdict is about the pair, and only an
-  # evaluation of the newest pair may act.
-  group: version-packages-pr-freshness
-  cancel-in-progress: true
-
 jobs:
   freshness:
     name: Version Packages PR freshness
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    # A skipped completion event must not cancel a running push check.
+    concurrency:
+      # One group for BOTH branches: the verdict is about the pair, and only an
+      # evaluation of the newest pair may act.
+      group: version-packages-pr-freshness
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -151,6 +158,7 @@ jobs:
           else
             case "${STATUS}" in
               1) WHY="Stale version inputs, conflict or unverified squash against ${MAIN_SHA:0:9}" ;;
+              3) WHY="Release baseline unverified against npm or crates.io for ${MAIN_SHA:0:9}" ;;
               4) WHY="Protected recovery holds the Version Packages PR in draft" ;;
               *) WHY="Late-changeset check could not judge it against main ${MAIN_SHA:0:9}" ;;
             esac

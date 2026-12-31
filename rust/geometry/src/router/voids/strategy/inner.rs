@@ -21,12 +21,16 @@ impl Execution {
     /// statement order below. `allow_local_frame` (#3641) caps the wall-frame
     /// recursion at one level.
     pub(in crate::router::voids) fn cut_in_frame(
-        &self,
-        mesh: Mesh,
-        ctx: &VoidContext,
-        element_id: u32,
+        &self, mesh: Mesh, ctx: &VoidContext, element_id: u32,
+        host_bounds_capture: ((f32, f32, f32), (f32, f32, f32)), allow_local_frame: bool,
+    ) -> Mesh {
+        self.cut_in_frame_with_axes(mesh, ctx, element_id, host_bounds_capture, allow_local_frame, None)
+    }
+
+    pub(super) fn cut_in_frame_with_axes(
+        &self, mesh: Mesh, ctx: &VoidContext, element_id: u32,
         host_bounds_capture: ((f32, f32, f32), (f32, f32, f32)),
-        allow_local_frame: bool,
+        allow_local_frame: bool, wall_axes: Option<[Vector3<f64>; 3]>,
     ) -> Mesh {
         // Capture the input triangle count so the per-host diagnostic can flag
         // the "cuts attempted but produced no change" case — the silent-no-op
@@ -82,7 +86,7 @@ impl Execution {
         // RectFast: the analytic cut of an axis-aligned box host, on the welded
         // host and before the dense-host subdivision (see `rect_fast`). Only the
         // wall-frame call comes with `allow_local_frame` off: a turned wall.
-        let pose = HostPose::new(&mesh, !allow_local_frame);
+        let pose = HostPose::with_world_bounds(&mesh, wall_axes.is_some() || !allow_local_frame, wall_axes, host_bounds_capture);
         if let Some(fast) =
             rect_fast::try_cut(self, &result, &mesh, ctx, element_id, host_bounds_capture, &pose)
         {

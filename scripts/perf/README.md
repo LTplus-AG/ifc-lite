@@ -45,6 +45,16 @@ API surfaces, or native hot-loop codegen:
   line, and converts order-independent internal `std::collections::HashMap`/
   `HashSet` instances to `FxHashMap`/`FxHashSet`.
 
+## Shared wasm32 stable sort for rare geometry and bindings sorts (#13918)
+
+**Shipped: route rare and short-list sorts through one shared `wasm32` index sort (`rust/geometry/src/shared_sort.rs`).**
+Seventeen rarely executed or short-list sort sites across `rust/geometry` and `rust/wasm-bindings` previously monomorphized separate copies of `core::slice::sort` into the capped single-thread engine WASM and extras bundles. Wrapping the existing `compact_sort_by` index sort on `wasm32` while keeping standard `slice::sort_by` / `slice::sort_unstable` on native removed sixteen compiled sort copies (fifteen stable and one plain-integer unstable copy), shrank both the capped engine and extras WASM bundles substantially, and kept native fingerprints, four-route WASM outputs, and cross-platform determinism pins bit-identical with noise-level timing on standard fixtures (very large single faces remained unmeasured after a synthetic stress timeout). `kernel/broadphase.rs` (`build_node`), `core/columnar_index.rs` (`from_hashmap_consuming`), and budget-charging `kernel/arrangement/mixed.rs` intentionally stayed on standard `slice::sort`, with `mixed.rs` shrinking only its per-call comparison helper.
+
+Lessons:
+
+- **Profile the capped `--profile wasm-core --no-default-features --features core,console_error_panic_hook` artifact, not an all-features unstripped binary.** Unstripped all-features dumps include `ifc_lite_export` and other crates absent from the capped engine, overstating available sort savings by several times.
+- **Reuse an existing `wasm32` sort helper and leave hot or side-effecting comparators on standard `slice::sort`.** Preserving stability, exact float comparators (`total_cmp` vs `cmp_f64_nan_last`), and comparison-count semantics in budget-charging paths keeps outputs byte-identical without adding a second sort implementation.
+
 ## Large-pack IDS linting (`perf/ids-lint-large-packs`)
 
 **Shipped: linear-time node sharing, candidate ranking, and cross-spec overlap checks in `@ifc-lite/ids-authoring`.**

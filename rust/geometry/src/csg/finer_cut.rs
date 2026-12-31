@@ -13,7 +13,7 @@
 //! the band is that rounding. Faces an author drew flush are still one there. A
 //! scale by a power of two changes no digit of a coordinate, either way.
 
-use super::{ClippingProcessor, GroupCut};
+use super::{record_csg_op, ClippingProcessor, GroupCut};
 use crate::diagnostics::BoolOp;
 use crate::kernel::{
     budget,
@@ -126,6 +126,8 @@ impl ClippingProcessor {
         let scaled_cutters: Vec<Mesh> = cutters.iter().map(|c| scaled(c, scale)).collect();
         let cutter_refs: Vec<&Mesh> = scaled_cutters.iter().collect();
 
+        let cutter_tris: usize = cutters.iter().map(|c| c.triangle_count()).sum();
+        record_csg_op(0, host.triangle_count(), cutter_tris);
         // Charged to the element like any other cut, whatever comes of it (#1109).
         budget::begin();
         let (raw, conforming, _) =
@@ -163,6 +165,7 @@ impl ClippingProcessor {
 fn finer_rest_for(base: &Mesh, operand: &Mesh, opening: bool) -> Option<Mesh> {
     let (reach, scale) = finer_scale(base, &[operand])?;
 
+    record_csg_op(0, base.triangle_count(), operand.triangle_count());
     // Charged to the element like any other cut, whatever comes of it (#1109).
     budget::begin();
     let (rest, changed, conforming) =

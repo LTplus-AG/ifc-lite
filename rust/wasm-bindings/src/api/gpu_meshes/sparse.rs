@@ -192,7 +192,7 @@ impl IfcAPI {
         self.content.production_model.invalidate_source();
         self.invalidate_brep_signatures();
         crate::api::content_lifetime::discard(&self.content.cached_item_dedup);
-        crate::api::content_lifetime::discard(&self.content.cached_mapped_item);
+        self.content.clear_mapped_item_caches();
         crate::api::content_lifetime::discard(&self.content.cached_indexed_colour_maps);
         crate::api::content_lifetime::discard(&self.content.cached_texture_index);
         crate::api::content_lifetime::discard(&self.content.cached_plane_angle_to_radians);

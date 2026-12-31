@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * One-click 3D World toggle unifying site context with Cesium Photorealistic
- * 3D Tiles and OSM 3D Buildings. Enables sky/atmosphere alongside the globe
+ * One-click 3D World toggle. With the user's own ion token it also chooses
+ * between photorealistic tiles and buildings. Enables sky/atmosphere alongside the globe
  * directly in the click handler (zero useEffect).
  */
 
@@ -12,6 +12,7 @@ import { Globe } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { isFeatureEnabled } from '@/lib/features';
 import { useViewerStore } from '@/store';
+import { offersPhotorealistic } from '@/store/slices/cesiumSlice';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 
@@ -23,7 +24,7 @@ export function WorldContextToggle({ forBaseMap = false }: { forBaseMap?: boolea
   const cesiumAvailable = useViewerStore((s) => s.cesiumAvailable);
   const cesiumEnabled = useViewerStore((s) => s.cesiumEnabled);
   const cesiumDataSource = useViewerStore((s) => s.cesiumDataSource);
-  const cesiumIonToken = useViewerStore((s) => s.cesiumIonToken);
+  const photorealistic = useViewerStore(offersPhotorealistic);
   const setCesiumEnabled = useViewerStore((s) => s.setCesiumEnabled);
   const setCesiumDataSource = useViewerStore((s) => s.setCesiumDataSource);
   const setEnvSkyEnabled = useViewerStore((s) => s.setEnvSkyEnabled);
@@ -53,7 +54,7 @@ export function WorldContextToggle({ forBaseMap = false }: { forBaseMap?: boolea
         {t('siteContext.world3d.toggle')}
       </Button>
       {forBaseMap && !cesiumEnabled && <p className="text-2xs text-muted-foreground">{t('siteContext.world3d.baseMapHint')}</p>}
-      {!forBaseMap && cesiumEnabled && Boolean(cesiumIonToken) && (
+      {!forBaseMap && cesiumEnabled && photorealistic && (
         <SegmentedControl<WorldTileChoice>
           label={t('siteContext.world3d.source')}
           size="sm"

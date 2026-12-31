@@ -13,6 +13,7 @@ use ifc_lite_geometry::kernel::{
     budget,
     mesh_bridge::{subtract, tris_to_mesh},
 };
+use ifc_lite_geometry::csg::CsgCensus;
 use ifc_lite_geometry::{ClippingProcessor, GroupCut, GroupReject};
 
 #[test]
@@ -32,7 +33,8 @@ fn the_element_pays_for_the_second_opening_cut() {
     };
 
     let clipper = ClippingProcessor::new();
-    let expected = {
+    let census = CsgCensus::new();
+    let expected = census.with_scope(|| {
         let _element = budget::enter_element();
         let outcome = clipper.subtract_mesh(&wall, &cutter);
         let GroupCut::Cut(rest) = outcome else {
@@ -46,8 +48,43 @@ fn the_element_pays_for_the_second_opening_cut() {
         );
         assert!(!budget::tripped());
         rest
-    };
+    });
     assert!(clipper.take_failures().is_empty());
+    let single_ops = census.take();
+    assert_eq!(
+        single_ops.len(),
+        2,
+        "both the first cut and the finer-grid retry are recorded in the census"
+    );
+    assert!(single_ops.iter().all(|r| {
+        r.op == 0
+            && r.a_tris == wall.triangle_count() as u32
+            && r.b_tris == cutter.triangle_count() as u32
+    }));
+
+    // The group-cut finer-grid retry records its subtraction in the census too.
+    let group_census = CsgCensus::new();
+    group_census.with_scope(|| {
+        let _element = budget::enter_element();
+        let outcome = clipper.subtract_mesh_many(&wall, &[&cutter]);
+        let GroupCut::Cut(rest) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert!(!rest.is_empty(), "the group second cut leaves the strip");
+        assert!(!budget::tripped());
+    });
+    assert!(clipper.take_failures().is_empty());
+    let group_ops = group_census.take();
+    assert_eq!(
+        group_ops.len(),
+        2,
+        "both the first group cut and its finer-grid retry are recorded in the census"
+    );
+    assert!(group_ops.iter().all(|r| {
+        r.op == 0
+            && r.a_tris == wall.triangle_count() as u32
+            && r.b_tris == cutter.triangle_count() as u32
+    }));
 
     // #14988: a distant unused point in either buffer must not erase
     // the 100 µm strip. The indexed triangles are exactly the same.

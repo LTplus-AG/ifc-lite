@@ -77,7 +77,9 @@ impl Plan {
         let spelled = valid_splits(edges.table(false), stay, spelled);
         let mut first = Vec::new();
         let mut links = Vec::new();
-        if matches!(repair, Repair::Watertight | Repair::SourceWatertight) && (spelled.edges != 0 || folded.edges != 0) {
+        if matches!(repair, Repair::Watertight | Repair::WatertightDeep | Repair::SourceWatertight)
+            && (spelled.edges != 0 || folded.edges != 0)
+        {
             let table = edges.table(true);
             // Only a sliver corner can be the apex of a proposed split.
             first.resize(table.ends.len() * 2, usize::MAX);
@@ -114,7 +116,6 @@ impl Plan {
     }
 
     /// Look edges up folded from now on, or `false` when no folded edge is left.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn start_folded_pass(&mut self) -> bool {
         self.fold = true;
         self.folded.edges > 0
@@ -122,7 +123,6 @@ impl Plan {
 
     /// Note that a triangle could not be split at the folded `edge`. A refusal
     /// at an edge as spelled leaves that triangle whole and no more.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn refuse(&mut self, edge: u32) {
         if self.fold {
             self.refused.push(edge);
@@ -130,7 +130,6 @@ impl Plan {
     }
 
     /// Drop the lists refused in this pass, and whether there were any.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn drop_refused(&mut self) -> bool {
         let any = !self.refused.is_empty();
         for edge in self.refused.drain(..) {
@@ -214,9 +213,56 @@ fn long_edges(mesh: &Mesh, table: &Table, slivers: &[u32], h_eps: f64, fold: boo
         apexes.push(Apex { edge, key: key_of(mesh, m, fold), t, source: (lo, hi, m), valid: false });
     }
     // Of several slivers with one apex on an edge, the first in the mesh counts.
-    apexes.sort_by(|x, y| x.edge.cmp(&y.edge).then(x.t.total_cmp(&y.t)).then(x.key.cmp(&y.key)));
+    #[cfg(not(target_arch = "wasm32"))]
+    apexes.sort_by(apex_order);
+    #[cfg(target_arch = "wasm32")]
+    sort_apexes(&mut apexes);
     apexes.dedup_by_key(|a| (a.edge, a.key));
     apexes
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn apex_order(x: &Apex, y: &Apex) -> std::cmp::Ordering {
+    x.edge.cmp(&y.edge).then(x.t.total_cmp(&y.t)).then(x.key.cmp(&y.key))
+}
+
+// Avoid a separate driftsort instantiation for Apex in the browser. Merge
+// from the rightmost runs so the left run always fits in half the input.
+// Taking the left apex on ties preserves the source indices used by dedup.
+#[cfg(any(target_arch = "wasm32", test))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn sort_apexes(apexes: &mut [Apex]) {
+    if apexes.windows(2).all(|w| !apex_order(&w[0], &w[1]).is_gt()) {
+        return;
+    }
+    let mut left = Vec::with_capacity(apexes.len() / 2);
+    let mut width = 1;
+    while width < apexes.len() {
+        for run in apexes.rchunks_mut(2 * width) {
+            if run.len() <= width {
+                continue;
+            }
+            let mid = run.len() - width;
+            if !apex_order(&run[mid - 1], &run[mid]).is_gt() {
+                continue;
+            }
+            left.clear();
+            left.extend_from_slice(&run[..mid]);
+            let (mut i, mut j) = (0, mid);
+            while i < mid {
+                // Until the left run is exhausted the write stays before j.
+                let dst = i + (j - mid);
+                if j < run.len() && apex_order(&run[j], &left[i]).is_lt() {
+                    run[dst] = run[j];
+                    j += 1;
+                } else {
+                    run[dst] = left[i];
+                    i += 1;
+                }
+            }
+        }
+        width *= 2;
+    }
 }
 
 /// Only a real T-junction opens the surface: the apex is joined to its
@@ -278,4 +324,27 @@ fn valid_splits(table: &Table, stay: &[bool], mut apexes: Vec<Apex>) -> Splits {
         *to = i as u32 + 1;
     }
     Splits { apexes, range, edges }
+}
+
+#[test]
+fn void_host_apex_sort_keeps_first_source_on_ties_14763() {
+    // Equal keys with different source indices must survive in encounter
+    // order, including where a partial run meets a full one.
+    let mut input = Vec::new();
+    for i in 0..=129u32 {
+        let mut expected = input.clone();
+        expected.sort_by(|x: &Apex, y| {
+            x.edge.cmp(&y.edge).then(x.t.total_cmp(&y.t)).then(x.key.cmp(&y.key))
+        });
+        let mut actual = input.clone();
+        sort_apexes(&mut actual);
+        assert!(actual.iter().map(|a| a.source).eq(expected.iter().map(|a| a.source)));
+        input.push(Apex {
+            edge: i % 3,
+            key: [i % 5, 0, 0],
+            t: if i.is_multiple_of(2) { 0.75 } else { 0.25 },
+            source: (0, 1, i + 2),
+            valid: false,
+        });
+    }
 }

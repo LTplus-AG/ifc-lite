@@ -70,6 +70,7 @@ fn a_same_count_cut_under_the_volume_band_is_kept_4692() {
         host.triangle_count(),
         "premise: same triangle count"
     );
+    assert!(crate::mesh_check::directed_closed(&direct), "the mitre cap must meet both sides");
     let removed = mesh_signed_volume(&host).abs() - mesh_signed_volume(&direct).abs();
     assert!(
         removed_is_the_mitre(removed),

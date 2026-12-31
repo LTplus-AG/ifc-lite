@@ -90,11 +90,15 @@ fn extract_lines(content: &str, frame: Option<MeshFrame>) -> Vec<f32> {
     // pipeline does, so the alignment shares the model's scale; a refused
     // length unit draws nothing (#7678), like the grid and symbolic overlays.
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
-    let router = GeometryRouter::with_units(content, &mut decoder);
-    if router.length_unit_refused() {
+    let first_scales = ifc_lite_processing::prepass::resolve_unit_scales(content.as_bytes(), None, &mut decoder);
+    let unit_plan = ifc_lite_processing::project_units::ProjectUnitPlan::from_decoder(
+        content.as_bytes(), &first_scales, &mut decoder,
+    );
+    if unit_plan.all_refused() {
         return Vec::new();
     }
-    let unit_scale = router.unit_scale();
+    let router = GeometryRouter::with_units(content, &mut decoder);
+    let default_scale = router.unit_scale();
 
     // RTC offset (metres): exact when supplied by the browser mesh pre-pass;
     // otherwise the standalone whole-source choice (#4665, #4799).
@@ -121,6 +125,9 @@ fn extract_lines(content: &str, frame: Option<MeshFrame>) -> Vec<f32> {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
             continue;
         };
+        let Some(unit_scale) = unit_plan.resolve_element_scale(id, default_scale, &mut decoder) else {
+            continue;
+        };
         let Some(axis) = locate_axis_curve(&entity, &mut decoder) else {
             continue;
         };
@@ -133,11 +140,13 @@ fn extract_lines(content: &str, frame: Option<MeshFrame>) -> Vec<f32> {
                 continue;
             }
         };
-        // Curve coordinates are relative to the alignment's ObjectPlacement
-        // (metres, column-major); identity when it has none (`$`). An
-        // authored placement that cannot be resolved skips this alignment
-        // rather than drawing it at the origin (#7779 W1).
-        let Ok(placement) = router.resolve_scaled_placement(&entity, &mut decoder) else {
+        let Some(placement) = super::grid_lines::resolve_element_placement(
+            &router,
+            &unit_plan,
+            unit_scale,
+            &entity,
+            &mut decoder,
+        ) else {
             continue;
         };
         append_alignment_segments(&alignment, unit_scale, &placement, rtc, max_segments, &mut out);

@@ -84,7 +84,7 @@ impl<'a> VoidControl<'a> {
     /// `host`'s frame parts cut by the openings `ids`. With no openings it
     /// is the host's plain product walk, under output hygiene.
     pub(super) fn merged(host: &'a DecodedEntity, ids: &'a [u32]) -> Self {
-        let hygiene = if ids.is_empty() { SourceHygiene::Watertight } else { SourceHygiene::BooleanOperand };
+        let hygiene = if ids.is_empty() { SourceHygiene::Watertight } else { SourceHygiene::VoidHost };
         let product = ProductControl::merged(host, hygiene);
         Self { host, styled: false, phase: Phase::Host(product, ids), frame: CutFrame::Unchosen, part_bounds: None }
     }

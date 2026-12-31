@@ -8,6 +8,8 @@ use super::{mesh_position_weld::weld_impl, tjunction, Mesh};
 
 #[path = "subgrid_shells.rs"]
 mod subgrid_shells;
+#[path = "cleanup_void_host.rs"]
+mod void_host;
 
 /// Longest over shortest edge, above which a triangle is a collapse leftover.
 const MAX_ASPECT: f64 = 1.0e5;
@@ -228,6 +230,7 @@ impl Mesh {
     /// dropping it leaves a T-junction (#5313). Use
     /// [`clean_degenerate_watertight`](Self::clean_degenerate_watertight) where
     /// the surface must stay closed.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_thin_triangles(&mut self, h_eps: f64) {
         self.drop_thin_triangles_inner(h_eps, tjunction::Repair::None);
     }
@@ -266,6 +269,7 @@ impl Mesh {
     /// erodes slightly; the `longest <= 0` guard still catches full collapse at
     /// extreme scale. NaN/Inf triangles are kept (the comparison is false),
     /// i.e. non-finite geometry is left for upstream to handle, never dropped.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clean_degenerate(&mut self) {
         // The kernel's canonical reconcile grid (power-of-two for
         // bit-determinism). Sub-grid triangles are below kernel resolution.
@@ -304,19 +308,22 @@ impl Mesh {
     /// kept triangle still uses that apex and the split is representable
     /// (#5313). A sliver whose place no split can close stays, so an edge two
     /// triangles met at is never left with one: a fine round or a face
-    /// thinner than the grid is real there. Void outputs additionally check exact closure before adopting
+    /// thinner than the grid is real there. A small part made of slivers alone
+    /// stays as well (#14344). Void outputs additionally check exact closure before adopting
     /// cleanup (#7292). May append vertices (an apex copy carrying the
     /// split face's normal), so it is only for meshes with no parallel
     /// per-vertex array outside `Mesh` (the textured channel's UVs rule it out
     /// there). The router's source-hygiene chokepoints and untextured void-cut
     /// outputs use it (#7292); consumers with parallel buffers retain index-only
     /// cleanup and judge the result through their own closure gates.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clean_degenerate_watertight(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Watertight);
     }
 
     /// As for ordinary watertight cleanup, but do not erase an entire
     /// closed shell whose faces are all below the cutoff (#14988).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn clean_source_watertight(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SourceWatertight);
     }
@@ -325,7 +332,19 @@ impl Mesh {
     /// every sliver goes. The steps of a cut use it: they judge a candidate by
     /// the hole its cleanup leaves and then take another way. A sliver that
     /// stays would hide that hole from them (#14343).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn clean_degenerate_by_splits(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Split);
+    }
+
+    /// Void hosts and final void output may need deeper splits (#14763).
+    /// Restore any slivers still needed for closure, as for ordinary output.
+    pub(crate) fn clean_degenerate_watertight_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::WatertightDeep);
+    }
+
+    /// Keep gaps visible to the cut checks (#14343), even on nested fans.
+    pub(crate) fn clean_degenerate_by_splits_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SplitDeep);
     }
 }

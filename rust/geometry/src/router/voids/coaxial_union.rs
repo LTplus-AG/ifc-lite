@@ -107,6 +107,12 @@ struct UnionCand {
     hi: [f64; 3],
 }
 
+enum ClusterCut {
+    Applied,
+    Refused,
+    ExhaustedAtInteriorStep,
+}
+
 impl Execution {
     /// Cut every OVERLAPPING opening cluster in `all_openings` from `result` via
     /// the coaxial footprint-union (or the 3D `union_many` fallback), marking the
@@ -130,7 +136,7 @@ impl Execution {
         unsplit_triangles: usize,
         clipper: &ClippingProcessor,
     ) {
-        if !enabled() || all_openings.len() < 2 {
+        if !enabled() || all_openings.len() < 2 || budget::element_tripped() {
             return;
         }
         // 1 mm pad (BATCH_PAD) on both boxes: cutters up to 2 mm apart DO cluster,
@@ -205,9 +211,9 @@ impl Execution {
             }
         }
 
-        // A refused cluster goes to the exact path, so its work must not use up
-        // that path's element budget (#14136). It still counts until the pass
-        // ends, so the pass itself trips at the element cap.
+        // Defer ordinary refunds to the end of the pass (#14136). A spent
+        // fusion with an interior step must stay spent: even an earlier
+        // cluster's refund could restart successive cuts on a torn host.
         let mut refused = 0;
         for (_, members) in &components {
             if members.len() < 2 {
@@ -220,8 +226,18 @@ impl Execution {
             }
             let tri_before = if *host_mutated { result.triangle_count() } else { unsplit_triangles };
             let before = budget::element_count();
-            if !self.cut_overlapping_cluster(result, &cands, members, consumed, host_mutated, tri_before, clipper) {
-                refused += budget::element_count() - before;
+            match self.cut_overlapping_cluster(
+                result,
+                &cands,
+                members,
+                consumed,
+                host_mutated,
+                tri_before,
+                clipper,
+            ) {
+                ClusterCut::Applied => {}
+                ClusterCut::Refused => refused += budget::element_count() - before,
+                ClusterCut::ExhaustedAtInteriorStep => return,
             }
         }
         budget::refund_element(refused);
@@ -229,7 +245,7 @@ impl Execution {
 
     /// Cut one OVERLAPPING cluster (≥ 2 members). Tries the coaxial footprint
     /// union first, then the 3D `union_many` fallback; on any failure leaves every
-    /// member unconsumed for the sequential exact path and returns `false`.
+    /// member unconsumed for the sequential exact path.
     #[allow(clippy::too_many_arguments)]
     fn cut_overlapping_cluster(
         &self,
@@ -240,7 +256,7 @@ impl Execution {
         host_mutated: &mut bool,
         tri_before: usize,
         clipper: &ClippingProcessor,
-    ) -> bool {
+    ) -> ClusterCut {
         // Coaxial? Every member's axis NEAR-EXACTLY parallel to the reference. The
         // footprint-union path reconstructs each cutter as a prism by projecting its
         // caps ONTO the plane ⟂ `ref_dir`; for a member whose own axis is tilted
@@ -270,7 +286,16 @@ impl Execution {
                         consumed[cands[members[i]].idx] = true;
                     }
                     *host_mutated = true;
-                    return true;
+                    return ClusterCut::Applied;
+                }
+                if multi_slab
+                    && budget::element_tripped()
+                    && prisms::has_interior_cap(
+                        result,
+                        contributors.iter().map(|&i| &cands[members[i]]),
+                    )
+                {
+                    return ClusterCut::ExhaustedAtInteriorStep;
                 }
             }
         }
@@ -290,8 +315,10 @@ impl Execution {
                 consumed[cands[m].idx] = true;
             }
             *host_mutated = true;
+            ClusterCut::Applied
+        } else {
+            ClusterCut::Refused
         }
-        cut
     }
 
     /// Subtract the re-extruded prisms from `result`. Single-slab prisms are

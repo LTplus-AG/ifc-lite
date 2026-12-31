@@ -9704,3 +9704,23 @@ Models whose elements stay under the cap keep byte-identical output. An element 
 Follow-up: the union pass now estimates its alignment work (operands x triangles) and skips a cluster above 2^21. A first limit of 2^18 was too low: eight synthetic slabs lost a merge that works, and seven of them were no longer closed. The largest needs 2.04 million. The figures below were measured with 2^18. On the reduced file one call aligned 3133 prisms with 37,636 triangles and was then discarded. Skipping it takes the load from 1312 G to 27 G instructions, with the same 269 failed cuts. Footprint snapping took most of what the pass still cost: it compared every vertex with every earlier contour. It now skips contours out of reach, which changes no coordinate, and the load is at 22 G (20.6 G with the pass off). The largest fuse any local model keeps needs about 2,400, and all 164 local models stay byte-identical. A refused cluster also no longer leaves its own failure on record, so failure counts can drop without a geometry change.
 
 **Lesson:** a speculative pass that promises to be "never worse than exact" must not draw on the budget of the path it falls back to. A drop in geometry time that comes with `OperandTooLarge` failures is lost work, not a win.
+
+## GLB/glTF unused scan phases and bulk binary encoding
+
+The bounded single-GLB and multi-buffer glTF assemblers previously drove the
+streaming processor with space/zone property resolution and presentation-layer
+assignment enabled, even though glTF/GLB export never reads either field.
+Streamed passes now disable unused properties and presentation layers on all
+targets while keeping default chunking unchanged so cut-cache representative
+eligibility across chunk boundaries remains identical.
+
+Across the bounded, in-memory, from-meshes, and multi-buffer assemblers, binary
+attribute writing now uses bulk slice copies and stack-batched `bytemuck` writes
+instead of per-scalar byte loops and per-vertex `Vec::extend_from_slice` calls,
+skips copying triangle indices through `YUpScratch` (a proper rotation leaves
+indices unchanged), skips normal and index conversion during multi-buffer
+first-pass bounds collection, hoists the model-wide instancing conjugation basis
+out of per-occurrence loops, replaces per-node `serde_json::Value` maps with
+typed `NodeExtras` and `AssetExtras` structs using interned `Arc<str>` fields,
+and pre-sizes node lists and the JSON serialization buffer. Output bytes are
+unchanged (unmeasured; pending runner verification).

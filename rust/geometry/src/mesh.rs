@@ -176,17 +176,9 @@ impl Mesh {
         normal: &Vector3<f64>,
     ) -> Self {
         let mut mesh = Self::with_capacity(3, 3);
-        mesh.positions = vec![
-            v0.x as f32,
-            v0.y as f32,
-            v0.z as f32,
-            v1.x as f32,
-            v1.y as f32,
-            v1.z as f32,
-            v2.x as f32,
-            v2.y as f32,
-            v2.z as f32,
-        ];
+        for v in [v0, v1, v2] {
+            mesh.positions.extend_from_slice(&crate::scalar::narrow_added(*v));
+        }
         mesh.normals = vec![
             normal.x as f32,
             normal.y as f32,
@@ -203,15 +195,11 @@ impl Mesh {
     }
 
     /// Add a vertex with normal
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn add_vertex(&mut self, position: Point3<f64>, normal: Vector3<f64>) {
-        self.positions.push(position.x as f32);
-        self.positions.push(position.y as f32);
-        self.positions.push(position.z as f32);
-
-        self.normals.push(normal.x as f32);
-        self.normals.push(normal.y as f32);
-        self.normals.push(normal.z as f32);
+        self.positions.extend_from_slice(&crate::scalar::narrow_added(position));
+        self.normals.extend_from_slice(&[normal.x as f32, normal.y as f32, normal.z as f32]);
     }
 
     /// Add a triangle
@@ -258,9 +246,8 @@ impl Mesh {
             self.positions.extend_from_slice(&other.positions);
         } else {
             for chunk in other.positions.chunks_exact(3) {
-                self.positions.push((chunk[0] as f64 + d[0]) as f32);
-                self.positions.push((chunk[1] as f64 + d[1]) as f32);
-                self.positions.push((chunk[2] as f64 + d[2]) as f32);
+                let p = [chunk[0] as f64 + d[0], chunk[1] as f64 + d[1], chunk[2] as f64 + d[2]];
+                self.positions.extend_from_slice(&crate::scalar::narrow_coords(p));
             }
         }
         self.normals.extend_from_slice(&other.normals);

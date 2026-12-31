@@ -10,7 +10,7 @@
 //! whole, unless the part itself is no wider than one sliver.
 
 use super::edges::{Table, NONE};
-use super::opened::{first_of, patches};
+use super::opened::{first_of, sliver_patches};
 use super::{height, pos_of, Mesh};
 use crate::math::v3;
 use std::cmp::Ordering;
@@ -23,6 +23,7 @@ use std::cmp::Ordering;
 pub(super) fn keep_sliver_parts(
     mesh: &Mesh,
     table: &Table,
+    before_uses: &[u32],
     stay: &mut [bool],
     slivers: &mut Vec<u32>,
     h_eps: f64,
@@ -42,12 +43,12 @@ pub(super) fn keep_sliver_parts(
     let alone = |k: u32| {
         table.sides[k as usize]
             .into_iter()
-            .all(|edge| odd[edge as usize] == table.odd[edge as usize])
+            .all(|edge| odd[edge as usize] == (before_uses[edge as usize] & 1 != 0))
     };
     if !slivers.iter().any(|&k| alone(k)) {
         return;
     }
-    let (mut patch, owner) = patches(table, slivers);
+    let (mut patch, owner) = sliver_patches(table, slivers);
     // 0: empty, 1: one alone sliver, 2: multi-sliver alone candidate,
     // 3: joined/rejected, 4: wide candidate pending kept-edge check.
     let mut state = vec![0_u8; n];
@@ -91,12 +92,21 @@ pub(super) fn keep_sliver_parts(
         }
     }
     if kept_any {
-        slivers.retain(|&k| !stay[k as usize]);
+        let mut write = 0;
+        for read in 0..slivers.len() {
+            let k = slivers[read];
+            if !stay[k as usize] {
+                slivers[write] = k;
+                write += 1;
+            }
+        }
+        slivers.truncate(write);
     }
 }
 
 /// Whether `a` comes before `b` by x, then y, then z, treating `-0.0` as `0.0`.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn pos_lt(a: [f64; 3], b: [f64; 3]) -> bool {
     crate::cmp_f64_nan_last(a[0], b[0])
         .then_with(|| crate::cmp_f64_nan_last(a[1], b[1]))

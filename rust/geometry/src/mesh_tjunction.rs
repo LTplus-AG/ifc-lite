@@ -40,6 +40,7 @@ impl Mesh {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, Repair::ExactIndexed);
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn drop_thin_triangles_inner(&mut self, h_eps: f64, repair: Repair) {
         if self.indices.len() < 3 {
             return;
@@ -104,18 +105,22 @@ impl Mesh {
         }
     }
 
-    /// Triangles that `stay`, repaired where `slivers` went; `Watertight` keeps needed ones.
+    /// The triangles that `stay`, repaired where the `slivers` went.
+    /// `Repair::Watertight` keeps the slivers the surface needs.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn repaired_without(&mut self, mut slivers: Vec<u32>, mut stay: Vec<bool>, h_eps: f64, repair: Repair) -> Tris {
         let mut edges = Edges::new(self, &slivers);
-        if repair == Repair::Watertight { parts::keep_sliver_parts(self, edges.folded(), &mut stay, &mut slivers, h_eps); }
+        let mut before = (repair == Repair::Watertight)
+            .then(|| opened::Original::new(self, edges.table(true), &slivers));
+        if let Some(before) = &before {
+            parts::keep_sliver_parts(self, edges.folded(), before.uses(), &mut stay, &mut slivers, h_eps);
+        }
         let mut round = 0;
         loop {
             let (positions, normals) = (self.positions.len(), self.normals.len());
             let tris = split_across_dropped_slivers(self, &mut edges, &stay, &slivers, h_eps, repair, MAX_REPEAT_PASSES);
-            if repair != Repair::Watertight {
-                return tris;
-            }
-            let opened = opened::opened_edges(self, edges.folded(), &tris, &slivers, h_eps);
+            let Some(before) = &mut before else { return tris };
+            let opened = opened::opened_edges(self, edges.folded(), &tris, &slivers, h_eps, before);
             if opened.is_empty() {
                 return tris;
             }
@@ -145,6 +150,9 @@ impl Mesh {
                 for (&k, needed) in slivers.iter().zip(selected) {
                     stay[k as usize] = needed;
                 }
+            }
+            if let Some(balance) = &mut before.balance {
+                balance.mark_restored(edges.table(true), &slivers, &stay);
             }
             slivers.retain(|&k| !stay[k as usize]);
             round += 1;
@@ -187,6 +195,7 @@ impl Tris {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn exact_collinear(points: [[f64; 3]; 3]) -> bool {
     points.iter().flatten().all(|v| v.is_finite())
         && [(0, 1), (1, 2), (2, 0)].into_iter().all(|(x, y)| {
@@ -214,14 +223,10 @@ pub(super) fn height(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<f64> {
 
 /// The triangles that `stay`, split across the long edges of the dropped
 /// `slivers`. An apex copy (when normals differ) is appended to `mesh`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn split_across_dropped_slivers(
-    mesh: &mut Mesh,
-    edges: &mut Edges,
-    stay: &[bool],
-    slivers: &[u32],
-    h_eps: f64,
-    repair: Repair,
-    max_repeat_passes: usize,
+    mesh: &mut Mesh, edges: &mut Edges, stay: &[bool], slivers: &[u32],
+    h_eps: f64, repair: Repair, max_repeat_passes: usize,
 ) -> Tris {
     let mut plan = Plan::new(mesh, edges, stay, slivers, h_eps, repair);
     let restored_set = mesh.restored_index_set();
@@ -271,17 +276,11 @@ fn split_across_dropped_slivers(
 /// Push `tri`, triangle `origin` of the mesh or a piece of one, split if one of
 /// its edges carries apexes.
 #[allow(clippy::too_many_arguments, reason = "The state of one pass, and the triangle")]
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn emit(
-    mesh: &mut Mesh,
-    edges: &mut Edges,
-    plan: &mut Plan,
-    tri: [u32; 3],
-    origin: u32,
-    depth: u32,
-    h_eps: f64,
-    repair: Repair,
-    out: &mut Tris,
+    mesh: &mut Mesh, edges: &mut Edges, plan: &mut Plan, tri: [u32; 3], origin: u32,
+    depth: u32, h_eps: f64, repair: Repair, out: &mut Tris,
 ) {
     let sides = edges.table(plan.fold).sides_of(tri, origin);
     if sides.iter().all(|&side| plan.apexes(side).is_empty())
@@ -302,16 +301,10 @@ fn emit(
 /// splitting there would emit exactly the zero-area triangle this pass exists
 /// to remove. Returns whether it was split.
 #[allow(clippy::too_many_arguments, reason = "The state of one pass, and the triangle")]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn split(
-    mesh: &mut Mesh,
-    edges: &mut Edges,
-    plan: &mut Plan,
-    tri: [u32; 3],
-    sides: [u32; 3],
-    depth: u32,
-    h_eps: f64,
-    repair: Repair,
-    out: &mut Tris,
+    mesh: &mut Mesh, edges: &mut Edges, plan: &mut Plan, tri: [u32; 3], sides: [u32; 3],
+    depth: u32, h_eps: f64, repair: Repair, out: &mut Tris,
 ) -> bool {
     for (e, side) in sides.into_iter().enumerate() {
         let list = plan.apexes(side);
@@ -370,6 +363,7 @@ fn split(
 /// position with the normal interpolated along the edge. A position buffer
 /// that is not whole vertices takes the reuse path too: an index appended
 /// after its stray floats would name a vertex straddling them.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn apex_vertex(mesh: &mut Mesh, edges: &mut Edges, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let has_normals = mesh.normals.len() == mesh.positions.len();
     let whole_vertices = mesh.positions.len().is_multiple_of(3);

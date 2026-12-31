@@ -54,8 +54,9 @@ impl ExactState {
         }) {
             return;
         }
-        let (final_min, final_max) =
-            execution.extend_opening_along_direction(open_min_pt, open_max_pt, wall_min, wall_max, dir, || pose.lies_flat());
+        let (final_min, final_max) = execution.extend_opening_along_direction(
+            (open_min_pt, open_max_pt), (wall_min, wall_max), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
+        );
         // Near-engulf guard. When CSG returned the host *unchanged*
         // (no cut) AND the opening's AABB covers the whole wall on
         // every axis, the rectangular fallback would cut that

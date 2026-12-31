@@ -778,6 +778,17 @@ fn a_heavy_quadratic_surface_row_matches_trim_evaluator_14733() {
     assert!(x.abs() < 1e-6 && y.abs() < 1e-6, "the last row is drawn at ({x}, {y})");
 }
 
+/// #13373: knots that would cover a net do not make an empty one drawable. Its
+/// grid was sampled all the same, with every point at the origin.
+#[test]
+fn an_empty_control_net_is_not_tessellated_13373() {
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    let drawn = |net: &[Vec<Point3<f64>>]| tessellate_bspline_surface(1, 1, net, &knots, &knots, None, 4, 4).is_some();
+    assert!(drawn(&grid(2, 2)), "control: a 2 x 2 net is drawn");
+    assert!(!drawn(&[]), "no rows");
+    assert!(!drawn(&[Vec::new(), Vec::new()]), "rows without points");
+}
+
 /// #14733: non-rational surfaces keep the `tol::BASIS_EPS` product cutoff
 /// so every bit stays unchanged.
 #[test]

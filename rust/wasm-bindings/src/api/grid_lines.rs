@@ -76,7 +76,7 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
     // RTC offset (metres): exact when supplied by the browser mesh pre-pass;
     // otherwise the standalone whole-source choice (#4665, #4799).
     let rtc = frame
-        .unwrap_or_else(|| MeshFrame::for_overlay(&router, content.as_bytes(), &mut decoder))
+        .unwrap_or_else(|| MeshFrame::for_overlay_in_units(&unit_plan, &router, content.as_bytes(), &mut decoder))
         .rtc_offset();
 
     let mut out: Vec<GridAxis3D> = Vec::new();

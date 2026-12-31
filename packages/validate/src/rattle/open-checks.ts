@@ -9,6 +9,7 @@ import type { ResolvedEntity } from '../runtime/schema-runtime.js';
 import { malformedStrings, type EngineReports } from './engine.js';
 import type { WhereRules } from './rules.js';
 import type { RattleCheck, RattleFinding, SourceIndex } from './source-index.js';
+import { onlyDirect, openDirect } from './strings.js';
 import type { RattleAttestation } from './validate.js';
 
 /** One program answers `inverse` and `unique`, so they share a line. */
@@ -103,12 +104,18 @@ export function stringFindings(strings: EngineReports['strings'], index: SourceI
   // Like any other program, ifc-certify may refuse a file for a defect that is already reported.
   if (strings.status === 2) return explained ? undefined : 'ifc-certify refused the file, and only it checks the strings';
   const { rows, unnamed } = malformedStrings(strings);
+  let direct: string | undefined;
   for (const { id, start, end } of rows) {
+    const text = index.text({ start, end });
+    if (onlyDirect(text.slice(1, -1))) {
+      direct ??= openDirect(text, `#${id}`);
+      continue;
+    }
     const entity = index.entityOf(index.record(id));
     out.push({
       category: 'schema', rule: 'string-syntax', instance: id, ...(entity ? { entity: entity.name } : {}), check: 'integrity', span: { start, end },
-      message: `The string at bytes ${start} to ${end} is malformed: ${index.text({ start, end }).slice(0, 80)}`,
+      message: `The string at bytes ${start} to ${end} is malformed: ${text.slice(0, 80)}`,
     });
   }
-  return unnamed ? 'ifc-certify reports a violation that its report does not name, such as a malformed string escape' : undefined;
+  return direct ?? (unnamed ? 'ifc-certify reports a violation that its report does not name, such as a malformed string escape' : undefined);
 }

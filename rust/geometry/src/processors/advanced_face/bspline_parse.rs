@@ -90,7 +90,9 @@ pub(super) fn control_point_grid_dims(bspline: &DecodedEntity) -> (usize, usize)
     (rows.len(), max_row_len)
 }
 
-/// Parse control points from B-spline surface entity
+/// Parse control points from B-spline surface entity. An empty net, or a row
+/// with no points, refuses the surface: samples it should shape were drawn at
+/// the origin or pulled towards it (#13373).
 pub(super) fn parse_control_points(
     bspline: &DecodedEntity,
     decoder: &mut EntityDecoder,
@@ -103,6 +105,9 @@ pub(super) fn parse_control_points(
     let rows = cp_list_attr
         .as_list()
         .ok_or_else(|| Error::geometry("Expected control point list".to_string()))?;
+    if rows.is_empty() || rows.iter().any(|row| matches!(row.as_list(), Some([]))) {
+        return Err(Error::geometry("BSplineSurface ControlPointsList or one of its rows is empty"));
+    }
 
     let mut result = Vec::with_capacity(rows.len());
 

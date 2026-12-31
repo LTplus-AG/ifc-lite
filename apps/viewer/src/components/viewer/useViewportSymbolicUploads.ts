@@ -38,14 +38,15 @@ export function useViewportSymbolicUploads(params: {
   grid: RendererLineVertices;
   gridVisible: boolean;
   annotationCountRef: MutableRefObject<number>;
+  gridCountRef?: MutableRefObject<number>;
   fills: readonly SymbolicFillInput[];
   texts: readonly SymbolicTextInput[];
 }): void {
   const { rendererRef, isInitialized, gpuRecoveryEpoch, annotation, alignment, grid,
-    gridVisible, annotationCountRef, fills, texts } = params;
+    gridVisible, annotationCountRef, gridCountRef, fills, texts } = params;
   useLineUpload(rendererRef, isInitialized, gpuRecoveryEpoch, 'annotation', annotation, true, annotationCountRef);
   useLineUpload(rendererRef, isInitialized, gpuRecoveryEpoch, 'alignment', alignment);
-  useLineUpload(rendererRef, isInitialized, gpuRecoveryEpoch, 'grid', grid, gridVisible);
+  useLineUpload(rendererRef, isInitialized, gpuRecoveryEpoch, 'grid', grid, gridVisible, gridCountRef);
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !isInitialized) return;

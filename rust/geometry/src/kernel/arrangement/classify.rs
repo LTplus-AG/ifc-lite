@@ -280,6 +280,7 @@ pub(super) fn boolean_vids_components(
 
 #[inline]
 pub(super) fn rotate_min_first(t: [Vid; 3]) -> [Vid; 3] {
+    // `0..3` is never empty.
     let i = (0..3).min_by_key(|&k| t[k]).unwrap();
     [t[i], t[(i + 1) % 3], t[(i + 2) % 3]]
 }

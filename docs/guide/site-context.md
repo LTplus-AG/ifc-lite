@@ -677,8 +677,9 @@ LoD2 buildings (Outremont, Ville-Marie and Côte-des-Neiges–Notre-Dame-de-Grâ
 bare-earth MNT TIN archives from Données Québec (`donnees.montreal.ca`, CC BY 4.0) in
 NAD83(CSRS) MTM zone 8 (`EPSG:2950`) with CGVD28 heights (`EPSG:5713`); other datums such as
 CGVD2013 (`EPSG:6647`) are refused without conversion and uncovered boroughs report partial
-coverage. The catalogue also lists Vienna's LoD2.1 roof
-model and 1 m DGM, which remain degraded until a CORS relay is configured.
+coverage. Because the portal URLs redirect (HTTP 302) to GCS without CORS headers on `HEAD`,
+both Montréal datasets stay `degraded` (requiring `montreal-download-transport`) until a
+same-origin transport is configured, matching Vienna's LoD2.1 roof model and 1 m DGM.
 
 For hosts that stream a globe tile by tile, `readTerrainTile` reads one 512×512
 Web Mercator Terrarium tile from Mapterhorn (worldwide to `TERRAIN_GLOBAL_ZOOM`, finer up

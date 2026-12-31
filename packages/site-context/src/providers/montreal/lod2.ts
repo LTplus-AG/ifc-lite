@@ -8,16 +8,17 @@ import { validateContextSnapshot } from '../../snapshot-validate.js';
 import {
   MONTREAL_CRS,
   MONTREAL_LOD2_ARCHIVES,
-  MONTREAL_LOD2_DATASET,
   MONTREAL_LOD2_CATALOG_URL,
+  MONTREAL_LOD2_DATASET,
   MONTREAL_VERTICAL_CRS,
   montrealSource,
   type MontrealArchiveEntry,
 } from './catalog.js';
-import { CITY_MODEL_CLOSE, cropMontrealGmlText } from './gml-crop.js';
+import { cropMontrealGmlText, probeMontrealHeaderEnvelope } from './gml-crop.js';
 import {
   coverage,
   intersectsBounds,
+  MontrealDatumError,
   montrealError,
   montrealRequest,
   type MontrealAreaOptions,
@@ -27,8 +28,9 @@ import { inflateLocalEntryPrefix, parseZipCentralDirectory } from './zip.js';
 const MAX_ARCHIVES = 3;
 const MAX_INNER_TILES = 6;
 const TAIL_BYTES = 64 * 1024;
+const ENVELOPE_PROBE_BYTES = 64 * 1024;
 const MAX_TILE_RANGE_BYTES = 4 * 1024 * 1024;
-const MAX_TRANSFER = 16 * 1024 * 1024;
+const MAX_TRANSFER = 32 * 1024 * 1024;
 const MAX_INNER_ZIP_BYTES = 6 * 1024 * 1024;
 const MAX_EXPANDED_GML = 32 * 1024 * 1024;
 const MAX_OUTPUT = 32 * 1024 * 1024;
@@ -43,24 +45,46 @@ export interface MontrealLod2Result {
   usage: { requests: number; bytes: number; archives: number; tiles: number; buildings: number };
 }
 
+async function unpackEntryGml(
+  slice: Uint8Array,
+  outerCompressedSize: number,
+  maxInner: number,
+  maxGml: number,
+  signal: AbortSignal,
+): Promise<{ gmlBytes: Uint8Array; tileName: string } | null> {
+  const outer = await inflateLocalEntryPrefix(slice, maxInner, signal, outerCompressedSize);
+  if (outer.name.toLowerCase().endsWith('.zip')) {
+    const inner = await inflateLocalEntryPrefix(outer.data, maxGml, signal);
+    if (!inner.name.toLowerCase().endsWith('.gml')) {
+      throw new Error(`unexpected inner entry "${inner.name}" in ${outer.name}`);
+    }
+    return { gmlBytes: inner.data, tileName: inner.name };
+  }
+  if (outer.name.toLowerCase().endsWith('.gml')) {
+    return { gmlBytes: outer.data, tileName: outer.name };
+  }
+  return null;
+}
+
 /**
- * Fetch and crop Montréal 2020 CityGML 2.0 LoD2 buildings via bounded HTTP Range requests on the
- * published Données Québec archives. Preserves pitched RoofSurface, WallSurface and GroundSurface
- * polygons in native NAD83(CSRS) MTM 8 (EPSG:2950) / CGVD28 (EPSG:5713).
+ * Fetch and crop Montréal 2020 CityGML 2.0 LoD2 buildings via two-stage bounded HTTP Range requests:
+ * a 64 KiB envelope probe skips non-intersecting inner tiles before downloading the full tile range.
+ * Preserves pitched RoofSurface, WallSurface and GroundSurface polygons in EPSG:2950 / CGVD28 (EPSG:5713).
  */
 export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<MontrealLod2Result> {
   const { bounds, signal, client, checkTime } = montrealRequest(
     options,
-    MAX_ARCHIVES * (2 + MAX_INNER_TILES),
+    MAX_ARCHIVES * (2 + MAX_INNER_TILES * 2),
     MAX_TRANSFER,
     'no-cache',
   );
-  const candidates: MontrealArchiveEntry[] = MONTREAL_LOD2_ARCHIVES
-    .filter(entry => intersectsBounds(entry.bounds, bounds))
-    .slice(0, MAX_ARCHIVES);
+  const matching: MontrealArchiveEntry[] = MONTREAL_LOD2_ARCHIVES.filter(entry => intersectsBounds(entry.bounds, bounds));
+  const candidates = matching.slice(0, MAX_ARCHIVES);
   const reasons: string[] = [];
-  if (!candidates.length) {
+  if (!matching.length) {
     reasons.push('Montréal LoD2 catalogue has no 2020 GML archive covering this area.');
+  } else if (matching.length > MAX_ARCHIVES) {
+    reasons.push(`Montréal LoD2 selection capped at ${MAX_ARCHIVES} archives; ${matching.length - MAX_ARCHIVES} additional archive(s) omitted.`);
   }
   const pages: Uint8Array[] = [];
   const ids = new Set<string>();
@@ -78,10 +102,13 @@ export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<M
     try {
       const tail = await client.getTail(archive.url, TAIL_BYTES);
       const entries = parseZipCentralDirectory(tail.bytes, tail.start);
-      const targets = entries
-        .filter(entry => entry.name.toLowerCase().endsWith('.zip') || entry.name.toLowerCase().endsWith('.gml'))
-        .slice(0, MAX_INNER_TILES);
+      const matchingEntries = entries.filter(entry =>
+        entry.name.toLowerCase().endsWith('.zip') || entry.name.toLowerCase().endsWith('.gml'));
+      const targets = matchingEntries.slice(0, MAX_INNER_TILES);
       if (!targets.length) throw new Error('archive contains no GML or nested tile ZIP entry');
+      if (matchingEntries.length > MAX_INNER_TILES) {
+        reasons.push(`Montréal LoD2 archive ${archive.id} capped at ${MAX_INNER_TILES} tiles; ${matchingEntries.length - MAX_INNER_TILES} additional tile(s) omitted.`);
+      }
       let archiveUsed = false;
       for (const entry of targets) {
         checkTime();
@@ -89,35 +116,64 @@ export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<M
           reasons.push(`Montréal LoD2 tile ${entry.name} omitted: transfer budget exhausted.`);
           break;
         }
-        const rangeEnd = Math.min(tail.totalSize - 1, entry.localHeaderOffset + MAX_TILE_RANGE_BYTES - 1);
-        const { bytes: slice } = await client.getRange(archive.url, entry.localHeaderOffset, rangeEnd);
-        const outer = await inflateLocalEntryPrefix(slice, MAX_INNER_ZIP_BYTES, signal);
-        let gmlBytes: Uint8Array;
-        let truncated = outer.truncated;
-        let tileName = outer.name;
-        if (outer.name.toLowerCase().endsWith('.zip')) {
-          const inner = await inflateLocalEntryPrefix(outer.data, MAX_EXPANDED_GML, signal);
-          if (!inner.name.toLowerCase().endsWith('.gml')) {
-            throw new Error(`unexpected inner entry "${inner.name}" in ${outer.name}`);
+        const entryEnd = entry.compressedSize > 0
+          ? Math.min(tail.totalSize - 1, entry.localHeaderOffset + 30 + entry.name.length + 512 + entry.compressedSize)
+          : tail.totalSize - 1;
+        const maxRangeEnd = Math.min(entryEnd, entry.localHeaderOffset + MAX_TILE_RANGE_BYTES - 1);
+        const probeEnd = Math.min(maxRangeEnd, entry.localHeaderOffset + ENVELOPE_PROBE_BYTES - 1);
+        const isFullEntry = probeEnd >= maxRangeEnd;
+        const { bytes: probeSlice } = await client.getRange(archive.url, entry.localHeaderOffset, probeEnd);
+
+        let unpacked: { gmlBytes: Uint8Array; tileName: string } | null = null;
+        let hasFullClose = false;
+        let skipTile = false;
+        try {
+          unpacked = await unpackEntryGml(
+            probeSlice,
+            entry.compressedSize,
+            isFullEntry ? MAX_INNER_ZIP_BYTES : 512 * 1024,
+            isFullEntry ? MAX_EXPANDED_GML : 2 * 1024 * 1024,
+            signal,
+          );
+          if (unpacked) {
+            const probeText = decode.decode(unpacked.gmlBytes);
+            const probe = probeMontrealHeaderEnvelope(probeText);
+            if (probe.envelope && !intersectsBounds(probe.envelope, bounds)) skipTile = true;
+            hasFullClose = /<\/(?:core:)?CityModel>/.test(probeText);
           }
-          gmlBytes = inner.data;
-          truncated = truncated || inner.truncated;
-          tileName = inner.name;
-        } else if (outer.name.toLowerCase().endsWith('.gml')) {
-          gmlBytes = outer.data;
-        } else {
-          continue;
+        } catch (error) {
+          if (error instanceof MontrealDatumError || isFullEntry) throw error;
+          // 64 KiB probe was too short to unpack the inner header; fall through to the full bounded slice.
+          unpacked = null;
         }
-        const cropped = cropMontrealGmlText(decode.decode(gmlBytes), bounds, checkTime);
+        if (skipTile) continue;
+
+        if (!hasFullClose && !isFullEntry) {
+          if (client.exhausted()) {
+            if (unpacked) reasons.push(`Montréal LoD2 tile ${unpacked.tileName} truncated at transfer budget; partial sample retained.`);
+          } else {
+            const { bytes: restSlice } = await client.getRange(archive.url, probeEnd + 1, maxRangeEnd);
+            const fullSlice = new Uint8Array(probeSlice.length + restSlice.length);
+            fullSlice.set(probeSlice, 0);
+            fullSlice.set(restSlice, probeSlice.length);
+            unpacked = await unpackEntryGml(fullSlice, entry.compressedSize, MAX_INNER_ZIP_BYTES, MAX_EXPANDED_GML, signal);
+          }
+        }
+        if (!unpacked) continue;
+
+        const cropped = cropMontrealGmlText(decode.decode(unpacked.gmlBytes), bounds, checkTime);
         if (cropped.skippedByEnvelope) continue;
-        if (truncated || !cropped.reachedEnd) {
-          reasons.push(`Montréal LoD2 tile ${tileName} truncated at transfer budget; partial sample retained.`);
+        if (!cropped.reachedEnd) {
+          reasons.push(`Montréal LoD2 tile ${unpacked.tileName} truncated at transfer budget; partial sample retained.`);
+        }
+        if (cropped.omittedBuildings > 0) {
+          reasons.push(`Montréal LoD2 omitted ${cropped.omittedBuildings} invalid or out-of-range building(s) in tile ${unpacked.tileName}.`);
         }
         if (cropped.members.length) {
           archiveUsed = true;
-          usedTiles.push(tileName);
+          usedTiles.push(unpacked.tileName);
           const prefix = encode.encode(cropped.header);
-          const suffix = encode.encode(CITY_MODEL_CLOSE);
+          const suffix = encode.encode(cropped.closeTag);
           let parts: Uint8Array[] = [prefix];
           let length = prefix.length + suffix.length;
           const flush = () => {

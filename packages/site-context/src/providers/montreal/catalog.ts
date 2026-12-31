@@ -8,6 +8,7 @@ import type { CityModelSource } from '../../city-model.js';
 export const MONTREAL_CRS = 'EPSG:2950';
 export const MONTREAL_VERTICAL_CRS = 'EPSG:5713';
 export const MONTREAL_HOST = 'donnees.montreal.ca';
+export const MONTREAL_DOWNLOAD_CAPABILITY = 'montreal-download-transport';
 export const MONTREAL_LICENCE_URL = 'https://www.donneesquebec.ca/licence/#cc-by';
 export const MONTREAL_LOD2_CATALOG_URL =
   'https://donnees.montreal.ca/fr/dataset/79029901-8e40-4f7b-8aca-a2f10abde023';
@@ -131,6 +132,11 @@ export const MONTREAL_MNT_ARCHIVES: readonly MontrealArchiveEntry[] = [
   },
 ];
 
+/**
+ * Portal downloads on `donnees.montreal.ca` issue HTTP 302 redirects to signed GCS URLs without
+ * CORS headers on HEAD, so both datasets stay `degraded` and require `montreal-download-transport`
+ * (same precedent as Vienna's `vienna-download-transport`) until a same-origin transport exists.
+ */
 function dataset(
   datasetId: string,
   layer: 'buildings' | 'terrain',
@@ -149,9 +155,9 @@ function dataset(
     release: acquiredOn.slice(0, 4),
     layers: [layer],
     coverage: { bounds: [bounds], confidence: 'hint' },
-    status: 'supported',
+    status: 'degraded',
     health: 'unknown',
-    requiredCapabilities: [layer === 'terrain' ? 'height-grid' : 'citygml-2.0'],
+    requiredCapabilities: [layer === 'terrain' ? 'height-grid' : 'citygml-2.0', MONTREAL_DOWNLOAD_CAPABILITY],
     frame: {
       crs: MONTREAL_CRS,
       verticalCrs: MONTREAL_VERTICAL_CRS,

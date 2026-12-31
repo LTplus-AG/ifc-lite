@@ -7,8 +7,8 @@ import type { CityModelSource } from '../../city-model.js';
 import {
   MONTREAL_CRS,
   MONTREAL_MNT_ARCHIVES,
-  MONTREAL_MNT_DATASET,
   MONTREAL_MNT_CATALOG_URL,
+  MONTREAL_MNT_DATASET,
   MONTREAL_NATIVE_BOUNDS,
   MONTREAL_VERTICAL_CRS,
   montrealSource,
@@ -18,18 +18,22 @@ import {
   intersectsBounds,
   montrealError,
   montrealRequest,
+  SRS_NAME_ATTR,
   verifyMontrealSrsName,
   type MontrealAreaOptions,
 } from './request.js';
 import { inflateSingleGmlZip } from './zip.js';
 
 const MAX_ARCHIVES = 4;
-const MAX_TRANSFER = 32 * 1024 * 1024;
-const MAX_EXPANDED_TIN = 160 * 1024 * 1024;
+/** Sized for the largest verified borough TINs (CDN-NDG 43.5 MB, Ville-Marie 40.4 MB). */
+const MAX_ARCHIVE_BYTES = 56 * 1024 * 1024;
+const MAX_TRANSFER = 96 * 1024 * 1024;
+const MAX_EXPANDED_TIN = 384 * 1024 * 1024;
 const MAX_GRID_SIDE = 201;
 const MIN_ELEVATION = -50;
 const MAX_ELEVATION = 500;
 const BARY_EPS = 1e-9;
+const SCAN_OVERLAP = 128;
 
 function gridBounds(bounds: ContextBounds): ContextBounds {
   const [w, s, e, n] = bounds;
@@ -51,8 +55,8 @@ function rasterizeTriangle(
   extent: ContextBounds,
   xs: number[],
   ys: number[],
-  positions: number[][],
-  valid: boolean[],
+  zs: Float64Array,
+  valid: Uint8Array,
 ): void {
   const [ax, ay, az, bx, by, bz, cx, cy, cz] = v;
   const triMinX = Math.min(ax, bx, cx), triMaxX = Math.max(ax, bx, cx);
@@ -78,10 +82,17 @@ function rasterizeTriangle(
         const z = az + l * uz + m * vz;
         if (!Number.isFinite(z)) continue;
         const idx = row * width + col;
-        positions[idx][2] = z;
-        valid[idx] = true;
+        zs[idx] = z;
+        valid[idx] = 1;
       }
     }
+  }
+}
+
+function scanChunkSecurity(text: string): void {
+  if (/<!DOCTYPE/i.test(text)) throw new Error('Montréal MNT TIN contains forbidden DTD');
+  for (const match of text.matchAll(SRS_NAME_ATTR)) {
+    verifyMontrealSrsName(match[2], 'Montréal MNT');
   }
 }
 
@@ -90,29 +101,24 @@ async function streamTinArchive(
   extent: ContextBounds,
   xs: number[],
   ys: number[],
-  positions: number[][],
-  valid: boolean[],
   signal: AbortSignal,
   checkTime: () => void,
-): Promise<number> {
+): Promise<{ triangles: number; zs: Float64Array; valid: Uint8Array }> {
+  const count = xs.length * ys.length;
+  const zs = new Float64Array(count);
+  const valid = new Uint8Array(count);
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let carry = '';
-  let headerBuf = '';
-  let checkedHeader = false;
+  let scanTail = '';
   let triangles = 0;
   for await (const chunk of inflateSingleGmlZip(zip, MAX_EXPANDED_TIN, signal)) {
     checkTime();
     const decoded = decoder.decode(chunk, { stream: true });
-    if (!checkedHeader) {
-      headerBuf += decoded;
-      if (headerBuf.length >= 4096) {
-        const head = headerBuf.slice(0, 4096);
-        if (/<!DOCTYPE/i.test(head)) throw new Error('Montréal MNT TIN contains forbidden DTD');
-        for (const m of head.matchAll(/\bsrsName="([^"]+)"/g)) verifyMontrealSrsName(m[1], 'Montréal MNT');
-        checkedHeader = true;
-        headerBuf = '';
-      }
-    }
+    // Scan every streamed chunk (with overlap) so late or boundary-spanning foreign srsName/DTD cannot slip through.
+    const scanWindow = scanTail + decoded;
+    scanChunkSecurity(scanWindow);
+    scanTail = scanWindow.slice(Math.max(0, scanWindow.length - SCAN_OVERLAP));
+
     carry += decoded;
     let cursor = 0;
     for (;;) {
@@ -122,9 +128,6 @@ async function streamTinArchive(
       if (tagEnd < 0) break;
       const close = carry.indexOf('</gml:posList>', tagEnd + 1);
       if (close < 0) break;
-      const tag = carry.slice(open, tagEnd + 1);
-      const srs = /\bsrsName="([^"]+)"/.exec(tag)?.[1];
-      if (srs) verifyMontrealSrsName(srs, 'Montréal MNT');
       const raw = carry.slice(tagEnd + 1, close).trim();
       const values = raw.split(/\s+/).map(Number);
       if (values.length === 12 && values.every(Number.isFinite)) {
@@ -133,7 +136,7 @@ async function streamTinArchive(
           || z2 < MIN_ELEVATION || z2 > MAX_ELEVATION) {
           throw new Error('Montréal MNT triangle elevation falls outside CGVD28 bounds');
         }
-        rasterizeTriangle(values, extent, xs, ys, positions, valid);
+        rasterizeTriangle(values, extent, xs, ys, zs, valid);
         triangles += 1;
       }
       cursor = close + '</gml:posList>'.length;
@@ -142,12 +145,9 @@ async function streamTinArchive(
     carry = nextOpen >= 0 ? carry.slice(nextOpen) : carry.slice(Math.max(cursor, carry.length - 64));
     if (carry.length > 4096) throw new Error('Montréal MNT posList exceeds its XML framing budget');
   }
-  const rest = headerBuf + decoder.decode();
-  if (!checkedHeader) {
-    if (/<!DOCTYPE/i.test(rest)) throw new Error('Montréal MNT TIN contains forbidden DTD');
-    for (const m of rest.matchAll(/\bsrsName="([^"]+)"/g)) verifyMontrealSrsName(m[1], 'Montréal MNT');
-  }
-  return triangles;
+  const rest = scanTail + decoder.decode();
+  scanChunkSecurity(rest);
+  return { triangles, zs, valid };
 }
 
 export interface MontrealMntResult {
@@ -160,10 +160,10 @@ export interface MontrealMntResult {
 /**
  * Fetch Montréal 2015 bare-earth MNT TIN archives, interpolate onto a CGVD28 (EPSG:5713) cell-centre
  * height grid, and serialize JSON bytes for the shared Rust `buildHeightGridBytes` mesher.
- * Uncovered cells stay `valid: false` (never fabricated).
+ * Per-archive samples merge only after full integrity & datum verification; uncovered cells stay invalid.
  */
 export async function fetchMontrealMnt(options: MontrealAreaOptions): Promise<MontrealMntResult> {
-  const { bounds, signal, client, checkTime } = montrealRequest(options, MAX_ARCHIVES, MAX_TRANSFER, 'no-store');
+  const { bounds, signal, client, checkTime } = montrealRequest(options, MAX_ARCHIVES * 2, MAX_TRANSFER, 'no-store');
   const extent = gridBounds(bounds);
   const [w, s, e, n] = extent;
   const step = Math.max(1, Math.ceil(Math.max(e - w, n - s) / (MAX_GRID_SIDE - 2)));
@@ -171,15 +171,16 @@ export async function fetchMontrealMnt(options: MontrealAreaOptions): Promise<Mo
   const ys = sampledAxis(s, n, step);
   const positions = ys.flatMap(y => xs.map(x => [x + 0.5, y + 0.5, 0]));
   const valid = positions.map(() => false);
-  const candidates = MONTREAL_MNT_ARCHIVES
-    .filter(entry => intersectsBounds(entry.bounds, extent))
-    .slice(0, MAX_ARCHIVES);
+  const matching = MONTREAL_MNT_ARCHIVES.filter(entry => intersectsBounds(entry.bounds, extent));
+  const candidates = matching.slice(0, MAX_ARCHIVES);
   const reasons: string[] = [];
   const usedArchives: string[] = [];
   let totalTriangles = 0;
 
-  if (!candidates.length) {
+  if (!matching.length) {
     reasons.push('Montréal MNT catalogue has no 2015 TIN archive covering this area.');
+  } else if (matching.length > MAX_ARCHIVES) {
+    reasons.push(`Montréal MNT selection capped at ${MAX_ARCHIVES} archives; ${matching.length - MAX_ARCHIVES} additional archive(s) omitted.`);
   }
 
   for (const archive of candidates) {
@@ -188,10 +189,22 @@ export async function fetchMontrealMnt(options: MontrealAreaOptions): Promise<Mo
       continue;
     }
     try {
-      const zip = await client.getWhole(archive.url);
-      const count = await streamTinArchive(zip, extent, xs, ys, positions, valid, signal, checkTime);
-      if (count > 0) usedArchives.push(archive.id);
-      totalTriangles += count;
+      const headSize = await client.headLength(archive.url);
+      if (headSize !== null && (headSize > MAX_ARCHIVE_BYTES || headSize > client.remainingBytes())) {
+        reasons.push(`Montréal MNT archive ${archive.id} omitted: archive size exceeds transfer budget.`);
+        continue;
+      }
+      const zip = await client.getWhole(archive.url, MAX_ARCHIVE_BYTES);
+      const result = await streamTinArchive(zip, extent, xs, ys, signal, checkTime);
+      // Commit archive samples only after complete stream/CRC/datum verification succeeded.
+      for (let i = 0; i < result.valid.length; i++) {
+        if (result.valid[i]) {
+          positions[i][2] = result.zs[i];
+          valid[i] = true;
+        }
+      }
+      if (result.triangles > 0) usedArchives.push(archive.id);
+      totalTriangles += result.triangles;
     } catch (error) {
       checkTime();
       reasons.push(`Montréal MNT archive ${archive.id} omitted: ${montrealError(error)}`);

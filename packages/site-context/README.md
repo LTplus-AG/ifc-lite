@@ -630,6 +630,10 @@ Dataset and adapter IDs are `montreal-lod2` for 2020 CityGML 2.0 LoD2 buildings
 (Outremont, Ville-Marie, Côte-des-Neiges–Notre-Dame-de-Grâce) and `montreal-mnt`
 for the 2015 bare-earth MNT TIN archives. Both sources are adapted from Ville de
 Montréal via Données Québec under [CC BY 4.0](https://www.donneesquebec.ca/licence/#cc-by).
+Because the portal download URLs return HTTP 302 redirects to signed GCS URLs without
+CORS headers on `HEAD`, both catalog descriptors carry `status: 'degraded'` and require
+`montreal-download-transport` (the same precedent as Vienna's `vienna-download-transport`)
+so direct browser planning does not silently fail until a same-origin transport exists.
 
 Run `fetchMontrealLod2({ bounds, expectedVerticalCrs, signal, fetch })` and
 `fetchMontrealMnt({ bounds, expectedVerticalCrs, signal, fetch })` in a disposable

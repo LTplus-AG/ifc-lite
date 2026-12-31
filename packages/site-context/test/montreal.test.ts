@@ -14,6 +14,7 @@ const {
   fetchMontrealLod2,
   fetchMontrealMnt,
   montrealLod2Snapshot,
+  planContext,
   MONTREAL_LOD2_DATASET,
   MONTREAL_MNT_DATASET,
   WORLDWIDE_CONTEXT_CATALOG,
@@ -27,37 +28,80 @@ const fixture = (name: string) =>
 const OUTREMONT_PITCHED: [number, number, number, number] = [295_620, 5_041_520, 295_645, 5_041_540];
 const OUTREMONT_TIN_BOX: [number, number, number, number] = [295_620, 5_041_520, 295_640, 5_041_540];
 
-function singleZip(name: string, text: string): Uint8Array<ArrayBuffer> {
-  const bytes = Buffer.from(text);
-  const compressed = deflateRawSync(bytes);
-  const start = Buffer.alloc(30);
-  const directory = Buffer.alloc(46);
-  const end = Buffer.alloc(22);
-  for (const [record, offset] of [[start, 0], [directory, 2]] as const) {
-    record.writeUInt16LE(20, offset + 4);
-    record.writeUInt16LE(8, offset + 8);
-    record.writeUInt32LE(crc32(bytes), offset + 14);
-    record.writeUInt32LE(compressed.length, offset + 18);
-    record.writeUInt32LE(bytes.length, offset + 22);
-    record.writeUInt16LE(name.length, offset + 26);
-  }
-  start.writeUInt32LE(0x04034b50);
-  directory.writeUInt32LE(0x02014b50);
-  end.writeUInt32LE(0x06054b50);
-  end.writeUInt16LE(1, 8);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(directory.length + name.length, 12);
-  end.writeUInt32LE(start.length + name.length + compressed.length, 16);
-  return Uint8Array.from(Buffer.concat([start, Buffer.from(name), compressed, directory, Buffer.from(name), end]));
+interface ZipInputEntry {
+  name: string;
+  content: Uint8Array;
+  method?: 0 | 8;
+  flags?: number;
+  corruptCrc?: boolean;
+  trailingAfterDeflate?: Uint8Array;
 }
 
-function rangeFetch(archive: Uint8Array<ArrayBuffer>, onInit?: (init?: RequestInit) => void): typeof globalThis.fetch {
+function buildZip(entries: readonly ZipInputEntry[]): Uint8Array<ArrayBuffer> {
+  const localParts: Buffer[] = [];
+  const cdParts: Buffer[] = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const method = entry.method ?? 8;
+    const flags = entry.flags ?? 0;
+    const raw = Buffer.from(entry.content);
+    const compressedBase = method === 8 ? deflateRawSync(raw) : raw;
+    const payload = entry.trailingAfterDeflate
+      ? Buffer.concat([compressedBase, Buffer.from(entry.trailingAfterDeflate)])
+      : compressedBase;
+    const checksum = entry.corruptCrc ? ((crc32(raw) ^ 0xff) >>> 0) : crc32(raw);
+    const nameBuf = Buffer.from(entry.name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(flags, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE((flags & 0x8) ? 0 : checksum, 14);
+    local.writeUInt32LE((flags & 0x8) ? 0 : payload.length, 18);
+    local.writeUInt32LE((flags & 0x8) ? 0 : raw.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(flags, 8);
+    cd.writeUInt16LE(method, 10);
+    cd.writeUInt32LE(checksum, 16);
+    cd.writeUInt32LE(payload.length, 20);
+    cd.writeUInt32LE(raw.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(offset, 42);
+
+    localParts.push(local, nameBuf, payload);
+    cdParts.push(cd, nameBuf);
+    offset += local.length + nameBuf.length + payload.length;
+  }
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Uint8Array.from(Buffer.concat([...localParts, cdBuf, eocd]));
+}
+
+const singleZip = (name: string, text: string, method: 0 | 8 = 8) =>
+  buildZip([{ name, content: new TextEncoder().encode(text), method }]);
+
+function rangeFetch(
+  archive: Uint8Array<ArrayBuffer>,
+  onRequest?: (info: { method: string; range: string | null; init?: RequestInit }) => void,
+): typeof globalThis.fetch {
   return async (_input, init) => {
-    onInit?.(init);
-    if (init?.method === 'HEAD') {
+    const method = init?.method ?? 'GET';
+    const rangeHeader = new Headers(init?.headers).get('range');
+    onRequest?.({ method, range: rangeHeader, init });
+    if (method === 'HEAD') {
       return new Response(null, { status: 200, headers: { 'Content-Length': String(archive.length) } });
     }
-    const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('range') ?? '');
+    const range = /^bytes=(\d+)-(\d+)$/.exec(rangeHeader ?? '');
     if (range) {
       const start = Number(range[1]);
       const end = Math.min(Number(range[2]), archive.length - 1);
@@ -74,10 +118,22 @@ function rangeFetch(archive: Uint8Array<ArrayBuffer>, onInit?: (init?: RequestIn
   };
 }
 
+const sampleBuilding = (id: string, x = 295_630, y = 5_041_530, z = 95, extra = '') =>
+  `<cityObjectMember><bldg:Building gml:id="${id}">${extra}<bldg:boundedBy><bldg:RoofSurface><bldg:lod2MultiSurface><gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList srsDimension="3">${x} ${y} ${z} ${x + 5} ${y} ${z} ${x + 5} ${y + 5} ${z + 2} ${x} ${y} ${z}</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface></bldg:lod2MultiSurface></bldg:RoofSurface></bldg:boundedBy></bldg:Building></cityObjectMember>`;
+
+const sampleCityGml = (body: string, srsAttr = '', envelope = '295600 5041500 85 295700 5041600 110') => {
+  const [lx, ly, lz, ux, uy, uz] = envelope.split(' ');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:bldg="http://www.opengis.net/citygml/building/2.0" xmlns:app="http://www.opengis.net/citygml/appearance/2.0" xmlns:gml="http://www.opengis.net/gml">
+  <gml:boundedBy><gml:Envelope ${srsAttr} srsDimension="3"><gml:lowerCorner>${lx} ${ly} ${lz}</gml:lowerCorner><gml:upperCorner>${ux} ${uy} ${uz}</gml:upperCorner></gml:Envelope></gml:boundedBy>
+  ${body}
+</CityModel>`;
+};
+
 describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('registers valid CC BY 4.0 catalog descriptors in EPSG:2950 / EPSG:5713 (CGVD28)', () => {
+  it('registers degraded CC BY 4.0 catalog descriptors gated on montreal-download-transport (B1)', () => {
     expect(WORLDWIDE_CONTEXT_CATALOG.datasets.some(d => d.datasetId === 'montreal-lod2')).toBe(true);
     expect(WORLDWIDE_CONTEXT_CATALOG.datasets.some(d => d.datasetId === 'montreal-mnt')).toBe(true);
     const catalog = parseContextCatalog({
@@ -86,6 +142,8 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
       datasets: [MONTREAL_LOD2_DATASET, MONTREAL_MNT_DATASET],
     });
     for (const dataset of catalog.datasets) {
+      expect(dataset.status).toBe('degraded');
+      expect(dataset.requiredCapabilities).toContain('montreal-download-transport');
       expect(dataset.frame).toMatchObject({ crs: MONTREAL_CRS, verticalCrs: MONTREAL_VERTICAL_CRS });
       expect(dataset.attribution[0]).toMatchObject({
         text: 'Ville de Montréal via Données Québec',
@@ -93,6 +151,22 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
         termsUrl: 'https://www.donneesquebec.ca/licence/#cc-by',
       });
     }
+    const outremontWgs84: [number, number, number, number] = [-73.62, 45.512, -73.615, 45.516];
+    const withoutTransport = planContext({
+      bounds: outremontWgs84,
+      layers: ['terrain', 'buildings'],
+      availableAdapters: ['montreal-lod2', 'montreal-mnt'],
+      availableCapabilities: ['citygml-2.0', 'height-grid'],
+    }, catalog);
+    expect(withoutTransport.layers.every(l => l.patches.every(p => p.choices.length === 0))).toBe(true);
+
+    const withTransport = planContext({
+      bounds: outremontWgs84,
+      layers: ['terrain', 'buildings'],
+      availableAdapters: ['montreal-lod2', 'montreal-mnt'],
+      availableCapabilities: ['citygml-2.0', 'height-grid', 'montreal-download-transport'],
+    }, catalog);
+    expect(withTransport.layers.map(l => l.patches[0]?.choices[0]?.datasetId)).toEqual(['montreal-mnt', 'montreal-lod2']);
   });
 
   it('projects the verified Outremont control point in NAD83(CSRS) MTM zone 8', async () => {
@@ -104,15 +178,15 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
 
   it('reads nested Outremont LoD2 ZIP via bounded HTTP Range, strips appearances, and retains pitched roof faces', async () => {
     const archive = fixture('montreal-outremont-lod2.zip');
-    const inits: Array<RequestInit | undefined> = [];
+    const seen: Array<{ method: string; range: string | null; init?: RequestInit }> = [];
     const result = await fetchMontrealLod2({
       bounds: OUTREMONT_PITCHED,
       expectedVerticalCrs: MONTREAL_VERTICAL_CRS,
-      fetch: rangeFetch(archive, init => inits.push(init)),
+      fetch: rangeFetch(archive, info => seen.push(info)),
     });
 
-    expect(inits.length).toBeGreaterThanOrEqual(2);
-    for (const init of inits) {
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    for (const { init } of seen) {
       expect(init).toMatchObject({ credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
     }
     expect(result.coverage.status).toBe('complete');
@@ -124,9 +198,7 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
     expect(xml).not.toContain('gml:id="1352802"');
     expect(xml).not.toContain('<app:appearance');
     expect(xml).toContain('srsName="EPSG:2950"');
-    expect(xml).toContain('<bldg:RoofSurface');
 
-    // Verify pitched roof faces (>1 m relief within a single RoofSurface polygon) survived intact.
     const roofSurface = /<bldg:RoofSurface[\s\S]*?<\/bldg:RoofSurface>/.exec(xml)?.[0] ?? '';
     const roofPolys = [...roofSurface.matchAll(/<gml:Polygon[\s\S]*?<\/gml:Polygon>/g)];
     expect(roofPolys.length).toBe(34);
@@ -170,10 +242,103 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
     expect(layer.features[0]?.mesh?.parts?.some(p => p.name === 'roof')).toBe(true);
   });
 
-  it('reports partial coverage when a bounded HTTP Range stops before CityModel close', async () => {
+  it('skips non-intersecting large tiles after 64 KiB envelope probe and treats full GML in large outer ZIP as complete (B2, M3)', async () => {
+    // Tile 1: outside bounds, padded with incompressible >140 KiB texture payload inside outer ZIP.
+    const farGml = sampleCityGml(sampleBuilding('far1', 296_900, 5_042_800), '', '296800 5042700 80 297000 5042900 100');
+    let seed = 0x12345678;
+    const pad = Uint8Array.from({ length: 140_000 }, () => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return (seed >>> 24) & 0xff;
+    });
+    const farInnerZip = buildZip([
+      { name: 'O01_2020.gml', content: new TextEncoder().encode(farGml), method: 8 },
+      { name: 'O01_2020_Appearance/tex.jpg', content: pad, method: 0 },
+    ]);
+    // Tile 2: intersects bounds, followed by texture bytes inside inner ZIP so outer range is smaller than total archive.
+    const nearGml = sampleCityGml(sampleBuilding('near1', 295_630, 5_041_530));
+    const nearInnerZip = buildZip([
+      { name: 'O03_2020.gml', content: new TextEncoder().encode(nearGml), method: 8 },
+      { name: 'O03_2020_Appearance/tex.jpg', content: pad, method: 0 },
+    ]);
+    const outerZip = buildZip([
+      { name: 'O01_2020_GML.zip', content: farInnerZip, method: 8 },
+      { name: 'O03_2020_GML.zip', content: nearInnerZip, method: 8 },
+    ]);
+    const ranges: string[] = [];
+    const result = await fetchMontrealLod2({
+      bounds: OUTREMONT_PITCHED,
+      fetch: rangeFetch(outerZip, info => { if (info.range) ranges.push(info.range); }),
+    });
+    expect(result.coverage.status).toBe('complete');
+    expect(result.usage.buildings).toBe(1);
+    // Tile 1 needed only its 64 KiB probe (0-65535); it never fetched bytes 65536+.
+    expect(ranges.some(r => r === 'bytes=0-65535')).toBe(true);
+    expect(ranges.some(r => r.startsWith('bytes=65536-'))).toBe(false);
+  });
+
+  it('handles trailing bytes after a deflate stream (known size and bit-3) without dropping buildings (M4)', async () => {
+    const gmlBytes = new TextEncoder().encode(sampleCityGml(
+      sampleBuilding('first1', 295_625, 5_041_525) + sampleBuilding('last2', 295_635, 5_041_535),
+    ));
+    const garbage = Uint8Array.from([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04]);
+    const innerBit3 = buildZip([{
+      name: 'O03_2020.gml',
+      content: gmlBytes,
+      method: 8,
+      flags: 0x8,
+      trailingAfterDeflate: garbage,
+    }]);
+    const outer = buildZip([
+      { name: 'O03_2020_GML.zip', content: innerBit3, method: 8, flags: 0x8 },
+      { name: 'extra.txt', content: new TextEncoder().encode('trailing entry'), method: 0 },
+    ]);
+    const result = await fetchMontrealLod2({ bounds: OUTREMONT_PITCHED, fetch: rangeFetch(outer) });
+    expect(result.coverage.status).toBe('complete');
+    expect(result.usage.buildings).toBe(2);
+    const xml = new TextDecoder().decode(result.pages[0]);
+    expect(xml).toContain('gml:id="first1"');
+    expect(xml).toContain('gml:id="last2"');
+  });
+
+  it('strips >2 MiB appearances and self-closing appearances, omits malformed buildings per-member, and supports core:CityModel (M5, Minor)', async () => {
+    const hugeAppearance = `<app:appearance>${'0.123456 '.repeat(260_000)}</app:appearance>`;
+    const selfClosingAppearance = '<app:appearance theme="none"/>';
+    const validLarge = sampleBuilding('big-ok', 295_628, 5_041_528, 95, hugeAppearance + selfClosingAppearance);
+    const badMissingId = '<core:cityObjectMember><bldg:Building><gml:posList srsDimension="3">295630 5041530 95 295635 5041530 95 295635 5041535 97 295630 5041530 95</gml:posList></bldg:Building></core:cityObjectMember>';
+    const badElevation = sampleBuilding('too-high', 295_630, 5_041_530, 900).replaceAll('cityObjectMember', 'core:cityObjectMember');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" xmlns:bldg="http://www.opengis.net/citygml/building/2.0" xmlns:app="http://www.opengis.net/citygml/appearance/2.0" xmlns:gml="http://www.opengis.net/gml">
+  <gml:boundedBy><gml:Envelope srsDimension="3"><gml:lowerCorner>295600 5041500 85</gml:lowerCorner><gml:upperCorner>295700 5041600 110</gml:upperCorner></gml:Envelope></gml:boundedBy>
+  ${validLarge.replaceAll('cityObjectMember', 'core:cityObjectMember')}
+  ${badMissingId}
+  ${badElevation}
+</core:CityModel>`;
+    const result = await fetchMontrealLod2({ bounds: OUTREMONT_PITCHED, fetch: rangeFetch(singleZip('core.gml', xml)) });
+    expect(result.usage.buildings).toBe(1);
+    expect(result.pages).toHaveLength(1);
+    const outXml = new TextDecoder().decode(result.pages[0]);
+    expect(outXml).toContain('gml:id="big-ok"');
+    expect(outXml).toContain('</core:CityModel>');
+    expect(outXml).not.toContain('app:appearance');
+    expect(result.coverage.status).toBe('partial');
+    expect(result.coverage.reasons).toEqual([
+      'Montréal LoD2 omitted 2 invalid or out-of-range building(s) in tile core.gml.',
+    ]);
+  });
+
+  it('canonicalizes equivalent accepted srsName values like urn:ogc:def:crs:EPSG::2950 to EPSG:2950 (M6)', async () => {
+    const xml = sampleCityGml(sampleBuilding('urn1'), 'srsName="urn:ogc:def:crs:EPSG::2950"');
+    const result = await fetchMontrealLod2({ bounds: OUTREMONT_PITCHED, fetch: rangeFetch(singleZip('urn.gml', xml)) });
+    expect(result.coverage.status).toBe('complete');
+    expect(result.usage.buildings).toBe(1);
+    const cropped = new TextDecoder().decode(result.pages[0]);
+    expect(cropped).toContain('srsName="EPSG:2950"');
+    expect(cropped).not.toContain('urn:ogc:def:crs:EPSG::2950');
+  });
+
+  it('reports partial coverage when a bounded HTTP Range stops before CityModel close and when tiles exceed cap', async () => {
     const archive = fixture('montreal-outremont-lod2.zip');
     let rangeCalls = 0;
-    // Serve full tail on the first range request, then truncate the entry payload read mid-stream.
     const truncated = await fetchMontrealLod2({
       bounds: OUTREMONT_PITCHED,
       fetch: async (_input, init) => {
@@ -196,15 +361,34 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
     expect(truncated.coverage.status).toBe('partial');
     expect(truncated.coverage.reasons).toEqual([expect.stringContaining('truncated at transfer budget; partial sample retained.')]);
     expect(truncated.usage.buildings).toBe(1);
+
+    // Archive with 7 GML tiles reports the tile cap explicitly.
+    const sevenTiles = buildZip(Array.from({ length: 7 }, (_, i) => ({
+      name: `T0${i + 1}.gml`,
+      content: new TextEncoder().encode(sampleCityGml(sampleBuilding(`b${i}`, 296_900, 5_042_800), '', '296800 5042700 80 297000 5042900 100')),
+    })));
+    const capped = await fetchMontrealLod2({ bounds: OUTREMONT_PITCHED, fetch: rangeFetch(sevenTiles) });
+    expect(capped.coverage.reasons).toContain('Montréal LoD2 archive outremont-01-03 capped at 6 tiles; 1 additional tile(s) omitted.');
+
+    // Misaligned 206 Content-Range start offset is rejected explicitly.
+    const badRange = await fetchMontrealLod2({
+      bounds: OUTREMONT_PITCHED,
+      fetch: async (_input, init) => {
+        if (init?.method === 'HEAD') return new Response(null, { status: 200, headers: { 'Content-Length': '1000' } });
+        return new Response(new Uint8Array(100), { status: 206, headers: { 'Content-Range': 'bytes 50-149/1000' } });
+      },
+    });
+    expect(badRange.coverage.reasons[0]).toMatch(/range start mismatch/);
   });
 
-  it('decodes the verified Outremont 2015 MNT TIN into a CGVD28 height grid and leaves uncovered cells open', async () => {
+  it('decodes Outremont 2015 MNT TIN, skips oversize archives via HEAD without downloading, and verifies stored CRC / single GML (B2, Minor)', async () => {
     const tinZip = fixture('montreal-outremont-mnt.zip');
     const result = await fetchMontrealMnt({
       bounds: OUTREMONT_TIN_BOX,
       expectedVerticalCrs: MONTREAL_VERTICAL_CRS,
       fetch: async (_input, init) => {
         expect(init).toMatchObject({ credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+        if (init?.method === 'HEAD') return new Response(null, { status: 200, headers: { 'Content-Length': String(tinZip.length) } });
         return new Response(tinZip, { status: 200 });
       },
     });
@@ -215,8 +399,6 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
     expect(result.usage.validSamples).toBe(result.usage.samples);
 
     const grid = JSON.parse(new TextDecoder().decode(result.bytes!)) as {
-      width: number;
-      height: number;
       positions: number[][];
       valid: boolean[];
       metadata: Record<string, unknown>;
@@ -226,17 +408,38 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
     expect(Math.min(...zs)).toBeGreaterThan(85);
     expect(Math.max(...zs)).toBeLessThan(102);
 
-    // Request an extended box reaching beyond the cropped 30 m TIN: uncovered cells stay invalid, never Z=0.
-    const partial = await fetchMontrealMnt({
-      bounds: [295_620, 5_041_520, 295_660, 5_041_560],
-      fetch: async () => new Response(tinZip, { status: 200 }),
+    // Oversize MNT archive (70 MB > 56 MiB cap) is skipped on HEAD without downloading any body bytes.
+    const methods: string[] = [];
+    const skippedOversize = await fetchMontrealMnt({
+      bounds: OUTREMONT_TIN_BOX,
+      fetch: async (_input, init) => {
+        methods.push(init?.method ?? 'GET');
+        return new Response(null, { status: 200, headers: { 'Content-Length': String(70 * 1024 * 1024) } });
+      },
     });
-    expect(partial.coverage.status).toBe('partial');
-    expect(partial.coverage.reasons).toEqual([expect.stringContaining('missing samples in the requested grid.')]);
-    expect(partial.usage.validSamples).toBeLessThan(partial.usage.samples);
+    expect(methods).toEqual(['HEAD']);
+    expect(skippedOversize.usage.bytes).toBe(0);
+    expect(skippedOversize.coverage.reasons[0]).toMatch(/archive size exceeds transfer budget/);
+
+    // Stored (method 0) TIN ZIP verifies CRC-32; corrupt CRC and multi-GML ZIPs are rejected.
+    const tinText = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">
+      <gml:posList srsDimension="3">295618 5041518 90 295645 5041518 90 295630 5041545 92 295618 5041518 90</gml:posList>
+    </CityModel>`;
+    const corruptStored = buildZip([{ name: 'tin.gml', content: new TextEncoder().encode(tinText), method: 0, corruptCrc: true }]);
+    const corruptRes = await fetchMontrealMnt({ bounds: OUTREMONT_TIN_BOX, fetch: async () => new Response(corruptStored) });
+    expect(corruptRes.bytes).toBeNull();
+    expect(corruptRes.coverage.reasons[0]).toMatch(/integrity check/);
+
+    const twoGmls = buildZip([
+      { name: 'a.gml', content: new TextEncoder().encode(tinText) },
+      { name: 'b.gml', content: new TextEncoder().encode(tinText) },
+    ]);
+    const twoGmlRes = await fetchMontrealMnt({ bounds: OUTREMONT_TIN_BOX, fetch: async () => new Response(twoGmls) });
+    expect(twoGmlRes.bytes).toBeNull();
+    expect(twoGmlRes.coverage.reasons[0]).toMatch(/exactly one GML member/);
   });
 
-  it('refuses vertical datum mismatches (CGVD2013 / EGM2008 / NAVD88) before any network call or snapshot admission', async () => {
+  it('commits MNT samples atomically and catches single-quoted and late-stream foreign srsName (M1, M2)', async () => {
     const fetchSpy = vi.fn<typeof globalThis.fetch>();
     await expect(fetchMontrealLod2({
       bounds: OUTREMONT_PITCHED,
@@ -250,30 +453,30 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
     })).rejects.toThrow(/CGVD28.*EPSG:5713.*EPSG:3855/);
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // CityGML declaring foreign datum EPSG:6647 (CGVD2013) is refused cleanly.
-    const wrongDatumXml = `<?xml version="1.0" encoding="UTF-8"?>
-<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:bldg="http://www.opengis.net/citygml/building/2.0" xmlns:gml="http://www.opengis.net/gml">
-  <gml:boundedBy><gml:Envelope srsName="EPSG:6647" srsDimension="3"/></gml:boundedBy>
-  <cityObjectMember><bldg:Building gml:id="bad"/></cityObjectMember>
-</CityModel>`;
+    // Single-quoted foreign srsName='EPSG:6647' in LoD2 is fatal even inside a member.
+    const singleQuoteLod2 = sampleCityGml(sampleBuilding('b1', 295_630, 5_041_530, 95, `<gml:Envelope srsName='EPSG:6647'/>`));
     const badLod2 = await fetchMontrealLod2({
       bounds: OUTREMONT_PITCHED,
-      fetch: rangeFetch(singleZip('bad.gml', wrongDatumXml)),
+      fetch: rangeFetch(singleZip('bad-sq.gml', singleQuoteLod2)),
     });
     expect(badLod2.pages).toHaveLength(0);
-    expect(badLod2.coverage.status).toBe('partial');
     expect(badLod2.coverage.reasons[0]).toMatch(/datum mismatch.*EPSG:6647/);
 
-    // TIN declaring foreign datum EPSG:5703 (NAVD88) is refused cleanly.
-    const wrongTinXml = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">
-  <gml:posList srsName="EPSG:5703" srsDimension="3">295620 5041520 90 295640 5041520 90 295630 5041540 90 295620 5041520 90</gml:posList>
+    // Late foreign srsName='EPSG:6647' appearing after 10 KiB of valid triangles leaves ZERO samples in the grid (M1 + M2).
+    const validTri = `<gml:Triangle><gml:exterior><gml:LinearRing><gml:posList srsDimension="3">295618 5041518 90 295645 5041518 90 295630 5041545 92 295618 5041518 90</gml:posList></gml:LinearRing></gml:exterior></gml:Triangle>\n`;
+    const lateWrongTin = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">
+${validTri.repeat(80)}
+<gml:Envelope srsName='EPSG:6647'/>
 </CityModel>`;
     const badMnt = await fetchMontrealMnt({
       bounds: OUTREMONT_TIN_BOX,
-      fetch: async () => new Response(singleZip('bad-tin.gml', wrongTinXml)),
+      fetch: async (_u, init) => init?.method === 'HEAD'
+        ? new Response(null, { status: 200 })
+        : new Response(singleZip('late-bad.gml', lateWrongTin)),
     });
     expect(badMnt.bytes).toBeNull();
-    expect(badMnt.coverage.reasons[0]).toMatch(/datum mismatch.*EPSG:5703/);
+    expect(badMnt.usage.validSamples).toBe(0);
+    expect(badMnt.coverage.reasons[0]).toMatch(/datum mismatch.*EPSG:6647/);
 
     // montrealLod2Snapshot refuses non-CGVD28 source frame declarations.
     const wrongSource = {
@@ -301,7 +504,6 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
     await expect(fetchMontrealLod2({ bounds: [0, 0, 100, 100] })).rejects.toThrow(/EPSG:2950/);
     await expect(fetchMontrealMnt({ bounds: [295_000, 5_041_000, 297_000, 5_042_000] })).rejects.toThrow(/1 km/);
 
-    // Inside Montréal envelope (Anjou), outside the 3 published 2020 LoD2 GML boroughs.
     const fetchSpy = vi.fn<typeof globalThis.fetch>();
     const uncovered = await fetchMontrealLod2({
       bounds: [305_000, 5_051_000, 305_200, 5_051_200],

@@ -18,6 +18,17 @@ export interface MontrealAreaOptions {
 export const MAX_SIDE = 1000;
 const TIMEOUT_MS = 30_000;
 
+/** Fatal datum or CRS mismatch — never downgraded to an omitted-building warning. */
+export class MontrealDatumError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MontrealDatumError';
+  }
+}
+
+/** Matches single- or double-quoted `srsName` attributes in XML. */
+export const SRS_NAME_ATTR = /\bsrsName\s*=\s*(["'])(.*?)\1/g;
+
 /**
  * Verify a declared XML `srsName` when present. Montréal RhinoCity exports often omit `srsName`,
  * in which case coordinate bounds and catalog datum metadata govern admission; any explicit foreign
@@ -30,12 +41,12 @@ export function verifyMontrealSrsName(srsName: string | undefined, label: string
   const upper = trimmed.toUpperCase();
   const forbidden = /(6647|CGVD2013|5703|NAVD88|3855|EGM2008|4326|32188|3857|7837|5728|5709|5720|5701|3900)/;
   if (forbidden.test(upper)) {
-    throw new Error(`${label} vertical or horizontal datum mismatch: declared "${trimmed}", expected ${MONTREAL_CRS} / ${MONTREAL_VERTICAL_CRS} (CGVD28).`);
+    throw new MontrealDatumError(`${label} vertical or horizontal datum mismatch: declared "${trimmed}", expected ${MONTREAL_CRS} / ${MONTREAL_VERTICAL_CRS} (CGVD28).`);
   }
   const exactHorizontal = /^(?:EPSG[:\s]*2950|URN:OGC:DEF:CRS:EPSG:[^:]*:2950|HTTPS?:\/\/WWW\.OPENGIS\.NET\/DEF\/CRS\/EPSG\/[^/]+\/2950)$/i;
   const exactCompound = /(?:EPSG[:\s]*2950|MTM[\s_-]*8|2950).*(?:EPSG[:\s]*5713|CGVD28|5713)/i;
   if (!exactHorizontal.test(trimmed) && !exactCompound.test(trimmed)) {
-    throw new Error(`${label} CRS mismatch: declared "${trimmed}", expected ${MONTREAL_CRS} / ${MONTREAL_VERTICAL_CRS} (CGVD28).`);
+    throw new MontrealDatumError(`${label} CRS mismatch: declared "${trimmed}", expected ${MONTREAL_CRS} / ${MONTREAL_VERTICAL_CRS} (CGVD28).`);
   }
 }
 
@@ -48,10 +59,12 @@ export interface RangeBudget {
   bytes: number;
   readonly maxRequests: number;
   readonly maxBytes: number;
+  remainingBytes(): number;
   exhausted(): boolean;
+  headLength(url: string): Promise<number | null>;
   getRange(url: string, start: number, end: number): Promise<{ bytes: Uint8Array; totalSize: number | null; status: number }>;
   getTail(url: string, tailBytes: number): Promise<{ bytes: Uint8Array; totalSize: number; start: number }>;
-  getWhole(url: string): Promise<Uint8Array>;
+  getWhole(url: string, maxArchiveBytes?: number): Promise<Uint8Array>;
 }
 
 async function readBoundedBody(
@@ -87,12 +100,16 @@ async function readBoundedBody(
   return merged;
 }
 
-function parseContentRangeTotal(header: string | null): number | null {
+function parseContentRange(header: string | null): { start: number; end: number; total: number | null } | null {
   if (!header) return null;
-  const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(header.trim());
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(header.trim());
   if (!match) return null;
-  const total = Number(match[3]);
-  return Number.isSafeInteger(total) && total > 0 ? total : null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = match[3] === '*' ? null : Number(match[3]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
+  if (total !== null && (!Number.isSafeInteger(total) || total <= 0)) return null;
+  return { start, end, total };
 }
 
 export function montrealRequest(
@@ -102,7 +119,7 @@ export function montrealRequest(
   cache: RequestCache,
 ) {
   if (options.expectedVerticalCrs !== undefined && options.expectedVerticalCrs !== MONTREAL_VERTICAL_CRS) {
-    throw new Error(
+    throw new MontrealDatumError(
       `Montréal CGVD28 (${MONTREAL_VERTICAL_CRS}) datum mismatch: requested ${options.expectedVerticalCrs}; heights are not converted.`,
     );
   }
@@ -144,34 +161,49 @@ export function montrealRequest(
     get bytes() { return state.bytes; },
     maxRequests,
     maxBytes,
+    remainingBytes: () => Math.max(0, maxBytes - state.bytes),
     exhausted: () => state.requests >= maxRequests || state.bytes >= maxBytes,
+    async headLength(url) {
+      try {
+        const head = await requestOnce(url, { method: 'HEAD' });
+        const raw = head.headers.get('content-length');
+        const len = raw !== null ? Number(raw) : NaN;
+        return Number.isSafeInteger(len) && len > 0 ? len : null;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof DOMException && error.name === 'TimeoutError') throw error;
+        // Propagate HTTP 5xx/4xx transport errors except 405 Method Not Allowed, where GET still works.
+        if (error instanceof Error && error.message === 'HTTP 405') return null;
+        throw error;
+      }
+    },
     async getRange(url, start, end) {
       const remaining = maxBytes - state.bytes;
       if (remaining <= 0) throw new RangeError('Montréal transfer budget exhausted');
       const cappedEnd = Math.min(end, start + remaining - 1);
       const response = await requestOnce(url, { headers: { Range: `bytes=${start}-${cappedEnd}` } });
-      const totalSize = parseContentRangeTotal(response.headers.get('content-range'));
+      const parsedRange = parseContentRange(response.headers.get('content-range'));
+      if (response.status === 206 && parsedRange && parsedRange.start !== start) {
+        await response.body?.cancel().catch(() => { /* swallow-ok: misaligned range rejected */ });
+        throw new Error(`Montréal range start mismatch: expected ${start}, got ${parsedRange.start}`);
+      }
       const expectedMax = response.status === 206 ? Math.min(remaining, cappedEnd - start + 1) : remaining;
       const bytes = await readBoundedBody(response, expectedMax, signal, count => { state.bytes += count; });
       if (response.status === 206) {
-        return { bytes, totalSize, status: 206 };
+        return { bytes, totalSize: parsedRange?.total ?? null, status: 206 };
       }
-      // Server ignored Range and returned the full small file within our budget.
       const slice = bytes.subarray(start, Math.min(bytes.length, cappedEnd + 1));
       return { bytes: slice, totalSize: bytes.length, status: response.status };
     },
     async getTail(url, tailBytes) {
       const remaining = maxBytes - state.bytes;
       if (remaining <= 0) throw new RangeError('Montréal transfer budget exhausted');
-      const head = await requestOnce(url, { method: 'HEAD' });
-      const lengthHeader = head.headers.get('content-length');
-      const contentLength = lengthHeader !== null ? Number(lengthHeader) : NaN;
-      if (Number.isSafeInteger(contentLength) && contentLength > 0) {
+      const contentLength = await client.headLength(url);
+      if (contentLength !== null) {
         const start = Math.max(0, contentLength - tailBytes);
         const { bytes } = await client.getRange(url, start, contentLength - 1);
         return { bytes, totalSize: contentLength, start };
       }
-      // Fallback when HEAD omits Content-Length: probe initial range to learn total size.
       const probe = await client.getRange(url, 0, Math.min(tailBytes, remaining) - 1);
       if (probe.totalSize === null) throw new Error('Montréal archive did not declare its byte length');
       if (probe.bytes.length >= probe.totalSize) {
@@ -181,11 +213,18 @@ export function montrealRequest(
       const { bytes } = await client.getRange(url, start, probe.totalSize - 1);
       return { bytes, totalSize: probe.totalSize, start };
     },
-    async getWhole(url) {
+    async getWhole(url, maxArchiveBytes = maxBytes) {
       const remaining = maxBytes - state.bytes;
-      if (remaining <= 0) throw new RangeError('Montréal transfer budget exhausted');
+      const limit = Math.min(remaining, maxArchiveBytes);
+      if (limit <= 0) throw new RangeError('Montréal transfer budget exhausted');
       const response = await requestOnce(url, {});
-      return readBoundedBody(response, remaining, signal, count => { state.bytes += count; });
+      const declared = response.headers.get('content-length');
+      const declaredLen = declared !== null ? Number(declared) : NaN;
+      if (Number.isSafeInteger(declaredLen) && declaredLen > limit) {
+        await response.body?.cancel().catch(() => { /* swallow-ok: oversize archive skipped before reading */ });
+        throw new RangeError('archive size exceeds transfer budget');
+      }
+      return readBoundedBody(response, limit, signal, count => { state.bytes += count; });
     },
   };
 

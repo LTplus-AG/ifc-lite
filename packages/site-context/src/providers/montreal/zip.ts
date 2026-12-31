@@ -18,6 +18,18 @@ const CD_SIG = 0x02014b50;
 const LOCAL_SIG = 0x04034b50;
 const MAX_CD_ENTRIES = 128;
 
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
+  for (let bit = 0; bit < 8; bit++) index = (index >>> 1) ^ ((index & 1) ? 0xedb88320 : 0);
+  return index;
+});
+
+/** Compute IEEE 802.3 CRC-32 for stored (method 0) ZIP member verification. */
+export function crc32Bytes(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = CRC_TABLE[(crc ^ byte) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 /**
  * Parse ZIP Central Directory entries from a tail slice of an archive (`tail` starts at `tailStart`
  * in the full archive). Refuses malformed or ZIP64-overflowing layouts.
@@ -72,7 +84,7 @@ export function parseZipCentralDirectory(tail: Uint8Array, tailStart: number): Z
 
 /**
  * Stream a complete single-member GML ZIP (such as a 2015 MNT TIN archive) using the shared
- * `inflateMember` verifier for deflated members, enforcing an expanded-byte ceiling.
+ * `inflateMember` verifier for deflated members and CRC-32 verification for stored members.
  */
 export async function* inflateSingleGmlZip(
   zip: Uint8Array,
@@ -80,8 +92,11 @@ export async function* inflateSingleGmlZip(
   signal: AbortSignal,
 ): AsyncGenerator<Uint8Array> {
   const entries = parseZipCentralDirectory(zip, 0).filter(entry => !entry.name.endsWith('/'));
-  const gml = entries.find(entry => entry.name.toLowerCase().endsWith('.gml'));
-  if (!gml || entries.length > 4) throw new Error('Montréal TIN ZIP must contain a single GML member');
+  const gmlEntries = entries.filter(entry => entry.name.toLowerCase().endsWith('.gml'));
+  if (gmlEntries.length !== 1 || entries.length > 4) {
+    throw new Error('Montréal TIN ZIP must contain exactly one GML member');
+  }
+  const [gml] = gmlEntries;
   if (gml.uncompressedSize < 1 || gml.uncompressedSize > maxExpanded) {
     throw new RangeError('Montréal TIN GML exceeds expanded byte budget');
   }
@@ -95,7 +110,9 @@ export async function* inflateSingleGmlZip(
   if (dataEnd > zip.length) throw new Error('Truncated Montréal TIN ZIP member');
   if (gml.method === 0) {
     if (gml.compressedSize !== gml.uncompressedSize) throw new Error('Invalid stored Montréal TIN ZIP member');
-    yield zip.subarray(dataStart, dataEnd);
+    const stored = zip.subarray(dataStart, dataEnd);
+    if (crc32Bytes(stored) !== gml.crc32) throw new Error('Montréal stored TIN ZIP member failed integrity check');
+    yield stored;
     return;
   }
   if (gml.method !== 8) throw new Error(`Unsupported Montréal TIN ZIP compression method ${gml.method}`);
@@ -113,30 +130,41 @@ export interface InflatedLocalPrefix {
 }
 
 /**
- * Inflate the leading bytes of one local ZIP entry (method 8 deflate-raw or method 0 stored) up to
- * `maxExpanded` bytes. Used for bounded HTTP Range slices of Montréal's nested 2020 LoD2 archives
- * so the leading `.gml` member is decoded without downloading hundreds of megabytes of `.jpg` textures.
+ * Inflate one local ZIP entry (method 8 deflate-raw or method 0 stored) up to `maxExpanded` bytes.
+ * Slices the compressed stream to `knownCompressedSize` (from Central Directory or local header)
+ * when available so trailing entries or garbage bytes never fail raw-deflate decoding; when bit 3
+ * leaves the local compressed size at 0, tolerates trailing-data errors once complete chunks have
+ * been emitted.
  */
 export async function inflateLocalEntryPrefix(
   buffer: Uint8Array,
   maxExpanded: number,
   signal: AbortSignal,
+  knownCompressedSize?: number,
 ): Promise<InflatedLocalPrefix> {
   if (buffer.length < 30) throw new Error('Truncated Montréal ZIP local header');
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   if (view.getUint32(0, true) !== LOCAL_SIG) throw new Error('Invalid Montréal ZIP local header signature');
+  const flags = view.getUint16(6, true);
   const method = view.getUint16(8, true);
+  const localCompressed = (flags & 0x8) === 0 ? view.getUint32(18, true) : 0;
   const nameLen = view.getUint16(26, true);
   const extraLen = view.getUint16(28, true);
   const dataStart = 30 + nameLen + extraLen;
   if (dataStart > buffer.length) throw new Error('Truncated Montréal ZIP local header metadata');
   const name = new TextDecoder('utf-8').decode(buffer.subarray(30, 30 + nameLen));
-  const payload = buffer.subarray(dataStart);
+  const declaredCompressed = knownCompressedSize && knownCompressedSize > 0
+    ? knownCompressedSize
+    : localCompressed;
+  const rawPayload = buffer.subarray(dataStart);
+  const payload = declaredCompressed > 0 && rawPayload.length > declaredCompressed
+    ? rawPayload.subarray(0, declaredCompressed)
+    : rawPayload;
+
   if (method === 0) {
-    const declared = view.getUint32(18, true);
-    const available = declared > 0 ? Math.min(payload.length, declared) : payload.length;
+    const available = declaredCompressed > 0 ? Math.min(payload.length, declaredCompressed) : payload.length;
     const take = Math.min(available, maxExpanded);
-    const truncated = (declared > 0 && take < declared) || (declared === 0 && take === maxExpanded);
+    const truncated = (declaredCompressed > 0 && take < declaredCompressed) || (declaredCompressed === 0 && take === maxExpanded);
     return { name, data: payload.subarray(0, take), truncated };
   }
   if (method !== 8) throw new Error(`Unsupported Montréal ZIP compression method ${method}`);
@@ -146,7 +174,8 @@ export async function inflateLocalEntryPrefix(
   const reader = ds.readable.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  let truncated = false;
+  let truncated = declaredCompressed > 0 && payload.length < declaredCompressed;
+  let trailingRejected = false;
   const abortReader = () => {
     void reader.cancel().catch(() => { /* swallow-ok: abort propagates from signal check */ });
   };
@@ -154,14 +183,14 @@ export async function inflateLocalEntryPrefix(
 
   const feed = (async () => {
     for (let offset = 0; offset < payload.length; offset += 16 * 1024) {
-      if (signal.aborted || truncated) break;
+      if (signal.aborted || total >= maxExpanded) break;
       await writer.write(payload.slice(offset, Math.min(payload.length, offset + 16 * 1024)));
     }
     await writer.close();
   })().catch(error => {
     if (signal.aborted) return;
-    // Truncated bounded range prefix terminates the raw deflate stream early; mark partial honestly.
-    if (total > 0 || error instanceof Error) truncated = true;
+    if (declaredCompressed === 0 && total > 0) trailingRejected = true;
+    else if (total > 0 || error instanceof Error) truncated = true;
   });
 
   try {
@@ -180,7 +209,10 @@ export async function inflateLocalEntryPrefix(
   } catch (error) {
     signal.throwIfAborted();
     if (total === 0) throw error;
-    truncated = true;
+    // Bit-3 entries without known compressed size may have a data descriptor or next ZIP entry
+    // immediately after the deflate end-of-block marker, raising a trailing-data TypeError.
+    if (declaredCompressed === 0) trailingRejected = true;
+    else truncated = true;
   } finally {
     signal.removeEventListener('abort', abortReader);
     await feed;
@@ -195,5 +227,5 @@ export async function inflateLocalEntryPrefix(
     out.set(chunk.subarray(0, take), cursor);
     cursor += take;
   }
-  return { name, data: out, truncated };
+  return { name, data: out, truncated: truncated && !trailingRejected };
 }

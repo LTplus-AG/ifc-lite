@@ -17,10 +17,9 @@ import {
 } from './catalog.js';
 import {
   coverage,
+  createXmlTagScanner,
   pragueError,
   pragueRequest,
-  SRS_NAME_ATTR,
-  verifyPragueSrsName,
   type PragueAreaOptions,
 } from './request.js';
 import { streamSingleGmlZip } from './zip.js';
@@ -35,7 +34,6 @@ const MAX_GRID_SIDE = 201;
 const MIN_ELEVATION = 50;
 const MAX_ELEVATION = 700;
 const BARY_EPS = 1e-9;
-const SCAN_OVERLAP = 128;
 
 function gridBounds(bounds: ContextBounds): ContextBounds {
   const [w, s, e, n] = bounds;
@@ -91,40 +89,27 @@ function rasterizeTriangle(
   }
 }
 
-function scanChunkSecurity(text: string): boolean {
-  if (/<!DOCTYPE/i.test(text)) throw new Error('Prague DTM TIN contains forbidden DTD');
-  let sawSrs = false;
-  for (const match of text.matchAll(SRS_NAME_ATTR)) {
-    sawSrs = true;
-    // Terrain TIN sheets must explicitly declare EPSG:5514 (never "unknown" or foreign CRS/datum).
-    verifyPragueSrsName(match[2], 'Prague DTM', false);
-  }
-  return sawSrs;
-}
-
 async function streamTinArchive(
   zip: Uint8Array,
+  sheetName: string,
   extent: ContextBounds,
   xs: number[],
   ys: number[],
   signal: AbortSignal,
   checkTime: () => void,
-): Promise<{ triangles: number; zs: Float64Array; valid: Uint8Array }> {
+): Promise<{ triangles: number; nonTrianglePosLists: number; zs: Float64Array; valid: Uint8Array }> {
   const count = xs.length * ys.length;
   const zs = new Float64Array(count);
   const valid = new Uint8Array(count);
   const decoder = new TextDecoder('utf-8', { fatal: true });
+  const tagScanner = createXmlTagScanner('Prague DTM', false);
   let carry = '';
-  let scanTail = '';
   let triangles = 0;
-  let sawSrs = false;
-  for await (const chunk of streamSingleGmlZip(zip, MAX_EXPANDED_TIN, signal)) {
+  let nonTrianglePosLists = 0;
+  for await (const chunk of streamSingleGmlZip(zip, MAX_EXPANDED_TIN, signal, sheetName)) {
     checkTime();
     const decoded = decoder.decode(chunk, { stream: true });
-    // Scan every streamed chunk (with overlap) so late or boundary-spanning foreign srsName/DTD cannot slip through.
-    const scanWindow = scanTail + decoded;
-    if (scanChunkSecurity(scanWindow)) sawSrs = true;
-    scanTail = scanWindow.slice(Math.max(0, scanWindow.length - SCAN_OVERLAP));
+    tagScanner.feed(decoded);
 
     carry += decoded;
     let cursor = 0;
@@ -136,7 +121,7 @@ async function streamTinArchive(
       const close = carry.indexOf('</gml:posList>', tagEnd + 1);
       if (close < 0) break;
       const raw = carry.slice(tagEnd + 1, close).trim();
-      const values = raw.split(/\s+/).map(Number);
+      const values = raw ? raw.split(/\s+/).map(Number) : [];
       if (values.length === 12 && values.every(Number.isFinite)
         && Math.abs(values[0] - values[9]) <= 1e-6
         && Math.abs(values[1] - values[10]) <= 1e-6
@@ -148,6 +133,8 @@ async function streamTinArchive(
         }
         rasterizeTriangle(values, extent, xs, ys, zs, valid);
         triangles += 1;
+      } else {
+        nonTrianglePosLists += 1;
       }
       cursor = close + '</gml:posList>'.length;
     }
@@ -155,12 +142,13 @@ async function streamTinArchive(
     carry = nextOpen >= 0 ? carry.slice(nextOpen) : carry.slice(Math.max(cursor, carry.length - 64));
     if (carry.length > 4096) throw new Error('Prague DTM posList exceeds its XML framing budget');
   }
-  const rest = scanTail + decoder.decode();
-  if (scanChunkSecurity(rest)) sawSrs = true;
-  if (!sawSrs) {
+  const rest = decoder.decode();
+  if (rest) tagScanner.feed(rest);
+  tagScanner.flush();
+  if (!tagScanner.sawSrs) {
     throw new Error('Prague DTM TIN did not declare an srsName attribute');
   }
-  return { triangles, zs, valid };
+  return { triangles, nonTrianglePosLists, zs, valid };
 }
 
 export interface PragueDtmResult {
@@ -171,13 +159,13 @@ export interface PragueDtmResult {
 }
 
 /**
- * Fetch IPR Praha bare-earth CityGML 2.0 `TINRelief` sheets (`TER_<SM5>_gml.zip`), interpolate onto
- * a 1 m (or stepped) Bpv (`EPSG:8357`) cell-centre height grid, and serialize JSON bytes for the
- * shared Rust `buildHeightGridBytes` mesher.
+ * Fetch IPR Praha bare-earth CityGML 2.0 `TINRelief` sheets (`TER_<SM5>_gml.zip`), sample onto a
+ * regular Bpv (`EPSG:8357`) cell-centre height grid via barycentric interpolation, and serialize
+ * JSON bytes for the shared Rust `buildHeightGridBytes` mesher.
  * Per-sheet samples commit atomically only after full ZIP CRC-32 and datum verification succeed.
  */
 export async function fetchPragueDtm(options: PragueAreaOptions): Promise<PragueDtmResult> {
-  const { bounds, signal, client, checkTime } = pragueRequest(options, 1 + MAX_SHEETS, MAX_TRANSFER, 'no-store');
+  const { bounds, signal, client, checkTime, dispose } = pragueRequest(options, 1 + MAX_SHEETS, MAX_TRANSFER, 'no-store');
   const metadataUrl = options.metadataUrl ?? PRAGUE_DTM_METADATA_URL;
   const extent = gridBounds(bounds);
   const [w, s, e, n] = extent;
@@ -191,106 +179,118 @@ export async function fetchPragueDtm(options: PragueAreaOptions): Promise<Prague
   const usedSheets: string[] = [];
   let totalTriangles = 0;
 
-  let catalog: ReturnType<typeof parseIprMetadataCatalog> | null = null;
   try {
-    const rawMeta = await client.getBytes(metadataUrl, MAX_METADATA_BYTES);
-    catalog = parseIprMetadataCatalog(new TextDecoder('utf-8', { fatal: true }).decode(rawMeta), 'terrain');
-  } catch (error) {
-    checkTime();
-    reasons.push(`Prague DTM catalogue unavailable: ${pragueError(error)}`);
-  }
-
-  if (catalog) {
-    const matching = targetSheets
-      .map(sheet => catalog.get(sheet))
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
-    const candidates = matching.slice(0, MAX_SHEETS);
-
-    if (!matching.length) {
-      reasons.push('Prague DTM catalogue has no TIN sheet covering this area.');
-    } else {
-      const missingSheets = targetSheets.filter(sheet => !catalog.has(sheet));
-      if (missingSheets.length) {
-        reasons.push(`Prague DTM catalogue omits sheet(s) ${missingSheets.join(', ')}.`);
-      }
-      if (matching.length > MAX_SHEETS) {
-        reasons.push(`Prague DTM selection capped at ${MAX_SHEETS} sheets; ${matching.length - MAX_SHEETS} additional sheet(s) omitted.`);
-      }
-    }
-
-    for (const sheet of candidates) {
+    let catalog: ReturnType<typeof parseIprMetadataCatalog> | null = null;
+    try {
+      const rawMeta = await client.getBytes(metadataUrl, MAX_METADATA_BYTES, 'metadata');
+      catalog = parseIprMetadataCatalog(new TextDecoder('utf-8', { fatal: true }).decode(rawMeta), 'terrain');
+    } catch (error) {
       checkTime();
-      if (client.exhausted()) {
-        reasons.push(`Prague DTM sheet ${sheet.name} omitted: transfer budget exhausted.`);
-        continue;
-      }
-      if (sheet.declaredBytes !== null && (sheet.declaredBytes > MAX_SHEET_BYTES || sheet.declaredBytes > client.remainingBytes())) {
-        reasons.push(`Prague DTM sheet ${sheet.name} omitted: declared size exceeds transfer budget.`);
-        continue;
-      }
-      try {
-        const zip = await client.getBytes(sheet.url, MAX_SHEET_BYTES);
-        const result = await streamTinArchive(zip, extent, xs, ys, signal, checkTime);
-        // Commit sheet samples atomically only after complete stream/CRC/datum verification succeeded.
-        for (let i = 0; i < result.valid.length; i++) {
-          if (result.valid[i]) {
-            positions[i][2] = result.zs[i];
-            valid[i] = true;
-          }
+      reasons.push(`Prague DTM catalogue unavailable: ${pragueError(error)}`);
+    }
+
+    if (catalog) {
+      const matching = targetSheets
+        .map(sheet => catalog.get(sheet))
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
+      const candidates = matching.slice(0, MAX_SHEETS);
+
+      if (!matching.length) {
+        reasons.push('Prague DTM catalogue has no TIN sheet covering this area.');
+      } else {
+        const missingSheets = targetSheets.filter(sheet => !catalog.has(sheet));
+        if (missingSheets.length) {
+          reasons.push(`Prague DTM catalogue omits sheet(s) ${missingSheets.join(', ')}.`);
         }
-        if (result.triangles > 0) usedSheets.push(sheet.name);
-        totalTriangles += result.triangles;
-      } catch (error) {
+        if (matching.length > MAX_SHEETS) {
+          reasons.push(`Prague DTM selection capped at ${MAX_SHEETS} sheets; ${matching.length - MAX_SHEETS} additional sheet(s) omitted.`);
+        }
+      }
+
+      for (const sheet of candidates) {
         checkTime();
-        reasons.push(`Prague DTM sheet ${sheet.name} omitted: ${pragueError(error)}`);
+        if (client.exhausted()) {
+          reasons.push(`Prague DTM sheet ${sheet.name} omitted: transfer budget exhausted.`);
+          continue;
+        }
+        if (sheet.declaredBytes !== null && (sheet.declaredBytes > MAX_SHEET_BYTES || sheet.declaredBytes > client.remainingBytes())) {
+          reasons.push(`Prague DTM sheet ${sheet.name} omitted: declared size exceeds transfer budget.`);
+          continue;
+        }
+        try {
+          const zip = await client.getBytes(sheet.url, MAX_SHEET_BYTES, 'data');
+          const result = await streamTinArchive(zip, sheet.name, extent, xs, ys, signal, checkTime);
+          // Commit sheet samples atomically only after complete stream/CRC/datum verification succeeded.
+          for (let i = 0; i < result.valid.length; i++) {
+            if (result.valid[i]) {
+              positions[i][2] = result.zs[i];
+              valid[i] = true;
+            }
+          }
+          if (result.nonTrianglePosLists > 0) {
+            reasons.push(`Prague DTM sheet ${sheet.name} skipped ${result.nonTrianglePosLists} non-triangle posList(s).`);
+          }
+          if (result.triangles > 0) {
+            usedSheets.push(sheet.name);
+          } else {
+            reasons.push(`Prague DTM sheet ${sheet.name} contained no TIN triangles.`);
+          }
+          totalTriangles += result.triangles;
+        } catch (error) {
+          checkTime();
+          reasons.push(`Prague DTM sheet ${sheet.name} omitted: ${pragueError(error)}`);
+        }
       }
     }
-  }
 
-  checkTime();
-  const validSamples = valid.filter(Boolean).length;
-  if (validSamples < valid.length) {
-    reasons.push(`Prague DTM has ${valid.length - validSamples} missing samples in the requested grid.`);
-  }
-  if (bounds[0] < w || bounds[1] < s || bounds[2] > e || bounds[3] > n) {
-    reasons.push('Prague DTM grid was clipped to the service envelope.');
-  }
-  const source = pragueSource(PRAGUE_DTM_DATASET, 'HeightGrid', {
-    catalogue: PRAGUE_DTM_CATALOG_URL,
-    sheets: usedSheets,
-    verticalDatum: 'Bpv (EPSG:8357, statutory/portal-declared)',
-    sampleStepMetres: step,
-    nativeResolutionMetres: 1,
-    sourceKind: 'DTM',
-  });
-  source.outputFrame = { crs: PRAGUE_CRS, verticalCrs: PRAGUE_VERTICAL_CRS };
+    checkTime();
+    const validSamples = valid.filter(Boolean).length;
+    if (validSamples < valid.length) {
+      reasons.push(`Prague DTM has ${valid.length - validSamples} missing samples in the requested grid.`);
+    }
+    if (bounds[0] < w || bounds[1] < s || bounds[2] > e || bounds[3] > n) {
+      reasons.push('Prague DTM grid was clipped to the service envelope.');
+    }
+    const source = pragueSource(PRAGUE_DTM_DATASET, 'HeightGrid', {
+      catalogue: PRAGUE_DTM_CATALOG_URL,
+      sheets: usedSheets,
+      verticalDatum: 'Bpv (EPSG:8357, statutory/portal-declared)',
+      sampleStepMetres: step,
+      interpolation: 'TIN barycentric cell-centre sampling',
+      sourceKind: 'DTM',
+    });
+    source.outputFrame = { crs: PRAGUE_CRS, verticalCrs: PRAGUE_VERTICAL_CRS };
 
-  return {
-    bytes: validSamples > 0
-      ? new TextEncoder().encode(JSON.stringify({
-        width: xs.length,
-        height: ys.length,
-        positions,
-        valid,
-        metadata: {
-          referenceSystem: PRAGUE_CRS,
-          verticalCrs: PRAGUE_VERTICAL_CRS,
-          verticalDatum: 'Bpv',
-          sheets: usedSheets,
-          sampleStepMetres: step,
-          sourceKind: 'DTM',
-        },
-      }))
-      : null,
-    source,
-    coverage: coverage(bounds, reasons, validSamples > 0 && reasons.length === 0 ? extent : null),
-    usage: {
-      requests: client.requests,
-      bytes: client.bytes,
-      sheets: usedSheets.length,
-      triangles: totalTriangles,
-      samples: valid.length,
-      validSamples,
-    },
-  };
+    return {
+      bytes: validSamples > 0
+        ? new TextEncoder().encode(JSON.stringify({
+          width: xs.length,
+          height: ys.length,
+          positions,
+          valid,
+          metadata: {
+            referenceSystem: PRAGUE_CRS,
+            verticalCrs: PRAGUE_VERTICAL_CRS,
+            verticalDatum: 'Bpv',
+            sheets: usedSheets,
+            sampleStepMetres: step,
+            interpolation: 'TIN barycentric cell-centre sampling',
+            sourceKind: 'DTM',
+          },
+        }))
+        : null,
+      source,
+      coverage: coverage(bounds, reasons, validSamples > 0 && reasons.length === 0 ? extent : null),
+      usage: {
+        requests: client.requests,
+        bytes: client.bytes,
+        sheets: usedSheets.length,
+        triangles: totalTriangles,
+        samples: valid.length,
+        validSamples,
+      },
+    };
+  } finally {
+    dispose();
+  }
 }

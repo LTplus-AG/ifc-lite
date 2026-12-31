@@ -14,7 +14,7 @@ export const PRAGUE_LICENCE_URL = 'https://geoportalpraha.cz/en/data-and-service
 export const PRAGUE_LOD2_CATALOG_URL =
   'https://geoportalpraha.cz/en/data-and-services/7e6316e95cfe4f36ae06bbfb687bf34b';
 export const PRAGUE_DTM_CATALOG_URL =
-  'https://geoportalpraha.cz/data-a-sluzby/4e61cff9fad14031868f60e12d2a06ac';
+  'https://geoportalpraha.cz/en/data-and-services/4e61cff9fad14031868f60e12d2a06ac';
 export const PRAGUE_LOD2_METADATA_URL =
   'https://iprpraha.maps.arcgis.com/sharing/rest/content/items/7e6316e95cfe4f36ae06bbfb687bf34b/info/metadata/metadata.xml';
 export const PRAGUE_DTM_METADATA_URL =
@@ -26,6 +26,36 @@ export const PRAGUE_WGS84_BOUNDS: ContextBounds = [14.2015, 49.9188, 14.7696, 50
 
 export const SM5_SHEET_WIDTH = 2500;
 export const SM5_SHEET_HEIGHT = 2000;
+
+const METADATA_PATH_RE = /^\/sharing\/rest\/content\/items\/[a-f0-9]{32}\/info\/metadata\/metadata\.xml$/i;
+const DATA_PATH_RE = /^\/sharing\/rest\/content\/items\/[a-f0-9]{32}\/data$/i;
+
+/**
+ * Validate that a Prague request URL uses HTTPS, no explicit port, no userinfo, no query/hash,
+ * and matches the exact pinned host and path template for either metadata XML or item data.
+ */
+export function assertPinnedPragueUrl(url: string, kind: 'metadata' | 'data'): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Invalid Prague request URL: ${url}`);
+  }
+  if (parsed.protocol !== 'https:' || parsed.port !== '' || /^https:\/\/[^/]+:\d+\//i.test(url)
+    || parsed.username !== '' || parsed.password !== ''
+    || parsed.search !== '' || parsed.hash !== '') {
+    throw new Error(`Prague ${kind} URL must be a plain HTTPS URL without port, userinfo, or query`);
+  }
+  if (kind === 'metadata') {
+    if (parsed.hostname !== PRAGUE_CATALOG_HOST || !METADATA_PATH_RE.test(parsed.pathname)) {
+      throw new Error(`Prague metadata URL "${url}" points outside pinned IPR ArcGIS metadata endpoint`);
+    }
+    return;
+  }
+  if (parsed.hostname !== PRAGUE_DATA_HOST || !DATA_PATH_RE.test(parsed.pathname)) {
+    throw new Error(`Prague sheet URL "${url}" points outside pinned ArcGIS item data endpoint`);
+  }
+}
 
 /**
  * Czech SM5 1:5000 base blocks (25 km × 20 km each, subdivided 10 × 10 into 2.5 km × 2.0 km sheets).
@@ -90,8 +120,6 @@ export function sm5SheetsForBounds(bounds: ContextBounds): string[] {
   return sheets.sort();
 }
 
-const DATA_URL_PREFIX = `https://${PRAGUE_DATA_HOST}/sharing/rest/content/items/`;
-
 function extractTagText(block: string, tag: string): string | null {
   const match = new RegExp(`<${tag}\\b[^>]*>([^<]*)</${tag}>`).exec(block);
   return match ? match[1].trim() : null;
@@ -99,7 +127,8 @@ function extractTagText(block: string, tag: string): string | null {
 
 /**
  * Parse an IPR Praha ISO-19139 `metadata.xml` catalog into verified GML sheet entries.
- * Only accepts `orDesc === 'GML'` records whose `linkage` stays pinned to `www.arcgis.com` item data URLs.
+ * Only accepts `orDesc === 'GML'` records whose `linkage` passes strict ArcGIS data-endpoint pinning,
+ * and rejects duplicate GML entries for the same SM5 sheet.
  */
 export function parseIprMetadataCatalog(xml: string, kind: 'buildings' | 'terrain'): Map<string, PragueSheetEntry> {
   if (/<!DOCTYPE/i.test(xml)) throw new Error('Prague metadata catalog contains forbidden DTD');
@@ -116,8 +145,9 @@ export function parseIprMetadataCatalog(xml: string, kind: 'buildings' | 'terrai
     const sheet = sheetMatch[1];
     const bounds = sm5SheetBounds(sheet);
     if (!bounds) continue;
-    if (!url.startsWith(DATA_URL_PREFIX) || !/^https:\/\/www\.arcgis\.com\/sharing\/rest\/content\/items\/[a-f0-9]{32}\/data$/i.test(url)) {
-      throw new Error(`Prague catalog sheet ${name} points outside pinned ArcGIS item data host`);
+    assertPinnedPragueUrl(url, 'data');
+    if (entries.has(sheet)) {
+      throw new Error(`Prague catalog contains duplicate GML entry for sheet ${sheet}`);
     }
     const rawSize = extractTagText(block, 'appProfile');
     const parsedSize = rawSize !== null ? Number(rawSize) : NaN;
@@ -195,7 +225,7 @@ export const PRAGUE_DTM_DATASET = dataset(
   'prague-dtm',
   'terrain',
   PRAGUE_DTM_METADATA_URL,
-  'Official IPR Praha bare-earth LiDAR TIN interpolated to 1 m Bpv cell centres (132 SM5 sheets)',
+  'Official IPR Praha bare-earth LiDAR TIN sampled onto a regular Bpv height grid (1 m spacing up to 199 m, stepped beyond; 132 SM5 sheets)',
   [
     'Required credit: "data base © IPR Praha" under CC BY 4.0; interpolated from bare-earth CityGML 2.0 TINRelief.',
     'LiDAR bare-earth DTM (~40 pts/m2 source density); S-JTSK (EPSG:5514) / statutory Bpv (EPSG:8357) heights unchanged (TER XML declares horizontal EPSG:5514 only).',

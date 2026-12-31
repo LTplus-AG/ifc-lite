@@ -5,22 +5,30 @@
 import type { ContextBounds } from '../../catalog/types.js';
 import { PRAGUE_CRS, PRAGUE_NATIVE_BOUNDS } from './catalog.js';
 import {
+  createXmlTagScanner,
   intersectsBounds,
+  PRAGUE_MAX_OBJECTS,
+  PRAGUE_MAX_OUTPUT,
   PragueDatumError,
   SRS_NAME_ATTR,
   verifyPragueSrsName,
 } from './request.js';
 
 const MAX_HEADER = 16_384;
-const MAX_OUTPUT = 32 * 1024 * 1024;
 const MAX_MEMBER = 2 * 1024 * 1024;
 const MAX_RAW_MEMBER = 8 * 1024 * 1024;
-const MAX_OBJECTS = 3000;
 const MIN_ELEVATION = 50;
 const MAX_ELEVATION = 700;
-const SCAN_OVERLAP = 128;
 
 export interface CroppedPragueMember { id: string; xml: string }
+
+export interface MemberOmissions {
+  nonBuilding: number;
+  markup: number;
+  oversized: number;
+  invalidGeometry: number;
+  unexpectedErrors: string[];
+}
 
 /** Strip paired `<app:appearance ...>...</app:appearance>` and self-closing `<app:appearance .../>` blocks. */
 function stripAppearances(xml: string): string {
@@ -49,13 +57,6 @@ function verifyAndCanonicalizeSrs(xml: string): string {
     verifyPragueSrsName(value, 'Prague LoD2', true);
     return `srsName="${PRAGUE_CRS}"`;
   });
-}
-
-function scanChunkSecurity(text: string): void {
-  if (/<!DOCTYPE/i.test(text)) throw new Error('Prague LoD2 CityGML contains forbidden DTD');
-  for (const match of text.matchAll(SRS_NAME_ATTR)) {
-    verifyPragueSrsName(match[2], 'Prague LoD2', true);
-  }
 }
 
 function extractHeaderEnvelope(header: string): ContextBounds | null {
@@ -89,16 +90,21 @@ function normalizeHeader(rawHeader: string): string {
 type MemberOutcome =
   | { kind: 'keep'; member: CroppedPragueMember }
   | { kind: 'outside' }
-  | { kind: 'omitted' };
+  | { kind: 'nonBuilding' }
+  | { kind: 'markup' }
+  | { kind: 'oversized' }
+  | { kind: 'invalidGeometry' }
+  | { kind: 'unexpected'; detail: string };
 
 function selectMember(rawXml: string, bounds: ContextBounds): MemberOutcome {
   // Always validate CRS/datum first so foreign datums stay fatal rather than silently omitted.
   const canonicalXml = verifyAndCanonicalizeSrs(rawXml);
   try {
     const building = stripAppearances(canonicalXml);
-    if (building.length > MAX_MEMBER || /<!|<\?/.test(building)) return { kind: 'omitted' };
+    if (building.length > MAX_MEMBER) return { kind: 'oversized' };
+    if (/<!|<\?/.test(building)) return { kind: 'markup' };
     const id = /<bldg:Building\b[^>]*\bgml:id\s*=\s*(["'])([\w.-]{1,128})\1/.exec(building)?.[2];
-    if (!id) return { kind: 'omitted' };
+    if (!id) return { kind: 'nonBuilding' };
     const extent: ContextBounds = [Infinity, Infinity, -Infinity, -Infinity];
     const [minX, minY, maxX, maxY] = PRAGUE_NATIVE_BOUNDS;
     let hasPosList = false;
@@ -106,12 +112,12 @@ function selectMember(rawXml: string, bounds: ContextBounds): MemberOutcome {
       hasPosList = true;
       const values = list[1].trim().split(/\s+/).map(Number);
       if (!values.length || values.length % 3 !== 0 || !values.every(Number.isFinite)) {
-        return { kind: 'omitted' };
+        return { kind: 'invalidGeometry' };
       }
       for (let i = 0; i < values.length; i += 3) {
         const [x, y, z] = [values[i], values[i + 1], values[i + 2]];
         if (x < minX || x > maxX || y < minY || y > maxY || z < MIN_ELEVATION || z > MAX_ELEVATION) {
-          return { kind: 'omitted' };
+          return { kind: 'invalidGeometry' };
         }
         if (x < extent[0]) extent[0] = x;
         if (y < extent[1]) extent[1] = y;
@@ -119,11 +125,11 @@ function selectMember(rawXml: string, bounds: ContextBounds): MemberOutcome {
         if (y > extent[3]) extent[3] = y;
       }
     }
-    if (!hasPosList || !Number.isFinite(extent[0])) return { kind: 'omitted' };
+    if (!hasPosList || !Number.isFinite(extent[0])) return { kind: 'invalidGeometry' };
     return intersectsBounds(extent, bounds) ? { kind: 'keep', member: { id, xml: building } } : { kind: 'outside' };
   } catch (error) {
     if (error instanceof PragueDatumError) throw error;
-    return { kind: 'omitted' };
+    return { kind: 'unexpected', detail: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -131,9 +137,15 @@ export interface CropPragueResult {
   header: string;
   closeTag: string;
   members: CroppedPragueMember[];
-  omittedBuildings: number;
+  omissions: MemberOmissions;
   reachedEnd: boolean;
   skippedByEnvelope: boolean;
+  budgetTruncated: boolean;
+}
+
+export interface CropPragueBudgets {
+  remainingOutputChars?: number;
+  remainingObjects?: number;
 }
 
 function detectDecoder(firstChunk: Uint8Array): TextDecoder {
@@ -145,40 +157,50 @@ function detectDecoder(firstChunk: Uint8Array): TextDecoder {
   return new TextDecoder('utf-8', { fatal: true });
 }
 
+function recordOmission(omissions: MemberOmissions, outcome: Exclude<MemberOutcome, { kind: 'keep' } | { kind: 'outside' }>): void {
+  if (outcome.kind === 'unexpected') {
+    if (omissions.unexpectedErrors.length < 5) omissions.unexpectedErrors.push(outcome.detail);
+    return;
+  }
+  omissions[outcome.kind] += 1;
+}
+
 /**
  * Stream-crop an IPR Praha CityGML 2.0 building sheet chunk by chunk so large sheets (up to 182 MB
- * uncompressed) keep peak JS memory bounded while still scanning the entire stream for forbidden
- * DTDs and foreign horizontal/vertical `srsName` declarations.
+ * uncompressed) keep peak JS memory bounded, scan complete XML opening tags across arbitrary chunk
+ * boundaries, avoid quadratic rescanning on large members, and stop cleanly at output/object caps.
  */
 export async function streamCropPragueGml(
   chunks: AsyncIterable<Uint8Array>,
   bounds: ContextBounds,
   checkTime: () => void,
+  budgets: CropPragueBudgets = {},
 ): Promise<CropPragueResult> {
+  const maxChars = budgets.remainingOutputChars ?? PRAGUE_MAX_OUTPUT;
+  const maxObjects = budgets.remainingObjects ?? PRAGUE_MAX_OBJECTS;
+  const tagScanner = createXmlTagScanner('Prague LoD2', true);
   let decoder: TextDecoder | null = null;
   let probeParts: Uint8Array[] = [];
   let probeLen = 0;
   let carry = '';
-  let scanTail = '';
+  let closeSearchFrom = 0;
   let headerParsed = false;
   let header = '';
   let openTag = '<cityObjectMember';
   let closeTag = '</cityObjectMember>';
   let closeModel = '</CityModel>';
   const members: CroppedPragueMember[] = [];
-  let omittedBuildings = 0;
+  const omissions: MemberOmissions = {
+    nonBuilding: 0,
+    markup: 0,
+    oversized: 0,
+    invalidGeometry: 0,
+    unexpectedErrors: [],
+  };
   let chars = 0;
   let reachedEnd = false;
   let skippedByEnvelope = false;
-
-  const feedBytes = (activeDecoder: TextDecoder, bytes: Uint8Array): boolean => {
-    const decoded = activeDecoder.decode(bytes, { stream: true });
-    const scanWindow = scanTail + decoded;
-    scanChunkSecurity(scanWindow);
-    scanTail = scanWindow.slice(Math.max(0, scanWindow.length - SCAN_OVERLAP));
-    carry += decoded;
-    return processCarry(false);
-  };
+  let budgetTruncated = false;
 
   const processCarry = (final: boolean): boolean => {
     checkTime();
@@ -208,6 +230,7 @@ export async function streamCropPragueGml(
       const envelope = extractHeaderEnvelope(header);
       headerParsed = true;
       carry = carry.slice(startIdx);
+      closeSearchFrom = 0;
       if (envelope && !intersectsBounds(envelope, bounds)) {
         skippedByEnvelope = true;
         reachedEnd = true;
@@ -222,11 +245,14 @@ export async function streamCropPragueGml(
       if (start < 0) {
         if (carry.indexOf(closeModel, cursor) >= 0) reachedEnd = true;
         carry = final ? '' : carry.slice(Math.max(cursor, carry.length - Math.max(openTag.length, closeModel.length)));
+        closeSearchFrom = 0;
         break;
       }
-      const end = carry.indexOf(closeTag, start + openTag.length);
+      const searchStart = Math.max(start + openTag.length, closeSearchFrom);
+      const end = carry.indexOf(closeTag, searchStart);
       if (end < 0) {
-        carry = carry.slice(start);
+        if (start > 0) carry = carry.slice(start);
+        closeSearchFrom = Math.max(openTag.length, carry.length - closeTag.length);
         if (carry.length > MAX_RAW_MEMBER) {
           throw new RangeError('Prague LoD2 cityObjectMember exceeds raw framing budget');
         }
@@ -234,18 +260,27 @@ export async function streamCropPragueGml(
       }
       const xml = carry.slice(start, end + closeTag.length);
       const outcome = selectMember(xml, bounds);
-      if (outcome.kind === 'omitted') {
-        omittedBuildings += 1;
-      } else if (outcome.kind === 'keep') {
-        chars += outcome.member.xml.length;
-        if (chars > MAX_OUTPUT || members.length >= MAX_OBJECTS) {
-          throw new RangeError('Prague LoD2 crop exceeds its object or output budget');
+      if (outcome.kind === 'keep') {
+        if (chars + outcome.member.xml.length > maxChars || members.length >= maxObjects) {
+          budgetTruncated = true;
+          return true;
         }
+        chars += outcome.member.xml.length;
         members.push(outcome.member);
+      } else if (outcome.kind !== 'outside') {
+        recordOmission(omissions, outcome);
       }
       cursor = end + closeTag.length;
+      closeSearchFrom = 0;
     }
     return false;
+  };
+
+  const feedBytes = (activeDecoder: TextDecoder, bytes: Uint8Array): boolean => {
+    const decoded = activeDecoder.decode(bytes, { stream: true });
+    tagScanner.feed(decoded);
+    carry += decoded;
+    return processCarry(false);
   };
 
   for await (const chunk of chunks) {
@@ -268,7 +303,7 @@ export async function streamCropPragueGml(
     if (feedBytes(decoder, chunk)) break;
   }
 
-  if (!skippedByEnvelope && !decoder && probeLen > 0) {
+  if (!skippedByEnvelope && !budgetTruncated && !decoder && probeLen > 0) {
     const merged = new Uint8Array(probeLen);
     let off = 0;
     for (const part of probeParts) {
@@ -280,14 +315,15 @@ export async function streamCropPragueGml(
     feedBytes(decoder, merged);
   }
 
-  if (!skippedByEnvelope && decoder) {
+  if (!skippedByEnvelope && !budgetTruncated && decoder) {
     const tail = decoder.decode();
     if (tail) {
-      scanChunkSecurity(scanTail + tail);
+      tagScanner.feed(tail);
       carry += tail;
     }
+    tagScanner.flush();
     processCarry(true);
   }
   if (!headerParsed) throw new Error('Prague LoD2 CityGML 2.0 stream was empty');
-  return { header, closeTag: closeModel, members, omittedBuildings, reachedEnd, skippedByEnvelope };
+  return { header, closeTag: closeModel, members, omissions, reachedEnd, skippedByEnvelope, budgetTruncated };
 }

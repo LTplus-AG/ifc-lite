@@ -24,9 +24,9 @@ const credit: SiteContextAttribution = {
 // in Korea, Taiwan and eastern China to GSI. Keep the outlying island chains separate.
 const regions: Bounds[] = [
   [139, 41.3, 146.1, 45.6], // Hokkaido
-  [136, 34, 142.4, 41.6], [130.8, 32.6, 136.1, 36.6], // Honshu and Shikoku
+  [136, 34, 142.4, 41.6], [130.8, 32.6, 136.5, 36.6], // Honshu and Shikoku, including the Kumano coast
   [128.4, 30, 132.2, 34.1], [129.1, 34, 129.6, 34.75], // Kyushu, Goto and Tsushima
-  [127, 25.8, 131.5, 30.1], [122.9, 24, 125.6, 25.1], // Ryukyu
+  [126.6, 25.8, 131.5, 30.1], [122.9, 24, 125.6, 25.1], // Ryukyu, including Kumejima
   [138.5, 24, 142.5, 34], [131, 24.3, 131.5, 26], // Izu, Ogasawara and Daito
   [153.9, 24.2, 154.1, 24.4], [135.9, 20.3, 136.2, 20.6],
 ];

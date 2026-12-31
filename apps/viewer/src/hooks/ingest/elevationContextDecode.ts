@@ -106,8 +106,8 @@ export async function decodeElevationContext(
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
     };
-    const japan = JAPAN_GSI_TERRAIN.covers(bounds);
-    if (japan) {
+    let japanFailure: string | undefined;
+    if (JAPAN_GSI_TERRAIN.covers(bounds)) {
       try {
         const terrain = await JAPAN_GSI_TERRAIN.prepare(tileOptions);
         for (const layer of terrain.layers) {
@@ -120,6 +120,7 @@ export async function decodeElevationContext(
       } catch (error) {
         if (options.signal?.aborted) throw options.signal.reason ?? error;
         // Replace the whole grid below. Never splice height references.
+        japanFailure = error instanceof Error ? error.message : String(error);
       }
     }
 
@@ -154,10 +155,10 @@ export async function decodeElevationContext(
         throw new Error(`Worldwide terrain unavailable (Mapterhorn: ${primaryMessage}; Planetary Computer fallback: ${fallbackMessage})`);
       }
     }
-    if (japan) {
+    if (japanFailure !== undefined) {
       for (const layer of worldwide.layers) {
         layer.issues.push({ code: 'gsi-terrain-fallback', severity: 'warning',
-          message: 'GSI DEM10B was unavailable for this site. Loaded worldwide terrain instead.' });
+          message: `GSI DEM10B was unavailable for this site (${japanFailure}). Loaded worldwide terrain instead.` });
       }
     }
     return worldwide;

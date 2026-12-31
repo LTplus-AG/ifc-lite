@@ -187,6 +187,7 @@ The customisation system itself does not make network calls. The default local-f
    - worldwide terrain, and the ground under worldwide buildings: Mapterhorn (`tiles.mapterhorn.com`), or Microsoft Planetary Computer (`planetarycomputer.microsoft.com`, `elevationeuwest.blob.core.windows.net`) when Mapterhorn cannot be read
    - For New York City sites with NAVD88 heights, the browser asks USGS 3DEP (`elevation.nationalmap.gov`) for raster metadata and terrain. Both requests use the same rectangle derived from the site grid cell and radius, projected into UTM zone 18N and padded to pixel edges. The second includes the selected USGS raster IDs. Neither sends credentials or a referrer.
    - 3D buildings inside New York City use NYC Open Data (`data.cityofnewyork.us`) first. The browser sends the same grid-aligned box without credentials or a referrer. The city boundary check runs locally.
+   - Japan: the Geospatial Information Authority of Japan (GSI, `cyberjapandata.gsi.go.jp`) is asked for [terrain tiles](site-context.md#japan-gsi-terrain) before the worldwide terrain services. The requests name the zoom 14 tiles that cover the box, without credentials or a referrer. The ground under worldwide buildings still comes from the worldwide services above unless you load complete terrain first
    - worldwide buildings: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`)
    - Netherlands: 3DBAG (`archive.3dbag.nl`) and terrain via PDOK (`service.pdok.nl`)
    - France: IGN Géoplateforme (`data.geopf.fr`)

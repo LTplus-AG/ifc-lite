@@ -941,12 +941,13 @@ of these requests. You can still drape your own image file or tile address.
 
 With no elevation service configured, loading worldwide terrain near the Japanese
 islands requests up to four [GSI DEM10B tiles](https://maps.gsi.go.jp/development/ichiran.html)
-from `cyberjapandata.gsi.go.jp`. The browser sends zoom 14 tile addresses for the
+from the Geospatial Information Authority of Japan (GSI), at `cyberjapandata.gsi.go.jp`. The browser sends zoom 14 tile addresses for the
 gridded site box, without credentials or a referrer. There is no request during
 planning. The request limit is 256 KiB per PNG and ten seconds for the set.
 The routing boxes cover the main islands and several outlying chains. They
 do not certify local coverage. If a tile fails or the grid centre has no
-height, the viewer tries the worldwide path for the whole area. Gaps in a
+height, the viewer tries the worldwide path for the whole area and names the
+reason with the loaded terrain. Gaps in a
 usable grid remain open and the viewer marks coverage as partial. As with
 worldwide terrain, a request must fit within a single UTM zone.
 

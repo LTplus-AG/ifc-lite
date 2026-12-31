@@ -1293,7 +1293,8 @@ describe('Japan GSI DEM10B browser terrain', () => {
     const gsi = await provider();
     const near = (x: number, y: number) => gsi.covers([x - .005, y - .005, x + .005, y + .005]);
     for (const [x, y] of [[141.35, 43.07], [139.77, 35.68], [135.5, 34.7], [132.77, 33.84], [130.4, 33.59],
-      [127.68, 26.21], [122.99, 24.47], [142.2, 27.09]]) expect(near(x, y)).toBe(true);
+      [127.68, 26.21], [122.99, 24.47], [142.2, 27.09],
+      [126.8, 26.34], [136.1, 33.89], [136.19, 34.07]]) expect(near(x, y)).toBe(true);
     for (const [x, y] of [[129.08, 35.18], [126.53, 33.5], [121.56, 25.03], [142.73, 46.96]]) expect(near(x, y)).toBe(false);
     expect(gsi.covers([139, 35, 140, 36])).toBe(false);
     expect(gsi.covers([NaN, 35, 140, 36])).toBe(false);

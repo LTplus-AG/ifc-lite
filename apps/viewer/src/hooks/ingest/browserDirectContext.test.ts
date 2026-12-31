@@ -33,6 +33,7 @@ import { decodeElevationContext } from './elevationContextDecode';
 import { decodeFootprintContext } from './footprintContextDecode';
 import { loadCityModel } from './cityModelLoad';
 import { loadSiteContextModel } from './siteContextLoad';
+import { assertIssuesTranslated } from '@/test/translated-issues';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rastersFixturePath = resolve(here, '../../../../../packages/site-context/src/providers/__fixtures__/elevation-rasters.json');
@@ -506,6 +507,8 @@ test('Tokyo direct terrain survives the worker GLB boundary without inventing a 
   assert.equal(replay.layers[0].coverage.status, 'partial');
   assert.ok(replay.layers[0].issues.some(issue => issue.code === 'gsi-terrain-partial'));
   assert.equal(replay.layers[0].attribution[0].termsUrl, 'https://maps.gsi.go.jp/development/ichiran.html');
+  // The unconverted-height and gap notices reach other languages too.
+  assertIssuesTranslated(replay.layers[0].issues);
   assert.ok(isApproximateContextSnapshot(replay));
   const anchor = siteContextSpatialReference({ origin: [388433, 3949290, 0], crs: 'EPSG:32654', verticalCrs: null }, 'terrain', false);
   assert.equal(snapshotAdmissionRefusal(replay, anchor), null);
@@ -523,7 +526,8 @@ test('GSI outage replaces the whole grid with worldwide relief, while cancellati
   });
   assert.deepEqual([...hosts], ['cyberjapandata.gsi.go.jp', 'tiles.mapterhorn.com']);
   assert.deepEqual(snapshot.sources.map(source => source.providerId), ['mapterhorn']);
-  assert.ok(snapshot.layers[0].issues.some(issue => issue.code === 'gsi-terrain-fallback'));
+  assert.match(snapshot.layers[0].issues.find(issue => issue.code === 'gsi-terrain-fallback')?.message ?? '', /GSI terrain unavailable/);
+  assertIssuesTranslated(snapshot.layers[0].issues);
   const controller = new AbortController();
   let calls = 0;
   await assert.rejects(decodeElevationContext(TOKYO, {

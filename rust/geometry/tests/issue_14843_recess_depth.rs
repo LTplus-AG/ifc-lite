@@ -458,4 +458,101 @@ fn param_rect_fires_on_recesses_and_stacked_boxes() {
             assert!(!mesh.positions.is_empty(), "{order} local={local_frame}: fallback cut must produce geometry");
         }
     }
+
+    // #14843: exterior face solid + through-cut must defer symmetrically on
+    // both ±Y faces and both input orders for exact contact and ±0.5 µm
+    // overlap/gap (public GeometryRouter revert-oracle witness).
+    let through = SolidBox::pos_y(0.25, 1.25, 0.0, WALL_THICK, 0.25, 1.25);
+    for delta in [-0.5e-6_f64, 0.0, 0.5e-6] {
+        let neg_ext = SolidBox::pos_y(0.25, 1.25, -0.1, delta, 0.25, 1.25);
+        let pos_ext = SolidBox::pos_y(0.25, 1.25, WALL_THICK - delta, WALL_THICK + 0.1, 0.25, 1.25);
+        for (label, a, b) in [
+            ("neg [ext,through]", neg_ext, through),
+            ("neg [through,ext]", through, neg_ext),
+            ("pos [ext,through]", pos_ext, through),
+            ("pos [through,ext]", through, pos_ext),
+        ] {
+            let content = model(0.0, &[&[a][..], &[b][..]]);
+            let _ = take_param_fires();
+            let mesh = cut(&content, false);
+            assert_eq!(take_param_fires(), 0, "{label} delta={delta}: exterior through pair must defer");
+            assert!(strictly_paired_at(&mesh, 1000.0), "{label} delta={delta}: fallback must stay closed");
+            let vol = signed_volume(&mesh.positions, &mesh.indices);
+            assert!(
+                (vol - (WALL_VOL - WALL_THICK)).abs() <= VOLUME_TOL_M3,
+                "{label} delta={delta}: {vol:.6} vs {:.6}",
+                WALL_VOL - WALL_THICK
+            );
+        }
+    }
+
+    // #14843: mirrored 4-box drifted through-chains and nested-sliver A-D
+    // variants (standalone and with X) must defer symmetrically in both Y
+    // reflections and keep identical fallback closure and volume.
+    let bx = |x0, y0, y1| SolidBox::pos_y(0.75 + x0, 1.25, 0.1 + y0, 0.1 + y1, 0.25, 1.25);
+    let mirrored_defer_cases: &[(&str, Vec<SolidBox>, f64)] = &[
+        (
+            "4-box drifted neg",
+            vec![bx(0.0, -0.2, -0.1000005), bx(0.0, -0.1, 0.0), bx(0.8e-6, 0.0, 0.0999995), bx(1.6e-6, 0.0999995, 0.1)],
+            WALL_VOL - 0.100,
+        ),
+        (
+            "4-box drifted pos",
+            vec![bx(1.6e-6, -0.1, -0.0999995), bx(0.8e-6, -0.0999995, 0.0), bx(0.0, 0.0, 0.1), bx(0.0, 0.1000005, 0.2)],
+            WALL_VOL - 0.100,
+        ),
+        (
+            "A-D r3 standalone neg",
+            vec![bx(1.6e-6, -0.1, -0.05), bx(0.8e-6, -0.05, 0.0), bx(0.0, -0.5e-6, -0.3e-6), bx(-0.1, 0.0, 0.1)],
+            WALL_VOL - 0.110,
+        ),
+        (
+            "A-D r3 standalone pos",
+            vec![bx(-0.1, -0.1, 0.0), bx(0.0, 0.3e-6, 0.5e-6), bx(0.8e-6, 0.0, 0.05), bx(1.6e-6, 0.05, 0.1)],
+            WALL_VOL - 0.110,
+        ),
+        (
+            "A-D r3 with X neg",
+            vec![bx(1.6e-6, -0.2, -0.1000005), bx(1.6e-6, -0.1, -0.05), bx(0.8e-6, -0.05, 0.0), bx(0.0, -0.5e-6, -0.3e-6), bx(-0.1, 0.0, 0.1)],
+            WALL_VOL - 0.110,
+        ),
+        (
+            "A-D r3 with X pos",
+            vec![bx(-0.1, -0.1, 0.0), bx(0.0, 0.3e-6, 0.5e-6), bx(0.8e-6, 0.0, 0.05), bx(1.6e-6, 0.05, 0.1), bx(1.6e-6, 0.1000005, 0.2)],
+            WALL_VOL - 0.110,
+        ),
+        (
+            "A-D r4 standalone neg",
+            vec![bx(0.0, -0.1, -0.05), bx(0.8e-6, -0.05, 0.0), bx(1.6e-6, 0.1e-6, 0.5e-6), bx(2.4e-6, 0.0, 0.1)],
+            WALL_VOL - 0.100,
+        ),
+        (
+            "A-D r4 standalone pos",
+            vec![bx(2.4e-6, -0.1, 0.0), bx(1.6e-6, -0.5e-6, -0.1e-6), bx(0.8e-6, 0.0, 0.05), bx(0.0, 0.05, 0.1)],
+            WALL_VOL - 0.100,
+        ),
+        (
+            "A-D r4 with X neg",
+            vec![bx(0.0, -0.2, -0.1000005), bx(0.0, -0.1, -0.05), bx(0.8e-6, -0.05, 0.0), bx(1.6e-6, 0.1e-6, 0.5e-6), bx(2.4e-6, 0.0, 0.1)],
+            WALL_VOL - 0.100,
+        ),
+        (
+            "A-D r4 with X pos",
+            vec![bx(2.4e-6, -0.1, 0.0), bx(1.6e-6, -0.5e-6, -0.1e-6), bx(0.8e-6, 0.0, 0.05), bx(0.0, 0.05, 0.1), bx(0.0, 0.1000005, 0.2)],
+            WALL_VOL - 0.100,
+        ),
+    ];
+    for (label, boxes, expected_vol) in mirrored_defer_cases {
+        let groups: Vec<&[SolidBox]> = boxes.iter().map(std::slice::from_ref).collect();
+        let content = model(0.0, &groups);
+        let _ = take_param_fires();
+        let mesh = cut(&content, false);
+        assert_eq!(take_param_fires(), 0, "{label}: must defer symmetrically out of ParamRect");
+        assert!(strictly_paired_at(&mesh, 1000.0), "{label}: fallback cut must stay closed");
+        let vol = signed_volume(&mesh.positions, &mesh.indices);
+        assert!(
+            (vol - expected_vol).abs() <= VOLUME_TOL_M3,
+            "{label}: {vol:.6} vs {expected_vol:.6}"
+        );
+    }
 }

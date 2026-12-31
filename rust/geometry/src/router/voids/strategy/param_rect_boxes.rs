@@ -5,6 +5,10 @@
 //! Parametric box sorting, stacked-recess joining, interior joint alignment,
 //! and wall-face margin padding for `param_rect::try_cut` (#14697 / #14843).
 
+#[path = "param_rect_exterior.rs"]
+mod exterior;
+use exterior::{defer_unmerged, is_exterior};
+
 pub(super) type Bounds = ([f64; 3], [f64; 3]);
 pub(super) type Cutter = ([f64; 3], [f64; 3], usize);
 
@@ -38,8 +42,22 @@ fn cmp_cutter(a: &Cutter, b: &Cutter) -> std::cmp::Ordering {
     ord
 }
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn edge_fits(lo: f64, hi: f64, mlo: f64, mhi: f64, a: f64, b: f64, tol: f64) -> bool {
-    mlo - a <= tol && a - lo <= tol && hi - b <= tol && b - mhi <= tol
+fn lateral_fits(
+    lo: &[f64; 3],
+    hi: &[f64; 3],
+    mlo: &[f64; 3],
+    mhi: &[f64; 3],
+    other: &Cutter,
+    tol: f64,
+) -> bool {
+    let ax = other.2;
+    (0..3).all(|k| {
+        k == ax
+            || (mlo[k] - other.0[k] <= tol
+                && other.0[k] - lo[k] <= tol
+                && hi[k] - other.1[k] <= tol
+                && other.1[k] - mhi[k] <= tol)
+    })
 }
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn widen_k(lo: &mut f64, hi: &mut f64, mlo: &mut f64, mhi: &mut f64, a: f64, b: f64) {
@@ -85,6 +103,11 @@ pub(super) fn padded_boxes_in_place(
     }
     let tol = crate::math::tol::OPENING_JOIN_EPS_M;
     let face_tol = 0.5 * crate::kernel::mesh_bridge::SNAP_GRID;
+    // #14843: evaluate exterior through-chains, nested overlaps, and interior
+    // micro-slivers on immutable unmerged boxes before directional merging.
+    if defer_unmerged(authored, half, tol) {
+        return None;
+    }
     // Canonical stable order via plain insertion sort (<= MAX_FAST_OPENINGS).
     for end in 1..authored.len() {
         let mut pos = end;
@@ -95,7 +118,7 @@ pub(super) fn padded_boxes_in_place(
     }
     for i in 0..authored.len() {
         let (mut lo, mut hi, axis) = authored[i];
-        if axis >= 3 {
+        if axis >= 3 || is_exterior(&authored[i], &half, tol) {
             continue;
         }
         let half_ax = half[axis];
@@ -104,28 +127,22 @@ pub(super) fn padded_boxes_in_place(
         let mut j = i + 1;
         while j < authored.len() {
             let (a, b, other) = authored[j];
-            if axis == other {
-                let joint = f64_min(hi[axis], b[axis]);
-                if (joint - f64_max(lo[axis], a[axis])).abs() <= tol
-                    && (0..3).all(|k| {
-                        k == axis || edge_fits(lo[k], hi[k], mlo[k], mhi[k], a[k], b[k], tol)
-                    })
+            if axis == other && !is_exterior(&authored[j], &half, tol) {
+                let j_lo = f64_max(lo[axis], a[axis]);
+                let j_hi = f64_min(hi[axis], b[axis]);
+                if ((lo[axis] < a[axis] && hi[axis] < b[axis])
+                    || (a[axis] < lo[axis] && b[axis] < hi[axis]))
+                    && (j_hi - j_lo).abs() <= tol
+                    && j_hi.abs() < half_ax
+                    && j_lo.abs() < half_ax
+                    && lateral_fits(&lo, &hi, &mlo, &mhi, &authored[j], tol)
                 {
-                    if joint.abs() < half_ax {
-                        for k in 0..3 {
-                            widen_k(&mut lo[k], &mut hi[k], &mut mlo[k], &mut mhi[k], a[k], b[k]);
-                        }
-                        authored[j].2 = 3;
-                        j = i + 1;
-                        continue;
+                    for k in 0..3 {
+                        widen_k(&mut lo[k], &mut hi[k], &mut mlo[k], &mut mhi[k], a[k], b[k]);
                     }
-                    // #14843: defer through-cut paired with a matching exterior face solid.
-                    if joint.abs() <= half_ax + tol
-                        && f64_min(lo[axis], a[axis]) <= -half_ax + tol
-                        && f64_max(hi[axis], b[axis]) >= half_ax - tol
-                    {
-                        return None;
-                    }
+                    authored[j].2 = 3;
+                    j = i + 1;
+                    continue;
                 }
             }
             j += 1;

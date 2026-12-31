@@ -122,3 +122,52 @@ describe('element quantity values (#14788)', () => {
     expect(() => quantityLine('IfcQuantityCount', 1e21)).toThrow(/STEP INTEGER/);
   });
 });
+
+describe('negative element quantities (#14820)', () => {
+  const KINDS = [...REAL_KINDS, 'IfcQuantityCount'];
+  const SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3'] as const;
+
+  it.each(KINDS)('refuses a negative %s, names it and writes nothing of its set', kind => {
+    for (const schema of SCHEMAS) {
+      const { creator, wall } = wallCreator(schema);
+      const Quantities = [quantity('IfcQuantityArea', 2.5), quantity(kind, -2, 'B')];
+      expect(() => creator.addIfcElementQuantity(wall, { Name: 'Qto_T', Quantities }))
+        .toThrow(new RegExp(`Quantity 'B': -2 is negative.*${kind}`));
+      expect(creator.toIfc().content).not.toMatch(/=IFCQUANTITY|=IFCELEMENTQUANTITY/);
+    }
+  });
+
+  it.each(KINDS)('still writes a %s of zero', kind => {
+    for (const schema of SCHEMAS) {
+      const { creator, wall } = wallCreator(schema);
+      creator.addIfcElementQuantity(wall, { Name: 'Qto_T', Quantities: [quantity(kind, 0, 'B')] });
+      expect(creator.toIfc().content).toMatch(new RegExp(`=${kind.toUpperCase()}\\('B',\\$,\\$,0\\.?[,)]`));
+    }
+  });
+
+  it.each(KINDS)('can retry the same %s set with zero after a refused member (#14820)', kind => {
+    for (const schema of SCHEMAS) {
+      const { creator, wall } = wallCreator(schema);
+      const add = (value: number) => creator.addIfcElementQuantity(wall, {
+        Name: 'Qto_Retry',
+        Quantities: [quantity('IfcQuantityArea', 2.5, 'First'), quantity(kind, value, 'Last')],
+      });
+      expect(() => add(-0.25)).toThrow(`Quantity 'Last': -0.25 is negative, and ${kind} must be at least 0`);
+      const setId = add(0);
+      const { content } = creator.toIfc();
+      const records = content.split('\n');
+      expect(records.filter(row => row.includes('=IFCQUANTITY'))).toHaveLength(2);
+      expect(records.filter(row => row.includes('=IFCELEMENTQUANTITY('))).toHaveLength(1);
+      expect(records.filter(row => row.includes('=IFCRELDEFINESBYPROPERTIES('))).toHaveLength(1);
+      expect(content).toContain(`(#${wall}),#${setId});`);
+      expect(content).toContain("IFCQUANTITYAREA('First',$,$,2.5");
+      expect(content).toMatch(new RegExp(`=${kind.toUpperCase()}\\('Last',\\$,\\$,0\\.?[,)]`));
+    }
+  });
+
+  it('writes a negative IfcQuantityNumber, which has no such rule', () => {
+    const { creator, wall } = wallCreator('IFC4X3');
+    creator.addIfcElementQuantity(wall, { Name: 'Qto_T', Quantities: [quantity('IfcQuantityNumber', -2, 'B')] });
+    expect(creator.toIfc().content).toContain("=IFCQUANTITYNUMBER('B',$,$,-2.,$)");
+  });
+});

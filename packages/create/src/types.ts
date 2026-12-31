@@ -112,8 +112,10 @@ export type QuantityKind = 'IfcQuantityLength' | 'IfcQuantityArea' | 'IfcQuantit
 export interface QuantityDef {
   Name: string;
   /**
-   * A finite number. An IfcQuantityCount can have a fraction in IFC2X3 and IFC4;
-   * IFC4X3 allows whole numbers only, so a fraction is refused there.
+   * A finite number. A physical quantity must be at least 0; only the
+   * dimensionless IFC4X3 IfcQuantityNumber may be negative.
+   * An IfcQuantityCount can have a fraction in IFC2X3 and IFC4; IFC4X3 allows
+   * whole numbers only, so a fraction is refused there.
    */
   Value: number;
   Kind: QuantityKind;

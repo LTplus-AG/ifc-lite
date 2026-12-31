@@ -142,6 +142,36 @@ if (wall) {
 
 The declaration survives the effective property overlay, collaboration mirror/peer application, and IFC export/reimport. Without `dataType`, the existing string/boolean/integer/real inference remains unchanged. This optional argument belongs to the direct SDK and CLI `eval`/`run` API; the sandbox script bridge retains its existing four-argument contract.
 
+## Renaming a property set with pending edits
+
+A property set is renamed by writing its `Name`: `bim.store.setPositionalAttribute(set, 2, name)` (`Name` is index 2 on `IfcPropertySet` and `IfcElementQuantity`) or `bim.mutate.setAttribute(set, 'Name', name)`. Pending edits to the members of the set follow it to the new name.
+
+Since `@ifc-lite/sdk` 15.0.0 both calls throw `SetRenameConflictError` if a pending edit or deletion would land in another set. That is the case when the element already has a set with the new name and that set holds the same member. The call throws before it writes, so the set keeps its name and the pending edits stay as they were. A rename with no pending edit to a member of the set, and a rename to a name that no other set of the element uses, are not affected.
+
+Catch the error and choose another name, or undo the edit to the member it names and rename again:
+
+```typescript
+import { SetRenameConflictError } from '@ifc-lite/mutations';
+import type { EntityRef } from '@ifc-lite/sdk';
+
+/** Rename a property set and return the name it ended up with. */
+function renameSet(set: EntityRef, name: string, fallback: string): string {
+  try {
+    bim.store.setPositionalAttribute(set, 2, name);
+    return name;
+  } catch (error) {
+    if (!(error instanceof SetRenameConflictError)) throw error;
+    console.warn(`#${error.entityId} already has "${error.memberName}" in another "${error.newName}" set`);
+    bim.store.setPositionalAttribute(set, 2, fallback);
+    return fallback;
+  }
+}
+```
+
+The error names the element (`entityId`), the set (`setId`), `memberName`, `oldName`, `newName` and `kind` (`'property'` or `'quantity'`). It is exported from `@ifc-lite/mutations`; [Changing a set record's Name](mutations.md#changing-a-set-records-name) describes the rule. A context connected through a transport (`createBimContext({ transport })`) receives a plain `Error` with the same message, which begins with `Cannot rename property set`. Test the message there: the class and its fields do not cross the transport.
+
+Upgrading from 14.x: a script that edits or deletes properties and then renames their set needs the `try`/`catch` above. Nothing else changes.
+
 ## Native Review normalization
 
 `@ifc-lite/sdk/review` contains the pure finding and coordination-card

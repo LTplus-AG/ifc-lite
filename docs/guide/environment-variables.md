@@ -12,6 +12,7 @@ This page lists the environment variables that IFClite code reads and that no fe
 | `VITE_LLM_FREE_MODELS` | none | Comma-separated model ids offered as free models through the proxy. Without it no free model is configured, and users add their own API key in Settings. |
 | `VITE_LLM_IMAGE_MODELS` | none | Comma-separated free-model ids that accept images. Without it, free models accept no images. |
 | `VITE_LLM_FILE_ATTACHMENT_MODELS` | none | Comma-separated free-model ids that accept file attachments. Without it, every free model accepts them. |
+| `VITE_GOOGLE_MAPS_KEY` | none | Google Maps key with the Map Tiles API. With it, users of the 3D World can also choose Google's [photorealistic tiles](./site-context.md#photorealistic-tiles). Read [Google Maps in the 3D World](#google-maps-in-the-3d-world) before you set it. |
 | `VITE_SOURCE_BIMCOLLAB` | on | `false` removes the BIMcollab Documents source, for a deployment without the `/api/bimcollab` relay. |
 | `VITE_SERVER_URL` | none | Older name for `VITE_IFC_SERVER_URL`. Used only when `VITE_IFC_SERVER_URL` is not set. |
 | `VITE_BCF_APP_<PRESET>_CLIENT_ID` | none | OAuth client id the deployment registered with a BCF server vendor. |
@@ -26,6 +27,39 @@ The two capability lists apply only to free models; models used with your own AP
 `VITE_SOURCEMAP` and `VITE_BUNDLE_ANALYSIS` are read from the shell environment of the build, not from a `.env` file.
 
 `<PRESET>` is one of `ACONEX_AMERICAS`, `ACONEX_ASIA`, `ACONEX_AUNZ`, `ACONEX_EUROPE`, `ACONEX_HONGKONG`, `ACONEX_CHINA`, `ACONEX_SAUDI`, `ACONEX_UK`, `BIMCOLLAB`, `BIMDATA`, `BIMTRACK`, `CATENDA`, `DALUX`, `OPENPROJECT` or `STREAMBIM`. The buildagil preset uses `VITE_BUILDAGIL_CLIENT_ID` instead. [BCF Collaboration](./bcf.md#viewer-integration) describes the BIMcollab case and its token relay.
+
+### Google Maps in the 3D World
+
+Before you set `VITE_GOOGLE_MAPS_KEY`:
+
+1. **Limit the key.** Visitors can read it in the page. Allow it only for your site's address
+   and only for the Map Tiles API.
+2. **Set the daily limit to 30.** In the Google Cloud Console, open **Google Maps Platform >
+   Quotas > Map Tiles API** and set the root tileset requests (`GetRootTileset`) per day to
+   30. This one limit holds for all visitors of the site together, and needs no server of
+   yours. Google stops at it and starts again at midnight Pacific time. Visitors then get
+   the open 3D World and a notice. The viewer cannot set or replace this limit: it only
+   avoids needless loads, with one root request per page for almost three hours. A Google
+   budget is no replacement, because it only sends an alert.
+
+   The first 1,000 loads a month are free, so 30 a day stay free. But this allowance counts
+   for the **whole Google billing account**: other sites and projects on it use it up too.
+3. **Check the billing country.** Google refuses these tiles (HTTP 403) to billing accounts in
+   the European Economic Area. That also applies to an EEA customer who builds the viewer
+   with a key of their own. Switzerland is not in the EEA.
+4. **Add the logo.** Google's logo is a trademark and not part of this repository. Take the
+   outlined Google Maps logo from Google's
+   [attribution assets](https://developers.google.com/static/maps/documentation/images/Google_Maps_Attribution_Assets.zip)
+   and copy it, unchanged, to `apps/viewer/public/assets/google-maps-logo-outlined.svg` before
+   the build, or to `/assets/google-maps-logo-outlined.svg` on the server. Git ignores this
+   file. The viewer shows it 18 px high with the distance Google asks for. Without the file,
+   the text "Google Maps" stands there. Google wants the logo wherever it fits.
+
+While Google Maps is shown, the viewer itself makes sure that no other map is visible, that no
+height or position is read from Google's surface, and that no viewport image is exported. If
+you change the viewer, keep these rules; they come from Google's
+[terms](https://cloud.google.com/maps-platform/terms) and
+[policies](https://developers.google.com/maps/documentation/tile/policies).
 
 ### Vercel build script
 

@@ -223,6 +223,10 @@
     "value": "https://…/licence",
     "reason": "Preserved technical syntax/identifier or proper name: https://…/licence. Required for exact control, schema, format, shortcut or product recognition."
   },
+  "cesiumGeo.google.logo": {
+    "value": "Google Maps",
+    "reason": "Google Maps is the product name that the logo shows."
+  },
   "cesiumGeo.basemap.urlPlaceholder": {
     "value": "https://example.org/tiles/{z}/{x}/{y}.png",
     "reason": "Preserved technical syntax/identifier or proper name: https://example.org/tiles/{z}/{x}/{y}.png. Required for exact control, schema, format, shortcut or product recognition."

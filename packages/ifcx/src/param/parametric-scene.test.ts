@@ -328,3 +328,33 @@ it('ifcx-param#95 previews with Body by default and refuses a mismatched evaluat
   assert.deepEqual(asked.requests[0].profile, ['Body']);
   assert.deepEqual([result.status, 'code' in result && result.code], ['failed', 'profile']);
 });
+
+it('applies material node colour and opacity to newly-appearing parts during live preview', async () => {
+  const { scene, id } = await open(nodes => {
+    nodes.set('glass', {
+      path: 'glass',
+      attributes: { [ATTR.MATERIAL]: { code: 'Glass' }, [ATTR.DIFFUSE_COLOR]: [0.7, 0.85, 0.9], [ATTR.OPACITY]: 0.25 },
+    });
+  });
+  const asked = recorder({
+    status: 'ok',
+    sourceHash: digest('with-glass'),
+    records: {
+      representations: {
+        Body: [
+          { part: 'frame', material: { ref: 'oak' } },
+          { part: 'glass', material: { ref: 'glass' } },
+        ],
+      },
+    },
+    meshes: [
+      { name: 'Body.frame', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+      { name: 'Body.glass', positions: new Float64Array([0, 0, 0, 4, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+    ],
+  });
+  const result = await scene.evaluate(id('first'), { width: 2 }, asked.evaluator);
+  assert.equal(result.status, 'ok');
+  const glassMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 104);
+  assert.ok(glassMesh);
+  assert.deepEqual(glassMesh.color, [0.7, 0.85, 0.9, 0.25]);
+});

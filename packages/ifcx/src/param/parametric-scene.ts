@@ -150,6 +150,18 @@ export function retainParametricScene(
   // Nodes the values are read from, and nodes an authored part of an occurrence needs to be drawn.
   const sources = new Map<string, ComposedNode>();
   const materials = new Map<string, string>();
+  const materialNodes = new Map<string, ComposedNode>();
+  const retainMaterial = (path: string, target: ComposedNode | undefined) => {
+    if (!target || materialNodes.has(path)) return;
+    const attributes = new Map<string, unknown>();
+    for (const key of [ATTR.DIFFUSE_COLOR, ATTR.OPACITY] as const) {
+      if (target.attributes.has(key)) attributes.set(key, target.attributes.get(key));
+    }
+    if (attributes.size) materialNodes.set(path, { path, attributes, children: new Map() });
+  };
+  for (const [path, node] of composed) {
+    if (node.attributes.has(ATTR.MATERIAL)) retainMaterial(path, node);
+  }
   const inherited = [...occurrences.values()];
   for (const node of inherited) {
     for (const path of Object.values(node.inherits ?? {})) {
@@ -160,8 +172,12 @@ export function retainParametricScene(
     }
     for (const value of node.attributes.values()) {
       const ref = paramRecord(value)?.ref;
-      const code = typeof ref === 'string' ? paramRecord(composed.get(ref)?.attributes.get(ATTR.MATERIAL))?.code : undefined;
-      if (typeof ref === 'string' && typeof code === 'string') materials.set(ref, code);
+      const target = typeof ref === 'string' ? composed.get(ref) : undefined;
+      if (typeof ref === 'string' && target) {
+        retainMaterial(ref, target);
+        const code = paramRecord(target.attributes.get(ATTR.MATERIAL))?.code;
+        if (typeof code === 'string') materials.set(ref, code);
+      }
     }
   }
   const images = new Map<string, ComposedNode>();
@@ -343,7 +359,7 @@ export function retainParametricScene(
           return { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };
         }
         const evaluated: EvaluatedScene = { edges: new Map(), meshes: new Map() };
-        applyEvaluatedMeshes(evaluated, drawn, node, outputDigest, result.meshes);
+        applyEvaluatedMeshes(evaluated, drawn, node, outputDigest, result.meshes, result.records, materialNodes);
         const { meshes } = extractImportedScene(drawn, expressIdOf, evaluated);
         return { status: 'ok', meshes: meshes.filter(mesh => mesh.expressId === expressId), records: result.records };
       } catch (error) {

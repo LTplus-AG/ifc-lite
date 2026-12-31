@@ -101,6 +101,32 @@ export function recordedBakes(owner: ComposedNode, outputDigest: unknown): Map<s
     digests && Object.hasOwn(digests, name) && typeof digests[name] === 'string' && child.attributes.has(PARAM_BAKED)));
 }
 
+/** Map each evaluated child name to the material node path its first record names. */
+function recordedMaterials(records?: Readonly<Record<string, unknown>>): Map<string, string> {
+  const result = new Map<string, string>();
+  const representations = paramRecord(records?.representations);
+  if (!representations) return result;
+  for (const [key, list] of Object.entries(representations)) {
+    if (!Array.isArray(list) || !list.length) continue;
+    const parts = new Map<string | undefined, string | undefined>();
+    for (const value of list) {
+      const record = paramRecord(value);
+      if (!record) continue;
+      const part = typeof record.part === 'string' ? record.part : undefined;
+      if (!parts.has(part)) {
+        const ref = paramRecord(record.material)?.ref;
+        parts.set(part, typeof ref === 'string' ? ref : undefined);
+      }
+    }
+    const split = parts.size > 1;
+    for (const [part, ref] of parts) {
+      if (!ref) continue;
+      result.set(split && part ? `${key}.${part}` : key, ref);
+    }
+  }
+  return result;
+}
+
 /** Change the extraction edges for this occurrence only, leaving composition intact. */
 export function applyEvaluatedMeshes(
   scene: EvaluatedScene,
@@ -108,9 +134,12 @@ export function applyEvaluatedMeshes(
   owner: ComposedNode,
   outputDigest: unknown,
   meshes: readonly EvaluationMesh[],
+  records?: Readonly<Record<string, unknown>>,
+  materialNodes: ReadonlyMap<string, ComposedNode> = composed,
 ): void {
   const children = new Map(owner.children);
   const bakedEdges = recordedBakes(owner, outputDigest);
+  const materials = recordedMaterials(records);
   for (const { name } of meshes) {
     if (children.has(name) && !bakedEdges.has(name)) {
       throw new Error(`Evaluated IFCX mesh would replace authored child ${name}`);
@@ -135,7 +164,22 @@ export function applyEvaluatedMeshes(
   for (const mesh of meshes) {
     const previous = bakedEdges.get(mesh.name);
     bakedEdges.delete(mesh.name);
-    const attributes = presentation(previous?.children.size ? undefined : previous);
+    const leafPrevious = previous?.children.size ? undefined : previous;
+    const attributes = presentation(leafPrevious);
+    const materialPath = materials.get(mesh.name);
+    const materialNode = materialPath ? materialNodes.get(materialPath) : undefined;
+    if (materialNode) {
+      const prevMaterial = leafPrevious?.inherits?.material;
+      const materialChanged = typeof prevMaterial === 'string' && prevMaterial !== materialPath;
+      for (const key of [ATTR.DIFFUSE_COLOR, ATTR.OPACITY] as const) {
+        if (materialChanged) {
+          if (materialNode.attributes.has(key)) attributes.set(key, materialNode.attributes.get(key));
+          else attributes.delete(key);
+        } else if (!attributes.has(key) && materialNode.attributes.has(key)) {
+          attributes.set(key, materialNode.attributes.get(key));
+        }
+      }
+    }
     // A new envelope has no stored visibility to copy; the bake says it is hidden.
     if (mesh.invisible && !previous?.attributes.has(ATTR.VISIBILITY)) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
     // Use an extraction-only identity so a shared baked node stays addressable.

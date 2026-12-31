@@ -65,6 +65,7 @@ pub(super) fn to_f64_pt(arr: &Arrangement, v: Vid) -> [f64; 3] {
         .or_else(|| super::super::fixed::point_to_f64(pt))
         .unwrap_or_else(|| {
             let q = point_of(pt);
+            // `point_of` never divides by zero, and a finite ratio always converts.
             [q[0].to_f64().unwrap(), q[1].to_f64().unwrap(), q[2].to_f64().unwrap()]
         });
     if let Some(slot) = arr.f64_cache.borrow_mut().get_mut(idx) {

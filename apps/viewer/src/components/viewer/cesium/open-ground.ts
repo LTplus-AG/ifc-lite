@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { readStreetMapTile, STREETSCAPE_ZOOM, type StreetMapShape } from '@ifc-lite/site-context';
+import type { SatelliteTile } from './satellite-images';
 import { creditLink, onScreenCredit } from './base-map-credit';
 
 const PIXELS = 512;
@@ -74,13 +75,16 @@ export interface OpenGroundHost {
   signal: AbortSignal;
   /** The globe draws on demand, and does not see downloads made here. */
   requestRender: () => void;
+  /** Sharp images from the deployment's own account, where there are no open ones. */
+  satellite?: SatelliteTile;
   readStreets?: typeof readStreetMapTile;
   fetch?: typeof fetch;
 }
 
 /**
  * What the open globe shows on the ground: satellite images from afar, and close up the sharpest thing
- * there is. That is an aerial image where one is published, and the street map everywhere else.
+ * there is. That is an aerial image where one is published, a satellite image where the deployment pays
+ * for them, and the street map everywhere else.
  */
 export function createOpenGround(C: typeof import('cesium'), host: OpenGroundHost): import('cesium').UrlTemplateImageryProvider {
   const provider = new C.UrlTemplateImageryProvider({
@@ -132,6 +136,8 @@ export function createOpenGround(C: typeof import('cesium'), host: OpenGroundHos
     const drawn = (async () => {
       // Without `request`, so that a full queue delays the image instead of dropping it.
       if (await probe(key)) return image(x, y, level);
+      const paid = await host.satellite?.(x, y, level);
+      if (paid) return paid;
       const shapes = await shapesOf(key, column, row);
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = PIXELS;

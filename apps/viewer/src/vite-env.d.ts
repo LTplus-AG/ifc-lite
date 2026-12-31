@@ -6,6 +6,8 @@
 /// <reference types="unplugin-icons/types/react" />
 
 interface ImportMetaEnv {
+  /** Google Maps key for photorealistic tiles in the 3D World. Public in the built page: limit it to the site's address and set daily limits. Unset, they are not offered. */
+  readonly VITE_GOOGLE_MAPS_KEY?: string;
   /** Elevation relay route prefix (same origin: /api/context/elevation), or `planetary-computer`. Unset, the browser reads public Mapterhorn tiles with Planetary Computer Copernicus fallback. */
   readonly VITE_ELEVATION_SERVICE_URL?: string;
   /** Prepared footprint route (same origin: /api/context/footprints). Unset, the browser reads public Overture GeoParquet data directly. */
@@ -22,6 +24,8 @@ interface ImportMetaEnv {
   readonly VITE_MODEL_REPORTS_ENABLED?: string;
   /** Gaussian capture admission (#8568): unset = committed default, 'disabled' = kill switch, 'internal-unqualified' = presenter build. */
   readonly VITE_GAUSSIAN_SPLATS?: string;
+  /** ArcGIS Location Platform key for sharp satellite images in the 3D World. Public in the built page: limit it to the site's address. Unset, the street map is shown close up. */
+  readonly VITE_ARCGIS_API_KEY?: string;
   /** Same-origin cookie-backed Dropbox and Microsoft cloud sign-in. */
   readonly VITE_CLOUD_HOSTED?: string;
   /** 'false' removes the BIMcollab Documents source (it needs the /api/bimcollab relay). */

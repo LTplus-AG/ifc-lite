@@ -60,6 +60,7 @@ fn fold_bytes(mut state: u128, bytes: &[u8]) -> u128 {
     state = fold(state, bytes.len() as u64);
     let mut chunks = bytes.chunks_exact(8);
     for c in &mut chunks {
+        // `chunks_exact(8)` yields 8 bytes each time.
         state = fold(state, u64::from_le_bytes(c.try_into().unwrap()));
     }
     let rem = chunks.remainder();

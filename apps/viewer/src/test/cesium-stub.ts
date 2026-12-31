@@ -153,6 +153,7 @@ interface StubGlobe {
 export class StubViewer {
   destroyed = false;
   terrainProvider: unknown = null;
+  readonly canvas = document.createElement('canvas');
   readonly imageryProviders: unknown[] = [];
   readonly imageryLayers = {
     addImageryProvider: (provider: unknown) => { this.imageryProviders.push(provider); return provider; },

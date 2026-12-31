@@ -116,4 +116,7 @@ export const siteIssuesIt = {
   "siteContext.issue.plan.berlinCount": "Il servizio di Berlino ({kind}) non ha confermato che la risposta sia completa.",
   "siteContext.issue.plan.berlinOmitted": "Servizio di Berlino ({kind}), elementi omessi perché errati o ripetuti: {count}.",
   "siteContext.issue.plan.berlinDown": "Il servizio di Berlino ({kind}) non è disponibile: {error}",
+  "siteContext.issue.gsiHeights": "Terreno di contesto con passo di circa {spacing} m. GSI DEM10B (maglia di origine di 10 m). Le quote sul livello medio del mare della baia di Tokyo o dell’isola locale non sono convertite e possono differire dalle quote del progetto. Solo anteprima.",
+  "siteContext.issue.gsiGaps": "GSI DEM10B ha lacune in questa zona. Le quote mancanti restano vuote.",
+  "siteContext.issue.gsiFallback": "GSI DEM10B non era disponibile per questo sito ({error}). È stato caricato invece il terreno mondiale.",
 } as const;

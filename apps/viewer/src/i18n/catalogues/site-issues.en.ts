@@ -123,4 +123,7 @@ export const siteIssuesEn = {
   'siteContext.issue.plan.berlinCount': 'Berlin {kind} WFS response did not prove a complete feature count.',
   'siteContext.issue.plan.berlinOmitted': 'Berlin {kind} WFS omitted {count} malformed or repeated features.',
   'siteContext.issue.plan.berlinDown': 'Berlin {kind} WFS unavailable: {error}',
+  'siteContext.issue.gsiHeights': 'Context terrain at about {spacing} m spacing. GSI DEM10B (10 m source mesh). Heights above Tokyo Bay or local island mean sea level are unconverted and may differ from project heights. Preview only.',
+  'siteContext.issue.gsiGaps': 'GSI DEM10B has gaps here. Missing elevations are left open.',
+  'siteContext.issue.gsiFallback': 'GSI DEM10B was unavailable for this site ({error}). Loaded worldwide terrain instead.',
 } as const satisfies Record<string, TranslationValue>;

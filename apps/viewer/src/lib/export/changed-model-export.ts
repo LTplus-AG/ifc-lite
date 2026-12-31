@@ -169,11 +169,12 @@ const QUANTITY_REASONS = [
  */
 export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[] {
   const note = (key: 'notices.export.quantitiesUnnamed' | 'notices.export.quantitiesLeftOut', reason: Ifc5LeftOutQuantity['reason'], more: Record<string, string>): string[] => {
-    const rows = leftOut.filter((quantity) => quantity.reason === reason);
+    const rows = leftOut.filter((quantity) => !quantity.warning && quantity.reason === reason);
     if (!rows.length) return [];
     return [translate(key, { count: rows.length, names: distinctNames(rows.map(({ quantityName }) => quantityName)), ...more })];
   };
   return [
+    ...leftOut.flatMap(({ warning }) => warning ? [warning] : []),
     ...note('notices.export.quantitiesUnnamed', 'no-official-name', { option: translate('exportDialog.onlyKnownPropertiesLabel') }),
     ...QUANTITY_REASONS.flatMap(([reason, key]) => note('notices.export.quantitiesLeftOut', reason, { reason: translate(key) })),
   ];

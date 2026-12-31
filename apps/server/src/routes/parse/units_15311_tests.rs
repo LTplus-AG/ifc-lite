@@ -84,23 +84,23 @@ async fn issue_15311_json_and_parquet_metadata_carry_the_same_unit_values() {
     assert_eq!(json_units, unit_fields(&optimized["metadata"]));
 }
 
-/// #15311 added unit metadata. Revision 13 also retires the corresponding geometry.
+/// #15311 added unit metadata. Revision 14 also retires the corresponding geometry.
 #[test]
 fn issue_15311_unit_payload_cache_keys_match_current_geometry() {
     let request_key = "abc-default";
-    assert_eq!(json_response_cache_key(request_key), format!("{request_key}-json-v17"));
-    assert_eq!(parquet_metadata_key(request_key), format!("{request_key}-parquet-metadata-v14"));
+    assert_eq!(json_response_cache_key(request_key), format!("{request_key}-json-v18"));
+    assert_eq!(parquet_metadata_key(request_key), format!("{request_key}-parquet-metadata-v15"));
     assert_eq!(
         parquet_optimized_metadata_cache_key(request_key),
-        format!("{request_key}-parquet-optimized-metadata-v12")
+        format!("{request_key}-parquet-optimized-metadata-v13")
     );
     assert_eq!(
         data_model_cache_key(request_key, DataModelEntities::All),
-        format!("{request_key}-datamodel-v21")
+        format!("{request_key}-datamodel-v22")
     );
     assert_eq!(
         parquet_geometry_key(request_key, ParquetLayout::Flat),
-        format!("{request_key}-parquet-v22")
+        format!("{request_key}-parquet-v24")
     );
 }
 

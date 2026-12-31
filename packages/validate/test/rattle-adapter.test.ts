@@ -324,6 +324,20 @@ live('verified engine on IFC2X3', () => {
   }, 60_000);
 });
 
+// The programs of ifc-rattle v0.1.0 and v0.2.0 accept these numbers. When a later release refuses them, this expectation changes to a finding.
+describe.skipIf(!installed.binaries['ifc-certify'])('malformed numbers with the real programs', () => {
+  const file = (value: string) => Buffer.from(readFileSync(path('../../../apps/certify-web/public/samples/clean-ifc4.ifc'), 'latin1').replace(/ENDSEC;\s*END-ISO/, `#9001=IFCCARTESIANPOINT((${value},0.,0.));\n$&`), 'latin1');
+  it.each([['5E-05', 'no decimal point'], ['5e-05', 'no decimal point'], ['.5', 'no digit before the decimal point'], ['1.e2', 'a lower-case e']])('keep a file with %s from passing', async (value, fault) => {
+    const source = file(value), start = source.indexOf(`((${value},`) + 2;
+    const report = await validateWithRattle(source);
+    expect(report).toMatchObject({ valid: false, findings: [] });
+    expect(report.notEvaluated).toEqual([{ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: `1 malformed number, the first in #9001 at bytes ${start} to ${start + value.length}: ${value} has ${fault.startsWith('no decimal') ? 'an exponent but no decimal point' : fault}` }]);
+  }, 60_000);
+  it.each(['5.E-05', '-0.5', '+1.', '1.E400'])('let a file with %s pass', async value => {
+    expect(await validateWithRattle(file(value))).toMatchObject({ valid: true, findings: [], notEvaluated: [] });
+  }, 60_000);
+});
+
 describe('locating the verified programs', () => {
   const linux = { platform: 'linux', arch: 'x64', env: {} };
 

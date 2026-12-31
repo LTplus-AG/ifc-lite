@@ -64,8 +64,10 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
       const pin = entities.add({
         position: position(location),
         label: { text: location.name, font: 'bold 15px sans-serif', showBackground: true,
+          heightReference: C.HeightReference.CLAMP_TO_GROUND,
           pixelOffset: new C.Cartesian2(0, -23), distanceDisplayCondition: new C.DistanceDisplayCondition(5000, 24_000_000) },
         point: { color: C.Color.CYAN, pixelSize: 10, outlineWidth: 2, outlineColor: C.Color.BLACK,
+          heightReference: C.HeightReference.CLAMP_TO_GROUND,
           distanceDisplayCondition: new C.DistanceDisplayCondition(5000, 24_000_000) },
       });
       pins.set(pin.id, location);

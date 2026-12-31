@@ -108,6 +108,32 @@ describe('OpenFreeMap streetscape', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it('skips a malformed street map feature missing geometry while keeping valid shapes', async () => {
+    const pbf = new PbfWriter();
+    pbf.writeMessage(3, (_n, layer) => {
+      layer.writeStringField(1, 'transportation');
+      layer.writeStringField(3, 'class');
+      // Feature 0: type 2 (LineString) missing field 4 (geometry) -> loadGeometry() throws.
+      layer.writeMessage(2, (_f, feature) => {
+        feature.writeVarintField(1, 1);
+        feature.writePackedVarint(2, [0, 0]);
+        feature.writeVarintField(3, 2);
+      }, null);
+      // Feature 1: valid LineString.
+      layer.writeMessage(2, (_f, feature) => {
+        feature.writeVarintField(1, 2);
+        feature.writePackedVarint(2, [0, 0]);
+        feature.writeVarintField(3, 2);
+        feature.writePackedVarint(4, [9, 0, 0, 10, zig(2048), 0]);
+      }, null);
+      layer.writeMessage(4, (_v, value) => value.writeStringField(1, 'primary'), null);
+      layer.writeVarintField(5, 4096);
+      layer.writeVarintField(15, 2);
+    }, null);
+    const shapes = await siteContext.readStreetMapTile(8192, 8191, { fetch: mockSource(Uint8Array.from(pbf.finish())) });
+    expect(shapes).toEqual([{ layer: 'transportation', class: 'primary', area: false, tunnel: false, parts: [[[0, 0], [0.5, 0]]] }]);
+  });
+
   it('decodes line and polygon classes with explicit unknown heights and grade', async () => {
     const fetch = mockSource();
     const { crs, verticalCrs, source, features, coverage } = await readOsmStreetscape({ bounds: [...bounds], fetch });

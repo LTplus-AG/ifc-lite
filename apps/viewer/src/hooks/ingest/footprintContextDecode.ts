@@ -46,6 +46,7 @@ export interface FootprintDecodeDeps {
   signal?: AbortSignal;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   decodeTile?: DecodeTile;
+  elevationEndpoint?: string;
   readPublicFootprints?: (bounds: [number, number, number, number], signal?: AbortSignal) => Promise<OvertureFootprints>;
   readTerrainGround?: (bounds: [number, number, number, number], targetCrs: string, signal?: AbortSignal) => Promise<(x: number, y: number) => number | null>;
   extrude?: FootprintMassingOptions['extrude'];
@@ -179,6 +180,40 @@ async function resolvePublicGroundSampler(
   }
 }
 
+async function resolveConfiguredGroundSampler(
+  bounds: [number, number, number, number],
+  targetCrs: string,
+  engine: CrsEngine,
+  elevationEndpoint: string,
+  deps: FootprintDecodeDeps,
+): Promise<{ sampler?: (x: number, y: number) => number | null; warning?: string; source?: string }> {
+  const padded = withMargin(bounds);
+  const spanDeg = Math.max(Math.abs(padded[2] - padded[0]), Math.abs(padded[3] - padded[1]));
+  const isPlanetary = elevationEndpoint === 'planetary-computer';
+  try {
+    const mosaic = await readElevationMosaic({
+      bounds: padded,
+      imageIndex: spanDeg <= 0.04 ? 0 : 3,
+      haloPixels: 1,
+      ...(deps.signal ? { signal: deps.signal } : {}),
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      ...(isPlanetary
+        ? { catalog: 'planetary-computer' as const, budget: COPERNICUS_DIRECT_BUDGET, timeoutMs: 30_000 }
+        : { catalog: 'service' as const, transport: { kind: 'service' as const, endpoint: elevationEndpoint } }),
+    });
+    if (!mosaic.grids.length) {
+      const gapMsg = mosaic.gaps[0]?.message ?? 'no elevation coverage';
+      return { warning: `Context terrain ground unavailable (${gapMsg}).` };
+    }
+    const sampler = await createElevationGridSampler(mosaic.grids, targetCrs, engine);
+    return { sampler, source: isPlanetary ? 'planetary-computer-ground' : 'configured-elevation-service' };
+  } catch (error) {
+    if (deps.signal?.aborted) throw deps.signal.reason ?? error;
+    const reason = error instanceof Error ? error.message : String(error);
+    return { warning: `Context terrain ground unavailable (${reason}).` };
+  }
+}
+
 /** Footprints -> the shared snapshot decoder, from the operator service when the build names one. */
 export async function decodeFootprintContext(
   bounds: [number, number, number, number],
@@ -221,10 +256,16 @@ export async function decodeFootprintContext(
   let sampleGround: ((x: number, y: number) => number | null) | undefined;
   let groundUnavailableReason: string | undefined;
   let groundSource: string | undefined;
+  const configuredElevation = (deps.elevationEndpoint !== undefined ? deps.elevationEndpoint : import.meta.env?.VITE_ELEVATION_SERVICE_URL)?.trim() || undefined;
   if (massingMode !== 'planar' && hasFootprints) {
     if (groundGrid) {
       sampleGround = groundSamplerFromGrid(groundGrid);
       groundSource = 'loaded-terrain-grid';
+    } else if (configuredElevation) {
+      const resolved = await resolveConfiguredGroundSampler(bounds, targetCrs, engine, configuredElevation, deps);
+      sampleGround = resolved.sampler;
+      groundUnavailableReason = resolved.warning;
+      groundSource = resolved.source;
     } else if (!configuredEndpoint) {
       const resolved = await resolvePublicGroundSampler(bounds, targetCrs, engine, deps);
       sampleGround = resolved.sampler;

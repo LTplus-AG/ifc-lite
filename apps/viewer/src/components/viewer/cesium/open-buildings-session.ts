@@ -4,12 +4,13 @@
 
 import type { RefObject } from 'react';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
+import type { OpenBuildingsResult } from './open-buildings';
 
 /** Moves shorter than this keep the buildings that are loaded, so that dragging a model does not reload them. */
 const DEGREES_KEPT = 0.002;
 
 export type OpenBuildingsPlace = { latitude: number; longitude: number };
-export type OpenBuildingsLoader = (C: typeof import('cesium'), place: OpenBuildingsPlace, signal: AbortSignal) => Promise<import('cesium').Primitive | null>;
+export type OpenBuildingsLoader = (C: typeof import('cesium'), place: OpenBuildingsPlace, signal: AbortSignal) => Promise<OpenBuildingsResult | null>;
 
 /** Loads Overture buildings around the model for one open-globe Cesium viewer without extra React effects. */
 export class OpenBuildingsSession {
@@ -50,18 +51,24 @@ export class OpenBuildingsSession {
     this.abort = abort;
     void (async () => {
       const mod = await import('./open-buildings');
-      const buildings = await (this.load ?? mod.loadOpenBuildings)(this.Cesium, nextPlace, abort.signal);
-      if (abort.signal.aborted || !this.lifetime.isLive(viewer)) { buildings?.destroy(); return; }
-      if (!buildings) { this.onIncomplete(); return; }
-      const shown = viewer.scene.primitives.add(buildings);
+      const loaded = await (this.load ?? mod.loadOpenBuildings)(this.Cesium, nextPlace, abort.signal);
+      if (abort.signal.aborted || !this.lifetime.isLive(viewer)) { loaded?.primitive.destroy(); return; }
+      if (!loaded) {
+        if (this.abort === abort) this.place = null;
+        this.onIncomplete();
+        return;
+      }
+      const shown = viewer.scene.primitives.add(loaded.primitive);
       this.shown = shown;
       this.tilesetRef.current = shown;
       viewer.creditDisplay.addStaticCredit(this.credit = mod.openBuildingsCredit(this.Cesium));
       viewer.scene.requestRender();
-      this.onClearWarning?.();
+      if (loaded.complete) this.onClearWarning?.();
+      else this.onIncomplete();
       this.onLoaded();
     })().catch((error: unknown) => {
       if (abort.signal.aborted) return;
+      if (this.abort === abort) this.place = null;
       console.warn('[globe] buildings unavailable:', error);
       this.onIncomplete();
     });

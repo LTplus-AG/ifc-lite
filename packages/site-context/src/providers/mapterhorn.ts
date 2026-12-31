@@ -190,17 +190,18 @@ async function fetchTile(zoom: number, x: number, y: number, { signal, usage, bu
   return pixels;
 }
 
-/** Height in metres above sea level (EGM2008) of the pixel at `column`, `row`. */
-const heightOf = (pixels: Uint8ClampedArray, column: number, row: number) => {
+/** Height in metres above sea level (EGM2008) of the pixel at `column`, `row`, or null for nodata. */
+const heightOf = (pixels: Uint8ClampedArray, column: number, row: number): number | null => {
   const at = (row * TILE_PIXELS + column) * 4;
-  return pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES;
+  const height = pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES;
+  return pixels[at + 3] !== 0 && height > LOWEST_LAND && height < HIGHEST_LAND ? height : null;
 };
 
 export interface TerrainTile {
   /** Pixels along each side; pixel centres carry the heights. */
   size: number;
-  /** Metres above sea level at a pixel of this tile. */
-  heightAt(column: number, row: number): number;
+  /** Metres above sea level at a pixel of this tile, or null when the pixel has no valid elevation. */
+  heightAt(column: number, row: number): number | null;
 }
 
 /**

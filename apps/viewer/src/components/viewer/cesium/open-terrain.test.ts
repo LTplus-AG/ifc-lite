@@ -71,6 +71,17 @@ test('mixed-coverage corner above global zoom stays seam-free when southern neig
   assert.ok(Math.abs(west[64 * 65 + 64] - (102 + seaLevel(32768, 32768, 16))) < 1e-3);
 });
 
+test('nodata pixels inside a tile are omitted from interpolation instead of pulling terrain below sea level', async () => {
+  const coastal: TerrainTile = { size: 512, heightAt: (col) => (col < 100 ? null : 400) };
+  const { heights } = openTerrain(async () => coastal);
+  // Level 3 tile x=1 spans source pixels 64..128: left edge (63..64) is all nodata, col 36 crosses 99..100, right edge (127..128) is land.
+  const tile = await heights(1, 0, 3);
+  assert.ok(Math.abs(tile[0] - seaLevel(1, 0, 3)) < 1e-3, 'all-nodata corner falls back to sea level');
+  assert.ok(Math.abs(tile[36] - (400 + seaLevel(1 + 36 / 64, 0, 3))) < 1e-3, 'nodata neighbour does not drag coastal pixel down');
+  assert.ok(Math.abs(tile[64] - (400 + seaLevel(2, 0, 3))) < 1e-3, 'valid land keeps its true height');
+  for (let i = 0; i < tile.length; i++) assert.ok(tile[i] > -200, `nodata must never create a trench (got ${tile[i]})`);
+});
+
 test('open sea is flat at sea level, not a hole', async () => {
   const { heights } = openTerrain(async () => null);
   const sea = await heights(100, 100, 15);

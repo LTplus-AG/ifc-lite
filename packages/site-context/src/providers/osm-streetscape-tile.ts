@@ -180,12 +180,16 @@ export function decodeStreetMapTile(bytes: Uint8Array): StreetMapShape[] {
   for (const { layer, refused } of readLayers(bytes, MAP_LAYERS)) {
     for (let i = 0; i < layer.length; i++) {
       if (refused.has(i)) continue;
-      const item = layer.feature(i);
-      if (item.type !== 2 && item.type !== 3 || !(item.extent >= 1 && item.extent <= 65536)) continue;
-      shapes.push({
-        layer: layer.name, class: String(item.properties.class ?? ''), area: item.type === 3, tunnel: item.properties.brunnel === 'tunnel',
-        parts: item.loadGeometry().map(part => part.map(point => [point.x / item.extent, point.y / item.extent])),
-      });
+      try {
+        const item = layer.feature(i);
+        if (item.type !== 2 && item.type !== 3 || !(item.extent >= 1 && item.extent <= 65536)) continue;
+        shapes.push({
+          layer: layer.name, class: String(item.properties.class ?? ''), area: item.type === 3, tunnel: item.properties.brunnel === 'tunnel',
+          parts: item.loadGeometry().map(part => part.map(point => [point.x / item.extent, point.y / item.extent])),
+        });
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+      }
     }
   }
   return shapes;

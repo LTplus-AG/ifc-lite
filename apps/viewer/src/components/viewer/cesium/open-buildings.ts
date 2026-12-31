@@ -58,19 +58,25 @@ export function mergeBuildings(snapshot: ContextSnapshot): { positions: Float64A
   return { positions, normals, indices };
 }
 
+export interface OpenBuildingsResult {
+  primitive: import('cesium').Primitive;
+  complete: boolean;
+}
+
 /** The last place's buildings. They are the globe's largest download, and it is rebuilt on every switch. */
 let kept: { key: string; file: File } | undefined;
 
 /** The Site panel's Overture buildings around a place, as one object for the globe. Null where none are mapped. */
 export async function loadOpenBuildings(C: typeof import('cesium'), place: { latitude: number; longitude: number },
-  signal: AbortSignal, prepare: typeof prepareRegionalContextFile = prepareRegionalContextFile): Promise<import('cesium').Primitive | null> {
+  signal: AbortSignal, prepare: typeof prepareRegionalContextFile = prepareRegionalContextFile): Promise<OpenBuildingsResult | null> {
   const { crs, definition } = utmAt(place.longitude, place.latitude);
   const bounds = geographicBox(requestCell(place.longitude, place.latitude), OPEN_BUILDINGS_RADIUS);
   const key = [crs, ...bounds].join();
   const file = kept?.key === key ? kept.file : await prepare({ provider: 'prepared-footprints', bounds, targetCrs: crs, massing: 'estimated' }, signal);
   const snapshot = await decodeContextSnapshotGlb(new Uint8Array(await file.arrayBuffer()));
   signal.throwIfAborted();
-  kept = { key, file };
+  const complete = snapshot.layers.length > 0 && snapshot.layers.every((layer) => layer.complete);
+  if (complete) kept = { key, file };
   const { positions, normals, indices } = mergeBuildings(snapshot);
   if (!indices.length) return null;
   const { Cartesian3, ComponentDatatype, GeometryAttribute } = C;
@@ -81,7 +87,7 @@ export async function loadOpenBuildings(C: typeof import('cesium'), place: { lat
     }),
     indices, primitiveType: C.PrimitiveType.TRIANGLES, boundingSphere: C.BoundingSphere.fromVertices(Array.from(positions), Cartesian3.ZERO),
   });
-  return new C.Primitive({
+  const primitive = new C.Primitive({
     geometryInstances: new C.GeometryInstance({
       geometry, modelMatrix: C.Matrix4.fromArray(siteToGlobe([snapshot.frame.origin[0], snapshot.frame.origin[1]], definition)),
       attributes: { color: C.ColorGeometryInstanceAttribute.fromColor(C.Color.fromCssColorString('#b3b0a9')) },
@@ -89,6 +95,7 @@ export async function loadOpenBuildings(C: typeof import('cesium'), place: { lat
     appearance: new C.PerInstanceColorAppearance({ translucent: false, closed: false }),
     asynchronous: false, allowPicking: false, shadows: C.ShadowMode.DISABLED,
   });
+  return { primitive, complete };
 }
 
 export function openBuildingsCredit(C: typeof import('cesium')): import('cesium').Credit {

@@ -16,12 +16,16 @@ function pixels(): Uint8ClampedArray {
 const answer = (status: number) => vi.fn(async (_url: string) => new Response(status === 200 ? new Uint8Array(8) : null, { status, headers: { 'content-type': 'image/webp' } }));
 
 describe('one terrain tile', () => {
-  it('gives the height above sea level at each pixel', async () => {
+  it('gives the height above sea level at each pixel and returns null for transparent or out-of-range nodata', async () => {
     expect(siteContext.readTerrainTile, 'no reader for one terrain tile').toBeTypeOf('function');
     const fetch = answer(200);
-    const tile = await siteContext.readTerrainTile(12, 2145, 1434, { fetch, decodeTile: async () => pixels() });
+    const data = pixels();
+    data.set([0, 0, 0, 0], 4); // transparent black nodata at (1, 0)
+    data.set([0, 0, 0, 255], 8); // -32768 m damaged/nodata pixel at (2, 0)
+    const tile = await siteContext.readTerrainTile(12, 2145, 1434, { fetch, decodeTile: async () => data });
     expect(fetch.mock.calls[0][0]).toBe('https://tiles.mapterhorn.com/12/2145/1434.webp');
-    expect([tile?.size, tile?.heightAt(0, 0), tile?.heightAt(511, 511)]).toEqual([512, 408.5, 1000]);
+    expect([tile?.size, tile?.heightAt(0, 0), tile?.heightAt(1, 0), tile?.heightAt(2, 0), tile?.heightAt(511, 511)])
+      .toEqual([512, 408.5, null, null, 1000]);
   });
 
   it('tells a tile that is not published from a service that fails', async () => {

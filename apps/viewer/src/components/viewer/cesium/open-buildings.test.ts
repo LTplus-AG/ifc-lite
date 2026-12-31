@@ -61,17 +61,25 @@ const inFile: ContextSnapshot = {
   }],
 };
 
-test('the same place is downloaded once, however often the globe is rebuilt', async () => {
+test('the same place is downloaded once when complete, and incomplete snapshots are not cached', async () => {
   let downloads = 0;
+  let complete = true;
   const load = (longitude: number) => loadOpenBuildings(Cesium, { latitude: 10, longitude }, new AbortController().signal, async () => {
     downloads++;
-    return new File([(await encodeContextSnapshotGlb(inFile)).slice()], 'context.glb');
+    const fileSnapshot: ContextSnapshot = { ...inFile, layers: inFile.layers.map((layer) => ({ ...layer, complete })) };
+    return new File([(await encodeContextSnapshotGlb(fileSnapshot)).slice()], 'context.glb');
   });
-  assert.ok(await load(20) instanceof Cesium.Primitive);
+  const first = await load(20);
+  assert.ok(first?.primitive instanceof Cesium.Primitive);
+  assert.equal(first?.complete, true);
   await load(20);
-  assert.equal(downloads, 1, 'the same buildings were downloaded again');
+  assert.equal(downloads, 1, 'the same complete buildings were downloaded again');
+  complete = false;
+  const partial = await load(21);
+  assert.ok(partial?.primitive instanceof Cesium.Primitive);
+  assert.equal(partial?.complete, false);
   await load(21);
-  assert.equal(downloads, 2);
+  assert.equal(downloads, 3, 'an incomplete snapshot must not be cached');
 });
 
 test('the request does not carry the exact position', async () => {
@@ -87,7 +95,7 @@ test('the request does not carry the exact position', async () => {
   assert.deepEqual(bounds[0], bounds[1], 'two places in one cell must ask for the same box');
 });
 
-test('OpenBuildingsSession clears an earlier incomplete warning when a new location loads buildings', async () => {
+test('OpenBuildingsSession retries same-origin failures and preserves warnings on partial snapshots', async () => {
   const primitives: unknown[] = [], credits: unknown[] = [];
   const viewer = {
     scene: { primitives: { add: (p: unknown) => { primitives.push(p); return p; }, remove: (p: unknown) => primitives.splice(primitives.indexOf(p), 1) }, requestRender() {} },
@@ -95,17 +103,39 @@ test('OpenBuildingsSession clears an earlier incomplete warning when a new locat
   } as unknown as InstanceType<typeof Cesium.Viewer>;
   const lifetime = new CesiumViewerLifetime(viewer);
   const tilesetRef: { current: { shadows?: unknown } | null } = { current: null };
-  let incomplete = false, loaded = 0;
+  let incomplete = false, loaded = 0, calls = 0;
   const fake = { destroy() {} } as unknown as Cesium.Primitive;
+  const outcomes: Array<() => Promise<{ primitive: Cesium.Primitive; complete: boolean } | null>> = [
+    async () => null,
+    async () => { throw new Error('offline'); },
+    async () => ({ primitive: fake, complete: false }),
+    async () => ({ primitive: fake, complete: true }),
+  ];
   const session = new OpenBuildingsSession(Cesium, lifetime, tilesetRef, () => { loaded++; }, () => { incomplete = true; }, () => { incomplete = false; },
-    async (_C, place) => (place.latitude > 47 ? fake : null));
+    async () => outcomes[calls++]());
   const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); };
-  session.update({ latitude: 46, longitude: 8 });
-  await until(() => incomplete);
-  assert.equal(incomplete, true, 'empty site raises warning');
-  session.update({ latitude: 47.37, longitude: 8.54 });
-  await until(() => loaded === 1);
-  assert.deepEqual([incomplete, loaded, primitives.length, credits.length], [false, 1, 1, 1], 'recovered site clears warning and attaches buildings');
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    // 1. Null result sets warning and clears cached origin so same-origin retry runs.
+    session.update({ latitude: 46, longitude: 8 });
+    await until(() => incomplete && calls === 1);
+    assert.equal(incomplete, true, 'empty site raises warning');
+    // 2. Rejected load also clears cached origin so same-origin retry runs.
+    incomplete = false;
+    session.update({ latitude: 46, longitude: 8 });
+    await until(() => incomplete && calls === 2);
+    assert.equal(incomplete, true, 'failed load raises warning');
+    // 3. Partial snapshot attaches buildings AND preserves the warning.
+    incomplete = false;
+    session.update({ latitude: 46, longitude: 8 });
+    await until(() => loaded === 1);
+    assert.deepEqual([incomplete, loaded, primitives.length, credits.length], [true, 1, 1, 1], 'partial site attaches buildings while keeping warning');
+    // 4. Complete load at a new location clears warning.
+    session.update({ latitude: 47.37, longitude: 8.54 });
+    await until(() => loaded === 2);
+    assert.deepEqual([incomplete, loaded, primitives.length, credits.length], [false, 2, 1, 1], 'complete site clears warning and attaches buildings');
+  } finally { console.warn = warn; }
   session.update(null);
   assert.deepEqual([primitives.length, credits.length, tilesetRef.current], [0, 0, null]);
   lifetime.retire();

@@ -11,7 +11,7 @@
  * It reads the model records, not the fetch, so a site-context GLB dropped on
  * the viewer is attributed exactly like a fetched one, and the imagery's own
  * line appears once it is draped, and the overland flow map's (© FOEN) while
- * that is draped. The roads on the terrain are credited while they are drawn.
+ * that is draped. The roads and trees on the terrain are credited while they are drawn.
  */
 
 import { Fragment, useMemo } from 'react';
@@ -19,7 +19,7 @@ import { useTranslation } from '@/i18n';
 import { officialImageryByCredit } from '@/lib/terrain-imagery/official-imagery';
 import { useViewerStore } from '@/store';
 import { visibleSiteContextModels } from '@/store/slices/siteContextSlice';
-import type { SiteTerrainRoads } from '@/store/slices/siteRoadsSlice';
+import type { SiteTerrainRoads, SiteTerrainTrees } from '@/store/slices/siteRoadsSlice';
 import { HudItem } from '@/components/viewport-ui/hud/HudItem';
 
 /** The distinct attribution texts of the visible context models, in first-seen order. */
@@ -27,6 +27,7 @@ export function siteContextAttributionTexts(
   records: Parameters<typeof visibleSiteContextModels>[0],
   models: Parameters<typeof visibleSiteContextModels>[1],
   roads: SiteTerrainRoads | null = null,
+  trees: SiteTerrainTrees | null = null,
 ): string[] {
   const texts: string[] = [];
   for (const [, info] of visibleSiteContextModels(records, models)) {
@@ -36,6 +37,9 @@ export function siteContextAttributionTexts(
   }
   if (roads?.drawn && models.get(roads.terrainId)?.visible !== false) {
     for (const { text } of roads.attribution) if (!texts.includes(text)) texts.push(text);
+  }
+  if (trees?.counts?.drawn && models.get(trees.terrainId)?.visible) {
+    for (const { text } of trees.attribution) if (!texts.includes(text)) texts.push(text);
   }
   return texts;
 }
@@ -117,9 +121,18 @@ function OfficialImageryCredit({ text }: { text: string }) {
 }
 
 /** A credit line linked to its owner, and to its licence if that has a page. Any other text as it is. */
-function Credit({ text, roadSource }: { text: string; roadSource?: string }) {
-  if (roadSource) return <a className="pointer-events-auto underline" href={roadSource} target="_blank" rel="noreferrer">{text}</a>;
+function Credit({ text, roadSource, tree }: { text: string; roadSource?: string; tree?: SiteTerrainTrees['attribution'][number] }) {
+  // The plan supplies these credits. Preserve the actual source, including the tile host and schema.
+  if (tree) {
+    const url = tree.datasetId === 'openfreemap' ? 'https://openfreemap.org/' : tree.termsUrl;
+    const licenceUrl = tree.licence === CC_BY_4[0] ? CC_BY_4[1] : tree.termsUrl;
+    return <>
+      <a className="pointer-events-auto underline" href={url} target="_blank" rel="noreferrer">{text}</a>
+      {tree.licence && !text.includes(tree.licence) && <> · <a className="pointer-events-auto underline" href={licenceUrl} target="_blank" rel="noreferrer">{tree.licence}</a></>}
+    </>;
+  }
   const owner = OWNERS.find(([start]) => text.startsWith(start));
+  if (roadSource) return <a className="pointer-events-auto underline" href={roadSource} target="_blank" rel="noreferrer">{text}</a>;
   if (owner) return (
     <>
       <a className="pointer-events-auto underline" href={owner[1]} target="_blank" rel="noreferrer">{text}</a>
@@ -134,7 +147,9 @@ export function SiteContextAttribution() {
   const records = useViewerStore((s) => s.siteContextModels);
   const models = useViewerStore((s) => s.models);
   const roads = useViewerStore((s) => (s.siteRoadsVisible ? s.siteTerrainRoads : null));
-  const texts = useMemo(() => siteContextAttributionTexts(records, models, roads), [records, models, roads]);
+  const trees = useViewerStore((s) => (s.siteTreesVisible && s.siteTerrainTrees?.counts?.drawn
+    && s.models.get(s.siteTerrainTrees.terrainId)?.visible ? s.siteTerrainTrees : null));
+  const texts = useMemo(() => siteContextAttributionTexts(records, models, roads, trees), [records, models, roads, trees]);
   if (texts.length === 0) return null;
   // Wraps rather than truncates: attribution is a licence condition, so no source may be cut off
   // behind an ellipsis on a narrow viewport (#10481 review).
@@ -150,7 +165,8 @@ export function SiteContextAttribution() {
         {texts.map((entry, index) => (
           <Fragment key={entry}>
             {index > 0 && ' · '}
-            <Credit text={entry} roadSource={roads?.attribution.find(credit => credit.text === entry)?.termsUrl} />
+            <Credit text={entry} roadSource={roads?.attribution.find(credit => credit.text === entry)?.termsUrl}
+              tree={trees?.attribution.find(credit => credit.text === entry)} />
           </Fragment>
         ))}
       </p>

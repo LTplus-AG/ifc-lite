@@ -551,6 +551,8 @@ const UNREACHABLE: Record<RegionalAreaProvider, Array<Omit<RegionalAreaRequest, 
   ],
   'berlin-lod2': [{ layer: 'buildings', bounds: BERLIN, says: /Berlin LoD2 catalogue unavailable: .*503/ }],
   'berlin-dgm1': [{ layer: 'terrain', bounds: BERLIN, says: /Berlin DGM fallback unavailable: .*503/ }],
+  'montreal-lod2': [{ layer: 'buildings', bounds: [295_620, 5_041_520, 295_645, 5_041_540], says: /Montréal LoD2 archive outremont-01-03 omitted: .*503/ }],
+  'montreal-mnt': [{ layer: 'terrain', bounds: [295_620, 5_041_520, 295_640, 5_041_540], says: /Montréal MNT archive mnt-2015-outremont omitted: .*503/ }],
   'england-cog': [{ layer: 'terrain', bounds: [530_900, 179_900, 531_100, 180_100], says: /503/ }],
   'nyc-3dep': [{ layer: 'terrain', bounds: MIDTOWN, says: /USGS 3DEP/ }],
   'pdok-ahn': [{ layer: 'terrain', bounds: DELFT, says: /The Dutch terrain \(AHN\) was not loaded: PDOK answered with HTTP 503/ }],
@@ -574,11 +576,59 @@ for (const provider of REGIONAL_AREA_PROVIDERS) {
       assert.ok(requested.length > 0);
       assert.equal(outcome.features, 0);
       assert.match(outcome.reason, says);
-      // Berlin buildings start their decoder next to the download; the others never reach it.
-      assert.equal(freed.callCount(), provider === 'berlin-lod2' ? 1 : 0);
+      // Berlin and Montréal buildings start their decoder next to the download; the others never reach it.
+      assert.equal(freed.callCount(), provider === 'berlin-lod2' || provider === 'montreal-lod2' ? 1 : 0);
     });
   }
 }
+
+// ---- Montréal --------------------------------------------------------------
+
+const MONTREAL_LOD2: Bounds = [295_620, 5_041_520, 295_645, 5_041_540];
+const MONTREAL_MNT: Bounds = [295_620, 5_041_520, 295_640, 5_041_540];
+
+test('Montréal Outremont LoD2 buildings keep pitched roof geometry in EPSG:2950 / CGVD28', { skip }, async t => {
+  const archive = recorded('montreal-outremont-lod2.zip');
+  t.mock.method(globalThis, 'fetch', async (_input: string | URL, init?: RequestInit) => {
+    if (init?.method === 'HEAD') return new Response(null, { headers: { 'Content-Length': String(archive.length) } });
+    const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('range') ?? '');
+    if (range) {
+      const start = Number(range[1]);
+      const end = Math.min(Number(range[2]), archive.length - 1);
+      const body = archive.subarray(start, end + 1);
+      return new Response(body, { status: 206, headers: { 'Content-Length': String(body.length), 'Content-Range': `bytes ${start}-${end}/${archive.length}` } });
+    }
+    return new Response(archive, { headers: { 'Content-Length': String(archive.length) } });
+  });
+  const freed = t.mock.method(IfcAPI.prototype, 'free').mock;
+  const snapshot = await decodeRegionalArea({ provider: 'montreal-lod2', layer: 'buildings', bounds: MONTREAL_LOD2 });
+
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:2950', 'EPSG:5713']);
+  const [layer] = snapshot.layers;
+  assert.equal(layer.complete, true);
+  assert.deepEqual(layer.features.map(feature => feature.id), ['1352993']);
+  assert.ok(layer.features[0]?.mesh?.parts?.some(part => part.name === 'roof'));
+  assert.equal(freed.callCount(), 1);
+  await assertEncodes(snapshot);
+});
+
+test('Montréal Outremont 2015 MNT TIN decodes to a CGVD28 terrain mesh and translates missing-sample issues', { skip }, async t => {
+  const tin = recorded('montreal-outremont-mnt.zip');
+  const { freed } = serve(t, () => new Response(tin, { status: 200 }));
+  const snapshot = await decodeRegionalArea({ provider: 'montreal-mnt', layer: 'terrain', bounds: MONTREAL_MNT });
+
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:2950', 'EPSG:5713']);
+  const [layer] = snapshot.layers;
+  assert.equal(layer.complete, true);
+  const [low, high] = range(drawnPoints(layer), 2);
+  assert.ok(low > 85 && high < 102, `${low} to ${high} m CGVD28`);
+  assert.equal(freed.callCount(), 1);
+  await assertEncodes(snapshot);
+
+  const partial = await decodeRegionalArea({ provider: 'montreal-mnt', layer: 'terrain', bounds: [295_620, 5_041_520, 295_660, 5_041_560] });
+  assert.equal(partial.layers[0].complete, false);
+  assertIssuesTranslated(partial.layers[0].issues);
+});
 
 const VIENNA_CITY: Bounds = [1700, 340_700, 1800, 340_800];
 const viennaBlock = {

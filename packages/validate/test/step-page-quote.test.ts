@@ -9,10 +9,10 @@
  * `stepStringLiteralEnd` of `@ifc-lite/encoding` does.
  */
 
-import type { ChildProcess } from 'node:child_process';
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { fileSchemaIdentifier, loadSchema, validateStepText } from '../src/index.js';
 import { compareWithJsValidator, validateWithRattle, type DockerSpawnFn } from '../src/rattle/index.js';
 import { placementFindings } from '../src/rattle/placements.js';
@@ -93,22 +93,17 @@ describe('a header holding a PAGE directive', () => {
 });
 
 describe('the verified adapter on a record holding a PAGE directive', () => {
-  it('names the dangling reference and compares every record', async () => {
+  it.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('names the dangling reference and compares every record', async () => {
     const source = file(MATERIAL + POINTS);
-    const parse = rowsOf(source).map(r => `R ${r.id} ${r.keyword.start} ${r.keyword.end} ${r.record.start} ${r.record.end}\n`).join('');
+    const rows = rowsOf(source).map(r => `R ${r.id} ${r.keyword.start} ${r.keyword.end} ${r.record.start} ${r.record.end}`).join('\n');
+    const binDir = mkdtempSync(join(tmpdir(), 'rattle-stand-in-'));
+    onTestFinished(() => rmSync(binDir, { recursive: true, force: true }));
     // ifc-check answers 3 for a dangling reference, and ifc-certify then refuses the file.
-    const answers: Record<string, [status: number, stdout: string]> = { 'ifc-parse': [0, parse], 'ifc-check': [3, ''], 'ifc-certify': [2, ''] };
-    const spawn: DockerSpawnFn = (_command, args) => {
-      const [status, output] = answers[args.at(-1)?.split('/').at(-1) ?? ''];
-      const child = new EventEmitter() as ChildProcess;
-      const stdin = new PassThrough(), stdout = new PassThrough();
-      Object.assign(child, { stdin, stdout, stderr: new PassThrough() });
-      stdin.resume().on('end', () => {
-        stdout.on('end', () => child.emit('close', status, null)).end(output);
-      });
-      return child;
-    };
-    const comparison = await compareWithJsValidator(source, { dockerImage: 'stand-in', dockerTransport: { spawn } });
+    const answers = { 'ifc-parse': `/bin/cat <<'END'\n${rows}\nEND`, 'ifc-check': 'exit 3', 'ifc-certify': 'exit 2' };
+    for (const [name, answer] of Object.entries(answers)) {
+      writeFileSync(join(binDir, name), `#!/bin/sh\n/bin/cat > /dev/null\n${answer}\n`, { mode: 0o755 });
+    }
+    const comparison = await compareWithJsValidator(source, { binDir });
     expect(comparison.rattle.findings).toMatchObject([
       { rule: 'reference-integrity', instance: 9, message: '#9 refers to #5, which the file does not define' },
     ]);

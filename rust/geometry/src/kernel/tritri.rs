@@ -110,6 +110,7 @@ enum PlaneInterval {
     Chord([ImplicitPoint; 2]),
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn plane_interval(tri: &[[f64; 3]; 3], plane: &[[f64; 3]; 3]) -> PlaneInterval {
     let s = [
         orient3d_explicit(plane[0], plane[1], plane[2], tri[0]),
@@ -299,6 +300,7 @@ pub(crate) fn tri_tri_intersection_with_band(t1: &[[f64; 3]; 3], t2: &[[f64; 3];
     tri_tri_intersection_scoped(t1, t2, Some(band))
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn tri_tri_intersection_scoped(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], paired_band: Option<&NearBand>) -> TriTri {
     use PlaneInterval as PI;
     // Near-coplanar guard (the flush-cap fix): an intended-flush coplanar

@@ -225,6 +225,7 @@ test('SiteContextSection shows regional coverage before placement', async () => 
   const vienna = coverage.querySelector('[data-region="vienna"]')?.textContent ?? '';
   assert.ok(vienna.includes('EPSG:31256 / Wiener Null, City of Vienna (EPSG:8881) / Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778)'), vienna);
   assert.ok(vienna.includes('Terrain · Buildings'), vienna);
+  assert.equal(coverage.querySelector('[data-region="montreal"]'), null, 'degraded Montréal datasets stay unlisted until a transport is configured');
 });
 
 test('SiteContextSection does not call a model that is only streamed, or still loading, not georeferenced', async () => {

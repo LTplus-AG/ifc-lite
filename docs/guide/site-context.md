@@ -269,8 +269,8 @@ as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy 
 
 **Site plan** draws a 2D plan of streets, railways, water,
 bridges, trees and vegetation around the site, with a cross at the project centre. The plan
-is a drawing in the panel. On loaded terrain its roads are also drawn in 3D, as described
-below. Its other layers stay in the plan. In the Netherlands and Helsinki it also draws
+is a drawing in the panel. With terrain loaded, roads and individual tree locations
+also appear in 3D, as described below. The other layers stay in the plan. In the Netherlands and Helsinki it also draws
 building outlines. It is off by default in Switzerland and on elsewhere. The panel lists the services it will ask, with
 their licences, under **Data** before you load. Untick it to ask none of them.
 
@@ -315,6 +315,26 @@ for orientation only. They are excluded from models, exports and measurements.
 In Switzerland, load **Terrain** and **Site plan** for the same project, position
 and radius to see the lines. Heights come from the loaded LN02 terrain (EPSG:5728).
 A terrain file opened separately has no such link to the project.
+
+**Mapped trees on terrain** switches the 3D tree symbols on and off independently
+of the roads. Each symbol starts at a recorded point in the plan's tree layer.
+The viewer uses the same source, coverage and credits as the plan. It makes no
+additional request for trees. Where the plan uses OpenFreeMap, only individual
+tree points qualify. Woods, vegetation areas and tree rows never supply extra
+points. Empty coverage leaves the view empty even where trees may exist.
+
+The viewer projects longitude and latitude into the project's coordinate system
+and places the trunk on the terrain triangle beneath the point. The base follows
+the loaded surface, including any approximate heights. When the source gives no
+ground level, the panel counts the placement as assumed. Points above or below
+ground, over holes, outside the terrain or on conflicting surfaces are omitted.
+The panel reports omissions, partial coverage and drawing limits. It considers
+up to 4,096 records in source order. If the terrain scan reaches its work limit,
+the entire set of tree symbols is withheld.
+
+All symbols are 6 m tall with a 3 m wide crown. These display sizes carry no
+measurements of individual trees. Like the roads, the symbols are for orientation
+only and stay out of measurements, shadows and model exports.
 
 ### Surface runoff
 
@@ -668,11 +688,18 @@ required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
 `fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
+`fetchMontrealLod2`, `fetchMontrealMnt`,
 `fetchViennaBlocks`, `loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
-has the frames and limits of these readers. The catalogue also lists Vienna's LoD2.1 roof
-model and 1 m DGM, which remain degraded until a CORS relay is configured.
+has the frames and limits of these readers. Montréal reads Ville de Montréal's 2020 CityGML 2.0
+LoD2 buildings (Outremont, Ville-Marie and Côte-des-Neiges–Notre-Dame-de-Grâce) and 2015
+bare-earth MNT TIN archives from Données Québec (`donnees.montreal.ca`, CC BY 4.0) in
+NAD83(CSRS) MTM zone 8 (`EPSG:2950`) with CGVD28 heights (`EPSG:5713`); other datums such as
+CGVD2013 (`EPSG:6647`) are refused without conversion and uncovered boroughs report partial
+coverage. Because the portal URLs redirect (HTTP 302) to GCS without CORS headers on `HEAD`,
+both Montréal datasets stay `degraded` (requiring `montreal-download-transport`) until a
+same-origin transport is configured, matching Vienna's LoD2.1 roof model and 1 m DGM.
 
 For hosts that stream a globe tile by tile, `readTerrainTile` reads one 512×512
 Web Mercator Terrarium tile from Mapterhorn (worldwide to `TERRAIN_GLOBAL_ZOOM`, finer up

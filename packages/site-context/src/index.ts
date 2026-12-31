@@ -146,6 +146,10 @@ export { fetchThreeDBagArea, THREE_D_BAG_AREA_INCOMPLETE, validateThreeDBagAreaB
 export { fetchBerlinLod2, berlinLod2Snapshot, type BerlinLod2Result } from './providers/berlin/lod2.js';
 export { fetchBerlinDgm1, type BerlinDgm1Result } from './providers/berlin/dgm.js';
 export type { BerlinAreaOptions } from './providers/berlin/request.js';
+export { fetchMontrealLod2, montrealLod2Snapshot, type MontrealLod2Result } from './providers/montreal/lod2.js';
+export { fetchMontrealMnt, type MontrealMntResult } from './providers/montreal/mnt.js';
+export { MONTREAL_LOD2_DATASET, MONTREAL_MNT_DATASET } from './providers/montreal/catalog.js';
+export type { MontrealAreaOptions } from './providers/montreal/request.js';
 
 export { HELSINKI_CONTEXT_CATALOG } from './providers/helsinki/catalog.js';
 export { loadHelsinkiTerrain, type HelsinkiBounds, type HelsinkiTerrainResult } from './providers/helsinki/terrain.js';

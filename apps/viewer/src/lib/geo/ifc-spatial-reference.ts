@@ -55,6 +55,10 @@ const VERTICAL_DATUM_ALIASES: Record<string, string> = {
   // Not the Austrian heights in everyday use (EPSG:5778), which lie up to half a metre off (0.47 m in Vienna).
   'EVRF2000 AUSTRIA': 'EPSG:9274', 'EVRF2000 AUSTRIA HEIGHT': 'EPSG:9274',
   'N2000': 'EPSG:3900',
+  // Canada: CGVD28 (EPSG:5713, used by Montréal 3D LoD2 and 2015 MNT) and
+  // CGVD2013 (EPSG:6647). Not interchangeable: they differ by ~35–40 cm in Montréal.
+  'CGVD28': 'EPSG:5713', 'CGVD28 HEIGHT': 'EPSG:5713', 'CANADIAN GEODETIC VERTICAL DATUM OF 1928': 'EPSG:5713',
+  'CGVD2013': 'EPSG:6647', 'CGVD2013 HEIGHT': 'EPSG:6647',
   // Switzerland: LN02 (levelling network 1902, what swissALTI3D and the
   // cadastral survey use) and LHN95 (the 1995 orthometric height network).
   // Not interchangeable: they differ by decimetres and more in the Alps.

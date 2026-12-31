@@ -93,10 +93,10 @@ export function buildHelp(version: string): string {
     rekey     <table.csv|json> --lineage F --out F  Carry a table keyed on old element keys across a revision
     validate  <file.ifc> [--express] [--json]     Structural validation checks (--express: IFC EXPRESS schema rules)
               [--express]                         Run @ifc-lite/validate EXPRESS checks (WHERE, UNIQUE, INVERSE, global, header, duplicate IDs; exit 0 valid / 1 invalid / 2 unsupported, not-evaluated or error)
-              [--verified] [--rattle-bin DIR]     Run the formally verified Rattle engine (native Linux x64) and attest the file's SHA-256; same exit codes
-              [--rattle-docker IMAGE]             Run the verified Linux x64 binaries via Docker/WSL2 (macOS/Windows/Linux, --network=none --read-only)
+              [--verified] [--rattle-bin DIR]     Run the formally verified Rattle engine and attest the file's SHA-256. Exit 1: a confirmed error; 2: no confirmed error, but not fully checked (always so for IFC2X3 files without an error); 0: only a fully checked file. Its programs are a separate download for Linux x86-64 with AVX2: https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0
+              [--rattle-docker IMAGE]             Run them from your own Docker image (--network=none --read-only)
               [--rattle-verify-sums FILE]         Verify Rattle binaries and bundles against a pinned SHA256SUMS manifest before executing
-              [--rattle-schema F.exp] [--fallback]  EXPRESS schema for IFC2X3 field checks; use --express checks when the engine is missing
+              [--rattle-schema F.exp] [--fallback]  EXPRESS schema for IFC2X3 field checks; run the --express checks, not verified, when the engine is missing
     verify-receipt  <receipt.json> <file.ifc> [--json]  Check a signed receipt of certify.ifclite.dev against the IFC file (exit 0 genuine / 1 not genuine / 2 no answer)
               [--pubkey FILE|KEY]                 Trust this Ed25519 key or key set instead of fetching the published keys
     bsdd      <class|search|psets|qsets> <arg>     buildingSMART Data Dictionary lookup

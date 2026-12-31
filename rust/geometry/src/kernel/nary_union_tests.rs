@@ -176,7 +176,7 @@ fn issue_3917_retries_share_one_boolean_budget() {
     let boxes = issue_3917_boxes_at_height(-1.0 / 65_536.0);
     let input = [&boxes[1], &boxes[0], &boxes[2]];
     budget::begin();
-    let first = arrange_once(&input, true).0;
+    let first = arrange_once(&input, true);
     assert!(!budget::tripped());
     assert!(!first.is_empty());
     assert!(budget::count() > 0, "the discarded candidate must consume budget");

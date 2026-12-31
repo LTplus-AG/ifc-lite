@@ -399,7 +399,7 @@ describe.skipIf(!installed.binaries['ifc-certify'])('malformed numbers with the 
   }, 60_000);
 });
 
-describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-exp'])('malformed strings with the real programs', () => {
+describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-exp'])('malformed strings and numbers with the real programs', () => {
   const schemas = path('../../codegen/schemas/');
   it.each([
     ['IFC2X3', 'IFC2X3_TC1.exp', ''], ['IFC4', 'IFC4_ADD2_TC1.exp', ',$,$'], ['IFC4X3', 'IFC4X3.exp', ',$,$'],
@@ -416,6 +416,21 @@ describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-e
       }
       expect(await strings('caf\\X2\\00E9\\X0\\', options)).toEqual([]);
     }
+  }, 60_000);
+
+  it.each<[string, string, { expressSchema?: string }]>([
+    ['IFC2X3 with its schema file', '', { expressSchema: join(schemas, 'IFC2X3_TC1.exp') }],
+    ['IFC4 with its schema file', ',$,$', { expressSchema: join(schemas, 'IFC4_ADD2_TC1.exp') }],
+    ['IFC4X3 with its schema file', ',$,$', { expressSchema: join(schemas, 'IFC4X3.exp') }],
+    ['IFC4X3', ',$,$', {}],
+  ])('are named beside another finding, and a malformed number stays open, in %s', async (name, rest, options) => {
+    const check = (records: string) => validateWithRattle(Buffer.from(`ISO-10303-21;HEADER;FILE_SCHEMA(('${name.split(' ')[0]}'));ENDSEC;DATA;${records}ENDSEC;END-ISO-10303-21;`), options);
+    const text = await check(`#1=IFCMATERIAL($${rest});#2=IFCMATERIAL('a\\b'${rest});`);
+    expect(brief(text).sort()).toEqual(['not-optional #1 IfcMaterial.Name', 'string-syntax #2']);
+    expect(text.valid).toBe(false);
+    const number = await check('#1=IFCCARTESIANPOINT((5e-05,0.,0.));');
+    expect(number).toMatchObject({ valid: false, findings: [] });
+    expect(number.notEvaluated).toContainEqual(expect.objectContaining({ label: 'STEP numbers', reason: expect.stringMatching(/^1 malformed number, the first in #1 .*5e-05/) }));
   }, 60_000);
 
   it('are named beside another finding of ifc-certify', async () => {

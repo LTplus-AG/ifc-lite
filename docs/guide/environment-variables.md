@@ -18,6 +18,7 @@ This page lists the environment variables that IFClite code reads and that no fe
 | `VITE_BCF_APP_<PRESET>_REDIRECT_URI` | `<viewer origin>/oauth/bcf/callback` | Only when the vendor registered a different redirect URI. |
 | `VITE_SOURCEMAP` | off | `1` makes `vite build` emit production source maps. On Vercel the build script decides this itself and ignores an inherited value (see below). |
 | `VITE_BUNDLE_ANALYSIS` | off | `1` makes `vite build` write `bundle-analysis.json` (chunk and module sizes) into the output. |
+| `VITE_ARCGIS_API_KEY` | none | API key of an ArcGIS Location Platform account with the basemaps privilege. With it, the 3D World shows sharp satellite images close up where there are no open ones, instead of the street map. Read [Satellite images from Esri](#satellite-images-from-esri) before you set it. |
 
 The two capability lists apply only to free models; models used with your own API key have fixed capabilities. Outside the browser (in Node, for tests), the model list also falls back to the unprefixed `LLM_FREE_MODELS`, `LLM_IMAGE_MODELS` and `LLM_FILE_ATTACHMENT_MODELS`.
 
@@ -37,6 +38,29 @@ The two capability lists apply only to free models; models used with your own AP
 | `VERCEL_SOURCEMAPS` | none | `1` forces source maps on, `0` forces them off, whatever the keys and RAM. |
 | `VERCEL_NODE_MAX_OLD_SPACE_MB` | `5120`, less on a builder under 7 GB | Node heap cap for the bundle step. A larger `--max-old-space-size` already in `NODE_OPTIONS` is replaced. |
 | `TURBO_TOKEN`, `TURBO_TEAM` | none | With both set, the build uses the Turborepo remote cache. |
+
+### Satellite images from Esri
+
+Before you set `VITE_ARCGIS_API_KEY`:
+
+1. **Limit the key.** Visitors can read it in the page. Give it only the basemaps privilege
+   (`premium:user:basemaps`) and allow it only for your site's address.
+2. **Leave pay-as-you-go off.** It is off for new accounts. Then the service stops at the free
+   limit and costs nothing, and the viewer shows the street map with a notice.
+
+Esri counts the images the viewer loads: the first 2,000,000 a month are free, for the whole
+account. A visitor who turns around a building, zooms out and moves about uses roughly 650 to
+800 of them, so this covers about 2,500 to 3,000 such visits. Long visits use up to three times
+as many. Images that the browser still has are not counted. The viewer does not use Esri's
+sessions, of which 1,000 a month are free.
+
+!!! warning "Before anyone turns pay-as-you-go on"
+    Change the viewer back to billing by session first. Above the free limits, a visit costs
+    about 25 times as much by image as by session, at Esri's
+    [prices](https://location.arcgis.com/pricing/) of December 2026. No setting does this; it
+    needs a change of `satellite-images.ts`.
+
+Without a key nothing changes: visitors see the street map close up, and Esri is never asked.
 
 ## Viewer deployment functions
 

@@ -67,6 +67,9 @@ export const pack04En = {
   'cesiumGeo.basemap.privacyNote': 'Tiles are requested straight from this server, so it sees where you pan and zoom.',
   'cesiumGeo.basemap.checkingButton': 'Checking…',
   'cesiumGeo.basemap.saveButton': 'Save basemap',
+  "cesiumGeo.satellite.limit": "The limit for satellite images is reached. The street map is shown instead.",
+  "cesiumGeo.satellite.refused": "Esri refuses satellite images. This site's limit may be reached. The street map is shown instead.",
+  "cesiumGeo.satellite.unavailable": "Satellite images are not available at the moment. The street map is shown instead.",
   'cesiumGeo.basemap.okStatus': 'Saved. This server allows browser access.',
   // CustomTilesetEditor
   'cesiumGeo.tileset.urlLabel': '3D Tiles URL',

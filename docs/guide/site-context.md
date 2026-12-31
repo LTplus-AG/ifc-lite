@@ -293,7 +293,10 @@ without an account:
 
 - terrain from Mapterhorn, finer where a country publishes an open elevation model
 - satellite images from afar. Close up, sharp aerial images where they are published
-  (Switzerland today), and a street map everywhere else
+  (Switzerland today), and a street map everywhere else. A site with an
+  [ArcGIS key](environment-variables.md#viewer-build-vite_) shows satellite images from Esri
+  instead of the street map. When Esri does not answer or the site's monthly limit is reached, the
+  street map comes back with a notice
 - buildings from Overture Maps within about 500 m of the model. Many have an estimated
   height. Farther away the street map shows building outlines only
 

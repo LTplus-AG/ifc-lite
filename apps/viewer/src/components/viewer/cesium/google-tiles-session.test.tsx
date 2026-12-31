@@ -18,6 +18,7 @@ import { LocationMap } from '../properties/location-map-gate';
 import { PlacementGlobe } from '../properties/PlacementGlobe';
 import { MapDisplayPanel } from '../site-workspace/MapDisplayPanel';
 import { WorldContextToggle } from '../site-context/WorldContextToggle';
+import { googleBlocksImages } from '@/lib/geo/google-image-export';
 import { forgetGoogleRoot } from './google-tiles';
 import { startGoogleTiles } from './google-tiles-session';
 
@@ -152,6 +153,127 @@ test('where Google has no 3D data the open globe takes over', async () => {
   const tiles = await shown(tileset({ boundingSphere: new BoundingSphere(place, 20_000), children: [], content: {} }));
   await waitFor(() => { act(() => tiles.allTilesLoaded.raiseEvent()); return source() === 'osm-buildings'; }, 'the coarse ground is recognised');
   await openGlobeWith(/no 3D data/i);
+});
+
+test('flat satellite tiles over a non-3D city bring back the open globe, screenshots, and location map', async () => {
+  google(200);
+  open();
+  const place = Cartesian3.fromDegrees(7.4386, 46.9511, 400);
+  const tile = (radius: number, trianglesLength: number, children: object[] = []) => ({
+    boundingSphere: new BoundingSphere(place, radius),
+    children,
+    content: { ready: true, trianglesLength },
+  });
+  // Recorded Ulaanbaatar flat-terrain tile stack (d=15..25)
+  const leaf = tile(31.9, 71);
+  const stack = tile(8182.5, 204, [
+    tile(4091.0, 129, [
+      tile(2044.4, 91, [
+        tile(1022.1, 101, [
+          tile(510.9, 104, [
+            tile(255.5, 100, [
+              tile(127.7, 79, [
+                tile(63.9, 73, [leaf]),
+              ]),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]),
+  ]);
+  const root = { boundingSphere: new BoundingSphere(new Cartesian3(), 1.33e7), children: [stack], content: { ready: true, trianglesLength: 0 } };
+  const tiles = await shown(tileset(root));
+  const googleViewer = stubViewers.at(-1)!;
+  const mapWhileGoogle = render(<LocationMap mapConversion={conversion} projectedCRS={crs} />);
+  const placeWhileGoogle = render(<PlacementGlobe modelId="m" crs={crs} conversion={conversion} lengthUnitScale={1} onApply={() => {}} />);
+  assert.equal(googleBlocksImages(), true);
+  assert.throws(() => googleViewer.canvas.toDataURL(), /Google Maps/);
+  assert.match(mapWhileGoogle.textContent ?? '', /hidden while Google Maps/i);
+  assert.equal(placeWhileGoogle.textContent, '');
+
+  act(() => {
+    tiles.tileLoad.raiseEvent(stack);
+    tiles.tileLoad.raiseEvent(leaf);
+    tiles.allTilesLoaded.raiseEvent();
+  });
+  await openGlobeWith(/no 3D data/i);
+  assert.equal(googleBlocksImages(), false);
+  const rebuiltViewer = stubViewers.at(-1)!;
+  assert.notEqual(rebuiltViewer, googleViewer);
+  assert.doesNotThrow(() => rebuiltViewer.canvas.toDataURL());
+  const mapAfter = render(<LocationMap mapConversion={conversion} projectedCRS={crs} />);
+  assert.doesNotMatch(mapAfter.textContent ?? '', /hidden while Google Maps/i);
+});
+
+test('a flat spot in a 3D city stays on Google even after coarse ancestor tiles leave the tree', async () => {
+  google(200);
+  open();
+  const place = Cartesian3.fromDegrees(7.4386, 46.9511, 400);
+  const waterLeaf = { boundingSphere: new BoundingSphere(place, 32.2), children: [], content: { ready: true, trianglesLength: 62 } };
+  const root = { boundingSphere: new BoundingSphere(new Cartesian3(), 1.33e7), children: [waterLeaf], content: { ready: true, trianglesLength: 0 } };
+  const tiles = await shown(tileset(root));
+  const richAncestor = { boundingSphere: new BoundingSphere(place, 8246.0), children: [], content: { ready: true, trianglesLength: 1394 } };
+
+  act(() => {
+    tiles.tileLoad.raiseEvent(richAncestor);
+    tiles.allTilesLoaded.raiseEvent();
+  });
+  await new Promise((done) => setTimeout(done, 50));
+  assert.deepEqual([source(), notices()], ['google-photorealistic', []]);
+});
+
+test('coarse land tiles wait without a notice and switch once finer flat tiles load on zoom-in', async () => {
+  google(200);
+  open();
+  const place = Cartesian3.fromDegrees(7.4386, 46.9511, 400);
+  const unrequestedChild = {
+    boundingSphere: new BoundingSphere(place, 255.5),
+    children: [] as object[],
+    content: undefined as object | undefined,
+    contentReady: false,
+    contentUnloaded: true,
+    contentFailed: false,
+    contentExpired: false,
+  };
+  const coarseNode = {
+    boundingSphere: new BoundingSphere(place, 510.9),
+    children: [unrequestedChild],
+    content: { ready: true, trianglesLength: 104 },
+    contentReady: true,
+    contentUnloaded: false,
+    contentFailed: false,
+    contentExpired: false,
+  };
+  const root = { boundingSphere: new BoundingSphere(new Cartesian3(), 1.33e7), children: [coarseNode], content: { ready: true, trianglesLength: 0 } };
+  const tiles = await shown(tileset(root));
+  const googleViewer = stubViewers.at(-1)!;
+
+  act(() => {
+    tiles.tileLoad.raiseEvent(coarseNode);
+    tiles.allTilesLoaded.raiseEvent();
+  });
+  await new Promise((done) => setTimeout(done, 50));
+  assert.deepEqual([source(), notices()], ['google-photorealistic', []]);
+
+  const fineNode = {
+    boundingSphere: new BoundingSphere(place, 127.7),
+    children: [],
+    content: { ready: true, trianglesLength: 79 },
+    contentReady: true,
+    contentUnloaded: false,
+    contentFailed: false,
+    contentExpired: false,
+  };
+  coarseNode.children = [fineNode];
+  act(() => {
+    tiles.tileLoad.raiseEvent(fineNode);
+    tiles.allTilesLoaded.raiseEvent();
+  });
+  await openGlobeWith(/no 3D data/i);
+  assert.equal(googleBlocksImages(), false);
+  assert.notEqual(stubViewers.at(-1)!, googleViewer);
+  assert.doesNotThrow(() => stubViewers.at(-1)!.canvas.toDataURL());
+  assert.doesNotMatch(render(<LocationMap mapConversion={conversion} projectedCRS={crs} />).textContent ?? '', /hidden while Google Maps/i);
 });
 
 test('while Google is shown nothing else is loaded, its logo stands on the globe and other maps are hidden', async () => {

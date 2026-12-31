@@ -48,6 +48,7 @@
 
 mod area;
 mod closure;
+mod connected;
 mod hairline;
 mod ledger;
 mod shape;
@@ -70,6 +71,7 @@ pub use closure::{closed_or_hairline, EdgeMultiplicityDefects};
 #[cfg_attr(not(any(test, feature = "csg_manifold_gate", feature = "test-support")), allow(unused_imports))]
 pub use closure::edge_multiplicity_defects;
 pub(crate) use area::surface_area;
+pub(crate) use connected::edge_connected;
 pub(crate) use hairline::MAX_UNMATCHED;
 pub(crate) use ledger::{bits_zero_folded, NumberedEdgeLedger};
 pub use ledger::{Degenerate, EdgeLedger, Key3, VertexKey};

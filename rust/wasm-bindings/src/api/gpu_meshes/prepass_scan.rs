@@ -8,7 +8,7 @@ use super::{
 };
 use crate::api::IfcAPI;
 use ifc_lite_core::{ColumnarEntityIndex, EntityDecoder, EntityScanner};
-use ifc_lite_processing::stream_meta::{resolve_stream_meta, MetaMode};
+use ifc_lite_processing::stream_meta::{resolve_project_meta, MetaMode};
 use js_sys::Function;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -33,26 +33,17 @@ fn emit_meta(
     decoder: &mut EntityDecoder<'_>,
     mode: MetaMode,
 ) -> Result<ifc_lite_core::UnitScales, JsValue> {
-    let meta_res = resolve_stream_meta(
+    let resolved = resolve_project_meta(
         mode,
         content,
-        discovery.project_id,
+        &discovery.project_ids,
         discovery.site_position,
         decoder,
     );
-    let site_origin = ifc_lite_processing::stream_meta::resolve_site_origin(
-        &meta_res,
-        discovery.site_position,
-        decoder,
-    );
+    let meta_res = resolved.meta;
     api.collect_pipeline_refusals(decoder);
-    super::prepass_events::emit_meta(on_event, &meta_res, site_origin)?;
-    Ok(ifc_lite_core::UnitScales {
-        length_unit_scale: meta_res.length_unit_scale,
-        plane_angle_to_radians: meta_res.plane_angle_to_radians,
-        project_id: discovery.project_id,
-        length_unit_refused: meta_res.length_unit_refused,
-    })
+    super::prepass_events::emit_meta(on_event, &meta_res, resolved.site_origin)?;
+    Ok(meta_res.unit_scales(discovery.project_id))
 }
 
 pub(super) fn scan(
@@ -130,7 +121,8 @@ pub(super) fn scan_serial<'a>(
             end,
             disabled_types,
         );
-        // Emit at the same 50th accepted job, even with a late IFCPROJECT.
+        // Emit at the same 50th accepted job, even with a late IFCPROJECT, but
+        // not once a second one is known.
         // This temporary decoder must drop before the next index insertion.
         if let Some(scanned_through) = discovery.early_meta_end(plane_angle.is_some()) {
             let mut decoder = index.decoder(content);
@@ -143,8 +135,11 @@ pub(super) fn scan_serial<'a>(
     }
     discovery.prepass_spans = shared.prepass_spans;
     let first_scales = match plane_angle {
-        Some(scales) => scales,
-        None => on_meta(
+        Some(scales) if discovery.project_ids.len() <= 1 => scales,
+        // No meta yet, or a second IFCPROJECT came after the early one, which
+        // then judged that project's elements in the first one's units. A second
+        // meta corrects it (#14634); no job has been sent.
+        _ => on_meta(
             &discovery,
             &mut index.decoder(content),
             MetaMode::SmallFileSingle,

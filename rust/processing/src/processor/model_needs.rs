@@ -9,11 +9,11 @@
 //! skipping the phase is bit-identical to running it.
 
 use super::job::EntityJob;
-use super::unit_routers::UnitRouters;
 use super::{OpeningFilterMode, ProcessingRequest};
 use crate::prepass::{PrepassSpans, PrepassStages};
+use crate::unit_routers::UnitRouters;
 use ifc_lite_core::{EntityDecoder, IfcType, RtcVerdict};
-use ifc_lite_geometry::{GeometryRouter, MaterialLayerIndex};
+use ifc_lite_geometry::MaterialLayerIndex;
 use std::sync::Arc;
 
 /// Scan-derived feature gates for one native processing pass.
@@ -172,16 +172,7 @@ impl RtcGeometrySpans {
                 &mut snapshot
             }
         };
-        let sampled =
-            GeometryRouter::detect_rtc_offset_by_project(spans, decoder, &mut |id, decoder| {
-                routers.of(id, decoder)
-            });
-        // The bounds fallback reads raw points, which name no project: it can
-        // only answer when one scale holds for all of them.
-        sampled.or_else(|| {
-            let scale = routers.units().shared_length_scale()?;
-            ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale)
-        })
+        routers.detect_rtc_offset(content, spans, decoder)
     }
 }
 

@@ -26,8 +26,8 @@ export class MontrealDatumError extends Error {
   }
 }
 
-/** Matches single- or double-quoted `srsName` attributes in XML. */
-export const SRS_NAME_ATTR = /\bsrsName\s*=\s*(["'])(.*?)\1/g;
+/** Matches single- or double-quoted `srsName` attributes in XML, including multiline values. */
+export const SRS_NAME_ATTR = /\bsrsName\s*=\s*(["'])([\s\S]*?)\1/g;
 
 /**
  * Verify a declared XML `srsName` when present. Montréal RhinoCity exports often omit `srsName`,
@@ -43,8 +43,13 @@ export function verifyMontrealSrsName(srsName: string | undefined, label: string
   if (forbidden.test(upper)) {
     throw new MontrealDatumError(`${label} vertical or horizontal datum mismatch: declared "${trimmed}", expected ${MONTREAL_CRS} / ${MONTREAL_VERTICAL_CRS} (CGVD28).`);
   }
-  const exactHorizontal = /^(?:EPSG[:\s]*2950|URN:OGC:DEF:CRS:EPSG:[^:]*:2950|HTTPS?:\/\/WWW\.OPENGIS\.NET\/DEF\/CRS\/EPSG\/[^/]+\/2950)$/i;
-  const exactCompound = /(?:EPSG[:\s]*2950|MTM[\s_-]*8|2950).*(?:EPSG[:\s]*5713|CGVD28|5713)/i;
+  const H_2950 = '(?:EPSG[:\\s]*2950|URN:OGC:DEF:CRS:EPSG:[^:,\\s+]*:2950|HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/,\\s+]+\\/2950|NAD83\\(CSRS\\)\\s*\\/\\s*MTM\\s*zone\\s*8|MTM[\\s_-]*8)';
+  const V_5713 = '(?:(?:EPSG[:\\s]*)?5713|URN:OGC:DEF:CRS:EPSG:[^:,\\s+]*:5713|HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/,\\s+]+\\/5713|CGVD28)';
+  const exactHorizontal = new RegExp(`^${H_2950}$`, 'i');
+  const exactCompound = new RegExp(
+    `^(?:${H_2950}\\s*(?:\\+|,|\\/|\\s)\\s*${V_5713}|URN:OGC:DEF:CRS,CRS:EPSG:[^:,\\s]*:2950,CRS:EPSG:[^:,\\s]*:5713|HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS-COMPOUND\\?1=HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/&\\s]+\\/2950&2=HTTPS?:\\/\\/WWW\\.OPENGIS\\.NET\\/DEF\\/CRS\\/EPSG\\/[^/&\\s]+\\/5713)$`,
+    'i',
+  );
   if (!exactHorizontal.test(trimmed) && !exactCompound.test(trimmed)) {
     throw new MontrealDatumError(`${label} CRS mismatch: declared "${trimmed}", expected ${MONTREAL_CRS} / ${MONTREAL_VERTICAL_CRS} (CGVD28).`);
   }
@@ -83,8 +88,8 @@ async function readBoundedBody(
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > limit) throw new RangeError('Montréal response exceeded byte budget');
       onBytes(value.byteLength);
+      if (total > limit) throw new RangeError('Montréal response exceeded byte budget');
       chunks.push(value);
     }
   } finally {

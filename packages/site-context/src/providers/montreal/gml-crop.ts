@@ -131,6 +131,7 @@ export interface CropMontrealResult {
   omittedBuildings: number;
   reachedEnd: boolean;
   skippedByEnvelope: boolean;
+  envelope: ContextBounds | null;
 }
 
 export function cropMontrealGmlText(
@@ -156,7 +157,7 @@ export function cropMontrealGmlText(
   const canonicalHeader = verifyAndCanonicalizeSrs(rawHeader);
   const envelope = extractHeaderEnvelope(canonicalHeader);
   if (envelope && !intersectsBounds(envelope, bounds)) {
-    return { header: '', closeTag: closeModel, members: [], omittedBuildings: 0, reachedEnd: true, skippedByEnvelope: true };
+    return { header: '', closeTag: closeModel, members: [], omittedBuildings: 0, reachedEnd: true, skippedByEnvelope: true, envelope };
   }
   const header = ensureEnvelopeSrs(canonicalHeader);
   const members: CroppedMember[] = [];
@@ -186,6 +187,5 @@ export function cropMontrealGmlText(
     }
     cursor = end + closeTag.length;
   }
-  if (!reachedEnd && text.indexOf(closeModel, cursor) >= 0) reachedEnd = true;
-  return { header, closeTag: closeModel, members, omittedBuildings, reachedEnd, skippedByEnvelope: false };
+  return { header, closeTag: closeModel, members, omittedBuildings, reachedEnd, skippedByEnvelope: false, envelope };
 }

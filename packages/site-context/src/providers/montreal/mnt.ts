@@ -16,6 +16,7 @@ import {
 import {
   coverage,
   intersectsBounds,
+  MontrealDatumError,
   montrealError,
   montrealRequest,
   SRS_NAME_ATTR,
@@ -33,7 +34,8 @@ const MAX_GRID_SIDE = 201;
 const MIN_ELEVATION = -50;
 const MAX_ELEVATION = 500;
 const BARY_EPS = 1e-9;
-const SCAN_OVERLAP = 128;
+const MAX_SRS_CARRY = 4096;
+const KEYWORD_OVERLAP = 24;
 
 function gridBounds(bounds: ContextBounds): ContextBounds {
   const [w, s, e, n] = bounds;
@@ -89,11 +91,62 @@ function rasterizeTriangle(
   }
 }
 
-function scanChunkSecurity(text: string): void {
+function scanChunkSecurity(text: string): number {
   if (/<!DOCTYPE/i.test(text)) throw new Error('Montréal MNT TIN contains forbidden DTD');
+  let lastEnd = 0;
   for (const match of text.matchAll(SRS_NAME_ATTR)) {
     verifyMontrealSrsName(match[2], 'Montréal MNT');
+    lastEnd = (match.index ?? 0) + match[0].length;
   }
+  return lastEnd;
+}
+
+function nextScanTail(window: string, lastEnd: number, final: boolean): string {
+  const after = window.slice(lastEnd);
+  const pending = /\bsrsName\s*=/.exec(after);
+  if (pending) {
+    const carry = after.slice(pending.index);
+    if (final) throw new Error('Montréal MNT contains an unclosed srsName declaration');
+    if (carry.length > MAX_SRS_CARRY) throw new Error('Montréal MNT srsName declaration exceeds header scan budget');
+    return carry;
+  }
+  return final ? '' : after.slice(Math.max(0, after.length - KEYWORD_OVERLAP));
+}
+
+function parsePosLists(
+  carry: string,
+  extent: ContextBounds,
+  xs: number[],
+  ys: number[],
+  zs: Float64Array,
+  valid: Uint8Array,
+): { carry: string; triangles: number } {
+  let cursor = 0;
+  let triangles = 0;
+  for (;;) {
+    const open = carry.indexOf('<gml:posList', cursor);
+    if (open < 0) break;
+    const tagEnd = carry.indexOf('>', open);
+    if (tagEnd < 0) break;
+    const close = carry.indexOf('</gml:posList>', tagEnd + 1);
+    if (close < 0) break;
+    const raw = carry.slice(tagEnd + 1, close).trim();
+    const values = raw.split(/\s+/).map(Number);
+    if (values.length === 12 && values.every(Number.isFinite)) {
+      const z0 = values[2], z1 = values[5], z2 = values[8];
+      if (z0 < MIN_ELEVATION || z0 > MAX_ELEVATION || z1 < MIN_ELEVATION || z1 > MAX_ELEVATION
+        || z2 < MIN_ELEVATION || z2 > MAX_ELEVATION) {
+        throw new Error('Montréal MNT triangle elevation falls outside CGVD28 bounds');
+      }
+      rasterizeTriangle(values, extent, xs, ys, zs, valid);
+      triangles += 1;
+    }
+    cursor = close + '</gml:posList>'.length;
+  }
+  const nextOpen = carry.indexOf('<gml:posList', cursor);
+  const nextCarry = nextOpen >= 0 ? carry.slice(nextOpen) : carry.slice(Math.max(cursor, carry.length - 64));
+  if (nextCarry.length > 4096) throw new Error('Montréal MNT posList exceeds its XML framing budget');
+  return { carry: nextCarry, triangles };
 }
 
 async function streamTinArchive(
@@ -111,42 +164,30 @@ async function streamTinArchive(
   let carry = '';
   let scanTail = '';
   let triangles = 0;
+  let sawCityModelClose = false;
   for await (const chunk of inflateSingleGmlZip(zip, MAX_EXPANDED_TIN, signal)) {
     checkTime();
     const decoded = decoder.decode(chunk, { stream: true });
-    // Scan every streamed chunk (with overlap) so late or boundary-spanning foreign srsName/DTD cannot slip through.
+    // Scan every streamed chunk, carrying any unclosed srsName (bounded) so split declarations cannot slip through.
     const scanWindow = scanTail + decoded;
-    scanChunkSecurity(scanWindow);
-    scanTail = scanWindow.slice(Math.max(0, scanWindow.length - SCAN_OVERLAP));
+    if (/<\/(?:core:)?CityModel>/.test(scanWindow)) sawCityModelClose = true;
+    const lastEnd = scanChunkSecurity(scanWindow);
+    scanTail = nextScanTail(scanWindow, lastEnd, false);
 
-    carry += decoded;
-    let cursor = 0;
-    for (;;) {
-      const open = carry.indexOf('<gml:posList', cursor);
-      if (open < 0) break;
-      const tagEnd = carry.indexOf('>', open);
-      if (tagEnd < 0) break;
-      const close = carry.indexOf('</gml:posList>', tagEnd + 1);
-      if (close < 0) break;
-      const raw = carry.slice(tagEnd + 1, close).trim();
-      const values = raw.split(/\s+/).map(Number);
-      if (values.length === 12 && values.every(Number.isFinite)) {
-        const z0 = values[2], z1 = values[5], z2 = values[8];
-        if (z0 < MIN_ELEVATION || z0 > MAX_ELEVATION || z1 < MIN_ELEVATION || z1 > MAX_ELEVATION
-          || z2 < MIN_ELEVATION || z2 > MAX_ELEVATION) {
-          throw new Error('Montréal MNT triangle elevation falls outside CGVD28 bounds');
-        }
-        rasterizeTriangle(values, extent, xs, ys, zs, valid);
-        triangles += 1;
-      }
-      cursor = close + '</gml:posList>'.length;
-    }
-    const nextOpen = carry.indexOf('<gml:posList', cursor);
-    carry = nextOpen >= 0 ? carry.slice(nextOpen) : carry.slice(Math.max(cursor, carry.length - 64));
-    if (carry.length > 4096) throw new Error('Montréal MNT posList exceeds its XML framing budget');
+    const parsed = parsePosLists(carry + decoded, extent, xs, ys, zs, valid);
+    carry = parsed.carry;
+    triangles += parsed.triangles;
   }
-  const rest = scanTail + decoder.decode();
-  scanChunkSecurity(rest);
+  const finalDecoded = decoder.decode();
+  const rest = scanTail + finalDecoded;
+  if (/<\/(?:core:)?CityModel>/.test(rest)) sawCityModelClose = true;
+  const restEnd = scanChunkSecurity(rest);
+  nextScanTail(rest, restEnd, true);
+  const finalParsed = parsePosLists(carry + finalDecoded, extent, xs, ys, zs, valid);
+  carry = finalParsed.carry;
+  triangles += finalParsed.triangles;
+  if (carry.includes('<gml:posList')) throw new Error('Montréal MNT contains an incomplete gml:posList');
+  if (!sawCityModelClose) throw new Error('Montréal MNT CityGML document is incomplete (missing </CityModel>)');
   return { triangles, zs, valid };
 }
 
@@ -207,6 +248,7 @@ export async function fetchMontrealMnt(options: MontrealAreaOptions): Promise<Mo
       totalTriangles += result.triangles;
     } catch (error) {
       checkTime();
+      if (error instanceof MontrealDatumError) throw error;
       reasons.push(`Montréal MNT archive ${archive.id} omitted: ${montrealError(error)}`);
     }
   }

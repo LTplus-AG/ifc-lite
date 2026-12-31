@@ -453,30 +453,25 @@ describe('Montréal official LoD2 and CGVD28 MNT provider', () => {
     })).rejects.toThrow(/CGVD28.*EPSG:5713.*EPSG:3855/);
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Single-quoted foreign srsName='EPSG:6647' in LoD2 is fatal even inside a member.
+    // Single-quoted foreign srsName='EPSG:6647' in LoD2 is fatal and never downgraded to an omission.
     const singleQuoteLod2 = sampleCityGml(sampleBuilding('b1', 295_630, 5_041_530, 95, `<gml:Envelope srsName='EPSG:6647'/>`));
-    const badLod2 = await fetchMontrealLod2({
+    await expect(fetchMontrealLod2({
       bounds: OUTREMONT_PITCHED,
       fetch: rangeFetch(singleZip('bad-sq.gml', singleQuoteLod2)),
-    });
-    expect(badLod2.pages).toHaveLength(0);
-    expect(badLod2.coverage.reasons[0]).toMatch(/datum mismatch.*EPSG:6647/);
+    })).rejects.toThrow(/datum mismatch.*EPSG:6647/);
 
-    // Late foreign srsName='EPSG:6647' appearing after 10 KiB of valid triangles leaves ZERO samples in the grid (M1 + M2).
+    // Late foreign srsName='EPSG:6647' appearing after 10 KiB of valid triangles rejects fatally (M1 + M2).
     const validTri = `<gml:Triangle><gml:exterior><gml:LinearRing><gml:posList srsDimension="3">295618 5041518 90 295645 5041518 90 295630 5041545 92 295618 5041518 90</gml:posList></gml:LinearRing></gml:exterior></gml:Triangle>\n`;
     const lateWrongTin = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">
 ${validTri.repeat(80)}
 <gml:Envelope srsName='EPSG:6647'/>
 </CityModel>`;
-    const badMnt = await fetchMontrealMnt({
+    await expect(fetchMontrealMnt({
       bounds: OUTREMONT_TIN_BOX,
       fetch: async (_u, init) => init?.method === 'HEAD'
         ? new Response(null, { status: 200 })
         : new Response(singleZip('late-bad.gml', lateWrongTin)),
-    });
-    expect(badMnt.bytes).toBeNull();
-    expect(badMnt.usage.validSamples).toBe(0);
-    expect(badMnt.coverage.reasons[0]).toMatch(/datum mismatch.*EPSG:6647/);
+    })).rejects.toThrow(/datum mismatch.*EPSG:6647/);
 
     // montrealLod2Snapshot refuses non-CGVD28 source frame declarations.
     const wrongSource = {
@@ -513,5 +508,170 @@ ${validTri.repeat(80)}
     expect(uncovered.pages).toHaveLength(0);
     expect(uncovered.coverage.status).toBe('partial');
     expect(uncovered.coverage.reasons).toEqual(['Montréal LoD2 catalogue has no 2020 GML archive covering this area.']);
+  });
+
+  it('hardens LoD2 coverage union, unclosed members, provenance commit, and exhausted probes', async () => {
+    // Request inside Outremont bbox whose tile envelope lies outside -> partial (never complete).
+    const farOnly = sampleCityGml(sampleBuilding('far', 296_900, 5_042_800), '', '296800 5042700 80 297000 5042900 100');
+    const missUnion = await fetchMontrealLod2({ bounds: OUTREMONT_PITCHED, fetch: rangeFetch(singleZip('far.gml', farOnly)) });
+    expect(missUnion.usage.buildings).toBe(0);
+    expect(missUnion.coverage.status).toBe('partial');
+    expect(missUnion.coverage.reasons).toContain('Montréal LoD2 tiles do not cover the full requested extent.');
+
+    // Request straddling tile envelope and uncovered ground -> partial.
+    const halfOnly = sampleCityGml(sampleBuilding('b1', 295_625, 5_041_525), '', '295600 5041500 85 295630 5041600 110');
+    const straddle = await fetchMontrealLod2({ bounds: OUTREMONT_PITCHED, fetch: rangeFetch(singleZip('half.gml', halfOnly)) });
+    expect(straddle.coverage.status).toBe('partial');
+    expect(straddle.coverage.reasons).toContain('Montréal LoD2 tiles do not cover the full requested extent.');
+
+    // Unclosed final cityObjectMember followed by </CityModel> stays partial.
+    const unclosed = sampleCityGml(`${sampleBuilding('ok1')}<cityObjectMember><bldg:Building gml:id="cut">`);
+    const unclosedRes = await fetchMontrealLod2({ bounds: OUTREMONT_PITCHED, fetch: rangeFetch(singleZip('cut.gml', unclosed)) });
+    expect(unclosedRes.usage.buildings).toBe(1);
+    expect(unclosedRes.coverage.status).toBe('partial');
+    expect(unclosedRes.coverage.reasons.some(r => r.includes('truncated at transfer budget'))).toBe(true);
+
+    // Earlier committed page retains archive provenance even if a later tile fails.
+    const goodTile = new TextEncoder().encode(sampleCityGml(sampleBuilding('ok1')));
+    const badHeader = Buffer.alloc(30 + 7);
+    badHeader.writeUInt32LE(0x04034b50, 0);
+    badHeader.writeUInt16LE(99, 8);
+    badHeader.writeUInt16LE(7, 26);
+    badHeader.write('bad.gml', 30);
+    const mixedArchive = buildZip([
+      { name: 'ok.gml', content: goodTile, method: 0 },
+      { name: 'bad.zip', content: badHeader, method: 0 },
+    ]);
+    const mixed = await fetchMontrealLod2({ bounds: OUTREMONT_PITCHED, fetch: rangeFetch(mixedArchive) });
+    expect(mixed.usage.buildings).toBe(1);
+    expect(mixed.usage.archives).toBe(1);
+    expect(mixed.source.provenance.archives).toEqual(['outremont-01-03']);
+    expect(mixed.coverage.status).toBe('partial');
+
+    // Probe exhausting remaining transfer budget records an omission reason when probe cannot unpack.
+    const largeTileGml = new TextEncoder().encode(`${sampleCityGml(sampleBuilding('big1'))}<!--${'x'.repeat(70_000)}-->`);
+    const padBytes = new Uint8Array(32 * 1024 * 1024 - largeTileGml.length - 1000);
+    const bigOuter = buildZip([
+      { name: 'pad.txt', content: padBytes, method: 0 },
+      { name: 'tile.gml', content: largeTileGml, method: 0 },
+    ]);
+    let getIdx = 0;
+    const exhaustedProbe = await fetchMontrealLod2({
+      bounds: OUTREMONT_PITCHED,
+      fetch: async (_input, init) => {
+        if (init?.method === 'HEAD') return new Response(null, { status: 200, headers: { 'Content-Length': String(bigOuter.length) } });
+        getIdx += 1;
+        if (getIdx === 1) return new Response(bigOuter, { status: 200 });
+        const m = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('range') ?? '');
+        const start = m ? Number(m[1]) : 0;
+        const end = m ? Number(m[2]) : start;
+        return new Response(new Uint8Array(end - start + 1), {
+          status: 206,
+          headers: { 'Content-Range': `bytes ${start}-${end}/${bigOuter.length}` },
+        });
+      },
+    });
+    expect(exhaustedProbe.coverage.status).toBe('partial');
+    expect(exhaustedProbe.coverage.reasons.some(r => r.includes('omitted: transfer budget exhausted.'))).toBe(true);
+
+    // Over-budget streamed chunk updates shared byte accounting so following archives are skipped without fetching.
+    const vmBounds: [number, number, number, number] = [298_000, 5_040_000, 298_020, 5_040_020];
+    const requestedUrls: string[] = [];
+    const overBudget = await fetchMontrealLod2({
+      bounds: vmBounds,
+      fetch: async (input, init) => {
+        requestedUrls.push(`${init?.method ?? 'GET'} ${String(input)}`);
+        if (init?.method === 'HEAD') return new Response(null, { status: 405 });
+        return new Response(new Uint8Array(33 * 1024 * 1024), { status: 200 });
+      },
+    });
+    expect(overBudget.usage.bytes).toBeGreaterThanOrEqual(32 * 1024 * 1024);
+    expect(requestedUrls.filter(u => u.includes('vm_2020_gml_07_12'))).toHaveLength(0);
+    expect(overBudget.coverage.reasons.some(r => r.includes('ville-marie-07-12 omitted: transfer budget exhausted.'))).toBe(true);
+  });
+
+  it('rejects split padded, multiline, and substring-spoofed srsName values and unfinished MNT XML', async () => {
+    // Compound CRS boundary matching rejects numeric substring spoofs and extra codes, keeps valid 2950/5713 forms.
+    for (const bad of ['EPSG:29500 + EPSG:57130', 'EPSG:2950 + EPSG:9999 + EPSG:5713']) {
+      await expect(fetchMontrealLod2({
+        bounds: OUTREMONT_PITCHED,
+        fetch: rangeFetch(singleZip('spoof.gml', sampleCityGml(sampleBuilding('s1'), `srsName="${bad}"`))),
+      })).rejects.toThrow(/mismatch/);
+    }
+    for (const ok of ['EPSG:2950 + EPSG:5713', 'EPSG:2950 + CGVD28']) {
+      const okRes = await fetchMontrealLod2({
+        bounds: OUTREMONT_PITCHED,
+        fetch: rangeFetch(singleZip('ok.gml', sampleCityGml(sampleBuilding('ok1'), `srsName="${ok}"`))),
+      });
+      expect(okRes.usage.buildings).toBe(1);
+    }
+
+    // Multiline foreign srsName is caught in both LoD2 and MNT.
+    const multilineLod2 = sampleCityGml(sampleBuilding('ml1'), 'srsName="\nEPSG:6647\n"');
+    await expect(fetchMontrealLod2({
+      bounds: OUTREMONT_PITCHED,
+      fetch: rangeFetch(singleZip('ml.gml', multilineLod2)),
+    })).rejects.toThrow(/datum mismatch.*EPSG:6647/);
+
+    const validTri = `<gml:Triangle><gml:exterior><gml:LinearRing><gml:posList srsDimension="3">295618 5041518 90 295645 5041518 90 295630 5041545 92 295618 5041518 90</gml:posList></gml:LinearRing></gml:exterior></gml:Triangle>\n`;
+    const multilineMnt = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">${validTri}<gml:Envelope srsName="\nEPSG:6647\n"/></CityModel>`;
+    await expect(fetchMontrealMnt({
+      bounds: OUTREMONT_TIN_BOX,
+      fetch: async (_u, init) => init?.method === 'HEAD' ? new Response(null, { status: 405 }) : new Response(singleZip('ml-mnt.gml', multilineMnt)),
+    })).rejects.toThrow(/datum mismatch.*EPSG:6647/);
+
+    // Split >128-char padded foreign srsName across DecompressionStream chunks is caught and rejected.
+    const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let seed = 0x2468ace1;
+    let noise = '';
+    for (let i = 0; i < 65_410; i++) {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      noise += alphabet[seed % alphabet.length];
+    }
+    const padded = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml"><!--${noise}--><gml:Envelope srsName='${' '.repeat(220)}EPSG:6647'/></CityModel>`;
+    await expect(fetchMontrealMnt({
+      bounds: OUTREMONT_TIN_BOX,
+      fetch: async (_u, init) => init?.method === 'HEAD' ? new Response(null, { status: 405 }) : new Response(singleZip('pad-mnt.gml', padded, 8)),
+    })).rejects.toThrow(/datum mismatch.*EPSG:6647/);
+
+    // Unfinished MNT GML lacking </CityModel> is rejected before committing samples.
+    const unfinishedMnt = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">${validTri}`;
+    const unfinishedRes = await fetchMontrealMnt({
+      bounds: [295_629, 5_041_520, 295_631, 5_041_522],
+      fetch: async (_u, init) => init?.method === 'HEAD' ? new Response(null, { status: 405 }) : new Response(singleZip('eof-mnt.gml', unfinishedMnt)),
+    });
+    expect(unfinishedRes.bytes).toBeNull();
+    expect(unfinishedRes.usage.validSamples).toBe(0);
+    expect(unfinishedRes.coverage.reasons[0]).toMatch(/missing <\/CityModel>/);
+  });
+
+  it('matches an analytical sloped plane at cell centres and leaves uncovered corners invalid', async () => {
+    const slopeGml = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">
+      <gml:posList srsDimension="3">295620 5041520 50 295630 5041520 52 295620 5041530 55 295620 5041520 50</gml:posList>
+    </CityModel>`;
+    const slopeRes = await fetchMontrealMnt({
+      bounds: [295_620, 5_041_520, 295_624, 5_041_524],
+      fetch: async (_u, init) => init?.method === 'HEAD' ? new Response(null, { status: 405 }) : new Response(singleZip('slope.gml', slopeGml)),
+    });
+    expect(slopeRes.bytes).not.toBeNull();
+    const grid = JSON.parse(new TextDecoder().decode(slopeRes.bytes!)) as {
+      positions: Array<[number, number, number]>;
+      valid: boolean[];
+    };
+    const [px, py, pz] = grid.positions[0]!;
+    expect(grid.valid[0]).toBe(true);
+    expect(pz).toBeCloseTo(50 + 0.2 * (px - 295_620) + 0.5 * (py - 5_041_520), 6);
+
+    const outsideGml = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">
+      <gml:posList srsDimension="3">295620 5041520 50 295622 5041520 52 295620 5041522 55 295620 5041520 50</gml:posList>
+    </CityModel>`;
+    const cornerRes = await fetchMontrealMnt({
+      bounds: [295_620, 5_041_520, 295_624, 5_041_524],
+      fetch: async (_u, init) => init?.method === 'HEAD' ? new Response(null, { status: 405 }) : new Response(singleZip('corner.gml', outsideGml)),
+    });
+    const cornerGrid = JSON.parse(new TextDecoder().decode(cornerRes.bytes!)) as { valid: boolean[] };
+    expect(cornerGrid.valid[0]).toBe(true);
+    expect(cornerGrid.valid[cornerGrid.valid.length - 1]).toBe(false);
+    expect(cornerRes.coverage.status).toBe('partial');
   });
 });

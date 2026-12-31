@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { ContextBounds } from '../../catalog/types.js';
 import { contextSnapshotFromCityModel, decoderIssues, type CityModelData, type CityModelSource } from '../../city-model.js';
 import { FEATURE_METADATA_WORK_LIMIT, jsonObject, spend } from '../../snapshot-validation-data.js';
 import { validateContextSnapshot } from '../../snapshot-validate.js';
@@ -66,6 +67,46 @@ async function unpackEntryGml(
   return null;
 }
 
+function compareNum(a: number, b: number): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Exact axis-aligned slab check confirming `bounds` lies within the union of `envelopes`. */
+function boundsCoveredBy(bounds: ContextBounds, envelopes: readonly ContextBounds[]): boolean {
+  const [bw, bs, be, bn] = bounds;
+  const clipped: ContextBounds[] = [];
+  const xs = [bw, be];
+  for (const [w, s, e, n] of envelopes) {
+    const cw = w > bw ? w : bw;
+    const cs = s > bs ? s : bs;
+    const ce = e < be ? e : be;
+    const cn = n < bn ? n : bn;
+    if (cw < ce && cs < cn) {
+      clipped.push([cw, cs, ce, cn]);
+      xs.push(cw, ce);
+    }
+  }
+  if (!clipped.length) return false;
+  xs.sort(compareNum);
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const x0 = xs[i], x1 = xs[i + 1];
+    if (x1 <= x0) continue;
+    const ys: Array<[number, number]> = [];
+    for (const [cw, cs, ce, cn] of clipped) {
+      if (cw <= x0 && ce >= x1) ys.push([cs, cn]);
+    }
+    if (!ys.length) return false;
+    ys.sort((a, b) => compareNum(a[0], b[0]));
+    let covered = bs;
+    for (const [ys0, ye0] of ys) {
+      if (ys0 > covered) return false;
+      if (ye0 > covered) covered = ye0;
+    }
+    if (covered < bn) return false;
+  }
+  return true;
+}
+
 /**
  * Fetch and crop Montréal 2020 CityGML 2.0 LoD2 buildings via two-stage bounded HTTP Range requests:
  * a 64 KiB envelope probe skips non-intersecting inner tiles before downloading the full tile range.
@@ -87,6 +128,7 @@ export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<M
     reasons.push(`Montréal LoD2 selection capped at ${MAX_ARCHIVES} archives; ${matching.length - MAX_ARCHIVES} additional archive(s) omitted.`);
   }
   const pages: Uint8Array[] = [];
+  const coveredEnvelopes: ContextBounds[] = [];
   const ids = new Set<string>();
   const usedArchives: string[] = [];
   const usedTiles: string[] = [];
@@ -148,9 +190,15 @@ export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<M
         }
         if (skipTile) continue;
 
+        let probeTruncated = false;
         if (!hasFullClose && !isFullEntry) {
           if (client.exhausted()) {
-            if (unpacked) reasons.push(`Montréal LoD2 tile ${unpacked.tileName} truncated at transfer budget; partial sample retained.`);
+            if (unpacked) {
+              reasons.push(`Montréal LoD2 tile ${unpacked.tileName} truncated at transfer budget; partial sample retained.`);
+              probeTruncated = true;
+            } else {
+              reasons.push(`Montréal LoD2 tile ${entry.name} omitted: transfer budget exhausted.`);
+            }
           } else {
             const { bytes: restSlice } = await client.getRange(archive.url, probeEnd + 1, maxRangeEnd);
             const fullSlice = new Uint8Array(probeSlice.length + restSlice.length);
@@ -163,14 +211,14 @@ export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<M
 
         const cropped = cropMontrealGmlText(decode.decode(unpacked.gmlBytes), bounds, checkTime);
         if (cropped.skippedByEnvelope) continue;
-        if (!cropped.reachedEnd) {
+        if (cropped.envelope) coveredEnvelopes.push(cropped.envelope);
+        if (!cropped.reachedEnd && !probeTruncated) {
           reasons.push(`Montréal LoD2 tile ${unpacked.tileName} truncated at transfer budget; partial sample retained.`);
         }
         if (cropped.omittedBuildings > 0) {
           reasons.push(`Montréal LoD2 omitted ${cropped.omittedBuildings} invalid or out-of-range building(s) in tile ${unpacked.tileName}.`);
         }
         if (cropped.members.length) {
-          archiveUsed = true;
           usedTiles.push(unpacked.tileName);
           const prefix = encode.encode(cropped.header);
           const suffix = encode.encode(cropped.closeTag);
@@ -186,6 +234,10 @@ export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<M
             }
             page.set(suffix, offset);
             pages.push(page);
+            if (!archiveUsed) {
+              archiveUsed = true;
+              usedArchives.push(archive.id);
+            }
             outputBytes += length;
             parts = [prefix];
             length = prefix.length + suffix.length;
@@ -205,14 +257,17 @@ export async function fetchMontrealLod2(options: MontrealAreaOptions): Promise<M
           flush();
         }
       }
-      if (archiveUsed) usedArchives.push(archive.id);
     } catch (error) {
       checkTime();
+      if (error instanceof MontrealDatumError) throw error;
       reasons.push(`Montréal LoD2 archive ${archive.id} omitted: ${montrealError(error)}`);
     }
   }
 
   checkTime();
+  if (matching.length > 0 && !boundsCoveredBy(bounds, coveredEnvelopes)) {
+    reasons.push('Montréal LoD2 tiles do not cover the full requested extent.');
+  }
   return {
     pages,
     source: montrealSource(MONTREAL_LOD2_DATASET, 'CityGML', {

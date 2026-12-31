@@ -150,3 +150,21 @@ fn issue_14048_a_set_listed_twice_is_not_a_duplicate_of_itself() {
     let content = wall_with_two_psets("'Pset_WallCommon'", "'Pset_WallCommon'", Some("(#31,#31)"));
     assert!(duplicate_name_findings(&content).is_empty(), "{:?}", duplicate_name_findings(&content));
 }
+
+/// Records checked in output order: a reference to a later record is fine, one
+/// to a record that never comes is reported, also for neighbouring ids that
+/// share a word with a seen one.
+#[test]
+fn issue_16146_in_order_validation_reports_only_references_that_never_resolve() {
+    let mut v = super::StreamValidator::new("IFC2X3");
+    let point = |v: &mut super::StreamValidator, id: u32, to: u32| {
+        v.record_in_order(id, "IFCAXIS2PLACEMENT3D", &format!("#{id}=IFCAXIS2PLACEMENT3D(#{to},$,$);"));
+    };
+    point(&mut v, 63, 64); // forward, across a word boundary
+    point(&mut v, 64, 63); // backward
+    point(&mut v, 128, 129); // never written, same word as #128
+    point(&mut v, u32::MAX, u32::MAX - 1); // never written, last word
+    let findings = v.finish(Vec::new());
+    let missing: Vec<_> = findings.iter().map(|f| (f.express_id, f.message.contains("which is not in the file"))).collect();
+    assert_eq!(missing, [(Some(128), true), (Some(u32::MAX), true)], "{findings:?}");
+}

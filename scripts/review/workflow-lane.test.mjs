@@ -88,29 +88,42 @@ test('an answer that writes a file needs the flag and its value, even behind `||
     assert.throws(() => go(`gh ${args} || true`), /could not write its file:\nw: gh make.*named by --out, which the call does not pass/);
   }
   assert.deepEqual(go('gh make --out "$RUNNER_TEMP/f"').temp, { f: 'x' });
+  assert.deepEqual(go('gh make --out "$RUNNER_TEMP/../temp/f"').temp, { f: 'x' });
+});
+
+test('a write that fails is refused, even behind `|| true`', () => {
+  const rules = [on('gh', 'make', { writes: { '--out': 'x' } })];
+  const go = (run) => runJob(job({ name: 'w', run }), 'j', { context, rules });
+  assert.throws(() => go('gh make --out "$RUNNER_TEMP" || true'), /could not write its file:\nw: gh make.*the write failed: EISDIR/);
 });
 
 test('a stand-in never writes into the repository, whichever way the path leads there', () => {
   const probe = 'scripts/review/workflow-lane-probe.tmp';
+  const probes = [probe, 'scripts/workflow-lane-probe.tmp', '..workflow-lane-probe.tmp'];
   const links = mkdtempSync(join(tmpdir(), 'workflow-lane-links-'));
   try {
     symlinkSync(join(ROOT, 'scripts/review'), join(links, 'dir'));
     symlinkSync(join(ROOT, probe), join(links, 'dangling'));
+    symlinkSync('loop', join(links, 'loop'));
     const rules = [on('gh', 'make', { writes: { '--out': 'x' } })];
     for (const [path, reason] of [
       [probe, /part of the repository/],
       [join(ROOT, probe), /part of the repository/],
       [join(links, 'dir', 'workflow-lane-probe.tmp'), /part of the repository/],
+      // Not join(), which would drop `dir/..`. The system follows the link first, to scripts/.
+      [`${links}/dir/../workflow-lane-probe.tmp`, /names scripts\/workflow-lane-probe\.tmp, which is part of the repository/],
       [join(links, 'dangling'), /cannot be checked/],
+      [join(links, 'loop'), /cannot be checked/],
+      [join(links, 'missing', 'f'), /cannot be checked/],
       [join(ROOT, '..workflow-lane-probe.tmp'), /part of the repository/],
     ]) {
       const wf = job({ name: 'w', run: `gh make --out '${path}' || true` });
       assert.throws(() => runJob(wf, 'j', { context, rules }), reason, path);
     }
-    for (const path of [probe, '..workflow-lane-probe.tmp']) assert.equal(existsSync(join(ROOT, path)), false, path);
+    for (const path of probes) assert.equal(existsSync(join(ROOT, path)), false, path);
   } finally {
     rmSync(links, { recursive: true, force: true });
-    for (const path of [probe, '..workflow-lane-probe.tmp']) rmSync(join(ROOT, path), { force: true });
+    for (const path of probes) rmSync(join(ROOT, path), { force: true });
   }
 });
 
@@ -123,4 +136,11 @@ test('a multi-line output without its closing line is an error, not an endless l
 test('the artifact reader refuses repository files, so it cannot be used to read source', () => {
   assert.throws(() => readArtifact(new URL('./run-reviewer.mjs', import.meta.url).pathname), /part of the repository/);
   assert.throws(() => shippedJson('.github/workflows/test.yml'), /not JSON data/);
+  const links = mkdtempSync(join(tmpdir(), 'workflow-lane-links-'));
+  try {
+    symlinkSync(join(ROOT, 'scripts/review'), join(links, 'dir'));
+    assert.throws(() => readArtifact(`${links}/dir/../review/run-reviewer.mjs`), /part of the repository/);
+  } finally {
+    rmSync(links, { recursive: true, force: true });
+  }
 });

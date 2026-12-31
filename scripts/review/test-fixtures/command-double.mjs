@@ -45,7 +45,20 @@ function plannedWrites() {
   }
   return { files };
 }
-const { files, refused } = plannedWrites();
+
+/** Writes the answer's files, and says why when it cannot. */
+function writeFailure(files) {
+  try {
+    for (const [path, content] of files) writeFileSync(path, content);
+    return undefined;
+  } catch (error) {
+    return `the write failed: ${error.message}`;
+  }
+}
+
+// Written before the call is logged: behind `|| true`, the log is all that shows a failed write.
+const plan = plannedWrites();
+const refused = plan.refused ?? (answer.real ? undefined : writeFailure(plan.files));
 
 appendFileSync(log, `${JSON.stringify({ command, argv, step, rule: index, refused, cwd: process.cwd(), env: process.env })}\n`);
 if (index === -1 || refused !== undefined) {
@@ -57,7 +70,6 @@ if (answer.real) {
   const r = spawnSync(process.execPath, argv, { stdio: 'inherit' });
   process.exit(r.status ?? 1);
 }
-for (const [path, content] of files) writeFileSync(path, content);
 if (answer.outputs) {
   appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(answer.outputs).map(([k, v]) => `${k}=${v}\n`).join(''));
 }

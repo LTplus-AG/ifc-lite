@@ -103,15 +103,16 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
             arcs: arcs.get(i).copied().unwrap_or_default(),
         });
     }
-    skip_stations_in_place(&mut simplified, closed, radius);
-    if has_gap && simplified.len() > 2 + usize::from(closed)
-        && gaps::close_gaps(&mut simplified, closed, radius, tol)
-    {
+    skip_stations_in_place(&mut simplified, closed, radius, !has_gap);
+    if has_gap && simplified.len() > 2 {
+        if simplified.len() > 2 + usize::from(closed) {
+            gaps::close_gaps(&mut simplified, closed, radius, tol);
+        }
         if closed {
             let first = simplified[0];
             simplified.push_back(first);
         }
-        skip_stations_in_place(&mut simplified, closed, radius);
+        skip_stations_in_place(&mut simplified, closed, radius, true);
     }
     (simplified, closed)
 }
@@ -123,11 +124,14 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
 /// the arc chord collapses. The leg that replaces a skipped station is a
 /// straight chord. A closed `stations` repeats its first station at the end.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-fn skip_stations_in_place(stations: &mut VecDeque<Station>, closed: bool, radius: f64) {
+fn skip_stations_in_place(stations: &mut VecDeque<Station>, closed: bool, radius: f64, drop_short_reversals: bool) {
     let mut limited = 0;
     let mut omit_station = |a: Station, b: Station, c: Station| {
         let join = classify(a.point, b.point, c.point, radius);
         if join != Join::ShortReversal && (b.arcs.incoming.is_some() || b.arcs.outgoing.is_some()) {
+            return false;
+        }
+        if join == Join::ShortReversal && !drop_short_reversals {
             return false;
         }
         limited += usize::from(join == Join::ShortReversal);
@@ -289,7 +293,7 @@ impl MiterSections {
         for s in points.iter().chain(closed.then(|| &points[0])) {
             stations.push_back(Station { point: s.point, arcs: ArcTangents::default() });
         }
-        skip_stations_in_place(&mut stations, closed, radius);
+        skip_stations_in_place(&mut stations, closed, radius, true);
         if stations.len() < 2 + usize::from(closed) {
             return run;
         }

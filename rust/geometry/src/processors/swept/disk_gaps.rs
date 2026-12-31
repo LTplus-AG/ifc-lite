@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 
 use super::{Joint, Leg, Point3, Station, Vector3, TUBE_DEDUPE_EPS};
-use crate::math::tol::DIRECTION_MIN_LEN;
+use crate::math::tol::{DIRECTION_MIN_LEN, SWEPT_CROWD_TIE_EPS};
 
 /// Widest rounding gap closed between consecutive stations, in section radii.
 /// Also bounds the Hausdorff deviation of any bypassed original station from
@@ -35,22 +35,15 @@ const TOUCHED: u8 = 2;
 const IN_DIRTY: u8 = 4;
 
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-pub(super) fn close_gaps(
-    stations: &mut VecDeque<Station>,
-    closed: bool,
-    radius: f64,
-    tol: f64,
-) -> bool {
+pub(super) fn close_gaps(stations: &mut VecDeque<Station>, closed: bool, radius: f64, tol: f64) {
     let (kept, changed) = {
         let mut chain = GapChain::new(stations.make_contiguous(), closed, radius, tol);
-        chain.resolve_crowded();
+        chain.resolve_crowded(false);
+        chain.relax_if_crowded();
         chain.prune_touched_redundant();
         chain.compact()
     };
-    if changed {
-        stations.truncate(kept);
-    }
-    changed
+    if changed { stations.truncate(kept); }
 }
 
 fn is_bare(s: &Station) -> bool { s.arcs.incoming.is_none() && s.arcs.outgoing.is_none() }
@@ -109,17 +102,9 @@ impl<'a> GapChain<'a> {
             links[2 * i + 1] = if closed { (i + 1) % n } else if i + 1 < n { i + 1 } else { NONE };
         }
         let mut chain = Self {
-            orig,
-            links,
-            vals: vec![0.0; 2 * n],
-            flags: vec![ALIVE; n],
-            dirty: Vec::new(),
-            alive_count: n,
-            exact_checks_left: n.saturating_mul(MAX_EXACT_SPAN),
-            #[cfg(test)] distance_checks: 0,
-            closed,
-            radius,
-            tol,
+            orig, links, vals: vec![0.0; 2 * n], flags: vec![ALIVE; n], dirty: Vec::new(),
+            alive_count: n, exact_checks_left: n.saturating_mul(MAX_EXACT_SPAN),
+            #[cfg(test)] distance_checks: 0, closed, radius, tol,
         };
         for i in 0..n { chain.refresh_leg(i); }
         chain
@@ -142,21 +127,17 @@ impl<'a> GapChain<'a> {
         }
         let cur = Leg::new(sa, sb);
         let ja = if prev != NONE {
-            let Some(j) = self.end_joint(prev, a, cur.outgoing, true) else {
-                return (RETRACED_CROWD, RETRACED_CROWD);
-            };
+            let Some(j) = self.end_joint(prev, a, cur.outgoing, true) else { return (RETRACED_CROWD, RETRACED_CROWD); };
             j
         } else { Joint::default() };
         let jb = if next != NONE {
-            let Some(j) = self.end_joint(b, next, cur.incoming, false) else {
-                return (RETRACED_CROWD, RETRACED_CROWD);
-            };
+            let Some(j) = self.end_joint(b, next, cur.incoming, false) else { return (RETRACED_CROWD, RETRACED_CROWD); };
             j
         } else { Joint::default() };
         let sum_reach = ja.reach + jb.reach;
         let util = sum_reach / cur.length;
         if cur.length < self.tol {
-            return ((MICRO_LEG_BIAS + self.tol / cur.length + util).min(MICRO_LEG_CAP), util);
+            return ((MICRO_LEG_BIAS + self.tol / cur.length).min(MICRO_LEG_CAP), util);
         }
         let available = AVAILABLE_SHARE * cur.length;
         if sum_reach < available { return (0.0, util); }
@@ -251,23 +232,31 @@ impl<'a> GapChain<'a> {
     }
 
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-    fn score_drop(&mut self, k: usize, is_micro: bool) -> Option<([f64; 4], f64)> {
+    fn score_drop(&mut self, k: usize, is_micro: bool, other: usize, relaxed: bool) -> Option<([f64; 4], f64)> {
         let new_err = self.admissible(k)?;
         let (p, n) = (self.prev(k), self.next(k));
-        let pp = self.prev(p);
+        let legs = [self.prev(p), p, k, n];
         let (mut before_max, mut before_sum) = (0.0_f64, 0.0_f64);
-        for leg in [pp, p, k, n] {
+        for leg in legs {
             if leg != NONE && self.flags[leg] & ALIVE != 0 && self.next(leg) != NONE {
                 let c = self.crowd(leg);
                 before_max = before_max.max(c);
                 before_sum += c;
             }
         }
-        let (after_max, after_sum, after_util) = self.after_drop_metrics(k);
+        let (mut after_max, mut after_sum, after_util) = self.after_drop_metrics(k);
+        let local_max = after_max;
+        if other != NONE && !legs.contains(&other) && self.flags[other] & ALIVE != 0 && self.next(other) != NONE {
+            let oc = self.crowd(other);
+            before_max = before_max.max(oc); before_sum += oc;
+            after_max = after_max.max(oc); after_sum += oc;
+        }
         let ok = if is_micro {
-            after_max <= before_max + 1.0e-9
+            after_max <= before_max + SWEPT_CROWD_TIE_EPS
+        } else if relaxed {
+            local_max < MICRO_LEG_BIAS
         } else {
-            (after_max <= before_max + 1.0e-9 && after_sum <= before_sum + 1.0e-9)
+            (after_max <= before_max + SWEPT_CROWD_TIE_EPS && after_sum <= before_sum + SWEPT_CROWD_TIE_EPS)
                 || (after_sum < 0.85 * before_sum && after_max < 1.5 * before_max)
         };
         if !ok { return None; }
@@ -292,14 +281,17 @@ impl<'a> GapChain<'a> {
     }
 
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-    fn resolve_crowded(&mut self) {
+    fn resolve_crowded(&mut self, relaxed: bool) {
         while let Some(i) = self.pop_worst_dirty() {
             let j = self.next(i);
             let is_micro = (self.orig[j].point - self.orig[i].point).norm() < self.tol
                 || self.crowd(i) >= RETRACED_CROWD;
+            let pi = self.prev(i);
+            let ppi = if pi != NONE { self.prev(pi) } else { NONE };
+            let nj = self.next(j);
             let mut best: Option<(usize, [f64; 4], f64)> = None;
-            for k in [i, j] {
-                if let Some((score, new_err)) = self.score_drop(k, is_micro) {
+            for (k, other) in [(i, nj), (j, ppi)] {
+                if let Some((score, new_err)) = self.score_drop(k, is_micro, other, relaxed) {
                     if best.is_none_or(|(_, prev, _)| score_less(score, prev)) {
                         best = Some((k, score, new_err));
                     }
@@ -309,6 +301,36 @@ impl<'a> GapChain<'a> {
                 if is_micro { self.flags[if k == i { j } else { i }] |= TOUCHED; }
                 self.remove_station(k, new_err);
             }
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    fn relax_if_crowded(&mut self) {
+        let totals = |c: &Self| -> (f64, f64) {
+            (0..c.orig.len())
+                .filter(|&i| c.flags[i] & ALIVE != 0 && c.next(i) != NONE)
+                .fold((0.0_f64, 0.0_f64), |(m, s), i| (m.max(c.crowd(i)), s + c.crowd(i)))
+        };
+        let (prev_max, prev_sum) = totals(self);
+        if prev_max == 0.0 { return; }
+        let saved_arcs: Vec<_> = self.orig.iter().map(|s| s.arcs).collect();
+        let (saved_links, saved_vals, saved_flags, saved_alive) =
+            (self.links.clone(), self.vals.clone(), self.flags.clone(), self.alive_count);
+        self.dirty.clear();
+        for i in 0..self.orig.len() {
+            self.flags[i] &= !IN_DIRTY;
+            if self.flags[i] & ALIVE != 0 && self.next(i) != NONE && self.crowd(i) > 0.0 {
+                self.flags[i] |= IN_DIRTY;
+                self.dirty.push(i);
+            }
+        }
+        self.resolve_crowded(true);
+        let (new_max, new_sum) = totals(self);
+        let improved = new_max + SWEPT_CROWD_TIE_EPS < prev_max
+            || (new_max <= prev_max + SWEPT_CROWD_TIE_EPS && new_sum + SWEPT_CROWD_TIE_EPS < prev_sum);
+        if !improved {
+            self.links = saved_links; self.vals = saved_vals; self.flags = saved_flags; self.alive_count = saved_alive;
+            for (s, a) in self.orig.iter_mut().zip(saved_arcs) { s.arcs = a; }
         }
     }
 
@@ -348,17 +370,15 @@ mod tests {
 
     #[test]
     fn dense_nearly_straight_noncollinear_open_run_stays_linear() {
-        let (n, radius) = (2_000usize, 10.0);
-        let tol = MAX_GAP * radius;
+        let (n, radius, tol) = (2_000usize, 10.0, MAX_GAP * 10.0);
         for amp in [4.0e-4, 4.0e-3] {
-            let mut orig: Vec<Station> = (0..n)
-                .map(|i| Station {
-                    point: Point3::new(i as f64 * 0.005, if i.is_multiple_of(2) { 0.0 } else { amp }, 0.0),
-                    arcs: ArcTangents::default(),
-                })
-                .collect();
+            let mut orig: Vec<Station> = (0..n).map(|i| Station {
+                point: Point3::new(i as f64 * 0.005, if i.is_multiple_of(2) { 0.0 } else { amp }, 0.0),
+                arcs: ArcTangents::default(),
+            }).collect();
             let mut chain = GapChain::new(&mut orig, false, radius, tol);
-            chain.resolve_crowded();
+            chain.resolve_crowded(false);
+            chain.relax_if_crowded();
             chain.prune_touched_redundant();
             let checks = chain.distance_checks;
             let (kept, changed) = chain.compact();

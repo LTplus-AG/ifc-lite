@@ -145,3 +145,29 @@ fn enforce_constraint_reports_audit_needed_when_recovery_fails() {
         "failed recovery must request the conformity audit"
     );
 }
+
+#[test]
+fn pocket_rebuild_valid_handles_full_u32_vid_range() {
+    let hi = u32::MAX;
+    let mid = u32::MAX - 1;
+    let valid: [SubTri; 2] = [[0, 1, hi], [1, mid, hi]];
+    assert!(
+        pocket_rebuild_valid(&valid),
+        "opposite-direction shared edge across full u32 Vid range is valid"
+    );
+    let duplicate_directed: [SubTri; 2] = [[0, hi, 1], [0, hi, mid]];
+    assert!(
+        !pocket_rebuild_valid(&duplicate_directed),
+        "duplicate directed edge (0, u32::MAX) must be rejected"
+    );
+    let duplicate_high_u: [SubTri; 2] = [[hi, 0, 1], [hi, 0, mid]];
+    assert!(
+        !pocket_rebuild_valid(&duplicate_high_u),
+        "duplicate directed edge (u32::MAX, 0) must be rejected"
+    );
+    let degenerate: [SubTri; 1] = [[hi, mid, hi]];
+    assert!(
+        !pocket_rebuild_valid(&degenerate),
+        "degenerate triangle with repeated high Vid must be rejected"
+    );
+}

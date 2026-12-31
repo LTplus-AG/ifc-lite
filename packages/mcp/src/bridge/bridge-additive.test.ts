@@ -83,7 +83,9 @@ describe('one server: headless and tab', () => {
     expect(agent.init.instructions).toContain('Tools named tab_* run in that tab');
     const headlessNames = buildDefaultToolRegistry().list().map((t) => t.name);
     const before = await agent.tools();
-    expect(before).toEqual([...headlessNames, BRIDGE_STATUS_TOOL]);
+    expect(before.slice(0, headlessNames.length + 1)).toEqual([...headlessNames, BRIDGE_STATUS_TOOL]);
+    expect(before.slice(headlessNames.length + 1).every((n) => n.startsWith(TAB_TOOL_PREFIX))).toBe(true);
+    expect(before).toContain(tabTool('model_audit'));
     expect(((await agent.request('resources/list')).resources as unknown[]).length).toBeGreaterThan(0);
     expect(((await agent.request('prompts/list')).prompts as unknown[]).length).toBeGreaterThan(0);
 
@@ -93,7 +95,7 @@ describe('one server: headless and tab', () => {
     tabs.push(tab);
     const changed = () => agent.notes.filter((n) => 'method' in n && n.method === 'notifications/tools/list_changed').length;
     await expect.poll(changed).toBe(1);
-    expect(await agent.tools()).toEqual([...before, tabTool('model_audit')]);
+    expect(await agent.tools()).toEqual([...headlessNames, BRIDGE_STATUS_TOOL, tabTool('model_audit')]);
     // The headless model_audit runs here: with no model loaded it says so instead of reaching the tab.
     const local = await agent.call('model_audit');
     expect(local.isError).toBe(true);

@@ -1,5 +1,13 @@
 # @ifc-lite/collab
 
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies [[`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f), [`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f), [`1cc973e`](https://github.com/LTplus-AG/ifc-lite/commit/1cc973edee06ffb8c86aadc0dcdbe3c1bb208186), [`bbfeebe`](https://github.com/LTplus-AG/ifc-lite/commit/bbfeebe3c95715bc3974c17202410f7203d9a83f)]:
+  - @ifc-lite/ifcx@8.0.0
+  - @ifc-lite/mutations@8.0.0
+
 ## 0.14.0
 
 ### Minor Changes

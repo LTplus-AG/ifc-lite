@@ -26,7 +26,8 @@ impl ExactState {
     ) -> bool {
         if let Some(&gid) = self.group_of.get(&opening_idx) {
             let members = std::mem::take(&mut self.groups[gid]);
-            if members.len() >= 2 {
+            // An earlier group or single may have exhausted the element since planning.
+            if members.len() >= 2 && !crate::kernel::budget::element_tripped() {
                 // While the host is unmutated, the admission-time extended
                 // cutters (built against this exact host) are reused as-is;
                 // after any cut, members are re-extended against the

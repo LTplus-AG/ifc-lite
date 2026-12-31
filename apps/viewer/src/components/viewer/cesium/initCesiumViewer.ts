@@ -15,11 +15,14 @@ import {
   type CustomBasemap,
 } from '@/lib/geo/custom-basemap';
 import { refusal, type Refusal } from '@/lib/refusal';
+import { toast } from '@/components/ui/toast-store';
+import { resolve } from '@/i18n/registry';
 import { tilesetLoadErrorMessage } from '@/lib/geo/custom-3dtiles';
 import { availableCesiumSource, type CesiumDataSource } from '@/store/slices/cesiumSlice';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
-import { createOsmBaseMap, onScreenCredit, setCesiumMark } from './base-map-credit';
+import { createOsmBaseMap, creditLink, onScreenCredit, setCesiumMark } from './base-map-credit';
 import { createOpenGround } from './open-ground';
+import { arcgisKey, createSatelliteTiles } from './satellite-images';
 
 export interface SetupCesiumDataSourceParams {
   Cesium: typeof import('cesium');
@@ -112,6 +115,33 @@ export function configureCesiumScene(
   scene.globe.showGroundAtmosphere = false;
   scene.backgroundColor = Cesium.Color.TRANSPARENT;
   scene.globe.baseColor = Cesium.Color.TRANSPARENT;
+}
+
+/** Text from a service, safe inside a credit, which CesiumJS reads as HTML. */
+const asHtml = (text: string): string => {
+  const holder = document.createElement('span');
+  holder.textContent = text;
+  return holder.innerHTML;
+};
+
+/** The open ground, with sharp satellite images close up where the deployment has a key for them. */
+function createGround(
+  Cesium: typeof import('cesium'),
+  viewer: InstanceType<typeof import('cesium').Viewer>,
+  lifetime: CesiumViewerLifetime,
+) {
+  const host = lifetime.host(), key = arcgisKey();
+  return createOpenGround(Cesium, {
+    ...host,
+    satellite: key ? createSatelliteTiles(key, {
+      signal: host.signal,
+      onShown: (credit) => {
+        if (host.signal.aborted) return;
+        viewer.creditDisplay.addStaticCredit(onScreenCredit(Cesium, `${creditLink('https://www.esri.com/', 'Powered by Esri')} · ${asHtml(credit)}`));
+      },
+      onRefused: (reason) => toast.persistentInfo(resolve(`cesiumGeo.satellite.${reason}`)),
+    }) : undefined,
+  });
 }
 
 /**
@@ -255,7 +285,7 @@ export async function setupCesiumDataSource({
     scene.globe.show = true;
     scene.globe.shadows = Cesium.ShadowMode.RECEIVE_ONLY;
     try {
-      const imagery = ionToken ? await Cesium.createWorldImageryAsync() : createOpenGround(Cesium, lifetime.host());
+      const imagery = ionToken ? await Cesium.createWorldImageryAsync() : createGround(Cesium, viewer, lifetime);
       if (!isCancelled()) viewer.imageryLayers.addImageryProvider(imagery);
     } catch (err) {
       // Not fatal: the buildings layer still renders without imagery.

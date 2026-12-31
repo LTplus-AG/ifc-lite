@@ -165,6 +165,7 @@ The customisation system itself does not make network calls. The default local-f
    | [Site context](site-context.md) and Surface runoff in Switzerland | Federal geodata services (`geo.admin.ch`) | When you use their load, drape or run controls. The site centre and radius, or the box the flood check reads. |
    | Optional **Site plan** in Switzerland | OpenFreeMap (`tiles.openfreemap.org`) | When you select the plan and load. Tile addresses cover a box around a grid cell at least 100 m wide. The precise centre stays in the browser for this layer. |
    | Site context outside Switzerland | See the lists below | When you load it. A box around the site. |
+   | Satellite images in the 3D World, only if the site has set them up | Esri (`basemapstyles-api.arcgis.com`, `ibasemaps-api.arcgis.com`) | When the 3D World is on, close to a place without open sharp images. The images show the area you look at. |
 
    None of these requests carries a model file, a property value or a GlobalId. bSDD lookups go through the deployment's `/api/bsdd` proxy, and the same feature turns them off.
 
@@ -172,6 +173,7 @@ The customisation system itself does not make network calls. The default local-f
 
    - terrain, and satellite and aerial images: Mapterhorn (`tiles.mapterhorn.com`)
    - streets, where there are no sharp images: OpenFreeMap (`tiles.openfreemap.org`)
+   - satellite images instead of the streets, only if the site has set them up: Esri (`basemapstyles-api.arcgis.com`, `ibasemaps-api.arcgis.com`). Esri also receives the address of the site, and handles the requests under its own [privacy statement](https://www.esri.com/en-us/privacy/overview)
    - buildings around the model: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`), for a box around the grid cell the site lies in
    - the base map **OSM Map**, and the globe for picking a place: OpenStreetMap (`tile.openstreetmap.org`)
 

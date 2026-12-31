@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "an image that the browser still has is downloaded again and counts against the free tiles",
+  "key": "apps/viewer/src/components/viewer/cesium/satellite-images.ts",
+  "mutation": "tests/evidence/14678-satellite-cache/regression.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/cesium/satellite-images.test.ts"
+}

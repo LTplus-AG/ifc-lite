@@ -12,6 +12,16 @@ export function viennaZipUrl(layer: string | null, sheet: string): string | unde
   return undefined;
 }
 
+function definedInit(init?: RequestInit): RequestInit {
+  const out: RequestInit = {};
+  if (init) {
+    for (const [key, value] of Object.entries(init)) {
+      if (value !== undefined) Reflect.set(out, key, value);
+    }
+  }
+  return out;
+}
+
 /** Inject the viewer's same-origin ZIP route. The municipal catalogue remains a direct CORS request. */
 export function createViennaSameOriginFetch(origin: string, fetchImpl: typeof fetch = globalThis.fetch): typeof fetch {
   const relay = new URL(VIENNA_ZIP_RELAY_PATH, origin);
@@ -31,20 +41,22 @@ export function createViennaSameOriginFetch(origin: string, fetchImpl: typeof fe
     target.searchParams.set('layer', building ? 'buildings' : 'terrain');
     if (building) target.searchParams.set('sheet', building[1] + '-' + building[2]);
     else if (terrain) target.searchParams.set('sheet', terrain[1] + '/' + terrain[2]);
-    const forwarded: RequestInit = input instanceof Request
-      ? {
+    if (input instanceof Request) {
+      const overrides = definedInit(init);
+      const method = (overrides.method ?? input.method).toUpperCase();
+      const hasBody = input.body !== null && method !== 'GET' && method !== 'HEAD';
+      const forwarded: RequestInit & { duplex?: 'half' } = {
         method: input.method,
         headers: new Headers(input.headers),
         signal: input.signal,
-        ...(input.body !== null && (init?.method ?? input.method) !== 'GET' && (init?.method ?? input.method) !== 'HEAD'
-          ? { body: input.body }
-          : {}),
-        ...init,
+        ...(hasBody ? { body: input.body, duplex: 'half' } : {}),
+        ...overrides,
         cache: 'default',
         credentials: 'omit',
         redirect: 'error',
-      }
-      : { ...init, cache: 'default', credentials: 'omit', redirect: 'error' };
-    return fetchImpl(target, forwarded);
+      };
+      return fetchImpl(target, forwarded);
+    }
+    return fetchImpl(target, { ...init, cache: 'default', credentials: 'omit', redirect: 'error' });
   };
 }

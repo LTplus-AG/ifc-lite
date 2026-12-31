@@ -429,7 +429,10 @@ describe('Vienna municipal context', () => {
     expect(new Headers(seen[1].init?.headers).get('x-client')).toBe('viewer');
     expect(seen[1].init?.signal).toBe(request.signal);
     expect(seen[1].init?.body).toBe(request.body);
-    expect(seen[1].init).toMatchObject({ cache: 'default', credentials: 'omit', redirect: 'error' });
+    expect(seen[1].init).toMatchObject({ cache: 'default', credentials: 'omit', redirect: 'error', duplex: 'half' });
+    const rebuilt = new Request(seen[1].input, seen[1].init);
+    expect(rebuilt.method).toBe('POST');
+    expect(await rebuilt.text()).toBe('payload');
 
     const overrideController = new AbortController();
     const getRequest = new Request('https://www.wien.gv.at/ma41datenviewer/downloads/geodaten/dgm_tif/35_4_dgm_tif.zip', {
@@ -447,6 +450,18 @@ describe('Vienna municipal context', () => {
     expect(new Headers(seen[2].init?.headers).get('if-none-match')).toBe('"dgm:2"');
     expect(seen[2].init?.signal).toBe(overrideController.signal);
     expect(seen[2].init).toMatchObject({ cache: 'default', credentials: 'omit', redirect: 'error' });
+
+    const postToGet = new Request('https://www.wien.gv.at/ma41datenviewer/downloads/geodaten/lod2_gml/105082_lod2_gml.zip', {
+      method: 'POST',
+      body: 'dropped',
+      signal: controller.signal,
+    });
+    await wrapped(postToGet, { method: 'get', signal: undefined });
+    expect(seen[3].init?.signal).toBe(postToGet.signal);
+    expect(seen[3].init?.body).toBeUndefined();
+    const rebuiltGet = new Request(seen[3].input, seen[3].init);
+    expect(rebuiltGet.method).toBe('GET');
+    expect(rebuiltGet.body).toBeNull();
   });
 
   it('hands back baseline buildings when the asset host returns 403 and rewrites ZIP URLs for same-origin relay', async () => {

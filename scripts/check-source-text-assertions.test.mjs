@@ -308,25 +308,38 @@ test('the gate passes on the repo and states its counts', () => {
   assert.equal(r.status, 0, output);
   assert.match(
     output,
-    /check-source-text-assertions: OK \(9 allowlisted, \d+ marked, 0 new\)/,
+    /check-source-text-assertions: OK \(0 allowlisted, \d+ marked, 0 new\)/,
     'a pass must state the numbers, not merely exit 0',
   );
 });
 
-// The remaining set the flat detector found, pinned so the narrowing cannot
-// drop a real instance. #6064 removed aggregation.test.ts after its stale
-// source assertion was deleted. Every entry is allowlisted with a reason;
-// this asserts the DETECTOR still sees them, which the allowlist alone cannot.
-test('the narrowing kept every file the flat detector flagged', () => {
-  const expected = [
-    'apps/viewer/src/hooks/modelLoadedGeometryProps.test.ts',
-    'packages/geometry/src/prepass-class-spans.test.ts',
-  ];
-  for (const rel of expected) {
-    assert.ok(
-      analyze(readFileSync(join(ROOT, rel), 'utf8')).flagged,
-      `${rel} was detected by the flat check and must still be detected`,
-    );
+// The last two real files the flat detector found were converted in #13382, so
+// their shapes are kept here: the narrowing must not drop either one. Both reach
+// the assertion through a helper rather than on the read itself.
+test('the narrowing still sees the shapes of the last two converted files', () => {
+  const rustConstant = `
+    import { readFileSync } from 'node:fs';
+    import { fileURLToPath } from 'node:url';
+    const src = readFileSync(fileURLToPath(new URL('../../../rust/processing/src/shard_classes.rs', import.meta.url)), 'utf8');
+    function rustConst(name) {
+      const m = new RegExp(\`pub const \${name}: u8 = (\\\\d+);\`).exec(src);
+      return Number(m[1]);
+    }
+    it('x', () => { expect(CODE).toBe(rustConst('CODE')); });
+  `;
+  const strippedSpan = `
+    import { readFileSync } from 'node:fs';
+    const parts = ['./useIfcLoader.ts', './ingest/geometryStreamLoop.ts']
+      .map((rel) => fileURLToPath(new URL(rel, import.meta.url))).map((path) => stripSource(readFileSync(path, 'utf8'), path));
+    const loader = { code: parts.map((part) => part.code).join('\\n') };
+    function captureArgsAround(anchor) {
+      const { code } = loader;
+      return code.slice(code.indexOf(anchor));
+    }
+    it('x', () => { assert.ok(captureArgsAround('capture(').includes('diagnostics: loadDiagnostics')); });
+  `;
+  for (const [shape, text] of Object.entries({ rustConstant, strippedSpan })) {
+    assert.ok(analyze(text).flagged, `${shape} was detected by the flat check and must still be detected`);
   }
 });
 
@@ -1582,8 +1595,8 @@ test('PLANTED PROBE - delete me', () => {
     // (lib/relocated-gate-source.mjs, shared with the identity test), so this
     // exercises the shipped gate rather than a hand-written stand-in.
     const relocatedSrc = relocatedGateSource(GATE, SCRIPTS);
+    assert.match(relocatedSrc, /const ALLOWLIST_CEILING = \d+;/, 'ceiling rewrite did not match the real gate source');
     const gateSrc = relocatedSrc.replace(/const ALLOWLIST_CEILING = \d+;/, 'const ALLOWLIST_CEILING = 0;');
-    assert.notEqual(gateSrc, relocatedSrc, 'ceiling rewrite did not match the real gate source');
     const gateCopy = join(dir, 'scripts', 'check-source-text-assertions.mjs');
     writeFileSync(gateCopy, gateSrc);
 
@@ -1633,8 +1646,8 @@ test('PLANTED PROBE - delete me', () => {
     );
     writeFileSync(join(dir, 'scripts', 'source-text-assertion-allowlist.txt'), '');
     const relocatedSrc = relocatedGateSource(GATE, SCRIPTS);
+    assert.match(relocatedSrc, /const ALLOWLIST_CEILING = \d+;/, 'ceiling rewrite did not match the real gate source');
     const gateSrc = relocatedSrc.replace(/const ALLOWLIST_CEILING = \d+;/, 'const ALLOWLIST_CEILING = 0;');
-    assert.notEqual(gateSrc, relocatedSrc, 'ceiling rewrite did not match the real gate source');
     const gateCopy = join(dir, 'scripts', 'check-source-text-assertions.mjs');
     writeFileSync(gateCopy, gateSrc);
 

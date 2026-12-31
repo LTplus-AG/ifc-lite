@@ -5,7 +5,8 @@
 /**
  * A load that refused a record as too wide to build is not cached (#14546): a
  * cached copy has no row for it, and reopening it would not say so. Both caches
- * are asked, with the store and the diagnostics of the real parser.
+ * are asked, with the store and the diagnostics of the real parser. The same holds
+ * for a load the geometry stream left incomplete (#4884, #8341).
  */
 
 import '@/test/setup-dom.js';
@@ -15,6 +16,7 @@ import { IfcParser } from '@ifc-lite/parser';
 import type { MeshData } from '@ifc-lite/geometry';
 import { finalizeStreamedModel, type StreamedFinalizeContext } from './streamedModelFinalize.js';
 import type { GeometryStreamOutcome } from './geometryStreamLoop.js';
+import type { StreamFacts } from './geometryStreamState.js';
 import { createStepScanOutcome } from './stepScanOutcome.js';
 
 const step = (extra: number) => `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;
@@ -33,7 +35,7 @@ const CACHES = {
 } as const;
 
 /** Finalize a load of `text` with every other condition for a cache write met, and return the caches written. */
-async function cachesWritten(text: string, { opfs, kind }: (typeof CACHES)[keyof typeof CACHES]): Promise<string[]> {
+async function cachesWritten(text: string, { opfs, kind }: (typeof CACHES)[keyof typeof CACHES], facts: Partial<StreamFacts> = {}): Promise<string[]> {
   const scanOutcome = createStepScanOutcome('m.ifc');
   const dataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer,
     { disableWorkerScan: true, onDiagnostic: scanOutcome.onDiagnostic });
@@ -46,7 +48,7 @@ async function cachesWritten(text: string, { opfs, kind }: (typeof CACHES)[keyof
     file: new File([text], 'm.ifc'), modelId: 'm', target: { kind, modelId: 'm' },
     trace: { span: (_name: string, run: () => unknown) => run(), setAttrs() {} },
     isStale: () => false, isCurrent: () => true, describeSession: () => '', session: () => 1,
-    dataStorePromise: Promise.resolve(dataStore), scanOutcome, facts: { skippedHungElements: 0, omittedTypeRecords: 0 }, live: { shardGeneration: 0 },
+    dataStorePromise: Promise.resolve(dataStore), scanOutcome, facts, live: { shardGeneration: 0 },
     cachePlan: { tier: 'idb', shouldCache: true }, copyHeld: Promise.resolve(true), cacheKeyFor: () => 'key',
     saveToCache: async () => { written.push('database'); return null; },
     sourceBuffer: () => new ArrayBuffer(0), placementIdentity: async () => undefined, sampledFingerprint: '', headBuf: new ArrayBuffer(0),
@@ -80,5 +82,20 @@ describe('the cache after a load that refused a record (#14546)', () => {
       assert.deepEqual(await cachesWritten(georeferenced(0), cache), [cache.opfs ? 'files' : 'database']);
       assert.deepEqual(await cachesWritten(georeferenced(260), cache), []);
     });
+  }
+});
+
+describe('the cache after a load the geometry stream left incomplete', () => {
+  const incomplete: Record<string, Partial<StreamFacts>> = {
+    'skipped hung elements (#4884)': { skippedHungElements: { expressIds: [812], byType: [{ ifcType: 'IFCBEAM', count: 1 }] } },
+    'omitted type records, whose notice a hit would drop (#8341)': { omittedTypeRecords: 1 },
+  };
+  for (const [name, cache] of Object.entries(CACHES)) {
+    for (const [what, facts] of Object.entries(incomplete)) {
+      it(`is not written to ${name} after ${what}`, async () => {
+        assert.deepEqual(await cachesWritten(step(0), cache, { omittedTypeRecords: 0 }), [cache.opfs ? 'files' : 'database']);
+        assert.deepEqual(await cachesWritten(step(0), cache, facts), []);
+      });
+    }
   }
 });

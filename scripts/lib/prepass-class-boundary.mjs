@@ -15,11 +15,10 @@
  *
  * The byte packs a named code (2..13) in the low bits with FLAG bits on top
  * (0x80 geometry job, 0x40 type candidate), so BOTH consumers must mask before
- * comparing. Until now nothing pulled class data through the real Rust->WASM
- * path at all: the host tests (`packages/geometry/src/prepass-class-spans.test.ts`)
- * use synthetic columns, and the parity test
- * (`rust/processing/tests/issue_2053_shard_scan_parity.rs`) lives entirely on
- * the Rust side.
+ * comparing. The parity test (`rust/processing/tests/issue_2053_shard_scan_parity.rs`)
+ * lives entirely on the Rust side; the host tests
+ * (`packages/geometry/src/prepass-class-spans.test.ts`) read what the real shard
+ * scan emits, but hand nothing back to wasm. This is the round trip.
  *
  * LIMIT, stated so this is not mistaken for more than it is: the PRODUCER still
  * cannot emit a flagged NAMED code, so the flagged cases below INJECT the flag
@@ -324,5 +323,27 @@ export async function runPrepassClassBoundaryTests(api, test) {
       plain,
       'flag bits on the class column must not change what the sharded pre-pass discovers',
     );
+  });
+
+  test('the mask keeps every bit below the flags, on both sides of the boundary', () => {
+    // The case above shows both flag bits are masked OUT. This one shows nothing
+    // else is: with 0x10 or 0x20 set, a named code is a different code, which
+    // neither side knows, so the record must lose its role. A mask narrower than
+    // CLASS_CODE_MASK would drop the bit and still see the old code.
+    const plain = shardedDiscovery(shard.classes);
+    const i = [...shard.classes.keys()].find((n) => keywordAt(n) === 'IFCRELASSOCIATESMATERIAL');
+    assert.notEqual(i, undefined, 'the fixture must contain an IFCRELASSOCIATESMATERIAL record');
+    for (const bit of [0x10, 0x20]) {
+      const other = Uint8Array.from(shard.classes);
+      other[i] |= bit;
+      assert.notDeepEqual(shardedDiscovery(other), plain, `Rust masks out bit 0x${bit.toString(16)}`);
+      if (!host) continue;
+      const spans = host.extractPrepassSpanLists(other, shard.ids, shard.starts, shard.lengths);
+      assert.deepEqual(
+        triples(spans.get(EXPECTED_CLASS.IFCRELASSOCIATESMATERIAL)),
+        [],
+        `the host masks out bit 0x${bit.toString(16)}`,
+      );
+    }
   });
 }

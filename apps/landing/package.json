@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test $(find src -type f -name '*.test.ts')",
+    "test": "node ../../scripts/run-node-test.mjs tsx --test $(find src -type f -name '*.test.ts')",
     "model": "tsx --tsconfig world/ifc/tsconfig.json world/ifc/build.ts",
     "typecheck:model": "tsc --noEmit -p world/ifc/tsconfig.json"
   },

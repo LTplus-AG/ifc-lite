@@ -38,7 +38,7 @@ impl Execution {
                 crate::opening_perf_trace::record(|c| c.staged_disabled_correction_refusals = c.staged_disabled_correction_refusals.saturating_add(1));
                 return None;
             }
-            let provisional = self.child();
+            let provisional = Execution::new(self.tessellation_quality);
             #[cfg(feature = "opening-perf-trace")]
             crate::opening_perf_trace::record(|c| c.staged_residual_calls = c.staged_residual_calls.saturating_add(1));
             let candidate = provisional.apply_void_context(holed, residual, element_id);

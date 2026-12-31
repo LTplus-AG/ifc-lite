@@ -58,10 +58,21 @@ impl GeometryRouter {
         (anchor, count)
     }
 
-    /// The median sampler behind both detectors here, over the canonical window.
+    /// The median sampler behind the file- and span-window detectors.
     fn sample_rtc_offset(
         &self,
         content: &[u8],
+        decoder: &mut EntityDecoder,
+    ) -> Option<(f64, f64, f64)> {
+        self.sample_rtc_offset_from_spans(
+            file_geometry_spans(content).map(|(_id, start, end)| (start, end)),
+            decoder,
+        )
+    }
+
+    fn sample_rtc_offset_from_spans(
+        &self,
+        spans: impl Iterator<Item = (usize, usize)>,
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
         // Cap on USABLE samples, not raw jobs: `take` follows `filter_map` so
@@ -70,8 +81,8 @@ impl GeometryRouter {
         // budget. Otherwise a file that emits 50+ alignment segments before its
         // real large-coordinate solids would fill the window with abstentions,
         // sample zero positions, and miss the re-basing the solids need.
-        let translations: Vec<(f64, f64, f64)> = file_geometry_spans(content)
-            .filter_map(|(_id, start, end)| {
+        let translations: Vec<(f64, f64, f64)> = spans
+            .filter_map(|(start, end)| {
                 let entity = decoder.decode_at_uncached(start, end).ok()?;
                 self.sample_element_translation(&entity, decoder)
             })
@@ -110,6 +121,56 @@ impl GeometryRouter {
         self.detect_rtc_anchor_for_file(content, decoder)
             .map(RtcVerdict::of_anchor)
             .or_else(|| ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale))
+    }
+
+    /// [`Self::detect_rtc_offset_for_file`] over caller-supplied file-order
+    /// geometry spans `(start, end)` collected during the entity scan, avoiding
+    /// a redundant whole-file `EntityScanner` pass.
+    ///
+    /// `spans` must hold the exact `(start, end)` spans of every
+    /// `is_geometry_job` record in `content`, in file order (before priority
+    /// sorting, allow-list filtering, or synthetic type-map appending). Falls
+    /// back to `scan_placement_bounds` identically when no span yields a usable
+    /// translation.
+    pub fn detect_rtc_offset_for_spans(
+        &self,
+        content: &[u8],
+        spans: impl IntoIterator<Item = (usize, usize)>,
+        decoder: &mut EntityDecoder,
+    ) -> Option<RtcVerdict> {
+        let scale = self.unit_scale();
+        self.sample_rtc_offset_from_spans(spans.into_iter(), decoder)
+            .map(RtcVerdict::of_anchor)
+            .or_else(|| ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale))
+    }
+
+    /// The same sample window for a file whose projects use different units
+    /// (#14634). `spans` are `(id, start, end)` in file order. `router_of`
+    /// answers the router of the element's own project and seeds the decoder
+    /// for it, or `None` when that project's length unit is refused; such an
+    /// element is not read and uses no sample.
+    ///
+    /// Has no placement-bounds fallback: raw points name no project, so the
+    /// caller decides whether one scale holds for all of them. The browser
+    /// pre-pass does not call this. It still samples in project 1's units.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn detect_rtc_offset_by_project<'r>(
+        spans: &mut dyn Iterator<Item = (u32, usize, usize)>,
+        decoder: &mut EntityDecoder,
+        router_of: &mut dyn FnMut(u32, &mut EntityDecoder) -> Option<&'r GeometryRouter>,
+    ) -> Option<RtcVerdict> {
+        let mut translations = Vec::new();
+        for (id, start, end) in spans {
+            let Some(router) = router_of(id, decoder) else { continue };
+            let Ok(entity) = decoder.decode_at_uncached(start, end) else { continue };
+            translations.extend(router.sample_element_translation(&entity, decoder));
+            if translations.len() == MAX_SAMPLES {
+                break;
+            }
+        }
+        (!translations.is_empty())
+            .then(|| RtcVerdict::of_anchor(Self::rtc_offset_from_translations(&translations)))
     }
 }
 

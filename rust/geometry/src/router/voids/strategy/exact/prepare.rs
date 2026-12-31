@@ -117,7 +117,7 @@ pub(in crate::router::voids) fn cutters<'a>(
                 // through-host extension, not the box bounds).
                 let mut bounds = if extrusion_dir.is_some() {
                     execution.extend_opening_along_direction(
-                        *open_min, *open_max, wall_min, wall_max, dir, || pose.lies_flat(),
+                        (*open_min, *open_max), (wall_min, wall_max), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
                     )
                 } else {
                     (*open_min, *open_max)
@@ -177,8 +177,9 @@ fn weld_changes_rectangle_extension(
     pose: &HostPose<'_>,
 ) -> bool {
     let (host_min, host_max) = host.bounds();
-    execution.extend_opening_along_direction(min, max, host_min.cast(), host_max.cast(), dir, || pose.lies_flat())
-        == (min, max)
+    execution.extend_opening_along_direction(
+        (min, max), (host_min.cast(), host_max.cast()), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
+    ) == (min, max)
 }
 
 /// Look for a recess in the source host (#10528). Include axial offsets
@@ -206,12 +207,6 @@ pub(in crate::router::voids) fn host_face_inside_opening(
 ) -> bool {
     let magnitude = min.coords.amax().max(max.coords.amax());
     let inset = crate::router::voids::flush::flush_band_at(magnitude);
-    intersects_inset(host, min, max, inset)
-}
-
-pub(in crate::router::voids) fn intersects_inset(
-    host: &Mesh, min: Point3<f64>, max: Point3<f64>, inset: f64,
-) -> bool {
     let lower = min.map(|x| x + inset);
     let upper = max.map(|x| x - inset);
     if (0..3).any(|axis| lower[axis] >= upper[axis]) {
@@ -232,7 +227,8 @@ pub(in crate::router::voids) fn intersects_inset(
     })
 }
 
-fn triangle_intersects_inset_box(
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::router::voids) fn triangle_intersects_inset_box(
     points: [Point3<f64>; 3],
     lower: Point3<f64>,
     upper: Point3<f64>,

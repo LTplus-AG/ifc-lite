@@ -97,7 +97,7 @@ fn finish_guarded_partial(
     };
     let before = execution.mark();
     let (ext_final, ext_rest_tel) =
-        capture(|| execution.apply_void_context(ext_mesh, &ext_rest, element_id));
+        capture(|| execution.run_stages(&super::RESIDUAL_STAGES, ext_mesh, &ext_rest, element_id));
     let ext_gave_up = execution.gave_up_since(before);
     let host_open = open_edge_count(host);
     let ext_open = open_edge_count(&ext_final);
@@ -109,7 +109,7 @@ fn finish_guarded_partial(
         return ext_final;
     }
 
-    let trial = execution.child();
+    let trial = Execution::new(execution.tessellation_quality);
     let (base_final, base_tel) = match base.outcome.take() {
         // Already computed with no residual boolean work: evaluate directly so an
         // exhausted second-try allowance cannot drop a zero-cost base mesh.
@@ -134,7 +134,7 @@ fn finish_guarded_partial(
                     commit_telemetry(&base);
                     match residual_pass {
                         Some((base_mesh, base_rest)) => {
-                            trial.apply_void_context(base_mesh, &base_rest, element_id)
+                            trial.run_stages(&super::RESIDUAL_STAGES, base_mesh, &base_rest, element_id)
                         }
                         None => trial.cut_in_host_frame(host.clone(), ctx, element_id),
                     }

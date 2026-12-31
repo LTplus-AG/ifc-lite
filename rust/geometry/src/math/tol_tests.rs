@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Pins for the tolerance catalogue (F2c, #7774): every value is the literal it
-//! replaced, the clash twins still agree, and the inline epsilon count in
-//! `rust/geometry/src` only goes down.
+//! replaced, the clash twins still agree, every constant is documented, and the
+//! inline epsilon count in `rust/geometry/src` only goes down.
 
 use super::tol::*;
 use std::path::{Path, PathBuf};
@@ -136,9 +136,11 @@ fn count_epsilon_literals(src: &str) -> usize {
 /// names them), minus one that #7834 removed, plus `math/geom2d.rs`'s
 /// `PARALLEL_EPS` (left local: #7834 moved that file, see the PR review).
 ///
-/// 455 since F2b (#7955): the catalogue `math/tol.rs` is no longer counted
-/// (its 24 definitions were inside the 479 measured then), so naming a new
-/// tolerance there no longer raises the count. Inline literals are unchanged.
+/// 455 since F2b (#7955): the catalogue (now `math/tol/*.rs`) is no longer
+/// counted (its 24 definitions were inside the 479 measured then), so naming a
+/// new tolerance there no longer raises the count. Inline literals are unchanged.
+/// Only files directly in that folder are left out, and
+/// `catalogue_files_contain_only_documented_constants` keeps code out of them.
 const MAX_INLINE_EPSILON_LITERALS: usize = 455;
 
 #[test]
@@ -147,15 +149,135 @@ fn inline_epsilon_literals_only_go_down() {
     rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
     // The catalogue itself is where named tolerances belong; counting its
     // definitions would charge every newly named tolerance to the ratchet.
-    let catalogue = Path::new("math").join("tol.rs");
+    let catalogue = catalogue_dir();
     let total: usize = files
         .iter()
-        .filter(|f| !f.ends_with(&catalogue))
+        .filter(|f| f.parent() != Some(catalogue.as_path()))
         .map(|f| count_epsilon_literals(&std::fs::read_to_string(f).unwrap()))
         .sum();
     assert!(
         total <= MAX_INLINE_EPSILON_LITERALS,
         "{total} inline epsilon literals in rust/geometry/src, ceiling {MAX_INLINE_EPSILON_LITERALS}. \
-         Name the new tolerance in math/tol.rs (value, unit, why) instead of a bare literal."
+         Name the new tolerance in math/tol/ (value, unit, why) instead of a bare literal."
     );
+}
+
+fn catalogue_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("math").join("tol")
+}
+
+/// Ways a doc comment names a unit. The bare word "unit" is not one of them,
+/// because "a unit vector" says nothing about the constant.
+const UNIT_PHRASES: &[&str] = &[
+    "no unit", "metres", "radians", "dimensionless", "relative", "ulps", "length^", "model units",
+    "parameter units", "fraction of",
+];
+
+/// Whether a constant's doc comment has a unit, and at least six words besides
+/// the `Unit: ...` sentence to say what the value is for.
+fn states_unit_and_reason(doc: &str) -> bool {
+    let doc = doc.to_lowercase();
+    let (has_unit_label, reason) = match doc.split_once("unit:") {
+        Some((before, after)) => {
+            let (unit_text, rest) = after.split_once(". ").unwrap_or((after, ""));
+            let has_unit = unit_text.chars().any(char::is_alphanumeric);
+            (has_unit, format!("{before} {rest}"))
+        }
+        None => (false, doc.clone()),
+    };
+    (has_unit_label || UNIT_PHRASES.iter().any(|phrase| doc.contains(phrase)))
+        && reason.split_whitespace().count() >= 6
+}
+
+/// Everything in one catalogue file that is not a documented constant or, in
+/// `mod.rs`, a module declaration or re-export.
+fn catalogue_file_problems(name: &str, src: &str) -> Vec<String> {
+    let (mut problems, mut doc, mut constants) = (Vec::new(), String::new(), 0);
+    for (index, line) in src.lines().enumerate() {
+        let at = format!("{name}:{}", index + 1);
+        if let Some(text) = line.trim_start().strip_prefix("///") {
+            doc.push_str(text);
+            doc.push(' ');
+            continue;
+        }
+        // Attribute strings such as a deprecation note are not code either.
+        let code: String = line.split("//").next().unwrap_or("").split('"').step_by(2).collect();
+        if code.contains("/*") {
+            problems.push(format!("{at}: block comment, use line comments"));
+        }
+        let words: Vec<&str> =
+            code.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty()).collect();
+        for (position, word) in words.iter().enumerate() {
+            match *word {
+                "const" => {
+                    constants += 1;
+                    if !states_unit_and_reason(&std::mem::take(&mut doc)) {
+                        let constant = words.get(position + 1).unwrap_or(&"?");
+                        problems.push(format!("{at}: {constant} needs a /// comment with its unit and the reason"));
+                    }
+                }
+                "fn" | "impl" | "struct" | "enum" | "union" | "trait" | "type" | "static" | "macro_rules" => {
+                    problems.push(format!("{at}: `{word}` does not belong in the catalogue"));
+                }
+                "mod" if name != "mod.rs" => problems.push(format!("{at}: nested module")),
+                _ => {}
+            }
+        }
+        if code.contains(';') {
+            doc.clear();
+        }
+    }
+    if constants == 0 && name != "mod.rs" {
+        problems.push(format!("{name}: no constants"));
+    }
+    problems
+}
+
+/// Every problem in the catalogue folder: anything but plain source files, and
+/// whatever [`catalogue_file_problems`] finds in those.
+fn catalogue_problems(dir: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !path.is_file() || !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "tests.rs" {
+            problems.push(format!("{name}: only catalogue source files belong here"));
+        } else {
+            problems.extend(catalogue_file_problems(&name, &std::fs::read_to_string(&path).unwrap()));
+        }
+    }
+    problems
+}
+
+/// The files the epsilon ratchet leaves out hold nothing but named, documented
+/// constants, so no inline tolerance can hide there.
+#[test]
+fn catalogue_files_contain_only_documented_constants() {
+    let dir = catalogue_dir();
+    for file in ["mod.rs", "linear.rs", "curves.rs", "retained.rs", "voids.rs"] {
+        assert!(dir.join(file).is_file(), "the tolerance catalogue has no math/tol/{file}");
+    }
+    let problems = catalogue_problems(&dir);
+    assert!(problems.is_empty(), "math/tol/ breaks the catalogue rules:\n{}", problems.join("\n"));
+}
+
+#[test]
+fn catalogue_rules_refuse_undocumented_constants_and_code() {
+    const GOOD: &str = "/// Points this close are one point in a profile. Unit: metres.\npub const A: f64 = 1e-9;\n";
+    assert_eq!(catalogue_file_problems("a.rs", GOOD), Vec::<String>::new());
+    let refused = [
+        ("no comment", "pub const B: f64 = 1e-9;"),
+        ("plain comment", "// Points this close are one point in a profile. Unit: metres.\npub const B: f64 = 1e-9;"),
+        ("no unit", "/// Smallest sum of normals accepted as a unit vector here.\npub const B: f64 = 1e-9;"),
+        ("empty unit", "/// Points this close are one point in a profile. Unit:\npub const B: f64 = 1e-9;"),
+        ("no reason", "/// Unit: metres.\npub(crate) const B: f64 = 1e-9;"),
+        ("function", "pub fn foo() -> f64 { 1e-9 }"),
+        ("static", "pub static B: f64 = 1e-9;"),
+        ("macro", "macro_rules! eps { () => { 1e-9 } }"),
+        ("module", "mod inner { }"),
+        ("block comment", "/* hidden */"),
+    ];
+    for (what, bad) in refused {
+        assert_eq!(catalogue_file_problems("a.rs", &format!("{GOOD}{bad}\n")).len(), 1, "{what}: {bad}");
+    }
 }

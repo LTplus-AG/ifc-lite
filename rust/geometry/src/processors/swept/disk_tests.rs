@@ -725,6 +725,25 @@ fn swept_disk_regression_paths_are_sound() {
     }
 }
 
+// #15901: rounding gaps at composite/polyline joints produce sound,
+// crossing-free outer and bore walls.
+#[test]
+fn swept_disk_rounding_gap_paths_are_sound() {
+    let paths: &[&[[f64; 3]]] = &[
+        // Out-of-plane rounding gap at a 90-degree corner (radius 0.1, gap 1e-4).
+        &[[0., 0., 0.], [5., 0., 0.], [5., 0., 1e-4], [5., 5., 1e-4]],
+        // Adjacent gaps within three gap widths of each other.
+        &[[0., 0., 0.], [5., 0., 0.], [5.00002, 0.00003, 0.], [5.00001, 0.00007, 0.], [5., 5., 0.]],
+        // Closed square with a rounding gap at the closing corner.
+        &[[0., 0.00004, 0.], [0.00004, 0., 0.], [5., 0., 0.], [5., 5., 0.], [0., 5., 0.], [0., 0.00004, 0.]],
+    ];
+    for bore in [None, Some(0.07)] {
+        for path in paths {
+            assert_path_sound(path, bore, Overlap::Never);
+        }
+    }
+}
+
 // A line that doubles back 20 mm over 19 mm arc chords is too long to skip,
 // and limiting its corners folds the arc chords' tapers: the run is swept
 // again without arc tangents, like the polyline through the same samples.

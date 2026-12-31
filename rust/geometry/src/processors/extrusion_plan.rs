@@ -7,6 +7,7 @@
 
 use crate::{
     extrusion::{apply_transform, extrude_regions},
+    processors::extrusion_frame::{center_returned_profiles, compose_extrusion_transform},
     profile::Profile2D,
     profiles::ProfileProcessor,
     Error, Mesh, Result, TessellationQuality, Vector3,
@@ -14,7 +15,7 @@ use crate::{
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
-/// Raw file-unit regions and production-decoded parameters, before unit scale,
+/// File-unit regions and their matching placement, before unit scale,
 /// object/mapping placement or RTC publication. Source IDs retain attribution.
 /// Empty profiles short-circuit before direction/depth/Position admission.
 #[derive(Debug, Clone)]
@@ -36,6 +37,7 @@ pub(crate) enum ExtrusionPlan {
         direction: Vector3<f64>,
         depth: f64,
         position: Option<Matrix4<f64>>,
+        recentered: bool,
     },
 }
 
@@ -64,12 +66,15 @@ pub(super) fn lower(
     let super::super::extrusion_params::ExtrusionParams {
         direction,
         depth,
-        position,
+        mut position,
     } = super::super::extrusion_params::ExtrusionParams::decode(
         entity,
         decoder,
         "ExtrudedAreaSolid",
     )?;
+    let recentered = position
+        .as_mut()
+        .is_some_and(|frame| center_returned_profiles(&mut regions, &mut [], frame));
     Ok(ExtrusionPlan::Regions {
         source_id: entity.id,
         profile_id: profile.id,
@@ -77,6 +82,7 @@ pub(super) fn lower(
         direction,
         depth,
         position,
+        recentered,
     })
 }
 
@@ -91,12 +97,15 @@ impl ExtrusionPlan {
                 direction,
                 depth,
                 position,
+                recentered,
                 ..
             } => {
                 let transform = super::extrusion_local_transform(direction, *depth);
-                let mut mesh = extrude_regions(regions, *depth, transform)?;
-                if let Some(position) = position {
-                    apply_transform(&mut mesh, position);
+                let (extrude_transform, apply_position) =
+                    compose_extrusion_transform(*recentered, position.as_ref(), transform);
+                let mut mesh = extrude_regions(regions, *depth, extrude_transform)?;
+                if let Some(pos) = position.as_ref().filter(|_| apply_position) {
+                    apply_transform(&mut mesh, pos);
                 }
                 Ok(mesh)
             }

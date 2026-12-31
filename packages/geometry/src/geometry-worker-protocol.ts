@@ -11,6 +11,7 @@
  */
 
 import type { BatchSizingConfig } from './batch-sizing.js';
+import type { ProjectUnitColumns } from './project-unit-batches.js';
 import type { CompactPayload } from './compact-geometry.js';
 import type { GeometryDiagnostics } from './diagnostics.js';
 import type { PackedFlatVertices, PackedMesh } from './flat-batch-pack.js';
@@ -211,12 +212,18 @@ export interface GeometryWorkerFinalizeStylesMessage {
   planeAngleToRadians: number;
 }
 
+export interface GeometryWorkerSetProjectUnitsMessage {
+  type: 'set-project-units';
+  projectUnits: ProjectUnitColumns;
+}
+
 export type GeometryWorkerRequest =
   | GeometryWorkerInitMessage
   | GeometryWorkerStreamStartMessage
   | GeometryWorkerStreamChunkMessage
   | GeometryWorkerStreamEndMessage
   | GeometryWorkerSetStylesMessage
+  | GeometryWorkerSetProjectUnitsMessage
   | GeometryWorkerSetEntityIndexMessage
   | GeometryWorkerSetPrepassColumnsMessage
   | GeometryWorkerAddKeyPlanMessage

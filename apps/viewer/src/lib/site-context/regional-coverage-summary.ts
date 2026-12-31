@@ -28,6 +28,7 @@ const STATIC_REGIONAL_COVERAGE: readonly StaticRegionCoverage[] = [
   { id: 'berlin', regionKey: 'siteContext.coverage.region.berlin', crs: 'EPSG:25833', heights: ['EPSG:7837'], layers: ['terrain', 'buildings'] },
   { id: 'helsinki', regionKey: 'siteContext.coverage.region.helsinki', crs: 'EPSG:3879', heights: ['EPSG:3900'], layers: ['terrain'] },
   { id: 'vienna', regionKey: 'siteContext.coverage.region.vienna', crs: 'EPSG:31256', heights: ['EPSG:8881', 'EPSG:5778'], layers: ['terrain', 'buildings'] },
+  { id: 'nyc', regionKey: 'siteContext.coverage.region.nyc', crs: 'EPSG:32618', heights: ['EPSG:5703'], layers: ['terrain'] },
   {
     id: 'global', regionKey: 'siteContext.coverage.region.global', crs: 'EPSG:4326', heights: ['EPSG:3855'],
     layers: ['terrain', 'buildings'],

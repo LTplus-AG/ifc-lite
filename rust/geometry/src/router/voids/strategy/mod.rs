@@ -17,19 +17,23 @@
 //! comes with a stage-order guard in `stage_order_tests.rs` and re-pinned
 //! determinism manifests if any output moves.
 
-use super::{flat_contact, VoidContext};
+use super::{flat_contact, world_host_bounds, VoidContext};
 use crate::program::openings::execute::Execution;
 use crate::Mesh;
 
 mod bool2d;
 mod exact;
+mod idle;
 mod inner;
 mod param_rect;
 mod partition;
 mod prism;
 mod rect_fast;
+mod sealed;
 mod vertical_recess;
 mod wall_local_frame;
+
+pub(super) use exact::prepare::triangle_intersects_inset_box;
 
 /// A whole-host strategy, tried on the host as it reached
 /// [`Execution::apply_void_context`], before any frame change.
@@ -38,27 +42,39 @@ pub(super) enum HostStage {
     Partition,
     ParamRect,
     Bool2d,
+    Idle,
+    Sealed,
     Prism,
 }
 
 /// Only the original host can prove a recess from both authored layers.
 /// Once the retry transaction starts, a partition, residual or bounds
 /// retry must never be mistaken for that original pair (#14853).
-struct HostStages {
+pub(super) struct HostStages {
     original: fn(&Mesh, &VoidContext, crate::TessellationQuality) -> Option<Mesh>,
-    retryable: [HostStage; 4],
+    pub(super) retryable: [HostStage; 6],
 }
 
-/// Stage A order is part of the geometry and diagnostics contract.
-const HOST_STAGES: HostStages = HostStages {
+/// The order of stage A. Partition may forward one body to the remaining
+/// strategies. The first completed cut ends stage A.
+/// Reordering this list changes which cut a host gets, and so its geometry
+/// and diagnostics: it is a determinism-contract change, not a refactor
+/// (`docs/architecture/mesh-determinism.md`).
+pub(super) const HOST_STAGES: HostStages = HostStages {
     original: vertical_recess::cut,
     retryable: [
         HostStage::Partition,
         HostStage::ParamRect,
         HostStage::Bool2d,
+        HostStage::Idle,
+        HostStage::Sealed,
         HostStage::Prism,
     ],
 };
+
+/// What a cut's residual openings still go through. They carry no plan, and a
+/// host whose sealed cavities could not be taken out is not asked again.
+const RESIDUAL_STAGES: [HostStage; 2] = [HostStage::Partition, HostStage::Prism];
 
 /// A completed cut, or one shell to pass to the remaining stages of this cut.
 enum Cut {
@@ -72,7 +88,7 @@ impl Execution {
         if let Some(mesh) = (HOST_STAGES.original)(&host, ctx, self.tessellation_quality) {
             self.record_host_cut_effect(
                 element_id, host.triangle_count(), mesh.triangle_count(),
-                ctx.rect_opening_count(), super::world_host_bounds(&host),
+                ctx.rect_opening_count(), world_host_bounds(&host),
             );
             return mesh;
         }
@@ -80,12 +96,24 @@ impl Execution {
     }
 
     /// Apply the classified openings before changing the host's coordinate frame.
-    pub(crate) fn apply_void_context(&self, mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
+    pub(crate) fn apply_void_context(&self, mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
+        self.run_stages(&HOST_STAGES.retryable, mesh, ctx, element_id)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn run_stages(&self, stages: &[HostStage], mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
         let mut preserved = None;
         let settled = std::cell::OnceCell::new();
         let mut ctx = ctx;
         let result = 'cut: {
-            for stage in HOST_STAGES.retryable {
+            for stage in stages {
+                // Skip Sealed while Partition holds a sibling body: rejoin only
+                // checks the active body, and merging a touching sibling back
+                // afterwards creates non-manifold shared edges that make later
+                // outward orientation flip the cavity (#14136).
+                if matches!(stage, HostStage::Sealed) && preserved.is_some() {
+                    continue;
+                }
                 // The stages before the prism read the authored boxes.
                 if let HostStage::Prism = stage {
                     let authored = ctx;
@@ -100,7 +128,7 @@ impl Execution {
                         preserved = Some(sibling);
                     }
                     Some(Cut::Whole { mesh, residual }) => break 'cut match residual {
-                        Some(rest) => self.apply_void_context(mesh, &rest, element_id),
+                        Some(rest) => self.run_stages(&RESIDUAL_STAGES, mesh, &rest, element_id),
                         None => mesh,
                     },
                     None => {}
@@ -116,11 +144,14 @@ impl Execution {
 }
 
 impl HostStage {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn try_cut(self, execution: &Execution, host: &Mesh, ctx: &VoidContext, element_id: u32) -> Option<Cut> {
         match self {
             Self::Partition => partition::try_cut(execution, host, ctx, element_id),
             Self::ParamRect => param_rect::try_cut(execution, host, ctx),
             Self::Bool2d => bool2d::try_cut(execution, host, ctx, element_id),
+            Self::Idle => idle::try_cut(execution, host, ctx, element_id),
+            Self::Sealed => sealed::try_cut(execution, host, ctx, element_id),
             Self::Prism => prism::try_cut(execution, host, ctx, element_id),
         }
     }

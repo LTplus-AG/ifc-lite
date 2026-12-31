@@ -63,7 +63,6 @@ impl Execution {
         let host_local = mesh_to_frame(mesh, &axes, center);
 
         let local_ctx = openings_in_frame(ctx, &axes, center)?;
-        let _layer_frame = self.enter_layer_frame(&axes);
         // The WORLD magnitude (a local-frame host's origin folded in), so
         // the tolerance does not depend on the vertex frame (#5739). For a
         // world-frame host these are its own bounds, as before.
@@ -99,7 +98,7 @@ impl Execution {
         let split = frame_snap::split_boxes(&local_ctx.openings, snap_tolerance);
         let has_split = !split.indices.is_empty();
         let result_local = self
-            .cut_in_frame(host_local, &local_ctx, element_id, host_world_bounds, false);
+            .cut_in_frame_with_axes(host_local, &local_ctx, element_id, host_world_bounds, false, Some(axes));
         // Rotation-only positions retain the far centre in `Mesh::origin`.
         let mut result = rotate_mesh_from_frame(&result_local, &frame, &center_point);
         // #5635: retry an open cut on shared planes, retaining the 0.1%
@@ -125,12 +124,13 @@ impl Execution {
             touching.extend_from_slice(&split.indices);
             let only = closed.then_some(touching.as_slice());
             let snapped_ctx = frame_snap::snapped_context(&mut host_snapped, &local_ctx, only, snap_tolerance);
-            let retry = self.cut_in_frame(
+            let retry = self.cut_in_frame_with_axes(
                 host_snapped,
                 &snapped_ctx,
                 element_id,
                 host_world_bounds,
                 false,
+                Some(axes),
             );
             let retry_volume = frame_snap::enclosed_volume(&retry);
             // A different opening may have been skipped on both attempts.

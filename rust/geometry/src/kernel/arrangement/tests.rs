@@ -267,6 +267,43 @@ fn nary_union_of_abutting_and_duplicate_prisms_is_watertight() {
     assert_eq!((lo, hi), ([0., 0., 0.], [3., 1., 1.]), "N-ary union bounds wrong");
 }
 
+/// #14590: the two triangulations of a shared side can disagree in the overlap.
+#[test]
+fn nary_union_closes_overlapping_boxes_on_four_shared_planes() {
+    let a = cube(0., 1.);
+    for overlap in [0.25, 0.5, 1. / 128.] {
+        for axis in 0..3 {
+            let (mut lo, mut hi) = ([0.; 3], [1.; 3]);
+            lo[axis] = 1. - overlap;
+            hi[axis] = 2. - overlap;
+            let b = box_mesh(lo, hi);
+            for pair in [[&a, &b], [&b, &a]] {
+                let (u, conforming) = union_all(&pair.map(Vec::as_slice));
+                assert!(conforming);
+                assert!(crate::exact_topology::strict_closed(u.iter().copied()), "axis {axis}, overlap {overlap}");
+                assert_eq!(volume(&u), 2. - overlap, "axis {axis}, overlap {overlap}");
+            }
+        }
+    }
+}
+
+/// #14590: a closed solid can have twelve triangles and the same bounds as
+/// the second box without filling its outer corner.
+#[test]
+fn nary_union_preserves_a_recessed_corner() {
+    let a = cube(0., 1.);
+    let mut b = box_mesh([0.5, 0., 0.], [1.5, 1., 1.]);
+    let corner = [1.25, 1., 1.];
+    for p in b.iter_mut().flatten() {
+        if *p == [1.5, 1., 1.] {
+            *p = corner;
+        }
+    }
+    let (u, conforming) = union_all(&[&a, &b]);
+    assert!(conforming);
+    assert!(u.iter().flatten().any(|&p| p == corner));
+}
+
 /// (open edges, volume) of the N-ary union of `[at, at + 1]`,
 /// `[at + 1 + gap, at + 2]`, inset by `side` in y and z, and `others`.
 /// Every coordinate is exact in binary.

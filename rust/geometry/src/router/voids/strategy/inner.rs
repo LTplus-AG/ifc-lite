@@ -13,7 +13,6 @@ use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3, Vector3};
 
 mod pose;
-mod precut;
 pub(in crate::router::voids) use pose::HostPose;
 
 impl Execution {
@@ -22,12 +21,16 @@ impl Execution {
     /// statement order below. `allow_local_frame` (#3641) caps the wall-frame
     /// recursion at one level.
     pub(in crate::router::voids) fn cut_in_frame(
-        &self,
-        mesh: Mesh,
-        ctx: &VoidContext,
-        element_id: u32,
+        &self, mesh: Mesh, ctx: &VoidContext, element_id: u32,
+        host_bounds_capture: ((f32, f32, f32), (f32, f32, f32)), allow_local_frame: bool,
+    ) -> Mesh {
+        self.cut_in_frame_with_axes(mesh, ctx, element_id, host_bounds_capture, allow_local_frame, None)
+    }
+
+    pub(super) fn cut_in_frame_with_axes(
+        &self, mesh: Mesh, ctx: &VoidContext, element_id: u32,
         host_bounds_capture: ((f32, f32, f32), (f32, f32, f32)),
-        allow_local_frame: bool,
+        allow_local_frame: bool, wall_axes: Option<[Vector3<f64>; 3]>,
     ) -> Mesh {
         // Capture the input triangle count so the per-host diagnostic can flag
         // the "cuts attempted but produced no change" case — the silent-no-op
@@ -58,11 +61,6 @@ impl Execution {
             }
         }
 
-        let layer = precut::classify(self, &mesh, ctx);
-        if layer.is_clear() {
-            self.record_host_cut_effect(element_id, tris_before, tris_before, ctx.rect_opening_count(), host_bounds_capture);
-            return mesh;
-        }
         let clipper = ClippingProcessor::new();
         // Every exit drains this clipper's reached failures exactly once,
         // including an unwind before the ordinary drain below.
@@ -88,7 +86,7 @@ impl Execution {
         // RectFast: the analytic cut of an axis-aligned box host, on the welded
         // host and before the dense-host subdivision (see `rect_fast`). Only the
         // wall-frame call comes with `allow_local_frame` off: a turned wall.
-        let pose = HostPose::new(&mesh, !allow_local_frame);
+        let pose = HostPose::with_world_bounds(&mesh, wall_axes.is_some() || !allow_local_frame, wall_axes, host_bounds_capture);
         if let Some(fast) =
             rect_fast::try_cut(self, &result, &mesh, ctx, element_id, host_bounds_capture, &pose)
         {
@@ -142,9 +140,16 @@ impl Execution {
             unextended_rectangles: &prepared.unextended_rectangles,
         });
 
-        // #635: the original host already includes BooleanClippingResult.
-        // Reapplying a bounded half-space as an infinite plane cuts off gables.
-        let mut cut = post::finish(
+        // NOTE (issue #635): the clipping planes from `IfcBooleanClippingResult`
+        // are already applied by `BooleanClippingProcessor::process` during
+        // `process_element` — the post-clip mesh is the *input* to this
+        // function. Re-clipping here was a leftover from before that
+        // processor existed; for `IfcPolygonalBoundedHalfSpace` it actively
+        // *broke* gable walls, because `extract_half_space_plane` discards
+        // the polygonal bound and the resulting unbounded plane chops off
+        // the gable peak. Voids alone are applied here.
+
+        post::finish(
             result,
             post::PostContext {
                 execution: self,
@@ -158,9 +163,7 @@ impl Execution {
                 original_host: &original_host,
                 host_mutated,
             },
-        );
-        layer.restore_depth(&original_host, &mut cut);
-        cut
+        )
     }
 
     // Both operands now share one frame. Do this before wall rotation,

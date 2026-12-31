@@ -180,7 +180,7 @@ pub(super) fn project_normal_buckets(
             keyed.iter().all(|k| k.0.is_finite()),
             "facet offsets must be finite before the deterministic offset sort"
         );
-        keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        crate::shared_sort::sort_by_value_then_index(&mut keyed);
 
         let mut cluster_start = 0usize;
         let mut process_cluster = |slice: &[(f64, usize)]| {

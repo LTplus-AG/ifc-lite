@@ -37,6 +37,7 @@ import { createSwissGeodata, type MapLayerDescriptor } from '@ifc-lite/geodata-c
 import { useViewerStore } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { borderedGpuUvs, type DrapeTexture } from '@/lib/terrain-imagery/raster-texture';
+import { translateImageryRefusal } from '@/lib/terrain-imagery/imagery-refusal';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { createSiteContextResponseCache } from './response-cache';
 import { assertHazardShowsSomething, composeLayers } from './site-context-layer-compose';
@@ -154,10 +155,14 @@ async function fetchImage(request: SiteContextImageryRequest, source: string, si
   if (cached) body = cached.body;
   else {
     const response = await swisstopoFetch().fetch(request.url, { signal: withRequestTimeout(signal) });
-    if (!response.ok) throw new Error(`${source} answered ${response.status}`);
+    if (!response.ok) throw new Error(translateImageryRefusal('imagery.sourceStatus', { source, status: response.status }));
     const type = response.headers.get('content-type') ?? '';
     body = await response.arrayBuffer();
-    if (!type.startsWith('image/')) throw new Error(`${source} answered ${type || 'no content type'}, not an image`);
+    if (!type.startsWith('image/')) {
+      throw new Error(type
+        ? translateImageryRefusal('imagery.sourceNotAnImage', { source, type })
+        : translateImageryRefusal('imagery.sourceNoContentType', { source }));
+    }
     await cache?.set(request.url, { status: response.status, headers: { 'content-type': type }, body });
   }
   return createImageBitmap(new Blob([body], { type: request.mime }));
@@ -226,7 +231,7 @@ interface DrapeLevel {
   texture?: DrapeTexture;
 }
 
-const SOURCE_NAMES = ['SWISSIMAGE', 'The overland flow map'] as const;
+const sourceName = (slot: number) => (slot === 0 ? 'SWISSIMAGE' : translateImageryRefusal('imagery.overlandFlowSource'));
 
 /** Texture coordinates in the bordered image over `box` → the core UVs over `site`. */
 function coreUvs(image: Float32Array, width: number, height: number, box: PlanBox, site: PlanBox): Float32Array {
@@ -250,19 +255,19 @@ function imageWay(box: PlanBox, site: PlanBox, width: number, height: number) {
 function coreMeshes(meshes: readonly MeshData[]): MeshData[] {
   return meshes.map((mesh) => {
     const core = undrapedMesh(mesh);
-    if (!core) throw new Error('This terrain was changed after it was draped; load the site context again to change its layers.');
+    if (!core) throw new Error(translateImageryRefusal('imagery.terrainChangedAfterDrape'));
     return core;
   });
 }
 
 function uploadTerrain(modelId: string, geometry: GeometryResult, meshes: MeshData[], changed: MeshData[]): void {
   const renderer = getGlobalRenderer();
-  if (!renderer || !renderer.isReady()) throw new Error('The viewport is not ready to show the terrain layers yet.');
+  if (!renderer || !renderer.isReady()) throw new Error(translateImageryRefusal('imagery.viewportNotReady'));
   const modelIndex = modelIndices(useViewerStore.getState().models).get(modelId) ?? 0;
   const gpu = changed.map((mesh) => ({ ...mesh, modelIndex }));
   renderer.getScene().removeMeshesForEntities(gpu.map((mesh) => mesh.expressId));
   const uploaded = renderer.addMeshes(gpu, false);
-  if (!uploaded.ok) throw new Error(`The terrain layers could not be uploaded to the GPU (${uploaded.reason}).`);
+  if (!uploaded.ok) throw new Error(translateImageryRefusal('imagery.layersUploadFailed', { reason: uploaded.reason }));
   const next = { ...geometry, meshes };
   const latest = useViewerStore.getState();
   if (latest.geometryResult === geometry) latest.setGeometryResult(modelId, next);
@@ -304,10 +309,10 @@ async function drapeLayers(modelId: string, layers: TerrainDrapeLayers, signal?:
   const info = state.siteContextModels.get(modelId);
   const model = state.models.get(modelId);
   if (!info || info.snapshot || info.kind !== 'terrain' || !info.planBox || !model?.geometryResult) {
-    throw new Error('Map layers drape on a loaded site-context terrain only.');
+    throw new Error(translateImageryRefusal('imagery.siteContextTerrainOnly'));
   }
   signal?.throwIfAborted();
-  if (!getGlobalRenderer()?.isReady()) throw new Error('The viewport is not ready to show the terrain layers yet.');
+  if (!getGlobalRenderer()?.isReady()) throw new Error(translateImageryRefusal('imagery.viewportNotReady'));
   const site = info.planBox;
   const core = coreMeshes(model.geometryResult.meshes);
   const coreCount = core.length;
@@ -332,21 +337,21 @@ async function drapeLayers(modelId: string, layers: TerrainDrapeLayers, signal?:
   const fineLevel = fine ? planLevel(fine.box, FINE_GSD) : null;
   const needsCoarse = boxes.some((b, index) => b && !(fineLevel && fine?.indices.has(index)));
   const coarseLevel = needsCoarse ? planLevel(site, COARSE_GSD) : null;
-  if (needsCoarse && !coarseLevel) throw new Error('The terrain has no plan extent to request map layers for.');
+  if (needsCoarse && !coarseLevel) throw new Error(translateImageryRefusal('imagery.noPlanExtent'));
   const levels = [fineLevel, coarseLevel].filter((level): level is DrapeLevel => level !== null);
-  if (levels.length === 0) throw new Error('The terrain has no plan extent to request map layers for.');
+  if (levels.length === 0) throw new Error(translateImageryRefusal('imagery.noPlanExtent'));
 
   const wanted = levels.flatMap((level) => level.requests.flatMap((request, slot) => (request ? [{ level, slot, request }] : [])));
-  const images = await settleImages(wanted.map((w) => fetchImage(w.request, SOURCE_NAMES[w.slot], signal, w.slot === 0)));
+  const images = await settleImages(wanted.map((w) => fetchImage(w.request, sourceName(w.slot), signal, w.slot === 0)));
   const closeAll = () => { for (const image of images) image.close(); };
   const geometry = useViewerStore.getState().models.get(modelId)?.geometryResult;
   let latestCore: MeshData[];
   try {
     signal?.throwIfAborted();
     if (layers.hazard) assertHazardShowsSomething(wanted.flatMap((w, i) => (w.slot === 1 ? [images[i]] : [])));
-    if (!geometry) throw new Error('The terrain was removed before its map layers arrived.');
+    if (!geometry) throw new Error(translateImageryRefusal('imagery.terrainRemoved'));
     latestCore = coreMeshes(geometry.meshes);
-    if (latestCore.length !== coreCount) throw new Error('The terrain changed while its map layers were loading.');
+    if (latestCore.length !== coreCount) throw new Error(translateImageryRefusal('imagery.terrainChangedLoading'));
     const flat = latestCore.find((mesh) => mesh.uvs)?.color ?? [0.8, 0.78, 0.72, 1];
     for (const level of levels) {
       const imageOf = (slot: number) => images[wanted.findIndex((w) => w.level === level && w.slot === slot)] ?? null;
@@ -378,7 +383,7 @@ async function drapeLayers(modelId: string, layers: TerrainDrapeLayers, signal?:
     changed.push(draped);
   });
   try {
-    if (changed.length === 0) throw new Error('The terrain carries no texture coordinates to drape on.');
+    if (changed.length === 0) throw new Error(translateImageryRefusal('imagery.noTextureCoordinates'));
     uploadTerrain(modelId, geometry, meshes, changed);
   } catch (error) {
     // Nothing took the composed textures: free them now rather than at collection.

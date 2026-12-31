@@ -6,7 +6,7 @@
 //! entity-resolution half (`texture`) so each stays within the module-size
 //! house rule; no behaviour differences.
 
-use super::raster_size::{data_can_hold_pixels, reserve};
+use super::raster_size::{data_can_hold_pixels, jpeg_can_hold_pixels, reserve};
 use ifc_lite_core::step_encoding::hex_val;
 
 /// Upper bound on a decoded texture's width/height. 16384² RGBA ≈ 1 GiB — a
@@ -80,13 +80,14 @@ fn decode_jpeg(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
         || info.height == 0
         || info.width as u32 > MAX_TEX_DIM
         || info.height as u32 > MAX_TEX_DIM
+        || !jpeg_can_hold_pixels(info.width, info.height, bytes.len())
     {
         return None;
     }
     let pixels = decoder.decode().ok()?;
     let (w, h) = (info.width as usize, info.height as usize);
     let px = w * h;
-    let mut rgba = Vec::with_capacity(px * 4);
+    let mut rgba = reserve(px * 4)?;
     match info.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => {
             for c in pixels.chunks_exact(3) {

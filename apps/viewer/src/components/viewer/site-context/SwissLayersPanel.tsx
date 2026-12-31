@@ -4,10 +4,11 @@
 
 /**
  * Swiss site-context layer controls (swisstopo terrain, parcel, buildings,
- * aerial imagery) of `SiteContextSection`.
- * Loads exclusively through the canonical `loadSiteContext` -> `addModel` path.
+ * aerial imagery) and optional street plan of `SiteContextSection`.
+ * The Swiss layers load through the canonical `loadSiteContext` -> `addModel` path.
  */
 
+import { useSyncExternalStore } from 'react';
 import { Mountain, X } from 'lucide-react';
 import { SWISS_CONTEXT_CATALOG, type SiteContextLayerKind, type SiteContextProgress } from '@ifc-lite/site-context';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -32,7 +33,12 @@ import {
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
 import { shownIssue } from '@/lib/site-context/shown-issue';
+import { swissPlanRequest } from '@/lib/site-context/streetscape-queries';
+import { currentPlanOwner } from '@/lib/site-context/worldwide-context-lifetime';
+import { StreetscapeError, StreetscapeSources } from './StreetscapeCredit';
+import { StreetscapePlanView } from './StreetscapePlanView';
 import { IssueList } from './IssueList';
+import { UnloadSurroundings } from './UnloadSurroundings';
 import { LabeledChoice } from './LabeledChoice';
 import { WorldContextToggle } from './WorldContextToggle';
 
@@ -84,6 +90,17 @@ function defaultSwissAttribution(kind: SiteContextLayerKind) {
 
 /** Load stays available while an attempt still prepares, so an earlier one can fail after a later one has loaded. */
 let latestAttempt = 0;
+let preparingCount = 0;
+const preparingListeners = new Set<() => void>();
+const subscribePreparing = (listener: () => void) => {
+  preparingListeners.add(listener);
+  return () => { preparingListeners.delete(listener); };
+};
+const isPreparing = () => preparingCount > 0;
+const bumpPreparing = (delta: number) => {
+  preparingCount = Math.max(0, preparingCount + delta);
+  for (const listener of preparingListeners) listener();
+};
 
 export function SwissLayersPanel({
   modelId,
@@ -110,8 +127,13 @@ export function SwissLayersPanel({
     return other ? s.models.get(other.anchorModelId!)?.name : null;
   });
 
-  const { radius, categories: selected, imagery } = useViewerStore((s) => s.swissContextChoice);
+  const plan = useViewerStore(s => s.siteStreetscapePlan);
+  const planError = useViewerStore(s => s.siteStreetscapeError);
+  const preparing = useSyncExternalStore(subscribePreparing, isPreparing, () => false);
+  const { radius, categories: selected, imagery, sitePlan } = useViewerStore((s) => s.swissContextChoice);
   const choose = useViewerStore((s) => s.setSwissContextChoice);
+
+  const request = sitePlan ? swissPlanRequest(epsg, anchor.centre, radius) : null;
 
   const failureOf = (kind: SiteContextLayerKind) => {
     const record = siteContextCategoryFor(categories[kind], modelId);
@@ -125,6 +147,7 @@ export function SwissLayersPanel({
 
   const start = () => {
     const attempt = ++latestAttempt;
+    bumpPreparing(1);
     useViewerStore.getState().setSiteContextError(null, modelId, null);
     void runForCurrentSiteContextAnchor(
       modelId,
@@ -138,6 +161,7 @@ export function SwissLayersPanel({
             radius,
             ...(fresh.subject ? { subject: fresh.subject } : {}),
             categories: [...selected],
+            ...(request ? { sitePlan: request } : {}),
             imagery: imagery && selected.includes('terrain'),
             addModel,
             removeModel,
@@ -146,6 +170,8 @@ export function SwissLayersPanel({
     ).catch((failure: unknown) => {
       console.warn('[site-context] load failed:', failure);
       if (attempt === latestAttempt) useViewerStore.getState().setSiteContextError(null, modelId, failure instanceof Error ? failure.message : String(failure));
+    }).finally(() => {
+      bumpPreparing(-1);
     });
   };
 
@@ -230,6 +256,17 @@ export function SwissLayersPanel({
           onCheckedChange={(on) => choose({ imagery: on })}
           label={t('siteContext.section.imagery')}
         />
+        {selected.length > 0 && <p className="text-2xs text-muted-foreground">{t('siteContext.section.privacy')}</p>}
+        <div className="min-w-0 space-y-1">
+          <Checkbox containerClassName="text-xs" label={t('siteContext.plan.load')}
+            checked={sitePlan} onCheckedChange={checked => choose({ sitePlan: checked })} />
+          {sitePlan && (
+            <div className="space-y-1 text-2xs text-muted-foreground break-words" data-testid="site-plan-sources">
+              {request ? <StreetscapeSources open sources={[{ provider: 'osm', ...request.fallback }]} />
+                : <p className="text-warn">{t(epsg ? 'siteContext.worldwide.locationFailed' : 'siteContext.worldwide.planning')}</p>}
+            </div>
+          )}
+        </div>
       </fieldset>
       {otherAnchorName && (
         <p className="text-xs text-muted-foreground" data-testid="site-context-other-anchor">
@@ -247,17 +284,18 @@ export function SwissLayersPanel({
       {anchor.mapUnitAssumed && (
         <p className="text-xs text-warn">{t('siteContext.section.mapUnitAssumed')}</p>
       )}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
           size="sm"
           className="h-7 px-2 text-xs"
-          disabled={running || selected.length === 0}
+          disabled={running || (!selected.length && !request)}
           onClick={start}
         >
           <Mountain className="h-3 w-3" />
           {t('siteContext.section.load')}
         </Button>
+        <UnloadSurroundings modelId={modelId} removeModel={removeModel} disabled={running || preparing} />
         {running && (
           <Button
             type="button"
@@ -271,7 +309,7 @@ export function SwissLayersPanel({
           </Button>
         )}
       </div>
-      {progress && <output className="block text-xs text-muted-foreground">{t(STAGE_KEY[progress.stage])}</output>}
+      {progress && <output className="block text-xs text-muted-foreground">{t(progress.stage === 'site-plan' ? 'siteContext.worldwide.loadingPlan' : STAGE_KEY[progress.stage])}</output>}
       {error && <p role="alert" className="text-xs text-error break-words">{error}</p>}
       {stats && (
         <p className="text-xs text-muted-foreground">
@@ -283,7 +321,9 @@ export function SwissLayersPanel({
           })}
         </p>
       )}
-      <p className="text-2xs text-muted-foreground">{t('siteContext.section.privacy')}</p>
+      {planError?.modelId === modelId && planError.swissArea && <StreetscapeError message={planError.message} />}
+      {plan?.modelId === modelId && plan.swissArea && plan.radius === radius
+        && currentPlanOwner(plan) && <StreetscapePlanView plan={plan} />}
     </div>
   );
 }

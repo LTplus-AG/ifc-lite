@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use super::{region, PlanarPlan};
+use super::{any_overlap, region, PlanarPlan, MAX_WORK};
 use crate::Point3;
 
 /// A rectangle at height `z`, wound either way round.
@@ -15,6 +15,11 @@ fn face(outer: Vec<Point3<f64>>, hole_points: Vec<Vec<Point3<f64>>>) -> PlanarPl
     PlanarPlan { outer, hole_points, rtc: (0.0, 0.0, 0.0) }
 }
 
+fn overlap(faces: &[&PlanarPlan], room: usize) -> bool {
+    let mut regions: Vec<_> = faces.iter().map(|face| region(face).expect("a face with area")).collect();
+    any_overlap(&mut regions, room)
+}
+
 const PLATE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
 const OPENING: [f64; 4] = [0.4, 0.4, 0.6, 0.6];
 
@@ -24,6 +29,12 @@ fn issue_14983_only_faces_that_cover_a_common_place_overlap() {
     let holed = || face(rect(PLATE, 0.0, false), vec![rect(OPENING, 0.0, true)]);
     let filled = |z, turned| face(rect(OPENING, z, turned), vec![]);
     let ring = || face(rect([0.3, 0.3, 0.7, 0.7], 0.0, true), vec![rect(OPENING, 0.0, false)]);
+    // Half a micrometre wide and as high, at the edge of the plate.
+    let bevel = || {
+        let mut outer = rect([0.0, 0.0, 1.0, 5e-7], 0.0, false);
+        (outer[0].z, outer[1].z) = (-5e-7, -5e-7);
+        face(outer, vec![])
+    };
     for (what, a, b, expected) in [
         ("an opening written as a filled face", plate(), filled(0.0, false), true),
         ("the same, wound the other way", plate(), filled(0.0, true), true),
@@ -35,10 +46,10 @@ fn issue_14983_only_faces_that_cover_a_common_place_overlap() {
         ("an inlay in a ring", ring(), filled(0.0, false), false),
         ("two faces with a common edge", plate(), face(rect([1.0, 0.0, 2.0, 1.0], 0.0, false), vec![]), false),
         ("a face 0.1 mm above", plate(), filled(1e-4, false), false),
+        ("a bevel lower than the tolerance", plate(), bevel(), false),
     ] {
-        let (ra, rb) = (region(&a).unwrap(), region(&b).unwrap());
-        assert_eq!(ra.overlaps(&rb), expected, "{what}");
-        assert_eq!(rb.overlaps(&ra), expected, "{what}, asked the other way");
+        assert_eq!(overlap(&[&a, &b], MAX_WORK), expected, "{what}");
+        assert_eq!(overlap(&[&b, &a], MAX_WORK), expected, "{what}, asked the other way");
     }
 }
 
@@ -48,4 +59,26 @@ fn issue_14983_a_face_without_area_is_no_region() {
     for outer in [vec![], vec![p], vec![p; 4]] {
         assert!(region(&face(outer, vec![])).is_none());
     }
+}
+
+#[test]
+fn issue_14983_many_faces_in_one_plane_are_told_apart_within_the_limit() {
+    let mut tiles = Vec::new();
+    for i in 0..5_000 {
+        let (x, y) = (f64::from(i % 50), f64::from(i / 50));
+        tiles.push(face(rect([x, y, x + 1.0, y + 1.0], 0.0, false), vec![]));
+    }
+    // A row of 50 and the one beside it meet along the sweep.
+    assert!(!overlap(&tiles.iter().collect::<Vec<_>>(), 2_000_000), "tiles side by side");
+    tiles.push(face(rect([20.4, 40.4, 20.6, 40.6], 0.0, false), vec![]));
+    assert!(overlap(&tiles.iter().collect::<Vec<_>>(), 2_000_000), "one more on top of a tile");
+}
+
+#[test]
+fn issue_14983_a_shell_past_the_work_limit_is_left_as_it_is() {
+    let (a, b) = (face(rect(PLATE, 0.0, false), vec![]), face(rect([1.0, 0.0, 2.0, 1.0], 0.0, false), vec![]));
+    // One pair with four corners each.
+    assert!(!overlap(&[&a, &b], 9), "work at the limit is done");
+    assert!(overlap(&[&a, &b], 8), "work past it is not, and the shell counts as one to leave");
+    assert!(!overlap(&[], 0) && !overlap(&[&a], 0), "no pair, no work");
 }

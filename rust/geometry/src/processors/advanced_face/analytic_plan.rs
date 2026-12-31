@@ -19,7 +19,7 @@ const MAX_ANALYTIC_TRIANGLES: usize = 524_288;
 /// Buffer lengths for a mesh within the ceilings. Callers count with saturating
 /// products, so a face too large to count is refused here like any other.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn checked_mesh_capacities(verts: usize, tris: usize) -> Result<(usize, usize)> {
+pub(super) fn checked_mesh_capacities(verts: usize, tris: usize) -> Result<(usize, usize)> {
     if verts > MAX_ANALYTIC_VERTICES || tris > MAX_ANALYTIC_TRIANGLES {
         return Err(Error::geometry(format!(
             "analytic face exceeds mesh budget ({verts} vertices, {tris} triangles)"

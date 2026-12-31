@@ -5,8 +5,8 @@
 //! on top of each other. Closing such a solid lets the per-element pass turn
 //! those faces against each other, and the overlap then flickers (#14983). Its
 //! round faces therefore keep an even grid and its seams stay as they were.
+use super::analytic_plan::checked_mesh_capacities;
 use super::plan::FaceGeometry;
-use super::FacePlan;
 use crate::{scale_segments, Point3, TessellationQuality};
 use std::f64::consts::{PI, TAU};
 
@@ -20,6 +20,7 @@ pub(super) struct EvenGrid {
 }
 
 impl EvenGrid {
+    /// `None` for a grid above the ceilings of every analytic face.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn new(
         rows: usize,
@@ -27,8 +28,10 @@ impl EvenGrid {
         rows_turn: bool,
         rtc: (f64, f64, f64),
         point: &dyn Fn(usize, usize) -> Point3<f64>,
-    ) -> Self {
-        let mut positions = Vec::with_capacity(rows * cols * 3);
+    ) -> Option<Self> {
+        let cells = rows.saturating_sub(1).saturating_mul(cols.saturating_sub(1));
+        let (floats, _) = checked_mesh_capacities(rows.saturating_mul(cols), cells.saturating_mul(2)).ok()?;
+        let mut positions = Vec::with_capacity(floats);
         for row in 0..rows {
             for col in 0..cols {
                 let p = point(row, col);
@@ -39,7 +42,7 @@ impl EvenGrid {
                 ]);
             }
         }
-        Self { positions, cols, rows_turn }
+        Some(Self { positions, cols, rows_turn })
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -70,17 +73,18 @@ fn extent(rim: &[(f64, f64)], full_turn: bool) -> Option<(f64, f64)> {
     Some((rim.first()?.1, rim.last()?.0))
 }
 
-impl FacePlan {
+impl FaceGeometry {
     pub(super) fn is_round(&self) -> bool {
-        matches!(self.geometry, FaceGeometry::Cylinder(_) | FaceGeometry::Revolution(_))
+        matches!(self, Self::Cylinder(_) | Self::Revolution(_))
     }
 
     /// Step a cylindrical or revolved face evenly round its axis, about every
-    /// ten degrees, instead of at the points of its own edges.
+    /// ten degrees, instead of at the points of its own edges. A face whose
+    /// even grid would be too large keeps the points of its edges.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn step_evenly(&mut self, quality: TessellationQuality) {
-        let grid = match &self.geometry {
-            FaceGeometry::Cylinder(c) => extent(&c.bottom_rim, c.full_turn).map(|(start, span)| {
+        let grid = match self {
+            Self::Cylinder(c) => extent(&c.bottom_rim, c.full_turn).and_then(|(start, span)| {
                 let height = c.max_z - c.min_z;
                 let around = scale_segments((span / (PI / 18.0)).ceil() as usize, 6, 32, quality);
                 let up = scale_segments((height / (c.radius * 2.0)).ceil() as usize, 1, 8, quality);
@@ -91,7 +95,7 @@ impl FacePlan {
                     c.axis_transform.transform_point(&local)
                 })
             }),
-            FaceGeometry::Revolution(r) => extent(&r.first_rim, r.full_turn).map(|(start, span)| {
+            Self::Revolution(r) => extent(&r.first_rim, r.full_turn).and_then(|(start, span)| {
                 let around = scale_segments((span / (TAU / 36.0)).ceil() as usize, 4, 48, quality);
                 EvenGrid::new(around + 1, r.local_profile.len(), true, r.rtc, &|row, col| {
                     let v = start + span * (row as f64) / (around as f64) - r.natural_angle;
@@ -106,7 +110,11 @@ impl FacePlan {
             _ => None,
         };
         if let Some(grid) = grid {
-            self.geometry = FaceGeometry::Even(grid);
+            *self = Self::Even(grid);
         }
     }
 }
+
+#[cfg(test)]
+#[path = "even_steps_tests.rs"]
+mod tests;

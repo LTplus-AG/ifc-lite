@@ -466,6 +466,30 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
     });
   });
 
+  // The programs accept all of these numbers, so the stand-ins answer every file alike.
+  describe('programs that accept a malformed number', () => {
+    const validate = (value: string) => {
+      const record = `#1=IFCDIRECTION((${value},0.));`, start = source.indexOf('#1');
+      const file = source.replace(/#1=.*?;/, record), number = file.indexOf(value, start);
+      const report = validateWithRattle(file, { binDir: standIns({ 'ifc-parse': `echo "R 1 ${start + 3} ${start + 15} ${start} ${start + record.length}"`, 'ifc-bind': ledger }) });
+      return { report, bytes: `bytes ${number} to ${number + value.length}` };
+    };
+
+    it.each([
+      ['5e-05', 'has an exponent but no decimal point'], ['.5', 'has no digit before the decimal point'], ['1.e2', 'has a lower-case e'],
+    ])('leaves a file with %s undecided', async (value, fault) => {
+      const { report, bytes } = validate(value);
+      expect(await report).toMatchObject({
+        valid: false, findings: [],
+        notEvaluated: [{ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: `1 malformed number, the first in #1 at ${bytes}: ${value} ${fault}` }],
+      });
+    });
+
+    it.each(['5.E-05', '-0.5', '+1.', '1.E2'])('passes a file with %s', async value => {
+      expect(await validate(value).report).toMatchObject({ valid: true, findings: [], notEvaluated: [] });
+    });
+  });
+
   it('a slow program leaves its own check undecided and keeps the other verdicts', async () => {
     const report = await validateWithRattle(source, { binDir: standIns({ 'ifc-parse': parse, 'ifc-bind': ledger, 'ifc-rel': 'while :; do :; done' }), timeoutMs: 1_000 });
     expect(report.valid).toBe(false);

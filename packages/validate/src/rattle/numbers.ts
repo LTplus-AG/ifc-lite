@@ -11,8 +11,9 @@
  */
 
 import type { RecordRow, SourceSpan } from './protocol.js';
+import type { SourceIndex } from './source-index.js';
 
-export type NumberFault = 'no-point' | 'no-digit-before-point' | 'lower-case-e';
+export type NumberFault = 'no-point' | 'no-digit-before-point' | 'lower-case-e' | 'no-exponent-digit';
 
 export interface OddNumber extends SourceSpan { id: number; fault: NumberFault }
 
@@ -20,14 +21,20 @@ const QUOTE = 39, DOUBLE_QUOTE = 34, HASH = 35, STAR = 42, PLUS = 43, MINUS = 45
 const isDigit = (b: number): boolean => b >= 48 && b <= 57;
 const isLetter = (b: number): boolean => (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === UNDERSCORE;
 
-/** The verified parser accepted these records, so every literal, comment and number in them is closed and complete. */
+/** The end of the digits from `from`, or `from` itself when there are none. */
+function skipDigits(source: Uint8Array, from: number, end: number): number {
+  let i = from;
+  while (i < end && isDigit(source[i])) i++;
+  return i;
+}
+
+/** The verified parser accepted these records, so every literal and comment in them is closed. No byte past the end of a record is read. */
 export function oddNumbers(source: Uint8Array, rows: readonly RecordRow[]): { total: number; first?: OddNumber } {
   let total = 0;
   let first: OddNumber | undefined;
   for (const { id, keyword, record } of rows) {
     const { end } = record;
     let i = keyword.end;
-    const digits = () => { const from = i; while (i < end && isDigit(source[i])) i++; return i > from; };
     while (i < end) {
       const b = source[i], start = i;
       if (b === QUOTE || b === DOUBLE_QUOTE) {
@@ -35,29 +42,34 @@ export function oddNumbers(source: Uint8Array, rows: readonly RecordRow[]): { to
         i++;
         while (i < end && source[i] !== b) i++;
         i++;
-      } else if (b === SLASH && source[i + 1] === STAR) {
+      } else if (b === SLASH && i + 1 < end && source[i + 1] === STAR) {
         i += 2;
-        while (i < end && !(source[i] === STAR && source[i + 1] === SLASH)) i++;
+        while (i + 1 < end && !(source[i] === STAR && source[i + 1] === SLASH)) i++;
         i += 2;
       } else if (b === HASH) {
-        i++;
-        digits();
-      } else if (isLetter(b) || (b === POINT && isLetter(source[i + 1]))) {
+        i = skipDigits(source, i + 1, end);
+      } else if (isLetter(b) || (b === POINT && i + 1 < end && isLetter(source[i + 1]))) {
         // A keyword of a typed value, or an enumeration item with its opening point.
         i++;
         while (i < end && (isLetter(source[i]) || isDigit(source[i]))) i++;
         if (b === POINT) i++;
       } else if (isDigit(b) || b === PLUS || b === MINUS || b === POINT) {
         if (b === PLUS || b === MINUS) i++;
-        const whole = digits(), point = source[i] === POINT;
-        if (point) { i++; digits(); }
-        const e = source[i], exponent = i < end && (e === UPPER_E || e === LOWER_E);
+        const whole = skipDigits(source, i, end), noWhole = whole === i;
+        i = whole;
+        const point = i < end && source[i] === POINT;
+        if (point) i = skipDigits(source, i + 1, end);
+        const e = i < end ? source[i] : 0, exponent = e === UPPER_E || e === LOWER_E;
+        let noPower = false;
         if (exponent) {
           i++;
-          if (source[i] === PLUS || source[i] === MINUS) i++;
-          digits();
+          if (i < end && (source[i] === PLUS || source[i] === MINUS)) i++;
+          const power = skipDigits(source, i, end);
+          noPower = power === i;
+          i = power;
         }
-        const fault: NumberFault | undefined = !whole ? 'no-digit-before-point' : exponent && !point ? 'no-point' : exponent && e === LOWER_E ? 'lower-case-e' : undefined;
+        const fault: NumberFault | undefined = noWhole ? 'no-digit-before-point' : exponent && !point ? 'no-point'
+          : exponent && e === LOWER_E ? 'lower-case-e' : noPower ? 'no-exponent-digit' : undefined;
         if (fault) {
           total++;
           first ??= { id, start, end: i, fault };
@@ -66,4 +78,19 @@ export function oddNumbers(source: Uint8Array, rows: readonly RecordRow[]): { to
     }
   }
   return { total, ...(first ? { first } : {}) };
+}
+
+const NUMBER_FAULT: Record<NumberFault, string> = {
+  'no-point': 'has an exponent but no decimal point',
+  'no-digit-before-point': 'has no digit before the decimal point',
+  'lower-case-e': 'has a lower-case e',
+  'no-exponent-digit': 'has no digit in the exponent',
+};
+
+/** The programs read these numbers, but ISO 10303-21 does not allow them. Without this, such a file would pass. */
+export function openNumbers({ source, rows }: SourceIndex): string | undefined {
+  const { total, first } = oddNumbers(source, rows);
+  if (!first) return undefined;
+  const shown = source.toString('latin1', first.start, Math.min(first.end, first.start + 40));
+  return `${total} malformed number${total === 1 ? '' : 's'}, the first in #${first.id} at bytes ${first.start} to ${first.end}: ${shown} ${NUMBER_FAULT[first.fault]}`;
 }

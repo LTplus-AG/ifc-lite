@@ -25,7 +25,7 @@ import {
 import {
   formatManifestFailure, parseSha256Sums, RattleIntegrityError, verifyRattleManifest,
 } from './manifest.js';
-import { oddNumbers, type NumberFault } from './numbers.js';
+import { openNumbers } from './numbers.js';
 import { placementFindings, type PlacementCounts } from './placements.js';
 import { readParseReport } from './protocol.js';
 import { readWhereRules, typeFindings, whereFindings, type TypeCounts, type WhereCounts, type WhereRules } from './rules.js';
@@ -369,20 +369,6 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   };
   if (declared!.toUpperCase() !== schema.upperName) report.schemaNote = `FILE_SCHEMA ${declared} was validated with the ${schema.name} tables.`;
   return { report, source, index, where, ledger: typeof ledger === 'object' && checks['field-ledger'] === 'complete' ? ledger.stdout : undefined };
-}
-
-const NUMBER_FAULT: Record<NumberFault, string> = {
-  'no-point': 'has an exponent but no decimal point',
-  'no-digit-before-point': 'has no digit before the decimal point',
-  'lower-case-e': 'has a lower-case e',
-};
-
-/** The programs read these numbers, but ISO 10303-21 does not allow them. Without this, such a file would pass. */
-function openNumbers({ source, rows }: SourceIndex): string | undefined {
-  const { total, first } = oddNumbers(source, rows);
-  if (!first) return undefined;
-  const shown = source.toString('latin1', first.start, Math.min(first.end, first.start + 40));
-  return `${total} malformed number${total === 1 ? '' : 's'}, the first in #${first.id} at bytes ${first.start} to ${first.end}: ${shown} ${NUMBER_FAULT[first.fault]}`;
 }
 
 const REFUSAL_HINT: Partial<Record<RattleCheck, string>> = {

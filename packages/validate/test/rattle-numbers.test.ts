@@ -17,11 +17,25 @@ function scan(...args: string[]) {
   return { total: result.total, first: result.first && [result.first.id, text.slice(result.first.start, result.first.end), result.first.fault] };
 }
 
+/** Scans a record that ends at the bar, and fails when the scan reads a byte behind it. */
+function clipped(value: string) {
+  const text = `#1=A(${value.replace('|', '')}`, end = 5 + value.indexOf('|');
+  const source = new Proxy(Buffer.from(text, 'latin1'), {
+    get(bytes, key) {
+      if (typeof key === 'string' && Number(key) >= end) throw new RangeError(`read byte ${key} of a record that ends at ${end}`);
+      return Reflect.get(bytes, key);
+    },
+  });
+  const { total, first } = oddNumbers(source, [{ id: 1, keyword: { start: 3, end: 4 }, record: { start: 0, end } }]);
+  return { total, first: first && [text.slice(first.start, first.end), first.fault] };
+}
+
 describe('numbers that ISO 10303-21 does not allow', () => {
   it.each([
     ['5E-05', 'no-point'], ['5e-05', 'no-point'], ['1E2', 'no-point'], ['-12e+3', 'no-point'],
     ['.5', 'no-digit-before-point'], ['-.5E1', 'no-digit-before-point'], ['+.5', 'no-digit-before-point'], ['.5e1', 'no-digit-before-point'],
     ['1.e2', 'lower-case-e'], ['1.25e-2', 'lower-case-e'],
+    ['1.E', 'no-exponent-digit'], ['1.E+', 'no-exponent-digit'], ['-1.5E-', 'no-exponent-digit'], ['1.e', 'lower-case-e'], ['1E', 'no-point'],
   ])('finds %s', (value, fault) => {
     for (const around of ['X', '(X,1.)', "'a',X", 'IFCREAL(X)', '/* c */X/* d */', '$,*,X', '.T.,X', '#5,X'])
       expect(scan(around.replace('X', value)), around).toEqual({ total: 1, first: [1, value, fault] });
@@ -39,6 +53,16 @@ describe('numbers that ISO 10303-21 does not allow', () => {
   it('counts all of them and names the first', () => {
     expect(scan('1.', "'5e1',(.5,2e3)", '1.e2')).toEqual({ total: 3, first: [2, '.5', 'no-digit-before-point'] });
   });
+
+  // Each source goes on past the end of its record, in the way that would change the answer.
+  it.each([
+    ['1.E|+5', '1.E', 'no-exponent-digit'], ['1.E+|5', '1.E+', 'no-exponent-digit'], ['5e|-05', '5e', 'no-point'], ['-|.5', '-', 'no-digit-before-point'],
+  ])('ends a number with its record: %s', (value, shown, fault) => {
+    expect(clipped(value)).toEqual({ total: 1, first: [shown, fault] });
+  });
+
+  it.each(['1|.e2', '1.|e2', '5|e-05', '/|*', '/*|*/', '/* *|/', "'|'", '#|1', '.T|.'])('reads nothing past the end of a record: %s', value =>
+    expect(clipped(value)).toEqual({ total: 0, first: undefined }));
 
   it('looks only at the records it was given', () => {
     expect(oddNumbers(Buffer.from('5e-05;#1=A(1.);'), [{ id: 1, keyword: { start: 9, end: 10 }, record: { start: 6, end: 14 } }])).toEqual({ total: 0 });

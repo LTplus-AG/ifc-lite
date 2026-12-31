@@ -670,7 +670,9 @@ Run `fetchPragueLod2({ bounds, expectedVerticalCrs, signal, fetch })` and
 worker. Both accept `[west, south, east, north]` in S-JTSK / Krovak East North
 (`EPSG:5514`) metres up to 1 km per side and preserve statutory Baltic 1957
 (`Bpv` / `EPSG:8357`) heights without conversion. Pass cropped building pages to
-the shared WASM CityGML parser through `pragueLod2Snapshot(result, parseCityGml)`,
+the shared WASM CityGML parser through `pragueLod2Snapshot(result, parseCityGml)`
+with preferred LoD `'3'` or unset (unlike Montréal's `'2'`, IPR Praha's live
+`BD3_*` sheets carry `lod3MultiSurface` / `lod3Solid` geometry rather than LoD2),
 and pass `fetchPragueDtm` grid bytes to the shared WASM height-grid builder.
 Explicit foreign CRS or vertical datum declarations are refused fatally.
 

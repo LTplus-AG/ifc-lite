@@ -22,7 +22,7 @@ export const PRAGUE_DTM_METADATA_URL =
 
 /** Envelope of all 132 published IPR Praha SM5 GML sheets in S-JTSK / Krovak East North (EPSG:5514) metres. */
 export const PRAGUE_NATIVE_BOUNDS: ContextBounds = [-757_500, -1_060_000, -722_500, -1_034_000];
-export const PRAGUE_WGS84_BOUNDS: ContextBounds = [14.2015, 49.9188, 14.7696, 50.2139];
+export const PRAGUE_WGS84_BOUNDS: ContextBounds = [14.2004, 49.9180, 14.7340, 50.1924];
 
 export const SM5_SHEET_WIDTH = 2500;
 export const SM5_SHEET_HEIGHT = 2000;

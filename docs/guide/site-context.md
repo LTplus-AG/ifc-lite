@@ -173,7 +173,9 @@ under [CC BY 4.0](https://geoportalpraha.cz/en/data-and-services/open-data).
 Because ArcGIS sheet downloads return HTTP 302 redirects on `GET` and omit `Range` from
 `OPTIONS` CORS preflight headers, both catalog descriptors are marked `degraded` and require
 `prague-download-transport`. Direct browser planning excludes them until a same-origin
-download transport is configured.
+download transport is configured. Callers passing cropped building pages to `parseCityGml`
+must use preferred LoD `'3'` or leave it unset (unlike Montréal's `'2'`), because IPR Praha's
+live `BD3_*` sheets carry `lod3MultiSurface` / `lod3Solid` geometry rather than LoD2.
 
 #### Building heights
 

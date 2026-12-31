@@ -18,7 +18,9 @@ import {
   PRAGUE_LOD2_CATALOG_URL,
   PRAGUE_LOD2_DATASET,
   PRAGUE_LOD2_METADATA_URL,
+  PRAGUE_NATIVE_BOUNDS,
   PRAGUE_VERTICAL_CRS,
+  PRAGUE_WGS84_BOUNDS,
   sm5SheetBounds,
   sm5SheetsForBounds,
 } from '../src/providers/prague/catalog.js';
@@ -235,6 +237,26 @@ describe('Prague IPR Praha official LoD2/LoD3 buildings and bare-earth TIN DTM p
     if (!projected) throw new Error('Prague EPSG:5514 control did not project');
     expect(Math.hypot(projected[0] - (-734_875), projected[1] - (-1_052_625))).toBeLessThan(12.0);
     expect(sm5SheetsForBounds([projected[0], projected[1], projected[0] + 1, projected[1] + 1])).toEqual(['Prah_3-6']);
+
+    const [west, south, east, north] = PRAGUE_NATIVE_BOUNDS;
+    const corners = [
+      crs?.toWgs84([west, south]),
+      crs?.toWgs84([east, south]),
+      crs?.toWgs84([west, north]),
+      crs?.toWgs84([east, north]),
+    ];
+    if (corners.some(c => !c)) throw new Error('Prague native envelope corners did not project to WGS84');
+    const lons = corners.map(c => c![0]);
+    const lats = corners.map(c => c![1]);
+    const exact: [number, number, number, number] = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+    expect(PRAGUE_WGS84_BOUNDS[0]).toBeLessThanOrEqual(exact[0]);
+    expect(PRAGUE_WGS84_BOUNDS[1]).toBeLessThanOrEqual(exact[1]);
+    expect(PRAGUE_WGS84_BOUNDS[2]).toBeGreaterThanOrEqual(exact[2]);
+    expect(PRAGUE_WGS84_BOUNDS[3]).toBeGreaterThanOrEqual(exact[3]);
+    expect(exact[0] - PRAGUE_WGS84_BOUNDS[0]).toBeLessThan(0.005);
+    expect(exact[1] - PRAGUE_WGS84_BOUNDS[1]).toBeLessThan(0.005);
+    expect(PRAGUE_WGS84_BOUNDS[2] - exact[2]).toBeLessThan(0.005);
+    expect(PRAGUE_WGS84_BOUNDS[3] - exact[3]).toBeLessThan(0.005);
   });
 
   it('maps Czech SM5 1:5000 sheet keys, rejects duplicate catalog sheets, and enforces strict URL pinning', () => {

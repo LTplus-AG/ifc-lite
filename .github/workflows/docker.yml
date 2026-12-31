@@ -4,6 +4,15 @@
 
 name: Docker Image
 
+# Which image tags move, and when (scripts/docker-image-tags.test.mjs pins it):
+#   server-v* release   <version>, <commit>, and `latest` for the newest release
+#   push to main        `main`, <commit>
+#   manual, no tag      <commit>, plus `main` when run on main
+#   manual, release_tag same as that release; an older release leaves `latest`
+#   pull_request        nothing is published
+# `latest` is what the docs and `create-ifc-lite` tell people to run, so an
+# unreleased build from main must never move it.
+
 on:
   release:
     types:
@@ -47,15 +56,18 @@ on:
         type: string
 
 concurrency:
-  # A pinned release recovery must not share main's concurrency key: the
-  # workflow definition runs from main even though checkout uses the tag, and
-  # an unrelated main push must not cancel another hours-long arm64 rebuild.
+  # Keep each ref / release_tag in its own group so concurrent server release
+  # builds never evict a pending release in GitHub's single waiting slot.
+  # Promotion of the mutable `latest` tag is serialized separately in
+  # `promote-latest` (with `queue: max`).
   group: ${{ github.workflow }}-${{ inputs.release_tag || github.ref }}
   # A newer push to main supersedes an in-flight image build — cancel the older
   # run rather than queueing behind it, so a slow/hung build can't jam the
   # queue (as happened when #874's large Rust diff cache-busted the build and a
-  # later commit's run sat pending behind it).
-  cancel-in-progress: true
+  # later commit's run sat pending behind it). Never cancel a release publish.
+  # On non-workflow_dispatch events `inputs.release_tag` is `null`, which
+  # GitHub Actions coerces as equal to `''` (`null == ''` is true).
+  cancel-in-progress: ${{ github.event_name != 'release' && inputs.release_tag == '' }}
 
 permissions:
   contents: read
@@ -85,6 +97,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,14 +137,16 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # `type=match` would add `latest` by itself, for old releases too.
+          flavor: |
+            latest=false
           tags: |
             # tag release as version (e.g. server-v2.0.1 or legacy v1.22.1 -> 2.0.1 / 1.22.1)
             type=match,pattern=^(server-)?v(.*)$,group=2,event=tag
             # workflow_dispatch recovery for a release that exceeded its cap
             type=match,pattern=^(server-)?v(.*)$,group=2,value=${{ inputs.release_tag }},enable=${{ inputs.release_tag != '' }}
-            # tag release also as latest
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' || inputs.release_tag != '' }}
+            # a build of main; not a release rebuild that was started on main
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
             # Preserve the normal event SHA tag except when recovery mode
             # replaces it with the checked-out release commit below.
             type=sha,prefix=,enable=${{ inputs.release_tag == '' }}
@@ -149,6 +165,7 @@ jobs:
         run: echo "CACHE_IMAGE=${REGISTRY}/$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -184,6 +201,68 @@ jobs:
           # Build arm64 only for actual releases (distribution images). On the
           # frequent push-to-main builds (~1/3 of commits touch rust/** and
           # trigger this workflow) we build amd64 only — the arm64 leg runs
-          # under slow QEMU emulation and roughly doubled build time. The `latest`/sha main
-          # images stay amd64; multi-arch manifests ship on release.
+          # under slow QEMU emulation and roughly doubled build time. The `main`/sha
+          # images stay amd64; `latest` and the version tags are multi-arch.
           platforms: ${{ (github.event_name == 'release' || inputs.release_tag != '') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+
+  promote-latest:
+    name: Promote Latest Docker Tag
+    needs: docker
+    if: github.event_name != 'pull_request' && ((github.event_name == 'release' && startsWith(github.event.release.tag_name, 'server-v')) || inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    # Serialize `latest` promotion with an unbounded queue so concurrent
+    # release builds all build in parallel and promote in order without
+    # dropping waiting runs or letting an older release roll `latest` back.
+    concurrency:
+      group: ${{ github.workflow }}-latest
+      queue: max
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          lfs: false
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute lowercase cache ref
+        run: echo "CACHE_IMAGE=${REGISTRY}/$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
+      # Re-check immediately before promoting `latest`, inside the serialized
+      # `latest` promotion queue, so an older release cannot roll `latest` back
+      # after a newer server-v* tag is published while its build ran.
+      - name: Decide whether this release is still the newest
+        id: release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+        run: |
+          newest=$(git ls-remote --tags --refs origin 'refs/tags/server-v*' \
+            | sed -nE 's#^.*refs/tags/(server-v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n 1)
+          if [ -z "$newest" ]; then echo "::error::no server-v* release tag found"; exit 1; fi
+          if [ "$RELEASE_TAG" = "$newest" ]; then latest=true; else latest=false; fi
+          echo "$RELEASE_TAG, newest release $newest: latest=$latest"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Promote image digest to latest
+        id: tag-latest
+        if: steps.release.outputs.latest == 'true'
+        shell: bash
+        env:
+          IMAGE_DIGEST: ${{ needs.docker.outputs.digest }}
+        run: |
+          if [ -z "$IMAGE_DIGEST" ]; then echo "::error::missing image digest from build step"; exit 1; fi
+          docker buildx imagetools create --tag "${CACHE_IMAGE}:latest" "${CACHE_IMAGE}@${IMAGE_DIGEST}"

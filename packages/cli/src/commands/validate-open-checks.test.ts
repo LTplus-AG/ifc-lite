@@ -193,7 +193,7 @@ describe.skipIf(!complete)('validate --verified on rules that no verified progra
   it.each([['the clean sample', CLEAN], ['a correct latitude', latitude('lat-ok', '(47,9,10)')], ['IFC4X3', join(CORPUS, 'ifc4x3/base.ifc')]])('still exits 0 for %s, and says which part is not proved', async (_name, file) => {
     const result = await run([file, '--verified']);
     expect(result).toMatchObject({ exitCode: 0, banner: 'VALID (not everything proved)' });
-    expect(result.stdout).toMatch(/Verified: no violation found, all 9 checks of the proved programs complete/);
+    expect(result.stdout).toMatch(/Verified: no violation found, all 9 checks of the Rattle programs complete/);
     expect(result.stdout).toMatch(/Not proved: the ordinary checker @ifc-lite\/validate checked these parts and found no broken rule \(\d+ rule evaluations\)/);
     expect(JSON.parse((await run([file, '--verified', '--json'])).stdout)).toMatchObject({ verified: { ordinary: { checker: '@ifc-lite/validate', status: 'complete', open: 0 } } });
   }, 60_000);
@@ -218,7 +218,7 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('validat
   it('does not exit 0, although every verified check is complete', async () => {
     const result = await run([site('recorded', '99'), '--verified', '--rattle-bin', programs()]);
     expect(result).toMatchObject({ exitCode: 2, banner: 'NOT EVALUATED' });
-    expect(result.stdout).toContain('all 9 checks of the proved programs complete');
+    expect(result.stdout).toContain('all 9 checks of the Rattle programs complete');
     expect(result.stdout).toContain('verified-not-evaluated: IfcCompoundPlaneAngleMeasure.MinutesInRange is open: ');
   });
 

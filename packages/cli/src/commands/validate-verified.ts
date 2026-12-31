@@ -143,11 +143,11 @@ export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
     return;
   }
   const { counts, placements } = attestation;
-  // This line is about the proved programs alone; the ordinary checker has its own line below.
+  // This line is about the Rattle programs alone; the ordinary checker has its own line below.
   const open = verified.notEvaluated.some(entry => !isOrdinary(entry, verified));
   const result = verified.findings.length > 0 || verified.status === 'unsupported' ? `${verified.status}${open ? ', and not fully checked' : ''}`
     : open ? 'not fully checked, no violation found'
-      : `no violation found, all ${Object.keys(attestation.checks).length} checks of the proved programs complete`;
+      : `no violation found, all ${Object.keys(attestation.checks).length} checks of the Rattle programs complete`;
   process.stdout.write(`  Verified: ${result} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
   if (attestation.transport === 'docker') {
     process.stdout.write(`  Transport: docker (${attestation.dockerImage})\n`);

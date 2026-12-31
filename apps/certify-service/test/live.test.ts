@@ -82,6 +82,16 @@ describe.skipIf(!RATTLE_BIN_DIR)('live certification', { timeout: 60_000 }, () =
     expect(receipt.coverage.notEvaluated.length).toBeGreaterThan(0);
   });
 
+  it('does not pass a file with a malformed string, which the full report does not name', async () => {
+    const withName = (name: string) => Buffer.from(sample('clean-ifc4').toString('latin1').replace(/ENDSEC;\s*END-ISO/, `#9000=IFCMATERIAL('${name}',$,$);\n$&`), 'latin1');
+    for (const name of ['a\\b', '\\X\\e9', '\\X2\\00E9', '\\Q\\', '\xe9']) {
+      const { receipt } = await certify(withName(name));
+      expect(receipt, name).toMatchObject({ verdict: 'incomplete', findingsTotal: 0 });
+      expect(receipt.coverage.notEvaluated, name).toEqual([expect.stringContaining('malformed string')]);
+    }
+    expect((await certify(withName('caf\\X2\\00E9\\X0\\'))).receipt.verdict).toBe('pass');
+  });
+
   it('returns a PDF directly', async () => {
     const { url } = await start({ RATTLE_BIN_DIR: RATTLE_BIN_DIR! });
     const response = await fetch(`${url}/api/certify?format=pdf`, { method: 'POST', body: new Uint8Array(sample('step21-strings')) });

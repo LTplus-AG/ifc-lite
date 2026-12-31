@@ -427,6 +427,26 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
     });
   });
 
+  describe('a certificate that refuses a malformed string without naming it', () => {
+    const file = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;#1=IFCMATERIAL('a\\b',$,$);ENDSEC;END-ISO-10303-21;";
+    // The complete answer of ifc-certify v0.1.0 to this file. Only the exit status tells it from a clean one.
+    const certificate = ['CERTIFY 1', 'S 1 0 0 0 6 0 0 0 0 0 0 0 0 0', 'R 1 355 3 0 69 74 48 0 75 76 49 0 77 78 49 0',
+      ...[63, 64, 65, 67, 68, 69].map(rule => `I ${rule} 1 0 1`)];
+    const validate = (status: number) => validateWithRattle(file, {
+      binDir: standIns({ 'ifc-parse': 'echo "R 1 57 68 54 80"', 'ifc-certify': `/bin/cat <<'END'\n${certificate.join('\n')}\nEND\nexit ${status}` }),
+    });
+
+    it('leaves the file undecided', async () => {
+      const report = await validate(1);
+      expect(report.findings).toEqual([]);
+      expect(report.notEvaluated).toContainEqual(expect.objectContaining({ label: 'STEP strings', reason: expect.stringContaining('malformed string') }));
+    });
+
+    it('reports nothing of the kind when the program accepts the file', async () => {
+      expect((await validate(0)).notEvaluated.map(({ label }) => label)).not.toContain('STEP strings');
+    });
+  });
+
   it('a slow program leaves its own check undecided and keeps the other verdicts', async () => {
     const report = await validateWithRattle(source, { binDir: standIns({ 'ifc-parse': parse, 'ifc-bind': ledger, 'ifc-rel': 'while :; do :; done' }), timeoutMs: 1_000 });
     expect(report.valid).toBe(false);

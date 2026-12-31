@@ -55,6 +55,8 @@ export interface BCFSlice extends BCFSliceState {
   setActiveTopic: (topicId: string | null) => void;
   addTopic: (topic: BCFTopic) => void;
   updateTopic: (topicId: string, updates: Partial<BCFTopic>) => void;
+  /** Set the numbers a server assigned. Not an edit by the user, so the modification dates stay (#15994). */
+  numberTopics: (numbers: ReadonlyMap<string, Pick<BCFTopic, 'index' | 'serverAssignedId'>>) => void;
   deleteTopic: (topicId: string) => void;
 
   // Comment actions
@@ -162,8 +164,8 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
       const newTopics = new Map(state.bcfProject.topics);
       newTopics.set(topicId, {
         ...topic,
-        modifiedDate: new Date().toISOString(),
         ...updates,
+        modifiedDate: new Date().toISOString(),
       });
 
       return {
@@ -172,6 +174,16 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
           topics: newTopics,
         },
       };
+    }),
+
+    numberTopics: (numbers) => editProject((state) => {
+      if (!state.bcfProject) return state;
+      const topics = new Map(state.bcfProject.topics);
+      for (const [guid, number] of numbers) {
+        const topic = topics.get(guid);
+        if (topic) topics.set(guid, { ...topic, ...number });
+      }
+      return { bcfProject: { ...state.bcfProject, topics } };
     }),
 
     deleteTopic: (topicId) => editProject((state) => {

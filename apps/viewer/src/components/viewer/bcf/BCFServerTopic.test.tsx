@@ -677,17 +677,76 @@ test('#15994 a created topic takes the server number at once: header, list, sear
   }
 });
 
-test('#15994 a project restored after its receipts takes the number without the panel open', async () => {
+/** Create 'local' as #43, close the panel, and return the project from before it had a number, with its receipt. */
+async function numberedCreate() {
   const peer = await load();
   addTopic();
-  const unnumbered = state().bcfProject;
+  const { bcfProject: unnumbered, bcfServerSource: source } = state();
   assert.ok(unnumbered);
   peer.nextNumber = { index: 43 };
   press(create);
   await waitFor(() => shownNumber() === '#43', 'the header shows the server number');
   cleanup();
+  const record = useBcfOutbox.getState().entries.find(item => item.entries.some(entry => entry.receipt?.index === 43));
+  const topic = unnumbered.topics.get('local');
+  assert.ok(record && topic);
+  return { unnumbered, record, topic, source };
+}
+const localIndex = () => state().bcfProject?.topics.get('local')?.index;
+
+test('#15994 a project restored after its receipts takes the number without the panel open', async () => {
+  const { unnumbered } = await numberedCreate();
   act(() => state().setBcfProject(unnumbered));
-  assert.equal(state().bcfProject?.topics.get('local')?.index, 43);
+  assert.equal(localIndex(), 43);
+});
+
+test('#15994 several restored topics are numbered in one update', async () => {
+  const { unnumbered, record, topic } = await numberedCreate();
+  const guids = ['local', 'second', 'third'];
+  act(() => useBcfOutbox.setState({ entries: guids.map((topicGuid, at) => ({ ...record, id: `panel-${topicGuid}`,
+    entries: record.entries.map(entry => ({ ...entry, topicGuid,
+      ...(entry.receipt ? { receipt: { ...entry.receipt, index: 43 + at } } : {}) })) })) }));
+  let updates = 0;
+  const stop = useViewerStore.subscribe((next, prev) => { if (next.bcfProject !== prev.bcfProject) updates++; });
+  act(() => state().setBcfProject({ ...unnumbered, topics: new Map(guids.map(guid => [guid, { ...topic, guid }])) }));
+  stop();
+  assert.deepEqual(guids.map(guid => state().bcfProject?.topics.get(guid)?.index), [43, 44, 45]);
+  assert.equal(updates, 2, 'the restore and one update for all topics');
+});
+
+test('#15994 a file keeps its own number, and another account or server gives it none', async () => {
+  const { unnumbered, topic } = await numberedCreate();
+  act(() => state().setBcfProject({ ...unnumbered, topics: new Map([['local', { ...topic, index: 5 }]]) }));
+  assert.equal(localIndex(), 5);
+  for (const other of [{ userId: 'other@example.org' }, { serverUrl: 'https://other.bimcollab.com/bcf' }]) {
+    saveBcfServerConfig({ ...config, ...other });
+    act(() => state().setBcfProject({ ...unnumbered }));
+    assert.equal(localIndex(), undefined, JSON.stringify(other));
+  }
+  clearBcfServerConfig();
+  act(() => state().setBcfProject({ ...unnumbered }));
+  assert.equal(localIndex(), undefined, 'signed out');
+});
+
+test('#15994 a topic restored while signed out takes its number on sign-in, or with a live pull', async () => {
+  const { unnumbered, source } = await numberedCreate();
+  clearBcfServerConfig();
+  act(() => state().setBcfProject(unnumbered));
+  assert.equal(localIndex(), undefined);
+  act(() => saveBcfServerConfig(config));
+  assert.equal(localIndex(), 43, 'signed in');
+  clearBcfServerConfig();
+  act(() => state().setBcfProject({ ...unnumbered }));
+  assert.equal(localIndex(), undefined);
+  act(() => useViewerStore.setState({ bcfServerSource: source }));
+  assert.equal(localIndex(), 43, 'live pull');
+});
+
+test('#15994 a receipt from an imported backup numbers no topic', async () => {
+  const { unnumbered, record } = await numberedCreate();
+  act(() => useBcfOutbox.setState({ entries: [{ ...record, imported: true }] }));
+  act(() => state().setBcfProject(unnumbered));
+  assert.equal(localIndex(), undefined);
 });
 
 test('#15994 a created topic takes the id of a server that sends no index', async () => {

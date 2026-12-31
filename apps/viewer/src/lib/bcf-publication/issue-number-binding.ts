@@ -14,32 +14,40 @@
  * receipts arrive in either order.
  */
 
+import type { BCFTopic } from '@ifc-lite/bcf';
+import { loadBcfServerConfig, subscribeBcfServer } from '@/services/bcf-server-config';
 import { useViewerStore } from '@/store';
 import { bcfTopicNumber } from '../bcf-topic-number.js';
 import { sameTarget } from './outbox-dispatch.js';
 import { useBcfOutbox } from './outbox-store.js';
 import type { OutboxReceipt } from './outbox-types.js';
 
-/** An equal number changes nothing, so the store update this makes settles after one pass. */
 function adoptIssueNumbers(): void {
-  const { bcfProject: project, bcfServerSource: source, updateTopic } = useViewerStore.getState();
-  if (!project) return;
+  const { bcfProject: project, bcfServerSource: source, numberTopics } = useViewerStore.getState();
+  // A restored or imported project has no live pull; only the account now signed in can vouch for its numbers.
+  const target = source?.target ?? loadBcfServerConfig();
+  if (!project || !target?.userId) return;
   const receipts = new Map<string, OutboxReceipt>();
   for (const record of useBcfOutbox.getState().entries) {
-    if (record.origin !== 'panel' || record.target.projectId !== project.projectId || source && !sameTarget(record, source.target)) continue;
+    // A backup's receipts may be older than the project they would number.
+    if (record.origin !== 'panel' || record.imported || record.target.projectId !== project.projectId
+      || record.target.userId !== target.userId || !sameTarget(record, target)) continue;
     for (const { topicGuid, receipt } of record.entries) {
+      const topic = project.topics.get(topicGuid);
       // The server gives a created topic its own GUID; a loaded topic already carries its number.
-      if (!receipt || receipt.remoteGuid === topicGuid || !bcfTopicNumber(receipt)) continue;
+      if (!topic || !receipt || receipt.remoteGuid === topicGuid || !bcfTopicNumber(receipt)) continue;
+      if (!source && bcfTopicNumber(topic)) continue; // A file's own number stays.
       const known = receipts.get(topicGuid);
       if (!known || receipt.at > known.at) receipts.set(topicGuid, receipt);
     }
   }
+  const numbers = new Map<string, Pick<BCFTopic, 'index' | 'serverAssignedId'>>();
   for (const [guid, { index, serverAssignedId }] of receipts) {
     const topic = project.topics.get(guid);
-    if (!topic || topic.index === index && topic.serverAssignedId === serverAssignedId) continue;
-    // Not an edit by the user, so the modification date stays.
-    updateTopic(guid, { index, serverAssignedId, modifiedDate: topic.modifiedDate });
+    if (topic?.index !== index || topic?.serverAssignedId !== serverAssignedId) numbers.set(guid, { index, serverAssignedId });
   }
+  // One update for all topics. It runs this again, which then finds nothing left to change.
+  if (numbers.size > 0) numberTopics(numbers);
 }
 
 let registered = false;
@@ -49,6 +57,7 @@ export function registerIssueNumberBinding(): void {
   if (registered) return;
   registered = true;
   useBcfOutbox.subscribe((state, prev) => { if (state.entries !== prev.entries) adoptIssueNumbers(); });
-  useViewerStore.subscribe((state, prev) => { if (state.bcfProject !== prev.bcfProject) adoptIssueNumbers(); });
+  useViewerStore.subscribe((state, prev) => { if (state.bcfProject !== prev.bcfProject || state.bcfServerSource !== prev.bcfServerSource) adoptIssueNumbers(); });
+  subscribeBcfServer(adoptIssueNumbers);
   adoptIssueNumbers();
 }

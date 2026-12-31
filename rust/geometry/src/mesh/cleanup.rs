@@ -6,6 +6,9 @@
 
 use super::{mesh_position_weld::weld_impl, tjunction, Mesh};
 
+#[path = "cleanup_void_host.rs"]
+mod void_host;
+
 /// Longest over shortest edge, above which a triangle is a collapse leftover.
 const MAX_ASPECT: f64 = 1.0e5;
 
@@ -320,5 +323,16 @@ impl Mesh {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn clean_degenerate_by_splits(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Split);
+    }
+
+    /// Void hosts and final void output may need deeper splits (#14763).
+    /// Restore any slivers still needed for closure, as for ordinary output.
+    pub(crate) fn clean_degenerate_watertight_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::WatertightDeep);
+    }
+
+    /// Keep gaps visible to the cut checks (#14343), even on nested fans.
+    pub(crate) fn clean_degenerate_by_splits_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SplitDeep);
     }
 }

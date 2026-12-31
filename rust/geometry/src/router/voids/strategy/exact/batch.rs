@@ -61,7 +61,19 @@ impl ExactState {
                     // #6516: retain the group's validated consolidation on
                     // a conforming miss; keeping the original host instead
                     // can discard useful seam repairs made by the singles.
-                    if let GroupCut::Cut(csg_result) | GroupCut::Retessellated(csg_result) = outcome {
+                    let keep = match outcome {
+                        GroupCut::Cut(csg_result) => Some(csg_result),
+                        GroupCut::Retessellated(csg_result)
+                            if !crate::router::voids::geom::retessellation_degrades_multiplicity(
+                                &csg_result,
+                                result,
+                            ) =>
+                        {
+                            Some(csg_result)
+                        }
+                        GroupCut::Retessellated(_) | GroupCut::Rejected(_) => None,
+                    };
+                    if let Some(csg_result) = keep {
                         if cut_retains_triangles(tri_before, &csg_result) {
                             *result = csg_result;
                             self.host_mutated = true;

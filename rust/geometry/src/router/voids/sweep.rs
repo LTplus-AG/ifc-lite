@@ -6,7 +6,7 @@
 //! host continues as, and the stray-shard sweep against the original (pre-cut)
 //! host.
 
-use super::geom::{mesh_is_closed_exact, mesh_point, point_outside_mesh_agreed};
+use super::geom::{mesh_is_closed_exact, mesh_point, point_outside_mesh_agreed, retessellation_degrades_multiplicity};
 use crate::csg::GroupCut;
 use crate::math::aabb::Aabb3f32;
 use crate::{Mesh, Point3};
@@ -30,7 +30,9 @@ use crate::{Mesh, Point3};
 pub(super) fn mesh_to_keep(outcome: GroupCut, host: &Mesh) -> Option<Mesh> {
     match outcome {
         GroupCut::Cut(cut) => Some(cut),
-        GroupCut::Retessellated(m) if m.triangle_count() != host.triangle_count() => Some(m),
+        GroupCut::Retessellated(m)
+            if m.triangle_count() != host.triangle_count()
+                && !retessellation_degrades_multiplicity(&m, host) => Some(m),
         GroupCut::Retessellated(_) | GroupCut::Rejected(_) => None,
     }
 }

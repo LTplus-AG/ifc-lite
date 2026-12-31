@@ -47,6 +47,7 @@ fn normalized_ring(data: &[f64], start: usize, end: usize) -> Vec<usize> {
             original.push(i);
         }
     }
+    // `original.len() > 1` is tested first.
     if original.len() > 1 && point(data, original[0]) == point(data, *original.last().unwrap()) {
         original.pop();
     }

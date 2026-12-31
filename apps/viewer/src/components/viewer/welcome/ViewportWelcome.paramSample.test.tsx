@@ -42,8 +42,8 @@ function Welcome() {
   return <ViewportWelcomeCard {...props} loadFile={loadFile} />;
 }
 
-it('ifcx-param#95 opens the shipped sample through the viewer loader and selects the 120 mm handle for Properties', async t => {
-  const bytes = readFileSync(new URL('../../../../public/samples/param-slice.ifcx', import.meta.url));
+it('ifcx-param#95 opens the shipped sample through the viewer loader and selects the 185 mm mixer for Properties', async t => {
+  const bytes = readFileSync(new URL('../../../../public/samples/param-showcase.ifcx', import.meta.url));
   const paths: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL) => {
     paths.push(String(url));
@@ -51,24 +51,24 @@ it('ifcx-param#95 opens the shipped sample through the viewer loader and selects
   });
   const card = render(<Welcome />);
   const button = sample(card)!;
-  assert.match(button.textContent!, /Select the handle.*Properties → Parameters.*120 to 150 mm/);
+  assert.match(button.textContent!, /Select the mixer.*Properties → Parameters.*185 to 230 mm/);
   click(button);
   assert.ok(button.disabled);
   await waitFor(() => !button.disabled, 'the parametric sample finishes opening');
-  assert.equal(paths[0], '/samples/param-slice.ifcx');
+  assert.equal(paths[0], '/samples/param-showcase.ifcx');
   const state = useViewerStore.getState();
   assert.equal(state.error, null);
   assert.equal(state.models.size, 1);
   const ref = state.selectedEntity;
   assert.ok(ref);
-  assert.equal(state.models.get(ref.modelId)?.name, 'param-slice.ifcx');
+  assert.equal(state.models.get(ref.modelId)?.name, 'param-showcase.ifcx');
   assert.deepEqual(resolveEntityRef(state.selectedEntityId!), ref);
   assert.deepEqual([...state.selectedEntityIds], [state.selectedEntityId]);
-  const handle = selectedParametricScene(ref, state.models, state.ifcDataStore)?.occurrence(ref.expressId);
-  assert.equal(handle?.pin.definition, 'example.org/hardware/lever-handle@1.0.0');
-  assert.equal(handle?.values.leverLength, 0.12);
+  const mixer = selectedParametricScene(ref, state.models, state.ifcDataStore)?.occurrence(ref.expressId);
+  assert.equal(mixer?.pin.definition, 'example.org/sanitary/basin-mixer@1.0.0');
+  assert.equal(mixer?.values.bodyHeight, 0.185);
   assert.equal(state.propertiesActiveTab, 'properties');
-  assert.ok(getToasts().some(({ message }) => /Properties → Parameters.*120 to 150 mm/.test(message)));
+  assert.ok(getToasts().some(({ message }) => /Properties → Parameters.*185 to 230 mm/.test(message)));
 });
 
 it('ifcx-param#95 respects the sample, editing and WebGPU gates', () => {

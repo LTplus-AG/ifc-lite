@@ -3,7 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const siteLayersRu = {
+  "siteContext.plan.treeCoverageUnknown": "Расположение деревьев · Охват неизвестен",
   "siteContext.workspace.close": "Закрыть панель Участок",
+  "siteContext.workspace.offline": "Слои и базовая карта недоступны, так как сторонние сервисы отключены.",
+  "siteContext.section.unload": "Выгрузить окружение",
   "siteContext.worldwide.confirmHeight": "Указать {crs}",
   "siteContext.height.trieste": "Триест 1875 (Адриатика), кадастр и строительство (EPSG:5778)",
   "siteContext.height.vienna": "Wiener Null, город Вена (EPSG:8881)",
@@ -34,6 +37,7 @@ export const siteLayersRu = {
   "siteContext.coverage.region.berlin": "Берлин (Германия)",
   "siteContext.coverage.region.helsinki": "Хельсинки (Финляндия)",
   "siteContext.coverage.region.vienna": "Вена (Австрия)",
+  "siteContext.coverage.region.nyc": "Нью-Йорк (США)",
   "siteContext.coverage.region.global": "Весь мир",
   "terrainImagery.failure.noSurface": "У рельефа нет отображаемой поверхности, для которой можно запросить изображения.",
   "terrainImagery.failure.crsUnresolved": "Не удалось определить {crs} ({reason}).",

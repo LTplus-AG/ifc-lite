@@ -18,12 +18,14 @@ import { categoryStatusOf, type SiteContextRadius } from '@/store/slices/siteCon
 import type { SiteContextArrival } from '@/hooks/modelLoadOptions';
 import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import { buildSiteContextInWorker, SiteContextBuildError } from './site-context-client';
-import type { SiteContextCategoryMessage } from './site-context-job';
+import type { SiteContextCategoryMessage, SiteContextWorkerStats } from './site-context-job';
 import { featureRefusal } from '../feature-refusals';
 import { refusal, refusalFrom } from '../refusal';
 import { viewerIssue } from './shown-issue';
 import { siteContextFileName } from './site-context-glb';
 import { siteContextModelName } from './site-context-model';
+import { loadStreetscape } from './streetscape-load';
+import type { StreetscapeWorkerRequest } from './streetscape-plan';
 import { declaredPlacement, watchModelPlace } from './worldwide-context-lifetime';
 
 export type SiteContextAddModel = (file: File, options: { name: string; siteContextArrival: SiteContextArrival; onError: (message: string) => void }) => Promise<string | null>;
@@ -34,6 +36,7 @@ export interface LoadSiteContextOptions {
   radius: SiteContextRadius;
   categories: SiteContextLayerKind[];
   imagery: boolean;
+  sitePlan?: StreetscapeWorkerRequest;
   /** The model's own building, for the buildings layer to mark (and the viewer to hide). */
   subject?: { egid?: string; footprint?: Array<Array<{ x: number; y: number }>> };
   addModel: SiteContextAddModel;
@@ -47,8 +50,7 @@ export interface LoadSiteContextOptions {
  * The position and area a run asks for, or null where the model states no CRS id. The placement reference counts too:
  * it decides where a layer is drawn.
  */
-function swissContextArea({ anchorModelId, centre, radius }: LoadSiteContextOptions): string | null {
-  const declared = declaredPlacement(anchorModelId);
+function swissContextArea({ anchorModelId, centre, radius }: LoadSiteContextOptions, declared: string | null): string | null {
   return declared && JSON.stringify([anchorModelId, declared, centre.x.toFixed(1), centre.y.toFixed(1), radius]);
 }
 
@@ -75,7 +77,8 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
     else place.follow(state, previous, () => { if (!settled) abort.abort(); });
   });
   const started = performance.now();
-  const fetchedArea = swissContextArea(options);
+  const declaration = declaredPlacement(options.anchorModelId);
+  const fetchedArea = swissContextArea(options, declaration);
   const drape = options.drapeImagery
     ?? (async (modelId: string, signal: AbortSignal) => (await import('./site-context-imagery')).drapeSiteContextTerrain(modelId, { imagery: true }, signal));
 
@@ -169,30 +172,49 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
   // Categories load one after another in arrival order, never interleaved.
   let chain: Promise<void> = Promise.resolve();
   try {
-    const stats = await buildSiteContextInWorker(
-      { centre: options.centre, radius: options.radius, categories: options.categories, ...(options.subject ? { subject: options.subject } : {}) },
-      {
-        onProgress: (progress) => { if (current()) store().setSiteContextProgress(abort, progress); },
-        onCategory: (category) => { chain = chain.then(() => loadCategory(category)); },
-      },
-      abort.signal,
-    );
-    await chain;
+    let stats: SiteContextWorkerStats | null = null;
+    let failure: string | undefined;
+    try {
+      if (options.categories.length) {
+        stats = await buildSiteContextInWorker(
+          { centre: options.centre, radius: options.radius, categories: options.categories, ...(options.subject ? { subject: options.subject } : {}) },
+          {
+            onProgress: (progress) => { if (current()) store().setSiteContextProgress(abort, progress); },
+            onCategory: (category) => { chain = chain.then(() => loadCategory(category)); },
+          },
+          abort.signal,
+        );
+      }
+      await chain;
+    } catch (error) {
+      await chain;
+      if (isAbort(error)) abort.abort();
+      else if (current()) {
+        failure = error instanceof Error ? error.message : String(error);
+        stats = error instanceof SiteContextBuildError ? error.stats : null;
+        store().setSiteContextError(abort, options.anchorModelId, failure);
+        // The plan may still take its time: what failed says so now, and keeps saying so if the plan is cancelled.
+        for (const kind of options.categories) {
+          const category = store().siteContextCategories[kind];
+          if (category?.status !== 'fetching') continue;
+          store().setSiteContextCategory(abort, kind, {
+            status: 'error', issues: [...category.issues, { code: 'site-context-failed', severity: 'error', message: failure }],
+          });
+        }
+      }
+    }
+    // The Swiss worker's counters cover only the Swiss services. A plan can load on its own,
+    // even when the Swiss services failed or no Swiss categories were selected.
+    const totals = stats && { ...stats, elapsedMs: performance.now() - started };
+    if (current()) useViewerStore.setState({ siteContextStats: totals });
+    if (options.sitePlan && declaration && fetchedArea && current()) {
+      await loadStreetscape(abort, current, {
+        modelId: options.anchorModelId, declaration, radius: options.radius, swissArea: fetchedArea,
+      }, options.sitePlan);
+    }
     settled = true;
     if (abort.signal.aborted) store().settleAbortedSiteContextRun(abort);
-    else store().finishSiteContextRequest(abort, { ...stats, elapsedMs: performance.now() - started });
-  } catch (error) {
-    await chain;
-    settled = true;
-    if (isAbort(error) || abort.signal.aborted) {
-      // Settles only this run, and only if it is still the current one: never the run after it.
-      store().settleAbortedSiteContextRun(abort);
-      return;
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    const stats = error instanceof SiteContextBuildError && error.stats ? { ...error.stats, elapsedMs: performance.now() - started } : null;
-    store().setSiteContextError(abort, options.anchorModelId, message);
-    store().finishSiteContextRequest(abort, stats, message);
+    else store().finishSiteContextRequest(abort, totals, failure);
   } finally {
     unsubscribe();
     supersession.signal.removeEventListener('abort', onSuperseded);

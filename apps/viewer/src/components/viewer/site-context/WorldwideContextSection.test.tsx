@@ -261,6 +261,90 @@ async function letGo(step: Deferred<void>, loader: Loader, finished: number): Pr
   await settle();
 }
 
+test('unload removes fetched layers for this project and keeps a separately opened layer (#10481)', async () => {
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  act(() => {
+    arriveInScene('separate', 'buildings');
+    useViewerStore.setState({
+      siteStreetscapeError: { modelId: 'project', declaration: worldwideAnchorDeclaration('project') ?? '', message: 'plan failed' },
+      siteContextRunModelId: 'project',
+      siteContextError: 'run failed',
+      siteContextStats: { requests: 2, bytes: 100, cacheHits: 0, elapsedMs: 10 },
+    });
+  });
+  await settle();
+  const unload = button(root, 'siteContext.section.unload');
+  assert.ok(unload);
+  click(unload);
+  assert.deepEqual(scene(), ['project', 'separate']);
+  assert.deepEqual(contextKinds(), ['buildings']);
+  expectSceneMatchesCategories();
+  assert.equal(state().siteStreetscapeError, null);
+  assert.equal(state().siteContextError, null);
+  assert.equal(state().siteContextStats, null);
+  assert.equal(button(root, 'siteContext.section.unload'), undefined);
+  assert.ok(canLoad(root));
+});
+
+test('unload removes fetched terrain behind a dropped replacement and keeps privacy notice while terrain is loaded (#10481)', async () => {
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  const select = (name: string) => {
+    const label = [...root.querySelectorAll('label')].find(el => el.textContent?.trim() === name);
+    assert.ok(label);
+    click(label);
+  };
+  select('Terrain');
+  select('Buildings');
+  assert.equal(says(root, 'siteContext.worldwide.privacy'), true, 'aerial imagery notice stays while terrain is loaded');
+  act(() => {
+    useViewerStore.setState(s => ({
+      models: new Map([...s.models, ['dropped-terrain', fixtureModel('dropped-terrain') as FederatedModel]]),
+    }));
+    state().registerSiteContextModel('dropped-terrain', {
+      kind: 'terrain',
+      attribution: [],
+      issues: [],
+      complete: true,
+      origin: [0, 0, 0],
+      terrainReplacement: { compatibilityKey: 'k', sourceId: 's' },
+    });
+    state().recordArrivedSiteContextCategory('terrain', {
+      status: 'done',
+      modelId: 'dropped-terrain',
+      anchorModelId: undefined,
+      issues: [],
+      attribution: [],
+    });
+  });
+  await settle();
+  const unload = button(root, 'siteContext.section.unload');
+  assert.ok(unload);
+  click(unload);
+  assert.deepEqual(scene(), ['project', 'dropped-terrain']);
+  assert.equal(state().siteContextModels.has('dropped-terrain'), true);
+  assert.equal(button(root, 'siteContext.section.unload'), undefined);
+});
+
+test('plan-only selection hides approximate building controls until buildings are requested again (#10481)', async () => {
+  const { root } = open(await projectAt(TOKYO));
+  await waitFor(() => canLoad(root), 'the panel offers Load');
+  const select = (name: string) => {
+    const label = [...root.querySelectorAll('label')].find(el => el.textContent?.trim() === name);
+    assert.ok(label);
+    click(label);
+  };
+  select('Terrain');
+  select('Buildings');
+  assert.equal(root.querySelector('input[value="estimated"]'), null);
+  assert.equal(says(root, 'siteContext.worldwide.caveat'), false);
+  assert.ok(canLoad(root));
+  select('Buildings');
+  assert.ok(root.querySelector('input[value="estimated"]'));
+  assert.ok(says(root, 'siteContext.worldwide.caveat'));
+});
+
 test('Load brings in terrain, then buildings; loading again replaces both', async () => {
   const { root, loader } = await openReady(await projectAt(TOKYO));
   await loadAll(root);
@@ -750,6 +834,19 @@ test('detailed buildings with gaps are loaded when the worldwide source fails to
   await loadAll(root);
   assert.deepEqual(buildingCalls(loader).slice(3), ['3dbag-area', 'prepared-footprints'], 'the layer with gaps does not stay');
   assert.ok(says(root, 'siteContext.worldwide.standsInWholeArea'), 'the panel says that others fill the area');
+  expectSceneMatchesCategories();
+});
+
+test('the NYC terrain credit precedes loading and a failed USGS read gives way to marked worldwide ground', async () => {
+  const { root, loader } = await openReady(await projectAt({
+    crs: 'EPSG:32618', east: 585631, north: 4511327, height: 14, verticalDatum: 'NAVD88',
+  }));
+  assert.match(credited(root, 'terrain')[0] ?? '', /USGS 3DEP/);
+  loader.fail('terrain', 'report', 'USGS terrain unavailable.');
+  await loadAll(root);
+  assert.deepEqual(loader.calls.filter(call => call.kind === 'terrain').map(call => call.provider), ['nyc-3dep', 'copernicus-pilot']);
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'));
+  assert.deepEqual(issuesListed(root)[0], ['USGS terrain unavailable.']);
   expectSceneMatchesCategories();
 });
 

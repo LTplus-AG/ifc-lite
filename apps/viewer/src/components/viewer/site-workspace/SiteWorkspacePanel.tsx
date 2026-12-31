@@ -150,6 +150,9 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
             ) : <span className="truncate font-medium text-foreground">{models.get(hostModelId)?.name}</span>}
           </div>
         )}
+        {!thirdPartyEnabled && (
+          <p className="mb-2 px-1 text-xs text-muted-foreground">{t('siteContext.workspace.offline')}</p>
+        )}
         <div role="tablist" aria-label={t('ribbon.view.siteGroup')} className="flex flex-wrap gap-1 pb-2">
           {TABS.map(({ id, labelKey, Icon }) => {
             const available = isTabAvailable(id);

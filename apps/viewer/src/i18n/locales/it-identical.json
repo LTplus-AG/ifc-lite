@@ -187,6 +187,10 @@
     "value": "https://…/licence",
     "reason": "cesiumGeo.basemap.attributionLinkPlaceholder: Literal example URL or tile URL template; path segments and coordinate placeholders are executable address syntax."
   },
+  "cesiumGeo.google.logo": {
+    "value": "Google Maps",
+    "reason": "Google Maps is the product name that the logo shows."
+  },
   "cesiumGeo.basemap.urlPlaceholder": {
     "value": "https://example.org/tiles/{z}/{x}/{y}.png",
     "reason": "cesiumGeo.basemap.urlPlaceholder: Literal example URL or tile URL template; path segments and coordinate placeholders are executable address syntax."

@@ -21,6 +21,7 @@ mod preservation;
 mod supported_cells;
 mod source_boundary;
 mod source_boundary_graph;
+mod source_corners;
 mod sub_results;
 
 use super::ClippingProcessor;
@@ -357,11 +358,7 @@ impl ClippingProcessor {
 /// open edges). The candidate is then cleaned the way void output is, splitting
 /// the triangle across each dropped sliver at its apex, and judged again.
 #[cold] #[inline(never)]
-fn complete_conformed_candidate(
-    mut candidate: Mesh,
-    complete: bool,
-    require_exact: bool,
-) -> Option<Mesh> {
+fn complete_conformed_candidate(mut candidate: Mesh, complete: bool, require_exact: bool) -> Option<Mesh> {
     if !complete {
         return None;
     }
@@ -379,7 +376,7 @@ fn complete_conformed_candidate(
         return None; // nothing was dropped, so there is nothing to repair
     }
     candidate.indices = original;
-    candidate.clean_degenerate_by_splits();
+    candidate.clean_degenerate_by_splits_deep();
     closed(&candidate).then_some(candidate)
 }
 

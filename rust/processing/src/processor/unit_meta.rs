@@ -6,13 +6,16 @@
 //! scales and one row per `IfcProject`. Never invents an SI default.
 
 use crate::types::response::{ModelMetadata, ProjectUnitsMeta};
-use ifc_lite_core::{project_unit_declaration, EntityDecoder, UnitWire};
+use ifc_lite_core::{project_unit_declaration, EntityDecoder, EntityScanner, IfcType, UnitWire};
+use rustc_hash::FxHashSet;
 
 pub(super) fn fill_declared_units(
     metadata: &mut ModelMetadata,
     decoder: &mut EntityDecoder<'_>,
+    georef_candidates: &[(u32, IfcType)],
+    cancelled: bool,
 ) {
-    let project_ids = decoder.project_ids();
+    let project_ids = live_project_ids(decoder, georef_candidates, cancelled);
     if project_ids.is_empty() {
         return;
     }
@@ -49,4 +52,45 @@ fn fill_kind(
         Some(UnitWire::NotConvertible { .. }) => *status = Some("not_convertible".into()),
         Some(UnitWire::Unreadable { .. }) => *status = Some("unreadable".into()),
     }
+}
+
+/// Resolve live `IfcProject` express IDs in source order from the scan's
+/// `georef_candidates` instead of re-scanning the entire file via
+/// `decoder.project_ids()`. Falls back to `decoder.project_ids()` if the pass
+/// was cancelled (candidates were cleared) or if duplicate `IfcProject` IDs
+/// exist (where the live last-wins order can differ from first-occurrence
+/// scan order).
+fn live_project_ids(
+    decoder: &mut EntityDecoder<'_>,
+    georef_candidates: &[(u32, IfcType)],
+    cancelled: bool,
+) -> Vec<u32> {
+    if cancelled {
+        return decoder.project_ids();
+    }
+    let mut ids = Vec::new();
+    let mut seen = FxHashSet::default();
+    for (id, ifc_type) in georef_candidates {
+        if *ifc_type != IfcType::IfcProject {
+            continue;
+        }
+        let id = *id;
+        if !seen.insert(id) {
+            return decoder.project_ids();
+        }
+        ids.push(id);
+    }
+    if ids.is_empty() {
+        return ids;
+    }
+    // Confirm each scanned id still resolves to an `IFCPROJECT` in the active
+    // entity index (e.g. a malformed file that overwrote `#1=IFCPROJECT` with
+    // a later `#1=IFCWALL` leaves no live project for `#1`).
+    ids.retain(|&id| {
+        decoder
+            .get_raw_bytes(id)
+            .and_then(|raw| EntityScanner::new(raw).next_entity())
+            .is_some_and(|(_, kind, _, _)| ifc_lite_core::keyword_eq(kind, "IFCPROJECT"))
+    });
+    ids
 }

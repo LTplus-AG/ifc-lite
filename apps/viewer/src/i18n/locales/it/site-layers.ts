@@ -3,7 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const siteLayersIt = {
+  "siteContext.plan.treeCoverageUnknown": "Posizioni degli alberi · Copertura sconosciuta",
   "siteContext.workspace.close": "Chiudi il pannello Sito",
+  "siteContext.workspace.offline": "I livelli e la mappa di base non sono disponibili perché i servizi di terze parti sono disattivati.",
+  "siteContext.section.unload": "Rimuovi il contesto",
   "siteContext.worldwide.confirmHeight": "Dichiara {crs}",
   "siteContext.height.trieste": "Trieste 1875 (Adriatico), catasto e costruzioni (EPSG:5778)",
   "siteContext.height.vienna": "Wiener Null, città di Vienna (EPSG:8881)",
@@ -34,6 +37,7 @@ export const siteLayersIt = {
   "siteContext.coverage.region.berlin": "Berlino (Germania)",
   "siteContext.coverage.region.helsinki": "Helsinki (Finlandia)",
   "siteContext.coverage.region.vienna": "Vienna (Austria)",
+  "siteContext.coverage.region.nyc": "New York (Stati Uniti)",
   "siteContext.coverage.region.global": "Globale",
   "terrainImagery.failure.noSurface": "Il terreno non ha una superficie visualizzata per cui richiedere immagini.",
   "terrainImagery.failure.crsUnresolved": "Impossibile risolvere {crs} ({reason}).",

@@ -22,6 +22,7 @@ import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { GraphicOverrideRule } from '@ifc-lite/drawing-2d';
+import { PRINT_INK } from '@/lib/print-colors';
 import { CustomRuleItem, PresetRuleItem } from './DrawingRuleItems';
 import { CollapsibleSectionHeader } from './CollapsibleSectionHeader';
 
@@ -77,7 +78,7 @@ export function DrawingSettingsPanel() {
       },
       style: {
         fillColor: '#808080',
-        strokeColor: '#000000',
+        strokeColor: PRINT_INK,
       },
     };
     addCustomRule(newRule);

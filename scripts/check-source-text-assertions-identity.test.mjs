@@ -110,9 +110,10 @@ function run(dir, { env = {} } = {}) {
 function setCeiling(dir, n) {
   const path = join(dir, 'scripts', 'check-source-text-assertions.mjs');
   const src = readFileSync(path, 'utf8');
-  const next = src.replace(/const ALLOWLIST_CEILING = \d+;/, `const ALLOWLIST_CEILING = ${n};`);
-  assert.notEqual(next, src, 'ceiling regex did not match the real gate source');
-  writeFileSync(path, next);
+  // Match, not "the text changed": the shipped ceiling may already be `n`.
+  // @source-text-assertion-ok mutation anchor guard, not a subject assertion
+  assert.match(src, /const ALLOWLIST_CEILING = \d+;/, 'ceiling regex did not match the real gate source');
+  writeFileSync(path, src.replace(/const ALLOWLIST_CEILING = \d+;/, `const ALLOWLIST_CEILING = ${n};`));
 }
 
 const A_TEST = 'apps/v/a.test.ts';
@@ -125,7 +126,7 @@ test('a same-size swap (A removed, B added, ceiling untouched) fails', () => {
   );
   setCeiling(dir, 1);
   git('add', '-A');
-  git('commit', '-qm', 'set ceiling to 1');
+  git('commit', '--allow-empty', '-qm', 'set ceiling to 1');
 
   git('checkout', '-q', '-b', 'feature');
   // Convert A behaviourally (delete the violating fixture) and introduce a
@@ -153,7 +154,7 @@ test('removing an entry outright (no replacement, ceiling lowered) passes', () =
   );
   setCeiling(dir, 2);
   git('add', '-A');
-  git('commit', '-qm', 'set ceiling to 2');
+  git('commit', '--allow-empty', '-qm', 'set ceiling to 2');
 
   git('checkout', '-q', '-b', 'feature');
   unlinkSync(join(dir, A_TEST));
@@ -174,7 +175,7 @@ test('an untouched allowlist and tree passes with no identity failure', () => {
   );
   setCeiling(dir, 1);
   git('add', '-A');
-  git('commit', '-qm', 'set ceiling to 1');
+  git('commit', '--allow-empty', '-qm', 'set ceiling to 1');
 
   git('checkout', '-q', '-b', 'feature');
   // No changes at all on the feature branch.
@@ -193,7 +194,7 @@ test('a genuinely new violation with no allowlist row still fails as before', ()
   const { dir, git } = gitTree({}, '');
   setCeiling(dir, 0);
   git('add', '-A');
-  git('commit', '-qm', 'set ceiling to 0');
+  git('commit', '--allow-empty', '-qm', 'set ceiling to 0');
 
   git('checkout', '-q', '-b', 'feature');
   const full = join(dir, A_TEST);
@@ -215,7 +216,7 @@ test('a pure addition (ceiling raised to cover it, nothing removed) passes', () 
   );
   setCeiling(dir, 1);
   git('add', '-A');
-  git('commit', '-qm', 'set ceiling to 1');
+  git('commit', '--allow-empty', '-qm', 'set ceiling to 1');
 
   git('checkout', '-q', '-b', 'feature');
   const full = join(dir, B_TEST);
@@ -265,7 +266,7 @@ test('under CI, missing refs/remotes/origin/main fails closed even when local ma
   );
   setCeiling(dir, 1);
   git('add', '-A');
-  git('commit', '-qm', 'set ceiling to 1');
+  git('commit', '--allow-empty', '-qm', 'set ceiling to 1');
   git('checkout', '-q', '-b', 'feature');
 
   const { code, out } = run(dir, { env: { CI: 'true' } });

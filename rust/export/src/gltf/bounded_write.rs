@@ -107,12 +107,17 @@ impl Retention {
     /// the first shape that would pass the budget drops everything instead of
     /// being copied. A resize of the table, and the move in `finish`, briefly
     /// hold more than that.
-    pub(super) fn keep(&mut self, key: u128, y: &crate::frame::YUpScratch) {
+    pub(super) fn keep_parts(
+        &mut self,
+        key: u128,
+        positions: &[f32],
+        normals: &[f32],
+        indices: &[u32],
+    ) {
         let Some(kept) = &mut self.kept else { return };
         if kept.contains_key(&key) {
             return;
         }
-        let (positions, normals, indices) = (&y.positions, &y.normals, &y.indices);
         let cost = 4 * (positions.len() + normals.len() + indices.len()) as u64
             + 3 * std::mem::size_of::<(u128, RetainedMesh)>() as u64;
         if self.bytes + cost > self.budget {
@@ -128,6 +133,11 @@ impl Retention {
                 indices: indices.to_vec(),
             },
         );
+    }
+
+    #[cfg(test)]
+    pub(super) fn keep(&mut self, key: u128, y: &crate::frame::YUpScratch) {
+        self.keep_parts(key, &y.positions, &y.normals, &y.indices);
     }
 
     /// The shapes writing meshes use, moved out so the rest are freed before
@@ -232,32 +242,29 @@ pub(super) fn write_bounded_glb(
         &stream_request(),
         &mut OnBatch::new(|batch, _, _| {
             for m in batch {
-                if !filter.visible(m) {
+                if !filter.visible(m) || !geometry_ok(&m.positions, &m.normals, &m.indices) {
                     continue;
                 }
-                crate::frame::to_yup_into(&mut yscratch, &m.positions, &m.normals, &m.indices, m.origin);
+                crate::frame::to_yup_verts_into(&mut yscratch, &m.positions, &m.normals, m.origin);
                 let y = &yscratch;
-                if !geometry_ok(&y.positions, &y.normals, &y.indices) {
-                    continue;
-                }
                 let meta = metas.get(cursor).unwrap_or_else(|| {
                     panic!("GLB streaming pass 2 saw more meshes than pass 1 ({cursor}); the mesh stream is not deterministic")
                 });
                 assert!(
                     meta.express_id == m.express_id
                         && meta.nverts as usize * 3 == y.positions.len()
-                        && meta.nidx as usize == y.indices.len()
+                        && meta.nidx as usize == m.indices.len()
                         // Content-exact: an element can emit multiple submeshes
                         // with identical counts, so id+counts alone could let a
                         // reordered stream write into the wrong offsets.
-                        && meta.key == geom_color_key(&y.positions, &y.normals, &y.indices, m.color),
+                        && meta.key == geom_color_key(&y.positions, &y.normals, &m.indices, m.color),
                     "GLB streaming pass 2 diverged from pass 1 at mesh {cursor} \
                      (expected #{} {}v/{}i, got #{} {}v/{}i); the mesh stream is not deterministic",
                     meta.express_id, meta.nverts, meta.nidx,
-                    m.express_id, y.positions.len() / 3, y.indices.len(),
+                    m.express_id, y.positions.len() / 3, m.indices.len(),
                 );
                 if let Some(w) = &meta.write {
-                    bake_mesh(&mut out, bases, w, &y.positions, &y.normals, &y.indices);
+                    bake_mesh(&mut out, bases, w, &y.positions, &y.normals, &m.indices);
                 }
                 cursor += 1;
             }
@@ -283,22 +290,26 @@ fn bake_mesh(
     normals: &[f32],
     indices: &[u32],
 ) {
+    let po = pos_base + w.pos_off as usize;
+    let no = norm_base + w.norm_off as usize;
+    let io = idx_base + w.idx_off as usize;
     if let Some((center, half, small)) = &w.quant {
         // SHORT-normalized encoding, identical to push_mesh_quantized;
         // the 2-byte stride pads and the index-run 4-alignment pads
         // are already zero from the container prefill.
-        let mut po = pos_base + w.pos_off as usize;
-        for p in positions.chunks_exact(3) {
-            for (k, &v) in p.iter().enumerate() {
-                let n = ((v as f64 - center[k]) / half[k]).clamp(-1.0, 1.0);
-                let q = (n * 32767.0).round() as i16;
-                out[po..po + 2].copy_from_slice(&q.to_le_bytes());
-                po += 2;
-            }
-            po += 2; // 8-byte stride pad
+        let nverts = positions.len() / 3;
+        let pos_dst = &mut out[po..po + nverts * 8];
+        for (dst, p) in pos_dst.chunks_exact_mut(8).zip(positions.chunks_exact(3)) {
+            let q = [
+                (((p[0] as f64 - center[0]) / half[0]).clamp(-1.0, 1.0) * 32767.0).round() as i16,
+                (((p[1] as f64 - center[1]) / half[1]).clamp(-1.0, 1.0) * 32767.0).round() as i16,
+                (((p[2] as f64 - center[2]) / half[2]).clamp(-1.0, 1.0) * 32767.0).round() as i16,
+                0i16,
+            ];
+            dst.copy_from_slice(bytemuck::cast_slice::<i16, u8>(&q));
         }
-        let mut no = norm_base + w.norm_off as usize;
-        for nrm in normals.chunks_exact(3) {
+        let norm_dst = &mut out[no..no + nverts * 8];
+        for (dst, nrm) in norm_dst.chunks_exact_mut(8).zip(normals.chunks_exact(3)) {
             let mut v = [
                 nrm[0] as f64 * half[0],
                 nrm[1] as f64 * half[1],
@@ -308,43 +319,44 @@ fn bake_mesh(
             if len > 0.0 {
                 v = [v[0] / len, v[1] / len, v[2] / len];
             }
-            for c in v {
-                let q = (c.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-                out[no..no + 2].copy_from_slice(&q.to_le_bytes());
-                no += 2;
-            }
-            no += 2; // 8-byte stride pad
+            let q = [
+                (v[0].clamp(-1.0, 1.0) * 32767.0).round() as i16,
+                (v[1].clamp(-1.0, 1.0) * 32767.0).round() as i16,
+                (v[2].clamp(-1.0, 1.0) * 32767.0).round() as i16,
+                0i16,
+            ];
+            dst.copy_from_slice(bytemuck::cast_slice::<i16, u8>(&q));
         }
-        let mut io = idx_base + w.idx_off as usize;
         if *small {
-            for &i in indices {
-                out[io..io + 2].copy_from_slice(&(i as u16).to_le_bytes());
-                io += 2;
+            let idx_dst = &mut out[io..io + indices.len() * 2];
+            for (dst, &i) in idx_dst.chunks_exact_mut(2).zip(indices) {
+                dst.copy_from_slice(&(i as u16).to_le_bytes());
             }
         } else {
-            for &i in indices {
-                out[io..io + 4].copy_from_slice(&i.to_le_bytes());
-                io += 4;
-            }
+            let idx_bytes = bytemuck::cast_slice::<u32, u8>(indices);
+            out[io..io + idx_bytes.len()].copy_from_slice(idx_bytes);
         }
     } else {
-        let mut po = pos_base + w.pos_off as usize;
-        for p in positions.chunks_exact(3) {
-            for (&pv, &off) in p.iter().zip(&w.vertex_offset) {
-                let baked = (pv as f64 + off) as f32;
-                out[po..po + 4].copy_from_slice(&baked.to_le_bytes());
-                po += 4;
+        let pos_dst = &mut out[po..po + positions.len() * 4];
+        if w.vertex_offset.map(f64::to_bits) == [0u64; 3] {
+            // Exact IEEE-754 identity with `(pv as f64 + 0.0) as f32` including `-0.0 -> +0.0`.
+            for (dst, &pv) in pos_dst.chunks_exact_mut(4).zip(positions) {
+                dst.copy_from_slice(&(pv + 0.0f32).to_le_bytes());
+            }
+        } else {
+            let [ox, oy, oz] = w.vertex_offset;
+            for (dst, p) in pos_dst.chunks_exact_mut(12).zip(positions.chunks_exact(3)) {
+                let b = [
+                    (p[0] as f64 + ox) as f32,
+                    (p[1] as f64 + oy) as f32,
+                    (p[2] as f64 + oz) as f32,
+                ];
+                dst.copy_from_slice(bytemuck::cast_slice::<f32, u8>(&b));
             }
         }
-        let mut no = norm_base + w.norm_off as usize;
-        for &n in normals {
-            out[no..no + 4].copy_from_slice(&n.to_le_bytes());
-            no += 4;
-        }
-        let mut io = idx_base + w.idx_off as usize;
-        for &i in indices {
-            out[io..io + 4].copy_from_slice(&i.to_le_bytes());
-            io += 4;
-        }
+        let norm_bytes = bytemuck::cast_slice::<f32, u8>(normals);
+        out[no..no + norm_bytes.len()].copy_from_slice(norm_bytes);
+        let idx_bytes = bytemuck::cast_slice::<u32, u8>(indices);
+        out[io..io + idx_bytes.len()].copy_from_slice(idx_bytes);
     }
 }

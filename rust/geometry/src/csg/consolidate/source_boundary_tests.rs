@@ -376,3 +376,26 @@ fn constraints_need_each_boundary_segment_once() {
     assert!(!constraints_preserved(&[vec![0, 1, 3]], &ids, &square));
     assert!(!constraints_preserved(&[], &ids, &square));
 }
+
+/// Direct checks for `rings()` ordering, edge cancellation, and broken graphs.
+#[test]
+fn rings_orders_multiple_loops_and_refuses_broken_graphs() {
+    assert_eq!(
+        rings(&[[4, 5, 6], [1, 2, 3]], &[0, 1]),
+        Some(vec![vec![1, 2, 3], vec![4, 5, 6]])
+    );
+    assert_eq!(
+        rings(&[[0, 1, 2], [0, 2, 3]], &[0, 1]),
+        Some(vec![vec![0, 1, 2, 3]])
+    );
+    assert_eq!(
+        rings(&[[5, 6, 7], [5, 7, 8], [0, 1, 2], [0, 2, 3]], &[0, 1, 2, 3]),
+        Some(vec![vec![0, 1, 2, 3], vec![5, 6, 7, 8]])
+    );
+    assert_eq!(rings(&[], &[]), None);
+    assert_eq!(rings(&[[0, 1, 2], [0, 2, 1]], &[0, 1]), None);
+    assert_eq!(rings(&[[0, 1, 2], [0, 1, 2]], &[0, 1]), None);
+    assert_eq!(rings(&[[0, 1, 2], [0, 3, 4]], &[0, 1]), None);
+    assert_eq!(rings(&[[0, 0, 1]], &[0]), None);
+    assert_eq!(rings(&[[0, 1, 1]], &[0]), None);
+}

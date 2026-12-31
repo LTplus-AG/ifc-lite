@@ -75,6 +75,8 @@ test('regionalHeightCandidates lists regional datums first, then EPSG:3855', () 
   assert.deepEqual(regionalHeightCandidates([-73.9872, 40.747, -73.9836, 40.7499], 'EPSG:32618'), ['EPSG:5703', 'EPSG:3855'], 'smallest height');
   assert.deepEqual(regionalHeightCandidates([-73.9872, 40.747, -73.9836, 40.7498], 'EPSG:32618'), ['EPSG:3855'], 'too small');
   assert.deepEqual(regionalHeightCandidates([-74.048, 40.717, -74.0444, 40.72], 'EPSG:32618'), ['EPSG:3855'], 'Jersey City');
+  // Montréal stays degraded without `montreal-download-transport`, so browser-direct candidates keep EPSG:3855 only.
+  assert.deepEqual(regionalHeightCandidates(around(-73.6175, 45.5144), 'EPSG:2950'), ['EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates(around(139.6917, 35.6895), 'EPSG:32654'), ['EPSG:3855']);
 });
 

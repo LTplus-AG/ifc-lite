@@ -30,6 +30,7 @@ export interface RegionalCoverageEntry {
     | 'siteContext.coverage.region.helsinki'
     | 'siteContext.coverage.region.vienna'
     | 'siteContext.coverage.region.nyc'
+    | 'siteContext.coverage.region.montreal'
     | 'siteContext.coverage.region.global';
   crs: string;
   /** The height systems in which all `layers` can be used, the usual one first. */
@@ -56,6 +57,7 @@ const REGION_SPECS: readonly RegionSpec[] = [
   { id: 'helsinki', regionKey: 'siteContext.coverage.region.helsinki', providers: ['helsinki'], point: [24.9525, 60.1695], crs: 'EPSG:3879', heights: ['EPSG:3900'] },
   { id: 'vienna', regionKey: 'siteContext.coverage.region.vienna', providers: ['stadt-wien', 'bev'], point: [16.3731, 48.2085], crs: 'EPSG:31256', heights: ['EPSG:8881', 'EPSG:5778'] },
   { id: 'nyc', regionKey: 'siteContext.coverage.region.nyc', providers: ['usgs'], point: [-73.9857, 40.7484], crs: 'EPSG:32618', heights: ['EPSG:5703'] },
+  { id: 'montreal', regionKey: 'siteContext.coverage.region.montreal', providers: ['montreal'], point: [-73.6175, 45.5144], crs: 'EPSG:2950', heights: ['EPSG:5713'] },
   { id: 'global', regionKey: 'siteContext.coverage.region.global', providers: ['copernicus', 'overture'], point: [-73.9855, 40.758], crs: 'EPSG:4326', heights: ['EPSG:3855'] },
 ];
 

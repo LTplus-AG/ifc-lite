@@ -55,6 +55,20 @@ export async function decodeRegionalArea(request: RegionalAreaRequest): Promise<
       if (!result.bytes) throw new Error(result.coverage.reasons.join(' ') || 'Berlin elevation is unavailable.');
       return decodeNativeHeightGrid(result.bytes, result.source, result.coverage);
     }
+    case 'montreal-lod2': {
+      const [result] = await Promise.all([catalog.fetchMontrealLod2({ bounds }), init(), initExtras()]);
+      const api = new IfcAPI();
+      try {
+        return await catalog.montrealLod2Snapshot(result, bytes => JSON.parse(api.parseCityGmlBytes(bytes, '2')));
+      } finally {
+        api.free();
+      }
+    }
+    case 'montreal-mnt': {
+      const result = await catalog.fetchMontrealMnt({ bounds });
+      if (!result.bytes) throw new Error(result.coverage.reasons.join(' ') || 'Montréal elevation is unavailable.');
+      return decodeNativeHeightGrid(result.bytes, result.source, result.coverage);
+    }
     case 'helsinki': {
       const grid = await catalog.loadHelsinkiTerrain(bounds);
       if (grid.kind === 'gap') throw new Error(`Helsinki elevation unavailable: ${grid.code}`);

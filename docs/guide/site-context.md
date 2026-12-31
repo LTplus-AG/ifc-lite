@@ -688,11 +688,18 @@ required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
 `fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
+`fetchMontrealLod2`, `fetchMontrealMnt`,
 `fetchViennaBlocks`, `loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
-has the frames and limits of these readers. The catalogue also lists Vienna's LoD2.1 roof
-model and 1 m DGM, which remain degraded until a CORS relay is configured.
+has the frames and limits of these readers. Montréal reads Ville de Montréal's 2020 CityGML 2.0
+LoD2 buildings (Outremont, Ville-Marie and Côte-des-Neiges–Notre-Dame-de-Grâce) and 2015
+bare-earth MNT TIN archives from Données Québec (`donnees.montreal.ca`, CC BY 4.0) in
+NAD83(CSRS) MTM zone 8 (`EPSG:2950`) with CGVD28 heights (`EPSG:5713`); other datums such as
+CGVD2013 (`EPSG:6647`) are refused without conversion and uncovered boroughs report partial
+coverage. Because the portal URLs redirect (HTTP 302) to GCS without CORS headers on `HEAD`,
+both Montréal datasets stay `degraded` (requiring `montreal-download-transport`) until a
+same-origin transport is configured, matching Vienna's LoD2.1 roof model and 1 m DGM.
 
 For hosts that stream a globe tile by tile, `readTerrainTile` reads one 512×512
 Web Mercator Terrarium tile from Mapterhorn (worldwide to `TERRAIN_GLOBAL_ZOOM`, finer up

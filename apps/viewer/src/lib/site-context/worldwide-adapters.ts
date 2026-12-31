@@ -13,6 +13,8 @@ export const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth
   'nyc-3dep': { provider: 'nyc-3dep', maxWidth: 1200 },
   'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
   'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
+  'montreal-lod2': { provider: 'montreal-lod2', maxWidth: 1000 },
+  'montreal-mnt': { provider: 'montreal-mnt', maxWidth: 1000 },
   'helsinki-v1': { provider: 'helsinki', maxWidth: 1000 },
   'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1120 },
   'pdok-ahn-wcs-v1': { provider: 'pdok-ahn', maxWidth: 1200 },
@@ -26,5 +28,5 @@ export const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth
 };
 
 export const DEFAULT_ADAPTERS = [...Object.keys(AREA_ADAPTERS), GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
-export const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'height-grid', 'ea-dtm-cog-v1', 'pdok-ahn-wcs-v1',
+export const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'citygml-2.0', 'height-grid', 'ea-dtm-cog-v1', 'pdok-ahn-wcs-v1',
   'bev-als-dtm-cog-v1', 'bev-als-dtm-cog-v1-trieste', 'bev-als-dtm-cog-v1-vienna'];

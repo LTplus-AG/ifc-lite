@@ -38,6 +38,7 @@ export const siteLayersRu = {
   "siteContext.coverage.region.helsinki": "Хельсинки (Финляндия)",
   "siteContext.coverage.region.vienna": "Вена (Австрия)",
   "siteContext.coverage.region.nyc": "Нью-Йорк (США)",
+  "siteContext.coverage.region.montreal": "Монреаль (Канада)",
   "siteContext.coverage.region.global": "Весь мир",
   "terrainImagery.failure.noSurface": "У рельефа нет отображаемой поверхности, для которой можно запросить изображения.",
   "terrainImagery.failure.crsUnresolved": "Не удалось определить {crs} ({reason}).",

@@ -1,0 +1,12 @@
+diff --git a/packages/site-context/src/providers/prague/request.ts b/packages/site-context/src/providers/prague/request.ts
+--- a/packages/site-context/src/providers/prague/request.ts
++++ b/packages/site-context/src/providers/prague/request.ts
+@@ -82,7 +82,7 @@
+   const accepted = ANCHORED_SINGLE_5514.test(trimmed)
+     || ANCHORED_SINGLE_8357.test(trimmed)
+     || ANCHORED_COMPOUND_FORMS.some(pattern => pattern.test(trimmed));
+-  if (false && !accepted) {
++  if (!accepted) {
+     throw new PragueDatumError(
+       `${label} vertical or horizontal datum mismatch: declared "${trimmed}", expected ${PRAGUE_CRS} / ${PRAGUE_VERTICAL_CRS} (Bpv).`,
+     );

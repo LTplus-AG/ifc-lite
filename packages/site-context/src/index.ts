@@ -151,6 +151,10 @@ export { fetchMontrealLod2, montrealLod2Snapshot, type MontrealLod2Result } from
 export { fetchMontrealMnt, type MontrealMntResult } from './providers/montreal/mnt.js';
 export { MONTREAL_LOD2_DATASET, MONTREAL_MNT_DATASET } from './providers/montreal/catalog.js';
 export type { MontrealAreaOptions } from './providers/montreal/request.js';
+export { fetchPragueLod2, pragueLod2Snapshot, type PragueLod2Result } from './providers/prague/lod2.js';
+export { fetchPragueDtm, type PragueDtmResult } from './providers/prague/dtm.js';
+export { PRAGUE_LOD2_DATASET, PRAGUE_DTM_DATASET } from './providers/prague/catalog.js';
+export type { PragueAreaOptions } from './providers/prague/request.js';
 
 export { HELSINKI_CONTEXT_CATALOG } from './providers/helsinki/catalog.js';
 export { loadHelsinkiTerrain, type HelsinkiBounds, type HelsinkiTerrainResult } from './providers/helsinki/terrain.js';

@@ -14,6 +14,10 @@ mod regions;
 #[path = "ring_simplify.rs"]
 mod simplification;
 use simplification::simplify_with_guard;
+#[path = "ring_corner.rs"]
+mod corner;
+pub(super) use corner::{crossing_seam_ends, sort_indices};
+use corner::{is_crossing_beside_corner, record_removed_crossings};
 #[cfg(test)]
 pub(super) use regions::clean_shapes;
 
@@ -46,9 +50,10 @@ pub(super) fn within_conform_tol(p: nalgebra::Point2<f64>, q: nalgebra::Point2<f
 pub(super) struct Welded {
     pub(super) kept: nalgebra::Point2<f64>,
     pub(super) dropped: nalgebra::Point2<f64>,
-    /// `dropped` came before `kept` in ring order: the last vertex, merged
-    /// onto the first by the closing merge, and whatever had been merged onto
-    /// that last vertex. Otherwise it came after `kept`.
+    /// `dropped` came before `kept` in ring order: a crossing merged onto the
+    /// corner after it, or the last vertex, merged onto the first by the closing
+    /// merge, with whatever had been merged onto that last vertex. Otherwise it
+    /// came after `kept`.
     pub(super) before: bool,
 }
 
@@ -87,6 +92,23 @@ fn defer_corner_weld(
     }
 }
 
+/// How close two consecutive vertices of `ring` must be to merge. `None` for a
+/// ring without a finite, positive extent.
+fn weld_reach(ring: &[nalgebra::Point2<f64>]) -> Option<f64> {
+    let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in ring {
+        minx = minx.min(p.x);
+        miny = miny.min(p.y);
+        maxx = maxx.max(p.x);
+        maxy = maxy.max(p.y);
+    }
+    let extent = (maxx - minx).max(maxy - miny);
+    // extent · 2⁻¹³ rounded DOWN to a power of two, capped at an absolute
+    // 2⁻¹² m so big rings can't swallow mm-scale features ⇒ exact, deterministic.
+    (extent.is_finite() && extent > 0.0)
+        .then(|| (floor_pow2(extent) * RIM_NOISE_OF_SIZE).min(RIM_NOISE_CAP))
+}
+
 /// Merge consecutive near-coincident 2D contour vertices BEFORE the union/earcut.
 ///
 /// The exact mesh-arrangement kernel correctly preserves two distinct rim points
@@ -114,9 +136,14 @@ fn defer_corner_weld(
 /// non-exact consolidation post-pass; it does NOT touch the exact kernel's
 /// interner/predicates (no float weld in the determinism path).
 ///
+/// Of a pair that is not left to the guard, the vertex met first is kept, unless it
+/// is only a point of the edge that runs into the other one, and that other one is a
+/// real corner (`ring_corner.rs`, #15450).
+///
 /// Also returns each vertex merged away from more than `CONFORM_TOL` off its
 /// kept neighbour, in the order `conform::restore` reads it back, and the
 /// indices of crossings left for the topology guard in the welded ring.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn weld_near_coincident_2d_tracked(
     ring: &[nalgebra::Point2<f64>],
 ) -> (Vec<nalgebra::Point2<f64>>, Vec<Welded>, Vec<usize>) {
@@ -124,20 +151,9 @@ pub(super) fn weld_near_coincident_2d_tracked(
     if n < 4 {
         return (ring.to_vec(), Vec::new(), Vec::new());
     }
-    let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for p in ring {
-        minx = minx.min(p.x);
-        miny = miny.min(p.y);
-        maxx = maxx.max(p.x);
-        maxy = maxy.max(p.y);
-    }
-    let extent = (maxx - minx).max(maxy - miny);
-    if !extent.is_finite() || extent <= 0.0 {
+    let Some(eps) = weld_reach(ring) else {
         return (ring.to_vec(), Vec::new(), Vec::new());
-    }
-    // extent · 2⁻¹³ rounded DOWN to a power of two, capped at an absolute
-    // 2⁻¹² m so big rings can't swallow mm-scale features ⇒ exact, deterministic.
-    let eps = (floor_pow2(extent) * RIM_NOISE_OF_SIZE).min(RIM_NOISE_CAP);
+    };
     let eps2 = eps * eps;
     // Every merge is recorded, near or far, and `welded[tail..]` is what was
     // merged onto the last vertex of `kept`: the closing merge can still move
@@ -146,13 +162,22 @@ pub(super) fn weld_near_coincident_2d_tracked(
     let mut kept: Vec<nalgebra::Point2<f64>> = Vec::with_capacity(n);
     let mut deferred = Vec::new();
     for (i, &p) in ring.iter().enumerate() {
-        if let Some(&q) = kept.last() {
+        if let Some((last, prefix)) = kept.split_last_mut() {
+            let q = *last;
             if (p - q).norm_squared() < eps2 {
-                let pair = [kept.len() - 1, kept.len()];
+                let pair = [prefix.len(), prefix.len() + 1];
                 if let Some(k) = defer_corner_weld(ring, i, pair, eps2, welded.len() != tail) {
                     deferred.push(k);
                 } else {
-                    welded.push(Welded { kept: q, dropped: p, before: false });
+                    let from = *prefix.last().unwrap_or(&ring[n - 1]);
+                    if tail == welded.len()
+                        && is_crossing_beside_corner(from, q, p, ring[(i + 1) % n], eps)
+                    {
+                        *last = p;
+                        welded.push(Welded { kept: p, dropped: q, before: true });
+                    } else {
+                        welded.push(Welded { kept: q, dropped: p, before: false });
+                    }
                     continue;
                 }
             }
@@ -167,14 +192,23 @@ pub(super) fn weld_near_coincident_2d_tracked(
         } else {
             let (first, last) = (kept[0], *kept.last().unwrap());
             kept.pop();
-            // What was merged onto `last` now sits ahead of `first`. Reversed,
-            // because the restore walks the record backwards and inserts each
-            // one directly before `first`.
-            welded[tail..].reverse();
-            for w in &mut welded[tail..] {
-                *w = Welded { kept: first, before: true, ..*w };
+            let lone = !welded.iter().any(|w| w.kept == first || w.kept == last);
+            if lone && kept.len() > 2
+                && is_crossing_beside_corner(kept[1], first, last, kept[kept.len() - 1], eps)
+            {
+                kept[0] = last;
+                welded.push(Welded { kept: last, dropped: first, before: false });
+            } else {
+                // What was merged onto `last` now sits ahead of `first`. Reversed,
+                // because the restore walks the record backwards and inserts each
+                // one directly before `first`. None of it is `before` yet: nothing
+                // merges onto a corner that took over from a crossing.
+                welded[tail..].reverse();
+                for w in &mut welded[tail..] {
+                    *w = Welded { kept: first, before: true, ..*w };
+                }
+                welded.push(Welded { kept: first, dropped: last, before: true });
             }
-            welded.push(Welded { kept: first, dropped: last, before: true });
         }
     }
     welded.retain(|w| !within_conform_tol(w.dropped, w.kept));
@@ -224,6 +258,7 @@ pub(super) fn clean_ring(
 /// is noise, and so is a ring whose area is not finite: a NaN or infinite
 /// coordinate makes every comparison below meaningless.
 ///
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn ring_is_noise(
     ring: &[nalgebra::Point2<f64>],
     plane_area: f64,

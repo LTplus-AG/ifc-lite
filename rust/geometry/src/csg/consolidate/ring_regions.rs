@@ -4,12 +4,13 @@
 
 //! Same-bucket contour context for guarded collinear simplification.
 use nalgebra::Point2;
-use super::{ring_is_noise,simplify_with_guard,topology,weld_near_coincident_2d_tracked,Welded};
+use super::{record_removed_crossings,ring_is_noise,simplify_with_guard,topology,weld_near_coincident_2d_tracked,Welded};
 type Ring=Vec<Point2<f64>>;
 pub(in crate::csg::consolidate) struct CleanShape {
     pub outer:Ring,
     pub holes:Vec<Ring>,
-    /// What the weld merged away from `outer` and from each of `holes`.
+    /// What the weld merged away from `outer` and from each of `holes`, and the
+    /// crossings it left to the guard, where the guard let them go (#15450).
     pub outer_welded:Vec<Welded>,
     pub holes_welded:Vec<Vec<Welded>>,
 }
@@ -48,6 +49,8 @@ pub(in crate::csg::consolidate) fn clean_shapes(
                 topology::admissible(ring,keep,prev,i,next,live,
                     rings.iter().enumerate().filter(|(j,_)|*j!=id&&active[*j]).map(|(_,r)|r.as_slice())
                         .chain(originals.iter().map(Vec::as_slice))));
+            let (gone,deferred)=&mut merged[id];
+            record_removed_crossings(&welded,deferred,&simplified,gone);
             if ring_is_noise(&simplified,area,scale) {active[id]=false;}
             // The simplifier only deletes vertices, never moves them.
             if !active[id] || simplified.len() != welded.len() {

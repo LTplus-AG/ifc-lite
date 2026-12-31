@@ -99,6 +99,7 @@ export class Section2DOverlayRenderer {
     dxf: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.dxf),
     terrain: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.terrain),
     roads: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.roads),
+    trees: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.trees),
     centreline: new WorldLineBuffer(SECTION_2D_UNIFORM_SLOT_INDEX.centreline),
   };
 

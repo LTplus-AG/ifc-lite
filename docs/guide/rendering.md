@@ -1438,8 +1438,10 @@ selected element's analytic directrix, and clearing it with
 The centreline drawing remains visible as x-ray context through section and
 crop cuts. Magnetic snapping to its exact source curve still follows the active
 pick clipping, so a clipped-out part of that drawing is not a snap target.
-Of the seven channels, `annotation`, `alignment` and `terrain` grow the bounds;
-`grid`, `dxf`, `roads` and `centreline` do not.
+Of the eight channels, `annotation`, `alignment` and `terrain` grow the bounds.
+The other channels are `grid`, `dxf`, `roads`, `trees` and `centreline`.
+Use `setLineOverlay('trees', …)` for mapped tree symbols in the overlay line colour.
+Clearing this channel leaves the road outlines intact.
 
 Overlays are drawn through the section plane, the extra cutting planes and the
 clip box unless you opt in to clipping. Set `sectionClipped: true` on a

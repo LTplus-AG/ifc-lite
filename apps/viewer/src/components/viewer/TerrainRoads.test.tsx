@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** The roads of the site plan on the loaded terrain, as the viewport, the credits and the Site panel show them. */
+/** Roads and mapped trees on the loaded terrain, as the viewport, the credits and the Site panel show them. */
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
@@ -50,10 +50,10 @@ const at = (x: number, z: number): PlanPoint => {
   return [lon, lat];
 };
 
-function project(id: string): FederatedModel {
+function project(id: string, origin = { eastings: EAST, northings: NORTH, name: 'EPSG:32654' }): FederatedModel {
   const spatialReference = spatialReferenceFromIfc({
-    mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: EAST, northings: NORTH, orthogonalHeight: 12 },
-    projectedCRS: { id: 3, name: 'EPSG:32654', mapUnitScale: 1 }, lengthUnitScale: 1, coordinateInfo: COORDINATES,
+    mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: origin.eastings, northings: origin.northings, orthogonalHeight: 12 },
+    projectedCRS: { id: 3, name: origin.name, mapUnitScale: 1 }, lengthUnitScale: 1, coordinateInfo: COORDINATES,
   });
   return { ...fixtureModel(id), ifcDataStore: null, spatialReference, geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo: COORDINATES } } as FederatedModel;
 }
@@ -72,8 +72,18 @@ const credit = { datasetId: 'roads', text: 'Roads by the city', licence: 'Test',
 const road = (id: string, z: number, more: Partial<StreetscapeFeature> = { onGround: true }): StreetscapeFeature =>
   ({ id, geometry: { type: 'LineString', coordinates: [at(-40, z), at(40, z)] }, ...more });
 
-function load(features: StreetscapeFeature[], { layer = {}, declaration }: { layer?: Partial<StreetscapeLayer>; declaration?: string } = {}): void {
-  useViewerStore.setState({ models: new Map([['project', project('project')]]), activeModelId: 'project' });
+const tree = (id: string, coordinates: PlanPoint, onGround?: boolean): StreetscapeFeature =>
+  ({ id, geometry: { type: 'Point', coordinates }, onGround });
+const inventory = (features: StreetscapeFeature[]): StreetscapeLayer => ({
+  kind: 'tree', status: 'received', reasons: [], features,
+  attribution: [{ ...credit, datasetId: 'inventory', text: 'Municipal tree inventory' }],
+});
+
+function load(features: StreetscapeFeature[], { layer = {}, declaration, trees, origin, bounds, extra = [] }: {
+  layer?: Partial<StreetscapeLayer>; declaration?: string; trees?: StreetscapeLayer;
+  origin?: Parameters<typeof project>[1]; bounds?: OwnedStreetscapePlan['bounds']; extra?: MeshData[];
+} = {}): void {
+  useViewerStore.setState({ models: new Map([['project', project('project', origin)]]), activeModelId: 'project' });
   const own = worldwideAnchorDeclaration('project');
   assert.ok(own, 'the project is georeferenced');
   const run = new AbortController();
@@ -85,11 +95,15 @@ function load(features: StreetscapeFeature[], { layer = {}, declaration }: { lay
   const models = new Map(useViewerStore.getState().models);
   const terrain = models.get('terrain');
   assert.ok(terrain, 'the terrain is in the scene');
-  models.set('terrain', { ...terrain, ifcDataStore: null, visible: true, geometryResult: { meshes: [slope(-50, 0), slope(10, 50)], totalVertices: 8, totalTriangles: 4, coordinateInfo: COORDINATES } });
+  const meshes = [slope(-50, 0), slope(10, 50), ...extra];
+  models.set('terrain', { ...terrain, ifcDataStore: null, visible: true, geometryResult: {
+    meshes, totalVertices: meshes.length * 4, totalTriangles: meshes.length * 2, coordinateInfo: COORDINATES,
+  } });
   const plan: OwnedStreetscapePlan = {
-    modelId: 'project', declaration: own, radius: 100, bounds: [...at(-100, 100), ...at(100, -100)],
+    modelId: 'project', declaration: own, radius: 100, bounds: bounds ?? [...at(-100, 100), ...at(100, -100)],
     layers: [{ kind: 'road', features, status: 'received', reasons: [], attribution: [credit], ...layer }],
   };
+  if (trees) plan.layers.push(trees);
   useViewerStore.setState({ models, siteStreetscapePlan: plan, siteContextAbort: null });
 }
 
@@ -120,8 +134,8 @@ function mount(t: TestContext, fetchImpl: typeof fetch = async () => new Respons
     );
   };
   const root = render(<View />);
-  const drawn = (): number[][][] => {
-    const vertices = channels.get('roads');
+  const drawn = (channel = 'roads'): number[][][] => {
+    const vertices = channels.get(channel);
     if (!vertices || !('localVertices' in vertices)) return [];
     const { localVertices, origin } = vertices;
     const point = (i: number) => [0, 1, 2].map(axis => Math.round((localVertices[i + axis] + origin[axis]) * 100) / 100);
@@ -135,7 +149,14 @@ function mount(t: TestContext, fetchImpl: typeof fetch = async () => new Respons
     assert.equal(drawn().length, lines, message);
     assert.ok(note(), 'the Site panel has its note');
   };
-  return { root, drawn, credits, note, requests, showsLines, channels, show: (...view: Parameters<typeof show>) => show(...view) };
+  const treeNote = () => root.querySelector('[data-testid="terrain-trees"]');
+  const waitForTrees = async (turns = 100) => {
+    for (let turn = 0; turn < turns && !treeNote(); turn++) await settle();
+    const panel = treeNote();
+    assert.ok(panel, 'the Site panel reports tree placement');
+    return panel;
+  };
+  return { root, drawn, credits, note, requests, treeNote, waitForTrees, showsLines, channels, show: (...view: Parameters<typeof show>) => show(...view) };
 }
 
 test('the roads lie on the terrain, stop at its gap, and the Site panel says what is missing', async t => {
@@ -232,14 +253,15 @@ test('a terrain loaded for another place gets no roads', async t => {
   await showsLines(2, 'the roads are drawn');
 });
 
-test('with third-party services switched off no roads are drawn and nothing is requested', async t => {
-  load([road('street', 5)]);
+test('with third-party services switched off no roads or trees are drawn and nothing is requested', async t => {
+  load([road('street', 5)], { trees: inventory([tree('mapped', at(20, 0))]) });
   applyFeatureSelection({ default: 'all', disable: ['privacy.third-party'] });
   const { drawn, credits, requests } = mount(t);
   await settle();
   await settle();
   assert.deepEqual(drawn(), []);
-  assert.doesNotMatch(credits(), /Roads by the city/);
+  assert.deepEqual(drawn('trees'), []);
+  assert.doesNotMatch(credits(), /Roads by the city|Municipal tree inventory/);
   assert.equal(requests.callCount(), 0);
 });
 
@@ -441,4 +463,199 @@ test('Swiss layers and the plan fail independently, and cancelling the plan term
   await waitFor(() => panel()?.textContent?.includes('The site plan could not be loaded.') === true, 'plan failure is reported');
   assert.equal(useViewerStore.getState().siteContextError, null, 'no Swiss service failure');
   assert.equal(useViewerStore.getState().siteContextAbort, null);
+});
+
+test('a Berlin street tree is anchored at its mapped position in renderer metres, with a symbolic crown', async t => {
+  // Land Berlin / Geoportal Berlin, Baumbestand WFS (dl-de/zero-2-0), CRS84.
+  // Independent cs2cs WGS84 -> UTM zone 33N: 389925.2024 E, 5819620.4543 N.
+  const trees = inventory([tree('strassenbaeume.00008100_0014f866', [13.37783553, 52.5155694])]);
+  load([], { trees, origin: { eastings: 389900, northings: 5819600, name: 'EPSG:32633' }, bounds: [13.375, 52.5155, 13.378, 52.517] });
+  const { drawn, waitForTrees, credits, root } = mount(t);
+  const note = await waitForTrees();
+  const lines = drawn('trees');
+  assert.deepEqual(lines[0], [[25.2, 4.52, -20.45], [25.2, 6.52, -20.45]], 'trunk on the slope, north is negative Z');
+  const points = lines.flat();
+  const size = (axis: number) => Math.max(...points.map(p => p[axis])) - Math.min(...points.map(p => p[axis]));
+  for (const [axis, metres] of [3, 6, 3].entries()) assert.ok(Math.abs(size(axis) - metres) < 0.01);
+  assert.match(note.textContent ?? '', /symbolic/);
+  assert.match(note.textContent ?? '', /Ground level assumed.*\(1\)/);
+  assert.match(credits(), /Municipal tree inventory/);
+  assert.ok(root.querySelector('[data-testid="site-context-attribution"] a[href="https://example.com/"]'));
+});
+
+test('a tree credit names its licence also where the licence has no page of its own', async t => {
+  const odbl = 'https://opendatacommons.org/licenses/odbl/1-0/';
+  load([], { trees: { ...inventory([tree('mapped', at(20, 0))]), attribution: [
+    { ...credit, datasetId: 'city', text: 'Trees by the city', licence: 'ODbL-1.0', termsUrl: odbl },
+    { ...credit, datasetId: 'survey', text: 'Survey (CC0-1.0)', licence: 'CC0-1.0' },
+  ] } });
+  const { waitForTrees, credits, root } = mount(t);
+  await waitForTrees();
+  assert.match(credits(), /Trees by the city · ODbL-1\.0/);
+  assert.match(credits(), /Survey \(CC0-1\.0\)/);
+  assert.doesNotMatch(credits(), /Survey \(CC0-1\.0\) · CC0-1\.0/, 'a licence in the credit is not repeated');
+  const links = [...root.querySelectorAll('[data-testid="site-context-attribution"] a')]
+    .map(link => [link.textContent, link.getAttribute('href')]);
+  assert.deepEqual(links.filter(([, href]) => href === odbl), [['Trees by the city', odbl], ['ODbL-1.0', odbl]]);
+});
+
+test('only individual points with one terrain height are drawn, independently of road outlines', async t => {
+  const trees = inventory([
+    tree('mapped', at(-15, -7), true), tree('mapped', at(-15, -7), true),
+    tree('hole', at(5, 0)), tree('off', at(15, 0), false), tree('outside', at(120, 0)),
+    tree('overlap', at(32, 0)), road('row', 5),
+  ]);
+  load([road('street', 5)], { trees, extra: [{ ...slope(30, 40), origin: [0, 3, 0] }] });
+  const { drawn, credits, treeNote, waitForTrees, show, channels } = mount(t);
+  const note = await waitForTrees();
+  assert.deepEqual(drawn('trees')[0][0], [-15, 0.5, -7]);
+  assert.deepEqual(useViewerStore.getState().siteTerrainTrees?.counts,
+    { drawn: 1, offGround: 1, gaps: 2, excluded: 3, limited: 0, assumed: 0 });
+  const control = note.querySelector<HTMLElement>('[role="checkbox"], input');
+  assert.ok(control);
+  click(control);
+  assert.deepEqual(drawn('trees'), []);
+  assert.doesNotMatch(credits(), /Municipal tree inventory/);
+  assert.equal(drawn().length, 2);
+  click(control);
+  channels.clear();
+  show(NONE, 1);
+  assert.ok(drawn('trees').length);
+  act(() => useViewerStore.getState().setModelVisibility('terrain', false));
+  assert.deepEqual(drawn('trees'), []);
+  act(() => useViewerStore.getState().setModelVisibility('terrain', true));
+  act(() => {
+    useViewerStore.getState().openReposition(['terrain']);
+    useViewerStore.getState().previewModelTranslation([3, -4, 5]);
+  });
+  assert.deepEqual(drawn('trees')[0][0], [-12, 5.5, -3]);
+  act(() => { removeFederatedModel('terrain'); });
+  await settle();
+  assert.deepEqual([drawn('trees'), treeNote(), credits()], [[], null, '']);
+});
+
+test('tree drawing limits include skipped records and never invent extra trees', async t => {
+  const trees = inventory([tree('record', at(20, 0)), ...Array.from({ length: 4096 }, (_, i) => tree(String(i), at(5, 0)))]);
+  load([], { trees });
+  const { drawn, waitForTrees, treeNote } = mount(t);
+  const note = await waitForTrees();
+  assert.match(note.textContent ?? '', /Drawing limit.*\(1\)/);
+  assert.equal(useViewerStore.getState().siteTerrainTrees?.counts?.drawn, 1);
+  act(() => useViewerStore.setState({ siteStreetscapePlan: null }));
+  assert.deepEqual([drawn('trees'), treeNote()], [[], null]);
+});
+
+test('a tree layer without source attribution supplies no symbols and leaves roads intact', async t => {
+  load([road('street', 5)], { trees: { ...inventory([tree('uncredited', at(20, 0))]), attribution: [] } });
+  const { drawn, waitForTrees } = mount(t);
+  assert.match((await waitForTrees()).textContent ?? '', /could not be placed/);
+  assert.deepEqual(drawn('trees'), []);
+  assert.equal(drawn().length, 2);
+});
+
+test('missing tree coverage and a vegetation area produce no tree symbols', async t => {
+  const trees = { ...inventory([]), status: 'unknown' as const };
+  load([], { trees });
+  const plan = useViewerStore.getState().siteStreetscapePlan;
+  assert.ok(plan);
+  const vegetation: StreetscapeLayer = { ...inventory([]), kind: 'vegetation', features: [{
+    id: 'wood', geometry: { type: 'Polygon', coordinates: [[at(-10, 5), at(-20, 5), at(-10, 10), at(-10, 5)]] },
+  }] };
+  useViewerStore.setState({ siteStreetscapePlan: { ...plan, layers: [...plan.layers, vegetation] } });
+  const { drawn, waitForTrees, credits } = mount(t);
+  assert.match((await waitForTrees()).textContent ?? '', /Tree coverage may be missing/);
+  assert.deepEqual(drawn('trees'), []);
+  assert.doesNotMatch(credits(), /Municipal tree inventory/);
+});
+
+/** A level patch from `from` to `to`, for terrain heights a source can get wrong. */
+const level = (from: number, to: number, y: number): MeshData =>
+  ({ ...slope(from, to), positions: Float32Array.of(from, y, -50, from, y, 50, to, y, -50, to, y, 50) });
+/** `count` distinct places on the western slope, in a grid of 64 columns. */
+const grove = (count: number, prefix = 'tree') => Array.from({ length: count }, (_, i) =>
+  tree(`${prefix}-${i}`, at(-45 + (i % 64) * 0.6, -40 + Math.floor(i / 64) * 1.2)));
+/** What the renderer holds for the trees, number for number. */
+const uploaded = (channels: ReturnType<typeof mount>['channels']) => {
+  const lines = channels.get('trees');
+  assert.ok(lines && 'localVertices' in lines, 'the renderer holds tree symbols');
+  return { origin: [...lines.origin], vertices: [...lines.localVertices] };
+};
+
+test('the first 4096 records in source order are drawn, the same way every time', async t => {
+  // The four records over the limit stand alone on the eastern slope.
+  const east = [20, 25, 30, 35].map(x => tree(`late-${x}`, at(x, 0)));
+  load([], { trees: inventory([...grove(4096), ...east]) });
+  const { drawn, waitForTrees, treeNote, channels } = mount(t);
+  await waitForTrees(600);
+  assert.deepEqual(useViewerStore.getState().siteTerrainTrees?.counts,
+    { drawn: 4096, offGround: 0, gaps: 0, excluded: 0, limited: 4, assumed: 4096 });
+  assert.ok(drawn('trees').flat().every(([x]) => x < 0), 'no symbol for a record over the limit');
+  const first = uploaded(channels);
+  const plan = useViewerStore.getState().siteStreetscapePlan;
+  assert.ok(plan);
+  act(() => useViewerStore.setState({ siteStreetscapePlan: null }));
+  assert.deepEqual([drawn('trees'), treeNote()], [[], null]);
+  act(() => useViewerStore.setState({ siteStreetscapePlan: { ...plan } }));
+  await waitForTrees(600);
+  assert.deepEqual(uploaded(channels), first);
+});
+
+test('a terrain scan over its work limit withholds every tree and says so', async t => {
+  // 3000 triangles over all 4096 places are more point tests than the scan allows.
+  const dense: MeshData = {
+    ...slope(-60, 60), positions: Float32Array.of(-60, 1, -60, 180, 1, -60, -60, 1, 180),
+    indices: Uint32Array.from({ length: 9000 }, (_, i) => i % 3),
+  };
+  load([], { trees: inventory(grove(4096)), extra: [dense] });
+  const { drawn, waitForTrees, credits, root } = mount(t);
+  const note = await waitForTrees(2000);
+  assert.deepEqual(useViewerStore.getState().siteTerrainTrees?.counts,
+    { drawn: 0, offGround: 0, gaps: 0, excluded: 0, limited: 4096, assumed: 0 });
+  assert.deepEqual(drawn('trees'), []);
+  assert.match(note.textContent ?? '', /Drawing limit reached.*\(4096\)/);
+  assert.doesNotMatch(note.textContent ?? '', /symbolic/);
+  assert.equal(root.querySelector('[data-testid="terrain-trees"] [role="checkbox"], [data-testid="terrain-trees"] input'), null);
+  assert.doesNotMatch(credits(), /Municipal tree inventory/);
+});
+
+test('a terrain height that is no number leaves a gap, never a floating or broken symbol', async t => {
+  const trees = inventory([tree('sound', at(-15, 0)), tree('nan', at(65, 0)), tree('infinite', at(80, 0))]);
+  load([], { trees, extra: [level(60, 70, Number.NaN), level(75, 85, Number.POSITIVE_INFINITY)] });
+  const { waitForTrees, channels } = mount(t);
+  await waitForTrees();
+  assert.deepEqual(useViewerStore.getState().siteTerrainTrees?.counts,
+    { drawn: 1, offGround: 0, gaps: 2, excluded: 0, limited: 0, assumed: 1 });
+  const { origin, vertices } = uploaded(channels);
+  assert.ok([...origin, ...vertices].every(Number.isFinite));
+});
+
+const teardowns: [string, () => void][] = [
+  ['removing the project', () => removeFederatedModel('project')],
+  ['removing the terrain', () => removeFederatedModel('terrain')],
+  ['clearing all models', () => useViewerStore.getState().clearAllModels()],
+  ['a new session', () => useViewerStore.getState().resetViewerState()],
+];
+for (const [name, teardown] of teardowns) for (const when of ['drawn', 'still on their way'] as const) {
+  test(`${name} leaves no tree symbols behind when they are ${when}`, async t => {
+    load([], { trees: inventory([tree('mapped', at(20, 0))]) });
+    const { drawn, waitForTrees, treeNote, credits, channels } = mount(t);
+    if (when === 'drawn') await waitForTrees();
+    assert.equal(drawn('trees').length > 0, when === 'drawn');
+    act(teardown);
+    for (let turn = 0; turn < 20; turn++) await settle();
+    assert.deepEqual([channels.get('trees') ?? null, treeNote()], [null, null]);
+    assert.doesNotMatch(credits(), /Municipal tree inventory/);
+    assert.equal(useViewerStore.getState().siteTerrainTrees, null);
+  });
+}
+
+test('closing the viewport takes the symbols out of the renderer and the record out of the store', async t => {
+  load([], { trees: inventory([tree('mapped', at(20, 0))]) });
+  const { waitForTrees, channels } = mount(t);
+  await waitForTrees();
+  assert.ok(channels.get('trees'));
+  cleanup();
+  await settle();
+  assert.equal(channels.get('trees'), null);
+  assert.equal(useViewerStore.getState().siteTerrainTrees, null);
 });

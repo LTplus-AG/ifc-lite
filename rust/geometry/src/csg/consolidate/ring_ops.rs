@@ -190,6 +190,7 @@ pub(super) fn weld_near_coincident_2d_tracked(
         if let Some(k) = defer_corner_weld(ring, 0, pair, eps2, welded.len() != tail) {
             deferred.push(k);
         } else {
+            // `kept.len() >= 2` was checked above.
             let (first, last) = (kept[0], *kept.last().unwrap());
             kept.pop();
             let lone = !welded.iter().any(|w| w.kept == first || w.kept == last);

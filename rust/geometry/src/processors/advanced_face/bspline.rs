@@ -188,7 +188,8 @@ fn evaluate_bspline_surface(
 /// (num_control_points + degree + 1) entries per direction, so the parameter
 /// domain `[degree]..[len - degree - 1]` can be indexed safely. The evaluator
 /// and the flat-face decision (#10590) share this check, so a surface the
-/// evaluator would not draw is never drawn by its bounds instead.
+/// evaluator would not draw is never drawn by its bounds instead. An empty
+/// net has no point to draw, whatever its knots (#13373).
 pub(super) fn knots_cover_net(
     u_degree: usize,
     v_degree: usize,
@@ -199,11 +200,12 @@ pub(super) fn knots_cover_net(
     let n_u = control_points.len();
     let n_v = control_points.first().map_or(0, |r| r.len());
     // `len > n + degree` also gives `degree < len`, the index bound.
-    u_knots.len() > n_u + u_degree && v_knots.len() > n_v + v_degree
+    n_u > 0 && n_v > 0 && u_knots.len() > n_u + u_degree && v_knots.len() > n_v + v_degree
 }
 
 /// Tessellate a B-spline surface into triangles.
-/// Returns `None` if the knot data is inconsistent (prevents index panics).
+/// Returns `None` if the net is empty or the knot data is inconsistent
+/// (prevents index panics).
 pub(super) fn tessellate_bspline_surface(
     u_degree: usize,
     v_degree: usize,

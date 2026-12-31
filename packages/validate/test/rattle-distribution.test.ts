@@ -375,6 +375,7 @@ describe('Docker container transport', () => {
       dockerImage: IMAGE,
       dockerTransport: { spawn },
       verifySums: pinnedBytes,
+      ordinaryChecks: false,
     });
 
     // The image has no rule tables, so two checks stay open and the file does not pass.

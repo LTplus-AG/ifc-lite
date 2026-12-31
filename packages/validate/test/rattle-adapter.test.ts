@@ -91,8 +91,8 @@ function installedWithout(...without: string[]): string {
 
 describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-bind'])('ifc-certify and the single-check programs', () => {
   const singleChecks = ['ifc-bind', 'ifc-rel', 'ifc-project', 'ifc-place'];
-  const strip = ({ attestation: { binariesUsed: _used, ...attestation }, stats: { milliseconds: _ms, ...stats }, ...report }: RattleValidationReport) =>
-    ({ ...report, attestation, stats });
+  const strip = ({ attestation: { binariesUsed: _used, ...attestation }, stats: { milliseconds: _ms, ...stats }, ordinary, ...report }: RattleValidationReport) =>
+    ({ ...report, attestation, stats, ordinary: { ...ordinary, milliseconds: 0 } });
 
   it.each([
     ['AC20', AC20], ['two projects', path('../parity/corpus/broken/two-projects.ifc')],
@@ -179,8 +179,8 @@ live('verified engine on the crafted corpus', () => {
 
   it.each(manifest)('$file: agrees with the generated validator wherever both decide', async ({ file }) => {
     const { onlyJs, onlyRattle, rattle } = await compareWithJsValidator(corpus(file));
-    // Without a representation type, one rule cannot be decided. Every other file has all its answers.
-    const open = file.endsWith('shape-without-type.ifc') && Object.keys(installed.bundles).length === 6 ? ['IfcShapeRepresentation.CorrectItemsForType'] : [];
+    // Without a representation type, one rule cannot be decided. No verified program checks the header author. Every other file has all its answers.
+    const open = file.endsWith('header-author-not-list.ifc') ? ['FILE_NAME.author'] : file.endsWith('shape-without-type.ifc') && Object.keys(installed.bundles).length === 6 ? ['IfcShapeRepresentation.CorrectItemsForType'] : [];
     expect({ onlyJs, onlyRattle, open: rattle.notEvaluated.map(({ label }) => label) }).toEqual({ onlyJs: [], onlyRattle: [], open });
   }, 60_000);
 
@@ -349,7 +349,9 @@ live('verified engine on IFC2X3', () => {
 
   it('names each check that no program makes there, so that no file can pass', async () => {
     const { valid, notEvaluated } = await validateWithRattle(readFileSync(IFC2X3), { expressSchema: IFC2X3_EXP });
-    expect({ valid, open: notEvaluated.map(({ label, reason }) => `${label}: ${reason}`) }).toEqual({
+    // The ordinary checker adds what it finds broken there, but does not close these checks.
+    expect(notEvaluated.filter(({ owner }) => owner !== 'rattle')).toMatchObject([{ label: 'IfcShapeRepresentation.WR24' }]);
+    expect({ valid, open: notEvaluated.filter(({ owner }) => owner === 'rattle').map(({ label, reason }) => `${label}: ${reason}`) }).toEqual({
       valid: false, open: ['IfcShapeModel.WR11', 'INVERSE and UNIQUE rules', 'entity WHERE rules', 'attribute value types'].map(label => `${label}: No verified program checks this for IFC2X3`),
     });
   }, 60_000);
@@ -379,10 +381,16 @@ describe.skipIf(!installed.binaries['ifc-certify'])('malformed numbers with the 
     const source = file(value), start = source.indexOf(`((${value},`) + 2;
     const report = await validateWithRattle(source);
     expect(report).toMatchObject({ valid: false, findings: [] });
-    expect(report.notEvaluated).toEqual([{ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: `1 malformed number, the first in #9001 at bytes ${start} to ${start + value.length}: ${value} has ${fault.startsWith('no decimal') ? 'an exponent but no decimal point' : fault}` }]);
+    // The ordinary checker does not read such a number either, and says so in an entry of its own.
+    expect(report.notEvaluated.filter(({ owner }) => owner === 'rattle')).toEqual([{ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: `1 malformed number, the first in #9001 at bytes ${start} to ${start + value.length}: ${value} has ${fault.startsWith('no decimal') ? 'an exponent but no decimal point' : fault}` }]);
   }, 60_000);
-  it.each(['5.E-05', '-0.5', '+1.', '1.E400'])('let a file with %s pass', async value => {
+  it.each(['5.E-05', '-0.5', '+1.'])('let a file with %s pass', async value => {
     expect(await validateWithRattle(file(value))).toMatchObject({ valid: true, findings: [], notEvaluated: [] });
+  }, 60_000);
+  it('keep a file with 1.E400 open, which STEP allows but the ordinary checker cannot hold', async () => {
+    const report = await validateWithRattle(file('1.E400'));
+    expect(report).toMatchObject({ valid: false, findings: [], notEvaluated: [{ owner: '@ifc-lite/validate', reason: expect.stringContaining('1.E400') }] });
+    expect(await validateWithRattle(file('1.E400'), { ordinaryChecks: false })).toMatchObject({ valid: true, notEvaluated: [] });
   }, 60_000);
 });
 
@@ -411,7 +419,7 @@ describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-e
   });
 
   it('stay open for IFC2X3 without its schema', async () => {
-    // Some releases carry the schema beside the programs, so use a folder without it.
+    // No release holds the schema, but someone can put it beside the programs, so use a folder without it.
     expect((await validateWithRattle(readFileSync(IFC2X3), { binDir: installedWithout() })).notEvaluated).toContainEqual(expect.objectContaining({ label: 'STEP strings', reason: expect.stringContaining('IFC2X3_TC1.exp') }));
   });
 });
@@ -487,7 +495,7 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
       'I 127 1 0 1', 'I 128 1 0 1', 'U 3 2 2 1', 'U 3 3 2 0', 'WERR', 'J 2',
     ];
     const validate = (lines: string[]) => validateWithRattle(file, {
-      binDir: standIns({ 'ifc-parse': `/bin/cat <<'END'\n${rows}\nEND`, 'ifc-certify': `/bin/cat <<'END'\n${lines.join('\n')}\nEND\nexit 1` }),
+      binDir: standIns({ 'ifc-parse': `/bin/cat <<'END'\n${rows}\nEND`, 'ifc-certify': `/bin/cat <<'END'\n${lines.join('\n')}\nEND\nexit 1` }), ordinaryChecks: false,
     });
 
     it('leaves WR11 undecided and keeps every other finding', async () => {
@@ -609,7 +617,7 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
   });
 
   it('a slow program leaves its own check undecided and keeps the other verdicts', async () => {
-    const report = await validateWithRattle(source, { binDir: standIns({ 'ifc-parse': parse, 'ifc-bind': ledger, 'ifc-rel': 'while :; do :; done' }), timeoutMs: 1_000 });
+    const report = await validateWithRattle(source, { binDir: standIns({ 'ifc-parse': parse, 'ifc-bind': ledger, 'ifc-rel': 'while :; do :; done' }), timeoutMs: 1_000, ordinaryChecks: false });
     expect(report.valid).toBe(false);
     expect(report.attestation.checks).toMatchObject({ inverse: 'timed-out', unique: 'timed-out', 'field-ledger': 'complete' });
     expect(report.notEvaluated).toMatchObject([

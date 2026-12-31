@@ -9,7 +9,7 @@
  */
 
 import type { NotEvaluated, ValidationReport } from '@ifc-lite/validate';
-import type { RattleAttestation, RattleFinding, RattleOptions, RattleValidationReport } from '@ifc-lite/validate/rattle';
+import type { OrdinaryChecks, RattleAttestation, RattleFinding, RattleOptions, RattleValidationReport } from '@ifc-lite/validate/rattle';
 import type { ValidationIssue } from '@ifc-lite/sdk/headless/read';
 
 /** Cap on individual findings copied into `issues`; `verified.findings` stays complete. */
@@ -35,6 +35,8 @@ export interface VerifiedSummary {
   notEvaluated: NotEvaluated[];
   stats?: ValidationReport['stats'];
   attestation?: RattleAttestation;
+  /** What the unproved TypeScript checker did for the rules outside the verified programs. */
+  ordinary?: OrdinaryChecks;
   /** Why the engine did not run, for `unavailable` and `error`. */
   error?: string;
   /** Set when `--fallback` replaced an unavailable engine: its result is in `express` and is not verified. */
@@ -69,6 +71,7 @@ export async function runVerifiedValidation(source: Uint8Array, flags: VerifiedF
       status, valid: status === 'valid', schema: report.schema, schemaIdentifiers: report.schemaIdentifiers ?? [],
       ...(report.schemaNote !== undefined ? { schemaNote: report.schemaNote } : {}),
       findings: report.findings, notEvaluated: report.notEvaluated, stats: report.stats, attestation: report.attestation,
+      ...(report.ordinary !== undefined ? { ordinary: report.ordinary } : {}),
     };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
@@ -87,6 +90,9 @@ export function verifiedOutcome({ status }: VerifiedSummary, other: { confirmedE
   if (status === 'invalid' || other.confirmedError) return 'invalid';
   return status === 'valid' && other.complete ? 'valid' : 'not-evaluated';
 }
+
+/** Whether an open entry comes from the ordinary checker, and not from the verified programs. */
+const isOrdinary = (entry: NotEvaluated, { ordinary }: VerifiedSummary): boolean => ordinary !== undefined && entry.owner === ordinary.checker;
 
 export function verifiedIssues(verified: VerifiedSummary): VerifiedIssue[] {
   if (verified.fallback) {
@@ -115,9 +121,17 @@ export function verifiedIssues(verified: VerifiedSummary): VerifiedIssue[] {
     });
   }
   for (const entry of verified.notEvaluated) {
-    issues.push({ severity: 'error', rule: 'verified-not-evaluated', source: 'rattle', message: `${entry.owner === 'rattle' ? '' : `${entry.owner} `}${entry.label} was not evaluated: ${entry.reason}` });
+    const message = isOrdinary(entry, verified) ? `${entry.label} is open: ${entry.reason}`
+      : `${entry.owner === 'rattle' ? '' : `${entry.owner} `}${entry.label} was not evaluated: ${entry.reason}`;
+    issues.push({ severity: 'error', rule: 'verified-not-evaluated', source: 'rattle', message });
   }
   return issues;
+}
+
+function ordinaryResult({ status, open, evaluations }: OrdinaryChecks): string {
+  if (status === 'not-run') return 'did not check these parts, because the syntax, ids or references are broken';
+  if (status === 'failed') return 'stopped, so these parts are open';
+  return `checked these parts and ${open === 0 ? 'found no broken rule' : `leaves ${open} open, listed below`} (${evaluations} rule evaluations)`;
 }
 
 export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
@@ -127,10 +141,11 @@ export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
     return;
   }
   const { counts, placements } = attestation;
-  const open = verified.notEvaluated.length > 0;
-  const result = verified.status === 'valid' ? `no violation found, all ${Object.keys(attestation.checks).length} checks complete`
-    : verified.status === 'not-evaluated' ? 'not fully checked, no violation found'
-      : `${verified.status}${open ? ', and not fully checked' : ''}`;
+  // This line is about the proved programs alone; the ordinary checker has its own line below.
+  const open = verified.notEvaluated.some(entry => !isOrdinary(entry, verified));
+  const result = verified.findings.length > 0 || verified.status === 'unsupported' ? `${verified.status}${open ? ', and not fully checked' : ''}`
+    : open ? 'not fully checked, no violation found'
+      : `no violation found, all ${Object.keys(attestation.checks).length} checks of the proved programs complete`;
   process.stdout.write(`  Verified: ${result} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
   if (attestation.transport === 'docker') {
     process.stdout.write(`  Transport: docker (${attestation.dockerImage})\n`);
@@ -149,4 +164,6 @@ export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
     ? `${attestation.typeSlotsChecked} values, ${attestation.typeFailures} failures` : checks['attribute-type']}\n`);
   if (verified.schemaNote) process.stdout.write(`  Note: ${verified.schemaNote}\n`);
   process.stdout.write(`  Not covered: ${attestation.notCovered.join('; ')}\n`);
+  const { ordinary } = verified;
+  if (ordinary) process.stdout.write(`  Not proved: the ordinary checker ${ordinary.checker} ${ordinaryResult(ordinary)}\n`);
 }

@@ -28,6 +28,7 @@ export {
   type InstallRattleOptions, type InstallRattleResult, type RattleManifestEntry,
   type RattleManifestVerification, type VerifyRattleManifestOptions,
 } from './manifest.js';
+export type { OrdinaryChecks } from './ordinary.js';
 export type { SourceSpan } from './protocol.js';
 export type { RattleCheck, RattleFinding } from './source-index.js';
 export {

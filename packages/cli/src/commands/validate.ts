@@ -25,6 +25,8 @@
  * With `--verified`, runs the formally verified Rattle engine on the same bytes
  * (see `validate-verified.ts`). A confirmed error then gives `1`, also when a
  * check stayed open; without one, any check or rule without an answer gives `2`.
+ * The ordinary TypeScript checker looks at the rules outside those programs. A
+ * rule that it finds broken is not a confirmed error, so it also gives `2`.
  *
  * Exit codes:
  * - `0` — valid
@@ -378,7 +380,7 @@ export async function validateCommand(args: string[], deps?: ValidateCommandDeps
   if (jsonOutput) {
     printJson(summary);
   } else {
-    const status = (incompleteBanner ?? (summary.valid ? 'VALID' : 'INVALID')) + (verified?.fallback ? ' (not verified)' : '');
+    const status = (incompleteBanner ?? (summary.valid ? 'VALID' : 'INVALID')) + (verified?.fallback ? ' (not verified)' : outcome === 'valid' ? ' (not everything proved)' : '');
     process.stdout.write(`\n  ${status}: ${filePath}\n`);
     process.stdout.write(`  Schema: ${schema ?? 'unknown'}\n`);
     process.stdout.write(`  Entities: ${store.entityCount}\n`);

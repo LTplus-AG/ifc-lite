@@ -1508,30 +1508,36 @@ With `--verified`, `validate` runs the formally verified Rattle programs on the 
 | `IfcSingleProjectInstance` | yes | yes |
 | `IfcLocalPlacement` chains, composed exactly | yes | yes |
 
+The verified programs do not check everything. They leave out most `WHERE` rules of defined types (such as `IfcCompoundPlaneAngleMeasure`), the global rules other than `IfcSingleProjectInstance`, and the `FILE_DESCRIPTION` and `FILE_NAME` attributes of the header. The report lists what is left out for your file after `Not covered`. The ordinary TypeScript checker of `--express` checks those rules. **It is not proved**, so its answer never counts as a verified error:
+
+- It finds a rule broken, cannot decide it, or fails on it: that rule is open, and a file without a confirmed error gives exit code `2`.
+- It finds nothing: the file can give `0`. The text then says `VALID (not everything proved)`, and the `Not proved` line says what this checker did.
+- It cannot replace a missing verified check. An IFC2X3 file stays open even when this checker finds nothing.
+
 With `--verified`, a file is valid only when every check and every rule that applies to it gave an answer:
 
-1. A confirmed error gives exit code `1`: a finding of the verified programs, a structural error, or a finding of `--express` when that runs too. This also holds when other checks stayed open.
-2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a program or rule table that is not in the folder, or a number that STEP does not allow. A malformed string is a confirmed error (`string-syntax`).
+1. A confirmed error gives exit code `1`: a finding of the verified programs, a structural error, or a finding of `--express` when that flag is given too. This also holds when other checks stayed open.
+2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A malformed string is a confirmed error (`string-syntax`).
 3. Only a file without an error whose checks all gave an answer gives exit code `0`.
 
 **IFC2X3 files never give `0` with `--verified` today**, because no verified program checks `INVERSE` and `UNIQUE` rules, `WHERE` rules and attribute types for that schema. A CI job that requires `0` therefore fails for every IFC2X3 file. Two ways to handle that:
 
 - Use `--express` instead. It covers these rules for IFC2X3 and can give `0`, but it is not verified.
-- Keep `--verified`, let the job fail on `1`, and look at `2` before you accept it. The code `2` also stands for a run that failed or never started. With `--json`, accept it only when `status` is `not-evaluated`, `verified.status` is `not-evaluated`, and `verified.notEvaluated` lists nothing but the checks in the last column of the table above.
+- Keep `--verified`, let the job fail on `1`, and look at `2` before you accept it. The code `2` also stands for a run that failed or never started. With `--json`, accept it only when `status` is `not-evaluated`, `verified.status` is `not-evaluated`, and `verified.notEvaluated` lists nothing but the checks in the last column of the table above. An entry whose `owner` is `@ifc-lite/validate` is a rule that the ordinary checker finds broken or cannot decide.
 
-The JSON says the same as the exit code: `valid` is `true` only with `0`, and `status` is `valid`, `invalid` or `not-evaluated` for `0`, `1` and `2`. `verified.status` describes the verified programs alone, so it can be `not-evaluated` while a structural error makes the file `invalid`. When the programs are missing and `--fallback` is not set, there is no JSON, only an error on stderr.
+The JSON says the same as the exit code: `valid` is `true` only with `0`, and `status` is `valid`, `invalid` or `not-evaluated` for `0`, `1` and `2`. `verified.status` leaves the structural checks out, so it can be `not-evaluated` while a structural error makes the file `invalid`. When the programs are missing and `--fallback` is not set, there is no JSON, only an error on stderr.
 
 `--fallback` is not a verified run. If the programs are missing, it runs the `--express` checks and gives their exit codes, so `0` is possible. The first line then says `VALID (not verified)` or `INVALID (not verified)`. The JSON has no `status`, `verified.valid` is `false`, `verified.status` is `unavailable` and `verified.fallback` is `express`. A job that needs a verified result must not use this flag.
 
-The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
+The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. `verified.ordinary` says what the ordinary checker did for those rules: `status` (`complete`, `not-run` or `failed`), `evaluations` and the number of `open` entries. It runs inside Node and needs memory for large files; when that is not enough, its part stays open and the message says how to raise the limit. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
 
 The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run, `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`, and a file without an error gives exit code `2`.
 
 Exit codes:
 
-- `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly; under `--verified`, every check and rule that applies gave an answer)
-- `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
-- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, no confirmed error, but the programs are missing without `--fallback`, fail, or leave a check or rule without an answer
+- `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly; under `--verified`, every verified check that applies gave an answer and the ordinary checker found nothing broken in the rest)
+- `1` — invalid (structural errors, findings of the verified programs under `--verified`, and/or EXPRESS findings under `--express`) or CLI usage error
+- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, no confirmed error, but the programs are missing without `--fallback`, fail, or leave a check or rule without an answer, or the ordinary checker finds a rule broken or cannot decide it
 
 **Flags:**
 

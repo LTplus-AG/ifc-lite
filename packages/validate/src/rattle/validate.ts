@@ -18,6 +18,7 @@ import { loadPrograms, resolveExecution, sha256 } from './execution.js';
 import { refusalFindings } from './integrity.js';
 import type { RattleBinaries, RattleBinaryName, RattleBundleName } from './locate.js';
 import { openNumbers } from './numbers.js';
+import { runOrdinaryChecks, type OrdinaryChecks } from './ordinary.js';
 import { CHECK_LABELS, openChecks, openRuleFamilies, openRules, REFUSAL_HINT, stringFindings } from './open-checks.js';
 import { placementFindings, type PlacementCounts } from './placements.js';
 import { readParseReport } from './protocol.js';
@@ -48,6 +49,12 @@ export interface RattleOptions {
   expressSchema?: string | Uint8Array;
   /** Time limit for each program in milliseconds. A check that exceeds it is listed in `notEvaluated`. Default: 10 minutes. */
   timeoutMs?: number;
+  /**
+   * Also run the generated TypeScript validator on the rule families in `attestation.notCovered`.
+   * A rule that it finds broken or cannot decide is listed in `notEvaluated` and is never a finding,
+   * because no proof stands behind it. Default: true. With `false`, `valid` says nothing about these families.
+   */
+  ordinaryChecks?: boolean;
 }
 
 export type RattleTransport = 'local' | 'docker';
@@ -94,6 +101,8 @@ export interface RattleValidationReport extends ValidationReport {
   valid: boolean;
   findings: RattleFinding[];
   attestation: RattleAttestation;
+  /** What the generated TypeScript validator did for `attestation.notCovered`. No proof covers it. Absent when it was turned off. */
+  ordinary?: OrdinaryChecks;
 }
 
 const NOT_COVERED = [
@@ -104,10 +113,10 @@ const NOT_COVERED = [
 
 const DEFAULT_TIMEOUT_MS = 600_000;
 
-function declaredSchema(source: Buffer): string | undefined {
+function headerText(source: Buffer): string {
   for (let end = Math.min(source.length, 1 << 16); ; end = Math.min(source.length, end * 2)) {
     const text = source.toString('latin1', 0, end);
-    if (end === source.length || headerBoundaryReached(text)) return fileSchemaIdentifier(text);
+    if (end === source.length || headerBoundaryReached(text)) return text;
   }
 }
 
@@ -183,7 +192,8 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   const exec = await resolveExecution(options);
   const { transport, dockerImage, manifestSha256 } = exec;
 
-  const declared = declaredSchema(source);
+  const header = headerText(source);
+  const declared = fileSchemaIdentifier(header);
   const family = declared === undefined ? undefined : releaseFor(declared);
   const attestation = emptyAttestation(source, family ?? null, transport, dockerImage, manifestSha256);
   const schemaIdentifiers = declared === undefined ? [] : [declared];
@@ -275,11 +285,14 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   attestation.bundlesUsed = bundles.used;
   if (!mode) attestation.notCovered.push(`IfcShapeModel.WR11, INVERSE cardinalities and UNIQUE rules of ${schema.name}`);
 
+  const ordinary = options.ordinaryChecks === false ? undefined
+    : runOrdinaryChecks({ index, header, findings, checks, compiled: where?.rules, notCovered: attestation.notCovered, refused: explained }, notEvaluated);
+
   for (const finding of findings) finding.schema = schema.name;
   counts.findings = findings.length;
   attestation.binariesUsed = await Promise.all([...engine.used].map(async ([name, path]) => ({ name, sha256: hashes?.get(name) ?? sha256(await readFile(path)) })));
   const report: RattleValidationReport = {
-    schema: schema.name, schemaIdentifiers, valid: findings.length === 0 && notEvaluated.length === 0, findings, notEvaluated, attestation,
+    schema: schema.name, schemaIdentifiers, valid: findings.length === 0 && notEvaluated.length === 0, findings, notEvaluated, attestation, ...(ordinary ? { ordinary } : {}),
     stats: {
       instances: parse.rows.length, entityRuleEvaluations: (where ? attestation.whereApplications : counts.shapes.checked) + attestation.placements.total,
       typeRuleEvaluations: counts.signChecks, milliseconds: Date.now() - started,

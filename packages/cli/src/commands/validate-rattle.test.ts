@@ -128,7 +128,7 @@ describe.skipIf(!available)('validate --verified with the verified programs', ()
 
   it('needs the EXPRESS schema for IFC2X3 field checks', async () => {
     expect((await run([IFC2X3, '--verified', '--json', '--rattle-schema', IFC2X3_EXP])).exitCode).toBe(1);
-    // Some releases carry the schema beside the programs, so use a folder without it.
+    // No release holds the schema, but someone can put it beside the programs, so use a folder without it.
     const programs = mkdtempSync(join(tmpdir(), 'rattle-cli-'));
     for (const [name, file] of Object.entries({ ...binaries, ...bundles })) symlinkSync(file, join(programs, name));
     const missing = await run([IFC2X3, '--verified', '--json', '--rattle-bin', programs]);

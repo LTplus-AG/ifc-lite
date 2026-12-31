@@ -88,7 +88,8 @@ export async function certify(source: Uint8Array, options: CertifyOptions): Prom
   const { binDir, release, issuer, timeoutMs, maxFindings } = options;
   // The manifest is read once, so the bytes that were compared with the pin are the ones that check the programs.
   const manifest = await readFile(join(binDir, 'SHA256SUMS'));
-  const report = await validateWithRattle(source, { binDir, verifySums: manifest, timeoutMs });
+  // The checks of the unproved TypeScript validator would change verdicts, so they start with a rollout of their own.
+  const report = await validateWithRattle(source, { binDir, verifySums: manifest, timeoutMs, ordinaryChecks: false });
   const { attestation, schema } = report;
   if (attestation.manifestSha256 !== release.manifestSha256) throw new Error(`SHA256SUMS is not the one of release ${release.commit}`);
 

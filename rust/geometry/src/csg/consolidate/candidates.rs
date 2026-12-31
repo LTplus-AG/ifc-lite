@@ -35,6 +35,57 @@ fn should_adopt_physical_retry(raw: PhysicalCleanupScore, cand: PhysicalCleanupS
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
+fn raw_welded_closed(mesh: &Mesh, length_unit_scale: f64) -> bool {
+    let eps = (f64::from(PHYSICAL_WELD_M) / length_unit_scale) as f32;
+    if !eps.is_finite() || eps <= 0.0 {
+        return false;
+    }
+    let welded = mesh.welded_by_position(eps);
+    if welded.indices.is_empty() {
+        return false;
+    }
+    let ledger = crate::mesh_check::EdgeLedger::build(
+        &welded,
+        crate::mesh_check::VertexKey::Index,
+        crate::mesh_check::Degenerate::SkipTriangle,
+    );
+    !ledger.is_empty() && ledger.undirected_defects() == 0
+}
+
+/// When conform, source-boundary, and retry all leave a faceted boolean operand
+/// torn, keep a raw mesh that is already 10 µm-welded closed and has fewer
+/// 1 mm-grid open edges than the torn consolidation if it also survives
+/// physical cleanup with strictly fewer defects (e.g. tall slender mitred steel
+/// sections whose real flange/web faces exceed the 50:1 spike ratio in
+/// `prefer_raw_if_cleaner`). Purely axis-aligned hosts keep consolidation so
+/// intermediate cuts do not carry raw needles into later boolean steps (#8051).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn adopt_welded_closed_raw(
+    raw: &Mesh,
+    output: &Mesh,
+    buckets: &Buckets,
+    supported: &supported_cells::Supported,
+    length_unit_scale: f64,
+) -> Option<Mesh> {
+    if !supported.folded_buckets.is_empty()
+        || crate::resource::is_stopped()
+        || (output.indices.len() == raw.indices.len() && output.indices == raw.indices)
+        || !is_faceted_buckets(buckets)
+        || count_open_boundary_edges(raw) >= count_open_boundary_edges(output)
+        || !raw_welded_closed(raw, length_unit_scale)
+    {
+        return None;
+    }
+    let out_score = physical_cleanup_defects(output, length_unit_scale, true);
+    if out_score.strict_closed || out_score.welded == 0 || crate::resource::is_stopped() {
+        return None;
+    }
+    let raw_score = physical_cleanup_defects(raw, length_unit_scale, false);
+    (!crate::resource::is_stopped() && should_adopt_physical_retry(out_score, raw_score))
+        .then(|| raw.clone())
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn physical_cleanup_defects(
     mesh: &Mesh,
     length_unit_scale: f64,
@@ -205,6 +256,12 @@ pub(super) fn emit(
                 if let Some(candidate) = retry_conformed(plans, &seam, dropped_flags) {
                     output = candidate;
                     *retried = true;
+                } else if let Some(raw) = raw_input {
+                    if let Some(cleaner_raw) = adopt_welded_closed_raw(
+                        raw, &output, buckets, supported, length_unit_scale,
+                    ) {
+                        output = cleaner_raw;
+                    }
                 }
             } else {
                 let raw_score = physical_cleanup_defects(&output, length_unit_scale, true);
@@ -262,9 +319,7 @@ pub(super) fn emit(
 // buckets per normal direction (an f32-jittered opening-dense wall like the
 // curved reception counter, distinct_normals=5 / 168 planes). A box wall has
 // only axis-aligned planes and consolidates watertight -> skipped.
-pub(super) fn prefer_raw_if_cleaner(
-    mesh: &Mesh, mut output: Mesh, buckets: &Buckets, supported: &supported_cells::Supported,
-) -> Mesh {
+fn is_faceted_buckets(buckets: &Buckets) -> bool {
     let mut bnorms: Vec<Vector3<f64>> = Vec::new();
     for tris in buckets.values() {
         if let Some(t0) = tris.first() {
@@ -280,7 +335,13 @@ pub(super) fn prefer_raw_if_cleaner(
         })
     });
     let offset_jittered = buckets.len() > 4 * bnorms.len().max(1);
-    if nonorthogonal || offset_jittered {
+    nonorthogonal || offset_jittered
+}
+
+pub(super) fn prefer_raw_if_cleaner(
+    mesh: &Mesh, mut output: Mesh, buckets: &Buckets, supported: &supported_cells::Supported,
+) -> Mesh {
+    if is_faceted_buckets(buckets) {
         let cons_open = count_open_boundary_edges(&output);
         if cons_open > 0 {
             // Invariant: `mesh` is kernel output (every `consolidate` caller is

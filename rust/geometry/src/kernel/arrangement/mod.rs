@@ -37,6 +37,7 @@ mod coincident;
 pub(super) use coincident::coincident_planes;
 mod ray_parity;
 pub(crate) use ray_parity::exact_ray_hits_tri;
+pub(super) use ray_parity::exact_seg_touches_tri;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

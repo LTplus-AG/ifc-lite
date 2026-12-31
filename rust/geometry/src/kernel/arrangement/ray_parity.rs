@@ -27,7 +27,7 @@ pub(super) fn exact_seg_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
 /// [`exact_seg_hits_tri`] it also counts an end on `t` and a line through one of
 /// its edges or corners, and a segment in the plane of `t`. As exact as the
 /// predicates (their products must not underflow), also for a `t` without area.
-pub(super) fn exact_seg_touches_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
+pub(in crate::kernel) fn exact_seg_touches_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
     let apart = |k: usize| {
         q1[k].max(q2[k]) < t[0][k].min(t[1][k]).min(t[2][k])
             || q1[k].min(q2[k]) > t[0][k].max(t[1][k]).max(t[2][k])

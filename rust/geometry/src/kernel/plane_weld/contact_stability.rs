@@ -6,7 +6,9 @@
 //! This NEW admission restriction is not an intersection-error, intent or
 //! composed Boolean theorem. The caller retains every old transversal premise.
 use super::{axis_rescue::AxisPlane, selection::Face, NearBand, Tri};
-use crate::kernel::{budget, near_band::vertex_bits};
+use crate::kernel::{
+    budget, near_band::vertex_bits, tritri::exact_symbolic_point, ImplicitPoint,
+};
 use num_rational::BigRational as R;
 use num_traits::{Signed, Zero};
 type V = [R; 3];
@@ -27,6 +29,132 @@ impl Body {
     }
 }
 
+fn crossing(a: &V, b: &V, da: &R, db: &R) -> V {
+    let t = da / (da - db);
+    std::array::from_fn(|k| &a[k] + (&b[k] - &a[k]) * &t)
+}
+
+/// The caller has established a strict crossing of a finite host face. Moving
+/// the start onto that plane replaces the edge's contact by the proposed foot.
+/// Use #7292's exact support test on that edge alone so a triangulation
+/// diagonal in the same source triangle cannot supply a spurious escape.
+pub(super) fn edge_contact_escapes(
+    start: [f64; 3], end: [f64; 3], axis: usize, value: f64, band: &NearBand,
+) -> bool {
+    budget::note_escalation();
+    if budget::tripped() { return true; }
+    let (Some(mut foot), Some(b), Some(plane), Some(body)) =
+        (vector(start), vector(end), R::from_float(value), Body::new(band))
+    else { return true; };
+    let da = &foot[axis] - &plane;
+    let db = &b[axis] - &plane;
+    let old = crossing(&foot, &b, &da, &db);
+    foot[axis] = plane;
+    endpoint_escapes(&old, &[foot], &body)
+}
+
+/// A finite host-clipped section, parameterized from zero to one.
+struct Section {
+    start: V,
+    direction: V,
+    length2: R,
+    body: Body,
+}
+
+impl Section {
+    /// Each accepted parameter pairs an old point with a point on a finite
+    /// proposed section. The ball and the noise box are both inside the
+    /// convex uncertainty body, so interpolation covers the interval between
+    /// any two accepted pairs. A failed witness never extends coverage.
+    fn interval(&self, points: &[V]) -> Option<(R, R)> {
+        let one = R::from_integer(1.into());
+        let project = |p: &V| dot(&sub(p, &self.start), &self.direction) / &self.length2;
+        let mut lo = one.clone();
+        let mut hi = R::zero();
+        let mut include = |t: R, p: &V| {
+            let delta: V = std::array::from_fn(|k| &self.start[k] + &self.direction[k] * &t - &p[k]);
+            if dot(&delta, &delta) <= &self.body.floor * &self.body.floor
+                || (0..3).all(|k| delta[k].abs() <= self.body.noise[k])
+            {
+                if t < lo { lo = t.clone(); }
+                if t > hi { hi = t; }
+            }
+        };
+        for p in points {
+            include(project(p).max(R::zero()).min(one.clone()), p);
+        }
+        // A proposed segment may extend past either or both host endpoints.
+        if let [p, q] = points {
+            let (a, b) = (project(p), project(q));
+            if a != b {
+                for t in [R::zero(), one.clone()] {
+                    let u = (&t - &a) / (&b - &a);
+                    if u >= R::zero() && u <= one {
+                        let at = std::array::from_fn(|k| &p[k] + (&q[k] - &p[k]) * &u);
+                        include(t, &at);
+                    }
+                }
+            }
+        }
+        (lo <= hi).then_some((lo, hi))
+    }
+}
+
+/// Follow the original section across paired planar diagonals only. A neighbor
+/// can replace a lost piece only where its proposed finite section covers it.
+/// Require a gap-free union, including both ends of the host-clipped segment.
+pub(super) fn section_escapes(
+    section: &[ImplicitPoint; 2], source: &Tri, propose: &impl Fn(Tri) -> Tri,
+    axis: usize, value: f64, edges: &super::finite::Edges, band: &NearBand,
+    spend: &mut impl FnMut(usize) -> bool,
+) -> bool {
+    use super::separate_incidence::key;
+    budget::note_escalation();
+    if budget::tripped() { return true; }
+    let (Some(body), Some(start), Some(end), Some(plane)) = (
+        Body::new(band), exact_symbolic_point(&section[0]), exact_symbolic_point(&section[1]),
+        R::from_float(value),
+    ) else { return true; };
+    let direction = sub(&end, &start);
+    let length2 = dot(&direction, &direction);
+    if length2.is_zero() { return true; }
+    let old = Section { start, direction, length2, body };
+    let one = R::from_integer(1.into());
+    let mut pending = vec![*source];
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut intervals = Vec::new();
+    while let Some(t) = pending.pop() {
+        if !spend(4) { return true; }
+        let mut id = t.map(|p| key(&p));
+        id.sort_unstable();
+        if !seen.insert(id) { continue; }
+        budget::note_escalation();
+        if budget::tripped() { return true; }
+        let [Some(a), Some(b), Some(c)] = propose(t).map(vector) else { return true; };
+        if let Some(points) = contact(&[a, b, c], axis, &plane) {
+            if let Some((lo, hi)) = old.interval(&points) {
+                if lo.is_zero() && hi == one { return false; }
+                intervals.push((lo, hi));
+            }
+        }
+        for i in 0..3 {
+            let (a, b) = (t[i], t[(i + 1) % 3]);
+            if a[axis].min(b[axis]) < value && value < a[axis].max(b[axis]) {
+                if let Some(next) = edges.across_diagonal(a, b, t[(i + 2) % 3]) {
+                    pending.push(next);
+                }
+            }
+        }
+    }
+    intervals.sort_unstable();
+    let mut covered = R::zero();
+    for (lo, hi) in intervals {
+        if lo > covered { return true; }
+        covered = covered.max(hi);
+    }
+    covered < one
+}
+
 /// Exact finite source-triangle/axis-plane contact. Only Point/Segment is
 /// supported; a coplanar triangle or an empty contact stays undecided.
 fn contact(source: &[V; 3], axis: usize, value: &R) -> Option<Vec<V>> {
@@ -38,8 +166,7 @@ fn contact(source: &[V; 3], axis: usize, value: &R) -> Option<Vec<V>> {
         let mut insert = |p: V| { if !points.contains(&p) { points.push(p); } };
         if distances[i].is_zero() { insert(source[i].clone()); }
         if (&distances[i] * &distances[j]).is_negative() {
-            let t = &distances[i] / (&distances[i] - &distances[j]);
-            insert(std::array::from_fn(|k| &source[i][k] + (&source[j][k] - &source[i][k]) * &t));
+            insert(crossing(&source[i], &source[j], &distances[i], &distances[j]));
         }
     }
     (points.len() == 1 || points.len() == 2).then_some(points)

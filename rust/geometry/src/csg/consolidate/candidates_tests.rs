@@ -335,3 +335,135 @@ fn issue_14833_cancellation_after_retry_skips_candidate_physical_scoring() {
         "cancelled run must retain raw without adopting candidate"
     );
 }
+
+#[test]
+fn issue_14833_welded_closed_raw_rescues_failed_retry_on_slender_step() {
+    // 8 m slender stepped prism in millimetres with a 0.4 mm step at z = 50:
+    // `tri_is_needle` drops the 0.4 mm x 8000 mm step face (0.4 < 4096/8192 = 0.5),
+    // leaving a 0.4 mm slot that conform and retry (0.1 mm tolerance) cannot close.
+    // Adding longitudinal strips along y = 0 gives >50:1 aspect triangles so
+    // `prefer_raw_if_cleaner` rejects raw even on a faceted (non-orthogonal) host.
+    // Shifting one step-face corner by 0.4 um (< 1 um open-edge grid and < 10 um
+    // PHYSICAL_WELD_M) leaves raw non-exact-closed (and uncertified by
+    // supported_cells) while keeping it 10 um-welded closed. Consolidation must
+    // retain the cleaner raw mesh on faceted hosts, skip it on purely
+    // axis-aligned hosts (#8051), and skip it when cancelled.
+    let build_slender_step = |faceted: bool| {
+        let mut raw = Mesh::new();
+        let (x0, x1) = (0.0_f32, 8000.0_f32);
+        // Subdivide the -Y face (y = 0, z in [0, 100]) into 10 longitudinal 10 mm
+        // strips (800:1 aspect ratio) so raw_spikes >> cons_spikes + cons_open.
+        let mut prof: Vec<[f32; 2]> = vec![
+            [0.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 50.0],
+            [99.6, 50.0],
+            [99.6, 100.0],
+            [0.0, 100.0],
+        ];
+        for k in (1..10).rev() {
+            prof.push([0.0, 10.0 * (k as f32)]);
+        }
+        for i in 0..prof.len() {
+            let [y0, z0] = prof[i];
+            let [y1, z1] = prof[(i + 1) % prof.len()];
+            let dx = if i == 2 { 0.0004_f32 } else { 0.0 };
+            push_quad(
+                &mut raw,
+                [x0 + dx, y0, z0],
+                [x0, y1, z1],
+                [x1, y1, z1],
+                [x1, y0, z0],
+            );
+        }
+        // End caps at x = x0 (-X) and x = x1 (+X), matching all boundary vertices.
+        let lower: [[f32; 2]; 9] = [
+            [0.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 50.0],
+            [99.6, 50.0],
+            [0.0, 50.0],
+            [0.0, 40.0],
+            [0.0, 30.0],
+            [0.0, 20.0],
+            [0.0, 10.0],
+        ];
+        let mid_lo = [50.0_f32, 25.0_f32];
+        for i in 0..lower.len() {
+            let [y0, z0] = lower[i];
+            let [y1, z1] = lower[(i + 1) % lower.len()];
+            push_tri(&mut raw, [x1, mid_lo[0], mid_lo[1]], [x1, y0, z0], [x1, y1, z1]);
+            push_tri(&mut raw, [x0, mid_lo[0], mid_lo[1]], [x0, y1, z1], [x0, y0, z0]);
+        }
+        let upper: [[f32; 2]; 8] = [
+            [0.0, 50.0],
+            [99.6, 50.0],
+            [99.6, 100.0],
+            [0.0, 100.0],
+            [0.0, 90.0],
+            [0.0, 80.0],
+            [0.0, 70.0],
+            [0.0, 60.0],
+        ];
+        let mid_hi = [50.0_f32, 75.0_f32];
+        for i in 0..upper.len() {
+            let [y0, z0] = upper[i];
+            let [y1, z1] = upper[(i + 1) % upper.len()];
+            push_tri(&mut raw, [x1, mid_hi[0], mid_hi[1]], [x1, y0, z0], [x1, y1, z1]);
+            push_tri(&mut raw, [x0, mid_hi[0], mid_hi[1]], [x0, y1, z1], [x0, y0, z0]);
+        }
+        if faceted {
+            push_wedge(&mut raw, -50.0, -40.0, 0.0);
+        }
+        raw
+    };
+
+    let raw = build_slender_step(true);
+    assert!(
+        !crate::exact_topology::strict_closed_mesh(&raw),
+        "premise: 0.4 um corner offset makes raw non-exact-closed"
+    );
+    let raw_w10 = EdgeLedger::build(
+        &raw.welded_by_position(0.01),
+        VertexKey::Index,
+        Degenerate::SkipTriangle,
+    )
+    .undirected_defects();
+    assert_eq!(raw_w10, 0, "premise: raw must be 10 um-welded closed");
+
+    let phys_w10 = |mut m: Mesh| {
+        crate::router::processing::scale_positions(&mut m, 0.001);
+        m.clean_degenerate_watertight();
+        EdgeLedger::build(
+            &m.welded_by_position(1.0e-5),
+            VertexKey::Index,
+            Degenerate::SkipTriangle,
+        )
+        .undirected_defects()
+    };
+
+    let out = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(raw.clone());
+    assert_eq!(
+        phys_w10(out),
+        0,
+        "faceted host must retain the 10 um-welded-closed raw mesh over a torn fallback"
+    );
+
+    // Axis-aligned host must NOT trigger the welded-closed raw rescue (#8051).
+    let axis_raw = build_slender_step(false);
+    let axis_out = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(axis_raw);
+    assert!(
+        phys_w10(axis_out) > 0,
+        "purely axis-aligned host must skip welded-closed raw rescue"
+    );
+
+    // Cancelled token must skip the welded-closed raw rescue.
+    let cancelled = Arc::new(AtomicBool::new(true));
+    let out_cancel = crate::resource::with_cancellation(Some(cancelled), || {
+        ClippingProcessor::with_unit_scale(0.001).consolidate_operand(raw)
+    });
+    assert!(
+        phys_w10(out_cancel) > 0,
+        "cancelled consolidation must skip welded-closed raw rescue"
+    );
+}

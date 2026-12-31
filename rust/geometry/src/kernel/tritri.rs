@@ -263,7 +263,7 @@ fn exactly_parallel_planes(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> bool {
     parallel_normals(&a, &b)
 }
 
-fn exact_symbolic_point(p: &ImplicitPoint) -> Option<[R; 3]> {
+pub(super) fn exact_symbolic_point(p: &ImplicitPoint) -> Option<[R; 3]> {
     let finite = |p: &[f64; 3]| p.iter().all(|x| x.is_finite());
     let valid = match p {
         ImplicitPoint::Explicit(p) => return exact_vector(*p),

@@ -272,7 +272,10 @@ pub(crate) fn promote_cutter_verts_onto_host_faces(cutter: &mut [Tri], host: &[T
 /// `IfcBooleanResult` operand form: whole flush faces first, see [`flush_faces`],
 /// then the corners that are left.
 pub(crate) fn promote_operand_onto_host_faces(cutter: &mut [Tri], host: &[Tri]) -> usize {
-    flush_faces::align(cutter, host) + promote_cutter_verts_onto_host_faces(cutter, host)
+    let mut protected = rustc_hash::FxHashSet::default();
+    let aligned = flush_faces::align(cutter, host, &mut protected);
+    if super::budget::tripped() { return aligned; }
+    aligned + promotion::promote_except(cutter, host, &protected)
 }
 
 /// Opening-only form: additionally retain separate coincident host surfaces (#6940).

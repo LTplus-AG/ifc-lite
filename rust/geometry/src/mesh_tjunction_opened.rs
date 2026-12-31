@@ -5,7 +5,8 @@
 //! Which edges a removal of slivers left open, and which slivers closed them.
 
 use super::edges::{Table, NONE};
-use super::{pos_of, v3, Mesh, Repair, Tris};
+use super::{pos_of, v3, Mesh, Tris};
+use crate::mesh_check::NumberedEdgeLedger;
 use rustc_hash::FxHashMap;
 
 /// What the removal of the slivers did to the surface.
@@ -19,6 +20,39 @@ pub(super) struct Opened {
 impl Opened {
     pub(super) fn is_empty(&self) -> bool {
         !self.patch_needed.contains(&true)
+    }
+}
+
+/// Snapshot of the original sliver edges, shared by all repair rounds.
+pub(super) struct Original {
+    before: NumberedEdgeLedger,
+    pub(super) balance: Option<Balance>,
+}
+
+impl Original {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn new(mesh: &Mesh, table: &Table, slivers: &[u32]) -> Self {
+        let before = NumberedEdgeLedger::count_sides(table.ends.len(), &table.sides);
+        let multi = slivers.iter().any(|&k| {
+            table.sides[k as usize].iter().any(|&e| before.undirected_uses(e as usize) > 2)
+        });
+        let balance = multi.then(|| {
+            let mut before_net = vec![0; table.ends.len()];
+            for (tri, &sides) in mesh.indices.chunks_exact(3).zip(&table.sides) {
+                if sides != [NONE; 3] {
+                    let places = [table.place(tri[0]), table.place(tri[1]), table.place(tri[2])];
+                    NumberedEdgeLedger::record_directed(&mut before_net, &table.ends, places, sides);
+                }
+            }
+            let mut protected = vec![false; table.ends.len()];
+            for (slot, &count) in protected.iter_mut().zip(before.uses()) {
+                if count > 2 {
+                    *slot = true;
+                }
+            }
+            Balance { before: before_net, protected, on_multi: Vec::new() }
+        });
+        Self { before, balance }
     }
 }
 
@@ -39,12 +73,8 @@ impl Opened {
 /// often as a new edge, and counts for the patch of that sliver edge.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn opened_edges(
-    mesh: &Mesh,
-    table: &mut Table,
-    after: &Tris,
-    slivers: &[u32],
-    h_eps: f64,
-    balance: Option<&mut Balance>,
+    mesh: &Mesh, table: &mut Table, after: &Tris, slivers: &[u32], h_eps: f64,
+    original: &mut Original,
 ) -> Opened {
     let mut odd = vec![false; table.ends.len()];
     for (tri, origin) in after.iter() {
@@ -55,18 +85,17 @@ pub(super) fn opened_edges(
         } else {
             table.sides[origin as usize]
         };
-        for edge in sides {
-            if let Some(odd) = odd.get_mut(edge as usize) {
-                *odd ^= true;
-            }
-        }
+        NumberedEdgeLedger::record_parity(&mut odd, sides);
     }
+    let table = &*table;
+    let Original { before, balance } = original;
+    // A split can append edges. They had no uses in the original mesh.
+    before.resize(table.ends.len());
     if balance.is_none()
-        && table.uses.iter().zip(&odd).all(|(&uses, &now)| (uses & 1 != 0) == now)
+        && before.uses().iter().zip(&odd).all(|(&count, &now)| (count & 1 != 0) == now)
     {
         return Opened { patch_needed: Vec::new(), needed: Vec::new() };
     }
-    let table = &*table;
     // Join the slivers at each edge; the lowest index stands for the patch.
     let mut patch: Vec<usize> = (0..slivers.len()).collect();
     let mut owner = vec![NONE; table.ends.len()];
@@ -80,14 +109,14 @@ pub(super) fn opened_edges(
             patch[a.max(b)] = a.min(b);
         }
     }
-    let mut directed = balance.map(|b| b.compare(table, after, slivers, &mut patch));
+    let mut directed = balance.as_mut().map(|b| b.compare(table, after, slivers, &mut patch));
     // By corner, the sliver edges across from it. Few edges ask for them.
     let mut opposite: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     let mut patches: Vec<usize> = Vec::new();
     let mut borders = vec![Border::default(); slivers.len()];
-    for (edge, (&uses, &after_odd)) in table.uses.iter().zip(&odd).enumerate() {
-        let before = uses & 1 != 0;
-        let parity_changed = before != after_odd;
+    for (edge, (&count, &after_odd)) in before.uses().iter().zip(&odd).enumerate() {
+        let before_odd = count & 1 != 0;
+        let parity_changed = before_odd != after_odd;
         if !parity_changed && directed.as_ref().is_none_or(|d| !d.changed(edge)) {
             continue;
         }
@@ -107,7 +136,7 @@ pub(super) fn opened_edges(
             }
             patches.sort_unstable();
             patches.dedup();
-            let change = i64::from(after_odd) - i64::from(before);
+            let change = i64::from(after_odd) - i64::from(before_odd);
             for &k in &patches {
                 if parity_changed {
                     borders[k].change += change;
@@ -115,7 +144,7 @@ pub(super) fn opened_edges(
                     borders[k].split = true;
                 }
                 if let Some(d) = &mut directed {
-                    d.visit(table, edge, k);
+                    d.visit(edge, k, count == 0);
                 }
             }
             continue;
@@ -123,10 +152,10 @@ pub(super) fn opened_edges(
         let k = owner[edge] as usize;
         let root = first_of(&mut patch, k);
         if parity_changed {
-            record_border_edge(mesh, table, slivers[k], edge, before, &mut borders[root]);
+            record_border_edge(mesh, table, slivers[k], edge, before_odd, &mut borders[root]);
         }
         if let Some(d) = &mut directed {
-            d.visit(table, edge, root);
+            d.visit(edge, root, count == 0);
         }
     }
     drop_folded_tips(table, after, h_eps, &mut borders);
@@ -139,7 +168,7 @@ pub(super) fn opened_edges(
         let lost_balance = directed.as_ref().is_some_and(|d| d.needs_repair(root));
         if parity || lost_balance {
             patch_needed[k] = true;
-            if (parity && sides.into_iter().any(|e| table.uses[e as usize] & 1 == 0 && odd[e as usize]))
+            if (parity && sides.into_iter().any(|e| !before.is_odd(e as usize) && odd[e as usize]))
                 || (lost_balance && directed.as_ref().is_some_and(|d| d.helps(table, sides)))
             {
                 needed[k] = true;
@@ -246,26 +275,6 @@ pub(super) struct Balance {
 }
 
 impl Balance {
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(super) fn new(mesh: &Mesh, table: &Table, slivers: &[u32], repair: Repair) -> Option<Self> {
-        if !matches!(repair, Repair::Watertight | Repair::WatertightDeep) || !slivers.iter().any(|&k| {
-            table.sides[k as usize].iter().any(|&e| table.uses[e as usize] > 2)
-        }) {
-            return None;
-        }
-        let mut before = vec![0; table.ends.len()];
-        for (tri, &sides) in mesh.indices.chunks_exact(3).zip(&table.sides) {
-            add_triangle(&mut before, table, [tri[0], tri[1], tri[2]], sides);
-        }
-        let mut protected = vec![false; table.uses.len()];
-        for (slot, &uses) in protected.iter_mut().zip(&table.uses) {
-            if uses > 2 {
-                *slot = true;
-            }
-        }
-        Some(Self { before, protected, on_multi: Vec::new() })
-    }
-
     /// Restoring one layer of a thin strip can expose the next one, even
     /// when none of the remaining slivers still touches the original edge.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -288,7 +297,11 @@ impl Balance {
         self.protected.resize(table.ends.len(), false);
         let mut after = vec![0; table.ends.len()];
         for (tri, origin) in tris.iter() {
-            add_triangle(&mut after, table, tri, table.sides_of(tri, origin));
+            let sides = table.sides_of(tri, origin);
+            if sides != [NONE; 3] {
+                let places = [table.place(tri[0]), table.place(tri[1]), table.place(tri[2])];
+                NumberedEdgeLedger::record_directed(&mut after, &table.ends, places, sides);
+            }
         }
         let mut flags = vec![0_u8; slivers.len()];
         for (k, &sliver) in slivers.iter().enumerate() {
@@ -321,17 +334,6 @@ impl Balance {
     }
 }
 
-/// The first endpoint stored for an edge fixes its positive direction.
-/// Ignore sides outside the sliver corners, just as the parity walk does.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn add_triangle(net: &mut [i64], table: &Table, tri: [u32; 3], sides: [u32; 3]) {
-    for (i, edge) in sides.into_iter().enumerate() {
-        if let (Some(slot), Some(ends)) = (net.get_mut(edge as usize), table.ends.get(edge as usize)) {
-            *slot += if table.place(tri[i]) == ends[0] { 1 } else { -1 };
-        }
-    }
-}
-
 struct Directed<'a> {
     before: &'a [i64],
     protected: &'a [bool],
@@ -346,7 +348,7 @@ impl Directed<'_> {
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn visit(&mut self, table: &Table, edge: usize, root: usize) {
+    fn visit(&mut self, edge: usize, root: usize, new_edge: bool) {
         let f = self.flags[root];
         if f & PATCH_MULTI == 0 {
             return;
@@ -357,7 +359,7 @@ impl Directed<'_> {
         // imbalance to existing ordinary sides of a previously closed patch.
         if after.abs() > before.abs()
             && (self.protected[edge]
-                || table.uses[edge] == 0
+                || new_edge
                 || (f & PATCH_WAS_OPEN == 0 && before == 0))
         {
             self.flags[root] = f | PATCH_WORSENED;

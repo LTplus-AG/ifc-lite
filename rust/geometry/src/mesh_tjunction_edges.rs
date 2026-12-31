@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The places and edges around the slivers, as small numbers. A cleanup hashes
-//! each position and edge once; its rounds then read arrays.
+//! Cleanup uses stable numbers for sliver corners and edges to track patch
+//! ownership and plan splits.
 
 use super::Mesh;
 use rustc_hash::FxHashMap;
@@ -37,8 +37,6 @@ pub(super) struct Table {
     pub(super) ends: Vec<[u32; 2]>,
     /// By triangle of the mesh, the numbers of its edges 0-1, 1-2 and 2-0.
     pub(super) sides: Vec<[u32; 3]>,
-    /// Original multiplicity. Parity alone cannot distinguish four uses from two.
-    pub(super) uses: Vec<u32>,
 }
 
 impl Table {
@@ -46,15 +44,10 @@ impl Table {
     fn new(mesh: &Mesh, place: Vec<u32>, slivers: usize) -> Self {
         let number = FxHashMap::with_capacity_and_hasher(slivers * 6, Default::default());
         let sides = Vec::with_capacity(mesh.indices.len() / 3);
-        let (ends, uses) = (Vec::with_capacity(slivers * 6), Vec::with_capacity(slivers * 6));
-        let mut table = Self { place, number, ends, sides, uses };
+        let ends = Vec::with_capacity(slivers * 6);
+        let mut table = Self { place, number, ends, sides };
         for t in mesh.indices.chunks_exact(3) {
             let sides = table.numbered([t[0], t[1], t[2]]);
-            for edge in sides {
-                if let Some(count) = table.uses.get_mut(edge as usize) {
-                    *count += 1;
-                }
-            }
             table.sides.push(sides);
         }
         table
@@ -76,11 +69,11 @@ impl Table {
         let edge = *self.number.entry(pair(a, b)).or_insert(next);
         if edge == next {
             self.ends.push([a, b]);
-            self.uses.push(0);
         }
         edge
     }
 
+    #[inline]
     pub(super) fn place(&self, vertex: u32) -> u32 {
         self.place.get(vertex as usize).copied().unwrap_or(NONE)
     }

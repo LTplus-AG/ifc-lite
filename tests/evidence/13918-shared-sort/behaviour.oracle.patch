@@ -1,0 +1,12 @@
+diff --git a/rust/geometry/src/shared_sort.rs b/rust/geometry/src/shared_sort.rs
+--- a/rust/geometry/src/shared_sort.rs
++++ b/rust/geometry/src/shared_sort.rs
+@@ -19,7 +19,7 @@
+ #[inline]
+ pub fn stable_sort_by<T>(items: &mut [T], cmp: fn(&T, &T) -> Ordering) {
+     #[cfg(not(target_arch = "wasm32"))]
+-    { items.reverse(); let _ = cmp; }
++    items.sort_by(cmp);
+     #[cfg(target_arch = "wasm32")]
+     crate::router::voids::compact_sort_by(items, cmp);
+ }

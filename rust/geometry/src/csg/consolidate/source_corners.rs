@@ -31,28 +31,14 @@ use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::mesh::Mesh;
 use nalgebra::{Point2, Point3};
 
+mod near;
+use near::{Ends, Near};
+
 /// An emitted position by its bits, with one key for both signed zeros.
 type Key = [u32; 3];
 
 fn key(position: [f32; 3]) -> Key {
     position.map(|v| if v == 0.0 { 0 } else { v.to_bits() })
-}
-
-/// `ends` in order of x. Sorts plain integers, so that the engine does not carry
-/// another copy of the library sort for this rare path.
-#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-fn by_x(ends: &[[f32; 3]]) -> Vec<[f32; 3]> {
-    let rank = |v: f32| {
-        // One zero, and an integer order that agrees with `<`.
-        let bits = (v + 0.0).to_bits();
-        if bits >> 31 == 0 { bits | 1 << 31 } else { !bits }
-    };
-    let mut order = Vec::with_capacity(ends.len());
-    for (i, end) in ends.iter().enumerate() { order.push(u64::from(rank(end[0])) << 32 | i as u64); }
-    order.sort_unstable();
-    let mut sorted = Vec::with_capacity(ends.len());
-    for entry in order { sorted.push(ends[entry as u32 as usize]); }
-    sorted
 }
 
 fn emitted(p: Point3<f64>) -> [f32; 3] {
@@ -64,9 +50,12 @@ fn lift(plan: &PlanBucket, p: Point2<f64>) -> Point3<f64> {
     plan.origin + plan.u_axis * p.x + plan.v_axis * p.y
 }
 
-/// The source vertices of one face. Only the few ring points beside a seam end are
-/// looked up, so a plain list is cheaper than an index over the face.
-struct FaceSources(Vec<Point3<f64>>);
+/// The source vertices of one face, in the order of its triangles, and which of
+/// them lie beside a position: one face can be asked about many seam ends.
+struct FaceSources {
+    points: Vec<Point3<f64>>,
+    near: Near,
+}
 
 impl FaceSources {
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
@@ -75,28 +64,32 @@ impl FaceSources {
         tests::SOURCE_BUILDS.with(|count| count.set(count.get() + 1));
         let mut points = Vec::with_capacity(face.len() * 3);
         for tri in face { points.extend_from_slice(&tri.v); }
-        Self(points)
+        let near = Near::new(&mut points.iter().map(|p| [p.x, p.y, p.z]), SNAP_GRID);
+        Self { points, near }
     }
 
     /// The source vertex nearest to `at`, within one grid step on each axis.
-    /// `None` where two are equally near.
+    /// `None` where two are equally near. Of equal ones, the first in the list.
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn nearest(&self, at: Point3<f64>) -> Option<Point3<f64>> {
-        let mut best: Option<(f64, Point3<f64>, bool)> = None;
-        for &source in &self.0 {
-            let off = source - at;
+        let mut best: Option<(f64, usize, bool)> = None;
+        self.near.each([at.x, at.y, at.z], &mut |i| {
+            let off = self.points[i] - at;
             // Written so that a NaN offset is out of reach too.
             if !off.iter().all(|v| v.abs() <= SNAP_GRID) {
-                continue;
+                return;
             }
             let off2 = off.norm_squared();
             match &mut best {
                 Some((least, _, _)) if off2 > *least => {}
-                Some((least, first, tied)) if off2 == *least => *tied |= *first != source,
-                _ => best = Some((off2, source, false)),
+                Some((least, first, tied)) if off2 == *least => {
+                    *tied |= self.points[*first] != self.points[i];
+                    *first = (*first).min(i);
+                }
+                _ => best = Some((off2, i, false)),
             }
-        }
-        best.and_then(|(_, source, tied)| (!tied).then_some(source))
+        });
+        best.and_then(|(_, first, tied)| (!tied).then_some(self.points[first]))
     }
 }
 
@@ -158,16 +151,6 @@ fn reach(at: f32) -> f32 {
     3.0 * SNAP_GRID as f32 + 2.0 * f32::EPSILON * at.abs()
 }
 
-/// The entries of `ends`, sorted by x, that lie within [`reach`] of `x` along x.
-#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-fn beside(ends: &[[f32; 3]], x: f32) -> std::ops::Range<usize> {
-    let r = reach(x);
-    let from = ends.partition_point(|end| end[0] < x - r);
-    let mut to = from;
-    while to < ends.len() && ends[to][0] <= x + r { to += 1; }
-    from..to
-}
-
 fn within_reach(a: [f32; 3], b: [f32; 3]) -> bool {
     (0..3).all(|k| (a[k] - b[k]).abs() <= reach(a[k]))
 }
@@ -179,15 +162,21 @@ fn within_reach(a: [f32; 3], b: [f32; 3]) -> bool {
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn is_split(output: &Mesh, plans: &[PlanBucket], seams: &[(usize, Point2<f64>)]) -> bool {
     let mut ends = Vec::with_capacity(seams.len());
-    for &(plan, p) in seams { ends.push(emitted(lift(&plans[plan], p))); }
-    let ends = by_x(&ends);
-    let (Some(first), Some(last)) = (ends.first(), ends.last()) else { return false };
-    let (low, high) = (first[0] - 2.0 * reach(first[0]), last[0] + 2.0 * reach(last[0]));
+    let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+    for &(plan, p) in seams {
+        let end = emitted(lift(&plans[plan], p));
+        (low, high) = (low.min(end[0]), high.max(end[0]));
+        ends.push(end);
+    }
+    let (low, high) = (low - 2.0 * reach(low), high + 2.0 * reach(high));
+    let ends = Ends::of(ends);
     output.positions.chunks_exact(3).any(|p| {
         // Most of the output is not beside any end.
         low <= p[0] && p[0] <= high && {
             let p = [p[0], p[1], p[2]];
-            ends[beside(&ends, p[0])].iter().any(|&end| within_reach(p, end) && key(p) != key(end))
+            let mut split = false;
+            ends.each(p, &mut |_, end| split |= within_reach(p, end) && key(p) != key(end));
+            split
         }
     })
 }
@@ -268,30 +257,33 @@ fn crossing_seams(plans: &[PlanBucket]) -> Vec<(usize, Point2<f64>)> {
     seams
 }
 
-/// `ends` is sorted by x. A ring point farther than a grid step from every end
-/// cannot have one as its source, so only the ones beside an end are looked up.
+/// A ring point farther than a grid step from every end cannot have one as its
+/// source, so only the ones beside an end are looked up.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn proposed_moves(
     plans: &[PlanBucket],
     faces: &mut [Face<'_>],
-    ends: &[[f32; 3]],
+    ends: &Ends,
     conformed: bool,
 ) -> Moves {
     let mut moves = Moves::default();
-    let mut end_claims = vec![Claim { plan: 0, point: None }; ends.len()];
+    let mut end_claims = vec![Claim { plan: 0, point: None }; ends.at.len()];
     let mut claims = Vec::new();
     for (index, plan) in plans.iter().enumerate() {
         let Some(face) = faces.get_mut(plan.bid as usize) else { continue };
         for_each_ring_point(plan, conformed, &mut |p| {
             let at = lift(plan, p);
             let emitted_at = emitted(at);
-            let near = beside(ends, emitted_at[0]);
-            let start = near.start;
-            let window = &ends[near];
-            if !window.iter().any(|&end| within_reach(emitted_at, end)) { return; }
+            let mut beside = false;
+            ends.each(emitted_at, &mut |_, end| beside |= within_reach(emitted_at, end));
+            if !beside { return; }
             let Some(to) = face.source(at).map(emitted) else { return };
-            let Some(offset) = window.iter().position(|&end| key(end) == key(to)) else { return };
-            let end = start + offset;
+            // Two plans can name one position. Every lookup takes the first of them.
+            let mut first: Option<usize> = None;
+            ends.each(emitted_at, &mut |i, end| {
+                if key(end) == key(to) && first.is_none_or(|j| i < j) { first = Some(i); }
+            });
+            let Some(end) = first else { return };
             let claim = &mut end_claims[end];
             // One-based so zero means unclaimed, including on the first plan.
             if claim.plan != index + 1 {
@@ -377,8 +369,7 @@ pub(super) fn reseat(mut output: Mesh, plans: &[PlanBucket], buckets: &Buckets, 
         let source = faces.get_mut(plan.bid as usize).and_then(|face| face.source(lift(plan, p)));
         if let Some(to) = source.map(emitted) { ends.push(to); }
     }
-    // Two plans can name one position. Every lookup takes the first of them.
-    let ends = by_x(&ends);
+    let ends = Ends::of(ends);
     let mut moves = proposed_moves(plans, &mut faces, &ends, conformed);
     if !moves.is_empty() && !strict_closed_mesh(&output) {
         verify_sources(plans, &mut faces, conformed, &mut moves);

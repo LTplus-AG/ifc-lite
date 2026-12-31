@@ -16,6 +16,7 @@ use ifc_lite_core::{
     EntityDecoder, SparseIndex,
 };
 use ifc_lite_processing::{
+    project_units::ProjectUnitPlan,
     stream_meta::{resolve_site_origin, resolve_stream_meta_sparse, StreamMeta},
     MeshFrame,
 };
@@ -96,9 +97,7 @@ fn inverse_edges_from_ids(
     let mut referrers = Vec::new();
     for &(ids, slot) in &[(colour_map_ids, 0usize), (texture_map_ids, 1usize)] {
         for &id in ids {
-            let Some((start, end)) = index.lookup(id) else {
-                continue;
-            };
+            let Some((start, end)) = index.lookup(id) else { continue };
             let target = bytes
                 .get(start..end)
                 .and_then(StepRecord::parse)
@@ -155,9 +154,7 @@ impl IfcAPI {
                         continue;
                     };
                     for &slot in attr_indices {
-                        let Some(token) = record.attr(slot as usize) else {
-                            continue;
-                        };
+                        let Some(token) = record.attr(slot as usize) else { continue };
                         if let Some(items) = StepListItems::of_list(token) {
                             for item in items {
                                 if let Some(target) = parse_ref(item) {
@@ -178,7 +175,7 @@ impl IfcAPI {
     }
 
     /// Stage 1: unit scales, RTC frame, site rotation/origin, sparse preamble,
-    /// and inverse colour/texture edges.
+    /// and inverse colour/texture edges. `header[7..]` are the later projects' ids.
     #[inline(never)]
     fn sparse_stage_meta_and_facts(&self, mut packed: &[u32]) -> Result<JsValue, JsValue> {
         let header = next_slice(&mut packed)?;
@@ -188,34 +185,36 @@ impl IfcAPI {
         let colour_map_ids = next_slice(&mut packed)?;
         let texture_map_ids = next_slice(&mut packed)?;
         finish_slices(packed)?;
-        if header.len() != 7 {
-            return Err(sparse_err("sparsePrepass(1): header requires 7 u32s"));
+        if header.len() < 7 {
+            return Err(sparse_err("sparsePrepass(1): header requires at least 7 u32s"));
         }
         let project_id = (header[0] != 0).then_some(header[1]);
         let site_id = (header[2] != 0).then_some(header[3]);
-        let total_records = header[4];
-        let unique_records = header[5];
+        let (total_records, unique_records) = (header[4], header[5]);
         let allow_placement_fallback = header[6] != 0;
 
         let (bytes, index) = self.sparse_snapshot()?;
-        let (meta_res, rtc_sample_count, site_origin, preamble, inv_targets, inv_referrers, misses) =
+        let (meta_res, rtc_sample_count, site_origin, preamble, inv_targets, inv_referrers, misses, mixed) =
             if let Some(pid) = project_id {
                 // `SparseIndex::lookup` records a miss when `site_id` is not installed.
                 let site_pos = site_id.and_then(|id| index.lookup(id).map(|(s, e)| (id, s, e)));
                 let mut decoder = EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
-                let (m, n) = self.hold_unit_reports(|| resolve_stream_meta_sparse(pid, site_pos, rtc_candidate_ids, &mut decoder));
+                let (m, n, mixed) = self.hold_unit_reports(|| {
+                    let (m, n) = resolve_stream_meta_sparse(pid, site_pos, rtc_candidate_ids, &mut decoder);
+                    (m, n, ProjectUnitPlan::units_differ(&m.unit_scales(project_id), &header[7..], &mut decoder))
+                });
                 let origin = resolve_site_origin(&m, site_pos, &mut decoder);
                 let pre = ifc_lite_core::build_sparse_preamble(&bytes, |id| index.lookup(id), closure_roots, record_roots);
                 let (t, r) = inverse_edges_from_ids(&bytes, &index, colour_map_ids, texture_map_ids);
                 let miss = self.take_sparse_misses();
                 if miss.is_empty() { self.collect_pipeline_refusals(&decoder); }
-                (m, n, origin, pre, t, r, miss)
+                (m, n, origin, pre, t, r, miss, mixed)
             } else {
                 let m = StreamMeta {
                     length_unit_scale: 1.0, plane_angle_to_radians: 1.0,
                     frame: MeshFrame::select(None, None), building_rotation: None, length_unit_refused: None,
                 };
-                (m, 0, None, Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                (m, 0, None, Vec::new(), Vec::new(), Vec::new(), Vec::new(), false)
             };
 
         let meta_obj = js_sys::Object::new();
@@ -230,6 +229,8 @@ impl IfcAPI {
             Some("missing IfcProject id requires whole-file unit resolution")
         } else if total_records != unique_records {
             Some("entity ids that are reused or not indexed")
+        } else if misses.is_empty() && mixed {
+            Some("projects in different units")
         } else if misses.is_empty() && allow_placement_fallback && rtc_sample_count == 0 {
             Some("placement-bounds RTC fallback requires whole-file scan")
         } else { None };
@@ -338,9 +339,7 @@ impl IfcAPI {
         let (bytes, index) = self.sparse_snapshot()?;
         let mut candidates = Vec::new();
         for &id in type_candidate_ids {
-            let Some((start, end)) = index.lookup(id) else {
-                continue;
-            };
+            let Some((start, end)) = index.lookup(id) else { continue };
             let kw = bytes
                 .get(start..end)
                 .and_then(StepRecord::parse)

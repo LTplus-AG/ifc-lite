@@ -30,9 +30,11 @@ pub(super) struct ColumnsDiscovery {
 
 impl ColumnsDiscovery {
     /// The serial path emits meta at the 50th accepted job, before EOF or a
-    /// late project. Columns already have a full index and use tail meta.
+    /// late project. Columns already have a full index and use tail meta. So
+    /// does a file with a second project before that job: which elements it
+    /// owns, and so their units, is known only after the last record (#14634).
     pub(super) fn early_meta_end(&self, emitted: bool) -> Option<usize> {
-        if !emitted && self.buffered_jobs.len() >= 50 {
+        if !emitted && self.buffered_jobs.len() >= 50 && self.project_ids.len() <= 1 {
             self.buffered_jobs.last().map(|job| job.2)
         } else {
             None

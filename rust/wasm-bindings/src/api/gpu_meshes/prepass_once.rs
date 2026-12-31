@@ -38,7 +38,7 @@ pub(super) struct PrepassOnceData {
 impl IfcAPI {
     pub(super) fn build_prepass_once_data(&self, data: &[u8]) -> PrepassOnceData {
         use crate::api::styling::combined_pre_pass_with_index;
-        use ifc_lite_processing::stream_meta::{resolve_stream_meta, MetaMode};
+        use ifc_lite_processing::stream_meta::{resolve_project_meta, MetaMode, ProjectMeta};
 
         self.begin_content_install();
 
@@ -64,15 +64,10 @@ impl IfcAPI {
         // jobs, a window nothing else in the codebase shared, and the frame
         // came out different from the one the overlays and the native pipeline
         // picked for the same file (#4611).
-        let meta = resolve_stream_meta(
+        let ProjectMeta { meta, site_origin, units } = resolve_project_meta(
             MetaMode::SmallFileSingle,
             content,
-            pre_pass.project_id,
-            pre_pass.site_position,
-            &mut decoder,
-        );
-        let site_origin = ifc_lite_processing::stream_meta::resolve_site_origin(
-            &meta,
+            &pre_pass.project_ids,
             pre_pass.site_position,
             &mut decoder,
         );
@@ -116,23 +111,8 @@ impl IfcAPI {
         pre_pass.complex_jobs.extend(columns.type_plan.jobs());
         self.install_prepass_columns(columns);
 
-        let project_units = if pre_pass.project_ids.len() > 1 {
-            let first_scales = ifc_lite_core::UnitScales {
-                length_unit_scale: meta.length_unit_scale,
-                plane_angle_to_radians: meta.plane_angle_to_radians,
-                project_id: pre_pass.project_id,
-                length_unit_refused: meta.length_unit_refused,
-            };
-            let unit_plan = ifc_lite_processing::project_units::ProjectUnitPlan::resolve(
-                content,
-                &pre_pass.project_ids,
-                &first_scales,
-                &mut decoder,
-            );
-            unit_plan.wire_columns(&pre_pass.simple_jobs, &pre_pass.complex_jobs)
-        } else {
-            None
-        };
+        let project_units =
+            units.and_then(|units| units.wire_columns(&pre_pass.simple_jobs, &pre_pass.complex_jobs));
 
         self.collect_pipeline_refusals(&decoder);
         self.note_omitted_type_records(&omitted_type_records);

@@ -116,4 +116,7 @@ export const siteIssuesDe = {
   "siteContext.issue.plan.berlinCount": "Der Berliner Dienst ({kind}) hat nicht bestätigt, dass seine Antwort vollständig ist.",
   "siteContext.issue.plan.berlinOmitted": "Berliner Dienst ({kind}), weggelassene fehlerhafte oder doppelte Einträge: {count}.",
   "siteContext.issue.plan.berlinDown": "Der Berliner Dienst ({kind}) ist nicht verfügbar: {error}",
+  "siteContext.issue.gsiHeights": "Kontextgelände mit etwa {spacing} m Punktabstand. GSI DEM10B (Ausgangsraster 10 m). Die Höhen über dem mittleren Meeresspiegel der Bucht von Tokio oder der jeweiligen Insel sind nicht umgerechnet und können von den Projekthöhen abweichen. Nur zur Vorschau.",
+  "siteContext.issue.gsiGaps": "GSI DEM10B hat hier Lücken. Fehlende Höhen bleiben offen.",
+  "siteContext.issue.gsiFallback": "GSI DEM10B war für diesen Standort nicht verfügbar ({error}). Stattdessen wurde das weltweite Gelände geladen.",
 } as const;

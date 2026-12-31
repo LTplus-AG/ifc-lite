@@ -121,6 +121,9 @@ const shape = {
   'plan.berlinCount': ['kind'],
   'plan.berlinOmitted': ['count', 'kind'],
   'plan.berlinDown': ['error', 'kind'],
+  'gsiHeights': ['spacing'],
+  'gsiGaps': [],
+  'gsiFallback': ['error'],
 } as const satisfies Record<Key, readonly string[]>;
 
 export const siteIssuesMessageParameters = (tail: string): readonly string[] | null =>

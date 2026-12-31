@@ -12551,6 +12551,7 @@
     "HELSINKI_CONTEXT_CATALOG: const",
     "HelsinkiBounds: type",
     "HelsinkiTerrainResult: type",
+    "JAPAN_GSI_TERRAIN: const",
     "JsonValue: type",
     "MAPTERHORN_CREDIT: const",
     "MONTREAL_LOD2_DATASET: const",

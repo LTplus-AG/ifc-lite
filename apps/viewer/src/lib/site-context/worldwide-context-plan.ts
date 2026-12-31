@@ -13,6 +13,7 @@ import { localViewerToProjected } from '@ifc-lite/geometry';
 import {
   FOOTPRINT_PREVIEW_ADAPTER_ID,
   GLOBAL_ELEVATION_ADAPTER_ID,
+  JAPAN_GSI_TERRAIN,
   planContext,
   validateThreeDBagAreaBounds,
   VIENNA_BLOCKS_DATASET,
@@ -26,7 +27,7 @@ import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
-import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
+import { configuredContextServices, contextServiceCapabilities, elevationServiceMode, footprintGroundPolicy } from './context-services';
 import { nycTerrainWindow } from './nyc-terrain';
 import { nycCovers, NYC_CREDIT } from './nyc-coverage';
 import { declarableHeightReferences } from './regional-coverage';
@@ -181,6 +182,11 @@ export async function resolveWorldwideContextPlan(
         // The direct 3D preview tries NYC first. Show both possible recipients before loading.
         if (dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID && !configured.footprints && nycCovers(extent)) {
           candidate.dataset = { ...dataset, attribution: [NYC_CREDIT, ...dataset.attribution] };
+        }
+        // The direct worker may try GSI before the worldwide sources. Disclose it before loading.
+        if (dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID && elevationServiceMode() === 'browser-direct'
+          && JAPAN_GSI_TERRAIN.covers(extent)) {
+          candidate.dataset = { ...dataset, attribution: [JAPAN_GSI_TERRAIN.credit, ...dataset.attribution] };
         }
         if (preferred) { preferred.fallback = candidate; break; }
         preferred = candidate;

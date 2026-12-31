@@ -7,7 +7,7 @@ import { createCrsEngine } from '@ifc-lite/geo';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseContextCatalog } from '../src/catalog/validate.js';
 import type { CityModelData } from '../src/city-model.js';
-import { planContext } from '../src/index.js';
+import { planContext, WORLDWIDE_CONTEXT_CATALOG } from '../src/index.js';
 import {
   assertPinnedPragueUrl,
   parseIprMetadataCatalog,
@@ -843,5 +843,32 @@ describe('Prague IPR Praha official LoD2/LoD3 buildings and bare-earth TIN DTM p
     await expect(drain(buildZip([{ name: 'TER_Prah_3-6_gml.gml', content: new Uint8Array(2000) }]), 1024)).rejects.toThrow(/expanded byte budget/);
     // Unsupported compression method
     await expect(drain(buildZip([{ name: 'TER_Prah_3-6_gml.gml', content: payload, method: 9 }]))).rejects.toThrow(/compression method 9/);
+  });
+
+  it('registers degraded Prague datasets in WORLDWIDE_CONTEXT_CATALOG and gates planning on prague-download-transport', () => {
+    const lod2 = WORLDWIDE_CONTEXT_CATALOG.datasets.find(d => d.datasetId === 'prague-lod2');
+    const dtm = WORLDWIDE_CONTEXT_CATALOG.datasets.find(d => d.datasetId === 'prague-dtm');
+    expect(lod2?.status).toBe('degraded');
+    expect(dtm?.status).toBe('degraded');
+
+    const bounds: [number, number, number, number] = [14.42, 50.07, 14.44, 50.09];
+    const withoutTransport = planContext({
+      bounds,
+      layers: ['buildings', 'terrain'],
+      availableAdapters: ['prague-lod2', 'prague-dtm', 'copernicus-elevation-v1', 'footprint-preview-v1'],
+      availableCapabilities: ['citygml-2.0', 'height-grid', 'elevation-relay', 'footprint-service'],
+    }, WORLDWIDE_CONTEXT_CATALOG);
+    for (const layer of withoutTransport.layers) {
+      expect(layer.patches.flatMap(p => p.choices.map(c => c.providerId))).not.toContain('ipr-praha');
+    }
+
+    const withTransport = planContext({
+      bounds,
+      layers: ['buildings', 'terrain'],
+      availableAdapters: ['prague-lod2', 'prague-dtm', 'copernicus-elevation-v1', 'footprint-preview-v1'],
+      availableCapabilities: ['citygml-2.0', 'height-grid', 'prague-download-transport', 'elevation-relay', 'footprint-service'],
+    }, WORLDWIDE_CONTEXT_CATALOG);
+    expect(withTransport.layers.find(l => l.kind === 'buildings')?.patches[0].choices[0].datasetId).toBe('prague-lod2');
+    expect(withTransport.layers.find(l => l.kind === 'terrain')?.patches[0].choices[0].datasetId).toBe('prague-dtm');
   });
 });

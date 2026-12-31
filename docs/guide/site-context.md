@@ -161,6 +161,20 @@ and unavailable, empty or oversized responses use Overture for the whole area. W
 data was asked for and could not be used, the buildings layer says so under **Issues**. A
 configured footprint service still takes precedence.
 
+#### Prague
+
+The `@ifc-lite/site-context` package includes bounded library-only adapters for IPR Praha
+(`ipr-praha`): `prague-lod2` (128 SM5 CityGML 2.0 building sheets with photogrammetric
+`lod3MultiSurface` pitched roofs) and `prague-dtm` (132 SM5 single-GML ZIP bare-earth LiDAR
+`TINRelief` sheets). Both use S-JTSK / Krovak East North (`EPSG:5514`) and preserve statutory
+Czech Baltic 1957 (`Bpv`, `EPSG:8357`) heights unchanged. Credit is `data base © IPR Praha`
+under [CC BY 4.0](https://geoportalpraha.cz/en/data-and-services/open-data).
+
+Because ArcGIS sheet downloads return HTTP 302 redirects on `GET` and omit `Range` from
+`OPTIONS` CORS preflight headers, both catalog descriptors are marked `degraded` and require
+`prague-download-transport`. Direct browser planning excludes them until a same-origin
+download transport is configured.
+
 #### Building heights
 
 **3D massing** applies to the worldwide footprints and New York City buildings:

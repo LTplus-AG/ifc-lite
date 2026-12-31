@@ -443,8 +443,15 @@ test('vercel.json overrides 1-year immutable /assets/ Cache-Control for the unha
   const hashedAssetHeaders = headersFor('/assets/app-1234abcd.js');
   assert.equal(hashedAssetHeaders['cache-control'], 'public, max-age=31536000, immutable');
 
+  const rewriteFor = (pathname) => {
+    for (const rule of config.rewrites ?? []) {
+      const re = new RegExp(`^${rule.source}$`);
+      if (re.test(pathname)) return rule.destination;
+    }
+    return null;
+  };
+
   // Dotted asset paths must not match the SPA catch-all rewrite to /index.html.
-  const spaCatchAll = (config.rewrites ?? []).at(-1);
-  assert.equal(spaCatchAll.destination, '/index.html');
-  assert.equal(new RegExp(`^${spaCatchAll.source}$`).test('/assets/google-maps-logo-outlined.svg'), false);
+  assert.equal(rewriteFor('/assets/google-maps-logo-outlined.svg'), null);
+  assert.equal(rewriteFor('/viewer/some-route'), '/index.html');
 });

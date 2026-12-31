@@ -10,9 +10,14 @@
  */
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { meshPlanBox, planFineDrape, remapUvs, runoffHazardLayer, settleImages, swissimageLayer, wmsMapRequest, withRequestTimeout } from './site-context-imagery';
-import { anyVisiblePixel } from './site-context-layer-compose';
+import { afterEach, before, test } from 'node:test';
+import de from '@/i18n/locales/de';
+import { registerLocale, setLocale } from '@/i18n/registry';
+import { drapeSiteContextTerrain, meshPlanBox, planFineDrape, remapUvs, runoffHazardLayer, settleImages, swissimageLayer, wmsMapRequest, withRequestTimeout } from './site-context-imagery';
+import { anyVisiblePixel, assertHazardShowsSomething, composeLayers } from './site-context-layer-compose';
+
+before(() => { registerLocale('de', de); });
+afterEach(() => { setLocale('en'); });
 
 // A 600 m site split into 4 × 4 chunks of 150 m, as the core does at 300 m radius.
 const SITE = [2_680_528, 1_251_142, 2_681_128, 1_251_742] as const;
@@ -89,4 +94,39 @@ test('an overland flow map transparent everywhere is told apart from one that sh
   const one = transparent.slice();
   one[4 * 9 + 3] = 1; // a single antialiased edge pixel still counts
   assert.equal(anyVisiblePixel(one), true);
+});
+
+test('site-context aerial imagery and layer-compose refusals follow the active language (#14522)', async () => {
+  setLocale('de');
+  await assert.rejects(
+    drapeSiteContextTerrain('missing-terrain', { imagery: true }),
+    /Kartenebenen lassen sich nur auf ein geladenes Umgebungsgelände legen\./,
+  );
+  assert.throws(
+    () => composeLayers(1, 1, [0.5, 0.5, 0.5], null, null),
+    /Es ist keine Kartenebene zum Auflegen eingetroffen\./,
+  );
+  const originalCanvas = globalThis.OffscreenCanvas;
+  try {
+    globalThis.OffscreenCanvas = class {
+      getContext() {
+        return { drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(16) }) };
+      }
+    } as unknown as typeof OffscreenCanvas;
+    assert.throws(
+      () => assertHazardShowsSomething([{ width: 2, height: 2 } as ImageBitmap]),
+      /Gefährdungskarte Oberflächenabfluss kam für das gesamte Gebiet leer zurück/,
+    );
+    globalThis.OffscreenCanvas = class { getContext() { return null; } } as unknown as typeof OffscreenCanvas;
+    assert.throws(
+      () => assertHazardShowsSomething([{ width: 2, height: 2 } as ImageBitmap]),
+      /Dieser Browser kann die Gefährdungskarte Oberflächenabfluss nicht lesen/,
+    );
+    assert.throws(
+      () => composeLayers(2, 2, [0.5, 0.5, 0.5], {} as ImageBitmap, {} as ImageBitmap),
+      /Dieser Browser kann die Bildtextur nicht zusammensetzen/,
+    );
+  } finally {
+    globalThis.OffscreenCanvas = originalCanvas;
+  }
 });

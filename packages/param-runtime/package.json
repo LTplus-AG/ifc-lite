@@ -24,7 +24,7 @@
   "scripts": {
     "build": "pnpm exec tsc && node ../../scripts/rewrite-worker-urls.mjs dist && node ../../scripts/verify-dist-worker-urls.mjs dist",
     "typecheck": "node ../../scripts/typecheck-tests.mjs",
-    "test": "tsx --test src/*.test.ts"
+    "test": "node ../../scripts/run-node-test.mjs tsx --test src/*.test.ts"
   },
   "dependencies": {
     "@ifc-lite/ifcx": "workspace:^",

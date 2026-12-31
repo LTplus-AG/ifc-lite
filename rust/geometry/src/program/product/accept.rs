@@ -160,6 +160,7 @@ impl<'a> ProductControl<'a> {
                 Some(_) => ProductOutput::Styled(StyledParts::new()),
             }));
         }
+        self.direct_coordinates = super::precise::direct_coordinates(&plan, router);
         self.plan = Some(plan.into_admitted());
         self.advance()
     }

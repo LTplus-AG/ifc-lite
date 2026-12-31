@@ -136,7 +136,7 @@ pub(crate) fn recover_subsegment(mesh: &mut Mesh2d, it: &Interner, a: Vid, b: Vi
         return true;
     }
     // boundary loop of the channel (directed edges whose reverse isn't internal)
-    let channel_set: BTreeSet<usize> = channel.iter().copied().collect();
+    let channel_set = distinct(channel.iter().copied());
     let mut edges: BTreeSet<(Vid, Vid)> = BTreeSet::new();
     for &ti in &channel {
         for e in tri_edges(mesh.tris[ti]) {
@@ -176,14 +176,10 @@ pub(crate) fn recover_subsegment(mesh: &mut Mesh2d, it: &Interner, a: Vid, b: Vi
     // sub-triangles that overlap the cutter footprint (the 552611 4x over-cut).
     // Re-insert them after the rebuild; the enforcement fixed-point loop in
     // [`triangulate`] then re-forces any constraint edge the rebuild broke.
-    let loop_set: BTreeSet<Vid> = loop_v.iter().copied().collect();
-    let mut lost: Vec<Vid> = channel
-        .iter()
-        .flat_map(|&ti| mesh.tris[ti])
-        .filter(|v| !loop_set.contains(v))
-        .collect::<BTreeSet<Vid>>()
-        .into_iter()
-        .collect();
+    let loop_set = distinct(loop_v.iter().copied());
+    let mut lost = distinct(
+        channel.iter().flat_map(|&ti| mesh.tris[ti]).filter(|v| loop_set.binary_search(v).is_err()),
+    );
     sort_vids(it, &mut lost); // deterministic re-insert order
     let ia = loop_v.iter().position(|&x| x == a);
     let ib = loop_v.iter().position(|&x| x == b);
@@ -229,7 +225,7 @@ pub(crate) fn recover_subsegment(mesh: &mut Mesh2d, it: &Interner, a: Vid, b: Vi
             let inner = if ia.is_none() { a } else { b };
             let oriented = orient_ring(it, loop_v.clone(), axis, w0);
             let n = oriented.len();
-            let star = !loop_set.contains(&inner)
+            let star = loop_set.binary_search(&inner).is_err()
                 && (0..n).all(|k| {
                     orient2d_v(it, inner, oriented[k], oriented[(k + 1) % n], axis) == w0
                 });
@@ -372,16 +368,24 @@ pub(crate) fn recover_via_traversal(mesh: &mut Mesh2d, it: &Interner, a: Vid, b:
     if !pocket_rebuild_valid(&new_tris) {
         return;
     }
-    drop_tris(mesh, &crossed.into_iter().collect());
+    drop_tris(mesh, &distinct(crossed.into_iter()));
     mesh.tris.extend(new_tris);
 }
 
-/// Remove the triangles at the `dead` slots (a replaced channel), keeping order.
-fn drop_tris(mesh: &mut Mesh2d, dead: &BTreeSet<usize>) {
+/// The distinct `items`, ascending.
+pub(crate) fn distinct<T: Ord>(items: impl Iterator<Item = T>) -> Vec<T> {
+    let mut items: Vec<T> = items.collect();
+    items.sort_unstable();
+    items.dedup();
+    items
+}
+
+/// Remove the triangles at the ascending `dead` slots (a replaced channel), keeping order.
+fn drop_tris(mesh: &mut Mesh2d, dead: &[usize]) {
     let mut slot = 0usize;
     mesh.tris.retain(|_| {
         slot += 1;
-        !dead.contains(&(slot - 1))
+        dead.binary_search(&(slot - 1)).is_err()
     });
 }
 

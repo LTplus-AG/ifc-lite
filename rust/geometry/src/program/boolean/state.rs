@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned control frames. A suspended operand owns its host and remaining spine.
+use super::bound::Bound;
+use super::lost::Operand;
 use crate::processors::boolean::solid_execution::SolidBooleanPlan;
 use crate::processors::boolean::{BoundedPrismPlan, HalfSpacePlan};
 use crate::processors::BooleanClippingProcessor;
@@ -31,10 +33,16 @@ impl Walk {
         Self { current, depth, mark, doubts, spine: Vec::new(), seen: FxHashSet::default(), skip_batch_steps: 0 }
     }
 
-    /// Start applying the spine to `(mesh, empty_explained)`. `batched` is true
-    /// when the mesh already carries a successfully batched cutter group, so a
-    /// lone leftover node is not the true single-cutter shape (#3923).
-    pub fn steps(self, (mesh, empty_explained): Value, batched: bool) -> Steps {
+    /// Start applying the spine to `base`. `batched` is true when it already
+    /// carries a successfully batched cutter group, so a lone leftover node is
+    /// not the true single-cutter shape (#3923).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub fn steps(self, base: Operand, batched: bool) -> Steps {
+        let everything = matches!(base, Operand::Everything);
+        let ((mesh, empty_explained), bound, exact) = match base {
+            Operand::Solid(value, bound, exact) => (value, bound, exact),
+            Operand::Everything => ((Mesh::new(), true), Bound::ANYWHERE, 0),
+        };
         Steps {
             solo_step: self.spine.len() == 1 && !batched,
             stepped: batched,
@@ -44,6 +52,9 @@ impl Walk {
             doubts: self.doubts,
             mesh,
             empty_explained,
+            everything,
+            bound,
+            exact,
             retained: None,
         }
     }
@@ -53,14 +64,23 @@ impl Walk {
 pub(super) struct Steps {
     pub nodes: Vec<DecodedEntity>,
     pub depth: u32,
-    /// The failure log and the doubts before the spine.
+    /// The failure log before the spine, which a loss that takes `mesh` with
+    /// it rewinds to (#14734).
     pub mark: usize,
+    /// The doubts before the spine (#14799).
     pub doubts: usize,
     pub solo_step: bool,
     /// `mesh` came out of a step.
     pub stepped: bool,
     pub mesh: Mesh,
     pub empty_explained: bool,
+    /// The spine so far is everything; `mesh` is empty and stands for nothing.
+    pub everything: bool,
+    /// What bounds the solid the file describes by the spine so far.
+    pub bound: Bound,
+    /// Per-axis bitmask (`1 << k`): set when `mesh` came straight from a leaf
+    /// whose coordinates narrowed from `f64` to `f32` without rounding.
+    pub exact: u8,
     pub retained: Option<Box<crate::program::retained::LogicalRetainedValue>>,
 }
 
@@ -77,6 +97,7 @@ impl Steps {
         self.empty_explained = mesh.is_empty() && (self.empty_explained || explained);
         self.mesh = mesh;
         self.stepped = true;
+        self.exact = 0;
     }
 }
 
@@ -98,6 +119,8 @@ pub(super) struct Batch {
     /// The failure-log mark every deferral rewinds to.
     pub mark: usize,
     pub base: Mesh,
+    /// What bounds the base, and so what its cutters leave.
+    pub bound: Bound,
     pub prisms: Vec<Mesh>,
     /// The unit scale read by the latest cutter admission.
     pub length_unit_scale: f64,
@@ -122,10 +145,11 @@ pub(super) enum Frame {
     /// The base of a batched polygonal chain is meshed.
     AfterBatch { walk: Walk, cutters: Vec<DecodedEntity>, mark: usize },
     Steps(Steps),
-    /// A solid second operand is meshed: read the late unit scale.
-    AfterStep { steps: Steps, operator: BoolOp, host: Mesh },
+    /// A solid second operand is meshed: read the late unit scale. `mark`:
+    /// the failure log before that operand (#14734).
+    AfterStep { steps: Steps, operator: BoolOp, host: Mesh, mark: usize },
     /// The solid/solid boolean over the meshed host and operand.
-    Solid { steps: Steps, plan: SolidBooleanPlan, host: Mesh, second: Value },
+    Solid { steps: Steps, plan: SolidBooleanPlan, host: Mesh, second: Value, exact: u8 },
     /// A DIFFERENCE by a plane half-space: the clip.
     HalfSpace { cut: Cut, plan: HalfSpacePlan },
     /// A polygonal-bounded cutter: does the host reach the removed side?

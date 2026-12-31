@@ -222,7 +222,7 @@ fn extract_symbolic_data_into_frame_bytes(
     // Re-based by the frame the caller's meshes are in, or - when it has none
     // - by the browser mesh frame this can resolve for itself (#4706).
     let frame =
-        frame.unwrap_or_else(|| crate::MeshFrame::for_overlay(&router, content, &mut decoder));
+        frame.unwrap_or_else(|| crate::MeshFrame::for_overlay_in_units(&unit_plan, &router, content, &mut decoder));
     let rebase = RenderFrameRebase::from_frame(frame);
 
     // Pre-pass: build a reverse index from "styled representation-item id"

@@ -1225,7 +1225,9 @@ ifc-lite resolves each element's length and plane-angle units from its owning
 `IfcProject` across the native engine, browser WASM pre-pass/batching, symbolic
 2D output, grid/alignment overlays, quantities, lists, and measurements. Normal
 parsed loads (including cached files and server loads) draw every project at its
-own scale and do not show a mixed-unit warning.
+own scale and do not show a mixed-unit warning. The viewer picks one local origin
+for the whole file and reads each project's coordinates in that project's own
+units.
 
 Read-only streaming of huge files still scouts a single scale from the start or
 end of the file, so the viewer compares all projects when opening a streamed file

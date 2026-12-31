@@ -11,6 +11,7 @@
 //! through [`MeshFrame::select`], and the wire tag is spelled only by the
 //! `serde` attribute on [`MeshCoordinateSpace`].
 
+use crate::project_units::ProjectUnitPlan;
 use ifc_lite_core::{EntityDecoder, RtcVerdict};
 use ifc_lite_geometry::GeometryRouter;
 use serde::{Deserialize, Serialize};
@@ -220,12 +221,20 @@ impl MeshFrame {
     /// disagree on every translated `IfcSite`. Such a caller passes the frame
     /// its meshes were baked in (`ProcessingResult::frame`, #4706).
     ///
-    /// Also NOT guaranteed to match the STREAMING browser pre-pass, which
-    /// samples only the indexed head when it emits mid-scan. A model whose
-    /// head does not represent its tail can therefore differ; closing that
-    /// requires handing the emitted frame to the overlay APIs (#4611).
+    /// Nor does it always match the STREAMING browser pre-pass, which for one
+    /// project may emit after sampling only the indexed head (#4611).
     pub fn for_overlay(router: &GeometryRouter, content: &[u8], decoder: &mut EntityDecoder) -> Self {
-        Self::select(None, router.detect_rtc_offset_for_file(content, decoder))
+        let first = crate::prepass::resolve_unit_scales(content, None, decoder);
+        let units = ProjectUnitPlan::from_decoder(content, &first, decoder);
+        Self::for_overlay_in_units(&units, router, content, decoder)
+    }
+
+    /// [`Self::for_overlay`] for a caller that has the unit plan. `router` and
+    /// `decoder` hold the first project's units (#14634).
+    pub fn for_overlay_in_units(
+        units: &ProjectUnitPlan, router: &GeometryRouter, content: &[u8], decoder: &mut EntityDecoder,
+    ) -> Self {
+        Self::select(None, crate::unit_routers::detect_rtc_offset_for_file(units, router, content, decoder))
     }
 
     /// The translation the router subtracts from every world vertex before

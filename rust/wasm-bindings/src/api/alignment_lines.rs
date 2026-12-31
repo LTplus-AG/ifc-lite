@@ -103,7 +103,7 @@ fn extract_lines(content: &str, frame: Option<MeshFrame>) -> Vec<f32> {
     // RTC offset (metres): exact when supplied by the browser mesh pre-pass;
     // otherwise the standalone whole-source choice (#4665, #4799).
     let rtc = frame
-        .unwrap_or_else(|| MeshFrame::for_overlay(&router, content.as_bytes(), &mut decoder))
+        .unwrap_or_else(|| MeshFrame::for_overlay_in_units(&unit_plan, &router, content.as_bytes(), &mut decoder))
         .rtc_offset();
 
     // Pass 1 keeps only the alignment spans to size each one's share; pass 2

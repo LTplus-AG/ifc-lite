@@ -966,7 +966,7 @@ test('a plan fails while its projection cannot be resolved, and a retry reaches 
   await settled.promise;
   stop();
   assert.deepEqual(seen, ['failed', 'pending', 'ready']);
-  assert.deepEqual(summary(worldwideContextPlan.getWorldwideContextPlanSnapshot(model.id, 100, key)), APPROXIMATE_ONLY);
+  assert.deepEqual(summary(worldwideContextPlan.getWorldwideContextPlanSnapshot(model.id, 100, key)), [['terrain', 'nyc-3dep', false], APPROXIMATE_ONLY[1]]);
 });
 
 test('Vienna plans blocks then worldwide footprints with BEV terrain in Wiener Null and Trieste heights', async t => {

@@ -4,7 +4,7 @@
 
 import { BudgetedFetcher } from '@ifc-lite/tiles3d';
 import { nycTerrainWindow, USGS_IMAGE_SERVER } from '@/lib/site-context/nyc-terrain';
-import { SITE_CONTEXT_RADII } from '@/store/slices/siteContextSlice';
+import { SITE_CONTEXT_RADII } from '@/lib/site-context/site-context-radii';
 import { nycCovers } from '@/lib/site-context/nyc-coverage';
 import { geographicBox, projectedBox, requestCell, type RequestBox } from '@/lib/site-context/request-boxes';
 import type { NativeGrid } from './nativeTerrainContextDecode';

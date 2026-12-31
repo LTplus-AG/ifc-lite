@@ -147,7 +147,8 @@ test('worldwide footprints that stand in for the city say so in the language of 
           terms_url: 'https://docs.overturemaps.org/attribution/',
         },
         features: [{
-          id: 'overture-1', object_type: 'Building', parents: [], children: [], attributes: {}, origin: [bounds[0], bounds[1], 0],
+          id: 'overture-1', object_type: 'Building', parents: [], children: [], origin: [bounds[0], bounds[1], 0],
+          attributes: { source_wkb_hex: '00', source_height: null, source_min_height: null },
           mesh: {
             positions: outline, normals: [0, 0, 1, 0, 0, 1, 0, 0, 1], indices: [0, 1, 2],
             parts: [{ name: 'GroundSurface', first_index: 0, index_count: 3, geometry_index: 0, surface_index: 0, boundary_path: [0], lod: '0', semantic: null }],

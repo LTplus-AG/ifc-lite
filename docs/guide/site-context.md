@@ -286,6 +286,21 @@ the map is not legally binding. The section is hidden with the
 `privacy.third-party` feature off, like Site context, because both fetch from
 geo.admin.ch.
 
+## 3D World
+
+**3D World** in **Site → Layers** or **Site → Base map** shows the model on a globe, anywhere in the world and
+without an account:
+
+- terrain from Mapterhorn, finer where a country publishes an open elevation model
+- satellite images from afar. Close up, sharp aerial images where they are published
+  (Switzerland today), and a street map everywhere else
+- buildings from Overture Maps within about 500 m of the model. Many have an estimated
+  height. Farther away the street map shows building outlines only
+
+The first view of a place loads about 15 to 25 MB, most of it for the buildings. Moving
+around adds little. With [your own Cesium ion token](exporting.md#keep-a-token-for-the-3d-world)
+the 3D World uses that account's sources instead and also offers photorealistic tiles.
+
 ## Attribution is required
 
 Every layer carries the attribution its data owners require, in the JSON
@@ -577,6 +592,22 @@ not certify neighborhood coverage.
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
 has the frames and limits of these readers. The catalogue also lists Vienna's LoD2.1 roof
 model and 1 m DGM, which remain degraded until a CORS relay is configured.
+
+For hosts that stream a globe tile by tile, `readTerrainTile` reads one 512×512
+Web Mercator Terrarium tile from Mapterhorn (worldwide to `TERRAIN_GLOBAL_ZOOM`, finer up
+to `TERRAIN_MAX_ZOOM` where open national lidar exists; `null` for 404/open sea) and
+`readStreetMapTile` reads one zoom-`STREETSCAPE_ZOOM` (14) OpenFreeMap vector tile as
+normalized shapes to draw:
+
+```ts
+import { MAPTERHORN_CREDIT, OSM_STREETSCAPE_CREDITS, readStreetMapTile, readTerrainTile, STREETSCAPE_ZOOM, TERRAIN_GLOBAL_ZOOM, type DecodeTile } from '@ifc-lite/site-context';
+
+async function loadGlobeTiles(decodeTile: DecodeTile) {
+  const terrain = await readTerrainTile(TERRAIN_GLOBAL_ZOOM, 2145, 1434, { decodeTile });
+  const streets = await readStreetMapTile(8580, 5736);
+  console.log(terrain?.heightAt(256, 256) ?? 0, streets.length, STREETSCAPE_ZOOM, MAPTERHORN_CREDIT.text, OSM_STREETSCAPE_CREDITS.length);
+}
+```
 
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the

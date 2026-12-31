@@ -6,6 +6,9 @@
 
 use super::{mesh_position_weld::weld_impl, tjunction, Mesh};
 
+#[path = "cleanup_void_host.rs"]
+mod void_host;
+
 /// Longest over shortest edge, above which a triangle is a collapse leftover.
 const MAX_ASPECT: f64 = 1.0e5;
 
@@ -83,6 +86,7 @@ impl Mesh {
     /// needle whose every edge is shared with a neighbour; dropping that one
     /// opens the mesh. The per-element funnel therefore calls
     /// [`Self::drop_degenerate_triangles_unless_closed`] (#8156).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_degenerate_triangles(&mut self) {
         if self.indices.len() < 3 {
             return;
@@ -123,6 +127,7 @@ impl Mesh {
     /// zero-area triangles, so a mesh carrying the collapse this backstop is for
     /// is not exempt. The same exemption guards the void-output hygiene
     /// (`clean_void_output`, #7292).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_degenerate_triangles_unless_closed(&mut self) {
         self.drop_duplicate_restored_needles();
         // An incomplete trailing triangle is discarded as before (#3988).
@@ -144,6 +149,7 @@ impl Mesh {
         self.is_collapsed_or_longer_than(t, MAX_ASPECT)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn is_collapsed_or_longer_than(&self, [ia, ib, ic]: [u32; 3], max_aspect: f64) -> bool {
         let vertex_count = self.positions.len() / 3;
         // Guard before indexing positions; invalid triangles are dropped.
@@ -177,6 +183,7 @@ impl Mesh {
         self.is_collapsed_or_longer_than(t, 0.5 * MAX_ASPECT) || self.is_below_the_grid(t)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn is_below_the_grid(&self, t: [u32; 3]) -> bool {
         let [a, b, c] = t.map(|i| tjunction::pos_of(self, i));
         tjunction::height(a, b, c).is_none_or(|h| h < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
@@ -198,6 +205,7 @@ impl Mesh {
     ///
     /// `position_eps` is the bucket size in metres (1 µm is a safe
     /// default for IFC).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn welded_by_position(&self, position_eps: f32) -> Mesh {
         weld_impl(self, position_eps)
     }
@@ -217,6 +225,7 @@ impl Mesh {
     /// dropping it leaves a T-junction (#5313). Use
     /// [`clean_degenerate_watertight`](Self::clean_degenerate_watertight) where
     /// the surface must stay closed.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_thin_triangles(&mut self, h_eps: f64) {
         self.drop_thin_triangles_inner(h_eps, tjunction::Repair::None);
     }
@@ -255,6 +264,7 @@ impl Mesh {
     /// erodes slightly; the `longest <= 0` guard still catches full collapse at
     /// extreme scale. NaN/Inf triangles are kept (the comparison is false),
     /// i.e. non-finite geometry is left for upstream to handle, never dropped.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clean_degenerate(&mut self) {
         // The kernel's canonical reconcile grid (power-of-two for
         // bit-determinism). Sub-grid triangles are below kernel resolution.
@@ -263,6 +273,7 @@ impl Mesh {
 
     /// Cheap probe for the canonical cleanup, so void outputs without slivers
     /// avoid topology hashing and rollback snapshots.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn needs_degenerate_cleanup(&self) -> bool {
         if !self.indices.len().is_multiple_of(3) { return true; }
         let count = self.positions.len() / 3;
@@ -275,6 +286,7 @@ impl Mesh {
 
     /// Whether [`clean_degenerate`](Self::clean_degenerate) would leave a triangle:
     /// a mesh of slivers has triangles, but no surface.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn has_surface(&self) -> bool {
         let count = self.positions.len() / 3;
         self.indices.chunks_exact(3).any(|t| {
@@ -291,13 +303,15 @@ impl Mesh {
     /// kept triangle still uses that apex and the split is representable
     /// (#5313). A sliver whose place no split can close stays, so an edge two
     /// triangles met at is never left with one: a fine round or a face
-    /// thinner than the grid is real there. Void outputs additionally check exact closure before adopting
+    /// thinner than the grid is real there. A small part made of slivers alone
+    /// stays as well (#14344). Void outputs additionally check exact closure before adopting
     /// cleanup (#7292). May append vertices (an apex copy carrying the
     /// split face's normal), so it is only for meshes with no parallel
     /// per-vertex array outside `Mesh` (the textured channel's UVs rule it out
     /// there). The router's source-hygiene chokepoints and untextured void-cut
     /// outputs use it (#7292); consumers with parallel buffers retain index-only
     /// cleanup and judge the result through their own closure gates.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clean_degenerate_watertight(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Watertight);
     }
@@ -306,7 +320,19 @@ impl Mesh {
     /// every sliver goes. The steps of a cut use it: they judge a candidate by
     /// the hole its cleanup leaves and then take another way. A sliver that
     /// stays would hide that hole from them (#14343).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn clean_degenerate_by_splits(&mut self) {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::Split);
+    }
+
+    /// Void hosts and final void output may need deeper splits (#14763).
+    /// Restore any slivers still needed for closure, as for ordinary output.
+    pub(crate) fn clean_degenerate_watertight_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::WatertightDeep);
+    }
+
+    /// Keep gaps visible to the cut checks (#14343), even on nested fans.
+    pub(crate) fn clean_degenerate_by_splits_deep(&mut self) {
+        self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, tjunction::Repair::SplitDeep);
     }
 }

@@ -74,7 +74,7 @@ impl GradientProfile {
         if segments.is_empty() {
             return None;
         }
-        segments.sort_by(|a, b| a.start.total_cmp(&b.start));
+        crate::stable_sort_by(&mut segments, |a, b| a.start.total_cmp(&b.start));
         if segments.last().is_some_and(|s| s.shape == Shape::Parabolic && s.length.abs() > 1e-9) {
             return None; // No end grade from which to determine its curvature.
         }

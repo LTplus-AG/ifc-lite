@@ -54,6 +54,10 @@ impl Original {
         });
         Self { before, balance }
     }
+
+    pub(super) fn uses(&self) -> &[u32] {
+        self.before.uses()
+    }
 }
 
 /// Compare the edges of the mesh, before, and of the triangles `after` the
@@ -96,19 +100,7 @@ pub(super) fn opened_edges(
     {
         return Opened { patch_needed: Vec::new(), needed: Vec::new() };
     }
-    // Join the slivers at each edge; the lowest index stands for the patch.
-    let mut patch: Vec<usize> = (0..slivers.len()).collect();
-    let mut owner = vec![NONE; table.ends.len()];
-    for (k, &sliver) in slivers.iter().enumerate() {
-        for edge in table.sides[sliver as usize] {
-            let owner = &mut owner[edge as usize];
-            if *owner == NONE {
-                *owner = k as u32;
-            }
-            let (a, b) = (first_of(&mut patch, *owner as usize), first_of(&mut patch, k));
-            patch[a.max(b)] = a.min(b);
-        }
-    }
+    let (mut patch, owner) = sliver_patches(table, slivers);
     let mut directed = balance.as_mut().map(|b| b.compare(table, after, slivers, &mut patch));
     // By corner, the sliver edges across from it. Few edges ask for them.
     let mut opposite: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
@@ -250,9 +242,27 @@ fn corner_across(table: &Table, sides: [u32; 3], e: usize) -> u32 {
     if ends.contains(&a) { b } else { a }
 }
 
+/// Join the slivers at each edge; the lowest index stands for the patch.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn sliver_patches(table: &Table, slivers: &[u32]) -> (Vec<usize>, Vec<u32>) {
+    let mut patch: Vec<usize> = (0..slivers.len()).collect();
+    let mut owner = vec![NONE; table.ends.len()];
+    for (k, &sliver) in slivers.iter().enumerate() {
+        for edge in table.sides[sliver as usize] {
+            let owner = &mut owner[edge as usize];
+            if *owner == NONE {
+                *owner = k as u32;
+            }
+            let (a, b) = (first_of(&mut patch, *owner as usize), first_of(&mut patch, k));
+            patch[a.max(b)] = a.min(b);
+        }
+    }
+    (patch, owner)
+}
+
 /// The lowest index of the patch `k` is in, with a shorter way there next time.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn first_of(patch: &mut [usize], mut k: usize) -> usize {
+pub(super) fn first_of(patch: &mut [usize], mut k: usize) -> usize {
     while patch[k] != k {
         patch[k] = patch[patch[k]];
         k = patch[k];

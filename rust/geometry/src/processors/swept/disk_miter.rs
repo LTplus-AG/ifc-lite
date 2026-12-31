@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 
 use crate::profiles::indexed_3d::ArcTangents;
 
+#[path = "disk_gaps.rs"]
+mod gaps;
 #[path = "disk_layout.rs"]
 mod layout;
 #[path = "disk_taper.rs"]
@@ -35,6 +37,7 @@ enum Join {
     Retraced,
 }
 
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn classify(p: Point3<f64>, q: Point3<f64>, r: Point3<f64>, radius: f64) -> Join {
     let incoming = q - p;
     let outgoing = r - q;
@@ -72,6 +75,7 @@ struct Leg {
 }
 
 impl Leg {
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn new(start: Station, end: Station) -> Self {
         let chord = end.point - start.point;
         let length = chord.norm();
@@ -84,11 +88,33 @@ impl Leg {
 
 fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -> (VecDeque<Station>, bool) {
     let closed = (input[0] - input[input.len() - 1]).norm() < TUBE_DEDUPE_EPS;
-    let stations = input.iter().enumerate().map(|(i, &point)| Station {
-        point: if closed && i + 1 == input.len() { input[0] } else { point },
-        arcs: arcs.get(i).copied().unwrap_or_default(),
-    });
-    (skip_stations(stations, closed, radius), closed)
+    let tol = TUBE_DEDUPE_EPS.max(gaps::MAX_GAP * radius);
+    let mut has_gap = false;
+    let mut prev_raw: Option<Point3<f64>> = None;
+    let mut simplified = VecDeque::with_capacity(input.len());
+    for (i, &raw) in input.iter().enumerate() {
+        if let Some(prev) = prev_raw {
+            let d = (raw - prev).norm();
+            has_gap |= d >= TUBE_DEDUPE_EPS && d < tol;
+        }
+        prev_raw = Some(raw);
+        simplified.push_back(Station {
+            point: if closed && i + 1 == input.len() { input[0] } else { raw },
+            arcs: arcs.get(i).copied().unwrap_or_default(),
+        });
+    }
+    skip_stations_in_place(&mut simplified, closed, radius, !has_gap);
+    if has_gap && simplified.len() > 2 {
+        if simplified.len() > 2 + usize::from(closed) {
+            gaps::close_gaps(&mut simplified, closed, radius, tol);
+        }
+        if closed {
+            let first = simplified[0];
+            simplified.push_back(first);
+        }
+        skip_stations_in_place(&mut simplified, closed, radius, true);
+    }
+    (simplified, closed)
 }
 
 /// Drop collinear stations and near-reversal corners whose capped miter
@@ -96,33 +122,40 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
 /// near-reversal corner at an arc end is skipped like any other: limiting
 /// it instead narrows its ring until the section of the short leg and of
 /// the arc chord collapses. The leg that replaces a skipped station is a
-/// straight chord. A closed `input` repeats its first station at the end.
-fn skip_stations(input: impl Iterator<Item = Station>, closed: bool, radius: f64) -> VecDeque<Station> {
-    let mut stations: VecDeque<Station> = VecDeque::with_capacity(input.size_hint().0);
+/// straight chord. A closed `stations` repeats its first station at the end.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn skip_stations_in_place(stations: &mut VecDeque<Station>, closed: bool, radius: f64, drop_short_reversals: bool) {
     let mut limited = 0;
     let mut omit_station = |a: Station, b: Station, c: Station| {
         let join = classify(a.point, b.point, c.point, radius);
         if join != Join::ShortReversal && (b.arcs.incoming.is_some() || b.arcs.outgoing.is_some()) {
             return false;
         }
+        if join == Join::ShortReversal && !drop_short_reversals {
+            return false;
+        }
         limited += usize::from(join == Join::ShortReversal);
         matches!(join, Join::Forward | Join::ShortReversal)
     };
-    for mut next in input {
-        if stations.back().is_some_and(|q| (next.point - q.point).norm() < TUBE_DEDUPE_EPS) {
+    let raw = stations.make_contiguous();
+    let mut w = 0usize;
+    for r in 0..raw.len() {
+        let mut next = raw[r];
+        if w > 0 && (next.point - raw[w - 1].point).norm() < TUBE_DEDUPE_EPS {
             continue;
         }
-        while stations.len() > 1 {
-            let n = stations.len();
-            if !omit_station(stations[n - 2], stations[n - 1], next) {
+        while w > 1 {
+            if !omit_station(raw[w - 2], raw[w - 1], next) {
                 break;
             }
-            stations.pop_back();
-            stations[n - 2].arcs.outgoing = None;
+            w -= 1;
+            raw[w - 1].arcs.outgoing = None;
             next.arcs.incoming = None;
         }
-        stations.push_back(next);
+        raw[w] = next;
+        w += 1;
     }
+    stations.truncate(w);
     if closed {
         // Compare the duplicate endpoint with the first station, then check
         // both remaining joins next to the seam.
@@ -152,7 +185,6 @@ fn skip_stations(input: impl Iterator<Item = Station>, closed: bool, radius: f64
             eprintln!("swept disk: skipped {limited} near-reversal vertex/vertices whose capped miters could not fit");
         });
     }
-    stations
 }
 
 #[derive(Clone, Copy, Default)]
@@ -167,6 +199,7 @@ struct Joint {
 }
 
 impl Joint {
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn new(a: Vector3<f64>, b: Vector3<f64>, radius: f64) -> Self {
         let Some(binormal) = a.cross(&b).try_normalize(DIRECTION_MIN_LEN) else {
             return Self::default();
@@ -245,6 +278,7 @@ impl MiterSections {
     /// wall strips fold about their leg, is swept again with its arc
     /// tangents dropped, so every near-reversal station is skipped and every
     /// sample is mitred like a polyline corner.
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn sweep(points: &[Station], radius: f64, closed: bool, segments: usize) -> Self {
         let circle = super::mesh::unit_circle(segments);
         let run = Self::sweep_stations(points, radius, closed, &circle);
@@ -255,15 +289,18 @@ impl MiterSections {
         diag_warn!({ stations = points.len(), "swept disk: run folds, sweeping it without arc tangents" } else {
             eprintln!("swept disk: a run of {} stations folds, sweeping it without arc tangents", points.len());
         });
-        let plain = points.iter().chain(closed.then(|| &points[0]));
-        let plain = plain.map(|s| Station { point: s.point, arcs: ArcTangents::default() });
-        let mut stations = skip_stations(plain, closed, radius);
+        let mut stations = VecDeque::with_capacity(points.len() + usize::from(closed));
+        for s in points.iter().chain(closed.then(|| &points[0])) {
+            stations.push_back(Station { point: s.point, arcs: ArcTangents::default() });
+        }
+        skip_stations_in_place(&mut stations, closed, radius, true);
         if stations.len() < 2 + usize::from(closed) {
             return run;
         }
         Self::sweep_stations(stations.make_contiguous(), radius, closed, &circle)
     }
 
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn sweep_stations(points: &[Station], radius: f64, closed: bool, circle: &[(f64, f64)]) -> Self {
         let layout = layout::Layout::new(points, radius, closed);
         let mut sections = Self {
@@ -284,6 +321,7 @@ impl MiterSections {
     /// every slice of every strip winds positively about the strip's axis,
     /// and every wall triangle faces away from that axis. The bore scales
     /// the same rings about the same points, so all three hold for it too.
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn is_sound(&self, radius: f64, circle: &[(f64, f64)]) -> bool {
         let n = self.points.len();
         (0..n - usize::from(!self.closed)).all(|k| {
@@ -329,6 +367,7 @@ fn transport_arc(start: Vector3<f64>, end: Vector3<f64>, frame: RingAxes) -> Rin
     corner_axes(start, end, frame, 1.0).1
 }
 
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn corner_axes(
     incoming: Vector3<f64>,
     outgoing: Vector3<f64>,

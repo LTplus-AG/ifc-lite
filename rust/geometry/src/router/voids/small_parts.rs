@@ -21,7 +21,7 @@ use super::aligned_bodies::shell;
 use super::geom::mesh_point;
 use super::{CutterKind, SourceHygiene, VoidContext};
 use crate::kernel::mesh_bridge::SNAP_GRID;
-use crate::math::v3;
+use crate::math::{tol, v3};
 use crate::union_find::UnionFind;
 use crate::{Mesh, Point3};
 use rustc_hash::FxHashMap;
@@ -35,12 +35,12 @@ const MERGEABLE_EDGE: f64 = 1.75e-4;
 const ERASED_AREA: f64 = 1.0e-3;
 /// Squared gap (1 nm) below which opposing opened edges are a zero-width
 /// curve-junction duplicate rather than an authored thin face (e.g. 10 µm).
-const COINCIDENT_SEAM_EPS_SQ: f64 = 1.0e-18;
+const COINCIDENT_SEAM_EPS_SQ: f64 = tol::SEAM_EPS * tol::SEAM_EPS;
 
 /// Object-frame source cleanup for a host with openings: ordinary components
-/// get [`SourceHygiene::BooleanOperand`]; components that would lose area or
-/// closure get [`SourceHygiene::Watertight`] here so unreached parts match an
-/// unvoided host without post-placement cleanup.
+/// get [`Mesh::clean_degenerate_void_host`] (#14763); small parts that would
+/// lose area or closure get [`SourceHygiene::Watertight`] here so unreached
+/// parts match an unvoided host without post-placement cleanup (#14427).
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn clean_host(mesh: &mut Mesh) {
     if !mesh.needs_degenerate_cleanup() {
@@ -52,11 +52,11 @@ pub(crate) fn clean_host(mesh: &mut Mesh) {
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn clean_host_slow(mesh: &mut Mesh) {
     if !mesh.restored_needles.is_empty() {
-        SourceHygiene::BooleanOperand.apply(mesh);
+        mesh.clean_degenerate_void_host();
         return;
     }
     let Some((parts, _)) = connected_parts(mesh) else {
-        SourceHygiene::BooleanOperand.apply(mesh);
+        mesh.clean_degenerate_void_host();
         return;
     };
     let mut harmed = vec![false; parts.len()];
@@ -69,7 +69,7 @@ fn clean_host_slow(mesh: &mut Mesh) {
         all &= is_harmed;
     }
     if !any {
-        SourceHygiene::BooleanOperand.apply(mesh);
+        mesh.clean_degenerate_void_host();
         return;
     }
     if all {
@@ -88,7 +88,7 @@ fn clean_host_slow(mesh: &mut Mesh) {
     let mut spared = shell(mesh, &spared_indices);
     mesh.indices = keep_indices;
     mesh.plane_tags = None;
-    SourceHygiene::BooleanOperand.apply(mesh);
+    mesh.clean_degenerate_void_host();
     SourceHygiene::Watertight.apply(&mut spared);
     mesh.merge(&spared);
 }
@@ -348,12 +348,20 @@ fn all_edges_pair_within(opened: &[[u32; 2]], coords: &[v3::V3]) -> bool {
     true
 }
 
-/// True when `SourceHygiene::BooleanOperand` on `part` opens a real previously
-/// even-used welded edge (ignoring zero-width `<= 1 nm` curve-junction seams).
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn watertight_keeps_subgrid(mesh: &Mesh, part: &[u32]) -> bool {
+    let mut wt = shell(mesh, part);
+    SourceHygiene::Watertight.apply(&mut wt);
+    wt.needs_degenerate_cleanup()
+}
+
+/// True when void-host cleanup on `part` opens a real previously even-used
+/// welded edge (ignoring `<= 1 nm` seams) because `Watertight` must restore
+/// authored sub-grid faces rather than splitting them (#14427, #14763).
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn cleanup_breaks_closure(mesh: &Mesh, part: &[u32]) -> bool {
     let mut cleaned = shell(mesh, part);
-    SourceHygiene::BooleanOperand.apply(&mut cleaned);
+    cleaned.clean_degenerate_void_host();
     let mut first_at: FxHashMap<[u32; 3], u32> = FxHashMap::default();
     let mut coords: Vec<v3::V3> = Vec::new();
     let mut edges: FxHashMap<(u32, u32), i32> = FxHashMap::default();
@@ -370,11 +378,13 @@ fn cleanup_breaks_closure(mesh: &Mesh, part: &[u32]) -> bool {
             continue;
         }
         if opened.len() >= 64 {
-            return true;
+            return watertight_keeps_subgrid(mesh, part);
         }
         opened.push([u, w]);
     }
-    !opened.is_empty() && !all_edges_pair_within(&opened, &coords)
+    !opened.is_empty()
+        && !all_edges_pair_within(&opened, &coords)
+        && watertight_keeps_subgrid(mesh, part)
 }
 
 #[cfg(test)]

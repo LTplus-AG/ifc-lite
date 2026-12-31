@@ -85,7 +85,7 @@ use malformed_opening_repair::{opening_obb_if_malformed, recut_malformed_opening
 mod sweep;
 
 /// Epsilon for normalizing direction vectors (guards against zero-length).
-const NORMALIZE_EPSILON: f64 = 1e-12;
+const NORMALIZE_EPSILON: f64 = crate::math::tol::DIRECTION_MIN_LEN;
 /// |cos| above which an authored cutter depth counts as the wall normal itself
 /// (matches the vertical selector's 0.98 axis tolerance in `local_frame.rs`).
 const WALL_NORMAL_DEPTH_COS: f64 = 0.98;

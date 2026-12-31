@@ -100,8 +100,8 @@ describe('headerViewDefinition', () => {
 });
 
 describe('verdictOf', () => {
-  const report = (changes: Partial<RattleValidationReport>, status: RattleCheckStatus = 'complete') =>
-    ({ schema: 'IFC4', valid: true, findings: [], notEvaluated: [], attestation: { checks: { integrity: 'complete', 'entity-where': status } }, ...changes }) as unknown as RattleValidationReport;
+  const report = (changes: Partial<RattleValidationReport>, status: RattleCheckStatus = 'complete', whereUnknown = 0) =>
+    ({ schema: 'IFC4', valid: true, findings: [], notEvaluated: [], attestation: { checks: { integrity: 'complete', 'entity-where': status }, whereUnknown }, ...changes }) as unknown as RattleValidationReport;
 
   it('passes only when every check gave its answer', () => {
     expect(verdictOf(report({}))).toBe('pass');
@@ -110,6 +110,15 @@ describe('verdictOf', () => {
     const finding = { category: 'schema', rule: 'x', message: '', check: 'integrity' } as const;
     expect(verdictOf(report({ findings: [finding], valid: false }, 'refused'))).toBe('fail');
     expect(verdictOf(report({ schema: 'unsupported', findings: [finding], valid: false }))).toBe('unsupported');
+  });
+
+  it('does not pass while a rule gave no answer, and still reports what is certain', () => {
+    const finding = { category: 'schema', rule: 'x', message: '', check: 'integrity' } as const;
+    expect(verdictOf(report({}, 'complete', 1))).toBe('incomplete');
+    expect(verdictOf(report({ findings: [finding], valid: false }, 'complete', 1))).toBe('fail');
+    expect(verdictOf(report({ findings: [finding], valid: false }))).toBe('fail');
+    expect(verdictOf(report({ schema: 'unsupported', findings: [finding], valid: false }, 'unsupported', 1))).toBe('unsupported');
+    expect(verdictOf(report({}))).toBe('pass');
   });
 
   it('keeps a message signable when the limit cuts a character in half', () => {

@@ -58,7 +58,11 @@ flowchart TD
 
 Finite context meshes share the WebGPU scene through `ContextBudgetLedger`.
 Context sublimits are hard admission caps that yield to authored BIM models.
-The optional 3D World toggle uses the existing Cesium overlay.
+The optional 3D World toggle uses the existing Cesium overlay. Without a user's own
+Cesium ion token it streams terrain and satellite images from Mapterhorn by level of
+detail (`open-terrain.ts`, `open-ground.ts`), draws OpenFreeMap streets where no sharp
+images are published, and builds one mesh from the same Overture buildings as the Site
+panel (`open-buildings.ts`). It then makes no request to Cesium ion.
 
 | Package / Crate | Ownership |
 | --- | --- |

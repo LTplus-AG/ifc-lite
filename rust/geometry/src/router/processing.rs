@@ -52,10 +52,9 @@ pub(crate) enum SourceHygiene {
     /// Boolean inputs also split exactly collinear cap seams at an existing
     /// same-face apex index, without changing vertex arrays (#7292).
     BooleanOperand,
-    /// [`Self::BooleanOperand`] for a host with openings, cleaning small
-    /// connected parts that operand cleanup would erase with [`Self::Watertight`]
-    /// in the object frame so parts no opening reaches match an unvoided host
-    /// (#14427).
+    /// Void hosts: runs [`Mesh::clean_degenerate_void_host`] (#14763) on
+    /// ordinary components and [`Self::Watertight`] in the object frame on
+    /// small connected parts that operand cleanup would erase or open (#14427).
     VoidHost,
 }
 

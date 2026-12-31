@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 
-use super::{Joint, Point3, Station, Vector3, TUBE_DEDUPE_EPS};
+use super::{Joint, Leg, Point3, Station, Vector3, TUBE_DEDUPE_EPS};
 use crate::math::tol::DIRECTION_MIN_LEN;
 
 /// Widest rounding gap closed between consecutive stations, in section radii.
@@ -126,64 +126,42 @@ impl<'a> GapChain<'a> {
     }
 
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-    fn leg_tangents(
-        &self,
-        u: usize,
-        v: usize,
-        cp: usize,
-        cn: usize,
-    ) -> Option<(Vector3<f64>, Vector3<f64>, f64, bool)> {
-        let (a, b) = (&self.orig[u], &self.orig[v]);
-        let chord = b.point - a.point;
-        let len = chord.norm();
-        if len < TUBE_DEDUPE_EPS { return None; }
-        let dir = chord / len;
-        let arc = if u != cp && v != cn { a.arcs.outgoing.zip(b.arcs.incoming) } else { None };
-        let (o, i) = arc.unwrap_or((dir, dir));
-        Some((o, i, len, arc.is_some()))
-    }
-
-    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-    fn end_joint(
-        &self,
-        u: usize,
-        v: usize,
-        cur_t: Vector3<f64>,
-        is_prev: bool,
-        cp: usize,
-        cn: usize,
-    ) -> Option<Joint> {
-        let (out_t, in_t, _, _) = self.leg_tangents(u, v, cp, cn)?;
-        let (a, b) = if is_prev { (in_t, cur_t) } else { (cur_t, out_t) };
+    fn end_joint(&self, u: usize, v: usize, cur_t: Vector3<f64>, is_prev: bool) -> Option<Joint> {
+        let (su, sv) = (self.orig[u], self.orig[v]);
+        if (sv.point - su.point).norm() < TUBE_DEDUPE_EPS { return None; }
+        let leg = Leg::new(su, sv);
+        let (a, b) = if is_prev { (leg.incoming, cur_t) } else { (cur_t, leg.outgoing) };
         ((a + b).norm() > DIRECTION_MIN_LEN).then(|| Joint::new(a, b, self.radius))
     }
 
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-    fn leg_metrics(&self, prev: usize, a: usize, b: usize, next: usize, cp: usize, cn: usize) -> (f64, f64) {
-        let Some((cur_out, cur_in, length, curved)) = self.leg_tangents(a, b, cp, cn) else {
+    fn leg_metrics(&self, prev: usize, a: usize, b: usize, next: usize) -> (f64, f64) {
+        let (sa, sb) = (self.orig[a], self.orig[b]);
+        if (sb.point - sa.point).norm() < TUBE_DEDUPE_EPS {
             return (RETRACED_CROWD, RETRACED_CROWD);
-        };
+        }
+        let cur = Leg::new(sa, sb);
         let ja = if prev != NONE {
-            let Some(j) = self.end_joint(prev, a, cur_out, true, cp, cn) else {
+            let Some(j) = self.end_joint(prev, a, cur.outgoing, true) else {
                 return (RETRACED_CROWD, RETRACED_CROWD);
             };
             j
         } else { Joint::default() };
         let jb = if next != NONE {
-            let Some(j) = self.end_joint(b, next, cur_in, false, cp, cn) else {
+            let Some(j) = self.end_joint(b, next, cur.incoming, false) else {
                 return (RETRACED_CROWD, RETRACED_CROWD);
             };
             j
         } else { Joint::default() };
         let sum_reach = ja.reach + jb.reach;
-        let util = sum_reach / length;
-        if length < self.tol {
-            return ((MICRO_LEG_BIAS + self.tol / length + util).min(MICRO_LEG_CAP), util);
+        let util = sum_reach / cur.length;
+        if cur.length < self.tol {
+            return ((MICRO_LEG_BIAS + self.tol / cur.length + util).min(MICRO_LEG_CAP), util);
         }
-        let available = AVAILABLE_SHARE * length;
+        let available = AVAILABLE_SHARE * cur.length;
         if sum_reach < available { return (0.0, util); }
-        if !curved && !ja.capped && !jb.capped
-            && (ja.outgoing_slope - jb.incoming_slope).norm() * self.radius < length
+        if !cur.curved && !ja.capped && !jb.capped
+            && (ja.outgoing_slope - jb.incoming_slope).norm() * self.radius < cur.length
         {
             return (0.0, util);
         }
@@ -194,7 +172,7 @@ impl<'a> GapChain<'a> {
     fn refresh_leg(&mut self, i: usize) {
         if i == NONE || self.flags[i] & ALIVE == 0 || self.next(i) == NONE { return; }
         let j = self.next(i);
-        let (c, _) = self.leg_metrics(self.prev(i), i, j, self.next(j), NONE, NONE);
+        let (c, _) = self.leg_metrics(self.prev(i), i, j, self.next(j));
         self.vals[2 * i] = c;
         if c > 0.0 && self.flags[i] & IN_DIRTY == 0 {
             self.flags[i] |= IN_DIRTY;
@@ -257,14 +235,18 @@ impl<'a> GapChain<'a> {
     }
 
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
-    fn after_drop_metrics(&self, k: usize) -> (f64, f64, f64) {
+    fn after_drop_metrics(&mut self, k: usize) -> (f64, f64, f64) {
         let (p, n) = (self.prev(k), self.next(k));
         let (pp, nn) = (self.prev(p), self.next(n));
+        let saved_out = self.orig[p].arcs.outgoing.take();
+        let saved_in = self.orig[n].arcs.incoming.take();
         let (mut max_c, mut sum_c, mut max_u) = (0.0_f64, 0.0_f64, 0.0_f64);
         let mut acc = |(c, u): (f64, f64)| { max_c = max_c.max(c); sum_c += c; max_u = max_u.max(u); };
-        if pp != NONE { acc(self.leg_metrics(self.prev(pp), pp, p, n, p, n)); }
-        acc(self.leg_metrics(pp, p, n, nn, p, n));
-        if nn != NONE { acc(self.leg_metrics(p, n, nn, self.next(nn), p, n)); }
+        if pp != NONE { acc(self.leg_metrics(self.prev(pp), pp, p, n)); }
+        acc(self.leg_metrics(pp, p, n, nn));
+        if nn != NONE { acc(self.leg_metrics(p, n, nn, self.next(nn))); }
+        self.orig[p].arcs.outgoing = saved_out;
+        self.orig[n].arcs.incoming = saved_in;
         (max_c, sum_c, max_u)
     }
 

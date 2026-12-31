@@ -37,6 +37,7 @@ enum Join {
     Retraced,
 }
 
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn classify(p: Point3<f64>, q: Point3<f64>, r: Point3<f64>, radius: f64) -> Join {
     let incoming = q - p;
     let outgoing = r - q;
@@ -74,6 +75,7 @@ struct Leg {
 }
 
 impl Leg {
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn new(start: Station, end: Station) -> Self {
         let chord = end.point - start.point;
         let length = chord.norm();
@@ -272,6 +274,7 @@ impl MiterSections {
     /// wall strips fold about their leg, is swept again with its arc
     /// tangents dropped, so every near-reversal station is skipped and every
     /// sample is mitred like a polyline corner.
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn sweep(points: &[Station], radius: f64, closed: bool, segments: usize) -> Self {
         let circle = super::mesh::unit_circle(segments);
         let run = Self::sweep_stations(points, radius, closed, &circle);
@@ -293,6 +296,7 @@ impl MiterSections {
         Self::sweep_stations(stations.make_contiguous(), radius, closed, &circle)
     }
 
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn sweep_stations(points: &[Station], radius: f64, closed: bool, circle: &[(f64, f64)]) -> Self {
         let layout = layout::Layout::new(points, radius, closed);
         let mut sections = Self {
@@ -313,6 +317,7 @@ impl MiterSections {
     /// every slice of every strip winds positively about the strip's axis,
     /// and every wall triangle faces away from that axis. The bore scales
     /// the same rings about the same points, so all three hold for it too.
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn is_sound(&self, radius: f64, circle: &[(f64, f64)]) -> bool {
         let n = self.points.len();
         (0..n - usize::from(!self.closed)).all(|k| {
@@ -358,6 +363,7 @@ fn transport_arc(start: Vector3<f64>, end: Vector3<f64>, frame: RingAxes) -> Rin
     corner_axes(start, end, frame, 1.0).1
 }
 
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn corner_axes(
     incoming: Vector3<f64>,
     outgoing: Vector3<f64>,

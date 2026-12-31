@@ -16,7 +16,7 @@
 
 import { evaluateFilterRules, type EvaluatorModel } from '../filter/filter-evaluate.js';
 import type { FilterRule, PropertyRule, QuantityRule } from '../filter/filter-rules.js';
-import type { OffsetUnit } from '../filter/measure-units.js';
+import type { OffsetUnit } from '../filter/offset-unit.js';
 import { readSubject } from '../filter/read-subject.js';
 import type { StoredUnitScale, StoredUnitScaleOf } from './rule-to-ids-facets.js';
 

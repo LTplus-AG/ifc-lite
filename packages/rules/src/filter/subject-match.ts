@@ -18,7 +18,7 @@ import type { extractPropertiesOnDemand, IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { numericOpMatches, valueOpMatches } from './filter-ops.js';
-import { offsetToSi } from './measure-units.js';
+import { offsetToSi } from './offset-unit.js';
 import { readSubject, type SubjectValue } from './read-subject.js';
 import { NEGATED_VALUE_OP } from './filter-match.js';
 

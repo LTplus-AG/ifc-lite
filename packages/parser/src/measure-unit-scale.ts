@@ -7,22 +7,10 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { propertyRecord, propertyReference } from './current-property-record.js';
 import { standardUnit } from './named-units.js';
 import { statedUnitType } from './unit-record-type.js';
-import type { ProjectUnits, ResolvedUnit } from './project-units.js';
-import { CELSIUS_SYMBOLS, measureUnit } from './project-units-symbols.js';
+import type { ProjectUnits } from './project-units.js';
+import { measureUnit, unitSiOffset } from './project-units-symbols.js';
 import type { CollectedQuantity } from './quantity-collect.js';
 import { projectUnitSiScale, QUANTITY_UNIT_TYPE, quantitySiScale } from './quantity-scale.js';
-
-/** 0 °C in kelvin. */
-const CELSIUS_ZERO_K = 273.15;
-
-/**
- * What to add after `siScale` for a value in `unit`, of the unit type `unitType`: `si = value * siScale + offset`. An
- * `IfcSIUnit` in `DEGREE_CELSIUS` has no `siOffset`, only its symbol says that its zero is not that of kelvin. Any
- * other kind of unit gets no offset: a value per degree is about a temperature difference.
- */
-export function unitSiOffset(unit: Pick<ResolvedUnit, 'symbol' | 'siOffset'>, unitType: string | undefined): number {
-  return unit.siOffset ?? (unitType === 'THERMODYNAMICTEMPERATUREUNIT' && CELSIUS_SYMBOLS.has(unit.symbol) ? CELSIUS_ZERO_K : 0);
-}
 
 /**
  * Scale a property value to base SI, using the file's declared units.

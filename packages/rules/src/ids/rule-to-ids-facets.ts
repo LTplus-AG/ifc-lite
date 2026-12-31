@@ -27,7 +27,7 @@
 import type { IDSConstraint, IDSFacet } from '@ifc-lite/ids';
 import type { FilterGroup } from '../filter/filter-groups.js';
 import type { FilterRule, NumericOp, PropertyRule, QuantityRule, TextKind } from '../filter/filter-rules.js';
-import { offsetToSi } from '../filter/measure-units.js';
+import { offsetToSi } from '../filter/offset-unit.js';
 import { escapeXsdLiteral, hasAstralCaveat, jsRegexOf, jsRegexToIdsPattern, type JsRegex } from './ids-regex.js';
 
 export type FacetRole = 'applicability' | 'requirement';

@@ -10,7 +10,7 @@
 import type { FailureReasonCode } from '@ifc-lite/ids';
 import type { NumericOp } from '../filter/filter-operator-types.js';
 import { numericOpMatches } from '../filter/filter-ops.js';
-import { offsetToSi } from '../filter/measure-units.js';
+import { offsetToSi } from '../filter/offset-unit.js';
 import type { SubjectValue } from '../filter/read-subject.js';
 import type { AggregateRequirement } from '../rule-set/rule-set.js';
 import type { ValidationOpts } from './rule-engine-requirements.js';

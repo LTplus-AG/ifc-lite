@@ -48,7 +48,7 @@ import type { Subject } from '../rule-set/rule-set.js';
 import { stringifyValue, materialNamesOf } from './filter-match.js';
 import { defaultStoreyName } from './filter-storey.js';
 import { pickPredefinedType, resolveEntityPredefinedType } from './entity-predefined-type.js';
-import type { OffsetUnit } from './measure-units.js';
+import type { OffsetUnit } from './offset-unit.js';
 import { readMeasureSubject } from './read-measure-subject.js';
 import { cachedGet, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 import { assignedGroupNames } from './filter-group-rule.js';

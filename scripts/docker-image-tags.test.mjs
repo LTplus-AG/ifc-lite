@@ -24,7 +24,10 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const JOB = parse(readFileSync(join(ROOT, '.github/workflows/docker.yml'), 'utf8')).jobs.docker;
+const WORKFLOW = parse(readFileSync(join(ROOT, '.github/workflows/docker.yml'), 'utf8'));
+const CONCURRENCY = WORKFLOW.concurrency;
+const JOB = WORKFLOW.jobs.docker;
+const stepIndex = (id) => JOB.steps.findIndex((step) => step.id === id);
 const stepById = (id) => JOB.steps.find((step) => step.id === id);
 const PUSH = JOB.steps.find((step) => step.with?.push !== undefined);
 
@@ -105,24 +108,41 @@ function metadataTags(inputs, context) {
 }
 
 /** Everything one run of the job would publish. */
-function publish({ event, ref, releaseTag = '', payload = {}, commit }) {
-  const context = {
-    github: { event_name: event, ref, sha: commit, event: payload, repository: 'o/r', repository_owner: 'o', server_url: 'https://github.com' },
+function workflowContext({ event, ref, releaseTag = '', payload = {}, commit }) {
+  return {
+    github: { workflow: WORKFLOW.name, event_name: event, ref, sha: commit, event: payload, repository: 'o/r', repository_owner: 'o', server_url: 'https://github.com' },
     inputs: { release_tag: releaseTag },
     env: { REGISTRY: 'ghcr.io', IMAGE_NAME: 'o/ifc-lite-server', CACHE_IMAGE: 'ghcr.io/o/ifc-lite-server' },
     steps: {},
   };
-  if (!holds(JOB.if, context)) return null;
-  const checkout = releaseTag || ref.replace(/^refs\/(heads|tags)\//, '').replace(/^refs\/pull\/.*/, 'main');
-  for (const id of ['source', 'release']) {
-    const step = stepById(id);
-    context.steps[id] = { outputs: step && holds(step.if, context) ? runStep(step, checkout, context) : {} };
-  }
-  const tags = metadataTags(stepById('meta').with, context);
-  return { tags, pushed: render(PUSH.with.push, context) === 'true', cached: render(PUSH.with['cache-to'], context) !== '', platforms: render(PUSH.with.platforms, context) };
 }
 
-const release = (tag) => publish({ event: 'release', ref: `refs/tags/${tag}`, payload: { release: { tag_name: tag } }, commit: COMMITS[tag] });
+function concurrencyFor(options) {
+  const context = workflowContext(options);
+  return {
+    group: render(CONCURRENCY.group, context),
+    cancelInProgress: Boolean(evaluate(String(CONCURRENCY['cancel-in-progress']).replace(/^\$\{\{|\}\}$/g, ''), context)),
+  };
+}
+
+function publish({ event, ref, releaseTag = '', payload = {}, commit, beforeReleaseCheck }) {
+  const context = workflowContext({ event, ref, releaseTag, payload, commit });
+  if (!holds(JOB.if, context)) return null;
+  const checkout = releaseTag || ref.replace(/^refs\/(heads|tags)\//, '').replace(/^refs\/pull\/.*/, 'main');
+  const sourceStep = stepById('source');
+  context.steps.source = { outputs: sourceStep && holds(sourceStep.if, context) ? runStep(sourceStep, checkout, context) : {} };
+  const tags = new Set(metadataTags(stepById('meta').with, context));
+  const pushed = render(PUSH.with.push, context) === 'true';
+  context.steps.build = { outputs: { digest: 'sha256:deadbeef' } };
+  if (beforeReleaseCheck) beforeReleaseCheck();
+  const releaseStep = stepById('release');
+  context.steps.release = { outputs: releaseStep && holds(releaseStep.if, context) ? runStep(releaseStep, checkout, context) : {} };
+  const promoteStep = stepById('tag-latest');
+  if (pushed && promoteStep && holds(promoteStep.if, context)) tags.add('latest');
+  return { tags: [...tags].sort(), pushed, cached: render(PUSH.with['cache-to'], context) !== '', platforms: render(PUSH.with.platforms, context) };
+}
+
+const release = (tag, beforeReleaseCheck) => publish({ event: 'release', ref: `refs/tags/${tag}`, payload: { release: { tag_name: tag } }, commit: COMMITS[tag], beforeReleaseCheck });
 const dispatch = (releaseTag, ref = 'refs/heads/main') => publish({ event: 'workflow_dispatch', ref, releaseTag, commit: COMMITS.main });
 const sorted = (...tags) => [...tags].sort();
 
@@ -174,4 +194,37 @@ test('a pull request builds the image and publishes neither tags nor cache', () 
   assert.equal(run.pushed, false);
   assert.equal(run.cached, false);
   assert.ok(!run.tags.includes('latest') && !run.tags.includes('main'), run.tags.join(' '));
+});
+
+test('server release publishes share one non-cancelling concurrency group', () => {
+  const serverOld = concurrencyFor({ event: 'release', ref: 'refs/tags/server-v6.9.0', payload: { release: { tag_name: 'server-v6.9.0' } }, commit: COMMITS['server-v6.9.0'] });
+  const serverNew = concurrencyFor({ event: 'release', ref: 'refs/tags/server-v6.10.0', payload: { release: { tag_name: 'server-v6.10.0' } }, commit: COMMITS['server-v6.10.0'] });
+  const manualTag = concurrencyFor({ event: 'workflow_dispatch', ref: 'refs/heads/main', releaseTag: 'server-v6.9.0', commit: COMMITS.main });
+  assert.deepEqual(serverOld, { group: 'Docker Image-release', cancelInProgress: false });
+  assert.deepEqual(serverNew, serverOld);
+  assert.deepEqual(manualTag, serverOld);
+
+  for (const other of [
+    { event: 'release', ref: 'refs/tags/v41.0.0', payload: { release: { tag_name: 'v41.0.0' } }, commit: COMMITS['v41.0.0'] },
+    { event: 'release', ref: 'refs/tags/@ifc-lite/parser@1.0.0', payload: { release: { tag_name: '@ifc-lite/parser@1.0.0' } }, commit: COMMITS.main },
+    { event: 'push', ref: 'refs/heads/main', commit: COMMITS.main },
+    { event: 'pull_request', ref: 'refs/pull/12/merge', payload: { number: 12 }, commit: COMMITS.main },
+    { event: 'workflow_dispatch', ref: 'refs/heads/main', releaseTag: '', commit: COMMITS.main },
+  ]) {
+    const result = concurrencyFor(other);
+    assert.notEqual(result.group, 'Docker Image-release', JSON.stringify(other));
+    assert.equal(result.cancelInProgress, true, JSON.stringify(other));
+  }
+});
+
+test('latest is re-checked after the build and skipped if a newer release arrived', () => {
+  assert.ok(stepIndex('build') >= 0 && stepIndex('build') < stepIndex('release') && stepIndex('release') < stepIndex('tag-latest'));
+  const promote = stepById('tag-latest');
+  assert.match(promote.run, /docker buildx imagetools create --tag "\$\{CACHE_IMAGE\}:latest" "\$\{CACHE_IMAGE\}@\$\{IMAGE_DIGEST\}"/);
+
+  const race = release('server-v6.9.0', () => {
+    git('commit', '-q', '--allow-empty', '-m', 'server-v6.11.0');
+    git('tag', 'server-v6.11.0');
+  });
+  assert.deepEqual(race.tags, sorted('6.9.0', COMMITS['server-v6.9.0']));
 });

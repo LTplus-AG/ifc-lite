@@ -56,15 +56,15 @@ on:
         type: string
 
 concurrency:
-  # A pinned release recovery must not share main's concurrency key: the
-  # workflow definition runs from main even though checkout uses the tag, and
-  # an unrelated main push must not cancel another hours-long arm64 rebuild.
-  group: ${{ github.workflow }}-${{ inputs.release_tag || github.ref }}
+  # Serialize server-v* releases (and manual release_tag rebuilds) in one
+  # non-cancelling group so an older release cannot publish `latest` after a
+  # newer one. Non-server-v* package releases stay outside this group.
+  group: ${{ github.workflow }}-${{ ((github.event_name == 'release' && startsWith(github.event.release.tag_name, 'server-v')) || inputs.release_tag != '') && 'release' || github.ref }}
   # A newer push to main supersedes an in-flight image build — cancel the older
   # run rather than queueing behind it, so a slow/hung build can't jam the
   # queue (as happened when #874's large Rust diff cache-busted the build and a
-  # later commit's run sat pending behind it).
-  cancel-in-progress: true
+  # later commit's run sat pending behind it). Never cancel a release publish.
+  cancel-in-progress: ${{ !((github.event_name == 'release' && startsWith(github.event.release.tag_name, 'server-v')) || inputs.release_tag != '') }}
 
 permissions:
   contents: read
@@ -109,23 +109,6 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
-      # `latest` follows the newest stable server-v* tag. Rebuilding an older
-      # release would otherwise roll every `latest` user back to it, and no push
-      # to main would correct that. A pre-release tag never matches either.
-      - name: Decide whether this release is the newest
-        id: release
-        if: github.event_name == 'release' || inputs.release_tag != ''
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
-        run: |
-          newest=$(git ls-remote --tags --refs origin 'refs/tags/server-v*' \
-            | sed -nE 's#^.*refs/tags/(server-v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n 1)
-          if [ -z "$newest" ]; then echo "::error::no server-v* release tag found"; exit 1; fi
-          if [ "$RELEASE_TAG" = "$newest" ]; then latest=true; else latest=false; fi
-          echo "$RELEASE_TAG, newest release $newest: latest=$latest"
-          echo "latest=$latest" >> "$GITHUB_OUTPUT"
-
       # QEMU is only needed to emulate the non-native arm64 build, which we
       # now only do on `release: published` (see the `platforms` expression
       # below). Skipping it on main pushes shaves setup time off the frequent
@@ -157,8 +140,6 @@ jobs:
             type=match,pattern=^(server-)?v(.*)$,group=2,event=tag
             # workflow_dispatch recovery for a release that exceeded its cap
             type=match,pattern=^(server-)?v(.*)$,group=2,value=${{ inputs.release_tag }},enable=${{ inputs.release_tag != '' }}
-            # the newest release, and nothing else, is also latest
-            type=raw,value=latest,enable=${{ steps.release.outputs.latest == 'true' }}
             # a build of main; not a release rebuild that was started on main
             type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
             # Preserve the normal event SHA tag except when recovery mode
@@ -179,6 +160,7 @@ jobs:
         run: echo "CACHE_IMAGE=${REGISTRY}/$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -217,3 +199,30 @@ jobs:
           # under slow QEMU emulation and roughly doubled build time. The `main`/sha
           # images stay amd64; `latest` and the version tags are multi-arch.
           platforms: ${{ (github.event_name == 'release' || inputs.release_tag != '') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+
+      # Re-check immediately before promoting `latest`, inside the serialized
+      # release concurrency group, so an older release cannot roll `latest`
+      # back after a newer server-v* tag is published.
+      - name: Decide whether this release is still the newest
+        id: release
+        if: github.event_name == 'release' || inputs.release_tag != ''
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+        run: |
+          newest=$(git ls-remote --tags --refs origin 'refs/tags/server-v*' \
+            | sed -nE 's#^.*refs/tags/(server-v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n 1)
+          if [ -z "$newest" ]; then echo "::error::no server-v* release tag found"; exit 1; fi
+          if [ "$RELEASE_TAG" = "$newest" ]; then latest=true; else latest=false; fi
+          echo "$RELEASE_TAG, newest release $newest: latest=$latest"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Promote image digest to latest
+        id: tag-latest
+        if: (github.event_name == 'release' || inputs.release_tag != '') && steps.release.outputs.latest == 'true'
+        shell: bash
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          if [ -z "$IMAGE_DIGEST" ]; then echo "::error::missing image digest from build step"; exit 1; fi
+          docker buildx imagetools create --tag "${CACHE_IMAGE}:latest" "${CACHE_IMAGE}@${IMAGE_DIGEST}"

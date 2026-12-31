@@ -109,41 +109,56 @@ The health answer must have `"ephemeralKey": false`, the commit from step 1 as `
    vercel domains add certify.ifclite.com ifc-lite-certify
    ```
 
-4. Publish by hand, from the top folder of a clean checkout of a commit on `main`. This builds the site and uploads it. The two addresses do not change yet:
+4. Publish by hand, from a checkout of this repository. `COMMIT` is the full SHA of the commit that was checked for publishing. The block builds it in a fresh folder beside the checkout and uploads it. The two addresses do not change yet:
+
+   ```bash
+   COMMIT=<full SHA of the checked commit>
+   ```
 
    ```bash
    (
      set -euo pipefail
-     git fetch origin main
-     test -z "$(git status --porcelain)"          # stops if there are uncommitted changes
-     git merge-base --is-ancestor HEAD origin/main  # stops if the commit is not on main
-     # link and pull can write a login token into these files. Stops if one of them is already there.
-     for f in .env.local apps/certify-web/.env.local .vercel/.env.production.local; do
-       if [ -e "$f" ]; then echo "STOP: $f exists. Move it away first"; exit 1; fi
-     done
+     git fetch -q origin main
+     git merge-base --is-ancestor "$COMMIT" origin/main || { echo "STOP: this commit is not on main"; exit 1; }
+     git worktree add -q --detach ../publish-certify "$COMMIT" || { echo "STOP: could not make the folder ../publish-certify"; exit 1; }
+     cd ../publish-certify
+     echo "building $(git log -1 --format='%H %s')"
+     BACK=$(vercel inspect certify.ifclite.dev --scope ltplus --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).id')
+     echo "$BACK" | grep -q '^dpl_' || { echo "STOP: no ID for the way back"; exit 1; }
      trap 'rm -f .env.local apps/certify-web/.env.local .vercel/.env.production.local' EXIT
-     git rev-parse HEAD                           # the commit you are about to publish
-     vercel inspect certify.ifclite.dev --scope ltplus  # note the ID: the way back
      vercel link --yes --project ifc-lite-certify --scope ltplus
      vercel pull --yes --environment=production --scope ltplus
      vercel build --prod
-     rm -f .env.local apps/certify-web/.env.local .vercel/.env.production.local  # before the upload
-     test -f .vercel/output/config.json
+     rm -f .env.local apps/certify-web/.env.local .vercel/.env.production.local
+     test -f .vercel/output/config.json || { echo "STOP: there is no build"; exit 1; }
      if grep -rlE 'VERCEL_OIDC_TOKEN|eyJ[A-Za-z0-9_-]{10,}\.eyJ' .vercel/output; then echo "STOP: a token is in the build"; exit 1; fi
      vercel deploy --prebuilt --prod --skip-domain --scope ltplus
+     echo "UPLOADED. The way back is $BACK"
    )
    ```
 
-   The last command prints an address of its own. Only people with a Vercel login in the team can open it. Look at every page there and check one of the samples. Then move both addresses to it:
+   `vercel link` and `vercel pull` can write a login token into the three files that the block deletes before the upload. Without the line `UPLOADED`, stop and find the reason. Note the ID in that line.
+
+   `vercel deploy` prints an address of its own. Only people with a Vercel login in the team can open it. Look at every page there, and use Verify and Compare. Checking a file does not work there, because the service accepts only the two real addresses. Then move both addresses to it:
 
    ```bash
    vercel promote <address or ID> --scope ltplus
+   vercel inspect certify.ifclite.dev --scope ltplus
+   vercel inspect certify.ifclite.com --scope ltplus
    ```
 
-   To go back, use the ID from `vercel inspect`:
+   Both must show the new deployment. Check one of the samples on both sites at once. If anything fails, go back with the ID from the line `UPLOADED`:
 
    ```bash
    vercel rollback <ID> --scope ltplus
+   ```
+
+   After a rollback, Vercel does not move the addresses to a new deployment by itself until the next `vercel promote`.
+
+   When all is well, remove the folder, from your own checkout. The same command removes one that is left from an earlier try. If Git refuses, look at what was changed there first:
+
+   ```bash
+   git worktree remove ../publish-certify
    ```
 
 `vercel.json` forwards only `/.well-known/ifc-certify-keys.json` to `certify-api.ifclite.dev`. It does not forward `/api/*`: the browser uploads straight to the service, whose address is in [.env.production](../certify-web/.env.production). The service must therefore allow both sites as origins, which both files in `deploy/` do. Check both:

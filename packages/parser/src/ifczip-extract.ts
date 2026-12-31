@@ -10,7 +10,8 @@
 
 import JSZip from 'jszip';
 import type { IfcZipContents } from './ifczip.js';
-import { declaredUncompressedSize, maxProducibleSize, zipEntryStream } from './zip-entry.js';
+import { crc32 } from './crc32.js';
+import { declaredCrc32, declaredUncompressedSize, maxProducibleSize, zipEntryStream } from './zip-entry.js';
 import { validateZipStructure } from './zip-structure.js';
 
 /** Case-insensitive match for a model file entry inside the archive. */
@@ -162,6 +163,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
 
   return new Promise((resolve, reject) => {
     let offset = 0;
+    let crc = 0;
     let settled = false;
     const stream = zipEntryStream(entry);
     stream.on('data', (chunk: Uint8Array) => {
@@ -174,6 +176,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
         return;
       }
       output.set(chunk, offset);
+      crc = crc32(chunk, crc);
       offset = next;
     });
     stream.on('error', (error: Error) => {
@@ -190,6 +193,12 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
       settled = true;
       if (offset !== output.byteLength) {
         reject(fail(`is ${offset} bytes, not its declared ${output.byteLength} bytes`, output.byteLength));
+        return;
+      }
+      // JSZip checks the CRC only when asked to inflate every entry on load,
+      // which would run before the size limits above.
+      if (crc !== declaredCrc32(entry)) {
+        reject(fail('is damaged: its content does not match its checksum. Copy or download the file again', output.byteLength));
         return;
       }
       resolve(output);

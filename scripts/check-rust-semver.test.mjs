@@ -27,7 +27,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, dirname, delimiter } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -51,7 +51,9 @@ const {
   diffPackagedSources,
   vcsInfoMismatches,
 } = rustSemver;
+import { parse } from 'yaml';
 import { CRATES } from './lib/crates-io.mjs';
+import { discoverCrateDirs } from './lib/rust-public-api.mjs';
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SCRIPTS, '..');
@@ -603,16 +605,8 @@ test('the crate list is the one the release actually publishes', () => {
 });
 
 test('every crate the gate would check exists under rust/', () => {
-  const names = new Set();
-  for (const dir of readdirSync(join(ROOT, 'rust'))) {
-    const manifest = join(ROOT, 'rust', dir, 'Cargo.toml');
-    if (!existsSync(manifest)) continue;
-    const name = readFileSync(manifest, 'utf8').match(/^name\s*=\s*"([^"]+)"/m)?.[1];
-    if (name) names.add(name);
-  }
-  for (const crate of CRATES) {
-    assert.ok(names.has(crate), `${crate} is published but has no manifest under rust/`);
-  }
+  const dirs = discoverCrateDirs(join(ROOT, 'rust'), CRATES);
+  assert.deepEqual([...dirs.keys()].toSorted(), CRATES.toSorted(), 'a published crate has no manifest under rust/');
 });
 
 test('CRATE_FLOOR catches a crate list that shrank on the way in', () => {
@@ -665,33 +659,79 @@ test('interpretRun reads the three verdicts and refuses anything else', () => {
 
 /* -------------------------------- the wiring -------------------------------- */
 
-test('the gate is wired as the crates.io half’s precondition, and only that half', () => {
+/**
+ * Runs the real release-all.mjs in a temp tree and returns its exit code and
+ * the `pnpm` calls it made. PATH holds nothing but a `pnpm` double, so no run
+ * can reach a registry; the double fails the scripts named in `failing`.
+ */
+function runReleaseAll(failing) {
+  const dir = mkdtempSync(join(tmpdir(), 'release-all-'));
+  try {
+    mkdirSync(join(dir, 'scripts', 'lib'), { recursive: true });
+    for (const name of ['release-all', 'release-param-runtime', 'lib/is-main-entry', 'lib/npm-publish-result', 'lib/release-recovery-fence']) {
+      copyFileSync(join(SCRIPTS, `${name}.mjs`), join(dir, 'scripts', `${name}.mjs`));
+    }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    const failed = failing.map((script) => `[ "$1" = ${script} ] && exit 1`).join('\n');
+    writeFileSync(join(bin, 'pnpm'), `#!/bin/sh\necho "$*" >> "$PNPM_LOG"\n${failed}\nexit 0\n`, { mode: 0o755 });
+    const log = join(dir, 'pnpm.log');
+    const res = spawnSync(process.execPath, [join(dir, 'scripts', 'release-all.mjs')], {
+      encoding: 'utf8',
+      env: { PATH: bin, PNPM_LOG: log },
+    });
+    return { status: res.status, calls: readFileSync(log, 'utf8').trim().split('\n') };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('the gate is the crates.io half’s precondition, and only that half’s', () => {
   // A gate nothing runs is the same as no gate. It must also NOT gate npm: the
   // npm bump is not what is wrong, and release-all.mjs exists precisely to stop
   // one registry being held hostage by the other.
-  const releaseAll = readFileSync(join(SCRIPTS, 'release-all.mjs'), 'utf8');
-  const steps = [...releaseAll.matchAll(/\{\s*name: '([^']+)'[^}]*\}/g)].map((m) => m[0]);
-  assert.ok(steps.length >= 2, 'release-all.mjs no longer declares a STEPS list this test can read');
-
-  const crates = steps.find((s) => s.includes("name: 'crates.io'"));
-  assert.ok(crates, 'release-all.mjs no longer has a crates.io step');
-  assert.match(crates, /precondition: 'check:rust-semver'/);
-
-  const npm = steps.find((s) => s.includes("name: 'npm'"));
-  assert.ok(npm, 'release-all.mjs no longer has an npm step');
-  assert.ok(!npm.includes('precondition'), 'the npm half must not be gated on the Rust semver check');
+  assert.deepEqual(runReleaseAll([]), {
+    status: 0,
+    calls: ['release:npm', 'check:rust-semver', 'release:crates'],
+  });
+  assert.deepEqual(
+    runReleaseAll(['check:rust-semver']),
+    { status: 1, calls: ['release:npm', 'check:rust-semver'] },
+    'a semver violation must stop the crates half, and npm must still go out',
+  );
+  assert.deepEqual(
+    runReleaseAll(['release:npm']),
+    { status: 1, calls: ['release:npm', 'check:rust-semver', 'release:crates'] },
+    'a failed npm half must not stop the gate or the crates',
+  );
 
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts['check:rust-semver'], 'node scripts/check-rust-semver.mjs');
 });
 
-test('the release workflow installs what the gate needs', () => {
+/** One workflow or action file, parsed: comments and layout do not count. */
+const readYaml = (...rel) => parse(readFileSync(join(ROOT, '.github', ...rel), 'utf8'));
+
+/** The actions the given steps use, pinned revision included. */
+const actionsOf = (steps) => new Set(steps.map(({ uses }) => uses));
+
+/** What installs the gate's two tools: stable Rust, then cargo-semver-checks. */
+const SETUP = [...actionsOf(readYaml('actions', 'setup-rust-semver', 'action.yml').runs.steps)];
+
+/** The index of the step that runs exactly `command`, or -1. */
+const stepRunning = (steps, command) => steps.findIndex(({ run: script }) => script?.trim() === command);
+
+test('the release workflow installs what the gate needs, before it runs the gate', () => {
   // The gate fails closed when cargo-semver-checks is missing (TOOL_MISSING),
   // so a workflow that forgot to install it would block every release rather
   // than pass vacuously — loud, but still a release nobody can ship.
-  const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
-  assert.match(workflow, /taiki-e\/install-action@[0-9a-f]{40} # cargo-semver-checks/);
-  assert.match(workflow, /Install stable Rust for the crate semver gate/);
+  const { steps } = readYaml('workflows', 'release.yml').jobs.release;
+  const gate = stepRunning(steps, 'pnpm check:rust-semver');
+  assert.notEqual(gate, -1, 'release.yml must run the gate');
+  // release.yml carries its own copy of the shared action's pins.
+  const before = actionsOf(steps.slice(0, gate));
+  assert.deepEqual(SETUP.filter((action) => !before.has(action)), [], 'release.yml must install the same tools at the same pins');
 });
 
 test('the gate runs on PRs, not only at release time', () => {
@@ -699,16 +739,17 @@ test('the gate runs on PRs, not only at release time', () => {
   // against in its own header: the Release workflow runs only on main, and
   // only on an actual publish, so a breaking change sits latent until it fails
   // after npm has already gone out.
-  const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'test.yml'), 'utf8');
-  assert.match(workflow, /run: node scripts\/check-rust-semver\.mjs/);
+  const { jobs } = readYaml('workflows', 'test.yml');
+  const { steps } = jobs['rust-semver'];
+  const gate = stepRunning(steps, 'node scripts/check-rust-semver.mjs');
+  assert.notEqual(gate, -1, 'the rust-semver job must run the gate');
   // The install lives in a composite action shared with rust-semver-canary.yml.
-  assert.match(workflow, /uses: \.\/\.github\/actions\/setup-rust-semver/);
-  const setup = readFileSync(join(ROOT, '.github', 'actions', 'setup-rust-semver', 'action.yml'), 'utf8');
-  assert.match(setup, /taiki-e\/install-action@[0-9a-f]{40} # cargo-semver-checks/);
+  assert.ok(actionsOf(steps.slice(0, gate)).has('./.github/actions/setup-rust-semver'));
+  assert.deepEqual(SETUP.map((action) => action.split('@')[0]), ['dtolnay/rust-toolchain', 'taiki-e/install-action']);
   // …and it must be one of the jobs the required check actually gates on. A
-  // job nobody depends on is a job whose red is invisible.
-  assert.match(workflow, /needs: \[[^\]]*\brust-semver\b[^\]]*\]/);
-  assert.match(workflow, /\[rust-semver\]="\$\{\{ needs\.rust-semver\.result \}\}"/);
+  // job nobody depends on is a job whose red is invisible. That the check also
+  // judges every job it needs is check-ci-aggregate-coverage.mjs's rule.
+  assert.ok(new Set(jobs.test.needs).has('rust-semver'));
 });
 
 /* ------------------------------- the real CLI ------------------------------- */

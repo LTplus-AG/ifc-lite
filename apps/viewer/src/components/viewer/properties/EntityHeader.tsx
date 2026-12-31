@@ -19,6 +19,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useTranslation } from '@/i18n';
 import { ACTION_NAME_KEYS } from '@/lib/commands/action-names';
 import { EntityHeaderActions } from './EntityHeaderActions';
+import { SelectionBackButton } from './SelectionBackButton';
 import { UnitDisplayControl } from './UnitDisplayControl';
 import { EXPRESS_GLOBAL_ID_ATTRIBUTE } from './express-labels';
 import { InspectorRow } from './inspector-ui';
@@ -40,9 +41,13 @@ export function EntityHeader({ name, entityType, typeLine, layersMerged, globalI
   return (
     <div className="border-b border-border bg-background">
       <div className="px-3 pt-2.5">
-        <h2 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={title}>
-          {title}
-        </h2>
+        <div className="flex items-start gap-1">
+          {/* The arrow takes room from the name, which may use a third line beside it. */}
+          <SelectionBackButton />
+          <h2 className="line-clamp-2 min-w-0 break-words [button+&]:line-clamp-3 text-row font-semibold text-foreground" title={title}>
+            {title}
+          </h2>
+        </div>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <span className="shrink-0 font-mono">{entityType}</span>
           {typeLine && (

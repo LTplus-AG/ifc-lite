@@ -238,6 +238,7 @@ export const pack33It = {
   "properties.panel.emptyHintMultiModel": "Seleziona un modello o un elemento per vederne i dettagli",
   "properties.panel.emptyHintSingleModel": "Seleziona un elemento per vederne i dettagli",
   "properties.panel.layersMergedBadge": "Strati uniti",
+  "properties.panel.backToPreviousSelection": "Torna alla selezione precedente",
   "properties.panel.layersMergedTooltip": "Le parti del muro multistrato sono state unite nel solido principale.",
   "properties.panel.associatedTypeFallback": "Tipo",
   "properties.panel.worldCoordinates": "Globali",

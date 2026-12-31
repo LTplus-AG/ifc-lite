@@ -182,3 +182,7 @@ pub const EXTRUSION_FACE_MAX_WORK: u64 = 50_000_000;
 /// fallback: a coarser boundary, the untrimmed grid, or its planar boundary.
 /// Unit: points.
 pub(crate) const FACE_MAX_LOOP_POINTS: usize = 16_384;
+
+/// Tie margin comparing swept-disk miter-crowding ratios before and after
+/// dropping a station. Unit: dimensionless ratio (avoids FP tie churn).
+pub(crate) const SWEPT_CROWD_TIE_EPS: f64 = 1.0e-9;

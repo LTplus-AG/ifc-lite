@@ -28,6 +28,7 @@ import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-con
 import { siteContextSpatialReference } from '@/lib/site-context/site-context-model';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { EnvironmentPanel } from '@/components/viewer/EnvironmentPanel';
+import { WorldContextToggle } from '@/components/viewer/site-context/WorldContextToggle';
 import { MapDisplayPanel } from './MapDisplayPanel';
 import { SiteWorkspacePanel } from './SiteWorkspacePanel';
 
@@ -148,6 +149,20 @@ describe('Site workspace navigation', () => {
     click(ui.querySelector('button[aria-pressed="false"]')!);
     assert.equal(useViewerStore.getState().cesiumEnabled, true);
     assert.equal(ui.textContent?.includes(hint), false);
+  });
+
+  it('offers photorealistic tiles only with a Cesium ion token, and leads to the place where one is kept', () => {
+    const { cesiumIonToken, cesiumDataSource } = useViewerStore.getState();
+    try {
+      const options = (token: string) => {
+        useViewerStore.setState({ cesiumAvailable: true, cesiumEnabled: true, cesiumIonToken: token, cesiumDataSource: 'osm-buildings' });
+        const ui = render(<WorldContextToggle />);
+        return ui.textContent?.includes(resolve('siteContext.world3d.photorealistic')) ?? false;
+      };
+      assert.deepEqual([options(''), options('own-token')], [false, true]);
+      const ui = render(<MapDisplayPanel />);
+      assert.ok(ui.textContent?.includes(resolve('viewportLighting.sunSkyPanel.cesium.ionToken')), 'nothing leads to the token field');
+    } finally { useViewerStore.setState({ cesiumIonToken, cesiumDataSource, cesiumEnabled: false }); }
   });
 
   it('allows declaring a vertical datum in Layers tab immediately after assigning a mutation-only CRS on a formerly ungeoreferenced IFC', async () => {

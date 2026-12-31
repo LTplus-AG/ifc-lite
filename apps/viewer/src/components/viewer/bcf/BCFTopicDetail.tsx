@@ -44,6 +44,7 @@ import { PriorityBadge, formatDate, formatDateTime, TOPIC_STATUSES } from './bcf
 export interface BCFTopicDetailProps {
   serverStatuses?: string[];
   topic: BCFTopic;
+  syncMark?: React.ReactNode;
   onBack: () => void;
   /** Open the edit form for this topic (#1461). */
   onEditTopic: () => void;
@@ -71,6 +72,7 @@ export interface BCFTopicDetailProps {
 
 export function BCFTopicDetail({
   topic,
+  syncMark,
   onBack,
   onEditTopic,
   onAddComment,
@@ -133,6 +135,7 @@ export function BCFTopicDetail({
           <ChevronLeft className="h-4 w-4" />
         </IconButton>
         <h3 className="font-medium text-sm flex-1 truncate">{topic.title}</h3>
+        {syncMark}
         <IconButton
           label={t('bcf.topicDetail.zoomToTopicAria')}
           tooltip={t('bcf.topicDetail.zoomTo')}

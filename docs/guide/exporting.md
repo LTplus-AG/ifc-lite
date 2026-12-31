@@ -34,9 +34,8 @@ pending property, attribute, geometry, georeferencing, and schedule edits applie
 Hidden elements remain included. Uploads go directly from your browser to Cesium
 ion and its temporary S3 storage; no IFClite server receives the model or token.
 
-Use a separate write token from the token used for viewing Cesium content. The
-upload token stays in memory and is cleared when the dialog closes; it is never
-saved to browser storage or sent to analytics.
+The token stays in memory and is cleared when the dialog closes, unless you
+choose to keep it (see below). It is never sent to analytics.
 
 IFC4 and IFC4X3 uploads use the canonical compatibility exporter after applying
 edits. It normalizes map units to metres. When the physical scale is one, supported
@@ -129,6 +128,18 @@ geometry checks, actual metadata and screenshots. Mounted regressions exercise
 the selected model, pending edits, IFC2X3 schema retention, and refusal before
 transport. Earlier unchanged-source failures are historical controls; they do
 not establish a general provider defect.
+
+### Keep a token for the 3D World
+
+The 3D World needs no token. If you have a Cesium ion account and prefer its
+terrain, imagery, OSM Buildings or photorealistic tiles, tick **Keep this token
+in this browser** below the token field. **Site → Base map → Use your own Cesium
+ion token** opens the same dialog. The token is then saved in this browser's
+storage, the 3D World uses your account's sources, and **Photorealistic** appears
+among the base maps. Clear the tick to remove the token.
+
+A read-only token is enough for the 3D World and safer to keep than one with
+`assets:write`.
 
 ## Quick Start: CDN Export (No Build Required)
 

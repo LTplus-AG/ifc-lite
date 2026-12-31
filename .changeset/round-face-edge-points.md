@@ -3,4 +3,4 @@
 '@ifc-lite/server-bin': patch
 ---
 
-Cylindrical and revolved faces of an IfcAdvancedBrep now step through each rim's own boundary angles and each vertical generator's own heights with linear strip stitching and checked allocation bounds, so caps, flat sides, and round faces meet without open slits or unmatched vertices.
+Caps, flat sides and round faces of an `IfcAdvancedBrep` now meet without open slits: cylindrical and revolved faces step at the points of their own edges, and vertical edges keep the same points on both sides. A solid whose file puts two plane faces on top of each other keeps the even steps it had. A single cylindrical or revolved face above 262,144 vertices or 524,288 triangles is left out and reported.

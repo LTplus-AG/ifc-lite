@@ -326,7 +326,7 @@ test('EVERY reason validate-findings can exit with is classified, or the eval st
   // IMPORTED, not scraped. Recovering this list with a regex over the
   // validator's source failed silently in one direction: a reason spelled with a
   // digit, or in double quotes, was invisible and the count still passed.
-  // validate-findings.test.mjs holds the guard that REASONS covers every raise
+  // validate-findings-contract.test.mjs holds the guard that REASONS covers every raise
   // site, which is where a new reason is actually added.
   const documented = [...REASONS];
   assert.ok(documented.length >= 15, `expected the validator's reasons; found ${documented.length}`);
@@ -611,8 +611,7 @@ test('the EVAL workflow asks for a context pack too', () => {
   // anything failing -- which is exactly what happened when the default was
   // removed and the only automated caller was not updated.
   const yml = readFileSync(join(HERE, '..', '..', '.github/workflows/rubric-eval.yml'), 'utf8');
-  // Every invocation, not the first mention: see the same note in
-  // build-review-input.test.mjs.
+  // Every invocation, not the first mention: a later one can lose the flag on its own.
   const windows = [];
   // A missing CLI flag in YAML has no behaviour to test, and its absence silently
   // disabled the context pack in production. The file's text IS the mechanism.

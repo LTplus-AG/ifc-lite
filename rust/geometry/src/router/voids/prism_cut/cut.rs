@@ -283,9 +283,12 @@ fn clip_chord(
             // A flush underside's chord can drift across an f64 cap plane by
             // f32 roundoff, with unequal endpoints on tilted axes (#14980).
             // Snap its strip-range parameters to the cap; no 3D point moves.
+            // Only the ends of the whole prism count. At an inner step the
+            // slabs on both sides share the plane, and a snap would let the
+            // wider one cut a host face it only touches.
             if let Some(tol) = snap_tol {
-                for end in [w_a, w_b] {
-                    if (wc0 - end).abs() <= tol && (wc1 - end).abs() <= tol {
+                for (end, outer) in [(w_a, k == 0), (w_b, k + 2 == pf.planes.len())] {
+                    if outer && (wc0 - end).abs() <= tol && (wc1 - end).abs() <= tol {
                         snapped = !in_range(wc0) || !in_range(wc1);
                         (wc0, wc1) = (end, end);
                         break;

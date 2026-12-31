@@ -4,7 +4,7 @@
 
 //! Shared N-ary arrangement and an explicit coordinate-preserving candidate.
 
-use super::{mesh_to_tris, orient_outward, tris_to_mesh};
+use super::{orient_outward, plain_operand_tris, tris_to_mesh};
 use crate::csg::ClippingProcessor;
 use crate::kernel::{
     arrangement::{union_all, Tri},
@@ -182,7 +182,7 @@ fn arrange_once(meshes: &[&Mesh], reconcile: bool) -> Mesh {
     if budget::tripped() {
         return Mesh::new();
     }
-    let mut operands: Vec<Vec<Tri>> = meshes.iter().map(|m| mesh_to_tris(m)).collect();
+    let mut operands: Vec<Vec<Tri>> = meshes.iter().map(|m| plain_operand_tris(m)).collect();
     if reconcile {
         promote_operands_mutually(&mut operands);
     }

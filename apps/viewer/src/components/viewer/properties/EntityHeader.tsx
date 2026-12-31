@@ -19,6 +19,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useTranslation } from '@/i18n';
 import { ACTION_NAME_KEYS } from '@/lib/commands/action-names';
 import { EntityHeaderActions } from './EntityHeaderActions';
+import { SelectionBackButton } from './SelectionBackButton';
 import { UnitDisplayControl } from './UnitDisplayControl';
 import { EXPRESS_GLOBAL_ID_ATTRIBUTE } from './express-labels';
 import { InspectorRow } from './inspector-ui';
@@ -29,20 +30,22 @@ export interface EntityHeaderProps {
   /** "IfcWallType: Basic Wall" for an occurrence with a type object. */
   typeLine?: string | null;
   layersMerged?: boolean;
-  globalId?: string | null;
-  /** Identity / location rows rendered under the GlobalId row. */
-  children?: ReactNode;
 }
 
-export function EntityHeader({ name, entityType, typeLine, layersMerged, globalId, children }: EntityHeaderProps) {
+/** Name, class and actions: stays in view while the rest of the panel scrolls. */
+export function EntityHeader({ name, entityType, typeLine, layersMerged }: EntityHeaderProps) {
   const { t } = useTranslation();
   const title = name || entityType;
   return (
     <div className="border-b border-border bg-background">
       <div className="px-3 pt-2.5">
-        <h2 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={title}>
-          {title}
-        </h2>
+        <div className="flex items-start gap-1">
+          {/* The arrow takes room from the name, which may use a third line beside it. */}
+          <SelectionBackButton />
+          <h2 className="line-clamp-2 min-w-0 break-words [button+&]:line-clamp-3 text-row font-semibold text-foreground" title={title}>
+            {title}
+          </h2>
+        </div>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <span className="shrink-0 font-mono">{entityType}</span>
           {typeLine && (
@@ -78,10 +81,17 @@ export function EntityHeader({ name, entityType, typeLine, layersMerged, globalI
           <UnitDisplayControl />
         </div>
       </div>
-      <div className="border-t border-border py-1">
-        {globalId && <InspectorRow label={EXPRESS_GLOBAL_ID_ATTRIBUTE} value={globalId} mono copyLabel={t(ACTION_NAME_KEYS.copyGlobalId)} />}
-        {children}
-      </div>
+    </div>
+  );
+}
+
+/** GlobalId, then the identity / location rows passed as children; scrolls with the panel. */
+export function EntityHeaderDetails({ globalId, children }: { globalId?: string | null; children?: ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <div className="border-b border-border py-1">
+      {globalId && <InspectorRow label={EXPRESS_GLOBAL_ID_ATTRIBUTE} value={globalId} mono copyLabel={t(ACTION_NAME_KEYS.copyGlobalId)} />}
+      {children}
     </div>
   );
 }

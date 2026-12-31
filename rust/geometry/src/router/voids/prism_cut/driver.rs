@@ -363,7 +363,7 @@ pub(super) fn finish_prism(
     let mut out = mesh_from_ptris(tris, mesh);
     // Consolidate plane buckets as on the exact and rectangular paths.
     let (consolidated, consolidated_closure) =
-        reconsolidate::consolidate(out, mesh, || mesh_from_ptris(tris, mesh));
+        reconsolidate::consolidate(out, mesh, final_cut, || mesh_from_ptris(tris, mesh));
     let boundary = consolidated.boundary;
     out = consolidated.mesh;
     if consolidated_closure.closed_enough_to_emit()
@@ -388,6 +388,7 @@ pub(super) fn finish_prism(
         let closed = tjunction_close::close_seams(&out, mesh);
         unresolved = closed.is_none();
         out = finish::adopt_seam_closure(out, closed, boundary);
+        (out, unresolved) = reconsolidate::recover_local_raw(out, unresolved, mesh, || mesh_from_ptris(tris, mesh), refine_boxes, final_cut)?;
     }
     let mut spans = refine_boxes.iter().map(|(lo, hi)| (lo[2], hi[2]));
     if let Some(closed) = super::pocket_seams::repair(mesh, &out, &mut spans, Some((tris, boundary))) {

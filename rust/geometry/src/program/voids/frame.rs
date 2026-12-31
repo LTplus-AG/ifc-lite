@@ -2,18 +2,19 @@
 //! The cut frame of one voided host (`router::transforms::cut_frame`): chosen
 //! on the first request, given up when the host's geometry outgrows it, and
 //! undone once by placing the finished cut.
-use super::{hosts_complete, Phase, VoidControl};
+use super::{Phase, VoidControl};
 use crate::program::product::{ProductControl, ProductOutput};
 use crate::router::processing::SourceHygiene;
 use crate::{GeometryRouter, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 /// The walk of a host that has openings to cut.
-pub(super) fn host_walk(host: &DecodedEntity, styled: bool) -> ProductControl<'_> {
+pub(super) fn host_walk<'a>(host: &'a DecodedEntity, styled: bool, ids: &[u32]) -> ProductControl<'a> {
+    let hygiene = if ids.is_empty() { SourceHygiene::Watertight } else { SourceHygiene::VoidHost };
     if styled {
-        ProductControl::styled(host, false, None, SourceHygiene::BooleanOperand)
+        ProductControl::styled(host, false, None, hygiene)
     } else {
-        ProductControl::merged(host, SourceHygiene::BooleanOperand)
+        ProductControl::merged(host, hygiene)
     }
 }
 
@@ -34,9 +35,9 @@ impl<'a> VoidControl<'a> {
             _ => false,
         };
         if outgrown {
-            return Phase::Host(host_walk(self.host, self.styled), ids);
+            return Phase::Host(host_walk(self.host, self.styled, ids), ids);
         }
-        hosts_complete(self.host, ids, hosts)
+        self.hosts_complete(ids, hosts)
     }
 
     /// Place a completed cut into the caller's frame, once.
@@ -44,6 +45,11 @@ impl<'a> VoidControl<'a> {
         let Phase::Complete(Ok(output)) = &mut self.phase else {
             return;
         };
+        // Moving a cut that rejoined small parts onto a copy would re-round them.
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::mem::take(&mut self.any_rejoined) {
+            router.observe_cut_part(self.host.id, || false);
+        }
         let Some(at) = self.frame.take_placement() else {
             return;
         };

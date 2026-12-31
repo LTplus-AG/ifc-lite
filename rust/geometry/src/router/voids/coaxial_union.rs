@@ -50,7 +50,6 @@ mod union3d;
 #[path = "coaxial_union_snap.rs"]
 mod snap;
 
-mod pocket;
 mod prisms;
 #[cfg(test)]
 use prisms::{cutter_footprint, ortho_frame};
@@ -108,6 +107,12 @@ struct UnionCand {
     hi: [f64; 3],
 }
 
+enum ClusterCut {
+    Applied,
+    Refused,
+    ExhaustedAtInteriorStep,
+}
+
 impl Execution {
     /// Cut every OVERLAPPING opening cluster in `all_openings` from `result` via
     /// the coaxial footprint-union (or the 3D `union_many` fallback), marking the
@@ -131,7 +136,7 @@ impl Execution {
         unsplit_triangles: usize,
         clipper: &ClippingProcessor,
     ) {
-        if !enabled() || all_openings.len() < 2 {
+        if !enabled() || all_openings.len() < 2 || budget::element_tripped() {
             return;
         }
         // 1 mm pad (BATCH_PAD) on both boxes: cutters up to 2 mm apart DO cluster,
@@ -206,9 +211,9 @@ impl Execution {
             }
         }
 
-        // A refused cluster goes to the exact path, so its work must not use up
-        // that path's element budget (#14136). It still counts until the pass
-        // ends, so the pass itself trips at the element cap.
+        // Defer ordinary refunds to the end of the pass (#14136). A spent
+        // fusion with an interior step must stay spent: even an earlier
+        // cluster's refund could restart successive cuts on a torn host.
         let mut refused = 0;
         for (_, members) in &components {
             if members.len() < 2 {
@@ -221,8 +226,18 @@ impl Execution {
             }
             let tri_before = if *host_mutated { result.triangle_count() } else { unsplit_triangles };
             let before = budget::element_count();
-            if !self.cut_overlapping_cluster(result, &cands, members, consumed, host_mutated, tri_before, clipper) {
-                refused += budget::element_count() - before;
+            match self.cut_overlapping_cluster(
+                result,
+                &cands,
+                members,
+                consumed,
+                host_mutated,
+                tri_before,
+                clipper,
+            ) {
+                ClusterCut::Applied => {}
+                ClusterCut::Refused => refused += budget::element_count() - before,
+                ClusterCut::ExhaustedAtInteriorStep => return,
             }
         }
         budget::refund_element(refused);
@@ -230,7 +245,7 @@ impl Execution {
 
     /// Cut one OVERLAPPING cluster (≥ 2 members). Tries the coaxial footprint
     /// union first, then the 3D `union_many` fallback; on any failure leaves every
-    /// member unconsumed for the sequential exact path and returns `false`.
+    /// member unconsumed for the sequential exact path.
     #[allow(clippy::too_many_arguments)]
     fn cut_overlapping_cluster(
         &self,
@@ -241,7 +256,7 @@ impl Execution {
         host_mutated: &mut bool,
         tri_before: usize,
         clipper: &ClippingProcessor,
-    ) -> bool {
+    ) -> ClusterCut {
         // Coaxial? Every member's axis NEAR-EXACTLY parallel to the reference. The
         // footprint-union path reconstructs each cutter as a prism by projecting its
         // caps ONTO the plane ⟂ `ref_dir`; for a member whose own axis is tilted
@@ -260,18 +275,27 @@ impl Execution {
             .all(|&m| cands[m].dir.dot(&ref_dir).abs() >= COAXIAL_DOT_MIN);
 
         if coaxial {
-            if let Some(batch) =
-                self.build_coaxial_batch(result, cands, members, &ref_dir)
+            if let Some((prisms, multi_slab, contributors, max_removed)) =
+                self.build_coaxial_prisms(result, cands, members, &ref_dir)
             {
-                if union3d::rolled_back(clipper, || self.subtract_prisms(result, &batch, tri_before, clipper)) {
+                if union3d::rolled_back(clipper, || self.subtract_prisms(result, &prisms, multi_slab, tri_before, max_removed, clipper)) {
                     // Consume ONLY cutters that fed an emitted slab prism; one whose
                     // band below the geometry epsilon spans no slab (removed nothing) and
                     // stays for the exact path rather than being silently dropped.
-                    for &i in &batch.contributors {
+                    for &i in &contributors {
                         consumed[cands[members[i]].idx] = true;
                     }
                     *host_mutated = true;
-                    return true;
+                    return ClusterCut::Applied;
+                }
+                if multi_slab
+                    && budget::element_tripped()
+                    && prisms::has_interior_cap(
+                        result,
+                        contributors.iter().map(|&i| &cands[members[i]]),
+                    )
+                {
+                    return ClusterCut::ExhaustedAtInteriorStep;
                 }
             }
         }
@@ -291,8 +315,10 @@ impl Execution {
                 consumed[cands[m].idx] = true;
             }
             *host_mutated = true;
+            ClusterCut::Applied
+        } else {
+            ClusterCut::Refused
         }
-        cut
     }
 
     /// Subtract the re-extruded prisms from `result`. Single-slab prisms are
@@ -307,12 +333,14 @@ impl Execution {
     fn subtract_prisms(
         &self,
         result: &mut Mesh,
-        batch: &prisms::Batch,
+        prisms: &[Mesh],
+        multi_slab: bool,
         tri_before: usize,
+        max_removed: f64,
         clipper: &ClippingProcessor,
     ) -> bool {
-        let cutters: Vec<&Mesh> = batch.prisms.iter().collect();
-        let outcome = if !batch.multi_slab {
+        let cutters: Vec<&Mesh> = prisms.iter().collect();
+        let outcome = if !multi_slab {
             clipper.subtract_mesh_many(result, &cutters)
         } else {
             // Multi-slab: fuse the stacked prisms so their shared boundary
@@ -327,17 +355,10 @@ impl Execution {
         };
         // Nothing to keep is `false`: the caller falls back to the 3D union,
         // then defers.
-        let Some(mut cut) = mesh_to_keep(outcome, result) else {
+        let Some(cut) = mesh_to_keep(outcome, result) else {
             return false;
         };
-        // A construction band must never escape, including on failure.
-        // Only the restored cut is eligible for the original volume guard.
-        if let Some(floor) = &batch.floor {
-            if !floor.restore(&mut cut) {
-                return false;
-            }
-        }
-        accept_cut(result, cut, tri_before, batch.max_removed)
+        accept_cut(result, cut, tri_before, max_removed)
     }
 }
 

@@ -23,15 +23,6 @@ pub(super) struct Footprint {
     pub(super) z_hi: f64,
 }
 
-/// Keep the construction prisms inseparable from their floor correction.
-pub(super) struct Batch {
-    pub(super) prisms: Vec<Mesh>,
-    pub(super) multi_slab: bool,
-    pub(super) contributors: Vec<usize>,
-    pub(super) max_removed: f64,
-    pub(super) floor: Option<super::pocket::Floor>,
-}
-
 impl Execution {
     /// Build the pairwise-disjoint re-extruded prisms for a COAXIAL cluster via
     /// 2.5D depth-slicing along `axis`: the depth axis is cut at every cutter's
@@ -45,22 +36,22 @@ impl Execution {
     /// too many distinct depths, a re-extrude/watertight check fails, or the prisms
     /// of several slabs are too large to fuse (#14136).
     ///
-    /// `contributors` lists the `members`-relative indices that fed ≥ 1
+    /// The third tuple element lists the `members`-relative indices that fed ≥ 1
     /// emitted slab prism; a cutter below the geometry epsilon spans no slab
     /// and is absent, so the caller leaves it for the exact path (never dropped).
     ///
-    /// `max_removed` is an UPPER BOUND on the volume this cut may remove
+    /// The fourth tuple element is an UPPER BOUND on the volume this cut may remove
     /// from the host: Σ over contributing cutters of `footprint_area × depth`. Since
     /// the true removal is `union(cutters) ∩ host ≤ Σ (cutter ∩ host) ≤ Σ area·depth`,
     /// A subtract removing more is rejected by `subtract_prisms`, which defers
     /// the cluster to the exact 3D union.
-    pub(super) fn build_coaxial_batch(
+    pub(super) fn build_coaxial_prisms(
         &self,
         result: &Mesh,
         cands: &[UnionCand],
         members: &[usize],
         axis: &Vector3<f64>,
-    ) -> Option<Batch> {
+    ) -> Option<(Vec<Mesh>, bool, Vec<usize>, f64)> {
         let (u, v, d) = ortho_frame(axis)?;
         let mut fps: Vec<Footprint> = Vec::with_capacity(members.len());
         let mut cutter_volumes = Vec::with_capacity(members.len());
@@ -73,11 +64,6 @@ impl Execution {
             fps.push(cutter_footprint(&prepared, &u, &v, &d)?);
             cutter_volumes.push(mesh_signed_volume(&prepared).abs());
         }
-
-        // #14980: for separated blind pockets, changing the number of depth
-        // bands can retriangulate unrelated walls. Keep the construction
-        // partition only if the extra interval can provably be undone.
-        let floor = super::pocket::partition(result, cands, members, &d, &mut fps);
 
         // Reject an invalid total depth span before constructing source slabs.
         let span_lo = fps.iter().map(|f| f.z_lo).fold(f64::INFINITY, f64::min);
@@ -183,21 +169,74 @@ impl Execution {
         // prepared cutters' volumes; retain the existing 2% f32 slack. Use the
         // same preparations as the footprints, without adjusting a seam again.
         let max_removed = 1.02 * contributors.iter().map(|&i| cutter_volumes[i]).sum::<f64>();
-        Some(Batch { prisms, multi_slab, contributors, max_removed, floor })
+        Some((prisms, multi_slab, contributors, max_removed))
     }
+}
 
-    /// Tuple adapter for the parent-compatible `coaxial_union_tests` suite.
-    #[cfg(test)]
-    pub(super) fn build_coaxial_prisms(
-        &self,
-        result: &Mesh,
-        cands: &[UnionCand],
-        members: &[usize],
-        axis: &Vector3<f64>,
-    ) -> Option<(Vec<Mesh>, bool, Vec<usize>, f64)> {
-        self.build_coaxial_batch(result, cands, members, axis)
-            .map(|b| (b.prisms, b.multi_slab, b.contributors, b.max_removed))
+/// Only a source cap in local host material can justify withholding the
+/// refund. A generated slice can extend across unrelated through-openings,
+/// and the lowest point of a wedge can be well outside the grid (#15812).
+/// On uncertain geometry or exhausted probe work keep the ordinary refund.
+pub(super) fn has_interior_cap<'a>(
+    host: &Mesh,
+    cutters: impl Iterator<Item = &'a UnionCand>,
+) -> bool {
+    use crate::kernel::mesh_bridge::SNAP_GRID;
+    use crate::router::voids::{
+        flush::flush_band_at, geom::point_inside_mesh_agreed, sweep::point_mesh_distance_exceeds,
+    };
+
+    // Bound this cold check independently of the already spent kernel.
+    // Reserve a closure scan and room for at least one pair of parity
+    // rays and a surface-distance scan before building the edge ledger.
+    const MAX_VISITS: usize = 1 << 18;
+    let faces = host.triangle_count();
+    if faces > MAX_VISITS / 4 || !mesh_is_closed_exact(host) {
+        return false;
     }
+    let mut left = MAX_VISITS - faces;
+    for cutter in cutters {
+        let (points, _) = cutter.mesh.positions.as_chunks::<3>();
+        let (tris, _) = cutter.mesh.indices.as_chunks::<3>();
+        let scan = 1 + points.len() + tris.len();
+        if scan > left {
+            return false;
+        }
+        left -= scan;
+        let vector = |p: &[f32; 3]| Vector3::from(p.map(f64::from));
+        let cell = |p: Vector3<f64>| (p.dot(&cutter.dir) / SNAP_GRID).round();
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for p in points {
+            let z = cell(vector(p));
+            lo = lo.min(z);
+            hi = hi.max(z);
+        }
+        for &tri in tris {
+            let [Some(a), Some(b), Some(c)] = tri.map(|i| points.get(i as usize).map(vector))
+            else {
+                return false;
+            };
+            let z = cell(a);
+            if (z != lo && z != hi) || cell(b) != z || cell(c) != z {
+                continue;
+            }
+            if (b - a).cross(&(c - a)).norm_squared() == 0.0 {
+                continue;
+            }
+            if 3 * faces > left {
+                return false;
+            }
+            left -= 3 * faces;
+            let centre = crate::Point3::from((a + b + c) / 3.0);
+            if point_inside_mesh_agreed(host, centre) == Some(true)
+                && point_mesh_distance_exceeds(host, &centre, flush_band_at(centre.coords.amax()))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Orthonormal frame `(u, v, d)` with `d` the unit penetration axis. The helper
@@ -205,7 +244,7 @@ impl Execution {
 /// so `u = normalize(helper × d)` is well-conditioned. `None` for a
 /// non-normalisable axis.
 pub(super) fn ortho_frame(axis: &Vector3<f64>) -> Option<(Vector3<f64>, Vector3<f64>, Vector3<f64>)> {
-    let d = axis.try_normalize(NORMALIZE_EPSILON)?;
+    let d = axis.try_normalize(1e-12)?;
     let ax = [d.x.abs(), d.y.abs(), d.z.abs()];
     // Least-aligned world axis: smallest |component|.
     let mut min_i = 0usize;
@@ -219,7 +258,7 @@ pub(super) fn ortho_frame(axis: &Vector3<f64>) -> Option<(Vector3<f64>, Vector3<
         1 => Vector3::new(0.0, 1.0, 0.0),
         _ => Vector3::new(0.0, 0.0, 1.0),
     };
-    let u = helper.cross(&d).try_normalize(NORMALIZE_EPSILON)?;
+    let u = helper.cross(&d).try_normalize(1e-12)?;
     let v = d.cross(&u);
     if !u.iter().chain(v.iter()).chain(d.iter()).all(|c| c.is_finite()) {
         return None;

@@ -4,7 +4,8 @@
 
 import { FOOTPRINT_PREVIEW_ADAPTER_ID, THREE_D_BAG_AREA_INCOMPLETE, type SiteContextIssue } from '@ifc-lite/site-context';
 import { resolve as translate } from '@/i18n/registry';
-import { readStreetscapePlan } from '@/hooks/ingest/streetscapeContextClient';
+import { loadStreetscape } from './streetscape-load';
+import { boundsAroundWgs84 } from './streetscape-queries';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import type { EmptyFootprintPreviewDetail, FederationAddModelOptions } from '@/hooks/modelLoadOptions';
@@ -23,7 +24,7 @@ import {
 } from './site-context-snapshot';
 import { viewerIssue } from './shown-issue';
 import { endsAtLimit } from './request-boxes';
-import { boundsAroundWgs84, buildWorldwideLayerFile, layerRequest, type WorldwideContextPlanResult, type WorldwideLayer } from './worldwide-context-plan';
+import { buildWorldwideLayerFile, layerRequest, type WorldwideContextPlanResult, type WorldwideLayer } from './worldwide-context-plan';
 
 const INLINE_EMPTY_FOOTPRINT_CODES = new Set([
   FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
@@ -232,18 +233,10 @@ export async function loadWorldwideContext(
       });
     }
     if (includePlan && isCurrent()) {
-      store().setSiteContextProgress(run, { stage: 'vegetation', message: 'Loading the site plan…' });
-      try {
-        const streetPlan = await readStreetscapePlan({
-          // Drawn around the exact site. This box stays in the browser; the services get the coarse ones.
-          bounds: boundsAroundWgs84(plan.lon, plan.lat, radius),
-          sources: plan.streetscape.queries, fallback: plan.streetscapeFallback,
-        }, AbortSignal.any([run.signal, AbortSignal.timeout(45_000)]));
-        if (!isCurrent()) return;
-        store().setStreetscapePlan(run, { ...streetPlan, modelId, declaration, radius });
-      } catch (error) {
-        if (isCurrent()) store().failStreetscapePlan(run, { modelId, declaration, message: error instanceof Error ? error.message : String(error) });
-      }
+      await loadStreetscape(run, isCurrent, { modelId, declaration, radius }, {
+        bounds: boundsAroundWgs84(plan.lon, plan.lat, radius),
+        sources: plan.streetscape.queries, fallback: plan.streetscapeFallback,
+      });
     }
   } finally {
     unsubscribe();

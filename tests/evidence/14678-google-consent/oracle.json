@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "a choice made for a Cesium ion account would send the user to Google unasked",
+  "key": "apps/viewer/src/lib/geo/google-maps-key.ts",
+  "mutation": "tests/evidence/14678-google-consent/regression.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/cesium/google-tiles-session.test.tsx"
+}

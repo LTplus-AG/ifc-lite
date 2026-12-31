@@ -369,8 +369,8 @@ pub(super) fn mesh_to_tris_checked(m: &Mesh, scale: f64, drop_invalid: bool) -> 
     Some(tris)
 }
 
-/// Strict `SNAP_GRID` conversion without fine-grid promotion, for callers
-/// (`capped_host`) that index corners in integer `SNAP_GRID` steps.
+/// Strict `SNAP_GRID` conversion without fine-grid promotion, for operands that
+/// are no opening cut and for `capped_host`, which counts in `SNAP_GRID` steps.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn mesh_to_tris_on_grid(m: &Mesh, scale: f64) -> Option<Vec<Tri>> {
     let mut tris = Vec::with_capacity(m.indices.len() / 3);

@@ -55,6 +55,24 @@ pub(super) fn mesh_to_tris_scaled(m: &Mesh, scale: f64) -> Option<Vec<Tri>> {
     snap_guard::mesh_to_tris_checked(m, scale, false)
 }
 
+/// One operand of a boolean. Only an opening cut takes [`mesh_to_tris`]'s fold
+/// repair (#14980). It moves the corners of a folded sliver off the grid while
+/// the rest of the same flat face stays on it. An `IfcBooleanResult` operand can
+/// carry such a sliver from the step before, and its flat faces then no longer
+/// meet: beam #315763 of ISSUE_129 tore open. It keeps the plain grid, as before.
+fn operand_tris(m: &Mesh, scale: f64, opening: bool) -> Option<Vec<Tri>> {
+    if opening {
+        mesh_to_tris_scaled(m, scale)
+    } else {
+        snap_guard::mesh_to_tris_on_grid(m, scale)
+    }
+}
+
+/// [`operand_tris`] in the caller's own unit, for everything but an opening cut.
+fn plain_operand_tris(m: &Mesh) -> Vec<Tri> {
+    operand_tris(m, 1.0, false).unwrap_or_default()
+}
+
 /// The triangle's supporting plane in f64: unit normal + offset (`n . v0`),
 /// BEFORE any f32 cast. `(0,0,1,0)`-ish degenerate fallback for a
 /// zero-area triangle, matching `face_normal`'s old `[0,0,1]` default.
@@ -171,8 +189,8 @@ pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) ->
     #[cfg(feature = "csg_capture")]
     crate::csg_capture::record_single(host, cutter, opening);
     if super::budget::tripped() { return (Mesh::new(), false, false); }
-    let h = orient_outward(mesh_to_tris(host));
-    let mut c = mesh_to_tris(cutter);
+    let h = orient_outward(operand_tris(host, 1.0, opening).unwrap_or_default());
+    let mut c = operand_tris(cutter, 1.0, opening).unwrap_or_default();
     let weld = if opening { promote_subtract_cutter_onto_host_faces } else { promote_cutter_verts_onto_host_faces };
     weld(&mut c, &h);
     if super::budget::tripped() { return (Mesh::new(), false, false); }
@@ -222,7 +240,7 @@ pub(crate) fn subtract_many_with_conformity(
     #[cfg(feature = "csg_capture")]
     crate::csg_capture::record_many(host, cutters, opening, retain_conforming_miss);
     if super::budget::tripped() { return (BatchSubtract::Nonconforming, false, None); }
-    let h = orient_outward(mesh_to_tris(host));
+    let h = orient_outward(operand_tris(host, 1.0, opening).unwrap_or_default());
     let Some(comp_tris) = cutters_on_host(&h, cutters, opening, 1.0) else { return (BatchSubtract::Nonconforming, false, None); };
     // Budget-neutral by construction (`abutting` snapshots around its union),
     // so no trip check is needed here: `cutters_on_host` already made one.
@@ -259,7 +277,7 @@ pub(crate) fn subtract_many_with_conformity(
 fn cutters_on_host(h: &[Tri], cutters: &[&Mesh], opening: bool, scale: f64) -> Option<Vec<Vec<Tri>>> {
     let mut comp_tris: Vec<Vec<Tri>> = Vec::with_capacity(cutters.len());
     for m in cutters {
-        let mut c = mesh_to_tris_scaled(m, scale)?;
+        let mut c = operand_tris(m, scale, opening)?;
         if opening {
             promote_subtract_cutter_onto_host_faces(&mut c, h);
         } else {
@@ -290,7 +308,7 @@ pub fn union_with_conformity(a: &Mesh, b: &Mesh) -> (Mesh, bool) {
     // the arrangement (#3353). Mutual, not cutter-onto-host: union has no host,
     // and the one-directional form left `union_mesh(b, a)` tearing on the same
     // fixture `union_mesh(a, b)` handled. See `promote_operands_mutually`.
-    let mut operands = [mesh_to_tris(a), mesh_to_tris(b)];
+    let mut operands = [plain_operand_tris(a), plain_operand_tris(b)];
     promote_operands_mutually(&mut operands);
     let [ta, tb] = operands;
     let (a, b) = (orient_outward(ta), orient_outward(tb));
@@ -324,8 +342,8 @@ pub fn intersection_tris(a: &Mesh, b: &Mesh) -> Vec<Tri> {
     // Participate in the #1109 budget like `subtract` / `union` — fresh per-boolean
     // count, per-element accumulator preserved (see `union`).
     super::budget::begin();
-    let a = orient_outward(mesh_to_tris(a));
-    let b = orient_outward(mesh_to_tris(b));
+    let a = orient_outward(plain_operand_tris(a));
+    let b = orient_outward(plain_operand_tris(b));
     let out = boolean(&a, &b, BoolOp::Intersection);
     // On a budget trip `arrange` bailed and `out` is a PARTIAL arrangement. Return
     // empty — `csg::intersection_mesh` treats empty as the graceful (disjoint-like)
@@ -346,6 +364,10 @@ pub(crate) use tests::opening_policy_witness_7024;
 #[cfg(test)]
 #[path = "mesh_bridge_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mesh_bridge/beam_315763_tests.rs"]
+mod beam_315763_tests;
 
 #[cfg(test)]
 #[path = "issue_3913_sweep_tests.rs"]

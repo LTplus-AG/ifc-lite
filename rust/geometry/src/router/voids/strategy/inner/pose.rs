@@ -13,6 +13,9 @@ use std::cell::OnceCell;
 /// vertical. Floors and flat roofs are laid to a fall of up to 5 %, which is
 /// 2.9°. Anything steeper is built as a pitched roof or a ramp.
 const LYING_COS: f64 = 0.998_629_535;
+/// As far as `corner_inset` pulls a host corner in before the containment test.
+/// Coordinates with a coarser f32 step must not excuse a wider gap (#14988).
+const MAX_COVERAGE_ROUNDING: f64 = 1.0e-3;
 
 /// The host in the frame it is cut in.
 pub(in crate::router::voids) struct HostPose<'a> {
@@ -84,6 +87,18 @@ impl<'a> HostPose<'a> {
             None => *dir,
         };
         eps.for_normal(&world_dir)
+    }
+
+    /// Per-axis cut-frame rounding inherited from pre-shift world f32 storage,
+    /// capped at [`MAX_COVERAGE_ROUNDING`] (#14988). Covers both a turned wall
+    /// (world- or local-framed) and a local-frame host cut by a world-framed
+    /// opening; zero when the host was neither centred nor turned.
+    pub(in crate::router::voids) fn coverage_rounding(&self) -> [f64; 3] {
+        let Some(eps) = self.world_eps() else {
+            return [0.0; 3];
+        };
+        let axes = self.wall_axes.unwrap_or([Vector3::x(), Vector3::y(), Vector3::z()]);
+        axes.map(|axis| eps.for_normal(&axis).min(MAX_COVERAGE_ROUNDING))
     }
 
     /// Whether the host is a lying plate, such as a floor: its thickness, the

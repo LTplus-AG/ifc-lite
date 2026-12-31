@@ -110,6 +110,7 @@ enum PlaneInterval {
     Chord([ImplicitPoint; 2]),
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn plane_interval(tri: &[[f64; 3]; 3], plane: &[[f64; 3]; 3]) -> PlaneInterval {
     let s = [
         orient3d_explicit(plane[0], plane[1], plane[2], tri[0]),
@@ -208,21 +209,15 @@ fn ti_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// Z-normal slab at the floor rather than opening it to ~2.4 mm and welding
 /// genuinely separate faces. The band stays THREE orders below the smallest real feature
 /// edge (~0.2 m). A poke-through cap fails the slab test (its far vertices sit
-/// midway through the host, far from the surface), and transversal slivers
-/// (planes more than 45° apart) are rejected by `coincident_planes` so an
-/// elongated sliver hugging a perpendicular wall takes the exact transversal
-/// segment path instead of `TriTri::Coplanar` (#14980).
+/// midway through the host, far from the surface) so it can never qualify; a
+/// sub-band-sized transversal micro-sliver CAN now qualify, but its entire
+/// geometric effect is below the import-noise floor by construction, and the
+/// coplanar overlay's degenerate-projection guards (`w0 == Zero`) handle it.
 pub(super) fn near_coplanar(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], band: &NearBand) -> bool {
     let (n1, n2) = (plane_normal(t1), plane_normal(t2));
     let (nn1, nn2) = (ti_dot(n1, n1), ti_dot(n2, n2));
     if nn1 <= 0.0 || nn2 <= 0.0 || !nn1.is_finite() || !nn2.is_finite() {
         return false; // a degenerate triangle is never a flush coplanar partner
-    }
-    // Require approximate plane alignment (cos²θ ≥ ½, matching `classify_surface` #4439):
-    // an elongated sliver hugging a perpendicular wall fits inside the wall's slab
-    // without being coplanar with it (#14980).
-    if !super::arrangement::coincident_planes(n1, n2) {
-        return false;
     }
     // All three vertices of `t` within the band of `plane`'s supporting plane?
     // The band is resolved against THAT plane's own normal, so an operand far
@@ -305,6 +300,7 @@ pub(crate) fn tri_tri_intersection_with_band(t1: &[[f64; 3]; 3], t2: &[[f64; 3];
     tri_tri_intersection_scoped(t1, t2, Some(band))
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn tri_tri_intersection_scoped(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], paired_band: Option<&NearBand>) -> TriTri {
     use PlaneInterval as PI;
     // Near-coplanar guard (the flush-cap fix): an intended-flush coplanar
@@ -312,11 +308,12 @@ fn tri_tri_intersection_scoped(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], paired_ba
     // routed to the exact coplanar handler so the footprint is carved (otherwise
     // a sliver bridges the opening). See `near_coplanar`.
     let local_band = NearBand::from_operands(&[*t1], &[*t2]);
-    // Local slab admits tilted flush pairs within `coincident_planes` (45°);
-    // only exact parallel planes may gain the larger operand offset allowance.
-    if near_coplanar(t1, t2, &local_band)
-        || paired_band.is_some_and(|band| near_coplanar(t1, t2, band) && exactly_parallel_planes(t1, t2))
-    {
+    // Keep the legacy two-triangle slab class, including transversal microfaces.
+    // Only exact parallel planes may gain the larger operand offset allowance.
+    // The legacy local slab still admits its original tilted noise microfaces.
+    if near_coplanar(t1, t2, &local_band) || paired_band.is_some_and(|band|
+        super::arrangement::coincident_planes(plane_normal(t1), plane_normal(t2))
+            && near_coplanar(t1, t2, band) && exactly_parallel_planes(t1, t2)) {
         return TriTri::Coplanar;
     }
     let i1 = plane_interval(t1, t2);

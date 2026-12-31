@@ -151,4 +151,28 @@ describe('GeodeticTrustBadge', () => {
     assert.match(html, /data-trust-tier="contextual-assumed"/);
     assert.doesNotMatch(html, /#deadbeef1234/);
   });
+
+  it('paints the verified and converted tiers with status roles, not hues (#13382)', () => {
+    const boxClasses = (props: Parameters<typeof GeodeticTrustBadge>[0]) =>
+      /class="([^"]*)"/.exec(renderToStaticMarkup(createElement(GeodeticTrustBadge, props)))?.[1].split(' ') ?? [];
+    const verified = boxClasses({
+      info: VERIFIED_INFO,
+      receipt: {
+        receipt_sha256: 'deadbeef1234' + '0'.repeat(52),
+        horizontal_crs: 'EPSG:2056',
+        vertical_crs: 'EPSG:5728',
+        grid_digests: [VERIFIED_GRID_DIGEST],
+        control_count: 3,
+        horizontal_rmse_m: 0.012,
+        vertical_rmse_m: 0.008,
+        max_horizontal_error_m: 0.02,
+        max_vertical_error_m: 0.01,
+        passed: true,
+        residuals: [],
+      },
+    });
+    for (const role of ['border-ok-border', 'bg-ok-surface', 'text-ok']) assert.ok(verified.includes(role), role);
+    const converted = boxClasses({ info: VERIFIED_INFO });
+    for (const role of ['border-info-border', 'bg-info-surface', 'text-info']) assert.ok(converted.includes(role), role);
+  });
 });

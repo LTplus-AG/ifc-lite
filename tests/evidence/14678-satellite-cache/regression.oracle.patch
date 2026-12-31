@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/components/viewer/cesium/satellite-images.ts b/apps/viewer/src/components/viewer/cesium/satellite-images.ts
+--- a/apps/viewer/src/components/viewer/cesium/satellite-images.ts
++++ b/apps/viewer/src/components/viewer/cesium/satellite-images.ts
+@@ -96,7 +96,7 @@
+     const { url } = await sourceFor(key);
+     const answer = await fetch(url.replace('{z}', String(z)).replace('{y}', String(y)).replace('{x}', String(x)),
+       // The globe asks for many images again. Esri counts none that the browser still has.
+-      { signal: AbortSignal.any([host.signal, AbortSignal.timeout(TIMEOUT_MS)]), credentials: 'omit', cache: 'no-store' });
++      { signal: AbortSignal.any([host.signal, AbortSignal.timeout(TIMEOUT_MS)]), credentials: 'omit', cache: 'force-cache' });
+     if (answer.status in REFUSALS) throw refusedWith(answer.status);
+     if (answer.status === 404) return null;
+     if (!answer.ok) throw new Error(`Satellite images unavailable (HTTP ${answer.status})`);

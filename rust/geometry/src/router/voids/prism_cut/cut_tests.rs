@@ -216,3 +216,49 @@ fn cut_prism_mode_exposes_thin_exit_on_mixed_sign_tilted_step_14980() {
     let vol = signed_volume(&out);
     assert!((vol - 3.025).abs() < 1.0e-4, "expected 3.025 m3, got {vol} m3");
 }
+
+/// Wall #144 of the BIMcollab model: a stepped door cutter whose inner step lies
+/// on a host face. The slabs on both sides share that plane, so a chord a few
+/// nanometres past it belongs to the other slab. Snapped onto the step, it was
+/// cut twice. Only the two outer ends of the prism snap.
+#[test]
+fn strip_clip_does_not_snap_to_the_inner_step_of_a_stepped_cutter() {
+    let mut pf = tilted_prism(33.0, 10.0);
+    pf.planes = vec![-0.4, -0.2, 0.05];
+    pf.profiles.push(vec![[-0.55, 0.45], [0.35, 0.45], [0.35, 1.15], [-0.55, 1.15]]);
+    pf.slab_area.push(0.63);
+    pf.slab_interior.push([-0.1, 0.8]);
+    pf.bb = ([-0.55, 0.45], [0.35, 1.15]);
+    let band = coplanar_band(&pf);
+    let cutter_mag = pf.corner_mag().max(pf.d0().abs()).max(pf.d1().abs());
+
+    // Slab, plane, side of the plane, then: is the chord kept, was it snapped?
+    for (k, plane, side, kept, snaps) in [
+        (0, -0.2, 1.0, false, false),
+        (1, -0.2, -1.0, false, false),
+        (0, -0.2, -1.0, true, false),
+        (1, -0.2, 1.0, true, false),
+        (0, -0.4, -1.0, true, true),
+        (1, 0.05, 1.0, true, true),
+    ] {
+        let row = format!("slab {k}, plane {plane}, side {side}");
+        let q0 = pf.lift(-0.30, 0.45, plane + side * 6.0e-9);
+        let q1 = pf.lift(0.10, 0.45, plane + side * 1.2e-8);
+        let tol = cap_roundoff(&[q0, q1], cutter_mag, band);
+        for q in [q0, q1] {
+            let off = (dot(q, pf.d) - plane) * side;
+            assert!(off > 0.0 && off <= tol, "premise: {row}: {off:e} is not within {tol:e}");
+        }
+        let mut segs = Vec::new();
+        let mut edge_pts: [Vec<V3>; 3] = Default::default();
+        let strip = Face::Strip { k, i: 0 };
+        let snapped = clip_chord(&pf, 2, strip, [(q0, 0), (q1, 1)], &mut segs, &mut edge_pts, Some(tol));
+        assert_eq!(snapped, snaps, "{row}");
+        if kept {
+            assert_eq!(segs, vec![(2, q0, q1)], "{row}");
+            assert_eq!(edge_pts, [vec![q0], vec![q1], vec![]], "{row}");
+        } else {
+            assert!(segs.is_empty() && edge_pts.iter().all(Vec::is_empty), "{row}: cut twice");
+        }
+    }
+}

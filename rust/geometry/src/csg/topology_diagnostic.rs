@@ -104,30 +104,21 @@ impl ClippingProcessor {
     fn select_cut(
         &self, raw: Mesh, merged: Mesh, opening: bool, check_shells: bool, batch: Option<Pairing<'_>>,
     ) -> CutCandidates {
-        let closed = self.closed_or_hairline(&merged);
-        // A restored thin face can hide a split seam within the hairline tolerance
-        // even for a single opening (#14657). Keep a closed kernel cut in that case.
-        let check_edges = opening && (check_shells || !merged.restored_needles.is_empty());
+        let verdict = ClosureVerdict::for_mesh_in_units(&merged, self.length_unit_scale);
+        let closed = verdict.closed_enough_to_emit();
         let torn = !closed
-            || (check_edges && Self::opens_shell(&raw, &merged))
+            || (opening
+                && (check_shells
+                    // A restored thin face can mask a split seam even for one opening (#14657).
+                    || !merged.restored_needles.is_empty()
+                    || (!verdict.is_directed_closed()
+                        && Self::hairline_loses_geometry(&raw, &merged)))
+                && Self::opens_shell(&raw, &merged))
             || batch.is_some_and(|b| self.loses_pairing(&raw, &merged, b));
         if torn && self.closed_or_hairline(&raw) && (opening || self.stays_closed(&raw, &merged)) {
             return CutCandidates { cut: raw, closed: Some(true), spare: Some(merged) };
         }
         CutCandidates { cut: merged, closed: Some(closed), spare: None }
-    }
-
-    /// A merged seam can balance at 0.1 mm yet split again on the next
-    /// kernel snap. Require an actual imbalance even after folding signed
-    /// zero, then certify the raw triangles and their bit-exact seams.
-    fn opens_shell(raw: &Mesh, merged: &Mesh) -> bool {
-        use crate::mesh_check::{directed_closed_exact, Degenerate, EdgeLedger, VertexKey};
-
-        let torn = {
-            let edges = EdgeLedger::build(merged, VertexKey::BitsZeroFolded, Degenerate::Reject);
-            !edges.rejected() && !edges.directed_closed()
-        };
-        torn && crate::exact_topology::strict_closed_mesh(raw) && directed_closed_exact(raw)
     }
 
     /// One kernel cut with its faces merged and checked, and whether it is

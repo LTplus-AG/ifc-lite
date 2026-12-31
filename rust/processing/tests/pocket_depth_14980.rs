@@ -138,9 +138,25 @@ fn turned_report_keeps_the_floor_and_closes_the_rim_14980() {
     }
 }
 
+/// How far a side facet may lie off its authored wall, in mm: two steps of the
+/// kernel's 15 µm snap grid. Rounded rim points are up to 24.2 µm off with #15837.
+/// They depend on the pocket's depth, so two depths are not equal bit for bit.
+const WALL_TOLERANCE: f64 = 0.03;
+
+/// The authored walls as (axis across the wall, position on it, extent along it).
+fn authored_walls(slab: &Slab) -> Vec<(usize, f64, [f64; 2])> {
+    let plans = [slab.plan].into_iter().chain(slab.holes.iter().copied()).chain(slab.openings.iter().map(|o| o.plan));
+    plans.flat_map(|plan| [0, 1].into_iter().flat_map(move |k| plan[k].map(|at| (k, at, plan[1 - k])))).collect()
+}
+
+/// The largest distance of a facet's corners from a wall, across it or past its ends.
+fn off_wall(face: &[[f64; 3]; 3], (k, at, [from, to]): (usize, f64, [f64; 2])) -> f64 {
+    face.iter().map(|p| (p[k] - at).abs().max(from - p[1 - k]).max(p[1 - k] - to)).fold(0.0, f64::max)
+}
+
 /// #14980: changing only the north recess depth cannot displace the adjacent
 /// pocket, through hole or outer wall. The deeper control is independently
-/// authored, so the two cuts have the same skin and different floor planes.
+/// authored, and both cuts must keep every wall on its authored line.
 #[test]
 fn a_blind_floor_does_not_move_other_walls_14980() {
     use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
@@ -163,29 +179,22 @@ fn a_blind_floor_does_not_move_other_walls_14980() {
                 }
             }
         }
-        // Only side facets outside the north pocket. Compare XY at each
-        // end of the wall separately, ignoring vertex order.
-        let walls = |out: &Outcome| {
-            let mut sides = Vec::new();
+        // Every facet that is not level lies on one authored wall, and none is missing.
+        let walls = authored_walls(&slab);
+        for (depth, out) in [(150, &shallow), (210, &deep)] {
+            let mut found = vec![false; walls.len()];
             for face in slab.faces(&out.result) {
-                if face.iter().all(|p| p[2].abs() < 1.0)
-                    || face.iter().all(|p| p[2] < -1.0)
-                    || face
-                        .iter()
-                        .all(|p| p[0].abs() < 300.0 && (p[1] - 700.0).abs() < 300.0)
-                {
+                let heights = face.map(|p| p[2]);
+                if heights.iter().all(|z| (z - heights[0]).abs() < 1.0) {
                     continue;
                 }
-                let mut points = face.map(|[x, y, z]| (x.to_bits(), y.to_bits(), z < -1.0));
-                points.sort_unstable();
-                sides.push(points);
+                let distances = walls.iter().map(|wall| off_wall(&face, *wall)).enumerate();
+                let (nearest, off) = distances.min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                assert!(off < WALL_TOLERANCE, "{turn}°, {depth} mm: {face:?} is {off} mm off {:?}", walls[nearest]);
+                found[nearest] = true;
             }
-            sides.sort_unstable();
-            sides
-        };
-        let actual = walls(&shallow);
-        assert!(!actual.is_empty());
-        assert_eq!(actual, walls(&deep), "{turn}°");
+            assert!(found.iter().all(|f| *f), "{turn}°, {depth} mm: walls found {found:?} of {walls:?}");
+        }
         for [_, _, z] in slab.faces(&shallow.result).into_iter().flatten() {
             assert!(z == 0.0 || z < -1.0, "{turn}°: off-plane top {z}");
         }

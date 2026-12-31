@@ -4,7 +4,7 @@
 
 /** Runs one verified program: request on stdin, report on stdout, verdict in the exit status. */
 
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import type { RattleBinaryName } from './locate.js';
 
 /** Runs one verified program by name/path using the stdin/stdout/exit-status protocol. */
@@ -45,9 +45,21 @@ export interface ProgramResult {
   stdout: Buffer;
 }
 
+/**
+ * Kills `child` with SIGKILL after `timeoutMs`. The `timeout` option of `spawn` does the same, but
+ * its timer survives a program that never started and keeps the whole process alive until it fires.
+ */
+export function killAfter(child: ChildProcess, timeoutMs: number): void {
+  const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+  const stop = () => clearTimeout(timer);
+  child.once('error', stop);
+  child.once('close', stop);
+}
+
 export function runProgram(path: string, request: readonly Uint8Array[], accepted: readonly number[], timeoutMs: number): Promise<ProgramResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(path, [], { stdio: ['pipe', 'pipe', 'ignore'], env: {}, timeout: timeoutMs, killSignal: 'SIGKILL' });
+    const child = spawn(path, [], { stdio: ['pipe', 'pipe', 'ignore'], env: {} });
+    killAfter(child, timeoutMs);
     const chunks: Buffer[] = [];
     const fail = (why: string) => reject(new RattleExecutionError(`${path} ${why}`));
     child.once('error', error => fail(`could not run: ${error.message}`));

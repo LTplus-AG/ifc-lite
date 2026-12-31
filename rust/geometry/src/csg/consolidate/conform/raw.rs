@@ -93,15 +93,101 @@ pub(super) fn conform_raw_triangles(plan: &mut PlanBucket, candidates: &[Point2<
 /// it covers the triangle once each way, two sheets on top of one another. The triangle
 /// across the long edge takes the corner in as well and covers what this one gives up.
 /// A loop of two points encloses nothing.
+///
+/// Every seam point on a folded edge nests one loop deeper, so the pieces wait on the heap
+/// and not on the call stack, which is 8 MiB on wasm32 (#16021).
 fn cut_folds(ring: &[Point3<f64>], loops: &mut Vec<Vec<Point3<f64>>>) {
-    for i in 0..ring.len() {
-        if let Some(j) = (i + 1..ring.len()).find(|&j| ring[j] == ring[i]) {
-            cut_folds(&ring[i..j], loops);
-            cut_folds(&[&ring[j..], &ring[..i]].concat(), loops);
-            return;
+    let mut pending = vec![ring.to_vec()];
+    while let Some(mut ring) = pending.pop() {
+        let fold = (0..ring.len()).find_map(|i| {
+            let j = (i + 1..ring.len()).find(|&j| ring[j] == ring[i])?;
+            Some((i, j))
+        });
+        if let Some((i, j)) = fold {
+            // `ring[i..j]` stays; `ring[j..]` and then `ring[..i]` move to the rest. The rest
+            // goes in first, so all loops of `ring[i..j]` come out before any of its own.
+            ring.rotate_left(i);
+            let rest = ring.split_off(j - i);
+            pending.push(rest);
+            pending.push(ring);
+        } else if ring.len() >= 3 {
+            loops.push(ring);
         }
     }
-    if ring.len() >= 3 {
-        loops.push(ring.to_vec());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One point per number: equal numbers are one point the ring comes back to.
+    fn ring_of(ids: impl IntoIterator<Item = u32>) -> Vec<Point3<f64>> {
+        ids.into_iter()
+            .map(|id| Point3::new(f64::from(id), 0.5, -1.0))
+            .collect()
+    }
+
+    /// The definition `cut_folds` has to match, loop for loop: cut at the first point
+    /// that comes again, all of the inner piece before the rest.
+    fn cut_folds_by_recursion(ring: &[Point3<f64>], loops: &mut Vec<Vec<Point3<f64>>>) {
+        for i in 0..ring.len() {
+            if let Some(j) = (i + 1..ring.len()).find(|&j| ring[j] == ring[i]) {
+                cut_folds_by_recursion(&ring[i..j], loops);
+                cut_folds_by_recursion(&[&ring[j..], &ring[..i]].concat(), loops);
+                return;
+            }
+        }
+        if ring.len() >= 3 {
+            loops.push(ring.to_vec());
+        }
+    }
+
+    /// The fan apex and the triangle order follow from the order of the loops and from
+    /// the point each one starts at, so both are fixed here (#16021).
+    #[test]
+    fn nested_folds_are_cut_innermost_first() {
+        let nested = ring_of([0, 1, 2, 3, 4, 5, 3, 6, 2, 7, 1, 8]);
+        let mut loops = Vec::new();
+        cut_folds(&nested, &mut loops);
+        let expected = [[3, 4, 5], [3, 6, 2], [2, 7, 1], [1, 8, 0]].map(ring_of);
+        assert_eq!(loops, expected);
+
+        // Every ring of up to seven points over four places.
+        for len in 0..=7 {
+            for code in 0..4_u32.pow(len) {
+                let ring = ring_of((0..len).map(|at| code / 4_u32.pow(at) % 4));
+                let (mut cut, mut reference) = (Vec::new(), Vec::new());
+                cut_folds(&ring, &mut cut);
+                cut_folds_by_recursion(&ring, &mut reference);
+                assert_eq!(cut, reference, "{ring:?}");
+            }
+        }
+    }
+
+    /// Each seam point on a folded edge nests one level deeper. One call per level would
+    /// need more stack for this many than the thread has (#16021).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_fold_through_thousands_of_seam_points_does_not_use_the_call_stack() {
+        const K: u32 = 4_000;
+        let cut = || {
+            // Out through 1..=K, around the tip, back through K..=1.
+            let folded = |base: &[u32], tip: &[u32]| {
+                let ids = base.iter().copied().chain(1..=K).chain(tip.iter().copied());
+                let mut loops = Vec::new();
+                cut_folds(&ring_of(ids.chain((1..=K).rev())), &mut loops);
+                loops
+            };
+            (folded(&[0], &[K + 1]), folded(&[0, K + 3], &[K + 1, K + 2]))
+        };
+        let (flat, open) = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(cut)
+            .expect("spawn the small-stack thread")
+            .join()
+            .expect("cut the folds");
+        assert!(flat.is_empty(), "a line there and back: {flat:?}");
+        // With two points at each end, the ends are all that encloses anything.
+        assert_eq!(open, [[K, K + 1, K + 2], [1, 0, K + 3]].map(ring_of));
     }
 }

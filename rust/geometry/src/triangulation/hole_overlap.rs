@@ -59,12 +59,12 @@ pub(super) fn settle_holes(
     }
 
     let boxes: Vec<(f64, f64, f64, f64)> = holes.iter().map(|&h| ring_bbox(rings[h])).collect();
-    let mut order: Vec<usize> = (0..holes.len()).collect();
-    order.sort_by(|&a, &b| boxes[a].0.total_cmp(&boxes[b].0).then(a.cmp(&b)));
+    let mut order: Vec<(f64, usize)> = boxes.iter().map(|b| b.0).zip(0..).collect();
+    crate::shared_sort::sort_by_value_then_index(&mut order);
 
     let mut work: u64 = 0;
-    for (pos, &i) in order.iter().enumerate() {
-        for &j in &order[pos + 1..] {
+    for (pos, &(_, i)) in order.iter().enumerate() {
+        for &(_, j) in &order[pos + 1..] {
             if boxes[j].0 > boxes[i].2 {
                 break;
             }

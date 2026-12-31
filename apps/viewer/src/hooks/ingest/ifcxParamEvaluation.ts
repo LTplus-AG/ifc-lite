@@ -11,10 +11,10 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
-import type { IfcxParseOptions, ParamDiagnostic } from '@ifc-lite/ifcx';
+import type { Evaluator, IfcxParseOptions, ParamDiagnostic } from '@ifc-lite/ifcx';
 import { toast } from '../../components/ui/toast.js';
 
-type ParamOptions = Required<Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic'>>;
+export type ParamOptions = Required<Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic' | 'retainParametric'>>;
 type SessionEvaluator = Required<ParamOptions['evaluator']> & { dispose(): void };
 type EvaluatorOptions = Parameters<typeof import('@ifc-lite/param-runtime').createIfcxEvaluator>[0];
 
@@ -51,6 +51,14 @@ function sessionEvaluator(): Promise<SessionEvaluator> {
   session = current;
   return current;
 }
+
+/** The page's evaluator, whose chunk, worker and payload load with the first request. */
+export const ifcxParamEvaluator: Required<Evaluator> = {
+  evaluate: async (request) => (await sessionEvaluator()).evaluate(request),
+  release: (file) => {
+    void session?.then((evaluator) => evaluator.release(file), () => { /* swallow-ok: a failed import holds no file */ });
+  },
+};
 
 export interface IfcxParamEvaluationOptions {
   /** False once the load is no longer wanted (a newer load replaced it): stop evaluating and stay quiet. */
@@ -101,18 +109,15 @@ export async function withIfcxParamEvaluation<T>(
 ): Promise<T> {
   const diagnostics: ParamDiagnostic[] = [];
   const evaluator: ParamOptions['evaluator'] = {
-    // The chunk, worker and payload load on the first stale occurrence. A replaced load
-    // sends no further requests to the page's one worker and keeps its stored geometry.
+    // A replaced load sends no further requests to the page's one worker and keeps its stored geometry.
     evaluate: async (request) => {
       if (!isCurrent()) return CANCELLED;
       const evaluator = await sessionEvaluator();
       return isCurrent() ? evaluator.evaluate(request) : CANCELLED;
     },
-    release: (file) => {
-      void session?.then((evaluator) => evaluator.release(file), () => { /* swallow-ok: a failed import holds no file */ });
-    },
+    release: ifcxParamEvaluator.release,
   };
-  const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
+  const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d), retainParametric: true });
   if (!isCurrent()) return result;
   logDiagnostics(diagnostics.filter((d) => !isMatching(d)), (line) => console.warn(line));
   logDiagnostics(diagnostics.filter(isMatching), (line) => console.info(line));

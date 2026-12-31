@@ -9,6 +9,7 @@ import { act } from 'react';
 import { createBimContext } from '@ifc-lite/sdk';
 import { BimReactContext } from '@/sdk/BimProvider';
 import { ExtensionHostContext } from '@/sdk/ExtensionHostProvider';
+import { resetFeaturesForTest } from '@/lib/features';
 import { anchorSelector, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { resolveAnchor } from '@/lib/tours/anchor-resolver';
 import { SCRIPTING_TOUR } from '@/lib/tours/tours/scripting';
@@ -18,6 +19,9 @@ import { ExtensionHostService } from '@/services/extensions/host';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render, waitFor } from '@/test/render';
 import { requiredModule } from '@/i18n/__tests__/required-module';
+import { AuthorTab } from './ribbon/tabs/AuthorTab';
+import { paletteSurfaceCommands } from './surface-commands';
+import { searchCommands } from './commandPaletteSearch';
 
 // Loaded per test, so a production revert fails an assertion, not the file load (#8890).
 let CodePanel: typeof import('./CodePanel').CodePanel;
@@ -29,7 +33,7 @@ const original = useViewerStore.getState();
 const sdk = createBimContext({ backend: new LocalBackend(useViewerStore) });
 const host = new ExtensionHostService({ sdk });
 after(async () => { await host.dispose(); });
-afterEach(() => { cleanup(); useViewerStore.setState(original); });
+afterEach(() => { cleanup(); resetFeaturesForTest(); useViewerStore.setState(original); });
 
 function mount(): HTMLElement {
   return render(
@@ -78,6 +82,39 @@ describe('the two modes of the script panel (LTplus-AG/ifcx-param#34)', () => {
   });
 
   const state = () => useViewerStore.getState();
+  const palette = () => paletteSurfaceCommands({ canEditInSession: true }, () => {});
+
+  it('opens the definition editor directly from Author before the panel mounts (ifcx-param#95)', async () => {
+    state().setScriptPanelVisible(false);
+    const ribbon = render(<AuthorTab />);
+    const button = ribbon.querySelector('button[aria-label="Parametric"]');
+    assert.ok(button);
+    click(button);
+    assert.equal(state().scriptPanelVisible, true);
+    const ui = mount();
+    await waitFor(() => shown(definitionText(ui)), 'the definition editor opened from Author');
+    assert.equal(shown(scriptEditor(ui)), false);
+  });
+
+  it('finds Parametric in command search and switches an open Script panel without closing it (ifcx-param#95)', async () => {
+    state().setScriptPanelVisible(true);
+    const ui = mount();
+    const [command] = searchCommands(palette(), 'ifcx-param', []);
+    assert.equal(command?.label, 'Parametric');
+    act(command.action);
+    await waitFor(() => shown(definitionText(ui)), 'the definition editor opened from search');
+    assert.equal(state().scriptPanelVisible, true);
+    choose(ui, 'script');
+    act(command.action);
+    assert.ok(shown(definitionText(ui)));
+  });
+
+  it('hides Parametric from Author and command search when scripting is disabled (ifcx-param#95)', () => {
+    resetFeaturesForTest({ default: 'all', disable: ['automate.scripting'] });
+    assert.equal(render(<AuthorTab />).querySelector('button[aria-label="Parametric"]'), null);
+    assert.equal(palette().some(command => command.id === 'panel:parametric'), false);
+  });
+
   const requests: Record<string, () => void> = {
     'a script written elsewhere': () => state().setScriptEditorContent('// written by the assistant'),
     'the panel opened again, as AI Chat in the palette does': () => state().openPanelInHome('script', 'palette'),

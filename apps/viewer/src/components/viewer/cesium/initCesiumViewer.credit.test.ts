@@ -23,6 +23,7 @@ async function baseMapCredit(
   };
   await setupCesiumDataSource({
     ...source,
+    ionToken: '',
     Cesium,
     viewer: viewer as unknown as SetupCesiumDataSourceParams['viewer'],
     lifetime: {} as SetupCesiumDataSourceParams['lifetime'],

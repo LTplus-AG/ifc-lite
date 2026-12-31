@@ -33,17 +33,19 @@ describe('columnar type categorization (#3985, #4208)', () => {
     expect(prepared.byType.get('IFCCARTESIANPOINT')?.slice(-3)).toEqual([4093, 4095, 4096]);
   });
 
-  it('keeps the original spelling and duplicate rows while grouping object refs by uppercase key', async () => {
+  it('groups only the last row of each id by uppercase key and preserves its spelling (#15456)', async () => {
     const refs = ['IfcWall', 'IfcQuantityLength', 'IFCWALL', 'ifcquantitylength', 'IfcWall'].map((type, i) => ({
       type, expressId: [1, 2, 3, 4, 3][i], byteOffset: i * 20, byteLength: 20, lineNumber: i + 1,
     }));
     const prepared = await prepareColumnarEntities(refs, true, async () => {});
-    expect(prepared.geometryRefs).toEqual([refs[0], refs[2], refs[4]]);
-    expect([...prepared.byType]).toEqual([['IFCWALL', [1, 3, 3]]]);
+    expect(prepared.geometryRefs).toEqual([refs[0], refs[4]]);
+    expect([...prepared.byType]).toEqual([['IFCWALL', [1, 3]]]);
     expect(prepared.dropCensus.byClass.map(row => [row.type, row.scanned, row.retained])).toEqual([
-      ['IFCWALL', 3, 3], ['IFCQUANTITYLENGTH', 2, 2],
+      ['IFCQUANTITYLENGTH', 2, 2], ['IFCWALL', 2, 2],
     ]);
     const primary = await prepared.buildPrimaryIndex();
+    expect(primary.get(3)?.byteOffset).toBe(80);
+    // Export still needs all physical offsets to report the discarded record.
     expect([...primary.values()].map(ref => ref.byteOffset)).toEqual([0, 40, 80]);
     const deferred = await prepared.buildDeferredIndex();
     expect([...deferred!.keys()]).toEqual([2, 4]);

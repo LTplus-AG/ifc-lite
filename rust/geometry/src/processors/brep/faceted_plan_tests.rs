@@ -144,6 +144,10 @@ fn owned_holed_face_shell_replays_a_closed_cavity_with_analytic_volume() {
         (vec![9, 12, 16, 13], vec![], true),
     ];
     let plan = decode_owned(source(&points, &faces), None);
+    let mut expected = vec![Some(vec![0, 1, 2, 0, 2, 3]); faces.len()];
+    expected[0] = Some(projected_indices(&plan.faces[0]));
+    expected[1] = Some(projected_indices(&plan.faces[1]));
+    assert_mesh_bits(&plan, &expected);
     for mesh in [plan.clone().evaluate(), plan.evaluate()] {
         assert!((signed_volume(&mesh) - 3.).abs() < 1e-9);
         assert!((cap_area(&mesh, 0.) + 3.).abs() < 1e-9);
@@ -224,4 +228,209 @@ fn parallel_face_threshold_preserves_source_order_and_serial_prefix_geometry() {
             "parallel merge keeps source face order"
         );
     }
+}
+
+// #13918: reproduce the previous per-ring 2D input independently of the
+// flattened projection scratch. Earcut's actual triangle order matters here.
+fn projected_indices(face: &FaceData) -> Vec<u32> {
+    use crate::triangulation::{
+        calculate_polygon_normal, project_to_2d, project_to_2d_with_basis,
+        triangulate_polygon_with_holes,
+    };
+    let normal = calculate_polygon_normal(&face.outer_points);
+    let (outer, u, v, origin) = project_to_2d(&face.outer_points, &normal);
+    let holes: Vec<_> = face
+        .hole_points
+        .iter()
+        .map(|hole| project_to_2d_with_basis(hole, &u, &v, &origin))
+        .collect();
+    triangulate_polygon_with_holes(&outer, &holes)
+        .unwrap()
+        .into_iter()
+        .map(|i| i as u32)
+        .collect()
+}
+
+// Replay the old concatenation from independently specified local triangles.
+// None refuses the whole face. Some([]) still advances the base vertex.
+fn assert_mesh_bits(plan: &FacetedBrepPlan, expected: &[Option<Vec<u32>>]) {
+    use crate::processors::take_face_refused;
+    assert_eq!(plan.faces.len(), expected.len());
+    let (x, y, z) = plan.rtc_file_units.unwrap_or_default();
+    let mut bits = Vec::new();
+    let mut indices = Vec::new();
+    for (face, local) in plan.faces.iter().zip(expected) {
+        let Some(local) = local else { continue };
+        let base = (bits.len() / 3) as u32;
+        indices.extend(local.iter().map(|&i| base + i));
+        for p in face
+            .outer_points
+            .iter()
+            .chain(face.hole_points.iter().flatten())
+        {
+            bits.extend([(p.x - x) as f32, (p.y - y) as f32, (p.z - z) as f32].map(f32::to_bits));
+        }
+    }
+    let _ = take_face_refused();
+    let mesh = plan.clone().evaluate();
+    assert_eq!(
+        mesh.positions
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
+        bits
+    );
+    assert_eq!(mesh.indices, indices);
+    // The resource meter charges capacity, so no slack may survive batching.
+    assert_eq!(mesh.positions.capacity(), mesh.positions.len());
+    assert_eq!(mesh.indices.capacity(), mesh.indices.len());
+    assert!(mesh.restored_needles.is_empty());
+    assert!(mesh.normals.is_empty(), "the caller supplies normals");
+    assert_eq!(mesh.rtc_applied, plan.rtc_file_units.is_some());
+    assert_eq!(mesh.origin.map(f64::to_bits), [0; 3]);
+    assert!(!mesh.welded_in_object_frame);
+    assert!(mesh.instance_meta.is_none() && mesh.plane_tags.is_none());
+    assert!(mesh.local_bounds.is_none() && mesh.local_to_world.is_none());
+    if expected.iter().any(Option::is_none) {
+        assert_eq!(take_face_refused(), [IfcType::IfcFace]);
+    } else {
+        assert!(take_face_refused().is_empty());
+    }
+}
+
+#[test]
+fn skipped_short_loops_collinear_fans_and_warped_quads_keep_exact_offsets_13918() {
+    let points = [
+        [0., 0., 0.],
+        [1., 0., 0.],
+        [2., 0., 0.],
+        [3., 0., 0.],
+        [4., 0., 0.],
+        [2., 2., 0.],
+        [2., 10., 0.],
+        [4., 4., 0.125],
+        [0., 4., 0.],
+    ];
+    let faces = [
+        (vec![1, 2], vec![], true),
+        (vec![1, 2, 3], vec![], true),
+        (vec![1, 2, 3, 4, 5], vec![], false),
+        (vec![1, 6, 5, 7], vec![], true),
+        (vec![1, 5, 8, 9], vec![vec![1, 2]], true),
+    ];
+    let plan = decode_owned(source(&points, &faces), None);
+    assert_mesh_bits(
+        &plan,
+        &[
+            Some(vec![0, 1, 2]),
+            Some(vec![0, 1, 2, 0, 2, 3, 0, 3, 4]),
+            Some(vec![1, 2, 3, 1, 3, 0]),
+            Some(vec![0, 1, 2, 0, 2, 3]),
+        ],
+    );
+}
+
+#[test]
+fn mixed_faces_keep_bits_and_refusals_across_parallel_chunks_13918() {
+    let square = |x: f64, y: f64, size: f64| {
+        [(x, y), (x + size, y), (x + size, y + size), (x, y + size)]
+            .map(|(a, b)| Point3::new(a, b, -0.0))
+            .to_vec()
+    };
+    for count in [0, 15, PAR_FACE_THRESHOLD - 1, PAR_FACE_THRESHOLD, 1027] {
+        let mut faces = Vec::new();
+        let mut expected = Vec::new();
+        for i in 0..count {
+            let x = 8_000_000.01 + i as f64;
+            let mut face = FaceData {
+                outer_points: square(x, 0., 10.),
+                hole_points: vec![],
+            };
+            let local = match i % 11 {
+                0 => {
+                    let mut hole = square(x + 1., 1., 2.);
+                    hole[1].y = f64::INFINITY;
+                    face.hole_points.push(hole);
+                    None
+                }
+                1 | 4 => {
+                    face.hole_points.push(square(x + 1., 1., 2.));
+                    if i % 11 == 1 {
+                        face.hole_points.push(square(x + 5., 5., 3.));
+                    }
+                    Some(projected_indices(&face))
+                }
+                2 => {
+                    // All nine corners coalesce, so safe_earcut succeeds
+                    // with no triangles. The next face still starts after nine.
+                    face.outer_points = vec![Point3::new(x, 0., -0.0); 9];
+                    Some(vec![])
+                }
+                3 => {
+                    // CCW concave pentagon on the exact XY projection.
+                    face.outer_points.insert(3, Point3::new(x + 5., 3., 0.));
+                    let xy: Vec<_> = face.outer_points.iter().flat_map(|p| [p.x, p.y]).collect();
+                    let idx = crate::triangulation::safe_earcut(&xy, &[], 2).unwrap();
+                    Some(idx.into_iter().map(|j| j as u32).collect())
+                }
+                5 => {
+                    face.outer_points.truncate(3);
+                    Some(vec![0, 1, 2])
+                }
+                _ => Some(vec![0, 1, 2, 0, 2, 3]),
+            };
+            faces.push(face);
+            expected.push(local);
+        }
+        let plan = FacetedBrepPlan {
+            faces,
+            rtc_file_units: Some((8_000_000., 0., 0.)),
+        };
+        assert_mesh_bits(&plan, &expected);
+    }
+}
+
+#[test]
+fn fast_fan_limit_clockwise_axis_and_hole_free_fallback_13918() {
+    let octagon = [
+        (1., 0.),
+        (3., 0.),
+        (4., 1.),
+        (4., 3.),
+        (3., 4.),
+        (1., 4.),
+        (0., 3.),
+        (0., 1.),
+    ]
+    .map(|(x, y)| Point3::new(x, y, 0.));
+    let mut clockwise = octagon.to_vec();
+    clockwise.insert(1, Point3::new(2., -0.25, 0.));
+    clockwise.reverse();
+    let xy: Vec<_> = clockwise.iter().flat_map(|p| [p.x, p.y]).collect();
+    let mut axis = crate::triangulation::safe_earcut(&xy, &[], 2).unwrap();
+    for triangle in axis.chunks_exact_mut(3) {
+        triangle.swap(1, 2);
+    }
+
+    // The guarded clipper rejects any projection of this ring. Without
+    // holes the old path still emits a fan and retains the source points.
+    let mut bad = clockwise.clone();
+    bad[0] = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let faces = [octagon.to_vec(), bad, clockwise].map(|outer_points| FaceData {
+        outer_points,
+        hole_points: vec![],
+    });
+    let plan = FacetedBrepPlan {
+        faces: Vec::from(faces),
+        rtc_file_units: None,
+    };
+    let fan = |n: u32| (1..n - 1).flat_map(|i| [0, i, i + 1]).collect::<Vec<_>>();
+    assert_mesh_bits(
+        &plan,
+        &[
+            Some(fan(8)),
+            Some(fan(9)),
+            Some(axis.into_iter().map(|i| i as u32).collect()),
+        ],
+    );
 }

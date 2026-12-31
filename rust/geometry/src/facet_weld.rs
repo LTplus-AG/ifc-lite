@@ -85,6 +85,50 @@ fn dedup_cell(p: [f64; 3]) -> Option<(i64, i64, i64)> {
         .then(|| (dedup_key(p[0]), dedup_key(p[1]), dedup_key(p[2])))
 }
 
+/// A strip lost beside a large solid may leave a perfectly paired mesh.
+/// Measure each original closed shell whose triangles would collapse,
+/// including interleaved shells and shells that only meet at a point.
+/// The caller has already checked exact closure and all corner indices.
+#[inline(never)]
+pub(crate) fn weld_threatens_thin_shell(mesh: &Mesh) -> bool {
+    use crate::kernel::signed_volume::tetra_volume6;
+
+    let Some(mut sets) = mesh.closed_face_components() else {
+        return true;
+    };
+    let (faces, _) = mesh.indices.as_chunks::<3>();
+    let vertex = |i: u32| {
+        let start = i as usize * 3;
+        [0, 1, 2].map(|k| mesh.positions[start + k])
+    };
+
+    #[derive(Clone, Copy, Default)]
+    struct Shell {
+        volume6: f64,
+        area2: f64,
+        loses_face: bool,
+    }
+    let point = |j| vertex(j).map(f64::from);
+    let mut shells = vec![Shell::default(); faces.len()];
+    for (i, face) in (0_u32..).zip(faces) {
+        let root = sets.find(i) as usize;
+        let shell = &mut shells[root];
+        let origin = point(faces[root][0]);
+        let [a, b, c] = face.map(point);
+        shell.volume6 += tetra_volume6(&a, &b, &c, &origin);
+        shell.area2 += v3::norm(v3::tri_normal(a, b, c));
+        if !shell.loses_face {
+            let [x, y, z] = [a, b, c].map(dedup_cell);
+            shell.loses_face = x == y || y == z || x == z;
+        }
+    }
+
+    // 2|V|/A is the effective thickness of a plate (as in finer_cut).
+    // Two points in one weld cell can be up to its diagonal apart.
+    let diagonal = 3.0_f64.sqrt() * POSITION_DEDUP_GRID;
+    shells.iter().any(|s| s.loses_face && 2.0 * s.volume6.abs() <= 3.0 * s.area2 * diagonal)
+}
+
 #[inline]
 fn qnorm(c: f64) -> i64 {
     (c * NORMAL_QUANT).round() as i64

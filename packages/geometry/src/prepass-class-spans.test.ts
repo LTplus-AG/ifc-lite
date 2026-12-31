@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, it, expect } from 'vitest';
+import { getEntitiesIfc2x3, getEntitiesIfc4x3 } from '@ifc-lite/data';
 import {
   extractPrepassSpanLists,
   PREPASS_CLASS_CODE_MASK,
@@ -87,7 +88,11 @@ describe('extractPrepassSpanLists (prepass class byte -> span lists)', () => {
     // 0 none, 2 project, 3 site, 11 mapped item, 13 material layer
     // set — plus the same codes carrying flag bits, and a
     // pure-flag byte. None of these may reach a host span list.
-    const excluded = [0, 2, 3, 11, 13].flatMap((k) => [k, FLAG_GEOMETRY_JOB | k]);
+    // Bits 0x10 and 0x20 belong to the code, not the flags: with one set, the
+    // code of a listed class is some other class, and a narrower mask would
+    // file it as the listed one.
+    const wider = [PREPASS_CLASS_STYLED_ITEM | 0x10, PREPASS_CLASS_REL_VOIDS | 0x20];
+    const excluded = [0, 2, 3, 11, 13, ...wider].flatMap((k) => [k, FLAG_GEOMETRY_JOB | k]);
     const c = columns([...excluded, FLAG_GEOMETRY_JOB, FLAG_TYPE_CANDIDATE]);
     const spans = extractPrepassSpanLists(c.classes, c.ids, c.starts, c.lengths);
     for (const [, list] of spans) expect(list.length).toBe(0);
@@ -112,50 +117,76 @@ describe('extractPrepassSpanLists (prepass class byte -> span lists)', () => {
   });
 });
 
-// The class codes above are a restatement of the Rust producer's constants;
-// pin them to that source of truth so the two cannot drift silently (the whole
-// point of the mask being applied on both sides). Skipped gracefully when this
-// package is tested outside the monorepo.
-const rustSource = fileURLToPath(
-  new URL('../../../rust/processing/src/shard_classes.rs', import.meta.url),
-);
+// The class codes above restate the Rust producer's constants, so ask the
+// producer: scan real records with the real engine and see which list the host
+// files each one under. Never a mock. Skips when the engine is not built
+// (`bash scripts/build-wasm.sh`), which CI always does before these tests.
+// The whole boundary, both ways, runs under `pnpm test:wasm-contract`.
+const WASM = fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url));
 
-describe.skipIf(!existsSync(rustSource))('prepass class constants match the Rust source', () => {
-  // Guarded read: with skipIf active the describe body still runs at collection
-  // time, so an unguarded readFileSync would hard-fail instead of skipping.
-  const src = existsSync(rustSource) ? readFileSync(rustSource, 'utf8') : '';
-  const rustConst = (name: string): number | undefined => {
-    const m = new RegExp(`pub const ${name}: u8 = (0x[0-9a-fA-F]+|\\d+);`).exec(src);
-    return m ? Number(m[1]) : undefined;
+interface ShardScanEngine {
+  scanEntityIndexShard(content: Uint8Array, start: number, end: number): {
+    ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array; classes: Uint8Array;
   };
+  free(): void;
+}
 
-  it.each([
-    ['PREPASS_CLASS_CODE_MASK', PREPASS_CLASS_CODE_MASK],
-    ['PREPASS_CLASS_STYLED_ITEM', PREPASS_CLASS_STYLED_ITEM],
-    ['PREPASS_CLASS_INDEXED_COLOUR_MAP', PREPASS_CLASS_INDEXED_COLOUR_MAP],
-    ['PREPASS_CLASS_MATERIAL_DEF_REPR', PREPASS_CLASS_MATERIAL_DEF_REPR],
-    ['PREPASS_CLASS_REL_ASSOCIATES_MATERIAL', PREPASS_CLASS_REL_ASSOCIATES_MATERIAL],
-    ['PREPASS_CLASS_REL_VOIDS', PREPASS_CLASS_REL_VOIDS],
-    ['PREPASS_CLASS_REL_FILLS', PREPASS_CLASS_REL_FILLS],
-    ['PREPASS_CLASS_REL_AGGREGATES', PREPASS_CLASS_REL_AGGREGATES],
-    ['PREPASS_CLASS_REL_DEFINES_BY_TYPE', routing.PREPASS_CLASS_REL_DEFINES_BY_TYPE],
-  ])('%s', (name, tsValue) => {
-    expect(rustConst(name)).toBe(tsValue);
+describe.skipIf(!existsSync(WASM))('prepass class constants match what the Rust shard scan emits', () => {
+  let api: ShardScanEngine | undefined;
+  beforeAll(async () => {
+    const wasm = await import('@ifc-lite/wasm');
+    wasm.initSync({ module: readFileSync(WASM) });
+    api = new wasm.IfcAPI();
+  });
+  afterAll(() => api?.free());
+
+  /** Scan one empty record per keyword; record `n` (from 1) is `keywords[n - 1]`. */
+  function scan(keywords: string[]) {
+    if (!api) throw new Error('wasm engine not initialised');
+    const bytes = new TextEncoder().encode(
+      `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4X3_ADD2'));\nENDSEC;\nDATA;\n${keywords.map((k, i) => `#${i + 1}=${k}();`).join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`,
+    );
+    const shard = api.scanEntityIndexShard(bytes, 0, bytes.length);
+    expect(shard.classes).toHaveLength(keywords.length);
+    return shard;
+  }
+
+  const HOST_KEYWORDS: Array<[string, number]> = [
+    ['IFCSTYLEDITEM', PREPASS_CLASS_STYLED_ITEM],
+    ['IFCINDEXEDCOLOURMAP', PREPASS_CLASS_INDEXED_COLOUR_MAP],
+    ['IFCMATERIALDEFINITIONREPRESENTATION', PREPASS_CLASS_MATERIAL_DEF_REPR],
+    ['IFCRELASSOCIATESMATERIAL', PREPASS_CLASS_REL_ASSOCIATES_MATERIAL],
+    ['IFCRELVOIDSELEMENT', PREPASS_CLASS_REL_VOIDS],
+    ['IFCRELFILLSELEMENT', PREPASS_CLASS_REL_FILLS],
+    ['IFCRELAGGREGATES', PREPASS_CLASS_REL_AGGREGATES],
+    ['IFCRELDEFINESBYTYPE', routing.PREPASS_CLASS_REL_DEFINES_BY_TYPE],
+  ];
+
+  it.each(HOST_KEYWORDS)('%s is filed under its own list, and only there', (keyword, code) => {
+    const shard = scan(['IFCWALL', keyword, 'IFCPROJECT']);
+    const spans = extractPrepassSpanLists(shard.classes, shard.ids, shard.starts, shard.lengths);
+    expect(spans.has(code)).toBe(true);
+    for (const [listed, list] of spans) {
+      expect(triples(list)).toEqual(listed === code ? [[2, shard.starts[1], shard.lengths[1]]] : []);
+    }
   });
 
-  it('sizes the count table so no masked code can write out of bounds', () => {
-    // Every named Rust code must fit under the mask, which is what makes
-    // `Uint32Array(PREPASS_CLASS_CODE_MASK + 1)` safe for codes the host does
-    // not yet know about.
-    // Hex-tolerant, matching `rustConst` above: a named code written `0x0b`
-    // would be SKIPPED by a decimal-only `(\d+)` rather than checked, and the
-    // length guard below would not notice because the other codes still match.
-    // A check that quietly narrows its own scope is the defect this file exists
-    // to prevent (maintainer finding on #2072).
-    const named = [
-      ...src.matchAll(/pub const PREPASS_CLASS_(?!FLAG_|CODE_MASK)\w+: u8 = (0x[0-9a-fA-F]+|\d+);/g),
-    ];
-    expect(named.length).toBeGreaterThan(0);
-    for (const m of named) expect(Number(m[1])).toBeLessThanOrEqual(PREPASS_CLASS_CODE_MASK);
+  it('gives every schema keyword a bare code within the mask, or flags alone', () => {
+    // A code outside PREPASS_CLASS_CODE_MASK would be cut to another class by
+    // both consumers. Asked of every keyword a file can carry, so a code the
+    // host does not know yet is checked too. The records have no
+    // Representation, so no instance-level flag is due on any of them.
+    const keywords = [...new Set([...getEntitiesIfc2x3(), ...getEntitiesIfc4x3()].map((e) => e.name.toUpperCase()))];
+    expect(keywords.length).toBeGreaterThan(700);
+    const { classes } = scan(keywords);
+    const named = new Map<number, string[]>();
+    keywords.forEach((keyword, i) => {
+      const code = classes[i] & PREPASS_CLASS_CODE_MASK;
+      if (code === 0) return; // flags alone
+      expect(classes[i], `${keyword} carries bits outside the mask`).toBe(code);
+      named.set(code, [...(named.get(code) ?? []), keyword]);
+    });
+    // And no other keyword shares a code with one of the host's lists.
+    for (const [keyword, code] of HOST_KEYWORDS) expect(named.get(code)).toEqual([keyword]);
   });
 });

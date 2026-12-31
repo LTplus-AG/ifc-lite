@@ -2,77 +2,83 @@
 
 IFClite supports real-time collaborative BIM editing. The `@ifc-lite/collab` package puts the model in a CRDT (a Yjs document mirroring the IFCX data model), so any number of peers can edit concurrently and converge without a central lock, online or offline. `@ifc-lite/collab-server` is the reference websocket sync server.
 
-Collaboration is **IFCX/IFC5-canonical**: the CRDT schema mirrors the IFCX wire shape (path-keyed nodes, flat namespaced attributes, layer composition), so seeding from and snapshotting to IFCX are lossless, and every peer's edits form a composable IFCX layer. STEP-flavored IFC (IFC2X3/IFC4) is converted through IFCX to participate.
+The shared document uses IFCX paths and attributes. Convert STEP models through IFCX before seeding a session. A snapshot exports the current entities. For the limits of per-client layers and model metadata, see below.
 
 ## Quick Start
 
+Install `@ifc-lite/collab` in a browser project (`npm install @ifc-lite/collab`).
+Run this in a module with top-level `await` support. It uses browser storage
+and needs neither a model file nor a server.
+
 ```typescript
-import { createCollabSession, setAttribute } from '@ifc-lite/collab';
+import { createCollabSession, createEntity, getAttribute, hasEntity } from '@ifc-lite/collab';
 
 const session = await createCollabSession({
-  roomId: 'project-abc/model.ifcx',
-  user: { id: 'louis', name: 'Louis', color: '#5b8def' },
-  provider: 'indexeddb+websocket',   // 'memory' (default) | 'indexeddb' | 'websocket' | 'indexeddb+websocket'
-  serverUrl: 'ws://localhost:1234',  // required for websocket providers
+  roomId: 'tutorial/walls',
+  user: { id: 'alex', name: 'Alex', color: '#5b8def' },
+  provider: 'indexeddb',
 });
 
-// Wait for persistence + websocket sync to complete
-await session.whenSynced;
-
-// Seed the shared document from an IFCX file (string, buffer, or parsed
-// IfcxFile). ifcxContent is caller-provided, e.g.
-// await fetch('model.ifcx').then(r => r.text())
-session.seed(ifcxContent);
-
-// Capture a baseline state vector now if you later want to extract just
-// this peer's edits as a layer (see extractUserLayer below).
-const baseline = session.captureBaseline();
-
-// Make an edit; all peers see it in real time
-session.transact(() => {
-  setAttribute(session.doc, 'wall-uuid', 'bsi::ifc::v5a::Pset_WallCommon::FireRating', 'EI60');
-});
-
-// Live presence: selections and cursors of every peer
-session.presence.setSelection(['wall-uuid']);
-session.presence.onUpdate((peers) => {
-  // render avatars / cursors / selection outlines
-});
-
-// Undo is scoped to your own edits only
-session.undo();
-session.redo();
-
-// React to concurrent-edit conflicts (last-writer-wins has already resolved them)
-const off = session.onConflict((conflict) => {
-  console.log('conflict on', conflict);
-});
-
-// Snapshot the whole document back to IFCX
-const file = session.snapshot();
-
-// Or extract just this peer's edits as an IFCX layer. The baseline is the
-// state vector captured with session.captureBaseline() before the edits.
-const myLayer = session.extractUserLayer(baseline);
-
-session.dispose();
+try {
+  await session.whenSynced;
+  const path = 'wall-1';
+  const restored = hasEntity(session.doc, path);
+  if (!restored) {
+    session.transact(() => {
+      createEntity(session.doc, path, {
+        ifcClass: 'IfcWall',
+        attributes: { Name: 'North wall' },
+      });
+    });
+  }
+  console.log(restored ? 'Restored' : 'Created', getAttribute(session.doc, path, 'Name'));
+  console.log(session.snapshot());
+} finally {
+  session.dispose();
+}
 ```
 
-Key points:
+On the first run, look for `Created North wall`. Reload the same page in the
+same browser profile and expect `Restored North wall`. If it creates the wall
+again, check the origin (including the port), room ID and browser storage
+settings. IndexedDB uses `dbName` if supplied, otherwise `roomId`. Give
+unrelated models separate storage keys. For a disposable Node example, use
+`provider: 'memory'` (the default) and expect `Created` on every run.
 
-- `createCollabSession` is async and returns a `CollabSession`
-- `session.whenSynced` is a promise property, not a method
-- `session.presence` carries live cursors and selections between peers
-- `token` in the options is sent to the server as the `token` query parameter of the WebSocket URL (not an `Authorization` header); a custom relay must read it from there
+### Connect a second editor
+
+Start the [sync server](#running-the-sync-server). Serve the page locally over HTTP for this test. Use a fresh
+room ID in both browser profiles, give each editor a distinct `user.id` and
+set `provider: 'indexeddb+websocket'` and `serverUrl: 'ws://127.0.0.1:1234'`
+in the session options.
+
+Run the first editor before opening the second so only one initializes the
+wall. The second editor should read `Restored North wall` from the shared
+room. For an interactive editor, keep the session open until the editor
+closes. Use `session.transact` for local edits, `session.undo()` and
+`session.redo()` for local history, and `session.presence.setSelection([path])`
+to share a selection. The [demos](#try-it-two-runnable-demos) keep both
+sessions open so you can see changes arrive.
+
+- `websocket` connects without a browser database. Both network providers require `serverUrl`. For a protected room, the client sends `token` in the WebSocket URL query string.
+- `session.whenSynced` waits for every configured provider's first sync. With both providers, it can stay pending while offline even after IndexedDB has loaded. Keep offline controls independent of that promise and use `session.onStatus` to show connection changes. Disposing a session before sync rejects the promise.
+- To start from a file, have one editor call `session.seed(ifcxContent)` in a new room with IFCX text, bytes or a parsed file. Joining editors should load the existing room. The `reset: true` option clears existing state.
+- `session.snapshot()` exports the whole entity snapshot. Capture a state vector with `const baseline = session.captureBaseline()`. By default `session.extractUserLayer(baseline)` selects surviving writes by the current Yjs client ID, including those made before the baseline. The delete set does not identify who removed a value.
 
 ## Running the Sync Server
 
-The reference server is a plain Node websocket server with file persistence:
+For a local test, bind the Node server to loopback. Without a token secret
+anyone who can reach the server can edit its rooms.
 
 ```sh
-npx @ifc-lite/collab-server
-# [collab-server] listening at ws://0.0.0.0:1234 (data: ./.collab-data, auth: anonymous, registry: off, blob-gc: every 360m)
+COLLAB_HOST=127.0.0.1 COLLAB_PORT=1234 npx @ifc-lite/collab-server
 ```
+
+Leave it running. In another terminal, `curl -f http://127.0.0.1:1234/healthz`
+should return JSON with `"ok":true`. This checks the listener. Verify room
+sync separately with the second editor. If the port is busy, use another
+`COLLAB_PORT` and update both clients' `serverUrl`. Room files persist under
+the server's working directory by default.
 
 Configuration is via environment variables:
 
@@ -102,19 +108,17 @@ These ship in `@ifc-lite/collab` today (mention-level; see the package README fo
 
 ## Try It: Two Runnable Demos
 
-From the repository root:
+Run one demo at a time from the repository root after `pnpm install`.
+Each command starts its own server on port 1234. Stop any standalone
+server first. These commands use POSIX shell syntax.
 
-```sh
-pnpm collab:demo
-```
+| Command | Default page | What to try |
+|---|---|---|
+| `COLLAB_HOST=127.0.0.1 COLLAB_PORT=1234 pnpm collab:demo` | `http://127.0.0.1:5174` | Click **+ wall** in one window and **undo** there. Watch the wall appear and disappear in the other window. |
+| `COLLAB_HOST=127.0.0.1 COLLAB_PORT=1234 pnpm collab:demo:3d` | `http://127.0.0.1:5175` | Create a wall, then drag it across the floor in one window and watch it move in the other. |
 
-Builds the packages, starts the sync server on `ws://localhost:1234` and a demo app on `http://localhost:5174`. Open it in two browser tabs: live peer cursors, shared selection, "Add wall" entity edits mirrored instantly, forced conflicts with keep-mine/accept-theirs, per-tab undo, and IFCX history snapshots.
-
-```sh
-pnpm collab:demo:3d
-```
-
-Same server, but serves the Three.js variant (`examples/threejs-collab`) on `http://localhost:5175`: every entity is a real 3D box whose position, size, rotation, and color are CRDT attributes. Drag a wall in tab A and it slides in tab B.
+Use separate browser profiles for distinct identities. For the 3D demo this
+also avoids same-browser BroadcastChannel sync when testing the server.
 
 ## Conflict Semantics
 

@@ -139,7 +139,13 @@ fn collect_raw_sources(
         let line = type_set_line(pass, id)?;
         let (_, _, attrs) =
             extract_entity(&line).ok_or_else(|| Unwritable(format!("Type quantity source #{id} cannot be decoded")))?;
-        let Some(name) = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str) else { continue };
+        let name = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str);
+        if pass.overlay.is_qset_deleted(entity, name.unwrap_or(""), Some(id)) {
+            replacements.insert(id, None);
+            detachments.withhold_type_owned(id, entity);
+            continue;
+        }
+        let Some(name) = name else { continue };
         if !affected.contains(name) {
             continue;
         }
@@ -149,10 +155,6 @@ fn collect_raw_sources(
             &format!("Type quantity set #{id} has unreadable native members"),
         )?;
         let guid = attrs.first().and_then(JsVal::as_str).unwrap_or("").to_string();
-        if pass.overlay.deleted_qsets.contains(&(entity, name.to_string())) {
-            replacements.insert(id, None);
-            detachments.withhold_type_owned(id, entity);
-        }
         raw.push(RawSource { set_id: id, line, guid, name: name.to_string(), members });
     }
     Ok(raw)

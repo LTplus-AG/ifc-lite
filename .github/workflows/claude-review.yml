@@ -354,7 +354,7 @@ jobs:
       # model would not change the answer -- those still fail this step
       # outright, exactly as before. The retryable set is pinned in
       # scripts/review/retry-prompt.mjs's RETRYABLE_VALIDATION_REASONS, and
-      # run-reviewer.test.mjs asserts this grep matches exactly that set.
+      # claude-review-lane.test.mjs runs this step to hold it to exactly that set.
       #
       # PROOF_OF_WORK_FAILED on `riskiest_change.quoted_line`: the check itself
       # is UNCHANGED (still verbatim, still an 8-character floor -- widening it
@@ -696,8 +696,8 @@ jobs:
     # ABOVE the gate's poll budget (REVIEW_POSTED_POLL_SECONDS in
     # scripts/review-lane-budget.mjs) by at least the grace that module
     # requires, so a run that exhausts the budget still gets to PRINT its
-    # verdict rather than being killed mid-wait. THE COPIES test in
-    # scripts/check-review-posted.test.mjs pins this number to the module.
+    # verdict rather than being killed mid-wait.
+    # scripts/review-posted-workflow.test.mjs pins this number to the module.
     timeout-minutes: 10
     permissions:
       contents: read
@@ -740,7 +740,7 @@ jobs:
           persist-credentials: false
           # The gate itself reads nothing from history, but this workflow
           # invokes build-review-input.mjs (in the `review` job), and the
-          # FULL-HISTORY pin in scripts/review/build-review-input.test.mjs
+          # FULL HISTORY pin in scripts/review/claude-review-lane.test.mjs
           # deliberately holds EVERY checkout in such a workflow to it, so a
           # later job cannot quietly inherit the shallow default. ~10 s.
           fetch-depth: 0

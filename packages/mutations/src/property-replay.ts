@@ -11,6 +11,7 @@ import {
   effectiveNamedScale, hasValidPropertySiUnits, validateOverlayRowSiUnits,
   validatePropertySetOverlay, validatePropertySiUnits, validatePropertyUnitMarks, validateRestoredCreatedSets,
 } from './property-unit-validation.js';
+import { withLaterSets } from './later-sets.js';
 import { overlayRowKey } from './overlay-row-key.js';
 import { ownRows } from './stored-set-rows.js';
 import type { Mutation, PropertyMutation, PropertyValue } from './types.js';
@@ -92,6 +93,7 @@ export function replayFileUnitPropertyOverlay(
   validatePropertyUnitMarks(mutation);
   const { entityId, psetName, propName, newValue, valueType, dataType, unitRemoved } = mutation;
   if (!psetName || !propName || newValue === undefined) return false;
+  ctx = withLaterSets(ctx, entityId, psetName);
   const key = overlayRowKey(entityId, psetName, propName);
   const current = ctx.propertyMutations.get(key);
   const sourceRow = current?.renamedFrom ? current : deletedRenamedRow(history, entityId, psetName, propName);
@@ -228,6 +230,7 @@ export function restorePropertyRow(ctx: PropertyOverlayContext, mutation: Mutati
   const { entityId, psetName, propName, rows, type, renamedPath } = mutation;
   const row = rows?.[side];
   if (row === undefined || !psetName || !propName) return;
+  ctx = withLaterSets(ctx, entityId, psetName);
   validatePropertyUnitMarks(mutation);
   if (row !== null) validateOverlayRowSiUnits(row);
   const key = overlayRowKey(entityId, psetName, propName);

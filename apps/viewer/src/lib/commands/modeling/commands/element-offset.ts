@@ -9,7 +9,8 @@ import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { copyGhosts, sourceMeshes } from '../copy-ghost.js';
 import { readTransformSelection, type TransformSelection } from './element-transform-shared.js';
 import { buildStoreyWorkplane, elementStoreyId, isWorkplane } from '../workplane.js';
-import { joinPlacedWallIn } from '@/store/slices/mutation-wall-joins';
+import { joinPlacedWallIn, type SkippedWallJoin } from '@/store/slices/mutation-wall-joins';
+import { noticeUnjoinedWall } from '../shared-wall-notice.js';
 import type { ModelingCommand, Workplane } from '../types.js';
 import type { Vec2 } from '@/lib/snap/types';
 
@@ -49,12 +50,15 @@ export const ELEMENT_OFFSET: ModelingCommand<OffsetGesture> = {
   commit(g, tx) {
     if (!g.selection || !g.normal || g.storey === null) throw new Error('Offset requires one wall');
     const result = copyElements(tx.api, g.selection.modelId, g.selection.ids, [{ offset: offset(g) }], { batchId: tx.batchId });
-    const remesh = new Set(result.meshed);
+    const remesh = new Set(result.meshed), skipped: SkippedWallJoin[] = [];
     for (const id of result.copies) {
       const joined = joinPlacedWallIn(tx.api, g.selection.modelId, g.storey, id, []);
       if (!joined.ok) throw new RefusalError(joined);
+      skipped.push(...joined.skipped);
       for (const partner of joined.joined) remesh.add(partner);
     }
+    // Only once every copy stands: a refused one takes them all back.
+    noticeUnjoinedWall(skipped);
     return { modelId: g.selection.modelId, created: [...result.copies], deleted: [], remesh: [...remesh], remeshCause: 'hostsChanged', select: [...result.copies] };
   },
   afterCommit: () => ({ exit: true }),

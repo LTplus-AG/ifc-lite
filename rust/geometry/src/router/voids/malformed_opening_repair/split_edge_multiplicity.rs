@@ -60,6 +60,16 @@ struct EdgeSeg {
     paired: bool,
 }
 
+/// [`crate::math::stable_sort_by`] with one copy per item type on wasm32: the
+/// comparator is a plain function pointer. Already ordered inputs need no
+/// scratch space.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn compact_sort_by<T>(items: &mut [T], cmp: fn(&T, &T) -> Ordering) {
+    if !items.is_sorted_by(|a, b| cmp(a, b).is_le()) {
+        crate::math::stable_sort_by(items, cmp);
+    }
+}
+
 fn sort_triple(mut k: [u32; 3]) -> [u32; 3] {
     if k[0] > k[1] {
         k.swap(0, 1);

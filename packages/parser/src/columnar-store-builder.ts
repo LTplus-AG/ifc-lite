@@ -13,12 +13,12 @@
  */
 
 import { newSelectionRelationshipIndex } from './selection-relationship-index.js';
-import { indexExceptionalTypeCoverage, indexExceptionalSubjects } from './index-exceptional-relationships.js';
 import { indexPropertyRelationships } from './index-property-relationships.js';
 import { buildColumnarEntitiesAndHierarchy } from './columnar-entity-table.js';
 import { SpatialHierarchyBuilder } from './spatial-hierarchy-builder.js';
 import { resolveLengthUnit } from './unit-extractor.js';
 import { prepareColumnarEntities, type ColumnarEntityInput } from './columnar-entity-preparation.js';
+import { formatRepeatedExpressIdDiagnostic } from './repeated-express-ids.js';
 import { scanColumnarEntitiesCore, type EntityScanOptions, type WorkerScanFn } from './entity-scanner-core.js';
 import {
     StringTable,
@@ -137,6 +137,11 @@ export async function buildColumnarStore(
     emitDiagnostic(`parseLite start: totalEntities=${totalEntities} yieldInterval=${YIELD_INTERVAL_MS}ms`);
 
     const prepared = await prepareColumnarEntities(input, options.deferPropertyAtomIndex === true, yieldIfNeeded, options.lazyIndexes === true, byteReader);
+    if (prepared.repeatedExpressIds) {
+        const message = formatRepeatedExpressIdDiagnostic(prepared.repeatedExpressIds);
+        console.warn(`[IfcParser] ${message}`);
+        emitDiagnostic(message);
+    }
     const { getTypeUpper, spatialRefs, geometryRefs, relationshipRefs, propertyRelRefs,
         propertySetIds, quantitySetIds, associationRelRefs, typeObjectRefs, otherRelevantRefs, groupRefs } = prepared;
     logPhase(`categorize ${totalEntities} → spatial:${spatialRefs.length} geom:${geometryRefs.length} rel:${relationshipRefs.length} propRel:${propertyRelRefs.length} propContainers:${propertySetIds.size + quantitySetIds.size} propAtoms:${prepared.propertyAtomCount} assocRel:${associationRelRefs.length} type:${typeObjectRefs.length} group:${groupRefs.length} other:${otherRelevantRefs.length}`);
@@ -205,7 +210,7 @@ export async function buildColumnarStore(
         schemaVersion,
         sourceKind: 'step',
         sourceHeader,
-        entityCount: totalEntities,
+        entityCount: totalEntities - (prepared.repeatedExpressIds?.droppedCount ?? 0),
         parseTime: performance.now() - startTime,
         source,
         entityIndex,
@@ -223,8 +228,18 @@ export async function buildColumnarStore(
         getProperties(expressId) { return this.properties.getForEntity(expressId); },
         getQuantities(expressId) { return this.quantities.getForEntity(expressId); },
     };
-    await indexExceptionalTypeCoverage(earlyStore, selectionRelationshipIndex, yieldIfNeeded);
-    await indexExceptionalSubjects(earlyStore, selectionRelationshipIndex, selectionRelationshipIndex.missing, yieldIfNeeded);
+    const importExceptional = () => import('./index-exceptional-relationships.js');
+    let exceptionalModPromise: Promise<typeof import('./index-exceptional-relationships.js')> | undefined;
+    // One bounded retry, matching parser.worker.ts's publisher chunk load, and clear on final failure.
+    const loadExceptional = () => (exceptionalModPromise ??= importExceptional().catch(importExceptional).catch((err) => {
+        exceptionalModPromise = undefined;
+        throw err;
+    }));
+    if (selectionRelationshipIndex.unverifiedTypeRows.length > 0 || selectionRelationshipIndex.missing.length > 0) {
+        const exceptional = await loadExceptional();
+        await exceptional.indexExceptionalTypeCoverage(earlyStore, selectionRelationshipIndex, yieldIfNeeded);
+        await exceptional.indexExceptionalSubjects(earlyStore, selectionRelationshipIndex, selectionRelationshipIndex.missing, yieldIfNeeded);
+    }
     const indexedMissingCount = selectionRelationshipIndex.missing.length;
     earlyStore.selectionRelationshipIndex = { ...selectionRelationshipIndex, missing: [...selectionRelationshipIndex.missing] };
     options.onSpatialReady?.({ ...earlyStore, relationshipsPending: true }); // finalStore spreads earlyStore: unmarked
@@ -313,7 +328,10 @@ export async function buildColumnarStore(
         lengthUnitScale,
         ...entityAccessors(() => finalStore),
     };
-    await indexExceptionalSubjects(finalStore, selectionRelationshipIndex, selectionRelationshipIndex.missing.slice(indexedMissingCount), yieldIfNeeded);
+    if (selectionRelationshipIndex.missing.length > indexedMissingCount) {
+        const exceptional = await loadExceptional();
+        await exceptional.indexExceptionalSubjects(finalStore, selectionRelationshipIndex, selectionRelationshipIndex.missing.slice(indexedMissingCount), yieldIfNeeded);
+    }
     // A caller that keeps the result would keep it without the reports (#14546).
     if (reported.size > 0) emitDiagnostic(refusedMessage(reported.size));
     return finalStore;

@@ -37,7 +37,7 @@ use crate::mesh_check::ClosureVerdict;
 pub(crate) const OPEN_TOPOLOGY_MESSAGE: &str =
     "open topology: accepted result passed validate_mesh but failed the directed-edge closure audit (#3440 step 1 — informational, non-gating)";
 
-/// What one kernel cut of an opening leaves to choose from.
+/// What one kernel cut leaves to choose from.
 struct CutCandidates {
     cut: Mesh,
     /// Whether `cut` is closed, where that was measured.
@@ -57,35 +57,72 @@ impl ClippingProcessor {
         ClosureVerdict::for_mesh_in_units(mesh, self.length_unit_scale).closed_enough_to_emit()
     }
 
-    /// Consolidate one kernel cut of an opening, but keep the cut as the
-    /// kernel made it when merging its coplanar faces tears it open.
+    /// Consolidate one kernel cut, but keep the cut as the kernel made it when
+    /// merging its coplanar faces tears it open.
     ///
     /// Consolidation saves triangles; it may not cost a closed cut, the rule
     /// the prism and rectangular paths already follow (`reconsolidate`,
-    /// `consolidate_keeping_closed`). Here the tear is also the NEXT opening's
+    /// `consolidate_keeping_closed`). Here the tear is also the NEXT cut's
     /// host: a hairline the eye cannot see misleads its inside test, and a
-    /// whole sheet of the wall can stay across a doorway. The diagnostic
-    /// still uses caller-unit closure. For batched shells we also preserve
-    /// exact edge pairing across sub-grid seams (#15111).
+    /// whole sheet of the wall can stay across a doorway. An
+    /// `IfcBooleanResult` along a finely segmented arc tears the same way
+    /// (#14933). The diagnostic still uses caller-unit closure. For batched
+    /// shells of an opening we also preserve exact edge pairing across
+    /// sub-grid seams (#15111). The verdict comes back with the cut, so the
+    /// audit does not measure it again.
     ///
     /// The merged cut is handed on as `spare`: whichever check refuses the
     /// kernel's cut (it can carry an edge used more than twice that merging
     /// removes), [`Self::accept_cut`] then still has the one to offer that it
     /// had before this choice existed.
     ///
-    /// Openings only. `IfcBooleanResult` operands have their own source
-    /// hygiene contract (`consolidate_operand`, #8051).
-    fn consolidate_opening_cut(&self, raw: Mesh, check_shells: bool) -> CutCandidates {
-        if let Some(merged) = self.consolidated(&raw) {
-            let closed = self.closed_or_hairline(&merged);
-            let torn = !closed || (check_shells && Self::opens_shell(&raw, &merged));
-            if torn && self.closed_or_hairline(&raw) {
-                return CutCandidates { cut: raw, closed: Some(true), spare: Some(merged) };
-            }
-            return CutCandidates { cut: merged, closed: Some(closed), spare: None };
+    /// A boolean step's cut must also survive the source cleanup, as its merged
+    /// one must (`consolidate_borrowed`, #8051).
+    fn consolidate_cut(&self, raw: Mesh, opening: bool, check_shells: bool) -> CutCandidates {
+        if let Some(merged) = self.consolidated(&raw, opening) {
+            return self.raw_or_merged(raw, merged, opening, check_shells);
         }
         let closed = Some(self.closed_or_hairline(&raw));
         CutCandidates { cut: raw, closed, spare: None }
+    }
+
+    /// The merged cut, unless merging tore it and the raw one stays closed.
+    fn raw_or_merged(&self, raw: Mesh, merged: Mesh, opening: bool, check_shells: bool) -> CutCandidates {
+        let verdict = ClosureVerdict::for_mesh_in_units(&merged, self.length_unit_scale);
+        let closed = verdict.closed_enough_to_emit();
+        let torn = !closed
+            || (opening
+                && (check_shells
+                    // A restored thin face can mask a split seam even for one opening (#14657).
+                    || !merged.restored_needles.is_empty()
+                    || (!verdict.is_directed_closed()
+                        && Self::hairline_loses_geometry(&raw, &merged)))
+                && Self::opens_shell(&raw, &merged));
+        if torn && self.closed_or_hairline(&raw) && (opening || self.stays_closed(&raw, &merged)) {
+            return CutCandidates { cut: raw, closed: Some(true), spare: Some(merged) };
+        }
+        CutCandidates { cut: merged, closed: Some(closed), spare: None }
+    }
+
+    /// A dropped sub-200 µm strip can pass the hairline tolerance while still
+    /// losing measurable surface area or enclosed volume (#14763). A collinear
+    /// T-junction preserves both, so only real geometry loss escalates.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn hairline_loses_geometry(raw: &Mesh, merged: &Mesh) -> bool {
+        use crate::mesh_check::{signed_volume_about, surface_area, volume_reference};
+
+        const MAX_RELATIVE_DRIFT: f64 = 1.0e-5;
+        let Some(raw_area) = surface_area(raw) else { return false; };
+        let Some(merged_area) = surface_area(merged) else { return true; };
+        if raw_area > 0.0 && (merged_area - raw_area).abs() > MAX_RELATIVE_DRIFT * raw_area {
+            return true;
+        }
+        let origin = volume_reference(raw);
+        let raw_vol = signed_volume_about(raw, &origin);
+        let merged_vol = signed_volume_about(merged, &origin);
+        !raw_vol.is_finite()
+            || !merged_vol.is_finite()
+            || (merged_vol - raw_vol).abs() > MAX_RELATIVE_DRIFT * raw_vol.abs()
     }
 
     /// A merged seam can balance at 0.1 mm yet split again on the next
@@ -110,11 +147,7 @@ impl ClippingProcessor {
         &self, raw: Mesh, opening: bool, check_shells: bool, made_from: Option<(&Mesh, &[&Mesh])>,
     ) -> Result<(Mesh, Option<bool>), GroupReject> {
         let before = self.failure_count();
-        let accepted = self.first_accepted(if opening {
-            self.consolidate_opening_cut(raw, check_shells)
-        } else {
-            CutCandidates { cut: self.consolidate_operand(raw), closed: None, spare: None }
-        });
+        let accepted = self.first_accepted(self.consolidate_cut(raw, opening, check_shells));
         let first = match &accepted {
             _ if !opening => return accepted,
             Ok((cut, closed)) if !cut.is_empty() && *closed != Some(true) => Some(cut),

@@ -1,8 +1,8 @@
 # Site Context
 
-Site context puts the real surroundings around a georeferenced model: terrain,
-neighbouring buildings, in Switzerland the cadastral parcel, and elsewhere a 2D site
-plan. In the viewer it works worldwide. Some places have detailed public data. All
+Site context shows terrain, neighbouring buildings and a 2D site plan around a
+georeferenced model. In Switzerland it also shows cadastral parcels. In the viewer
+it works worldwide. Some places have detailed public data. All
 others use worldwide data with approximate heights.
 
 !!! warning "Surroundings are not a survey"
@@ -23,7 +23,9 @@ from swisstopo's 3D Tiles through `@ifc-lite/tiles3d`.
 2. Open the **Layers** tab. The **Site context** section shows what is available for the
    site.
 3. Pick a **Radius** of 100, 200, 300 or 500 m and tick the layers to include.
-4. Choose **Load site context**. **Cancel** stops a load that is running.
+4. Choose **Load site context**. **Cancel** stops a load that is running. **Unload
+   surroundings** removes the fetched layers and site plan for this project, and keeps
+   separately opened files.
 
 The **Site context** ribbon button and the **Load site context** palette command open
 this tab. Neither fetches anything. The same section is under **Location & context** in
@@ -54,8 +56,10 @@ and the model declares its height reference:
 | Netherlands | 3DBAG LoD2.2 | AHN4 | up to 500 m | NAP (EPSG:5709) |
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | up to 500 m | IGN69 (EPSG:5720) |
 | Austria | worldwide source | BEV airborne laser scanning, 1 m to 4 m | up to 500 m | Trieste heights (EPSG:5778), Wiener Null in Vienna (EPSG:8881) or EVRF2000 Austria (EPSG:9274) |
+| Vienna | building blocks (flat tops at the eaves) | BEV airborne laser scanning, 1 m to 4 m | up to 500 m | Wiener Null (EPSG:8881) or Trieste heights (EPSG:5778) |
 | Berlin | LoD2 | DGM1 | up to 300 m | DHHN2016 (EPSG:7837) |
-| England | worldwide source | Environment Agency LiDAR | up to 300 m | ODN (EPSG:5701) |
+| England | worldwide source, [missing heights measured](#measured-building-heights-in-england) | Environment Agency LiDAR, 1 m up to 300 m, 2 m at 500 m | up to 500 m | ODN (EPSG:5701) |
+| New York City | [NYC Open Data for 3D](#new-york-city) | USGS 3DEP bare earth | up to 500 m | NAVD88 (EPSG:5703) |
 | Helsinki | worldwide source | elevation model 2021 | up to 300 m | N2000 (EPSG:3900) |
 
 All other places use the worldwide sources for both layers. Where detailed buildings stand on
@@ -91,11 +95,21 @@ says so. A model that names another one is refused, because the height systems a
 
 ### Switzerland
 
-The layers are **Terrain**, **Parcel** and **Buildings**. **Drape aerial imagery** puts the
-federal aerial image on the terrain. Requests go from the browser straight to
-geo.admin.ch, only when you use the controls. A layer you did not request, or one that
-fails to load, keeps its earlier model, which may still sit around a different building;
-the section names that model when it does.
+**Terrain**, **Parcel**, **Buildings** and **Drape aerial imagery**
+use Swiss services. The browser contacts geo.admin.ch when you use the controls.
+If you skip a layer or its load fails, the earlier model stays in the scene. The
+panel names the project it belongs to.
+
+Select **Site plan** and click **Load site context** to add the [2D plan](#site-plan).
+You can load it alone. The viewer converts the LV95 centre (EPSG:2056) to longitude
+and latitude locally. [OpenFreeMap](https://openfreemap.org/tos/) supplies
+the plan from tiles around the site's grid cell. These tiles are excluded
+from the Swiss 3D layer statistics.
+
+Tree locations come from OpenStreetMap through OpenFreeMap. Where no tree
+points are visible, the panel reports unknown coverage. Trees may still be
+present on site. These points carry no measured heights or crown sizes.
+Swiss context files can also contain a separate VECTOR25 vegetation layer.
 
 ### Worldwide surroundings
 
@@ -111,13 +125,49 @@ sources:
 - **Terrain** comes from Mapterhorn, or from Copernicus data at Microsoft Planetary Computer
   when Mapterhorn cannot be read. It has a 30 m grid worldwide and is finer where national
   models are open. The 30 m data can include trees and buildings in the ground height.
-- **Buildings** are Overture Maps footprints, raised to simple blocks.
+- **Buildings** use Overture Maps footprints, with a local source for 3D in New York City.
 
-**3D massing** applies to these footprints only:
+#### New York City
+
+When the project's height reference is **NAVD88 (EPSG:5703)** and the area fits inside
+the city boundary, the viewer requests [USGS 3DEP bare-earth terrain](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer).
+It checks the catalogue for the whole export area and locks the image to primary
+[one-metre DEMs](https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e)
+that explicitly identify NAVD88. USGS returns elevations in metres on a WGS 84 / UTM zone
+18N grid (EPSG:32618), resampled by bilinear interpolation at 2 to 5 m intervals.
+The spacing describes the samples. Survey age and accuracy can vary across the site.
+The viewer applies no vertical correction.
+
+If the model has no declared height reference, confirm NAVD88 only if it matches the project.
+Otherwise the worldwide terrain remains approximate. Missing or conflicting source metadata,
+gaps and service failures also leave the approximate worldwide source as a fallback where available.
+
+Data available from U.S. Geological Survey, National Geospatial Program.
+[The National Map data are in the public domain](https://www.usgs.gov/faqs/are-there-any-costs-or-restrictions-usage-data-downloaded-national-map).
+
+For a site box wholly inside the city, the browser first requests [Building Footprints](https://data.cityofnewyork.us/d/5zhs-2jue)
+from the City of New York, Office of Technology and Innovation ([NYC Open Data, § 23-502(d)](https://legistar.council.nyc.gov/LegislationDetail.aspx?GUID=0144E84F-0BEC-4DB9-ABC6-B564DE4F717C&ID=3136796)).
+The credit links to the [NYC Open Data public policies](https://cityofnewyork.github.io/opendatatsm/publicpolicies.html).
+It identifies the live extract by retrieval date and the first 12 digits of the response’s SHA-256 digest.
+The local coverage check uses a simplified, inset [city boundary from NYC Planning](https://data.cityofnewyork.us/d/wh2p-dxnf).
+Only buildings (code 2100) are requested. Each outline keeps its courtyards and separate parts.
+The [city's roof height](https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md)
+comes from measurements or as-built drawings. It is a single height above ground in feet.
+The viewer converts it to metres and raises a flat roof above the context terrain. It does
+not use the city's ground elevations or reproduce roof details and setbacks.
+
+Zero and missing heights follow the choice below. Flat 2D, boxes crossing the boundary,
+and unavailable, empty or oversized responses use Overture for the whole area. When the city's
+data was asked for and could not be used, the buildings layer says so under **Issues**. A
+configured footprint service still takes precedence.
+
+#### Building heights
+
+**3D massing** applies to the worldwide footprints and New York City buildings:
 
 | Choice | Result |
 |---|---|
-| **Estimated 3D** (default) | Uses the recorded height. Where none is recorded, it uses 3.2 m per recorded floor, or 9 m if the floors are not recorded either. |
+| **Estimated 3D** (default) | Uses the recorded height. Where none is recorded, it [measures](#measured-building-heights-in-england) the height in England, or otherwise uses 3.2 m per recorded floor, or 9 m if the floors are not recorded either. |
 | **Source heights** | Raises only buildings with a recorded height. |
 | **Flat 2D** | Draws outlines only. |
 
@@ -144,12 +194,44 @@ Footprints that cannot be placed vertically are left out and reported.
 - Coverage of most sources is only confirmed on load. Where a detailed source fails, the
   viewer loads the next eligible one, usually the approximate worldwide source. The layer
   then says so and describes the source it loaded; the cause is listed under **Issues**. A
-  layer without any usable source says so.
+  layer without any usable source says so. Stand-in buildings always use estimated heights.
+- In dense Dutch areas 3DBAG cannot be loaded completely, for example in central Amsterdam at
+  500 m. The simpler worldwide buildings then fill the whole area instead of leaving gaps,
+  and the layer says that some of their heights are estimated. If those fail too, the
+  incomplete 3DBAG buildings are loaded. A smaller radius often keeps the detailed ones: at
+  200 m, central Amsterdam fits.
 - When you load the same site again at the same or a smaller radius and a detailed source
   fails, its layer from the previous load stays, with its issues.
 - Each layer has its own show/hide box, its source credits under **Data** and its gaps
   under **Issues**. Read the issues before you interpret a gap or judge shadows.
 - Changing the model's georeference or closing the model removes the loaded surroundings.
+
+#### Measured building heights in England
+
+With **Estimated 3D** and the detailed terrain of England (heights in ODN), the
+viewer measures the buildings that have no recorded height. It reads the Environment Agency's
+lidar surface model, which includes buildings and trees, for the area of the loaded terrain. The
+height is the median of the surface inside the outline, at least 1 m from its edge, above the
+ground the building stands on. A recorded height is never replaced.
+
+- The panel says beside the buildings how many heights were measured and how many estimated. In
+  Properties, `height_provenance` is `measured-surface-model` for a measured height,
+  `source-attribute-relative` for a recorded and `estimated-massing` for an estimated one.
+  `measured_height_m` and `measured_height_samples` give the result, `height_not_measured` the
+  reason why there is none.
+- A height is estimated as before if fewer than four samples lie inside the outline, if less
+  than a tenth of the outline was surveyed, or if the result is below 2.5 m or above 350 m. If the
+  surface model cannot be read, all missing heights are estimated and the panel says why.
+- At a radius of 500 m the terrain has a height every 2 m, averaged from the 1 m survey, and the
+  panel says so beside the layer. The surface model is still read at 1 m, so buildings are measured
+  as finely as at a smaller radius. Terrain and surface together are a download of up to about 15 MB
+  there.
+- The surveys are from 11 November 2016 to 5 May 2022. A building that is newer, or was altered
+  since, has a wrong height or an estimated one. Trees over a low roof make it too high.
+- Every building stays a block with one flat top. A pitched roof ends at about half its height.
+
+Load the terrain first or together with the buildings. On the worldwide terrain,
+which the viewer uses if the detailed one cannot be loaded, heights are estimated.
 
 ### Messages about missing data
 
@@ -185,11 +267,11 @@ as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy 
 
 ### Site plan
 
-Outside Switzerland, **Site plan** also draws a 2D plan of streets, water,
+**Site plan** draws a 2D plan of streets, railways, water,
 bridges, trees and vegetation around the site, with a cross at the project centre. The plan
-is a drawing in the panel. On loaded terrain its roads are also drawn in 3D, as described
-below; its other layers stay in the plan. In the Netherlands and Helsinki it also draws
-building outlines. It is on by default. The panel lists the services it will ask, with
+is a drawing in the panel. With terrain loaded, roads and individual tree locations
+also appear in 3D, as described below. The other layers stay in the plan. In the Netherlands and Helsinki it also draws
+building outlines. It is off by default in Switzerland and on elsewhere. The panel lists the services it will ask, with
 their licences, under **Data** before you load. Untick it to ask none of them.
 
 | Site | Services |
@@ -199,12 +281,14 @@ their licences, under **Data** before you load. Untick it to ask none of them.
 | Berlin | the city's roads, water, bridges and trees |
 | Helsinki | the city's street areas and building outlines |
 | Vienna | the city's tree inventory |
+| Switzerland | OpenFreeMap only |
 | Everywhere | OpenFreeMap (OpenStreetMap data) for whatever the others leave out |
 
-A site within a few kilometres of the Dutch or French border may also ask the neighbour's
-service. **Radius** beside a service, before loading, or beside a loaded layer means that
-it covers less than the selected radius: OpenFreeMap and Berlin accept at most 500 m per
-side, Vienna about 1 km, and the others are asked for at most 430 m around the site.
+Outside Switzerland a site near the Dutch or French border may also ask the
+neighbour's service. **Radius** beside a service, before loading, or beside a loaded layer means that
+it covers less than the selected radius. OpenFreeMap and Berlin use boxes
+up to 500 m per side. Vienna accepts about 1 km. The other services are asked for at most
+430 m around the site.
 
 Each layer shows its count, its coverage details and its credit. A service that fails or
 does not answer in time costs only its own layers, and OpenFreeMap stands in where it
@@ -214,6 +298,11 @@ datum grid of their coordinate system. When it does not download they are left o
 why, because they would lie beside their true position. The plan carries no measured heights
 and casts no shadows.
 
+**Railways** shows mapped train tracks, trams, metro and light rail as dashed
+lines from OpenFreeMap. The plan includes bridges and tunnels in projection.
+The lines have no surveyed heights and stay in the plan. An empty layer
+means the tiles supplied no usable tracks in the requested area.
+
 With terrain loaded, the plan's roads are also drawn on it in 3D: dark grey on
 a plain ground, light with a dark edge on aerial images. Borders between neighbouring road areas,
 such as a lane and its footway, are left out, so that only the outline of the road remains. The
@@ -222,8 +311,30 @@ height is not the terrain's. Helsinki's own data does not say which roads lie on
 the roads on its terrain come from OpenFreeMap. The Site panel can hide the roads. It also says
 what is missing from them: bridges and tunnels, gaps in the terrain, and, in a very dense area,
 how far from the site the drawing reaches, as the nearest roads are drawn first. The lines are
-for orientation only: they are not part of a model, an export or a measurement. Switzerland has
-no site plan, so its terrain shows no roads.
+for orientation only. They are excluded from models, exports and measurements.
+In Switzerland, load **Terrain** and **Site plan** for the same project, position
+and radius to see the lines. Heights come from the loaded LN02 terrain (EPSG:5728).
+A terrain file opened separately has no such link to the project.
+
+**Mapped trees on terrain** switches the 3D tree symbols on and off independently
+of the roads. Each symbol starts at a recorded point in the plan's tree layer.
+The viewer uses the same source, coverage and credits as the plan. It makes no
+additional request for trees. Where the plan uses OpenFreeMap, only individual
+tree points qualify. Woods, vegetation areas and tree rows never supply extra
+points. Empty coverage leaves the view empty even where trees may exist.
+
+The viewer projects longitude and latitude into the project's coordinate system
+and places the trunk on the terrain triangle beneath the point. The base follows
+the loaded surface, including any approximate heights. When the source gives no
+ground level, the panel counts the placement as assumed. Points above or below
+ground, over holes, outside the terrain or on conflicting surfaces are omitted.
+The panel reports omissions, partial coverage and drawing limits. It considers
+up to 4,096 records in source order. If the terrain scan reaches its work limit,
+the entire set of tree symbols is withheld.
+
+All symbols are 6 m tall with a 3 m wide crown. These display sizes carry no
+measurements of individual trees. Like the roads, the symbols are for orientation
+only and stay out of measurements, shadows and model exports.
 
 ### Surface runoff
 
@@ -247,6 +358,49 @@ It is a screening against a published hazard map, not a flood simulation, and
 the map is not legally binding. The section is hidden with the
 `privacy.third-party` feature off, like Site context, because both fetch from
 geo.admin.ch.
+
+## 3D World
+
+**3D World** in **Site → Layers** or **Site → Base map** shows the model on a globe, anywhere in the world and
+without an account:
+
+- terrain from Mapterhorn, finer where a country publishes an open elevation model
+- satellite images from afar. Close up, sharp aerial images where they are published
+  (Switzerland today), and a street map everywhere else. A site with an
+  [ArcGIS key](environment-variables.md#viewer-build-vite_) shows satellite images from Esri
+  instead of the street map. When Esri does not answer or the site's monthly limit is reached, the
+  street map comes back with a notice
+- buildings from Overture Maps within about 500 m of the model. Many have an estimated
+  height. Farther away the street map shows building outlines only
+
+The first view of a place loads about 15 to 25 MB, most of it for the buildings. Moving
+around adds little. With [your own Cesium ion token](exporting.md#keep-a-token-for-the-3d-world)
+the 3D World uses that account's sources instead and also offers photorealistic tiles.
+
+### Photorealistic tiles
+
+A site with a [Google Maps key](environment-variables.md#viewer-build-vite_) offers
+**Photorealistic** as an extra choice under **3D World**: Google's textured 3D tiles around
+your model, from Google Maps. The line at the top shows the Google Maps logo or name, whose data you
+see, and which part is your model. Without a key the choice is not there.
+
+While Google Maps is shown, the location map, the globe for picking a place, and the open
+terrain, images and buildings are hidden. IFClite goes back to the open 3D World by itself,
+with a notice, when
+
+- the site's daily limit is reached
+- Google does not answer or refuses the key
+- Google has no 3D data at this place
+- you load surroundings with **Site context**
+
+Google Maps is never the default. After a reload the 3D World starts with the base map you had before.
+
+Google's terms set two more limits while its map is shown:
+
+- **Images.** **Screenshot** and the Render panel's **Save viewport as PNG** are off, and a
+  notice says why. Choose another base map first.
+- **Placement.** You place the model by hand. The viewer never reads a height or a position
+  from Google's surface. The suggested ground height still comes from the open terrain.
 
 ## Attribution is required
 
@@ -534,11 +688,34 @@ required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
 `fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
-`loadEnglandContext` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
+`fetchMontrealLod2`, `fetchMontrealMnt`,
+`fetchViennaBlocks`, `loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
-has the frames and limits of these readers. The catalogue also lists Vienna's buildings
-and terrain. The package has no reader for them yet, and the viewer does not load them.
+has the frames and limits of these readers. Montréal reads Ville de Montréal's 2020 CityGML 2.0
+LoD2 buildings (Outremont, Ville-Marie and Côte-des-Neiges–Notre-Dame-de-Grâce) and 2015
+bare-earth MNT TIN archives from Données Québec (`donnees.montreal.ca`, CC BY 4.0) in
+NAD83(CSRS) MTM zone 8 (`EPSG:2950`) with CGVD28 heights (`EPSG:5713`); other datums such as
+CGVD2013 (`EPSG:6647`) are refused without conversion and uncovered boroughs report partial
+coverage. Because the portal URLs redirect (HTTP 302) to GCS without CORS headers on `HEAD`,
+both Montréal datasets stay `degraded` (requiring `montreal-download-transport`) until a
+same-origin transport is configured, matching Vienna's LoD2.1 roof model and 1 m DGM.
+
+For hosts that stream a globe tile by tile, `readTerrainTile` reads one 512×512
+Web Mercator Terrarium tile from Mapterhorn (worldwide to `TERRAIN_GLOBAL_ZOOM`, finer up
+to `TERRAIN_MAX_ZOOM` where open national lidar exists; `null` for 404/open sea) and
+`readStreetMapTile` reads one zoom-`STREETSCAPE_ZOOM` (14) OpenFreeMap vector tile as
+normalized shapes to draw:
+
+```ts
+import { MAPTERHORN_CREDIT, OSM_STREETSCAPE_CREDITS, readStreetMapTile, readTerrainTile, STREETSCAPE_ZOOM, TERRAIN_GLOBAL_ZOOM, type DecodeTile } from '@ifc-lite/site-context';
+
+async function loadGlobeTiles(decodeTile: DecodeTile) {
+  const terrain = await readTerrainTile(TERRAIN_GLOBAL_ZOOM, 2145, 1434, { decodeTile });
+  const streets = await readStreetMapTile(8580, 5736);
+  console.log(terrain?.heightAt(256, 256) ?? 0, streets.length, STREETSCAPE_ZOOM, MAPTERHORN_CREDIT.text, OSM_STREETSCAPE_CREDITS.length);
+}
+```
 
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the
@@ -735,6 +912,29 @@ companion flag noted below):
   Fetches a finite elevation region/overview into a verified new frozen package
   directory using either the pinned catalog or an explicit `--elevation-service`
   relay, refusing credentials, redirects and pre-existing output directories.
+
+## Official aerial images on worldwide terrain
+
+Under the Natural style, terrain from the Worldwide panel shows aerial images from
+the public service that covers the whole of it. The browser reads them directly
+from that service. The provider's credit, linked to the provider and to the
+licence, stays in the viewport while the images show.
+
+| Area | Provider and host | Sharpest level | Licence | Credit shown |
+| --- | --- | --- | --- | --- |
+| Netherlands | PDOK, `service.pdok.nl` | 21 (8 cm) | [CC BY 4.0](https://www.nationaalgeoregister.nl/geonetwork/srv/api/records/bc9b2d88-9d6b-46c9-ad0e-23f0b7da657c) | Beeldmateriaal.nl |
+| Austria | basemap.at, `mapsneu.wien.gv.at` | 20 (30 cm) | [CC BY 4.0](https://basemap.at/en/) | Data source: basemap.at |
+| Metropolitan France | IGN, `data.geopf.fr` | 19 (20 cm) | [Licence Ouverte](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0) | Institut national de l'information géographique et forestière (IGN) |
+| Spain | IGN Spain (PNOA), `www.ign.es` | 20 | [CC BY 4.0](https://www.ign.es/wmts/pnoa-ma?request=GetCapabilities&service=WMTS) | CC BY 4.0 scne.es |
+| Berlin | Geoportal Berlin, `gdi.berlin.de` | 19 (20 cm) | [dl-de/zero-2-0](https://gdi.berlin.de/services/wms/truedop_2026?request=GetCapabilities&service=WMS) | Geoportal Berlin, Digitale farbige TrueOrthophotos 2026 (DOP20RGBI) |
+| USA without Alaska | USGS, `basemap.nationalmap.gov` | 16 (about 2 m) | [Public domain](https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map) | Map services and data available from U.S. Geological Survey, National Geospatial Program. |
+
+The level is lowered until the images fit one texture, lie flat on the terrain
+within half a pixel, and exist for the whole terrain. A blank answer is never
+shown as an image. Everywhere else nothing is requested: the terrain stays plain
+and a message says that no openly licensed images are available there. Sites with
+Swiss context data keep SWISSIMAGE. Turning off `privacy.third-party` stops all
+of these requests. You can still drape your own image file or tile address.
 
 ## Browser-direct worldwide relief and optional scoped service
 

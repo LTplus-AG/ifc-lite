@@ -29,6 +29,7 @@ import { formatArg, levelPrefix, captureCompressedCanvasImage } from './executab
 import { ScriptSurfaces } from '../script-surfaces/ScriptSurfaces';
 import { useSandbox } from '@/hooks/useSandbox';
 import { useViewerStore } from '@/store';
+import { ensureScriptEditorOpsRegistered } from '@/lib/llm/script-edit-ops-runtime';
 import type { CodeBlock, CodeExecResult } from '@/lib/llm/types';
 
 interface ExecutableCodeBlockProps {
@@ -131,6 +132,7 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
   }, [block.code, setScriptError]);
 
   const handleApplyToEditor = useCallback(() => {
+    ensureScriptEditorOpsRegistered();
     const state = useViewerStore.getState();
     const applyResult = state.applyScriptEditOps([{
       opId: crypto.randomUUID(),
@@ -149,6 +151,7 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
   }, [block.code, setScriptError]);
 
   const handleReplaceAllInEditor = useCallback(() => {
+    ensureScriptEditorOpsRegistered();
     const state = useViewerStore.getState();
     const applyResult = state.replaceScriptContentFallback(block.code, {
       intent: 'explicit_rewrite',

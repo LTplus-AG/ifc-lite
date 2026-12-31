@@ -4,7 +4,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
 import { buildRegionalCoverageSummary, regionalHeightCandidates } from './regional-coverage';
+import { DEFAULT_ADAPTERS } from './worldwide-adapters';
 import { regionalCoverageSummary } from './regional-coverage-summary';
 
 test('the coverage list names only what the viewer can load', () => {
@@ -18,8 +20,26 @@ test('the coverage list names only what the viewer can load', () => {
     austria: ['terrain'],
     berlin: ['terrain', 'buildings'],
     helsinki: ['terrain'],
+    vienna: ['terrain', 'buildings'],
+    nyc: ['terrain'],
     global: ['terrain', 'buildings'],
   });
+});
+
+test('global coverage keeps EPSG:3855 with both worldwide services and with each alone', () => {
+  for (const [label, services, layers] of [
+    ['both', { elevation: true, footprints: true }, ['terrain', 'buildings']],
+    ['elevation only', { elevation: true, footprints: false }, ['terrain']],
+    ['footprints only', { elevation: false, footprints: true }, ['buildings']],
+  ] as const) {
+    const summary = buildRegionalCoverageSummary(services);
+    assert.deepEqual(regionalCoverageSummary(services), summary, label);
+    const global = summary.find(entry => entry.id === 'global');
+    assert.deepEqual(global && { layers: global.layers, heights: global.heights }, { layers: [...layers], heights: ['EPSG:3855'] }, label);
+  }
+  const neither = buildRegionalCoverageSummary({ elevation: false, footprints: false });
+  assert.deepEqual(regionalCoverageSummary({ elevation: false, footprints: false }), neither, 'neither');
+  assert.equal(neither.find(entry => entry.id === 'global'), undefined, 'neither');
 });
 
 test('an entry named after a country is offered all over it, not only in its best-known city', () => {
@@ -30,9 +50,18 @@ test('an entry named after a country is offered all over it, not only in its bes
     ['france', 'Marseille', 5.3698, 43.2965], ['france', 'Brest', -4.4861, 48.3904],
     ['austria', 'Bregenz', 9.7471, 47.503], ['austria', 'Graz', 15.4395, 47.0707],
   ] as const) {
-    const { crs, verticalCrs } = systems[id];
-    assert.ok(verticalCrs && regionalHeightCandidates(around(lon, lat), crs).includes(verticalCrs), city);
+    const { crs, heights } = systems[id];
+    assert.ok(heights.length && heights.every(height => regionalHeightCandidates(around(lon, lat), crs).includes(height)), city);
   }
+});
+
+test('Vienna is listed with the heights in which both its terrain and its buildings can be used', () => {
+  const systems = Object.fromEntries(buildRegionalCoverageSummary().map(entry => [entry.id, entry]));
+  assert.deepEqual([systems.vienna.heights, systems.austria.heights], [['EPSG:8881', 'EPSG:5778'], ['EPSG:5778', 'EPSG:9274']]);
+  const served = (layer: 'terrain' | 'buildings') => ['EPSG:8881', 'EPSG:5778', 'EPSG:9274'].filter(height => WORLDWIDE_CONTEXT_CATALOG.datasets.some(dataset =>
+    DEFAULT_ADAPTERS.includes(dataset.adapterId) && ['bev', 'stadt-wien'].includes(dataset.providerId) && dataset.layers.includes(layer) && dataset.frame.verticalCrs === height));
+  assert.deepEqual(served('buildings'), systems.vienna.heights);
+  assert.deepEqual(served('terrain'), ['EPSG:8881', 'EPSG:5778', 'EPSG:9274']);
 });
 
 const around = (lon: number, lat: number): [number, number, number, number] => [lon - 0.003, lat - 0.003, lon + 0.003, lat + 0.003];
@@ -41,6 +70,13 @@ test('regionalHeightCandidates lists regional datums first, then EPSG:3855', () 
   assert.deepEqual(regionalHeightCandidates(around(2.2945, 48.8584), 'EPSG:2154'), ['EPSG:5720', 'EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates(around(4.8922, 52.3731), 'EPSG:28992'), ['EPSG:5709', 'EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates(around(-0.1246, 51.5007), 'EPSG:27700'), ['EPSG:5701', 'EPSG:3855']);
+  assert.deepEqual(regionalHeightCandidates([-73.9872, 40.747, -73.9836, 40.75], 'EPSG:32618'), ['EPSG:5703', 'EPSG:3855']);
+  // 40.7499 - 40.747 is 0.002899999999996794 in binary, yet the box is 29 steps high and allowed; 28 are too few.
+  assert.deepEqual(regionalHeightCandidates([-73.9872, 40.747, -73.9836, 40.7499], 'EPSG:32618'), ['EPSG:5703', 'EPSG:3855'], 'smallest height');
+  assert.deepEqual(regionalHeightCandidates([-73.9872, 40.747, -73.9836, 40.7498], 'EPSG:32618'), ['EPSG:3855'], 'too small');
+  assert.deepEqual(regionalHeightCandidates([-74.048, 40.717, -74.0444, 40.72], 'EPSG:32618'), ['EPSG:3855'], 'Jersey City');
+  // Montréal stays degraded without `montreal-download-transport`, so browser-direct candidates keep EPSG:3855 only.
+  assert.deepEqual(regionalHeightCandidates(around(-73.6175, 45.5144), 'EPSG:2950'), ['EPSG:3855']);
   assert.deepEqual(regionalHeightCandidates(around(139.6917, 35.6895), 'EPSG:32654'), ['EPSG:3855']);
 });
 

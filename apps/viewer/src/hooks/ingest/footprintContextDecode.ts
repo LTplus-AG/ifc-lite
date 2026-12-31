@@ -4,6 +4,9 @@
 
 import type { CrsEngine } from '@ifc-lite/geo';
 import { createContextCrsEngine } from '@/lib/geo/context-crs';
+import { NYC_CREDIT, nycCovers } from '@/lib/site-context/nyc-coverage';
+import { NYC_BUILDINGS_FALLBACK } from '@/lib/site-context/site-context-issue-codes';
+import { readNycFootprints } from './nycFootprints';
 import { validateFootprintRequest } from './footprintContextRequest';
 import {
   contextSnapshotFromFootprintIntermediate,
@@ -18,8 +21,9 @@ import {
 } from '@ifc-lite/site-context';
 import { COPERNICUS_DIRECT_BUDGET } from './elevationContextDecode';
 import { decodeTerrainTile } from '@/lib/site-context/terrain-tile-decode';
+import { surfaceForFootprints } from './footprintSurface';
 import { sampleTerrainGroundGrid, type TerrainGroundGrid } from './terrainGroundGrid';
-import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from '@/lib/site-context/site-context-snapshot';
+import { BUILDING_HEIGHTS_NOT_MEASURED, FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from '@/lib/site-context/site-context-snapshot';
 
 const BYTE_CAP = 16 * 1024 * 1024;
 
@@ -45,6 +49,7 @@ export interface FootprintDecodeDeps {
   signal?: AbortSignal;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   decodeTile?: DecodeTile;
+  elevationEndpoint?: string;
   readPublicFootprints?: (bounds: [number, number, number, number], signal?: AbortSignal) => Promise<OvertureFootprints>;
   readTerrainGround?: (bounds: [number, number, number, number], targetCrs: string, signal?: AbortSignal) => Promise<(x: number, y: number) => number | null>;
   extrude?: FootprintMassingOptions['extrude'];
@@ -164,6 +169,7 @@ async function resolvePublicGroundSampler(
         ...(deps.signal ? { signal: deps.signal } : {}),
         ...(deps.fetch ? { fetch: deps.fetch } : {}),
       });
+      if (deps.signal?.aborted) throw deps.signal.reason ?? new Error('Footprint context load cancelled');
       if (!mosaic.grids.length) {
         const gapMsg = mosaic.gaps[0]?.message ?? 'no elevation coverage';
         return { warning: `Context terrain ground unavailable (Mapterhorn: ${primaryMsg}; Copernicus fallback: ${gapMsg}).` };
@@ -178,6 +184,41 @@ async function resolvePublicGroundSampler(
   }
 }
 
+async function resolveConfiguredGroundSampler(
+  bounds: [number, number, number, number],
+  targetCrs: string,
+  engine: CrsEngine,
+  elevationEndpoint: string,
+  deps: FootprintDecodeDeps,
+): Promise<{ sampler?: (x: number, y: number) => number | null; warning?: string; source?: string }> {
+  const padded = withMargin(bounds);
+  const spanDeg = Math.max(Math.abs(padded[2] - padded[0]), Math.abs(padded[3] - padded[1]));
+  const isPlanetary = elevationEndpoint === 'planetary-computer';
+  try {
+    const mosaic = await readElevationMosaic({
+      bounds: padded,
+      imageIndex: spanDeg <= 0.04 ? 0 : 3,
+      haloPixels: 1,
+      ...(deps.signal ? { signal: deps.signal } : {}),
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      ...(isPlanetary
+        ? { catalog: 'planetary-computer' as const, budget: COPERNICUS_DIRECT_BUDGET, timeoutMs: 30_000 }
+        : { catalog: 'service' as const, transport: { kind: 'service' as const, endpoint: elevationEndpoint } }),
+    });
+    if (deps.signal?.aborted) throw deps.signal.reason ?? new Error('Footprint context load cancelled');
+    if (!mosaic.grids.length) {
+      const gapMsg = mosaic.gaps[0]?.message ?? 'no elevation coverage';
+      return { warning: `Context terrain ground unavailable (${gapMsg}).` };
+    }
+    const sampler = await createElevationGridSampler(mosaic.grids, targetCrs, engine);
+    return { sampler, source: isPlanetary ? 'planetary-computer-ground' : 'configured-elevation-service' };
+  } catch (error) {
+    if (deps.signal?.aborted) throw deps.signal.reason ?? error;
+    const reason = error instanceof Error ? error.message : String(error);
+    return { warning: `Context terrain ground unavailable (${reason}).` };
+  }
+}
+
 /** Footprints -> the shared snapshot decoder, from the operator service when the build names one. */
 export async function decodeFootprintContext(
   bounds: [number, number, number, number],
@@ -189,8 +230,20 @@ export async function decodeFootprintContext(
 ): Promise<ContextSnapshot> {
   if (deps.signal?.aborted) throw deps.signal.reason ?? new Error('Footprint context load cancelled');
   validateFootprintRequest(bounds, targetCrs);
-  const engine = createContextCrsEngine();
   const configuredEndpoint = endpoint?.trim() || undefined;
+  let cityUnavailable = false;
+  if (!configuredEndpoint && massingMode !== 'planar' && nycCovers(bounds)) {
+    try {
+      const nyc = await readNycFootprints(bounds, deps.signal, deps.fetch);
+      deps.signal?.throwIfAborted();
+      return await placeFootprints(nyc, bounds, targetCrs, massingMode, groundGrid, deps);
+    } catch (error) {
+      deps.signal?.throwIfAborted();
+      // Never combine partial city coverage with another set of outlines.
+      console.warn('[site-context] NYC buildings unavailable. Using worldwide footprints.', error);
+      cityUnavailable = true;
+    }
+  }
   let prepared: PreparedFootprints;
   if (configuredEndpoint) {
     prepared = await fetchPreparedFootprints(configuredEndpoint, bounds, deps.signal, deps.fetch);
@@ -211,7 +264,26 @@ export async function decodeFootprintContext(
       },
     };
   }
+  const snapshot = await placeFootprints(prepared, bounds, targetCrs, massingMode, groundGrid, deps, configuredEndpoint);
+  if (cityUnavailable) for (const layer of snapshot.layers) {
+    layer.issues.unshift({ code: NYC_BUILDINGS_FALLBACK, severity: 'warning',
+      message: 'New York City’s building data could not be used. Overture Maps footprints are shown for the whole area.' });
+  }
+  return snapshot;
+}
+
+async function placeFootprints(
+  prepared: PreparedFootprints,
+  bounds: [number, number, number, number],
+  targetCrs: string,
+  massingMode: FootprintMassingOptions['mode'],
+  groundGrid: TerrainGroundGrid | undefined,
+  deps: FootprintDecodeDeps,
+  configuredEndpoint?: string,
+): Promise<ContextSnapshot> {
+  const engine = createContextCrsEngine();
   const { value: parsed, source: sourceMeta, providerId, provenance } = prepared;
+  const city = providerId === 'nyc-oti';
   const hasFootprints = Boolean(
     parsed && typeof parsed === 'object' && !Array.isArray(parsed)
     && Array.isArray((parsed as { features?: unknown }).features)
@@ -220,10 +292,16 @@ export async function decodeFootprintContext(
   let sampleGround: ((x: number, y: number) => number | null) | undefined;
   let groundUnavailableReason: string | undefined;
   let groundSource: string | undefined;
+  const configuredElevation = (deps.elevationEndpoint !== undefined ? deps.elevationEndpoint : import.meta.env?.VITE_ELEVATION_SERVICE_URL)?.trim() || undefined;
   if (massingMode !== 'planar' && hasFootprints) {
     if (groundGrid) {
       sampleGround = groundSamplerFromGrid(groundGrid);
       groundSource = 'loaded-terrain-grid';
+    } else if (configuredElevation) {
+      const resolved = await resolveConfiguredGroundSampler(bounds, targetCrs, engine, configuredElevation, deps);
+      sampleGround = resolved.sampler;
+      groundUnavailableReason = resolved.warning;
+      groundSource = resolved.source;
     } else if (!configuredEndpoint) {
       const resolved = await resolvePublicGroundSampler(bounds, targetCrs, engine, deps);
       sampleGround = resolved.sampler;
@@ -233,15 +311,30 @@ export async function decodeFootprintContext(
       groundUnavailableReason = 'No loaded terrain ground grid is available for 3D building placement.';
     }
   }
+  const { surface, unavailable } = await surfaceForFootprints(parsed, massingMode, targetCrs, groundGrid, deps);
   const massing: FootprintMassingOptions | undefined = massingMode !== 'planar' && sampleGround
     ? {
       mode: massingMode,
       extrude: deps.extrude ?? (await import('@ifc-lite/tiles3d')).extrudeContextMassing,
       sampleGroundElevation: sampleGround,
       foundationDepthMetres: 3,
+      ...(surface ? { surface } : {}),
     }
     : undefined;
   const snapshot = await contextSnapshotFromFootprintIntermediate(parsed, sourceMeta, targetCrs, massing, engine);
+  if (city) {
+    // The live service has no release ID. Identify this extract by date and content.
+    const retrieved = String(provenance.retrievedAt).slice(0, 10);
+    const fingerprint = String(provenance.inputDigest).slice(0, 19);
+    const text = `${NYC_CREDIT.text} · ${NYC_CREDIT.datasetId} · ${retrieved} · ${fingerprint} · Roof heights ft → m, extruded on context terrain`;
+    for (const layer of snapshot.layers) layer.attribution = [{ ...NYC_CREDIT, text }];
+    for (const source of snapshot.sources) source.rights.display = 'allow';
+  }
+  const outlines = snapshot.sources.filter(source => source !== surface?.source);
+  if (unavailable) for (const layer of snapshot.layers) {
+    layer.issues.push({ code: BUILDING_HEIGHTS_NOT_MEASURED, severity: 'warning',
+      message: `No building height could be measured by lidar, so missing heights are estimated: ${unavailable}` });
+  }
   if (sampleGround) {
     if (groundGrid?.verticalCrs) snapshot.frame.verticalCrs = groundGrid.verticalCrs;
     for (const layer of snapshot.layers) {
@@ -251,7 +344,7 @@ export async function decodeFootprintContext(
         const attributes = preview && typeof preview === 'object' && !Array.isArray(preview) ? preview.Attributes : null;
         const ground = attributes && typeof attributes === 'object' && !Array.isArray(attributes) ? attributes.ground_elevation_m : null;
         const unplacedParts = attributes && typeof attributes === 'object' && !Array.isArray(attributes) ? attributes.unplaced_ground_parts : 0;
-        if (feature.mesh && (typeof ground !== 'number' || !Number.isFinite(ground) || (typeof unplacedParts === 'number' && unplacedParts > 0))) {
+        if ((city || feature.mesh) && (typeof ground !== 'number' || !Number.isFinite(ground) || (typeof unplacedParts === 'number' && unplacedParts > 0))) {
           feature.mesh = null;
           unplaced++;
         }
@@ -272,7 +365,7 @@ export async function decodeFootprintContext(
     for (const layer of snapshot.layers) {
       let suppressed = 0;
       for (const feature of layer.features) {
-        if (feature.mesh !== null) {
+        if (city || feature.mesh !== null) {
           feature.mesh = null;
           suppressed++;
         }
@@ -293,7 +386,7 @@ export async function decodeFootprintContext(
       ];
     }
   }
-  for (const source of snapshot.sources) {
+  for (const source of outlines) {
     source.providerId = providerId;
     source.provenance = {
       ...source.provenance,

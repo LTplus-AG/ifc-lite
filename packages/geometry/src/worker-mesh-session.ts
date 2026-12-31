@@ -12,6 +12,7 @@ import { stageMeshCollection } from './wasm-mesh-reader.js';
 import { commitSessionCompact, encodeSessionCompact, shiftCompactRefs, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
 import { collectSessionGpuParametric, commitSessionGpuParametric, hasSessionGpuParametric, takeSessionGpuParametric } from './worker-gpu-parametric.js';
 import type { MeshData } from './types.js';
+import type { ProjectUnitLookup } from './project-unit-batches.js';
 import {
   mergeGeometryDiagnostics,
   buildGeometryWorkerCompleteMessage,
@@ -44,6 +45,7 @@ export interface ProcessingSession {
   styleColors: Uint8Array;
   styleFinishes: Float32Array | undefined;
   planeAngleToRadians: number | undefined;
+  projectUnits: ProjectUnitLookup | undefined;
   materialElementIds: Uint32Array | undefined;
   materialColorCounts: Uint32Array | undefined;
   materialColors: Uint8Array | undefined;
@@ -75,6 +77,7 @@ export function startSession(input: GeometryWorkerStreamStartMessage, fallback: 
     styleColors: input.styleColors,
     styleFinishes: undefined,
     planeAngleToRadians: input.planeAngleToRadians,
+    projectUnits: undefined,
     materialElementIds: input.materialElementIds,
     materialColorCounts: input.materialColorCounts,
     materialColors: input.materialColors,
@@ -141,21 +144,26 @@ function flushPending(session: ProcessingSession): void {
   session.totalMeshesEmitted += meshes.length + instancedOccurrences + (gpPayload.gpuParametricItems ?? 0);
   const postSpan = traceGeometryWorkerMessage.begin('worker.batch.post');
   try {
-    postWorkerMessage(
-      {
-        type: 'batch',
-        ...packFlatBatch(meshes, transfers),
-        ...takeSessionCompact(session, transfers),
-        ...gpPayload,
-        ...(instancedShards.length > 0 ? { instancedShards } : {}),
-        ...(instancedOccurrences > 0 ? { instancedOccurrences } : {}),
-        ...(instancedGeometryHashIds ? { instancedGeometryHashIds } : {}),
-        ...(instancedGeometryHashValues ? { instancedGeometryHashValues } : {}),
-        ...(instancedGeometryAabbValues ? { instancedGeometryAabbValues } : {}),
-        ...(instancedGeometryVolumeValues ? { instancedGeometryVolumeValues } : {}),
-      } satisfies GeometryWorkerBatchMessage,
-      [...transfers, ...instancedShards],
-    );
+    const packed = packFlatBatch(meshes, transfers);
+    const compact = takeSessionCompact(session, transfers);
+    const message: GeometryWorkerBatchMessage = {
+      type: 'batch',
+      meshes: packed.meshes,
+    };
+    if (packed.flatVertices) message.flatVertices = packed.flatVertices;
+    if (compact.compactBatches) message.compactBatches = compact.compactBatches;
+    if (gpPayload.gpuParametricBlobs) message.gpuParametricBlobs = gpPayload.gpuParametricBlobs;
+    if (gpPayload.gpuParametricItems !== undefined) message.gpuParametricItems = gpPayload.gpuParametricItems;
+    if (instancedShards.length > 0) {
+      message.instancedShards = instancedShards;
+      for (let i = 0; i < instancedShards.length; i++) transfers.push(instancedShards[i]);
+    }
+    if (instancedOccurrences > 0) message.instancedOccurrences = instancedOccurrences;
+    if (instancedGeometryHashIds) message.instancedGeometryHashIds = instancedGeometryHashIds;
+    if (instancedGeometryHashValues) message.instancedGeometryHashValues = instancedGeometryHashValues;
+    if (instancedGeometryAabbValues) message.instancedGeometryAabbValues = instancedGeometryAabbValues;
+    if (instancedGeometryVolumeValues) message.instancedGeometryVolumeValues = instancedGeometryVolumeValues;
+    postWorkerMessage(message, transfers);
   } finally { traceGeometryWorkerMessage.end(postSpan); }
 }
 
@@ -186,10 +194,16 @@ function startAttempt(): BatchAttempt {
 function commitAttempt(session: ProcessingSession, attempt: BatchAttempt): void {
   shiftCompactRefs(attempt.meshes, commitSessionCompact(attempt, session));
   commitSessionGpuParametric(attempt, session);
-  for (const mesh of attempt.meshes) session.pendingMeshes.push(mesh);
-  for (const buffer of attempt.transfers) session.pendingTransfers.push(buffer);
-  for (const shard of attempt.instancedShards) session.pendingInstancedShards.push(shard);
-  for (const [id, fingerprint] of attempt.instancedGeometry) session.pendingInstancedGeometry.set(id, fingerprint);
+  if (session.pendingMeshes.length === 0) session.pendingMeshes = attempt.meshes;
+  else for (let i = 0; i < attempt.meshes.length; i++) session.pendingMeshes.push(attempt.meshes[i]);
+  if (session.pendingTransfers.length === 0) session.pendingTransfers = attempt.transfers;
+  else for (let i = 0; i < attempt.transfers.length; i++) session.pendingTransfers.push(attempt.transfers[i]);
+  if (session.pendingInstancedShards.length === 0) session.pendingInstancedShards = attempt.instancedShards;
+  else for (let i = 0; i < attempt.instancedShards.length; i++) session.pendingInstancedShards.push(attempt.instancedShards[i]);
+  for (let i = 0; i < attempt.instancedGeometry.length; i++) {
+    const entry = attempt.instancedGeometry[i];
+    session.pendingInstancedGeometry.set(entry[0], entry[1]);
+  }
   session.pendingInstancedOccurrences += attempt.instancedOccurrences;
   session.cumulativeMeshBytes += attempt.cumulativeMeshBytes;
   session.diagnostics = mergeGeometryDiagnostics(session.diagnostics, attempt.diagnostics);

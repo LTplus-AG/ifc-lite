@@ -44,7 +44,9 @@ export async function columnsToParquet(
  * even when it exceeds Int64. Bound the digits before constructing a bigint. */
 function signedInteger(value: number | string): bigint | null {
     if (typeof value === 'number') return BigInt(value);
+    if (!/^[+-]?\d+$/.test(value)) return null;
     const digits = value.replace(/^[+-]?0*/, '');
+    if (digits === '') return 0n;
     if (digits.length > 19) return null;
     const integer = BigInt(value.startsWith('-') ? '-' + digits : digits);
     return BigInt.asIntN(64, integer) === integer ? integer : null;
@@ -128,12 +130,14 @@ async function encodeColumns(
                     vectors[name] = arrow.vectorFromArray(data, new arrow.Uint32());
                     continue;
                 }
-                // Otherwise check if it's integer or float by content.
-                const isFloat = data.some((v) => typeof v === 'number' && !Number.isInteger(v));
-                if (isFloat) {
+                // Otherwise check if it's integer within Int32 range or needs Float64.
+                const needsFloat = data.some(
+                    (v) => typeof v === 'number' && (!Number.isInteger(v) || v < -2147483648 || v > 2147483647),
+                );
+                if (needsFloat) {
                     vectors[name] = arrow.vectorFromArray(data, new arrow.Float64());
                 } else {
-                    // Use Int32 for integers (covers express IDs and most counts)
+                    // Use Int32 for 32-bit signed integers
                     vectors[name] = arrow.vectorFromArray(data, new arrow.Int32());
                 }
             } else if (typeof sample === 'boolean') {

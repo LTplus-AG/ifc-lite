@@ -222,6 +222,10 @@ test('SiteContextSection shows regional coverage before placement', async () => 
   assert.ok(text.includes('EPSG:28992 / NAP height (EPSG:5709)'), 'shows EPSG:28992 / EPSG:5709');
   assert.ok(text.includes('EPSG:27700 / ODN height (EPSG:5701)'), 'shows EPSG:27700 / EPSG:5701');
   assert.ok(text.includes('EPSG:2154 / NGF-IGN69 height (EPSG:5720)'), 'shows EPSG:2154 / EPSG:5720');
+  const vienna = coverage.querySelector('[data-region="vienna"]')?.textContent ?? '';
+  assert.ok(vienna.includes('EPSG:31256 / Wiener Null, City of Vienna (EPSG:8881) / Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778)'), vienna);
+  assert.ok(vienna.includes('Terrain · Buildings'), vienna);
+  assert.equal(coverage.querySelector('[data-region="montreal"]'), null, 'degraded Montréal datasets stay unlisted until a transport is configured');
 });
 
 test('SiteContextSection does not call a model that is only streamed, or still loading, not georeferenced', async () => {
@@ -531,6 +535,62 @@ test('a Swiss attempt that fails late does not put an error over a newer one tha
   await settle();
   assert.equal(useViewerStore.getState().siteContextError, null);
   assert.equal(root.querySelector('[role="alert"]') === null, true, 'no error is shown');
+});
+
+test('Unload stays disabled across a remount while a Swiss load is still preparing', async (t) => {
+  proj4.defs('EPSG:2056', '+proj=somerc +lat_0=46.95240555555556 +lon_0=7.439583333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +units=m +no_defs');
+  const zurich = georeferencedModel('zurich', 'EPSG:2056', 2683100, 1247900, 410, 'LN02');
+  const parcelModel = { ...fixtureModel('swiss-parcel'), visible: true };
+  useViewerStore.setState({
+    models: new Map([[zurich.id, zurich], [parcelModel.id, parcelModel]]),
+    siteContextCategories: {
+      parcel: { status: 'done', modelId: parcelModel.id, anchorModelId: zurich.id, issues: [], attribution: [] },
+    },
+    siteContextModels: new Map([[parcelModel.id, {
+      kind: 'parcel',
+      anchorModelId: zurich.id,
+      attribution: [],
+      issues: [],
+      complete: true,
+      origin: [2683100, 1247900, 410],
+    }]]),
+  });
+  let loads = 0;
+  let releaseLoad: () => void = () => undefined;
+  const pendingLoad = new Promise<{ loadSiteContext: () => Promise<void> }>((resolveLoader) => {
+    releaseLoad = () => resolveLoader({ loadSiteContext: async () => { loads += 1; } });
+  });
+  t.after(async () => {
+    releaseLoad();
+    await settle();
+  });
+  const mount = async () => {
+    const root = render(<SiteContextSection modelId={zurich.id} editable loadContext={() => pendingLoad} />);
+    await waitFor(() => Boolean(buttonByText(root, 'Load site context')), 'the Swiss section is ready');
+    return root;
+  };
+
+  const first = await mount();
+  const unloadBefore = buttonByText(first, 'Unload surroundings');
+  assert.ok(unloadBefore && !unloadBefore.disabled, 'Unload starts enabled when layers are loaded');
+  click(buttonByText(first, 'Load site context')!);
+  await waitFor(() => buttonByText(first, 'Unload surroundings')?.disabled === true, 'Unload disables while preparing');
+
+  // Simulate switching away from the Layers tab and returning while loadContext is still pending.
+  cleanup();
+  const remounted = await mount();
+  const unloadAfterRemount = buttonByText(remounted, 'Unload surroundings');
+  assert.ok(unloadAfterRemount, 'Unload is shown after remount');
+  assert.equal(unloadAfterRemount.disabled, true, 'Unload stays disabled after remount while preparing');
+  click(unloadAfterRemount);
+  await settle();
+  assert.equal(useViewerStore.getState().models.has(parcelModel.id), true, 'disabled Unload does not remove layers');
+
+  await act(async () => {
+    releaseLoad();
+    releaseLoad = () => undefined;
+  });
+  await waitFor(() => loads === 1 && buttonByText(remounted, 'Unload surroundings')?.disabled === false, 'Unload re-enables once the load finishes');
 });
 
 test('one outage is reported once, and only for the model it was loaded for', async () => {

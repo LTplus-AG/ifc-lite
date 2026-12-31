@@ -110,13 +110,17 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let type_owner = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         let owned = if type_owner { type_owned_ids(pass, entity)? } else { Vec::new() };
         let mut sorted = Offers::sort(pass, &index, entity, &names, &owned);
-        let sets = base.psets(&pass.overlay, entity);
-        let (base_sets, mut live, mut unwritable) = live_set_members(pass, base, entity, sets, &sorted.sources);
+        let sets: Vec<PSet> = base
+            .psets(&pass.overlay, entity)
+            .into_iter()
+            .filter(|set| set.source.is_none_or(|id| !sorted.is_kept_restored(id)))
+            .collect();
+        let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &sorted.sources);
         let namesakes = namesake_sources(pass, entity, &sorted.sources, &base_sets);
-        let mut relevant: Vec<PSet> =
+        let relevant: Vec<PSet> =
             edited_psets(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
-        sorted.settle(pass, base, entity, &mut relevant, &mut live, &mut unwritable);
+        sorted.settle(&relevant);
         let Offers { sources: offers, detached, removed_empty_owned, retained_empty_owned, rel_defined, .. } = sorted;
         for (set, rel) in detached {
             if let Some(rel) = rel {
@@ -156,7 +160,6 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
 
     detachments.settle(pass, &index)?;
     split_for_ifc2x3(pass, &index);
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse, _)| reuse));
     retain_collected_qset_members(pass, &out.new_qsets);
 
     for (entity, _) in &attributes {
@@ -237,11 +240,29 @@ pub(crate) fn type_owned_ids(pass: &Pass<'_, '_>, entity: u32) -> Result<Vec<u32
     })
 }
 
+/// Container classes whose member-list attribute can hold withheld property
+/// or quantity atoms, including nested complex property/quantity records.
+const SHARED_ATOM_CONTAINERS: &[(&str, &str, usize)] = &[
+    ("IFCPROPERTYSET", "HasProperties", 4),
+    ("IFCELEMENTQUANTITY", "Quantities", 5),
+    ("IFCCOMPLEXPROPERTY", "HasProperties", 3),
+    ("IFCPHYSICALCOMPLEXQUANTITY", "HasQuantities", 2),
+];
+
+fn container_member_attr(ty: &str) -> Option<(&'static str, usize)> {
+    SHARED_ATOM_CONTAINERS
+        .iter()
+        .find(|&&(kind, _, _)| kind == ty)
+        .map(|&(_, name, slot)| (name, slot))
+}
+
 /// The members a KEPT container names, as `retainSharedAtoms`' `memberIds`
 /// reads them: a created container's effective record, a source container's
 /// positional or named override of its member slot, else its own line.
 fn member_ids(pass: &Pass<'_, '_>, container: u32, ty: &str) -> Vec<u32> {
-    let (name, slot) = if ty == "IFCPROPERTYSET" { ("HasProperties", 4) } else { ("Quantities", 5) };
+    let Some((name, slot)) = container_member_attr(ty) else {
+        return Vec::new();
+    };
     if pass.is_overlay_created(container) {
         return effective_record(pass, container).and_then(|record| record.named(name).map(authored_refs)).unwrap_or_default();
     }
@@ -254,25 +275,56 @@ fn member_ids(pass: &Pass<'_, '_>, container: u32, ty: &str) -> Vec<u32> {
     if pass.src.type_of(container).as_deref() != Some(ty) {
         return Vec::new();
     }
-    pass.src.line(container).map(|l| readers::property_ids_in_set(&l)).unwrap_or_default()
+    pass.src
+        .line(container)
+        .map(|l| {
+            if ty == "IFCPHYSICALCOMPLEXQUANTITY" {
+                readers::member_ids_at_slot(&l, slot)
+            } else {
+                readers::property_ids_in_set(&l)
+            }
+        })
+        .unwrap_or_default()
 }
 
-/// `retainSharedAtoms`: a withheld member that a KEPT property set or
-/// quantity set still names is written after all.
+/// Keep the source members the regenerated sets reuse. The writer calls this once
+/// the georeferencing edits are applied, which can withhold members too.
+pub(crate) fn retain_regenerated_sources(pass: &mut Pass<'_, '_>, collected: &Collected) {
+    retain_reused_source_members(pass, collected.new_psets.iter().map(|(_, _, reuse, _)| reuse));
+}
+
+/// `retainSharedAtoms`: a withheld member that a KEPT property set, quantity
+/// set, complex property, or complex quantity still reaches (directly or
+/// through nested complex members) is written after all.
 pub(crate) fn retain_shared_atoms(pass: &mut Pass<'_, '_>) {
     if pass.skip.is_empty() {
         return;
     }
-    let mut keep = Vec::new();
-    for ty in ["IFCPROPERTYSET", "IFCELEMENTQUANTITY"] {
+    let mut pending: Vec<(u32, &'static str)> = Vec::new();
+    let mut queued: HashSet<u32> = HashSet::new();
+    for &(ty, _, _) in SHARED_ATOM_CONTAINERS {
         for container in pass.of_type(ty) {
-            if pass.skip.contains(&container) {
-                continue;
+            if !pass.skip.contains(&container) && queued.insert(container) {
+                pending.push((container, ty));
             }
-            keep.extend(member_ids(pass, container, ty));
         }
     }
-    for id in keep {
-        pass.skip.remove(&id);
+    let mut read = 0;
+    while read < pending.len() {
+        let (container, ty) = pending[read];
+        read += 1;
+        for id in member_ids(pass, container, ty) {
+            pass.skip.remove(&id);
+            if queued.contains(&id) {
+                continue;
+            }
+            let Some(member_ty) = pass.type_of(id) else {
+                continue;
+            };
+            if let Some(&(kind, _, _)) = SHARED_ATOM_CONTAINERS.iter().find(|&&(kind, _, _)| kind == member_ty.as_str()) {
+                queued.insert(id);
+                pending.push((id, kind));
+            }
+        }
     }
 }

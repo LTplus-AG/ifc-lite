@@ -113,9 +113,16 @@ export function rootTextEdits(
         attributes[index] = created ? positionalEnumValue(created.attributes[index]) : previous && `.${previous}.`;
       }
     }
+    // A choice the new class cannot hold is not in the saved file, so the record leaves it out here too (#15380).
+    const choiceSlot = slots.indexOf('PredefinedType');
+    const chosen = named.find(edit => edit.name === 'PredefinedType');
     const record = resolveEffectiveEntityRecord(
       { type: sourceType, attributes },
-      { retype: retype.newType, predefinedType: retype.predefinedType, named: [], positional: [] },
+      {
+        retype: retype.newType, predefinedType: retype.predefinedType,
+        named: chosen ? [['PredefinedType', namedEnumValue(chosen.value) ?? null]] : [],
+        positional: positional?.has(choiceSlot) ? [[choiceSlot, positional.get(choiceSlot)]] : [],
+      },
       store.schemaVersion,
     );
     for (const field of ['PredefinedType', 'ObjectType', 'ElementType']) {
@@ -124,9 +131,7 @@ export function rootTextEdits(
       const override = named.find(edit => edit.name === field);
       const value = record.attributes[record.names.indexOf(field)];
       if (field === 'PredefinedType') {
-        const token = positional?.has(slot) ? positionalEnumValue(positional.get(slot))
-          : override ? namedEnumValue(override.value) : positionalEnumValue(value);
-        edits.set(field, token?.replace(/^\.|\.$/g, ''));
+        edits.set(field, positionalEnumValue(value)?.trim().replace(/^\.|\.$/g, ''));
       } else if (positional?.has(slot)) {
         edits.set(field, slotText(positional.get(slot)));
       } else if (!override && typeof value === 'string') {

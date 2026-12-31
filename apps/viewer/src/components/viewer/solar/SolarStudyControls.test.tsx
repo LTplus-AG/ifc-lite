@@ -116,8 +116,18 @@ test('the scrubber visits the skipped-hour transition on a short site day', () =
   assert.ok(button(root, 'Play sweep'));
 });
 
+test('#14678 offers OSM Buildings for solar studies on the open globe without an ion token', () => {
+  useViewerStore.setState({ solarEnabled: true, cesiumAvailable: true, cesiumEnabled: false, cesiumIonToken: '' });
+  const root = render(<EnvironmentPanel />);
+  const osm = button(root, 'OSM Buildings');
+  assert.equal(osm.disabled, false);
+  click(osm);
+  assert.equal(useViewerStore.getState().cesiumEnabled, true);
+  assert.equal(useViewerStore.getState().cesiumDataSource, 'osm-buildings');
+});
+
 test('#13846 hides OSM Buildings and blocks a previously rendered action when third-party access is disabled', () => {
-  useViewerStore.setState({ solarEnabled: true, solarPlaying: true, cesiumAvailable: true, cesiumEnabled: false });
+  useViewerStore.setState({ solarEnabled: true, solarPlaying: true, cesiumAvailable: true, cesiumEnabled: false, cesiumIonToken: 'test-token' });
   const root = render(<EnvironmentPanel />);
   const osm = button(root, 'OSM Buildings');
 
@@ -140,7 +150,7 @@ function StudyDriver() {
 
 test('#13846 leaving OSM exits the placement tool and discards its draft', () => {
   useViewerStore.setState({
-    solarEnabled: true, cesiumEnabled: true, cesiumAvailable: true, cesiumDataSource: 'osm-buildings',
+    solarEnabled: true, cesiumEnabled: true, cesiumAvailable: true, cesiumDataSource: 'osm-buildings', cesiumIonToken: 'test-token',
     activeTool: 'cesium-placement', cesiumPlacementEditMode: true, cesiumPlacementDraftModelId: 'a',
   });
   click(button(render(<EnvironmentPanel />), 'OSM Buildings'));

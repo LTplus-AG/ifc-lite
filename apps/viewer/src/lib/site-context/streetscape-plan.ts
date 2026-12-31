@@ -6,7 +6,7 @@ import type { SiteContextLayer, StreetscapeCreditProvider } from '@ifc-lite/site
 
 export type StreetscapeBounds = [number, number, number, number];
 export type PlanPoint = [number, number];
-export type PlanKind = 'building' | 'road' | 'water' | 'bridge' | 'tree' | 'vegetation';
+export type PlanKind = 'building' | 'road' | 'water' | 'bridge' | 'tree' | 'vegetation' | 'rail';
 
 export type PlanGeometry =
   | { type: 'Point'; coordinates: PlanPoint }
@@ -47,16 +47,19 @@ export function groundRoadLayer(plan: StreetscapePlan): StreetscapeLayer | undef
   return plan.groundRoads ?? plan.layers.find(layer => layer.kind === 'road');
 }
 
-export interface OwnedStreetscapePlan extends StreetscapePlan {
+export interface StreetscapeOwner {
   modelId: string;
   declaration: string;
+  /** Swiss terrain and plan must have been loaded around the same site and placement. */
+  swissArea?: string;
+}
+
+export interface OwnedStreetscapePlan extends StreetscapePlan, StreetscapeOwner {
   radius: number;
 }
 
 /** A plan that could not be loaded, for the project it was asked for. */
-export interface StreetscapeFailure {
-  modelId: string;
-  declaration: string;
+export interface StreetscapeFailure extends StreetscapeOwner {
   message: string;
 }
 

@@ -5,7 +5,10 @@
 
 use crate::{
     extrusion::{apply_transform, extrude_profile_lofted, extrude_regions},
-    processors::extrusion::extrusion_local_transform,
+    processors::{
+        extrusion::extrusion_local_transform,
+        extrusion_frame::{center_returned_profiles, compose_extrusion_transform},
+    },
     profile::Profile2D,
     profiles::{is_walk_refusal, ProfileProcessor},
     Error, Mesh, Result, TessellationQuality, Vector3,
@@ -22,6 +25,7 @@ pub(crate) enum TaperedExtrusionPlan {
         direction: Vector3<f64>,
         depth: f64,
         position: Option<Matrix4<f64>>,
+        recentered: bool,
     },
 }
 
@@ -48,7 +52,7 @@ pub(super) fn lower(
     let crate::processors::extrusion_params::ExtrusionParams {
         direction,
         depth,
-        position,
+        mut position,
     } = crate::processors::extrusion_params::ExtrusionParams::decode(
         entity,
         decoder,
@@ -60,7 +64,7 @@ pub(super) fn lower(
     // still renders rather than dropping geometry entirely. A refusal of the
     // profile walk itself (the solid's composite budget, the nesting cap, a
     // program stop) is not an unreadable profile: it refuses the solid.
-    let end_regions_opt =
+    let mut end_regions_opt =
         match entity.get(slot::IfcExtrudedAreaSolidTapered::END_SWEPT_AREA.index()) {
             Some(attr) if !attr.is_null() => match decoder.resolve_ref(attr)? {
                 Some(end_entity) => {
@@ -78,12 +82,17 @@ pub(super) fn lower(
             _ => None,
         };
 
+    let recentered = position.as_mut().is_some_and(|frame| {
+        let ends = end_regions_opt.as_deref_mut().unwrap_or_default();
+        center_returned_profiles(&mut start_regions, ends, frame)
+    });
     Ok(TaperedExtrusionPlan::Regions {
         start_regions,
         end_regions: end_regions_opt,
         direction,
         depth,
         position,
+        recentered,
     })
 }
 
@@ -95,6 +104,7 @@ impl TaperedExtrusionPlan {
             direction,
             depth,
             position,
+            recentered,
         } = self
         else {
             return Ok(Mesh::new());
@@ -108,6 +118,8 @@ impl TaperedExtrusionPlan {
         // at the far end, the right way up.
         let transform = extrusion_local_transform(direction, *depth);
         let downward = direction.z < 0.0;
+        let (extrude_transform, apply_position) =
+            compose_extrusion_transform(*recentered, position.as_ref(), transform);
 
         let mut mesh = match end_regions {
             Some(end_regions) => {
@@ -116,15 +128,18 @@ impl TaperedExtrusionPlan {
                     // The loft's Z = 0 profile, then its Z = depth one.
                     let (swept_from, swept_to) = if downward { (end, start) } else { (start, end) };
                     mesh.merge(&extrude_profile_lofted(
-                        swept_from, swept_to, *depth, transform,
+                        swept_from,
+                        swept_to,
+                        *depth,
+                        extrude_transform,
                     )?);
                 }
                 mesh
             }
-            None => extrude_regions(start_regions, *depth, transform)?,
+            None => extrude_regions(start_regions, *depth, extrude_transform)?,
         };
 
-        if let Some(pos) = position {
+        if let Some(pos) = position.as_ref().filter(|_| apply_position) {
             apply_transform(&mut mesh, pos);
         }
 

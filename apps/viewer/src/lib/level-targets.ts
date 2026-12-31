@@ -65,13 +65,14 @@ const keptTargets = new WeakMap<FederatedModel, { inputs: readonly unknown[]; ta
 /** `applied`: what the model has now. It is returned itself if nothing changes, so that comparing the two is free. */
 export function levelTargetOf(
   modelId: string, models: ReadonlyMap<string, FederatedModel>, gap: number, view: MutablePropertyView | undefined, applied: Entry | undefined,
+  previewed?: readonly number[],
 ): LevelTarget | undefined {
   const model = models.get(modelId), store = model?.ifcDataStore;
   if (!model || !store) return undefined;
   const refs = geometryRefsOf(model), hierarchy = store.spatialHierarchy, rtcZ = storeyRtcZ(model), backing = getOpfsAnalysisBacking(store);
   const inputs = [
     model.idOffset, store, hierarchy, hierarchy?.elementToStorey.size,
-    gap, rtcZ, view, view?.getMutationRevision(), isMutationRuntimeBridgeLoaded(), refs, backing,
+    gap, rtcZ, view, view?.getMutationRevision(), isMutationRuntimeBridgeLoaded(), refs, backing, previewed,
   ];
   const last = keptTargets.get(model);
   if (last && sameInputs(last.inputs, inputs)) return last.target;
@@ -87,7 +88,7 @@ export function levelTargetOf(
   // A relationship may be authored before its mesh has arrived. The
   // renderer drops translations for absent IDs when it drains the map,
   // so only record a lift once the model publishes that entity's mesh.
-  for (const id of offsets.keys()) if (!refs.has(id)) offsets.delete(id);
+  for (const id of offsets.keys()) if (!refs.has(id) && !previewed?.includes(id)) offsets.delete(id);
   const next = offsets.size > 0 ? { store, offsets, geometryRefs: refs } : undefined;
   const target = { storeys, entry: next && applied && sameLevelEntry(next, applied) ? applied : next, liftsStored };
   keptTargets.set(model, { inputs, target });

@@ -102,6 +102,7 @@ pub(crate) fn resolve_prepass_native<'c>(
     spans: &mut crate::prepass::PrepassSpans,
     decoder: &mut EntityDecoder<'c>,
     defer_attached_styles: bool,
+    stages: crate::prepass::PrepassStages,
     make_decoder: impl Fn() -> EntityDecoder<'c> + Sync,
 ) -> crate::prepass::ResolvedPrepass {
     let opts = crate::prepass::ResolveOptions {
@@ -125,13 +126,13 @@ pub(crate) fn resolve_prepass_native<'c>(
         let _ = make_decoder;
         (None, None)
     };
-    let resolved = crate::prepass::resolve_prepass_with_style_seeds(spans, decoder, opts, seeds);
+    let resolved =
+        crate::prepass::resolve_prepass_staged(spans, decoder, opts, seeds, stages);
     if let Some(styled) = saved_styled {
         spans.styled_items = styled;
     }
     resolved
 }
-
 
 /// IFC-authored metallic/roughness per styled geometry item (#5582), keyed
 /// exactly like the colour index [`resolve_styled_items_into`] builds: the
@@ -242,11 +243,10 @@ pub fn flat_styles_rgba8_from_geometry_columns(
         }
     }
 
-    // Sort both sides by id and merge, geometry winning on ties.
-    let mut geom_order: Vec<u32> = (0..geom_ids.len() as u32).collect();
-    geom_order.sort_unstable_by_key(|&i| geom_ids[i as usize]);
+    // Sort both sides in place by id and merge, geometry winning on ties.
+    let geom_order = build_geom_order(geom_ids);
     let mut overlay_sorted: Vec<(u32, [f32; 4])> = overlay.into_iter().collect();
-    overlay_sorted.sort_unstable_by_key(|&(id, _)| id);
+    crate::prepass_wire::sort_style_entries_by_id(&mut overlay_sorted);
 
     let mut ids: Vec<u32> = Vec::with_capacity(geom_ids.len() + overlay_sorted.len());
     let mut rgba: Vec<u8> = Vec::with_capacity((geom_ids.len() + overlay_sorted.len()) * 4);
@@ -255,8 +255,9 @@ pub fn flat_styles_rgba8_from_geometry_columns(
         rgba.extend_from_slice(&crate::style::Rgba::from_array(color).to_rgba8());
     };
     let mut oi = 0;
-    for &gi in &geom_order {
-        let id = geom_ids[gi as usize];
+    for pos in 0..geom_ids.len() {
+        let gi = geom_order.row(pos);
+        let id = geom_ids[gi];
         while oi < overlay_sorted.len() && overlay_sorted[oi].0 < id {
             let (oid, oc) = overlay_sorted[oi];
             push(oid, oc, &mut ids, &mut rgba);
@@ -265,7 +266,7 @@ pub fn flat_styles_rgba8_from_geometry_columns(
         if oi < overlay_sorted.len() && overlay_sorted[oi].0 == id {
             oi += 1; // geometry wins the tie, overlay entry dropped
         }
-        let c = gi as usize * 4;
+        let c = gi * 4;
         push(
             id,
             [geom_colors[c], geom_colors[c + 1], geom_colors[c + 2], geom_colors[c + 3]],
@@ -279,4 +280,83 @@ pub fn flat_styles_rgba8_from_geometry_columns(
         oi += 1;
     }
     (ids, rgba)
+}
+
+/// Geometry-row order sorted by ascending id: compact `u32` indices whenever
+/// `geom_ids.len() <= u32::MAX as usize` (`4 * G` bytes), with a checked-width
+/// nontruncating `usize` fallback only when `len > u32::MAX as usize`.
+enum GeomOrder {
+    Compact(Vec<u32>),
+    #[cfg(not(target_pointer_width = "32"))]
+    Wide(Vec<usize>),
+}
+
+impl GeomOrder {
+    fn row(&self, at: usize) -> usize {
+        match self {
+            Self::Compact(v) => v[at] as usize,
+            #[cfg(not(target_pointer_width = "32"))]
+            Self::Wide(v) => v[at],
+        }
+    }
+}
+
+fn sort_geom_order_compact(geom_ids: &[u32], len: u32) -> Vec<u32> {
+    let mut order: Vec<u32> = (0..len).collect();
+    order.sort_unstable_by_key(|&i| geom_ids[i as usize]);
+    order
+}
+
+#[cfg(not(target_pointer_width = "32"))]
+fn sort_geom_order_wide(geom_ids: &[u32]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..geom_ids.len()).collect();
+    order.sort_unstable_by_key(|&i| geom_ids[i]);
+    order
+}
+
+fn build_geom_order(geom_ids: &[u32]) -> GeomOrder {
+    #[cfg(target_pointer_width = "32")]
+    {
+        GeomOrder::Compact(sort_geom_order_compact(geom_ids, geom_ids.len() as u32))
+    }
+    #[cfg(not(target_pointer_width = "32"))]
+    {
+        match u32::try_from(geom_ids.len()) {
+            Ok(len) => GeomOrder::Compact(sort_geom_order_compact(geom_ids, len)),
+            Err(_) => GeomOrder::Wide(sort_geom_order_wide(geom_ids)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod geom_order_tests {
+    use super::{build_geom_order, sort_geom_order_compact};
+    #[cfg(not(target_pointer_width = "32"))]
+    use super::{sort_geom_order_wide, GeomOrder};
+
+    #[test]
+    fn compact_geom_order_sorts_by_ascending_id_across_u32_boundaries() {
+        let ids = [7, u32::MAX, 0, 3, 1];
+        let compact = sort_geom_order_compact(&ids, ids.len() as u32);
+        assert_eq!(compact, [2, 4, 3, 0, 1]);
+        let order = build_geom_order(&ids);
+        let sorted_ids: Vec<u32> = (0..ids.len()).map(|pos| ids[order.row(pos)]).collect();
+        assert_eq!(sorted_ids, [0, 1, 3, 7, u32::MAX]);
+    }
+
+    #[cfg(not(target_pointer_width = "32"))]
+    #[test]
+    fn compact_and_wide_geom_order_agree_and_guard_u32_max_boundary() {
+        let ids = [7, u32::MAX, 0, 3, 1];
+        let compact: Vec<usize> = sort_geom_order_compact(&ids, ids.len() as u32)
+            .into_iter()
+            .map(|i| i as usize)
+            .collect();
+        let wide = sort_geom_order_wide(&ids);
+        assert_eq!(compact, wide);
+        assert!(matches!(build_geom_order(&ids), GeomOrder::Compact(_)));
+        let max_compact = u32::MAX as usize;
+        assert_eq!(u32::try_from(max_compact), Ok(u32::MAX));
+        assert!(u32::try_from(max_compact + 1).is_err());
+    }
 }

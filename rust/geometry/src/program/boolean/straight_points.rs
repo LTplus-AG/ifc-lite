@@ -10,14 +10,14 @@
 //! every face there ends in a triangle lower than the source cleanup keeps.
 //! The cleanup drops those triangles but cannot always split the neighbour at
 //! the dropped point, so a closed result came out open. Keeping them is no
-//! answer either: the winding pass merges points at 10 µm, and a row of such
-//! points then repeats edges.
+//! answer either: placement can round nearby points together, leaving
+//! repeated edges.
 //!
 //! Moving the redundant point onto its neighbour removes both triangles on the
 //! edge between them and leaves the surface where it was. It runs only on a
 //! closed result that the cleanup would open, there only on the connected parts
 //! that open, and is kept only if the result then stays closed through the
-//! cleanup and at the winding pass's merge.
+//! cleanup and a separate coarse-grid closure check.
 
 use crate::exact_topology::strict_closed_mesh;
 use crate::kernel::mesh_bridge::SNAP_GRID;
@@ -31,17 +31,16 @@ use rustc_hash::FxHashMap;
 /// Edges up to this length are folded even when no triangle on them is thin,
 /// because their ends can still become one point later. Between 512 m and the
 /// 1 km rebase threshold a stored f32 steps by 61 µm, so two points nearer
-/// than 106 µm (its cell diagonal) can meet at placement. The winding pass's
-/// 10 µm cells are well inside that.
+/// than 106 µm (its cell diagonal) can meet at placement.
 const MERGE_REACH: f64 = 1.1e-4;
-/// Cells per metre of the winding pass's grid (`mesh_orient`'s `WELD_SCALE`).
+/// Cells per metre for the historical 10 µm closure check on folded results.
 const WINDING_CELLS: f64 = 1.0e5;
 /// How far folding may move the surface in total: half the height below which
 /// the cleanup already treats a triangle as nothing.
 const MAX_SHIFT: f64 = SNAP_GRID / 2.0;
 /// Largest relative change of the volume, and of the area, of an adopted result
 /// and of each part folded in it.
-const MAX_RELATIVE_CHANGE: f64 = 1.0e-6;
+pub(crate) const MAX_RELATIVE_CHANGE: f64 = 1.0e-6;
 /// Steps one mesh may take. Every edge tried reads the mesh again and counts one
 /// step per corner, which is cheap at the size of a boolean result.
 /// A mesh that needs more is not folded, so the cleanup can still open it.
@@ -63,7 +62,7 @@ pub(crate) fn is_boolean(item: &DecodedEntity) -> bool {
 /// otherwise open it. Leaves every other mesh bit for bit as it was.
 /// `inline(never)` here and below keeps one copy of each step in the engine.
 #[inline(never)]
-pub(in crate::program) fn fold_straight_points(mesh: &mut Mesh) {
+pub(crate) fn fold_straight_points(mesh: &mut Mesh) {
     fold_within(mesh, MAX_STEPS);
 }
 
@@ -115,7 +114,7 @@ fn fold_within(mesh: &mut Mesh, mut steps: usize) {
 #[inline(never)]
 fn cleaned(mesh: &Mesh) -> Mesh {
     let mut cleaned = mesh.clone();
-    cleaned.clean_degenerate_watertight();
+    cleaned.clean_degenerate_by_splits();
     cleaned
 }
 
@@ -123,7 +122,7 @@ fn cleaned(mesh: &Mesh) -> Mesh {
 /// that lie in more than one, as already moved too far. Triangles that share an
 /// edge belong to one part; bodies that only touch at a point do not.
 #[inline(never)]
-fn parts(mesh: &Mesh) -> (Vec<Vec<u32>>, Vec<(Point, f64)>) {
+pub(crate) fn parts(mesh: &Mesh) -> (Vec<Vec<u32>>, Vec<(Point, f64)>) {
     const SEVERAL: usize = usize::MAX - 1;
     let key = |v| point(mesh, v).map(|c| (c + 0.0).to_bits()); // -0 is 0
     let mut first_on = FxHashMap::default();

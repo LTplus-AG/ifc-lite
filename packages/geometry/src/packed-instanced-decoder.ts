@@ -76,6 +76,8 @@
 
 import { toArrayBuffer } from './packed-geometry-decoder.js';
 
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
 /** `"IFNS"` little-endian — must match `INSTANCED_MAGIC` in wire.rs. */
 export const INSTANCED_SHARD_MAGIC = 0x4946_4e53;
 /** The HIGHEST version the Rust encoder writes — for a record carrying the
@@ -203,65 +205,29 @@ export const INSTANCE_TRANSFORM_OFFSET = 24;
  */
 export function readInstancedShardTables(payload: unknown): InstancedShardTables {
   const buffer = toArrayBuffer(payload);
-  if (buffer.byteLength < HEADER_WORDS * 4) {
-    throw new Error('Instanced shard too small for header');
-  }
+  if (buffer.byteLength < HEADER_WORDS * 4) throw new Error('Instanced shard too small for header');
   const header = new Uint32Array(buffer, 0, HEADER_WORDS);
-  const [magic, version, templateCount, instanceCount, positionsLen, normalsLen, indicesLen] =
-    header;
-  if (magic !== INSTANCED_SHARD_MAGIC) {
-    throw new Error('Invalid instanced shard magic');
-  }
-  // PERMISSIVE on version, STRICT on stride. Refusing a version above the one
-  // the encoder writes would refuse exactly the shards forward compatibility is
-  // for: a v3 that APPENDS a trailing field is fully readable here, because
-  // every field this build knows sits at a fixed offset in the base record and
-  // the declared stride steps over the tail it does not know. It would also
-  // have refused the v1 shards already sitting in caches, which store IFNS
-  // bytes verbatim rather than re-encoding. Version 0 is not a version.
-  if (version === 0) {
-    throw new Error(`Unsupported instanced shard version: ${version}`);
-  }
-  // Word 7 is `reserved` in v1 and the instance record STRIDE from v2 on. v1
-  // wrote a literal 0 there, which is not a legal stride, so both readings of a
-  // v1 shard land on the 88-byte base record.
+  const [magic, version, templateCount, instanceCount, positionsLen, normalsLen, indicesLen] = header;
+  if (magic !== INSTANCED_SHARD_MAGIC) throw new Error('Invalid instanced shard magic');
+  // Permissive on version (>=1), strict on stride: forward-compatible trailing fields step over unknown tails.
+  if (version === 0) throw new Error(`Unsupported instanced shard version: ${version}`);
+  // Word 7 is `reserved` (0) in v1 and instance record stride from v2 on.
   const declaredStride = version >= 2 ? header[7] : 0;
-  const instanceRecordStride =
-    declaredStride === 0 ? INSTANCE_RECORD_BASE_BYTES : declaredStride;
-  // A stride below the base is not a shorter record, it is a corrupt header:
-  // the base fields are not optional. Reading at it would slice each record out
-  // of its predecessor's transform and yield plausible garbage.
+  const instanceRecordStride = declaredStride === 0 ? INSTANCE_RECORD_BASE_BYTES : declaredStride;
   if (instanceRecordStride < INSTANCE_RECORD_BASE_BYTES) {
-    throw new Error(
-      `Instanced shard instance stride ${instanceRecordStride} is below the ${INSTANCE_RECORD_BASE_BYTES}-byte base record`
-    );
+    throw new Error(`Instanced shard instance stride ${instanceRecordStride} is below the ${INSTANCE_RECORD_BASE_BYTES}-byte base record`);
   }
-  // An UNALIGNED stride is refused for the same reason, and the Rust decoder
-  // refuses it too: every field on this wire is 4 bytes, so a record boundary
-  // off a 4-byte multiple names no field. This side cannot even attempt one —
-  // the data pools below are Float32Array/Uint32Array views onto the shard
-  // buffer at `dataOffset`, and an odd stride pushes that offset off 4 (stride
-  // 90 with one template and one instance lands on 170), where the view
-  // constructor throws an opaque RangeError instead of this format error. Rust
-  // reads the identical bytes through byte slices and used to accept them, so
-  // without this the two statements of the format disagreed on exactly the
-  // shards the permissive-version rule promises to read.
   if (instanceRecordStride % 4 !== 0) {
-    throw new Error(
-      `Instanced shard instance stride ${instanceRecordStride} is not a multiple of 4`
-    );
+    throw new Error(`Instanced shard instance stride ${instanceRecordStride} is not a multiple of 4`);
   }
   const templateTableOffset = HEADER_WORDS * 4;
   const instanceTableOffset = templateTableOffset + templateCount * TEMPLATE_RECORD_BYTES;
-  const dataOffset = instanceTableOffset + instanceCount * instanceRecordStride;
-  const positionsByteOffset = dataOffset;
+  const positionsByteOffset = instanceTableOffset + instanceCount * instanceRecordStride;
   const normalsByteOffset = positionsByteOffset + positionsLen * 4;
   const indicesByteOffset = normalsByteOffset + normalsLen * 4;
   const expectedBytes = indicesByteOffset + indicesLen * 4;
   if (buffer.byteLength < expectedBytes) {
-    throw new Error(
-      `Instanced shard truncated: have ${buffer.byteLength}, need ${expectedBytes}`
-    );
+    throw new Error(`Instanced shard truncated: have ${buffer.byteLength}, need ${expectedBytes}`);
   }
 
   // Pooled data arrays (views into the shard buffer; sub-viewed per template).
@@ -269,46 +235,44 @@ export function readInstancedShardTables(payload: unknown): InstancedShardTables
   const normals = new Float32Array(buffer, normalsByteOffset, normalsLen);
   const indices = new Uint32Array(buffer, indicesByteOffset, indicesLen);
 
-  const view = new DataView(buffer);
-  const templates: DecodedInstancedTemplate[] = [];
+  // Template table starts at byte 32 (8-byte aligned) with 48-byte records, so u32/f64 views read directly on LE hosts.
+  const u32 = IS_LITTLE_ENDIAN ? new Uint32Array(buffer, 0, Math.floor(buffer.byteLength / 4)) : null;
+  const f64 = IS_LITTLE_ENDIAN ? new Float64Array(buffer, 0, Math.floor(buffer.byteLength / 8)) : null;
+  const view = IS_LITTLE_ENDIAN ? null : new DataView(buffer);
+  const templates = new Array<DecodedInstancedTemplate>(templateCount);
   let posRead = 0, nrmRead = 0, idxRead = 0;
   for (let t = 0; t < templateCount; t += 1) {
-    const base = templateTableOffset + t * TEMPLATE_RECORD_BYTES;
-    const posOff = view.getUint32(base, true);
-    const posLen = view.getUint32(base + 4, true);
-    const nrmOff = view.getUint32(base + 8, true);
-    const nrmLen = view.getUint32(base + 12, true);
-    const idxOff = view.getUint32(base + 16, true);
-    const idxLen = view.getUint32(base + 20, true);
-    const origin: [number, number, number] = [
-      view.getFloat64(base + 24, true),
-      view.getFloat64(base + 32, true),
-      view.getFloat64(base + 40, true),
-    ];
-    // Validate each template's pool ranges before subarray — a malformed/wrapped
-    // offset would otherwise silently clip (subarray saturates), yielding
-    // truncated geometry indistinguishable from a real occurrence.
-    if (
-      posOff + posLen > positionsLen ||
-      nrmOff + nrmLen > normalsLen ||
-      idxOff + idxLen > indicesLen
-    ) {
+    let posOff: number, posLen: number, nrmOff: number, nrmLen: number, idxOff: number, idxLen: number;
+    let origin: [number, number, number];
+    if (u32 && f64) {
+      const tw = templateTableOffset / 4 + t * 12;
+      posOff = u32[tw]; posLen = u32[tw + 1];
+      nrmOff = u32[tw + 2]; nrmLen = u32[tw + 3];
+      idxOff = u32[tw + 4]; idxLen = u32[tw + 5];
+      const dw = templateTableOffset / 8 + t * 6 + 3;
+      origin = [f64[dw], f64[dw + 1], f64[dw + 2]];
+    } else {
+      const base = templateTableOffset + t * TEMPLATE_RECORD_BYTES;
+      posOff = view!.getUint32(base, true); posLen = view!.getUint32(base + 4, true);
+      nrmOff = view!.getUint32(base + 8, true); nrmLen = view!.getUint32(base + 12, true);
+      idxOff = view!.getUint32(base + 16, true); idxLen = view!.getUint32(base + 20, true);
+      origin = [view!.getFloat64(base + 24, true), view!.getFloat64(base + 32, true), view!.getFloat64(base + 40, true)];
+    }
+    if (posOff + posLen > positionsLen || nrmOff + nrmLen > normalsLen || idxOff + idxLen > indicesLen) {
       throw new Error(`Instanced shard template ${t} pool offset out of bounds`);
     }
-    // The encoders give each template a range of its own, so all templates
-    // together never read more than the pools hold.
     posRead += posLen;
     nrmRead += nrmLen;
     idxRead += idxLen;
     if (posRead > positionsLen || nrmRead > normalsLen || idxRead > indicesLen) {
       throw new Error(`Instanced shard templates up to ${t} read more than their pools hold`);
     }
-    templates.push({
+    templates[t] = {
       positions: positions.subarray(posOff, posOff + posLen),
       normals: normals.subarray(nrmOff, nrmOff + nrmLen),
       indices: indices.subarray(idxOff, idxOff + idxLen),
       origin,
-    });
+    };
   }
 
   return { buffer, version, templates, instanceCount, instanceTableOffset, instanceRecordStride, poolsEnd: expectedBytes };
@@ -324,75 +288,100 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
   const carriesItemIds = instanceRecordStride >= INSTANCE_RECORD_ITEM_ID_BYTES;
   const carriesFinishes = instanceRecordStride >= INSTANCE_RECORD_FINISH_BYTES;
   const carriesStyles = version >= 4 && instanceRecordStride >= INSTANCE_RECORD_FINISH_BYTES + 4;
-  const view = new DataView(buffer);
+  const templateCount = templates.length;
+  const instances = new Array<DecodedInstance>(instanceCount);
 
-  const instances: DecodedInstance[] = [];
-  for (let i = 0; i < instanceCount; i += 1) {
-    const base = instanceTableOffset + i * instanceRecordStride;
-    const templateIndex = view.getUint32(base, true);
-    if (templateIndex >= templates.length) {
-      throw new Error(
-        `Instanced shard instance ${i} references missing template ${templateIndex} (have ${templates.length})`,
-      );
+  const wordCount = Math.floor(buffer.byteLength / 4);
+  const u32 = IS_LITTLE_ENDIAN ? new Uint32Array(buffer, 0, wordCount) : null;
+  const f32 = IS_LITTLE_ENDIAN ? new Float32Array(buffer, 0, wordCount) : null;
+  const view = IS_LITTLE_ENDIAN ? null : new DataView(buffer);
+
+  if (u32 && f32) {
+    const tableWord = instanceTableOffset / 4;
+    const strideWords = instanceRecordStride / 4;
+    for (let i = 0; i < instanceCount; i += 1) {
+      const w = tableWord + i * strideWords;
+      const templateIndex = u32[w];
+      if (templateIndex >= templateCount) {
+        throw new Error(`Instanced shard instance ${i} references missing template ${templateIndex} (have ${templateCount})`);
+      }
+      const entityId = u32[w + 1];
+      const color: [number, number, number, number] = [f32[w + 2], f32[w + 3], f32[w + 4], f32[w + 5]];
+      const transform = f32.slice(w + 6, w + 22);
+      const itemId = carriesItemIds ? u32[w + 22] : 0;
+      const metallic = carriesFinishes ? f32[w + 23] : NaN;
+      const roughness = carriesFinishes ? f32[w + 24] : NaN;
+      const styleId = carriesStyles ? u32[w + 25] : 0;
+      instances[i] = styleId !== 0
+        ? {
+            templateIndex, entityId, color, transform,
+            itemId: itemId !== 0 ? itemId : undefined,
+            appearanceStyleId: styleId,
+            metallic: Number.isFinite(metallic) ? metallic : undefined,
+            roughness: Number.isFinite(roughness) ? roughness : undefined,
+          }
+        : {
+            templateIndex, entityId, color, transform,
+            itemId: itemId !== 0 ? itemId : undefined,
+            metallic: Number.isFinite(metallic) ? metallic : undefined,
+            roughness: Number.isFinite(roughness) ? roughness : undefined,
+          };
     }
-    const entityId = view.getUint32(base + 4, true);
-    const color: [number, number, number, number] = [
-      view.getFloat32(base + 8, true),
-      view.getFloat32(base + 12, true),
-      view.getFloat32(base + 16, true),
-      view.getFloat32(base + 20, true),
-    ];
-    const transform = new Float32Array(16);
-    for (let k = 0; k < 16; k += 1) {
-      transform[k] = view.getFloat32(base + INSTANCE_TRANSFORM_OFFSET + k * 4, true);
+  } else {
+    const dv = view!;
+    for (let i = 0; i < instanceCount; i += 1) {
+      const base = instanceTableOffset + i * instanceRecordStride;
+      const templateIndex = dv.getUint32(base, true);
+      if (templateIndex >= templateCount) {
+        throw new Error(`Instanced shard instance ${i} references missing template ${templateIndex} (have ${templateCount})`);
+      }
+      const entityId = dv.getUint32(base + 4, true);
+      const color: [number, number, number, number] = [
+        dv.getFloat32(base + 8, true), dv.getFloat32(base + 12, true),
+        dv.getFloat32(base + 16, true), dv.getFloat32(base + 20, true),
+      ];
+      const transform = new Float32Array(16);
+      for (let k = 0; k < 16; k += 1) transform[k] = dv.getFloat32(base + INSTANCE_TRANSFORM_OFFSET + k * 4, true);
+      const styleId = carriesStyles ? dv.getUint32(base + INSTANCE_RECORD_FINISH_BYTES, true) : 0;
+      const itemId = carriesItemIds ? dv.getUint32(base + INSTANCE_ITEM_ID_OFFSET, true) : 0;
+      const metallic = carriesFinishes ? dv.getFloat32(base + INSTANCE_FINISH_OFFSET, true) : NaN;
+      const roughness = carriesFinishes ? dv.getFloat32(base + INSTANCE_FINISH_OFFSET + 4, true) : NaN;
+      instances[i] = styleId !== 0
+        ? {
+            templateIndex, entityId, color, transform,
+            itemId: itemId !== 0 ? itemId : undefined,
+            appearanceStyleId: styleId,
+            metallic: Number.isFinite(metallic) ? metallic : undefined,
+            roughness: Number.isFinite(roughness) ? roughness : undefined,
+          }
+        : {
+            templateIndex, entityId, color, transform,
+            itemId: itemId !== 0 ? itemId : undefined,
+            metallic: Number.isFinite(metallic) ? metallic : undefined,
+            roughness: Number.isFinite(roughness) ? roughness : undefined,
+          };
     }
-    // Trailing field 1, present only when the stride makes room for it; a
-    // stride that reaches further still carries fields appended by a newer
-    // producer, skipped rather than refused. 0 is the producer's "no item"
-    // sentinel (STEP names start at #1), and a shard without the field has none
-    // at all — both surface as absent, so a consumer cannot tell an absent id
-    // apart from a fabricated #0.
-    const styleId = carriesStyles ? view.getUint32(base + INSTANCE_RECORD_FINISH_BYTES, true) : 0;
-    const itemId = carriesItemIds ? view.getUint32(base + INSTANCE_ITEM_ID_OFFSET, true) : 0;
-    // Trailing field 2 (#5984): NaN is the producer's "unauthored".
-    const metallic = carriesFinishes ? view.getFloat32(base + INSTANCE_FINISH_OFFSET, true) : NaN;
-    const roughness = carriesFinishes ? view.getFloat32(base + INSTANCE_FINISH_OFFSET + 4, true) : NaN;
-    // One object SHAPE for every instance. A conditional spread allocates a
-    // throwaway object per occurrence and gives DecodedInstance two hidden
-    // classes, which the consumer then reads in a tight loop
-    // (instanced-render.ts). `undefined` satisfies `itemId?: number` and
-    // allocates nothing.
-    instances.push({
-      templateIndex,
-      entityId,
-      color,
-      transform,
-      itemId: itemId !== 0 ? itemId : undefined,
-      ...(styleId ? { appearanceStyleId: styleId } : {}),
-      metallic: Number.isFinite(metallic) ? metallic : undefined,
-      roughness: Number.isFinite(roughness) ? roughness : undefined,
-    });
   }
 
-  // Optional key trailer after the pools; readers that predate it stop above.
+  const readU32 = (byteOffset: number): number => (u32 ? u32[byteOffset / 4] : view!.getUint32(byteOffset, true));
   let templateKeys: string[] | undefined;
   let trailersEnd = poolsEnd;
-  const trailerBytes = 8 + templates.length * 8;
+  const trailerBytes = 8 + templateCount * 8;
   if (buffer.byteLength >= poolsEnd + trailerBytes
-    && view.getUint32(poolsEnd, true) === INSTANCED_KEY_TRAILER_MAGIC
-    && view.getUint32(poolsEnd + 4, true) === templates.length) {
-    templateKeys = new Array<string>(templates.length);
-    for (let t = 0; t < templates.length; t += 1) {
-      const hi = view.getUint32(poolsEnd + 8 + t * 8, true);
-      const lo = view.getUint32(poolsEnd + 12 + t * 8, true);
+    && readU32(poolsEnd) === INSTANCED_KEY_TRAILER_MAGIC
+    && readU32(poolsEnd + 4) === templateCount) {
+    templateKeys = new Array<string>(templateCount);
+    for (let t = 0; t < templateCount; t += 1) {
+      const hi = readU32(poolsEnd + 8 + t * 8), lo = readU32(poolsEnd + 12 + t * 8);
       templateKeys[t] = hi === 0 && lo === 0 ? '' : `${hi}:${lo}`;
     }
     trailersEnd += trailerBytes;
   }
-
   const ownOrder = buffer.byteLength >= trailersEnd + 8
-    && view.getUint32(trailersEnd, true) === INSTANCED_OWN_ORDER_MAGIC
-    && view.getUint32(trailersEnd + 4, true) === INSTANCED_OWN_ORDER_VERSION;
-
-  return { templates, instances, carriesItemIds, carriesFinishes, ...(templateKeys ? { templateKeys } : {}), ...(ownOrder ? { ownOrder } : {}) };
+    && readU32(trailersEnd) === INSTANCED_OWN_ORDER_MAGIC
+    && readU32(trailersEnd + 4) === INSTANCED_OWN_ORDER_VERSION;
+  const result: DecodedInstancedShard = { templates, instances, carriesItemIds, carriesFinishes };
+  if (templateKeys) result.templateKeys = templateKeys;
+  if (ownOrder) result.ownOrder = true;
+  return result;
 }

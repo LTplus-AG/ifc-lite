@@ -142,7 +142,6 @@ function fill(source: string): string {
 function assemble(shell: string): string {
   const stops = STOPS.map((_, index) => sheet(index)).join('\n');
   const back = read('sheet-index.html')
-    .replace('<!-- bench-rows -->', () => read('bench-rows.html').replace(/<!--[\s\S]*?-->\n?/g, ''))
     .replace('<!-- register -->', register)
     .replace('<!-- credits -->', creditRows);
   return fill(code(shell.replace('<!-- stops -->', () => stops).replace('<!-- ruler -->', ruler).replace('<!-- sheet-index -->', () => back)));

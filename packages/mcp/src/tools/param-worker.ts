@@ -15,6 +15,7 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import type { EvaluationFile } from '@ifc-lite/ifcx';
 import type { ToolResult } from 'ifcx-param/tools';
 import type { ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError, describeThrown } from '../errors.js';
@@ -38,6 +39,11 @@ function packageModules(): ParamModules {
   const url = (id: string) => pathToFileURL(require.resolve(id)).href;
   return { evaluator: url('ifcx-param'), tools: url('ifcx-param/tools'), wasm: require.resolve('ifcx-param/wasm') };
 }
+
+/** No pinned document: what a new thread has. */
+const NOTHING: EvaluationFile = { documents: [], meshes: [] };
+
+const sameTexts = (a: readonly string[], b: readonly string[]) => a === b || (a.length === b.length && a.every((text, i) => text === b[i]));
 
 /**
  * The arguments cross as JSON text: a structured clone overflows the stack at
@@ -69,18 +75,30 @@ export class ParamWorker {
   private worker: Worker | null = null;
   private last: Promise<void> = Promise.resolve();
   private calls = 0;
+  /** The documents the thread's tools were made with: sent again only when a call brings others. */
+  private held = NOTHING;
   /** A call is using the thread, so a failure of the thread is that call's to report. */
   private busy = false;
 
-  constructor(private readonly modules: () => ParamModules = packageModules, private readonly limitMs = LIMIT_MS) {}
+  constructor(
+    private readonly modules: () => object = packageModules,
+    private readonly limitMs = LIMIT_MS,
+    private readonly source = PARAM_WORKER_SOURCE,
+  ) {}
 
-  /** Runs tool `name` after the calls before it. */
-  async call(name: string, args: Record<string, unknown>, ctx: Pick<ToolContext, 'signal' | 'progress' | 'log'>): Promise<ParamAnswer> {
+  /**
+   * Runs tool `name` after the calls before it. A pin is found in `file` only, and in none without them: every
+   * session shares the thread. `'unused'` is for a tool that looks nothing up, so that the thread keeps those it has.
+   */
+  async call(
+    name: string, args: Record<string, unknown>, ctx: Pick<ToolContext, 'signal' | 'progress' | 'log'>,
+    file: EvaluationFile | 'unused' = NOTHING, revision?: Int32Array,
+  ): Promise<ParamAnswer> {
     if (ctx.signal.aborted) throw cancelled();
     if (this.calls >= MAX_CALLS) {
       throw new ToolExecutionError({
         code: ToolErrorCode.RATE_LIMITED,
-        message: `${MAX_CALLS} param_* calls are already waiting on this server; retry when one finishes.`,
+        message: `${MAX_CALLS} parametric calls are already waiting on this server; retry when one finishes.`,
       });
     }
     const text = argsText(args);
@@ -98,7 +116,7 @@ export class ParamWorker {
     this.last = before.then(() => ended);
     try {
       await turn(before, ctx.signal);
-      return await this.run(name, text, ctx);
+      return await this.run(name, text, file, ctx, revision);
     } finally {
       clearInterval(heartbeat);
       this.calls -= 1;
@@ -106,7 +124,7 @@ export class ParamWorker {
     }
   }
 
-  private async run(name: string, args: string, ctx: Pick<ToolContext, 'signal' | 'log'>): Promise<ParamAnswer> {
+  private async run(name: string, args: string, file: EvaluationFile | 'unused', ctx: Pick<ToolContext, 'signal' | 'log'>, revision?: Int32Array): Promise<ParamAnswer> {
     if (ctx.signal.aborted) throw cancelled();
     const worker = this.worker ??= this.start();
     // Holds the process only while a call runs; an idle worker does not keep it alive.
@@ -121,7 +139,7 @@ export class ParamWorker {
         const timer = setTimeout(() => reject(new ToolExecutionError({
           code: ToolErrorCode.TIMEOUT,
           message: `${name} ran for ${this.limitMs / 1000} s without finishing and was stopped. Time spent waiting for earlier calls does not count.`,
-          hint: 'Make the definition smaller or give it fewer flex cases.',
+          hint: 'Make the definition smaller or give it fewer flex cases or operations.',
         })), this.limitMs);
         settled = () => {
           clearTimeout(timer);
@@ -130,7 +148,9 @@ export class ParamWorker {
         };
         signal.addEventListener('abort', onAbort, { once: true });
         worker.on('message', resolve).on('error', reject).on('exit', onExit);
-        worker.postMessage({ name, args });
+        const changed = file !== 'unused' && (!sameTexts(file.documents, this.held.documents) || !sameTexts(file.meshes, this.held.meshes));
+        worker.postMessage({ name, args, revision, file: changed ? file : undefined });
+        if (changed) this.held = file;
       });
       if ('error' in reply) throw new Error(reply.error);
       this.busy = false;
@@ -153,8 +173,9 @@ export class ParamWorker {
   }
 
   private start(): Worker {
+    this.held = NOTHING;
     // No host preloads (--require, --import) and no environment: the evaluator reads neither.
-    const worker = new Worker(PARAM_WORKER_SOURCE, { eval: true, workerData: this.modules(), execArgv: [], env: {}, name: 'ifcx-param' });
+    const worker = new Worker(this.source, { eval: true, workerData: this.modules(), execArgv: [], env: {}, name: 'ifcx-param' });
     // For the thread's whole life: an 'error' nobody listens to would end the server, and a
     // thread that ends between calls must not be given the next one. Every session shares the
     // thread, so this goes to the process log (stderr), never to a session's client.

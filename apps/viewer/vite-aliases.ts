@@ -9,6 +9,7 @@ import path from 'node:path';
 export const viewerAliases = {
       '@/store/slices/mutationSlice.entry': path.resolve(__dirname, './src/store/slices/mutationSlice.lazy.ts'),
       '@/store/slices/mutationRuntimeBridge.entry': path.resolve(__dirname, './src/store/slices/mutationRuntimeBridge.lazy.ts'),
+      '@/store/slices/scriptEditorOps.entry': path.resolve(__dirname, './src/store/slices/scriptEditorOps.lazy.ts'),
       '@/lib/level-targets.entry': path.resolve(__dirname, './src/lib/level-targets.lazy.ts'),
       '@/lib/grids/authored-grid-meshes.entry': path.resolve(__dirname, './src/lib/grids/authored-grid-meshes.lazy.ts'),
       '@/lib/validation/definition-library.entry': path.resolve(__dirname, './src/lib/validation/definition-library.lazy.ts'),

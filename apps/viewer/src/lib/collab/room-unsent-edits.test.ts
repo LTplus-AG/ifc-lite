@@ -429,13 +429,16 @@ describe('an edit the room holds can be undone after the model was built again (
     }
   });
 
-  it('goes back to an unsent value beneath it, and offers no step below that', async (t) => {
+  it('goes back to an unsent value beneath it, and says that there is no step below that', async (t) => {
     const room = await join(t);
     recordRun(state, room.modelId)([room.view().setProperty(room.id(WALL), 'Pset_Own', 'Status', 'Bulk')] as Mutation[]);
     setStatus(room, WALL, 'Sent');
     await room.rebuild();
     assert.equal(room.undoSteps().length, 1);
     state().undo(room.modelId);
+    assert.deepEqual([property(room, 'Pset_Own', 'Status'), inRoom(room, WALL)], ['Bulk', 'Bulk']);
+    state().undo(room.modelId);
+    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
     assert.deepEqual([property(room, 'Pset_Own', 'Status'), inRoom(room, WALL)], ['Bulk', 'Bulk']);
     assert.equal(state().canUndo(room.modelId), false);
   });
@@ -460,20 +463,25 @@ describe('an edit the room holds can be undone after the model was built again (
     assert.deepEqual([inRoom(room, WALL), inRoom(room, WALL, 'Mark')], ['New', 'Theirs']);
   });
 
-  it('is not offered when its element is gone', async (t) => {
+  it('is not offered when its element is gone, which is said at once', async (t) => {
     const room = await join(t);
     setStatus(room, OTHER, 'Mine');
     await room.rebuild((doc) => { collab.deleteEntity(doc, room.path(OTHER)); });
+    assert.match(String(state().collabGeometryNotice), /history was cleared/);
     assert.equal(state().canUndo(room.modelId), false);
   });
 
-  it('is not offered when a newer step cannot be kept', async (t) => {
+  it('is still there beneath a newer step that cannot be kept, which undo names first', async (t) => {
     const room = await join(t);
     setStatus(room, WALL, 'Mine');
-    recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => { draft.setPositionalAttribute(room.id(OTHER), 3, 'Measured'); });
+    // An attribute edit recorded without its prior value has no way back after a rebuild.
+    assert.ok(state().setAttribute(room.modelId, room.id(OTHER), 'Description', 'WithoutPrior'));
     await room.rebuild();
-    assert.equal(state().canUndo(room.modelId), false);
+    state().undo(room.modelId);
+    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
     assert.equal(property(room, 'Pset_Own', 'Status'), 'Mine');
+    state().undo(room.modelId);
+    assert.equal(property(room, 'Pset_Own', 'Status'), 'New');
   });
 
   it('stays in its change set, and leaves it with undo', async (t) => {
@@ -558,7 +566,7 @@ describe('someone else changes the element of the newest step, and nothing is bu
     assert.equal(property(room, 'Pset_Own', 'Mark', OTHER), 'Theirs');
   });
 
-  /** The quantities of a set that the room gave, one of which is deleted here. The deletion replays the whole set. */
+  /** The quantities of a set that the room gave, one of which is deleted here. */
   const area = (room: Room, name: string) => room.view().getQuantitiesForEntity(room.id(OTHER))
     .find((set) => set.name === 'Qto')?.quantities.find((each) => each.name === name)?.value;
   const theirArea = (room: Room, name: string, value: number) => (doc: RoomDoc) =>
@@ -574,21 +582,20 @@ describe('someone else changes the element of the newest step, and nothing is bu
     assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [undefined, 12]);
   };
 
-  it('another quantity of the set of a deleted one, then Undo: leaves their value, and says so', async (t) => {
+  it('another quantity of the set of a deleted one, then Undo: brings back only the deleted one', async (t) => {
     const room = await roomWithAreas(t);
     setStatus(room, WALL, 'A1');
     deleteNetArea(room);
     room.peer(theirArea(room, 'GrossArea', 20));
     state().undo(room.modelId);
-    assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [undefined, 20]);
+    assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [10, 20]);
     assert.equal(property(room, 'Pset_Own', 'Status'), 'A1');
-    assert.match(String(state().collabGeometryNotice), /can no longer be undone/);
     state().undo(room.modelId);
     assert.equal(property(room, 'Pset_Own', 'Status'), 'New');
     assert.equal(area(room, 'GrossArea'), 20);
   });
 
-  it('another quantity of the set of a deleted one, then Redo: leaves their value, and says so', async (t) => {
+  it('another quantity of the set of a deleted one, then Redo: deletes only that one again', async (t) => {
     const room = await roomWithAreas(t);
     deleteNetArea(room);
     setStatus(room, WALL, 'A1');
@@ -596,9 +603,8 @@ describe('someone else changes the element of the newest step, and nothing is bu
     assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [10, 12]);
     room.peer(theirArea(room, 'GrossArea', 20));
     state().redo(room.modelId);
-    assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [10, 20]);
+    assert.deepEqual([area(room, 'NetArea'), area(room, 'GrossArea')], [undefined, 20]);
     assert.equal(property(room, 'Pset_Own', 'Status'), 'New');
-    assert.match(String(state().collabGeometryNotice), /can no longer be redone/);
     state().redo(room.modelId);
     assert.equal(property(room, 'Pset_Own', 'Status'), 'A1');
     assert.equal(area(room, 'GrossArea'), 20);
@@ -642,7 +648,9 @@ describe('an undone new element among the steps to redo (#14874)', () => {
     await room.rebuild();
     state().redo(room.modelId);
     assert.equal(quantity(room, OTHER), 12.5);
-    assert.equal(state().canRedo(room.modelId), false, 'the new element itself is not offered');
+    state().redo(room.modelId);
+    assert.match(String(state().collabGeometryNotice), /can no longer be redone/, 'the new element itself is not offered');
+    assert.equal(state().canRedo(room.modelId), false);
     assert.deepEqual(room.view().getNewEntities(), []);
   });
 });

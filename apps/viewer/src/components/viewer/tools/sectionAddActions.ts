@@ -5,7 +5,7 @@
 import { useCallback } from 'react';
 import { useViewerStore } from '@/store';
 import { sectionBoxFromBounds } from '@/lib/section/section-box';
-import { chooseAlignmentMode, leaveAlignmentMode } from '@/lib/section/alignment-controller';
+import { chooseAlignmentModeLazy, leaveAlignmentModeIfLoaded } from '@/lib/section/alignment-bridge';
 import type { SectionPlaneAxis } from '@/store/types';
 import { useSectionDistance } from './useSectionDistance';
 
@@ -17,12 +17,12 @@ export function useAddSectionPlane(): (kind: AddKind) => boolean {
   const distance = useSectionDistance();
   return useCallback((kind) => {
     const store = useViewerStore.getState();
-    leaveAlignmentMode();
+    leaveAlignmentModeIfLoaded();
     if (kind === 'down' || kind === 'front' || kind === 'side') return store.addSectionPlane(kind) !== null;
     if (kind === 'face') return store.armSectionFacePickForNewPlane();
     if (kind === 'alignment') {
       if (!store.prepareNewSectionPlane()) return false;
-      chooseAlignmentMode();
+      chooseAlignmentModeLazy();
       return true;
     }
     // A box fits the selection when there is one (the bounds Frame uses), else the model;

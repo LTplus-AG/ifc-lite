@@ -34,10 +34,13 @@ export function receiptFinding(finding: RattleFinding): ReceiptFinding {
   };
 }
 
-/** A pass needs more than an empty list of findings: every check must have given its answer. */
+/** A pass needs more than an empty list of findings: every check and every rule must have given its answer. */
 export function verdictOf({ schema, valid, findings, notEvaluated, attestation }: RattleValidationReport): ReceiptVerdict {
   if (schema === 'unsupported') return 'unsupported';
   if (findings.length > 0) return 'fail';
+  // UNKNOWN can also mean a comparison the engine cannot decide. A receipt must
+  // not turn that ambiguity into a successful check or a schema violation.
+  if (attestation.whereUnknown > 0) return 'incomplete';
   const complete = Object.values(attestation.checks).every(status => status === 'complete');
   return valid && complete && notEvaluated.length === 0 ? 'pass' : 'incomplete';
 }
@@ -93,6 +96,9 @@ export async function certify(source: Uint8Array, options: CertifyOptions): Prom
   const rules = schemaFamily ? await ruleCoverage(binDir, schemaFamily) : { total: 0, skipped: [] };
   const findings = report.findings.map(receiptFinding);
   const notEvaluated = report.notEvaluated.map(({ label, reason }) => clean(`${label}: ${reason}`));
+  if (attestation.whereUnknown > 0) {
+    notEvaluated.push(`Entity WHERE evaluations with an UNKNOWN result: ${attestation.whereUnknown}. These are not confirmed violations.`);
+  }
   if (schema !== 'unsupported') {
     for (const [check, status] of Object.entries(checks)) {
       if (status === 'unsupported') notEvaluated.push(`${check}: no verified program covers this check for ${schema}`);

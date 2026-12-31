@@ -20,7 +20,7 @@ import { createRetypeLookup, createSchemaSlotLookup, effectiveSourceRootFields, 
 import { parquetRelationshipOverlay, parquetRelationshipRows } from './parquet-relationship-rows.js';
 import { buildIndexBufferColumns, buildMeshColumns, buildVertexBufferColumns } from './parquet-geometry-tables.js';
 import { buildParquetMetadata } from './parquet-metadata.js';
-import { snapshotStepView } from './step-property-set-collection.js';
+import { snapshotStepView } from './step-view-snapshot.js';
 
 export interface ParquetExportOptions {
     includeGeometry?: boolean;
@@ -277,7 +277,10 @@ export class ParquetExporter {
         if (!this.geometryResult) {
             throw new Error('Geometry result not available');
         }
-        return this.toParquet(buildVertexBufferColumns(this.geometryResult, this.getEffective()));
+        return this.toParquet(
+            buildVertexBufferColumns(this.geometryResult, this.getEffective()),
+            new Set(['X', 'Y', 'Z', 'NormalX', 'NormalY', 'NormalZ']),
+        );
     }
 
     private async writeIndexBuffer(): Promise<Uint8Array> {

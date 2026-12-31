@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { wallDependency } from '@/lib/collab/room-hosted.js';
+import { hostedParts } from '@/lib/collab/room-hosted-parts.js';
 import { stepString } from '@ifc-lite/data';
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import { StoreEditor } from '@ifc-lite/mutations';
@@ -221,21 +222,26 @@ export function ensureSourceRoomEntities(
     const registered: number[] = [];
     try {
       const session = store.getState().collabSession;
-      const host = dataStore.sharedFile && session ? wallDependency(session.doc.getMap('entities'), entries.map(e => e.type), encoded) : undefined;
-      for (const entry of entries) {
-        store.getState().mirrorEntityCreate(modelId, entry.expressId, entry.type, entry.roomKey, null, {}, entry.sourceExpressId, host);
-        if (pathForEntity(dataStore, entry.expressId) !== candidates.get(entry.expressId)) {
-          throw new RoomShellUnavailableError('A room entity shell was not registered');
+      const entities = dataStore.sharedFile && session ? session.doc.getMap('entities') : null, types = entries.map(entry => entry.type);
+      const parts = entities ? hostedParts(types, entries.map(entry => candidates.get(entry.expressId)), encoded) : [[...entries.keys()]];
+      for (const rows of parts) {
+        const host = entities ? wallDependency(entities, rows.map(row => types[row]), rows.map(row => encoded[row])) : undefined;
+        for (const row of rows) {
+          const entry = entries[row];
+          store.getState().mirrorEntityCreate(modelId, entry.expressId, entry.type, entry.roomKey, null, {}, entry.sourceExpressId, host);
+          if (pathForEntity(dataStore, entry.expressId) !== candidates.get(entry.expressId)) {
+            throw new RoomShellUnavailableError('A room entity shell was not registered');
+          }
+          registered.push(entry.expressId);
         }
-        registered.push(entry.expressId);
-      }
-      entries.forEach((entry, index) => {
-        for (const [name, value] of Object.entries(encoded[index])) {
-          if (store.getState().mirrorAttributeEdit(modelId, entry.expressId, name, value) === false) {
-            throw new Error(`A room attribute edit on #${entry.expressId}.${name} was not published`);
+        for (const row of rows) {
+          for (const [name, value] of Object.entries(encoded[row])) {
+            if (store.getState().mirrorAttributeEdit(modelId, entries[row].expressId, name, value) === false) {
+              throw new Error(`A room attribute edit on #${entries[row].expressId}.${name} was not published`);
+            }
           }
         }
-      });
+      }
       afterPublish?.();
       return true;
     } catch (error) {

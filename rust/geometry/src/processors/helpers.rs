@@ -17,12 +17,12 @@ pub(super) struct FaceData {
     pub(super) hole_points: Vec<Vec<Point3<f64>>>,
 }
 
-/// Triangulated face result
+/// Triangulated faces in source order, with indices local to this buffer.
 pub(super) struct FaceResult {
     pub(super) positions: Vec<f32>,
     pub(super) indices: Vec<u32>,
-    /// The face was refused (empty, never an approximation) and the caller
-    /// counts it on its own thread: this runs under rayon (#7686, D3).
+    /// At least one face was refused and contributed no geometry. The caller
+    /// records its type on the evaluating thread, outside Rayon (#7686, D3).
     pub(super) refused: bool,
 }
 

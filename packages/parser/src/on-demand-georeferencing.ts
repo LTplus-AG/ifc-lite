@@ -116,8 +116,13 @@ function loadGeorefEntities(store: IfcDataStore): LoadedGeorefEntities | null {
         ['IFCSITE', 'IfcSite'],
     ];
     /** Pull an entity and what it references (to `depth` hops) into the map. */
+    const visitedDepth = new Map<number, number>();
+    let includeBudget = 4096;
     const include = (id: number | null, depth: number): void => {
-        if (id === null || depth < 0) return;
+        if (id === null || depth < 0 || includeBudget <= 0) return;
+        if ((visitedDepth.get(id) ?? -1) >= depth) return;
+        visitedDepth.set(id, depth);
+        includeBudget--;
         let entity = entityMap.get(id);
         if (!entity) {
             const ref = byId.get(id);
@@ -127,10 +132,15 @@ function loadGeorefEntities(store: IfcDataStore): LoadedGeorefEntities | null {
             entityMap.set(id, entity);
         }
         const visit = (value: unknown): void => {
+            if (includeBudget <= 0) return;
             if (typeof value === 'number' && Number.isInteger(value)) include(value, depth - 1);
-            else if (Array.isArray(value)) value.forEach(visit);
+            else if (Array.isArray(value)) {
+                for (let i = 0; i < value.length && includeBudget > 0; i++) visit(value[i]);
+            }
         };
-        if (depth > 0) entity.attributes?.forEach(visit);
+        if (depth > 0 && entity.attributes) {
+            for (let i = 0; i < entity.attributes.length && includeBudget > 0; i++) visit(entity.attributes[i]);
+        }
     };
     for (const [typeName, displayName] of GEOREF_TYPES) {
         const ids = byType.get(typeName);
@@ -197,8 +207,29 @@ function loadProjectPlaneAngleUnit(store: IfcDataStore, loaded: LoadedGeorefEnti
     if (!projectIds.length || loaded.typeMap.has('IfcProject')) return;
     loaded.typeMap.set('IfcProject', projectIds);
     loaded.include(projectIds[0], 0);
-    const unitsAttr = loaded.entities.get(projectIds[0])?.attributes?.[8];
-    loaded.include(typeof unitsAttr === 'number' ? unitsAttr : null, 4);
+    const unitsId = loaded.entities.get(projectIds[0])?.attributes?.[8];
+    if (typeof unitsId !== 'number') return;
+    loaded.include(unitsId, 0);
+    const units = loaded.entities.get(unitsId)?.attributes?.[0];
+    if (!Array.isArray(units) || !store.entityIndex) return;
+    const { byId } = store.entityIndex;
+    const seen = new Set<number>();
+    for (const ref of units) {
+        if (typeof ref !== 'number' || seen.has(ref)) continue;
+        seen.add(ref);
+        const unitRef = byId.get(ref);
+        if (!unitRef) continue;
+        const t = unitRef.type.toUpperCase();
+        // Plane-angle units are named units, never derived units; skipping derived units
+        // avoids exhausting the traversal budget on huge IFCDERIVEDUNIT chains before the degree unit.
+        if (t !== 'IFCSIUNIT' && t !== 'IFCCONVERSIONBASEDUNIT' && t !== 'IFCCONVERSIONBASEDUNITWITHOFFSET' && t !== 'IFCCONTEXTDEPENDENTUNIT') continue;
+        const entity = loaded.entities.get(ref) ?? loaded.extractor.extractEntity(unitRef);
+        if (!entity) continue;
+        if (getString(entity.attributes?.[1])?.replace(/\./g, '').toUpperCase() !== 'PLANEANGLEUNIT') continue;
+        loaded.entities.set(ref, entity);
+        loaded.include(ref, 3);
+        break;
+    }
 }
 
 /** Pull the georeferencing property sets (`GEOREF_PSET_NAMES`) and their values into `loaded`. */

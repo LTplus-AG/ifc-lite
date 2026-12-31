@@ -63,6 +63,12 @@ export { buildMatchContext, matchRowAgainstContext } from './csv-match.js';
 export { parseValue, PARSE_INVALID } from './csv-parse-value.js';
 export { parseCsv, resolveTargetPset } from './csv-text.js';
 export {
+  namedEditsAfterClassChange,
+  resolvePredefinedTypeChoice,
+  type PredefinedTypeResolution,
+  type PredefinedTypeSourceKind,
+} from './predefined-type-domain.js';
+export {
   changeSetToOps,
   deriveEntityIdentity,
   type ChangeSetOp,
@@ -87,3 +93,6 @@ export { prepareMutationViewMerge } from './merge-overlay-state.js';
 export {
   removedMemberIds, renameHiddenIds, deletePassesThroughMember, memberHiddenByRemoval, type RenameHiddenIds,
 } from './rename-member-visibility.js';
+export {
+  SetRenameConflictError, withRemoteApply, isRemoteApply, getPriorSetNames, type SetRenameKind,
+} from './set-rename-edits.js';

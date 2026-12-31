@@ -170,7 +170,7 @@ export class UnboundedSessionCoordinator {
     try {
       signal.throwIfAborted();
       const frame = buildTileFrame(scout);
-      const preview = scout.lengthUnitRefused ? null : await meshPreviewTile(file, scout, frame, signal, callbacks.onWarning);
+      const preview = scout.lengthUnitRefused || scout.lengthUnitPending ? null : await meshPreviewTile(file, scout, frame, signal, callbacks.onWarning);
       signal.throwIfAborted();
       // Acquire the live renderer right before synchronous GPU upload + attach so a viewport
       // remount during scout/preview meshing cannot orphan the tile layer, and cancellation

@@ -118,7 +118,7 @@ describe('a merge of a model that repeats an express id (#15029)', () => {
 
   it('reads the last record when it is a property and the earlier one is not', async () => {
     const store = await second(["#14=IFCWALL('2222222222222222222222',$,'Earlier',$,$,$,$,$,$);"], true);
-    expect([store.entityIndex.byId.has(14), store.deferredEntityIndex?.has(14)], 'one record in each index').toEqual([true, true]);
+    expect([store.entityIndex.byId.has(14), store.deferredEntityIndex?.has(14)], 'only the deferred index owns #14').toEqual([false, true]);
     const clean = await merge(await second([], true));
     const repeated = await merge(store);
     expect(repeated.data).toBe(clean.data);

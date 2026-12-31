@@ -43,6 +43,7 @@ mod add_geometry;
 mod add_profile;
 mod add_props;
 mod add_rels;
+mod add_representation;
 mod add_types;
 mod attribution;
 mod attrs;
@@ -78,7 +79,8 @@ pub use add_assoc_types::{
     NewLayerSet, NewMaterial, NewMaterialLayer, NewProperty, NewPropertySet, PropertyValue, ValueUnit,
 };
 pub use add_types::{
-    ClassSpec, Extrusion, GlobalId, IfcClass, MappedBody, NewObject, NewOpening, NewPlacement, NewType, Representation, TypeLink,
+    ClassSpec, Extrusion, GlobalId, IfcClass, MappedBody, NewObject, NewOpening, NewPlacement, NewType, Representation, StyledMesh,
+    TypeLink,
 };
 pub use placement::IDENTITY;
 pub use removal::{Removal, RemovalReason};

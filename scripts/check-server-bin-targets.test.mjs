@@ -38,12 +38,6 @@ const INPUTS = {
   pkg: 'packages/server-bin/package.json',
   workflow: '.github/workflows/server-binaries.yml',
 };
-const real = Object.fromEntries(
-  Object.entries(INPUTS).map(([key, rel]) => [
-    key,
-    readFileSync(join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n'),
-  ]),
-);
 
 // GitHub Actions expressions used as literal mutation anchors, not JS templates.
 // eslint-disable-next-line no-template-curly-in-string
@@ -67,10 +61,17 @@ const SIDECAR_ONLY_UPLOAD = '                gh release upload "$RELEASE_TAG" "$
 
 /** Replace `from` with `to`, failing loudly if the anchor is not present. */
 function mutate(source, from, to) {
-  assert.ok(source.includes(from), `mutation anchor not found in real input: ${JSON.stringify(from)}`);
-  const out = source.replace(from, to);
-  assert.notEqual(out, source, 'mutation did not change the input');
-  return out;
+  const mutated = source.replace(from, to);
+  assert.notEqual(mutated, source, `mutation anchor not found in real input: ${JSON.stringify(from)}`);
+  return mutated;
+}
+
+/** Write one real input into `dir`, mutated when `mutation` is given. */
+function writeInput(dir, key, mutation) {
+  const target = join(dir, INPUTS[key]);
+  mkdirSync(dirname(target), { recursive: true });
+  const text = readFileSync(join(ROOT, INPUTS[key]), 'utf8').replace(/\r\n/g, '\n');
+  writeFileSync(target, mutation ? mutation(text) : text);
 }
 
 /**
@@ -80,11 +81,7 @@ function mutate(source, from, to) {
 function runChecker(mutations = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'server-bin-gate-'));
   try {
-    for (const [key, rel] of Object.entries(INPUTS)) {
-      const target = join(dir, rel);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, mutations[key] ? mutations[key](real[key]) : real[key]);
-    }
+    for (const key of Object.keys(INPUTS)) writeInput(dir, key, mutations[key]);
     const r = spawnSync(process.execPath, [CHECKER, '--root', dir], { encoding: 'utf8' });
     return { code: r.status, output: `${r.stdout}${r.stderr}` };
   } finally {
@@ -544,11 +541,8 @@ const preSidecarWorkflow = (s) => mutate(s, `${SIDECAR_ASSIGN_LINE}\n`, '');
 function runReleaseChecker({ tagMutations = {}, tagOmit = [], tag = 'v9.9.9', assets }) {
   const dir = mkdtempSync(join(tmpdir(), 'server-bin-gate-rel-'));
   try {
-    for (const [key, rel] of Object.entries(INPUTS)) {
-      if (tagOmit.includes(key)) continue;
-      const target = join(dir, rel);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, tagMutations[key] ? tagMutations[key](real[key]) : real[key]);
+    for (const key of Object.keys(INPUTS)) {
+      if (!tagOmit.includes(key)) writeInput(dir, key, tagMutations[key]);
     }
     const git = (...args) => {
       const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
@@ -558,10 +552,7 @@ function runReleaseChecker({ tagMutations = {}, tagOmit = [], tag = 'v9.9.9', as
     git('add', '-A');
     git('-c', 'user.email=gate@test.invalid', '-c', 'user.name=gate', 'commit', '-qm', 'tag inputs');
     git('tag', 'v9.9.9');
-    for (const [key, rel] of Object.entries(INPUTS)) {
-      mkdirSync(dirname(join(dir, rel)), { recursive: true });
-      writeFileSync(join(dir, rel), real[key]);
-    }
+    for (const key of Object.keys(INPUTS)) writeInput(dir, key);
     const bin = join(dir, 'fake-bin');
     mkdirSync(bin);
     writeFileSync(join(bin, 'assets.json'), JSON.stringify({ assets: assets.map((name) => ({ name })) }));

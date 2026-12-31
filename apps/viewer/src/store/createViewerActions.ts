@@ -262,6 +262,7 @@ export const createViewerActions: StateCreator<ViewerState, [], [], ViewerAction
       set(bottomPanelFlags(null));
     } else {
       set({ ...bottomPanelFlags(panel), rightPanelCollapsed: false });
+      if (panel === 'script') get().requestScriptView();
       trackPanelOpened(panel, surface);
     }
   },

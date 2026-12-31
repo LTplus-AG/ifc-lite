@@ -14,6 +14,8 @@ use crate::{Mesh, Point3, Vector3};
 use nalgebra::Matrix3;
 
 mod split_edge_multiplicity;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use split_edge_multiplicity::compact_sort_by;
 
 const WELD_TOL: f64 = 1.0e-5;
 
@@ -124,6 +126,7 @@ fn cutter_is_closed_manifold_with_retain(
 
 /// Prism admission requires two uses of every welded edge, even where
 /// adjacent faces subdivide their common boundary differently.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn cutter_is_closed_manifold(m: &Mesh) -> bool {
     cutter_is_closed_manifold_with_retain(m, None)
 }

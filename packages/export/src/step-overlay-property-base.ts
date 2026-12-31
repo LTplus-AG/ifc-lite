@@ -7,11 +7,12 @@ import type { Property, PropertySet, PropertyValue, QuantitySet } from '@ifc-lit
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySetContext } from './step-property-set-readers.js';
 
-/** Parser record ids are intentionally non-enumerable and lost on spread. */
+/** Parser record ids, and the records that attach a set, are intentionally non-enumerable and lost on spread. */
 export function copySetIdentity<T extends object>(source: object, copy: T): T {
   if ('expressId' in source && typeof source.expressId === 'number') {
     Object.defineProperty(copy, 'expressId', { value: source.expressId });
   }
+  if ('attachedBy' in source) Object.defineProperty(copy, 'attachedBy', { value: source.attachedBy });
   return copy;
 }
 
@@ -58,7 +59,7 @@ function withEntityReader(store: IfcDataStore): IfcDataStore {
   };
 }
 
-function readStorePropertyBase(store: IfcDataStore, view: MutablePropertyView, entityId: number): PropertySet[] {
+export function readStorePropertyBase(store: IfcDataStore, view: MutablePropertyView, entityId: number): PropertySet[] {
   const baseId = view.resolveBaseEntityId?.(entityId) ?? entityId;
   // A model without STEP bytes (server, table) has its properties in the table alone.
   if (!store.source?.length) return store.properties?.getForEntity(baseId) ?? [];

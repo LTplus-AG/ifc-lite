@@ -10,13 +10,18 @@ import { inflateStructuredAttributes } from './structured-attrs.js';
 
 /** The nodes of each path together, in the order the file first names them. */
 export function nodesByPath(data: readonly IfcxNode[]): Iterable<IfcxNode[]> {
+  return groupNodesByPath(data).values();
+}
+
+/** The diff reader can prune tombstones in this same index. */
+export function groupNodesByPath(data: readonly IfcxNode[]): Map<string, IfcxNode[]> {
   const groups = new Map<string, IfcxNode[]>();
   for (const node of data) {
     const group = groups.get(node.path);
     if (group) group.push(node);
     else groups.set(node.path, [node]);
   }
-  return groups.values();
+  return groups;
 }
 
 /**

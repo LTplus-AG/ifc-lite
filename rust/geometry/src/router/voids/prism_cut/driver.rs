@@ -20,7 +20,7 @@ use super::select::{
     choose_prism_pass, commit_telemetry, folded_edge_count, open_edge_count, PassChoice,
     PassResult,
 };
-use super::{defer, finish, finish_cut_verdict, reconsolidate, tjunction_close};
+use super::{defer, finish, reconsolidate, tjunction_close};
 use crate::math::aabb::Aabb3;
 use crate::mesh::Mesh;
 use crate::mesh_check::closed_enough_to_emit;
@@ -368,7 +368,7 @@ pub(super) fn finish_prism(
     // large triangles — 2-3x fewer output triangles on the advanced_model
     // walls, matching the exact kernel's tessellation density.
     let (consolidated, consolidated_closure) =
-        reconsolidate::consolidate(out, mesh, || mesh_from_ptris(tris, mesh));
+        reconsolidate::consolidate(out, mesh, final_cut, || mesh_from_ptris(tris, mesh));
     let boundary = consolidated.boundary;
     out = consolidated.mesh;
     if consolidated_closure.closed_enough_to_emit()
@@ -384,7 +384,7 @@ pub(super) fn finish_prism(
     // The finalizer cleans before the ulp weld so discarded slivers cannot
     // choose a surviving seam coordinate, then audits the exact mesh it
     // returns. A closed pre-clean result remains the compatibility fallback.
-    let Some((finished, directed)) = finish_cut_verdict(out, mesh, boundary) else {
+    let Some((finished, directed)) = finish::finish_prism_cut(out, mesh, boundary, final_cut) else {
         return Err(9);
     };
     out = finished;
@@ -393,6 +393,7 @@ pub(super) fn finish_prism(
         let closed = tjunction_close::close_seams(&out, mesh);
         unresolved = closed.is_none();
         out = finish::adopt_seam_closure(out, closed, boundary);
+        (out, unresolved) = reconsolidate::recover_local_raw(out, unresolved, mesh, || mesh_from_ptris(tris, mesh), refine_boxes, final_cut)?;
     }
     Ok((out, unresolved))
 }

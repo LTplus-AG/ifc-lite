@@ -13,6 +13,7 @@ use super::{
     count_open_boundary_edges, count_spike_triangles,
     plans::Planned,
     source_boundary,
+    source_corners,
     supported_cells,
 };
 use crate::math::tol::PHYSICAL_WELD_M;
@@ -44,7 +45,7 @@ fn physical_cleanup_defects(
     tests::notify_physical_score();
     let mut physical = mesh.clone();
     crate::router::processing::scale_positions(&mut physical, length_unit_scale);
-    physical.clean_degenerate_watertight();
+    physical.clean_degenerate_by_splits();
     let strict_closed = crate::exact_topology::strict_closed_mesh(&physical);
     if short_circuit_strict_closed && strict_closed {
         return PhysicalCleanupScore { strict_closed: true, exact: 0, welded: 0 };
@@ -161,6 +162,7 @@ pub(super) fn emit(
                 }
             }
         }
+        let conformed = accepted;
         // The established retries keep their output. Only a failed conform
         // tries the certified original source-boundary partition.
         if !accepted {
@@ -183,6 +185,7 @@ pub(super) fn emit(
                 }
             }
         }
+        output = source_corners::reseat(output, plans, buckets, conformed);
         // Only when the entire established pipeline (ordinary conform,
         // source-boundary partition, and raw-if-cleaner) still leaves open
         // boundary edges — or returns a raw mesh whose physical-scale cleanup
@@ -227,6 +230,8 @@ pub(super) fn emit(
                 }
             }
         }
+    } else {
+        output = source_corners::reseat(output, plans, buckets, false);
     }
     if !ran_prefer_raw && !output.is_empty() {
         if let Some(raw) = raw_input {
@@ -262,6 +267,7 @@ pub(super) fn emit(
 // buckets per normal direction (an f32-jittered opening-dense wall like the
 // curved reception counter, distinct_normals=5 / 168 planes). A box wall has
 // only axis-aligned planes and consolidates watertight -> skipped.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn prefer_raw_if_cleaner(
     mesh: &Mesh, mut output: Mesh, buckets: &Buckets, supported: &supported_cells::Supported,
 ) -> Mesh {

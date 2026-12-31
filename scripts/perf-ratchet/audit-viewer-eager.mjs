@@ -184,6 +184,12 @@ if (args.includes('--expect-lazy')) {
     '/lib/model-placement/parent-axes.ts',
     '/hooks/useLens.ts',
     '/lib/export/report/compose.ts',
+    // Guided tour registry/controller/demo-kit/IFCX demo stack and section alignment controller load on demand.
+    '/lib/tours/registry.ts',
+    '/lib/tours/controller.ts',
+    '/lib/tours/demo-kit.ts',
+    '/lib/layers/demo-stack.ts',
+    '/lib/section/alignment-controller.ts',
   ]) {
     if (![...chunks].some(chunk => chunk.modules.some(module => module.id.endsWith(suffix)))) {
       throw new Error(`Expected lazy feature missing from output: ${suffix}`);

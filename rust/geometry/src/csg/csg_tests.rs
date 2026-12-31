@@ -10,6 +10,8 @@
 #[cfg(not(feature = "csg_topology_gate"))]
 use super::topology_diagnostic::OPEN_TOPOLOGY_MESSAGE;
 use super::*;
+use nalgebra::Vector3;
+
 /// Build a box mesh from AABB min/max bounds (12 triangles, 2 per face).
 /// Test-only fixture builder for `subtract_mesh_many_chunks_match_sequential`
 /// below; production code has no AABB-box-to-mesh path (D10 dead-code sweep

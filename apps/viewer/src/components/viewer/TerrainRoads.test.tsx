@@ -150,8 +150,8 @@ function mount(t: TestContext, fetchImpl: typeof fetch = async () => new Respons
     assert.ok(note(), 'the Site panel has its note');
   };
   const treeNote = () => root.querySelector('[data-testid="terrain-trees"]');
-  const waitForTrees = async () => {
-    for (let turn = 0; turn < 100 && !treeNote(); turn++) await settle();
+  const waitForTrees = async (turns = 100) => {
+    for (let turn = 0; turn < turns && !treeNote(); turn++) await settle();
     const panel = treeNote();
     assert.ok(panel, 'the Site panel reports tree placement');
     return panel;
@@ -550,4 +550,96 @@ test('missing tree coverage and a vegetation area produce no tree symbols', asyn
   assert.match((await waitForTrees()).textContent ?? '', /Tree coverage may be missing/);
   assert.deepEqual(drawn('trees'), []);
   assert.doesNotMatch(credits(), /Municipal tree inventory/);
+});
+
+/** A level patch from `from` to `to`, for terrain heights a source can get wrong. */
+const level = (from: number, to: number, y: number): MeshData =>
+  ({ ...slope(from, to), positions: Float32Array.of(from, y, -50, from, y, 50, to, y, -50, to, y, 50) });
+/** `count` distinct places on the western slope, in a grid of 64 columns. */
+const grove = (count: number, prefix = 'tree') => Array.from({ length: count }, (_, i) =>
+  tree(`${prefix}-${i}`, at(-45 + (i % 64) * 0.6, -40 + Math.floor(i / 64) * 1.2)));
+/** What the renderer holds for the trees, number for number. */
+const uploaded = (channels: ReturnType<typeof mount>['channels']) => {
+  const lines = channels.get('trees');
+  assert.ok(lines && 'localVertices' in lines, 'the renderer holds tree symbols');
+  return { origin: [...lines.origin], vertices: [...lines.localVertices] };
+};
+
+test('the first 4096 records in source order are drawn, the same way every time', async t => {
+  // The four records over the limit stand alone on the eastern slope.
+  const east = [20, 25, 30, 35].map(x => tree(`late-${x}`, at(x, 0)));
+  load([], { trees: inventory([...grove(4096), ...east]) });
+  const { drawn, waitForTrees, treeNote, channels } = mount(t);
+  await waitForTrees(600);
+  assert.deepEqual(useViewerStore.getState().siteTerrainTrees?.counts,
+    { drawn: 4096, offGround: 0, gaps: 0, excluded: 0, limited: 4, assumed: 4096 });
+  assert.ok(drawn('trees').flat().every(([x]) => x < 0), 'no symbol for a record over the limit');
+  const first = uploaded(channels);
+  const plan = useViewerStore.getState().siteStreetscapePlan;
+  assert.ok(plan);
+  act(() => useViewerStore.setState({ siteStreetscapePlan: null }));
+  assert.deepEqual([drawn('trees'), treeNote()], [[], null]);
+  act(() => useViewerStore.setState({ siteStreetscapePlan: { ...plan } }));
+  await waitForTrees(600);
+  assert.deepEqual(uploaded(channels), first);
+});
+
+test('a terrain scan over its work limit withholds every tree and says so', async t => {
+  // 3000 triangles over all 4096 places are more point tests than the scan allows.
+  const dense: MeshData = {
+    ...slope(-60, 60), positions: Float32Array.of(-60, 1, -60, 180, 1, -60, -60, 1, 180),
+    indices: Uint32Array.from({ length: 9000 }, (_, i) => i % 3),
+  };
+  load([], { trees: inventory(grove(4096)), extra: [dense] });
+  const { drawn, waitForTrees, credits, root } = mount(t);
+  const note = await waitForTrees(2000);
+  assert.deepEqual(useViewerStore.getState().siteTerrainTrees?.counts,
+    { drawn: 0, offGround: 0, gaps: 0, excluded: 0, limited: 4096, assumed: 0 });
+  assert.deepEqual(drawn('trees'), []);
+  assert.match(note.textContent ?? '', /Drawing limit reached.*\(4096\)/);
+  assert.doesNotMatch(note.textContent ?? '', /symbolic/);
+  assert.equal(root.querySelector('[data-testid="terrain-trees"] [role="checkbox"], [data-testid="terrain-trees"] input'), null);
+  assert.doesNotMatch(credits(), /Municipal tree inventory/);
+});
+
+test('a terrain height that is no number leaves a gap, never a floating or broken symbol', async t => {
+  const trees = inventory([tree('sound', at(-15, 0)), tree('nan', at(65, 0)), tree('infinite', at(80, 0))]);
+  load([], { trees, extra: [level(60, 70, Number.NaN), level(75, 85, Number.POSITIVE_INFINITY)] });
+  const { waitForTrees, channels } = mount(t);
+  await waitForTrees();
+  assert.deepEqual(useViewerStore.getState().siteTerrainTrees?.counts,
+    { drawn: 1, offGround: 0, gaps: 2, excluded: 0, limited: 0, assumed: 1 });
+  const { origin, vertices } = uploaded(channels);
+  assert.ok([...origin, ...vertices].every(Number.isFinite));
+});
+
+const teardowns: [string, () => void][] = [
+  ['removing the project', () => removeFederatedModel('project')],
+  ['removing the terrain', () => removeFederatedModel('terrain')],
+  ['clearing all models', () => useViewerStore.getState().clearAllModels()],
+  ['a new session', () => useViewerStore.getState().resetViewerState()],
+];
+for (const [name, teardown] of teardowns) for (const when of ['drawn', 'still on their way'] as const) {
+  test(`${name} leaves no tree symbols behind when they are ${when}`, async t => {
+    load([], { trees: inventory([tree('mapped', at(20, 0))]) });
+    const { drawn, waitForTrees, treeNote, credits, channels } = mount(t);
+    if (when === 'drawn') await waitForTrees();
+    assert.equal(drawn('trees').length > 0, when === 'drawn');
+    act(teardown);
+    for (let turn = 0; turn < 20; turn++) await settle();
+    assert.deepEqual([channels.get('trees') ?? null, treeNote()], [null, null]);
+    assert.doesNotMatch(credits(), /Municipal tree inventory/);
+    assert.equal(useViewerStore.getState().siteTerrainTrees, null);
+  });
+}
+
+test('closing the viewport takes the symbols out of the renderer and the record out of the store', async t => {
+  load([], { trees: inventory([tree('mapped', at(20, 0))]) });
+  const { waitForTrees, channels } = mount(t);
+  await waitForTrees();
+  assert.ok(channels.get('trees'));
+  cleanup();
+  await settle();
+  assert.equal(channels.get('trees'), null);
+  assert.equal(useViewerStore.getState().siteTerrainTrees, null);
 });

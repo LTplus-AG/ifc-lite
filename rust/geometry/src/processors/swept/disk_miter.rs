@@ -127,6 +127,9 @@ fn skip_stations(input: impl Iterator<Item = Station>, closed: bool, radius: f64
         // Compare the duplicate endpoint with the first station, then check
         // both remaining joins next to the seam.
         if (stations[0].point - stations[stations.len() - 1].point).norm() < TUBE_DEDUPE_EPS {
+            // Only the repeated end matches the first station here. `directrix_is_sweepable`
+            // guarantees a distinct point, and `Join::Retraced` keeps the station between them,
+            // so at least two stations remain.
             let seam = stations.pop_back().unwrap();
             stations[0].arcs.incoming = seam.arcs.incoming;
         }

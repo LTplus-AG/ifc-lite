@@ -8,7 +8,7 @@
  * The Swiss layers load through the canonical `loadSiteContext` -> `addModel` path.
  */
 
-import { useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Mountain, X } from 'lucide-react';
 import { SWISS_CONTEXT_CATALOG, type SiteContextLayerKind, type SiteContextProgress } from '@ifc-lite/site-context';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -90,6 +90,17 @@ function defaultSwissAttribution(kind: SiteContextLayerKind) {
 
 /** Load stays available while an attempt still prepares, so an earlier one can fail after a later one has loaded. */
 let latestAttempt = 0;
+let preparingCount = 0;
+const preparingListeners = new Set<() => void>();
+const subscribePreparing = (listener: () => void) => {
+  preparingListeners.add(listener);
+  return () => { preparingListeners.delete(listener); };
+};
+const isPreparing = () => preparingCount > 0;
+const bumpPreparing = (delta: number) => {
+  preparingCount = Math.max(0, preparingCount + delta);
+  for (const listener of preparingListeners) listener();
+};
 
 export function SwissLayersPanel({
   modelId,
@@ -118,8 +129,7 @@ export function SwissLayersPanel({
 
   const plan = useViewerStore(s => s.siteStreetscapePlan);
   const planError = useViewerStore(s => s.siteStreetscapeError);
-  const [preparingCount, setPreparingCount] = useState(0);
-  const preparing = preparingCount > 0;
+  const preparing = useSyncExternalStore(subscribePreparing, isPreparing, () => false);
   const { radius, categories: selected, imagery, sitePlan } = useViewerStore((s) => s.swissContextChoice);
   const choose = useViewerStore((s) => s.setSwissContextChoice);
 
@@ -137,7 +147,7 @@ export function SwissLayersPanel({
 
   const start = () => {
     const attempt = ++latestAttempt;
-    setPreparingCount((count) => count + 1);
+    bumpPreparing(1);
     useViewerStore.getState().setSiteContextError(null, modelId, null);
     void runForCurrentSiteContextAnchor(
       modelId,
@@ -161,7 +171,7 @@ export function SwissLayersPanel({
       console.warn('[site-context] load failed:', failure);
       if (attempt === latestAttempt) useViewerStore.getState().setSiteContextError(null, modelId, failure instanceof Error ? failure.message : String(failure));
     }).finally(() => {
-      setPreparingCount((count) => Math.max(0, count - 1));
+      bumpPreparing(-1);
     });
   };
 

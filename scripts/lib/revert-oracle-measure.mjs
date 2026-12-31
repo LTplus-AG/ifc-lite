@@ -24,7 +24,7 @@ import { runBrowserPlan } from './revert-oracle-browser-run.mjs';
 import { buildExecutionLedger, ledgerVerdict } from './revert-oracle-ledger.mjs';
 import { ASSERTION_FAILURE } from './revert-oracle-runner-output.mjs';
 import { OBSERVED } from './revert-oracle.mjs';
-import { failedAssertion } from './revert-oracle-failed-tests.mjs';
+import { ownFailures } from './revert-oracle-failed-tests.mjs';
 import { snapshotWorkspaceGraph, syncRevertedWorkspaceDist } from './revert-oracle-workspace-dist.mjs';
 
 const safeReal = (p) => (existsSync(p) ? realpathSync(p) : resolve(p));
@@ -155,7 +155,7 @@ export function measure({ plans, root, revert, restore, assertClean, timeoutMs, 
     baselineResults: filteredCheap.baselineResults,
     revertedResults: filteredCheap.revertedResults,
   })).verdict === OBSERVED;
-  const alreadyRed = rawCheapBaseline.some(failedAssertion);
+  const alreadyRed = cheap.some((plan, i) => ownFailures(plan, rawCheapBaseline[i]));
   if (browser.length === 0 || witnessed || alreadyRed) {
     if (verifyRestored || rawCheapReverted.some((run) => run.kind === 'timeout')) finishRestored(rawCheapReverted);
     if (browser.length) log(`\n[browser] not run: a changed non-browser test already ${alreadyRed ? 'fails before the revert' : 'observed the revert'}; ${browser.length} Playwright spec(s) skipped to bound CI time`);

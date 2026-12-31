@@ -11,11 +11,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { measure } from './revert-oracle-measure.mjs';
+import { runPlan } from './revert-oracle-run-plan.mjs';
+import { parsePlaywrightReport } from './revert-oracle-browser.mjs';
 import { buildExecutionLedger, ledgerVerdict } from './revert-oracle-ledger.mjs';
 import { printHumanReport } from './revert-oracle-human-report.mjs';
 import { parseRunnerOutput } from './revert-oracle-runner-output.mjs';
@@ -42,7 +44,7 @@ const allSkipped = (total) => ({
 });
 
 const ledgerOf = (rows) => buildExecutionLedger({
-  plans: rows.map(([file]) => ({ file, key: file, runner: { family: 'cargo', bin: 'cargo', args: ['test'] } })),
+  plans: rows.map(([file, , , plan]) => plan ?? { file, key: file, integrationTarget: 'target', runner: { family: 'cargo', bin: 'cargo', args: ['test'] } }),
   baselineResults: rows.map(([, baseline]) => baseline),
   revertedResults: rows.map(([, , reverted]) => reverted),
 });
@@ -93,12 +95,94 @@ test('failed test names are read from each runner, without suites that only cont
     ' Test Files  1 failed (1)', '      Tests  1 failed | 2 passed (3)',
   ].join('\n')), ['src/a.test.ts > suite > adds']);
   assert.deepEqual(failed('python', 'FAILED tests/test_a.py::test_adds[a b] - assert 1 == 2\n1 failed, 1 passed in 0.01s\n'), ['tests/test_a.py::test_adds[a b]']);
+  assert.deepEqual(failed('python', [
+    'FAILED tests/test_a.py::test_adds[a - b] - assert 1 == 2',
+    'FAILED tests/test_a.py::test_adds[x[0] - y] - assert [1] == [2 - 1]',
+    'FAILED tests/test_a.py::test_adds[a [ - b] - assert 1 == 2',
+    'FAILED tests/test_a.py::TestA::test_plain - assert [1] - [2]',
+    'FAILED tests/test_a.py::test_bare[a - b]',
+    '5 failed, 1 passed in 0.01s', '',
+  ].join('\n')), [
+    'tests/test_a.py::test_adds[a - b]', 'tests/test_a.py::test_adds[x[0] - y]', 'tests/test_a.py::test_adds[a [ - b]',
+    'tests/test_a.py::TestA::test_plain', 'tests/test_a.py::test_bare[a - b]',
+  ]);
   assert.deepEqual(failed('node-test', [
     '    not ok 1 - \\#15985 leaf', '      ---', "      failureType: 'testCodeFailure'", '      ...',
     'not ok 1 - suite', '  ---', "  failureType: 'subtestsFailed'", '  ...',
     'not ok 2 - known gap # TODO later', '  ---', "  failureType: 'testCodeFailure'", '  ...',
     '# tests 3', '# pass 0', '# fail 1',
   ].join('\n')), ['#15985 leaf']);
+});
+
+/** A package with a stand-in vitest that prints a run the way vitest 5.1.2 does: summary on stdout, failures on stderr. */
+function vitestRun(t, { listed, failing, label = '' }) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'revert-oracle-owner-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (name, body) => { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), body); };
+  const stderr = `\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests ${failing.length} ⎯⎯⎯⎯⎯⎯⎯\n\n${failing.map((name) => ` FAIL  ${label}${name}\nAssertionError: expected 1 to be 2 // Object.is equality\n`).join('\n')}`;
+  write('node_modules/vitest/package.json', JSON.stringify({ name: 'vitest', bin: { vitest: 'cli.mjs' } }));
+  write('node_modules/vitest/cli.mjs', [
+    "if (process.argv[2] === '--version') console.log('vitest/5.1.2');",
+    `else if (process.argv[2] === 'list') console.log(${JSON.stringify(listed.join('\n'))});`,
+    `else { console.log(' Test Files  1 failed | 1 passed (2)\\n      Tests  ${failing.length} failed | 1 passed (${failing.length + 1})'); console.error(${JSON.stringify(stderr)}); process.exitCode = 1; }`,
+  ].join('\n'));
+  for (const file of ['src/a.test.ts', 'legacy/src/a.test.ts']) write(file, '');
+  const plan = { key: 'test:src/a.test.ts', file: 'src/a.test.ts', files: ['src/a.test.ts'], relFiles: ['src/a.test.ts'], dir, runner: { family: 'vitest', bin: 'vitest', args: ['run', 'src/a.test.ts'] } };
+  return { plan, run: runPlan(plan, dir, 'baseline', () => {}) };
+}
+
+const BOTH = ['src/a.test.ts', 'legacy/src/a.test.ts'];
+const spec = { key: 'playwright:s.spec.ts', file: 's.spec.ts', browser: true, adapter: 'playwright', runner: { family: 'playwright', bin: 'playwright', args: ['test'] } };
+
+test('a failure in an unchanged file that the vitest filter also matched does not block a witness', (t) => {
+  for (const label of ['', '|durable| ']) {
+    const { plan, run } = vitestRun(t, { listed: BOTH, failing: ['legacy/src/a.test.ts > old > foreign red'], label });
+    assert.equal(run.kind, 'assertion-failure');
+    assert.equal(run.attributed, false);
+    const ledger = buildExecutionLedger({
+      plans: [{ file: WITNESS, key: WITNESS, integrationTarget: 'w', runner: { family: 'cargo', bin: 'cargo', args: [] } }, plan], deferred: [spec],
+      baselineResults: [witness[1], run], revertedResults: [witness[2], run],
+    });
+    const v = ledgerVerdict(ledger);
+    assert.equal(v.verdict, OBSERVED);
+    assert.equal(v.witness.file, WITNESS);
+    assert.deepEqual(ledger[1].baseline.failedTests, []);
+    assert.match(ledger[2].reason, /already observed the revert/);
+  }
+});
+
+test('a red changed file blocks although a second file cost the run its attribution, and only its own tests are named', (t) => {
+  for (const label of ['', '|durable| ']) {
+    const { plan, run } = vitestRun(t, { listed: BOTH, failing: ['legacy/src/a.test.ts > old > foreign red', 'src/a.test.ts > mine > own red'], label });
+    assert.equal(run.attributed, false);
+    const v = ledgerVerdict(ledgerOf([witness, [plan.file, run, run, plan]]));
+    assert.equal(v.verdict, BASELINE_BROKEN);
+    assert.ok(v.reason.includes(`src/a.test.ts (1 failed): ${label}src/a.test.ts > mine > own red.`), v.reason);
+    assert.ok(!v.reason.includes('foreign red'), v.reason);
+  }
+});
+
+test('Playwright: a failure counts only in the changed spec', () => {
+  const failure = (file, title) => ({ title: file, file, specs: [{ title, file, tests: [{ projectName: 'chromium', status: 'unexpected', results: [{ status: 'failed', errors: [{ message: 'Error: expect(received).toBe(expected)' }] }] }] }] });
+  const verdictFor = (...suites) => {
+    const run = { ...parsePlaywrightReport({ suites, errors: [] }, { exitCode: 1, signal: null, sameFile: (file) => file === spec.file }), rawExitCode: 1, signal: null, attributed: false };
+    assert.equal(run.kind, 'assertion-failure');
+    return ledgerVerdict(ledgerOf([witness, [spec.file, run, run, spec]]));
+  };
+  assert.equal(verdictFor(failure('other-s.spec.ts', 'foreign red')).verdict, OBSERVED);
+  const v = verdictFor(failure('other-s.spec.ts', 'foreign red'), failure('s.spec.ts', 'own red'));
+  assert.equal(v.verdict, BASELINE_BROKEN);
+  assert.match(v.reason, /s\.spec\.ts \(1 failed\): own red\.$/);
+});
+
+test('a foreign failure does not skip the changed Playwright spec', (t) => {
+  const { plan } = vitestRun(t, { listed: BOTH, failing: ['legacy/src/a.test.ts > old > foreign red'] });
+  const logs = [];
+  const measured = measure({
+    plans: [plan, { ...spec, dir: plan.dir }], root: plan.dir, revert: () => {}, restore: () => {}, assertClean: () => {}, log: (line) => logs.push(line),
+  });
+  assert.deepEqual(measured.deferred, []);
+  assert.ok(logs.some((line) => line.includes('[browser 1/2]')));
 });
 
 test('#15985 end to end: real runs name the red test and do not start a browser build', (t) => {
@@ -113,7 +197,6 @@ test('#15985 end to end: real runs name the red test and do not start a browser 
   write('a.test.mjs', `${head}test('observes value', () => assert.equal(value, 42));\n`);
   write('b.test.mjs', `${head}test('fine', () => assert.ok(value >= 0));\ntest('red on the branch', () => assert.equal(value, 7));\n`);
   const plan = (file) => ({ key: file, file, files: [file], relFiles: [file], dir, runner: { family: 'node-test', bin: 'node', args: ['--test', file] } });
-  const spec = { key: 'playwright:s.spec.ts', file: 's.spec.ts', browser: true, adapter: 'playwright', dir, runner: { family: 'playwright', bin: 'playwright', args: ['test'] } };
   const logs = [];
   const measured = measure({
     plans: [plan('a.test.mjs'), plan('b.test.mjs'), spec], root: dir,

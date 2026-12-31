@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createIfcxImageDecoder, decodeIfcxAppearance, encodeIfcxImage } from './appearance-wire.js';
+import { createIfcxImageDecoder, decodeIfcxAppearance, encodeIfcxImage, IFCX_APPEARANCE, IFCX_IMAGE } from './appearance-wire.js';
+import { extractGeometry } from './geometry-extractor.js';
+import { ATTR, type ComposedNode } from './types.js';
 
 describe('bounded IFCX image transport (#4325)', () => {
   it('preserves rows, alpha and bytes across base64 chunk boundaries with shared decode ownership', () => {
@@ -44,6 +46,47 @@ describe('bounded IFCX image transport (#4325)', () => {
       { ...valid, uvs: [0, 0, 1, Infinity, 1, 1] }, { ...valid, uvs: [0, 0, 1, 1e40, 1, 1] },
       { ...valid, image: { ref: 1 } }]) {
       assert.throws(() => decodeIfcxAppearance(invalid, 3), /UV pair/);
+    }
+  });
+
+  it('keeps authored UVs aligned when sharp-crease normal splitting duplicates vertices', () => {
+    const image = encodeIfcxImage({ width: 1, height: 1, rgba: new Uint8Array([255, 128, 64, 255]), repeatS: true, repeatT: false });
+    const points = [
+      [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
+      [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
+    ];
+    const faceVertexIndices = [
+      0, 2, 1, 0, 3, 2,
+      4, 5, 6, 4, 6, 7,
+      0, 1, 5, 0, 5, 4,
+      2, 3, 7, 2, 7, 6,
+      0, 4, 7, 0, 7, 3,
+      1, 2, 6, 1, 6, 5,
+    ];
+    const sourceUvs = points.flatMap((_, i) => [i * 0.1, i * 0.05]);
+    const imageNode: ComposedNode = { path: 'img-1', attributes: new Map([[IFCX_IMAGE, image.value]]), children: new Map() };
+    const boxNode: ComposedNode = {
+      path: 'box-1',
+      attributes: new Map<string, unknown>([
+        [ATTR.CLASS, { code: 'IfcBuildingElementProxy', uri: '' }],
+        [ATTR.MESH, { points, faceVertexIndices }],
+        [IFCX_APPEARANCE, { image: { ref: 'img-1' }, repeatS: true, repeatT: false, uvs: sourceUvs }],
+      ]),
+      children: new Map(),
+    };
+    const composed = new Map<string, ComposedNode>([['img-1', imageNode], ['box-1', boxNode]]);
+    const pathToId = new Map<string, number>([['box-1', 1]]);
+    const meshes = extractGeometry(composed, pathToId);
+    assert.equal(meshes.length, 1);
+    const [mesh] = meshes;
+    assert.equal(mesh.positions.length, 24 * 3);
+    assert.ok(mesh.uvs);
+    assert.equal(mesh.uvs.length, 24 * 2);
+    for (let c = 0; c < faceVertexIndices.length; c++) {
+      const emitted = mesh.indices[c];
+      const src = faceVertexIndices[c];
+      assert.ok(Math.abs(mesh.uvs[emitted * 2] - sourceUvs[src * 2]) < 1e-5);
+      assert.ok(Math.abs(mesh.uvs[emitted * 2 + 1] - sourceUvs[src * 2 + 1]) < 1e-5);
     }
   });
 });

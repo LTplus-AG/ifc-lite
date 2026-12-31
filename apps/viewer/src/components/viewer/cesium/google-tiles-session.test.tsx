@@ -222,6 +222,60 @@ test('a flat spot in a 3D city stays on Google even after coarse ancestor tiles 
   assert.deepEqual([source(), notices()], ['google-photorealistic', []]);
 });
 
+test('coarse land tiles wait without a notice and switch once finer flat tiles load on zoom-in', async () => {
+  google(200);
+  open();
+  const place = Cartesian3.fromDegrees(7.4386, 46.9511, 400);
+  const unrequestedChild = {
+    boundingSphere: new BoundingSphere(place, 255.5),
+    children: [] as object[],
+    content: undefined as object | undefined,
+    contentReady: false,
+    contentUnloaded: true,
+    contentFailed: false,
+    contentExpired: false,
+  };
+  const coarseNode = {
+    boundingSphere: new BoundingSphere(place, 510.9),
+    children: [unrequestedChild],
+    content: { ready: true, trianglesLength: 104 },
+    contentReady: true,
+    contentUnloaded: false,
+    contentFailed: false,
+    contentExpired: false,
+  };
+  const root = { boundingSphere: new BoundingSphere(new Cartesian3(), 1.33e7), children: [coarseNode], content: { ready: true, trianglesLength: 0 } };
+  const tiles = await shown(tileset(root));
+  const googleViewer = stubViewers.at(-1)!;
+
+  act(() => {
+    tiles.tileLoad.raiseEvent(coarseNode);
+    tiles.allTilesLoaded.raiseEvent();
+  });
+  await new Promise((done) => setTimeout(done, 50));
+  assert.deepEqual([source(), notices()], ['google-photorealistic', []]);
+
+  const fineNode = {
+    boundingSphere: new BoundingSphere(place, 127.7),
+    children: [],
+    content: { ready: true, trianglesLength: 79 },
+    contentReady: true,
+    contentUnloaded: false,
+    contentFailed: false,
+    contentExpired: false,
+  };
+  coarseNode.children = [fineNode];
+  act(() => {
+    tiles.tileLoad.raiseEvent(fineNode);
+    tiles.allTilesLoaded.raiseEvent();
+  });
+  await openGlobeWith(/no 3D data/i);
+  assert.equal(googleBlocksImages(), false);
+  assert.notEqual(stubViewers.at(-1)!, googleViewer);
+  assert.doesNotThrow(() => stubViewers.at(-1)!.canvas.toDataURL());
+  assert.doesNotMatch(render(<LocationMap mapConversion={conversion} projectedCRS={crs} />).textContent ?? '', /hidden while Google Maps/i);
+});
+
 test('while Google is shown nothing else is loaded, its logo stands on the globe and other maps are hidden', async () => {
   google(200);
   const container = open();

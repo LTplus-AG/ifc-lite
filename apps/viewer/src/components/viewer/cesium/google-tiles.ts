@@ -74,7 +74,7 @@ const COARSE_TILE_METRES = 1000;
 const FINE_TILE_METRES = 200;
 /** Upper bound on bounding-sphere radius considered "local" for triangle detail (skips continent/ocean ancestors). */
 const MAX_LOCAL_TILE_METRES = 10_000;
-/** Nearby 3D tiles within this horizontal distance keep flat spots inside a 3D city (lakes, parks, runways) photorealistic. */
+/** Nearby 3D tiles whose bounding-sphere edge is within this horizontal distance of `place` (center distance <= radius + 3 km, up to 13 km for a 10 km tile) keep flat spots inside a 3D city photorealistic. */
 const LOCAL_NEIGHBORHOOD_METRES = 3_000;
 /** Real bare-earth tiles stay at <= 636 tris even on steep mountains; 3D city tiles/ancestors within 3 km reach >= 1,394 tris. */
 const MIN_3D_TRIANGLES = 1000;
@@ -88,7 +88,41 @@ type TileNode = {
     readonly ready?: boolean;
     readonly trianglesLength?: number;
   } | null;
+  readonly contentReady?: boolean;
+  readonly contentUnloaded?: boolean;
+  readonly contentFailed?: boolean;
+  readonly contentExpired?: boolean;
+  readonly hasEmptyContent?: boolean;
+  readonly hasTilesetContent?: boolean;
 };
+
+/**
+ * Only tiles that CesiumJS is actively requesting or processing right now, plus unready external
+ * tilesets, count as pending. Never-requested (`UNLOADED`), expired, permanently empty
+ * (`Empty3DTileContent`), and failed (`FAILED` / 404) tiles never block the fallback.
+ */
+function isPendingTile(tile: TileNode): boolean {
+  if (tile.content?.ready === false) return true;
+  if (tile.hasTilesetContent === true && tile.children.length === 0) return true;
+  if (
+    typeof tile.contentReady === 'boolean'
+    || typeof tile.contentUnloaded === 'boolean'
+    || typeof tile.contentFailed === 'boolean'
+    || typeof tile.contentExpired === 'boolean'
+  ) {
+    if (
+      tile.contentFailed === true
+      || tile.contentUnloaded === true
+      || tile.contentExpired === true
+      || tile.contentReady === true
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (tile.hasEmptyContent === true) return false;
+  return tile.content === null;
+}
 
 /** Compact snapshot of a loaded local tile whose mesh proved 3D detail exists near `center`. */
 export interface ObservedGoogleTile {
@@ -140,9 +174,11 @@ export function recordRichGoogleTile(
 
 /**
  * Returns `true` when finished Google tiles around `place` contain no local 3D mesh detail:
- * either only coarse ocean/globe tiles (`radius > 1 km`) cover `place`, or fully subdivided
- * local tiles (`radius <= 200 m`) carry triangle counts strictly below `MIN_3D_TRIANGLES` across
- * the 3 km neighborhood. Returns `false` while tiles are still loading or refining.
+ * either only coarse ocean/globe leaves (`radius > 1 km`, no children covering `place`) remain,
+ * or loaded local tiles fine enough for the triangle rule (`radius <= 200 m`) carry triangle counts
+ * strictly below `MIN_3D_TRIANGLES` across tiles whose bounding-sphere edge is within 3 km of `place`.
+ * Returns `false` while any covering tile is actively loading/processing, when an external tileset
+ * is unready, or when the view only has coarser land tiles awaiting closer camera distance.
  */
 export function lacksGoogleTiles(
   C: Cesium,
@@ -163,8 +199,9 @@ export function lacksGoogleTiles(
     }
   }
 
-  let finestTerminalLoaded = Infinity;
-  let hasUnloadedTerminal = false;
+  let finestLoadedOverPlace = Infinity;
+  let finestTerminalLoadedOverPlace = Infinity;
+  let hasPendingOverPlace = false;
   let sawTriangleCount = false;
   let foundRichMesh = false;
 
@@ -184,14 +221,17 @@ export function lacksGoogleTiles(
         return coversPlace;
       }
     }
+    if (coversPlace) {
+      if (isPendingTile(tile)) hasPendingOverPlace = true;
+      if (loaded) finestLoadedOverPlace = Math.min(finestLoadedOverPlace, radius);
+    }
     let childCoversPlace = false;
     for (const child of tile.children) {
       if (visit(child)) childCoversPlace = true;
       if (foundRichMesh) return coversPlace;
     }
-    if (coversPlace && !childCoversPlace) {
-      if (loaded) finestTerminalLoaded = Math.min(finestTerminalLoaded, radius);
-      else hasUnloadedTerminal = true;
+    if (coversPlace && !childCoversPlace && loaded) {
+      finestTerminalLoadedOverPlace = Math.min(finestTerminalLoadedOverPlace, radius);
     }
     return coversPlace;
   };
@@ -199,9 +239,9 @@ export function lacksGoogleTiles(
   visit(tileset.root as TileNode);
 
   if (foundRichMesh) return false;
-  if (finestTerminalLoaded === Infinity) return false;
-  if (hasUnloadedTerminal) return false;
-  if (finestTerminalLoaded <= FINE_TILE_METRES) return sawTriangleCount;
-  if (finestTerminalLoaded > COARSE_TILE_METRES) return true;
+  if (hasPendingOverPlace) return false;
+  if (finestLoadedOverPlace === Infinity) return false;
+  if (finestLoadedOverPlace <= FINE_TILE_METRES) return sawTriangleCount;
+  if (finestTerminalLoadedOverPlace > COARSE_TILE_METRES && finestTerminalLoadedOverPlace < Infinity) return true;
   return false;
 }

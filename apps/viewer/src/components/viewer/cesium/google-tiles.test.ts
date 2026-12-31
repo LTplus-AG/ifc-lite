@@ -203,7 +203,111 @@ test('recorded 3D cities and flat spots inside them stay photorealistic', () => 
   assert.equal(lacksGoogleTiles(C, { root: cpTree } as never, cpPlace), false, 'NY Central Park');
 });
 
-test('never switches while tiles are still loading or refining, and isolates distant cities', () => {
+test('switches across camera distances 100-800 m on flat land, waits when zoomed far out, and keeps 3D cities', () => {
+  const unloadedTile = (center: InstanceType<typeof C.Cartesian3>, radius: number) => ({
+    boundingSphere: new C.BoundingSphere(center, radius),
+    children: [],
+    content: undefined,
+    contentReady: false,
+    contentUnloaded: true,
+    contentFailed: false,
+    contentExpired: false,
+  });
+  const emptyLeaf = (center: InstanceType<typeof C.Cartesian3>, radius: number) => ({
+    boundingSphere: new C.BoundingSphere(center, radius),
+    children: [],
+    content: { ready: true, trianglesLength: 0 },
+    contentReady: true,
+    contentUnloaded: false,
+    contentFailed: false,
+    contentExpired: false,
+    hasEmptyContent: true,
+  });
+  const failedLeaf = (center: InstanceType<typeof C.Cartesian3>, radius: number) => ({
+    boundingSphere: new C.BoundingSphere(center, radius),
+    children: [],
+    content: undefined,
+    contentReady: false,
+    contentUnloaded: false,
+    contentFailed: true,
+    contentExpired: false,
+  });
+  const inFlightTile = (center: InstanceType<typeof C.Cartesian3>, radius: number) => ({
+    boundingSphere: new C.BoundingSphere(center, radius),
+    children: [],
+    content: undefined,
+    contentReady: false,
+    contentUnloaded: false,
+    contentFailed: false,
+    contentExpired: false,
+  });
+  const unreadyTileset = (center: InstanceType<typeof C.Cartesian3>, radius: number) => ({
+    boundingSphere: new C.BoundingSphere(center, radius),
+    children: [],
+    content: { ready: false, trianglesLength: 0 },
+    hasTilesetContent: true,
+  });
+
+  const ubPlace = C.Cartesian3.fromDegrees(106.9177, 47.9184, 1300);
+  const ubSurface = C.Cartesian3.fromDegrees(106.9177, 47.9184, 1270);
+  const ubLevels: ReadonlyArray<readonly [number, number]> = [
+    [8182.5, 204], [4091.0, 129], [2044.4, 91], [1022.1, 101], [510.9, 104], [255.5, 100], [127.7, 79], [63.9, 73], [31.9, 71],
+  ];
+  const ubAtDepth = (loadedCount: number, extras: readonly object[] = []) =>
+    WORLD_ROOT([chain(ubSurface, ubLevels.slice(0, loadedCount), extras)]);
+
+  // 100 m (d=25 loaded), 300 m (d=24 loaded + off-screen UNLOADED neighbour), 500 m (d=23 loaded), 800 m (d=22 loaded)
+  assert.equal(lacksGoogleTiles(C, { root: ubAtDepth(9) } as never, ubPlace), true, 'Ulaanbaatar at 100 m');
+  assert.equal(lacksGoogleTiles(C, {
+    root: ubAtDepth(8, [unloadedTile(offset(106.9177, 47.9184, 1270, 20, 0), 31.9)]),
+  } as never, ubPlace), true, 'Ulaanbaatar at 300 m with off-screen unloaded neighbour');
+  assert.equal(lacksGoogleTiles(C, {
+    root: ubAtDepth(8, [unloadedTile(ubSurface, 31.9)]),
+  } as never, ubPlace), true, 'Ulaanbaatar at 500 m with unrequested d=25 child');
+  assert.equal(lacksGoogleTiles(C, {
+    root: ubAtDepth(7, [unloadedTile(ubSurface, 63.9)]),
+  } as never, ubPlace), true, 'Ulaanbaatar at 800 m with unrequested d=23+ children');
+
+  // Empty, 404/failed, and unrequested leaves must NOT permanently block fallback
+  assert.equal(lacksGoogleTiles(C, {
+    root: ubAtDepth(8, [emptyLeaf(ubSurface, 31.9)]),
+  } as never, ubPlace), true, 'permanently empty leaf under loaded fine terrain');
+  assert.equal(lacksGoogleTiles(C, {
+    root: ubAtDepth(8, [failedLeaf(ubSurface, 31.9)]),
+  } as never, ubPlace), true, '404 failed leaf under loaded fine terrain');
+
+  // Far-away view with only coarse tiles (d=20, r=510.9 m) waits without switching
+  assert.equal(lacksGoogleTiles(C, {
+    root: ubAtDepth(5, [unloadedTile(ubSurface, 255.5)]),
+  } as never, ubPlace), false, 'far-away coarse Ulaanbaatar tiles wait for closer zoom');
+  assert.equal(lacksGoogleTiles(C, {
+    root: WORLD_ROOT([chain(ubSurface, [[510.9, 200]], [unloadedTile(ubSurface, 255.5)])]),
+  } as never, ubPlace), false, 'coarse low-tri tile over unrequested city waits');
+
+  // Actively LOADING/PROCESSING tiles and unready external tilesets DO block fallback
+  assert.equal(lacksGoogleTiles(C, {
+    root: ubAtDepth(7, [inFlightTile(ubSurface, 63.9)]),
+  } as never, ubPlace), false, 'in-flight child blocks fallback');
+  assert.equal(lacksGoogleTiles(C, {
+    root: ubAtDepth(8, [unreadyTileset(ubSurface, 31.9)]),
+  } as never, ubPlace), false, 'unready external tileset blocks fallback');
+
+  // Zurich (HB + LakeMid) and NY (Empire + CentralPark) stay photorealistic across 100/300/500/800/3000 m
+  const cityChecks: ReadonlyArray<[string, InstanceType<typeof C.Cartesian3>, ReadonlyArray<readonly [number, number]>]> = [
+    ['Zurich-HB', C.Cartesian3.fromDegrees(8.538, 47.378, 455), [[8234.0, 838], [4122.4, 857], [2067.5, 3075], [1031.0, 3888], [517.0, 3018], [258.1, 7358], [129.5, 8058], [64.4, 3120], [32.3, 2288]]],
+    ['Zurich-LakeMid', C.Cartesian3.fromDegrees(8.55, 47.35, 453), [[8246.0, 1394], [4125.2, 378], [2059.9, 296], [1030.0, 430], [514.4, 56], [257.2, 58], [128.6, 67], [64.3, 58], [32.2, 62]]],
+    ['NY-Empire', C.Cartesian3.fromDegrees(-73.9857, 40.7484, 14), [[6144.4, 17013], [3087.8, 29802], [1566.1, 20143], [830.9, 15383], [405.4, 460], [232.9, 1432], [111.9, 2162], [52.4, 1148], [30.1, 3755]]],
+    ['NY-CentralPark', C.Cartesian3.fromDegrees(-73.965, 40.785, 3), [[6168.0, 7162], [3131.1, 5079], [1536.4, 9051], [772.2, 3126], [385.6, 1289], [192.3, 464], [96.3, 601], [47.9, 40], [23.9, 58]]],
+  ];
+  for (const [label, place, levels] of cityChecks) {
+    for (const [distLabel, depthCount] of [['3000 m', 5], ['800 m', 7], ['500 m', 8], ['300 m', 8], ['100 m', 9]] as const) {
+      const root = WORLD_ROOT([chain(place, levels.slice(0, depthCount))]);
+      assert.equal(lacksGoogleTiles(C, { root } as never, place), false, `${label} at ${distLabel}`);
+    }
+  }
+});
+
+test('never switches without loaded mesh or during in-flight loading, and isolates distant cities', () => {
   const ubPlace = C.Cartesian3.fromDegrees(106.9177, 47.9184, 1300);
   const zrhPlace = C.Cartesian3.fromDegrees(8.538, 47.378, 455);
   const unloadedLeaf = (radius: number, content: object | null) =>
@@ -211,7 +315,7 @@ test('never switches while tiles are still loading or refining, and isolates dis
 
   assert.equal(lacksGoogleTiles(C, { root: WORLD_ROOT([]) } as never, ubPlace), false, 'empty root');
   assert.equal(lacksGoogleTiles(C, { root: unloadedLeaf(8182, null) } as never, ubPlace), false, 'unloaded content');
-  assert.equal(lacksGoogleTiles(C, { root: unloadedLeaf(8182, { ready: true, trianglesLength: 0 }) } as never, ubPlace), false, 'Empty3DTileContent');
+  assert.equal(lacksGoogleTiles(C, { root: unloadedLeaf(8182, { ready: true, trianglesLength: 0 }) } as never, ubPlace), false, 'no loaded mesh under empty leaf');
   assert.equal(lacksGoogleTiles(C, { root: unloadedLeaf(8182, { ready: false, trianglesLength: 0 }) } as never, ubPlace), false, 'Tileset3DTileContent not ready');
   assert.equal(lacksGoogleTiles(C, {
     root: WORLD_ROOT([
@@ -221,7 +325,7 @@ test('never switches while tiles are still loading or refining, and isolates dis
         children: [{ boundingSphere: new C.BoundingSphere(ubPlace, 4091), children: [], content: null }],
       },
     ]),
-  } as never, ubPlace), false, 'coarse tile with unloaded child');
+  } as never, ubPlace), false, 'coarse tile with pending child');
   assert.equal(lacksGoogleTiles(C, {
     root: WORLD_ROOT([
       {
@@ -230,7 +334,7 @@ test('never switches while tiles are still loading or refining, and isolates dis
         children: [{ boundingSphere: new C.BoundingSphere(ubPlace, 64), children: [], content: null }],
       },
     ]),
-  } as never, ubPlace), false, 'fine tile with unloaded child');
+  } as never, ubPlace), false, 'fine tile with pending child');
   assert.equal(lacksGoogleTiles(C, {
     root: WORLD_ROOT([
       {

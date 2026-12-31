@@ -101,7 +101,7 @@ The health answer must have `"ephemeralKey": false`, the commit from step 1 as `
 ## 4. Deploy the site
 
 1. In Vercel, import `LTplus-AG/ifc-lite` as a new project named `ifc-lite-certify`. Set Root Directory to `apps/certify-web`, and keep access to files outside it on.
-2. Keep Production Branch set to `main`. [vercel.json](../certify-web/vercel.json) enables automatic production deployments on every merge to `main` and turns off preview branches.
+2. Keep Production Branch set to `main`. [vercel.json](../certify-web/vercel.json) turns off deployments from Git for every branch, `main` too. A merge does not change the site.
 3. Add both domains, and create the DNS records that Vercel shows. Neither domain may redirect to the other, because each one publishes the keys itself.
 
    ```bash
@@ -109,7 +109,34 @@ The health answer must have `"ephemeralKey": false`, the commit from step 1 as `
    vercel domains add certify.ifclite.com ifc-lite-certify
    ```
 
-4. Every merge to `main` touching `apps/certify-web` (or its workspace dependencies) triggers a Vercel production deploy automatically.
+4. Publish by hand, from the top folder of a clean checkout of a commit on `main`. This builds the site and uploads it. The two addresses do not change yet:
+
+   ```bash
+   (
+     set -euo pipefail
+     git fetch origin main
+     test -z "$(git status --porcelain)"          # stops if there are uncommitted changes
+     git merge-base --is-ancestor HEAD origin/main  # stops if the commit is not on main
+     git rev-parse HEAD                           # the commit you are about to publish
+     vercel inspect certify.ifclite.dev --scope ltplus  # note the ID: the way back
+     vercel link --yes --project ifc-lite-certify --scope ltplus
+     vercel pull --yes --environment=production --scope ltplus
+     vercel build --prod
+     vercel deploy --prebuilt --prod --skip-domain --scope ltplus
+   )
+   ```
+
+   The last command prints an address of its own. Only people with a Vercel login in the team can open it. Look at every page there and check one of the samples. Then move both addresses to it:
+
+   ```bash
+   vercel promote <address or ID> --scope ltplus
+   ```
+
+   To go back, use the ID from `vercel inspect`:
+
+   ```bash
+   vercel rollback <ID> --scope ltplus
+   ```
 
 `vercel.json` forwards only `/.well-known/ifc-certify-keys.json` to `certify-api.ifclite.dev`. It does not forward `/api/*`: the browser uploads straight to the service, whose address is in [.env.production](../certify-web/.env.production). The service must therefore allow both sites as origins, which both files in `deploy/` do. Check both:
 

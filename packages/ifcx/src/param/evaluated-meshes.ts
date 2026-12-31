@@ -166,11 +166,14 @@ export function applyEvaluatedMeshes(
     previous: ComposedNode | undefined,
     materialPath: string | undefined,
   ): void {
+    const prevMaterial = previous?.inherits?.material;
+    // When the material reference is unchanged, `previous.attributes` already holds
+    // the exact composed appearance (including inherited template masks and own overrides).
+    if (previous && prevMaterial === materialPath) return;
     const candidate = materialPath ? materialNodes.get(materialPath) : undefined;
     const materialNode = candidate?.attributes.has(ATTR.MATERIAL) ? candidate : undefined;
     const prevOwn = previous ? ownKeys(previous) : undefined;
     const prevNulls = previous ? ownNullMasks(previous) : undefined;
-    const prevMaterial = previous?.inherits?.material;
     const materialChanged = typeof prevMaterial === 'string' && prevMaterial !== materialPath;
     for (const key of APPEARANCE) {
       if (prevNulls?.has(key)) {

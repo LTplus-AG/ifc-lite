@@ -413,3 +413,42 @@ it('clears stale translucent material when live preview switches to an unstyled 
   assert.ok(legacyBody);
   assert.deepEqual(legacyBody.color, [1, 0, 0, 0.3]);
 });
+
+it('preserves composed appearance including inherited template null masks when material ref is unchanged', async () => {
+  const { scene, id } = await open(nodes => {
+    nodes.set('mat-tint', {
+      path: 'mat-tint',
+      attributes: { [ATTR.MATERIAL]: { code: 'Tint' }, [ATTR.DIFFUSE_COLOR]: [0.2, 0.6, 0.9], [ATTR.OPACITY]: 0.7 },
+    });
+    nodes.set('mask-opacity', {
+      path: 'mask-opacity',
+      attributes: { [ATTR.OPACITY]: null },
+    });
+    const first = nodes.get('first')!;
+    const bodyPath = first.children!.Body;
+    assert.equal(typeof bodyPath, 'string');
+    const bodyNode = nodes.get(bodyPath as string)!;
+    const meshAttrs = { [ATTR.MESH]: bodyNode.attributes![ATTR.MESH] };
+    const inherits = { material: 'mat-tint', zMask: 'mask-opacity' };
+    const out = digest(jcsCanonicalString({ attributes: meshAttrs, inherits }));
+    const path = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', `baked/${out}`);
+    nodes.set(path, { path, inherits, attributes: { ...meshAttrs, 'ifcxparam::baked': { outputDigest: out } } });
+    first.children = { ...first.children, Body: path };
+    first.attributes = {
+      ...first.attributes,
+      'ifcxparam::derived': { ...(first.attributes!['ifcxparam::derived'] as Record<string, unknown>), outputDigest: { Body: out } },
+    };
+  });
+  const asked = recorder({
+    status: 'ok',
+    sourceHash: digest('unchanged-tint'),
+    records: { representations: { Body: [{ material: { ref: 'mat-tint' } }] } },
+    meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+  });
+  const result = await scene.evaluate(id('first'), { width: 2 }, asked.evaluator);
+  assert.equal(result.status, 'ok');
+  const bodyMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
+  assert.ok(bodyMesh);
+  // Inherited opacity mask keeps alpha at 1 instead of restoring mat-tint's 0.7 opacity.
+  assert.deepEqual(bodyMesh.color, [0.2, 0.6, 0.9, 1]);
+});

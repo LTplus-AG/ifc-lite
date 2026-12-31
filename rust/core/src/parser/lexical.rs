@@ -32,7 +32,7 @@
 /// which one it's in, from having checked `bytes[i..i + 2] == b"/*"` itself
 /// before calling (as every call site in this repo does), so the single
 /// `Option` return doesn't lose information.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub fn skip_step_comment(bytes: &[u8], i: usize) -> Option<usize> {
     if bytes.get(i) != Some(&b'/') || bytes.get(i + 1) != Some(&b'*') {
         return None;

@@ -148,8 +148,7 @@ impl ClippingProcessor {
     /// magnitude is tracked per axis rather than maxed over all three, and why
     /// `near_band_from_extent` is deliberately not reused.
     pub fn clip_mesh(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
-        self.clip_mesh_with_eps(mesh, plane)
-            .map(|(clipped, _)| clipped)
+        Ok(self.clip_mesh_at(mesh, plane, self.clip_eps(mesh, plane)))
     }
 
     /// The epsilon [`Self::clip_mesh`] classifies `mesh` against `plane` with.
@@ -157,12 +156,11 @@ impl ClippingProcessor {
         plane_eps::PlaneEps::new(mesh, self.epsilon).for_normal(&plane.normal)
     }
 
-    /// [`Self::clip_mesh`], also returning the epsilon it classified with: a
-    /// kept vertex lies up to that far behind `plane`, so whoever looks for the
-    /// section on the result has to look that far too.
-    pub(crate) fn clip_mesh_with_eps(&self, mesh: &Mesh, plane: &Plane) -> Result<(Mesh, f64)> {
-        let eps = self.clip_eps(mesh, plane);
-        Ok((self.clip_triangles(mesh, &mesh.indices, plane, eps), eps))
+    /// [`Self::clip_mesh`] with an epsilon already taken, such as that of the
+    /// whole host for one part of it. A kept vertex lies up to that far behind
+    /// `plane`, so whoever looks for the section has to look that far too.
+    pub(crate) fn clip_mesh_at(&self, mesh: &Mesh, plane: &Plane, eps: f64) -> Mesh {
+        self.clip_triangles(mesh, &mesh.indices, plane, eps)
     }
 
     /// The part in front of `plane` of the triangles of `mesh` named by `indices`.
@@ -170,6 +168,11 @@ impl ClippingProcessor {
     fn clip_triangles(&self, mesh: &Mesh, indices: &[u32], plane: &Plane, eps: f64) -> Mesh {
         record_csg_op(3, mesh.triangle_count(), 0);
         let mut result = Mesh::new();
+        // Spares small clips the first growth steps, for a few kilobytes at most.
+        let corners = indices.len().min(192);
+        result.indices.reserve(corners);
+        result.positions.reserve(3 * corners);
+        result.normals.reserve(3 * corners);
 
         // Process each triangle
         let vert_count = mesh.positions.len() / 3;
@@ -238,16 +241,13 @@ impl Default for ClippingProcessor {
 fn add_triangle_to_mesh(mesh: &mut Mesh, triangle: &Triangle) {
     let base_idx = mesh.vertex_count() as u32;
 
-    // Calculate normal
-    let normal = triangle.normal();
-
-    // Add vertices
-    mesh.add_vertex(triangle.v0, normal);
-    mesh.add_vertex(triangle.v1, normal);
-    mesh.add_vertex(triangle.v2, normal);
-
-    // Add triangle
-    mesh.add_triangle(base_idx, base_idx + 1, base_idx + 2);
+    // One append per buffer: this runs for every triangle a clip keeps.
+    let (a, b, c, n) = (triangle.v0, triangle.v1, triangle.v2, triangle.normal());
+    let corners = [a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z];
+    let normals = [n.x, n.y, n.z, n.x, n.y, n.z, n.x, n.y, n.z];
+    mesh.positions.extend_from_slice(&corners.map(|v| v as f32));
+    mesh.normals.extend_from_slice(&normals.map(|v| v as f32));
+    mesh.indices.extend_from_slice(&[base_idx, base_idx + 1, base_idx + 2]);
 }
 
 #[cfg(test)]

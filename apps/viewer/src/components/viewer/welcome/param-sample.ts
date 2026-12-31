@@ -8,10 +8,10 @@ import { subscribeLoadIntent } from '@/lib/load-intent';
 import { getViewerStoreApi } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 
-const SAMPLE = 'param-slice.ifcx';
-const HANDLE = 'example.org/hardware/lever-handle@1.0.0';
+const SAMPLE = 'param-showcase.ifcx';
+const DEFAULT_SELECTED = 'example.org/sanitary/basin-mixer@1.0.0';
 
-/** Leave a later open or selection alone. Only select the unique handle in the file we just handed to the loader. */
+/** Leave a later open or selection alone. Only select the unique mixer in the file we just handed to the loader. */
 export async function openParamSample(loadFile: (file: File) => Promise<void>, fetchController: AbortController): Promise<boolean> {
   const store = getViewerStoreApi();
   const unsubscribe = subscribeLoadIntent(() => fetchController.abort());
@@ -34,9 +34,9 @@ export async function openParamSample(loadFile: (file: File) => Promise<void>, f
   if (!model || model.sourceFile !== file) return false;
   const scene = (model.ifcDataStore as IfcxDataStore | null)?.parametric;
   if (!scene) return false;
-  const handles = [...scene.expressIds].filter(id => scene.occurrence(id)?.pin.definition === HANDLE);
-  if (handles.length !== 1) return false;
-  const [expressId] = handles;
+  const targets = [...scene.expressIds].filter(id => scene.occurrence(id)?.pin.definition === DEFAULT_SELECTED);
+  if (targets.length !== 1) return false;
+  const [expressId] = targets;
   const id = toGlobalIdFromModels(state.models, model.id, expressId);
   state.setSelectedEntityId(id);
   state.setSelectedEntityIds([id]);

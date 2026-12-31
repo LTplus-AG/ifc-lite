@@ -240,6 +240,7 @@ export const pack27Fr = {
   "properties.panel.emptyHintMultiModel": "Sélectionnez un modèle ou un élément pour afficher les détails",
   "properties.panel.emptyHintSingleModel": "Sélectionnez un élément pour afficher les détails",
   "properties.panel.layersMergedBadge": "Couches fusionnées",
+  "properties.panel.backToPreviousSelection": "Revenir à la sélection précédente",
   "properties.panel.layersMergedTooltip": "Les parties du mur multicouche ont été fusionnées dans le solide parent.",
   "properties.panel.associatedTypeFallback": "Type",
   "properties.panel.worldCoordinates": "Global",

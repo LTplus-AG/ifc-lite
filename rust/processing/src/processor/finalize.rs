@@ -172,7 +172,12 @@ pub(super) fn finish(
     );
 
     let mut unit_meta = diagnostics::unit_metadata(&facts.unit_scales, unit_scale);
-    super::unit_meta::fill_declared_units(&mut unit_meta, &mut decoder);
+    super::unit_meta::fill_declared_units(
+        &mut unit_meta,
+        &mut decoder,
+        &facts.georeferencing_candidates,
+        req.is_cancelled(),
+    );
     let bag = DisposeBag {
         decoder, item_dedup_cache, mapped_item_cache, brep_signature_cache,
         worker_point_caches, worker_decoder_caches, spent: _spent,

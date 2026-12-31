@@ -23,6 +23,9 @@
  * deliberate duplicates; prose cannot keep two copies in step, so they are
  * checked by execution instead.
  *
+ * WHEN the workflow posts, and as whom, is tested by running its steps, in
+ * claude-review-lane.test.mjs.
+ *
  * Both directions for every verdict. A poster that has only been seen to post
  * has not been seen to refuse.
  */
@@ -30,7 +33,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +53,7 @@ import {
   readCappedCount,
   marker,
 } from './post-review.mjs';
+import { readJsonArtifact, shippedJson } from './test-fixtures/shipped-inputs.mjs';
 
 /**
  * `readFindings` takes the PARSED document now, not a path: findings.json is
@@ -59,8 +63,7 @@ import {
  */
 const readFindingsFile = (path) => readFindings(readFindingsDoc(path), path);
 const GATE = join(HERE, '..', 'check-review-posted.mjs');
-const SHIPPED_CFG = join(HERE, '..', 'review-posted.config.json');
-const SHIPPED = JSON.parse(readFileSync(SHIPPED_CFG, 'utf8'));
+const SHIPPED = shippedJson('scripts/review-posted.config.json');
 
 const TMP = mkdtempSync(join(tmpdir(), 'post-review-'));
 const BIN = join(TMP, 'bin');
@@ -241,7 +244,7 @@ function runPoster({ state = {}, findings = [], findingsRaw, findingsPath, args 
   return {
     code: r.status,
     out: `${r.stdout}${r.stderr}`,
-    state: JSON.parse(readFileSync(statePath, 'utf8')),
+    state: readJsonArtifact(statePath),
     statePath,
   };
 }
@@ -271,7 +274,7 @@ function runNothingToReview({ state = {}, sha = SHA, args = [], author = REVIEWE
     [SCRIPT, '--pr', PR, '--repo', REPO, '--sha', sha, ...(ntr ? ['--nothing-to-review'] : []), '--author', author, ...args],
     { encoding: 'utf8', env: { ...process.env, PATH: `${BIN}:${process.env.PATH}`, FAKE_GH_STATE: statePath } },
   );
-  return { code: r.status, out: `${r.stdout}${r.stderr}`, state: JSON.parse(readFileSync(statePath, 'utf8')) };
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, state: readJsonArtifact(statePath) };
 }
 
 /**
@@ -289,7 +292,7 @@ function rerunPoster(statePath, findings, sha = SHA, raw) {
     [SCRIPT, '--pr', PR, '--repo', REPO, '--sha', sha, '--findings', fPath, '--author', REVIEWER],
     { encoding: 'utf8', env: { ...process.env, PATH: `${BIN}:${process.env.PATH}`, FAKE_GH_STATE: statePath } },
   );
-  return { code: r.status, out: `${r.stdout}${r.stderr}`, state: JSON.parse(readFileSync(statePath, 'utf8')) };
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, state: readJsonArtifact(statePath) };
 }
 
 /** Everything the PR ended up carrying, as one string. */
@@ -871,7 +874,7 @@ test('FAIL-CLOSED: broken invocations refuse and post nothing', () => {
     return {
       code: r.status,
       out: `${r.stdout}${r.stderr}`,
-      state: JSON.parse(readFileSync(statePath, 'utf8')),
+      state: readJsonArtifact(statePath),
     };
   };
 
@@ -1018,57 +1021,6 @@ test('`--nothing-to-review` and `--findings` together are refused', () => {
   );
   assert.notEqual(r.status, 0);
   assert.match(`${r.stdout}${r.stderr}`, /mutually exclusive/);
-});
-
-test('THE WIRING: the workflow actually takes this path when the input step skips', () => {
-  // Static, because nothing else can reach it: the lane needs a runner and a
-  // token. Without the step the bug returns silently, and the whole point of
-  // this change is that a red nobody can clear must not come back.
-  const wf = readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const step = wf.split('- name: Say so when there was nothing to review')[1];
-  assert.ok(step, 'the nothing-to-review step must exist in claude-review.yml');
-  const guard = step.split('run:')[0];
-  assert.match(guard, /steps\.input\.outputs\.skip == 'true'/, 'it must run ONLY on the skip path');
-  assert.match(step, /--nothing-to-review/);
-  // And the reviewing steps must NOT run on that path, or the model is invoked
-  // with nothing to read.
-  for (const other of ['Run the reviewer', 'Validate the findings', 'Post the review', 'Install the reviewer CLI']) {
-    const s2 = wf.split(`- name: ${other}`)[1];
-    assert.ok(s2, `${other} must exist`);
-    assert.match(s2.split('run:')[0], /skip != 'true'/, `${other} must be excluded on the skip path`);
-  }
-});
-
-test('THE MATCHED PAIR: every identity the lane posts as is one the GATE accepts', () => {
-  // THE PAIR HAS NO OTHER GATE, and this repository has been bitten by that shape
-  // before: two changes, each green alone, fatal together. The lane names the
-  // identity it posts as in `claude-review.yml` (`--author`); the gate names the
-  // identities whose marker counts in `review-posted.config.json`. Nothing else
-  // connects them, so changing ONE is a silent break -- every marker the lane
-  // writes becomes invisible, the gate reads NOT_POSTED on every head, and under
-  // `mode: enforcing` that is the whole repository red.
-  //
-  // Live instance at the time of writing: PR #3583 replaces `expectedAuthors`
-  // with a dedicated GitHub App that does not exist yet. Its own description says
-  // the gate then "correctly reports NOT_POSTED" -- true and harmless under
-  // advisory, and the entire repository under enforcing. This test is what turns
-  // that from a surprise into a red line in whichever PR lands second.
-  const wf = readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const authors = [...wf.matchAll(/--author\s+(\S+)/g)].map((m) => m[1]);
-  assert.ok(authors.length > 0, 'the lane must name the identity it posts as');
-
-  const cfg = JSON.parse(readFileSync(join(HERE, '..', 'review-posted.config.json'), 'utf8'));
-  const accepted = (cfg.expectedAuthors ?? []).map((a) => String(a).toLowerCase());
-  assert.ok(accepted.length > 0, 'the gate must name at least one accepted identity');
-
-  for (const a of authors) {
-    assert.ok(
-      accepted.includes(a.toLowerCase()),
-      `the lane posts as \`${a}\`, which the gate does not accept (${accepted.join(', ')}). ` +
-        'Every marker it writes would be invisible and the gate would read NOT_POSTED on every PR. ' +
-        'Change BOTH or neither.',
-    );
-  }
 });
 
 test('a nothing-to-review run REFUSES to overwrite a real verdict for the same head', () => {
@@ -1723,36 +1675,6 @@ test('#3775: the two marker-only flags are mutually exclusive', () => {
   const r = runNothingToReview({ args: ['--all-findings-dropped'] });
   assert.notEqual(r.code, 0);
   assert.match(r.out, /mutually exclusive/);
-});
-
-test('#3775 THE WIRING: the marker path is reachable, and the decision is a SCRIPT', () => {
-  // MINIMAL ON PURPOSE. What to do after the retry -- post, fail, or leave a
-  // `dropped` marker -- is decided by scripts/review/lib/retry-outcome.mjs and
-  // tested by EXECUTING it there, with all four inputs the step can produce. This
-  // asserts only the two things that script cannot assert about itself: that the
-  // workflow calls it, and that the step it feeds is wired to the flag it sets.
-  //
-  // Everything this test used to do -- string ordering, `revalidated=1`
-  // placement, which grep sits where -- was a source-text assertion: it passed
-  // when the step was reworded into something broken and failed when it was
-  // reformatted into something correct. Deleted rather than tightened.
-  const wf = readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const validate = wf.split('- name: Validate the findings')[1].split('- name:')[0];
-  assert.match(validate, /scripts\/review\/lib\/retry-outcome\.mjs/, 'the step must call the decision script');
-
-  // BOUNDED AT THE NEXT STEP, like the two slices around it. Running to the end
-  // of the file let ANY later step satisfy the `--all-findings-dropped` match,
-  // so removing the flag from THIS step would keep the test green. Raised by
-  // CodeRabbit on #3828.
-  const ntr = wf.split('- name: Say so when there was nothing to review')[1].split('\n      - name:')[0];
-  assert.match(ntr.split('run:')[0], /steps\.validate\.outputs\.uncovered == 'true'/);
-  assert.match(ntr, /--all-findings-dropped/, 'the marker must not claim the model never ran, nor cover the head');
-
-  // The steps that would act on a findings.json that does not exist must be off.
-  for (const other of ['Judge the findings', 'Post the review']) {
-    const s2 = wf.split(`- name: ${other}`)[1].split('run:')[0];
-    assert.match(s2, /steps\.validate\.outputs\.uncovered != 'true'/, `${other} must be excluded on the uncovered path`);
-  }
 });
 
 test('#3775: a `dropped` marker is NOT downgraded by a later nothing-to-review run', () => {

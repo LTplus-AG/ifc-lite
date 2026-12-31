@@ -62,14 +62,15 @@ pub(super) fn extract_and_dispose<C: Send>(
         material_layers,
         ..
     } = facts;
-    let georeferencing = if georeferencing_candidates.is_empty() {
-        None
-    } else {
-        crate::georeferencing::extract_georeferencing_from_candidates(
-            &mut entity_index.decoder(content),
-            &georeferencing_candidates,
-        )
-    };
+    let georeferencing =
+        if !super::super::model_needs::has_georeferencing_candidates(&georeferencing_candidates) {
+            None
+        } else {
+            crate::georeferencing::extract_georeferencing_from_candidates(
+                &mut entity_index.decoder(content),
+                &georeferencing_candidates,
+            )
+        };
     let facts_heavy = (prepass_spans, _prepass_rest, _rel_defines_spans, material_layers);
     // #3987: join ALL disposal before returning so no cleanup survives readiness.
     #[cfg(not(target_arch = "wasm32"))]

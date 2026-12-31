@@ -60,8 +60,16 @@ export function requeue(entry: OutboxEntry): OutboxEntry {
   return { ...rest, state: 'queued' };
 }
 
+/** The write that creates the viewpoint a comment refers to, when this record publishes it. Its receipt holds the server GUID. */
+export function linkedViewpoint(record: BcfPublication, entry: OutboxEntry): OutboxEntry | undefined {
+  const guid = entry.operation === 'createComment' ? entry.payload.viewpoint_guid : undefined;
+  return typeof guid === 'string' ? record.entries.find(item => item.operation === 'createViewpoint' && item.subject === guid) : undefined;
+}
+
 /** Entries that cannot be sent now because an entry they depend on is not done. */
 export function waitingOn(record: BcfPublication, entry: OutboxEntry): OutboxEntry | undefined {
+  const viewpoint = linkedViewpoint(record, entry);
+  if (viewpoint && viewpoint.state !== 'done') return viewpoint;
   if (!entry.dependsOn) return undefined;
   const dependency = record.entries.find(item => item.id === entry.dependsOn);
   return dependency && dependency.state === 'done' ? undefined : dependency ?? entry;

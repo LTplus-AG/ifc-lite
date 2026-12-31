@@ -18,22 +18,33 @@ pub(crate) fn strict_closed(tris:impl IntoIterator<Item=[[f64;3];3]>)->bool{clos
 /// one solid that touch along it.
 pub(crate) fn closed_touching_edges(tris:impl IntoIterator<Item=[[f64;3];3]>)->bool{closed_with_uses(tris,2)}
 
+/// By geometric edge, its forward and reverse uses.
+type EdgeUses=FxHashMap<([u64;3],[u64;3]),(usize,usize)>;
+
 fn closed_with_uses(tris:impl IntoIterator<Item=[[f64;3];3]>,max:usize)->bool{
-    let mut edges=FxHashMap::<([u64;3],[u64;3]),(usize,usize)>::default();
+    let mut edges=EdgeUses::default();
     let mut any=false;
     for tri in tris{
         any=true;
-        if tri.iter().flatten().any(|x|!x.is_finite())
-            || crate::kernel::retriangulate::projection_axis(&tri).is_none(){return false;}
-        let points=tri.map(|p|p.map(|v|if v==0.0{0}else{v.to_bits()}));
-        for i in 0..3{
-            let(a,b)=(points[i],points[(i+1)%3]);if a==b{return false;}
-            let(key,forward)=if a<b{((a,b),true)}else{((b,a),false)};
-            let counts=edges.entry(key).or_default();if forward{counts.0+=1;}else{counts.1+=1;}
-            if counts.0>max||counts.1>max{return false;}
-        }
+        if !count_edges(&mut edges,&tri,max){return false;}
     }
     any&&edges.values().all(|&(forward,reverse)|forward==reverse)
+}
+
+/// Count the edges of `tri`, or `false` where it rules out a closed surface.
+/// Not generic, so the engine holds the hash table code once, not per iterator.
+#[cfg_attr(target_arch="wasm32",inline(never))]
+fn count_edges(edges:&mut EdgeUses,tri:&[[f64;3];3],max:usize)->bool{
+    if tri.iter().flatten().any(|x|!x.is_finite())
+        || crate::kernel::retriangulate::projection_axis(tri).is_none(){return false;}
+    let points=tri.map(|p|p.map(|v|if v==0.0{0}else{v.to_bits()}));
+    for i in 0..3{
+        let(a,b)=(points[i],points[(i+1)%3]);if a==b{return false;}
+        let(key,forward)=if a<b{((a,b),true)}else{((b,a),false)};
+        let counts=edges.entry(key).or_default();if forward{counts.0+=1;}else{counts.1+=1;}
+        if counts.0>max||counts.1>max{return false;}
+    }
+    true
 }
 
 /// Actual indexed local f32 positions; placement/origin never enter the keys.

@@ -102,6 +102,7 @@ pub(crate) fn resolve_prepass_native<'c>(
     spans: &mut crate::prepass::PrepassSpans,
     decoder: &mut EntityDecoder<'c>,
     defer_attached_styles: bool,
+    stages: crate::prepass::PrepassStages,
     make_decoder: impl Fn() -> EntityDecoder<'c> + Sync,
 ) -> crate::prepass::ResolvedPrepass {
     let opts = crate::prepass::ResolveOptions {
@@ -125,13 +126,13 @@ pub(crate) fn resolve_prepass_native<'c>(
         let _ = make_decoder;
         (None, None)
     };
-    let resolved = crate::prepass::resolve_prepass_with_style_seeds(spans, decoder, opts, seeds);
+    let resolved =
+        crate::prepass::resolve_prepass_staged(spans, decoder, opts, seeds, stages);
     if let Some(styled) = saved_styled {
         spans.styled_items = styled;
     }
     resolved
 }
-
 
 /// IFC-authored metallic/roughness per styled geometry item (#5582), keyed
 /// exactly like the colour index [`resolve_styled_items_into`] builds: the

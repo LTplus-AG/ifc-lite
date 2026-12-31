@@ -20,13 +20,13 @@
 /// Serving a smaller payload is not worth silently drawing the wrong building.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
 pub enum ParquetLayout {
-    /// `-parquet-v22`: one block of vertices per mesh row, no rotation columns.
+    /// `-parquet-v24`: one block of vertices per mesh row, no rotation columns.
     /// `v10` = `v8`'s schema with the meshes corrected by #14116, #14195, #14198 and the geometry
-    /// fixes released with them; `v12` to `v22` = the same schema with later rounds of geometry fixes.
+    /// fixes released with them; `v12` to `v24` = the same schema with later rounds of geometry fixes.
     #[default]
     #[serde(rename = "flat")]
     Flat,
-    /// `-parquet-v23`: occurrences of one shape share a block of vertices,
+    /// `-parquet-v25`: occurrences of one shape share a block of vertices,
     /// placed by `world = origin + R * p` via the `rot0..rot8` columns. `v7` =
     /// `v6`'s schema plus a second, content-hash sharing stage
     /// (`ShapePlan::shared_shapes`, issue #5130): `v6` only ran the
@@ -34,7 +34,7 @@ pub enum ParquetLayout {
     /// not `IfcMappedItem`/`IfcRepresentationMap` occurrences (the common case
     /// on models with no instancing metadata at all) shared nothing and paid
     /// for nine all-identity `rot*` columns on every row for nothing. `v11` = `v9`'s schema with the
-    /// same corrected meshes as flat `v10`, and odd versions from `v13` through `v23` pair with the preceding flat version.
+    /// same corrected meshes as flat `v10`, and odd versions from `v13` through `v25` pair with the preceding flat version.
     #[serde(rename = "shared-shapes")]
     SharedShapes,
 }
@@ -53,8 +53,8 @@ impl ParquetLayout {
     /// The cache-key suffix naming this layout.
     pub(crate) fn cache_suffix(self) -> &'static str {
         match self {
-            Self::Flat => "parquet-v22",
-            Self::SharedShapes => "parquet-v23",
+            Self::Flat => "parquet-v24",
+            Self::SharedShapes => "parquet-v25",
         }
     }
 }

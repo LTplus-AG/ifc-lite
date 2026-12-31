@@ -162,7 +162,7 @@ const SOURCE_LITERAL = /^[^'"`\n]*\.(ts|tsx|mts|mjs|cjs|js|rs|css|scss)$/;
 /**
  * Text predicates. `test` and `exec` are here because this repo already writes
  * them that way — `/re/.test(source)` in export-ui-parity.test.tsx and
- * `new RegExp(…).exec(src)` in prepass-class-spans.test.ts, the latter a form
+ * `new RegExp(…).exec(src)`, once in prepass-class-spans.test.ts, the latter a form
  * the guard was blind to until #2434. Under the pairing rule they need no
  * receiver-name allowlist: the receiver of `/re/.test(x)` is a regex and never
  * tainted, so what decides the case is whether `x` came from a file.

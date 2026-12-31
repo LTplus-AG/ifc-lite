@@ -160,20 +160,38 @@ The customisation system itself does not make network calls. The default local-f
    | Place search | OpenStreetMap Nominatim (`nominatim.openstreetmap.org`). The 3D globe with Photorealistic tiles uses Google through Cesium ion instead. | When you search for a place. The text you type. |
    | Ground height | Mapterhorn (`tiles.mapterhorn.com`) | When the viewer suggests a ground height for a model or a picked place. The terrain tiles covering the point. |
    | Coordinate systems | epsg.io and `cdn.proj.org` | When a model needs a coordinate system or datum grid that the viewer does not carry. The EPSG code or the name of the grid file. |
-   | 3D World, base map and 3D globe | Cesium ion, with the imagery and Google 3D tiles it provides. OpenStreetMap (`tile.openstreetmap.org`) for **OSM Map**. Your own server for the two **Custom** choices. | When the 3D World or the globe is open. The tiles show the area you look at. |
+   | 3D World, base map and 3D globe | By default: Mapterhorn (`tiles.mapterhorn.com`), OpenFreeMap (`tiles.openfreemap.org`), Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`), and OpenStreetMap (`tile.openstreetmap.org`) for **OSM Map** and the place picker. Cesium ion (and Google 3D tiles through it) only when you keep your own token. Your own server for the two **Custom** choices. See the list below. | When the 3D World or the globe is open. The tiles show the area you look at. |
+   | **Photorealistic** in the 3D World, only if the site offers it | Google (`tile.googleapis.com`) | After you choose it on the page. The tiles show the area you look at. |
    | Surroundings in **Solar analysis** | Overpass (`overpass-api.de`) and terrain tiles on AWS (`s3.amazonaws.com`) | When you choose **Load surroundings** or **Refresh surroundings**. Overpass receives the site's coordinates and the radius. It is not asked when you supply a local OSM file. |
    | [Site context](site-context.md) and Surface runoff in Switzerland | Federal geodata services (`geo.admin.ch`) | When you use their load, drape or run controls. The site centre and radius, or the box the flood check reads. |
+   | Optional **Site plan** in Switzerland | OpenFreeMap (`tiles.openfreemap.org`) | When you select the plan and load. Tile addresses cover a box around a grid cell at least 100 m wide. The precise centre stays in the browser for this layer. |
    | Site context outside Switzerland | See the lists below | When you load it. A box around the site. |
+   | Satellite images in the 3D World, only if the site has set them up | Esri (`basemapstyles-api.arcgis.com`, `ibasemaps-api.arcgis.com`) | When the 3D World is on, close to a place without open sharp images. The images show the area you look at. |
 
    None of these requests carries a model file, a property value or a GlobalId. bSDD lookups go through the deployment's `/api/bsdd` proxy, and the same feature turns them off.
+
+   The **3D World** asks these services while it is on, for the area you look at:
+
+   - terrain, and satellite and aerial images: Mapterhorn (`tiles.mapterhorn.com`)
+   - streets, where there are no sharp images: OpenFreeMap (`tiles.openfreemap.org`)
+   - satellite images instead of the streets, only if the site has set them up: Esri (`basemapstyles-api.arcgis.com`, `ibasemaps-api.arcgis.com`). Esri also receives the address of the site, and handles the requests under its own [privacy statement](https://www.esri.com/en-us/privacy/overview)
+   - buildings around the model: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`), for a box around the grid cell the site lies in
+   - the base map **OSM Map**, and the globe for picking a place: OpenStreetMap (`tile.openstreetmap.org`)
+
+   If the site offers **Photorealistic** and you choose it, the 3D World asks Google (`tile.googleapis.com`) for its picture instead of these services, for the area you look at. Google also receives the address of the site, and handles the requests under its own [privacy policy](https://policies.google.com/privacy). Nothing is asked of Google before you choose it. The choice is not stored: a reloaded page starts without Google. Nothing measured on Google's surface is kept, and no viewport image is exported while it is shown. The ground height under the model still comes from Mapterhorn. The free monthly allowance counts for the site operator's whole Google billing account, so Google may stop at the operator's limit. When Google cannot be shown, the services above are asked again.
+
+   A search for a place sends your search text to Nominatim (`nominatim.openstreetmap.org`), or to Google through Cesium ion when **Photorealistic** tiles are selected and your saved token is active. A custom base map or tileset asks the address you entered. Cesium ion is asked for nothing, unless you [keep a token of your own](exporting.md#keep-a-token-for-the-3d-world) in this browser; then terrain, images and buildings come from your ion account, and photorealistic tiles from Google through it.
 
    Outside Switzerland, Site context loads its [worldwide surroundings](site-context.md#worldwide-surroundings) from the services the site and the chosen layers call for:
 
    - worldwide terrain, and the ground under worldwide buildings: Mapterhorn (`tiles.mapterhorn.com`), or Microsoft Planetary Computer (`planetarycomputer.microsoft.com`, `elevationeuwest.blob.core.windows.net`) when Mapterhorn cannot be read
+   - For New York City sites with NAVD88 heights, the browser asks USGS 3DEP (`elevation.nationalmap.gov`) for raster metadata and terrain. Both requests use the same rectangle derived from the site grid cell and radius, projected into UTM zone 18N and padded to pixel edges. The second includes the selected USGS raster IDs. Neither sends credentials or a referrer.
+   - 3D buildings inside New York City use NYC Open Data (`data.cityofnewyork.us`) first. The browser sends the same grid-aligned box without credentials or a referrer. The city boundary check runs locally.
    - worldwide buildings: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`)
    - Netherlands: 3DBAG (`archive.3dbag.nl`) and terrain via PDOK (`service.pdok.nl`)
    - France: IGN Géoplateforme (`data.geopf.fr`)
    - Berlin: the state's geodata service (`gdi.berlin.de`)
+   - Montréal: Ville de Montréal open data via Données Québec (`donnees.montreal.ca`, CC BY 4.0), currently degraded in the direct browser viewer until a same-origin download transport (`montreal-download-transport`) is configured for its 302-redirected 2020 LoD2 and 2015 MNT archives
    - Helsinki: City of Helsinki (`kartta.hel.fi`)
    - England: Environment Agency terrain, and its surface model to measure buildings that have no recorded height, on Source Cooperative (`data.source.coop`). Both are requested for the same area
    - Austria: terrain of the Bundesamt für Eich- und Vermessungswesen, and its height grid, one file for the whole country (`data.bev.gv.at`)
@@ -191,7 +209,7 @@ The customisation system itself does not make network calls. The default local-f
 
    These requests name the map tiles that cover the loaded terrain. Terrain loaded from the panel covers the box described above, so its images do not carry the building's exact position either. Terrain opened from a file can have any extent, and its images are requested for exactly that extent: a file cut closely around a building shows the service where the building is. The `privacy.third-party` feature turns the images off as well.
 
-   **Site plan** in the same panel, on by default, asks these services for streets, water, bridges, trees, vegetation and, in the Netherlands and Helsinki, building outlines. The panel names them under **Data** below the checkbox before you load:
+   **Site plan** is off by default in Switzerland, where it asks only OpenFreeMap for plan layers. Elsewhere it is on by default and asks these services for streets, railways, water, bridges, trees, vegetation and, in the Netherlands and Helsinki, building outlines. The panel names them under **Data** below the checkbox before you load:
 
    - every site: OpenFreeMap (`tiles.openfreemap.org`), which serves OpenStreetMap data, for whatever the services below leave out
    - Netherlands: Kadaster BAG and BGT via PDOK (`api.pdok.nl`)
@@ -200,7 +218,7 @@ The customisation system itself does not make network calls. The default local-f
    - Helsinki: City of Helsinki (`kartta.hel.fi`)
    - Vienna: Stadt Wien (`data.wien.gv.at`)
 
-   Sites within a few kilometres of the Dutch or French border may also ask the neighbour's service. The boxes follow the same rule: they depend only on the grid cell the site lies in, and a service that is asked for more than one layer always gets boxes around the same cell.
+   Outside Switzerland, sites within a few kilometres of the Dutch or French border may also ask the neighbour's service. The boxes follow the same rule: they depend only on the grid cell the site lies in, and a service that is asked for more than one layer always gets boxes around the same cell.
 
 6. **Other services you use yourself.**
 

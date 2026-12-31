@@ -86,6 +86,18 @@ function makeTree(t, { npmVersion = '6.1.0', stale = '6.0.1', offsetFile, packag
   return root;
 }
 
+const readTree = (root, ...rel) => readFileSync(join(root, ...rel), 'utf8');
+
+/** Every manifest and lockfile of the tree, by path. */
+function rustFiles(root) {
+  const paths = ['Cargo.toml', 'Cargo.lock', 'rust/python/Cargo.lock', ...MEMBERS.map((m) => `rust/${m}/Cargo.toml`)];
+  return Object.fromEntries(paths.map((path) => [path, readTree(root, path)]));
+}
+
+/** `files` with the previous release replaced by `to`, and nothing else touched. */
+const bumped = (files, to) =>
+  Object.fromEntries(Object.entries(files).map(([path, text]) => [path, text.replaceAll('"6.0.1"', `"${to}"`)]));
+
 const OFFSET_1 = JSON.stringify({
   majorOffset: 1,
   reason: 'ifc-lite-geometry SubMeshCollection and ifc-lite-processing MeshData broke their public API in #3210 under an npm minor.',
@@ -95,38 +107,24 @@ const OFFSET_1 = JSON.stringify({
 
 test('offset 0: the Rust manifests take the npm version, exactly as before', (t) => {
   const root = makeTree(t, { offsetFile: JSON.stringify({ majorOffset: 0 }) });
+  const before = rustFiles(root);
   const { code } = run(SYNC, root);
   assert.equal(code, 0);
-  assert.match(readFileSync(join(root, 'Cargo.toml'), 'utf8'), /\[workspace\.package\]\nversion = "6\.1\.0"/);
+  assert.deepEqual(rustFiles(root), bumped(before, '6.1.0'));
   assert.equal(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version, '6.1.0');
 });
 
 test('offset 1 (the #3210 case): npm stays on its minor, the crates go to 7.1.0', (t) => {
   const root = makeTree(t, { offsetFile: OFFSET_1 });
+  const before = rustFiles(root);
   const { code, out } = run(SYNC, root);
   assert.equal(code, 0, out);
 
-  const cargoToml = readFileSync(join(root, 'Cargo.toml'), 'utf8');
-  assert.match(cargoToml, /\[workspace\.package\]\nversion = "7\.1\.0"/);
-  assert.equal(cargoToml.includes('6.1.0'), false, 'no npm version may survive in the Rust manifest');
-  assert.equal((cargoToml.match(/7\.1\.0/g) ?? []).length, 1 + internalNames.length, 'workspace version and every internal literal');
-
-  for (const member of MEMBERS) {
-    assert.match(readFileSync(join(root, 'rust', member, 'Cargo.toml'), 'utf8'), /version = "7\.1\.0"/, member);
-  }
-
-  const lock = readFileSync(join(root, 'Cargo.lock'), 'utf8');
-  assert.equal((lock.match(/version = "7\.1\.0"/g) ?? []).length, MEMBERS.length);
-  assert.match(lock, /name = "serde"\nversion = "1\.0\.0"/, 'a registry crate must not be rewritten');
-
-  const pythonLock = readFileSync(join(root, 'rust', 'python', 'Cargo.lock'), 'utf8');
-  assert.equal((pythonLock.match(/version = "7\.1\.0"/g) ?? []).length, MEMBERS.length);
-  assert.match(pythonLock, /name = "ifc-lite-python"\nversion = "4\.5\.0"/, 'the Python crate keeps its independent version');
-  assert.match(
-    pythonLock,
-    /name = "ifc-lite-core"\nversion = "1\.0\.0"\nsource =/,
-    'a registry package sharing a workspace crate name must not be rewritten',
-  );
+  // Whole files, so this holds every literal that must move (the workspace
+  // version, each internal dependency, each lockfile entry) and everything that
+  // must not: the `serde` registry crate, the Python crate's own 4.5.0, and the
+  // registry package that shares a workspace crate's name at 1.0.0.
+  assert.deepEqual(rustFiles(root), bumped(before, '7.1.0'));
 
   // The npm side is untouched by the offset — this is the whole point.
   assert.equal(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version, '6.1.0');
@@ -153,11 +151,10 @@ test('the writer rewrites a reordered literal too, and both halves see the same 
     `[package]\nname = "ifc-lite-clash"\nversion.workspace = true\n\n[dependencies]\nifc-lite-core = { path = "../core", version = "6.0.1" }\n`
   );
 
-  assert.equal(run(SYNC, root).code, 0);
+  const before = rustFiles(root);
 
-  const clash = readFileSync(join(root, 'rust', 'clash', 'Cargo.toml'), 'utf8');
-  assert.match(clash, /ifc-lite-core = \{ path = "\.\.\/core", version = "7\.1\.0" \}/, 'rewritten in place, key order preserved');
-  assert.equal(clash.includes('6.0.1'), false, 'the stale literal must not survive');
+  assert.equal(run(SYNC, root).code, 0);
+  assert.deepEqual(rustFiles(root), bumped(before, '7.1.0'), 'rewritten in place, key order preserved');
 
   const after = run(GATE, root);
   assert.equal(after.code, 0, after.out);
@@ -174,16 +171,12 @@ test('an array value before the version key does not hide it from the writer', (
     offsetFile: OFFSET_1,
     packageBody: 'authors = ["IFC-Lite Contributors"]\nkeywords = ["ifc", "bim"]\nversion = "6.0.1"\nedition = "2021"',
   });
+  const before = rustFiles(root);
 
   const { code, out } = run(SYNC, root);
   assert.equal(code, 0, out);
 
-  const cargoToml = readFileSync(join(root, 'Cargo.toml'), 'utf8');
-  assert.match(cargoToml, /^version = "7\.1\.0"$/m, 'the version key itself is rewritten');
-  assert.match(cargoToml, /^authors = \["IFC-Lite Contributors"\]$/m, 'the array value is left alone');
-  assert.match(cargoToml, /^keywords = \["ifc", "bim"\]$/m);
-  assert.match(cargoToml, /^edition = "2021"$/m);
-  assert.equal(cargoToml.includes('"6.0.1"'), false, 'no stale literal may survive');
+  assert.deepEqual(rustFiles(root), bumped(before, '7.1.0'), 'only the version moves; the other keys are left alone');
 
   const after = run(GATE, root);
   assert.equal(after.code, 0, after.out);
@@ -216,12 +209,13 @@ test('a missing offset file stops the release rather than assuming 0', (t) => {
 test('a workspace scan below the floor stops the release rather than syncing to a lower version', (t) => {
   const root = makeTree(t, { offsetFile: JSON.stringify({ majorOffset: 0 }) });
   rmSync(join(root, 'packages'), { recursive: true });
+  const before = rustFiles(root);
   const { code, out } = run(SYNC, root);
   assert.equal(code, 1);
   assert.match(out, /package\.json file\(s\)/);
   // The manifests must be left where they were, not rewritten to the root
   // package's version off a scan that found nothing.
-  assert.match(readFileSync(join(root, 'Cargo.toml'), 'utf8'), /version = "6\.0\.1"/);
+  assert.deepEqual(rustFiles(root), before);
 });
 
 test('#13017 the checker flags every stale workspace dependency and sync repairs them all', t => {
@@ -231,10 +225,9 @@ test('#13017 the checker flags every stale workspace dependency and sync repairs
   writeFileSync(path, stale);
   const before = run(GATE, root);
   assert.equal(before.code, 1, before.out);
-  assert.ok(internalNames.includes('ifc-lite-ifcx-kernel'));
-  for (const name of internalNames) {
-    assert.ok(before.out.includes(`Cargo.toml pins ${name} at 33.0.0`), name);
-  }
+  const flagged = [...before.out.matchAll(/(?<!\/)Cargo\.toml pins (ifc-lite-[\w-]+) at 33\.0\.0/g)].map(([, name]) => name);
+  assert.deepEqual(flagged.toSorted(), internalNames.toSorted());
+  assert.equal(flagged.filter((name) => name === 'ifc-lite-ifcx-kernel').length, 1);
   const sync = run(SYNC, root);
   assert.equal(sync.code, 0, sync.out);
   assert.equal(readFileSync(path, 'utf8'), stale.replaceAll('33.0.0', '34.0.0'));

@@ -206,8 +206,39 @@ if [ "$FILTER" = "@ifc-lite/viewer..." ] && [ -f "$RETAINED_LOCK" ]; then
   fi
 fi
 
+# ── Google Maps attribution logo (#14678) ───────────────────────────────────
+# Google's outlined logo is a trademark and is gitignored (not carried in this
+# repository). When a Vercel viewer build is configured with VITE_GOOGLE_MAPS_KEY,
+# download Google's official attribution assets archive, verify its SHA-256, and
+# extract ONLY GoogleMaps_Logo_WithDarkOutline.svg unchanged into
+# apps/viewer/public/assets/google-maps-logo-outlined.svg via temp file + atomic
+# rename. On download or checksum failure, warn and continue with text fallback.
+GOOGLE_MAPS_LOGO_DEST="apps/viewer/public/assets/google-maps-logo-outlined.svg"
+GOOGLE_MAPS_LOGO_FETCHED=0
+if [ "$FILTER" = "@ifc-lite/viewer..." ] && [ -n "${VITE_GOOGLE_MAPS_KEY:-}" ] && [ -n "${VITE_GOOGLE_MAPS_KEY//[[:space:]]/}" ]; then
+  # shellcheck source=lib/vercel-google-maps-logo.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/lib/vercel-google-maps-logo.sh"
+  if fetch_vercel_google_maps_logo "$GOOGLE_MAPS_LOGO_DEST"; then
+    GOOGLE_MAPS_LOGO_FETCHED=1
+    echo "🗺️  Google Maps attribution logo verified and staged at $GOOGLE_MAPS_LOGO_DEST"
+  fi
+fi
+
 npx turbo build --filter="$FILTER"
 build_status=$?
+
+# If Turbo restored a cached viewer dist without the gitignored logo file, copy
+# the freshly verified logo into dist atomically so the deployment serves it.
+if [ $build_status -eq 0 ] && [ "$GOOGLE_MAPS_LOGO_FETCHED" = "1" ] && [ -d "apps/viewer/dist" ] && [ ! -f "apps/viewer/dist/assets/google-maps-logo-outlined.svg" ]; then
+  mkdir -p "apps/viewer/dist/assets"
+  tmp_dist_logo="apps/viewer/dist/assets/.google-maps-logo-outlined.svg.tmp-$$"
+  if cp "$GOOGLE_MAPS_LOGO_DEST" "$tmp_dist_logo" && mv -f "$tmp_dist_logo" "apps/viewer/dist/assets/google-maps-logo-outlined.svg"; then
+    echo "🗺️  Google Maps attribution logo copied into apps/viewer/dist/assets/"
+  else
+    rm -f "$tmp_dist_logo"
+    echo "⚠️  Failed to stage Google Maps attribution logo into apps/viewer/dist/assets/ — continuing with text fallback"
+  fi
+fi
 
 # Verify required @ifc-lite/wasm runtime artifacts (core, extras, and every
 # declared pkg-* payload such as solar) alongside BOTH tiles3d context runtime

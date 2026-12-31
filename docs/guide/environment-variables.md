@@ -12,19 +12,60 @@ This page lists the environment variables that IFClite code reads and that no fe
 | `VITE_LLM_FREE_MODELS` | none | Comma-separated model ids offered as free models through the proxy. Without it no free model is configured, and users add their own API key in Settings. |
 | `VITE_LLM_IMAGE_MODELS` | none | Comma-separated free-model ids that accept images. Without it, free models accept no images. |
 | `VITE_LLM_FILE_ATTACHMENT_MODELS` | none | Comma-separated free-model ids that accept file attachments. Without it, every free model accepts them. |
+| `VITE_GOOGLE_MAPS_KEY` | none | Google Maps key with the Map Tiles API. With it, users of the 3D World can also choose Google's [photorealistic tiles](./site-context.md#photorealistic-tiles). Read [Google Maps in the 3D World](#google-maps-in-the-3d-world) before you set it. |
 | `VITE_SOURCE_BIMCOLLAB` | on | `false` removes the BIMcollab Documents source, for a deployment without the `/api/bimcollab` relay. |
-| `VITE_CESIUM_ION_TOKEN` | none | Default Cesium ion token for the 3D Tiles context overlay. A token the user enters in the viewer overrides it. |
 | `VITE_SERVER_URL` | none | Older name for `VITE_IFC_SERVER_URL`. Used only when `VITE_IFC_SERVER_URL` is not set. |
 | `VITE_BCF_APP_<PRESET>_CLIENT_ID` | none | OAuth client id the deployment registered with a BCF server vendor. |
 | `VITE_BCF_APP_<PRESET>_REDIRECT_URI` | `<viewer origin>/oauth/bcf/callback` | Only when the vendor registered a different redirect URI. |
 | `VITE_SOURCEMAP` | off | `1` makes `vite build` emit production source maps. On Vercel the build script decides this itself and ignores an inherited value (see below). |
 | `VITE_BUNDLE_ANALYSIS` | off | `1` makes `vite build` write `bundle-analysis.json` (chunk and module sizes) into the output. |
+| `VITE_ARCGIS_API_KEY` | none | API key of an ArcGIS Location Platform account with the basemaps privilege. With it, the 3D World shows sharp satellite images close up where there are no open ones, instead of the street map. Read [Satellite images from Esri](#satellite-images-from-esri) before you set it. |
 
 The two capability lists apply only to free models; models used with your own API key have fixed capabilities. Outside the browser (in Node, for tests), the model list also falls back to the unprefixed `LLM_FREE_MODELS`, `LLM_IMAGE_MODELS` and `LLM_FILE_ATTACHMENT_MODELS`.
+
+`VITE_CESIUM_ION_TOKEN` is no longer read. The 3D World works without a token, on open terrain, ground images and buildings. A deployment that set the variable loses Cesium World Terrain, Bing imagery and photorealistic tiles for its users; each user can bring them back with a [token of their own](./exporting.md#keep-a-token-for-the-3d-world). Remove the variable from your build.
 
 `VITE_SOURCEMAP` and `VITE_BUNDLE_ANALYSIS` are read from the shell environment of the build, not from a `.env` file.
 
 `<PRESET>` is one of `ACONEX_AMERICAS`, `ACONEX_ASIA`, `ACONEX_AUNZ`, `ACONEX_EUROPE`, `ACONEX_HONGKONG`, `ACONEX_CHINA`, `ACONEX_SAUDI`, `ACONEX_UK`, `BIMCOLLAB`, `BIMDATA`, `BIMTRACK`, `CATENDA`, `DALUX`, `OPENPROJECT` or `STREAMBIM`. The buildagil preset uses `VITE_BUILDAGIL_CLIENT_ID` instead. [BCF Collaboration](./bcf.md#viewer-integration) describes the BIMcollab case and its token relay.
+
+### Google Maps in the 3D World
+
+Before you set `VITE_GOOGLE_MAPS_KEY`:
+
+1. **Limit the key.** Visitors can read it in the page. Allow it only for your site's address
+   and only for the Map Tiles API.
+2. **Set the daily limit to 30.** In the Google Cloud Console, open **Google Maps Platform >
+   Quotas > Map Tiles API** and set the root tileset requests (`GetRootTileset`) per day to
+   30. This one limit holds for all visitors of the site together, and needs no server of
+   yours. Google stops at it and starts again at midnight Pacific time. Visitors then get
+   the open 3D World and a notice. The viewer cannot set or replace this limit: it only
+   avoids needless loads, with one root request per page for almost three hours. A Google
+   budget is no replacement, because it only sends an alert.
+
+   The first 1,000 loads a month are free, so 30 a day stay free. But this allowance counts
+   for the **whole Google billing account**: other sites and projects on it use it up too.
+3. **Check the billing country.** Google refuses these tiles (HTTP 403) to billing accounts in
+   the European Economic Area. That also applies to an EEA customer who builds the viewer
+   with a key of their own. Switzerland is not in the EEA.
+4. **Add the logo.** Google's logo is a trademark and not part of this repository. On Vercel
+   (`scripts/vercel-build.sh`), setting `VITE_GOOGLE_MAPS_KEY` automatically downloads Google's
+   official
+   [attribution assets](https://developers.google.com/static/maps/documentation/images/Google_Maps_Attribution_Assets.zip),
+   verifies the archive SHA-256 checksum, and extracts `GoogleMaps_Logo_WithDarkOutline.svg`
+   unchanged to `apps/viewer/public/assets/google-maps-logo-outlined.svg` before the build. If
+   the download or checksum check fails, the build logs a warning and continues with the text
+   fallback `"Google Maps"`. For non-Vercel builds, copy `GoogleMaps_Logo_WithDarkOutline.svg`
+   from that archive, unchanged, to `apps/viewer/public/assets/google-maps-logo-outlined.svg`
+   before the build, or serve it at `/assets/google-maps-logo-outlined.svg`. Git ignores this
+   file. The viewer shows it 18 px high with the distance Google asks for. Without the file,
+   the text "Google Maps" stands there. Google wants the logo wherever it fits.
+
+While Google Maps is shown, the viewer itself makes sure that no other map is visible, that no
+height or position is read from Google's surface, and that no viewport image is exported. If
+you change the viewer, keep these rules; they come from Google's
+[terms](https://cloud.google.com/maps-platform/terms) and
+[policies](https://developers.google.com/maps/documentation/tile/policies).
 
 ### Vercel build script
 
@@ -36,6 +77,34 @@ The two capability lists apply only to free models; models used with your own AP
 | `VERCEL_SOURCEMAPS` | none | `1` forces source maps on, `0` forces them off, whatever the keys and RAM. |
 | `VERCEL_NODE_MAX_OLD_SPACE_MB` | `5120`, less on a builder under 7 GB | Node heap cap for the bundle step. A larger `--max-old-space-size` already in `NODE_OPTIONS` is replaced. |
 | `TURBO_TOKEN`, `TURBO_TEAM` | none | With both set, the build uses the Turborepo remote cache. |
+
+When `VITE_GOOGLE_MAPS_KEY` is non-empty, `scripts/vercel-build.sh` also fetches and verifies
+Google's official attribution assets archive for the viewer build and stages
+`GoogleMaps_Logo_WithDarkOutline.svg` at `apps/viewer/public/assets/google-maps-logo-outlined.svg`
+(falling back to the text attribution on download or checksum error).
+
+### Satellite images from Esri
+
+Before you set `VITE_ARCGIS_API_KEY`:
+
+1. **Limit the key.** Visitors can read it in the page. Give it only the basemaps privilege
+   (`premium:user:basemaps`) and allow it only for your site's address.
+2. **Leave pay-as-you-go off.** It is off for new accounts. Then the service stops at the free
+   limit and costs nothing, and the viewer shows the street map with a notice.
+
+Esri counts the images the viewer loads: the first 2,000,000 a month are free, for the whole
+account. A visitor who turns around a building, zooms out and moves about uses roughly 650 to
+800 of them, so this covers about 2,500 to 3,000 such visits. Long visits use up to three times
+as many. Images that the browser still has are not counted. The viewer does not use Esri's
+sessions, of which 1,000 a month are free.
+
+!!! warning "Before anyone turns pay-as-you-go on"
+    Change the viewer back to billing by session first. Above the free limits, a visit costs
+    about 25 times as much by image as by session, at Esri's
+    [prices](https://location.arcgis.com/pricing/) of December 2026. No setting does this; it
+    needs a change of `satellite-images.ts`.
+
+Without a key nothing changes: visitors see the street map close up, and Esri is never asked.
 
 ## Viewer deployment functions
 

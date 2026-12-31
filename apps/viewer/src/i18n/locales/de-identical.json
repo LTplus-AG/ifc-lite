@@ -223,6 +223,10 @@
     "value": "https://…/licence",
     "reason": "Preserved technical syntax/identifier or proper name: https://…/licence. Required for exact control, schema, format, shortcut or product recognition."
   },
+  "cesiumGeo.google.logo": {
+    "value": "Google Maps",
+    "reason": "Google Maps is the product name that the logo shows."
+  },
   "cesiumGeo.basemap.urlPlaceholder": {
     "value": "https://example.org/tiles/{z}/{x}/{y}.png",
     "reason": "Preserved technical syntax/identifier or proper name: https://example.org/tiles/{z}/{x}/{y}.png. Required for exact control, schema, format, shortcut or product recognition."
@@ -2078,6 +2082,10 @@
   "siteContext.category.vegetation": {
     "value": "Vegetation",
     "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
+  },
+  "siteContext.coverage.region.nyc": {
+    "value": "New York City (USA)",
+    "reason": "siteContext.coverage.region.nyc: city name and country code, written the same in German; the data covers the city, not the state."
   },
   "siteContext.coverage.region.england": {
     "value": "England",

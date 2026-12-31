@@ -38,6 +38,7 @@ export const siteLayersDe = {
   "siteContext.coverage.region.helsinki": "Helsinki (Finnland)",
   "siteContext.coverage.region.vienna": "Wien (Österreich)",
   "siteContext.coverage.region.nyc": "New York City (USA)",
+  "siteContext.coverage.region.montreal": "Montreal (Kanada)",
   "siteContext.coverage.region.global": "Weltweit",
   "terrainImagery.failure.noSurface": "Das Gelände hat keine dargestellte Oberfläche, für die Bilder angefordert werden könnten.",
   "terrainImagery.failure.crsUnresolved": "{crs} kann nicht aufgelöst werden ({reason}).",

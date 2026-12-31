@@ -191,6 +191,7 @@ The customisation system itself does not make network calls. The default local-f
    - Netherlands: 3DBAG (`archive.3dbag.nl`) and terrain via PDOK (`service.pdok.nl`)
    - France: IGN Géoplateforme (`data.geopf.fr`)
    - Berlin: the state's geodata service (`gdi.berlin.de`)
+   - Montréal: Ville de Montréal open data via Données Québec (`donnees.montreal.ca`), bounded byte ranges and borough archives for 2020 LoD2 buildings and 2015 bare-earth MNT terrain (CC BY 4.0)
    - Helsinki: City of Helsinki (`kartta.hel.fi`)
    - England: Environment Agency terrain, and its surface model to measure buildings that have no recorded height, on Source Cooperative (`data.source.coop`). Both are requested for the same area
    - Austria: terrain of the Bundesamt für Eich- und Vermessungswesen, and its height grid, one file for the whole country (`data.bev.gv.at`)

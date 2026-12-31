@@ -71,3 +71,13 @@ within the block, and the sample at row 20, column 110 is missing. The block is 
 
 `bev-height-grid.zip` is made up too, by `heightArchive` in `test/bev-files.ts`: the archive and raster layout of the BEV's
 Höhen-Grid with -0.463 m in every sample, the value of the worked example that EPSG gives for EPSG:9275.
+
+`montreal-outremont-lod2.zip` and `montreal-outremont-mnt.zip` are compact offline
+crops adapted from Ville de Montréal via Données Québec under
+[CC BY 4.0](https://www.donneesquebec.ca/licence/#cc-by) —
+[Bâtiments 3D 2020](https://www.donneesquebec.ca/recherche/dataset/vmtl-batiments-3d-2020-maquette-lod2-avec-textures)
+(`O03_2020.gml` in nested `O03_2020_GML.zip`, buildings `1352993` with pitched LoD2 roofs
+and `1352802`, with texture coordinate blocks omitted) and
+[Modèle numérique de terrain (MNT) 2015](https://www.donneesquebec.ca/recherche/dataset/vmtl-modele-numerique-de-terrain-mnt)
+(`TIN 2015 - Outremont.gml`, 287 bare-earth triangles intersecting `295615,5041515,295645,5041545`).
+Coordinates are NAD83(CSRS) / MTM zone 8 (`EPSG:2950`) with CGVD28 heights (`EPSG:5713`).

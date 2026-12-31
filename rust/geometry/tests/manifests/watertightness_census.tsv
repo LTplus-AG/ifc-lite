@@ -26,8 +26,8 @@ ara3d/AC20-FZK-Haus.ifc	27421	SweptSolid	0	68	0	0	0	-	0	6604926
 ara3d/AC20-FZK-Haus.ifc	31470	SweptSolid	0	52	0	0	0	-	0	6417058
 ara3d/AC20-FZK-Haus.ifc	32407	SweptSolid	0	72	0	0	0	-	0	7317067
 ara3d/AC20-FZK-Haus.ifc	59290	SweptSolid	0	32	0	0	0	-	0	19966808
-ara3d/AC20-FZK-Haus.ifc	60012	Clipping	0	98	0	0	18	-	0	5550380
-ara3d/AC20-FZK-Haus.ifc	67828	Clipping	0	96	0	0	18	-	0	5550382
+ara3d/AC20-FZK-Haus.ifc	60012	Clipping	0	542	0	0	0	-	0	5544465
+ara3d/AC20-FZK-Haus.ifc	67828	Clipping	0	542	0	0	0	-	0	5544465
 ara3d/C20-Institute-Var-2.ifc	31190	SweptSolid	0	252	0	0	0	-	0	9180077
 ara3d/C20-Institute-Var-2.ifc	35819	SweptSolid	0	252	0	0	0	-	0	9180077
 ara3d/C20-Institute-Var-2.ifc	40505	SweptSolid	0	412	0	0	0	-	0	24777211
@@ -146,8 +146,8 @@ ara3d/ISSUE_005_haus.ifc	27421	SweptSolid	0	68	0	0	0	-	0	6604926
 ara3d/ISSUE_005_haus.ifc	31470	SweptSolid	0	52	0	0	0	-	0	6417058
 ara3d/ISSUE_005_haus.ifc	32407	SweptSolid	0	72	0	0	0	-	0	7317067
 ara3d/ISSUE_005_haus.ifc	59290	SweptSolid	0	32	0	0	0	-	0	19966808
-ara3d/ISSUE_005_haus.ifc	60012	Clipping	0	98	0	0	18	-	0	5550380
-ara3d/ISSUE_005_haus.ifc	67828	Clipping	0	96	0	0	18	-	0	5550382
+ara3d/ISSUE_005_haus.ifc	60012	Clipping	0	542	0	0	0	-	0	5544465
+ara3d/ISSUE_005_haus.ifc	67828	Clipping	0	542	0	0	0	-	0	5544465
 ara3d/ISSUE_126_model.ifc	40983	SweptSolid	0	32	0	0	0	-	0	907580
 ara3d/ISSUE_126_model.ifc	43236	SweptSolid	0	20	0	0	0	-	0	201577
 ara3d/ISSUE_126_model.ifc	49197	SweptSolid	0	20	0	0	0	-	0	180119
@@ -818,9 +818,9 @@ ara3d/dental_clinic.ifc	1195	SweptSolid	0	28	0	0	0	-	0	1962000
 ara3d/dental_clinic.ifc	1242	SweptSolid	0	28	0	0	0	-	0	1945833
 ara3d/dental_clinic.ifc	1252	SweptSolid	0	28	0	0	0	-	0	2018898
 ara3d/dental_clinic.ifc	1253	SweptSolid	0	28	0	0	0	-	0	2018897
-ara3d/dental_clinic.ifc	1310	SweptSolid	0	36	0	0	0	-	0	315746
+ara3d/dental_clinic.ifc	1310	SweptSolid	0	28	0	0	0	-	0	315746
 ara3d/dental_clinic.ifc	1311	Clipping	0	22	0	0	0	-	0	4383086
-ara3d/dental_clinic.ifc	1314	SweptSolid	0	36	0	0	0	-	0	409703
+ara3d/dental_clinic.ifc	1314	SweptSolid	0	28	0	0	0	-	0	409703
 ara3d/dental_clinic.ifc	1331	SweptSolid	0	28	0	0	0	-	0	137144
 ara3d/dental_clinic.ifc	1643	Clipping	0	20	0	0	0	-	0	1739830
 ara3d/dental_clinic.ifc	1673	Clipping	0	20	0	0	0	-	0	7054892
@@ -836,7 +836,7 @@ ara3d/dental_clinic.ifc	2276	SweptSolid	0	20	0	0	0	-	0	126536
 ara3d/dental_clinic.ifc	2278	SweptSolid	0	20	0	0	0	-	0	104317
 ara3d/dental_clinic.ifc	2279	SweptSolid	0	20	0	0	0	-	0	81794
 ara3d/dental_clinic.ifc	2280	SweptSolid	0	20	0	0	0	-	0	82139
-ara3d/dental_clinic.ifc	2285	SweptSolid	0	184	0	0	0	-	0	22203
+ara3d/dental_clinic.ifc	2285	SweptSolid	0	180	0	0	0	-	0	22203
 ara3d/dental_clinic.ifc	2286	SweptSolid	0	20	0	0	0	-	0	32317
 ara3d/dental_clinic.ifc	2287	SweptSolid	0	20	0	0	0	-	0	32317
 ara3d/dental_clinic.ifc	2288	SweptSolid	0	20	0	0	0	-	0	32317
@@ -1503,7 +1503,7 @@ issues/960_house_segmented_roof_clip.ifc	2797	Clipping	0	48	0	0	0	-	0	5717671
 issues/960_house_segmented_roof_clip.ifc	4148	Clipping	0	140	0	0	0	-	0	9474529
 issues/960_house_segmented_roof_clip.ifc	4374	Clipping	0	58	0	0	0	-	0	3266357
 issues/960_house_segmented_roof_clip.ifc	5904	Clipping	0	120	0	0	0	-	0	13960888
-issues/964_slab_arbitrary_profile_voids.ifc	6443	SweptSolid	0	232	0	0	0	-	0	1119619
+issues/964_slab_arbitrary_profile_voids.ifc	6443	SweptSolid	0	224	0	0	0	-	0	1119168
 modelling/saved-building.ifc	64	SweptSolid	0	28	0	0	0	-	0	5742353
 modelling/saved-building.ifc	120	SweptSolid	0	32	0	0	0	-	0	5712346
 structural/ifc_structuralanalysisview/house_basement_floor--Axis-Struc.ifc	367	unknown	0	32	0	0	0	-	0	3187166
@@ -1539,7 +1539,7 @@ various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	74	SweptSolid	0	52	0	0	0	-	0	
 various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	75	SweptSolid	0	24	0	0	0	-	0	1263583
 various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	77	SweptSolid	0	252	0	0	0	-	0	7703208
 various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	78	SweptSolid	0	112	0	0	0	-	0	6971519
-various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	90	SweptSolid	0	340	0	0	0	-	0	110461292
+various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	90	SweptSolid	0	444	0	0	0	-	0	110460894
 various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	91	SweptSolid	0	52	0	0	0	-	0	1811592
 various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	92	SweptSolid	0	52	0	0	0	-	0	1920290
 various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	93	SweptSolid	0	28	0	0	0	-	0	1032567

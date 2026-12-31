@@ -48,7 +48,7 @@ import {
 } from '@ifc-lite/diff';
 import { parseAuthoredKeySpec } from '@ifc-lite/parser';
 import { loadIfcBytes } from '../loader.js';
-import { fatal, printJson } from '../output.js';
+import { fatal, printJson, routeConsoleDiagnosticsToStderr } from '../output.js';
 import {
   buildFileFingerprints,
   fallbackPairDuplicateAuthoredKeys,
@@ -90,6 +90,8 @@ export interface ContentDiffOptions {
 }
 
 export async function contentDiffCommand(options: ContentDiffOptions): Promise<void> {
+  // The engine's log lines go to stderr; stdout holds only the payload.
+  routeConsoleDiagnosticsToStderr();
   const { basePath, headPath } = options;
   const keySpec = options.keyFrom === undefined ? undefined : parseAuthoredKeySpec(options.keyFrom);
   if (options.keyFrom !== undefined && !keySpec) {

@@ -9,11 +9,11 @@
 //! and the exact route merges its vertices in 100 µm cells. Both can erase,
 //! open, or coarsen an authored part whose faces or edges are smaller than
 //! that, for the sake of a cut that never comes near it. [`clean_host`]
-//! therefore preserves components that operand cleanup would erase or break
-//! closure on until reach is known, and [`set_aside`] takes unreached small
-//! parts out before cutting (giving them the same [`SourceHygiene::Watertight`]
-//! cleanup an unvoided host receives) while applying
-//! [`SourceHygiene::BooleanOperand`] to reached ones.
+//! therefore cleans components that operand cleanup would erase or break
+//! closure on with [`SourceHygiene::Watertight`] in the object frame (matching
+//! an unvoided host), and [`set_aside`] takes unreached small parts out before
+//! cutting without re-running post-placement cleanup, while applying
+//! [`SourceHygiene::BooleanOperand`] to reached harmed ones.
 //!
 //! A host with no such part keeps its buffers, and so its cut, bit for bit.
 
@@ -33,12 +33,14 @@ const MERGEABLE_EDGE: f64 = 1.75e-4;
 /// Operand cleanup erases a part when it drops more than this share of its
 /// area. Rounding slivers on an ordinary body stay orders of magnitude below.
 const ERASED_AREA: f64 = 1.0e-3;
+/// Squared gap (1 nm) below which opposing opened edges are a zero-width
+/// curve-junction duplicate rather than an authored thin face (e.g. 10 µm).
+const COINCIDENT_SEAM_EPS_SQ: f64 = 1.0e-18;
 
-/// Object-frame source cleanup for a host with openings. Ordinary components
-/// receive [`SourceHygiene::BooleanOperand`]; components that operand cleanup
-/// would largely erase or break closure on are preserved until [`set_aside`]
-/// tests reach, then receive [`SourceHygiene::Watertight`] if unreached or
-/// [`SourceHygiene::BooleanOperand`] if reached.
+/// Object-frame source cleanup for a host with openings: ordinary components
+/// get [`SourceHygiene::BooleanOperand`]; components that would lose area or
+/// closure get [`SourceHygiene::Watertight`] here so unreached parts match an
+/// unvoided host without post-placement cleanup.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn clean_host(mesh: &mut Mesh) {
     if !mesh.needs_degenerate_cleanup() {
@@ -71,6 +73,7 @@ fn clean_host_slow(mesh: &mut Mesh) {
         return;
     }
     if all {
+        SourceHygiene::Watertight.apply(mesh);
         return;
     }
     let mut keep_indices = Vec::with_capacity(mesh.indices.len());
@@ -82,17 +85,17 @@ fn clean_host_slow(mesh: &mut Mesh) {
             keep_indices.extend_from_slice(part);
         }
     }
-    let spared = shell(mesh, &spared_indices);
+    let mut spared = shell(mesh, &spared_indices);
     mesh.indices = keep_indices;
     mesh.plane_tags = None;
     SourceHygiene::BooleanOperand.apply(mesh);
+    SourceHygiene::Watertight.apply(&mut spared);
     mesh.merge(&spared);
 }
 
 /// Remove small connected parts of `mesh` that no opening in `context` reaches
-/// and return them (cleaned with [`SourceHygiene::Watertight`]) to rejoin after
-/// cutting. Reached parts preserved by [`clean_host`] get operand cleanup here
-/// and stay to be cut.
+/// and return them (already object-frame cleaned by [`clean_host`]) to rejoin
+/// after cutting. Reached harmed parts get operand cleanup here before cutting.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn set_aside(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> {
     if !has_candidate_triangle(mesh) {
@@ -133,9 +136,8 @@ fn set_aside_slow(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> {
             keep_indices.extend_from_slice(tri);
         }
     }
-    let mut aside = shell(mesh, &aside_indices);
+    let aside = shell(mesh, &aside_indices);
     *mesh = shell(mesh, &keep_indices);
-    SourceHygiene::Watertight.apply(&mut aside);
     if remaining_needs_operand_clean && !mesh.is_empty() {
         SourceHygiene::BooleanOperand.apply(mesh);
     }
@@ -147,32 +149,17 @@ fn set_aside_slow(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> {
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn has_candidate_triangle(mesh: &Mesh) -> bool {
     let count = mesh.positions.len() / 3;
-    if !mesh.indices.len().is_multiple_of(3) {
-        return false;
-    }
-    let edge_sq = MERGEABLE_EDGE * MERGEABLE_EDGE;
-    let snap_sq = SNAP_GRID * SNAP_GRID;
+    if !mesh.indices.len().is_multiple_of(3) { return false; }
+    let (edge_sq, snap_sq) = (MERGEABLE_EDGE * MERGEABLE_EDGE, SNAP_GRID * SNAP_GRID);
     for t in mesh.indices.chunks_exact(3) {
         if t[0] as usize >= count || t[1] as usize >= count || t[2] as usize >= count {
             return false;
         }
-        let Some([a, b, c]) = corners_v3(mesh, t) else {
-            return false;
-        };
-        let e0 = v3::dot(v3::sub(b, a), v3::sub(b, a));
-        let e1 = v3::dot(v3::sub(c, b), v3::sub(c, b));
-        let e2 = v3::dot(v3::sub(a, c), v3::sub(a, c));
-        if e0.min(e1).min(e2) <= edge_sq {
-            return true;
-        }
-        let max_sq = e0.max(e1).max(e2);
-        if max_sq <= 0.0 {
-            return true;
-        }
+        let Some([a, b, c]) = corners_v3(mesh, t) else { return false };
+        let (min_sq, max_sq) = edge_sq_bounds(a, b, c);
+        if min_sq <= edge_sq || max_sq <= 0.0 { return true; }
         let n = v3::tri_normal(a, b, c);
-        if v3::dot(n, n) <= snap_sq * max_sq {
-            return true;
-        }
+        if v3::dot(n, n) <= snap_sq * max_sq { return true; }
     }
     false
 }
@@ -182,13 +169,9 @@ fn has_candidate_triangle(mesh: &Mesh) -> bool {
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn connected_parts(mesh: &Mesh) -> Option<(Vec<Vec<u32>>, Vec<u32>)> {
     let count = mesh.vertex_count();
-    if count == 0 || !mesh.indices.len().is_multiple_of(3) {
-        return None;
-    }
+    if count == 0 || !mesh.indices.len().is_multiple_of(3) { return None; }
     for &i in &mesh.indices {
-        if i as usize >= count {
-            return None;
-        }
+        if i as usize >= count { return None; }
     }
     let mut sets = vertex_sets(mesh);
     let mut slot_of = vec![u32::MAX; count];
@@ -213,24 +196,18 @@ fn connected_parts(mesh: &Mesh) -> Option<(Vec<Vec<u32>>, Vec<u32>)> {
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn pos_key(mesh: &Mesh, i: u32) -> [u32; 3] {
     let p = i as usize * 3;
-    [
-        (if mesh.positions[p] == 0.0 { 0.0f32 } else { mesh.positions[p] }).to_bits(),
-        (if mesh.positions[p + 1] == 0.0 { 0.0f32 } else { mesh.positions[p + 1] }).to_bits(),
-        (if mesh.positions[p + 2] == 0.0 { 0.0f32 } else { mesh.positions[p + 2] }).to_bits(),
-    ]
+    [mesh.positions[p], mesh.positions[p + 1], mesh.positions[p + 2]]
+        .map(|v| (if v == 0.0 { 0.0f32 } else { v }).to_bits())
 }
 
 /// Connect triangles by exact positions, including across duplicated vertices.
 /// Reuses the workspace's `FxHashMap<[u32; 3], u32>` with `-0.0` folded to `0.0`.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn vertex_sets(mesh: &Mesh) -> UnionFind {
-    let count = mesh.vertex_count();
     let mut first_at: FxHashMap<[u32; 3], u32> = FxHashMap::default();
-    let mut sets = UnionFind::new(count);
+    let mut sets = UnionFind::new(mesh.vertex_count());
     for t in mesh.indices.chunks_exact(3) {
-        for &i in t {
-            sets.union(*first_at.entry(pos_key(mesh, i)).or_insert(i), i);
-        }
+        for &i in t { sets.union(*first_at.entry(pos_key(mesh, i)).or_insert(i), i); }
         sets.union(t[0], t[1]);
         sets.union(t[0], t[2]);
     }
@@ -239,11 +216,7 @@ fn vertex_sets(mesh: &Mesh) -> UnionFind {
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn corners(mesh: &Mesh, t: &[u32]) -> Option<[Point3<f64>; 3]> {
-    Some([
-        mesh_point(mesh, t[0])?,
-        mesh_point(mesh, t[1])?,
-        mesh_point(mesh, t[2])?,
-    ])
+    Some([mesh_point(mesh, t[0])?, mesh_point(mesh, t[1])?, mesh_point(mesh, t[2])?])
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -252,19 +225,20 @@ fn corners_v3(mesh: &Mesh, t: &[u32]) -> Option<[v3::V3; 3]> {
     Some([[a.x, a.y, a.z], [b.x, b.y, b.z], [c.x, c.y, c.z]])
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn edge_sq_bounds(a: v3::V3, b: v3::V3, c: v3::V3) -> (f64, f64) {
+    let e0 = v3::dot(v3::sub(b, a), v3::sub(b, a));
+    let e1 = v3::dot(v3::sub(c, b), v3::sub(c, b));
+    let e2 = v3::dot(v3::sub(a, c), v3::sub(a, c));
+    (e0.min(e1).min(e2), e0.max(e1).max(e2))
+}
+
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn part_has_mergeable_edge(mesh: &Mesh, part: &[u32]) -> bool {
     let limit_sq = MERGEABLE_EDGE * MERGEABLE_EDGE;
     for t in part.chunks_exact(3) {
-        let Some([a, b, c]) = corners_v3(mesh, t) else {
-            continue;
-        };
-        let e0 = v3::dot(v3::sub(b, a), v3::sub(b, a));
-        let e1 = v3::dot(v3::sub(c, b), v3::sub(c, b));
-        let e2 = v3::dot(v3::sub(a, c), v3::sub(a, c));
-        if e0.min(e1).min(e2) <= limit_sq {
-            return true;
-        }
+        let Some([a, b, c]) = corners_v3(mesh, t) else { continue };
+        if edge_sq_bounds(a, b, c).0 <= limit_sq { return true; }
     }
     false
 }
@@ -304,9 +278,23 @@ fn operand_cleanup_harms(mesh: &Mesh, part: &[u32]) -> bool {
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn weld_vertex(mesh: &Mesh, idx: u32, first_at: &mut FxHashMap<[u32; 3], u32>) -> u32 {
-    let next = first_at.len() as u32;
-    *first_at.entry(pos_key(mesh, idx)).or_insert(next)
+fn weld_vertex(
+    mesh: &Mesh,
+    idx: u32,
+    first_at: &mut FxHashMap<[u32; 3], u32>,
+    coords: &mut Vec<v3::V3>,
+) -> u32 {
+    let next = coords.len() as u32;
+    let id = *first_at.entry(pos_key(mesh, idx)).or_insert(next);
+    if id == next {
+        let p = idx as usize * 3;
+        coords.push([
+            f64::from(mesh.positions[p]),
+            f64::from(mesh.positions[p + 1]),
+            f64::from(mesh.positions[p + 2]),
+        ]);
+    }
+    id
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -317,33 +305,76 @@ fn toggle_edge(edges: &mut FxHashMap<(u32, u32), i32>, u: u32, w: u32, mask: i32
     }
 }
 
-/// True when dropping `BooleanOperand` slivers opens a previously even-used
-/// welded edge, breaking closure or a paired seam that `Watertight` restores.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn record_edge_parity(
+    mesh: &Mesh,
+    indices: &[u32],
+    mask: i32,
+    first_at: &mut FxHashMap<[u32; 3], u32>,
+    coords: &mut Vec<v3::V3>,
+    edges: &mut FxHashMap<(u32, u32), i32>,
+) {
+    for t in indices.chunks_exact(3) {
+        let v0 = weld_vertex(mesh, t[0], first_at, coords);
+        let v1 = weld_vertex(mesh, t[1], first_at, coords);
+        let v2 = weld_vertex(mesh, t[2], first_at, coords);
+        toggle_edge(edges, v0, v1, mask);
+        toggle_edge(edges, v1, v2, mask);
+        toggle_edge(edges, v2, v0, mask);
+    }
+}
+
+/// True when every opened edge has a unique partner within `1 nm` (a
+/// permutation-invariant disjoint involution, independent of hash order).
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn all_edges_pair_within(opened: &[[u32; 2]], coords: &[v3::V3]) -> bool {
+    if !opened.len().is_multiple_of(2) {
+        return false;
+    }
+    let near = |i: u32, j: u32| {
+        let d = v3::sub(coords[i as usize], coords[j as usize]);
+        v3::dot(d, d) <= COINCIDENT_SEAM_EPS_SQ
+    };
+    for (i, &[a, b]) in opened.iter().enumerate() {
+        let mut partners = 0u32;
+        for (j, &[c, d]) in opened.iter().enumerate() {
+            if i != j && ((near(a, c) && near(b, d)) || (near(a, d) && near(b, c))) {
+                partners += 1;
+                if partners > 1 { return false; }
+            }
+        }
+        if partners != 1 { return false; }
+    }
+    true
+}
+
+/// True when `SourceHygiene::BooleanOperand` on `part` opens a real previously
+/// even-used welded edge (ignoring zero-width `<= 1 nm` curve-junction seams).
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn cleanup_breaks_closure(mesh: &Mesh, part: &[u32]) -> bool {
+    let mut cleaned = shell(mesh, part);
+    SourceHygiene::BooleanOperand.apply(&mut cleaned);
     let mut first_at: FxHashMap<[u32; 3], u32> = FxHashMap::default();
-    // Reuses the workspace's `FxHashMap<(u32, u32), i32>` (exact_boundary/open_edges).
+    let mut coords: Vec<v3::V3> = Vec::new();
     let mut edges: FxHashMap<(u32, u32), i32> = FxHashMap::default();
-    for t in part.chunks_exact(3) {
-        let Some([a, b, c]) = corners_v3(mesh, t) else {
+    // Bit 0: parity before cleanup (`part`); bit 1: parity after (`cleaned`).
+    record_edge_parity(mesh, part, 1, &mut first_at, &mut coords, &mut edges);
+    record_edge_parity(&cleaned, &cleaned.indices, 2, &mut first_at, &mut coords, &mut edges);
+    let mut opened: Vec<[u32; 2]> = Vec::new();
+    for (&(u, w), &bits) in &edges {
+        if bits != 2 {
             continue;
-        };
-        let is_dropped = operand_sliver_area(a, b, c).is_none_or(|(_, dropped)| dropped);
-        let v0 = weld_vertex(mesh, t[0], &mut first_at);
-        let v1 = weld_vertex(mesh, t[1], &mut first_at);
-        let v2 = weld_vertex(mesh, t[2], &mut first_at);
-        // Bit 0: parity before cleanup; bit 1: parity of kept faces.
-        let mask = if is_dropped { 1 } else { 3 };
-        toggle_edge(&mut edges, v0, v1, mask);
-        toggle_edge(&mut edges, v1, v2, mask);
-        toggle_edge(&mut edges, v2, v0, mask);
-    }
-    for &bits in edges.values() {
-        if bits == 2 {
+        }
+        let d = v3::sub(coords[w as usize], coords[u as usize]);
+        if v3::dot(d, d) <= COINCIDENT_SEAM_EPS_SQ {
+            continue;
+        }
+        if opened.len() >= 64 {
             return true;
         }
+        opened.push([u, w]);
     }
-    false
+    !opened.is_empty() && !all_edges_pair_within(&opened, &coords)
 }
 
 #[cfg(test)]

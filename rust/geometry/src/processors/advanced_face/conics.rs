@@ -11,7 +11,7 @@ use crate::{scale_segments, Point3, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 use super::curves::{finite_point, resolve_present, Refused};
-use crate::placement::Axis2Placement;
+use crate::placement::{note_substitution, Axis2Placement};
 
 /// Read a conic's `IfcAxis2Placement3D` or `IfcAxis2Placement2D` and return
 /// (location, axis_z, axis_x) through [`Axis2Placement`], the frame the
@@ -74,12 +74,25 @@ impl Conic {
 
         let (r1, r2, position) = match self {
             Self::Circle => {
-                let r = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or(0.0);
+                let r = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or_else(|| {
+                    note_substitution();
+                    0.0
+                });
                 (r, r, curve.attr(slot::IfcCircle::POSITION))
             }
             Self::Ellipse => (
-                curve.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(0.0),
-                curve.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(0.0),
+                curve
+                    .real_at(slot::IfcEllipse::SEMI_AXIS1)
+                    .unwrap_or_else(|| {
+                        note_substitution();
+                        0.0
+                    }),
+                curve
+                    .real_at(slot::IfcEllipse::SEMI_AXIS2)
+                    .unwrap_or_else(|| {
+                        note_substitution();
+                        0.0
+                    }),
                 curve.attr(slot::IfcEllipse::POSITION),
             ),
         };

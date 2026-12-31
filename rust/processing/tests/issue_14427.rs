@@ -547,3 +547,93 @@ fn a_25mm_subgrid_closed_plate_beside_opening_matches_unvoided_14427() {
     let reached = measure(&plate_model(OpeningSpec::Aligned { start: -500.0 }), 0.0);
     assert_eq!(reached.faces, 0, "engulfed 25 mm plate must be cut: {reached:?}");
 }
+
+/// An oblique-rotated wall whose profile contains an exact-collinear midpoint
+/// must repair its cap sliver in the object frame rather than deferring
+/// `BooleanOperand` across placement rounding.
+#[test]
+fn an_oblique_wall_with_collinear_cap_sliver_stays_closed_14427() {
+    let wall_ifc = |with_midpoint: bool| -> String {
+        let poly = if with_midpoint {
+            "(#30,#31,#32,#33,#34,#30)"
+        } else {
+            "(#30,#32,#33,#34,#30)"
+        };
+        format!(
+            "ISO-10303-21;\n\
+HEADER;\n\
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n\
+FILE_NAME('issue_14427_oblique_wall.ifc','2026-12-31T00:00:00',(''),(''),'','','');\n\
+FILE_SCHEMA(('IFC4'));\n\
+ENDSEC;\n\
+DATA;\n\
+#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#2=IFCDIRECTION((0.,0.,1.));\n\
+#3=IFCDIRECTION((1.,0.,0.));\n\
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);\n\
+#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);\n\
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#7=IFCUNITASSIGNMENT((#6));\n\
+#8=IFCPROJECT('0ObliqueWallProj000001',$,'Project',$,$,$,$,(#5),#7);\n\
+#9=IFCCARTESIANPOINT((-26.1446378018272,30.5031367163607,7.));\n\
+#10=IFCDIRECTION((-0.146004792454267,-0.989283882705256,0.));\n\
+#11=IFCAXIS2PLACEMENT3D(#9,#2,#10);\n\
+#12=IFCLOCALPLACEMENT($,#11);\n\
+#30=IFCCARTESIANPOINT((0.,-0.15));\n\
+#31=IFCCARTESIANPOINT((8.9363178633063,-0.15));\n\
+#32=IFCCARTESIANPOINT((9.23631874472233,-0.15));\n\
+#33=IFCCARTESIANPOINT((9.23704596572832,0.15));\n\
+#34=IFCCARTESIANPOINT((0.,0.15));\n\
+#35=IFCPOLYLINE({poly});\n\
+#36=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#35);\n\
+#37=IFCEXTRUDEDAREASOLID(#36,#4,#2,5.9);\n\
+#13=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#37));\n\
+#14=IFCPRODUCTDEFINITIONSHAPE($,$,(#13));\n\
+#15=IFCWALLSTANDARDCASE('0ObliqueWallHost000001',$,'Wall',$,$,#12,#14,$,$);\n\
+#20=IFCCARTESIANPOINT((2.775,-1.0,1.5675));\n\
+#21=IFCDIRECTION((0.,1.,0.));\n\
+#22=IFCAXIS2PLACEMENT3D(#20,#21,#3);\n\
+#23=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.95,3.135);\n\
+#24=IFCEXTRUDEDAREASOLID(#23,#22,#2,2.0);\n\
+#25=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#24));\n\
+#26=IFCPRODUCTDEFINITIONSHAPE($,$,(#25));\n\
+#27=IFCOPENINGELEMENT('0ObliqueWallOpen000001',$,'Opening',$,$,#12,#26,$,.OPENING.);\n\
+#28=IFCRELVOIDSELEMENT('0ObliqueWallVoid000001',$,$,$,#15,#27);\n\
+ENDSEC;\n\
+END-ISO-10303-21;\n"
+        )
+    };
+    let inspect = |with_midpoint: bool| -> (usize, usize, f64) {
+        let res = process_geometry(&wall_ifc(with_midpoint));
+        let mesh = res
+            .meshes
+            .iter()
+            .find(|m| m.express_id == 15)
+            .expect("wall #15 must produce a mesh");
+        let pt = |idx: u32| -> Vector3<f64> {
+            let b = idx as usize * 3;
+            Vector3::new(
+                mesh.origin[0] + f64::from(mesh.positions[b]),
+                mesh.origin[1] + f64::from(mesh.positions[b + 1]),
+                mesh.origin[2] + f64::from(mesh.positions[b + 2]),
+            )
+        };
+        let mut tris = Vec::with_capacity(mesh.indices.len() / 3);
+        let mut area = 0.0;
+        for t in mesh.indices.chunks_exact(3) {
+            let pts = [pt(t[0]), pt(t[1]), pt(t[2])];
+            area += 0.5 * (pts[1] - pts[0]).cross(&(pts[2] - pts[0])).norm();
+            tris.push(pts);
+        }
+        (tris.len(), unpaired(&tris), area)
+    };
+    let (ctrl_tris, ctrl_open, ctrl_area) = inspect(false);
+    let (col_tris, col_open, col_area) = inspect(true);
+    assert_eq!(ctrl_open, 0, "4-vertex oblique wall control must stay closed");
+    assert_eq!(col_open, 0, "5-vertex collinear oblique wall must stay closed");
+    assert!(col_tris > 16 && ctrl_tris > 16, "doorway must cut the wall");
+    assert!(
+        close(col_area, ctrl_area, 1e-4),
+        "collinear wall area {col_area} vs 4-vertex control {ctrl_area}"
+    );
+}

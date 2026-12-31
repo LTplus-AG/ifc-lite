@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/viewer-core",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Interactive 3D viewer for IFC models — WebGL 2 browser viewer with REST API",
   "type": "module",
   "main": "./dist/index.js",
@@ -21,7 +21,7 @@
     "build": "pnpm exec tsc",
     "typecheck": "node ../../scripts/typecheck-tests.mjs",
     "dev": "pnpm exec tsc --watch",
-    "test": "tsx --test test/*.test.ts"
+    "test": "node ../../scripts/run-node-test.mjs tsx --test test/*.test.ts"
   },
   "files": [
     "dist",

@@ -300,3 +300,307 @@ fn a_25mm_subgrid_closed_plate_keeps_closure_until_reached_14427() {
         "reached 25 mm plate still gets operand cleanup"
     );
 }
+
+/// An ordinary wall with an `exact_collinear` cap sliver on shared indices
+/// is repaired immediately in the object frame by `BooleanOperand`
+/// (`Repair::ExactIndexed`). Deferring it past an oblique wall rotation would
+/// let `f32` rounding break `exact_collinear` and drop the sliver without
+/// splitting its neighbouring cap triangle.
+#[test]
+fn an_exact_collinear_cap_sliver_is_repaired_in_object_frame_14427() {
+    let ring = [
+        [0.0, -0.15],
+        [8.936_317_863_306_3, -0.15],
+        [9.236_318_744_722_33, -0.15],
+        [9.237_045_965_728_32, 0.15],
+        [0.0, 0.15],
+    ];
+    let mut host = Mesh::new();
+    for z in [0.0, 5.9] {
+        let n = if z == 0.0 { -Vector3::z() } else { Vector3::z() };
+        for [x, y] in ring {
+            host.add_vertex(Point3::new(x, y, z), n);
+        }
+    }
+    for [a, b, c] in [
+        [0, 2, 1],
+        [0, 3, 2],
+        [0, 4, 3],
+        [5, 6, 7],
+        [5, 7, 8],
+        [5, 8, 9],
+    ] {
+        host.add_triangle(a, b, c);
+    }
+    for i in 0..5u32 {
+        let j = (i + 1) % 5;
+        host.add_triangle(i, j, 5 + j);
+        host.add_triangle(i, 5 + j, 5 + i);
+    }
+    assert_eq!(mesh_area_and_unpaired_edges(&host).1, 0);
+
+    let mut expected = host.clone();
+    SourceHygiene::BooleanOperand.apply(&mut expected);
+    assert_eq!(expected.triangle_count(), 16);
+    assert_eq!(mesh_area_and_unpaired_edges(&expected).1, 0);
+
+    clean_host(&mut host);
+    assert_eq!(
+        (&host.positions, &host.normals, &host.indices),
+        (&expected.positions, &expected.normals, &expected.indices),
+        "exact-collinear cap sliver on shared indices must repair in object frame"
+    );
+
+    let (ux, uy) = (-0.146_004_792_454_267_f64, -0.989_283_882_705_256_f64);
+    let (vx, vy) = (-uy, ux);
+    let (tx, ty, tz) = (-26.144_637_801_827_2_f64, 30.503_136_716_360_7_f64, 7.0_f64);
+    for p in host.positions.chunks_exact_mut(3) {
+        let (x, y, z) = (f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+        p[0] = (tx + ux * x + vx * y) as f32;
+        p[1] = (ty + uy * x + vy * y) as f32;
+        p[2] = (tz + z) as f32;
+    }
+    let opening_ctx = opening(CutterKind::Rectangular(
+        Point3::new(-30.0, 20.0, 6.0),
+        Point3::new(-24.0, 32.0, 14.0),
+        None,
+    ));
+    assert!(set_aside(&mut host, &opening_ctx).is_none());
+    assert_eq!(host.triangle_count(), 16, "oblique wall keeps repaired cap faces");
+    assert_eq!(
+        mesh_area_and_unpaired_edges(&host).1,
+        0,
+        "oblique wall must stay closed without T-junction openings"
+    );
+}
+
+/// Triangular prism with exact-collinear cap ears whose neighbouring cap edge
+/// uses distinct vertex indices (`collinear_cap_prism(0.0, true)`).
+/// `BooleanOperand` (`Repair::ExactIndexed`) refuses the split and opens the
+/// boundary, so `clean_host` repairs it with `Watertight` in the object frame
+/// so both unreached and reached instances stay closed.
+#[test]
+fn a_copied_edge_collinear_cap_prism_keeps_closure_when_unreached_14427() {
+    let build = |at: [f64; 3]| {
+        let bottom = [
+            [0.0f32, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [0.5, 1.0, 0.0],
+        ];
+        let top = bottom.map(|p| [p[0], p[1], 1.0]);
+        let mut mesh = Mesh::new();
+        mesh.origin = at;
+        mesh.positions.extend(bottom.into_iter().flatten());
+        mesh.positions.extend(top.into_iter().flatten());
+        for normal in [[0.0f32, 0.0, -1.0], [0.0, 0.0, 1.0]] {
+            for _ in 0..4 {
+                mesh.normals.extend(normal);
+            }
+        }
+        mesh.indices.extend([0, 1, 2, 1, 0, 3, 5, 4, 6, 4, 5, 7]);
+        for (a, b, normal) in [
+            (0, 2, [0.0f32, -1.0, 0.0]),
+            (2, 1, [0.0, -1.0, 0.0]),
+            (1, 3, [1.0, 0.5, 0.0]),
+            (3, 0, [-1.0, 0.5, 0.0]),
+        ] {
+            let base = mesh.vertex_count() as u32;
+            for point in [bottom[a], bottom[b], top[b], top[a]] {
+                mesh.positions.extend(point);
+                mesh.normals.extend(normal);
+            }
+            mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        for slot in [3, 4, 9, 10] {
+            let old = mesh.indices[slot] as usize * 3;
+            let point = [mesh.positions[old], mesh.positions[old + 1], mesh.positions[old + 2]];
+            let normal = [mesh.normals[old], mesh.normals[old + 1], mesh.normals[old + 2]];
+            let index = mesh.vertex_count() as u32;
+            mesh.positions.extend(point);
+            mesh.normals.extend(normal);
+            mesh.indices[slot] = index;
+        }
+        mesh
+    };
+
+    let mut operand_only = build([2.0, 0.0, 0.0]);
+    SourceHygiene::BooleanOperand.apply(&mut operand_only);
+    assert!(
+        mesh_area_and_unpaired_edges(&operand_only).1 > 0,
+        "ExactIndexed must refuse copied-edge split and open the prism"
+    );
+
+    let mut unvoided = build([2.0, 0.0, 0.0]);
+    SourceHygiene::Watertight.apply(&mut unvoided);
+    let (unvoided_area, unvoided_open) = mesh_area_and_unpaired_edges(&unvoided);
+    assert_eq!((unvoided.triangle_count(), unvoided_open), (12, 0));
+
+    let mut missed = build([2.0, 0.0, 0.0]);
+    clean_host(&mut missed);
+    let (missed_area, missed_open) = mesh_area_and_unpaired_edges(&missed);
+    assert_eq!((missed.triangle_count(), missed_open), (12, 0), "closed in object frame");
+    assert!((missed_area - unvoided_area).abs() <= unvoided_area * 1e-6);
+    assert!(set_aside(&mut missed, &wedge()).is_none());
+    assert_eq!(mesh_area_and_unpaired_edges(&missed).1, 0);
+
+    let mut reached = build([0.2, 0.2, 0.5]);
+    clean_host(&mut reached);
+    assert_eq!(
+        (reached.triangle_count(), mesh_area_and_unpaired_edges(&reached).1),
+        (12, 0),
+        "reached copied-edge prism stays watertight in object frame"
+    );
+    assert!(set_aside(&mut reached, &wedge()).is_none());
+    assert_eq!(mesh_area_and_unpaired_edges(&reached).1, 0);
+}
+
+/// A wall with a sub-nanometer (`1.2e-13 m`) curve-junction duplicate vertex
+/// near `x = 0` alongside an exact-collinear midpoint on the opposite face is
+/// cleaned immediately by `BooleanOperand` in the object frame (not deferred
+/// past placement, where translation collapses the `1.2e-13 m` gap).
+#[test]
+fn a_sub_nanometer_junction_seam_is_repaired_in_object_frame_14427() {
+    let ring = [
+        [7.15_f32, 0.4],
+        [-0.0_f32, 0.4],
+        [1.207_922_7e-13_f32, 0.4],
+        [0.36_f32, -0.4],
+        [6.75_f32, -0.4],
+        [7.79_f32, -0.4],
+    ];
+    let n = ring.len() as u32;
+    let mut host = Mesh::new();
+    for z in [0.0_f32, 2.05_f32] {
+        let normal = if z == 0.0 { -Vector3::z() } else { Vector3::z() };
+        for [x, y] in ring {
+            host.add_vertex(Point3::new(f64::from(x), f64::from(y), f64::from(z)), normal);
+        }
+    }
+    // Fan from vertex 0 (includes both the 1.2e-13 m needle and exact-collinear (3,4,5)).
+    for [a, b, c] in [[0, 2, 1], [0, 3, 2], [0, 5, 3], [3, 5, 4]] {
+        host.add_triangle(a, b, c);
+        host.add_triangle(n + a, n + c, n + b);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let base = host.vertex_count() as u32;
+        for (idx, z) in [(i, 0.0), (j, 0.0), (j, 2.05), (i, 2.05)] {
+            let [x, y] = ring[idx as usize];
+            host.add_vertex(Point3::new(f64::from(x), f64::from(y), z), Vector3::x());
+        }
+        host.add_triangle(base, base + 1, base + 2);
+        host.add_triangle(base, base + 2, base + 3);
+    }
+    assert_eq!(mesh_area_and_unpaired_edges(&host).1, 0);
+
+    let mut expected = host.clone();
+    SourceHygiene::BooleanOperand.apply(&mut expected);
+    assert_eq!(expected.triangle_count(), 16);
+
+    clean_host(&mut host);
+    assert_eq!(
+        (&host.positions, &host.normals, &host.indices),
+        (&expected.positions, &expected.normals, &expected.indices),
+        "sub-nanometer curve-junction seam must clean immediately in object frame"
+    );
+}
+
+/// A far-from-origin (`x = 700 m`) unreached 1 mm 256-gon prism has zero
+/// sub-grid triangles in the object frame; post-placement f32 quantization
+/// (`61 µm` ULP) creates thin pole faces, so `set_aside` must NOT re-run
+/// `Watertight` post-placement and drop faces relative to an unvoided host.
+#[test]
+fn a_far_from_origin_small_part_is_not_recleaned_post_placement_14427() {
+    let mut prism = Mesh::new();
+    let n = 256u32;
+    let r = 0.001_f64;
+    let up = Vector3::z();
+    let dn = -Vector3::z();
+    prism.add_vertex(Point3::new(0.0, 0.0, 0.0), dn);
+    for k in 0..n {
+        let a = std::f64::consts::TAU * k as f64 / n as f64;
+        prism.add_vertex(Point3::new(r * a.cos(), r * a.sin(), 0.0), dn);
+    }
+    for k in 0..n {
+        prism.add_triangle(0, 1 + (k + 1) % n, 1 + k);
+    }
+    let top = prism.vertex_count() as u32;
+    prism.add_vertex(Point3::new(0.0, 0.0, 0.001), up);
+    for k in 0..n {
+        let a = std::f64::consts::TAU * k as f64 / n as f64;
+        prism.add_vertex(Point3::new(r * a.cos(), r * a.sin(), 0.001), up);
+    }
+    for k in 0..n {
+        prism.add_triangle(top, top + 1 + k, top + 1 + (k + 1) % n);
+    }
+    for k in 0..n {
+        let b0 = 1 + k;
+        let b1 = 1 + (k + 1) % n;
+        let t0 = top + 1 + k;
+        let t1 = top + 1 + (k + 1) % n;
+        prism.add_triangle(b0, b1, t1);
+        prism.add_triangle(b0, t1, t0);
+    }
+    assert_eq!(prism.triangle_count(), 1024);
+
+    clean_host(&mut prism);
+    assert_eq!(prism.triangle_count(), 1024);
+    // Simulate world placement at x = 700 m (f32 ULP ~61 µm).
+    for p in prism.positions.chunks_exact_mut(3) {
+        p[0] += 700.0_f32;
+    }
+    let aside = set_aside(&mut prism, &wedge()).expect("distant prism at x = 700 m is set aside");
+    assert_eq!(prism.triangle_count(), 0);
+    assert_eq!(
+        aside.triangle_count(),
+        1024,
+        "unreached far-from-origin prism must keep all 1024 object-frame faces"
+    );
+}
+
+/// Coincident opened-edge pairing must be 100% permutation-invariant so
+/// 32-bit `wasm32` and 64-bit native hash iteration orders never diverge.
+/// A 4-edge chain offset by `0, 0.75, 1.50, 2.25 nm` has ambiguous middle
+/// neighbors and must be rejected under every ordering; isolated `<= 1 nm`
+/// pairs must be accepted under every ordering.
+#[test]
+fn a_coincident_edge_chain_pairing_is_permutation_invariant_14427() {
+    let build_edges = |xs: &[f64]| -> (Vec<[u32; 2]>, Vec<v3::V3>) {
+        let mut coords = Vec::with_capacity(xs.len() * 2);
+        let mut edges = Vec::with_capacity(xs.len());
+        for &x in xs {
+            let base = coords.len() as u32;
+            coords.push([x, 0.0, 0.0]);
+            coords.push([x, 0.0, 1.0]);
+            edges.push([base, base + 1]);
+        }
+        (edges, coords)
+    };
+    let orders = [
+        [0usize, 1, 2, 3],
+        [1, 2, 0, 3],
+        [3, 2, 1, 0],
+        [0, 2, 1, 3],
+        [2, 0, 3, 1],
+        [3, 1, 2, 0],
+    ];
+
+    let (chain, chain_coords) = build_edges(&[0.0, 0.75e-9, 1.50e-9, 2.25e-9]);
+    for order in orders {
+        let perm = order.map(|i| chain[i]);
+        assert!(
+            !all_edges_pair_within(&perm, &chain_coords),
+            "ambiguous 0.75 nm chain must reject under order {order:?}"
+        );
+    }
+
+    let (pairs, pair_coords) = build_edges(&[0.0, 1.2e-13, 1.0, 1.0 + 1.2e-13]);
+    for order in orders {
+        let perm = order.map(|i| pairs[i]);
+        assert!(
+            all_edges_pair_within(&perm, &pair_coords),
+            "isolated opposing pairs must accept under order {order:?}"
+        );
+    }
+}

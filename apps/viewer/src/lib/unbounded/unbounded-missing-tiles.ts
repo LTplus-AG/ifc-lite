@@ -12,7 +12,7 @@ export interface DemandView { eye: Point; height: number; forward?: Point; lens?
 /** The tiles in the picture that are large enough there to be worth loading. */
 function tilesInPicture(tiles: readonly UnboundedTileMeta[], { eye, height, forward, lens }: DemandView): UnboundedTileMeta[] {
   const length = forward ? Math.hypot(...forward) : 0;
-  const ahead = forward && length > 1e-6 ? forward.map(v => v / length) as [number, number, number] : undefined;
+  const ahead = forward && length > 1e-6 && Number.isFinite(length) ? forward.map(v => v / length) as [number, number, number] : undefined;
   const inPicture = ahead && pictureShare(ahead, lens);
   return tiles.filter(tile => {
     const seen = seenFrom(eye, tile), [x, y, z] = seen.middle, { radius } = seen;

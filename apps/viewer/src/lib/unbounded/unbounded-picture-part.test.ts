@@ -44,10 +44,24 @@ describe('the share of a tile in the picture', () => {
     assert.equal(share(ground(1, 100, 207 + 50 + 30)), undefined);
   });
 
+  it('has the same margin around small and long tiles', () => {
+    // The picture ends at 207 m. An object placed in the box can reach 14.5 m beyond it.
+    for (const [x, z] of [[3, 3], [16, 16], [100, 10]] as const) {
+      const from = (gap: number) => box(1, [207 + gap, 0, -z / 2], [207 + gap + x, Math.min(x, z), z / 2]);
+      assert.ok(share(from(12)) !== undefined, `${x} m by ${z} m, 12 m outside`);
+      assert.equal(share(from(30)), undefined, `${x} m by ${z} m, 30 m outside`);
+    }
+  });
+
+  it('is not told without a finite direction', () => {
+    for (const forward of [[Number.NaN, 0, 0], [Infinity, 0, 0]] as Vec[]) assert.equal(pictureShare(forward, LENS), undefined);
+  });
+
   it('is told in an orthographic view by its height in metres', () => {
-    assert.equal(share(ground(1, 100), { ...LENS, orthoHalfHeight: 60 }), 1);
-    const quarter = share(ground(1, 200), { ...LENS, orthoHalfHeight: 50 })!;
-    assert.ok(Math.abs(quarter - 0.25) < 1e-9, String(quarter));
+    assert.equal(share(ground(1, 100), { ...LENS, orthoHalfHeight: 70 }), 1);
+    // 100 m by 100 m of a tile that can draw on 229 m by 229 m.
+    const part = share(ground(1, 200), { ...LENS, orthoHalfHeight: 50 })!;
+    assert.ok(Math.abs(part - (100 / 229) ** 2) < 1e-9, String(part));
     assert.equal(share(ground(1, 100, 200), { ...LENS, orthoHalfHeight: 60 }), undefined);
   });
 
@@ -84,6 +98,10 @@ describe('the order of streamed tiles', () => {
     // Its far corner makes it large. Only 20 m of its 4 km are in the picture.
     const corner = box(1, [187, 0, 187], [4187, 20, 4187]), inside = ground(2, 200);
     assert.deepEqual(order([corner, inside]), [2, 1]);
+  });
+
+  it('has a tile that is partly in the picture before an equal one just beside it', () => {
+    assert.deepEqual(order([ground(1, 10, 216), ground(2, 10, -206)]), [2, 1]);
   });
 
   it('keeps the order by size of tiles that are entirely in the picture', () => {

@@ -16,6 +16,8 @@ type Vec = readonly [number, number, number];
 
 /** The box of a tile holds the placements of its products and this much around them. What they draw reaches a little farther. */
 const OVERHANG_M = FAR_M - PRODUCT_HALF_EXTENT_M;
+/** The sphere around the box grows by this much when the box grows by that on every side. */
+const OVERHANG_RADIUS_M = OVERHANG_M * Math.sqrt(3);
 /** Each pass cuts the box by every edge of the picture. More of them hardly make it smaller. */
 const CUTS = 4;
 
@@ -36,7 +38,7 @@ export function pictureAxes([fx, fy, fz]: Vec, lens: DemandLens | undefined): Pi
   let rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;
   const length = Math.hypot(rx, ry, rz);
   // Looking along `up`: no horizontal direction to measure from.
-  if (length < 1e-6) return undefined;
+  if (!(length >= 1e-6 && Number.isFinite(length))) return undefined;
   rx /= length; ry /= length; rz /= length;
   const half = lens.orthoHalfHeight, ortho = half !== undefined;
   if (ortho ? !(half > 0 && Number.isFinite(half)) : !(lens.fovY > 0 && lens.fovY < Math.PI)) return undefined;
@@ -49,8 +51,8 @@ export function pictureAxes([fx, fy, fz]: Vec, lens: DemandLens | undefined): Pi
 export interface SeenTile { readonly middle: Vec; readonly half: Vec; readonly radius: number }
 
 /**
- * Tells the share of a tile's box that is in the picture, or `undefined` when nothing the tile draws can be. The share
- * is never too small, but can be a little too large. `widen` moves the edges out by that many picture heights.
+ * Tells the share of a tile that is in the picture, with what its products can draw around its box, or `undefined` when nothing
+ * of it is. The share is never too small, but can be a little too large. `widen` moves the edges out by that many picture heights.
  */
 export function pictureShare(forward: Vec, lens: DemandLens | undefined, widen = 0) {
   const axes = pictureAxes(forward, lens);
@@ -66,9 +68,10 @@ export function pictureShare(forward: Vec, lens: DemandLens | undefined, widen =
       edges.push({ normal: [along(0), along(1), along(2)], limit });
     }
   }
-  /** What the edges leave of the box with `margin` around it. */
-  const cut = ({ middle, half: size }: SeenTile, margin: number): number | undefined => {
-    const min = middle.map((v, i) => v - size[i]! - margin), max = middle.map((v, i) => v + size[i]! + margin);
+  return ({ middle, half: size, radius }: SeenTile): number | undefined => {
+    const [mx, my, mz] = middle;
+    if (edges.some(({ normal: [x, y, z], limit }) => x * mx + y * my + z * mz - radius - OVERHANG_RADIUS_M > limit)) return undefined;
+    const min = middle.map((v, i) => v - size[i]! - OVERHANG_M), max = middle.map((v, i) => v + size[i]! + OVERHANG_M);
     for (let pass = 0; pass < CUTS; pass++) {
       for (const { normal, limit } of edges) {
         const least = normal.map((n, i) => Math.min(n * min[i]!, n * max[i]!)), sum = least[0]! + least[1]! + least[2]!;
@@ -82,13 +85,7 @@ export function pictureShare(forward: Vec, lens: DemandLens | undefined, widen =
       }
     }
     // An edge that only touches the box can leave a hair less than nothing by rounding.
-    return size.reduce((share, v, i) => v + margin > 0 ? share * Math.min(1, Math.max(0, max[i]! - min[i]!) / (2 * (v + margin))) : share, 1);
-  };
-
-  return (tile: SeenTile): number | undefined => {
-    const { middle: [mx, my, mz], radius } = tile;
-    if (edges.some(({ normal: [x, y, z], limit }) => x * mx + y * my + z * mz - radius > limit)) return undefined;
-    return cut(tile, 0) ?? cut(tile, OVERHANG_M);
+    return size.reduce((share, v, i) => share * Math.min(1, Math.max(0, max[i]! - min[i]!) / (2 * (v + OVERHANG_M))), 1);
   };
 }
 

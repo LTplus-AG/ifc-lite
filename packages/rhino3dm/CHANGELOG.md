@@ -1,5 +1,14 @@
 # @ifc-lite/rhino3dm
 
+## 0.3.2
+
+### Patch Changes
+
+- [#15786](https://github.com/LTplus-AG/ifc-lite/pull/15786) [`466a34a`](https://github.com/LTplus-AG/ifc-lite/commit/466a34aeba0c57f1c997a4f0953a93dcff85032d) Thanks [@louistrue](https://github.com/louistrue)! - Replace the remaining `as unknown as` casts in `readXlsxTable` and `readApi` with exact `ArrayBuffer` narrowing and an exhaustive runtime binding guard, with no public API or behavior change.
+- Updated dependencies [[`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31), [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/data@7.6.0
+  - @ifc-lite/encoding@2.6.1
+
 ## 0.3.1
 
 ### Patch Changes

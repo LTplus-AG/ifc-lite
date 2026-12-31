@@ -93,3 +93,6 @@ export { prepareMutationViewMerge } from './merge-overlay-state.js';
 export {
   removedMemberIds, renameHiddenIds, deletePassesThroughMember, memberHiddenByRemoval, type RenameHiddenIds,
 } from './rename-member-visibility.js';
+export {
+  SetRenameConflictError, withRemoteApply, isRemoteApply, getPriorSetNames, type SetRenameKind,
+} from './set-rename-edits.js';

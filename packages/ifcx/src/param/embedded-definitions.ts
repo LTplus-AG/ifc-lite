@@ -11,16 +11,18 @@ const DOCUMENT_NAME = /^definition:([0-9a-f]{64})$/;
 const MESH_NAME = /^mesh:([0-9a-f]{64})$/;
 
 /** The ids of the `element` ops in a definition, at any depth: each makes children named after it. */
-function elementOps(document: unknown): ReadonlySet<string> {
-  const ids = new Set<string>();
+function childOps(document: unknown) {
+  let hasUse = false;
+  const elementOps = new Set<string>();
   const queue = [document];
   for (const value of queue) {
     if (typeof value !== 'object' || value === null) continue;
     const { op, id } = value as Record<string, unknown>;
-    if (op === 'element' && typeof id === 'string') ids.add(id);
+    if (op === 'element' && typeof id === 'string') elementOps.add(id);
+    if (op === 'use') hasUse = true;
     for (const member of Object.values(value)) queue.push(member);
   }
-  return ids;
+  return { elementOps, hasUse };
 }
 
 function parseDefinition(json: string) {
@@ -32,8 +34,8 @@ function parseDefinition(json: string) {
     throw new Error('Invalid embedded parametric definition');
   }
   return {
-    id: doc.id, version: doc.version, language: doc.language, inputs, interface: doc.interface, representations: doc.representations,
-    elementOps: elementOps(doc),
+    id: doc.id, version: doc.version, language: doc.language, context: doc.context, inputs, interface: doc.interface, representations: doc.representations,
+    ...childOps(doc),
     uri: typeof doc.uri === 'string' ? doc.uri : undefined,
     derived: paramRecord(doc.derived), properties: paramRecord(doc.properties), tables: paramRecord(doc.tables),
     /** Of a package. */

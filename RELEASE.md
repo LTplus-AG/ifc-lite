@@ -53,11 +53,13 @@ Add support for IFC4X3 entities
      - Updated `CHANGELOG.md` with all accumulated changes
      - Synced versions between npm and Rust
 
+   Before admission, check compatibility against the last published release. In particular, test old serialized records and existing TypeScript callers when reader or binding contracts change. A newly required field can break both while leaving every exported name intact. If a stable package breaks compatibility, require a major changeset and migration guidance before proceeding.
+
 2. **When the Version Packages PR merges**, its protected-main push prepares a stable candidate. The build job has no publishing credentials. It checks that the Changesets publish plan contains exactly the changed public versions, packs dependency batches, and clean-installs those tarballs. The run summary identifies the source commit, versions and receipt digest. The upload has a 90-day retention period, subject to repository policy.
 3. **Review and approve that run.** The release owner checks the candidate summary, prior versions and npm trusted-publisher inventory. A package name must already exist and its current stable tag must match the previous source version. A first publication has its own maintainer procedure. The `release-publish` job verifies the exact artifact ID, receipt, source and tarballs before attempting registry writes.
 4. **Publish and reconcile.** npm publishes the approved bytes in dependency order. Before each write the job checks the exact version and `latest`. An existing version is accepted only when its SHA-512, registry provenance and `latest` match the candidate. After an upload, the writer checks the public tarball SHA-512 and provenance before advancing. It waits up to forty 15-second intervals for visibility without repeating the upload. Package tags point to the reviewed source. Rust keeps its own semver and registry checks and obtains the crates.io token after semver validation. The two registries report their outcomes independently.
 5. **Resume an interrupted release by re-running the failed publish job in the same run.** Inspect npm and crates.io first. The successful build job's artifact and receipt are reused, and the protected publish job requires approval for the new attempt. A conflicting version, newer stable tag, unreadable registry, or missing or expired artifact calls for investigation before a further write. Rerunning the build cannot replace the existing artifact.
-6. **Verify distribution.** Check the npm and crates.io verifiers and the published scaffold checks. The GitHub Release uses the root `v<version>` tag. A separate `server-v<server-bin version>` release triggers `.github/workflows/server-binaries.yml` to build and attach the native archives.
+6. **Verify distribution.** Check the npm and crates.io verifiers and the published scaffold checks. The GitHub Release uses the root `v<version>` tag. A separate `server-v<server-bin version>` release triggers `.github/workflows/server-binaries.yml` to build and attach the native archives, and `.github/workflows/docker.yml` to publish the server image. Only the newest such release moves the image tag `latest`; builds from `main` get the tag `main`.
 
 ### Who can start and approve a release
 
@@ -90,6 +92,8 @@ On pushes to `main`, `version-packages.yml` refreshes the version PR and `releas
 
 The `.github/workflows/version-packages.yml` workflow serializes refreshes independently of the protected release job. It requires the checked-out commit, event SHA and live main tip to agree. A stale run fails and a fresh dispatch on main can repair it. A read-only runner generates the diff. A separate runner checks the release credential quota and applies that diff through the pinned action without installing dependencies. It also repairs private-package annotations on a fresh PR.
 
+**An earlier stable release must finish first.** The freshness check compares every public npm package on main with `latest`, including packages the new PR leaves unchanged. For bumps it also checks target availability and the existing first-publication bootstrap rules. Every published Rust crate must match the workspace version on main. An incomplete release or unreadable registry leaves the next version PR in draft. Ordinary changeset work and generation can continue. A successful push-triggered Release run rechecks the current pair. After investigating a registry outage, run **Version Packages PR freshness** on main to recheck without rewriting the branch. Never retry a superseded release just to clear this check.
+
 The queue requires a successful `Version Packages freshness v2` status on the PR head at admission and again before merge. Both freshness and generation check version inputs since the merge base, including changeset deletions. If main must be held at one version again, `recoveryFence()` in `scripts/lib/release-recovery-fence.mjs` returns the reason: the version PR then stays a draft, and stable runs whose checkout contains the reason do not publish. A run from an earlier commit does not see it, so reject every pending `release-publish` deployment from an earlier commit before relying on the hold.
 
 Three checks stop that from passing silently. All run `scripts/check-release-late-changesets.mjs`, which compares the tree with the start of the push: it fails when versions of existing workspace packages moved in that range *and* changesets are pending at the tip.
@@ -109,6 +113,7 @@ PR with changeset → Merge to main → "Version Packages" PR created
                                             ↓
                     Create GitHub Release v<version>
                     + server-v<server-bin version> → Build server binaries (6 platforms)
+                                                             + server Docker image (`latest`)
 ```
 
 > See [version PR refresh](.github/workflows/version-packages.yml) and [publication](.github/workflows/release.yml).

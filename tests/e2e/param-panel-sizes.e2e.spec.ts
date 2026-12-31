@@ -72,7 +72,7 @@ async function press(page: Page, area: Locator, target: Locator, what: string) {
   await page.mouse.click(at.x, at.y);
 }
 
-const scrollAreaOf = (inner: Locator) => inner.page().locator('[data-radix-scroll-area-viewport]').filter({ has: inner }).last();
+const scrollAreaOf = (inner: Locator) => inner.page().locator('.properties-scroll-panel').filter({ has: inner }).last();
 
 for (const { size, viewport, locale, text } of SIZES) {
   test.describe(size, () => {
@@ -103,6 +103,21 @@ for (const { size, viewport, locale, text } of SIZES) {
       await reach(page, area, result, 'the result');
       for (const input of await page.locator('[data-param-input] :is(input, button)').all()) await reach(page, area, input, 'every input');
 
+      const apply = page.getByRole('button', { name: text['paramPanel.apply'], exact: true });
+      await reach(page, area, apply, 'Apply to draft');
+      if (await result.getAttribute('data-param-status') === 'shown') {
+        await expect(apply).toBeEnabled();
+        await press(page, area, apply, 'Apply to draft');
+        await expect(result).toHaveText(text['paramPanel.applied'], { timeout: 60_000 });
+        await press(page, area, page.getByRole('button', { name: text['paramPanel.undo'], exact: true }), 'Undo');
+        await expect(length).toHaveValue(before);
+        await press(page, area, length, 'the lever length after undo');
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.type('150');
+        await expect(result).toHaveAttribute('data-param-status', 'shown');
+      } else {
+        await expect(apply).toBeDisabled();
+      }
       await press(page, area, page.getByRole('button', { name: String(text['paramPanel.reset']), exact: true }), 'Restore');
       await expect(result).toHaveAttribute('data-param-status', 'file');
       await expect(length).toHaveValue(before);

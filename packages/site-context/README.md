@@ -623,6 +623,32 @@ admission. Supply a compatible IFC height before overlaying; a projected
 horizontal CRS alone does not establish the IFC's vertical reference. See
 [Berlin provider evidence](../../docs/guide/berlin-context.md).
 
+### Montréal official buildings and terrain
+
+The worldwide catalogue lists both Montréal datasets under provider ID `montreal`.
+Dataset and adapter IDs are `montreal-lod2` for 2020 CityGML 2.0 LoD2 buildings
+(Outremont, Ville-Marie, Côte-des-Neiges–Notre-Dame-de-Grâce) and `montreal-mnt`
+for the 2015 bare-earth MNT TIN archives. Both sources are adapted from Ville de
+Montréal via Données Québec under [CC BY 4.0](https://www.donneesquebec.ca/licence/#cc-by).
+Because the portal download URLs return HTTP 302 redirects to signed GCS URLs without
+CORS headers on `HEAD`, both catalog descriptors carry `status: 'degraded'` and require
+`montreal-download-transport` (the same precedent as Vienna's `vienna-download-transport`)
+so direct browser planning does not silently fail until a same-origin transport exists.
+
+Run `fetchMontrealLod2({ bounds, expectedVerticalCrs, signal, fetch })` and
+`fetchMontrealMnt({ bounds, expectedVerticalCrs, signal, fetch })` in a disposable
+worker. Both accept `[west, south, east, north]` in NAD83(CSRS) / MTM zone 8
+(`EPSG:2950`) metres up to 1 km per side and preserve CGVD28 heights (`EPSG:5713`)
+without conversion. Pass cropped LoD2 pages to the shared WASM CityGML parser with
+preferred LoD `'2'` through `montrealLod2Snapshot(result, parseCityGml)`, and pass
+`fetchMontrealMnt` grid bytes to the shared WASM `buildHeightGridBytes` mesher.
+
+LoD2 archives use bounded HTTP Range reads (`credentials: 'omit'`, `redirect: 'error'`)
+to inflate the leading `.gml` member without downloading bundled textures; truncated
+ranges, uncovered boroughs and missing TIN cells are reported honestly as partial
+coverage. Any foreign CRS or non-CGVD28 datum (including CGVD2013 `EPSG:6647`) is
+refused explicitly.
+
 `readBerlinStreetscape({ bounds, layers, signal, fetch })` reads the official
 Berlin road, water, bridge and street tree inputs for a WGS84 rectangle up to
 500 m per side. It reports coverage for each requested layer. These 2D source
@@ -727,6 +753,13 @@ Austrian projects mostly use Trieste heights (EPSG:5778), and in Vienna Wiener N
 the Trieste heights. The grid is one file of 1.4 MB for the whole country, read once per load from `data.bev.gv.at`. Ground
 where it has no value stays open (`bev-ground-missing`), and without the grid there is no terrain: nothing is approximated.
 The conversion is the source's `operation` and the issue `bev-heights-converted`.
+
+### Vienna building blocks
+
+`fetchViennaBlocks({ bounds, heights })` reads the City of Vienna's block model
+(`ogdwien:FMZKBKMOGD` on `data.wien.gv.at`, CC BY 4.0) directly in EPSG:31256 up to
+1.5 km per side. Heights default to Wiener Null (`EPSG:8881`) and can be shifted by
+the defined 156.68 m to Trieste heights (`EPSG:5778`, issue `vienna-heights-converted`).
 
 Terrain and grid are CC BY 4.0; show the credits of the layer with their links and the licence.
 

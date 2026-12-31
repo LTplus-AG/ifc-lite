@@ -53,6 +53,9 @@ test_*.sh
 # WASM files - use packages/wasm/pkg/ as canonical source
 apps/viewer/public/ifc-lite_bg.wasm
 
+# Google's trademark: a deployment adds this file, the repository does not carry it
+apps/viewer/public/assets/google-maps-logo-outlined.svg
+
 # WASM build outputs. The *runtime* (.wasm/.js) is NOT committed — it's
 # produced from rust/** by scripts/build-wasm.sh on every fresh build, and
 # CI + Vercel install the Rust toolchain and rebuild from source so a stale

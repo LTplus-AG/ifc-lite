@@ -34,9 +34,8 @@ pending property, attribute, geometry, georeferencing, and schedule edits applie
 Hidden elements remain included. Uploads go directly from your browser to Cesium
 ion and its temporary S3 storage; no IFClite server receives the model or token.
 
-Use a separate write token from the token used for viewing Cesium content. The
-upload token stays in memory and is cleared when the dialog closes; it is never
-saved to browser storage or sent to analytics.
+The token stays in memory and is cleared when the dialog closes, unless you
+choose to keep it (see below). It is never sent to analytics.
 
 IFC4 and IFC4X3 uploads use the canonical compatibility exporter after applying
 edits. It normalizes map units to metres. When the physical scale is one, supported
@@ -129,6 +128,18 @@ geometry checks, actual metadata and screenshots. Mounted regressions exercise
 the selected model, pending edits, IFC2X3 schema retention, and refusal before
 transport. Earlier unchanged-source failures are historical controls; they do
 not establish a general provider defect.
+
+### Keep a token for the 3D World
+
+The 3D World needs no token. If you have a Cesium ion account and prefer its
+terrain, imagery, OSM Buildings or photorealistic tiles, tick **Keep this token
+in this browser** below the token field. **Site → Base map → Use your own Cesium
+ion token** opens the same dialog. The token is then saved in this browser's
+storage, the 3D World uses your account's sources, and **Photorealistic** appears
+among the base maps. Clear the tick to remove the token.
+
+A read-only token is enough for the 3D World and safer to keep than one with
+`assets:write`.
 
 ## Quick Start: CDN Export (No Build Required)
 
@@ -1210,18 +1221,16 @@ merged into one in kilograms keeps its numbers. `stats.warnings` names the unit
 types in which the models differ. So does an area or volume unit that `normalize`
 leaves unconverted because the length units agree.
 
-A federated file is only read correctly by software that applies each project's
-own units. ifc-lite's geometry currently reads the whole file in the first
-project's units, so it draws a federated model at the wrong scale, or with the
-wrong arcs and slopes. Load the source files side by side instead, or export
-them in the same units before merging.
+ifc-lite resolves each element's length and plane-angle units from its owning
+`IfcProject` across the native engine, browser WASM pre-pass/batching, symbolic
+2D output, grid/alignment overlays, quantities, lists, and measurements. Normal
+parsed loads (including cached files and server loads) draw every project at its
+own scale and do not show a mixed-unit warning.
 
-The viewer compares the length and angle units of all projects when it loads such
-a file. If any of them differs, a warning names the units and the one the 3D view
-uses, and the **Load report** keeps it. This also covers files reopened from the
-browser cache and read-only streaming. There is no warning for a model that a
-server parsed, since the viewer then has no source to read the units from, nor in
-the CLI, the SDK or the exports. The warning does not convert anything.
+Read-only streaming of huge files still scouts a single scale from the start or
+end of the file, so the viewer compares all projects when opening a streamed file
+and warns in both the toast and the **Load report** if their length or angle
+units differ.
 
 #### Spatial matching strategy
 
@@ -1590,7 +1599,52 @@ the first `::`, so a property name may hold any text. A set name that contains
 as `%25`: property `C` of the set `A::B` is `user::::A%3A%3AB::C`. `parseUserKey`
 reads both forms, and the set opens as `User <Set>`.
 
+### Editing parametric IFCX objects in a draft
+
+Use `viewParamDraft(content, paths)` from `@ifc-lite/ifcx` to list the storeys,
+types and embedded definitions and preview selected occurrences. Supply
+`content.stack` in layer order, weakest first. Add either `content.draft` for
+the overlay nodes or `content.state` for a complete IFCX file.
+
+For a single file, pass both `retainParametric: true` and `retainDraftSource: true`
+to `parseIfcx`. If the model has parametric occurrences, `result.draftSource`
+holds the original parsed file, including which values came from a type.
+Use `[result.draftSource]` as `content.stack` to edit it without parsing it again.
+
+Call `await applyParamDraftOps(content, ops, host)` to prepare one batch of edits.
+A `place` operation takes a storey path, a position and either a type path or a
+definition. Positions are in metres in the storey's local frame with Z up.
+Rotation is in degrees counterclockwise from above. Use `set_inputs` with input
+ids and SI numbers or quantities such as `{ q: '900', u: 'mm' }` for a length.
+In a full state, a null input removes the override. In an overlay, if the
+underlying stack already states the input, a reset must write the inherited
+value or default instead. Without either, the writer refuses that reset.
+An existing schema retains its metadata. A conflicting data type or two
+different declared quantity kinds cause the batch to fail.
+
+Both operations require a `ParamWriterHost` with compatible value and geometry
+evaluators. To embed a new definition, supply its `canonical` checker too.
+The writer records package digests by input table name. A catalog reference
+alone adds no package dependency. A `move` or `delete` needs no evaluator.
+
+For local evaluation, initialize `ifcx-param` 0.6.0 and
+`@ifc-lite/wasm/ifcx-param` in the calling thread. Import
+`createLocalParamHost` from `@ifc-lite/param-runtime/local` and pass the
+initialized modules as `createLocalParamHost(kernel, evaluator)`. Use a fresh
+host for each batch and call `host.dispose()` in a `finally` block after
+awaiting the writer. The host rejects calls for released files. For values
+alone, `createLocalValues(evaluator)` needs only the initialized evaluator.
+
+The caller owns the draft. Apply the returned `nodes`, `removed` paths and
+`schemas` together, or use `layer` as the replacement overlay when working with
+draft nodes. Nothing is published. A refused operation rejects the whole batch
+with a `ParamDraftError` whose `index` is zero-based. Supply `content.isCurrent`
+to detect a model or draft change during evaluation and check the same revision
+again just before installing the result.
+
 ### IFCX with parametric products to IFC4 or IFC4.3
+
+See [Parametric products in IFCX](parametric-products.md) for inputs, migration and validation.
 
 `exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with
 [ifcx-param](https://www.npmjs.com/package/ifcx-param) data as IFC4 ADD2 TC1 or

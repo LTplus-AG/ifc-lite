@@ -8,11 +8,12 @@
  */
 
 import { composeNodes } from '../../composition.js';
-import { ATTR, type ComposedNode, type IfcxFile, type IfcxNode } from '../../types.js';
+import { ATTR, type ComposedNode, type IfcxFile, type IfcxNode, type IfcxSchema } from '../../types.js';
 import { jcsCanonicalString } from '../jcs.js';
-import { paramRecord } from '../inputs-hash.js';
+import { PARAM_BAKED, paramRecord } from '../inputs-hash.js';
 import { valueRefs } from '../value-refs.js';
 import { ParamDraftError, ParamWriteError } from './errors.js';
+import { checkSchema, fixedSchema } from './schemas.js';
 
 type Edges = Record<string, string | null>;
 interface FlatNode { attributes: Record<string, unknown>; children: Edges; inherits: Edges }
@@ -61,7 +62,9 @@ function difference(path: string, from: FlatNode | undefined, to: FlatNode): Ifc
   for (const member of MEMBERS) {
     const [before, after]: Record<string, unknown>[] = [from?.[member] ?? {}, to[member]];
     const changed = Object.entries(after).filter(([key, value]) => !(Object.hasOwn(before, key) && same(before[key], value)));
-    const gone = Object.keys(before).filter(key => !Object.hasOwn(after, key) && before[key] !== null).map((key): [string, null] => [key, null]);
+    // The caller must delete a reset input even when its previous opinion was a null mask.
+    const gone = Object.keys(before).filter(key => !Object.hasOwn(after, key) && (member === 'attributes' || before[key] !== null))
+      .map((key): [string, null] => [key, null]);
     if (changed.length + gone.length) Object.assign(node, { [member]: Object.fromEntries([...changed, ...gone]) });
   }
   return from && Object.keys(node).length === 1 ? undefined : node;
@@ -108,9 +111,15 @@ export class DraftScene {
     if (this.composed) return this.composed;
     const { nodes, removed } = this.changes(this.state ? 'draft' : 'stack');
     const gone = new Set(removed);
-    const data = this.state ? this.state.data.filter(node => !gone.has(node.path)) : this.stack.flatMap(file => file.data);
+    const data = this.state ? this.state.data.concat(nodes).filter(node => !gone.has(node.path)).map(node => {
+      // In full state a reset deletes an opinion. A null in the returned delta tells
+      // the caller to delete it, but composing that null would mask the inherited value.
+      if (!node.attributes || !this.touched.has(node.path)) return node;
+      const current = this.nodes.get(node.path)!.attributes;
+      return { ...node, attributes: Object.fromEntries(Object.entries(node.attributes).filter(([key]) => Object.hasOwn(current, key))) };
+    }) : this.stack.flatMap(file => file.data).concat(nodes);
     try {
-      this.composed = composeNodes(data.concat(nodes), 256);
+      this.composed = composeNodes(data, 256);
     } catch (error) {
       // Path resolution also bounds the work of following aliases.
       if (error instanceof RangeError) throw new ParamWriteError(error.message, 'unsupported');
@@ -121,12 +130,14 @@ export class DraftScene {
 
   /** Only the edge to the edited occurrence may disappear or change its target.
    * Compare resolved paths, including inherited edges, before returning any delta. */
-  checkReferences(before: ReadonlyMap<string, ComposedNode>, edited: string): void {
+  checkReferences(before: ReadonlyMap<string, ComposedNode>, edited: string, rebake = false): void {
     const after = this.compose();
     for (const [path, node] of before) {
       const next = after.get(path);
       if (!next) continue; // A deletion also drops unreferenced baked nodes.
       for (const [name, child] of node.children) {
+        // Replacing this occurrence's own baked shape is intended. Other nodes can alias it.
+        if (rebake && path === edited && child.attributes.has(PARAM_BAKED)) continue;
         if (child.path !== edited && next.children.get(name)?.path !== child.path) {
           throw new ParamWriteError(`The edit would change the reference ${path}/${name}`, 'unsupported');
         }
@@ -154,6 +165,22 @@ export class DraftScene {
     return flat;
   }
 
+  /** A full snapshot may omit deleted entities. Their paths still belong to the base. */
+  has(path: string): boolean {
+    return this.base.has(path) || this.nodes.has(path) || this.compose().has(path);
+  }
+
+  authored(path: string): Readonly<FlatNode> | undefined {
+    return this.nodes.get(path);
+  }
+
+  /** Full state replaces the stack, so removing an opinion cannot expose a lower layer. */
+  hasLowerOpinion(path: string, key: string): boolean {
+    if (this.state) return false;
+    const base = this.base.get(path);
+    return base !== undefined && Object.hasOwn(base.attributes, key);
+  }
+
   isNew(path: string): boolean {
     return !this.base.has(path);
   }
@@ -174,6 +201,10 @@ export class DraftScene {
   }
 
   put(node: NodePatch): void {
+    for (const [key, value] of Object.entries(node.attributes ?? {})) {
+      const fixed = fixedSchema(key);
+      if (fixed && value != null) checkSchema(key, this.schema(key), fixed);
+    }
     merge(this.nodes, node);
     this.touched.add(node.path);
     this.invalidate();
@@ -289,9 +320,18 @@ export class DraftScene {
     return { nodes, removed: paths.filter(path => !this.nodes.has(path) && from.has(path)) };
   }
 
-  /** Whether the stack states a schema for a key, or imports files that may. */
+  /** As in mergeSchemas, the strongest declaration wins. */
+  schema(key: string): IfcxSchema | undefined {
+    if (this.state?.schemas && Object.hasOwn(this.state.schemas, key)) return this.state.schemas[key];
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      const { schemas } = this.stack[i];
+      if (schemas && Object.hasOwn(schemas, key)) return schemas[key];
+    }
+    return undefined;
+  }
+
   hasSchema(key: string): boolean {
-    return this.stack.some(({ schemas, imports }) => (schemas && Object.hasOwn(schemas, key)) || (imports?.length > 0 && /^(?:bsi|usd)::/.test(key)));
+    return this.schema(key) !== undefined || (/^(?:bsi|usd)::/.test(key) && this.stack.some(file => file.imports?.length));
   }
 }
 

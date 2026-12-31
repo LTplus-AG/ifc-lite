@@ -10,6 +10,7 @@ import { canMutate } from '@/store/mutation-permission';
 import { roomSlotFor, roomStoreFor, roomMutationViewFor } from './room-model-target';
 import { createRoomSpatialContext, decodeRoomSpatialContext, forgetRoomSpatialFacts, receivedGeorefMutations, restoreRoomSpatialFacts } from './room-spatial-context';
 import { applyRoomModelData } from './room-model-apply';
+import { bottomGapLike, markGaps } from '@/store/slices/mutation-history-gap';
 import { invalidateHistoryPatch } from '@/store/slices/mutation-redo-remote-guard';
 import { isGeorefMutation } from '@/store/slices/mutation-history-prune';
 import { dropFromChangeSets } from '@/store/slices/mutation-history-record';
@@ -33,13 +34,16 @@ export function attachRoomSpatialContextMirror(api: StoreApi<ViewerState>, sessi
   };
   const clearHistory = (modelId: string) => {
     const current = api.getState();
-    api.setState({
-      ...invalidateHistoryPatch(current.undoStacks, current.redoStacks, current.mutationBatchTags,
-        current.mutationMeshTranslations, modelId, isGeorefMutation,
-        collabNotice.georefHistoryCleared()),
-      // Undone ones too: an imported copy of a set still lists them.
-      ...dropFromChangeSets(current, [current.undoStacks, current.redoStacks].flatMap((stacks) => stacks.get(modelId) ?? []).filter(isGeorefMutation)),
-    });
+    const stacks = [current.undoStacks.get(modelId) ?? [], current.redoStacks.get(modelId) ?? []];
+    const ended = new Set(stacks.flat().filter(isGeorefMutation));
+    // Undo and Redo say that this step is gone before they go on with an older edit (#14874).
+    for (const stack of stacks) markGaps(stack, ended, current.mutationBatchTags);
+    const patch = invalidateHistoryPatch(current.undoStacks, current.redoStacks, current.mutationBatchTags,
+      current.mutationMeshTranslations, modelId, isGeorefMutation, collabNotice.georefHistoryCleared());
+    if (!patch.undoStacks) return;
+    for (const key of ['undoStacks', 'redoStacks'] as const) bottomGapLike(patch[key].get(modelId) ?? [], current[key].get(modelId));
+    // Undone ones too: an imported copy of a set still lists them.
+    api.setState({ ...patch, ...dropFromChangeSets(current, [...ended]) });
   };
   // Not only at the next rebuild: an edit or an undo before it would write the old facts over what the room has now (#14602).
   const forget = (modelId: string) => {

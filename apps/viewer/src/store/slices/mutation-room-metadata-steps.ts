@@ -16,7 +16,7 @@ import { replayPropertyMutation, replayQuantityMutation, type MutablePropertyVie
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { declaredInRoom, RoomSetReader, sameMembers, type RoomMember, type RoomMembers } from '@/lib/collab/room-set-values.js';
 import type { ModelEditTarget } from './mutation-modelling-records.js';
-import { undoPropertyEdit } from './mutation-property-undo.js';
+import { restoreHistoryOverlay, undoPropertyEdit } from './mutation-property-undo.js';
 import { deleteQuantityAgain } from './mutation-quantity-alone.js';
 
 type Side = 'before' | 'after';
@@ -35,7 +35,7 @@ const REPLAYED: ReadonlySet<Mutation['type']> = new Set([
 
 function replay(view: MutablePropertyView, mutation: Mutation, direction: 'undo' | 'redo'): void {
   const { type, entityId, psetName, propName, setOverlay } = mutation;
-  if (setOverlay) view.restoreSetOverlay(setOverlay[direction === 'undo' ? 'before' : 'after']);
+  if (setOverlay) restoreHistoryOverlay(view, setOverlay[direction === 'undo' ? 'before' : 'after'], propName);
   else if (type === 'DELETE_QUANTITY' && direction === 'redo') deleteQuantityAgain(view, entityId, psetName!, propName!);
   else if (type.includes('QUANTITY')) replayQuantityMutation(view, mutation, direction, true);
   else if (direction === 'undo') undoPropertyEdit(view, mutation);
@@ -71,6 +71,21 @@ const memberOnly = (members: RoomMembers, name: string): RoomMembers => {
   return new Map(member ? [[name, member]] : []);
 };
 
+const withMember = (members: RoomMembers, name: string, member: RoomMember | undefined): RoomMembers => {
+  const next = new Map(members);
+  if (member) next.set(name, member);
+  else next.delete(name);
+  return next;
+};
+
+/** Only a change to an existing property needs to hide the base unit. Creation and deletion replay one member. */
+const togglesPropertyUnit = (kind: Kind, name: string | undefined, sides: Sides): boolean => {
+  if (kind !== 'property' || name === undefined) return false;
+  const before = sides.before.get(name), after = sides.after.get(name);
+  if (!before || !after) return false;
+  return (before.unit === undefined) !== (after.unit === undefined);
+};
+
 /** The steps of one stack, asked for from its top. */
 export class MetadataSteps {
   private copies: { old: MutablePropertyView; now: MutablePropertyView; before: RoomSetReader; room: RoomSetReader } | undefined;
@@ -85,18 +100,34 @@ export class MetadataSteps {
     return this.copies;
   }
 
-  /** The step of `mutation` on `entityId`, which now has `side` in effect. Goes on past it. `types`: for a single property. */
-  step(mutation: Mutation, entityId: number, side: Side, types?: SentTypes): MetadataStep {
+  /** The step of `mutation` on `entityId`, which now has `side` in effect. Goes on past it. `types`: for a single property.
+   * `absent`: the element is not there now and comes back with this side, so there is nothing to compare with.
+   * `priorTypes`: panel-written property types in effect before a whole-set edit ran. */
+  step(
+    mutation: Mutation,
+    entityId: number,
+    side: Side,
+    types?: SentTypes,
+    absent = false,
+    priorTypes?: ReadonlyMap<string, { type: PropertyValueType; dataType?: string }>,
+  ): MetadataStep {
     const { type, psetName: set, propName } = mutation;
     if (!set || !REPLAYED.has(type) || mutation.setGlobalId || mutation.besidePredefined) return null;
     const { now, room } = this.open(), kind: Kind = type.includes('QUANTITY') ? 'quantity' : 'property';
-    const sides = this.sidesOf(mutation, kind, set, side, types), held = room.read(kind, entityId, set);
+    const sides = this.sidesOf(mutation, kind, set, side, types, priorTypes), held = room.read(kind, entityId, set);
     if (!sides || !held) return null;
     const other = side === 'after' ? 'before' : 'after';
     const read = (members: RoomMembers) => propName === undefined ? members : memberOnly(members, propName);
-    if (!sameMembers(read(held), sides[side])) return 'changed';
+    if (!absent && !sameMembers(read(held), sides[side])) return 'changed';
     if ([...sides.before.values(), ...sides.after.values()].some(({ unknownUnit }) => unknownUnit)) return null;
-    const step = propName === undefined ? this.wholeSet(mutation, entityId, kind, set, sides) : this.member(mutation, entityId, kind, propName, sides);
+    const step = propName === undefined
+      ? this.wholeSet(mutation, entityId, kind, set, sides)
+      : !absent && togglesPropertyUnit(kind, propName, sides)
+        ? this.wholeSet(mutation, entityId, kind, set, {
+          before: withMember(held, propName, sides.before.get(propName)),
+          after: withMember(held, propName, sides.after.get(propName)),
+        })
+        : this.member(mutation, entityId, kind, propName, sides);
     if (!step) return null;
     const reaches = (next: Side) => {
       replay(now, step, next === 'before' ? 'undo' : 'redo');
@@ -108,11 +139,27 @@ export class MetadataSteps {
   }
 
   /** What the edit left and what it replaced, both from its own record, whatever others did since. */
-  private sidesOf(mutation: Mutation, kind: Kind, set: string, side: Side, types?: SentTypes): Sides | null {
+  private sidesOf(
+    mutation: Mutation,
+    kind: Kind,
+    set: string,
+    side: Side,
+    types?: SentTypes,
+    priorTypes?: ReadonlyMap<string, { type: PropertyValueType; dataType?: string }>,
+  ): Sides | null {
     const { old, before: reader } = this.open(), { entityId, propName } = mutation;
     const read = (of: Side) => {
       const members = reader.read(kind, entityId, set);
-      if (!members || propName === undefined) return members;
+      if (!members) return members;
+      if (propName === undefined) {
+        if (of !== 'before' || !priorTypes?.size) return members;
+        const patched = new Map(members);
+        for (const [name, sent] of priorTypes) {
+          const member = patched.get(name);
+          if (member) patched.set(name, { ...member, type: sent.type, declared: declaredInRoom(member.value, sent.type, sent.dataType) });
+        }
+        return patched;
+      }
       const member = members.get(propName), sent = types?.[of];
       if (!member || !sent) return memberOnly(members, propName);
       return new Map([[propName, { ...member, type: sent.type, declared: declaredInRoom(member.value, sent.type, sent.dataType) }]]);

@@ -738,7 +738,20 @@ fn detaching_an_edited_type_set_does_not_write_it_again_15104() {
 
 #[test]
 fn renaming_an_edited_type_set_does_not_add_one_under_the_old_name_15104() {
-    let (out, _) = export_owned(&[EDIT_LENGTH, RENAME]);
+    // A real edit follows Q2 (#15089). Only the replacement is listed (#15104).
+    let (out, stats) = export_owned(&[EDIT_LENGTH, RENAME]);
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert_eq!(out.matches("=IFCELEMENTQUANTITY(").count(), 1, "{out}");
+    assert!(!out.contains("'Q1'"), "{out}");
+    assert!(out.contains("#22=IFCQUANTITYLENGTH('Length',$,$,9.,$);"), "{out}");
+    assert!(out.contains(",$,'Q2',$,$,(#22));"), "{out}");
+    assert_type_lists(&out, "(#23)");
+}
+
+#[test]
+fn renaming_a_type_set_after_a_noop_keeps_the_source_records_15104() {
+    let same = EDIT_LENGTH.replace(r#""newValue":9"#, r#""newValue":4"#);
+    let (out, _) = export_owned(&[&same, RENAME]);
     assert!(out.contains("#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q2',$,$,(#21));"), "{out}");
     assert!(out.contains("#21=IFCQUANTITYLENGTH('Length',$,$,4.,$);"), "{out}");
     assert!(!out.contains("#22="), "no record is added:\n{out}");
@@ -774,11 +787,12 @@ fn a_quantity_made_after_its_type_set_was_lost_does_not_take_the_edited_kind_or_
         format!(r#"{{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"{set}","propName":"Length","newValue":7}}"#)
     };
     let (q1, q2) = (update("Q1"), update("Q2"));
-    let lost: [&[&str]; 4] = [
+    let lost: [&[&str]; 5] = [
         &[EDIT_LENGTH, DETACH, &q1],
         &[EDIT_LENGTH, DETACH, CREATE_WIDTH, &q1],
         &[EDIT_LENGTH, RENAME, &q1],
         &[EDIT_LENGTH, RENAME, DETACH, &q2],
+        &[EDIT_LENGTH, RENAME, &q2, DETACH, &q2],
     ];
     for edits in lost {
         let (out, _) = export_owned(edits);

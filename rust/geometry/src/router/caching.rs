@@ -284,7 +284,7 @@ fn fold_item_signatures(mut signatures: Vec<u128>) -> Option<u128> {
     if signatures.is_empty() {
         return None;
     }
-    signatures.sort_unstable();
+    crate::shared_sort::sort_u128s(&mut signatures);
     let mix = super::content_hash::fold;
     Some(signatures.into_iter().fold(mix(0, 0x17E3_C0DE), |h, s| mix(mix(h, s as u64), (s >> 64) as u64)))
 }

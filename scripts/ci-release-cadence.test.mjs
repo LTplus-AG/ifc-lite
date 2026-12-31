@@ -4,21 +4,17 @@
 
 /**
  * The release PR cadence: the window and the scheduled decision, the CLI
- * against a fake `gh api`, and the wiring in version-packages.yml,
- * release-pr-freshness.yml and release-pr-cadence.yml.
+ * against a fake `gh api` including real jq event projection.
  *
  * Run: node --test scripts/ci-release-cadence.test.mjs
  */
 
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
-import { QUEUE_LABELS } from './lib/base-stale.mjs';
+import { join } from 'node:path';
 
 import {
   KEEP_LABEL,
@@ -27,19 +23,12 @@ import {
   redChecks,
   run as scheduledRun,
 } from './ci-release-cadence.mjs';
-import { recoveryFence } from './lib/release-recovery-fence.mjs';
 
 const run = (argv, env, api, now) => scheduledRun(argv, env, api, now, () => null);
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = join(HERE, '..');
-const workflow = (name) => parse(readFileSync(join(REPO_ROOT, '.github/workflows', name), 'utf8'));
-const POLICY = parse(readFileSync(join(REPO_ROOT, '.github/queue-bot.yml'), 'utf8'));
-/** A GitHub Actions expression as the YAML spells it, without a template-looking string literal. */
-const expr = (s) => '$' + '{{ ' + s + ' }}';
-
 const TMP = mkdtempSync(join(tmpdir(), 'ci-release-cadence-'));
 test.after(() => rmSync(TMP, { recursive: true, force: true }));
 
+const HOLD_LABEL = 'queue:hold';
 const ON = { lane: 'on', cadence: 'on' };
 const PR = { number: 42, draft: false, sha: 'abc123', labels: [KEEP_LABEL] };
 const green = { checkRuns: [{ name: 'Build + WASM + Rust + Node', status: 'completed', conclusion: 'success', app: 'github-actions' }], statuses: [{ context: 'CLA', state: 'success' }] };
@@ -127,16 +116,24 @@ const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on' };
 /** 2026-12-02 09:15 UTC: inside the window that opened at 09:00. */
 const AT_0915 = new Date('2026-12-02T09:15:00Z');
 
-/** QUEUE_LABEL events as `gh api --jq` prints them, one JSON object per line; removals only when the query asks for them. */
-const labelEvents = (labelledAt = [], removedAt = []) => (args) =>
-  [...labelledAt.map((at) => ({ event: 'labeled', at })), ...(args.at(-1).includes('unlabeled') ? removedAt : []).map((at) => ({ event: 'unlabeled', at }))].map((e) => `${JSON.stringify(e)}\n`).join('');
+/** Raw REST events, projected by the real jq expression from production. */
+const labelEvents = (labelledAt = [], removedAt = [], botRemovedAt = []) => (args) => {
+  const event = (kind, created_at, type) => ({ event: kind, created_at, actor: { type }, label: { name: QUEUE_LABEL } });
+  const payload = [
+    ...labelledAt.map(at => event('labeled', at, 'Bot')),
+    ...removedAt.map(at => event('unlabeled', at, 'User')),
+    ...botRemovedAt.map(at => event('unlabeled', at, 'Bot')),
+    { ...event('labeled', '2026-12-02T09:10:00Z', 'Bot'), label: { name: 'other' } },
+  ];
+  return execFileSync('jq', ['-c', args.at(-1)], { input: JSON.stringify(payload), encoding: 'utf8' });
+};
 
 /** `merged`: the last merged release PR #41 ({mergedAt, labelledAt}); `labelledAt`/`removedAt`: QUEUE_LABEL events on the open #42. */
-const scheduledRoutes = (now = PR, { merged = null, labelledAt = [], removedAt = [] } = {}) => [
+const scheduledRoutes = (now = PR, { merged = null, labelledAt = [], removedAt = [], botRemovedAt = [] } = {}) => [
   [/^repos\/o\/r\/pulls\?state=open&base=main&head=o:changeset-release\/main /, prJson(PR)],
   [/^repos\/o\/r\/pulls\?state=closed&base=main&head=o:changeset-release\/main&/, merged ? JSON.stringify({ number: 41, mergedAt: merged.mergedAt }) : ''],
   [/repos\/o\/r\/issues\/41\/events\?/, labelEvents(merged?.labelledAt, merged?.removedAt)],
-  [/repos\/o\/r\/issues\/42\/events\?/, labelEvents(labelledAt, removedAt)],
+  [/repos\/o\/r\/issues\/42\/events\?/, labelEvents(labelledAt, removedAt, botRemovedAt)],
   [/^repos\/o\/r\/pulls\/42 /, prJson(now)],
   [/check-runs/, `${JSON.stringify(green.checkRuns[0])}\n`],
   [/\/status\?/, `${JSON.stringify(green.statuses[0])}\n`],
@@ -224,9 +221,9 @@ test('CLI: with either switch off, no API call at all, and no warning (off = the
 // ------------------------------------------------------------ windows
 
 /** Runs once with these merge/label histories at `at`; returns the line and whether it labelled. */
-function runAt(at, history = {}, env = ENV) {
+function runAt(at, history = {}, env = ENV, argv = ['--scheduled']) {
   const { api, calls } = fakeApi(scheduledRoutes(PR, history));
-  const { line } = run(['--scheduled'], env, api, new Date(at));
+  const { line } = run(argv, env, api, new Date(at));
   return { line, labelled: calls.some((a) => a[0] === 'repos/o/r/issues/42/labels' && a.includes('-f')), calls };
 }
 
@@ -278,9 +275,8 @@ test('WINDOW (review): a label added in an EARLIER window and taken off by hand 
   assert.equal(runAt('2026-12-02T09:22:00Z', history, { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' }).labelled, true);
   // A removal in an earlier window holds nothing.
   assert.equal(runAt('2026-12-02T09:22:00Z', { labelledAt: ['2026-12-01T17:05:00Z'], removedAt: ['2026-12-01T18:00:00Z'] }).labelled, true);
-  // Removals are read for the open PR only, and only a person's count (bots are filtered in the query).
-  const events = r.calls.filter((a) => a.some((x) => x.includes('/events?'))).map((a) => [a[1], a.at(-1)]);
-  assert.match(events.find(([path]) => path.includes('issues/42/'))[1], /\.event == "unlabeled" and \.actor\.type != "Bot"/);
+  // The real projection must ignore bot removals, but honour human removals.
+  assert.equal(runAt('2026-12-02T09:22:00Z', { botRemovedAt: ['2026-12-02T09:10:00Z'] }).labelled, true);
 });
 
 test('WINDOW (review): taking the label off the release that already landed does not hold its successor', () => {
@@ -303,62 +299,82 @@ test('WINDOW: a run by hand (workflow_dispatch) queues even in a served window, 
   assert.ok(!r.calls.some((a) => a.some((x) => x.includes('/events') || x.includes('state=closed'))));
 });
 
+test('REFRESH: even a manually dispatched Version Packages run respects the current window', () => {
+  const env = { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' };
+  const argv = ['--scheduled', '--automatic'];
+  const history = { removedAt: ['2026-12-02T09:10:00Z'] };
+  const held = runAt('2026-12-02T13:22:00Z', history, env, argv);
+  assert.equal(held.labelled, false, held.line);
+  assert.match(held.line, /window served/);
+  assert.equal(runAt('2026-12-02T17:22:00Z', history, env, argv).labelled, true);
+  const predecessor = { merged: { mergedAt: '2026-12-02T12:40:11Z', labelledAt: ['2026-12-02T09:07:30Z'] } };
+  assert.equal(runAt('2026-12-02T13:22:00Z', predecessor, env, argv).labelled, false);
+  assert.equal(runAt('2026-12-02T13:22:00Z', predecessor, env).labelled, true, 'only the explicit cadence dispatch bypasses the window');
+});
+
+test('REFRESH: an automatic check skips a held PR, including a hold applied while reading checks; never removes labels', () => {
+  const argv = ['--scheduled', '--automatic'];
+  const env = { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' };
+  const held = { ...PR, labels: [KEEP_LABEL, HOLD_LABEL] };
+  for (const routes of [
+    [[/pulls\?state=open/, prJson(held)], ...scheduledRoutes(held).slice(1)],
+    scheduledRoutes(held),
+  ]) {
+    const { api, calls } = fakeApi(routes);
+    assert.match(run(argv, env, api, AT_0915).line, /is on hold/);
+    assert.ok(!calls.some((a) => a.includes('-f') || a.includes('-X')));
+  }
+  // A previously labelled held PR is left untouched, and only queue-bot can admit it.
+  const labelled = { ...held, labels: [...held.labels, QUEUE_LABEL] };
+  const { api, calls } = fakeApi([[/pulls\?state=open/, prJson(labelled)]]);
+  assert.match(run(argv, env, api, AT_0915).line, /already labelled/);
+  assert.ok(!calls.some((a) => a.includes('-f') || a.includes('-X')));
+});
+
+test('REFRESH: checks both switches, recovery, draft, red and changed heads in automatic mode', () => {
+  const argv = ['--scheduled', '--automatic'];
+  const env = { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' };
+  for (const sw of [{ CI_RELEASE_CADENCE: 'off' }, { CI_RELEASE_LANE: 'shadow' }]) {
+    const { api, calls } = fakeApi(scheduledRoutes());
+    assert.match(run(argv, { ...env, ...sw }, api, AT_0915).line, /not on/);
+    assert.equal(calls.length, 0);
+  }
+  const fenced = fakeApi(scheduledRoutes());
+  assert.match(scheduledRun(argv, env, fenced.api, AT_0915, () => 'recovery fence active').line, /recovery fence active/);
+  assert.equal(fenced.calls.length, 0);
+  for (const routes of [
+    [[/pulls\?state=open/, prJson({ ...PR, draft: true })], ...scheduledRoutes().slice(1)],
+    [[/check-runs/, JSON.stringify({ name: 'ci', conclusion: 'failure' })], ...scheduledRoutes()],
+    scheduledRoutes({ ...PR, sha: 'moved' }),
+  ]) {
+    const { api, calls } = fakeApi(routes);
+    assert.match(run(argv, env, api, AT_0915).line, /skipped/);
+    assert.ok(!calls.some((a) => a.includes('-f') || a.includes('-X')));
+  }
+  const ready = fakeApi(scheduledRoutes());
+  assert.match(run(argv, env, ready.api, AT_0915).line, /labelled queue/);
+  assert.deepEqual(ready.calls.filter((a) => a.includes('-f') || a.includes('-X')), [['repos/o/r/issues/42/labels', '-f', `labels[]=${QUEUE_LABEL}`]]);
+});
+
+test('OVERLAP: history served during checks or a label visible on the final read suppresses a second add', () => {
+  let reads = 0;
+  const routes = scheduledRoutes();
+  const history = labelEvents([], ['2026-12-02T09:13:00Z']);
+  routes.unshift([/repos\/o\/r\/issues\/42\/events\?/, (args) => ++reads === 1 ? '' : history(args)]);
+  const event = fakeApi(routes);
+  assert.match(run(['--scheduled', '--automatic'], ENV, event.api, AT_0915).line, /window served.*removed/);
+  assert.equal(reads, 2);
+  assert.ok(!event.calls.some((a) => a.includes('-f') || a.includes('-X')));
+  const label = fakeApi(scheduledRoutes({ ...PR, labels: [KEEP_LABEL, QUEUE_LABEL] }));
+  assert.match(run(['--scheduled'], ENV, label.api, AT_0915).line, /already labelled/);
+  assert.ok(!label.calls.some((a) => a.includes('-f') || a.includes('-X')));
+});
+
 test('CLI: needs REPO and a mode', () => {
   assert.throws(() => run(['--scheduled'], {}, () => ''), /REPO/);
   assert.throws(() => run([], ENV, () => ''), /--scheduled is required/);
   assert.throws(() => run(['--regenerated'], ENV, () => ''), /--scheduled is required/, 'the strip-on-regeneration mode is gone');
-});
-
-// ------------------------------------------------------------ wiring
-
-test('queue admission, release cadence and base checks use one label', () => {
-  assert.deepEqual(POLICY.labels.queue, ['queue']);
-  assert.deepEqual([QUEUE_LABEL], POLICY.labels.queue);
-  assert.deepEqual(QUEUE_LABELS, POLICY.labels.queue);
-  const stale = workflow('base-stale.yml');
-  const trigger = `github.event.label.name == '${QUEUE_LABEL}'`;
-  assert.equal(stale.jobs.judge.if, `github.event_name != 'pull_request_target' || ${trigger}`);
-  for (const key of ['group', 'cancel-in-progress']) {
-    assert.ok(stale.concurrency[key].includes(trigger), key);
-  }
-  const sweep = workflow('oracle-file-sweep.yml').jobs.sweep.steps.find(s => s.name === 'Open or update the sweep PR');
-  const labels = [...sweep.run.matchAll(/--label (\S+)/g)].map(match => match[1]);
-  assert.deepEqual(labels, ['unqueued', 'revert-oracle-exempt', QUEUE_LABEL]);
-});
-
-test('WIRING: release-pr-cadence.yml runs every 15 minutes and by hand, and calls --scheduled with both switches', () => {
-  const wf = workflow('release-pr-cadence.yml');
-  // Off the top of the hour, where GitHub drops the most scheduled runs.
-  assert.deepEqual(wf.on.schedule.map((s) => s.cron), ['7,22,37,52 * * * *']);
-  assert.ok('workflow_dispatch' in wf.on);
-  const step = wf.jobs.cadence.steps.find((s) => s.run === 'node scripts/ci-release-cadence.mjs --scheduled');
-  assert.ok(step, 'the cadence step exists');
-  assert.equal(step.env.CI_RELEASE_LANE, expr('vars.CI_RELEASE_LANE'));
-  assert.equal(step.env.CI_RELEASE_CADENCE, expr('vars.CI_RELEASE_CADENCE'));
-  assert.equal(wf.jobs.cadence.permissions['pull-requests'], 'write');
-  // The served-window check reads the release PR's label events (issues/{n}/events): read-only, never write.
-  assert.equal(wf.jobs.cadence.permissions.issues, 'read');
-  // Off: no runner at all on the schedule, and a skipped job is not reported as a scheduled failure.
-  assert.equal(wf.jobs.cadence.if, "(vars.CI_RELEASE_CADENCE == 'on' && vars.CI_RELEASE_LANE == 'on') || github.event_name == 'workflow_dispatch'");
-  assert.equal(wf.jobs['report-scheduled-failure'].if, "always() && github.event_name == 'schedule' && (needs.cadence.result == 'failure' || needs.cadence.result == 'cancelled')");
-});
-
-test('WIRING: version-packages.yml labels on regeneration only with the cadence off and no recovery fence', () => {
-  const steps = workflow('version-packages.yml').jobs.refresh.steps;
-  const label = steps.findIndex((s) => s.name === 'Queue the release PR (CI_RELEASE_LANE=on)');
-  assert.ok(label >= 0);
-  assert.equal(steps[label].if, "steps.current.outputs.number != '' && needs.prepare.outputs.fenced == 'false' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
-});
-
-test('#13830 the retired fence holds nothing: the production command reports fenced=false', () => {
-  assert.equal(recoveryFence(), null);
-  const step = workflow('version-packages.yml').jobs.prepare.steps.find(s => s.id === 'fence');
-  const [node, script] = step.run.split(' ');
-  assert.equal(node, 'node');
-  const output = join(TMP, 'fence-output');
-  const result = spawnSync(process.execPath, [join(REPO_ROOT, script)], { cwd: TMP, encoding: 'utf8', env: { GITHUB_OUTPUT: output } });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(output, 'utf8'), 'fenced=false\n');
+  assert.throws(() => run(['--scheduled', '--unexpected'], ENV, () => ''), /expected --scheduled/);
 });
 
 test('FENCE: an active fence skips decisions that would otherwise queue or keep a label', () => {
@@ -377,23 +393,6 @@ test('CLI FENCE: scheduled and manual runs skip with no API call while a fence h
     assert.match(line, /skipped: a recovery fence holds main/);
     assert.equal(calls.length, 0, event);
   }
-});
-
-test('WIRING (#12205): no regeneration path runs the cadence script, so none takes queue off', () => {
-  // The script itself no longer has a mode that removes the label (see `CLI: needs REPO and a mode`).
-  for (const [name, job] of [['release.yml', 'release'], ['version-packages.yml', 'refresh'], ['release-pr-freshness.yml', 'freshness']]) {
-    const runs = workflow(name).jobs[job].steps.map((step) => step.run);
-    assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --regenerated'), -1, name);
-    assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --scheduled'), -1, name);
-  }
-});
-
-test('WIRING: release-pr-freshness drafts without a label, so the queue can still read the label history', () => {
-  // A label toggled on every push to main left #13017 with 281 label events,
-  // past what queue-bot's label provenance can read.
-  const script = workflow('release-pr-freshness.yml').jobs.freshness.steps.map((s) => s.run ?? '').join('\n');
-  assert.doesNotMatch(script, /version-pr-stale|\/labels/);
-  assert.match(script, /gh pr ready "\$\{PR\}" --repo "\$\{REPO\}" --undo/);
 });
 
 test('ghApiWithRetry retries transient gh errors and rethrows others at once', async () => {

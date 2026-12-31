@@ -1,11 +1,58 @@
 // SPDX-License-Identifier: MPL-2.0
 //! glTF 2.0 JSON schema subset and shared document assembly.
 
-use serde::Serialize;
-use serde_json::{json, Value};
+use std::sync::Arc;
 
+use serde::{Serialize, Serializer};
+
+use crate::error::ExportError;
 use super::options::GltfStats;
 use super::texture::{GltfTextures, TextureInfo};
+
+fn serialize_arc_str<S: Serializer>(value: &Arc<str>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(value)
+}
+
+fn serialize_opt_arc_str<S: Serializer>(
+    value: &Option<Arc<str>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(v) => serializer.serialize_str(v),
+        None => serializer.serialize_none(),
+    }
+}
+
+/// Typed `asset.extras` matching the exact alphabetical key order of the former
+/// `serde_json::Map` (`meshCount`, `triangleCount`, `vertexCount`).
+#[derive(Serialize)]
+pub(super) struct AssetExtras {
+    #[serde(rename = "meshCount")]
+    pub(super) mesh_count: usize,
+    #[serde(rename = "triangleCount")]
+    pub(super) triangle_count: usize,
+    #[serde(rename = "vertexCount")]
+    pub(super) vertex_count: usize,
+}
+
+/// Typed per-node `extras` matching the exact alphabetical key order of the
+/// former `serde_json::Map` (`GlobalId`, `expressId`, `ifcType`, `modelId`)
+/// without per-node `BTreeMap` or key `String` allocations.
+#[derive(Serialize)]
+pub(super) struct NodeExtras {
+    #[serde(rename = "GlobalId", skip_serializing_if = "Option::is_none")]
+    pub(super) global_id: Option<String>,
+    #[serde(rename = "expressId")]
+    pub(super) express_id: u32,
+    #[serde(rename = "ifcType", serialize_with = "serialize_arc_str")]
+    pub(super) ifc_type: Arc<str>,
+    #[serde(
+        rename = "modelId",
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_opt_arc_str"
+    )]
+    pub(super) model_id: Option<Arc<str>>,
+}
 
 #[derive(Serialize)]
 pub(super) struct Gltf {
@@ -34,7 +81,7 @@ pub(super) struct Asset {
     pub(super) version: &'static str,
     pub(super) generator: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) extras: Option<Value>,
+    pub(super) extras: Option<AssetExtras>,
 }
 
 #[derive(Serialize)]
@@ -64,7 +111,7 @@ pub(super) struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) matrix: Option<[f32; 16]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) extras: Option<Value>,
+    pub(super) extras: Option<NodeExtras>,
 }
 
 #[derive(Serialize)]
@@ -214,12 +261,10 @@ pub(super) fn assemble_gltf_document(
     buffers: Vec<Buffer>,
     textures: GltfTextures,
 ) -> Gltf {
-    let asset_extras = include_metadata.then(|| {
-        json!({
-            "meshCount": stats.meshes,
-            "vertexCount": stats.vertices,
-            "triangleCount": stats.triangles,
-        })
+    let asset_extras = include_metadata.then_some(AssetExtras {
+        mesh_count: stats.meshes,
+        triangle_count: stats.triangles,
+        vertex_count: stats.vertices,
     });
     let mut ext: Vec<&'static str> = Vec::new();
     // Emissive suppresses unlit (mutually exclusive; see `make_material`).
@@ -244,4 +289,25 @@ pub(super) fn assemble_gltf_document(
         extensions_required: quantize.then(|| vec!["KHR_mesh_quantization"]),
         textures,
     }
+}
+
+/// Lower-bound JSON byte capacity for `gltf` so serialization avoids repeated
+/// buffer growth copies on multi-megabyte documents.
+pub(super) fn gltf_json_capacity(gltf: &Gltf) -> usize {
+    256usize
+        .saturating_add(gltf.nodes.len().saturating_mul(96))
+        .saturating_add(gltf.meshes.len().saturating_mul(80))
+        .saturating_add(gltf.accessors.len().saturating_mul(96))
+        .saturating_add(gltf.materials.as_ref().map_or(0, Vec::len).saturating_mul(128))
+}
+
+/// Serialize `gltf` into a pre-sized byte buffer; output is byte-identical to
+/// `serde_json::to_vec`.
+pub(super) fn serialize_gltf_json(gltf: &Gltf) -> Result<Vec<u8>, ExportError> {
+    let mut out = Vec::with_capacity(gltf_json_capacity(gltf));
+    serde_json::to_writer(&mut out, gltf).map_err(|err| ExportError::Serialization {
+        stage: "glTF JSON",
+        detail: err.to_string(),
+    })?;
+    Ok(out)
 }

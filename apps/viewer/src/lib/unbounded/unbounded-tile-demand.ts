@@ -7,7 +7,7 @@ import { browserStorageRefusalError } from '../storage/storage-refusals.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import { DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles, type DemandLens } from './unbounded-demand-scheduler.js';
-import { DemandProxies, type DemandLayer } from './unbounded-demand-proxies.js';
+import { DemandProxies, hasTileGeometry, type DemandLayer } from './unbounded-demand-proxies.js';
 import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounded-bounds-probe.js';
 import type { FramedTiles } from './unbounded-framed-tiles.js';
 import { MissingTiles, type DemandView } from './unbounded-missing-tiles.js';
@@ -43,9 +43,8 @@ export class TileDemand {
   private readonly running = new Set<number>();
   private readonly attempted = new Set<number>();
   private readonly excluded = new Set<number>();
-  /** The parts of tiles that were too large, by the id of each part. The first keeps the id of the tile. */
+  /** Split parts and their product ids. The first part keeps the original tile id. */
   private readonly parts = new Map<number, UnboundedTileMeta[]>();
-  /** The products of each part. */
   private readonly split = new Map<number, Uint32Array>();
   private lastId?: number;
   private readonly sizes = new TileSizes();
@@ -80,7 +79,7 @@ export class TileDemand {
   update(eye: Point, height: number, now = performance.now(), forward?: Point, lens?: DemandLens): void {
     if (this.options.signal.aborted) return;
     if (this.last && !sameCamera(this.last, eye, forward, lens)) this.places.cancelFit();
-    this.replaceLost();
+    if (this.syncLost()) this.pump();
     const delay = 100 - (now - this.lastRefresh);
     if (delay > 0) {
       this.latest = { eye: [...eye], height, forward, lens };
@@ -197,7 +196,7 @@ export class TileDemand {
     parts.splice(parts.findIndex(part => part.tileId === tile.tileId) + 1, 0, other);
     this.parts.set(first, parts).set(other.tileId, parts);
     this.split.set(tile.tileId, productIds.slice(0, half)).set(other.tileId, productIds.slice(half));
-    this.places.split(tile, other, first);
+    this.places.split(tile, other, first); this.missing.forget(tile.tileId);
     // A split continues the same search. Refund its slot unless a view change or upload already reset the budget.
     if (this.placing === tile.tileId && this.placedInVain) this.placedInVain--;
     this.attempted.delete(tile.tileId);
@@ -216,28 +215,28 @@ export class TileDemand {
     const { layer, signal } = this.options;
     if (signal.aborted) return;
     if (this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) this.bounds.startNext();
-    const noEvict = (id: number) => this.cannotEvictWanted(id);
     const wantedResidents = new Set<number>();
     for (const tile of this.targets) if (layer.hasTile(tile.tileId)) wantedResidents.add(tile.tileId);
     const occupied = this.sizes.totalBytes(this.targets, id => wantedResidents.has(id) || this.running.has(id), t => this.productsIn(t));
-    const worthLoading = this.sizes.inOrder(layer, this.attempted, this.running, noEvict, occupied, wantedResidents);
+    const worthLoading = this.sizes.inOrder(layer, this.attempted, this.running, this.cannotEvictWanted, occupied, wantedResidents);
     for (const tile of this.targets) {
       if (this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
       if (worthLoading(id, this.productsIn(tile)) && !this.running.has(id) && !this.excluded.has(id)) this.start(tile, this.load);
     }
+    const absent = ({ tileId }: UnboundedTileMeta) => !this.resident.has(tileId) && !this.unread.has(tileId) && !this.excluded.has(tileId);
     this.missing.judge(this.last, this.places.known, this.running.size === Number(this.placing !== undefined),
-      tile => this.partsOf(tile).some(({ tileId }) => !this.resident.has(tileId) && !this.unread.has(tileId)));
+      tile => this.partsOf(tile).some(absent), absent);
     if (signal.aborted || this.placing !== undefined || this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
     const ready = (id: number) => !this.running.has(id) && !this.attempted.has(id);
     const boxes = !this.targets.length && this.options.onFirstPlace ? (root: UnboundedTileMeta) => this.partsOf(root) : undefined;
     const next = this.placedInVain < MAX_PLACED_IN_VAIN ? this.places.next(ready, boxes) : undefined;
-    if (!next) {
-      if (!this.running.size && !this.bounds.running) this.proxies.settle(this.targets, this.attempted, this.unread, this.excluded);
-      return;
+    if (next) {
+      this.placing = next.tileId; this.placedInVain++;
+      this.start(next, this.place);
+    } else if (!this.running.size && !this.bounds.running) {
+      this.proxies.settle(this.targets, this.attempted, this.unread, this.excluded, this.missing.visibleMeshes(this.last));
     }
-    this.placing = next.tileId; this.placedInVain++;
-    this.start(next, this.place);
   }
 
   private productsIn(tile: UnboundedTileMeta): number { return this.split.get(tile.tileId)?.length ?? tile.productCount; }
@@ -254,6 +253,7 @@ export class TileDemand {
       this.places.couldNotRead(id);
     }).finally(() => {
       this.running.delete(id);
+      if (this.unread.has(id) || this.excluded.has(id)) this.missing.forget(id);
       if (job === this.place) this.placing = undefined;
       this.pump();
       if (!signal.aborted) unshown?.judge(this.places.unplaced, this.split, !this.running.size);
@@ -271,18 +271,17 @@ export class TileDemand {
 
   private setPlace(tile: UnboundedTileMeta, payload: UnboundedTilePayload): void {
     const parts = this.parts.get(tile.tileId) ?? [tile];
-    this.proxies.sample(tile, payload);
     this.places.set(tile, parts[0]!, payload);
     this.missing.viewChanged();
     for (const part of parts) if (part !== tile) this.attempted.delete(part.tileId);
     this.rankAgain();
   }
 
-  private cannotEvictWanted(id: number): boolean { return this.stability.isOutside(id) && !this.priorityIds.has(id); }
+  private readonly cannotEvictWanted = (id: number) => this.stability.isOutside(id) && !this.priorityIds.has(id);
 
   /** Upload in place of less important tiles, as soon as the GPU has freed their memory. */
-  private async upload(id: number, payload: UnboundedTilePayload): Promise<boolean> {
-    const { layer, signal } = this.options;
+  private async upload(tile: UnboundedTileMeta, payload: UnboundedTilePayload): Promise<boolean> {
+    const { layer, signal } = this.options, id = tile.tileId;
     let left = false, done = false, refusedByRoom = false;
     try {
       while (this.wanted(id)) {
@@ -291,11 +290,12 @@ export class TileDemand {
           await this.stability.waitForRoomTurn();
           continue;
         }
+        this.syncLost(); // A tile lost during the read or wait was never a spare for this upload.
         const offscreen = this.cannotEvictWanted(id);
-        const spare = this.stability.spareFor(id, this.targets, this.resident, layer.hasTile(0), offscreen);
-        done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
+        const spare = this.stability.spareFor(id, this.targets, this.resident, layer.hasTile(0) && (!!layer.isTileReady || hasTileGeometry(payload)), offscreen);
+        done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES, retireOnReady: 0 });
         if (done) { this.resident.add(id); if (!this.priorityIds.has(id)) this.stability.markLoaded(id, this.last); }
-        if (done && layer.hasTile(0)) layer.evictTile(0);
+        if (done && !layer.isTileReady && layer.hasTile(0) && hasTileGeometry(payload)) layer.evictTile(0);
         const { evicted, stickyLost } = this.stability.syncEvicted(spare, key => layer.hasTile(key), this.resident);
         if (evicted) left = true;
         if (done || evicted) this.sizes.memoryChanged();
@@ -304,16 +304,15 @@ export class TileDemand {
         const beside = [...this.resident].filter(key => !spare.includes(key)), { changes } = this.sizes;
         this.stability.enterWaitingRoom(id);
         if (await awaitMemoryFreed(() => layer.memoryFreed(), signal)) continue;
-        refusedByRoom = layer.isFull();
-        if (refusedByRoom && this.wanted(id)) this.proxies.refused(id);
-        refusedByRoom ||= offscreen && beside.length > 0;
+        refusedByRoom = layer.isFull() || (offscreen && beside.length > 0);
+        if (refusedByRoom && this.wanted(id)) { this.proxies.refused(id); this.missing.remember(tile, payload); }
         if (refusedByRoom) this.sizes.refuse(id, beside, changes);
         break;
       }
     } finally {
       this.stability.leaveWaitingRoom(id);
     }
-    if (done) this.placedInVain = 0;
+    if (done) { this.placedInVain = 0; this.missing.remember(tile, payload); }
     if (left) this.retryBelow(id);
     if (!done && this.wanted(id) && !refusedByRoom) {
       this.unread.add(id);
@@ -330,15 +329,15 @@ export class TileDemand {
     }
   }
 
-  private replaceLost(): void {
+  private syncLost(): boolean {
     const lost = [...this.resident].filter(id => !this.options.layer.hasTile(id));
     for (const id of lost) {
-      this.resident.delete(id);
-      if (!this.options.layer.isFull()) this.unread.add(id);
+      this.resident.delete(id); this.stability.markEvicted(id);
+      if (!this.options.layer.isFull()) { this.unread.add(id); this.missing.forget(id); }
       this.sizes.memoryChanged();
       this.retryBelow(id);
     }
-    if (lost.length) this.pump();
+    return lost.length > 0;
   }
 
   private wanted(id: number): boolean { return !this.options.signal.aborted && this.targets.some(t => t.tileId === id); }
@@ -349,7 +348,7 @@ export class TileDemand {
       if (!signal.aborted && this.split.has(id) && !this.excluded.has(id)) this.attempted.delete(id);
       return;
     }
-    if (await this.upload(id, ready.payload)) onUpload(ready.payload);
+    if (await this.upload(tile, ready.payload)) onUpload(ready.payload);
     else if (!signal.aborted && this.split.has(id) && !this.wanted(id) && !this.unread.has(id)) this.attempted.delete(id);
     if (!signal.aborted && this.split.has(id) && this.places.drawable(tile, this.parts.get(id), ready.payload)) this.rankAgain();
     // Also without room, for the next view. decodeTilePayload owns its page data, so the encoded bytes can move.
@@ -384,7 +383,7 @@ export class TileDemand {
         if (empty) return;
       }
     }
-    // During discovery even a placed tile can have only fallback bounds. Keep the preview until a mesh draws.
+    // Discovery skips empty tiles. In a fully placed index, residency alone never retires a preview.
     if (!payload.flatTriangles && !payload.instanceCount && this.places.hasUnplacedInIndex) {
       this.proxies.completeEmpty(tile, this.parts.get(id));
       this.exclude(id);
@@ -392,6 +391,7 @@ export class TileDemand {
       return;
     }
     this.sizes.set(id, this.productsIn(tile), tilePoolBytes(payload));
+    this.proxies.sample(tile, payload, this.parts.get(id)?.[0]?.tileId, this.targets, this.running);
     const measured = (!part || this.placing === id) && this.places.drawable(tile, this.parts.get(id), payload);
     if (this.places.isOpen(tile)) this.setPlace(tile, payload);
     else if (measured) this.rankAgain();

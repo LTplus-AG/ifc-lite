@@ -85,6 +85,16 @@ test('the credit of the Austrian terrain links to its official page and to its l
     [attribution[0].termsUrl, 'https://creativecommons.org/licenses/by/4.0/', attribution[1].termsUrl, 'https://creativecommons.org/licenses/by/4.0/']);
 });
 
+test('the credit of the New York City buildings links to the public policies of NYC Open Data', () => {
+  const text = 'City of New York, Office of Technology and Innovation · Building Footprints (NYC Open Data) · 5zhs-2jue · 2026-12-30';
+  const id = showImagery({ ...IMAGE_CREDIT, text });
+  const root = render(<><ViewportHud /><SiteContextAttribution /></>);
+  const credit = root.querySelector('[data-testid="site-context-attribution"]');
+  assert.equal(credit?.textContent, text);
+  assert.deepEqual([...credit?.querySelectorAll('a') ?? []].map(link => link.getAttribute('href')), ['https://cityofnewyork.github.io/opendatatsm/publicpolicies.html']);
+  hideImagery(id);
+});
+
 test('buildings measured by lidar credit the Environment Agency, its official record and its licence', () => {
   const licence = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';
   const text = '© Environment Agency copyright and/or database right 2022. All rights reserved. Lidar surface model (first return), surveyed 2016 to 2022';
@@ -97,6 +107,26 @@ test('buildings measured by lidar credit the Environment Agency, its official re
   const links = [...credit?.querySelectorAll('a') ?? []].map(link => link.getAttribute('href'));
   assert.match(links[0] ?? '', /^https:\/\/www\.data\.gov\.uk\/dataset\/.*first-return-digital-surface-model/);
   assert.equal(links[1], licence);
+});
+
+test('the credit of the Vienna building blocks links to its official page and to its licence', () => {
+  for (const datasetId of ['wien-baukoerpermodell', 'wien-baukoerpermodell-trieste'] as const) {
+    const attribution = WORLDWIDE_CONTEXT_CATALOG.datasets.find(dataset => dataset.datasetId === datasetId)?.attribution;
+    assert.ok(attribution, datasetId);
+    assert.equal(attribution[0].termsUrl, 'https://digitales.wien.gv.at/ogd-nutzungsbedingungen/', datasetId);
+    const buildings = { ...fixtureModel(datasetId), visible: true };
+    useViewerStore.setState({ models: new Map([[buildings.id, buildings]]) });
+    useViewerStore.getState().registerSiteContextModel(buildings.id, {
+      kind: 'buildings', attribution, issues: [], complete: true, origin: [0, 0, 0],
+    });
+    const root = render(<><ViewportHud /><SiteContextAttribution /></>);
+    const credit = root.querySelector('[data-testid="site-context-attribution"]');
+    assert.equal(credit?.textContent, 'Datenquelle: Stadt Wien – data.wien.gv.at · CC BY 4.0', datasetId);
+    assert.deepEqual([...credit?.querySelectorAll('a') ?? []].map(link => link.getAttribute('href')),
+      [attribution[0].termsUrl, 'https://creativecommons.org/licenses/by/4.0/'], datasetId);
+    cleanup();
+    useViewerStore.setState(initial, true);
+  }
 });
 
 test('messages in the viewport stay above the credits, at any height of theirs, and come down when they go', () => {

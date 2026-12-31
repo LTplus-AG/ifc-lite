@@ -60,6 +60,8 @@ export type EvaluationResult =
   | {
       status: 'ok';
       sourceHash: string;
+      /** Digest of the profile the evaluator used, when the adapter supplies it. */
+      bakeProfileDigest?: string;
       records: Readonly<Record<string, unknown>>;
       /** An empty set can replace the bake with empty representations and no envelopes.
        * Input-only refreshes may omit both fields regardless of stamp language. */
@@ -87,6 +89,8 @@ export interface ParamDiagnostic {
   status: 'stale' | 'unresolved' | 'invalid' | 'failed' | 'pending' | 'unverified';
   message: string;
   code?: string;
+  /** The path of the node whose `inherits` edge is at fault, for a fault in such an edge. */
+  node?: string;
   /** JSON Pointer of the member at fault within the derived record. */
   pointer?: string;
 }

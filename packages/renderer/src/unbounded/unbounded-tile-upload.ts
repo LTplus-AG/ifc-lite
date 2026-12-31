@@ -16,7 +16,7 @@ import {
 } from './unbounded-pipelines.js';
 import { hashPairKey, type UnboundedPrototypeRegistry } from './unbounded-proto-registry.js';
 import { buildInstanceFlags, buildProductTable } from './unbounded-tile-residency.js';
-import type { TileNeed } from './unbounded-tile-room.js';
+import type { PreflightGroupTarget, TileNeed } from './unbounded-tile-room.js';
 import type {
   ResidentFlatPageGpu,
   ResidentInstancedGroupGpu,
@@ -47,10 +47,6 @@ export interface UploadedTileResult {
   /** Non-null when WebGPU error scopes are verifying the newly allocated product buffer asynchronously. */
   productBufferVerify: Promise<boolean> | null;
 }
-
-type PreflightGroupTarget =
-  | { kind: 'existing'; key: number }
-  | { kind: 'incomingHash'; hashLo: number; hashHi: number };
 
 interface PreflightProtoResolution {
   pinnedExisting: number[];
@@ -246,6 +242,7 @@ export function uploadTileToGpu(
   if (!preflight) return null;
   if (ctx.makeRoom && !ctx.makeRoom({
     tileId: payload.tileId, tileSlices, productBytes: neededProdBytes,
+    payload, groupTargets: preflight.groupTargets,
     shapes: payload.prototypes, residentShapes: preflight.pinnedExisting, byHash: activeGroups.every(({ grp }) => grp.hashLo !== undefined && grp.hashHi !== undefined),
   })) return null;
   if (neededProdBytes > 0 && ctx.currentProductBytes + neededProdBytes > ctx.productBudgetBytes) {

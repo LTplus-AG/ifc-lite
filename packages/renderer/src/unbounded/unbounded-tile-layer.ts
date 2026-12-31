@@ -38,7 +38,7 @@ import type {
 } from './unbounded-tile-types.js';
 import {
   assertHlodIdsDisjointAcrossModels, assertTileIdsDisjointAcrossModels, captureEffectivePickVisibility,
-  patchTileVisibilityGpu, ProductBufferTracker, releaseTilePoolAndProtoRefs, selectLruEvictionCandidate,
+  bindPreview, canRetirePreview, collectReadyTiles, hasDrawableGeometry, ProductBufferTracker, releaseTilePoolAndProtoRefs, selectLruEvictionCandidate,
 } from './unbounded-tile-residency.js';
 import { fits, FULL_SHARE, makeTileRoom, type TileRoom } from './unbounded-tile-room.js';
 import { uploadTileToGpu } from './unbounded-tile-upload.js';
@@ -82,7 +82,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     this.defaultModelIndex = (opts?.modelIndex ?? 0) >>> 0;
     this.onTilesChanged = opts?.onTilesChanged ?? null;
     const poolUsage = GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST;
-    const onDrained = () => { if (!this.destroyed) { this.promoteReadyStagedTiles(); this.hlodBoxes.markDirty(); this.tileEpoch++; this.notifyTilesChanged(); } };
+    const onDrained = () => { if (!this.destroyed) { this.promoteReadyStagedTiles(); this.retireReady(); this.hlodBoxes.markDirty(); this.tileEpoch++; this.notifyTilesChanged(); } };
     this.tilePool = new UnboundedGpuPagePool(device, opts?.tilePoolBytes ?? DEFAULT_TILE_POOL_BYTES, poolUsage, 'unbounded-tiles', onDrained);
     this.protoPool = new UnboundedGpuPagePool(device, opts?.protoPoolBytes ?? DEFAULT_PROTO_POOL_BYTES, poolUsage, 'unbounded-protos', onDrained);
     this.protos = new UnboundedPrototypeRegistry(this.protoPool);
@@ -95,6 +95,13 @@ export class UnboundedTileLayer implements ExternalTileLayer {
 
   setOnCameraFrame(cb: ((eye: readonly [number, number, number], fovY: number, vpH: number) => void) | null): void { this.onCameraFrame = cb; }
   hasTile(tileId: number): boolean { return this.tiles.has(tileId); }
+  isTileReady(tileId: number): boolean {
+    const t = this.tiles.get(tileId);
+    return !!t && t.appliedVisVersion === this.gpuVisVersion && visibilityStatesEqual(this.baseVis, this.gpuVis)
+      && this.isUploadComplete(t) && hasDrawableGeometry(t, this.protos);
+  }
+  private isUploadComplete(t: ResidentUnboundedTile): boolean { return isTileUploadComplete(t, this.tilePool, this.protoPool, this.protos.map); }
+  private retireReady(): void { if (canRetirePreview(this.tiles, id => this.isTileReady(id))) this.removeLiveTile(0); }
   getTileBounds(tileId: number): { min: readonly [number, number, number]; max: readonly [number, number, number] } | null {
     const t = this.tiles.get(tileId); return t ? { min: t.boundsMin, max: t.boundsMax } : null;
   }
@@ -148,11 +155,12 @@ export class UnboundedTileLayer implements ExternalTileLayer {
 
   private promoteReadyStagedTiles(): void {
     for (const [tileId, staged] of this.stagedTiles) {
-      if (!isTileUploadComplete(staged, this.tilePool, this.protoPool, this.protos.map)) continue;
+      if (!this.isUploadComplete(staged)) continue;
       this.stagedTiles.delete(tileId);
       const old = this.tiles.get(tileId);
       if (old) this.retireTileResources(old);
       this.tiles.set(tileId, staged);
+      this.retireReady();
       this.evictToHighWater(tileId);
       this.hlodBoxes.markDirty();
       this.tileEpoch++;
@@ -191,17 +199,18 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     });
     if (!uploaded) return false;
 
-    const tile = uploaded.tile;
-    tile.ranked = !!room;
+    const tile = uploaded.tile; tile.ranked = !!room;
+    if (payload.tileId !== 0 && room?.retireOnReady === 0) bindPreview(tile, this.tiles.get(0), this.protos, () => this.removeLiveTile(0));
     this.products.addLive(uploaded.productBufferBytes);
     const isReplacement = this.tiles.has(payload.tileId);
-    const readyNow = isTileUploadComplete(tile, this.tilePool, this.protoPool, this.protos.map);
+    const readyNow = this.isUploadComplete(tile);
     this.discardStagedTile(payload.tileId);
     if (isReplacement && !readyNow) {
       this.stagedTiles.set(payload.tileId, tile);
     } else {
       if (isReplacement) this.evictTile(payload.tileId);
       this.tiles.set(payload.tileId, tile);
+      if (readyNow) this.retireReady();
       this.evictToHighWater(payload.tileId);
       this.hlodBoxes.markDirty();
       this.tileEpoch++;
@@ -219,7 +228,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     if (!ok) { if (isStaged) this.discardStagedTile(tileId); else { this.evictTile(tileId); this.notifyTilesChanged(); } return; }
     tile.productBufferPending = false;
     if (isStaged) this.promoteReadyStagedTiles();
-    else { this.hlodBoxes.markDirty(); this.tileEpoch++; }
+    else { this.retireReady(); this.hlodBoxes.markDirty(); this.tileEpoch++; }
     this.notifyTilesChanged();
   }
 
@@ -250,8 +259,8 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     return true;
   }
 
-  evictTile(tileId: number): void {
-    this.discardStagedTile(tileId);
+  evictTile(tileId: number): void { this.discardStagedTile(tileId); this.removeLiveTile(tileId); }
+  private removeLiveTile(tileId: number): void {
     const tile = this.tiles.get(tileId);
     if (!tile) return;
     this.tiles.delete(tileId);
@@ -285,17 +294,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   /** Patch visibility first, then admit only tiles whose geometry, prototypes, productBuffer, and visibility flags are all submitted. */
   private collectReadyTilesForCurrentVis(): { readyTiles: ResidentUnboundedTile[]; readyIds: Set<number> } {
     this.promoteReadyStagedTiles();
-    const readyTiles: ResidentUnboundedTile[] = [];
-    const readyIds = new Set<number>();
-    for (const tile of this.tiles.values()) {
-      patchTileVisibilityGpu(this.device, this.tilePool, tile, this.gpuVis, this.gpuVisVersion);
-      if (tile.appliedVisVersion === this.gpuVisVersion
-        && isTileUploadComplete(tile, this.tilePool, this.protoPool, this.protos.map)) {
-        readyTiles.push(tile);
-        readyIds.add(tile.tileId);
-      }
-    }
-    return { readyTiles, readyIds };
+    return collectReadyTiles(this.device, this.tilePool, this.tiles, this.gpuVis, this.gpuVisVersion, t => this.isUploadComplete(t), () => this.retireReady(), this.protos);
   }
 
   encode(input: ExternalTileEncodeInput): { drawCalls: number; triangles: number; resolved: boolean } {

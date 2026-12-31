@@ -233,6 +233,18 @@ fn opening_fully_outside_defers() {
 }
 
 #[test]
+fn near_total_box_defers_until_the_strip_clears_the_kernel_band_14988() {
+    let host = wall([0.0; 3]);
+    for (gap, analytic) in [(31e-6, false), (100e-6, false), (126e-6, false), (9.0 * SNAP_GRID, true)] {
+        let cutter = ([-1.0; 3], [4.0 - gap, 1.0, 4.0]);
+        let mut stats = RectFastStats::default();
+        let cut = subtract_rect_openings(&host, &[cutter], &mut stats);
+        // The first three snap to 2, 7 and 8 cells. The ninth can stay analytic.
+        assert_eq!(cut.is_some(), analytic, "gap {gap}");
+    }
+}
+
+#[test]
 fn defers_near_edge_at_building_scale() {
     // 8 µm reveal at ~220 km: below f32 ULP → must defer (the robustness gate)
     let base = [221_534.0, 98_210.0, 47_001.0];

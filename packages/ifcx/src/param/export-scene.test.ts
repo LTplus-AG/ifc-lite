@@ -270,3 +270,24 @@ it('takes the inputs, pin, row and catalogue entry of a type from its edges, and
   file.data.at(-1)!.attributes!['bsi::ifc::class'] = own['bsi::ifc::class'];
   assert.equal(typeOf(file), undefined);
 });
+
+it('ifcx-param#34 a missing node above an instance hides no fault of its type edge', () => {
+  const elbow = nodeOf(catalog, 'Elbow_1');
+  const [[edge, type]] = Object.entries(elbow.inherits!);
+  assert.ok(type);
+  const read = (change: IfcxNode[]) => {
+    const element = readExportScene([catalog, layer(...change)]).elements.find(({ path }) => path === elbow.path)!;
+    return [element.fault?.message, element.typePath];
+  };
+  const above = (path: string): IfcxNode => ({ path, inherits: { layer: 'gone' } });
+  // The stored inputs still have the hash of the record in each case.
+  assert.deepEqual(read([above(elbow.path)]), [undefined, type]);
+  assert.deepEqual(read([above(type)]), [undefined, type]);
+  assert.match(read([above(type), { path: 'other' }, { path: elbow.path, inherits: { otherType: 'other' } }])[0]!, /typeAmbiguous.*otherType/);
+  const file = structuredClone(catalog);
+  const node = nodeOf(file, 'Elbow_1');
+  const { attributes } = file.data.find(({ path }) => path === type)!;
+  node.attributes = { ...Object.fromEntries(Object.entries(attributes!).filter(([key]) => key.startsWith('ifcxparam::'))), ...node.attributes };
+  node.inherits = { layer: 'gone', [edge]: 'gone too' };
+  assert.match(readExportScene([file]).elements.find(({ path }) => path === node.path)!.fault!.message, new RegExp(`inheritsMissing.*${edge}`));
+});

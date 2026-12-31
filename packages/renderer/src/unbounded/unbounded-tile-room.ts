@@ -17,11 +17,20 @@ export interface TileRoom {
   /** The tiles that may leave for it, the least important first. */
   spare: readonly number[];
   maxTiles: number;
+  /** Retire the live preview once this upload can draw under the current color visibility. */
+  retireOnReady?: 0;
 }
+
+export type PreflightGroupTarget =
+  | { kind: 'existing'; key: number }
+  | { kind: 'incomingHash'; hashLo: number; hashHi: number };
 
 /** What a new tile needs. */
 export interface TileNeed {
   tileId: number;
+  payload: UnboundedTilePayload;
+  /** Exactly the nonempty groups resolved by the uploader before room planning. */
+  groupTargets: readonly PreflightGroupTarget[];
   /** Pages of each buffer of its own, in the order in which they are allocated. */
   tileSlices: readonly number[];
   productBytes: number;
@@ -93,6 +102,29 @@ function shapesToMove({ shapes, byHash }: TileNeed, protos: UnboundedPrototypeRe
   return new Set(byHash ? shapes.flatMap(({ hashLo, hashHi }) => protos.getKeyByHash(hashLo, hashHi) ?? []) : []);
 }
 
+/** Check the same page and prototype resources that drawIndexed will use. Only run under pressure. */
+function canReplacePreview(need: TileNeed, preview: ResidentUnboundedTile, protos: UnboundedPrototypeRegistry): boolean {
+  const indexed = (p: UnboundedTilePayload['opaquePages'][number]) => p.vertices.byteLength > 0 && p.indices.length >= 3;
+  const { opaquePages, transparentPages } = need.payload;
+  // A pool-only reservation without products or instances has no preview draw to protect.
+  if ((need.productBytes || (!preview.productBuffer && !preview.instancedGroups.length))
+    && (opaquePages.some(indexed) || transparentPages.some(indexed))) return true;
+  if (!need.groupTargets.length) return false;
+  // Registration keeps the first payload per hash. Unreferenced shapes and inactive groups cannot qualify.
+  const incoming = new Map<string, number>();
+  for (const shape of need.shapes) {
+    const key = hashPairKey(shape.hashLo, shape.hashHi);
+    if (!incoming.has(key)) incoming.set(key, shape.indices.length);
+  }
+  return need.groupTargets.some(target => {
+    if (target.kind === 'incomingHash') return (incoming.get(hashPairKey(target.hashLo, target.hashHi)) ?? 0) >= 3;
+    const shape = protos.map.get(target.key);
+    if (!shape || shape.indexCount < 3) return false;
+    // Hash-addressed resident shapes may be moved and uploaded again by this plan.
+    return !need.byHash || (incoming.get(hashPairKey(shape.hashLo, shape.hashHi)) ?? shape.indexCount) >= 3;
+  });
+}
+
 /** The tiles that leave, and the shapes of the new tile that are loaded again elsewhere. */
 interface RoomPlan { leave: number[]; moved: ReadonlySet<number> }
 
@@ -150,6 +182,7 @@ function planTileRoom(need: TileNeed, { spare, maxTiles }: TileRoom, pools: Tile
     if (enough()) break;
     const tile = tiles.get(id);
     if (!tile || id === need.tileId) continue;
+    if (id === 0 && !canReplacePreview(need, tile, protos)) continue;
     move(tile, 1);
     leave.push(tile);
   }

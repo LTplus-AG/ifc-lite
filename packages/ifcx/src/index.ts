@@ -39,6 +39,12 @@ export { guessQuantityType } from './quantity-type-guess.js';
 export * from './types.js';
 export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
 export { embeddedDocuments } from './param/embedded-definitions.js';
+export { applyParamDraftOps, ParamDraftError } from './param/writer/draft-ops.js';
+export type { ParamDraftContent, ParamDraftOp, ParamDraftResult, ParamInputs, ParamPoint } from './param/writer/draft-ops.js';
+export { viewParamDraft, type ParamDraftObject, type ParamDraftStorey, type ParamDraftView } from './param/writer/draft-view.js';
+export type { ParamFailure, ParamValues, ParamWriterHost, ValuesRequest as ParamValuesRequest } from './param/writer/bake-occurrence.js';
+export type { MissingMaterial } from './param/missing-materials.js';
+export { bakeProfileDigest } from './param/bake-profile.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
 export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-constants.js';
 export { parseUserKey } from './user-key.js';
@@ -158,7 +164,11 @@ export async function parseIfcx(
   const composed = composeIfcx(file);
   options.onProgress?.({ phase: 'compose', percent: 100 });
 
-  return finalizeIfcx(composed, buffer.byteLength, startTime, options);
+  const pending = finalizeIfcx(composed, buffer.byteLength, startTime, options);
+  if (!options.retainDraftSource) return pending;
+  const result = await pending;
+  if (result.parametric) result.draftSource = file;
+  return result;
 }
 
 // ============================================================================

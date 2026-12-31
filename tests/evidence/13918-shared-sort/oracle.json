@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For #13918, replacing slice::sort_by inside shared_sort::stable_sort_by with a reversal breaks stable ordering, float zero/NaN ordering, and shared value-then-index sorting.",
+  "key": "rust/geometry/src/shared_sort.rs",
+  "mutation": "tests/evidence/13918-shared-sort/behaviour.oracle.patch",
+  "test": "rust/geometry/src/shared_sort_tests.rs"
+}

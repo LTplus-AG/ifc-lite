@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/export",
-  "version": "11.1.0",
+  "version": "12.0.1",
   "description": "Export formats for IFC-Lite",
   "type": "module",
   "sideEffects": [

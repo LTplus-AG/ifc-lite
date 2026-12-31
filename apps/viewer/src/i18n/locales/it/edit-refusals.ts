@@ -45,4 +45,5 @@ export const editRefusalsIt = {
   'editRefusal.element': '{id}: {reason}',
   'editRefusal.nothingWritten': 'Non è stato scritto nulla',
   'editRefusal.noValuesChanged': 'Nessun valore è stato modificato',
+  'editRefusal.setRenameConflict': 'Impossibile rinominare "{oldName}" in "{newName}": #{entityId} ha già "{memberName}" in un altro set "{newName}". Scegli un altro nome o annulla prima la modifica a "{memberName}".',
 } as const;

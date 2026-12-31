@@ -43,17 +43,15 @@ Two properties of the pipeline dominate throughput:
 
 ### Viewer Benchmark Reference
 
-These numbers are stamped from the committed benchmark baseline so they cannot drift from what CI actually records. The two largest fixtures are optional stress tests and should be fetched on demand.
+**First geometry** measures how long it takes for the first part of the model to appear. **Total load** measures the full load from the same starting point. The two times overlap. Both models come from one run of the production viewer.
 
 <!-- BEGIN GENERATED: perf-numbers -->
-| Model | File size | Entities | Meshes | Total load | Recorded |
-|-------|-----------|----------|--------|-----------|----------|
-| AC20-FZK-Haus | 2.4 MB | 44,249 | 317 | 1.5 s | 2026-12-28 |
-| 01_Snowdon_Towers_Sample_Structural(1) | 8.3 MB | 147,142 | 17,380 | 2.9 s | 2026-12-28 |
-| ISSUE_053_20181220Holter_Tower_10 | 169.2 MB | 2,807,815 | 108,551 | 11.0 s | 2026-02-21 |
-| O-S1-BWK-BIM architectural - BIM bouwkundig | 326.8 MB | 4,411,807 | 39,146 | 11.9 s | 2026-02-21 |
+| Model | Size | Meshes | First geometry | Total load |
+|-------|-----:|-------:|---------------:|-----------:|
+| FZK-Haus | 2.41 MiB | 317 | **457 ms** | 1.399 s |
+| Snowdon Towers (structural) | 8.31 MiB | 17,380 | **417 ms** | 2.362 s |
 
-Source: `tests/benchmark/baseline.json`, the committed viewer-benchmark regression baseline. Rows recorded on 2026-12-28 come from the CI runner (GitHub Actions `ubuntu-latest`, headless Chrome + SwiftShader, production build); the other rows are reference runs on faster local hardware, so the two groups are not directly comparable. Refresh with `pnpm docs:generate` after recording a new baseline.
+[CI run on main at 0e7cf7ee1ad0](https://github.com/LTplus-AG/ifc-lite/actions/runs/52707394268/attempts/1) · 2026-12-30 08:20 UTC. One production build in headless Chrome with SwiftShader on Ubuntu. Timings vary by machine and model.
 <!-- END GENERATED: perf-numbers -->
 
 ## WASM-to-GPU Transfer Pipeline

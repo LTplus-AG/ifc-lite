@@ -67,6 +67,8 @@ export interface EffectiveChangesResolvers {
   getBasePropertiesForEntity: (entityId: number) => PropertySet[];
   /** `MutablePropertyView`'s private `getBaseQuantitiesForEntity`. */
   getBaseQuantitiesForEntity: (entityId: number) => QuantitySet[];
+  /** The overlay as an element with property sets attached after a deletion shows it, else undefined (`later-sets.ts`). */
+  laterSets?: (entityId: number, base: readonly PropertySet[]) => Pick<EffectiveChangesSnapshot, 'deletedPsets' | 'propertyMutations' | 'propertyKeysByEntity'> & Pick<EffectiveChangesResolvers, 'getBasePropertiesForEntity'> | undefined;
   /** `MutablePropertyView.hasPropertyBase`. */
   hasPropertyBase?: () => boolean;
   hasQuantityBase?: () => boolean;
@@ -202,12 +204,12 @@ function collectPropertyChanges(
   preserveNoOp: WeakSet<EffectiveChange>,
 ): void {
   for (const entityId of snapshot.propertyKeysByEntity.keys()) {
-    const entityPropKeys = snapshot.propertyKeysByEntity.get(entityId)!;
-    const basePsets = resolvers.getBasePropertiesForEntity(entityId);
+    const inFile = resolvers.getBasePropertiesForEntity(entityId), later = resolvers.laterSets?.(entityId, inFile), rows = later ?? snapshot;
+    const entityPropKeys = rows.propertyKeysByEntity.get(entityId)!, basePsets = later?.getBasePropertiesForEntity(entityId) ?? inFile;
     const visited = new Set<string>();
 
     for (const pset of basePsets) {
-      if (snapshot.deletedPsets.has(`${entityId}:${pset.name}`)) continue;
+      if (rows.deletedPsets.has(`${entityId}:${pset.name}`)) continue;
       if (snapshot.newPsets.get(entityId)?.has(pset.name)) continue;
       // A predefined set takes no edit (the view refuses it), so a same-named ordinary set owns the key; reporting both would give one edit two rows.
       if (pset.predefined) continue;
@@ -218,7 +220,7 @@ function collectPropertyChanges(
         const key = psetPrefix + prop.name;
         if (!entityPropKeys.has(key)) continue;
         visited.add(key);
-        const mutation = snapshot.propertyMutations.get(key);
+        const mutation = rows.propertyMutations.get(key);
         if (!mutation) continue;
         const change: EffectiveChange = {
           entityId,
@@ -241,7 +243,7 @@ function collectPropertyChanges(
       for (const key of entityPropKeys) {
         if (visited.has(key) || !key.startsWith(psetPrefix)) continue;
         visited.add(key);
-        const mutation = snapshot.propertyMutations.get(key);
+        const mutation = rows.propertyMutations.get(key);
         if (!mutation) continue;
         changes.push({
           entityId,

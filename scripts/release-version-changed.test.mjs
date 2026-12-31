@@ -22,6 +22,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 
 import { versionChanged } from './release-version-changed.mjs';
 import { lateChangesets, pendingChangesets } from './check-release-late-changesets.mjs';
@@ -341,21 +342,37 @@ test('a parent-side manifest that is not JSON still opens the gate', (t) => {
  * step's placement exists to prevent. An exit-0 run that printed nothing
  * writes `version_changed=` and skips just as silently, with a green check.
  *
- * The lines are LIFTED FROM `release.yml` rather than restated, so editing
- * the workflow back to the fragile spelling reddens this test.
+ * The step is TAKEN FROM `release.yml` and run whole, so editing the workflow
+ * back to the fragile spelling reddens this test.
  */
 const releaseWorkflow = join(dirname(fileURLToPath(import.meta.url)), '..', '.github', 'workflows', 'release.yml');
 
-function versionChangedStepScript() {
-  const lines = readFileSync(releaseWorkflow, 'utf8').split('\n');
-  const start = lines.findIndex((l) => /^\s*VERSION_CHANGED=/.test(l));
-  const end = lines.findIndex((l) => /^\s*echo "version_changed=/.test(l));
-  assert.ok(start !== -1 && end !== -1 && end >= start, 'the version_changed lines must exist in release.yml');
-  const indent = lines[start].match(/^\s*/)[0];
-  return lines
-    .slice(start, end + 1)
-    .map((l) => (l.startsWith(indent) ? l.slice(indent.length) : l))
-    .join('\n');
+/** Runs the real `pre` step beside `stub` (null: no script) and returns its outputs. */
+function runPreStep(t, stub) {
+  const dir = mkdtempSync(join(tmpdir(), 'ifclite-version-seam-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writePackages(dir, { 'package.json': '6.0.0', 'packages/server-bin/package.json': '1.16.7' });
+  if (stub !== null) {
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    writeFileSync(join(dir, 'scripts', 'release-version-changed.mjs'), `${stub}\n`);
+  }
+  const { jobs } = parse(readFileSync(releaseWorkflow, 'utf8'));
+  const step = Object.values(jobs).flatMap((job) => job.steps ?? []).find(({ id }) => id === 'pre');
+  assert.ok(step, 'release.yml must have a step with the id `pre`');
+  const stepPath = join(dir, 'step.sh');
+  writeFileSync(stepPath, step.run);
+  const outPath = join(dir, 'github_output');
+  writeFileSync(outPath, '');
+  // Stricter than the Actions default shell (`bash -e`), as a step may ask for it.
+  execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', stepPath], {
+    cwd: dir,
+    env: { ...process.env, GITHUB_OUTPUT: outPath },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return Object.fromEntries(
+    readFileSync(outPath, 'utf8').trim().split('\n').map((line) => line.split('=')),
+  );
 }
 
 for (const [name, stub] of [
@@ -364,43 +381,15 @@ for (const [name, stub] of [
   ['the script cannot be found at all', null],
 ]) {
   test(`the release.yml step still writes version_changed=true when ${name}`, (t) => {
-    const dir = mkdtempSync(join(tmpdir(), 'ifclite-version-seam-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    if (stub !== null) {
-      mkdirSync(join(dir, 'scripts'), { recursive: true });
-      writeFileSync(join(dir, 'scripts', 'release-version-changed.mjs'), `${stub}\n`);
-    }
-    const stepPath = join(dir, 'step.sh');
-    writeFileSync(stepPath, versionChangedStepScript());
-    const outPath = join(dir, 'github_output');
-    writeFileSync(outPath, '');
-    // The Actions default shell, verbatim: `bash --noprofile --norc -eo pipefail`.
-    execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', stepPath], {
-      cwd: dir,
-      env: { ...process.env, GITHUB_OUTPUT: outPath },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const written = readFileSync(outPath, 'utf8');
-    assert.match(written, /^version_changed=true$/m, `steps.pre.outputs.version_changed was ${JSON.stringify(written)}`);
+    assert.deepEqual(runPreStep(t, stub), { version: '6.0.0', sb_version: '1.16.7', version_changed: 'true' });
   });
 }
 
 test('the release.yml step passes a real "false" through, so ordinary pushes stay quiet', (t) => {
   // The opposite direction: the seam guard must not weld the gate open.
-  const dir = mkdtempSync(join(tmpdir(), 'ifclite-version-seam-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, 'scripts'), { recursive: true });
-  writeFileSync(join(dir, 'scripts', 'release-version-changed.mjs'), 'process.stdout.write("false\\n");\n');
-  const stepPath = join(dir, 'step.sh');
-  writeFileSync(stepPath, versionChangedStepScript());
-  const outPath = join(dir, 'github_output');
-  writeFileSync(outPath, '');
-  execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', stepPath], {
-    cwd: dir,
-    env: { ...process.env, GITHUB_OUTPUT: outPath },
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
+  assert.deepEqual(runPreStep(t, 'process.stdout.write("false\\n");'), {
+    version: '6.0.0',
+    sb_version: '1.16.7',
+    version_changed: 'false',
   });
-  assert.match(readFileSync(outPath, 'utf8'), /^version_changed=false$/m);
 });

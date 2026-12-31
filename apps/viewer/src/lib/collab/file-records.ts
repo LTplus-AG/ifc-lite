@@ -20,7 +20,7 @@ import { registerEntityPath } from './entity-paths';
 import { encodeRoomAttributeValue, referencedExpressIds, withStepReferences } from './entity-reference-wire';
 import { roomSlotPath } from './model-slot-ref';
 import { remoteEntityDefinition } from './remote-entity-definition';
-import { OPENING_HOST_CLASS } from './room-hosted';
+import { isFileRecordPath, OPENING_HOST_CLASS } from './room-hosted';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from './schema-attribute-names';
 
 type FileRecordRuntime = Pick<typeof import('@ifc-lite/collab'), 'createEntity' | 'setAttribute' | 'iterEntities'>;
@@ -33,7 +33,7 @@ const ROOF_PLANE = 'IfcLite_RoofPlane';
 const SOURCE_ID = 'ifc-lite::sourceExpressId';
 /** Marker written on storeys whose file records could not be shared because the source file is unreadable or over limit. */
 export const FILE_RECORDS_UNAVAILABLE = 'ifc-lite::fileRecordsUnavailable';
-export { OPENING_HOST_CLASS };
+export { isFileRecordPath, OPENING_HOST_CLASS };
 const RECORD_PATH = /^ifc-lite-ref-([1-9]\d*)$/;
 /** A storey needs about four records. Storeys past this limit cannot be added to by a joiner. */
 const MAX_FILE_RECORDS = 5_000;

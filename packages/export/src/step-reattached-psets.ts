@@ -16,7 +16,7 @@ import { asMetadataReadView, copySetIdentity } from './step-overlay-property-bas
 import { liveSetMembers, type LiveMembers, type UnwritableMember } from './step-pset-live-members.js';
 import type { SourceMember } from './step-pset-copy-on-write.js';
 import { reusedMember } from './step-renamed-members.js';
-import { getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
+import { getPropertyIdsInSet, getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
 
 export type SetOffer = [name: string, setId: number, relId?: number];
 
@@ -73,4 +73,78 @@ export function mergeReattachedSet(
     else members.set(member.name, [entry]);
   }
   return { set: copySetIdentity(written, { ...written, properties: [...rows, ...written.properties] }), members, unwritable };
+}
+
+/** Whether a reattached filled set stays in place rather than entering the regenerated source list (#15365, #15377). */
+export function keepsReattachedSet(
+  ctx: PropertySetContext,
+  view: MutablePropertyView,
+  entityId: number,
+  name: string,
+  setId: number,
+  reattached: boolean,
+): boolean {
+  return reattached
+    && view.isPropertySetDeleted?.(entityId, name) === true
+    && !isVacatedByRenames(ctx, view, entityId, name, setId);
+}
+
+/** Drop sets kept in place via `reattachedOffers` (and not also offered as regeneration sources) from the regeneration base. */
+export function baseWithoutKeptReattached(
+  view: MutablePropertyView,
+  entityId: number,
+  base: PropertySet[] | undefined,
+  reattachedOffers: readonly SetOffer[],
+  sourceSetOffers: readonly SetOffer[],
+): PropertySet[] | undefined {
+  if (reattachedOffers.length === 0) return base;
+  const offeredIds = new Set(sourceSetOffers.map(([, setId]) => setId));
+  const keptIds = new Set(reattachedOffers.map(([, setId]) => setId).filter((id) => !offeredIds.has(id)));
+  if (keptIds.size === 0) return base;
+  const rows = base ?? view.getBasePropertiesForEntity?.(entityId);
+  return rows?.filter((set) => !('expressId' in set && typeof set.expressId === 'number' && keptIds.has(set.expressId)));
+}
+
+/** Names of non-deleted, non-reattached property sets with at least one surviving member,
+ * excluding whole-set rename origins whose source sets must remain in `sourceSetOffers` (#15076, #13362). */
+export function liveNamedPropertySets(
+  ctx: PropertySetContext,
+  view: MutablePropertyView,
+  entityId: number,
+  entityRels: ReadonlyArray<{ readonly relId: number; readonly psetId: number }>,
+  typeIds: readonly number[],
+  reattached: ReadonlyMap<number | undefined, ReadonlySet<number>> | undefined,
+  renamedOwner: boolean,
+): Set<string> {
+  const renamedFrom = new Set<string>();
+  if (renamedOwner) {
+    for (const set of view.getForEntity?.(entityId, () => []) ?? []) {
+      if (set.renamedFrom) renamedFrom.add(set.renamedFrom);
+    }
+  }
+  const live = new Set<string>();
+  const note = (setId: number, relId?: number) => {
+    const name = getPropertySetName(ctx, setId);
+    if (!name || renamedFrom.has(name)) return;
+    if (view.isPropertySetDeleted?.(entityId, name, setId) === true) return;
+    if (keepsReattachedSet(ctx, view, entityId, name, setId, Boolean(reattached?.get(relId)?.has(setId)))) return;
+    try {
+      if (getPropertyIdsInSet(ctx, setId).some((id) => view.isDeleted?.(id) !== true)) live.add(name);
+    } catch {
+      // swallow-ok: unreadable HasProperties edits are diagnosed and reported by liveSetMembers.
+      live.add(name);
+    }
+  };
+  for (const { relId, psetId } of entityRels) note(psetId, relId);
+  for (const id of typeIds) note(id);
+  return live;
+}
+
+/** Map each set name with a single offered source record to its expressId, or `undefined` when multiple records share the name. */
+export function uniqueSourceSetIds(offers: readonly SetOffer[]): Map<string, number | undefined> {
+  const ids = new Map<string, number | undefined>();
+  for (const [name, setId] of offers) {
+    ids.set(name, !ids.has(name) ? setId : ids.get(name) === setId ? setId : undefined);
+  }
+  return ids;
 }

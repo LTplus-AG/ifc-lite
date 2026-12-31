@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { mergeDeletedSetRecords } from './deleted-set-records.js';
 import { cooperativeOverlay, type OverlaySnapshot } from './cooperative-overlay-access.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import { NewEntityMap } from './new-entity-map.js';
@@ -91,10 +92,13 @@ function mergeSides(left: MergeSide, right: MergeSide): MergeSide {
     propertyKeysByEntity: unionIndexes(other.propertyKeysByEntity, preferred.propertyKeysByEntity),
     quantityKeysByEntity: unionIndexes(other.quantityKeysByEntity, preferred.quantityKeysByEntity),
     attributeKeysByEntity: unionIndexes(other.attributeKeysByEntity, preferred.attributeKeysByEntity),
+    priorSetNames: unionIndexes(other.priorSetNames, preferred.priorSetNames),
     detachedSets: unionBuckets(other.detachedSets, preferred.detachedSets),
     deletedPsets: setUnion(other.deletedPsets, preferred.deletedPsets),
+    deletedPsetRecords: mergeDeletedSetRecords(other.deletedPsetRecords, preferred.deletedPsetRecords),
     blindPropertyEntities: setUnion(other.blindPropertyEntities, preferred.blindPropertyEntities),
     deletedQsets: setUnion(other.deletedQsets, preferred.deletedQsets),
+    deletedQsetRecords: mergeDeletedSetRecords(other.deletedQsetRecords, preferred.deletedQsetRecords),
     newPsets: unionBuckets(other.newPsets, preferred.newPsets),
     newQsets: unionBuckets(other.newQsets, preferred.newQsets),
     attributeMutations: mapUnion(other.attributeMutations, preferred.attributeMutations),

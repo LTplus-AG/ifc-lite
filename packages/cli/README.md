@@ -15,7 +15,7 @@ npm install -g @ifc-lite/cli
 ```bash
 ifc-lite info model.ifc
 ifc-lite query model.ifc --type IfcWall --json
-ifc-lite props model.ifc --id 42
+ifc-lite query model.ifc --type IfcWall --limit 1 --props --json
 ifc-lite export model.ifc --format csv --type IfcWall --columns Name,Type,GlobalId
 ifc-lite create wall --height 3 --thickness 0.2 --start 0,0,0 --end 5,0,0 --out wall.ifc
 ifc-lite eval model.ifc "bim.query().byType('IfcWall').count()"
@@ -29,6 +29,36 @@ with `pnpm fixtures`); express ID 42 is its `External wall total` cost item.
 `bim.cost` reads the loaded IFC source and returns decimal strings. Pending
 edits in the session's mutation overlay are applied by default; pass
 `{ includeMutations: false }` to read the values as the file on disk states them.
+
+## Count doors by fire rating
+
+Start with a local file named `model.ifc`. Count the doors and check which
+properties the file supplies before choosing a column for the schedule.
+
+```bash
+ifc-lite query model.ifc --type IfcDoor --count --json
+ifc-lite query model.ifc --type IfcDoor --property-names
+```
+
+The first command prints a JSON object with a `count` field. If it is zero,
+check the input file and entity type. The second samples up to 50 doors,
+so a property missing from the list can still occur on later doors.
+
+```bash
+ifc-lite schedule model.ifc --type IfcDoor \
+  --columns "Name,GlobalId,Rating=Pset_DoorCommon.FireRating" \
+  --group-by Rating --sort Name --subtotals count --format csv
+```
+
+The CSV lists doors by rating, sorted by name within each group. Look in
+the `Rating` column for a line such as `Subtotal (Rating=EI30): 2` after
+two doors rated EI30. The final `Total` appears in the first column and
+should match the first command's count, including doors with a blank rating.
+
+If the ratings are blank, check the set and property names in your file and
+replace the path after `Rating=`. If the CLI reports an unknown header, use
+the label on the left (`Rating`) for `--group-by`. You can save the CSV by
+appending `> doors.csv` to the command.
 
 ## Opening models from OCI registries
 

@@ -13,7 +13,7 @@ const TAB_BUTTON_COUNTS = [
   ['View', 19], // Camera (Orthographic, Views menu, 2x2 zoom/rotate), Display (incl. Sun study), Site (incl. Site panel), Structural menu, Interface
   ['Elements', 14], // Selection-first (Isolate/Hide/Frame/Show all + Transparent/Opacity/Reset transparency #13179 + Copy/Actions), Visibility + Tree view menu
   ['Analyze', 20], // Browse panels + 1:1 PANEL_GROUPS shortcuts (incl. BCF Topics in Check, Lists in Quantify, IDS Studio, and Solar analysis)
-  ['Author', 9], // Edit (Undo/Redo/Change sets/Changes), Surface, Properties, Customize (Extensions + Profiles); Model stays in tab row (#9296)
+  ['Author', 10], // Edit (Undo/Redo/Change sets/Changes), Surface, Definitions, Properties, Customize (Extensions + Profiles). Model stays in tab row (#9296).
 ] as const;
 
 // A ribbon change edits only its tab's count above; the total follows.
@@ -58,6 +58,10 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
     await expect(band).toBeVisible();
     const buttons = band.locator('button');
     await expect(buttons).toHaveCount(expectedCount);
+    if (tabName === 'Author') {
+      // #15935: the definition editor must be available even with an ordinary IFC open.
+      await expect(band.getByRole('button', { name: 'Parametric', exact: true })).toBeEnabled();
+    }
     const names: string[] = [];
 
     for (let index = 0; index < expectedCount; index++) {

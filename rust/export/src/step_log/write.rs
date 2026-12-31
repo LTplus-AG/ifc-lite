@@ -17,7 +17,7 @@ use crate::step_api::{StepOptions, StepStats};
 
 use super::attrs::schema_family;
 use super::base::BaseSets;
-use super::collect::{collect, retain_shared_atoms};
+use super::collect::{collect, retain_regenerated_sources, retain_shared_atoms};
 use super::finished::{Changed, Finished};
 use super::generate::generate;
 use super::created::write_created;
@@ -264,11 +264,15 @@ fn emit<W: Write>(
     let repeats: Vec<String> = src.duplicates.iter().filter(|&&id| !pass.is_deleted(id))
         .map(|&id| crate::step_index::RecordIndex::duplicate_warning(id)).collect();
     pass.warnings.extend(repeats);
+    pass.warnings.append(&mut pass.overlay.rename_warnings);
     let unwritable = |e: super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
     let collected = collect(&mut pass, &mut base).map_err(unwritable)?;
     if let Some(georef) = &log.georef_mutations {
         super::georef::apply(&mut pass, georef, &declared_schema(content, converting, &target)).map_err(unwritable)?;
+        let regenerated = collected.new_psets.iter().flat_map(|(_, sets, ..)| sets.iter().map(|set| set.name.as_str()));
+        super::georef_sets::update(&mut pass, georef, regenerated).map_err(unwritable)?;
     }
+    retain_regenerated_sources(&mut pass, &collected);
     retain_shared_atoms(&mut pass);
     if converting { pass.left_out = super::boundaries_left_out(&pass, &src, &collected, &source_label, &target); }
 

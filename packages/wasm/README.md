@@ -40,18 +40,20 @@ import init, { IfcAPI } from '@ifc-lite/wasm';
 await init();                         // load and instantiate the WASM module
 
 const api = new IfcAPI();
-const buffer = await fetch('model.ifc').then(r => r.arrayBuffer());
-const content = new TextDecoder().decode(buffer);
+try {
+  const buffer = await fetch('model.ifc').then(r => r.arrayBuffer());
+  const content = new TextDecoder().decode(buffer);
 
-// Fast entity scan — returns an array of entity references
-const refs = api.scanEntitiesFast(content); // or scanEntitiesFastBytes(new Uint8Array(buffer))
-console.log(`Entities: ${refs.length}`);
-// The array also says what the scan skipped: records whose express id does
-// not fit u32, and (0 or 1) whether any record was dropped for having no
-// closing `;`. The scanner can continue past a dropped record.
-console.log(refs.oversizedIdCount, refs.malformedRecordCount);
-
-api.free();                           // free the API instance
+  // Fast entity scan — returns an array of entity references
+  const refs = api.scanEntitiesFast(content); // or scanEntitiesFastBytes(new Uint8Array(buffer))
+  console.log(`Entities: ${refs.length}`);
+  // The array also says what the scan skipped: records whose express id does
+  // not fit u32, and (0 or 1) whether any record was dropped for having no
+  // closing `;`. The scanner can continue past a dropped record.
+  console.log(refs.oversizedIdCount, refs.malformedRecordCount);
+} finally {
+  api.free();                         // always release the WASM handle
+}
 ```
 
 `api.extrusionDefinitions(bytes, ids)` returns exact authored
@@ -127,31 +129,42 @@ declare function toThreeMesh(mesh: unknown): unknown;
 
 await init();
 const api = new IfcAPI();
-const modelBuffer = await fetch('model.ifc').then(r => r.arrayBuffer());
-const bytes = new Uint8Array(modelBuffer);
+try {
+  const modelBuffer = await fetch('model.ifc').then(r => r.arrayBuffer());
+  const bytes = new Uint8Array(modelBuffer);
 
-const pre = api.buildPrePassOnce(bytes);
-// Large-coordinate models: pre.needsShift / pre.rtcOffset give the RTC origin.
-for (let start = 0; start < pre.totalJobs; start += 100) {
-  const end = Math.min(start + 100, pre.totalJobs);
-  const jobs = pre.jobs.slice(start * 3, end * 3);
-  const collection = api.processGeometryBatch(
-    bytes, jobs, pre.unitScale,
-    pre.rtcOffset?.[0] ?? 0, pre.rtcOffset?.[1] ?? 0, pre.rtcOffset?.[2] ?? 0,
-    pre.needsShift,
-    pre.voidKeys, pre.voidCounts, pre.voidValues,
-    pre.styleIds, pre.styleColors,
-  );
-  for (let i = 0; i < collection.length; i++) {
-    const mesh = collection.get(i);
-    scene.add(toThreeMesh(mesh)); // mesh.expressId, .ifcType, .positions, .normals, .indices, .color
-    mesh.free();
+  const pre = api.buildPrePassOnce(bytes);
+  // Large-coordinate models: pre.needsShift / pre.rtcOffset give the RTC origin.
+  for (let start = 0; start < pre.totalJobs; start += 100) {
+    const end = Math.min(start + 100, pre.totalJobs);
+    const jobs = pre.jobs.slice(start * 3, end * 3);
+    const collection = api.processGeometryBatch(
+      bytes, jobs, pre.unitScale,
+      pre.rtcOffset?.[0] ?? 0, pre.rtcOffset?.[1] ?? 0, pre.rtcOffset?.[2] ?? 0,
+      pre.needsShift,
+      pre.voidKeys, pre.voidCounts, pre.voidValues,
+      pre.styleIds, pre.styleColors,
+    );
+    try {
+      for (let i = 0; i < collection.length; i++) {
+        const mesh = collection.get(i);
+        try {
+          scene.add(toThreeMesh(mesh)); // mesh.expressId, .ifcType, .positions, .normals, .indices, .color
+        } finally {
+          mesh.free();
+        }
+      }
+    } finally {
+      collection.free();
+    }
   }
-  collection.free();
+} finally {
+  try {
+    api.clearPrePassCache();
+  } finally {
+    api.free();                       // release the API instance even on throw
+  }
 }
-
-api.clearPrePassCache();
-api.free();                           // release the API instance when done
 ```
 
 When reusing an API, every prepass or entity-index installation clears the
@@ -161,7 +174,7 @@ so either source/index order is supported. `setSourceBytes` preserves previously
 installed index and columns; bytes and index must describe the same file. A staged sharded
 finish stash survives installation until finalize consumes it. Cleanup releases
 source and unfinished stash, preserving diagnostics and user settings. See the
-[content lifetime contract](../../docs/api/wasm.md#content-installation-and-cleanup).
+[content lifetime contract](https://ifclite.dev/docs/api/wasm/#content-installation-and-cleanup).
 
 
 `getPipelineDiagnostics()` returns a plain `schemaVersion: 3` report with
@@ -170,7 +183,7 @@ measured `silentNoOps` and `refusedInputElements` (attempted jobs, including ret
 Syntax-invalid type drops are excluded there and counted instead, per distinct
 record, in `omittedTypeRecords`. Prepass-only refusals and omissions are reportable;
 load installation resets counters and cleanup preserves them. See the
-[diagnostics contract](../../docs/api/wasm.md#diagnostics-and-tuning).
+[diagnostics contract](https://ifclite.dev/docs/api/wasm/#diagnostics-and-tuning).
 
 ### Auxiliary geometry in the mesh frame
 
@@ -215,7 +228,7 @@ detect a frame from the whole source. That standalone choice is not guaranteed
 to match an earlier streaming sample or a federation override; reuse the exact
 pre-pass frame whenever these results accompany already-produced meshes.
 
-> Most consumers should use [`@ifc-lite/geometry`](../geometry/README.md)'s
+> Most consumers should use [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry)'s
 > `GeometryProcessor` instead — it wraps this pre-pass/job-batch flow with a
 > Web-Worker pool, RTC coordinate handling, and progressive streaming.
 
@@ -295,29 +308,18 @@ release build always includes it.
 
 | You want… | Use |
 |---|---|
-| A typed, idiomatic TS API for parsing | [`@ifc-lite/parser`](../parser/README.md) |
-| Streaming geometry with worker support | [`@ifc-lite/geometry`](../geometry/README.md) |
-| WebGPU rendering | [`@ifc-lite/renderer`](../renderer/README.md) |
+| A typed, idiomatic TS API for parsing | [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) |
+| Streaming geometry with worker support | [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry) |
+| WebGPU rendering | [`@ifc-lite/renderer`](https://www.npmjs.com/package/@ifc-lite/renderer) |
 | To avoid managing WASM lifecycles by hand | Any of the above |
 
-## Rust source
-
-This package ships the bindings only. The Rust source lives in [`rust/wasm-bindings/`](https://github.com/LTplus-AG/ifc-lite/tree/main/rust/wasm-bindings) and the core in [`rust/core/`](https://github.com/LTplus-AG/ifc-lite/tree/main/rust/core). Available on crates.io as `ifc-lite-core`.
-
-## API
-
-See the [WASM API Reference](https://ifclite.dev/docs/api/wasm/).
-
-## License
-
-[MPL-2.0](https://mozilla.org/MPL/2.0/)
-
+## Appearance, scan, and PDF authoring bindings
 
 For appearance authoring, `IfcAPI.catalogAppearance` resolves current IFC product
 classes and type memberships from an effective STEP snapshot before planning.
 It shares bounded native decoding with `planAppearance`; run both in a worker and
 validate the source revision before using a catalog or applying a plan. See the
-[WASM API guide](../../docs/api/wasm.md#effective-appearance-scope-catalog) for the
+[WASM API guide](https://ifclite.dev/docs/api/wasm/#effective-appearance-scope-catalog) for the
 request, response and limits.
 
 `IfcAPI.planPageAppearance(content, requestJson, rgba)` adds a bounded finite-page
@@ -325,18 +327,18 @@ compositor. It returns an `IFPA` metadata/PNG envelope with per-item digest-name
 assets and ordinary atomic IFC edits. Outside-page albedo is resampled from the
 original canonical style/texture, not a repeated or clamped page border. Run in
 a cancellable worker and retain all generated assets with the command. See the
-[WASM API guide](../../docs/api/wasm.md#finite-page-appearance-output).
+[WASM API guide](https://ifclite.dev/docs/api/wasm/#finite-page-appearance-output).
 
 `IfcAPI.planAnnotationPlane` creates a bounded calibrated image `IfcAnnotation`
 plan for an explicit spatial container, reusing canonical native geometry. Run it
 in a worker and publish its typed entities, source-image lease and returned mesh
-as one existing model/history transaction. See the [WASM API guide](../../docs/api/wasm.md#calibrated-annotation-creation)
+as one existing model/history transaction. See the [WASM API guide](https://ifclite.dev/docs/api/wasm/#calibrated-annotation-creation)
 for the Z-up geometry/top-down UV and allocator/source validation contract.
 
 `IfcAPI.planCapturedMesh` creates a bounded `IfcBuildingElementProxy` plan from
 an already segmented textured triangle mesh, retaining independent UV seams and
 the original image URI. It uses the same native authoring and geometry path as
-annotation creation. See [captured surface creation](../../docs/api/wasm.md#captured-textured-surface-creation)
+annotation creation. See [captured surface creation](https://ifclite.dev/docs/api/wasm/#captured-textured-surface-creation)
 for coordinate, budget and atomic host-commit requirements.
 
 Captured-mesh planning preserves optional `repeatS`/`repeatT` image sampler flags
@@ -346,7 +348,7 @@ Captured-mesh planning preserves optional `repeatS`/`repeatT` image sampler flag
 pairs and returns a proper rigid transform plus separate fitting and held-out
 residuals. Frames and asset identities are bound into the report; the call does
 not align a loaded model or approve scan accuracy. See the
-[registration contract](../../docs/api/wasm.md#scan-correspondence-registration).
+[registration contract](https://ifclite.dev/docs/api/wasm/#scan-correspondence-registration).
 
 `IfcAPI.segmentScanPoints` detects planes in an xyz `Float32Array` point cloud
 (voxel means, PCA normals, region growing, a robust refit and coplanar
@@ -354,20 +356,20 @@ merging). It also detects cylinders, such as columns and pipes, among the
 remaining voxels (seeded RANSAC, then a least-squares refit), and wide round
 and polygonal columns among rings of vertical planes; a column's surface is
 not also reported as planes. The JSON report is independent of point order. See the
-[segmentation contract](../../docs/api/wasm.md#scan-plane-segmentation); the
+[segmentation contract](https://ifclite.dev/docs/api/wasm/#scan-plane-segmentation); the
 typed wrapper is `@ifc-lite/geometry/scan-segmentation`.
 
 `IfcAPI.proposeScanElements` turns that report into proposed walls, slabs,
 columns and pipes in the IFC model frame, each with a confidence and its source
 detections; it creates nothing. See the
-[proposal contract](../../docs/api/wasm.md#scan-element-proposals); the typed
+[proposal contract](https://ifclite.dev/docs/api/wasm/#scan-element-proposals); the typed
 wrapper is `@ifc-lite/geometry/scan-proposals`.
 
 `IfcAPI.planMeshTransfer` composes registered opaque textured-mesh observations
 onto supported direct IFC tessellations using the shared atlas planner. Unknown
 samples retain existing target albedo; the IFPA response includes explicit
 coverage and frozen-input bindings. Entirely unknown transfer has no applicable
-plan. See the [transfer contract](../../docs/api/wasm.md#registered-textured-mesh-appearance-transfer)
+plan. See the [transfer contract](https://ifclite.dev/docs/api/wasm/#registered-textured-mesh-appearance-transfer)
 for source identity, coordinate frames, budgets and host acceptance requirements.
 
 `IfcAPI.preparePdfVectorPage` validates bounded ordered PDF vector graphics states
@@ -379,7 +381,7 @@ as a fidelity report with counts, page extents and visibility, and an
 page only when the request quotes that report's digest as the user's
 acceptance. It emits no IFC entities and makes no flattened-geometry fidelity
 claim; see the
-[preparation contract](../../docs/api/wasm.md#pdf-vector-graphics-state-preparation-and-fidelity-report).
+[preparation contract](https://ifclite.dev/docs/api/wasm/#pdf-vector-graphics-state-preparation-and-fidelity-report).
 Qualified positive dash patterns on open and closed straight subpaths preserve
 phase, odd-array repetition, subpath reset, joins across vertices and run caps.
 The closing edge participates in the pattern. PDF 1.0–1.7 retain caps where the
@@ -662,3 +664,15 @@ the `buildings` input and only reports whether it can be built. It does not
 apply the limit on drawn triangles, and it compares buildings with IFC roofs only
 if the input has `footprints`, so `buildings` can still refuse accepted input. The viewer's
 `lib/solar-analysis/scene.ts` demonstrates the worker boundary.
+
+## Rust source
+
+This package ships the bindings only. The Rust source lives in [`rust/wasm-bindings/`](https://github.com/LTplus-AG/ifc-lite/tree/main/rust/wasm-bindings) and the core in [`rust/core/`](https://github.com/LTplus-AG/ifc-lite/tree/main/rust/core). Available on crates.io as `ifc-lite-core`.
+
+## API
+
+See the [WASM API Reference](https://ifclite.dev/docs/api/wasm/).
+
+## License
+
+[MPL-2.0](https://mozilla.org/MPL/2.0/)

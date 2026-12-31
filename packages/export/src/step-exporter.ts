@@ -38,7 +38,7 @@ import { finishStepWork, runStepWork, snapshotStepOptions } from './step-work.js
 import { reportStepExportProgress } from './step-export-progress.js';
 import { assembleExportResult } from './step-header.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
-import { snapshotStepView } from './step-property-set-collection.js';
+import { settledStepView, snapshotStepView } from './step-view-snapshot.js';
 import { trySourceSave } from './step-source-save.js';
 import { assertStepRecordsAvailable } from './step-tabular-refusal.js';
 
@@ -106,7 +106,8 @@ export class StepExporter {
     if (options.normalizeMapGeometry) {
       throw new Error('Map geometry normalization requires exportAsync().');
     }
-    const prepared = finishStepWork(this.preparePass(options, target));
+    const settled = this.mutationView && settledStepView(this.dataStore, this.mutationView, options);
+    const prepared = finishStepWork((settled === this.mutationView ? this : new StepExporter(this.dataStore, settled ?? undefined)).preparePass(options, target));
     return 'result' in prepared ? prepared.result : finishStepWork(assembleExportResult(prepared.pass));
   }
 
@@ -294,7 +295,7 @@ export class StepExporter {
     const live = this.mutationView;
     const captured = snapshotStepOptions(options);
     const snapshot = live ? snapshotStepView(live) : undefined;
-    const writer = new StepExporter({ ...this.dataStore }, snapshot ?? live ?? undefined);
+    const writer = new StepExporter({ ...this.dataStore }, (snapshot && settledStepView(this.dataStore, snapshot, captured)) ?? live ?? undefined);
     const work = writer.preparePass(captured, target);
     // Partial views without snapshot support must finish the live read synchronously.
     const prepared = live && !snapshot ? finishStepWork(work) : await runStepWork(work, started);

@@ -119,9 +119,9 @@ it('ifcx-param#95 values that are refused keep the last valid geometry and say s
     const { status, view, misses: found } = await settled();
     assert.deepEqual([status.is, view, [...found]], ['invalid', 'earlier', misses], JSON.stringify(values));
   }
-  session.setUnreadable('gap');
+  session.setUnreadable('gap', 'wide');
   session.set({ width: 0.9 });
-  assert.deepEqual([(await settled()).status.is, [...session.getState().unreadable]], ['invalid', ['gap']]);
+  assert.deepEqual([(await settled()).status.is, [...session.getState().unreadable]], ['invalid', [['gap', 'wide']]]);
   assert.deepEqual([drawn, evaluator.asked.length], [[1200], 1]);
   session.set({ gap: undefined });
   assert.equal((await settled()).status.is, 'shown');
@@ -192,7 +192,7 @@ it('ifcx-param#95 says that the view has the geometry of the file when a preview
   assert.deepEqual(seen(), ['undrawable', 'file']);
   preview.onRedraw!(true);
   assert.deepEqual(seen(), ['shown', 'current']);
-  session.setUnreadable('width');
+  session.setUnreadable('width', 'wide');
   await settled();
   preview.onRedraw!(false);
   assert.deepEqual(seen(), ['invalid', 'file']);
@@ -202,4 +202,12 @@ it('ifcx-param#95 a body the file does not mark as evaluated is a reason up fron
   const { session } = await setup({ file: { baked: false } });
   assert.equal(session.occurrence.fault?.code, 'authoredChild');
   assert.deepEqual(new Set(session.definition.inputs.map((input) => session.lock(input))), new Set(['fault']));
+});
+
+it('#15913 preview without a draft can still omit an optional value stated by the file', async () => {
+  const { session, checked, settled } = await setup({ file: { own: { gap: 0.02 } } });
+  session.set({ gap: undefined });
+  assert.equal((await settled()).status.is, 'shown');
+  assert.equal(Object.hasOwn(checked.at(-1)!, 'gap'), false);
+  session.dispose();
 });

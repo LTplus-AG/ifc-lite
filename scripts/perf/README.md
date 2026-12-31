@@ -693,6 +693,24 @@ Dead ends refuted during this work (do not re-spike without a new mechanism):
   and `strip = "none"` leaves the `name` custom section intact. Always pair
   `--profile wasm-core` with `--no-opt` and `strip = true`.
 
+## Faceted BREP output: one buffer pair per shell (#13918)
+
+**Verified native instruction-count win (`Ir`); end-to-end worker-pool timing,
+WASM size, and peak-memory checks still pending.** Each face used to return its
+own vertex and index vectors, which a second pass concatenated. A shell, or an
+ordered Rayon chunk of it, now writes one pair, and hole-free faces share their
+projection scratch. Positions, indices and refusal records are unchanged: a
+refused face still leaves no gap in the index base. Holed faces are left out of
+the sizing pass, and resource accounting charges capacity, so the finished mesh
+is shrunk to its lengths.
+
+- **Evidence status:** Paired native instruction-count runs on the Pop!_OS
+  benchmark host verified lower instruction counts on both `AC20-FZK-Haus` and
+  `ISSUE_129` with unchanged mesh output. End-to-end worker-pool throughput,
+  WASM binary size, and peak memory (since a chunk buffer can grow while it
+  fills, before shrinking to its lengths) remain pending before closing the
+  end-to-end perf verdict.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

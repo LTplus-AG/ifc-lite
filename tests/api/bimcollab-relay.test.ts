@@ -280,3 +280,121 @@ test('BIMcollab relay: an unreadable index record marks the index incomplete (a 
   assert.equal(body.incomplete, true);
   assert.deepEqual(body.records.map((r: { documentId: number }) => r.documentId), [0]);
 });
+
+test('BIMcollab relay: download follows storage/BIMcollab redirects without forwarding the bearer (#15947)', async () => {
+  for (const target of [
+    'https://storage.blob.core.windows.net/container/model.ifczip?sig=sas',
+    'https://files.eu.bimcollab.com/download/model.ifczip?sig=signed',
+  ]) {
+    const { handler, calls } = fixture(url => url.endsWith('/42')
+      ? new Response(null, { status: 302, headers: { location: target } })
+      : new Response('PK-model', { headers: { 'content-type': 'application/octet-stream' } }));
+    const response = await handler(request('space/test/download/42'));
+    assert.equal(response.status, 200, target);
+    assert.equal(await response.text(), 'PK-model');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].headers.get('authorization'), 'Bearer fake-token');
+    assert.equal(calls[1].url, target);
+    assert.equal(calls[1].headers.get('authorization'), null);
+    assert.equal(calls[1].headers.get('accept'), '*/*');
+    assert.equal(calls[1].init.credentials, 'omit');
+  }
+
+  // Two-hop download: space -> BIMcollab download host -> Azure Blob (no bearer on either hop).
+  const twoHop = fixture(url => url.endsWith('/download/42')
+    ? new Response(null, { status: 302, headers: { location: 'https://files.eu.bimcollab.com/r/42' } })
+    : url.startsWith('https://files.eu.bimcollab.com/')
+      ? new Response(null, { status: 307, headers: { location: 'https://storage.blob.core.windows.net/m.ifczip?sig=1' } })
+      : new Response('PK-two-hop'));
+  const twoHopResponse = await twoHop.handler(request('space/test/download/42'));
+  assert.equal(twoHopResponse.status, 200);
+  assert.equal(await twoHopResponse.text(), 'PK-two-hop');
+  assert.equal(twoHop.calls.length, 3);
+  assert.equal(twoHop.calls[1].headers.get('authorization'), null);
+  assert.equal(twoHop.calls[2].headers.get('authorization'), null);
+
+  // Disallowed redirect targets and second-hop storage bounces still fail closed with 502.
+  for (const bad of [
+    'https://api.eu.bimcollab.com/spaces/x',
+    'https://api.uk.bimcollab.com/spaces/x',
+    'https://bimcollab.com/file',
+    'https://files.eu.bimcollab.com:8443/file',
+    'https://storage.blob.core.windows.net.evil.test/file',
+  ]) {
+    const { handler, calls } = fixture(() => new Response(null, { status: 302, headers: { location: bad } }));
+    assert.equal((await handler(request('space/test/download/42'))).status, 502, bad);
+    assert.equal(calls.length, 1);
+  }
+  const storageBounce = fixture(url => url.endsWith('/42')
+    ? new Response(null, { status: 302, headers: { location: 'https://storage.blob.core.windows.net/a' } })
+    : new Response(null, { status: 302, headers: { location: 'https://other.blob.core.windows.net/b' } }));
+  assert.equal((await storageBounce.handler(request('space/test/download/42'))).status, 502);
+  assert.equal(storageBounce.calls.length, 2);
+
+  // Off-origin BIMcollab login redirect maps to 401 without following.
+  const offOriginLogin = fixture(() => new Response(null, {
+    status: 302, headers: { location: 'https://login.bimcollab.com/identity/login?returnUrl=%2F' },
+  }));
+  const loginResp = await offOriginLogin.handler(request('space/test/download/42'));
+  assert.equal(loginResp.status, 401);
+  assert.equal(offOriginLogin.calls.length, 1);
+
+  // Non-download docs routes still reject all off-origin redirects, including Azure/BIMcollab hosts.
+  for (const location of ['https://storage.blob.core.windows.net/x', 'https://files.eu.bimcollab.com/x']) {
+    const { handler, calls } = fixture(() => new Response(null, { status: 302, headers: { location } }));
+    assert.equal((await handler(request(`${DOCS}/projects`))).status, 502);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test('BIMcollab relay: index paginates by DataTables recordsFiltered, maps HTML 200 to 401 and 204 to empty (#15947)', async () => {
+  // Permission- or archive-filtered location: recordsTotal exceeds recordsFiltered and INDEX_RECORD_LIMIT.
+  const filtered = fixture(() => Response.json({ recordsTotal: 12_000, recordsFiltered: 2, data: [document(0), document(1)] }));
+  const filteredResp = await filtered.handler(request('space/test/index?locationId=2'));
+  assert.equal(filteredResp.status, 200);
+  const filteredBody = await filteredResp.json();
+  assert.equal(filteredBody.records.length, 2);
+  assert.equal(filteredBody.incomplete, false);
+
+  // Zero accessible rows in a populated location: recordsFiltered === 0, data === [].
+  const emptyFiltered = fixture(() => Response.json({ recordsTotal: 50, recordsFiltered: 0, data: [] }));
+  const emptyResp = await emptyFiltered.handler(request('space/test/index?locationId=2'));
+  assert.equal(emptyResp.status, 200);
+  assert.deepEqual(await emptyResp.json(), { records: [], incomplete: false });
+
+  // Truncated filtered page still fails closed with 502.
+  const truncated = fixture(() => Response.json({ recordsTotal: 50, recordsFiltered: 10, data: [document(0)] }));
+  assert.equal((await truncated.handler(request('space/test/index?locationId=2'))).status, 502);
+
+  // Over-limit recordsFiltered still returns 502 index_too_large.
+  const tooLarge = fixture(() => Response.json({ recordsTotal: 6000, recordsFiltered: 5001, data: [] }));
+  const tooLargeResp = await tooLarge.handler(request('space/test/index?locationId=2'));
+  assert.equal(tooLargeResp.status, 502);
+  assert.match((await tooLargeResp.json()).detail, /index_too_large/);
+
+  // HTML 200 login page on the index endpoint maps to 401, not a 502 JSON parse crash.
+  const htmlLogin = fixture(() => new Response('<!DOCTYPE html><title>Login</title>', {
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+  }));
+  const htmlResp = await htmlLogin.handler(request('space/test/index?locationId=2'));
+  assert.equal(htmlResp.status, 401);
+  assert.equal((await htmlResp.json()).error, 'unauthorized');
+
+  // 204 No Content on an empty location returns an empty index only on the first page.
+  const noContent = fixture(() => new Response(null, { status: 204 }));
+  const noContentResp = await noContent.handler(request('space/test/index?locationId=2'));
+  assert.equal(noContentResp.status, 200);
+  assert.deepEqual(await noContentResp.json(), { records: [], incomplete: false });
+
+  // 204 on a subsequent page (start > 0) after page 1 declared more records must fail closed with 502.
+  const truncatedByNoContent = fixture((_url, init) => {
+    const start = JSON.parse(String(init.body)).start as number;
+    if (start === 0) {
+      return Response.json({ recordsTotal: 501, recordsFiltered: 501, data: Array.from({ length: 500 }, (_, i) => document(i)) });
+    }
+    return new Response(null, { status: 204 });
+  });
+  const truncatedByNoContentResp = await truncatedByNoContent.handler(request('space/test/index?locationId=2'));
+  assert.equal(truncatedByNoContentResp.status, 502);
+  assert.equal(truncatedByNoContent.calls.length, 2);
+});

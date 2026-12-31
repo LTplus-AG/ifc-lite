@@ -3,6 +3,7 @@
 //! Keep the authored trim lists intact. Each bound can contain both a point
 //! and a parameter. The consumer chooses how to handle a malformed member.
 
+use crate::placement::note_substitution;
 use ifc_lite_core::{slot::IfcTrimmedCurve, AttributeValue, DecodedEntity};
 
 pub(crate) struct TrimSelectors<'a> {
@@ -20,7 +21,10 @@ impl<'a> TrimSelectors<'a> {
             cartesian: curve.enum_at(IfcTrimmedCurve::MASTER_REPRESENTATION) == Some("CARTESIAN"),
             sense: curve
                 .logical_at(IfcTrimmedCurve::SENSE_AGREEMENT)
-                .unwrap_or(true),
+                .unwrap_or_else(|| {
+                    note_substitution();
+                    true
+                }),
         }
     }
 }

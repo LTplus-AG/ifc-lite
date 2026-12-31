@@ -1871,6 +1871,8 @@ explicit tessellation replaces compact swept solids. Check the reported
 
 ### `param` - Catalogues for parametric definitions
 
+For a complete example, see [Parametric products in IFCX](parametric-products.md).
+
 `param import-etim` turns the products of an ETIM xChange V2.0 file into the rows of a data package
 for a parametric definition ([ifcx-param](https://github.com/LTplus-AG/ifcx-param)). It has not been
 tested on real manufacturer data, so check every row against the data sheet.

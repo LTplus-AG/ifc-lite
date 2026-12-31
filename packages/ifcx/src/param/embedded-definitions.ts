@@ -8,19 +8,21 @@ import { paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 
 const DOCUMENT_NAME = /^definition:([0-9a-f]{64})$/;
-const MESH_NAME = /^mesh:[0-9a-f]{64}$/;
+const MESH_NAME = /^mesh:([0-9a-f]{64})$/;
 
 /** The ids of the `element` ops in a definition, at any depth: each makes children named after it. */
-function elementOps(document: unknown): ReadonlySet<string> {
-  const ids = new Set<string>();
+function childOps(document: unknown) {
+  let hasUse = false;
+  const elementOps = new Set<string>();
   const queue = [document];
   for (const value of queue) {
     if (typeof value !== 'object' || value === null) continue;
     const { op, id } = value as Record<string, unknown>;
-    if (op === 'element' && typeof id === 'string') ids.add(id);
+    if (op === 'element' && typeof id === 'string') elementOps.add(id);
+    if (op === 'use') hasUse = true;
     for (const member of Object.values(value)) queue.push(member);
   }
-  return ids;
+  return { elementOps, hasUse };
 }
 
 function parseDefinition(json: string) {
@@ -32,8 +34,8 @@ function parseDefinition(json: string) {
     throw new Error('Invalid embedded parametric definition');
   }
   return {
-    id: doc.id, version: doc.version, language: doc.language, inputs, interface: doc.interface, representations: doc.representations,
-    elementOps: elementOps(doc),
+    id: doc.id, version: doc.version, language: doc.language, context: doc.context, inputs, interface: doc.interface, representations: doc.representations,
+    ...childOps(doc),
     uri: typeof doc.uri === 'string' ? doc.uri : undefined,
     derived: paramRecord(doc.derived), properties: paramRecord(doc.properties), tables: paramRecord(doc.tables),
     /** Of a package. */
@@ -54,16 +56,31 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
 
   function indexDocuments() {
     const indexed = new Map<string, string>();
+    // Multiple project edges can name the same payload, including under wrong
+    // digests. Cache only for this pass and still verify every edge's name.
+    const digests = new Map<string, string>();
+    function digestOf(text: string): string {
+      let digest = digests.get(text);
+      if (digest === undefined) {
+        digest = sha256Digest(encoder.encode(text));
+        digests.set(text, digest);
+      }
+      return digest;
+    }
     for (const node of scene?.values() ?? []) {
       if (paramRecord(node.attributes.get(ATTR.CLASS))?.code !== 'IfcProject') continue;
       for (const [name, child] of node.children) {
-        const mesh = MESH_NAME.test(name) && child.attributes.get('ifcxparam::mesh');
-        if (typeof mesh === 'string') meshes.add(mesh);
+        const meshName = MESH_NAME.exec(name);
+        if (meshName) {
+          const mesh = child.attributes.get('ifcxparam::mesh');
+          if (typeof mesh === 'string' && digestOf(mesh) === `sha256-${meshName[1]}`) meshes.add(mesh);
+          continue;
+        }
         const match = DOCUMENT_NAME.exec(name);
         if (!match) continue;
         const digest = `sha256-${match[1]}`;
         const json = child.attributes.get('ifcxparam::definition');
-        if (typeof json === 'string' && !indexed.has(digest) && sha256Digest(encoder.encode(json)) === digest) {
+        if (typeof json === 'string' && !indexed.has(digest) && digestOf(json) === digest) {
           indexed.set(digest, json);
         }
       }
@@ -95,6 +112,14 @@ export function embeddedDefinitionReader(composed: ReadonlyMap<string, ComposedN
     return { json, document };
   }
   return Object.assign(getDefinition, { file });
+}
+
+/**
+ * The definitions, data packages and supplied meshes that a composed scene embeds, such as the ones a pin of an
+ * object may name. A document whose name is not the digest of its text is left out.
+ */
+export function embeddedDocuments(composed: ReadonlyMap<string, ComposedNode>): EvaluationFile {
+  return embeddedDefinitionReader(composed).file();
 }
 
 export type EmbeddedDefinitionReader = ReturnType<typeof embeddedDefinitionReader>;

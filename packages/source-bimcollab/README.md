@@ -132,4 +132,25 @@ downloads without a relay. Legacy web-app downloads require the relay transport.
 cannot establish deletions or reconcile an initial tracked-ref baseline. The
 manifest therefore declares `changeDetection: false`.
 
+## Relay in the ifc-lite viewer
+
+The viewer also serves `/api/bimcollab/*` through the same production-handler
+pattern in Vite and on Vercel. It accepts a caller's OAuth bearer for enumerated
+Documents API reads (`docs/<spaceGuid>/…` in the EU region,
+`docs/uk/<spaceGuid>/…` in the UK region), streaming web-app downloads
+(`space/<label>/download/<id>`), and a fixed, paged index request
+(`space/<label>/index?locationId=<id>&projectId=<id>`; project is optional).
+On `space/<label>/download/<id>`, redirects to allowlisted Azure Blob (`*.blob.core.windows.net`)
+or BIMcollab (`*.bimcollab.com`, excluding the regional Documents API hosts) download hosts
+are followed without the caller's bearer token or cookies; BIMcollab login redirects and
+HTML 200 responses on both download and index endpoints map to `401`.
+Index pagination follows DataTables `recordsFiltered` when present (falling back to
+`recordsTotal`), contains only document/version identifiers, names and attachment
+metadata; an index over 5,000 records is an error (never truncated), and an
+unreadable record marks the result `incomplete`. Cookies are never forwarded and responses
+are not cached. `BIMCOLLAB_RELAY_ALLOWED_ORIGINS` overrides the comma-separated
+origin allowlist; defaults include `APP_URL` and registered BIMcollab callback
+origins. Configure a Vercel WAF rate-limit rule on `/api/bimcollab`: holders of
+valid tokens can otherwise consume deployment bandwidth through our egress IPs.
+
 Tests use fake fetch only; no BIMcollab account or network access is needed.

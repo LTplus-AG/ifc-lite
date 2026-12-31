@@ -8,8 +8,8 @@
  */
 
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
-import { WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
-import { contextServiceCapabilities } from './context-services';
+import { FOOTPRINT_PREVIEW_ADAPTER_ID, WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
+import { contextServiceCapabilities, type WorldwideContextServices } from './context-services';
 import { DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES } from './worldwide-adapters';
 
 type ContextDatasetDescriptor = (typeof WORLDWIDE_CONTEXT_CATALOG)['datasets'][number];
@@ -27,9 +27,11 @@ export interface RegionalCoverageEntry {
     | 'siteContext.coverage.region.austria'
     | 'siteContext.coverage.region.berlin'
     | 'siteContext.coverage.region.helsinki'
+    | 'siteContext.coverage.region.vienna'
     | 'siteContext.coverage.region.global';
   crs: string;
-  verticalCrs: string | null;
+  /** The height systems in which all `layers` can be used, the usual one first. */
+  heights: readonly string[];
   layers: RegionalCoverageLayer[];
 }
 
@@ -39,18 +41,19 @@ interface RegionSpec {
   providers: readonly string[];
   point: readonly [lon: number, lat: number];
   crs: string;
-  verticalCrs: string | null;
+  heights: readonly string[];
 }
 
 const REGION_SPECS: readonly RegionSpec[] = [
-  { id: 'switzerland', regionKey: 'siteContext.coverage.region.switzerland', providers: ['swisstopo'], point: [8.5417, 47.3769], crs: 'EPSG:2056', verticalCrs: 'EPSG:5728' },
-  { id: 'netherlands', regionKey: 'siteContext.coverage.region.netherlands', providers: ['3dbag', 'pdok'], point: [4.8922, 52.3731], crs: 'EPSG:28992', verticalCrs: 'EPSG:5709' },
-  { id: 'england', regionKey: 'siteContext.coverage.region.england', providers: ['environment-agency'], point: [-0.1246, 51.5007], crs: 'EPSG:27700', verticalCrs: 'EPSG:5701' },
-  { id: 'france', regionKey: 'siteContext.coverage.region.france', providers: ['ign'], point: [2.2945, 48.8584], crs: 'EPSG:2154', verticalCrs: 'EPSG:5720' },
-  { id: 'austria', regionKey: 'siteContext.coverage.region.austria', providers: ['bev'], point: [16.3731, 48.2085], crs: 'EPSG:3035', verticalCrs: 'EPSG:5778' },
-  { id: 'berlin', regionKey: 'siteContext.coverage.region.berlin', providers: ['berlin'], point: [13.3777, 52.5163], crs: 'EPSG:25833', verticalCrs: 'EPSG:7837' },
-  { id: 'helsinki', regionKey: 'siteContext.coverage.region.helsinki', providers: ['helsinki'], point: [24.9525, 60.1695], crs: 'EPSG:3879', verticalCrs: 'EPSG:3900' },
-  { id: 'global', regionKey: 'siteContext.coverage.region.global', providers: ['copernicus', 'overture'], point: [-73.9855, 40.758], crs: 'EPSG:4326', verticalCrs: 'EPSG:3855' },
+  { id: 'switzerland', regionKey: 'siteContext.coverage.region.switzerland', providers: ['swisstopo'], point: [8.5417, 47.3769], crs: 'EPSG:2056', heights: ['EPSG:5728'] },
+  { id: 'netherlands', regionKey: 'siteContext.coverage.region.netherlands', providers: ['3dbag', 'pdok'], point: [4.8922, 52.3731], crs: 'EPSG:28992', heights: ['EPSG:5709'] },
+  { id: 'england', regionKey: 'siteContext.coverage.region.england', providers: ['environment-agency'], point: [-0.1246, 51.5007], crs: 'EPSG:27700', heights: ['EPSG:5701'] },
+  { id: 'france', regionKey: 'siteContext.coverage.region.france', providers: ['ign'], point: [2.2945, 48.8584], crs: 'EPSG:2154', heights: ['EPSG:5720'] },
+  { id: 'austria', regionKey: 'siteContext.coverage.region.austria', providers: ['bev'], point: [16.3731, 48.2085], crs: 'EPSG:3035', heights: ['EPSG:5778', 'EPSG:9274'] },
+  { id: 'berlin', regionKey: 'siteContext.coverage.region.berlin', providers: ['berlin'], point: [13.3777, 52.5163], crs: 'EPSG:25833', heights: ['EPSG:7837'] },
+  { id: 'helsinki', regionKey: 'siteContext.coverage.region.helsinki', providers: ['helsinki'], point: [24.9525, 60.1695], crs: 'EPSG:3879', heights: ['EPSG:3900'] },
+  { id: 'vienna', regionKey: 'siteContext.coverage.region.vienna', providers: ['stadt-wien', 'bev'], point: [16.3731, 48.2085], crs: 'EPSG:31256', heights: ['EPSG:8881', 'EPSG:5778'] },
+  { id: 'global', regionKey: 'siteContext.coverage.region.global', providers: ['copernicus', 'overture'], point: [-73.9855, 40.758], crs: 'EPSG:4326', heights: ['EPSG:3855'] },
 ];
 
 function coversPoint(dataset: ContextDatasetDescriptor, [lon, lat]: readonly [number, number]): boolean {
@@ -58,8 +61,7 @@ function coversPoint(dataset: ContextDatasetDescriptor, [lon, lat]: readonly [nu
 }
 
 /** Same limits as the planner: a source it would refuse is not listed, nor is its height reference offered. */
-function isLoadable(dataset: ContextDatasetDescriptor): boolean {
-  const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities()];
+function isLoadable(dataset: ContextDatasetDescriptor, capabilities: readonly string[]): boolean {
   return DEFAULT_ADAPTERS.includes(dataset.adapterId)
     && dataset.requiredCapabilities.every(capability => capabilities.includes(capability))
     && dataset.rights.display === 'allow'
@@ -69,15 +71,22 @@ function isLoadable(dataset: ContextDatasetDescriptor): boolean {
     && dataset.coverage.confidence !== 'no-data';
 }
 
+/** True when `dataset` can be used in `height`: published in it, or the datum-neutral footprint preview. */
+function usableInHeight(dataset: ContextDatasetDescriptor, height: string): boolean {
+  return dataset.frame.verticalCrs === height || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
+}
+
 /** One entry per region with loadable layers. Switzerland has its own loader, so its sources count as loadable. */
-export function buildRegionalCoverageSummary(): RegionalCoverageEntry[] {
-  const available = WORLDWIDE_CONTEXT_CATALOG.datasets.filter(dataset => dataset.adapterId === 'swiss-v1' || isLoadable(dataset));
-  return REGION_SPECS.flatMap(({ id, regionKey, providers, point, crs, verticalCrs }) => {
+export function buildRegionalCoverageSummary(services?: WorldwideContextServices): RegionalCoverageEntry[] {
+  const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities(services)];
+  const available = WORLDWIDE_CONTEXT_CATALOG.datasets.filter(dataset => dataset.adapterId === 'swiss-v1' || isLoadable(dataset, capabilities));
+  return REGION_SPECS.flatMap(({ id, regionKey, providers, point, crs, heights }) => {
     const matched = available.filter(dataset => providers.includes(dataset.providerId) && coversPoint(dataset, point));
     if (!matched.length) return [];
+    const layers = COVERAGE_LAYERS.filter(layer => matched.some(dataset => dataset.layers.includes(layer)));
     return [{
-      id, regionKey, crs, verticalCrs,
-      layers: COVERAGE_LAYERS.filter(layer => matched.some(dataset => dataset.layers.includes(layer))),
+      id, regionKey, crs, layers,
+      heights: heights.filter(height => layers.every(layer => matched.some(dataset => dataset.layers.includes(layer) && usableInHeight(dataset, height)))),
     }];
   });
 }
@@ -105,9 +114,10 @@ export function regionalHeightCandidates(
   crs: string,
   frameDatum?: string,
 ): string[] {
+  const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities()];
   const datums = new Set<string>();
   for (const dataset of WORLDWIDE_CONTEXT_CATALOG.datasets) {
-    if (!isLoadable(dataset) || !sharesHorizontalSystem(dataset, crs)) continue;
+    if (!isLoadable(dataset, capabilities) || !sharesHorizontalSystem(dataset, crs)) continue;
     if (!dataset.frame.verticalCrs || (frameDatum && dataset.frame.verticalCrs !== frameDatum)) continue;
     if (!dataset.coverage.bounds.some(([w, s, e, n]) => w <= west && s <= south && e >= east && n >= north)) continue;
     datums.add(dataset.frame.verticalCrs);

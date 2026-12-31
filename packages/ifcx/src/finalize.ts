@@ -38,6 +38,8 @@ import type { IfcxLayer, LayerStack } from './layer-stack.js';
 import type { AttributeOpinions } from './opinions.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import type { ParamDiagnostic } from './param/evaluator.js';
+import { missingReferences, removedNodes } from './param/carrier.js';
+import { missingMaterials } from './param/missing-materials.js';
 import { evaluateOccurrences } from './param/evaluate-occurrences.js';
 import { parseUserKey } from './user-key.js';
 import { retainParametricScene } from './param/parametric-scene.js';
@@ -55,6 +57,10 @@ export async function finalizeIfcx(
   const { georeference: georeferencing, paths: georeferencePaths } = extractGeoreference(composed);
   const types = typeDefinitions(composed);
   const getDefinition = embeddedDefinitionReader(composed);
+  if (options.onEmbeddedDocuments) {
+    const embedded = getDefinition.file();
+    if (embedded.documents.length + embedded.meshes.length > 0) options.onEmbeddedDocuments(embedded);
+  }
 
   // Phase 3: Extract entities
   options.onProgress?.({ phase: 'entities', percent: 0 });
@@ -84,6 +90,11 @@ export async function finalizeIfcx(
   const { meshes, displayOnlyMeshes, pointClouds } = extractImportedScene(composed, pathToId, evaluated, invalidBakePaths);
   options.onProgress?.({ phase: 'geometry', percent: 100 });
 
+  // The composed scene also has an empty node where an edge leads to none.
+  const materials = missingMaterials(composed, {
+    has: path => { const node = composed.get(path); return node !== undefined && !missingReferences.has(node); },
+  });
+
   // Phase 6: Build hierarchy
   options.onProgress?.({ phase: 'hierarchy', percent: 0 });
   const spatialHierarchy = buildHierarchy(composed, pathToId, types);
@@ -111,6 +122,7 @@ export async function finalizeIfcx(
     strings,
     meshes,
     ...(displayOnlyMeshes.length ? { displayOnlyMeshes } : {}),
+    ...(materials.length ? { missingMaterials: materials } : {}),
     ...(paramDiagnostics.length > 0 ? { paramDiagnostics } : {}),
     ...(parametric ? { parametric } : {}),
     pointClouds,
@@ -150,6 +162,8 @@ export async function finalizeFederatedResult(
   for (const [path, node] of compositionResult.composed) {
     composed.set(path, node as ComposedNode);
   }
+  const removed = removedNodes.get(compositionResult.composed);
+  if (removed) removedNodes.set(composed, removed);
   const core = await finalizeIfcx(composed, totalSize, startTime, options);
 
   const pathToLayers = new Map<string, string[]>();

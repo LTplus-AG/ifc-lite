@@ -1,5 +1,17 @@
 # @ifc-lite/bcf
 
+## 6.2.3
+
+### Patch Changes
+
+- [#15870](https://github.com/LTplus-AG/ifc-lite/pull/15870) [`bc9125c`](https://github.com/LTplus-AG/ifc-lite/commit/bc9125cefcde552976d88dca51ba8fe281dacb43) Thanks [@louistrue](https://github.com/louistrue)! - Reduce repeated XML searches and replacements when reading and writing BCF archives with large component lists.
+
+- [#15694](https://github.com/LTplus-AG/ifc-lite/pull/15694) [`3d08f7f`](https://github.com/LTplus-AG/ifc-lite/commit/3d08f7f3b390d331e30e8e74a827975491cbdf81) Thanks [@louistrue](https://github.com/louistrue)! - Drive BCF viewpoint import from markup `<Viewpoints>`/`<ViewPoint>` declarations with topic-scoped O(1) lookups, match unused `.bcfv` files by GUID before falling back to snapshot-only entries, isolate topic-level `snapshot.png` from unrelated viewpoints, and omit `.bcfv` on BCF 3.0 export for snapshot-only viewpoints so BCF 2.1 and 3.0 round-trip cleanly.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Decode XML references once and keep viewpoint snapshots linked.
+- Updated dependencies [[`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/encoding@2.6.1
+
 ## 6.2.2
 
 ### Patch Changes

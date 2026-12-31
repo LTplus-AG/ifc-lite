@@ -134,8 +134,11 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
     if (kept) rows.set(local, kept);
     if (kept && !leftAlone) edits.set(member, kept);
   }
+  const inheritedDeletedIds = !live.after.deletedRecordIds?.length && after.entityId === entityId && after.deletedRecordIds?.length
+    ? { deletedRecordIds: after.deletedRecordIds } : {};
   const next = structuredClone({
     ...live.after,
+    ...inheritedDeletedIds,
     masked: after.masked === before.masked ? live.after.masked : after.masked,
     created: after.created ?? (before.created ? null : editedSet(start.created, listed || deletion ? null : live.after.created, edits)),
     entries: [...rows],

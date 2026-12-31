@@ -674,6 +674,10 @@ evaluates: a value of the wrong kind, or values that no row of the catalog has,
 report `failed` with the code of ifcx-param, such as `valueType` or `rowNoMatch`,
 and the stored geometry stays.
 
+To use the embedded documents yourself, pass `onEmbeddedDocuments` to `parseIfcx`,
+or call `embeddedDocuments` with a composed scene. Both give the canonical text of
+each definition, data package and mesh.
+
 An evaluation that needs too much is `pending`, which is no error of the file:
 
 | Watchdog | Value | Option of `createIfcxEvaluator` |
@@ -748,8 +752,18 @@ owns its mesh. The missing information could affect placement or visibility.
 A child IfcProduct owns its own geometry. A representation entity remains
 part of its owner's geometry. Stamps without a language still undergo output
 and profile checks. They may also have separate unmarked, unclassified leaf
-details outside Body and Clearance. The evaluator receives the
-authored representation list. The effective profile includes Body even when
+details outside Body and Clearance.
+
+Use `bakeProfileDigest(definition, profile)` from `@ifc-lite/ifcx` to compute the
+digest for a pinned definition and the project's `ifcxparam::bakeProfile`.
+Pass `undefined` for a project without a profile. For a 1.0 record, a missing
+digest leaves freshness unverified. Regenerate the bake from the inputs before
+product export. See [migration steps](parametric-products.md#migrate-a-stored-bake).
+The optional `missingMaterials` array identifies material references with no
+node in the loaded layers. These warnings leave the stored values intact.
+
+The evaluator receives the applicable representation names. A nested definition
+can need names the root does not declare. The effective profile includes Body even when
 omitted and includes requested Clearance only when declared. A stored bake
 can omit Body or a conditional envelope that emitted no geometry. The stamp
 lists emitted children only, so their absence alone cannot establish a
@@ -1284,7 +1298,7 @@ Most read one entity from an `IfcDataStore`. The table lists the common ones;
 | `extractTypeEntityOwnProperties(store, typeEntityId, view?)` | A type's own property sets, the property counterpart of `extractTypeEntityOwnQuantities` |
 | `mergeInheritedQuantitySets(ownSets, inheritedSets)` | Occurrence quantity sets merged over inherited ones, the quantity counterpart of `mergeInheritedPropertySets` |
 | `extractProjectUnits(source, entityIndex, projectId?)` | The project's unit assignment, read from source bytes without a full store |
-| `resolveLengthUnit(source, entityIndex, projectId?, onDiagnostic?)` | The project's length unit as geometry reads it (`ResolvedLengthUnit`): `scale` in metres, `source`, and `unusableFactor: true` when a conversion factor in its chain is unusable, so that no geometry can be built |
+| `resolveLengthUnit(source, entityIndex, projectId?, onDiagnostic?, onWarning?)` | The project's length unit as geometry reads it (`ResolvedLengthUnit`): `scale` in metres, `source`, and `unusableFactor: true` when a conversion factor in its chain is unusable or the chain cannot be followed to metres, so that no geometry can be built. Optional `onWarning` receives the once-per-index warning in place of the console, so a partial reader can defer it until the unit chain is complete. |
 | `declaredPlaneAngleToRadians(source, entityIndex, projectId, onDiagnostic?)` | The size of the project's angle unit in radians as geometry reads it, or `undefined` when it declares none that can be used, where the radian applies |
 | `extractCostOnDemand(store, options?)` | The 5D cost graph (`CostGraphExtraction`) |
 
@@ -1363,7 +1377,8 @@ worker transport preserves these fields when reconstructing a store.
 `'declared'` when the first `IFCPROJECT`'s `IFCUNITASSIGNMENT` declares a
 `LENGTHUNIT` that resolves, and `'default'` when the scale is the unconfirmed
 `1.0` (metres) assumed otherwise, for example with no `IFCPROJECT`, no
-`UnitsInContext` or no `LENGTHUNIT`. An SI prefix IFC does not define, such as
+`UnitsInContext` or no `LENGTHUNIT`, or with a conversion-based unit whose chain
+of units is broken, loops or is too long. An SI prefix IFC does not define, such as
 `.BANANA.`, is left out and also gives `'default'`; if a conversion factor is
 stated in such a unit, `lengthUnitScale` is that factor rather than `1.0`.
 Prefixes and unit types are read in any case. A defaulted unit is also reported once per

@@ -13,9 +13,17 @@ export const IDENTITY: Matrix = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0
 /** The node's own transform, the identity without one, `undefined` when the stored value is no affine matrix. */
 export function localMatrix(node: ComposedNode): Matrix | undefined {
   if (!node.attributes.has(ATTR.TRANSFORM)) return IDENTITY;
-  const rows = paramRecord(node.attributes.get(ATTR.TRANSFORM))?.transform;
+  return affineMatrix(node.attributes.get(ATTR.TRANSFORM));
+}
+
+/** Shared by composed nodes and the draft's stored attributes. */
+export function affineMatrix(value: unknown): Matrix | undefined {
+  const rows = paramRecord(value)?.transform;
   if (!Array.isArray(rows) || rows.length !== 4) return undefined;
-  if (!rows.every(row => Array.isArray(row) && row.length === 4 && row.every(Number.isFinite))) return undefined;
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 4) return undefined;
+    for (const entry of row) if (!Number.isFinite(entry)) return undefined;
+  }
   return rows.every((row, i) => row[3] === (i === 3 ? 1 : 0)) ? rows : undefined;
 }
 

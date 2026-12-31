@@ -74,6 +74,12 @@ const project = await readBCF(bcfBuffer, {
 });
 ```
 
+A warning still gives you a project to inspect. A rejected promise means the
+archive could not be opened. For a missing `bcf.version`, request a fresh BCF
+export. For a resource limit, ask for smaller archives or fewer snapshots.
+The default limits are 250 MiB of input, 20,000 ZIP entries and 1 GiB expanded.
+Keep the original archive if the reader reports skipped items.
+
 ### Creating BCF Projects
 
 ```typescript
@@ -83,6 +89,7 @@ import {
   createBCFComment,
   addTopicToProject,
   addCommentToTopic,
+  readBCF,
   writeBCF,
 } from '@ifc-lite/bcf';
 
@@ -112,7 +119,18 @@ addTopicToProject(project, topic);
 
 // Export a BCF ZIP archive (returns a Blob; use .bcf as the filename)
 const bcfBlob = await writeBCF(project);
+
+// Check the archive itself before handing it off.
+const reopened = await readBCF(bcfBlob);
+const saved = reopened.topics.get(topic.guid);
+if (!saved || saved.comments[0]?.comment !== comment.comment) {
+  throw new Error('The exported topic or its comment is missing');
+}
+console.log(reopened.topics.size, saved.title);
 ```
+
+Expect one topic titled **Missing fire rating on wall W-042**. Use its GUID
+to look it up even when several topics share a title.
 
 `createBCFTopic`, `createBCFComment` and `updateTopicStatus` record the author `ifc-lite` when given a blank one (`''` or whitespace only), because a blank author names nobody. `namesAuthor(author)` is the same check, for callers that want to refuse a blank author or pick their own default. Reading an archive is not affected: a file's own author is kept as written.
 
@@ -125,20 +143,34 @@ Viewpoints capture the camera state and component visibility at the time a topic
 ```typescript
 import { createViewpoint } from '@ifc-lite/bcf';
 
-// Create a viewpoint from current viewer state
+// Example bounds in the same viewer frame as the camera.
+const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 10, z: 30 } };
 const viewpoint = createViewpoint({
-  camera: currentCameraState,   // { position, target, up, fov, aspectRatio?, isOrthographic?, orthoScale? }
-  selectedGuids: selectedGuids, // IFC GlobalIds of selected entities
-  hiddenGuids: hiddenGuids,     // IFC GlobalIds of hidden entities
-  visibleGuids: visibleGuids,   // IFC GlobalIds for isolation mode (optional)
-  sectionPlane: activePlane,    // A single clipping plane (optional)
-  sectionPlanes: [              // Every cutting plane, one ClippingPlanes entry each (optional; replaces sectionPlane)
+  camera: currentCameraState,
+  bounds,
+  selectedGuids, // IFC GlobalIds
+  hiddenGuids,
+  sectionPlanes: [
     { axis: 'down', position: 40, enabled: true, flipped: false },
     { axis: 'side', position: 70, enabled: true, flipped: true },
   ],
-  snapshot: base64Image,        // Screenshot as base64 (optional)
 });
+console.log(viewpoint.clippingPlanes?.length); // 2
 ```
+
+Use your model’s actual bounds for capture and restore. Without `bounds`,
+capture omits the cuts. Only enabled planes are included, and `sectionPlanes`
+takes precedence over the single `sectionPlane` option. You can also pass a
+base64 screenshot as `snapshot`.
+
+For isolation, supply `visibleGuids` instead of `hiddenGuids`. An empty
+`visibleGuids` array hides everything. If a restored view looks empty, check
+for that case first. Omit `visibleGuids` to turn isolation off.
+
+Creating a viewpoint leaves the topic unchanged. Import `addViewpointToTopic`
+from `@ifc-lite/bcf` and call `addViewpointToTopic(topic, viewpoint)` before
+`writeBCF(project)`. For a shifted model, attach the world-space viewpoint
+from [Coordinate frames](#coordinate-frames) instead.
 
 `aspectRatio` is the viewport's width divided by its height, and it is
 **required for BCF 3.0**. `v3_0/visinfo.xsd` makes `<AspectRatio>` a mandatory
@@ -157,7 +189,9 @@ another tool's 3.0 archive and adding a viewpoint lands on the 3.0 rule.
 import { extractViewpointState } from '@ifc-lite/bcf';
 
 // Convert BCF viewpoint back to viewer state
-const state = extractViewpointState(viewpoint);
+const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 10, z: 30 } };
+const state = extractViewpointState(viewpoint, bounds);
+console.log(state.sectionPlanes?.map(p => p.position)); // [40, 70] for the example
 // state.camera - { position, target, up, fov, isOrthographic?, orthoScale? }
 // state.sectionPlane - the first clipping plane (for a single-plane viewer)
 // state.sectionPlanes - every clipping plane, in order
@@ -166,6 +200,10 @@ const state = extractViewpointState(viewpoint);
 // state.visibleGuids - entities for isolation mode (null when isolation is off; [] when isolation is on but matched nothing)
 // state.coloredGuids - entities with color overrides
 ```
+
+If the camera returns but the cuts do not, check `viewpoint.clippingPlanes`.
+When planes are present, pass the bounds to `extractViewpointState` so it
+can convert their locations back to percentages.
 
 In the viewer, opening a viewpoint restores its projection mode, camera up
 vector, and perspective field of view or orthographic view-to-world scale along

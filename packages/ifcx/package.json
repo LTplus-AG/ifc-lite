@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/ifcx",
-  "version": "6.2.1",
+  "version": "7.0.0",
   "description": "IFC5 (IFCX) parser for IFC-Lite",
   "type": "module",
   "sideEffects": false,
@@ -17,7 +17,7 @@
     "build": "node ../../scripts/build-imported-geometry.mjs --verify && pnpm exec tsc && node ../../scripts/build-imported-geometry.mjs --copy && node ./scripts/verify-dist-hello-wall.mjs",
     "typecheck": "node ../../scripts/typecheck-tests.mjs",
     "dev": "pnpm exec tsc --watch",
-    "test": "tsx --test src/*.test.ts src/param/*.test.ts"
+    "test": "node ../../scripts/run-node-test.mjs tsx --test src/*.test.ts src/param/*.test.ts src/param/writer/*.test.ts"
   },
   "dependencies": {
     "@ifc-lite/data": "workspace:^",

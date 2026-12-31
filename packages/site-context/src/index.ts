@@ -157,3 +157,6 @@ export { loadEnglandContext } from './providers/england-context.js';
 export { loadDutchTerrain } from './providers/dutch-ahn.js';
 export { loadAustriaTerrain } from './providers/austria-bev.js';
 export { ENGLAND_TERRAIN_DATASET_ID, loadEnglandSurface } from './providers/england-surface.js';
+export { fetchViennaBlocks, type ViennaBlocksOptions } from './providers/vienna/blocks.js';
+export { VIENNA_BLOCKS_DATASET } from './providers/vienna/catalog.js';
+export type { ViennaHeights } from './providers/vienna/heights.js';

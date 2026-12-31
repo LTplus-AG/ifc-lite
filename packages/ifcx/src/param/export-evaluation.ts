@@ -8,6 +8,7 @@
  */
 
 import type { ComposedNode } from '../types.js';
+import { BAKE_PROFILE, evaluationProfile } from './bake-profile.js';
 import { checkDerivedRecord } from './derived-record.js';
 import { documentClosureReader } from './document-closure.js';
 import { readInstance, type DefinitionEvaluator, type DefinitionResult, type EvaluatedInstance } from './definition-evaluator.js';
@@ -18,7 +19,6 @@ import { hashInputs, isKnownRelease, PARAM_DERIVED, PARAM_REF, paramRecord } fro
 import { jcsCanonicalString } from './jcs.js';
 import { readRecord } from './procedural-records.js';
 
-const BAKE_PROFILE = 'ifcxparam::bakeProfile';
 const MESH_NAME = /^mesh:([0-9a-f]{64})$/;
 
 /** An element, and what it was read from. */
@@ -88,8 +88,7 @@ export async function evaluateInstances(
   instances: readonly ExportInstance[], project: ComposedNode, getDefinition: EmbeddedDefinitionReader,
   evaluator: DefinitionEvaluator, issues: ExportIssue[],
 ): Promise<void> {
-  const named = paramRecord(project.attributes.get(BAKE_PROFILE))?.representations;
-  const representations = Array.isArray(named) && named.every(name => typeof name === 'string') ? named : ['Body'];
+  const profile = project.attributes.get(BAKE_PROFILE);
   const suppliedMeshes = new Map([...project.children].flatMap(([name, { attributes }]) => {
     const mesh = attributes.get('ifcxparam::mesh');
     const hex = MESH_NAME.exec(name)?.[1];
@@ -130,6 +129,7 @@ export async function evaluateInstances(
     let result = results.get(key);
     if (!result) {
       const { missing, ...found } = closureOf(digest, read);
+      const representations = evaluationProfile(document, profile);
       result = await evaluator.evaluate({ definitionJson: json, definitionDigest: digest, values, representations, handedness, ...found });
       if (result.status !== 'ok' && missing.length) {
         result = { status: 'failed', message: `the file does not hold ${missing.join(', ')} (${result.message})` };

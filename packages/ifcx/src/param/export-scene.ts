@@ -13,6 +13,7 @@ import { composeFederated } from '../federated-composition.js';
 import { LayerStack } from '../layer-stack.js';
 import { ATTR, type ComposedNode, type IfcxFile } from '../types.js';
 import { checkExportBakes } from './baked-nodes.js';
+import { BAKE_PROFILE } from './bake-profile.js';
 import { ownKeys } from './carrier.js';
 import type { DefinitionEvaluator } from './definition-evaluator.js';
 import { evaluateInstances, type ExportInstance } from './export-evaluation.js';
@@ -154,8 +155,8 @@ function byCodePoint(a: string, b: string): number {
   return a.length - b.length;
 }
 
-/** Read one occurrence at a time, sharing definition and bake checks across the project. */
 function elementReader(
+  profile: unknown,
   composed: ReadonlyMap<string, ComposedNode>,
   taken: Map<string, Set<string>>,
   instances: ExportInstance[] | undefined,
@@ -222,9 +223,8 @@ function elementReader(
     const { values, fault } = readValues({ node, inputs, type: typeNode, otherType }, definition, typePath ? ['instance'] : ['type', 'instance'], context, lost);
     const element: ExportElement = {
       path: node.path, name, className, order: visits, matrix, host, spatial,
-      fault: typeFault(node, className) ?? instanceFault(node, composed, definition, inputs, typeNode) ?? fault,
-      values, ports: readPorts(node, lost),
-      material: node.inherits?.material,
+      fault: typeFault(node, className),
+      values, ports: readPorts(node, lost), material: node.inherits?.material,
       library: typePath || !own.has(PARAM_REF) ? undefined : libraryOf(node, definition?.uri),
       generated: !!parent && isGeneratedChild(parent, name, node.path, host && enclosing.get(host), getDefinition),
       parametric: node.attributes.has(PARAM_REF) || node.attributes.has(PARAM_DERIVED),
@@ -233,6 +233,7 @@ function elementReader(
     instances?.push({ element, node, inputs });
     enclosing.set(element, definition ?? (host && enclosing.get(host)));
     const outputs = addBakedMeshes(element, node, bakes.get(node), faultOf, lost, output => definedMaterial(output, definition, inputs, composed));
+    element.fault ??= instanceFault(node, composed, definition, inputs, typeNode, profile, outputs) ?? fault;
     for (const output of outputs) setRole(node.children.get(output)?.path ?? node.path, 'geometry');
     if (outputs.size && !element.fault && inputsUnknown(node)) {
       report(node.path, 'notice')('instanceStatus', 'The file does not say from which inputs the stored geometry was made, so it may be out of date');
@@ -287,7 +288,7 @@ function readScene(layers: readonly IfcxFile[], instances?: ExportInstance[]) {
   const setRole = (path: string, role: NodeRole): void => { if (!roles.has(path)) roles.set(path, role); };
   /** What the occurrences of a type have from it and nowhere else. */
   const taken = new Map<string, Set<string>>();
-  const { readElement, typeClasses, context } = elementReader(composed, taken, instances, setRole, report);
+  const { readElement, typeClasses, context } = elementReader(project.attributes.get(BAKE_PROFILE), composed, taken, instances, setRole, report);
 
   /** Nodes that the walk below has reached, so the place in the tree of the one it is at. */
   let visits = 0;

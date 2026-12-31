@@ -25,13 +25,6 @@ export async function scanWithDuplicateReplay(
   let shadowedRecords: File | undefined;
   if (!first.blocks.disjoint || first.joinedBlocks) {
     const read = fileReader(file, onDuplicateRead);
-    let dir: OpfsDirLike;
-    try {
-      dir = await openDirectory();
-    } catch (error) {
-      return keepInitialScan(first, frame, undefined, read, '[unbounded-scan] could not open OPFS folder for duplicate replay:', error);
-    }
-    openedDir = dir;
     let sourceReadFailure: { error: unknown } | undefined;
     const checkedRead: typeof read = async (start, end) => {
       try {
@@ -42,33 +35,38 @@ export async function scanWithDuplicateReplay(
       }
     };
     try {
-      shadowedRecords = await writeShadowedRecords(dir, first.blocks, checkedRead, first.joinedBlocks);
+      openedDir = await openDirectory();
+      shadowedRecords = await writeShadowedRecords(openedDir, first.blocks, checkedRead, first.joinedBlocks);
     } catch (error) {
       if (sourceReadFailure) throw sourceReadFailure.error;
-      return keepInitialScan(first, frame, openedDir, read, '[unbounded-scan] failed to write duplicate mask; keeping initial scan:', error);
+      console.warn(openedDir
+        ? '[unbounded-scan] failed to write duplicate mask; keeping initial scan:'
+        : '[unbounded-scan] could not open OPFS folder for duplicate replay:', error);
+      await removeUnusedMask(openedDir);
+      if (await hasUnresolvedDuplicates(first.blocks, read, first.joinedBlocks)) {
+        if (frame.lengthUnitRefused || frame.lengthUnitPending) throw new UnusableLengthUnitError();
+        return { ...first, unresolvedDuplicates: true };
+      }
     }
   }
-  if (!shadowedRecords) {
+  // A gap needs the same bounded index lookup and fresh spatial bins even when every record is unique.
+  if (!shadowedRecords && !frame.lengthUnitPending) {
     if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
     return first;
   }
-  const mask = new ShadowedRecordMask(shadowedRecords, file.size);
+  const mask = shadowedRecords ? new ShadowedRecordMask(shadowedRecords, file.size) : undefined;
   let resolvedUnits: Awaited<ReturnType<typeof replayUnits>>;
   try {
     resolvedUnits = await replayUnits(file, mask, first.blocks, projectIds, onDuplicateRead);
   } catch (error) {
     if (!(error instanceof ReplayUnitBudgetError)) throw error;
+    await removeUnusedMask(openedDir);
+    if (frame.lengthUnitRefused || frame.lengthUnitPending) throw new UnusableLengthUnitError();
     console.warn('[unbounded-scan] replay unit search exceeded read budget; keeping initial scan:', error);
-    try {
-      await openedDir?.removeEntry(SHADOWED_RECORDS_NAME);
-    } catch (cleanupError) {
-      console.warn('[unbounded-scan] failed to remove unused shadowed records:', cleanupError);
-    }
-    if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
     return { ...first, unresolvedDuplicates: true };
   }
-  const { lengthUnitRefused, ...units } = resolvedUnits;
-  if (lengthUnitRefused) throw new UnusableLengthUnitError();
+  const { lengthUnitRefused, lengthUnitPending, ...units } = resolvedUnits;
+  if (lengthUnitRefused || lengthUnitPending) throw new UnusableLengthUnitError();
   await resetTentativeIndex();
   const { stripeHashes } = first;
   first = undefined;
@@ -79,21 +77,10 @@ export async function scanWithDuplicateReplay(
   return { ...result, shadowedRecords, replayUnits: units };
 }
 
-async function keepInitialScan(
-  first: ScanCompletePayload,
-  frame: ScanFrame,
-  openedDir: OpfsDirLike | undefined,
-  read: ReturnType<typeof fileReader>,
-  reason: string,
-  error: unknown,
-): Promise<ScanCompletePayload> {
-  console.warn(reason, error);
+async function removeUnusedMask(openedDir: OpfsDirLike | undefined): Promise<void> {
   try {
     await openedDir?.removeEntry(SHADOWED_RECORDS_NAME);
   } catch (cleanupError) {
     console.warn('[unbounded-scan] failed to remove unused shadowed records:', cleanupError);
   }
-  const unresolved = await hasUnresolvedDuplicates(first.blocks, read, first.joinedBlocks);
-  if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
-  return unresolved ? { ...first, unresolvedDuplicates: true } : first;
 }

@@ -282,6 +282,7 @@ export const pack38Fr = {
   "viewerShell.hostConfig.viewerLoadBody": "Ses fichiers de programme n'ont pas pu être téléchargés, rien n'est donc affiché. Rechargez la page. Si le problème persiste, prévenez les responsables de ce site.",
   "viewerShell.hostConfig.errorDetail": "Détail technique : {detail}",
   "viewerShell.chunkLabel.appearancePanel": "Panneau Apparence",
+  "viewerShell.chunkLabel.parameterPanel": "Panneau Paramètres",
   "viewerShell.chunkLabel.chartsPanel": "Panneau Graphiques",
   "viewerShell.chunkLabel.flowPanel": "Panneau Flow",
   "viewerShell.chunkLabel.drawingPanel": "Panneau Dessin",

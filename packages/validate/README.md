@@ -71,7 +71,7 @@ const result = IfcWall.safeParse({
 
 `@ifc-lite/validate/rattle` runs the formally verified Rattle programs on a file. They are not bundled in this package:
 
-- **Linux x64 (native):** pass `binDir`, set `IFC_LITE_RATTLE_BIN`, install the optional `@ifc-lite/rattle-linux-x64` package, or download and verify a release into `~/.cache/ifc-lite/rattle-bin` with `installRattleBinaries({ releaseUrl, expectedSha256 })`.
+- **Linux x64 (native):** pass `binDir`, set `IFC_LITE_RATTLE_BIN`, install the optional `@ifc-lite/rattle-linux-x64` package (not published to npm yet), or download and verify a release into `~/.cache/ifc-lite/rattle-bin` with `installRattleBinaries({ releaseUrl, expectedSha256 })`.
 - **macOS & Windows (container transport):** pass `dockerImage` (or set `IFC_LITE_RATTLE_DOCKER`, e.g. `ghcr.io/ltplus-ag/ifc-lite-rattle:latest`) to execute the exact same static Linux x86-64 binaries inside `docker run --rm -i --network=none --read-only --platform=linux/amd64`.
 - **Checksum pinning:** pass `verifySums` (path or bytes of `SHA256SUMS`) or call `verifyRattleManifest(binDir, sha256sumsText)` to refuse tampered or mismatched binaries and bundles before execution.
 

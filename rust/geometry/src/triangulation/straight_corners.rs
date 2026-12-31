@@ -42,7 +42,7 @@ const STRAIGHT_TOLERANCE: f64 = 1e-6;
 /// test rejects as noise (rebased georeferenced points carry ~1e-5 of it) can
 /// still be cut as an ear whose winding is that noise. Erring here only keeps
 /// a ring whole.
-const SLIVER_TOLERANCE: f64 = 1e-4;
+pub(crate) const SLIVER_TOLERANCE: f64 = 1e-4;
 
 /// Rings up to this many corners dissolve every straight corner (the bound the
 /// convex-polygon fast paths use for "a small face").

@@ -4,6 +4,7 @@
 
 /** What the batch command can write of a definition, read from its canonical form. The rest is refused before any row. */
 
+import { bakeProfileDigest } from '@ifc-lite/ifcx';
 import { plain, shown } from '../param/finding.js';
 import { InputError, isObject, own } from '../param/json-input.js';
 import { inputSchema, type Schema } from './schemas.js';
@@ -34,6 +35,7 @@ export interface BatchDefinition {
   ifc: { type?: Members; occurrence?: Members };
   /** What is baked: every representation, and the clearances when there are any. */
   profile: string[];
+  bakeProfileDigest: string;
 }
 
 /** `example.org/heating/vessel` gives `org.example::heating.vessel`. */
@@ -126,12 +128,13 @@ export function readBatchDefinition(canonical: string, digest: string, name: str
     .flatMap((r: unknown) => (isObject(r) && typeof r.identifier === 'string' ? [r.identifier] : []));
   const surroundings = isObject(doc.interface) ? doc.interface : {};
   const clearances = members(surroundings.envelopes).length > 0 ? ['Clearance'] : [];
+  const profile = [...new Set([...representations, ...clearances])];
   return {
     id, version, language: LANGUAGE, class: ifcClass, classification: doc.classification, text: canonical, digest, inputKeys, materials,
     occurrenceProperties: handedProperties(doc),
     readsHandedness: [...ops({ ...doc, flex: undefined })].some((op) => named(op) === 'handedness'),
     hasPorts: own(surroundings, 'ports') !== undefined,
     ifc: { type: fixedAttributes(doc.ifc, 'type'), occurrence: fixedAttributes(doc.ifc, 'occurrence') },
-    profile: [...new Set([...representations, ...clearances])],
+    profile, bakeProfileDigest: bakeProfileDigest(doc, { representations: profile }),
   };
 }

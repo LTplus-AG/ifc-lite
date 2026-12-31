@@ -12,6 +12,7 @@
  * Nothing is written here, so a reader that comes later decides anew.
  */
 
+import { isBaseSetMasked } from './deleted-set-records.js';
 import { isReadOnly } from './detached-sets.js';
 import { findNamedMember, type NamedMember } from './overlay-member-index.js';
 import { overlayRowKey } from './overlay-row-key.js';
@@ -51,8 +52,8 @@ export function isUnlistedProperty(
   const created = newPsets.get(entityId)?.get(psetName)?.properties;
   return isUnlisted(propertyMutations, overlayRowKey(entityId, psetName, propName), created, propName, hasReader, () => {
     const ctx = context();
-    return !ctx.deletedPsets.has(`${entityId}:${psetName}`)
-      && ctx.getBasePropertiesForEntity(entityId, name => name === psetName).some(set => set.name === psetName && !isReadOnly('property', set));
+    return ctx.getBasePropertiesForEntity(entityId, name => name === psetName)
+      .some(set => set.name === psetName && !isReadOnly('property', set) && !isBaseSetMasked(ctx.deletedPsets, ctx.deletedPsetRecords, entityId, set));
   });
 }
 
@@ -64,7 +65,7 @@ export function isUnlistedQuantity(
   const created = newQsets.get(entityId)?.get(qsetName)?.quantities;
   return isUnlisted(quantityMutations, overlayRowKey(entityId, qsetName, quantName), created, quantName, hasReader, () => {
     const ctx = context();
-    return !ctx.deletedQsets.has(`${entityId}:${qsetName}`)
-      && ctx.getBaseQuantitiesForEntity(entityId).some(set => set.name === qsetName);
+    return ctx.getBaseQuantitiesForEntity(entityId)
+      .some(set => set.name === qsetName && !isBaseSetMasked(ctx.deletedQsets, ctx.deletedQsetRecords, entityId, set));
   });
 }

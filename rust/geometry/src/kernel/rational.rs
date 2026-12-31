@@ -27,10 +27,10 @@ fn sign_of(x: &BigRational) -> Sign {
     }
 }
 
-type V3 = [BigRational; 3];
+pub(super) type V3 = [BigRational; 3];
 
 #[cold] #[inline(never)]
-fn vec(p: [f64; 3]) -> V3 {
+pub(super) fn vec(p: [f64; 3]) -> V3 {
     [r(p[0]), r(p[1]), r(p[2])]
 }
 
@@ -47,12 +47,12 @@ fn vec(p: [f64; 3]) -> V3 {
 }
 
 #[cold] #[inline(never)]
-fn sub3(a: &V3, b: &V3) -> V3 {
+pub(super) fn sub3(a: &V3, b: &V3) -> V3 {
     [&a[0] - &b[0], &a[1] - &b[1], &a[2] - &b[2]]
 }
 
 /// det of the 3×3 matrix with rows u, v, w  (= u · (v × w)).
-#[cold] #[inline(never)] fn det3(u: &V3, v: &V3, w: &V3) -> BigRational {
+#[cold] #[inline(never)] pub(super) fn det3(u: &V3, v: &V3, w: &V3) -> BigRational {
     &u[0] * (&v[1] * &w[2] - &v[2] * &w[1])
         + &u[1] * (&v[2] * &w[0] - &v[0] * &w[2])
         + &u[2] * (&v[0] * &w[1] - &v[1] * &w[0])

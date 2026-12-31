@@ -13,6 +13,7 @@ export const sitePlanRu = {
   "siteContext.plan.loadFailed": "Не удалось загрузить план участка.",
   "siteContext.plan.partial": "{layer} · {count} · Частичное покрытие",
   "siteContext.plan.road": "Дороги",
+  "siteContext.plan.rail": "Железные дороги",
   "siteContext.plan.sources": "При загрузке плана участка прямоугольник вокруг участка, привязанный к сетке с шагом не менее 100 м, передаётся:",
   "siteContext.plan.summary": "План участка · север вверху · ширина {width} м",
   "siteContext.plan.tree": "Расположение деревьев",

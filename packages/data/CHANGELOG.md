@@ -1,5 +1,41 @@
 # @ifc-lite/data
 
+## 7.6.0
+
+### Minor Changes
+
+- [#15776](https://github.com/LTplus-AG/ifc-lite/pull/15776) [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98) Thanks [@louistrue](https://github.com/louistrue)! - Keep the last explicit PredefinedType when changing IFC classes or editing the attribute. Undo restores the earlier choice, and STEP, IFCX, IFC5, and published layers validate the choice against the target class and report values it cannot represent. A value set by position follows the attribute when the new class has it in another place, and a refused value no longer hides a valid one from the file. The viewer lists those values after an IFCX export. A PredefinedType edited or deleted as an IFCX property is in the changes-only IFC5 file too, and filters, metadata and the panels read the value that the saved file has after a class change.
+
+- [#15505](https://github.com/LTplus-AG/ifc-lite/pull/15505) [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692) Thanks [@louistrue](https://github.com/louistrue)! - Someone who joined a shared room as an editor can now add walls, slabs, columns and other elements with the modelling tools, in the schema and units of the shared file and at the right place on their storey. Until now every tool refused with "no IfcGeometricRepresentationContext found". For older rooms or missing shared records, the tools explain when the owner needs to share the file in a new room.
+  
+  The owner’s IFC export keeps explicit property units sent with a new element, including millimetres in a metre project. The viewer reports properties it cannot apply because of their unit.
+  
+  `@ifc-lite/data`: a model rebuilt from a shared room says in `sharedFile` which STEP schema its file has and which records of it are at hand. The new `recordSchemaOf(store)` returns the schema that a model's records are written in.
+  
+  `@ifc-lite/rules`: filters and rules read a new element in the schema of the shared file, so `InteriorOrExteriorSpace` of a space is found in an IFC2X3 model.
+  
+  `@ifc-lite/create`: a flat roof in an IFC2X3 model gets its `ShapeType`, which IFC2X3 requires. Until now the attribute was missing and the exported file was not valid.
+
+### Patch Changes
+
+- [#15783](https://github.com/LTplus-AG/ifc-lite/pull/15783) [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93) Thanks [@louistrue](https://github.com/louistrue)! - Skip sorting and rebuilding the relationship count map when sparse entity IDs first appear in ascending order. Repeated edges keep their original order within each row.
+
+- [#15783](https://github.com/LTplus-AG/ifc-lite/pull/15783) [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93) Thanks [@louistrue](https://github.com/louistrue)! - Reuse the entity name index across inheritance and subtype queries on the same IFC schema table.
+
+- [#15903](https://github.com/LTplus-AG/ifc-lite/pull/15903) [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31) Thanks [@louistrue](https://github.com/louistrue)! - Update package READMEs with setup instructions, usage examples and links to the relevant guides. Package APIs and runtime behavior are unchanged.
+
+- [#15863](https://github.com/LTplus-AG/ifc-lite/pull/15863) [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce) Thanks [@louistrue](https://github.com/louistrue)! - Harden `@ifc-lite/encoding` and `@ifc-lite/data` against malformed inputs, crashes, and algorithmic-complexity DoS vectors: guard `\S\` scalar bounds, memoize `\X0\` scanning in `decodeIfcString`, align `decodeStepStringLiteral` with Rust, clamp `splitStepTopLevel` depth, bound `parsePropertyValue` / `parseStepValue` / `serializeValue` nesting and cycles, close `stepRecordWidthRefusal` token-count bypasses, reject invalid `ifcGuidToUuid` first characters, eliminate ReDoS in EPSG `CODE_FORM`, validate columnar table counts and CSR bounds, guard plain-object prototype lookups, prevent `firstProjAxis` overflow/`NaN`, remove NUL-key collisions in property set grouping, and validate `decodeSchemaTable` shape tags.
+
+- [#15675](https://github.com/LTplus-AG/ifc-lite/pull/15675) [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f) Thanks [@louistrue](https://github.com/louistrue)! - A number property without a value now reads as `null` instead of 0, so a filter for 0 no longer finds it. In a restored table that stores a name more than once, lookups, filters and sums by that name now find all of its properties and quantities.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Keep exact IfcNumericMeasure digits alongside finite rounded values in Parquet and BOS, including after edits. Preserve bounded display text through property tables and cache reads. Bounded displays and numbers outside the finite double range leave ValueReal null.
+
+- [#15783](https://github.com/LTplus-AG/ifc-lite/pull/15783) [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93) Thanks [@louistrue](https://github.com/louistrue)! - Speed up filtered entity queries after bulk class changes by reusing each source class scan within the query.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Preserve exact integer digits through property storage and cache.
+- Updated dependencies [[`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/encoding@2.6.1
+
 ## 7.5.1
 
 ### Patch Changes

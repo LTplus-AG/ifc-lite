@@ -607,7 +607,7 @@ test('Montréal Outremont LoD2 buildings keep pitched roof geometry in EPSG:2950
   const [layer] = snapshot.layers;
   assert.equal(layer.complete, true);
   assert.deepEqual(layer.features.map(feature => feature.id), ['1352993']);
-  assert.ok(layer.features[0].mesh?.parts.some(part => part.name === 'roof'));
+  assert.ok(layer.features[0]?.mesh?.parts?.some(part => part.name === 'roof'));
   assert.equal(freed.callCount(), 1);
   await assertEncodes(snapshot);
 });

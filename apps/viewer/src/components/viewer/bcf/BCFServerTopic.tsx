@@ -17,7 +17,8 @@ import type { PublicationConnection } from '@/lib/bcf-publication/outbox-dispatc
 import { BCFOutboxEntry } from './BCFOutboxEntry';
 import { useBcfConnection } from './BCFPublicationPanel';
 
-function matches(source: PanelSource, config: BcfServerConfig | null): boolean {
+/** The signed-in account is the one the project was loaded with. */
+export function matches(source: PanelSource, config: BcfServerConfig | null): boolean {
   return !!config && config.serverUrl === source.target.serverUrl && config.userId === source.target.userId
     && config.clientId === source.clientId;
 }

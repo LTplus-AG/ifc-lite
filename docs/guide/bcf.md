@@ -455,6 +455,20 @@ In the IFClite viewer, BCF is integrated through the BCF panel:
 6. **Create Topics** - Select entities, position camera, and create new issues
 7. **Export BCF** - Save the project as a `.bcf` file for sharing. Activity records archive writing and browser publication, including failure details. Closing the panel leaves the native export running; this writer does not support Cancel.
 
+### Publish all changes to BIMcollab
+
+After **Load topics**, each topic in the list and in its details shows whether your changes are on BIMcollab. Every mark has its own icon, and its meaning appears when you point at it:
+
+| Mark | Meaning |
+|---|---|
+| Red, **Changes not published** | You created or edited the topic, or added a comment, and the server has not confirmed it. A refused, conflicting or unanswered write stays red. |
+| Green, **Changes published** | The server confirmed your changes since the last **Load topics**, and you have not edited the topic again. |
+| Gray, **No changes to publish** | You have not changed anything that can be published since the last **Load topics**. |
+
+A change that cannot be sent keeps the topic red. Viewpoints and deletions stay local and do not change the mark. A colleague's later edit on the server does not either: the mark describes your changes, not the current server version. A project opened from a file has no marks.
+
+**Publish all changes** sends every red topic, one after another, including topics hidden by the status filter. Each one goes through the checks described below. Afterwards the panel shows how many topics were published, refused, need a decision or were not sent. A refused topic or a conflict does not hold up the others. If the server gives no clear answer, the account changes or the browser cannot save the publication, the remaining topics are not sent. A topic you edit while publishing runs is left for the next time. You can open topics meanwhile. If you close the panel, the request under way finishes and no further topic is sent.
+
 ### Send a topic to BIMcollab
 
 1. Open **BCF Server**, sign in to your BIMcollab space, choose a project and select **Load topics**. Export any local work you want to keep before replacing it. A file import or restored autosave has no live destination, even if its project ID matches.

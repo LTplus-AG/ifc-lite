@@ -81,6 +81,13 @@ function localHistoryFor(source: PanelSource, guid: string): TopicLocalHistory {
   return history;
 }
 
+/** Local values of the last confirmed write in this pull session, by the rule `publishLocked` applies to `last`. Reads only. */
+export function confirmedLocalFields(source: PanelSource, guid: string, last: OutboxEntry | undefined): Record<string, unknown> | undefined {
+  const history = sessionLocalHistory.get(source)?.get(guid);
+  if (!last?.receipt) return history?.confirmed;
+  return history?.submitted?.entryId === last.id ? history.submitted.fields : history?.confirmed ?? ownedFields(last.payload);
+}
+
 function hasFieldValue(source: OwnedFieldMap | undefined, field: OwnedField): boolean {
   const value = source?.[field];
   return Array.isArray(value) ? value.length > 0 : value != null;

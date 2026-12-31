@@ -72,7 +72,7 @@ fn is(raw: &[u8], upper: &str) -> bool {
 
 impl ScanClass {
     /// Classify a scanned keyword (any case, as the file spelled it).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn classify(type_name: &str) -> Self {
         let raw = type_name.as_bytes();
         // Length first: all but a few records differ in length from every

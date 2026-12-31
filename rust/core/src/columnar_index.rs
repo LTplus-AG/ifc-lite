@@ -293,7 +293,7 @@ impl ColumnarEntityIndex {
     /// Look up the byte span of `id` in O(1) when ids are contiguous, or a
     /// range-tightened binary search otherwise. Returns `(start, end)` matching
     /// [`EntityIndex`](crate::EntityIndex), or `None` if absent.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn lookup(&self, id: u32) -> Option<(usize, usize)> {
         let n = self.ids.len();
         if n == 0 {

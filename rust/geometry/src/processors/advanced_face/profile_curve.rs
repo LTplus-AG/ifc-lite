@@ -4,17 +4,18 @@
 
 //! A B-spline segment of an area profile's curve (#14115). An edge the
 //! sampler cannot follow degrades to a chord between its vertices; a profile
-//! doing so would enclose another area. If the edge sampler hits its cap,
-//! follow smooth curves by bounding each chord against its Bézier pieces.
+//! doing so would enclose another area. Follow smooth curves by bounding each
+//! chord against its Bézier pieces, and keep degree-1 polylines on the edge
+//! sampler with cap refusal.
 
 use super::bspline_budget::{
     curve_visits, note_curve_capped, CURVE_TERMS_PER_VISIT, MAX_BSPLINE_DEGREE,
-    MAX_BSPLINE_EDGE_SEGMENTS,
 };
 use super::curve_breaks::chord_distance;
+use super::curve_refine::{closed_retry_tolerance, dist_sq, pole_at, prepare_poles, projected};
 use super::curves::{parse_bspline_curve, sample_whole, BSplineCurve};
 use crate::math::tol;
-use crate::{scale_segments, Error, Point3, Result, TessellationQuality};
+use crate::{Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 /// A whole `IfcBSplineCurveWithKnots` / `IfcRationalBSplineCurveWithKnots`
@@ -52,10 +53,7 @@ fn sample_bspline_profile_curve_inner(
         .flatten()
         .filter(|parsed| parsed.positive_multiplicities && has_consistent_knots(parsed))
         .ok_or_else(|| refused(curve.id))?;
-    // The edge sampler can miss smooth bends even just below its short-span
-    // probe limit (#14782). Bound those chords before accepting a coarse grid.
-    let cap = scale_segments(MAX_BSPLINE_EDGE_SEGMENTS, 1, MAX_BSPLINE_EDGE_SEGMENTS, quality);
-    if degree == 1 || points - degree <= cap {
+    if degree == 1 {
         let samples = sample_whole(&parsed, decoder, quality);
         if parsed.overflowed() {
             return Err(refused(curve.id));
@@ -64,11 +62,11 @@ fn sample_bspline_profile_curve_inner(
             return (samples.len() >= 2).then_some(samples).ok_or_else(|| refused(curve.id));
         }
         // A capped polygonal chain lost authored corners.
-        if degree == 1 {
-            note_curve_capped();
-            return Err(refused(curve.id));
-        }
+        note_curve_capped();
+        return Err(refused(curve.id));
     }
+    // Curves above degree 1 always bound chords against their Bézier hulls:
+    // fixed probes can vanish on a short span's interior (#14782).
     let mut path = Path {
         id: curve.id,
         tolerance: quality.chord_tolerance(decoder.length_unit_scale()),
@@ -77,7 +75,12 @@ fn sample_bspline_profile_curve_inner(
         poles: Vec::new(),
         points: Vec::new(),
     };
-    path.follow(&parsed)?;
+    path.follow(&parsed, 0.025 / quality.density_factor())?;
+    if let [a, b] = path.points.as_slice() {
+        if dist_sq(a, b) < tol::SAMPLE_COINCIDENT_SQ {
+            return Err(refused(curve.id));
+        }
+    }
     Ok(path.points)
 }
 
@@ -109,11 +112,13 @@ impl Path<'_> {
     /// Bound each chord by the convex hull of the Bézier pieces below it.
     /// Build each nonempty span once and split groups only where needed.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn follow(&mut self, curve: &BSplineCurve) -> Result<()> {
+    fn follow(&mut self, curve: &BSplineCurve, closed_rel: f64) -> Result<()> {
         let p = curve.degree;
         let mut count = 0usize;
         for span in p..curve.control_points.len() {
-            let (lo, hi) = (curve.knots[span], curve.knots[span + 1]);
+            let (Some(&lo), Some(&hi)) = (curve.knots.get(span), curve.knots.get(span + 1)) else {
+                continue;
+            };
             if lo < hi {
                 // Each of p + 1 blossom evaluations takes O(p²) steps.
                 (self.spend)((p as u64 + 1).pow(3).div_ceil(CURVE_TERMS_PER_VISIT) as u32)?;
@@ -121,10 +126,33 @@ impl Path<'_> {
                 count += 1;
             }
         }
-        let start = projected(&self.poles[..4]);
-        let end = projected(&self.poles[self.poles.len() - 4..]);
-        self.points.push(start);
-        self.add(0, count, start, end, MAX_HALVINGS_IN_A_ROW)
+        let Some((start, end, closed)) =
+            prepare_poles(&self.poles, &mut self.tolerance, closed_rel)
+        else {
+            return Err(refused(self.id));
+        };
+        let mut retries_left = 4u8;
+        loop {
+            self.points.clear();
+            self.points.push(start);
+            self.add(0, count, start, end, MAX_HALVINGS_IN_A_ROW)?;
+            if !closed {
+                return Ok(());
+            }
+            let Some(next_tol) = closed_retry_tolerance(
+                &self.points,
+                &self.poles,
+                &start,
+                self.tolerance,
+                closed_rel,
+                retries_left,
+            ) else {
+                return Ok(());
+            };
+            (self.spend)(count.div_ceil(64) as u32)?;
+            self.tolerance = next_tol;
+            retries_left -= 1;
+        }
     }
 
     /// Append `end`, the end of `count` consecutive pieces starting at `offset`
@@ -140,13 +168,14 @@ impl Path<'_> {
         in_a_row: u32,
     ) -> Result<()> {
         let piece_floats = self.stride * 4;
-        if off_chord_poles(&self.poles[offset..offset + count * piece_floats], &start, &end)
-            <= self.tolerance
-        {
+        let slice = self.poles.get(offset..offset + count * piece_floats).unwrap_or(&[]);
+        if off_chord_poles(slice, &start, &end) <= self.tolerance {
             // The end replaces an added point it coincides with, never the start.
             if self.points.len() > 1
-                && (end - self.points[self.points.len() - 1]).norm_squared()
-                    < tol::SAMPLE_COINCIDENT_SQ
+                && self
+                    .points
+                    .last()
+                    .is_some_and(|prev| dist_sq(&end, prev) < tol::SAMPLE_COINCIDENT_SQ)
             {
                 self.points.pop();
             }
@@ -162,7 +191,7 @@ impl Path<'_> {
             let base = self.poles.len();
             halves_into(&mut self.poles, offset, self.stride);
             let after = base + piece_floats;
-            let mid = projected(&self.poles[after..after + 4]);
+            let mid = pole_at(&self.poles, after);
             let result = self
                 .add(base, 1, start, mid, in_a_row)
                 .and_then(|()| self.add(after, 1, mid, end, in_a_row));
@@ -171,27 +200,24 @@ impl Path<'_> {
         }
         let half = count / 2;
         let mid_offset = offset + half * piece_floats;
-        let mid = projected(&self.poles[mid_offset..mid_offset + 4]);
+        let mid = pole_at(&self.poles, mid_offset);
         self.add(offset, half, start, mid, in_a_row)?;
         self.add(mid_offset, count - half, mid, end, in_a_row)
     }
-}
-
-fn projected(pole: &[f64]) -> Point3<f64> {
-    let weight = pole[3];
-    Point3::new(pole[0] / weight, pole[1] / weight, pole[2] / weight)
 }
 
 /// With positive weights the curve stays in the convex hull of its poles.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn off_chord_poles(poles: &[f64], start: &Point3<f64>, end: &Point3<f64>) -> f64 {
     let mut bound = 0.0_f64;
-    for pole in poles.chunks_exact(4) {
+    for pole in poles.as_chunks::<4>().0 {
         let distance = chord_distance(&projected(pole), start, end);
         if !distance.is_finite() {
             return f64::INFINITY;
         }
-        bound = bound.max(distance);
+        if distance > bound {
+            bound = distance;
+        }
     }
     bound
 }
@@ -204,16 +230,24 @@ fn halves_into(poles: &mut Vec<f64>, offset: usize, stride: usize) {
     poles.reserve(piece_floats * 2);
     poles.resize(base + piece_floats, 0.0);
     poles.extend_from_within(offset..offset + piece_floats);
-    let after = base + piece_floats;
-    for step in 0..stride {
-        let left = stride - 1 - step;
-        let dst = base + step * 4;
-        poles.copy_within(after..after + 4, dst);
-        for i in 0..left {
-            let cur = after + i * 4;
-            let next = cur + 4;
-            for a in 0..4 {
-                poles[cur + a] = (poles[cur + a] + poles[next + a]) * 0.5;
+    if let Some((left_half, right_half)) =
+        poles.get_mut(base..).and_then(|t| t.split_at_mut_checked(piece_floats))
+    {
+        let dst4 = left_half.as_chunks_mut::<4>().0;
+        let work4 = right_half.as_chunks_mut::<4>().0;
+        for (step, dst) in dst4.iter_mut().enumerate() {
+            if let Some(&first) = work4.first() {
+                *dst = first;
+            }
+            let end = work4.len().saturating_sub(step);
+            if let Some(active) = work4.get_mut(..end) {
+                for i in 0..active.len().saturating_sub(1) {
+                    if let Some([cur, next]) = active.get_mut(i..=i + 1) {
+                        for (c, &n) in cur.iter_mut().zip(next.iter()) {
+                            *c = (*c + n) * 0.5;
+                        }
+                    }
+                }
             }
         }
     }
@@ -230,8 +264,10 @@ fn push_piece(curve: &BSplineCurve, span: usize, from: f64, to: f64, out: &mut V
     let p = curve.degree;
     let scale = curve.weights.as_ref().map_or(1.0, |weights| {
         let mut most = 0.0_f64;
-        for &weight in &weights[span - p..=span] {
-            most = most.max(weight);
+        for &weight in weights.get(span - p..=span).unwrap_or(&[]) {
+            if weight > most {
+                most = weight;
+            }
         }
         power_of_two_under(most)
     });
@@ -262,26 +298,35 @@ fn blossom(
 ) -> [f64; 4] {
     let (p, knots) = (curve.degree, &curve.knots);
     let mut buf = [[0.0_f64; 4]; MAX_BSPLINE_DEGREE + 1];
-    let points = &mut buf[..=p];
-    let cps = &curve.control_points[span - p..=span];
-    let weights = curve.weights.as_deref().map(|ws| &ws[span - p..=span]);
-    for (i, slot) in points.iter_mut().enumerate() {
-        let weight = weights.map_or(1.0, |ws| ws[i] * scale);
-        let cp = cps[i];
+    let (Some(points), Some(cps)) = (
+        buf.get_mut(..=p),
+        span.checked_sub(p).and_then(|lo| curve.control_points.get(lo..=span)),
+    ) else {
+        return [f64::NAN; 4];
+    };
+    let weights = curve.weights.as_deref().and_then(|ws| ws.get(span - p..=span));
+    for (i, (slot, cp)) in points.iter_mut().zip(cps).enumerate() {
+        let weight = weights.and_then(|ws| ws.get(i)).map_or(1.0, |&w| w * scale);
         *slot = [cp.x * weight, cp.y * weight, cp.z * weight, weight];
     }
     for level in 1..=p {
         let target = if level <= ends { to } else { from };
         for j in (level..=p).rev() {
-            let (lo, hi) = (knots[span - p + j], knots[span + 1 + j - level]);
+            let (Some(&lo), Some(&hi)) =
+                (knots.get(span - p + j), knots.get(span + 1 + j - level))
+            else {
+                continue;
+            };
             let share = (target - lo) / (hi - lo);
             let inv = 1.0 - share;
-            for a in 0..4 {
-                points[j][a] = points[j - 1][a] * inv + points[j][a] * share;
+            if let Some([prev, cur]) = points.get_mut(j - 1..=j) {
+                for (c, &pr) in cur.iter_mut().zip(prev.iter()) {
+                    *c = pr * inv + *c * share;
+                }
             }
         }
     }
-    points[p]
+    points.last().copied().unwrap_or([f64::NAN; 4])
 }
 
 /// Whether the knots describe one connected curve over the control points,
@@ -292,9 +337,14 @@ fn blossom(
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn has_consistent_knots(curve: &BSplineCurve) -> bool {
     let (p, n, knots) = (curve.degree, curve.control_points.len(), &curve.knots);
-    p >= 1
-        && knots.len() == n + p + 1
-        && knots.windows(2).all(|pair| pair[0] <= pair[1])
-        && (1..n).all(|i| knots[i] < knots[i + p])
-        && knots[p] < knots[n]
+    if p < 1 || knots.len() != n + p + 1 {
+        return false;
+    }
+    let non_decreasing =
+        knots.iter().zip(knots.get(1..).unwrap_or(&[])).all(|(&a, &b)| a <= b);
+    let interior_ok = knots
+        .get(1..n)
+        .zip(knots.get(1 + p..n + p))
+        .is_some_and(|(lo, hi)| lo.iter().zip(hi).all(|(&a, &b)| a < b));
+    non_decreasing && interior_ok && knots.get(p).zip(knots.get(n)).is_some_and(|(&a, &b)| a < b)
 }

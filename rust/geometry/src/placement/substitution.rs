@@ -2,9 +2,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Whether a frame uses a direction the file does not give (#14799). A supplied
-//! direction that is too short, or parallel to another one, is replaced rather
-//! than refused, and the frame alone does not tell. An absent one is no
+//! Whether a read substituted a fallback for a missing or unusable required
+//! IFC value (#14799, #15367). A supplied direction that is too short or
+//! parallel to another one, an unreadable operator scale, or a missing
+//! required profile/curve value is replaced rather than refused, and the
+//! resulting mesh alone does not tell. An absent optional value is no
 //! replacement: IFC says what it stands for.
 
 use super::{unoverflowed, Axis2Placement, X, Z};
@@ -19,14 +21,14 @@ thread_local! {
     static SUBSTITUTED: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Count a supplied direction, or an operator's scale, that another one replaces.
-pub(crate) fn note_axis_substitution() {
+/// Count a missing or unusable required value that a fallback replaces.
+pub(crate) fn note_substitution() {
     // Only compared, never read as a number: wrapping is fine.
     SUBSTITUTED.set(SUBSTITUTED.get().wrapping_add(1));
 }
 
-/// How many frames with a replaced direction this thread has built.
-pub(crate) fn substituted_axes() -> usize {
+/// How many substituted required values this thread has read.
+pub(crate) fn substitutions() -> usize {
     SUBSTITUTED.get()
 }
 
@@ -39,7 +41,7 @@ impl Axis2Placement {
             _ => true,
         };
         if replaced {
-            note_axis_substitution();
+            note_substitution();
         }
     }
 }

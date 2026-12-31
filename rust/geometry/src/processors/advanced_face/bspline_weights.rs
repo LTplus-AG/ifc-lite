@@ -49,14 +49,6 @@ impl ExpTracker {
         self.count = self.count.saturating_add(1);
     }
 
-    /// Track `a * b * c` over finite non-zero factors without multiplying them.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn update3(&mut self, a: f64, b: f64, c: f64) {
-        if a != 0.0 && b != 0.0 && c != 0.0 && a.is_finite() && b.is_finite() && c.is_finite() {
-            self.push(f64_exp(a) + f64_exp(b) + f64_exp(c));
-        }
-    }
-
     /// Track `a * b * c * d * 2^extra`, including any scale factored out of a delta.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn update4(&mut self, a: f64, b: f64, c: f64, d: f64, extra: i32) {
@@ -109,25 +101,6 @@ pub(super) fn scale_pow2(mut x: f64, mut exp: i32) -> f64 {
     x
 }
 
-/// Evaluate `(a * b * c) * 2^(-shift)` without intermediate overflow or
-/// underflow.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn scaled_product3(a: f64, b: f64, c: f64, shift: i32) -> f64 {
-    if !a.is_finite() || !b.is_finite() || !c.is_finite() {
-        return a * b * c;
-    }
-    if a == 0.0 || b == 0.0 || c == 0.0 {
-        return 0.0;
-    }
-    let ea = f64_exp(a);
-    let eb = f64_exp(b);
-    let ec = f64_exp(c);
-    let ma = scale_pow2(a, -ea);
-    let mb = scale_pow2(b, -eb);
-    let mc = scale_pow2(c, -ec);
-    scale_pow2((ma * mb) * mc, ea + eb + ec - shift)
-}
-
 /// Evaluate `(a * b * c * d) * 2^(-shift)` without intermediate overflow or
 /// underflow.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -169,9 +142,9 @@ struct WeightedTrackers {
 impl WeightedTrackers {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn push(&mut self, u: f64, v: f64, w: f64, cp: &Point3<f64>) {
-        self.denominator.update3(u, v, w);
-        for (k, exp) in self.numerators.iter_mut().enumerate() {
-            exp.update4(u, v, w, cp[k], 0);
+        self.denominator.update4(u, v, w, 1.0, 0);
+        for (exp, coord) in self.numerators.iter_mut().zip([cp.x, cp.y, cp.z]) {
+            exp.update4(u, v, w, coord, 0);
         }
     }
 
@@ -199,12 +172,12 @@ struct WeightedAccum {
 impl WeightedAccum {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn push(&mut self, u: f64, v: f64, w: f64, cp: &Point3<f64>) {
-        let term = scaled_product3(u, v, w, self.w_shift);
+        let term = scaled_product4(u, v, w, 1.0, self.w_shift);
         self.w_sum += term;
         self.w_size += term.abs();
         // Even if term rounded to zero, the full product may be representable.
-        for (k, sum) in self.sums.iter_mut().enumerate() {
-            *sum += scaled_product4(u, v, w, cp[k], self.shifts[k]);
+        for ((sum, &shift), coord) in self.sums.iter_mut().zip(&self.shifts).zip([cp.x, cp.y, cp.z]) {
+            *sum += scaled_product4(u, v, w, coord, shift);
         }
     }
 
@@ -212,15 +185,26 @@ impl WeightedAccum {
     fn finish(self) -> (Point3<f64>, f64, i32) {
         let divide = is_denominator(self.w_sum, self.w_size);
         let mut coords = [0.0; 3];
-        for (k, out) in coords.iter_mut().enumerate() {
+        for ((out, sum), shift) in coords.iter_mut().zip(self.sums).zip(self.shifts) {
             *out = if divide {
-                scale_pow2(self.sums[k] / self.w_sum, self.shifts[k] - self.w_shift)
+                scale_pow2(sum / self.w_sum, shift - self.w_shift)
             } else {
-                scale_pow2(self.sums[k], self.shifts[k])
+                scale_pow2(sum, shift)
             };
         }
         let point = Point3::new(coords[0], coords[1], coords[2]);
         (point, if divide { self.w_sum } else { 0.0 }, self.w_shift)
+    }
+}
+
+/// Lower each caller's iterator type once across both `weighted_point` passes.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn visit_terms<'a>(
+    terms: impl Iterator<Item = (f64, f64, f64, &'a Point3<f64>)>,
+    visit: &mut dyn FnMut(f64, f64, f64, &'a Point3<f64>),
+) {
+    for (u, v, w, cp) in terms {
+        visit(u, v, w, cp);
     }
 }
 
@@ -234,12 +218,8 @@ pub(super) fn weighted_point<'a>(
         denominator: ExpTracker::default(),
         numerators: [ExpTracker::default(); 3],
     };
-    for (u, v, w, cp) in terms.clone() {
-        trackers.push(u, v, w, cp);
-    }
+    visit_terms(terms.clone(), &mut |u, v, w, cp| trackers.push(u, v, w, cp));
     let mut accum = trackers.into_accum();
-    for (u, v, w, cp) in terms {
-        accum.push(u, v, w, cp);
-    }
+    visit_terms(terms, &mut |u, v, w, cp| accum.push(u, v, w, cp));
     accum.finish()
 }

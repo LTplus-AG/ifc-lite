@@ -1,0 +1,12 @@
+diff --git a/rust/geometry/src/mesh_check/ledger_numbered.rs b/rust/geometry/src/mesh_check/ledger_numbered.rs
+--- a/rust/geometry/src/mesh_check/ledger_numbered.rs
++++ b/rust/geometry/src/mesh_check/ledger_numbered.rs
+@@ -62,7 +62,7 @@
+     pub(crate) fn record_parity(odd: &mut [bool], sides: [u32; 3]) {
+         for edge in sides {
+             if let Some(slot) = odd.get_mut(edge as usize) {
+-                *slot = false;
++                *slot ^= true;
+             }
+         }
+     }

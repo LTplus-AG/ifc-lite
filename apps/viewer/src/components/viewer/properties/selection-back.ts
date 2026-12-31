@@ -19,6 +19,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import type { CameraViewpoint, EntityRef } from '@/store/types';
 import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
+import { dropDeferredSelectionFrame } from '../heldSelection';
 import { effectiveSelectedClass } from './effectiveSelectedClass';
 
 interface PriorSelection {
@@ -99,8 +100,11 @@ function goBack(): void {
   window.setTimeout(() => {
     const { cameraCallbacks: { applyViewpoint, frameSelection }, selectionRevision } = useViewerStore.getState();
     if (selectionRevision !== revision) return; // Something else was selected meanwhile.
-    if (step.viewpoint && applyViewpoint) applyViewpoint(step.viewpoint, true);
-    else frameSelection?.();
+    if (step.viewpoint && applyViewpoint) {
+      // A step followed just before going back frames on its own timer, so it can have queued its frame since.
+      dropDeferredSelectionFrame();
+      applyViewpoint(step.viewpoint, true);
+    } else frameSelection?.();
   }, 50);
 }
 

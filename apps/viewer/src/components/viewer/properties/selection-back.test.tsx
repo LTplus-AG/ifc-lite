@@ -8,6 +8,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
+import { deferSelectionFrameWhileHeld } from '@/components/viewer/heldSelection';
 import { PropertiesPanel } from '@/components/viewer/PropertiesPanel';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from '@/store';
@@ -199,6 +200,38 @@ test('a selection made right after going back keeps its own view', async () => {
   assert.equal(title(), 'Wall B');
   assert.equal(restored, 0);
 });
+
+// The first Back comes after the step's frame was queued, the second before its 50 ms timer has run.
+for (const [when, wait] of [['after', 80], ['before', 0]] as const) {
+  test(`#16015 going back ${when} the followed element's frame is queued keeps the restored view when the geometry arrives`, async () => {
+    const pause = (ms: number) => act(() => new Promise<void>((done) => { setTimeout(done, ms); }));
+    await pause(80); // Let a camera move left over from the previous test run out first.
+    const hold = (held: boolean) => act(() => state().updateModel('north', { geometryRestorePending: held }));
+    const moves: string[] = [];
+    useViewerStore.setState({ cameraCallbacks: {
+      getViewpoint: () => ({
+        position: { x: 1, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, fov: 45, projectionMode: 'perspective',
+      }),
+      applyViewpoint: () => { moves.push('restore'); },
+      frameSelection: (duration) => { if (!deferSelectionFrameWhileHeld(duration)) moves.push('frame'); },
+    } });
+    await select(north(WALL_A));
+    if (!row(`#${STOREY}`)) await press(row('Relationships'));
+    hold(true);
+    const target = row(`#${STOREY}`);
+    assert.ok(target);
+    click(target);
+    if (wait > 0) await pause(wait);
+    const back = arrow();
+    assert.ok(back);
+    click(back);
+    await pause(80);
+    assert.equal(title(), 'Wall A');
+    assert.deepEqual(moves, ['restore']);
+    hold(false);
+    assert.deepEqual(moves, ['restore'], 'the end of the hold must not move the camera again');
+  });
+}
 
 test('a deleted element is skipped', async () => {
   await select(north(WALL_A));

@@ -13,7 +13,6 @@ import { canonicalStringify, type IfcxFile } from '@ifc-lite/ifcx';
 import type { Document } from 'ifcx-param';
 import { all, checkPackage, describe, failedChecks, loadDefinition, readChecks, runCases, type Check } from '../param/evaluate.js';
 import type { Evaluator } from '../param/evaluator.js';
-import { checkDisplayUnits } from '../param/expression-types.js';
 import { plain, shown, type Finding } from '../param/finding.js';
 import { InputError, isObject, own } from '../param/json-input.js';
 import { checkSupported, readBatchDefinition, type BatchDefinition } from './definition.js';
@@ -88,6 +87,9 @@ function evaluate(document: Document, definition: BatchDefinition, pin: { packag
   if (meshed.status === 'load-error') throw new InputError(`the kernel of this ifc-lite cannot read the definition: ${plain(meshed.message)}`);
   if (meshed.status !== 'ok') return { problems: [{ code: meshed.status === 'pending' ? 'pending' : meshed.code ?? 'geometry', path: meshed.path, message: plain(meshed.message) }] };
   if (meshed.sourceHash !== result.sourceHash) throw new InputError(`row ${row}: the evaluator and the kernel read different values. ${VERSIONS}`);
+  if (meshed.bakeProfileDigest !== definition.bakeProfileDigest) {
+    throw new InputError(`row ${row}: the kernel used a different bake profile. ${VERSIONS}`);
+  }
   if (!meshed.children.some((child) => !child.invisible && child.mesh.indices.length > 0)) return { problems: [{ code: 'geometry', message: 'the row has no visible body' }] };
   return {
     row: { row, type: node.attributes, properties: result.properties ?? {}, ports: result.ports, sourceHash: result.sourceHash, children: meshed.children, materials: [...materials.values()] },
@@ -162,7 +164,6 @@ export function runBatch(request: BatchRequest, evaluator: Evaluator, bake: Bake
       throw new InputError(`${names.package} is refused, and nothing was written: ${faults.size} rows have a fault. Row ${row}: ${first.message}`);
     }
 
-    checkDisplayUnits({ column: columns }, document.canonical, [text], evaluator, names.package);
     const measured = propertyTypes(document.canonical, [text], evaluator);
     const scene = createScene(definition, { id: pack.id, text, digest: digest.digest, properties, propertyTypes: measured.types }, `ifcx-param@${evaluator.version}`);
     const parts: BatchReport['parts'] = [];

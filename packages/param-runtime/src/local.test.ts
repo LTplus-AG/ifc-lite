@@ -21,7 +21,7 @@ const DEFINITION = JSON.stringify({ checks: { narrow: { message: { en: 'Too narr
 function fake(flexed: Flexed = FINE) {
   const log: string[] = [];
   const evaluator: ValuesEvaluator = {
-    version: () => '0.5.0',
+    version: () => '0.6.0',
     load(doc, documents, { meshes }) {
       const text = typeof doc === 'string' ? doc : JSON.stringify(doc);
       if (text.includes('broken')) return { ok: false, diagnostics: [{ message: 'no class', diagnostic: { code: 'missing' } }], unsupported: [] };
@@ -36,7 +36,7 @@ const ask = (definition: string, file = FILE) => ({ definition, file, values: {}
 test('ifcx-param#95 keeps a definition loaded until another one or another file is asked for', async () => {
   const { evaluator, log } = fake();
   const values = createLocalValues(evaluator);
-  assert.equal(values.id, 'ifcx-param@0.5.0');
+  assert.equal(values.id, 'ifcx-param@0.6.0');
   assert.deepEqual(await values.values(ask('a')), { status: 'ok', sourceHash: 'hash', properties: { Width: 2 }, derived: { half: 1 } });
   await values.values(ask('a'));
   assert.deepEqual(log, ['load 1 1']);
@@ -115,7 +115,7 @@ test('ifcx-param#95 exceptional reads free the document without leaving a reusab
   const freed: number[] = [];
   let opened = 0;
   const values = createLocalValues({
-    version: () => '0.5.0',
+    version: () => '0.6.0',
     load() {
       const id = ++opened;
       return { ok: true, document: {
@@ -174,7 +174,7 @@ test('ifcx-param#95 a kernel trap closes its file and a failed destructor cannot
 
 test('ifcx-param#95 refuses a version mismatch before loading any document', () => {
   const { evaluator, log } = fake();
-  assert.throws(() => createLocalValues({ ...evaluator, version: () => '0.4.0' }), /Expected ifcx-param 0\.5\.0/);
+  assert.throws(() => createLocalValues({ ...evaluator, version: () => '0.5.0' }), /Expected ifcx-param 0\.6\.0/);
   assert.deepEqual(log, []);
 });
 

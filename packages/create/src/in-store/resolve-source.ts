@@ -15,7 +15,7 @@
 
 import { EntityExtractor, effectiveStoreyId, propertyDefinitionsInModel, relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import { type IfcAttributeValue, type NewEntity, type StoreEditor } from '@ifc-lite/mutations';
-import { IfcTypeEnumFromString, isSpatialStructureType, resolvedTypeName } from '@ifc-lite/data';
+import { IfcTypeEnumFromString, isSpatialStructureType, isStoreyLikeSpatialTypeName, recordSchemaOf, resolvedTypeName } from '@ifc-lite/data';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
 import { deletedDefinitions } from './deleted-definitions.js';
@@ -73,7 +73,15 @@ export function duplicateSourceStoreyId(store: IfcDataStore, sourceExpressId: nu
   // produce, including edited/deleted containment and aggregate ancestors.
   const view = editor?.getMutationView();
   const spatialContext = view?.hasPendingChanges() ? sourceSpatialContext(store, view, sourceExpressId, scope?.placing) : null;
-  const storeyId = effectiveStoreyId(store, sourceExpressId, spatialContext) ?? null;
+  let storeyId = effectiveStoreyId(store, sourceExpressId, spatialContext) ?? null;
+  // A room can know the storey without having its complete project chain. Consult
+  // that original assignment only while the source and its route are still live.
+  if (storeyId === null && store.sharedFile && spatialContext && !spatialContext.removedParent && !spatialContext.isDeleted(sourceExpressId)) {
+    const original = effectiveStoreyId(store, sourceExpressId);
+    if (original !== undefined && !spatialContext.isDeleted(original) && isStoreyLikeSpatialTypeName(spatialContext.typeName(original))) {
+      storeyId = original;
+    }
+  }
   scope?.storeys.set(sourceExpressId, storeyId);
   return storeyId;
 }
@@ -195,6 +203,7 @@ export function resolveDuplicateSource(
     );
   }
 
+  const schema = recordSchemaOf(store);
   return {
     type,
     attributes: attrs,
@@ -209,7 +218,7 @@ export function resolveDuplicateSource(
     storeyId,
     lengthUnitScale,
     associations,
-    ...(store.schemaVersion ? { schema: store.schemaVersion } : {}),
+    ...(schema ? { schema } : {}),
   };
 }
 
@@ -255,8 +264,14 @@ function collectSourceAssociations(
     } else {
       // @raw-entity-enumeration-ok point lookup of an unedited RelatedObjects slot
       const ref = store.entityIndex.byId.get(relId) ?? store.deferredEntityIndex?.get(relId);
-      if (!ref) continue;
-      relatedIds = extractor.referencesInList(ref, 4).filter(id => id > 0);
+      if (ref) {
+        relatedIds = extractor.referencesInList(ref, 4).filter(id => id > 0);
+      } else if (store.sharedFile?.records.has(relId)) {
+        // A relationship of a room model has no source bytes; duplicateInStore checks it against the editor's room records (#14903).
+        relatedIds = refList(members);
+      } else {
+        continue;
+      }
     }
     if (!relatedIds.includes(sourceId)) continue;
 

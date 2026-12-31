@@ -50,12 +50,26 @@ impl Grid {
 }
 
 #[cold] #[inline(never)]
-pub(super) fn grids_strictly_paired(mesh: &Mesh, scale: f32, grids: &[Grid]) -> bool {
-    for &grid in grids {
-        let ledger = grid.ledger(mesh, scale);
-        if ledger.is_empty() || !ledger.strictly_paired() { return false; }
+pub(super) fn grid_strictly_paired(mesh: &Mesh, scale: f32, grid: Grid) -> bool {
+    let ledger = grid.ledger(mesh, scale);
+    !ledger.is_empty() && ledger.strictly_paired()
+}
+
+const PROBES: u8 = 11;
+
+/// Probe `i` for a mesh whose scaled bounds add up to `sum`: both census
+/// grids, the snapped centre, then the eight ends of the centre's half step.
+#[cold] #[inline(never)]
+fn probe(i: u8, sum: [f64; 3]) -> Grid {
+    let mut grid = if i == 1 { MILLIMETRE } else { FINE };
+    if i >= 2 {
+        grid.origin = std::array::from_fn(|k| match i {
+            2 => ((sum[k] * 0.5) / SNAP_GRID).round() * SNAP_GRID,
+            _ if ((i - 3) >> k) & 1 == 0 => (sum[k] - SNAP_GRID) * 0.5,
+            _ => (sum[k] + SNAP_GRID) * 0.5,
+        });
     }
-    true
+    grid
 }
 
 /// Probe the millimetre census weld and axis-aligned local placements.
@@ -69,24 +83,9 @@ pub(super) fn refine(mesh: &Mesh, scale: f64) -> Option<Mesh> {
     let (lo, hi) = mesh.bounds();
     let s = scale as f32;
     let sum = [f64::from(lo[0] * s) + f64::from(hi[0] * s), f64::from(lo[1] * s) + f64::from(hi[1] * s), f64::from(lo[2] * s) + f64::from(hi[2] * s)];
-    let mut grids = [FINE; 11];
-    grids[1] = MILLIMETRE;
-    grids[2] = Grid {
-        origin: [
-            ((sum[0] * 0.5) / SNAP_GRID).round() * SNAP_GRID,
-            ((sum[1] * 0.5) / SNAP_GRID).round() * SNAP_GRID,
-            ((sum[2] * 0.5) / SNAP_GRID).round() * SNAP_GRID,
-        ],
-        ..FINE
-    };
-    for mask in 0..8u8 {
-        let d0 = if mask & 1 == 0 { -SNAP_GRID } else { SNAP_GRID };
-        let d1 = if mask & 2 == 0 { -SNAP_GRID } else { SNAP_GRID };
-        let d2 = if mask & 4 == 0 { -SNAP_GRID } else { SNAP_GRID };
-        grids[3 + mask as usize] = Grid { origin: [(sum[0] + d0) * 0.5, (sum[1] + d1) * 0.5, (sum[2] + d2) * 0.5], ..FINE };
-    }
     let mut candidate: Option<Mesh> = None;
-    for &grid in &grids {
+    for i in 0..PROBES {
+        let grid = probe(i, sum);
         let current = candidate.as_ref().unwrap_or(mesh);
         let mut edges = grid.ledger(current, s);
         if edges.strictly_paired() || !edges.directed_closed() { continue; }
@@ -102,7 +101,7 @@ pub(super) fn refine(mesh: &Mesh, scale: f64) -> Option<Mesh> {
     }
     let next = candidate?;
     // A later flip must not trade one diagonal collision for another.
-    grids_strictly_paired(&next, s, &grids).then_some(next)
+    (0..PROBES).all(|i| grid_strictly_paired(&next, s, probe(i, sum))).then_some(next)
 }
 
 // Only split a two-sided edge whose endpoints and both apexes have
@@ -122,8 +121,7 @@ pub(super) fn split_pair_at(
     let points = mesh.positions.as_chunks::<3>().0;
     let normals = mesh.normals.as_chunks::<3>().0;
     let p = |i: u32| points[i as usize];
-    let physical = |q: [f32; 3]| scale_point(q, scale);
-    let key = |q: [f32; 3]| grid.point(physical(q));
+    let key = |q: [f32; 3]| grid.point(scale_point(q, scale));
     let faces = mesh.indices.as_chunks::<3>().0;
     for (i, &face) in faces.iter().enumerate() {
         let mut first = face;
@@ -152,10 +150,8 @@ pub(super) fn split_pair_at(
             if points.iter().any(|&q| key(q) == kmid) || !inside_pair([x, y, to_f64(pc), to_f64(pd)], to_f64(mid)) {
                 continue;
             }
-            let (pm, ppa, ppb, ppc) = (physical(mid), physical(pa), physical(pb), physical(pc));
-            let (ppu, ppv, ppd) = (physical(p(u)), physical(p(v)), physical(pd));
-            if !clears_grid([ppa, pm, ppc]) || !clears_grid([pm, ppb, ppc])
-                || !clears_grid([ppu, pm, ppd]) || !clears_grid([pm, ppv, ppd])
+            if !clears_grid(&pa, &mid, &pc, scale) || !clears_grid(&mid, &pb, &pc, scale)
+                || !clears_grid(&p(u), &mid, &pd, scale) || !clears_grid(&mid, &p(v), &pd, scale)
             { continue; }
             let m = mesh.vertex_count() as u32;
             let n = m + 1;

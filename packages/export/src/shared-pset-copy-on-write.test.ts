@@ -567,3 +567,73 @@ it('preserves an already unreferenced property in a full edited export (#14891)'
   }, source);
   expect(records(text).get(45)?.args).toBe("'Unattached',$,IFCLABEL('existing'),$");
 });
+
+it.each([false, true])('keeps a nested complex property chain when omitted owners are unedited (%s) (#14891)', async reachable => {
+  let source = SHARED_PSET_IFC
+    .replace("'B1',$,IFCLABEL('b1')", "'Reference',$,IFCLABEL('old')")
+    .replace("'Nested',$,'Usage',(#36)", "'Nested',$,'Usage',(#30)");
+  if (reachable) {
+    source = source.replace('ENDSEC;\nEND-ISO', `
+#42=IFCCOMPLEXPROPERTY('Outer',$,'Usage',(#37));
+#43=IFCPROPERTYSET('1yqM3I0Wn6ah7BCQg6Cf_U',$,'Kept',$,(#42));
+#44=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1M2',$,$,$,(#21),#43);
+ENDSEC;
+END-ISO`);
+  }
+  const { text, store } = await exportEdited(view => {
+    view.setProperty(WALL_B, 'Custom_B', 'Reference', 'only-b', PropertyValueType.Label);
+    view.deleteProperty(WALL_B, 'Custom_B', 'Layers');
+    view.deleteProperty(WALL_B, 'Custom_B', 'Nested');
+  }, source, new Set([WALL_A, WALL_C]));
+  expect(customBValues(store, WALL_B)).toMatchObject({ Reference: 'only-b' });
+  expect(customBValues(store, WALL_B)).not.toHaveProperty('Nested');
+  const recs = records(text);
+  if (reachable) expect(recs.get(42)?.args).toContain('(#37)');
+  expect([37, 30].filter(id => recs.has(id))).toEqual(reachable ? [37, 30] : []);
+});
+
+it('keeps a source member referenced by a reused complex property in the same set (#14891)', async () => {
+  const source = SHARED_PSET_IFC
+    .replace("'B1',$,IFCLABEL('b1')", "'Reference',$,IFCLABEL('old')")
+    .replace("'Nested',$,'Usage',(#36)", "'Nested',$,'Usage',(#30)");
+  const { text, store } = await exportEdited(view => {
+    view.setProperty(WALL_B, 'Custom_B', 'Reference', 'only-b', PropertyValueType.Label);
+  }, source, new Set([WALL_A, WALL_C]));
+  expect(customBValues(store, WALL_B)).toMatchObject({ Reference: 'only-b' });
+  const recs = records(text);
+  expect(recs.get(37)?.args).toContain('(#30)');
+  expect(recs.get(30)?.args).toContain("IFCLABEL('old')");
+});
+
+it.each([false, true])('keeps a nested physical complex quantity chain only when a kept quantity set reaches it (%s) (#14891)', async reachable => {
+  const qset = 'Qto_WallBaseQuantities';
+  let extra = `
+#50=IFCQUANTITYLENGTH('Length',$,$,5.,$);
+#51=IFCQUANTITYLENGTH('Width',$,$,4.,$);
+#52=IFCQUANTITYLENGTH('Height',$,$,3.,$);
+#57=IFCPHYSICALCOMPLEXQUANTITY('InnerQty',$,(#50),'Part',$,$);
+#55=IFCELEMENTQUANTITY('1yqM3I0Wn6ah7BCQg6Cf_U',$,'${qset}',$,$,(#50,#51,#52,#57));
+#56=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1M2',$,$,$,(#20,#21,#22),#55);`;
+  if (reachable) {
+    extra += `
+#58=IFCPHYSICALCOMPLEXQUANTITY('OuterQty',$,(#57),'Part',$,$);
+#59=IFCELEMENTQUANTITY('1yqM3I0Wn6ah7BCQg6Cf_V',$,'Qto_Kept',$,$,(#58));
+#60=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1M3',$,$,$,(#21),#59);`;
+  }
+  const source = SHARED_PSET_IFC.replace('ENDSEC;\nEND-ISO', `${extra}\nENDSEC;\nEND-ISO`);
+  const data = await parse(source);
+  const view = liveView(data);
+  view.setQuantityExtractor(id => extractQuantitiesOnDemand(data, id));
+  view.deleteQuantitySet(WALL_B, qset);
+  const result = new StepExporter(data, view).export({
+    schema: 'IFC4',
+    applyMutations: true,
+    visibleOnly: true,
+    hiddenEntityIds: new Set([WALL_A, WALL_C]),
+  });
+  const text = new TextDecoder().decode(result.content);
+  const recs = records(text);
+  expect([51, 52, 55, 56].filter(id => recs.has(id)), 'orphaned source quantity records').toEqual([]);
+  if (reachable) expect(recs.get(58)?.args).toContain('(#57)');
+  expect([57, 50].filter(id => recs.has(id))).toEqual(reachable ? [57, 50] : []);
+});

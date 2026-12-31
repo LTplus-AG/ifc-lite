@@ -7,13 +7,11 @@
 use super::{execute, ClippingProcessor, Mesh, NumericalOutcome, TessellationQuality, VoidContext};
 use crate::exact_topology::strict_closed_mesh;
 use crate::kernel::mesh_bridge::SNAP_GRID;
-use crate::math::v3;
 use crate::mesh_check::{
-    bits_zero_folded, is_watertight, signed_volume, strictly_paired_at, surface_area, Degenerate,
-    EdgeLedger, VertexKey,
+    is_watertight, signed_volume, strictly_paired_at, surface_area, Degenerate, EdgeLedger,
+    VertexKey,
 };
 use crate::router::voids::{hygiene::clean_void_output, CutterKind};
-use rustc_hash::FxHashMap;
 
 #[inline(never)]
 pub(crate) fn cut(
@@ -97,11 +95,9 @@ fn balanced_overlap(mesh: &Mesh) -> bool {
 #[inline(never)]
 fn reframe(mut mesh: Mesh, origin: [f64; 3]) -> Option<Mesh> {
     let old = mesh.positions.clone();
-    let mut prior = FxHashMap::default();
     for point in mesh.positions.as_chunks_mut::<3>().0 {
-        let source = *point;
         for (k, coordinate) in point.iter_mut().enumerate() {
-            let x = f64::from(source[k]) + (mesh.origin[k] - origin[k]);
+            let x = f64::from(*coordinate) + (mesh.origin[k] - origin[k]);
             *coordinate = x as f32;
             if !coordinate.is_finite()
                 || x.abs() * f64::from(f32::EPSILON) > SNAP_GRID
@@ -110,22 +106,10 @@ fn reframe(mut mesh: Mesh, origin: [f64; 3]) -> Option<Mesh> {
                 return None;
             }
         }
-        if ClippingProcessor::key_point_entry(&mut prior, bits_zero_folded(*point), source, true)
-            .is_some_and(|p| p != source)
-        {
-            return None;
-        }
     }
-    let old_pts = old.as_chunks::<3>().0;
-    let new_pts = mesh.positions.as_chunks::<3>().0;
-    for &face in mesh.indices.as_chunks::<3>().0 {
-        if v3::dot(
-            ClippingProcessor::tri_normal_f32(old_pts, face),
-            ClippingProcessor::tri_normal_f32(new_pts, face),
-        ) <= 0.0
-        {
-            return None;
-        }
+    let (before, after) = (old.as_chunks::<3>().0, mesh.positions.as_chunks::<3>().0);
+    if !ClippingProcessor::keeps_corners_and_faces(before, after, &mesh.indices) {
+        return None;
     }
     mesh.origin = origin;
     mesh.plane_tags = None;

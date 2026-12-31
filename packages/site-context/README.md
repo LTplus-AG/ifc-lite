@@ -728,6 +728,13 @@ the Trieste heights. The grid is one file of 1.4 MB for the whole country, read 
 where it has no value stays open (`bev-ground-missing`), and without the grid there is no terrain: nothing is approximated.
 The conversion is the source's `operation` and the issue `bev-heights-converted`.
 
+### Vienna building blocks
+
+`fetchViennaBlocks({ bounds, heights })` reads the City of Vienna's block model
+(`ogdwien:FMZKBKMOGD` on `data.wien.gv.at`, CC BY 4.0) directly in EPSG:31256 up to
+1.5 km per side. Heights default to Wiener Null (`EPSG:8881`) and can be shifted by
+the defined 156.68 m to Trieste heights (`EPSG:5778`, issue `vienna-heights-converted`).
+
 Terrain and grid are CC BY 4.0; show the credits of the layer with their links and the licence.
 
 ## England terrain

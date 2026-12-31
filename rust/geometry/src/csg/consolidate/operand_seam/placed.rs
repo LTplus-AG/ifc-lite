@@ -5,10 +5,11 @@
 //! opening. A triangle pair on each of two skins can share a projected
 //! edge even when every exact edge is used just once each way (#14671).
 
-use super::coarse::{grids_strictly_paired, split_pair, split_pair_at, FINE, MILLIMETRE};
+use super::cells::shares_cell;
+use super::coarse::{grid_strictly_paired, split_pair, split_pair_at, FINE, MILLIMETRE};
 use super::{
-    is_watertight, shell_count, signed_volume, strict_closed_mesh, surface_area, FxHashMap, Mesh,
-    MAX_FACES, SNAP_GRID,
+    is_watertight, shell_count, signed_volume, strict_closed_mesh, surface_area, Mesh, MAX_FACES,
+    SNAP_GRID,
 };
 use crate::csg::ClippingProcessor;
 
@@ -57,28 +58,9 @@ impl ClippingProcessor {
 // Hard edges carry duplicate positions. Only distinct stored corners
 // can create an alias. On the uncut board even points separated by more
 // than one fine step can occupy the same millimetre cell.
-#[inline(never)]
 fn nearby_skins(mesh: &Mesh, uncut: bool) -> bool {
-    let mut seen = FxHashMap::default();
-    let pts = mesh.positions.as_chunks::<3>().0;
-    for &p in pts {
-        if ClippingProcessor::key_point_entry(&mut seen, FINE.point(p), p, false).unwrap_or(p) != p {
-            return true;
-        }
-    }
-    seen.clear();
-    for &p in pts {
-        let q = ClippingProcessor::key_point_entry(&mut seen, MILLIMETRE.point(p), p, false).unwrap_or(p);
-        if p != q
-            && (uncut
-                || ((f64::from(p[0]) - f64::from(q[0])).abs() * 1e4 <= 1.0
-                    && (f64::from(p[1]) - f64::from(q[1])).abs() * 1e4 <= 1.0
-                    && (f64::from(p[2]) - f64::from(q[2])).abs() * 1e4 <= 1.0))
-        {
-            return true;
-        }
-    }
-    false
+    let points = mesh.positions.as_chunks::<3>().0;
+    shares_cell(points, FINE, false) || shares_cell(points, MILLIMETRE, !uncut)
 }
 
 #[cold]
@@ -120,7 +102,8 @@ fn separate(mesh: &Mesh, uncut: bool) -> Option<Mesh> {
     if !strict_closed_mesh(&next)
         || shell_count(&next) != expected
         || !is_watertight(&next)
-        || !grids_strictly_paired(&next, 1.0, &[FINE, MILLIMETRE])
+        || !grid_strictly_paired(&next, 1.0, FINE)
+        || !grid_strictly_paired(&next, 1.0, MILLIMETRE)
     {
         return None;
     }

@@ -257,11 +257,17 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     return true;
   },
 
-  mirrorPropertySet: (modelId, entityId, psetName) => {
+  mirrorPropertySet: (modelId, entityId, psetName, restoredTypes) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
     const sets = get().getMutationView(modelId)?.getForEntity(entityId).filter(({ name }) => name === psetName);
-    if (sets && rt.mirrorPropertySet(docApi, session, store, entityId, psetName, sets)) took(get, modelId, store, entityId, { kind: 'property-set', set: psetName });
+    if (!sets) return;
+    // Correct the outgoing rows only. Publish once, in the usual whole-set transaction.
+    const outgoing = restoredTypes ? sets.map((row) => ({
+      ...row,
+      properties: row.properties.map((property) => ({ ...property, ...restoredTypes.get(property.name) })),
+    })) : sets;
+    if (rt.mirrorPropertySet(docApi, session, store, entityId, psetName, outgoing)) took(get, modelId, store, entityId, { kind: 'property-set', set: psetName });
   },
 
   mirrorAttributeEdit: (modelId, entityId, attrName, value) => {

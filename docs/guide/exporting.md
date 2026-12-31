@@ -1597,6 +1597,11 @@ types and embedded definitions and preview selected occurrences. Supply
 `content.stack` in layer order, weakest first. Add either `content.draft` for
 the overlay nodes or `content.state` for a complete IFCX file.
 
+For a single file, pass both `retainParametric: true` and `retainDraftSource: true`
+to `parseIfcx`. If the model has parametric occurrences, `result.draftSource`
+holds the original parsed file, including which values came from a type.
+Use `[result.draftSource]` as `content.stack` to edit it without parsing it again.
+
 Call `await applyParamDraftOps(content, ops, host)` to prepare one batch of edits.
 A `place` operation takes a storey path, a position and either a type path or a
 definition. Positions are in metres in the storey's local frame with Z up.
@@ -1613,7 +1618,7 @@ evaluators. To embed a new definition, supply its `canonical` checker too.
 The writer records package digests by input table name. A catalog reference
 alone adds no package dependency. A `move` or `delete` needs no evaluator.
 
-For local evaluation, initialize `ifcx-param` 0.5.0 and
+For local evaluation, initialize `ifcx-param` 0.6.0 and
 `@ifc-lite/wasm/ifcx-param` in the calling thread. Import
 `createLocalParamHost` from `@ifc-lite/param-runtime/local` and pass the
 initialized modules as `createLocalParamHost(kernel, evaluator)`. Use a fresh
@@ -1629,6 +1634,8 @@ to detect a model or draft change during evaluation and check the same revision
 again just before installing the result.
 
 ### IFCX with parametric products to IFC4 or IFC4.3
+
+See [Parametric products in IFCX](parametric-products.md) for inputs, migration and validation.
 
 `exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with
 [ifcx-param](https://www.npmjs.com/package/ifcx-param) data as IFC4 ADD2 TC1 or

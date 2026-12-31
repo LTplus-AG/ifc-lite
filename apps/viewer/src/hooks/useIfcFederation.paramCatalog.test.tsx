@@ -158,10 +158,8 @@ describe('ifcx-param#94 catalog products in the viewer', { skip: PARAM_PAYLOAD_M
     }));
     assert.deepEqual([InProcessWorker.evaluations, InProcessWorker.released], [4, 1]);
     assert.deepEqual(now, stored.sizes, 'an equal source hash keeps the stored geometry');
-    // The mesh of the example's basins is older than the mesh rules of 0.5.0. The elbow is current.
-    assert.equal(reports.length, 1, reports.join('\n'));
-    assert.match(reports[0], /unverified, 3 occurrences:/);
-    assert.equal(reports[0].match(/Evaluated geometry differs from the stored bake/g)?.length, 3);
+    // The 0.6.0 catalogue has current mesh digests for all three basins and the elbow.
+    assert.deepEqual(reports, [], 'the re-evaluated output digests match every stored bake');
   });
 
   it('keeps the last geometry when an occurrence value matches no catalog row', async () => {

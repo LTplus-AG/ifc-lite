@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { addDeletedSetRecordIds, serializeDeletedSetRecords } from './deleted-set-records.js';
 import { detachKey, type DetachedSet } from './detached-sets.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { positionsFromListOrder, savedPositions } from './entity-order.js';
@@ -71,6 +72,12 @@ export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state']
       property: [...state.deletedPsets].map(key => [entityId(key), setName(key)]),
       quantity: [...state.deletedQsets].map(key => [entityId(key), setName(key)]),
     },
+    ...((state.deletedPsetRecords.size || state.deletedQsetRecords.size) && {
+      deletedSetRecords: {
+        property: serializeDeletedSetRecords(state.deletedPsetRecords),
+        quantity: serializeDeletedSetRecords(state.deletedQsetRecords),
+      },
+    }),
     createdEntities: [...state.newEntities.values()],
     ...(state.creationPositions.size && { creationPositions: [...state.creationPositions] }),
     ...(state.blindPropertyEntities.size && { blindPropertyEntities: [...state.blindPropertyEntities] }),
@@ -112,6 +119,8 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
   for (const [id, row] of dto.state.createdSets.quantity) bucket(state.newQsets, id, row.name, row);
   for (const [id, name] of dto.state.deletedSets.property) { const key = id + ':' + name; if (state.deletedPsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedPsets.add(key); }
   for (const [id, name] of dto.state.deletedSets.quantity) { const key = id + ':' + name; if (state.deletedQsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedQsets.add(key); }
+  for (const [id, name, ids] of dto.state.deletedSetRecords?.property ?? []) addDeletedSetRecordIds(state.deletedPsetRecords, id, name, ids);
+  for (const [id, name, ids] of dto.state.deletedSetRecords?.quantity ?? []) addDeletedSetRecordIds(state.deletedQsetRecords, id, name, ids);
   for (const [id, row] of dto.state.detachedSets ?? []) bucket(state.detachedSets, id, detachKey(row), row);
   const live = dto.state.createdEntities.map(row => row.expressId), deleted = dto.state.forgotten.map(row => row.expressId);
   const saved = dto.state.creationPositions;

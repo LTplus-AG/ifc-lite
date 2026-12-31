@@ -409,3 +409,143 @@ fn dump_incidence(mesh: &ifc_lite_geometry::Mesh, key: VertexKey) {
         }
     }
 }
+
+struct RealHostCheck<'a> {
+    path: &'a str,
+    id: u32,
+    expected_voids: &'a [u32],
+    expected_vol: f64,
+    vol_tol: f64,
+    min_tris: usize,
+    checks: &'a [(VertexKey, Degenerate)],
+}
+
+fn check_14671_real_host(spec: &RealHostCheck<'_>, alt: bool) {
+    let Some(content) = ifc_lite_testkit::fixture_text(spec.path) else {
+        eprintln!("Skipping #{}, run pnpm fixtures", spec.id);
+        return;
+    };
+    let frame = census_rtc::ModelFrame::new(&content);
+    let voids = void_index_from_content(&content, &mut frame.decoder());
+    assert_eq!(
+        voids.get(&spec.id).map(Vec::as_slice),
+        Some(spec.expected_voids),
+        "#{} voids",
+        spec.id
+    );
+    for local in [false, true] {
+        local_frame_set_enabled_override(Some(local));
+        let mut decoder = frame.decoder();
+        let element = decoder.decode_by_id(spec.id).unwrap();
+        let mesh = frame
+            .router(&mut decoder)
+            .process_element_with_voids(&element, &mut decoder, &voids)
+            .unwrap();
+        assert_eq!(
+            mesh.origin != [0.0; 3],
+            local,
+            "#{} alt={alt} local={local} origin={:?}",
+            spec.id,
+            mesh.origin
+        );
+        let volume = signed_volume(&mesh);
+        assert!(
+            volume > 0.0 && (volume - spec.expected_vol).abs() < spec.vol_tol,
+            "#{} alt={alt} local={local} volume={volume} expected={}",
+            spec.id,
+            spec.expected_vol
+        );
+        assert!(
+            mesh.triangle_count() >= spec.min_tris,
+            "#{} alt={alt} local={local} triangles={} < {}",
+            spec.id,
+            mesh.triangle_count(),
+            spec.min_tris
+        );
+        for &(key, policy) in spec.checks {
+            let edges = EdgeLedger::build(&mesh, key, policy);
+            let open = edges.unbalanced().count();
+            let over = edges.multiplicity_defects().over_used;
+            let paired = !edges.is_empty() && edges.strictly_paired();
+            eprintln!(
+                "#{} alt={alt} local={local} {key:?} triangles={} open={open} over={over} rejected={} paired={paired} volume={volume}",
+                spec.id,
+                mesh.triangle_count(),
+                edges.rejected()
+            );
+            assert!(
+                paired && open == 0 && over == 0,
+                "#{} alt={alt} local={local} {key:?} open={open} over={over} rejected={}",
+                spec.id,
+                edges.rejected()
+            );
+        }
+    }
+}
+
+// #14671: real-file closure in both frames and triangulators for dental #1757.
+#[test]
+fn dental_1757_stays_closed_in_both_frames_14671() {
+    both_triangulators(|alt| {
+        check_14671_real_host(
+            &RealHostCheck {
+                path: "ara3d/dental_clinic.ifc",
+                id: 1757,
+                expected_voids: &[3385],
+                expected_vol: 7.054892,
+                vol_tol: 0.001,
+                min_tris: 20,
+                checks: &[
+                    (VertexKey::BitsZeroFolded, Degenerate::Reject),
+                    (VertexKey::GridMul(1e4), Degenerate::SkipTriangle),
+                ],
+            },
+            alt,
+        );
+    });
+}
+
+// #14671: real-file closure in both frames and triangulators for dental #1673.
+#[test]
+fn dental_1673_stays_closed_in_both_frames_14671() {
+    both_triangulators(|alt| {
+        check_14671_real_host(
+            &RealHostCheck {
+                path: "ara3d/dental_clinic.ifc",
+                id: 1673,
+                expected_voids: &[3372],
+                expected_vol: 7.054892,
+                vol_tol: 0.001,
+                min_tris: 20,
+                checks: &[
+                    (VertexKey::BitsZeroFolded, Degenerate::Reject),
+                    (VertexKey::GridMul(1e4), Degenerate::SkipTriangle),
+                ],
+            },
+            alt,
+        );
+    });
+}
+
+// #14671 comment: real-file closure in both frames and triangulators for S_Office #953100.
+#[test]
+fn board_953100_stays_closed_in_both_frames_14671() {
+    both_triangulators(|alt| {
+        check_14671_real_host(
+            &RealHostCheck {
+                path: "ara3d/S_Office_Integrated Design Archi.ifc",
+                id: 953100,
+                expected_voids: &[955202, 955237],
+                expected_vol: 0.087432,
+                vol_tol: 0.0005,
+                min_tris: 129,
+                checks: &[
+                    (VertexKey::BitsZeroFolded, Degenerate::SkipTriangle),
+                    (VertexKey::GridMul(1e5), Degenerate::SkipTriangle),
+                    (VertexKey::GridMul(1e4), Degenerate::SkipTriangle),
+                ],
+            },
+            alt,
+        );
+    });
+}

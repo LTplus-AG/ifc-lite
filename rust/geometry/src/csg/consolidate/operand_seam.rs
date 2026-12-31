@@ -11,6 +11,7 @@
 //! the cut in its own units. Do not run another Boolean or round a whole
 //! operand onto a coarser grid.
 
+mod cells;
 mod coarse;
 mod placed;
 #[cfg(test)]
@@ -29,28 +30,13 @@ use crate::mesh_check::{
 };
 use crate::router::processing::scale_positions;
 use crate::Mesh;
-use rustc_hash::FxHashMap;
 
 impl ClippingProcessor {
-    /// Shared cold map helper so all `FxHashMap<Key3, [f32; 3]>` sites reuse
-    /// one out-of-line `entry` instantiation in WASM. When `overwrite` is true,
-    /// replaces an existing entry (preserving last-write `-0.0`/`+0.0` sign
-    /// bits like `HashMap::insert`) and returns the prior value.
+    /// Whether moving the corners of `indices` from `before` to `after` keeps
+    /// distinct corners distinct and every face turned the same way.
     #[cold] #[inline(never)]
-    pub(crate) fn key_point_entry(
-        map: &mut FxHashMap<Key3, [f32; 3]>, key: Key3, point: [f32; 3], overwrite: bool,
-    ) -> Option<[f32; 3]> {
-        match map.entry(key) {
-            std::collections::hash_map::Entry::Occupied(mut e) => {
-                Some(if overwrite { std::mem::replace(e.get_mut(), point) } else { *e.get() })
-            }
-            std::collections::hash_map::Entry::Vacant(e) => { e.insert(point); None }
-        }
-    }
-
-    #[cold] #[inline(never)]
-    pub(crate) fn tri_normal_f32(points: &[[f32; 3]], tri: [u32; 3]) -> [f64; 3] {
-        tri_normal_f64(to_f64(points[tri[0] as usize]), to_f64(points[tri[1] as usize]), to_f64(points[tri[2] as usize]))
+    pub(crate) fn keeps_corners_and_faces(before: &[[f32; 3]], after: &[[f32; 3]], indices: &[u32]) -> bool {
+        cells::sources(after, before).is_some() && !turns_face(before, after, indices, true)
     }
 }
 
@@ -95,15 +81,16 @@ fn common_corners(raw: &Mesh, patch: &Mesh, scale: f64) -> Option<Mesh> {
     // Match mesh_position_weld::weld_impl, including the f32 multiply.
     const PUBLIC_PITCH: f32 = 0.0001;
     let factor = 1.0 / PUBLIC_PITCH;
-    let key = |p: [f32; 3]| [(p[0] * factor).round() as i64, (p[1] * factor).round() as i64, (p[2] * factor).round() as i64];
-    let mut representatives = FxHashMap::default();
-    for &p in raw.positions.as_chunks::<3>().0 {
-        ClippingProcessor::key_point_entry(&mut representatives, key(p), p, false);
-    }
+    let mut representatives = cells::CellPoints::new();
+    let mut first = |p: [f32; 3]| {
+        let key = [(p[0] * factor).round() as i64, (p[1] * factor).round() as i64, (p[2] * factor).round() as i64];
+        representatives.entry(key, p, false).unwrap_or(p)
+    };
+    for &p in raw.positions.as_chunks::<3>().0 { first(p); }
     let (min, max) = raw.bounds();
     let mut positions = patch.positions.clone();
     for p in positions.as_chunks_mut::<3>().0 {
-        let source = ClippingProcessor::key_point_entry(&mut representatives, key(*p), *p, false).unwrap_or(*p);
+        let source = first(*p);
         if v3::dist(to_f64(*p), to_f64(source)) * scale >= SNAP_GRID { return None; }
         *p = source;
     }
@@ -114,14 +101,21 @@ fn common_corners(raw: &Mesh, patch: &Mesh, scale: f64) -> Option<Mesh> {
         }
     }
     let anchored = raw.rebuilt_like(positions, patch.normals.clone(), patch.indices.clone());
-    (!reverses_face(patch, &anchored)).then_some(anchored)
+    let (before, after) = (patch.positions.as_chunks::<3>().0, anchored.positions.as_chunks::<3>().0);
+    (!turns_face(before, after, &patch.indices, false)).then_some(anchored)
+}
+
+/// Whether the triangle, scaled by `s`, is no lower than the cleanup grid.
+#[cold] #[inline(never)]
+fn clears_grid(a: &[f32; 3], b: &[f32; 3], c: &[f32; 3], s: f32) -> bool {
+    let [a, b, c] = [to_f64(scale_point(*a, s)), to_f64(scale_point(*b, s)), to_f64(scale_point(*c, s))];
+    let span = v3::dist(a, b).max(v3::dist(b, c)).max(v3::dist(c, a));
+    span > 0.0 && v3::norm(tri_normal_f64(a, b, c)) / span >= SNAP_GRID
 }
 
 #[cold] #[inline(never)]
-fn clears_grid(points: [[f32; 3]; 3]) -> bool {
-    let [a, b, c] = [to_f64(points[0]), to_f64(points[1]), to_f64(points[2])];
-    let span = v3::dist(a, b).max(v3::dist(b, c)).max(v3::dist(c, a));
-    span > 0.0 && v3::norm(tri_normal_f64(a, b, c)) / span >= SNAP_GRID
+fn tri_clears(points: &[[f32; 3]], [a, b, c]: [u32; 3], s: f32) -> bool {
+    clears_grid(&points[a as usize], &points[b as usize], &points[c as usize], s)
 }
 
 // A shallow ear of a planar step can be lower than the cleanup grid even
@@ -135,13 +129,11 @@ fn repair_diagonals(mesh: &mut Mesh, scale: f64, collisions: Option<(coarse::Gri
     let points = mesh.positions.as_chunks::<3>().0;
     let scale_f32 = scale as f32;
     let point = |i: u32| to_f64(points[i as usize]);
-    let physical = |i: u32| scale_point(points[i as usize], scale_f32);
-    let key = |i: u32| grid.point(physical(i));
-    let survives = |tri: [u32; 3]| clears_grid([physical(tri[0]), physical(tri[1]), physical(tri[2])]);
+    let key = |i: u32| grid.point(scale_point(points[i as usize], scale_f32));
+    let survives = |tri: [u32; 3]| tri_clears(points, tri, scale_f32);
     // Two opposing faces can have both diagonals in common on the grid.
-    // Track flipped edges by vertex-index pairs over the immutable `points`.
-    let edge = |i: u32, j: u32| { let (ka, kb) = (key(i), key(j)); (ka.min(kb), ka.max(kb)) };
-    let (mut decremented, mut added): (Vec<(u32, u32)>, Vec<(u32, u32)>) = (Vec::new(), Vec::new());
+    // Count for each grid edge how often it was flipped away, then created.
+    let mut flips = cells::slots();
     let triangles = mesh.indices.as_chunks_mut::<3>().0;
     for i in 0..triangles.len() {
         let mut first = triangles[i];
@@ -150,10 +142,10 @@ fn repair_diagonals(mesh: &mut Mesh, scale: f64, collisions: Option<(coarse::Gri
             first.rotate_left(1);
             let [a, b, c] = first;
             if let Some((_, edges)) = collisions {
-                let e = edge(a, b);
-                let (forward, reverse) = edges.directed_uses(e.0, e.1);
-                let dec = decremented.iter().filter(|&&(x, y)| edge(x, y) == e).count() as u32;
-                if forward.saturating_sub(dec) < 2 || reverse.saturating_sub(dec) < 2 { continue; }
+                let (ka, kb) = (key(a), key(b));
+                let (forward, reverse) = edges.directed_uses(ka, kb);
+                let gone = flips.edge_slot(ka, kb).0.0;
+                if forward.saturating_sub(gone) < 2 || reverse.saturating_sub(gone) < 2 { continue; }
             }
             let (p, q, r) = (point(a), point(b), point(c));
             let n = tri_normal_f64(p, q, r);
@@ -164,10 +156,9 @@ fn repair_diagonals(mesh: &mut Mesh, scale: f64, collisions: Option<(coarse::Gri
                 next_j = j + 1;
                 if let Some((_, edges)) = collisions {
                     let (ka, kb, kc, kd) = (key(a), key(b), key(c), key(d));
-                    let new_edge = (kc.min(kd), kc.max(kd));
                     if kc == ka || kc == kb || kd == ka || kd == kb || kc == kd
-                        || edges.directed_uses(new_edge.0, new_edge.1) != (0, 0)
-                        || added.iter().any(|&(x, y)| edge(x, y) == new_edge)
+                        || edges.directed_uses(kc, kd) != (0, 0)
+                        || flips.edge_slot(kc, kd).0.1 != 0
                     { continue; }
                 }
                 let s = point(d);
@@ -178,7 +169,10 @@ fn repair_diagonals(mesh: &mut Mesh, scale: f64, collisions: Option<(coarse::Gri
                 { continue; }
                 let (left, right) = ([c, a, d], [d, u, c]);
                 if survives(left) && survives(right) {
-                    if collisions.is_some() { decremented.push((a, b)); added.push((c, d)); }
+                    if collisions.is_some() {
+                        flips.edge_slot(key(a), key(b)).0.0 += 1;
+                        flips.edge_slot(key(c), key(d)).0.1 += 1;
+                    }
                     triangles[i] = left;
                     triangles[j] = right;
                     mesh.plane_tags = None;
@@ -199,19 +193,12 @@ fn finish(raw: &Mesh, mut mesh: Mesh, scale: f64, support: &Supported) -> Option
     strip::repair(&mut mesh, scale as f32);
     let original = mesh.positions.clone();
     scale_positions(&mut mesh, scale);
-    let mut inverse = FxHashMap::default();
-    for (&physical, &file) in mesh.positions.as_chunks::<3>().0.iter().zip(original.as_chunks::<3>().0) {
-        if ClippingProcessor::key_point_entry(&mut inverse, bits_zero_folded(physical), file, true)
-            .is_some_and(|prior| prior != file)
-        {
-            return None;
-        }
-    }
+    let mut inverse = cells::sources(mesh.positions.as_chunks::<3>().0, original.as_chunks::<3>().0)?;
     mesh.clean_degenerate_watertight();
     if mesh.needs_degenerate_cleanup() || !strict_closed_mesh(&mesh) { return None; }
     let edges = EdgeLedger::build(&mesh, VertexKey::GridMul(1e4), Degenerate::SkipTriangle);
     for point in mesh.positions.as_chunks_mut::<3>().0 {
-        *point = *inverse.get(&bits_zero_folded(*point))?;
+        *point = inverse.get(bits_zero_folded(*point))?;
     }
     mesh.plane_tags = None;
     if !edges.strictly_paired() && mesh.triangle_count() <= MAX_FACES {
@@ -238,10 +225,16 @@ fn certify(raw: &Mesh, mesh: Mesh, scale: f64, support: &Supported) -> Option<Me
 }
 
 #[cold] #[inline(never)]
-fn reverses_face(before: &Mesh, after: &Mesh) -> bool {
-    let (bp, ap) = (before.positions.as_chunks::<3>().0, after.positions.as_chunks::<3>().0);
-    before.indices.as_chunks::<3>().0.iter().any(|&tri| {
-        v3::dot(ClippingProcessor::tri_normal_f32(bp, tri), ClippingProcessor::tri_normal_f32(ap, tri)) < 0.0
+fn face_normal(points: &[[f32; 3]], [a, b, c]: [u32; 3]) -> [f64; 3] {
+    tri_normal_f64(to_f64(points[a as usize]), to_f64(points[b as usize]), to_f64(points[c as usize]))
+}
+
+/// Whether a face reverses, or with `or_flattens` also loses its normal.
+#[cold] #[inline(never)]
+fn turns_face(before: &[[f32; 3]], after: &[[f32; 3]], indices: &[u32], or_flattens: bool) -> bool {
+    indices.as_chunks::<3>().0.iter().any(|&tri| {
+        let turn = v3::dot(face_normal(before, tri), face_normal(after, tri));
+        turn < 0.0 || (or_flattens && turn == 0.0)
     })
 }
 
@@ -257,10 +250,8 @@ fn find_root(parent: &mut [u32], mut x: u32) -> u32 {
 }
 
 #[cold] #[inline(never)]
-fn link_shell_edge(
-    owners: &mut FxHashMap<(Key3, Key3), (u32, u32)>, parent: &mut [u32], face: u32, u: Key3, v: Key3,
-) {
-    let slot = owners.entry((u.min(v), u.max(v))).or_default();
+fn link_shell_edge(owners: &mut EdgeLedger, parent: &mut [u32], face: u32, u: Key3, v: Key3) {
+    let (slot, _) = owners.edge_slot(u, v);
     if slot.0 != 0 {
         let (ra, rb) = (find_root(parent, face), find_root(parent, slot.0 - 1));
         if ra != rb { parent[ra as usize] = rb; }
@@ -271,9 +262,7 @@ fn link_shell_edge(
 #[cold] #[inline(never)]
 fn shell_count(mesh: &Mesh) -> usize {
     let mut parent: Vec<u32> = (0..mesh.triangle_count() as u32).collect();
-    // Reuse EdgeLedger's `FxHashMap<(Key3, Key3), (u32, u32)>::entry().or_default()`
-    // instead of instantiating a new `FxHashMap<(Key3, Key3), usize>` in WASM.
-    let mut owners: FxHashMap<(Key3, Key3), (u32, u32)> = FxHashMap::default();
+    let mut owners = cells::slots();
     let points = mesh.positions.as_chunks::<3>().0;
     for (face, tri) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
         let face = face as u32;

@@ -31,9 +31,10 @@ export interface ParamInputFieldProps {
   /** `undefined` unsets the input. */
   onChange(value: StoredValue | undefined): void;
   onUnreadable(typed: string): void;
+  onTyping(id: string, pending: boolean): void;
 }
 
-interface ControlProps extends Pick<ParamInputFieldProps, 'input' | 'values' | 'text' | 'unreadable' | 'onChange' | 'onUnreadable'> {
+interface ControlProps extends Pick<ParamInputFieldProps, 'input' | 'values' | 'text' | 'unreadable' | 'onChange' | 'onUnreadable' | 'onTyping'> {
   id: string;
   labelId: string;
   describedBy?: string;
@@ -51,7 +52,7 @@ export function ParamInputField(props: ParamInputFieldProps) {
   const hint = lock ? undefined : limitsText(input, text);
   const describedBy = [description && descriptionId, hint && hintId, notes.length > 0 && notesId, ...linkedNotes].filter(Boolean).join(' ') || undefined;
   const label = labelOf(input, text);
-  const control = { id, labelId, describedBy, invalid, input, values, text, unreadable: props.unreadable, onChange: props.onChange, onUnreadable: props.onUnreadable };
+  const control = { id, labelId, describedBy, invalid, input, values, text, unreadable: props.unreadable, onChange: props.onChange, onUnreadable: props.onUnreadable, onTyping: props.onTyping };
   return (
     <div className="flex flex-col gap-1 px-3 py-1.5 text-xs" data-param-input={input.id}>
       {lock ? (
@@ -121,18 +122,26 @@ function readText(input: PanelInput, typed: string): { value: StoredValue | unde
   return value === undefined ? null : { value, q };
 }
 
-function TextControl({ id, describedBy, invalid, input, values, text, unreadable, onChange, onUnreadable }: ControlProps) {
+function TextControl({ id, describedBy, invalid, input, values, text, unreadable, onChange, onUnreadable, onTyping }: ControlProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // A check can hide or lock this control before its pending text commits.
+  // Release only that pending edit, leaving committed validation errors intact.
+  useEffect(() => () => {
+    if (timer.current === undefined) return;
+    clearTimeout(timer.current);
+    onTyping(input.id, false);
+  }, [input.id, onTyping]);
   const shown = draft ?? unreadable ?? fieldText(input, values);
   const numeric = input.kind !== 'text';
 
   function commit(typed: string): boolean {
     clearTimeout(timer.current);
+    timer.current = undefined;
     const read = readText(input, typed);
     if (!read) onUnreadable(typed);
     else if (unreadable !== undefined || !sameValue(read.value, values[input.id])) onChange(read.value);
+    else onTyping(input.id, false);
     return read !== null;
   }
   const settle = () => {
@@ -157,6 +166,7 @@ function TextControl({ id, describedBy, invalid, input, values, text, unreadable
         aria-describedby={describedBy} aria-invalid={invalid || undefined}
         onChange={(event) => {
           const typed = event.target.value;
+          onTyping(input.id, true);
           setDraft(typed);
           clearTimeout(timer.current);
           timer.current = setTimeout(() => commit(typed), PAUSE_MS);

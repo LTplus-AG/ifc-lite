@@ -67,6 +67,7 @@ export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): Pro
     };
     // A predefined set (door lining ...) is read-only; the view refuses edits to it.
     if ('expressId' in pset) Object.defineProperty(out, 'expressId', { value: pset.expressId });
+    if ('attachedBy' in pset) Object.defineProperty(out, 'attachedBy', { value: pset.attachedBy }); // for `later-sets.ts`
     if (pset.predefined) out.predefined = true;
     return out;
   });

@@ -474,7 +474,8 @@ describe('an edit the room holds can be undone after the model was built again (
   it('is still there beneath a newer step that cannot be kept, which undo names first', async (t) => {
     const room = await join(t);
     setStatus(room, WALL, 'Mine');
-    recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => { draft.setPositionalAttribute(room.id(OTHER), 3, 'Measured'); });
+    // An attribute edit recorded without its prior value has no way back after a rebuild.
+    assert.ok(state().setAttribute(room.modelId, room.id(OTHER), 'Description', 'WithoutPrior'));
     await room.rebuild();
     state().undo(room.modelId);
     assert.match(String(state().collabGeometryNotice), /can no longer be undone/);

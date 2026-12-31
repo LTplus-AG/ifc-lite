@@ -142,6 +142,7 @@ impl FramePart {
         true
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn into_output(mut self, hygiene: SourceHygiene) -> Mesh {
         // A void operand must keep its triangulation until after the cut.
         if self.boolean && hygiene == SourceHygiene::Watertight {

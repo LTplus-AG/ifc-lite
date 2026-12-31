@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/cli",
-  "version": "0.58.0",
+  "version": "0.60.0",
   "description": "CLI toolkit for IFC files — query, validate, export, create, and script BIM data",
   "type": "module",
   "bin": {
@@ -63,7 +63,7 @@
     "@ifc-lite/validate": "workspace:^",
     "@ifc-lite/viewer-core": "workspace:^",
     "@ifc-lite/wasm": "workspace:^",
-    "ifcx-param": "0.5.0"
+    "ifcx-param": "0.6.0"
   },
   "devDependencies": {
     "ajv": "^8.17.1",

@@ -56,7 +56,8 @@ function read({
     data: [
       { path: 'project', children: { V: 'v', ...(pinned && { [`definition:${digest.slice(7)}`]: 'doc' }) }, attributes: classOf('IfcProject') },
       { path: 'v', inherits: { [edge]: 't', ...inherits }, attributes: { ...classOf('IfcValve'), ...occurrence, 'ifcxparam::derived': {
-        language: 'ifcx-param/1.0', inputsHash, outputDigest: {}, ...record } } },
+        language: 'ifcx-param/1.0', inputsHash, outputDigest: {},
+        bakeProfileDigest: digestOf({ v: 'ifcx-param-profile/1', bakeProfile: { representations: ['Body'] } }), ...record } } },
       { path: 't', inherits: typeInherits, attributes: { ...classOf('IfcValve'), 'ifcxparam::ref': pin, ...type } },
       ...(pinned ? [{ path: 'doc', attributes: { 'ifcxparam::definition': jcsCanonicalString(definition) } }] : []), ...nodes,
     ],
@@ -366,7 +367,7 @@ describe('stored inputs, by the resolution table', () => {
     const composed = new Counted([['v', occurrence], ['steel', nodeOf('steel', { 'bsi::ifc::material': { code: 'STEEL', uri: 'a' } })]]);
     const definition = {
       id: 'example.org/thing', version: '1.0.0', inputs: Object.fromEntries(ids.map(id => [id, { type: 'material', scope: 'instance' }])), language: undefined,
-      interface: undefined, representations: undefined, elementOps: new Set<string>(), uri: undefined, derived: undefined, properties: undefined, tables: undefined, columns: undefined,
+      context: undefined, interface: undefined, representations: undefined, hasUse: false, elementOps: new Set<string>(), uri: undefined, derived: undefined, properties: undefined, tables: undefined, columns: undefined,
     };
     const { values } = readValues({ node: occurrence, inputs: occurrenceInputs(occurrence, undefined) }, definition, ['instance'], valueContext(composed, embeddedDefinitionReader(new Map())), assert.fail);
     assert.deepEqual([values.map(made => made.value), scans], [ids.map(() => 'STEEL'), 1]);

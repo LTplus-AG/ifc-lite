@@ -4,7 +4,7 @@
 
 //! Necessary exact directed-edge incidence for represented triangle soups.
 //! No snapping/edge splits; not a simplicity or non-self-intersection proof.
-use rustc_hash::FxHashMap;
+use crate::mesh_check::{Degenerate,EdgeLedger,VertexKey};
 
 /// Exact incidence and volume on the existing kernel grid.
 pub(crate) mod kernel_grid;
@@ -18,22 +18,26 @@ pub(crate) fn strict_closed(tris:impl IntoIterator<Item=[[f64;3];3]>)->bool{clos
 /// one solid that touch along it.
 pub(crate) fn closed_touching_edges(tris:impl IntoIterator<Item=[[f64;3];3]>)->bool{closed_with_uses(tris,2)}
 
-fn closed_with_uses(tris:impl IntoIterator<Item=[[f64;3];3]>,max:usize)->bool{
-    let mut edges=FxHashMap::<([u64;3],[u64;3]),(usize,usize)>::default();
-    let mut any=false;
-    for tri in tris{
-        any=true;
-        if tri.iter().flatten().any(|x|!x.is_finite())
-            || crate::kernel::retriangulate::projection_axis(&tri).is_none(){return false;}
-        let points=tri.map(|p|p.map(|v|if v==0.0{0}else{v.to_bits()}));
-        for i in 0..3{
-            let(a,b)=(points[i],points[(i+1)%3]);if a==b{return false;}
-            let(key,forward)=if a<b{((a,b),true)}else{((b,a),false)};
-            let counts=edges.entry(key).or_default();if forward{counts.0+=1;}else{counts.1+=1;}
-            if counts.0>max||counts.1>max{return false;}
-        }
+fn closed_with_uses(tris:impl IntoIterator<Item=[[f64;3];3]>,max:u32)->bool{
+    let mut edges=EdgeLedger::build_raw(&[],&[],VertexKey::Index,Degenerate::Reject);
+    for tri in tris{if !record_triangle(&mut edges,&tri,max){return false;}}
+    !edges.is_empty()&&edges.directed_closed()
+}
+
+/// The whole test of one triangle, shared by every caller's iterator and kept
+/// on the ledger's table, so WASM holds one copy of each (#14671).
+#[cfg_attr(not(target_arch="wasm32"),inline)]
+#[cfg_attr(target_arch="wasm32",inline(never))]
+fn record_triangle(edges:&mut EdgeLedger,tri:&[[f64;3];3],max:u32)->bool{
+    if tri.iter().flatten().any(|x|!x.is_finite())
+        || crate::kernel::retriangulate::projection_axis(tri).is_none(){return false;}
+    let points=tri.map(|p|p.map(|v|if v==0.0{0}else{v.to_bits() as i64}));
+    for i in 0..3{
+        let(a,b)=(points[i],points[(i+1)%3]);if a==b{return false;}
+        let &(forward,reverse)=edges.record_edge(a,b);
+        if forward>max||reverse>max{return false;}
     }
-    any&&edges.values().all(|&(forward,reverse)|forward==reverse)
+    true
 }
 
 /// Actual indexed local f32 positions; placement/origin never enter the keys.

@@ -740,8 +740,7 @@ build-time or runtime.
 ## Performance
 
 Measured load and size numbers live only in the generated `perf-numbers`
-region of [Performance](../guide/performance.md), stamped from
-`tests/benchmark/baseline.json`.
+region of [Performance](../guide/performance.md), generated from the same CI run as the landing page.
 
 ## Next Steps
 

@@ -196,7 +196,8 @@ fn unrepresentable_face(data: &[f64], indices: &[usize]) -> Option<bool> {
 fn stored_point(data: &[f64], i: usize) -> [f64; 2] { [f64::from(data[2 * i] as f32), f64::from(data[2 * i + 1] as f32)] }
 
 #[inline(never)]
-fn tri_height_sq(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> (f64, f64) {
+fn tri_height_sq(data: &[f64], [a, b, c]: [usize; 3]) -> (f64, f64) {
+    let (a, b, c) = (stored_point(data, a), stored_point(data, b), stored_point(data, c));
     let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     let edge = |p: [f64; 2], q: [f64; 2]| { let (dx, dy) = (p[0] - q[0], p[1] - q[1]); dx * dx + dy * dy };
     let span = edge(a, b).max(edge(b, c)).max(edge(c, a));
@@ -218,7 +219,7 @@ fn recover_straight_rim(data: &[f64], indices: &[usize]) -> Option<Vec<usize>> {
         let mut thin = false;
         height_sq = f64::INFINITY;
         for &tri in indices.as_chunks::<3>().0 {
-            let (h, span) = tri_height_sq(stored_point(data, tri[0]), stored_point(data, tri[1]), stored_point(data, tri[2]));
+            let (h, span) = tri_height_sq(data, tri);
             thin |= h * ASPECT * ASPECT < span;
             height_sq = height_sq.min(h);
         }
@@ -241,18 +242,17 @@ fn search_straight_rim(data: &[f64], n: usize, count: usize, mut height_sq: f64)
         return None;
     }
     let at = |i: usize| ring[i % count];
-    if !(0..count).any(|i| orientation(stored_point(data, at(i)), stored_point(data, at(i + 1)), stored_point(data, at(i + 2))) == 0) {
-        return None;
-    }
+    let turn = |i: usize| orientation(point(&rounded, at(i)), point(&rounded, at(i + 1)), point(&rounded, at(i + 2)));
+    if !(0..count).any(|i| turn(i) == 0) { return None; }
     let mut best = None;
     for root in 0..count {
         let mut fan = Vec::with_capacity(3 * (count - 2));
         let mut minimum = f64::INFINITY;
-        let clockwise = orientation(stored_point(data, at(root)), stored_point(data, at(root + 1)), stored_point(data, at(root + 2))) < 0;
+        let clockwise = turn(root) < 0;
         for k in 1..count - 1 {
             let mut tri = [at(root), at(root + k), at(root + k + 1)];
             if clockwise { tri.swap(1, 2); }
-            minimum = minimum.min(tri_height_sq(stored_point(data, tri[0]), stored_point(data, tri[1]), stored_point(data, tri[2])).0);
+            minimum = minimum.min(tri_height_sq(data, tri).0);
             fan.extend_from_slice(&tri);
         }
         if minimum > height_sq && complete_cap(&fan, std::slice::from_ref(&ring), data)

@@ -122,6 +122,8 @@ export function baked(
     const own = ports[entry.path];
     entry.attributes = { ...attributes, 'ifcxparam::derived': {
       language: 'ifcx-param/1.0', inputsHash: digestOf({ v: 'ifcx-param-inputs/1', attributes: inputs }), outputDigest,
+      // These projects omit the profile, so a 0.6 writer stamps the default Body selection.
+      bakeProfileDigest: digestOf({ v: 'ifcx-param-profile/1', bakeProfile: { representations: ['Body'] } }),
       dependencies: { definition: (type.attributes![REF] as { digest: string }).digest, uses: {}, packages: {} },
       ...(own && { ports: own, portsDigest: portsDigest(own) }),
     } };

@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { it, expect } from 'vitest';
-import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { PropertyTableBuilder, PropertyValueType, QuantityTableBuilder, QuantityType } from '@ifc-lite/data';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor, recordCompoundMutation, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { copyBatchInStore } from './copy-batch.js';
@@ -93,4 +94,82 @@ it.each(['update', 'delete'] as const)('preserves untouched property classes on 
     expect.soft(members.filter(p => p.name !== 'B1'), `other members of #${id}`).toEqual(untouched);
   }
   expect(extractPropertiesOnDemand(saved, 22)[0].properties).toEqual(original);
+});
+
+const ROOM_SETS_IFC = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('same-named-room-sets.ifc','',(''),(''),'test','test','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,#9);
+#9=IFCUNITASSIGNMENT((#10));
+#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#20=IFCWALL('2Z2BGIG3j5fRzbeoRb82L1',$,'Wall A',$,$,#100,$,$,$);
+#30=IFCPROPERTYSINGLEVALUE('RelProp',$,IFCLABEL('from-rel-pset'),$);
+#40=IFCPROPERTYSET('3wkd_mjInDCfOthy7w_A60',$,'Overlap_P',$,(#30));
+#41=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1M1',$,$,$,(#20),#40);
+#50=IFCQUANTITYLENGTH('RelLen',$,$,4.2,$);
+#60=IFCELEMENTQUANTITY('1yqM3I0Wn6ah7BCQg6Cf_V',$,'Overlap_Q',$,$,(#50));
+#61=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1M3',$,$,$,(#20),#60);
+#100=IFCLOCALPLACEMENT($,#101);
+#101=IFCAXIS2PLACEMENT3D(#102,$,$);
+#102=IFCCARTESIANPOINT((0.,0.,0.));
+ENDSEC;
+END-ISO-10303-21;`;
+
+it('#14903 copying a room model keeps same-named property and quantity sets across edits and related definitions on export', async () => {
+  const parse = (bytes: Uint8Array) => new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+  const store = await parse(new TextEncoder().encode(ROOM_SETS_IFC));
+  const props = new PropertyTableBuilder(store.strings);
+  props.add({ entityId: 20, psetName: 'Overlap_P', psetGlobalId: '', propName: 'RelProp', propType: PropertyValueType.Label, value: 'from-rel-pset' });
+  props.add({ entityId: 20, psetName: 'Overlap_Q', psetGlobalId: '', propName: 'RoomProp', propType: PropertyValueType.Label, value: 'from-room-pset' });
+  props.add({ entityId: 20, psetName: 'Edited_P', psetGlobalId: '', propName: 'Note', propType: PropertyValueType.Label, value: 'before' });
+  props.add({ entityId: 20, psetName: 'Edited_Q', psetGlobalId: '', propName: 'Note', propType: PropertyValueType.Label, value: 'untouched' });
+  const qtys = new QuantityTableBuilder(store.strings);
+  qtys.add({ entityId: 20, qsetName: 'Overlap_Q', quantityName: 'RelLen', quantityType: QuantityType.Length, value: 4.2 });
+  qtys.add({ entityId: 20, qsetName: 'Overlap_P', quantityName: 'RoomLen', quantityType: QuantityType.Length, value: 3.5 });
+  qtys.add({ entityId: 20, qsetName: 'Edited_P', quantityName: 'Length', quantityType: QuantityType.Length, value: 6 });
+  qtys.add({ entityId: 20, qsetName: 'Edited_Q', quantityName: 'Length', quantityType: QuantityType.Length, value: 7 });
+  store.properties = props.build();
+  store.quantities = qtys.build();
+  store.sharedFile = { schemaVersion: 'IFC4', records: new Map() };
+  const view = new MutablePropertyView(store.properties, 'copy');
+  view.setQuantityExtractor(id => store.quantities.getForEntity(id));
+  view.setProperty(20, 'Edited_P', 'Note', 'edited');
+  view.setQuantity(20, 'Edited_Q', 'Length', 9, QuantityType.Length);
+  const copy = copyBatchInStore(store, new StoreEditor(store, view), [20], [{ offset: [0, 3, 0] }])[0].copyId;
+  const reopened = await parse(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  const psets = extractPropertiesOnDemand(reopened, copy);
+  const qsets = extractQuantitiesOnDemand(reopened, copy);
+  expect(psets.filter(set => set.name === 'Overlap_P')).toHaveLength(1);
+  expect(psets.find(set => set.name === 'Overlap_P')?.properties.find(p => p.name === 'RelProp')?.value).toBe('from-rel-pset');
+  expect(psets.find(set => set.name === 'Overlap_Q')?.properties.find(p => p.name === 'RoomProp')?.value).toBe('from-room-pset');
+  expect(psets.find(set => set.name === 'Edited_P')?.properties.find(p => p.name === 'Note')?.value).toBe('edited');
+  expect(psets.find(set => set.name === 'Edited_Q')?.properties.find(p => p.name === 'Note')?.value).toBe('untouched');
+  expect(qsets.filter(set => set.name === 'Overlap_Q')).toHaveLength(1);
+  expect(qsets.find(set => set.name === 'Overlap_Q')?.quantities.find(q => q.name === 'RelLen')?.value).toBeCloseTo(4.2, 6);
+  expect(qsets.find(set => set.name === 'Overlap_P')?.quantities.find(q => q.name === 'RoomLen')?.value).toBeCloseTo(3.5, 6);
+  expect(qsets.find(set => set.name === 'Edited_P')?.quantities.find(q => q.name === 'Length')?.value).toBeCloseTo(6, 6);
+  expect(qsets.find(set => set.name === 'Edited_Q')?.quantities.find(q => q.name === 'Length')?.value).toBeCloseTo(9, 6);
+});
+
+it('#14903 charges shared sets across one whole batch and starts fresh on the same editor', async () => {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(ROOM_SETS_IFC).buffer, { disableWorkerScan: true });
+  const props = new PropertyTableBuilder(store.strings);
+  // A related set is inspected for every copy, even when its relationship supplies the values.
+  for (let i = 0; i < 5_000; i++) props.add({
+    entityId: 20, psetName: 'Overlap_P', psetGlobalId: '', propName: 'P' + i, propType: PropertyValueType.Label, value: 'v',
+  });
+  store.properties = props.build();
+  store.sharedFile = { schemaVersion: 'IFC4', records: new Map() };
+  const view = new MutablePropertyView(store.properties, 'copy'), editor = new StoreEditor(store, view);
+  const copy = (count: number) => copyBatchInStore(store, editor, [20],
+    Array.from({ length: count }, (_, i) => ({ offset: [0, i + 1, 0] })));
+  const before = view.getNewEntities().length;
+  expect(() => copy(10)).toThrow(/50000 values in one operation/);
+  expect(view.getNewEntities()).toHaveLength(before);
+  expect(copy(6)).toHaveLength(6);
+  expect(copy(6)).toHaveLength(6);
 });

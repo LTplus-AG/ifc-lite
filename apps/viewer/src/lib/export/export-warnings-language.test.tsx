@@ -171,6 +171,29 @@ test('#14777 an export through STEP bytes says in the language what happened to 
   assert.deepEqual(await shown('IFC2X3', UNSUPPORTED), [left]);
 });
 
+test('#14603 an unrewritten georeferencing property set warning follows the viewer language while scripts stay English', async () => {
+  const withUnit = `#40=IFCSITE('0Site00000000000000001',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#50=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),#2);
+#51=IFCPROPERTYSET('0Conv00000000000000001',$,'ePSet_MapConversion',$,(#50));
+#52=IFCRELDEFINESBYPROPERTIES('0ConvRel00000000000001',$,$,$,(#40),#51);`;
+  const { stats, shownWarnings } = await exportModelStep({
+    modelId: 'm',
+    dataStore: await store('$', withUnit),
+    scheduleState: null,
+    options: { schema: 'IFC4', applyMutations: true, georefMutations: { projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } } },
+  });
+  const english = 'The georeferencing property sets of this file (ePSet_MapConversion) were not updated and still state their earlier values beside the written IfcMapConversion: one of their georeferencing properties carries its own Unit.';
+  assert.deepEqual(stats.warnings, [english]);
+  assert.deepEqual(shownWarnings.map(englishWarning), [english]);
+  for (const tag of TAGS) {
+    setLocale(tag);
+    const localized = shownWarning(shownWarnings[0]!);
+    assert.notEqual(localized, english, tag);
+    assert.match(localized, /ePSet_MapConversion.*IfcMapConversion.*Unit/, tag);
+    assert.doesNotMatch(localized, /exportWarning/, tag);
+  }
+});
+
 test('#14777 quantity and set names are data, even when two different pairs give the same English line', async () => {
   const dataStore = await parseStep(new TextEncoder().encode(`ISO-10303-21;
 HEADER;

@@ -45,7 +45,7 @@ pub(crate) struct PredefinedSet {
 impl BaseSets<'_, '_> {
     /// The quantity sets whose units a replayed edit of `id` can repeat: those
     /// a type object lists in `HasPropertySets`, then those relations attach (#15104).
-    pub(crate) fn unit_qsets(&mut self, id: u32) -> Vec<QSet> {
+    pub(crate) fn unit_qsets(&mut self, o: &Overlay, id: u32) -> Vec<QSet> {
         let attached = self.qsets(id);
         if !self.src.type_of(id).is_some_and(|ty| is_type_class(&ty)) {
             return attached;
@@ -57,11 +57,32 @@ impl BaseSets<'_, '_> {
             .filter(|&set| own.insert(set) && self.src.type_of(set).as_deref() == Some("IFCELEMENTQUANTITY"))
             .filter_map(|set| self.read_qset_with(set, false))
             .collect();
+        // A moved edit now lives under the record's current name. Keep that
+        // address even after detachment so still_has_qset can reject the old
+        // type and unit for a new member at that address (#15089, #15104).
+        for set in &mut sets {
+            let Some(source) = set.source else { continue };
+            if !o.migrated_qsets.contains(&(id, source)) { continue; }
+            let Some((_, attrs)) = self.live(o, source) else { continue };
+            if let Some(name) = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str) {
+                set.name = name.to_string();
+            }
+        }
         sets.extend(attached.into_iter().filter(|set| set.source.is_none_or(|id| !own.contains(&id))));
         sets
     }
 
-    /// Whether `owner` still has `set`, read from the file, under its file name.
+    /// A second edit of a renamed type set must not create a synthetic set
+    /// whose unit could outlive the attachment.
+    pub(crate) fn replay_qsets(&mut self, o: &Overlay, owner: u32) -> Vec<QSet> {
+        let sets = self.qsets(owner);
+        if !o.migrated_qsets.is_empty() && sets.iter().any(|s| s.source.is_some_and(|id| o.migrated_qsets.contains(&(owner, id)))) {
+            return self.unit_qsets(o, owner);
+        }
+        sets
+    }
+
+    /// Whether `owner` still has `set` under the name used for replay.
     /// Only a set its `HasPropertySets` lists in the file can be lost here: by
     /// a new name, or when neither that list nor a relationship names it now (#15104).
     pub(crate) fn still_has_qset(&mut self, o: &Overlay, owner: u32, set: &QSet) -> bool {
@@ -80,6 +101,50 @@ impl BaseSets<'_, '_> {
         let Some((ty, attrs)) = self.live(o, owner) else { return false };
         let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
         own.contains(&id) || related.iter().any(|&(set, _)| set == id)
+    }
+
+    /// Live `IfcElementQuantity` record IDs currently attached to `owner` under `name`.
+    pub(crate) fn live_qset_ids(&mut self, o: &Overlay, owner: u32, name: &str) -> Vec<u32> {
+        let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
+        let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
+        let mut ids = Vec::new();
+        for qid in own.into_iter().chain(related.into_iter().map(|(set, _)| set)) {
+            if ids.contains(&qid) { continue; }
+            if self.live(o, qid).is_some_and(|(qty, qattrs)| {
+                qty == "IFCELEMENTQUANTITY"
+                    && qattrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str) == Some(name)
+            }) {
+                ids.push(qid);
+            }
+        }
+        ids
+    }
+
+    /// Live property or quantity sets attached to `owner` (via `HasPropertySets` or `IfcRelDefinesByProperties`),
+    /// returning `(set_id, live_name, live_member_names)` in attachment order (#15089).
+    pub(crate) fn live_sets_for_rename(&mut self, o: &Overlay, owner: u32, is_qset: bool) -> Vec<(u32, String, Vec<String>)> {
+        let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
+        let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
+        let (want_ty, name_slot, list_slot) = if is_qset {
+            ("IFCELEMENTQUANTITY", slot::IfcElementQuantity::NAME.index(), slot::IfcElementQuantity::QUANTITIES.index())
+        } else {
+            ("IFCPROPERTYSET", slot::IfcPropertySet::NAME.index(), HAS_PROPERTIES_SLOT)
+        };
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        for sid in own.into_iter().chain(related.into_iter().map(|(set, _)| set)) {
+            if seen.contains(&sid) { continue; }
+            seen.push(sid);
+            let Some((sty, sattrs)) = self.live(o, sid) else { continue };
+            if sty != want_ty { continue; }
+            let name = sattrs.get(name_slot).and_then(JsVal::as_str).unwrap_or("").to_string();
+            let members = refs(sattrs.get(list_slot))
+                .into_iter()
+                .filter_map(|mid| self.live(o, mid)?.1.first().and_then(JsVal::as_str).filter(|n| !n.is_empty()).map(str::to_string))
+                .collect();
+            out.push((sid, name, members));
+        }
+        out
     }
 
     /// `effectiveMetadataRecord`: record `id` (UPPER class, attributes) as the
@@ -248,7 +313,7 @@ impl BaseSets<'_, '_> {
                 }
             }
             if !properties.is_empty() {
-                out.push(PSet { name, global_id, properties });
+                out.push(PSet { name, global_id, source: Some(pid), properties });
             }
         }
         out

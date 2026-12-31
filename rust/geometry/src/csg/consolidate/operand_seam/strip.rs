@@ -8,7 +8,7 @@
 //! two parallel axis-aligned rails qualify, so the new vertices are exactly
 //! on that edge even after f32 rounding. Never move an existing corner.
 
-use super::{clears_grid, placed::find_directed_edge, scale_point, to_f64, tri_normal_f64, v3, Mesh, MAX_FACES};
+use super::{placed::find_directed_edge, to_f64, tri_clears, tri_normal_f64, v3, Mesh, MAX_FACES};
 
 type Point = [f32; 3];
 type Tri = [u32; 3];
@@ -25,12 +25,7 @@ pub(super) fn repair(mesh: &mut Mesh, scale: f32) {
     while i < mesh.triangle_count() && mesh.triangle_count() + 4 <= MAX_FACES {
         let points = mesh.positions.as_chunks::<3>().0;
         let mut tri = mesh.indices.as_chunks::<3>().0[i];
-        let scaled = [
-            scale_point(points[tri[0] as usize], scale),
-            scale_point(points[tri[1] as usize], scale),
-            scale_point(points[tri[2] as usize], scale),
-        ];
-        if !clears_grid(scaled) {
+        if !tri_clears(points, tri, scale) {
             for _ in 0..3 {
                 tri.rotate_left(1);
                 let [a, b, c] = [
@@ -85,13 +80,7 @@ fn sort_rail(ids: &mut [u32], points: &[Point], axis: usize, direction: f32) {
 
 #[cold] #[inline(never)]
 fn all_clear(positions: &[Point], tris: &[Tri], scale: f32) -> bool {
-    tris.iter().all(|&tri| {
-        clears_grid([
-            scale_point(positions[tri[0] as usize], scale),
-            scale_point(positions[tri[1] as usize], scale),
-            scale_point(positions[tri[2] as usize], scale),
-        ])
-    })
+    tris.iter().all(|&tri| tri_clears(positions, tri, scale))
 }
 
 #[cold] #[inline(never)]

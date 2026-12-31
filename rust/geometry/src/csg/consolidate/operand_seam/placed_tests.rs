@@ -76,3 +76,28 @@ fn a_protected_face_keeps_its_index_and_each_side_keeps_its_normals_14671() {
     assert_eq!(blocked.indices, indices);
     assert_eq!(blocked.instance_meta.unwrap().rep_identity, 17);
 }
+
+// Three corners in one millimetre cell. Only the last two are within 0.1 mm
+// of each other. The skin test must see them whichever corner is stored first.
+#[test]
+fn a_close_pair_is_seen_in_every_storage_order_14671() {
+    let corners = [0.11001_f32, 0.11041, 0.11047].map(|x| [x, 0.0, 0.0]);
+    let skins = |order: &[usize]| {
+        let mut mesh = Mesh::new();
+        for &i in order {
+            mesh.positions.extend(corners[i]);
+        }
+        ClippingProcessor::has_close_skins(&mesh)
+    };
+    for i in [1, 2] {
+        assert_eq!(MILLIMETRE.point(corners[0]), MILLIMETRE.point(corners[i]));
+        assert_ne!(FINE.point(corners[0]), FINE.point(corners[i]));
+        assert!(!skins(&[0, i]) && !skins(&[i, 0]));
+    }
+    assert_ne!(FINE.point(corners[1]), FINE.point(corners[2]));
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        assert!(skins(&order), "{order:?}");
+    }
+    // A repeated corner, as every hard edge has, is not a second skin.
+    assert!(!skins(&[0, 1, 0, 1, 1]));
+}

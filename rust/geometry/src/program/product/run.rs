@@ -109,7 +109,7 @@ impl ProductControl<'_> {
                 }
                 Action::Placement => {
                     validate_plan!();
-                    match router.resolve_object_placement(element, decoder) {
+                    match self.product_placement(router, decoder) {
                         Ok(placement) => Action::Place(placement),
                         Err(error) => Action::Complete(Err(error)),
                     }

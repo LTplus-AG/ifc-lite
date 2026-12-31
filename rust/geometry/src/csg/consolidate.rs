@@ -10,6 +10,7 @@ mod conform;
 mod exact_boundary;
 mod plans;
 mod plan;
+mod reclose;
 mod recovery;
 mod operand_seam;
 mod outcome;
@@ -169,8 +170,9 @@ impl ClippingProcessor {
     /// retain represented closed subgrid boundaries.
     pub(super) fn consolidated(&self, mesh: &Mesh, opening: bool) -> Option<Mesh> {
         let usage = if opening { ConsolidationUse::ClosedOutput } else { ConsolidationUse::BooleanOperand };
-        Self::consolidate_closing_gaps_borrowed(mesh, self.length_unit_scale, true, true,
-            usage, true, None).map(|outcome| outcome.mesh)
+        let merged = Self::consolidate_closing_gaps_borrowed(mesh, self.length_unit_scale, true, true,
+            usage, true, None)?.mesh;
+        Some(if opening { merged } else { reclose::repair_operand(mesh, merged, self.length_unit_scale) })
     }
 
     fn consolidate_coplanar_with_unit_scale(mesh: Mesh, length_unit_scale: f64) -> Mesh {
@@ -192,8 +194,7 @@ impl ClippingProcessor {
 
     #[cfg(test)]
     pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
-        Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
-            ConsolidationUse::BooleanOperand, true)
+        self.consolidated(&mesh, false).unwrap_or(mesh)
     }
 
     #[cfg(any(test, feature = "csg_manifold_gate"))]
@@ -305,9 +306,8 @@ impl ClippingProcessor {
                 if !public || !exact || !certified || (operand && operand_seam::loses_face(&output, length_unit_scale)) {
                     if operand {
                         let source = (public && certified).then_some(&output);
-                        if let Some(closed) = operand_seam::recover(mesh, source, length_unit_scale, &supported) {
-                            return Some(ConsolidationOutcome::established(closed));
-                        }
+                        let closed = operand_seam::recover(mesh, source, length_unit_scale, &supported);
+                        if let Some(closed) = closed { return Some(ConsolidationOutcome::established(closed)); }
                     }
                     return Some(ConsolidationOutcome::established(baseline));
                 }

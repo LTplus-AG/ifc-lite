@@ -15,6 +15,8 @@ export const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth
   'bev-als-dtm-cog-v1': { provider: 'bev-als', maxWidth: 1200 },
   'bev-als-dtm-cog-v1-trieste': { provider: 'bev-als-trieste', maxWidth: 1200 },
   'bev-als-dtm-cog-v1-vienna': { provider: 'bev-als-vienna', maxWidth: 1200 },
+  'stadt-wien-bkm-v1': { provider: 'vienna-blocks', maxWidth: 1200 },
+  'stadt-wien-bkm-v1-trieste': { provider: 'vienna-blocks-trieste', maxWidth: 1200 },
   'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
   [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
 };

@@ -11,7 +11,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { BCFTopic } from '@ifc-lite/bcf';
-import { cleanup, click, render, waitFor } from '@/test/render.js';
+import { cleanup, click, render, waitFor as waitUntil } from '@/test/render.js';
 import { FolderOpfs } from '@/test/folder-opfs';
 import { initializeBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { clearBcfServerConfig, saveBcfServerConfig } from '@/services/bcf-server';
@@ -19,6 +19,10 @@ import { useViewerStore } from '@/store';
 import { BCFPanel } from './BCFPanel.js';
 
 installLayout();
+
+// Without the feature almost every test here fails in a wait. At the default 15 s each,
+// the file would hit its 120 s limit and report a timeout instead of those failures.
+const waitFor = (done: () => boolean, message: string) => waitUntil(done, message, 8_000);
 
 const realFetch = globalThis.fetch;
 const realLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');

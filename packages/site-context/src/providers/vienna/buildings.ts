@@ -19,6 +19,11 @@ export interface ViennaBuildingsOptions extends ViennaAreaOptions {
 const MAX_OBJECTS = 2500;
 const MAX_SCALARS = 4_000_000;
 const MAX_METADATA_WORK = 1_500_000;
+const ACCEPTED_CRS = new Set([
+  'urn:ogc:def:crs,crs:EPSG::31256',
+  'urn:ogc:def:crs:EPSG::31256',
+  'EPSG:31256',
+]);
 
 type CityFeature = CityModelData['features'][number];
 
@@ -56,7 +61,7 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
       signal.throwIfAborted();
       const model = options.parseCityGml(batch, '2');
       signal.throwIfAborted();
-      if (!['urn:ogc:def:crs,crs:EPSG::31256', 'EPSG:31256'].includes(String(model.metadata.referenceSystem))) {
+      if (typeof model.metadata.referenceSystem !== 'string' || !ACCEPTED_CRS.has(model.metadata.referenceSystem)) {
         throw new Error('Vienna CityGML must declare EPSG:31256');
       }
       sheetDisplayGeometry ||= model.metadata.geometryUse === 'display-only';

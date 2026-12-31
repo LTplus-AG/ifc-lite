@@ -372,6 +372,83 @@ describe('Vienna municipal context', () => {
     ]));
   });
 
+  it('accepts the standard OGC EPSG:31256 URN and rejects unrelated CityGML CRS declarations', async () => {
+    const archive = zipSync({ 'sheet.gml': strToU8('<test/>') });
+    const fetcher: typeof fetch = async url => String(url).includes('data.wien.gv.at')
+      ? index([cell('100-098', 0, 348500, 500)])
+      : new Response(Uint8Array.from(archive));
+    const accepted = await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550], fetch: fetcher,
+      parseCityGml: () => {
+        const model = cityModel();
+        model.metadata.referenceSystem = 'urn:ogc:def:crs:EPSG::31256';
+        return model;
+      },
+    });
+    expect(accepted.transport.tilesLoaded).toBe(1);
+    expect(accepted.snapshot?.layers[0].features.map(feature => feature.id)).toEqual(['325']);
+
+    const rejected = await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550], fetch: fetcher,
+      parseCityGml: () => {
+        const model = cityModel();
+        model.metadata.referenceSystem = 'urn:ogc:def:crs:EPSG::25833';
+        return model;
+      },
+    });
+    expect(rejected.snapshot).toBeNull();
+    expect(rejected.transport.tilesLoaded).toBe(0);
+    expect(rejected.coverage.reasons).toEqual(expect.arrayContaining([
+      expect.stringContaining('Vienna CityGML must declare EPSG:31256'),
+    ]));
+  });
+
+  it('passes relative URLs through unchanged and preserves Request properties on Vienna ZIP rewrites', async () => {
+    const seen: Array<{ input: RequestInfo | URL; init: RequestInit | undefined }> = [];
+    const wrapped = siteContext.createViennaSameOriginFetch('https://viewer.example', async (input, init) => {
+      seen.push({ input, init });
+      return new Response(null, { status: 204 });
+    });
+
+    const relativeInit: RequestInit = { headers: { 'X-Check': '1' } };
+    await wrapped('/api/status', relativeInit);
+    expect(seen[0].input).toBe('/api/status');
+    expect(seen[0].init).toBe(relativeInit);
+
+    const controller = new AbortController();
+    const request = new Request('https://www.wien.gv.at/ma41datenviewer/downloads/geodaten/lod2_gml/105082_lod2_gml.zip', {
+      method: 'POST',
+      headers: { 'If-None-Match': '"sheet:2"', 'X-Client': 'viewer' },
+      body: 'payload',
+      signal: controller.signal,
+    });
+    await wrapped(request);
+    expect(String(seen[1].input)).toBe('https://viewer.example/api/context/vienna?layer=buildings&sheet=105-082');
+    expect(seen[1].init?.method).toBe('POST');
+    expect(new Headers(seen[1].init?.headers).get('if-none-match')).toBe('"sheet:2"');
+    expect(new Headers(seen[1].init?.headers).get('x-client')).toBe('viewer');
+    expect(seen[1].init?.signal).toBe(request.signal);
+    expect(seen[1].init?.body).toBe(request.body);
+    expect(seen[1].init).toMatchObject({ cache: 'default', credentials: 'omit', redirect: 'error' });
+
+    const overrideController = new AbortController();
+    const getRequest = new Request('https://www.wien.gv.at/ma41datenviewer/downloads/geodaten/dgm_tif/35_4_dgm_tif.zip', {
+      headers: { 'If-None-Match': '"dgm:1"' },
+      signal: controller.signal,
+    });
+    await wrapped(getRequest, {
+      headers: { 'If-None-Match': '"dgm:2"' },
+      signal: overrideController.signal,
+      credentials: 'include',
+      redirect: 'follow',
+    });
+    expect(String(seen[2].input)).toBe('https://viewer.example/api/context/vienna?layer=terrain&sheet=35%2F4');
+    expect(seen[2].init?.method).toBe('GET');
+    expect(new Headers(seen[2].init?.headers).get('if-none-match')).toBe('"dgm:2"');
+    expect(seen[2].init?.signal).toBe(overrideController.signal);
+    expect(seen[2].init).toMatchObject({ cache: 'default', credentials: 'omit', redirect: 'error' });
+  });
+
   it('hands back baseline buildings when the asset host returns 403 and rewrites ZIP URLs for same-origin relay', async () => {
     const forwarded: string[] = [];
     const sameOriginFetch = siteContext.createViennaSameOriginFetch('https://viewer.example', async input => {

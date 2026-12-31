@@ -9,7 +9,7 @@ import { ATTR, type IfcxNode } from '../../types.js';
 import { bakedDigest, bakedPath } from '../carrier.js';
 import type { EvaluationMesh } from '../evaluator.js';
 import { IDENTITY_NAMESPACE } from '../generated-use.js';
-import { PARAM_BAKED, paramRecord, sha256Digest } from '../inputs-hash.js';
+import { PARAM_BAKED, sha256Digest } from '../inputs-hash.js';
 import { jcsCanonicalBytes } from '../jcs.js';
 
 /** The namespace of URLs (RFC 9562). */

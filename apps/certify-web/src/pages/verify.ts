@@ -2,11 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { parsePublicKeys, sha256Hex, TRUSTED_ISSUERS, verifyReceipt, type CertifyKey } from '@ifc-lite/certify-receipt/browser';
+import { parsePublicKeys, sha256Hex, TRUSTED_ISSUERS, verifyReceipt, type CertifyKey, type VerifyResult } from '@ifc-lite/certify-receipt/browser';
 import { publishedKeys } from '../api.js';
 import { bytes, filePicker, fill, h } from '../dom.js';
 import { facts, verdictBanner } from '../receipt-view.js';
 import { steps } from '../signature.js';
+
+/** Without a key nothing in a receipt is confirmed, but it is not false either. What is wrong without a key stays. */
+function withoutKey(result: VerifyResult): VerifyResult {
+  const { format, issuer, model } = result.steps;
+  const open = (step: typeof issuer) => (step === 'ok' ? 'skipped' : step);
+  const missing = `No trusted key has the id ${result.receipt?.signature.keyId}`;
+  return { ...result, steps: { format, issuer: open(issuer), key: 'skipped', signature: 'skipped', model: open(model) }, problems: result.problems.filter(problem => problem !== missing) };
+}
 
 export function verifyPage(): HTMLElement {
   let receipt: { name: string; value: unknown } | undefined;
@@ -25,14 +33,17 @@ export function verifyPage(): HTMLElement {
     if (!receipt) return fill(output);
     try {
       const custom = own.value.trim();
-      const result = await verifyReceipt(receipt.value, {
-        keys: custom ? parsePublicKeys(custom) : published, ...(custom ? {} : { issuers: TRUSTED_ISSUERS }), ...(model ? { modelSha256: model.sha256 } : {}),
+      const keys = custom ? parsePublicKeys(custom) : published;
+      const checked = await verifyReceipt(receipt.value, {
+        keys, ...(custom ? {} : { issuers: TRUSTED_ISSUERS }), ...(model ? { modelSha256: model.sha256 } : {}),
       });
       if (mine !== turn) return;
+      const noKey = keys.length === 0 && checked.steps.format === 'ok', result = noKey ? withoutKey(checked) : checked;
       const signed = result.steps.signature === 'ok' && result.steps.key === 'ok' && result.steps.issuer !== 'failed';
       const headline = result.ok ? 'Genuine. The receipt belongs to this file.'
         : signed && !model ? 'The signature is genuine. Add the IFC file to see whether the receipt belongs to it.'
-          : 'Not genuine for this file.';
+          : noKey ? 'This receipt cannot be verified yet, because no public key is loaded.'
+            : 'Not genuine for this file.';
       fill(output,
         h('h2', {}, headline), steps(result),
         // An unconfirmed receipt is not repeated as if it said something.

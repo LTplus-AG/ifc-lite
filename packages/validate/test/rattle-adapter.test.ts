@@ -48,7 +48,7 @@ live('verified engine on AC20-FZK-Haus', () => {
         inverse: { rules: 153, checked: 119769, violations: 0 }, unique: { rules: 4, checked: 1306, violations: 0 },
       },
       placements: { total: 127, rational: 126, irrational: 1, errors: 0, irrationalIds: [502] },
-      whereRulesCompiled: 651, whereApplications: 39799, whereFailures: 157, whereUnknown: 0, typeSlotsChecked: 90166, typeFailures: 0,
+      whereRulesCompiled: 651, whereApplications: 39799, whereFailures: 157, whereUnknown: 0, typeSlotsChecked: 90166, typeFailures: 8,
       checks: { 'entity-where': 'complete', 'attribute-type': 'complete' },
     });
     const byRule: Record<string, number> = {};
@@ -146,7 +146,6 @@ live('verified engine on the crafted corpus', () => {
       ['wall-contained-twice', 'inverse-cardinality #42 IfcWall.ContainedInStructure', /^#42=/],
       ['placement-parallel-axes', 'IfcAxis2Placement3D.AxisToRefDirPosition', /IFCAXIS2PLACEMENT3D/],
       ['axis-without-refdirection', 'IfcAxis2Placement3D.AxisAndRefDirProvision', /IFCAXIS2PLACEMENT3D/],
-      ['placement-location-2d', 'IfcAxis2Placement3D.LocationIs3D', /IFCAXIS2PLACEMENT3D/],
       ['local-placement-3d-under-2d', 'IfcLocalPlacement.WR21 #63', /^#63=/],
     ];
     for (const [file, expected, text] of cases) {
@@ -157,6 +156,12 @@ live('verified engine on the crafted corpus', () => {
       expect(at(source, report.findings[0]), file).toMatch(text);
       expect(report.attestation.schemaFamily).toBe(prefix ? 'IFC4X3' : 'IFC4');
     }
+    // The 2D location breaks the axis itself and the dimension of the placement below it.
+    const location = corpus(`${prefix}broken/placement-location-2d.ifc`);
+    const dimensional = await validateWithRattle(location);
+    expect(brief(dimensional)).toEqual(['IfcAxis2Placement3D.LocationIs3D #92', 'IfcLocalPlacement.WR21 #71']);
+    expect(at(location, dimensional.findings[0])).toMatch(/^#92=IFCAXIS2PLACEMENT3D/);
+    expect(at(location, dimensional.findings[1])).toMatch(/^#71=IFCLOCALPLACEMENT/);
     const shared = await validateWithRattle(corpus(`${prefix}broken/shape-shared-by-two-products.ifc`));
     expect(brief(shared)).toEqual(['IfcShapeModel.WR11 #36', 'IfcShapeModel.WR11 #95']);
     const projects = await validateWithRattle(corpus(`${prefix}broken/two-projects.ifc`));

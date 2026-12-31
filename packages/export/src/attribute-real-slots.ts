@@ -65,7 +65,7 @@ export function negativeQuantitySlot(entityType: string, index: number, value: I
     : value;
   if (typeof raw !== 'string' && typeof raw !== 'number') return;
   const n = Number(raw);
-  if (Number.isFinite(n) && n < 0) return `${n} is negative, and ${IFC_ENTITY_NAMES[upper]} must be at least 0`;
+  if (n < 0) return `${n} is negative, and ${IFC_ENTITY_NAMES[upper]} must be at least 0`;
 }
 
 /**

@@ -292,3 +292,16 @@ END-ISO-10303-21;`;
     .map(set => [set.name, set.quantities.map(q => `${q.name}=${q.value}`).sort()]);
   expect(rows).toEqual([['Q', ['Added=4', 'L=1', 'W=7']]]);
 });
+
+it('#14820 refuses a negative IFC4X3 count too large for a double', async () => {
+  const value = `-${'9'.repeat(309)}`;
+  for (const path of ['named', 'positional']) {
+    const { view, write } = await fixture('IFC4X3', 'Count');
+    if (path === 'named') view.setAttribute(10, 'CountValue', value);
+    else view.setPositionalAttribute(10, 3, value);
+    const { text, warnings } = write();
+    expect(text, path).toContain("#10=IFCQUANTITYCOUNT('Original',$,$,12,$);");
+    expect(warnings, path).toHaveLength(1);
+    expect(warnings[0], path).toContain('is negative, and IfcQuantityCount must be at least 0');
+  }
+});

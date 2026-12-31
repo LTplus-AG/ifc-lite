@@ -42,7 +42,7 @@ export function siteContextAttributionTexts(
 
 const CC_BY_4 = ['CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'] as const;
 const OGL_3 = ['OGL v3.0', 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/'] as const;
-/** Data owners by the start of their credit line, the official page it links to, and the licence. */
+/** Data owners by the start of their credit line, the official page it links to, and the licence where it has a page of its own. */
 const OWNERS = [
   ['© 3DBAG by tudelft3d and 3DGI', 'https://docs.3dbag.nl/en/copyright/', CC_BY_4],
   ['Bundesamt für Eich- und Vermessungswesen (BEV), Höhen-Grid', 'https://www.bev.gv.at/Services/Produkte/Grundlagenvermessung/Hoehen-Grid.html', CC_BY_4],
@@ -50,6 +50,7 @@ const OWNERS = [
   ['© Environment Agency copyright and/or database right 2022. All rights reserved. Lidar surface model', 'https://www.data.gov.uk/dataset/92534f24-0b92-4b28-9986-347cf6678b39/lidar-composite-first-return-digital-surface-model-fz-dsm-1m', OGL_3],
   ['© Environment Agency copyright and/or database right 2022.', 'https://www.data.gov.uk/dataset/f0db0249-f17b-4036-9e65-309148c97ce4/national-lidar-programme', OGL_3],
   ['Datenquelle: Stadt Wien – data.wien.gv.at', 'https://digitales.wien.gv.at/ogd-nutzungsbedingungen/', CC_BY_4],
+  ['City of New York, Office of Technology and Innovation · Building Footprints', 'https://cityofnewyork.github.io/opendatatsm/publicpolicies.html', null],
 ] as const;
 
 /**
@@ -115,15 +116,14 @@ function OfficialImageryCredit({ text }: { text: string }) {
   );
 }
 
-/** A credit line linked to its owner, and its licence. Any other text as it is. */
+/** A credit line linked to its owner, and to its licence if that has a page. Any other text as it is. */
 function Credit({ text, roadSource }: { text: string; roadSource?: string }) {
   if (roadSource) return <a className="pointer-events-auto underline" href={roadSource} target="_blank" rel="noreferrer">{text}</a>;
   const owner = OWNERS.find(([start]) => text.startsWith(start));
   if (owner) return (
     <>
       <a className="pointer-events-auto underline" href={owner[1]} target="_blank" rel="noreferrer">{text}</a>
-      {' · '}
-      <a className="pointer-events-auto underline" href={owner[2][1]} target="_blank" rel="noreferrer">{owner[2][0]}</a>
+      {owner[2] && <>{' · '}<a className="pointer-events-auto underline" href={owner[2][1]} target="_blank" rel="noreferrer">{owner[2][0]}</a></>}
     </>
   );
   return <OfficialImageryCredit text={text} />;

@@ -27,9 +27,11 @@ import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
 import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
+import { nycTerrainWindow } from './nyc-terrain';
+import { nycCovers, NYC_CREDIT } from './nyc-coverage';
 import { declarableHeightReferences } from './regional-coverage';
 import { registerSiteContextCleanup } from './session-cleanup';
-import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES } from './worldwide-adapters';
+import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES, VIEWER_DATASETS } from './worldwide-adapters';
 import type { TerrainGroundGrid } from '@/hooks/ingest/terrainGroundGrid';
 import type { StreetscapeArea } from './streetscape-plan';
 import { planStreetscapeQueries, streetscapeArea, type StreetscapeQueries } from './streetscape-queries';
@@ -153,7 +155,7 @@ export async function resolveWorldwideContextPlan(
     availableCapabilities: capabilities,
   }, {
     ...WORLDWIDE_CONTEXT_CATALOG,
-    datasets: WORLDWIDE_CONTEXT_CATALOG.datasets.filter(dataset =>
+    datasets: VIEWER_DATASETS.filter(dataset =>
       dataset.health !== 'unavailable' && !Object.values(dataset.rights).includes('deny')
       && (isBrowserDirect(dataset) || (verticalCrs !== null
         && (dataset.frame.verticalCrs === verticalCrs || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID)))),
@@ -171,11 +173,15 @@ export async function resolveWorldwideContextPlan(
       try {
         const extent = await layerBounds(dataset, cell, geoBounds, radiusMetres, requestBoxes);
         if (!extent) {
-          const within = await widestRadius(dataset, cell, geoBounds, radiusMetres);
+          const within = await widestRadius(dataset, cell, radiusMetres);
           if (within && within > (detailedWithin[kind] ?? 0)) detailedWithin[kind] = within;
           continue;
         }
         const candidate: WorldwideLayer = { kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) };
+        // The direct 3D preview tries NYC first. Show both possible recipients before loading.
+        if (dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID && !configured.footprints && nycCovers(extent)) {
+          candidate.dataset = { ...dataset, attribution: [NYC_CREDIT, ...dataset.attribution] };
+        }
         if (preferred) { preferred.fallback = candidate; break; }
         preferred = candidate;
         layers.push(preferred);
@@ -202,17 +208,19 @@ export async function resolveWorldwideContextPlan(
 async function layerBounds(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number, projected: Record<string, RequestBox>): Promise<RequestBox | null> {
   const adapter = AREA_ADAPTERS[dataset.adapterId];
   if (!adapter) return wgs84;
+  if (adapter.provider === 'nyc-3dep' && !nycCovers(wgs84)) return null;
   const { crs, horizontalUnitToMetres } = dataset.frame;
   if (!crs || horizontalUnitToMetres !== 1) return null;
   const box = projected[crs] ??= await projectedBox(cell, radius, crs);
+  if (adapter.provider === 'nyc-3dep' && !nycTerrainWindow(box)) return null;
   const [west, south, east, north] = box;
   return Math.max(east - west, north - south) <= adapter.maxWidth ? box : null;
 }
 
 /** The widest radius on offer below `radius` that `dataset` serves around the cell. */
-async function widestRadius(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number): Promise<SiteContextRadius | null> {
+async function widestRadius(dataset: Dataset, cell: RequestBox, radius: number): Promise<SiteContextRadius | null> {
   for (const smaller of SITE_CONTEXT_RADII.filter(offered => offered < radius).sort((a, b) => b - a)) {
-    if (await layerBounds(dataset, cell, wgs84, smaller, {})) return smaller;
+    if (await layerBounds(dataset, cell, geographicBox(cell, smaller), smaller, {})) return smaller;
   }
   return null;
 }

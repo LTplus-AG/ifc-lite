@@ -23,12 +23,12 @@ import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient'
 import type { LayerRequest } from '@/lib/site-context/request-boxes';
 import type { OwnedStreetscapePlan, StreetscapeFailure } from '@/lib/site-context/streetscape-plan';
 import type { ContextVisualStyle } from '@/lib/site-context/context-lookdev';
+import type { SiteContextRadius } from '@/lib/site-context/site-context-radii';
 import { defineSliceTeardown } from '../teardown.js';
 
 type ViewerContextProgress = SiteContextProgress | { stage: 'site-plan' };
 
-export type SiteContextRadius = 100 | 200 | 300 | 500;
-export const SITE_CONTEXT_RADII: readonly SiteContextRadius[] = [100, 200, 300, 500];
+export { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/lib/site-context/site-context-radii';
 /** The categories the viewer can request. `buildings` arrives from the core when it is built; nothing here changes then. */
 export const SITE_CONTEXT_CATEGORIES: readonly SiteContextLayerKind[] = ['terrain', 'parcel', 'buildings'];
 

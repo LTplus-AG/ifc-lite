@@ -8,9 +8,10 @@
  */
 
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
-import { FOOTPRINT_PREVIEW_ADAPTER_ID, WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
+import { FOOTPRINT_PREVIEW_ADAPTER_ID, type WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
 import { contextServiceCapabilities, type WorldwideContextServices } from './context-services';
-import { DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES } from './worldwide-adapters';
+import { nycCovers } from './nyc-coverage';
+import { DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES, VIEWER_DATASETS } from './worldwide-adapters';
 
 type ContextDatasetDescriptor = (typeof WORLDWIDE_CONTEXT_CATALOG)['datasets'][number];
 
@@ -28,6 +29,7 @@ export interface RegionalCoverageEntry {
     | 'siteContext.coverage.region.berlin'
     | 'siteContext.coverage.region.helsinki'
     | 'siteContext.coverage.region.vienna'
+    | 'siteContext.coverage.region.nyc'
     | 'siteContext.coverage.region.global';
   crs: string;
   /** The height systems in which all `layers` can be used, the usual one first. */
@@ -53,6 +55,7 @@ const REGION_SPECS: readonly RegionSpec[] = [
   { id: 'berlin', regionKey: 'siteContext.coverage.region.berlin', providers: ['berlin'], point: [13.3777, 52.5163], crs: 'EPSG:25833', heights: ['EPSG:7837'] },
   { id: 'helsinki', regionKey: 'siteContext.coverage.region.helsinki', providers: ['helsinki'], point: [24.9525, 60.1695], crs: 'EPSG:3879', heights: ['EPSG:3900'] },
   { id: 'vienna', regionKey: 'siteContext.coverage.region.vienna', providers: ['stadt-wien', 'bev'], point: [16.3731, 48.2085], crs: 'EPSG:31256', heights: ['EPSG:8881', 'EPSG:5778'] },
+  { id: 'nyc', regionKey: 'siteContext.coverage.region.nyc', providers: ['usgs'], point: [-73.9857, 40.7484], crs: 'EPSG:32618', heights: ['EPSG:5703'] },
   { id: 'global', regionKey: 'siteContext.coverage.region.global', providers: ['copernicus', 'overture'], point: [-73.9855, 40.758], crs: 'EPSG:4326', heights: ['EPSG:3855'] },
 ];
 
@@ -79,7 +82,7 @@ function usableInHeight(dataset: ContextDatasetDescriptor, height: string): bool
 /** One entry per region with loadable layers. Switzerland has its own loader, so its sources count as loadable. */
 export function buildRegionalCoverageSummary(services?: WorldwideContextServices): RegionalCoverageEntry[] {
   const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities(services)];
-  const available = WORLDWIDE_CONTEXT_CATALOG.datasets.filter(dataset => dataset.adapterId === 'swiss-v1' || isLoadable(dataset, capabilities));
+  const available = VIEWER_DATASETS.filter(dataset => dataset.adapterId === 'swiss-v1' || isLoadable(dataset, capabilities));
   return REGION_SPECS.flatMap(({ id, regionKey, providers, point, crs, heights }) => {
     const matched = available.filter(dataset => providers.includes(dataset.providerId) && coversPoint(dataset, point));
     if (!matched.length) return [];
@@ -116,7 +119,8 @@ export function regionalHeightCandidates(
 ): string[] {
   const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities()];
   const datums = new Set<string>();
-  for (const dataset of WORLDWIDE_CONTEXT_CATALOG.datasets) {
+  for (const dataset of VIEWER_DATASETS) {
+    if (dataset.adapterId === 'nyc-3dep' && !nycCovers([west, south, east, north])) continue;
     if (!isLoadable(dataset, capabilities) || !sharesHorizontalSystem(dataset, crs)) continue;
     if (!dataset.frame.verticalCrs || (frameDatum && dataset.frame.verticalCrs !== frameDatum)) continue;
     if (!dataset.coverage.bounds.some(([w, s, e, n]) => w <= west && s <= south && e >= east && n >= north)) continue;

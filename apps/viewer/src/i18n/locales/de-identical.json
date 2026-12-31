@@ -2083,6 +2083,10 @@
     "value": "Vegetation",
     "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
   },
+  "siteContext.coverage.region.nyc": {
+    "value": "New York City (USA)",
+    "reason": "siteContext.coverage.region.nyc: city name and country code, written the same in German; the data covers the city, not the state."
+  },
   "siteContext.coverage.region.england": {
     "value": "England",
     "reason": "siteContext.coverage.region.england: place name, spelled the same in German; the data covers England, not all of Great Britain."

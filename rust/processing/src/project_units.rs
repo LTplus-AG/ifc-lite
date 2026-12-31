@@ -11,7 +11,7 @@
 //! owning project's unit class.
 
 use ifc_lite_core::parser::StepRecord;
-use ifc_lite_core::{EntityDecoder, EntityScanner, IfcType, ProjectUnits, UnitScales};
+use ifc_lite_core::{slot, EntityDecoder, EntityScanner, IfcType, ProjectUnits, UnitScales};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Compact wire encoding matching `ProjectUnitColumns` in JS/TS consumers.
@@ -244,16 +244,18 @@ impl OwnershipGraph {
             let raw = &content[start..end];
             if kw.eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE") {
                 // RelatedElements precedes RelatingStructure, unlike the other lists.
-                add_parent_to_list(raw, 5, 4, &mut refs, &mut graph.parents);
-            } else if kw.eq_ignore_ascii_case("IFCRELNESTS")
-                || kw.eq_ignore_ascii_case("IFCRELDECLARES")
-                || kw.eq_ignore_ascii_case("IFCRELAGGREGATES")
-            {
-                add_parent_to_list(raw, 4, 5, &mut refs, &mut graph.parents);
-            } else if kw.eq_ignore_ascii_case("IFCRELVOIDSELEMENT")
-                || kw.eq_ignore_ascii_case("IFCRELFILLSELEMENT")
-            {
-                add_parent_to_single(raw, 4, 5, &mut graph.parents);
+                use slot::IfcRelContainedInSpatialStructure as R;
+                add_parent_to_list(raw, R::RELATING_STRUCTURE.index(), R::RELATED_ELEMENTS.index(), &mut refs, &mut graph.parents);
+            } else if kw.eq_ignore_ascii_case("IFCRELNESTS") {
+                add_parent_to_list(raw, slot::IfcRelNests::RELATING_OBJECT.index(), slot::IfcRelNests::RELATED_OBJECTS.index(), &mut refs, &mut graph.parents);
+            } else if kw.eq_ignore_ascii_case("IFCRELDECLARES") {
+                add_parent_to_list(raw, slot::IfcRelDeclares::RELATING_CONTEXT.index(), slot::IfcRelDeclares::RELATED_DEFINITIONS.index(), &mut refs, &mut graph.parents);
+            } else if kw.eq_ignore_ascii_case("IFCRELAGGREGATES") {
+                add_parent_to_list(raw, slot::IfcRelAggregates::RELATING_OBJECT.index(), slot::IfcRelAggregates::RELATED_OBJECTS.index(), &mut refs, &mut graph.parents);
+            } else if kw.eq_ignore_ascii_case("IFCRELVOIDSELEMENT") {
+                add_parent_to_single(raw, slot::IfcRelVoidsElement::RELATING_BUILDING_ELEMENT.index(), slot::IfcRelVoidsElement::RELATED_OPENING_ELEMENT.index(), &mut graph.parents);
+            } else if kw.eq_ignore_ascii_case("IFCRELFILLSELEMENT") {
+                add_parent_to_single(raw, slot::IfcRelFillsElement::RELATING_OPENING_ELEMENT.index(), slot::IfcRelFillsElement::RELATED_BUILDING_ELEMENT.index(), &mut graph.parents);
             } else if kw.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
                 add_type_peers(raw, &mut refs, &mut graph.type_peers);
             }
@@ -296,9 +298,9 @@ fn add_parent_to_single(raw: &[u8], parent_idx: usize, child_idx: usize, parents
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn add_type_peers(raw: &[u8], refs: &mut Vec<u32>, type_peers: &mut FxHashMap<u32, Vec<u32>>) {
     let Some(rec) = StepRecord::parse(raw) else { return };
-    let Some(type_id) = rec.ref_at(5) else { return };
+    let Some(type_id) = rec.ref_at(slot::IfcRelDefinesByType::RELATING_TYPE.index()) else { return };
     refs.clear();
-    if rec.ref_list_at(4, refs).is_some() {
+    if rec.ref_list_at(slot::IfcRelDefinesByType::RELATED_OBJECTS.index(), refs).is_some() {
         for &occ_id in refs.iter() {
             push_edge(type_peers, occ_id, type_id);
             push_edge(type_peers, type_id, occ_id);

@@ -80,6 +80,9 @@ flowchart TB
       ghcr.io/ltplus-ag/ifc-lite-server
     ```
 
+    This runs `latest`, the newest release. See [Image tags](#image-tags) for
+    the others.
+
 === "Native Binary"
 
     ```bash
@@ -1028,6 +1031,20 @@ plus network transfer, so repeat loads are much faster than the first load.
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | 5 | Longest a queued request waits for a permit |
 | `IFC_MEM_SHED_PCT` | 85 | RSS percentage of the budget above which new parses are shed |
 | `IFC_METRICS_ENABLED` | false | Expose `GET /api/v1/metrics` |
+
+### Image tags
+
+The image is `ghcr.io/ltplus-ag/ifc-lite-server`.
+
+| Tag | Points to | Platforms |
+|-----|-----------|-----------|
+| `latest` | The newest `@ifc-lite/server-bin` release. It moves only when a new version is released | amd64, arm64 |
+| `<version>`, such as `2.0.1` | That release | amd64, arm64 |
+| `main` | The newest build of the `main` branch, not released yet | amd64 |
+| `<commit>`, the first 7 characters of the commit | The build of that commit | amd64; also arm64 for a release |
+
+Pin a version in production, so that an upgrade happens when you choose it. Use
+`main` only to try a change before its release.
 
 ### Docker Compose
 

@@ -22,11 +22,11 @@ type TrustLabelKey =
 
 const TIER_STYLES: Record<GeodeticTrustTier, { box: string; labelKey: TrustLabelKey }> = {
   'survey-verified': {
-    box: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    box: 'border-ok-border bg-ok-surface text-ok',
     labelKey: 'siteContext.trust.surveyVerified',
   },
   'grid-converted': {
-    box: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+    box: 'border-info-border bg-info-surface text-info',
     labelKey: 'siteContext.trust.gridConverted',
   },
   'declared-frame': {

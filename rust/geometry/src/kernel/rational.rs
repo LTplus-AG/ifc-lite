@@ -37,6 +37,7 @@ pub(super) fn vec(p: [f64; 3]) -> V3 {
 /// Exact average of explicit points. Finite fallback for a degenerate (d==0)
 /// implicit point whose λ/d is undefined (avoids a worker-aborting div-by-zero).
 #[cold] #[inline(never)] fn average(pts: &[[f64; 3]]) -> V3 {
+    // A length is finite, and both callers pass a fixed, non-empty array, so `n` is not zero.
     let n = BigRational::from_float(pts.len() as f64).unwrap();
     let mut acc = [r(0.0), r(0.0), r(0.0)];
     for p in pts {

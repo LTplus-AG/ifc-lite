@@ -187,7 +187,7 @@ import { siblingVerifies } from './lib/finding-proof-of-work.mjs';
  * regex over this file's source, which failed silently in one direction -- a
  * reason spelled with a digit, or in double quotes, was simply invisible.
  *
- * `validate-findings.test.mjs` holds the guard that this covers every raise
+ * `validate-findings-contract.test.mjs` holds the guard that this covers every raise
  * site, because the raise sites live here and a new reason is added here.
  */
 export const REASONS = new Set([

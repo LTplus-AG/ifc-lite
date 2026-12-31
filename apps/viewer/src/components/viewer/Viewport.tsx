@@ -321,7 +321,7 @@ export function Viewport({
         ref={canvasRef}
         data-viewport="main"
         tabIndex={-1}
-        className={`w-full h-full block ${cesiumActive ? 'relative z-[1]' : ''}`}
+        className={`w-full h-full block ${cesiumActive ? 'relative z-1' : ''}`}
         style={{ touchAction: 'none', ...canvasStyle }}
         onPointerDown={focusViewportForKeyboardShortcuts}
       />

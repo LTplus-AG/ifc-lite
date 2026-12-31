@@ -63,11 +63,15 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
     // Reuse the geometry router for both unit-scale and the placement resolver,
     // exactly like the mesh pipeline (and the symbolic builder).
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
-    let router = GeometryRouter::with_units(content, &mut decoder);
-    if router.length_unit_refused() {
+    let first_scales = ifc_lite_processing::prepass::resolve_unit_scales(content.as_bytes(), None, &mut decoder);
+    let unit_plan = ifc_lite_processing::project_units::ProjectUnitPlan::from_decoder(
+        content.as_bytes(), &first_scales, &mut decoder,
+    );
+    if unit_plan.all_refused() {
         return Vec::new(); // a refused length unit draws nothing (#7678)
     }
-    let unit_scale = router.unit_scale();
+    let router = GeometryRouter::with_units(content, &mut decoder);
+    let default_scale = router.unit_scale();
 
     // RTC offset (metres): exact when supplied by the browser mesh pre-pass;
     // otherwise the standalone whole-source choice (#4665, #4799).
@@ -85,9 +89,16 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
         let Ok(grid) = decoder.decode_at_with_id(id, start, end) else {
             continue;
         };
-        // Full placement chain for the grid, translation scaled to metres.
-        // Does NOT subtract RTC — we do that per point below.
-        let Ok(matrix) = router.resolve_scaled_placement(&grid, &mut decoder) else {
+        let Some(unit_scale) = unit_plan.resolve_element_scale(id, default_scale, &mut decoder) else {
+            continue;
+        };
+        let Some(matrix) = resolve_element_placement(
+            &router,
+            &unit_plan,
+            unit_scale,
+            &grid,
+            &mut decoder,
+        ) else {
             continue; // #7779 W1: an unreadable placement cannot draw at the origin.
         };
         append_grid_axes(
@@ -102,6 +113,25 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
         );
     }
     out
+}
+
+/// Resolve an element's world placement using the shared router when units are
+/// uniform, or a per-scale router on the cold multi-project path (#14634).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn resolve_element_placement(
+    router: &GeometryRouter,
+    unit_plan: &ifc_lite_processing::project_units::ProjectUnitPlan,
+    unit_scale: f64,
+    entity: &ifc_lite_core::DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Option<[f64; 16]> {
+    if unit_plan.is_uniform() {
+        router.resolve_scaled_placement(entity, decoder).ok()
+    } else {
+        GeometryRouter::with_scale(unit_scale)
+            .resolve_scaled_placement(entity, decoder)
+            .ok()
+    }
 }
 
 /// Walk an `IfcGrid`'s U/V/W axis lists, resolve each `IfcGridAxis` curve's

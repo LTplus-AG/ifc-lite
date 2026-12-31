@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/store/slices/cesiumSlice.ts b/apps/viewer/src/store/slices/cesiumSlice.ts
+--- a/apps/viewer/src/store/slices/cesiumSlice.ts
++++ b/apps/viewer/src/store/slices/cesiumSlice.ts
+@@ -210,7 +210,7 @@
+ function loadDataSource(): CesiumDataSource {
+   const stored = loadFromStorage(STORAGE_KEY_DATA_SOURCE, '');
+   if (stored === 'osm-buildings' || stored === 'osm-map') return stored;
+-  if (stored === 'google-photorealistic') return availableCesiumSource(stored, loadIonToken());
++  if (stored === 'google-photorealistic') return loadIonToken() ? stored : 'osm-buildings';
+   // 'custom'/'custom-3dtiles' only survive a reload while their stored value
+   // is still present; otherwise the overlay would come up on a source with
+   // nothing behind it and render an empty globe.

@@ -4,9 +4,11 @@
 
 import type { SiteContextAttribution } from '../attribution.js';
 import type { ContextBounds } from '../catalog/types.js';
-import { decodeStreetscapeTile, streetscapeTiles, STREETSCAPE_ZOOM } from './osm-streetscape-tile.js';
+import { decodeStreetMapTile, decodeStreetscapeTile, streetscapeTiles, STREETSCAPE_ZOOM, type StreetMapShape } from './osm-streetscape-tile.js';
 import type { StreetscapeGeometry } from './osm-streetscape-geometry.js';
 
+export { STREETSCAPE_ZOOM } from './osm-streetscape-tile.js';
+export type { StreetMapShape } from './osm-streetscape-tile.js';
 export type { StreetscapeGeometry } from './osm-streetscape-geometry.js';
 export type StreetscapeKind = 'road' | 'water' | 'bridge' | 'tree' | 'vegetation' | 'rail';
 export type StreetscapeMeshRole = 'road' | 'water' | 'bridge' | 'canopy' | null;
@@ -132,6 +134,28 @@ function revisionFrom(bytes: Uint8Array): string {
   return match[1];
 }
 
+const TILE_MIME = /^application\/(x-protobuf|vnd\.mapbox-vector-tile|octet-stream)\b/i;
+
+async function currentRelease(canCache: boolean, signal: AbortSignal, fetchImpl: NonNullable<StreetscapeOptions['fetch']>,
+  usage: StreetscapeResult['transport']): Promise<string> {
+  if (canCache && manifestCache && Date.now() < manifestCache.expires) return manifestCache.revision;
+  const release = revisionFrom(await fetchBytes(MANIFEST, MANIFEST_BYTES, /^application\/json\b/i, signal, fetchImpl, usage));
+  if (canCache) manifestCache = { revision: release, expires: Date.now() + FRESH_MANIFEST_MS };
+  return release;
+}
+
+/** One zoom 14 tile of the same street data as shapes to draw, for a host that streams a map. */
+export async function readStreetMapTile(x: number, y: number,
+  options: Pick<StreetscapeOptions, 'fetch' | 'signal'> = {}): Promise<StreetMapShape[]> {
+  if (![x, y].every(value => Number.isSafeInteger(value) && value >= 0 && value < 2 ** STREETSCAPE_ZOOM)) throw new Error('No such street map tile');
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const usage = { requests: 0, decodedBytes: 0, cacheHits: 0 };
+  const release = await currentRelease(!options.fetch, signal, fetchImpl, usage);
+  return decodeStreetMapTile(await fetchBytes(`${MANIFEST}/${release}/${STREETSCAPE_ZOOM}/${x}/${y}.pbf`, TILE_BYTES, TILE_MIME, signal, fetchImpl, usage));
+}
+
 function containsSmallAoi([west, south, east, north]: ContextBounds): boolean {
   return [west, south, east, north].every(Number.isFinite) && west >= -180 && east <= 180 && south >= -85 && north <= 85
     && west < east && south < north && (north - south) * 111320 <= 500
@@ -164,11 +188,7 @@ export async function readOsmStreetscape(options: StreetscapeOptions): Promise<S
   const canCache = !options.fetch;
   try {
     signal.throwIfAborted();
-    let release = canCache && manifestCache && Date.now() < manifestCache.expires ? manifestCache.revision : undefined;
-    if (!release) {
-      release = revisionFrom(await fetchBytes(MANIFEST, MANIFEST_BYTES, /^application\/json\b/i, signal, fetchImpl, result.transport));
-      if (canCache) manifestCache = { revision: release, expires: Date.now() + FRESH_MANIFEST_MS };
-    }
+    const release = await currentRelease(canCache, signal, fetchImpl, result.transport);
     result.source.release = release;
     const metadataBytes = result.transport.decodedBytes;
     for (const tile of tiles) {
@@ -177,7 +197,7 @@ export async function readOsmStreetscape(options: StreetscapeOptions): Promise<S
       try {
         let bytes = canCache ? tileCache.get(url) : undefined;
         if (bytes) result.transport.cacheHits++;
-        else bytes = await fetchBytes(url, Math.min(TILE_BYTES, TOTAL_TILE_BYTES - (result.transport.decodedBytes - metadataBytes)), /^application\/(x-protobuf|vnd\.mapbox-vector-tile|octet-stream)\b/i, signal, fetchImpl, result.transport);
+        else bytes = await fetchBytes(url, Math.min(TILE_BYTES, TOTAL_TILE_BYTES - (result.transport.decodedBytes - metadataBytes)), TILE_MIME, signal, fetchImpl, result.transport);
         signal.throwIfAborted();
         const { features, rejected, expired } = decodeStreetscapeTile(bytes, tile, release, options.bounds, kinds, expires);
         if (canCache && !rejected && !expired) remember(url, bytes);

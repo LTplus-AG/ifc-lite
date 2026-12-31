@@ -25,6 +25,7 @@ import {
 import {
   formatManifestFailure, parseSha256Sums, RattleIntegrityError, verifyRattleManifest,
 } from './manifest.js';
+import { openNumbers } from './numbers.js';
 import { placementFindings, type PlacementCounts } from './placements.js';
 import { readParseReport } from './protocol.js';
 import { readWhereRules, typeFindings, whereFindings, type TypeCounts, type WhereCounts, type WhereRules } from './rules.js';
@@ -334,6 +335,11 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   if (settle('single-project', 'IfcSingleProjectInstance.WR1', project) && project.status === 2) findings.push(projectFinding(index));
   if (settle('placement', 'local placements', placements)) attestation.placements = placementFindings(index, placements.stdout, findings, notEvaluated);
   if (summary) checkSummary(summary, attestation);
+  if (reports.unnamedViolation) {
+    notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP strings', reason: 'ifc-certify reports a violation that its full report does not name, such as a malformed string escape' });
+  }
+  const numbers = openNumbers(index);
+  if (numbers) notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: numbers });
   // The optional checks run last, because they skip what an earlier check already reported.
   let where: RattleRun['where'];
   if (reports.where === 'not-installed') checks['entity-where'] = 'not-installed';

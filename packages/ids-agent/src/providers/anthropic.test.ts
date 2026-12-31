@@ -82,6 +82,44 @@ describe('Anthropic adapter', () => {
     expect(run).toMatchObject({ status: 'refused', message: 'fixture refusal' });
   });
 
+  /** The turn for the recorded refusal, with its `stop_details` member replaced on the wire. */
+  async function refusalTurn(stopDetails: string) {
+    const recorded = ',"stop_details":{"type":"refusal","category":"cyber","explanation":"fixture refusal"}';
+    const stream = fixture('anthropic-refusal.sse');
+    expect(stream).toContain(recorded);
+    const { client } = replayClient([stream.replace(recorded, stopDetails)]);
+    return anthropicTransport(client)({
+      model: 'm', system: 's', messages: [{ role: 'user', content: 'x' }], maxOutputTokens: 100, tools: [],
+      signal: new AbortController().signal, onText: () => undefined, onThinking: () => undefined,
+    });
+  }
+
+  it('reads category and explanation from refusal stop details', async () => {
+    const turn = await refusalTurn(',"stop_details":{"type":"refusal","category":"bio","explanation":"declined"}');
+    expect(turn.stopReason).toBe('refusal');
+    expect(turn.refusal).toEqual({ category: 'bio', explanation: 'declined' });
+  });
+
+  it('reports null category and explanation for stop details of another kind', async () => {
+    const turn = await refusalTurn(',"stop_details":{"type":"pause_turn","resumption":{"type":"unavailable"}}');
+    expect(turn.stopReason).toBe('refusal');
+    expect(turn.refusal).toEqual({ category: null, explanation: null });
+  });
+
+  it('drops a category or explanation that is not a string', async () => {
+    const turn = await refusalTurn(',"stop_details":{"type":"refusal","category":7,"explanation":{"text":"declined"}}');
+    expect(turn.refusal).toEqual({ category: null, explanation: null });
+  });
+
+  it.each([
+    ['null', ',"stop_details":null'],
+    ['absent', ''],
+  ])('reports a refusal without details when stop_details is %s', async (_label, stopDetails) => {
+    const turn = await refusalTurn(stopDetails);
+    expect(turn.stopReason).toBe('refusal');
+    expect(turn).not.toHaveProperty('refusal');
+  });
+
   it('can drop fallbacks, task budgets and eager streaming for other platforms or proxies', () => {
     const params = buildAnthropicParams({
       model: 'm', system: 's', messages: [{ role: 'user', content: 'hi' }], maxOutputTokens: 100, taskBudget: 5000,

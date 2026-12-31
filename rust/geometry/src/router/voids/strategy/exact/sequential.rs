@@ -6,10 +6,11 @@
 
 use super::fallback_635::Fallback;
 use super::{CutContext, ExactState, Flow};
+use crate::kernel::{mesh_bridge::SNAP_GRID, near_band::NEAR_BAND_FLOOR};
 use crate::router::voids::admission::{
     aabb_engulfs, admit_cutter, cut_retains_triangles, min_opening_volume, CutterRejection, ENGULF_TOLERANCE_F32,
 };
-use crate::router::voids::covered_host::opening_covers_host;
+use crate::router::voids::covered_host::{box_covers_original, opening_covers_rounded_host};
 use crate::router::voids::geom::opening_engulfs_host_solid;
 use crate::router::voids::sweep::mesh_to_keep;
 use crate::router::voids::CutterKind;
@@ -19,13 +20,7 @@ impl ExactState {
     /// Subtract `opening` exactly. `Stop` when its solid engulfs the host
     /// (the host is consumed and no later opening runs); `Fallback` when the
     /// kernel failed on an opening that reaches the host.
-    pub(super) fn cut_one<'a>(
-        &mut self,
-        result: &mut Mesh,
-        index: usize,
-        opening: &'a CutterKind,
-        context: CutContext<'_>,
-    ) -> Flow<'a> {
+    pub(super) fn cut_one<'a>(&mut self, result: &mut Mesh, index: usize, opening: &'a CutterKind, context: CutContext<'_>) -> Flow<'a> {
         let CutContext { execution, clipper, .. } = context;
         // Normalize both exact-subtract variants into the same (mesh, min,
         // max, dir) shape. `DiagonalRectangular` (a clean but tilted box —
@@ -78,8 +73,24 @@ impl ExactState {
                     [result_max.x, result_max.y, result_max.z],
                     ENGULF_TOLERANCE_F32,
                 );
+                // #14988: the weld can snap a wall end across the cutter.
+                // Within the near band plus the two half-cell snaps, feed
+                // the authored planes to both coverage and the finer retry.
+                // Never replay the uncut wall after a batch or earlier cut.
+                let lost = context.pose.coverage_rounding();
+                let cut_host = if host_aabb_engulfed && !self.host_mutated && (0..3).all(|k| {
+                    let margin = (NEAR_BAND_FLOOR + SNAP_GRID).max(lost[k]);
+                    f64::from(open_min_f32[k] - result_min[k]) <= margin
+                        && f64::from(result_max[k] - open_max_f32[k]) <= margin
+                }) {
+                    context.original_host
+                } else {
+                    &*result
+                };
+                let bounds = (open_min_f32, open_max_f32);
                 if host_aabb_engulfed
-                    && opening_covers_host(result, context.original_host, opening_mesh, (open_min_f32, open_max_f32))
+                    && (opening_covers_rounded_host(result, cut_host, opening_mesh, bounds, lost)
+                        || (self.host_mutated && box_covers_original(context.original_host, opening_mesh, bounds, lost)))
                 {
                     // The empty result marks the host consumed
                     // (`program::openings::execute`).
@@ -99,16 +110,16 @@ impl ExactState {
                 // direction is known (the kernel handles a true through-cutter
                 // anyway; the extension only matters for the flush-cap case).
                 let extended_opening = GeometryRouter::sequential_cutter(
-                    opening_mesh, extrusion_dir, result,
+                    opening_mesh, extrusion_dir, cut_host,
                 );
                 let cutter = &extended_opening;
-                let outcome = clipper.subtract_mesh(result, cutter);
+                let outcome = clipper.subtract_mesh(cut_host, cutter);
                 #[cfg(feature = "csg_manifold_gate")]
                 let gate_rejected = matches!(outcome, crate::csg::GroupCut::Rejected(crate::csg::GroupReject::GateRejected));
                 // Nothing to cut, so the #635 fallback below must not cut a
                 // box either (#5362).
                 let kernel_found_no_overlap = outcome.found_no_overlap();
-                let kept = mesh_to_keep(outcome, result);
+                let kept = mesh_to_keep(outcome, cut_host);
                 // The host is still un-cut: the kernel found no real
                 // intersection, or bailed on a grazing/coplanar cutter.
                 let csg_unchanged = kept.is_none();
@@ -118,14 +129,12 @@ impl ExactState {
                     // its notch leaves remains (#15296): few triangles are right
                     // then, however many the host had.
                     if retains(self.triangles_before(result))
-                        || (host_aabb_engulfed && retains(0) && opening_engulfs_host_solid(result, opening_mesh))
+                        || (host_aabb_engulfed && retains(0) && opening_engulfs_host_solid(cut_host, opening_mesh))
                     {
                         *result = csg_result;
                         self.host_mutated = true;
                         csg_succeeded = true;
-                        if kernel_found_no_overlap {
-                            self.retained_miss(index);
-                        }
+                        if kernel_found_no_overlap { self.retained_miss(index); }
                     }
                 }
 

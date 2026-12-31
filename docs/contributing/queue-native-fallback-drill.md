@@ -139,7 +139,7 @@ Workflow edits for the fallback:
 
 1. **`CLA` stub: done in #12747** (merged 2026-12-05). It added a `cla` job
    named `CLA` to `.github/workflows/merge-group-required-checks.yml`, and
-   added `CLA` to the pin in `scripts/check-pr-review-signal.test.mjs`. A PR
+   added `CLA` to the pin in `scripts/pr-review-signal-workflow.test.mjs`. A PR
    cannot enter the queue without a green PR-level `CLA` status, so the stub
    does not weaken the gate. It lives in the `merge_group`-only file, not in
    `cla.yml`: a skipped twin on PR runs is what broke Mergify on 2026-11-17

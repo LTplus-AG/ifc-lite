@@ -304,6 +304,9 @@ pub(super) fn resolve_space_zone_properties_lazy(
     decoder: &mut EntityDecoder,
     rel_defines_spans: &[(usize, usize)],
 ) {
+    if rel_defines_spans.is_empty() {
+        return;
+    }
     let space_zone_ids: FxHashSet<u32> = entity_jobs
         .iter()
         .filter(|job| is_space_or_zone_type(&job.ifc_type))

@@ -119,6 +119,11 @@ export function workspacePackageNames(root) {
  * missed #13912, which needs about 525 s; the rest is room for slower suites.
  */
 const SHADOW_BUDGET_SECONDS = 600;
+/**
+ * Direct dependents of a changed package may take the total this far. The most
+ * any single package needs is `data`, about 1,015 s on 2026-12-31 (#15995).
+ */
+const SHADOW_DIRECT_BUDGET_SECONDS = 1050;
 /** Uploaded with Turbo's timings, to check a later queue failure against. */
 const SHADOW_RECORD = '.turbo/runs/node-selection.json';
 const SHADOW_DURATIONS = new URL('./node-test-durations.json', import.meta.url);
@@ -171,6 +176,28 @@ function summary(lines) {
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
   }
+}
+
+/**
+ * What the time budget left untested, where a reviewer sees it: annotations on
+ * the check run, and the top of the job summary. Direct dependents of a changed
+ * package are an error, and `runShadow` then exits non-zero.
+ */
+function reportLeftOut({ leftOut, directLeftOut }) {
+  if (!leftOut.length) return [];
+  const indirect = leftOut.filter((name) => !directLeftOut.includes(name));
+  const lines = ['#### NOT TESTED: ' + leftOut.length + ' affected package(s) did not fit the time budget', ''];
+  if (directLeftOut.length) {
+    const text = 'Direct dependents of a changed package were NOT tested (' + SHADOW_DIRECT_BUDGET_SECONDS + ' s budget): ' + directLeftOut.join(', ');
+    console.log('::error title=Direct dependents not tested::' + text + '. This check fails for that reason even if every selected test passes.');
+    lines.push('**' + text + '**', '', 'This check fails for that reason even if every selected test passes.', '');
+  }
+  if (indirect.length) {
+    const text = 'Other affected packages not tested (' + SHADOW_BUDGET_SECONDS + ' s budget): ' + indirect.join(', ');
+    console.log('::warning title=Affected packages not tested::' + text);
+    lines.push(text, '');
+  }
+  return [...lines, 'The merge queue runs every package. To run them all on this PR, add the `ci:full` label before the next push.', ''];
 }
 
 function inputs() {
@@ -229,6 +256,7 @@ function runShadow() {
     dependencies: new Map(packages.map(({ pkgJson: p }) => [p.name, Object.keys({ ...p.dependencies, ...p.devDependencies, ...p.peerDependencies, ...p.optionalDependencies })])),
     seconds: JSON.parse(readFileSync(SHADOW_DURATIONS, 'utf8')),
     budget: SHADOW_BUDGET_SECONDS,
+    directBudget: SHADOW_DIRECT_BUDGET_SECONDS,
   });
   const selected = [...plan.ran].sort();
   const filters = selected.map((name) => '--filter=' + name);
@@ -246,8 +274,9 @@ function runShadow() {
   summary([
     '### Package Node tests (shadow)',
     '',
+    ...reportLeftOut(plan),
     'Base parent: `' + input.base + '`',
-    'Selected: ' + selected.length + '/' + allTests.length + ' package test tasks, about ' + plan.estimatedSeconds + ' s (budget ' + SHADOW_BUDGET_SECONDS + ' s)',
+    'Selected: ' + selected.length + '/' + allTests.length + ' package test tasks, about ' + plan.estimatedSeconds + ' s (budget ' + SHADOW_BUDGET_SECONDS + ' s, direct dependents ' + SHADOW_DIRECT_BUDGET_SECONDS + ' s)',
     'Affected but left out by the budget: ' + (plan.leftOut.join(', ') || 'none'),
     ...(plan.untimed.length ? ['No recorded time, counted with the median: ' + plan.untimed.join(', ')] : []),
     ...coverageGaps,
@@ -258,19 +287,24 @@ function runShadow() {
   ]);
   mkdirSync(dirname(SHADOW_RECORD), { recursive: true });
   writeFileSync(SHADOW_RECORD, JSON.stringify({
-    base: input.base, budgetSeconds: SHADOW_BUDGET_SECONDS, estimatedSeconds: plan.estimatedSeconds,
-    changed: input.changed, ran: plan.ran, leftOut: plan.leftOut, untimed: plan.untimed, outside: Object.fromEntries(input.outside),
+    base: input.base, budgetSeconds: SHADOW_BUDGET_SECONDS, directBudgetSeconds: SHADOW_DIRECT_BUDGET_SECONDS, estimatedSeconds: plan.estimatedSeconds,
+    changed: input.changed, ran: plan.ran, leftOut: plan.leftOut, directLeftOut: plan.directLeftOut, untimed: plan.untimed, outside: Object.fromEntries(input.outside),
   }, null, 2) + '\n');
   if (!filters.length) {
     summary(['No package test tasks executed.']);
-    return 0;
+    return plan.directLeftOut.length ? 1 : 0;
   }
 
   const testStarted = performance.now();
   const child = spawnSync('pnpm', [...TURBO_TEST, ...filters, '--summarize'], { stdio: 'inherit' });
   const result = child.error?.message ?? child.signal ?? 'exit ' + child.status;
   summary(['', 'Turbo test wall time: ' + Math.round(performance.now() - testStarted) + ' ms (' + result + ')']);
-  return child.status ?? 1;
+  if (child.status !== 0) return child.status ?? 1;
+  if (plan.directLeftOut.length) {
+    summary(['Selected tests passed, but the check FAILS: direct dependents not tested: ' + plan.directLeftOut.join(', ')]);
+    return 1;
+  }
+  return 0;
 }
 
 function main(argv) {

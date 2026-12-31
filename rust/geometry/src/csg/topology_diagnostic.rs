@@ -79,15 +79,41 @@ impl ClippingProcessor {
 
     /// The merged cut, unless merging tore it and the raw one stays closed.
     fn raw_or_merged(&self, raw: Mesh, merged: Mesh, opening: bool, check_shells: bool) -> CutCandidates {
-        let closed = self.closed_or_hairline(&merged);
-        // A restored thin face can hide a split seam within the hairline tolerance
-        // even for a single opening (#14657). Keep a closed kernel cut in that case.
-        let check_edges = opening && (check_shells || !merged.restored_needles.is_empty());
-        let torn = !closed || (check_edges && Self::opens_shell(&raw, &merged));
+        let verdict = ClosureVerdict::for_mesh_in_units(&merged, self.length_unit_scale);
+        let closed = verdict.closed_enough_to_emit();
+        let torn = !closed
+            || (opening
+                && (check_shells
+                    // A restored thin face can mask a split seam even for one opening (#14657).
+                    || !merged.restored_needles.is_empty()
+                    || (!verdict.is_directed_closed()
+                        && Self::hairline_loses_geometry(&raw, &merged)))
+                && Self::opens_shell(&raw, &merged));
         if torn && self.closed_or_hairline(&raw) && (opening || self.stays_closed(&raw, &merged)) {
             return CutCandidates { cut: raw, closed: Some(true), spare: Some(merged) };
         }
         CutCandidates { cut: merged, closed: Some(closed), spare: None }
+    }
+
+    /// A dropped sub-200 µm strip can pass the hairline tolerance while still
+    /// losing measurable surface area or enclosed volume (#14763). A collinear
+    /// T-junction preserves both, so only real geometry loss escalates.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn hairline_loses_geometry(raw: &Mesh, merged: &Mesh) -> bool {
+        use crate::mesh_check::{signed_volume_about, surface_area, volume_reference};
+
+        const MAX_RELATIVE_DRIFT: f64 = 1.0e-5;
+        let Some(raw_area) = surface_area(raw) else { return false; };
+        let Some(merged_area) = surface_area(merged) else { return true; };
+        if raw_area > 0.0 && (merged_area - raw_area).abs() > MAX_RELATIVE_DRIFT * raw_area {
+            return true;
+        }
+        let origin = volume_reference(raw);
+        let raw_vol = signed_volume_about(raw, &origin);
+        let merged_vol = signed_volume_about(merged, &origin);
+        !raw_vol.is_finite()
+            || !merged_vol.is_finite()
+            || (merged_vol - raw_vol).abs() > MAX_RELATIVE_DRIFT * raw_vol.abs()
     }
 
     /// A merged seam can balance at 0.1 mm yet split again on the next

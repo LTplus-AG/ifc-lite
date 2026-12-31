@@ -10,7 +10,7 @@ import { bytes, code, count, h, table, titleBlock } from './dom.js';
 const VERDICTS: Record<ReceiptVerdict, { style: string; word: string; line: string }> = {
   pass: { style: 'ifl-chip--pass', word: 'Pass', line: 'Every check ran to the end and found nothing.' },
   fail: { style: 'ifl-chip--fail', word: 'Fail', line: 'The file breaks rules of its schema.' },
-  incomplete: { style: 'ifl-chip--warn', word: 'Incomplete', line: 'Nothing was found, but some checks gave no answer. This is not a pass.' },
+  incomplete: { style: 'ifl-chip--warn', word: 'Incomplete', line: 'This file was not fully checked. This is not a pass.' },
   unsupported: { style: 'ifl-chip--warn', word: 'Unsupported', line: 'There are no verified rules for this schema. IFC4 and IFC4X3 are covered.' },
 };
 

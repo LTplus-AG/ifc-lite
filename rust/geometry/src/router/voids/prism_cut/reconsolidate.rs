@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(outcome.mesh.indices, expected.indices);
     }
 
-    #[test]
+    #[test] // #14763
     fn consolidate_recovers_non_emittable_local_frame_cut() {
         use crate::resource::with_cancellation;
         use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
@@ -225,7 +225,7 @@ mod tests {
         assert_eq!((out.mesh.origin, out.mesh.rtc_applied), (host.origin, true));
     }
 
-    #[test]
+    #[test] // #14763
     fn recover_local_raw_only_fires_after_failed_local_seam_repair_with_1mm_opening() {
         let mut host = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
         host.origin = [1.5, 0.0, 1.5];
@@ -243,7 +243,7 @@ mod tests {
         assert!(u && m.indices == host.indices);
     }
 
-    #[test]
+    #[test] // #14763
     fn recover_local_raw_preserves_cancellation_rejection_and_frame() {
         use crate::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
 
@@ -281,7 +281,7 @@ mod tests {
         assert!(ClosureVerdict::for_mesh(&recovered).is_directed_closed());
     }
 
-    #[test]
+    #[test] // #14763
     fn recover_local_raw_skips_raw_when_request_token_preset() {
         use crate::resource::with_cancellation;
         use std::sync::{atomic::AtomicBool, Arc};
@@ -309,7 +309,7 @@ mod tests {
         assert_eq!(returned.indices, open.indices);
     }
 
-    #[test]
+    #[test] // #14763
     fn recover_local_raw_stops_after_raw_when_request_token_set() {
         use crate::resource::with_cancellation;
         use std::sync::{
@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(returned.indices, open.indices);
     }
 
-    #[test]
+    #[test] // #14763
     fn recover_local_raw_recovers_submillimetre_open_cut_inside_single_1mm_cell() {
         // Offset one triangle corner by 200 um: invisible to the 1 mm grid
         // (`open_edges == 0`) yet open on the 0.1 mm `ClosureVerdict` grid,

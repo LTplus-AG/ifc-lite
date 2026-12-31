@@ -30,7 +30,7 @@ fn mesh_to_keep_keeps_a_cut_and_a_count_changing_retessellation_4692() {
     assert_eq!(kept(GroupCut::Rejected(GroupReject::GateRejected)), None, "a rejection leaves the host");
 }
 
-#[test]
+#[test] // #14763
 fn mesh_to_keep_rejects_shrinking_retessellation_that_degrades_multiplicity() {
     let mut host = box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0));
     host.merge(&box_mesh((2.0, 0.0, 0.0), (3.0, 1.0, 1.0)));

@@ -649,6 +649,33 @@ ranges, uncovered boroughs and missing TIN cells are reported honestly as partia
 coverage. Any foreign CRS or non-CGVD28 datum (including CGVD2013 `EPSG:6647`) is
 refused explicitly.
 
+### Prague official buildings and terrain
+
+The worldwide catalogue lists both Prague datasets under provider ID `ipr-praha`.
+Dataset and adapter IDs are `prague-lod2` for IPR Praha photogrammetric 3D
+buildings (128 SM5 CityGML 2.0 sheets with pitched `lod3MultiSurface` roofs) and
+`prague-dtm` for bare-earth LiDAR `TINRelief` terrain (132 SM5 single-GML ZIP
+sheets). Both sources are published by IPR Praha under
+[CC BY 4.0](https://geoportalpraha.cz/en/data-and-services/open-data) with
+required credit `data base © IPR Praha`. Because sheet downloads on
+`www.arcgis.com` return HTTP 302 redirects on `GET` and omit `Range` from
+`Access-Control-Allow-Headers` on `OPTIONS` preflight, both descriptors carry
+`status: 'degraded'` and require `prague-download-transport` (the same
+precedent as Vienna's `vienna-download-transport` and Montréal's
+`montreal-download-transport`) so direct browser planning does not silently fail
+until a same-origin transport exists.
+
+Run `fetchPragueLod2({ bounds, expectedVerticalCrs, signal, fetch })` and
+`fetchPragueDtm({ bounds, expectedVerticalCrs, signal, fetch })` in a disposable
+worker. Both accept `[west, south, east, north]` in S-JTSK / Krovak East North
+(`EPSG:5514`) metres up to 1 km per side and preserve statutory Baltic 1957
+(`Bpv` / `EPSG:8357`) heights without conversion. Pass cropped building pages to
+the shared WASM CityGML parser through `pragueLod2Snapshot(result, parseCityGml)`
+with preferred LoD `'3'` or unset (unlike Montréal's `'2'`, IPR Praha's live
+`BD3_*` sheets carry `lod3MultiSurface` / `lod3Solid` geometry rather than LoD2),
+and pass `fetchPragueDtm` grid bytes to the shared WASM height-grid builder.
+Explicit foreign CRS or vertical datum declarations are refused fatally.
+
 `readBerlinStreetscape({ bounds, layers, signal, fetch })` reads the official
 Berlin road, water, bridge and street tree inputs for a WGS84 rectangle up to
 500 m per side. It reports coverage for each requested layer. These 2D source

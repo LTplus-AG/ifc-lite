@@ -48,11 +48,16 @@ Before you set `VITE_GOOGLE_MAPS_KEY`:
 3. **Check the billing country.** Google refuses these tiles (HTTP 403) to billing accounts in
    the European Economic Area. That also applies to an EEA customer who builds the viewer
    with a key of their own. Switzerland is not in the EEA.
-4. **Add the logo.** Google's logo is a trademark and not part of this repository. Take the
-   outlined Google Maps logo from Google's
-   [attribution assets](https://developers.google.com/static/maps/documentation/images/Google_Maps_Attribution_Assets.zip)
-   and copy it, unchanged, to `apps/viewer/public/assets/google-maps-logo-outlined.svg` before
-   the build, or to `/assets/google-maps-logo-outlined.svg` on the server. Git ignores this
+4. **Add the logo.** Google's logo is a trademark and not part of this repository. On Vercel
+   (`scripts/vercel-build.sh`), setting `VITE_GOOGLE_MAPS_KEY` automatically downloads Google's
+   official
+   [attribution assets](https://developers.google.com/static/maps/documentation/images/Google_Maps_Attribution_Assets.zip),
+   verifies the archive SHA-256 checksum, and extracts `GoogleMaps_Logo_WithDarkOutline.svg`
+   unchanged to `apps/viewer/public/assets/google-maps-logo-outlined.svg` before the build. If
+   the download or checksum check fails, the build logs a warning and continues with the text
+   fallback `"Google Maps"`. For non-Vercel builds, copy `GoogleMaps_Logo_WithDarkOutline.svg`
+   from that archive, unchanged, to `apps/viewer/public/assets/google-maps-logo-outlined.svg`
+   before the build, or serve it at `/assets/google-maps-logo-outlined.svg`. Git ignores this
    file. The viewer shows it 18 px high with the distance Google asks for. Without the file,
    the text "Google Maps" stands there. Google wants the logo wherever it fits.
 
@@ -72,6 +77,11 @@ you change the viewer, keep these rules; they come from Google's
 | `VERCEL_SOURCEMAPS` | none | `1` forces source maps on, `0` forces them off, whatever the keys and RAM. |
 | `VERCEL_NODE_MAX_OLD_SPACE_MB` | `5120`, less on a builder under 7 GB | Node heap cap for the bundle step. A larger `--max-old-space-size` already in `NODE_OPTIONS` is replaced. |
 | `TURBO_TOKEN`, `TURBO_TEAM` | none | With both set, the build uses the Turborepo remote cache. |
+
+When `VITE_GOOGLE_MAPS_KEY` is non-empty, `scripts/vercel-build.sh` also fetches and verifies
+Google's official attribution assets archive for the viewer build and stages
+`GoogleMaps_Logo_WithDarkOutline.svg` at `apps/viewer/public/assets/google-maps-logo-outlined.svg`
+(falling back to the text attribution on download or checksum error).
 
 ### Satellite images from Esri
 

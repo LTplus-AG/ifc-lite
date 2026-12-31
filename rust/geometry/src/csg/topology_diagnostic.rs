@@ -78,7 +78,7 @@ impl ClippingProcessor {
     ///
     /// A boolean step's cut must also survive the source cleanup, as its merged
     /// one must (`consolidate_borrowed`, #8051).
-    fn consolidate_cut(&self, raw: Mesh, opening: bool, batch: Pairing<'_>, check_shells: bool) -> CutCandidates {
+    pub(super) fn consolidate_cut(&self, raw: Mesh, opening: bool, batch: Pairing<'_>, check_shells: bool) -> CutCandidates {
         if let Some(merged) = self.consolidated(&raw, opening) {
             if opening && !batch.cutters.is_empty() {
                 return self.opening_candidates(raw, merged, batch, check_shells);
@@ -126,12 +126,19 @@ impl ClippingProcessor {
     ///
     /// `check_shells` guards against seams when merging a batch. Only a changed
     /// cut that fits in one arrangement is made a second time (#14572). A closed
-    /// cut is not, so one kept as the kernel made it for its seams stays.
+    /// cut is not, so one kept as the kernel made it for its seams stays. Before
+    /// that, an open cut of folded triangles is made again ([`Self::recut_folded`]).
     pub(super) fn accept_cut(
         &self, raw: Mesh, opening: bool, batch: Pairing<'_>, check_shells: bool,
     ) -> Result<(Mesh, Option<bool>), GroupReject> {
         let before = self.failure_count();
         let accepted = self.first_accepted(self.consolidate_cut(raw, opening, batch, check_shells));
+        if let (true, Ok((cut, _))) = (opening, &accepted) {
+            if let Some(again) = self.recut_folded(cut, batch) {
+                self.truncate_failures(before);
+                return Ok(again);
+            }
+        }
         let first = match &accepted {
             _ if !opening => return accepted,
             Ok((cut, closed)) if !cut.is_empty() && *closed != Some(true) => Some(cut),

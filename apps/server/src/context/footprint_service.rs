@@ -111,8 +111,9 @@ async fn preview(
             service.metrics.footprint_gap.fetch_add(1, Ordering::Relaxed);
             return Err((StatusCode::NOT_FOUND, "No intersecting footprints in the configured finite source scope"));
         }
-        PreparationResult::Failed { .. } => {
+        PreparationResult::Failed { reason } => {
             service.metrics.footprint_error.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(%reason, "Local footprint preparation failed");
             return Err((StatusCode::UNPROCESSABLE_ENTITY, "Footprint preparation failed"));
         }
     };

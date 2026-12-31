@@ -24,11 +24,32 @@ pub use batch_subtract::BatchSubtract;
 mod capped_host;
 pub(crate) use capped_host::subtract_from_capped;
 
+mod fine_grid;
+pub(crate) use fine_grid::{folds_on_grid, subtract_on_fine_grid};
+
 mod solid_boolean;
 pub use solid_boolean::{subtract_solids, union_solids, SolidBooleanFailure};
 
-mod snap_guard;
-pub(crate) use snap_guard::{snap, SNAP_GRID};
+/// f32-near-coplanar reconciliation snap grid, in the CALLER's unit — NOT
+/// metres (#2684): 15 µm on the METRE path (`router/voids`), 15 nm on the
+/// FILE-UNIT boolean path. Past |c| = 128 CALLER UNITS the f32 spacing is
+/// itself a multiple of the grid, so every f32 is already on it and the snap
+/// is INERT — 12.8 cm in a millimetre file (so all of it), 128 m in a metre
+/// one. `csg/plane_eps.rs` records the same divergence for the clipper's
+/// floor; `tests/snap_grid_unit_denomination.rs` measures both. A POWER OF TWO
+/// so `(c/G).round()*G` is EXACT f64 ⇒ bit-deterministic across
+/// x86_64/aarch64/wasm. Real IFC is f32-authored, so an intended-flush face is
+/// NOT coplanar after import; the grid is what makes it so.
+///
+/// Canonical definition — `tritri` and `arrangement` size their near-coplanar
+/// bands to the scatter envelope this snap produces, so they import this
+/// constant rather than mirroring it.
+pub(crate) const SNAP_GRID: f64 = 1.0 / 65536.0;
+
+#[inline]
+pub(crate) fn snap(c: f64) -> f64 {
+    (c / SNAP_GRID).round() * SNAP_GRID
+}
 
 // The cross-operand near-coincidence weld lives in `super::plane_weld`: it was
 // split out of this module when #3353 made it a boolean-wide concern rather
@@ -39,12 +60,25 @@ use super::plane_weld::{
 };
 
 /// `Mesh` → the kernel's triangle list (f32 → f64, snapped to the reconcile
-/// grid, promoting vertices of any snap-folded or snap-flattened sliver onto
-/// the kernel's fine `2^-36` grid). Panic-free: an out-of-range index OR a
-/// non-finite (NaN/Inf) coord drops that triangle rather than indexing past
-/// the end or crashing `BigRational::from_float` deep in the predicates.
+/// grid). Panic-free: an out-of-range index OR a non-finite (NaN/Inf) coord drops
+/// that triangle rather than indexing past the end or crashing
+/// `BigRational::from_float` deep in the predicates (the two empirically-found
+/// reachable panic sites).
 pub fn mesh_to_tris(m: &Mesh) -> Vec<Tri> {
-    snap_guard::mesh_to_tris_checked(m, 1.0, true).unwrap_or_default()
+    let vertex = |i: u32| -> Option<[f64; 3]> {
+        // Checked: a wasm32 index past 2^32/3 must drop, not wrap (#7688).
+        let b = (i as usize).checked_mul(3)?;
+        let p = m.positions.get(b..b.checked_add(3)?)?;
+        let c = [p[0] as f64, p[1] as f64, p[2] as f64];
+        if !c.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        Some([snap(c[0]), snap(c[1]), snap(c[2])])
+    };
+    m.indices
+        .chunks_exact(3)
+        .filter_map(|c| Some([vertex(c[0])?, vertex(c[1])?, vertex(c[2])?]))
+        .collect()
 }
 
 /// Like [`mesh_to_tris`], scaling positions into metres before snapping when `scale != 1.0`.
@@ -52,25 +86,13 @@ pub(super) fn mesh_to_tris_scaled(m: &Mesh, scale: f64) -> Option<Vec<Tri>> {
     if scale == 1.0 {
         return Some(mesh_to_tris(m));
     }
-    snap_guard::mesh_to_tris_checked(m, scale, false)
-}
-
-/// One operand of a boolean. Only an opening cut takes [`mesh_to_tris`]'s fold
-/// repair (#14980). It moves the corners of a folded sliver off the grid while
-/// the rest of the same flat face stays on it. An `IfcBooleanResult` operand can
-/// carry such a sliver from the step before, and its flat faces then no longer
-/// meet: beam #315763 of ISSUE_129 tore open. It keeps the plain grid, as before.
-fn operand_tris(m: &Mesh, scale: f64, opening: bool) -> Option<Vec<Tri>> {
-    if opening {
-        mesh_to_tris_scaled(m, scale)
-    } else {
-        snap_guard::mesh_to_tris_on_grid(m, scale)
-    }
-}
-
-/// [`operand_tris`] in the caller's own unit, for everything but an opening cut.
-fn plain_operand_tris(m: &Mesh) -> Vec<Tri> {
-    operand_tris(m, 1.0, false).unwrap_or_default()
+    let vertex = |i: u32| -> Option<[f64; 3]> {
+        let b = (i as usize).checked_mul(3)?;
+        let p = m.positions.get(b..b.checked_add(3)?)?;
+        let c = [f64::from(p[0]) * scale, f64::from(p[1]) * scale, f64::from(p[2]) * scale];
+        c.iter().all(|v| v.is_finite()).then(|| c.map(snap))
+    };
+    m.indices.chunks_exact(3).map(|c| Some([vertex(c[0])?, vertex(c[1])?, vertex(c[2])?])).collect()
 }
 
 /// The triangle's supporting plane in f64: unit normal + offset (`n . v0`),
@@ -189,8 +211,8 @@ pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) ->
     #[cfg(feature = "csg_capture")]
     crate::csg_capture::record_single(host, cutter, opening);
     if super::budget::tripped() { return (Mesh::new(), false, false); }
-    let h = orient_outward(operand_tris(host, 1.0, opening).unwrap_or_default());
-    let mut c = operand_tris(cutter, 1.0, opening).unwrap_or_default();
+    let h = orient_outward(mesh_to_tris(host));
+    let mut c = mesh_to_tris(cutter);
     let weld = if opening { promote_subtract_cutter_onto_host_faces } else { promote_cutter_verts_onto_host_faces };
     weld(&mut c, &h);
     if super::budget::tripped() { return (Mesh::new(), false, false); }
@@ -240,7 +262,7 @@ pub(crate) fn subtract_many_with_conformity(
     #[cfg(feature = "csg_capture")]
     crate::csg_capture::record_many(host, cutters, opening, retain_conforming_miss);
     if super::budget::tripped() { return (BatchSubtract::Nonconforming, false, None); }
-    let h = orient_outward(operand_tris(host, 1.0, opening).unwrap_or_default());
+    let h = orient_outward(mesh_to_tris(host));
     let Some(comp_tris) = cutters_on_host(&h, cutters, opening, 1.0) else { return (BatchSubtract::Nonconforming, false, None); };
     // Budget-neutral by construction (`abutting` snapshots around its union),
     // so no trip check is needed here: `cutters_on_host` already made one.
@@ -277,7 +299,7 @@ pub(crate) fn subtract_many_with_conformity(
 fn cutters_on_host(h: &[Tri], cutters: &[&Mesh], opening: bool, scale: f64) -> Option<Vec<Vec<Tri>>> {
     let mut comp_tris: Vec<Vec<Tri>> = Vec::with_capacity(cutters.len());
     for m in cutters {
-        let mut c = operand_tris(m, scale, opening)?;
+        let mut c = mesh_to_tris_scaled(m, scale)?;
         if opening {
             promote_subtract_cutter_onto_host_faces(&mut c, h);
         } else {
@@ -308,7 +330,7 @@ pub fn union_with_conformity(a: &Mesh, b: &Mesh) -> (Mesh, bool) {
     // the arrangement (#3353). Mutual, not cutter-onto-host: union has no host,
     // and the one-directional form left `union_mesh(b, a)` tearing on the same
     // fixture `union_mesh(a, b)` handled. See `promote_operands_mutually`.
-    let mut operands = [plain_operand_tris(a), plain_operand_tris(b)];
+    let mut operands = [mesh_to_tris(a), mesh_to_tris(b)];
     promote_operands_mutually(&mut operands);
     let [ta, tb] = operands;
     let (a, b) = (orient_outward(ta), orient_outward(tb));
@@ -342,8 +364,8 @@ pub fn intersection_tris(a: &Mesh, b: &Mesh) -> Vec<Tri> {
     // Participate in the #1109 budget like `subtract` / `union` — fresh per-boolean
     // count, per-element accumulator preserved (see `union`).
     super::budget::begin();
-    let a = orient_outward(plain_operand_tris(a));
-    let b = orient_outward(plain_operand_tris(b));
+    let a = orient_outward(mesh_to_tris(a));
+    let b = orient_outward(mesh_to_tris(b));
     let out = boolean(&a, &b, BoolOp::Intersection);
     // On a budget trip `arrange` bailed and `out` is a PARTIAL arrangement. Return
     // empty — `csg::intersection_mesh` treats empty as the graceful (disjoint-like)
@@ -364,10 +386,6 @@ pub(crate) use tests::opening_policy_witness_7024;
 #[cfg(test)]
 #[path = "mesh_bridge_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "mesh_bridge/beam_315763_tests.rs"]
-mod beam_315763_tests;
 
 #[cfg(test)]
 #[path = "issue_3913_sweep_tests.rs"]

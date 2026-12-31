@@ -12,9 +12,8 @@
 //! Here each flat gap gets a cap for the length of the cut. The caps are not part
 //! of the result: it is open where the host was.
 
-use super::snap_guard::mesh_to_tris_on_grid;
 use super::solid_boolean::{cross3, dot3, is_thin, sub3, WIDEST_GAP};
-use super::{cutters_on_host, tris_to_mesh_without_plane_tags, SNAP_GRID};
+use super::{cutters_on_host, mesh_to_tris_scaled, tris_to_mesh_without_plane_tags, SNAP_GRID};
 use crate::kernel::abutting::abut_candidates;
 use crate::kernel::arrangement::{difference_capped, Tri};
 use crate::kernel::broadphase::{tris_aabb, Aabb};
@@ -49,7 +48,7 @@ pub(crate) fn subtract_from_capped(
     let cutting: usize = cutters.iter().map(|c| c.triangle_count()).fold(0, usize::saturating_add);
     let pairs = host.triangle_count().saturating_add(MOST_OPEN_EDGES).saturating_mul(cutting);
     budget::second_try(pairs, || {
-        let host = mesh_to_tris_on_grid(host, scale)?;
+        let host = mesh_to_tris_scaled(host, scale)?;
         let owned = host.len();
         let capped = close(host)?;
         // Only the host's own faces: a cap is not a face to weld to.

@@ -1027,7 +1027,7 @@ echo '{"Start":[0,0,0],"End":[10,0,0],"Height":3,"Thickness":0.2}' \
 | `--storey <str>` | Storey name |
 | `--elevation <N>` | Storey elevation |
 | `--pset <json>` | Add property set (JSON). Text under a numeric `Type` is written as the number it states and blank text as no value; any other text is an error, and so is a fraction, as text or as a number, under an integer type |
-| `--qset <json>` | Add element quantity (JSON). Each `Value` must be a finite number; anything else is an error. `Kind` is the quantity class, such as `IfcQuantityArea`. The file is IFC4, so an `IfcQuantityCount` can have a fraction |
+| `--qset <json>` | Add element quantity (JSON). Each `Value` must be a finite number of at least 0; anything else is an error. `Kind` is the quantity class, such as `IfcQuantityArea`. The file is IFC4, so an `IfcQuantityCount` can have a fraction |
 | `--material <json>` | Add material (JSON) |
 | `--color <r,g,b>` | Set color (0-1 per channel) |
 | `--from-json` | Read parameters from stdin JSON |
@@ -1517,7 +1517,7 @@ The verified programs do not check everything. They leave out most `WHERE` rules
 With `--verified`, a file is valid only when every check and every rule that applies to it gave an answer:
 
 1. A confirmed error gives exit code `1`: a finding of the verified programs, a structural error, or a finding of `--express` when that flag is given too. This also holds when other checks stayed open.
-2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A malformed string in the DATA section is a confirmed error (`string-syntax`). Strings in the file header are not checked.
+2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A malformed string in the DATA section is a confirmed error (`string-syntax`). When its only fault is a character written directly in UTF-8, such as `ü` instead of `\X2\00FC\X0\`, it is an open check (`STEP strings`) and not an error, because `ifc-certify` does not accept these characters. Strings in the file header are not checked.
 3. Only a file without an error whose checks all gave an answer gives exit code `0`.
 
 **IFC2X3 files never give `0` with `--verified` today**, because no verified program checks `INVERSE` and `UNIQUE` rules, `WHERE` rules and attribute types for that schema. A CI job that requires `0` therefore fails for every IFC2X3 file. Two ways to handle that:

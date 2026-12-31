@@ -78,19 +78,25 @@ pub(super) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec
             if !edges.remove(&(b,a)) && !edges.insert((a,b)) { return None; }
         }
     }
-    let mut next = BTreeMap::new();
+    // Ascending by origin, because `edges` is; the flag marks a walked segment.
+    let mut next: Vec<(usize, usize, bool)> = Vec::with_capacity(edges.len());
     let mut incoming = BTreeSet::new();
     for (a,b) in edges {
-        if next.insert(a,b).is_some() || !incoming.insert(b) { return None; }
+        if next.last().is_some_and(|last| last.0 == a) || !incoming.insert(b) { return None; }
+        next.push((a,b,false));
     }
-    if next.is_empty() || next.keys().any(|p| !incoming.contains(p)) { return None; }
+    if next.is_empty() || next.iter().any(|(p,..)| !incoming.contains(p)) { return None; }
     let mut result = Vec::new();
-    while let Some((&start,_)) = next.first_key_value() {
+    for first in 0..next.len() {
+        if next[first].2 { continue; }
+        let start = next[first].0;
         let mut ring = Vec::new();
         let mut p = start;
         loop {
             ring.push(p);
-            p = next.remove(&p)?;
+            let at = next.binary_search_by_key(&p, |s| s.0).ok()?;
+            if std::mem::replace(&mut next[at].2, true) { return None; }
+            p = next[at].1;
             if p == start { break; }
         }
         if ring.len() < 3 { return None; }

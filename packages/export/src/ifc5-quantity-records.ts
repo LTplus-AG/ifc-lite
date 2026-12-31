@@ -38,6 +38,7 @@ const refsOf = (value: unknown): number[] => (Array.isArray(value) ? value : [])
 
 export class Ifc5QuantityRecords {
   private readonly open = new WeakMap<Quantity, OpenMember>();
+  private readonly memberIds = new WeakMap<Quantity, number>();
   private readonly typeClasses = new Map<string, boolean>();
   private readonly setToRead = new Map<number, number[]>();
   private readonly oneSet: IfcDataStore;
@@ -48,6 +49,10 @@ export class Ifc5QuantityRecords {
 
   openMember(quantity: Quantity): OpenMember | undefined {
     return this.open.get(quantity);
+  }
+
+  memberId(quantity: Quantity): number | undefined {
+    return this.memberIds.get(quantity);
   }
 
   /** `null` for an element the file has no quantity set for. */
@@ -126,7 +131,13 @@ export class Ifc5QuantityRecords {
     const rest = (): Quantity => this.openRow({ label: `#${setId}`, reason: 'unreadable' });
     if (!Array.isArray(refs)) return refs === null || refs === undefined ? flat : [rest()];
     const cleared = (row: Quantity): Quantity => this.openRow({ label: row.name, reason: 'unreadable' }, row);
-    if (refs.length === flat.length && !flat.some(({ value }) => value === 0)) return flat;
+    if (refs.length === flat.length && !flat.some(({ value }) => value === 0)) {
+      for (let i = 0; i < refs.length; i++) {
+        const id = refOf(refs[i]);
+        if (id !== null) this.memberIds.set(flat[i], id);
+      }
+      return flat;
+    }
     if (refs.length > MAX_MEMBERS) return [...flat.map((row) => (row.value === 0 ? cleared(row) : row)), rest()];
 
     let next = 0;
@@ -142,7 +153,11 @@ export class Ifc5QuantityRecords {
       if (!isNamed) return this.openRow({ label: `#${id}`, reason: 'unreadable' });
       if (flat[next]?.name !== name) return cleared({ name, type: QuantityType.Count, value: 0 });
       const row = flat[next++];
-      return typeof value === 'number' && Number.isFinite(value) ? row : cleared(row);
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        this.memberIds.set(row, id);
+        return row;
+      }
+      return cleared(row);
     });
   }
 }

@@ -21,7 +21,7 @@
 //! disagree at `.5` ties, and that is tolerance work, not refactoring).
 
 use super::closure::EdgeMultiplicityDefects;
-use crate::mesh::Mesh;
+use crate::{math::round_to_i64, mesh::Mesh};
 use rustc_hash::FxHashMap;
 
 /// A quantised or bit-exact vertex identity.
@@ -54,12 +54,12 @@ pub(crate) fn bits_zero_folded(p: [f32; 3]) -> Key3 {
 
 #[inline]
 fn grid_div(p: [f32; 3], q: f64) -> Key3 {
-    p.map(|c| (f64::from(c) / q).round() as i64)
+    p.map(|c| round_to_i64(f64::from(c) / q))
 }
 
 #[inline]
 fn grid_mul(p: [f32; 3], k: f64) -> Key3 {
-    p.map(|c| (f64::from(c) * k).round() as i64)
+    p.map(|c| round_to_i64(f64::from(c) * k))
 }
 
 impl VertexKey {
@@ -244,9 +244,10 @@ impl EdgeLedger {
         welded: &[u32],
         on_plane: &[bool],
     ) -> Option<Vec<(u32, u32)>> {
-        let mut ledger = Self { uses: FxHashMap::default(), rejected: false };
+        // One bit per direction used, by the packed pair of indices.
+        let mut uses = FxHashMap::<u64, u8>::default();
         let mut edges = Vec::new();
-        let key = |i: u32| [i64::from(i), 0, 0];
+        let key = |a: u32, b: u32| (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
         for &[i, j, k] in indices.as_chunks::<3>().0 {
             let a = *welded.get(i as usize)?;
             let b = *welded.get(j as usize)?;
@@ -260,17 +261,15 @@ impl EdgeLedger {
                 if !*on_plane.get(from as usize)? || !*on_plane.get(to as usize)? {
                     continue;
                 }
-                let counts = ledger.record_edge(key(from), key(to));
-                if matches!(*counts, (1, 0) | (0, 1)) {
+                let used = uses.entry(key(from, to)).or_default();
+                if *used == 0 {
                     edges.push((from, to));
                 }
+                *used |= if from < to { 1 } else { 2 };
             }
         }
         // Only the first use of each undirected edge entered the list.
-        edges.retain(|&(a, b)| {
-            let pair = (key(a.min(b)), key(a.max(b)));
-            matches!(ledger.uses.get(&pair), Some((0, _) | (_, 0)))
-        });
+        edges.retain(|&(a, b)| uses.get(&key(a, b)) != Some(&3));
         Some(edges)
     }
 

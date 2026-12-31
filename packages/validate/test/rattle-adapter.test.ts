@@ -419,6 +419,24 @@ describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-e
   }, 60_000);
 
   it.each<[string, string, { expressSchema?: string }]>([
+    ['IFC2X3', '', { expressSchema: join(schemas, 'IFC2X3_TC1.exp') }],
+    ['IFC4', ',$,$', {}],
+    ['IFC4X3', ',$,$', {}],
+  ])('are no finding in %s when characters written directly in UTF-8 are the only fault', async (name, rest, options) => {
+    const check = (...names: string[]) => validateWithRattle(Buffer.from(`ISO-10303-21;HEADER;FILE_SCHEMA(('${name}'));ENDSEC;DATA;${
+      names.map((value, i) => `#${i + 1}=IFCMATERIAL(${value}${rest});`).join('')}ENDSEC;END-ISO-10303-21;`, 'latin1'), options);
+    const open = ({ notEvaluated }: RattleValidationReport) => notEvaluated.filter(({ label }) => label === 'STEP strings').map(({ reason }) => reason);
+
+    const alone = await check("'B\xc3\xbcro'", "'\xc3\xa9'");
+    expect(alone).toMatchObject({ valid: false, findings: [] });
+    expect(open(alone)).toEqual([expect.stringContaining('such as "ü" in #1. ')]);
+
+    const beside = await check('$', "'B\xc3\xbcro'", "'a\\b'", "'\xc3\xbc\xfc'", "'\xc3\xbc\\b'", "'\xfc'");
+    expect(brief(beside).sort()).toEqual(['not-optional #1 IfcMaterial.Name', 'string-syntax #3', 'string-syntax #4', 'string-syntax #5', 'string-syntax #6']);
+    expect(open(beside)).toEqual([expect.stringContaining('such as "ü" in #2. ')]);
+  }, 60_000);
+
+  it.each<[string, string, { expressSchema?: string }]>([
     ['IFC2X3 with its schema file', '', { expressSchema: join(schemas, 'IFC2X3_TC1.exp') }],
     ['IFC4 with its schema file', ',$,$', { expressSchema: join(schemas, 'IFC4_ADD2_TC1.exp') }],
     ['IFC4X3 with its schema file', ',$,$', { expressSchema: join(schemas, 'IFC4X3.exp') }],
@@ -627,6 +645,25 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
         message: "The string at bytes 71 to 76 is malformed: 'a\\b'",
       }]);
       expect(strings(report)).toEqual([]);
+    });
+
+    it('stay open when ifc-certify names only texts with characters in UTF-8', async () => {
+      const named = async (text: string) => {
+        const source = Buffer.from(file.replace("'a\\b'", `'${text}'`), 'latin1'), more = text.length - 3, end = 76 + more;
+        return validateWithRattle(source, {
+          binDir: standIns({
+            'ifc-parse': `echo "R 1 59 70 56 ${78 + more}"`, 'ifc-exp': `echo "R 1 305 1 0 71 ${end} 48 0"`, 'ifc-certify': `${clean}; echo "X 1 71 ${end}"; exit 1`,
+          }), expressSchema: Buffer.from('schema'),
+        });
+      };
+      const direct = await named('B\xc3\xbcro');
+      expect(direct).toMatchObject({ valid: false, findings: [] });
+      expect(strings(direct)).toMatchObject([{ reason: expect.stringMatching(/^At least one text .* such as "ü" in #1\. .* as `\\X2\\00FC\\X0\\`, and check the file again\.$/) }]);
+      for (const text of ['B\xfcro', '\xc3\xbc\\b']) {
+        const report = await named(text);
+        expect(report.findings, text).toMatchObject([{ rule: 'string-syntax', instance: 1, message: expect.stringContaining('is malformed: ') }]);
+        expect(strings(report), text).toEqual([]);
+      }
     });
 
     it('stay open when ifc-certify is too slow', async () => {

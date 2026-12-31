@@ -123,6 +123,7 @@ pub(super) fn ccw_area(profile: &mut Vec<V2>) -> Option<f64> {
     profile.dedup_by(|a, b| (a[0] - b[0]).abs() < 1.0e-9 && (a[1] - b[1]).abs() < 1.0e-9);
     while profile.len() > 1 {
         let first = profile[0];
+        // The loop condition guarantees at least two points here.
         let last = *profile.last().unwrap();
         if (first[0] - last[0]).abs() < 1.0e-9 && (first[1] - last[1]).abs() < 1.0e-9 {
             profile.pop();

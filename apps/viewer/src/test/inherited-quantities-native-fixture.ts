@@ -100,7 +100,8 @@ export async function prepareQuantityRefusal(fixture: NativeQuantityFixture, kin
   if (kind === 'oversized') assert.equal(extractTypeQuantitiesOnDemand(exported, f.id)?.quantities[0]?.quantities.length, 4_097, 'actual native input exceeds the current bounded member inventory');
   if (kind === 'unsupported') assert.equal(exported.getEntity(a.volume)?.type.toUpperCase(), 'IFCPHYSICALCOMPLEXQUANTITY');
   if (kind === 'malformed-value') assert.equal(exported.getEntity(a.volume)?.attributes[3], null);
-  if (kind === 'negative-volume') assert.equal(exported.getEntity(a.volume)?.attributes[3], -1);
+  // #14820: STEP export refuses a negative VolumeValue edit and preserves the original value (10), while the live view still holds -1.
+  if (kind === 'negative-volume') assert.equal(exported.getEntity(a.volume)?.attributes[3], 10);
 }
 
 export async function prepareProjectRefusal(fixture: NativeQuantityFixture, kind: 'unset-context' | 'deleted-project' | 'deleted-assignment' | 'unsupported-unit' | 'empty-assignment' | 'cyclic-unit' | 'oversized-dependencies') {

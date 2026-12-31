@@ -158,6 +158,7 @@ macro_rules! bnum_binary {
 fn bnum_to_f64<const K: usize>(buf: &[u8]) -> Option<f64> {
     let nb = K * 8;
     match K {
+        // Exactly K * 8 bytes, which always fit the K * 64-bit integer.
         4 => bnum::types::I256::from_le_slice(&buf[..nb]).unwrap().to_f64(),
         8 => bnum::types::I512::from_le_slice(&buf[..nb]).unwrap().to_f64(),
         16 => bnum::types::I1024::from_le_slice(&buf[..nb]).unwrap().to_f64(),

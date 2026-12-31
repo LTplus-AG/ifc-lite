@@ -91,6 +91,33 @@ fn issue_7779_indexed_point_rows_preserve_indices_or_refuse() {
     }
 }
 
+/// #13373: the profile reader dropped a row it could not read, so index 2 named
+/// row 3. Values past the second never moved a point and are still ignored.
+#[test]
+fn profile_point_rows_need_two_numbers_and_ignore_the_rest_13373() {
+    for (list, valid) in [
+        ("IFCCARTESIANPOINTLIST2D(((0.,0.),(3.,4.)))", true),
+        ("IFCCARTESIANPOINTLIST2D(((0.,0.),(3.,4.,7.)))", true),
+        ("IFCCARTESIANPOINTLIST2D(((0.,0.,7.),(3.,4.,8.)))", true),
+        ("IFCCARTESIANPOINTLIST3D(((0.,0.,7.),(3.,4.)))", true),
+        ("IFCCARTESIANPOINTLIST2D(((0.,0.),(9.),(3.,4.)))", false),
+        ("IFCCARTESIANPOINTLIST2D(((0.,0.),(),(3.,4.)))", false),
+        ("IFCCARTESIANPOINTLIST2D(((0.,0.),$,(3.,4.)))", false),
+        ("IFCCARTESIANPOINTLIST2D(((0.,0.),(9.,'bad'),(3.,4.)))", false),
+        ("IFCCARTESIANPOINTLIST2D(((0.,0.),(9.,$,9.),(3.,4.)))", false),
+    ] {
+        let source = format!("#1={list};#2=IFCINDEXEDPOLYCURVE(#1,(IFCLINEINDEX((1,2))),.F.);");
+        let mut decoder = EntityDecoder::new(&source);
+        let curve = decoder.decode_by_id(2).unwrap();
+        let outline = ProfileProcessor::new(IfcSchema::new()).process_curve(&curve, &mut decoder);
+        if valid {
+            assert_eq!(outline.unwrap(), [Point2::new(0., 0.), Point2::new(3., 4.)], "{list}");
+        } else {
+            assert!(outline.is_err(), "{list}: {outline:?}");
+        }
+    }
+}
+
 #[test]
 fn issue_7779_profile_conic_preserves_absent_bound_recovery() {
     for trims in ["(),()", "(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(1.))"] {

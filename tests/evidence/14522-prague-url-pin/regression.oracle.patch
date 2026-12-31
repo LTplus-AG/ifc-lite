@@ -1,0 +1,12 @@
+diff --git a/packages/site-context/src/providers/prague/catalog.ts b/packages/site-context/src/providers/prague/catalog.ts
+--- a/packages/site-context/src/providers/prague/catalog.ts
++++ b/packages/site-context/src/providers/prague/catalog.ts
+@@ -52,7 +52,7 @@
+     }
+     return;
+   }
+-  if (!parsed.hostname) {
++  if (parsed.hostname !== PRAGUE_DATA_HOST || !DATA_PATH_RE.test(parsed.pathname)) {
+     throw new Error(`Prague sheet URL "${url}" points outside pinned ArcGIS item data endpoint`);
+   }
+ }

@@ -4,7 +4,7 @@ import { ATTR, type ComposedNode } from '../types.js';
 import { CarrierError, PARAM_BAKED, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalBytes, jcsCanonicalString } from './jcs.js';
 import { RECORD_LANGUAGE } from './derived-record.js';
-import { PRESENTATION, representationName } from './evaluated-meshes.js';
+import { representationName } from './evaluated-meshes.js';
 import { IDENTITY_NAMESPACE } from './generated-use.js';
 
 // Keep provenance private and scoped to the lifetime of the composed node.
@@ -79,6 +79,7 @@ export function retainedSource(source: ComposedNode): ComposedNode {
 }
 
 export const MAX_CARRIER_WORK = 65_536;
+export const PRESENTATION = [ATTR.TRANSFORM, ATTR.VISIBILITY, ATTR.DIFFUSE_COLOR, ATTR.OPACITY];
 /** The mesh and everything that places, hides or colours it. */
 export const renderedAttributes = [ATTR.MESH, ...PRESENTATION];
 const resolved = /^ifcxparam::(?:ref$|row$|catalog$|(?:value|slot|bind)::)/;

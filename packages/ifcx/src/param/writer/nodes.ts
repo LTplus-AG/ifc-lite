@@ -9,7 +9,7 @@ import { ATTR, type IfcxNode } from '../../types.js';
 import { bakedDigest, bakedPath } from '../carrier.js';
 import type { EvaluationMesh } from '../evaluator.js';
 import { IDENTITY_NAMESPACE } from '../generated-use.js';
-import { PARAM_BAKED, paramRecord, sha256Digest } from '../inputs-hash.js';
+import { PARAM_BAKED, sha256Digest } from '../inputs-hash.js';
 import { jcsCanonicalBytes } from '../jcs.js';
 
 /** The namespace of URLs (RFC 9562). */
@@ -50,23 +50,7 @@ export function bakedNode({ positions, indices, invisible }: Omit<EvaluationMesh
   };
 }
 
-/** The material node of each baked child that has one, from the records of its evaluation. */
-export function recordedMaterials(records: Readonly<Record<string, unknown>>): Map<string, string> {
-  const materials = new Map<string, string>();
-  for (const [key, list] of Object.entries(paramRecord(records.representations) ?? {})) {
-    if (!Array.isArray(list)) continue;
-    const parts = new Map<unknown, unknown>();
-    for (const value of list) {
-      const { part, material } = paramRecord(value) ?? {};
-      if (!parts.has(part)) parts.set(part, material);
-    }
-    for (const [part, material] of parts) {
-      const ref = paramRecord(material)?.ref;
-      if (typeof ref === 'string') materials.set(parts.size === 1 ? key : `${key}.${String(part)}`, ref);
-    }
-  }
-  return materials;
-}
+export { recordedMaterials } from '../evaluated-meshes.js';
 
 export interface DerivedRecord {
   inputsHash: string;

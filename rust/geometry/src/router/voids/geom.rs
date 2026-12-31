@@ -20,7 +20,7 @@ pub(crate) use crate::mesh_check::{
 
 /// Order indexed samples by parameter or distance. Keep insertion order on ties.
 pub(super) fn sort_by_value(samples: &mut [(f64, usize)]) {
-    samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+    crate::math::stable_sort_by(samples, |a, b| a.0.total_cmp(&b.0));
 }
 
 /// Extract rotation columns from a 4x4 transform matrix.

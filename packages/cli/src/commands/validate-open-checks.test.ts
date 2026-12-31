@@ -129,6 +129,24 @@ describe.skipIf(!complete)('validate --verified with the verified programs', () 
     expect(result.stdout).toMatch(/\[ERR\] string-syntax: #20 IfcMaterial: The string at bytes \d+ to \d+ is malformed: 'a\\b'/);
   }, 60_000);
 
+  it.each<[string, string, string, typeof old]>([
+    ['IFC2X3', IFC2X3, '', old], ['IFC4', readFileSync(VALID, 'latin1'), ',$,$', verified],
+  ])('leaves a string in UTF-8 in an %s file open, and still shows an error beside it', async (schema, text, rest, check) => {
+    const file = (name: string, ...values: string[]) => write(`${schema}-${name}.ifc`, addRecords(text, values.map((value, i) => `#${9000 + i}=IFCMATERIAL('${value}'${rest});`).join('\n')));
+    const alone = await check(file('utf8', 'B\xc3\xbcro'));
+    expect(alone).toMatchObject({ exitCode: 2, banner: 'NOT EVALUATED' });
+    expect(alone.stdout).not.toMatch(NEVER_VALID);
+    expect(alone.stdout).not.toContain('string-syntax');
+    expect(alone.stdout).toMatch(/verified-not-evaluated: STEP strings was not evaluated: At least one text .* such as "ü" in #9000\. /);
+    const beside = await check(file('utf8-error', 'B\xc3\xbcro', 'a\\b'));
+    expect(beside).toMatchObject({ exitCode: 1, banner: 'INVALID' });
+    expect(beside.stdout).toContain('such as "ü" in #9000');
+    expect(beside.stdout).toMatch(/\[ERR\] string-syntax: #9001/);
+    const latin1 = await check(file('latin1', 'B\xfcro'));
+    expect(latin1).toMatchObject({ exitCode: 1, banner: 'INVALID' });
+    expect(latin1.stdout).toMatch(/\[ERR\] string-syntax: #9000/);
+  }, 60_000);
+
   it('does not call a file valid when the rule tables are missing beside the programs, and names both checks', async () => {
     const programs = mkdtempSync(join(directory, 'programs-'));
     for (const [name, file] of Object.entries(installed.binaries)) copyFileSync(file, join(programs, name));

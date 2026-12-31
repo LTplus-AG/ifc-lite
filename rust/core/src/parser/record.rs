@@ -90,7 +90,7 @@ impl<'a> StepRecord<'a> {
     /// has no single attribute list. The head's spelling is NOT checked here:
     /// [`Self::id`] and [`Self::keyword`] say whether it is `#digits =
     /// KEYWORD`.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn parse(record: &'a [u8]) -> Option<Self> {
         let head = if record.first() == Some(&b'#') { 0 } else { skip_step_trivia(record, 0)? };
         (record.get(head) == Some(&b'#')).then_some(())?;
@@ -185,7 +185,7 @@ impl<'a> StepRecord<'a> {
     }
 
     /// Attribute `i` when it is exactly one reference (`#n`).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn ref_at(&self, i: usize) -> Option<u32> {
         if i != 0 {
             return parse_ref(self.attr(i)?);
@@ -309,7 +309,7 @@ impl<'a> StepRecord<'a> {
 
     /// Attribute `i` as a point: a list of two or three numbers, `z` zero for
     /// two. The shared point grammar, comments as trivia.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn point_at(&self, i: usize) -> Option<(f64, f64, f64)> {
         // The coordinate reader stops at the list's own `)`, so attribute 0
         // is read in place.

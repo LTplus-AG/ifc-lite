@@ -10,6 +10,11 @@ use super::{DropAxis, ImplicitPoint, Lpi, Sign, Tpi};
 use num_rational::BigRational;
 use num_traits::{Signed, Zero};
 
+#[path = "rational_ops.rs"]
+pub(crate) mod ops;
+use ops::{add, cross, det2, dot, mul, over, sub, sub_mul};
+pub(super) use ops::{det3, sub3, V3};
+
 /// Invariant: operands pass `arrangement::operands_admitted` (#7677).
 #[cold] #[inline(never)]
 fn r(x: f64) -> BigRational {
@@ -27,8 +32,6 @@ fn sign_of(x: &BigRational) -> Sign {
     }
 }
 
-pub(super) type V3 = [BigRational; 3];
-
 #[cold] #[inline(never)]
 pub(super) fn vec(p: [f64; 3]) -> V3 {
     [r(p[0]), r(p[1]), r(p[2])]
@@ -42,30 +45,9 @@ pub(super) fn vec(p: [f64; 3]) -> V3 {
     let mut acc = [r(0.0), r(0.0), r(0.0)];
     for p in pts {
         let v = vec(*p);
-        acc = [&acc[0] + &v[0], &acc[1] + &v[1], &acc[2] + &v[2]];
+        acc = [add(&acc[0], &v[0]), add(&acc[1], &v[1]), add(&acc[2], &v[2])];
     }
-    [&acc[0] / &n, &acc[1] / &n, &acc[2] / &n]
-}
-
-#[cold] #[inline(never)]
-pub(super) fn sub3(a: &V3, b: &V3) -> V3 {
-    [&a[0] - &b[0], &a[1] - &b[1], &a[2] - &b[2]]
-}
-
-/// det of the 3×3 matrix with rows u, v, w  (= u · (v × w)).
-#[cold] #[inline(never)] pub(super) fn det3(u: &V3, v: &V3, w: &V3) -> BigRational {
-    &u[0] * (&v[1] * &w[2] - &v[2] * &w[1])
-        + &u[1] * (&v[2] * &w[0] - &v[0] * &w[2])
-        + &u[2] * (&v[0] * &w[1] - &v[1] * &w[0])
-}
-
-#[cold] #[inline(never)]
-fn cross(u: &V3, v: &V3) -> V3 {
-    [
-        &u[1] * &v[2] - &u[2] * &v[1],
-        &u[2] * &v[0] - &u[0] * &v[2],
-        &u[0] * &v[1] - &u[1] * &v[0],
-    ]
+    over(&acc, &n)
 }
 
 /// Exact explicit orient3d — Shewchuk's sign convention (matches
@@ -101,12 +83,16 @@ fn cross(u: &V3, v: &V3) -> V3 {
     let sr = sub3(&s, &rr);
     let tr = sub3(&t, &rr);
     let pr = sub3(&p, &rr);
-    let d = det3(&qp, &sr, &tr);
-    let n = det3(&pr, &sr, &tr);
-    let lx = &d * &p[0] - &n * &qp[0];
-    let ly = &d * &p[1] - &n * &qp[1];
-    let lz = &d * &p[2] - &n * &qp[2];
-    ([lx, ly, lz], d)
+    // Both determinants share the minors of (sr, tr).
+    let normal = cross(&sr, &tr);
+    let d = dot(&qp, &normal);
+    let n = dot(&pr, &normal);
+    let lambda = [
+        det2(&d, &p[0], &n, &qp[0]),
+        det2(&d, &p[1], &n, &qp[1]),
+        det2(&d, &p[2], &n, &qp[2]),
+    ];
+    (lambda, d)
 }
 
 /// The materialised LPI point `λ/d` (exact). Used by the oracle test that
@@ -119,7 +105,7 @@ fn cross(u: &V3, v: &V3) -> V3 {
         // reachable via classify::to_f64_pt / boolean::point_via_interner).
         return average(&[l.p, l.q]);
     }
-    [&lambda[0] / &d, &lambda[1] / &d, &lambda[2] / &d]
+    over(&lambda, &d)
 }
 
 /// Homogenised indirect orient3d for ONE implicit first-argument point `(λ/d)`
@@ -131,9 +117,9 @@ fn cross(u: &V3, v: &V3) -> V3 {
 #[cold] #[inline(never)] fn indirect_orient3d(lambda: &V3, d: &BigRational, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Sign {
     let p4r = vec(p4);
     let row1 = [
-        &lambda[0] - d * &p4r[0],
-        &lambda[1] - d * &p4r[1],
-        &lambda[2] - d * &p4r[2],
+        sub_mul(&lambda[0], d, &p4r[0]),
+        sub_mul(&lambda[1], d, &p4r[1]),
+        sub_mul(&lambda[2], d, &p4r[2]),
     ];
     let row2 = sub3(&vec(p2), &p4r);
     let row3 = sub3(&vec(p3), &p4r);
@@ -156,23 +142,19 @@ fn cross(u: &V3, v: &V3) -> V3 {
         let ba = sub3(&vec(pl[1]), &a);
         let ca = sub3(&vec(pl[2]), &a);
         let n = cross(&ba, &ca);
-        let off = &n[0] * &a[0] + &n[1] * &a[1] + &n[2] * &a[2];
+        let off = dot(&n, &a);
         (n, off)
     };
     let (n1, c1) = plane(&t.planes[0]);
     let (n2, c2) = plane(&t.planes[1]);
     let (n3, c3) = plane(&t.planes[2]);
-    let d = det3(&n1, &n2, &n3);
-    let ns = [&n1, &n2, &n3];
-    let cs = [&c1, &c2, &c3];
-    let cramer = |k: usize| -> BigRational {
-        let mut rows: [V3; 3] = [ns[0].clone(), ns[1].clone(), ns[2].clone()];
-        for (row, ci) in rows.iter_mut().zip(cs.iter()) {
-            row[k] = (*ci).clone();
-        }
-        det3(&rows[0], &rows[1], &rows[2])
-    };
-    ([cramer(0), cramer(1), cramer(2)], d)
+    // Cramer's rule by cofactors: λ = c1·(n2×n3) + c2·(n3×n1) + c3·(n1×n2),
+    // over d = n1 · (n2×n3).
+    let (m1, m2, m3) = (cross(&n2, &n3), cross(&n3, &n1), cross(&n1, &n2));
+    let lambda = [0, 1, 2].map(|k| {
+        add(&add(&mul(&c1, &m1[k]), &mul(&c2, &m2[k])), &mul(&c3, &m3[k]))
+    });
+    (lambda, dot(&n1, &m1))
 }
 
 /// Exact `orient3d(p1=TPI, p2, p3, p4)` with `p2,p3,p4` explicit.
@@ -189,7 +171,7 @@ fn cross(u: &V3, v: &V3) -> V3 {
         // back to the first plane's centroid instead of dividing by zero.
         return average(&t.planes[0]);
     }
-    [&lambda[0] / &d, &lambda[1] / &d, &lambda[2] / &d]
+    over(&lambda, &d)
 }
 
 /// Oracle cross-check: orient3d with the first argument already materialised
@@ -221,9 +203,9 @@ fn axis_idx(axis: DropAxis) -> (usize, usize) {
     let (i, j) = axis_idx(axis);
     let br = vec(b);
     let cr = vec(c);
-    let li = &lambda[i] - d * &cr[i];
-    let lj = &lambda[j] - d * &cr[j];
-    let lambda_det2 = &li * (&br[j] - &cr[j]) - &lj * (&br[i] - &cr[i]);
+    let li = sub_mul(&lambda[i], d, &cr[i]);
+    let lj = sub_mul(&lambda[j], d, &cr[j]);
+    let lambda_det2 = det2(&li, &sub(&br[j], &cr[j]), &lj, &sub(&br[i], &cr[i]));
     super::assemble_sign(sign_of(&lambda_det2), &[sign_of(d)])
 }
 
@@ -243,7 +225,7 @@ fn axis_idx(axis: DropAxis) -> (usize, usize) {
 #[cold] #[inline(never)] pub fn orient2d_exact_pt(a: &V3, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Sign {
     let (i, j) = axis_idx(axis);
     let (br, cr) = (vec(b), vec(c));
-    let det = (&a[i] - &cr[i]) * (&br[j] - &cr[j]) - (&a[j] - &cr[j]) * (&br[i] - &cr[i]);
+    let det = det2(&sub(&a[i], &cr[i]), &sub(&br[j], &cr[j]), &sub(&a[j], &cr[j]), &sub(&br[i], &cr[i]));
     sign_of(&det)
 }
 
@@ -258,9 +240,7 @@ fn axis_idx(axis: DropAxis) -> (usize, usize) {
     let (lam1, d1) = lpi_lambda(l1);
     let (lam2, d2) = lpi_lambda(l2);
     let ur = vec(u);
-    let dot1 = &lam1[0] * &ur[0] + &lam1[1] * &ur[1] + &lam1[2] * &ur[2];
-    let dot2 = &lam2[0] * &ur[0] + &lam2[1] * &ur[1] + &lam2[2] * &ur[2];
-    let num = &dot1 * &d2 - &dot2 * &d1;
+    let num = det2(&dot(&lam1, &ur), &d2, &dot(&lam2, &ur), &d1);
     super::assemble_sign(sign_of(&num), &[sign_of(&d1), sign_of(&d2)])
 }
 
@@ -289,9 +269,7 @@ pub fn orient3d_points(a: &ImplicitPoint, b: &ImplicitPoint, c: &ImplicitPoint, 
     let (la, da) = lambda_of(a);
     let (lb, db) = lambda_of(b);
     let ur = vec(u);
-    let dot_a = &la[0] * &ur[0] + &la[1] * &ur[1] + &la[2] * &ur[2];
-    let dot_b = &lb[0] * &ur[0] + &lb[1] * &ur[1] + &lb[2] * &ur[2];
-    let num = &dot_a * &db - &dot_b * &da;
+    let num = det2(&dot(&la, &ur), &db, &dot(&lb, &ur), &da);
     super::assemble_sign(sign_of(&num), &[sign_of(&da), sign_of(&db)])
 }
 
@@ -328,11 +306,11 @@ pub(crate) fn tri_area2(a: &V3, b: &V3, c: &V3, axis: DropAxis) -> BigRational {
     let (lam1, d1) = lambda_of(a);
     let (lam2, d2) = lambda_of(b);
     let cr = vec(c);
-    let a_i = &lam1[i] - &d1 * &cr[i];
-    let a_j = &lam1[j] - &d1 * &cr[j];
-    let b_i = &lam2[i] - &d2 * &cr[i];
-    let b_j = &lam2[j] - &d2 * &cr[j];
-    let det = &a_i * &b_j - &a_j * &b_i;
+    let a_i = sub_mul(&lam1[i], &d1, &cr[i]);
+    let a_j = sub_mul(&lam1[j], &d1, &cr[j]);
+    let b_i = sub_mul(&lam2[i], &d2, &cr[i]);
+    let b_j = sub_mul(&lam2[j], &d2, &cr[j]);
+    let det = det2(&a_i, &b_j, &a_j, &b_i);
     super::assemble_sign(sign_of(&det), &[sign_of(&d1), sign_of(&d2)])
 }
 
@@ -344,11 +322,11 @@ pub(crate) fn tri_area2(a: &V3, b: &V3, c: &V3, axis: DropAxis) -> BigRational {
     let (lam1, d1) = lambda_of(a);
     let (lam2, d2) = lambda_of(b);
     let (lam3, d3) = lambda_of(c);
-    let u_i = &d1 * &lam2[i] - &d2 * &lam1[i];
-    let u_j = &d1 * &lam2[j] - &d2 * &lam1[j];
-    let v_i = &d1 * &lam3[i] - &d3 * &lam1[i];
-    let v_j = &d1 * &lam3[j] - &d3 * &lam1[j];
-    let det = &u_i * &v_j - &u_j * &v_i;
+    let u_i = det2(&d1, &lam2[i], &d2, &lam1[i]);
+    let u_j = det2(&d1, &lam2[j], &d2, &lam1[j]);
+    let v_i = det2(&d1, &lam3[i], &d3, &lam1[i]);
+    let v_j = det2(&d1, &lam3[j], &d3, &lam1[j]);
+    let det = det2(&u_i, &v_j, &u_j, &v_i);
     super::assemble_sign(sign_of(&det), &[sign_of(&d2), sign_of(&d3)])
 }
 
@@ -356,24 +334,24 @@ pub(crate) fn tri_area2(a: &V3, b: &V3, c: &V3, axis: DropAxis) -> BigRational {
 #[cold] #[inline(never)] fn cmp_axis(a: &ImplicitPoint, b: &ImplicitPoint, k: usize) -> Sign {
     use ImplicitPoint::Explicit;
     match (a, b) {
-        (Explicit(ae), Explicit(be)) => sign_of(&(r(ae[k]) - r(be[k]))),
+        (Explicit(ae), Explicit(be)) => sign_of(&sub(&r(ae[k]), &r(be[k]))),
         (_, Explicit(be)) => {
             // a implicit: (λa_k − da·b_k)/da
             let (lam, d) = lambda_of(a);
             let bk = r(be[k]);
-            super::assemble_sign(sign_of(&(&lam[k] - &d * &bk)), &[sign_of(&d)])
+            super::assemble_sign(sign_of(&sub_mul(&lam[k], &d, &bk)), &[sign_of(&d)])
         }
         (Explicit(ae), _) => {
             // b implicit: (a_k·db − λb_k)/db
             let (lam, d) = lambda_of(b);
             let ak = r(ae[k]);
-            super::assemble_sign(sign_of(&(&ak * &d - &lam[k])), &[sign_of(&d)])
+            super::assemble_sign(sign_of(&sub(&mul(&ak, &d), &lam[k])), &[sign_of(&d)])
         }
         (_, _) => {
             // both implicit: (λa_k·db − λb_k·da)/(da·db)
             let (la, da) = lambda_of(a);
             let (lb, db) = lambda_of(b);
-            super::assemble_sign(sign_of(&(&la[k] * &db - &lb[k] * &da)), &[sign_of(&da), sign_of(&db)])
+            super::assemble_sign(sign_of(&det2(&la[k], &db, &lb[k], &da)), &[sign_of(&da), sign_of(&db)])
         }
     }
 }

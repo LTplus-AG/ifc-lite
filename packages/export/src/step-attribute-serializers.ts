@@ -15,7 +15,7 @@ import type { NoteWhole } from './rounded-records.js';
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { getAggregateSlots, getEnumTypedSlots, getNonemptyListSlots, getOptionalListSlots, getRefListTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
-import { getWholeTypedSlots, isLiteralMarker, isTypedMarker, notANumberReason, typeRegistry } from './attribute-real-slots.js';
+import { getWholeTypedSlots, isLiteralMarker, isTypedMarker, negativeQuantitySlot, notANumberReason, typeRegistry } from './attribute-real-slots.js';
 import { serializeNamedSelectSlot, serializeAuthoredSelectSlot } from './select-qualification.js';
 import {
   toStepReal,
@@ -125,6 +125,11 @@ export function serializeNamedAttribute(
     else refuse(`${JSON.stringify(value)} is not a STEP list; use a positional array`);
     return null;
   }
+  const reason = negativeQuantitySlot(entityType, index, value);
+  if (reason) {
+    onReason?.(reason);
+    return null;
+  }
   if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
   if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
   const selectResult = serializeNamedSelectSlot(entityType, index, value, {
@@ -203,6 +208,11 @@ export function serializePositionalOverride(
   onRejected?: (reason: string) => void,
   source?: SelectSource,
 ): string | null {
+  const reason = negativeQuantitySlot(entityType, index, value);
+  if (reason) {
+    onRejected?.(reason);
+    return null;
+  }
   const form = { note, registry: typeRegistry(schemaVersion, countSchema) };
   const qualified = serializeAuthoredSelectSlot(entityType, index, value, form);
   if (qualified.kind === 'written') return qualified.token;

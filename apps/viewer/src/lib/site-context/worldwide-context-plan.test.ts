@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { configureCrsLoaders } from '@ifc-lite/geo';
-import { WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
-import { datumGrid, WESTERTOREN } from '@/test/datum-grid';
+import * as siteContext from '@ifc-lite/site-context';
+import { datumGrid, WESTERTOREN, zeroShiftGrid } from '@/test/datum-grid';
 import proj4 from 'proj4';
 import { deferred } from '@/test/race';
 import { writeArrayBuffer } from 'geotiff';
@@ -27,7 +27,10 @@ import {
 } from './worldwide-context-plan';
 import * as worldwideContextPlan from './worldwide-context-plan';
 import { requestCell } from './request-boxes';
+import { AREA_ADAPTERS } from './worldwide-adapters';
 import { canFreezeContextModel } from './site-context-freeze-export';
+
+const { WORLDWIDE_CONTEXT_CATALOG } = siteContext;
 
 type Point = readonly [number, number];
 type Bounds = CoordinateInfo['shiftedBounds'];
@@ -102,6 +105,11 @@ test('worldwide request builders produce canonical IfcLiteContextSource descript
   const dutchBounds: [number, number, number, number] = [120600, 487100, 120800, 487300];
   const bagFile = worldwideContextPlan.buildThreeDBagAreaRequestFile(dutchBounds);
   assert.deepEqual(regionalContextRequest(JSON.parse(await bagFile.text())), { provider: '3dbag-area', bounds: dutchBounds });
+  const wholeFile = worldwideContextPlan.buildThreeDBagAreaRequestFile(dutchBounds, true);
+  assert.deepEqual(regionalContextRequest(JSON.parse(await wholeFile.text())), { provider: '3dbag-area', bounds: dutchBounds, requireAll: true });
+  assert.throws(() => regionalContextRequest({
+    type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds: dutchBounds, requireAll: false,
+  }), /3DBAG area descriptor/);
   assert.throws(() => regionalContextRequest({
     type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds: dutchBounds, endpoint: 'https://example.com',
   }), /3DBAG area descriptor/);
@@ -321,6 +329,18 @@ test('extractTerrainGroundGrid selects the spatially containing and complete gri
     assert.ok(preferredGrid);
     assert.equal(preferredGrid.minE, 450_050);
     assert.equal(preferredGrid.heights[0], 333);
+    assert.equal(preferredGrid.sourceDatasetId, undefined, 'terrain without a declared source names none');
+
+    // The dataset travels with the heights, so that a building is measured only on a surface that belongs to them.
+    const named = (...ids: string[]) => {
+      const { frame } = WORLDWIDE_CONTEXT_CATALOG.datasets[0];
+      const sources = ids.map(datasetId => ({ id: datasetId, providerId: 'test', datasetId, release: null, frame, rights: WORLDWIDE_CONTEXT_CATALOG.datasets[0].rights, operation: { kind: 'unknown' as const, description: '', accuracyMetres: null }, provenance: {} }));
+      const coverage = { status: 'complete' as const, requestedExtent: null, receivedExtent: null, reasons: [] };
+      useViewerStore.setState({ siteContextModels: new Map([['t-complete-small', { ...completeSmall.info, snapshot: { frame: { crs: 'EPSG:32632', verticalCrs: 'EPSG:3855', origin: [450_050, 5_250_050, 333], axes: 'east-north-up' as const, unit: 'metre' as const }, sources, coverage } }]]) });
+      return extractTerrainGroundGrid('EPSG:32632', 4, [450_200, 5_250_200])?.sourceDatasetId;
+    };
+    assert.equal(named('dtm'), 'dtm');
+    assert.equal(named('dtm', 'other'), undefined, 'a mix of sources is none of them');
   } finally {
     useViewerStore.setState({ models: new Map(), siteContextModels: new Map() });
   }
@@ -729,11 +749,28 @@ test('a detailed source that cannot serve the whole radius gives way to the appr
   assert.deepEqual(summary(await planFor(berlin, 300)), [['terrain', 'berlin-dgm1', false], ['buildings', 'berlin-lod2', false]]);
   const helsinki = placedModel('helsinki', 'EPSG:3879', [25496730, 6672940], 'N2000');
   assert.deepEqual(summary(await planFor(helsinki, 300)), [['terrain', 'elevation-model', false], APPROXIMATE_ONLY[1]]);
-  for (const model of [berlin, helsinki]) {
+  const within = { terrain: 300, buildings: 300 };
+  for (const [model, detailedWithin] of [[berlin, within], [helsinki, { terrain: 300 }]] as const) {
     const beyond = await planFor(model, 500);
+    assert.deepEqual(beyond.detailedWithin, detailedWithin, 'the radius that would bring the detailed source is named');
+    assert.deepEqual((await planFor(model, 300)).detailedWithin, {}, 'nothing to say where that source is planned');
     assert.deepEqual(summary(beyond), APPROXIMATE_ONLY);
     assert.deepEqual(beyond.unavailable, [], 'a radius the source does not serve is not a failure');
   }
+});
+
+test('the radius named for a detailed source follows from what that source serves', async t => {
+  restoreAfter(t);
+  const terrain = AREA_ADAPTERS['berlin-dgm1'];
+  const { maxWidth } = terrain;
+  t.after(() => { terrain.maxWidth = maxWidth; });
+  const berlin = placedModel('berlin', 'EPSG:25833', [391730, 5819960], 'DHHN2016');
+  terrain.maxWidth = 600;
+  assert.deepEqual((await planFor(berlin, 500)).detailedWithin, { terrain: 200, buildings: 300 });
+  terrain.maxWidth = 100;
+  assert.deepEqual((await planFor(berlin, 500)).detailedWithin, { buildings: 300 }, 'no radius on offer is small enough');
+  // Without a height system the source is refused whatever the radius, so no radius is recommended.
+  assert.deepEqual((await planFor(placedModel('berlin', 'EPSG:25833', [391730, 5819960]), 500)).detailedWithin, {});
 });
 
 test('a Dutch project with NAP heights gets the Dutch terrain at every radius, and the worldwide one behind it', async t => {
@@ -755,6 +792,7 @@ test('a Dutch project with NAP heights gets the Dutch terrain at every radius, a
 
 test('an Austrian project gets the Austrian terrain in its own heights at every radius, and the worldwide one behind it', async t => {
   restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
   // St. Stephen's, and a site at the edge between two of the published files; both also by PROJ in EPSG:3035.
   const systems = [['EPSG:9274', 'als-dtm-1m'], ['EPSG:5778', 'als-dtm-1m-trieste'], ['Wiener Null', 'als-dtm-1m-vienna']] as const;
   for (const [datum, dataset] of systems) for (const [at, [e, n]] of [[[602012.63, 5340385.84], [4794226, 2808768]], [[607947.47, 5342615.43], [4800000, 2811400]]] satisfies [Point, Point][]) {
@@ -780,6 +818,22 @@ test('Austrian terrain is never put under a project with foreign heights or none
     assert.deepEqual(planned.unavailable, []);
     if (!datum) assert.deepEqual(planned.heightReferences, ['EPSG:5778', 'EPSG:8881', 'EPSG:9274', 'EPSG:3855']);
   }
+});
+
+test('an English project with ODN heights gets the English terrain at every radius, and the worldwide one behind it', async t => {
+  restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
+  // Westminster, Cornwall and Northumberland: the box is widest where the grid is turned most against north.
+  for (const at of [[530_000, 179_700], [200_000, 60_000], [400_000, 640_000]] satisfies Point[]) for (const radius of [100, 200, 300, 500]) {
+    const { layers } = await planFor(placedModel('england', 'EPSG:27700', at, 'ODN'), radius);
+    const terrain = layers.find(layer => layer.kind === 'terrain');
+    assert.deepEqual([terrain?.dataset.datasetId, terrain?.fallback?.dataset.datasetId], ['ea-lidar-composite-dtm-1m-cog', 'copernicus-dsm-30m'], `${at}, ${radius} m`);
+    assert.ok(terrain?.bounds);
+    const [west, south, east, north] = terrain.bounds, side = Math.max(east - west, north - south);
+    // Above 1,000 m the reader takes the terrain every 2 m, above 1,120 m it refuses.
+    assert.ok(radius === 500 ? side > 1_000 && side <= 1_118 : side <= 718, `${at}, ${radius} m: ${side} m`);
+  }
+  assert.equal(siteContext.ENGLAND_TERRAIN_DATASET_ID, 'ea-lidar-composite-dtm-1m-cog');
 });
 
 test('Copernicus and Overture stay marked as approximate behind an operator service', async t => {
@@ -880,4 +934,33 @@ test('a plan fails while its projection cannot be resolved, and a retry reaches 
   stop();
   assert.deepEqual(seen, ['failed', 'pending', 'ready']);
   assert.deepEqual(summary(worldwideContextPlan.getWorldwideContextPlanSnapshot(model.id, 100, key)), APPROXIMATE_ONLY);
+});
+
+test('Vienna plans blocks then worldwide footprints with BEV terrain in Wiener Null and Trieste heights', async t => {
+  restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
+  const chain = async (datum?: string) => {
+    const model = placedModel('vienna', 'EPSG:31256', [2_900, 341_100], datum);
+    showOnly(model);
+    const { value } = await planAsNewSubscriber(model.id, 100);
+    assert.ok(value);
+    const buildings = value.layers.find(layer => layer.kind === 'buildings');
+    return {
+      buildings: [buildings?.dataset.datasetId, buildings?.fallback?.dataset.datasetId].filter((id): id is string => Boolean(id)),
+      terrain: value.layers.find(layer => layer.kind === 'terrain')?.dataset.datasetId,
+      verticalCrs: value.verticalCrs,
+      layers: value.layers,
+    };
+  };
+  const [blocks, worldwide] = ['wien-baukoerpermodell', 'overture-footprints-preview'];
+  assert.deepEqual((await chain('Wiener Null')).buildings, [blocks, worldwide]);
+  assert.deepEqual((await chain('EPSG:5778')).buildings, [`${blocks}-trieste`, worldwide]);
+  assert.deepEqual((await chain('EPSG:9274')).buildings, [worldwide]);
+  assert.deepEqual((await chain()).buildings, [worldwide]);
+  clearWorldwideContextPlanCache();
+  for (const [datum, terrain] of [['Wiener Null', 'als-dtm-1m-vienna'], ['EPSG:5778', 'als-dtm-1m-trieste'], ['EPSG:9274', 'als-dtm-1m']]) {
+    const planned = await chain(datum);
+    assert.equal(planned.terrain, terrain);
+    for (const layer of planned.layers) if (!layer.approximatePreview) assert.equal(layer.dataset.frame.verticalCrs, planned.verticalCrs);
+  }
 });

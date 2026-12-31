@@ -5,7 +5,8 @@
 //! Final mesh world transform: f32 local-frame relativization + RTC fold + inverse-transpose normals.
 
 use super::super::frame_parts::position_extent;
-use super::super::GeometryRouter;
+use super::local_origin::{local_origin, local_position, preserves_faces};
+use super::{GeometryRouter, SourcePoints};
 use crate::{Mesh, Point3, Vector3};
 use nalgebra::Matrix4;
 
@@ -20,8 +21,8 @@ pub(crate) const LARGE_MAPPED_ORIGIN_M: f64 = 1_000.0;
 pub(crate) const FAR_RTC_FRAME_M: f64 = LARGE_MAPPED_ORIGIN_M;
 
 #[inline]
-fn source_point<const HAS_ORIGIN: bool>(chunk: &[f32], origin: [f64; 3]) -> Point3<f64> {
-    if HAS_ORIGIN {
+fn source_point(chunk: &[f32], origin: [f64; 3], has_origin: bool) -> Point3<f64> {
+    if has_origin {
         Point3::new(
             chunk[0] as f64 + origin[0],
             chunk[1] as f64 + origin[1],
@@ -39,7 +40,8 @@ impl GeometryRouter {
     /// Use this for nested representation transforms (for example IfcMappedItem
     /// mapping targets). RTC belongs to the final model/world coordinate step, not
     /// intermediate local transforms.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn transform_mesh_local(&self, mesh: &mut Mesh, transform: &Matrix4<f64>) {
         // Published object-frame bounds (set on RTC-rebased items, #5698)
         // must follow the geometry into the mapped frame: the enclosing box
@@ -112,12 +114,17 @@ impl GeometryRouter {
     /// during raw world-coordinate triangulation are guarded by `rtc_applied`.
     #[inline]
     pub(crate) fn transform_mesh_world(&self, mesh: &mut Mesh, transform: &Matrix4<f64>) {
+        self.place_world(mesh, transform, None);
+    }
+
+    #[inline]
+    pub(super) fn place_world(&self, mesh: &mut Mesh, transform: &Matrix4<f64>, source: Option<&SourcePoints>) {
         // Native normally keeps absolute f32 vertices, but a mesh far from the
         // frame origin needs the same local frame as the viewer. Opening cutters
         // use this policy too.
         let frame = self.world_frame();
         let framed = self.local_frame_enabled() || frame.needs_local_frame(mesh, transform);
-        frame.transform_mesh_world_framed(mesh, transform, framed);
+        frame.place(mesh, transform, framed, source);
     }
 
     /// The captured RTC frame that world placement and its predicates use.
@@ -236,20 +243,20 @@ impl WorldFrame {
         transform: &Matrix4<f64>,
         relativize: bool,
     ) {
-        if mesh.origin == [0.0; 3] {
-            self.transform_mesh_world_framed_impl::<false>(mesh, transform, relativize);
-        } else {
-            self.transform_mesh_world_framed_impl::<true>(mesh, transform, relativize);
-        }
+        self.place(mesh, transform, relativize, None);
     }
 
-    #[inline]
-    fn transform_mesh_world_framed_impl<const HAS_ORIGIN: bool>(
+    // Keep one WASM implementation across both origin cases and callers.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn place(
         &self,
         mesh: &mut Mesh,
         transform: &Matrix4<f64>,
         relativize: bool,
+        mut source: Option<&SourcePoints>,
     ) {
+        let has_origin = mesh.origin != [0.0; 3];
         let source_origin = mesh.origin;
         // Local (pre-placement, object-space) AABB + the resolved placement
         // itself (issue #1474): `mesh.positions` is still untouched here — both
@@ -260,7 +267,7 @@ impl WorldFrame {
         mesh.local_bounds = mesh.local_bounds.or_else(|| {
             if mesh.positions.is_empty() {
                 None
-            } else if HAS_ORIGIN {
+            } else if has_origin {
                 // #5792: rounding each large coordinate before the min/max
                 // collapses a thin mapped disk to a zero-width f32 box. Keep
                 // the f64 extrema and round only the final box outward.
@@ -304,7 +311,7 @@ impl WorldFrame {
         // framing below needs, keeping the absolute path at its original cost.
         if !relativize {
             for chunk in mesh.positions.chunks_exact_mut(3) {
-                let point = source_point::<HAS_ORIGIN>(chunk, source_origin);
+                let point = source_point(chunk, source_origin, has_origin);
                 let t = transform.transform_point(&point);
                 chunk[0] = (t.x - rx) as f32;
                 chunk[1] = (t.y - ry) as f32;
@@ -318,67 +325,65 @@ impl WorldFrame {
             return;
         }
 
+        // Both frames emit the same normals. Place them once so recovery
+        // tests the final winding and normals in the same coordinate system.
+        transform_normals(mesh, transform);
+
         // Pass 1 — transform every vertex into the world/RTC frame in f64 and track
         // the AABB. The exact kernel built `positions` in a small local frame, so the
         // f32 input is precise here; the precision is only lost if we store the
         // world-magnitude result (building placement ~hundreds of metres) back to f32,
         // where one ULP (~15 µm at 220 m) collapses adjacent vertices into degenerate
         // needles. So we defer the world magnitude into a per-mesh `origin`.
-        let mut min = [f64::INFINITY; 3];
-        let mut max = [f64::NEG_INFINITY; 3];
-        let world: Vec<[f64; 3]> = mesh
-            .positions
-            .chunks_exact(3)
-            .map(|chunk| {
-                let point = source_point::<HAS_ORIGIN>(chunk, source_origin);
-                let t = transform.transform_point(&point);
-                let w = [t.x - rx, t.y - ry, t.z - rz];
-                for k in 0..3 {
-                    if w[k] < min[k] {
-                        min[k] = w[k];
+        let (world, origin) = loop {
+            let mut min = [f64::INFINITY; 3];
+            let mut max = [f64::NEG_INFINITY; 3];
+            let world: Vec<[f64; 3]> = mesh
+                .positions
+                .chunks_exact(3)
+                .map(|chunk| {
+                    let point = source.and_then(|points| points.get(chunk))
+                        .unwrap_or_else(|| source_point(chunk, source_origin, has_origin));
+                    let t = transform.transform_point(&point);
+                    let w = [t.x - rx, t.y - ry, t.z - rz];
+                    for k in 0..3 {
+                        if w[k] < min[k] {
+                            min[k] = w[k];
+                        }
+                        if w[k] > max[k] {
+                            max[k] = w[k];
+                        }
                     }
-                    if w[k] > max[k] {
-                        max[k] = w[k];
-                    }
-                }
-                w
-            })
-            .collect();
+                    w
+                })
+                .collect();
 
-        // Per-element local origin = AABB centre (f64), deterministic (not a running
-        // mean). Vertices are stored RELATIVE to it, so they stay element-small and
-        // f32-exact at any building/georef scale; the world position is `origin + p`.
-        let origin = if !relativize || world.is_empty() {
-            [0.0; 3]
-        } else {
-            // Snap the AABB-centre origin to the kernel reconcile grid. The void
-            // CSG relativizes its operands by this origin (subtract it) and then
-            // snaps to SNAP_GRID; `round((x-o)/G) == round(x/G) - o/G` holds ONLY
-            // when `o` is itself a grid multiple. An off-grid origin shifts every
-            // operand off the snap lattice → the cut emits slivers / zero-area
-            // tris (the ~1.4% void loss). Must use the SAME grid as the kernel.
-            const G: f64 = crate::kernel::mesh_bridge::SNAP_GRID;
-            let snap = |lo: f64, hi: f64| (((lo + hi) * 0.5) / G).round() * G;
-            [
-                snap(min[0], max[0]),
-                snap(min[1], max[1]),
-                snap(min[2], max[2]),
-            ]
+            let origin = if world.is_empty() {
+                [0.0; 3]
+            } else {
+                local_origin(min, max, source.is_some())
+            };
+
+            if let Some(recovered) = source {
+                if !preserves_faces(mesh, &world, origin) {
+                    // Retry once from untouched welded vertices, including the
+                    // original snapped origin. Never mix frames within a mesh.
+                    source = None;
+                    continue;
+                }
+                mesh.local_bounds = Some(recovered.bounds);
+            }
+            break (world, origin);
         };
 
-        // Pass 2 — store (world - origin) as f32. When relativized, small + exact +
-        // collapse-free; otherwise absolute world/RTC (origin == 0).
-        for (chunk, w) in mesh.positions.chunks_exact_mut(3).zip(world.iter()) {
-            chunk[0] = (w[0] - origin[0]) as f32;
-            chunk[1] = (w[1] - origin[1]) as f32;
-            chunk[2] = (w[2] - origin[2]) as f32;
+        // Pass 2 — commit only the chosen frame.
+        for (chunk, &w) in mesh.positions.as_chunks_mut::<3>().0.iter_mut().zip(&world) {
+            *chunk = local_position(w, origin);
         }
         mesh.origin = origin;
         if needs_rtc {
             mesh.rtc_applied = true;
         }
-
-        transform_normals(mesh, transform);
     }
 }
 

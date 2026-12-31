@@ -132,6 +132,7 @@ nav:
     - Quick Start: guide/quickstart.md
     - Developer Workflows: guide/developer-workflows.md
     - Web Viewer Controls: guide/web-viewer-controls.md
+    - Parametric Products: guide/parametric-products.md
     - Configuring a Deployment: guide/viewer-deployment-config.md
     - Embedding the Viewer: guide/embedding.md
     - Environment Variables: guide/environment-variables.md
@@ -161,7 +162,7 @@ nav:
     - Multi-Model Federation: guide/federation.md
     - Georeferencing: guide/georeferencing.md
     - LandXML: guide/landxml.md
-    - Site Context (Switzerland): guide/site-context.md
+    - Site Context (Worldwide): guide/site-context.md
     - Site Context (Berlin): guide/berlin-context.md
     - Rhino .3dm: guide/rhino-3dm.md
     - Gaussian Splat Captures: guide/gaussian-captures.md

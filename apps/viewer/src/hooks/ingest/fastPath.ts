@@ -23,12 +23,19 @@
  */
 
 import type { GeometryMeshingSettings, StreamingGeometryEvent } from '@ifc-lite/geometry';
+import type { RetainedEntityIndex } from '../entityIndexHandoff.js';
 
 export interface FastGeometryRun {
   readonly file: File;
   readonly settings: GeometryMeshingSettings;
   /** The run's events, in order; one consumer. Rejects on a worker error or a missing first event. */
   readonly events: AsyncIterable<StreamingGeometryEvent>;
+  /**
+   * The file's entity index if the run has built it by now, else `null`; the
+   * caller then scans the file itself and never waits. Given out once. A run
+   * that failed or was cancelled has none.
+   */
+  takeEntityIndex(): RetainedEntityIndex | null;
   /** Stop the run and its worker (no-op once settled). */
   cancel(): void;
 }

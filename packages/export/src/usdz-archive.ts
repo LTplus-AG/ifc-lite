@@ -355,8 +355,12 @@ export function readUsdzArchive(
   const missingAssets: string[] = [];
   const entryNames = new Set(entries.map((e) => e.name));
 
-  if (entries[0] && /\.(usda|usd)$/i.test(entries[0].name)) {
-    const usda = decoder.decode(entries[0].data);
+  const isCrate = (d: Uint8Array) => d.byteLength >= 8 && d[0] === 0x50 && d[1] === 0x58 && d[2] === 0x52 && d[3] === 0x2d && d[4] === 0x55 && d[5] === 0x53 && d[6] === 0x44 && d[7] === 0x43;
+  if (entries[0] && /\.(usda|usd)$/i.test(entries[0].name) && !(/\.usd$/i.test(entries[0].name) && isCrate(entries[0].data))) {
+    let usda: string;
+    try { usda = decoder.decode(entries[0].data); } catch {
+      throw new UsdzExportError('INVALID_ARCHIVE', `Root stage "${entries[0].name}" is not valid UTF-8 USDA text.`);
+    }
     const stageDir = rootStageName.includes('/') ? rootStageName.slice(0, rootStageName.lastIndexOf('/') + 1) : '';
     const upMatch = /\bupAxis\s*=\s*"([XYZ])"/.exec(usda);
     if (upMatch) upAxis = upMatch[1];

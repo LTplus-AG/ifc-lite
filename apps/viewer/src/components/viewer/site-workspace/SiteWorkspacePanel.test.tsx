@@ -114,7 +114,7 @@ describe('Site workspace navigation', () => {
   it('keeps the chosen host model active and routes existing georeference/context entry points into the right tab', async () => {
     const first = fixtureModel('eiffel.ifc');
     const second = fixtureModel('corpus.ifc', { idOffset: 1_000_000 });
-    useViewerStore.setState({ ...fixtureModels(first, second), activeModelId: first.id, selectedModelId: first.id });
+    useViewerStore.setState({ ...fixtureModels(first, second), activeModelId: first.id, selectedModelId: first.id, cesiumIonToken: 'test-token' });
 
     const ui = render(<SiteWorkspacePanel onClose={() => undefined} />);
     await choose(ui, 'Model', second.name);
@@ -189,11 +189,9 @@ describe('Site workspace navigation', () => {
 
     const ui = render(<SiteWorkspacePanel onClose={() => undefined} />);
     click(ui.querySelector<HTMLButtonElement>('#site-workspace-tab-layers')!);
-    await waitFor(
-      () => Boolean(ui.querySelector('[data-testid="worldwide-confirm-height"]')),
-      'Declare EPSG:5720 button renders in Site Layers tab for mutation-only CRS',
-    );
-    const declareBtn = [...ui.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Declare EPSG:5720');
+    const declare = () => [...ui.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Declare NGF-IGN69 height (EPSG:5720)');
+    await waitFor(() => Boolean(declare()), 'Declare EPSG:5720 button renders in Site Layers tab for mutation-only CRS');
+    const declareBtn = declare();
     assert.ok(declareBtn, 'Declare EPSG:5720 button must be offered for formerly ungeoreferenced Paris host');
     click(declareBtn);
     await settle();

@@ -25,6 +25,13 @@ for (const [land, provider, bounds] of [['Dutch', 'pdok-ahn', [84560, 447560, 84
   assert.throws(() => regionalContextRequest({ ...source, url: 'https://example.org' }), /Invalid regional area descriptor/);
 });
 
+for (const [label, provider] of [['Wiener Null', 'vienna-blocks'], ['Trieste heights', 'vienna-blocks-trieste']] as const) test(`Vienna blocks (${label}) are admitted as buildings only`, () => {
+  const source = { type: 'IfcLiteContextSource', version: 1, provider, layer: 'buildings', bounds: [1700, 340_700, 1800, 340_800] };
+  assert.deepEqual(regionalContextRequest(source), { provider, layer: 'buildings', bounds: source.bounds });
+  assert.throws(() => regionalContextRequest({ ...source, layer: 'terrain' }), /does not supply this layer/);
+  assert.throws(() => regionalContextRequest({ ...source, url: 'https://example.org' }), /Invalid regional area descriptor/);
+});
+
 test('prepared footprint descriptor bounds the site and never admits a URL or path #13091', () => {
   const source = { type: 'IfcLiteContextSource', version: 1, provider: 'prepared-footprints', bounds: [8, 47, 8.01, 47.01], targetCrs: 'EPSG:32632' };
   assert.deepEqual(regionalContextRequest(source), { provider: 'prepared-footprints', bounds: source.bounds, targetCrs: source.targetCrs });
@@ -45,6 +52,13 @@ test('prepared footprint descriptor bounds the site and never admits a URL or pa
   assert.equal(parsedMasked.provider, 'prepared-footprints');
   if (parsedMasked.provider === 'prepared-footprints') {
     assert.deepEqual(parsedMasked.groundGrid, maskedGrid);
+  }
+  const namedGrid = { ...sparseGrid, verticalCrs: 'EPSG:5701', sourceDatasetId: 'ea-lidar-composite-dtm-1m-cog' };
+  const parsedNamed = regionalContextRequest({ ...source, groundGrid: namedGrid });
+  assert.ok(parsedNamed.provider === 'prepared-footprints');
+  assert.deepEqual(parsedNamed.groundGrid, namedGrid);
+  for (const sourceDatasetId of [7, '', 'https://example.com/terrain']) {
+    assert.throws(() => regionalContextRequest({ ...source, groundGrid: { ...namedGrid, sourceDatasetId } }));
   }
   assert.throws(() => regionalContextRequest({ ...source, groundGrid: { ...maskedGrid, cellCovered: [true] } }));
   assert.throws(() => regionalContextRequest({ ...source, groundGrid: { ...maskedGrid, cellCovered: [false, false] } }));

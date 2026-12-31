@@ -8,6 +8,63 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Compact integer widths for internal geometry and prepass sort keys (#13918)
+
+**Shipped: compact internal sorting keys to fixed integer widths across CDT spokes, retriangulation constraints, prepass wire/styled tables, and global GPU mesh key plans.**
+Wide and tuple-keyed internal sorts across `rust/geometry`, `rust/processing`, and `rust/wasm-bindings` monomorphized redundant sort instantiations into the capped single-thread core engine WASM binary. Compacting those internal keys into fixed integer widths removed duplicated sort code across both raw and Brotli core WASM payloads while keeping JS glue, TypeScript declarations, and inline snippets identical. Matched base-vs-branch native and WASM verification established identical mesh/vertex/triangle counts, fingerprints, and CSG diagnostics across small architectural, CSG-heavy, and large models (including Holter), identical arm64 and wasm32 determinism snapshots, unchanged native allocator peaks and WASM peak pages under high-volume prepass stress tests, and overlapping shared-VM timing ranges with no speed claim.
+
+Lessons:
+
+- **Narrow internal sort keys to fixed integer widths before touching hot algorithms.** Consolidating key widths cuts core WASM codegen substantially without altering sort stability, float ordering, or runtime memory peaks.
+- **Pair size measurements with wire-equality and high-volume memory harnesses on the exact retained WASM artifact.** Checking zero-skip paired WASM contract tests and peak allocator/page counts (`D4`) alongside interleaved multi-model probes catches silent build-artifact drift and memory regressions early.
+
+## Core WASM non-sort size trim (`perf/wasm-size-trim-non-sort`)
+
+**Pending measurement (bit-identical refactor, disjoint from sort compaction).**
+Trims single-thread core WASM code size without altering geometry output, public
+API surfaces, or native hot-loop codegen:
+- **Scoped `[profile.wasm-core]` cold leaf overrides:** moves cold image/deflate
+  decoders (`png`, `jpeg-decoder`, `flate2`, `miniz_oxide`, `fdeflate`,
+  `crc32fast`, `simd-adler32`, `adler2`, `zlib-rs`), rare exact fallback crates
+  (`num-bigint`, `num-rational`, `num-integer`), and cold
+  serialization/interop/panic/async/tracing leaves (`serde`, `serde_core`,
+  `serde_json`, `itoa`, `zmij`, `console_error_panic_hook`,
+  `wasm-bindgen-shared`, `futures-*`, `tracing`, `tracing-core`, `once_cell`)
+  to size optimization on WASM core builds only; workspace crates and hot
+  geometry/parsing dependencies (including `bnum`) stay at speed optimization.
+- **Non-generic `FixedInt` `wasm32` arithmetic & out-of-line `bnum` bridge:**
+  routes `wasm32` `checked_add`/`checked_sub`/`checked_mul` and u32-digit
+  schoolbook multiplication through shared slice-based `#[inline(never)]`
+  helpers instead of stamping width-specialized copies across all widths and
+  call sites, while leaving native const-generic limb arithmetic unchanged.
+- **Cold exact-rational and error constructors:** marks `kernel/rational`
+  fallback helpers, `contact_stability`, `rational_height_span`,
+  `Error::geometry`/`Error::geometry_fmt`, `ifc_lite_core::Error::{parse,unexpected}`,
+  and `csg_console` formatting `#[cold] #[inline(never)]`, routing high-density
+  formatted geometry errors through `Error::geometry_fmt(format_args!(...))`.
+- **Dead `wasm32` stderr elimination & `plane_weld::promote` deduplication:**
+  compiles out no-op `eprintln!` fallback branches in `diag_warn!`/`diag_debug!`
+  and `report_sink::emit` on browser `wasm32-unknown-unknown` (preserving
+  `observability` tracing, WASI stderr, and native stderr), and shares one
+  non-generic body for `plane_weld::promote`.
+- **WASM-only out-of-lining of whole-mesh `#[inline]` helpers, JS property
+  setters, and internal SipHash consolidation:** keeps whole-mesh helpers
+  (`Mesh::merge`/`bounds`, `calculate_normals`, `transform_mesh_local`,
+  extrusion/tessellation builders) out-of-line on `wasm32` only (native stays
+  `#[inline]`), moves `set_js_prop` and `js_serialize` field setters out of
+  line, and converts order-independent internal `std::collections::HashMap`/
+  `HashSet` instances to `FxHashMap`/`FxHashSet`.
+
+## Shared wasm32 stable sort for rare geometry and bindings sorts (#13918)
+
+**Shipped: route rare and short-list sorts through one shared `wasm32` index sort (`rust/geometry/src/shared_sort.rs`).**
+Seventeen rarely executed or short-list sort sites across `rust/geometry` and `rust/wasm-bindings` previously monomorphized separate copies of `core::slice::sort` into the capped single-thread engine WASM and extras bundles. Wrapping the existing `compact_sort_by` index sort on `wasm32` while keeping standard `slice::sort_by` / `slice::sort_unstable` on native removed sixteen compiled sort copies (fifteen stable and one plain-integer unstable copy), shrank both the capped engine and extras WASM bundles substantially, and kept native fingerprints, four-route WASM outputs, and cross-platform determinism pins bit-identical with noise-level timing on standard fixtures (very large single faces remained unmeasured after a synthetic stress timeout). `kernel/broadphase.rs` (`build_node`), `core/columnar_index.rs` (`from_hashmap_consuming`), and budget-charging `kernel/arrangement/mixed.rs` intentionally stayed on standard `slice::sort`, with `mixed.rs` shrinking only its per-call comparison helper.
+
+Lessons:
+
+- **Profile the capped `--profile wasm-core --no-default-features --features core,console_error_panic_hook` artifact, not an all-features unstripped binary.** Unstripped all-features dumps include `ifc_lite_export` and other crates absent from the capped engine, overstating available sort savings by several times.
+- **Reuse an existing `wasm32` sort helper and leave hot or side-effecting comparators on standard `slice::sort`.** Preserving stability, exact float comparators (`total_cmp` vs `cmp_f64_nan_last`), and comparison-count semantics in budget-charging paths keeps outputs byte-identical without adding a second sort implementation.
+
 ## Large-pack IDS linting (`perf/ids-lint-large-packs`)
 
 **Shipped: linear-time node sharing, candidate ranking, and cross-spec overlap checks in `@ifc-lite/ids-authoring`.**
@@ -655,6 +712,24 @@ Dead ends refuted during this work (do not re-spike without a new mechanism):
   re-enables `wasm-opt` (ignoring `[package.metadata.wasm-pack.profile.release]`);
   and `strip = "none"` leaves the `name` custom section intact. Always pair
   `--profile wasm-core` with `--no-opt` and `strip = true`.
+
+## Faceted BREP output: one buffer pair per shell (#13918)
+
+**Verified native instruction-count win (`Ir`); end-to-end worker-pool timing,
+WASM size, and peak-memory checks still pending.** Each face used to return its
+own vertex and index vectors, which a second pass concatenated. A shell, or an
+ordered Rayon chunk of it, now writes one pair, and hole-free faces share their
+projection scratch. Positions, indices and refusal records are unchanged: a
+refused face still leaves no gap in the index base. Holed faces are left out of
+the sizing pass, and resource accounting charges capacity, so the finished mesh
+is shrunk to its lengths.
+
+- **Evidence status:** Paired native instruction-count runs on the Pop!_OS
+  benchmark host verified lower instruction counts on both `AC20-FZK-Haus` and
+  `ISSUE_129` with unchanged mesh output. End-to-end worker-pool throughput,
+  WASM binary size, and peak memory (since a chunk buffer can grow while it
+  fills, before shrinking to its lengths) remain pending before closing the
+  end-to-end perf verdict.
 
 ## Indexed curves in IFC2X3 export (#12611)
 
@@ -1732,8 +1807,12 @@ metric and the run's own floor. The run's own floor is one robust standard
 deviation (interquartile range / 1.349) of what the run can see: each side's
 relative scatter and the scatter of the paired per-round differences. An A/A
 run's floor also includes its own |gain|. A change counts only when
-|gain| >= 2 x floor, with at least 5 successful samples per side; fewer than
-3 samples is never summarized as a median. A branch with more failed loads
+|gain| >= 2 x floor, with at least 5 complete pairs for that metric. Only
+rounds with finite measurements on both sides enter the verdict medians,
+spreads, bootstrap and A/A floor. If a successful browser sample lacks a
+frame or reopen metadata mark, the A/A report withholds the floor for that
+mark. Other metrics keep their own floors. The report still counts all failed loads
+and lists individual observations below 3 samples. A branch with more failed loads
 than the base is a regression. The timed A/A of the baseline picked this
 estimator. A range or a 5-round paired bootstrap let one outlier hide a
 consistent +37% regression. A median absolute deviation read bimodal metrics
@@ -4745,6 +4824,19 @@ measured; this result does not establish a browser worker-pool speed change.
 For an opt-in bridge, prove the default path is unchanged separately from
 measuring the new call when a frequent caller exists.
 
+## Extrusion cap storage and repeated normals
+
+**Unmeasured.** Emit both caps from the original rings and reserve space for
+the wall quads of every ring. For a single quadrilateral, reuse the ordered
+indices only when the pinned ear clipper's winding and strict turn tests
+prove its clip order. Recheck that proof when upgrading the triangulator.
+Other profiles keep the guarded triangulation and boundary recovery.
+
+A flat face often repeats the same normal. Reuse the inverse-transpose result
+only for adjacent bit-identical inputs within a transform. Measure curved
+meshes as well as flat faces, since a stream of distinct normals pays for
+the comparison without saving any normalizations.
+
 ## Exact extrusion source profiles (#5784)
 
 Five interleaved fresh-process native pairs compared merged #5810 main
@@ -7725,6 +7817,12 @@ Quantities are compared as read, not through `getEffectiveChanges()`, which leav
 
 **Lesson:** a check that was proven for one reader does not hold for the next. This check compares quantities as shown, where a missing volume and a volume set to zero look the same; `extractMaterialVolumes` tells them apart. Reading the edited elements again closes that gap for any reader, without a longer list of conditions. What is kept is read without edits, or a pending one would outlive its undo. Measure a short path with every element edited as well: the first version lost there.
 
+## First LCA assessment (#15259)
+
+**Responsiveness win in the mounted panel under Node, with a cached synthetic edition.** The first assessment now pauses between element reads. The longest gap between timer callbacks fell substantially on Schependomlaan. The same pass runs synchronously for the agent tools and for edits once the table is visible. Only a complete file read enters the cache. The panel checks the model, view, edit revision and replaceable store inputs before resuming and publishing.
+
+**Lesson:** measure the time to the first total as well as the longest gap. Starting a timer after each slice added that delay to the whole action. Start it before reading, so its delay overlaps the work. The slice budget cannot interrupt a single parser call, conversion to shares, calculation or rendering. The timer measures opportunities to run other tasks. Browser frame times remain unmeasured.
+
 ## Opt-in alignment section worker (#6603)
 
 The retained WASM axis handle and dedicated evaluator worker are opened only by
@@ -9594,3 +9692,15 @@ Repeated runs showed no gain.
 
 **Open:** placements stand all over a file, so nearly every block is still inflated
 once. Going lower needs the placement references kept from the parse.
+
+## Refused opening unions no longer spend the exact cuts' budget (#14136)
+
+The coaxial opening union (#1815) tries to merge overlapping openings and leaves a refused cluster to the exact cuts. Both run on one per-element exact-work budget. The sloped-surface fix (#7607) made each boolean count more exact work, so on a voided slab part the refused unions alone could reach the cap. Every later cut then tripped and became a #635 box: fast, and wrong. Refused work is now returned to the element, at most one allowance per element.
+
+This does not make the pass cheaper. On the reduced file from #14136 the union pass costs about 60 times the rest of the load, in `plane_weld` work that no budget counts, and that is unchanged. 269 cuts still fail there on the incidence-traversal guard, which is not refunded. With only that guard lifted (and the union off) one cut fails, but the load goes from 28 G to 439 G instructions.
+
+Models whose elements stay under the cap keep byte-identical output. An element that used to trip costs more, because its openings are really cut: compare it with the cost of a correct cut, not with the tripped run.
+
+Follow-up: the union pass now estimates its alignment work (operands x triangles) and skips a cluster above 2^21. A first limit of 2^18 was too low: eight synthetic slabs lost a merge that works, and seven of them were no longer closed. The largest needs 2.04 million. The figures below were measured with 2^18. On the reduced file one call aligned 3133 prisms with 37,636 triangles and was then discarded. Skipping it takes the load from 1312 G to 27 G instructions, with the same 269 failed cuts. Footprint snapping took most of what the pass still cost: it compared every vertex with every earlier contour. It now skips contours out of reach, which changes no coordinate, and the load is at 22 G (20.6 G with the pass off). The largest fuse any local model keeps needs about 2,400, and all 164 local models stay byte-identical. A refused cluster also no longer leaves its own failure on record, so failure counts can drop without a geometry change.
+
+**Lesson:** a speculative pass that promises to be "never worse than exact" must not draw on the budget of the path it falls back to. A drop in geometry time that comes with `OperandTooLarge` failures is lost work, not a win.

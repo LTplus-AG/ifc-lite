@@ -30,20 +30,22 @@ const DefinitionPanel = lazyChunk(() => import('./definition/DefinitionPanel').t
 
 export function CodePanel() {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<'script' | 'definition'>('script');
+  const request = useViewerStore((s) => s.scriptViewRequest);
+  const [mode, setMode] = useState(request.mode);
   const [definitionOpened, setDefinitionOpened] = useState(false);
   const [scriptBar, setScriptBar] = useState<HTMLElement | null>(null);
   const [definitionBar, setDefinitionBar] = useState<HTMLElement | null>(null);
   // Nothing in the definition editor touches these, so a change comes from
   // elsewhere (the assistant, a tour, the command palette) and wants to be seen:
-  // the script, the start of a run, a request for the panel, a chat prompt.
+  // the script, the start of a run, a chat prompt.
   const script = useViewerStore((s) => s.scriptEditorContent);
   const scriptId = useViewerStore((s) => s.activeScriptId);
   const runs = useViewerStore((s) => s.scriptRunEpoch);
-  const requests = useViewerStore((s) => s.scriptViewRequests);
   const prompt = useViewerStore((s) => s.chatPendingPrompt);
   const repair = useViewerStore((s) => s.chatPendingRepairRequest);
-  if (useChanged([script, scriptId, runs, requests, prompt, repair]) && mode !== 'script') setMode('script');
+  const scriptChanged = useChanged([script, scriptId, runs, prompt, repair]);
+  if (useChanged([request])) setMode(request.mode);
+  else if (scriptChanged && mode !== 'script') setMode('script');
   if (mode === 'definition' && !definitionOpened) setDefinitionOpened(true);
 
   return (

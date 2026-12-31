@@ -2,12 +2,14 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": { "deploymentEnabled": { "**": false, "main": true } },
   "framework": "vite",
+  "installCommand": "pnpm install --frozen-lockfile",
   "buildCommand": "pnpm run build",
   "outputDirectory": "dist",
-  "cleanUrls": true,
   "rewrites": [
     { "source": "/.well-known/ifc-certify-keys.json", "destination": "https://certify-api.ifclite.dev/.well-known/ifc-certify-keys.json" },
-    { "source": "/(verify|scoreboard|trust)", "destination": "/index.html" }
+    { "source": "/verify", "destination": "/index.html" },
+    { "source": "/scoreboard", "destination": "/index.html" },
+    { "source": "/trust", "destination": "/index.html" }
   ],
   "headers": [
     {

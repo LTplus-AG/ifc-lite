@@ -28,6 +28,8 @@ pub(super) enum Level {
 }
 
 /// Every summary line for `d`, in emission order.
+#[cold]
+#[inline(never)]
 pub(super) fn console_summary(d: &GeometryDiagnostics) -> Vec<(Level, String)> {
     let mut lines = Vec::new();
     let classified = d.classification.total;
@@ -103,6 +105,8 @@ pub(super) fn console_summary(d: &GeometryDiagnostics) -> Vec<(Level, String)> {
 
 /// Rectangular cutters ran and the host mesh did not change, with no failure
 /// recorded: usually an opening box that misses its host.
+#[cold]
+#[inline(never)]
 fn silent_no_op_line(hosts: u64) -> String {
     format!(
         "[IFC-LITE] Rectangular cut SILENT NO-OP on {hosts} hosts (rect boxes processed but mesh \
@@ -111,6 +115,8 @@ fn silent_no_op_line(hosts: u64) -> String {
 }
 
 /// The failure breakdown by reason and the worst-failing hosts.
+#[cold]
+#[inline(never)]
 fn failure_detail(d: &GeometryDiagnostics) -> String {
     let breakdown = d
         .failures_by_reason
@@ -147,6 +153,8 @@ fn failure_detail(d: &GeometryDiagnostics) -> String {
 
 /// rect_fast engagement, when the fast path fired or deferred for a reason
 /// worth seeing. Absent when no rectangular-opening host reached it.
+#[cold]
+#[inline(never)]
 fn rect_fast_line(d: &GeometryDiagnostics) -> Option<String> {
     let rf = &d.rect_fast;
     let engaged = rf.fired > 0
@@ -171,6 +179,8 @@ fn rect_fast_line(d: &GeometryDiagnostics) -> Option<String> {
 /// Dropped representation items, `type=count` in the contract's order (count
 /// descending, ties by name), the same list `format_unsupported_breakdown`
 /// gives the native warning.
+#[cold]
+#[inline(never)]
 fn unsupported_line(d: &GeometryDiagnostics) -> String {
     let breakdown = d
         .unsupported_items_by_type

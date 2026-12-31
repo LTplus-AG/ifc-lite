@@ -536,3 +536,120 @@ fn extrusion_local_transform_is_bit_identical_to_pre_refactor() {
         }
     }
 }
+
+// #13918. Compare ordered triples, including the starting corner of each
+// triangle. Equal area, a matching diagonal or a cyclic permutation won't do.
+#[test]
+fn quad_caps_match_guarded_earcut_13918() -> Result<()> {
+    let check = |points: [Point2<f64>; 4]| -> Result<()> {
+        let data: Vec<_> = points.iter().flat_map(|p| [p.x, p.y]).collect();
+        let expected =
+            crate::triangulation::safe_earcut(&data, &[], 2).map_err(Error::TriangulationError)?;
+        let cap = Profile2D::new(points.to_vec()).triangulate()?;
+        assert_eq!(cap.indices, expected, "{points:?}");
+        assert_eq!(cap.points.len(), points.len());
+        for (got, want) in cap.points.iter().zip(points) {
+            assert_eq!(got.x.to_bits(), want.x.to_bits());
+            assert_eq!(got.y.to_bits(), want.y.to_bits());
+        }
+        Ok(())
+    };
+
+    // All ordered quads on a small grid, including coincident points,
+    // concavities, collinear turns, bow ties and both authored windings.
+    for mut code in 0..9_u32.pow(4) {
+        check(std::array::from_fn(|_| {
+            let cell = code % 9;
+            code /= 9;
+            Point2::new(f64::from(cell % 3), f64::from(cell / 3))
+        }))?;
+    }
+
+    let next = f64::from_bits(1.0_f64.to_bits() + 1);
+    for mut quad in [
+        [(-0.0, 0.0), (1.0, 1.0), (2.0, next + next), (0.0, 3.0)],
+        [(0.0, 0.0), (1.0, 1.0), (next, 1.0), (1.0, -0.0)],
+        [
+            (1e12, 1e12),
+            (1e12 + 2.0, 1e12),
+            (1e12 + 2.0, 1e12 + 0.25),
+            (1e12, 1e12 + 0.25),
+        ],
+    ] {
+        for _ in 0..2 {
+            for _ in 0..4 {
+                check(quad.map(|(x, y)| Point2::new(x, y)))?;
+                quad.rotate_left(1);
+            }
+            quad.reverse();
+        }
+    }
+    let mut invalid = crate::profile::create_rectangle(1.0, 2.0);
+    invalid.outer[1].x = f64::INFINITY;
+    assert!(matches!(
+        invalid.triangulate(),
+        Err(Error::TriangulationError(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn borrowed_caps_and_transformed_walls_match_reference_13918() -> Result<()> {
+    use crate::profile::{create_circle, create_rectangle};
+    let ring = |xy: &[(f64, f64)]| xy.iter().map(|&(x, y)| Point2::new(x, y)).collect();
+    let mut slab = create_rectangle(16.0, 12.0);
+    slab.add_hole(ring(&[
+        (-6.0, -2.0),
+        (-6.0, 1.0),
+        (-2.0, 1.0),
+        (-2.0, -2.0),
+    ]));
+    slab.add_hole(ring(&[(1.0, 2.0), (4.0, 4.0), (6.0, 2.0)]));
+    let l_shape = Profile2D::new(ring(&[
+        (-0.0, 0.0),
+        (7.0, 0.0),
+        (7.0, 1.5),
+        (1.0, 1.5),
+        (1.0, 5.0),
+        (0.0, 5.0),
+    ]));
+    let mut closed = create_rectangle(3.0, 4.0);
+    closed.outer.push(closed.outer[0]);
+    let transform = Matrix4::from_euler_angles(0.5, -0.25, 1.25)
+        * Matrix4::new_nonuniform_scaling(&Vector3::new(3.0, 0.5, 2.0));
+    for mut profile in [
+        create_rectangle(4.25, 1.5),
+        l_shape,
+        slab,
+        create_circle(9.0, Some(6.25), crate::TessellationQuality::Medium),
+        closed,
+    ] {
+        for _ in 0..2 {
+            for matrix in [None, Some(transform)] {
+                let got = extrude_profile(&profile, 2.75, matrix)?;
+                let want = reference::extrude_profile(&profile, 2.75, matrix)?;
+                assert_mesh_bit_identical(&got, &want, "cap and wall emission");
+            }
+            profile.outer.reverse();
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn nondegenerate_extrusions_fill_reserved_buffers_13918() -> Result<()> {
+    // The former outer-only estimate forced growth during wall emission.
+    // With every edge present the final buffers should have no spare slots.
+    let mut profile = crate::profile::create_rectangle(10.0, 6.0);
+    for hole_count in 0..=1 {
+        if hole_count == 1 {
+            profile.add_hole(crate::profile::create_rectangle(2.0, 1.0).outer);
+        }
+        let mesh = extrude_profile(&profile, 3.0, None)?;
+        assert_eq!(mesh.vertex_count(), 24 * (1 + hole_count));
+        assert_eq!(mesh.positions.capacity(), mesh.positions.len());
+        assert_eq!(mesh.normals.capacity(), mesh.normals.len());
+        assert_eq!(mesh.indices.capacity(), mesh.indices.len());
+    }
+    Ok(())
+}

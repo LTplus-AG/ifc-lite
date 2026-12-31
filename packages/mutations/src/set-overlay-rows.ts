@@ -30,8 +30,11 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
     const parsed = name !== undefined && row ? read(row, name) : undefined;
     return parsed === undefined ? [] : [[prefix + name, parsed] as [string, M]];
   });
+  const deletedRecordIds = value.deletedRecordIds === undefined ? undefined
+    : Array.isArray(value.deletedRecordIds) && value.deletedRecordIds.every(isId) ? [...value.deletedRecordIds] : null;
+  if (deletedRecordIds === null) return null;
   // A mark that cannot be read counts as none.
-  const base = { entityId, setName, masked, ...(value.ownRows === true && { ownRows: true as const }) };
+  const base = { entityId, setName, masked, ...(value.ownRows === true && { ownRows: true as const }), ...(deletedRecordIds?.length && { deletedRecordIds }) };
   const id = isRecord(created) && typeof created.globalId === 'string' ? created.globalId : undefined;
   let side: SetOverlaySnapshot, read: number;
   if (kind === 'property') {
@@ -110,7 +113,7 @@ function propertyEdit(row: Fields, name: string, setName: string): PropertyMutat
     ...(blindFrom && { blindFrom }), ...(blindDetached?.length && { blindDetached }),
     ...(origin && { renamedFrom: origin }),
   };
-  if (row.operation === 'DELETE') return { operation: 'DELETE', ...rename };
+  if (row.operation === 'DELETE') return { operation: 'DELETE', ...rename, ...(row.laterSet === true && { laterSet: true as const }) };
   const [read] = propertyRows([{ ...row, name, type: row.valueType }], setName);
   if (!read) return undefined;
   const { value, type, unit, dataType } = read;

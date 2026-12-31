@@ -18,10 +18,10 @@ pub struct LengthUnit {
     /// as metres. An unreadable project has no usable data scale.
     pub scale: f64,
     /// The project whose unit declaration could not be read, or the
-    /// `IFCMEASUREWITHUNIT` holding a declared conversion factor that is
-    /// not a positive finite number, the unit's own or one it is defined
-    /// through. Geometry must refuse to mesh against it (fail closed and
-    /// count it): no metre scale is right for it.
+    /// `IFCMEASUREWITHUNIT` holding a declared conversion factor that is not a
+    /// positive finite number or whose `UnitComponent` cannot be followed, the
+    /// unit's own or one it is defined through. Geometry must refuse to mesh
+    /// against it (fail closed and count it): no metre scale is right for it.
     pub unusable_factor: Option<u32>,
 }
 

@@ -6,7 +6,7 @@
 //! baked, the pins every target must give, and the bake writer that turns them into
 //! `param-slice.ifcx`. Shared by path with the `bake_writer` example, so the two cannot drift.
 //!
-//! The pinned digests and node paths are the ones the ifcx-param 0.5.0 examples carry
+//! The pinned digests and node paths are the ones the ifcx-param 0.6.0 examples carry
 //! (`docs/examples/casement-in-wall.ifcx`, `catalog-products.ifcx`; unchanged since 0.2.0). The
 //! basin `Body` is pinned from the crate's own test instead: the example's `Body` predates the
 //! mesh rules.
@@ -23,12 +23,12 @@ use ifcx_param::jcs::{canonical_string, parse, Value};
 
 /// The evaluator name a derived record states (Annex C item 21). Moves with the `ifcx-param`
 /// pin in the root Cargo.toml, by hand, so a bump is an edit beside [`PARAM_SLICE_DIGEST`].
-pub const EVALUATOR: &str = "ifcx-param@0.5.0";
+pub const EVALUATOR: &str = "ifcx-param@0.6.0";
 
 /// The digest of [`write_slice`]'s bytes. A change to the bake, the writer or [`EVALUATOR`]
 /// moves it.
 pub const PARAM_SLICE_DIGEST: &str =
-    "sha256-86f5e24157a241a6cec7a9f026d1de50e7fcfed010504c5c6901425cb379451a";
+    "sha256-b93aa4c15c7b4a02fc59dde82ac840e6ef754eec972b3d71e03a5ae14742a119";
 
 /// One example instance: its definition, stored values and bake profile.
 pub struct Instance {

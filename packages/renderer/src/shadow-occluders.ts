@@ -10,7 +10,7 @@
 import { batchEntityIdAnchor } from './entity-color-table.js';
 import type { BatchedMesh, Mesh } from './types.js';
 import type { InstancedTemplateGPU, TexturedMesh } from './scene.js';
-import { appendMeshShadowDraws, originModelMatrix, type ShadowVisibility } from './shadow-mesh-draws.js';
+import { appendMeshShadowDraws, IDENTITY_MODEL_MATRIX, originModelMatrix, type ShadowVisibility } from './shadow-mesh-draws.js';
 import type { ShadowOccluderDraw } from './shadow-pass.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { batchEntities } from './batch-entities.js';
@@ -102,7 +102,7 @@ export function collectShadowOccluders(
       indexBuffer: batch.indexBuffer,
       ...(batch.indexFormat ? { indexFormat: batch.indexFormat } : {}),
       indexCount: batch.indexCount,
-      model: originModelMatrix(batch.origin),
+      model: IDENTITY_MODEL_MATRIX,
       origin: batch.origin,
       quantParams: q ? [q.min[0], q.min[1], q.min[2], q.step] : undefined,
     });

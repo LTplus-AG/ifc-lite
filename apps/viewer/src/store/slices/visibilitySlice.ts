@@ -160,6 +160,30 @@ export interface VisibilitySlice {
   setHostHiddenIfcTypes: (hidden: ReadonlySet<string> | null) => void;
 }
 
+function setsEqual(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const id of b) if (!a.has(id)) return false;
+  return true;
+}
+
+function addAllToSet(existing: Set<number>, ids: readonly number[]): Set<number> | null {
+  let cloned: Set<number> | null = null;
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    if (!(cloned ?? existing).has(id)) (cloned ??= new Set(existing)).add(id);
+  }
+  return cloned;
+}
+
+function removeAllFromSet(existing: Set<number>, ids: Iterable<number>): Set<number> | null {
+  if (existing.size === 0) return null;
+  let cloned: Set<number> | null = null;
+  for (const id of ids) {
+    if ((cloned ?? existing).has(id)) (cloned ??= new Set(existing)).delete(id);
+  }
+  return cloned;
+}
+
 export const createVisibilitySlice: StateCreator<ViewerState, [], [], VisibilitySlice> = (set, get) => ({
   // Initial state
   structuralViewMode: 'both',
@@ -179,78 +203,57 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
 
   // Actions
   hideEntity: (id) => set((state) => {
+    if (state.hiddenEntities.has(id)) return state;
     const newHidden = new Set(state.hiddenEntities);
     newHidden.add(id);
     return { hiddenEntities: newHidden };
   }),
 
   hideEntities: (ids) => set((state) => {
-    const newHidden = new Set(state.hiddenEntities);
-    ids.forEach(id => newHidden.add(id));
-    return { hiddenEntities: newHidden };
+    const next = ids.length > 0 ? addAllToSet(state.hiddenEntities, ids) : null;
+    return next ? { hiddenEntities: next } : state;
   }),
 
   showEntity: (id) => set((state) => {
+    if (!state.hiddenEntities.has(id)) return state;
     const newHidden = new Set(state.hiddenEntities);
     newHidden.delete(id);
     return { hiddenEntities: newHidden };
   }),
 
   showEntities: (ids) => set((state) => {
-    const newHidden = new Set(state.hiddenEntities);
-    ids.forEach(id => newHidden.delete(id));
-    return { hiddenEntities: newHidden };
+    const next = ids.length > 0 ? removeAllFromSet(state.hiddenEntities, ids) : null;
+    return next ? { hiddenEntities: next } : state;
   }),
 
   toggleEntityVisibility: (id) => set((state) => {
     const newHidden = new Set(state.hiddenEntities);
-    if (newHidden.has(id)) {
-      newHidden.delete(id);
-    } else {
-      newHidden.add(id);
-    }
+    if (newHidden.has(id)) newHidden.delete(id);
+    else newHidden.add(id);
     return { hiddenEntities: newHidden };
   }),
 
   isolateEntity: (id) => set((state) => {
     // Toggle isolate: if this entity is already the only isolated one, clear isolation
-    const isAlreadyIsolated = state.isolatedEntities !== null &&
-      state.isolatedEntities.size === 1 &&
-      state.isolatedEntities.has(id);
-
-    if (isAlreadyIsolated) {
+    if (state.isolatedEntities !== null && state.isolatedEntities.size === 1 && state.isolatedEntities.has(id)) {
       return { isolatedEntities: null, ghostExceptEntities: state.ghostExceptEntities };
-    } else {
-      // Isolate this entity (and unhide it)
-      const newHidden = new Set(state.hiddenEntities);
-      newHidden.delete(id);
-      return {
-        isolatedEntities: new Set([id]),
-        ghostExceptEntities: state.ghostExceptEntities,
-        hiddenEntities: newHidden,
-      };
     }
+    let hiddenEntities = state.hiddenEntities;
+    if (hiddenEntities.has(id)) {
+      hiddenEntities = new Set(hiddenEntities);
+      hiddenEntities.delete(id);
+    }
+    return { isolatedEntities: new Set([id]), ghostExceptEntities: state.ghostExceptEntities, hiddenEntities };
   }),
 
   isolateEntities: (ids) => set((state) => {
     // Toggle isolate: if these exact entities are already isolated, clear isolation
     const idsSet = new Set(ids);
-    const isAlreadyIsolated = state.isolatedEntities !== null &&
-      state.isolatedEntities.size === idsSet.size &&
-      ids.every(id => state.isolatedEntities!.has(id));
-
-    if (isAlreadyIsolated) {
+    if (state.isolatedEntities !== null && setsEqual(state.isolatedEntities, idsSet)) {
       return { isolatedEntities: null, ghostExceptEntities: state.ghostExceptEntities };
-    } else {
-      // Isolate these entities (and unhide them)
-      const newHidden = new Set(state.hiddenEntities);
-      ids.forEach(id => newHidden.delete(id));
-      return {
-        isolatedEntities: idsSet,
-        ghostExceptEntities: state.ghostExceptEntities,
-        hiddenEntities: newHidden,
-      };
     }
+    const hiddenEntities = removeAllFromSet(state.hiddenEntities, idsSet) ?? state.hiddenEntities;
+    return { isolatedEntities: idsSet, ghostExceptEntities: state.ghostExceptEntities, hiddenEntities };
   }),
 
   clearIsolation: () => set((state) => ({
@@ -261,10 +264,7 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
   setClassFilter: (ids, label) => set((state) => {
     const idsSet = new Set(ids);
     // Toggle: if same class already filtered, clear it
-    const isAlready = state.classFilter !== null &&
-      state.classFilter.ids.size === idsSet.size &&
-      ids.every(id => state.classFilter!.ids.has(id));
-    if (isAlready) {
+    if (state.classFilter !== null && setsEqual(state.classFilter.ids, idsSet)) {
       return { classFilter: null };
     }
     return { classFilter: { ids: idsSet, label } };
@@ -318,15 +318,21 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
   }),
 
   setElementOpacity: (ids, opacity) => set((state) => {
-    const elementOpacity = new Map(state.elementOpacity);
+    if (ids.length === 0) return state;
     // At or above the renderer's opaque cutoff an entry is a no-op that still keeps X-Ray machinery on.
     // NaN is never stored: it means solid (#13179).
     const alpha = opacity === null || Number.isNaN(opacity) || opacity >= 0.99 ? null : Math.max(0.05, opacity);
-    for (const id of ids) {
-      if (alpha === null) elementOpacity.delete(id);
-      else elementOpacity.set(id, alpha);
+    let elementOpacity: Map<number, number> | null = null;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      const current = (elementOpacity ?? state.elementOpacity).get(id);
+      if (alpha === null) {
+        if (current !== undefined) (elementOpacity ??= new Map(state.elementOpacity)).delete(id);
+      } else if (current !== alpha) {
+        (elementOpacity ??= new Map(state.elementOpacity)).set(id, alpha);
+      }
     }
-    return { elementOpacity };
+    return elementOpacity ? { elementOpacity } : state;
   }),
   clearElementOpacity: () => set((state) => (state.elementOpacity.size === 0 ? {} : { elementOpacity: new Map() })),
   clearGhost: () => set((state) => ({

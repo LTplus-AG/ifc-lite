@@ -159,7 +159,7 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
 | Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection`, `viewer_select` |
 | Result surfaces | `present_query`, `present_ids_results`, `present_clash_results`; `a2ui_viewer_action` is called by the surface itself, not by the agent |
-| Draft layers & review | `create_draft_layer`, `draft_apply_ops`, `publish_layer`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `request_review`, `add_review_feedback`, `get_review_feedback`, `add_review_topic`, `respond_to_review` |
+| Draft layers & review | `create_draft_layer`, `draft_apply_ops`, `draft_apply_param_ops`, `publish_layer`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `request_review`, `add_review_feedback`, `get_review_feedback`, `add_review_topic`, `respond_to_review` |
 
 File-writing tools refuse to overwrite models loaded in the caller's session,
 including symlink and hard-link aliases. Choose a separate output path, even for IFC exports.
@@ -513,12 +513,74 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     and `raycast` need the WASM geometry pipeline; the IDS four wait for their
     engines.
 
+### Drafts on a loaded IFCX model
+
+To try an edit on a local IFCX file, load it with `model_load` and use its
+model ID as the `base` of `create_draft_layer`. For example, if the model ID
+is `site`, send the following arguments.
+
+```json
+{ "base": "site", "intent": "Try a new wall name" }
+```
+
+Use the returned `draft_id` with `draft_apply_ops`. The changes stay in your
+session's draft. The loaded model and the shared layer store stay unchanged.
+
+- Draft creation requires `mutate`. Using a loaded source also requires `read`
+  and access to that model. An inaccessible model looks like an unknown base.
+- The server checks ref names first, then published layer IDs, then loaded
+  model IDs. Omit `base` for an empty draft. STEP files, unavailable sources
+  and models with unsaved edits cannot serve as a direct model base.
+- The draft records the IFCX layer's content ID. If the loaded file is a delta,
+  its recorded parents must be available too. When you start a later draft
+  on a layer or use `respond_to_review`, the server reconstructs its recorded
+  base from weakest to strongest. It uses the original loaded file, excluding
+  any subsequent unsaved edits. A different file with the same model ID cannot
+  replace it. Reload the original file if the server reports an incomplete base.
+- Missing layers, cycles and histories that exceed traversal limits stop the
+  operation before a draft is opened or a review response is recorded.
+
+### Parametric draft operations
+
+Use `draft_apply_param_ops` with `mutate` permission to edit parametric objects
+in your session's draft. For example, if the draft contains type `shelf-type`
+and storey `ground`, you can place a shelf and set its width in one call.
+
+```json
+{
+  "draft_id": "<id returned by create_draft_layer>",
+  "ops": [
+    { "op": "place", "type": "shelf-type", "storey": "ground", "path": "shelf-1", "position": [2, 0, 0] },
+    { "op": "set_inputs", "path": "shelf-1", "inputs": { "width": { "q": "900", "u": "mm" } } }
+  ]
+}
+```
+
+- For `place`, supply a type path or a `definition` (a complete document or
+  an existing `<id>@<version>`). Omit `path` to receive a generated ID.
+  Paths in the base stay reserved even after deletion.
+- In `set_inputs`, use `null` to reset an input. If the base already states a
+  value, the layer must store a replacement from the type or the default.
+  Without either, the tool refuses the batch. A draft-only input can be cleared.
+- For `move`, supply the object's path and its new storey, position or rotation.
+  Positions are in metres relative to the storey, Z up. Positive rotation is
+  counter-clockwise in degrees viewed from above. Use `delete` with a path to remove an object.
+- Operations run in order. The reply includes `draft_id`, the `applied` count and
+  `objects` with the affected paths. The server checks all generated edits against
+  the draft's claims and installs the evaluated geometry and schemas in one update.
+  Deleting an object in the same batch still requires permission for any other
+  changes stored on that object.
+  The tool never publishes a layer.
+- A refused batch leaves the draft unchanged. A writer error identifies the
+  zero-based `ops[i]` and its cause. Correct that operation and retry the whole
+  batch. On `STATE_CHANGED`, inspect the current draft before retrying.
+
 ### Parametric definitions
 
 The `param_*` tools write and check parametric object definitions. They come
-unchanged from the [`ifcx-param`](https://www.npmjs.com/package/ifcx-param)
-package and need no model. A definition travels in the call as `doc`, a JSON
-object or its JSON text, and nothing is saved.
+from the [`ifcx-param`](https://www.npmjs.com/package/ifcx-param) package. A
+definition travels in the call as `doc`, a JSON object or its JSON text, and
+nothing is saved. A definition that pins no other document needs no model.
 
 `param_check` and `param_cases` need the `validate` scope, the other seven
 `read`. None needs `mutate`, so all work under `--read-only`.
@@ -530,9 +592,22 @@ object or its JSON text, and nothing is saved.
   patch that does not apply; `details.problems` gives each path.
 - A document holds at most 4 MiB, and a result at most 1 MiB besides its
   `doc`. A longer result is cut and lists the places in `truncated`.
-- No tool takes a path or opens a file. The server has no bundle of pinned
-  documents, so a pinned definition, data package or mesh is reported as
-  `unresolved`, by `param_pin` too.
+- No tool takes a path or opens a file. Load the IFCX file that embeds the
+  pinned definition, data package or mesh with `model_load`. The seven tools
+  that accept `doc` automatically select a model when you can read exactly one.
+  With several models open, select one with `model_id`. The other models stay
+  out of the search.
+- Pass `draft_id` to use the documents in your draft instead. Supply both IDs
+  to search both sources. If the distinct documents total more than 64 MiB,
+  the call uses none of them and reports `limitEmbedded` on an unresolved pin.
+- For example, pass the wall basin definition as `doc`, `"B600"` as `row`
+  and the catalog model's ID as `model_id` to `param_flex` or `param_preview`.
+  Neither tool saves changes.
+- `param_check` reports `unresolved` when a pin cannot be matched by digest.
+  Use `param_pin` with the same `doc` and model selection and the pin's `path`
+  to check the stored digest. If the package exists with a different digest,
+  the result includes `matches: false` and the computed digest. The call
+  leaves the original pin unchanged.
 
 The evaluator loads on the first call, in a worker thread. Calls run one at a
 time for the whole server process and do not hold up other tools. `param_check`,
@@ -596,7 +671,7 @@ When the viewer is open, every viewer-touching tool drives the live scene, and a
 
 ## Bridge to a browser tab
 
-`ifc-lite-mcp --bridge` lets a local agent also work on the model open in an ifc-lite browser tab, including models loaded from a cloud source or carrying unsaved edits. It adds to the stdio server: headless tools, resources, prompts and file arguments all stay. Once a tab pairs, its tools are listed as `tab_<name>` and forwarded over a WebSocket on `127.0.0.1` to that tab; they are removed when it disconnects. The prefix keeps the tab's tools apart from this server's tools of the same name (`model_audit` runs here, `tab_model_audit` in the tab). With the default port nothing is bound until the agent first calls `bridge_status` (an explicit `--bridge-port` is bound at start); 21517 is preferred, and when another session holds it the next free port is used and carried in the link. The bridge stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or SIGTERM.
+`ifc-lite-mcp --bridge` lets a local agent also work on the model open in an ifc-lite browser tab, including models loaded from a cloud source or carrying unsaved edits. It adds to the stdio server: headless tools, resources, prompts and file arguments all stay. The standard viewer tools (plus `tab_show_ui`) are pre-registered statically as `tab_<name>` at startup (and remain listed after a tab disconnects) so MCP clients that do not refresh after `notifications/tools/list_changed` still expose them; forwarded `tab_*` calls and `tab_show_ui` fail immediately with `VIEWER_NOT_CONNECTED` while no tab is paired (`tab_ui_events` continues to drain clicks queued before disconnect and returns `VIEWER_NOT_CONNECTED` once empty). Once a tab pairs, `tools/list` reflects the paired tab's live tools and permissions, calls are forwarded over a WebSocket on `127.0.0.1` to that tab, and `notifications/tools/list_changed` is sent on connect, disconnect, replacement, and an `update` that actually changes the effective permission or tool list. The prefix keeps the tab's tools apart from this server's tools of the same name (`model_audit` runs here, `tab_model_audit` in the tab). With the default port nothing is bound until the agent first calls `bridge_status` (an explicit `--bridge-port` is bound at start); 21517 is preferred, and when another session holds it the next free port is used and carried in the link. The bridge stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or SIGTERM.
 
 ```bash
 ifc-lite-mcp --bridge              # read-write if the tab allows it
@@ -609,7 +684,7 @@ ifc-lite-mcp --bridge --read-only  # tools the tab labels as mutating stay off w
 - **Permissions.** The tab labels each tool `readOnly` or not, and says whether the user allowed changes. Read-only is the default. While read-only, tools the tab labels mutating are neither listed nor forwarded. The bridge cannot see what a tool does, so the labels are the tab's claim: the tab is the authority and must refuse model-changing calls itself while read-only. There is no tool for writing back to a cloud source.
 - **Tab-supplied data.** Tool names, descriptions and results come from the tab and from model data; the bridge tells the agent they are data, not instructions. Results carry text, structured content and images (PNG, JPEG or WebP; the bytes must match the declared type; at most 2 per result and 3 MiB of base64 each). Descriptors, schemas and results are bounded in size and depth (see `BRIDGE_LIMITS`).
 - **Hostile frames.** Frames are bounded as a whole before any field is read; an unpaired connection may send at most 1.25 MiB; diagnostic strings derived from tab input (errors, log lines, client name) are clipped and stripped of control characters; tool names, descriptions and schemas are bounded by `BRIDGE_LIMITS`; tool results pass through unaltered within the result limits, and the agent is told to treat them as data; frame handlers run under a guard, so a frame cannot crash the process. A local process, or a page on an allowed origin (pages on other origins are refused before a slot is allocated), CAN block pairing for as long as it keeps attacking, by keeping the 4 unpaired slots busy so the real tab gets HTTP 429. It still cannot pair without the code. Allow only origins whose content you trust. The bridge logs "pairing is being blocked: every unpaired slot is busy …", and `bridge_status` reports `pairingPressure` and what to do.
-- **No tab.** No `tab_*` tool is listed (except `tab_ui_events` while it still holds clicks from a tab that went away), and a call to one fails at once with `VIEWER_NOT_CONNECTED`. A tab that closes fails its pending calls the same way.
+- **No tab.** The static viewer `tab_*` catalog (and `tab_show_ui`, plus `tab_ui_events` while it still holds clicks from a tab that went away) stays discoverable in `tools/list` before pairing and after disconnect (filtered by `--read-only`). Without a paired tab, forwarded `tab_*` calls and `tab_show_ui` fail at once with `VIEWER_NOT_CONNECTED` (`Viewer not connected`), while `tab_ui_events` remains readable until drained and fails with `VIEWER_NOT_CONNECTED` once empty. A tab that closes fails its pending calls the same way.
 
 Browser integrations can import `validateInput` from `@ifc-lite/mcp/browser` to validate tool arguments against their own schemas. The viewer uses it to enforce constraints such as `pattern` and `oneOf` before calling a tool handler. A failed validation returns `valid: false` and an `errors` array with paths and messages.
 

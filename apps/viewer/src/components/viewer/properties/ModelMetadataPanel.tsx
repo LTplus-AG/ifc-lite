@@ -10,7 +10,7 @@
 import { isFeatureEnabled } from '@/lib/features';
 import { useMemo, useRef } from 'react';
 import { Button } from '@/components/ui/button';
-import { FileBox, BookMarked, MapPin } from 'lucide-react';
+import { FileBox, BookMarked, ChevronRight, MapPin } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { PropertySetCard } from './PropertySetCard';
 import { GeoreferencingPanel } from './GeoreferencingPanel';
@@ -32,7 +32,7 @@ import { FederationAssumptionsNotice } from './FederationAssumptionsNotice';
 import { UnshownObjectsNotice } from './UnshownObjectsNotice';
 import { TerrainImageryCard } from './TerrainImageryCard';
 import { SiteContextCard } from './SiteContextCard';
-import { effectiveClassificationSystems } from './effective-classification-systems';
+import { classificationDetails } from './effective-classification-systems';
 import { normalizeMutationModelId } from '@/sdk/adapters/model-compat';
 import { useStreamingThrottled } from '@/hooks/useStreamingThrottled';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
@@ -201,8 +201,8 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
   // Classification systems in this model's current edit session. `unresolved`
   // preserves the server-parsed no-source signal for names we cannot read.
   const classificationSystems = useMemo(() => {
-    if (!dataStore) return { names: [], unresolved: false };
-    return effectiveClassificationSystems(dataStore as IfcDataStore, mutationView);
+    if (!dataStore) return { systems: [], unresolved: false };
+    return classificationDetails(dataStore as IfcDataStore, mutationView);
   // The mutation view is mutable; its revision invalidates classifications.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataStore, mutationView, mutationVersion]);
@@ -357,18 +357,32 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
               {t('properties.modelMetadata.classificationUnresolved')}
             </p>
           )}
-          {!classificationSystems.unresolved && classificationSystems.names.length === 0 && (
+          {!classificationSystems.unresolved && classificationSystems.systems.length === 0 && (
             <p className="flex min-h-7 items-center gap-2 px-3 text-xs text-muted-foreground">
               <BookMarked className="h-3.5 w-3.5 shrink-0" />
               {t(streaming ? 'properties.modelMetadata.trianglesStreaming' : 'properties.modelMetadata.noClassificationSystems')}
             </p>
           )}
-          {classificationSystems.names.map((system) => (
-            <p key={system} className="flex min-h-7 items-center gap-2 px-3 text-xs text-foreground">
-              <BookMarked className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{system}</span>
-            </p>
-          ))}
+          {classificationSystems.systems.map(({ id, name, fields }) => {
+            const title = (
+              <>
+                <BookMarked className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="min-w-0 break-words">{name}</span>
+              </>
+            );
+            const row = 'flex min-h-7 items-center gap-2 px-3 py-1 text-xs text-foreground';
+            return fields.length === 0 ? <p key={id} className={row}>{title}</p> : (
+              <details key={model.id + '/' + id} className="group/system">
+                <summary className={row + ' cursor-pointer list-none hover:bg-muted focus-visible:outline-offset-[-2px] [&::-webkit-details-marker]:hidden'}>
+                  {title}
+                  <ChevronRight aria-hidden="true" className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground group-open/system:rotate-90" />
+                </summary>
+                {fields.map(([label, value]) => (
+                  <InspectorRow key={label} label={label} value={value} valueClassName="whitespace-pre-wrap [overflow-wrap:anywhere] py-1" />
+                ))}
+              </details>
+            );
+          })}
         </section>}
 
         {/* Georeferencing — kept at the bottom because it embeds a

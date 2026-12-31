@@ -44,7 +44,8 @@ pub(crate) fn validate_extrusion<'a, S: GeomScalar + 'a>(
 }
 
 /// Extrude a 2D profile along the Z axis
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn extrude_profile(
     profile: &Profile2D,
     depth: f64,
@@ -59,6 +60,7 @@ pub fn extrude_profile(
 /// [`ProfileProcessor::process_regions`](crate::ProfileProcessor::process_regions))
 /// as its own solid, merged into one mesh. A single region is exactly
 /// [`extrude_profile`].
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn extrude_regions(
     regions: &[Profile2D],
     depth: f64,
@@ -83,7 +85,8 @@ pub(crate) fn extrude_regions(
 /// constrained triangulator performs NO refinement and adds NO Steiner points;
 /// it keeps every profile-ring edge un-subdivided, so the caps close bit-for-bit
 /// against the side walls and the cap↔wall seam stays watertight.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn extrude_profile_watertight(
     profile: &Profile2D,
     depth: f64,
@@ -159,7 +162,8 @@ pub fn extrude_profile_watertight(
 ///
 /// # Returns
 /// The extruded mesh with voids properly handled
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn extrude_profile_with_voids(
     profile_with_voids: &Profile2DWithVoids,
     depth: f64,
@@ -272,7 +276,8 @@ fn create_partial_void_geometry(void: &VoidInfo, total_depth: f64, mesh: &mut Me
 }
 
 /// Apply transformation matrix to mesh
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn apply_transform(mesh: &mut Mesh, transform: &Matrix4<f64>) {
     apply_transform_generic(mesh, transform);
 }

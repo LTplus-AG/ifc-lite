@@ -73,7 +73,9 @@ export function StreetscapePlanView({ plan }: { plan: OwnedStreetscapePlan }) {
       }
       ctx.strokeStyle = PLAN_INK[kind];
       ctx.lineWidth = kind === 'bridge' ? 3 : 1.6;
+      if (kind === 'rail') ctx.setLineDash([7, 4]);
       for (const { lines } of shapes) for (const path of lines) ctx.stroke(path);
+      if (kind === 'rail') ctx.setLineDash([]);
     }
     ctx.fillStyle = SITE_MARK_FILL;
     ctx.fillRect(SIZE / 2 - 7, SIZE / 2 - 1, 14, 2);

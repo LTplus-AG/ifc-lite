@@ -26,7 +26,7 @@
  * metadata-only entry, or one whose chunks are all stored raw, starts none.
  */
 
-import { inflateRaw } from '../sections/geometry-codec.js';
+import { inflateRaw, MAX_UNCOMPRESSED_CHUNK_BYTES } from '../sections/geometry-codec.js';
 import type { ChunkInflate } from '../sections/geometry-chunks.js';
 import { GeometryCompressionSession, WorkerCodecError, type CompressionWorkerPort } from './geometry-compression-client.js';
 
@@ -116,19 +116,22 @@ export class ChunkInflatePool {
 
   readonly inflate: ChunkInflate = async (stored, rawLength) => {
     if (this.corrupt) throw this.corrupt;
+    if (!Number.isSafeInteger(rawLength) || rawLength < 0 || rawLength > MAX_UNCOMPRESSED_CHUNK_BYTES) {
+      throw this.markCorrupt(new Error(`Invalid cache: chunk rawLength ${rawLength} exceeds limit ${MAX_UNCOMPRESSED_CHUNK_BYTES}`));
+    }
     if (!this.fallback) {
       const lane = this.lanes[this.next++ % this.lanes.length];
       try {
         return await lane.inflate(stored, rawLength);
       } catch (error) {
         if (this.corrupt) throw this.corrupt;
-        if (error instanceof WorkerCodecError) return this.confirmHere(stored, error);
+        if (error instanceof WorkerCodecError) return this.confirmHere(stored, rawLength, error);
         this.useFallback(error);
       }
     }
     let raw: Uint8Array;
     try {
-      raw = await inflateRaw(stored);
+      raw = await inflateRaw(stored, rawLength);
     } catch (error) {
       // Here, without a worker to blame: the data does not inflate, the entry is corrupt.
       throw this.markCorrupt(error instanceof Error ? error : new Error(String(error)));
@@ -138,10 +141,10 @@ export class ChunkInflatePool {
   };
 
   /** A chunk the worker's codec refused: corrupt if it fails here too, else the worker cannot inflate. */
-  private async confirmHere(stored: Uint8Array, workerError: Error): Promise<Uint8Array> {
+  private async confirmHere(stored: Uint8Array, rawLength: number, workerError: Error): Promise<Uint8Array> {
     let raw: Uint8Array;
     try {
-      raw = await inflateRaw(stored);
+      raw = await inflateRaw(stored, rawLength);
     } catch {
       throw this.markCorrupt(workerError);
     }

@@ -20,6 +20,7 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import { translateImageryRefusal } from './imagery-refusal.js';
 import type { GeoRasterPlacement, Parsed } from './georaster.js';
 
 /** Half the EPSG:3857 world width, metres. */
@@ -42,23 +43,27 @@ export type PlanBounds = readonly [number, number, number, number];
 /** Only http(s) endpoints, and an XYZ template must name all three indices. */
 export function validateTileSource(spec: TileSourceSpec): string | null {
   const url = spec.kind === 'xyz' ? spec.urlTemplate : spec.url;
-  if (!/^https?:\/\//i.test(url.trim())) return 'The tile source must be an http(s) URL.';
+  if (!/^https?:\/\//i.test(url.trim())) return translateImageryRefusal('imagery.urlScheme');
   if (spec.kind === 'xyz') {
     if (!['{z}', '{x}', '{y}'].every((token) => spec.urlTemplate.includes(token))) {
-      return 'An XYZ template must contain {z}, {x} and {y}.';
+      return translateImageryRefusal('imagery.xyzTokens');
     }
-    if (!Number.isInteger(spec.zoom) || spec.zoom < 0 || spec.zoom > 24) return 'The zoom must be a whole number from 0 to 24.';
+    if (!Number.isInteger(spec.zoom) || spec.zoom < 0 || spec.zoom > 24) return translateImageryRefusal('imagery.xyzZoom');
   } else {
-    if (!spec.layers.trim()) return 'A WMS request needs at least one layer.';
-    if (!(spec.resolution > 0)) return 'The WMS resolution must be a positive ground distance per pixel.';
+    if (!spec.layers.trim()) return translateImageryRefusal('imagery.wmsLayers');
+    if (!(spec.resolution > 0)) return translateImageryRefusal('imagery.wmsResolution');
   }
   return null;
 }
 
-/** Tiles of the EPSG:3857 grid covering a longitude/latitude box at `zoom`. */
+/**
+ * Tiles of the EPSG:3857 grid covering a longitude/latitude box at `zoom`. A box across the date line
+ * ends beyond 180°, and its columns count on past the last one; `xyzTileUrl` wraps them.
+ */
 export function xyzTileRange(bounds: PlanBounds, zoom: number): TileRange {
   const count = 2 ** zoom;
-  const x = (lon: number) => Math.min(count - 1, Math.max(0, Math.floor(((lon + 180) / 360) * count)));
+  const lastColumn = bounds[2] > 180 ? 2 * count - 1 : count - 1;
+  const x = (lon: number) => Math.min(lastColumn, Math.max(0, Math.floor(((lon + 180) / 360) * count)));
   const y = (lat: number) => {
     const radians = (Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI) / 180;
     const fraction = (1 - Math.log(Math.tan(radians) + 1 / Math.cos(radians)) / Math.PI) / 2;
@@ -86,7 +91,7 @@ export function xyzPlacement(range: TileRange): GeoRasterPlacement {
 }
 
 export function xyzTileUrl(template: string, zoom: number, x: number, y: number): string {
-  return template.replace('{z}', String(zoom)).replace('{x}', String(x)).replace('{y}', String(y));
+  return template.replace('{z}', String(zoom)).replace('{x}', String(x % 2 ** zoom)).replace('{y}', String(y));
 }
 
 /** A WMS 1.1.1 GetMap over `bounds` in `crs`, and the placement it yields. */

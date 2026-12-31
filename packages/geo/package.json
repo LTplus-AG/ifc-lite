@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/geo",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Headless CRS engine for IFC-Lite: resolve a CRS, reproject to and from WGS84, grid convergence and scale factors, EGM96 undulation",
   "type": "module",
   "sideEffects": false,
@@ -27,7 +27,7 @@
     "build": "pnpm exec tsc",
     "typecheck": "node ../../scripts/typecheck-tests.mjs",
     "dev": "pnpm exec tsc --watch",
-    "test": "tsx --test src/*.test.ts"
+    "test": "node ../../scripts/run-node-test.mjs tsx --test src/*.test.ts"
   },
   "dependencies": {
     "@ifc-lite/data": "workspace:^",

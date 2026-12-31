@@ -42,8 +42,16 @@ function inside([x, y]: readonly [number, number], poly: Flat): boolean {
 }
 
 /** Whether a point lies on the boundary of a polygon, to a tolerance relative to its size. */
-function onBoundary([x, y]: readonly [number, number], poly: Flat): boolean {
-  const scale = Math.max(...poly.flat().map(Math.abs), 1);
+function onBoundary([x, y]: readonly [number, number], poly: Flat, precomputedScale?: number): boolean {
+  let scale = precomputedScale ?? 1;
+  if (precomputedScale === undefined) {
+    for (let i = 0; i < poly.length; i++) {
+      const ax = Math.abs(poly[i][0]);
+      const ay = Math.abs(poly[i][1]);
+      if (ax > scale) scale = ax;
+      if (ay > scale) scale = ay;
+    }
+  }
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [ax, ay] = poly[j];
     const [ex, ey] = [poly[i][0] - ax, poly[i][1] - ay];
@@ -80,10 +88,21 @@ function clear(outer: Flat, ring: Flat): boolean {
   });
 }
 
+/** Max edge-pair work for nested-region containment checks. */
+const MAX_REGION_EDGE_PAIRS = 1_000_000;
+/** Max grid-indexed edge tests per ring pair for adversarial overlapping polygons. */
+const MAX_GRID_EDGE_OPS = 4_000_000;
+/** Max edge checks across scanlines in `interiorPoint`. */
+const MAX_INTERIOR_SCANLINE_EDGES = 200_000;
+
 /** A point inside a simple polygon: the midpoint of the first span of a scanline between two vertex heights (even-odd). */
 function interiorPoint(poly: Flat): readonly [number, number] {
-  const heights = [...new Set(poly.map((p) => p[1]))].sort((a, b) => a - b);
-  for (let k = 1; k < heights.length; k++) {
+  const heightSet = new Set<number>();
+  for (let i = 0; i < poly.length; i++) heightSet.add(poly[i][1]);
+  const heights = [...heightSet].sort((a, b) => a - b);
+  const maxRows = Math.max(1, Math.floor(MAX_INTERIOR_SCANLINE_EDGES / Math.max(poly.length, 1)));
+  const step = heights.length > 1 ? Math.max(1, Math.floor((heights.length - 1) / maxRows)) : 1;
+  for (let k = 1; k < heights.length; k += step) {
     const y = (heights[k - 1] + heights[k]) / 2;
     const xs: number[] = [];
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -103,6 +122,149 @@ const area = (poly: Flat): number => {
   return Math.abs(twice) / 2;
 };
 
+interface EdgeGrid {
+  poly: Flat;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  ySpan: number;
+  tol: number;
+  strips: number[][];
+  longEdges: number[];
+}
+
+function stripIndex(y: number, minY: number, ySpan: number, count: number): number {
+  if (!(ySpan > 0)) return 0;
+  const idx = Math.floor(((y - minY) / ySpan) * count);
+  return idx < 0 ? 0 : idx >= count ? count - 1 : idx;
+}
+
+function buildEdgeGrid(poly: Flat, box: readonly [number, number, number, number], scale: number): EdgeGrid {
+  const [minX, maxX, minY, maxY] = box;
+  const ySpan = maxY - minY;
+  const count = Math.min(512, Math.max(16, Math.ceil(Math.sqrt(poly.length) * 4)));
+  const strips: number[][] = Array.from({ length: count }, () => []);
+  const longEdges: number[] = [];
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const y0 = poly[j][1];
+    const y1 = poly[i][1];
+    const s0 = stripIndex(Math.min(y0, y1), minY, ySpan, count);
+    const s1 = stripIndex(Math.max(y0, y1), minY, ySpan, count);
+    if (s1 - s0 <= 4) {
+      for (let s = s0; s <= s1; s++) strips[s].push(i);
+    } else {
+      longEdges.push(i);
+    }
+  }
+  return { poly, minX, maxX, minY, maxY, ySpan, tol: 1e-9 * scale, strips, longEdges };
+}
+
+function insideGrid(x: number, y: number, grid: EdgeGrid, ops: { n: number }): boolean {
+  if (x < grid.minX || x > grid.maxX || y < grid.minY || y > grid.maxY) return false;
+  const { poly, strips, longEdges } = grid;
+  const n = poly.length;
+  let hit = false;
+  const check = (edges: readonly number[]) => {
+    ops.n += edges.length;
+    for (let k = 0; k < edges.length; k++) {
+      const i = edges[k];
+      const j = i === 0 ? n - 1 : i - 1;
+      const [xi, yi] = poly[i];
+      const [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+    }
+  };
+  check(strips[stripIndex(y, grid.minY, grid.ySpan, strips.length)]);
+  if (longEdges.length > 0) check(longEdges);
+  return hit;
+}
+
+function onBoundaryGrid(x: number, y: number, grid: EdgeGrid, ops: { n: number }): boolean {
+  const tol = grid.tol;
+  if (x < grid.minX - tol || x > grid.maxX + tol || y < grid.minY - tol || y > grid.maxY + tol) return false;
+  const { poly, strips, longEdges } = grid;
+  const n = poly.length;
+  const s0 = stripIndex(y - tol, grid.minY, grid.ySpan, strips.length);
+  const s1 = stripIndex(y + tol, grid.minY, grid.ySpan, strips.length);
+  const check = (edges: readonly number[]) => {
+    ops.n += edges.length;
+    for (let k = 0; k < edges.length; k++) {
+      const i = edges[k];
+      const j = i === 0 ? n - 1 : i - 1;
+      const [ax, ay] = poly[j];
+      const ex = poly[i][0] - ax;
+      const ey = poly[i][1] - ay;
+      const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+      if (Math.hypot(x - ax - t * ex, y - ay - t * ey) <= tol) return true;
+    }
+    return false;
+  };
+  for (let s = s0; s <= s1; s++) {
+    if (check(strips[s])) return true;
+  }
+  return longEdges.length > 0 && check(longEdges);
+}
+
+function anyEdgeCrossesGrid(
+  a: readonly [number, number],
+  b: readonly [number, number],
+  grid: EdgeGrid,
+  ops: { n: number },
+): boolean {
+  const loX = Math.min(a[0], b[0]);
+  const hiX = Math.max(a[0], b[0]);
+  const loY = Math.min(a[1], b[1]);
+  const hiY = Math.max(a[1], b[1]);
+  if (hiX < grid.minX || loX > grid.maxX || hiY < grid.minY || loY > grid.maxY) return false;
+  const { poly, strips, longEdges } = grid;
+  const n = poly.length;
+  const s0 = stripIndex(loY, grid.minY, grid.ySpan, strips.length);
+  const s1 = stripIndex(hiY, grid.minY, grid.ySpan, strips.length);
+  const check = (edges: readonly number[]) => {
+    ops.n += edges.length;
+    for (let k = 0; k < edges.length; k++) {
+      const i = edges[k];
+      const j = i === 0 ? n - 1 : i - 1;
+      const c = poly[j];
+      const d = poly[i];
+      if (Math.max(c[0], d[0]) < loX || Math.min(c[0], d[0]) > hiX) continue;
+      if (crosses(a, b, c, d)) return true;
+    }
+    return false;
+  };
+  for (let s = s0; s <= s1; s++) {
+    if (check(strips[s])) return true;
+    if (ops.n > MAX_GRID_EDGE_OPS) return false;
+  }
+  return longEdges.length > 0 && check(longEdges);
+}
+
+/** Exact Y-strip-indexed containment check for large polygons, preserving full boundary/slit detection without O(N*M) stalls. */
+function containsIndexed(ring: Flat, outer: Flat, ringGrid: EdgeGrid, outerGrid: EdgeGrid): boolean {
+  const ops = { n: 0 };
+  for (let k = 0; k < ring.length; k++) {
+    const p = ring[k];
+    const q = ring[(k + 1) % ring.length];
+    if (!(insideGrid(p[0], p[1], outerGrid, ops) || onBoundaryGrid(p[0], p[1], outerGrid, ops))) return false;
+    const mx = (p[0] + q[0]) / 2;
+    const my = (p[1] + q[1]) / 2;
+    if (!(insideGrid(mx, my, outerGrid, ops) || onBoundaryGrid(mx, my, outerGrid, ops))) return false;
+    if (anyEdgeCrossesGrid(p, q, outerGrid, ops)) return false;
+    if (ops.n > MAX_GRID_EDGE_OPS) return false;
+  }
+  const strictlyInsideRing = (x: number, y: number) =>
+    x >= ringGrid.minX && x <= ringGrid.maxX && y >= ringGrid.minY && y <= ringGrid.maxY
+    && insideGrid(x, y, ringGrid, ops) && !onBoundaryGrid(x, y, ringGrid, ops);
+  for (let k = 0; k < outer.length; k++) {
+    const v = outer[k];
+    const w = outer[(k + 1) % outer.length];
+    if (strictlyInsideRing(v[0], v[1]) || strictlyInsideRing((v[0] + w[0]) / 2, (v[1] + w[1]) / 2)) return false;
+    if (ops.n > MAX_GRID_EDGE_OPS) return false;
+  }
+  return true;
+}
+
 /**
  * The regions of a face written as `rings`, in file order of their outer rings. One ring is one
  * region. Rings are projected on the plane of the largest one; null when they do not share a plane
@@ -111,9 +273,16 @@ const area = (poly: Flat): number => {
 export function faceRegionsOfOuterBounds(allRings: readonly Vec3[][]): FaceRegion[] | null {
   // A loop with no area (collinear points) bounds nothing; judged against its own extent, so a tiny loop is still a loop.
   const rings = allRings.filter((ring) => {
-    const lo = [0, 1, 2].map((k) => Math.min(...ring.map((p) => p[k])));
-    const hi = [0, 1, 2].map((k) => Math.max(...ring.map((p) => p[k])));
-    return ringArea(ring) > 1e-9 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) ** 2;
+    if (ring.length < 3) return false;
+    let lo0 = ring[0][0], lo1 = ring[0][1], lo2 = ring[0][2];
+    let hi0 = lo0, hi1 = lo1, hi2 = lo2;
+    for (let i = 1; i < ring.length; i++) {
+      const [x, y, z] = ring[i];
+      if (x < lo0) lo0 = x; if (x > hi0) hi0 = x;
+      if (y < lo1) lo1 = y; if (y > hi1) hi1 = y;
+      if (z < lo2) lo2 = z; if (z > hi2) hi2 = z;
+    }
+    return ringArea(ring) > 1e-9 * Math.hypot(hi0 - lo0, hi1 - lo1, hi2 - lo2) ** 2;
   });
   if (rings.length === 0) return null;
   if (rings.length < 2) return rings.map((polygon) => ({ polygon, innerBounds: [] }));
@@ -126,19 +295,48 @@ export function faceRegionsOfOuterBounds(allRings: readonly Vec3[][]): FaceRegio
   const x = normal && normalize(sub(reference.find((p) => p[0] !== reference[0][0] || p[1] !== reference[0][1] || p[2] !== reference[0][2]) ?? reference[0], reference[0]));
   if (!normal || !x) return null;
   // Every loop must lie in the plane of the reference loop; a loop in another plane would be projected onto it wrongly.
-  const extent = Math.max(...reference.map((p) => Math.hypot(...sub(p, reference[0]))), 1e-9);
+  let extent = 1e-9;
+  for (let i = 1; i < reference.length; i++) {
+    const d = Math.hypot(reference[i][0] - reference[0][0], reference[i][1] - reference[0][1], reference[i][2] - reference[0][2]);
+    if (d > extent) extent = d;
+  }
   if (rings.some((ring) => ring.some((p) => Math.abs(dot(sub(p, reference[0]), normal!)) > 1e-6 * extent + 1e-9))) return null;
   const y = cross(normal, x);
   const flat = rings.map((ring): Flat => ring.map((p) => [dot(sub(p, reference[0]), x), dot(sub(p, reference[0]), y)] as const));
   const areas = flat.map(area);
-  // The loops each loop lies in: a larger loop that holds a point inside this one and has no vertex of it outside, no edge of
-  // it leaving it, and no part of the larger loop's boundary inside it (a chord between two points of a concave
-  // loop can leave it, even through two of its vertices exactly). The interior point (not the vertex average, which can fall in a notch of a concave
-  // loop) rules out a tile that fills a notch of a concave loop with all its vertices on that loop's edge.
+  const boxes = flat.map((ring) => {
+    let minX = ring[0][0], maxX = minX, minY = ring[0][1], maxY = minY;
+    for (let i = 1; i < ring.length; i++) {
+      const [px, py] = ring[i];
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (py < minY) minY = py; if (py > maxY) maxY = py;
+    }
+    return [minX, maxX, minY, maxY] as const;
+  });
+  const scales = boxes.map(([minX, maxX, minY, maxY]) =>
+    Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY), 1));
   const middle = flat.map(interiorPoint);
-  const containers = flat.map((ring, i) => flat.map((_, j) => j).filter((j) => j !== i && areas[j] > areas[i]
-    && inside(middle[i], flat[j]) && ring.every((p) => inside(p, flat[j]) || onBoundary(p, flat[j]))
-    && stays(ring, flat[j]) && clear(flat[j], ring)));
+  const boxTol = 1e-6 * extent + 1e-9;
+  const grids: Array<EdgeGrid | undefined> = new Array(flat.length);
+  const gridOf = (idx: number): EdgeGrid => (grids[idx] ??= buildEdgeGrid(flat[idx], boxes[idx], scales[idx]));
+  const containers: number[][] = [];
+  for (let i = 0; i < flat.length; i++) {
+    const ring = flat[i];
+    const [iMinX, iMaxX, iMinY, iMaxY] = boxes[i];
+    const parents: number[] = [];
+    for (let j = 0; j < flat.length; j++) {
+      if (j === i || !(areas[j] > areas[i])) continue;
+      const [jMinX, jMaxX, jMinY, jMaxY] = boxes[j];
+      if (iMinX < jMinX - boxTol || iMaxX > jMaxX + boxTol || iMinY < jMinY - boxTol || iMaxY > jMaxY + boxTol) continue;
+      if (!inside(middle[i], flat[j])) continue;
+      const contained = ring.length * flat[j].length > MAX_REGION_EDGE_PAIRS
+        ? containsIndexed(ring, flat[j], gridOf(i), gridOf(j))
+        : ring.every((p) => inside(p, flat[j]) || onBoundary(p, flat[j], scales[j]))
+          && stays(ring, flat[j]) && clear(flat[j], ring);
+      if (contained) parents.push(j);
+    }
+    containers.push(parents);
+  }
   const regions = new Map<number, FaceRegion>();
   rings.forEach((polygon, i) => { if (containers[i].length % 2 === 0) regions.set(i, { polygon, innerBounds: [] }); });
   rings.forEach((polygon, i) => {

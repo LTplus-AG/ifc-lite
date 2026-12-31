@@ -78,6 +78,7 @@ fn sift_down(arr: &mut [usize], mut root: usize, end: usize, cmp: &dyn Fn(usize,
 
 /// Compact non-generic heapsort over indices (`O(n log n)` worst-case, zero
 /// extra allocation, avoids per-type `core::slice::sort*` WASM bloat).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn sort_indices(order: &mut [usize], cmp: &dyn Fn(usize, usize) -> Ordering) {
     let n = order.len();
     if n < 2 {
@@ -89,6 +90,33 @@ fn sort_indices(order: &mut [usize], cmp: &dyn Fn(usize, usize) -> Ordering) {
     for end in (1..n).rev() {
         order.swap(0, end);
         sift_down(order, 0, end, cmp);
+    }
+}
+
+/// Reuse the index heap across WASM geometry sorts. Break ties by input
+/// position so the first candidate at a seam is the same as after a stable
+/// sort. Empty, singleton and already ordered inputs need no scratch space.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn compact_sort_by<T>(items: &mut [T], cmp: fn(&T, &T) -> Ordering) {
+    if items.is_sorted_by(|a, b| cmp(a, b).is_le()) {
+        return;
+    }
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    sort_indices(&mut order, &|i, j| {
+        cmp(&items[i], &items[j]).then(i.cmp(&j))
+    });
+
+    // order[dst] is the original source slot. Each swap puts the correct
+    // item in dst and carries the cycle's first item into the next slot.
+    for start in 0..order.len() {
+        let mut dst = start;
+        while order[dst] != start {
+            let src = order[dst];
+            items.swap(dst, src);
+            order[dst] = dst;
+            dst = src;
+        }
+        order[dst] = dst;
     }
 }
 

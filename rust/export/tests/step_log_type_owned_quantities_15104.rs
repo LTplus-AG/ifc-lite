@@ -688,3 +688,134 @@ fn a_related_set_attached_twice_does_not_block_an_owned_edit() {
         assert!(err.to_string().contains("Relationship-attached Type quantity edits are unsupported"), "{err}");
     }
 }
+
+const DETACH: &str = r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":10,"attributeName":"@5","newValue":null}"#;
+const RENAME: &str = r#"{"type":"UPDATE_ATTRIBUTE","entityId":20,"attributeName":"Name","newValue":"Q2"}"#;
+const EDIT_LENGTH: &str = r#"{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Length","newValue":9,"quantityType":0}"#;
+const CREATE_WIDTH: &str = r#"{"type":"CREATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Width","newValue":2,"quantityType":0}"#;
+
+/// Type #10 owns set #20 `Q1`, which holds `Length` 4.
+fn export_owned(edits: &[&str]) -> (String, ifc_lite_export::LogExportStats) {
+    let source = ifc4(
+        "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'Type A',$,$,(#20),$,$,$,.STANDARD.);\n\
+#21=IFCQUANTITYLENGTH('Length',$,$,4.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n",
+    );
+    export(&source, &format!(r#"{{"mutations":[{}]}}"#, edits.join(",")), &StepOptions::default())
+}
+
+fn assert_type_lists(out: &str, sets: &str) {
+    let line = format!("#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'Type A',$,$,{sets},$,$,$,.STANDARD.);");
+    assert!(out.contains(&line), "{line}\n{out}");
+}
+
+#[test]
+fn a_quantity_created_after_its_type_set_was_detached_gets_a_new_set_15104() {
+    let (out, stats) = export_owned(&[DETACH, CREATE_WIDTH]);
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert!(out.contains("#22=IFCQUANTITYLENGTH('Width',$,$,2.,$);"), "{out}");
+    assert!(out.contains(",$,'Q1',$,$,(#22));"), "{out}");
+    assert_type_lists(&out, "(#23)");
+}
+
+#[test]
+fn a_quantity_created_after_its_type_set_was_renamed_gets_a_new_set_15104() {
+    let (out, stats) = export_owned(&[RENAME, CREATE_WIDTH]);
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert!(out.contains("#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q2',$,$,(#21));"), "{out}");
+    assert!(out.contains("#22=IFCQUANTITYLENGTH('Width',$,$,2.,$);"), "{out}");
+    assert!(out.contains(",$,'Q1',$,$,(#22));"), "{out}");
+    assert_type_lists(&out, "(#20,#23)");
+}
+
+#[test]
+fn detaching_an_edited_type_set_does_not_write_it_again_15104() {
+    let (out, _) = export_owned(&[EDIT_LENGTH, DETACH]);
+    assert!(!out.contains("#22="), "no record is added:\n{out}");
+    assert!(!out.contains(",9.,"), "{out}");
+    assert_type_lists(&out, "$");
+}
+
+#[test]
+fn renaming_an_edited_type_set_does_not_add_one_under_the_old_name_15104() {
+    // A real edit follows Q2 (#15089). Only the replacement is listed (#15104).
+    let (out, stats) = export_owned(&[EDIT_LENGTH, RENAME]);
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert_eq!(out.matches("=IFCELEMENTQUANTITY(").count(), 1, "{out}");
+    assert!(!out.contains("'Q1'"), "{out}");
+    assert!(out.contains("#22=IFCQUANTITYLENGTH('Length',$,$,9.,$);"), "{out}");
+    assert!(out.contains(",$,'Q2',$,$,(#22));"), "{out}");
+    assert_type_lists(&out, "(#23)");
+}
+
+#[test]
+fn renaming_a_type_set_after_a_noop_keeps_the_source_records_15104() {
+    let same = EDIT_LENGTH.replace(r#""newValue":9"#, r#""newValue":4"#);
+    let (out, _) = export_owned(&[&same, RENAME]);
+    assert!(out.contains("#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q2',$,$,(#21));"), "{out}");
+    assert!(out.contains("#21=IFCQUANTITYLENGTH('Length',$,$,4.,$);"), "{out}");
+    assert!(!out.contains("#22="), "no record is added:\n{out}");
+    assert_type_lists(&out, "(#20)");
+}
+
+#[test]
+fn a_set_made_after_a_detachment_leaves_out_earlier_edits_15104() {
+    let (out, stats) = export_owned(&[EDIT_LENGTH, DETACH, CREATE_WIDTH]);
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert!(!out.contains(",9.,"), "{out}");
+    assert!(out.contains("#22=IFCQUANTITYLENGTH('Width',$,$,2.,$);"), "{out}");
+    assert!(out.contains(",$,'Q1',$,$,(#22));"), "{out}");
+    assert_type_lists(&out, "(#23)");
+}
+
+#[test]
+fn a_quantity_made_after_a_detachment_does_not_take_the_old_unit_15104() {
+    // The project uses metres and the detached length states millimetres.
+    let source = type_in_metre_project(&format!(
+        "{MILLIMETRES}#21=IFCQUANTITYLENGTH('Length',$,#40,4000.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n"
+    ))
+    .replace("'Basic Wall',$,$,$,", "'Basic Wall',$,$,(#20),");
+    let (out, stats) = export(&source, &format!(r#"{{"mutations":[{DETACH},{EDIT_LENGTH}]}}"#), &StepOptions::default());
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,$,9.,$);"), "{out}");
+}
+
+#[test]
+fn a_quantity_made_after_its_type_set_was_lost_does_not_take_the_edited_kind_or_unit_15104() {
+    let update = |set: &str| {
+        format!(r#"{{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"{set}","propName":"Length","newValue":7}}"#)
+    };
+    let (q1, q2) = (update("Q1"), update("Q2"));
+    let lost: [&[&str]; 5] = [
+        &[EDIT_LENGTH, DETACH, &q1],
+        &[EDIT_LENGTH, DETACH, CREATE_WIDTH, &q1],
+        &[EDIT_LENGTH, RENAME, &q1],
+        &[EDIT_LENGTH, RENAME, DETACH, &q2],
+        &[EDIT_LENGTH, RENAME, &q2, DETACH, &q2],
+    ];
+    for edits in lost {
+        let (out, _) = export_owned(edits);
+        assert!(out.contains("=IFCQUANTITYCOUNT('Length',$,$,7"), "{edits:?}\n{out}");
+        assert!(!out.contains("=IFCQUANTITYLENGTH('Length',$,$,7"), "{edits:?}\n{out}");
+    }
+
+    // The type object has the set again, or still has it under the new name.
+    let attach = r##"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":10,"attributeName":"@5","newValue":["#20"]}"##;
+    let kept: [&[&str]; 2] = [&[EDIT_LENGTH, DETACH, attach, &q1], &[EDIT_LENGTH, RENAME, &q2]];
+    for edits in kept {
+        let (out, _) = export_owned(edits);
+        assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,$,7.,$);"), "{edits:?}\n{out}");
+    }
+
+    // A unit named by an edit of the lost set stays with that set too.
+    let source = type_in_metre_project(&format!(
+        "{MILLIMETRES}#21=IFCQUANTITYLENGTH('Length',$,$,4.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n"
+    ))
+    .replace("'Basic Wall',$,$,$,", "'Basic Wall',$,$,(#20),");
+    let in_mm = EDIT_LENGTH.replace(r#""newValue":9"#, r#""newValue":4000,"unit":"mm""#);
+    let (out, _) =
+        export(&source, &format!(r#"{{"mutations":[{in_mm},{DETACH},{EDIT_LENGTH}]}}"#), &StepOptions::default());
+    assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,$,9.,$);"), "{out}");
+}

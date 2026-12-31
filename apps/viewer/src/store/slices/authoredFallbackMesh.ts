@@ -27,6 +27,7 @@ import { getFootprintRoofPlaneParts, profileSectionExtent } from '@ifc-lite/crea
 import { buildElementMesh, type ElementMeshPayload } from './authoredElementMeshes.js';
 import { authoredDataStore } from './authoredTreeEntry.js';
 import { toGlobalIdFromModels } from '../globalId.js';
+import { drawRoomElement } from './roomElementGeometry.js';
 import { requestRemesh, type RemeshOutcome } from '@/lib/remesh/remesh-service';
 import { storeyAuthoringFrame, storeyLocalToModelPlan, type StoreyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame';
 
@@ -54,6 +55,8 @@ export async function remeshAuthoredElement(get: Get, modelId: string, entityId:
   const state = get();
   const dataStore = authoredDataStore(state, modelId);
   const remembered = dataStore ? fallbacks.get(dataStore)?.get(entityId) : undefined;
+  // A stair, a door in a wall and the like have no parameters here; in a room model their records draw them (#14903).
+  if (dataStore && !remembered) return { outcome, fallback: outcome.status === 'refused' && drawRoomElement(get, modelId, entityId) };
   if (!dataStore || !remembered || !isLiveWithoutMesh(state, modelId, entityId)) return { outcome, fallback: false };
   const frame = storeyAuthoringFrame(dataStore, remembered.storeyExpressId, coordinateInfoOf(state, modelId), state.mutationViews.get(modelId));
   if (frame.unavailable) return { outcome, fallback: false };

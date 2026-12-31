@@ -45,13 +45,14 @@ function sourceSetsOf(ctx: PropertySetContext, entityId: number, rels: readonly 
     const known = found.get(psetId);
     if (known) { known.relIds.push(relId); continue; }
     const name = getElementQuantityName(ctx, psetId);
-    if (!name) continue;
+    const recordDeleted = !name && ctx.mutationView?.isQuantitySetDeleted?.(entityId, '', psetId) === true;
+    if (!name && !recordDeleted) continue;
     // A view of the file alone still gives a GlobalId the session has changed.
     const globalIds = new Set([entityLineText(ctx, psetId), readable(() => currentSetLine(ctx, psetId))]
       .map(line => line === null ? null : readLeadingGuid(line)).filter((guid): guid is string => guid !== null));
     const empty = hasEmptySourceMembers(ctx, psetId, 'IFCELEMENTQUANTITY')
       && (!ctx.mutationView || attributeEdit(ctx.mutationView, psetId, 5, 'Quantities') === undefined);
-    found.set(psetId, { setId: psetId, relIds: [relId], name, globalIds, empty, deleted: quantitySetDeleted(ctx, entityId, psetId, name, sets, names) });
+    found.set(psetId, { setId: psetId, relIds: [relId], name: name ?? '', globalIds, empty, deleted: recordDeleted || quantitySetDeleted(ctx, entityId, psetId, name, sets, names, empty) });
   }
   return [...found.values()];
 }

@@ -74,6 +74,12 @@ const project = await readBCF(bcfBuffer, {
 });
 ```
 
+A warning still gives you a project to inspect. A rejected promise means the
+archive could not be opened. For a missing `bcf.version`, request a fresh BCF
+export. For a resource limit, ask for smaller archives or fewer snapshots.
+The default limits are 250 MiB of input, 20,000 ZIP entries and 1 GiB expanded.
+Keep the original archive if the reader reports skipped items.
+
 ### Creating BCF Projects
 
 ```typescript
@@ -83,6 +89,7 @@ import {
   createBCFComment,
   addTopicToProject,
   addCommentToTopic,
+  readBCF,
   writeBCF,
 } from '@ifc-lite/bcf';
 
@@ -112,7 +119,18 @@ addTopicToProject(project, topic);
 
 // Export a BCF ZIP archive (returns a Blob; use .bcf as the filename)
 const bcfBlob = await writeBCF(project);
+
+// Check the archive itself before handing it off.
+const reopened = await readBCF(bcfBlob);
+const saved = reopened.topics.get(topic.guid);
+if (!saved || saved.comments[0]?.comment !== comment.comment) {
+  throw new Error('The exported topic or its comment is missing');
+}
+console.log(reopened.topics.size, saved.title);
 ```
+
+Expect one topic titled **Missing fire rating on wall W-042**. Use its GUID
+to look it up even when several topics share a title.
 
 `createBCFTopic`, `createBCFComment` and `updateTopicStatus` record the author `ifc-lite` when given a blank one (`''` or whitespace only), because a blank author names nobody. `namesAuthor(author)` is the same check, for callers that want to refuse a blank author or pick their own default. Reading an archive is not affected: a file's own author is kept as written.
 
@@ -125,20 +143,34 @@ Viewpoints capture the camera state and component visibility at the time a topic
 ```typescript
 import { createViewpoint } from '@ifc-lite/bcf';
 
-// Create a viewpoint from current viewer state
+// Example bounds in the same viewer frame as the camera.
+const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 10, z: 30 } };
 const viewpoint = createViewpoint({
-  camera: currentCameraState,   // { position, target, up, fov, aspectRatio?, isOrthographic?, orthoScale? }
-  selectedGuids: selectedGuids, // IFC GlobalIds of selected entities
-  hiddenGuids: hiddenGuids,     // IFC GlobalIds of hidden entities
-  visibleGuids: visibleGuids,   // IFC GlobalIds for isolation mode (optional)
-  sectionPlane: activePlane,    // A single clipping plane (optional)
-  sectionPlanes: [              // Every cutting plane, one ClippingPlanes entry each (optional; replaces sectionPlane)
+  camera: currentCameraState,
+  bounds,
+  selectedGuids, // IFC GlobalIds
+  hiddenGuids,
+  sectionPlanes: [
     { axis: 'down', position: 40, enabled: true, flipped: false },
     { axis: 'side', position: 70, enabled: true, flipped: true },
   ],
-  snapshot: base64Image,        // Screenshot as base64 (optional)
 });
+console.log(viewpoint.clippingPlanes?.length); // 2
 ```
+
+Use your model’s actual bounds for capture and restore. Without `bounds`,
+capture omits the cuts. Only enabled planes are included, and `sectionPlanes`
+takes precedence over the single `sectionPlane` option. You can also pass a
+base64 screenshot as `snapshot`.
+
+For isolation, supply `visibleGuids` instead of `hiddenGuids`. An empty
+`visibleGuids` array hides everything. If a restored view looks empty, check
+for that case first. Omit `visibleGuids` to turn isolation off.
+
+Creating a viewpoint leaves the topic unchanged. Import `addViewpointToTopic`
+from `@ifc-lite/bcf` and call `addViewpointToTopic(topic, viewpoint)` before
+`writeBCF(project)`. For a shifted model, attach the world-space viewpoint
+from [Coordinate frames](#coordinate-frames) instead.
 
 `aspectRatio` is the viewport's width divided by its height, and it is
 **required for BCF 3.0**. `v3_0/visinfo.xsd` makes `<AspectRatio>` a mandatory
@@ -157,7 +189,9 @@ another tool's 3.0 archive and adding a viewpoint lands on the 3.0 rule.
 import { extractViewpointState } from '@ifc-lite/bcf';
 
 // Convert BCF viewpoint back to viewer state
-const state = extractViewpointState(viewpoint);
+const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 10, z: 30 } };
+const state = extractViewpointState(viewpoint, bounds);
+console.log(state.sectionPlanes?.map(p => p.position)); // [40, 70] for the example
 // state.camera - { position, target, up, fov, isOrthographic?, orthoScale? }
 // state.sectionPlane - the first clipping plane (for a single-plane viewer)
 // state.sectionPlanes - every clipping plane, in order
@@ -166,6 +200,10 @@ const state = extractViewpointState(viewpoint);
 // state.visibleGuids - entities for isolation mode (null when isolation is off; [] when isolation is on but matched nothing)
 // state.coloredGuids - entities with color overrides
 ```
+
+If the camera returns but the cuts do not, check `viewpoint.clippingPlanes`.
+When planes are present, pass the bounds to `extractViewpointState` so it
+can convert their locations back to percentages.
 
 In the viewer, opening a viewpoint restores its projection mode, camera up
 vector, and perspective field of view or orthographic view-to-world scale along
@@ -417,16 +455,30 @@ In the IFClite viewer, BCF is integrated through the BCF panel:
 6. **Create Topics** - Select entities, position camera, and create new issues
 7. **Export BCF** - Save the project as a `.bcf` file for sharing. Activity records archive writing and browser publication, including failure details. Closing the panel leaves the native export running; this writer does not support Cancel.
 
+### Publish all changes to BIMcollab
+
+After **Load topics**, each topic in the list and in its details shows whether your changes are on BIMcollab. Every mark has its own icon, and its meaning appears when you point at it:
+
+| Mark | Meaning |
+|---|---|
+| Red, **Changes not published** | You created or edited the topic, or added a comment, and the server has not confirmed it. A refused, conflicting or unanswered write stays red. |
+| Green, **Changes published** | The server confirmed your changes since the last **Load topics**, and you have not edited the topic again. |
+| Gray, **No changes to publish** | You have not changed anything that can be published since the last **Load topics**. |
+
+A change that cannot be sent keeps the topic red. Viewpoints and deletions stay local and do not change the mark. A colleague's later edit on the server does not either: the mark describes your changes, not the current server version. A project opened from a file has no marks.
+
+**Publish all changes** sends every red topic, one after another, including topics hidden by the status filter. Each one goes through the checks described below. Afterwards the panel shows how many topics were published, refused, need a decision or were not sent. A refused topic or a conflict does not hold up the others. If the server gives no clear answer, the account changes or the browser cannot save the publication, the remaining topics are not sent. A topic you edit while publishing runs is left for the next time. You can open topics meanwhile. If you close the panel, the request under way finishes and no further topic is sent.
+
 ### Send a topic to BIMcollab
 
 1. Open **BCF Server**, sign in to your BIMcollab space, choose a project and select **Load topics**. Export any local work you want to keep before replacing it. A file import or restored autosave has no live destination, even if its project ID matches.
 2. Create a topic or open one and choose **Edit topic**. To close an issue, select the closing status offered by the project, such as **Closed**. Saving edits or selecting a status changes your local copy.
-3. Check the project, space and account in the topic details. Select **Create on BIMcollab** or **Publish changes to BIMcollab**. This sends the selected topic's fields. Local comments, viewpoints, attachments and deletions stay local.
-4. Look for **Confirmed** and the server ID under **Last publication**. Subsequent changes use that ID. IFClite checks the latest topic before updating and retains extra fields from that response because [BIMcollab replaces the issue on PUT](https://helpcenter.bimcollab.com/en/articles/870666-connection-api-behavior-compared-to-the-bcf-api-standard).
+3. Check the project, space and account in the topic details. Select **Create on BIMcollab** or **Publish changes to BIMcollab**. This sends the selected topic's fields and the comments you added since loading the project. If a comment refers to a viewpoint you captured locally, the viewpoint is sent first and linked. Other local viewpoints, attachments, deletions and edits to comments already sent stay local.
+4. Look for **Confirmed** and the server ID under **Last publication**. Each comment and viewpoint has its own line, so you can see what was sent if part of the publication fails. Publishing again sends only what is not confirmed yet. Subsequent changes use that ID. IFClite checks the latest topic before updating and retains extra fields from that response because [BIMcollab replaces the issue on PUT](https://helpcenter.bimcollab.com/en/articles/870666-connection-api-behavior-compared-to-the-bcf-api-standard).
 
 If a project rejects a value, edit it using the [project's allowed values](https://helpcenter.bimcollab.com/en/articles/870646-getting-started-with-the-connection-api). If access is denied, check the signed-in account and ask the project administrator about create, update or status permissions. Then publish again. If a colleague has changed the topic, check their version before deciding whether to overwrite it. **Overwrite with my update** authorizes the next publish of the same edits. The panel applies only the fields you changed or cleared to the latest server topic. To take their version, keep it on the server and reload the project after saving any other local work.
 
-If the result is unknown, use **Check server** before trying again. Verify the ID, author and date before choosing **This is ours** for a possible match. A title alone cannot identify a write. If you compared every match and none is yours, choose **None of these is ours**. IFClite checks the server once more, then closes the pending write without sending anything. If the server may hold more matches than the list shows, the write stays open instead. After it is closed, publish again from the topic details if you still want the topic there. If there is no trace, choose **Clear pending write (no trace found)** and then publish again from the topic details. After a reload, check and clear pending decisions in **BCF drafts & publication**. For a missing create, keep the restored local project open and save other local work first. Load the same project with the same account in **BCF Server**. The panel keeps the cleared local topic if its GUID is absent from the server. Open its details and select **Create on BIMcollab** to send it. Loading alone sends nothing.
+If the result is unknown, use **Check server** before trying again. Verify the ID, author and date before choosing **This is ours** for a possible match. A title or comment text alone cannot identify a write. Later comments wait until you decide, so they stay in order. If you compared every match and none is yours, choose **None of these is ours**. IFClite checks the server once more, then closes the pending write without sending anything. If the server may hold more matches than the list shows, the write stays open instead. After it is closed, publish again from the topic details if you still want the topic there. If there is no trace, choose **Clear pending write (no trace found)** and then publish again from the topic details. After a reload, check and clear pending decisions in **BCF drafts & publication**. For a missing create, keep the restored local project open and save other local work first. Load the same project with the same account in **BCF Server**. The panel keeps the cleared local topic if its GUID is absent from the server. Open its details and select **Create on BIMcollab** to send it. Loading alone sends nothing.
 
 ## BCF drafts and publication
 

@@ -25,19 +25,31 @@ pub(crate) fn normal_matrix(m: &Matrix4<f64>) -> Option<Matrix4<f64>> {
 /// triplets only), renormalising each. See the module doc for the
 /// degenerate policy.
 pub(crate) fn transform_normals_in_place(normals: &mut [f32], m: &Matrix4<f64>) {
-    let matrix = normal_matrix(m);
-    for chunk in normals.chunks_exact_mut(3) {
-        let out = matrix
-            .as_ref()
-            .and_then(|nm| {
-                let normal = Vector3::new(chunk[0] as f64, chunk[1] as f64, chunk[2] as f64);
-                let t = (nm * normal.to_homogeneous()).xyz();
-                let len = t.norm();
-                (len.is_finite() && len > 0.0).then(|| t.unscale(len))
-            })
-            .unwrap_or_else(Vector3::zeros);
-        chunk[0] = out.x as f32;
-        chunk[1] = out.y as f32;
-        chunk[2] = out.z as f32;
+    let (triples, _) = normals.as_chunks_mut::<3>();
+    let Some(matrix) = normal_matrix(m) else {
+        triples.fill([0.0; 3]);
+        return;
+    };
+
+    // Caps and flat wall quads repeat a normal at consecutive vertices.
+    // Compare the original bits before overwriting each triplet, including
+    // the sign of zero. No result can cross a matrix or a mesh boundary.
+    let mut previous = None;
+    let mut output = [0.0; 3];
+    for chunk in triples {
+        let key = chunk.map(f32::to_bits);
+        if previous != Some(key) {
+            let normal = Vector3::new(chunk[0] as f64, chunk[1] as f64, chunk[2] as f64);
+            let t = (matrix * normal.to_homogeneous()).xyz();
+            let len = t.norm();
+            output = if len.is_finite() && len > 0.0 {
+                let out = t.unscale(len);
+                [out.x as f32, out.y as f32, out.z as f32]
+            } else {
+                [0.0; 3]
+            };
+            previous = Some(key);
+        }
+        *chunk = output;
     }
 }

@@ -22,7 +22,7 @@ export function worldwideAnchorDeclaration(modelId: string): string | null {
 
 /** Whether a loaded layer is a detailed one that covers this area. It then stays while its source cannot be reached. */
 export function isKeptLayer(layer: WorldwideAnchor | undefined, modelId: string, declaration: string | null, area: RequestArea): boolean {
-  return layer?.request !== undefined && !layer.approximate && layer.modelId === modelId && layer.declaration === declaration
+  return layer?.request !== undefined && !layer.approximate && !layer.hasGaps && layer.modelId === modelId && layer.declaration === declaration
     && requestCovers(layer.request, area);
 }
 

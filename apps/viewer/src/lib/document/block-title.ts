@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { contrastRatio, isRgbColor, rgbChannels } from '../color-contrast';
+import { PRINT_INK, PRINT_PAPER } from '../print-colors';
 import { readableInkOn } from '../table-header-style';
 import { BLOCK_TITLE_SIZE_MIN, BLOCK_TITLE_SIZE_MAX, type BlockTitle, type BlockHeaderStyleFields } from '@ifc-lite/sdk/review';
 export { BLOCK_TITLE_SIZE_MIN, BLOCK_TITLE_SIZE_MAX, validateBlockTitle, type BlockTitle, type BlockHeaderStyleFields } from '@ifc-lite/sdk/review';
@@ -67,7 +68,7 @@ const LARGE_BOLD_TITLE_SIZE = 14;
  */
 export function blockTitleContrast(block: BlockHeaderStyleFields, scale = 1, unit = 1): { ratio: number; minimum: number } {
   const style = blockTitleStyle(block, BLOCK_TITLE_SIZE_DEFAULT * unit);
-  const ratio = contrastRatio(rgbChannels(style.textColor ?? '#000000'), rgbChannels(style.backgroundColor ?? '#ffffff'));
+  const ratio = contrastRatio(rgbChannels(style.textColor ?? PRINT_INK), rgbChannels(style.backgroundColor ?? PRINT_PAPER));
   return { ratio, minimum: style.size * scale >= LARGE_BOLD_TITLE_SIZE ? TITLE_CONTRAST_AA_LARGE : TITLE_CONTRAST_AA };
 }
 

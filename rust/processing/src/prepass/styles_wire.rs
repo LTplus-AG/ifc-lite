@@ -46,7 +46,7 @@ pub fn flat_styles_rgba8(resolved: &ResolvedPrepass, decoder: &mut EntityDecoder
     // and these arrays are wire output. Consumers rebuild a map (see the sort
     // rationale on `flat_voids`), so the order is free to pin.
     let mut entries: Vec<(u32, [f32; 4])> = merged.into_iter().collect();
-    entries.sort_unstable_by_key(|&(id, _)| id);
+    crate::prepass_wire::sort_style_entries_by_id(&mut entries);
     let mut ids: Vec<u32> = Vec::with_capacity(entries.len());
     let mut rgba: Vec<u8> = Vec::with_capacity(entries.len() * 4);
     for (id, color) in entries {

@@ -62,6 +62,13 @@ export interface RetainedEntityIndex {
   typeStrings?: string[];
 }
 
+/** Give a sink an index that is already complete. */
+export function handOverEntityIndex(sink: EntityIndexSink, index: RetainedEntityIndex): void {
+  sink.setEntityIndex(
+    index.ids, index.starts, index.lengths, index.oversizedIdCount, index.malformedRecordCount, index.typeIndices, index.typeStrings,
+  );
+}
+
 export function forwardEntityIndexTo(
   resolveSink: () => EntityIndexSink | null | undefined,
   deferUntilWorkerFinishes = false,

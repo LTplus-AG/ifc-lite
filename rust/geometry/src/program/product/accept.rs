@@ -3,6 +3,7 @@
 //! walk to its next step, in the historical representation and item order.
 use super::merged::Prepared;
 use super::{texture, Action, Body, Child, ProductControl, ProductOutput, ProductReply, Role, Sink};
+use crate::program::boolean::{fold_straight_points, is_boolean};
 use crate::program::inner_cache::CacheControl;
 use crate::program::mapping::{MappingControl, MappingOutput, Reached};
 use crate::representation::product_budget::ProductItems;
@@ -159,6 +160,7 @@ impl<'a> ProductControl<'a> {
                 Some(_) => ProductOutput::Styled(StyledParts::new()),
             }));
         }
+        self.direct_coordinates = super::precise::direct_coordinates(&plan, router);
         self.plan = Some(plan.into_admitted());
         self.advance()
     }
@@ -243,10 +245,13 @@ impl<'a> ProductControl<'a> {
         let mapped = item.ifc_type == IfcType::IfcMappedItem;
         // A structural member's edge or face takes the member rule (#9668).
         let member = router.structural_member_item(&item, self.element);
+        // As in `source_mesh`: no other cleanup needs straight edges folded first.
+        let fold = self.hygiene.for_router(router) == SourceHygiene::Watertight;
         match (offset, self.styled) {
             (Some(_), _) if mapped => {
                 let id = item.id;
-                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item)).for_element(self.element)));
+                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item))
+                    .for_element(self.element).folding(fold)));
                 Action::Mapping { role: Role::Single(id) }
             }
             (Some(offset), _) => {
@@ -254,7 +259,8 @@ impl<'a> ProductControl<'a> {
                 Action::Cache { item, raw: true }
             }
             (None, None) if mapped => {
-                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item)).for_element(self.element)));
+                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item))
+                    .for_element(self.element).folding(fold)));
                 Action::Mapping { role: Role::Parts }
             }
             (None, None) => {
@@ -272,7 +278,7 @@ impl<'a> ProductControl<'a> {
                 Body::Sink(Sink::Styled(meshes)) => {
                     let control = MappingControl::styled(
                         Reached::Nested(item), meshes, styled.allow_instancing, styled.textures, router.rtc_offset())
-                        .for_element(self.element);
+                        .for_element(self.element).folding(fold);
                     self.child = Child::Mapping(Box::new(control));
                     Action::Mapping { role: Role::Styled }
                 }
@@ -338,15 +344,15 @@ impl<'a> ProductControl<'a> {
     }
 }
 
-/// A boolean item's mesh, prepared for the watertight cleanup (#14444). Here
-/// and not in the item: its mesh is cached and shared with bodies that are
+/// A directly placed boolean item's mesh, prepared for the watertight cleanup
+/// (#14444); the mapping walk prepares a mapped one (#14833). Here and not in
+/// the item: its mesh is cached and shared with bodies that are
 /// about to be cut, which get another cleanup and must stay as they are, as
 /// must a body whose triangle order is kept.
 #[inline(never)]
 fn source_mesh(item: &DecodedEntity, mut result: Result<Mesh>, hygiene: SourceHygiene) -> Result<Mesh> {
-    let boolean = item.ifc_type.is_subtype_of(IfcType::IfcBooleanResult) || item.ifc_type == IfcType::IfcCsgSolid;
-    if let (true, SourceHygiene::Watertight, Ok(mesh)) = (boolean, hygiene, &mut result) {
-        crate::program::boolean::fold_straight_points(mesh);
+    if let (true, SourceHygiene::Watertight, Ok(mesh)) = (is_boolean(item), hygiene, &mut result) {
+        fold_straight_points(mesh);
     }
     result
 }

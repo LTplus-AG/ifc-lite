@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { expandTypeNamesToDescendants } from '@ifc-lite/data';
+import { INTAKE_LIMITS, type IntakeLimits } from '../intake.js';
 import { ATTR, type ComposedNode } from '../types.js';
 import {
   bakedDigest, bakedPath, MAX_CARRIER_WORK, missingReferences, ownOpinions, renderedAttributes, renderMasksOf,
@@ -22,7 +23,7 @@ function isProduct(node: ComposedNode) {
 
 // Output digests cover the listed node, never its children. Walk all geometry
 // owned by this occurrence, stopping at separate IFC products.
-function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, legacy: boolean) {
+export function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, legacy: boolean) {
   if (node.attributes.has(ATTR.MESH)) throw new CarrierError('outputDigest', node.path);
   const visited = new Set([node]);
   const queue = [node];
@@ -108,12 +109,8 @@ function completeBakeTemplates(child: ComposedNode, scene: ReadonlyMap<string, C
   return true;
 }
 
-export interface PointLimits {
-  node: number;
-  file: number;
-}
-/** `limitMesh` of the ifcx-param resource profile: the points of one baked node, and of one file. */
-export const POINT_LIMITS: PointLimits = { node: 1_000_000, file: 50_000_000 };
+/** The points of one baked node, and of one file. Intake counts each file before composition; this counts the scene. */
+type PointLimits = IntakeLimits['limitMesh'];
 
 interface VerifiedChild {
   digest: string;
@@ -219,8 +216,7 @@ function verifyOutput(node: ComposedNode, name: string, expected: unknown, verif
  * What is wrong with one output of a node, for a reader that keeps the others when `checkBakedNodes` finds an error. It
  * is `usable` when the stored bytes match their digest and only a template is missing.
  */
-export function outputFaultReader(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = POINT_LIMITS) {
-  const verifyChild = childVerifier(scene, limits);
+export function outputFaultReader(verifyChild: ChildVerifier) {
   return (node: ComposedNode, name: string, expected: unknown): { error: CarrierError; usable: boolean } | undefined => {
     try {
       const { inheritedOutput, incomplete } = verifyOutput(node, name, expected, verifyChild);
@@ -266,9 +262,18 @@ function checkNode(node: ComposedNode, verifyChild: ChildVerifier): BakedNodeChe
  */
 export function checkBakedNodes(
   scene: ReadonlyMap<string, ComposedNode>,
-  limits: PointLimits = POINT_LIMITS,
+  limits: PointLimits = INTAKE_LIMITS.limitMesh,
 ): Map<ComposedNode, BakedNodeCheck> {
+  return checkNodes(scene, childVerifier(scene, limits));
+}
+
+/** Retrying individual outputs must share the original file budget and verified children. */
+export function checkExportBakes(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = INTAKE_LIMITS.limitMesh) {
   const verifyChild = childVerifier(scene, limits);
+  return { bakes: checkNodes(scene, verifyChild), faultOf: outputFaultReader(verifyChild) };
+}
+
+function checkNodes(scene: ReadonlyMap<string, ComposedNode>, verifyChild: ChildVerifier) {
   const checks = new Map<ComposedNode, BakedNodeCheck>();
   const recorded = new Set<ComposedNode>();
   for (const node of scene.values()) {

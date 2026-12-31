@@ -68,7 +68,7 @@ pub(in crate::program) enum Prepared {
     Merged { primary: Mesh, far: FrameParts, rebased: (Mesh, Option<[f32; 6]>), hygiene: SourceHygiene },
     /// An `IfcAlignment`'s axis: placed alone, with no source hygiene.
     Alignment(Mesh),
-    Styled(StyledParts),
+    Styled(StyledParts, SourceHygiene),
 }
 
 /// Close the accumulators. Source-triangle hygiene runs before placement
@@ -114,7 +114,7 @@ pub(super) fn finish(sink: Sink, hygiene: SourceHygiene) -> Result<Prepared> {
                 let own = if sub.uvs.is_some() { SourceHygiene::IndexOnly } else { hygiene };
                 own.apply(&mut sub.mesh);
             }
-            Ok(Prepared::Styled(sub_meshes))
+            Ok(Prepared::Styled(sub_meshes, hygiene))
         }
     }
 }
@@ -131,7 +131,7 @@ impl Prepared {
                 router.place_mesh(&mut mesh, placement);
                 Ok(ProductOutput::Parts(vec![mesh]))
             }
-            Self::Styled(mut sub_meshes) => {
+            Self::Styled(mut sub_meshes, _) => {
                 router.place_sub_meshes(&mut sub_meshes, placement);
                 Ok(ProductOutput::Styled(sub_meshes))
             }

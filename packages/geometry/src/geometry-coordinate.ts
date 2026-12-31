@@ -14,7 +14,7 @@ import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import type { MeshData, CoordinateInfo } from './types.js';
 import type { DynamicBatchConfig } from './index.js';
 import { extractGeometryFingerprints } from './geometry-fingerprints.js';
-import { readWasmMeshData } from './wasm-mesh-reader.js';
+import { readWasmMeshData, type ReadWasmMeshOptions } from './wasm-mesh-reader.js';
 
 // ── Batch-size heuristics ──
 
@@ -58,15 +58,18 @@ export function convertMeshCollectionToBatch(
     // Per-entity geometry hashes + world boxes — only populated when hashing
     // was enabled via `IfcAPI.setComputeGeometryHashes` (#924 / #1891).
     const geometryFingerprints = extractGeometryFingerprints(collection);
+    const hasFingerprints = geometryFingerprints.size > 0;
+    const readOpts: ReadWasmMeshOptions = { fingerprint: undefined };
 
-    for (let i = 0; i < collection.length; i++) {
+    const count = collection.length;
+    for (let i = 0; i < count; i++) {
       const mesh = collection.get(i);
       if (!mesh) continue;
 
       let read = false;
       try {
-        const fingerprint = geometryFingerprints.get(mesh.expressId);
-        const { meshData } = readWasmMeshData(mesh, { fingerprint });
+        readOpts.fingerprint = hasFingerprints ? geometryFingerprints.get(mesh.expressId) : undefined;
+        const { meshData } = readWasmMeshData(mesh, readOpts);
         batch.push(meshData);
         read = true;
       } finally {

@@ -53,7 +53,7 @@ describe('issue #3985 pre-scanned column preparation', () => {
     const store = await new IfcParser().parseColumnar(bytes.buffer, { preScannedEntityIndex: supplied });
     expect(indexEntries(store)).toEqual(indexEntries(expected));
     expect([...store.entityIndex.byType]).toEqual([...expected.entityIndex.byType]);
-    expect(store.entityIndex.byType.get('IFCCARTESIANPOINT')).toEqual([7, 7]);
+    expect(store.entityIndex.byType.get('IFCCARTESIANPOINT')).toEqual([7]);
     expect(store.entityIndex.byId.get(7)).toEqual(expected.entityIndex.byId.get(7));
     expect(indexEntries(store).filter(([id]) => id === 7).map(([, ref]) =>
       new TextDecoder().decode(bytes.subarray(ref.byteOffset, ref.byteOffset + ref.byteLength)),

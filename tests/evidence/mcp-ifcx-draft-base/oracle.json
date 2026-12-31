@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Apply ancestor layers in reverse order so an older wall name overrides the later edit in a follow-up draft.",
+  "key": "packages/mcp/src/tools/layer-base.ts",
+  "mutation": "tests/evidence/mcp-ifcx-draft-base/regression.oracle.patch",
+  "test": "packages/mcp/src/tools/layer-base.test.ts"
+}

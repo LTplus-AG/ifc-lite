@@ -57,7 +57,7 @@ export { matchContextSubject } from './buildings-footprint.js';
 export { prepareBasemapContext } from './providers/basemap.js';
 export { fetchThreeDBagBuilding, THREE_D_BAG_AREA_ADAPTER_ID } from './providers/three-d-bag.js';
 export { readBgtContext } from './providers/bgt.js';
-export { readOsmStreetscape } from './providers/osm-streetscape.js';
+export { OSM_STREETSCAPE_CREDITS, readOsmStreetscape, readStreetMapTile, STREETSCAPE_ZOOM, type StreetMapShape } from './providers/osm-streetscape.js';
 export { ELEVATION_CATALOG, readElevationWindow } from './providers/elevation.js';
 export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
@@ -71,12 +71,17 @@ export type { ElevationCogSource, ElevationTransport, ElevationWindowGrid, Eleva
 export { createElevationGridSampler } from './providers/elevation-planetary.js';
 export {
   DEFAULT_MAPTERHORN_BUDGET,
+  MAPTERHORN_CREDIT,
   prepareTerrainTileSnapshot,
   readTerrainGround,
   readTerrainHeight,
+  readTerrainTile,
+  TERRAIN_GLOBAL_ZOOM,
+  TERRAIN_MAX_ZOOM,
   type DecodeTile,
   type MapterhornBudget,
   type TerrainHeight,
+  type TerrainTile,
   type TerrainTileOptions,
 } from './providers/mapterhorn.js';
 export {

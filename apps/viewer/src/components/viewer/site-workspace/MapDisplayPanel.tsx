@@ -9,6 +9,8 @@ import type { TranslationKey } from '@/i18n';
 import { useTranslation } from '@/i18n';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { useViewerStore } from '@/store';
+import { Button } from '@/components/ui/button';
+import { createLazyExportDialog } from '@/components/viewer/toolbar/lazy-export-dialog';
 import { GroundXrayControls } from '@/components/viewer/GroundXrayControls';
 import { WorldContextToggle } from '@/components/viewer/site-context/WorldContextToggle';
 import { CustomBasemapEditor } from '@/components/viewer/CustomBasemapEditor';
@@ -21,6 +23,8 @@ const SOURCES: Array<{ value: CesiumDataSource; labelKey: TranslationKey; hintKe
   { value: 'custom', labelKey: 'viewportLighting.sunSkyPanel.cesium.contextSources.custom.label', hintKey: 'viewportLighting.sunSkyPanel.cesium.contextSources.custom.hint' },
   { value: 'custom-3dtiles', labelKey: 'viewportLighting.sunSkyPanel.cesium.contextSources.custom3dTiles.label', hintKey: 'viewportLighting.sunSkyPanel.cesium.contextSources.custom3dTiles.hint' },
 ];
+
+const IonTokenDialog = createLazyExportDialog(() => import('@/components/viewer/CesiumIonExportDialog').then((m) => ({ default: m.CesiumIonExportDialog })));
 
 export function MapDisplayPanel() {
   const { t } = useTranslation();
@@ -54,6 +58,10 @@ export function MapDisplayPanel() {
             {visibleSources.map((item) => <SelectItem key={item.value} value={item.value}>{t(item.labelKey)}</SelectItem>)}
           </SelectContent>
         </Select>
+        <IonTokenDialog
+          surface="location_map"
+          trigger={<Button variant="link" size="sm" className="h-auto justify-start p-0 text-2xs">{t('viewportLighting.sunSkyPanel.cesium.ionToken')}</Button>}
+        />
       </div>
       <GroundXrayControls source={displayedSource} />
       {displayedSource === 'custom' && <CustomBasemapEditor />}

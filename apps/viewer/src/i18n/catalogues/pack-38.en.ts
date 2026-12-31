@@ -168,12 +168,12 @@ export const pack38En = {
   'viewportLighting.sunSkyPanel.cesium.lightingHint': 'Lighting follows the sun & atmosphere',
   'viewportLighting.sunSkyPanel.cesium.baseMapLabel': 'Base map',
   'viewportLighting.sunSkyPanel.cesium.baseMapAria': 'World context base map',
+  'viewportLighting.sunSkyPanel.cesium.ionToken': 'Use your own Cesium ion token',
   'viewportLighting.sunSkyPanel.cesium.contextSources.osmMap.label': 'OSM Map',
   'viewportLighting.sunSkyPanel.cesium.contextSources.osmMap.hint':
     'Plain OpenStreetMap tiles — a simple flat base map',
   'viewportLighting.sunSkyPanel.cesium.contextSources.osmBuildings.label': 'OSM Buildings',
-  'viewportLighting.sunSkyPanel.cesium.contextSources.osmBuildings.hint':
-    'Extruded footprints over the satellite base map',
+  'viewportLighting.sunSkyPanel.cesium.contextSources.osmBuildings.hint': 'Buildings on terrain, with satellite images or a street map',
   'viewportLighting.sunSkyPanel.cesium.contextSources.photorealistic.label': 'Photorealistic',
   'viewportLighting.sunSkyPanel.cesium.contextSources.photorealistic.hint':
     'Google 3D Tiles — textured real-world context',

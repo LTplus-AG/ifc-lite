@@ -18,6 +18,12 @@ Lessons:
 - **Narrow internal sort keys to fixed integer widths before touching hot algorithms.** Consolidating key widths cuts core WASM codegen substantially without altering sort stability, float ordering, or runtime memory peaks.
 - **Pair size measurements with wire-equality and high-volume memory harnesses on the exact retained WASM artifact.** Checking zero-skip paired WASM contract tests and peak allocator/page counts (`D4`) alongside interleaved multi-model probes catches silent build-artifact drift and memory regressions early.
 
+## File-adaptive pre-scan and post-scan skipping (`ModelNeeds`)
+
+**Measurement pending.** Reuse the scanner’s geometry spans and project ids for RTC and unit discovery. Use feature presence to skip irrelevant material, opening, layer, door and georeferencing work. Default loads move the void index instead of cloning it.
+
+A missing style index rules out a colour match. It does not rule out decoder diagnostics. A type map can include a valid item alongside a mapped item whose target is missing. Geometry stops before reading that source. Keep the bounded representation-map walk in `type_parts` so a strict decoder still records a malformed nested source. For skipped pre-pass records, preserve refusal accounting with `check_span_refusal` or `check_id_refusal`. Compare diagnostics as well as mesh output when qualifying a skip.
+
 ## Core WASM non-sort size trim (`perf/wasm-size-trim-non-sort`)
 
 **Pending measurement (bit-identical refactor, disjoint from sort compaction).**
@@ -3366,6 +3372,25 @@ faces in the merged host. The retry certifies complete consecutive shells,
 unites them without losing volume, and cuts with the original recess depth.
 The shell scan runs only on a gate rejection. Builds without the manifold gate
 keep the existing void routing.
+
+## Opening unions after element budget exhaustion
+
+**Unmeasured.** A refused slab fusion can spend the element allowance.
+Returning that work lets each overlapping cutter split the previous cut's
+already torn mesh. A limit on fusion size misses small sets of intricate
+outlines. Keep the work charged, stop speculative unions and disjoint
+batching once the element is exhausted, and leave each remaining opening
+to the existing diagnostics and guarded fallback. A single operation
+reaching its own limit still leaves later cuts eligible. Check closure,
+failed cuts and mesh identity alongside worker time before claiming a win.
+
+The split-slab refund still applies to ordinary refusals. In particular,
+different extensions of through-openings can put the step outside the host.
+Depth alone is ambiguous on a wedge. After a stack exhausts the element,
+withhold pending refunds only when a contributing cutter cap lies in local
+material. Require a closed host, agreeing inside rays and clearance from
+the surface at a cap triangle centre. Keep the refund if the bounded search
+finds no witness. Compare the wedge, through slab and recess together.
 
 ## Exact rectangular opening union (#7941)
 
@@ -9704,3 +9729,23 @@ Models whose elements stay under the cap keep byte-identical output. An element 
 Follow-up: the union pass now estimates its alignment work (operands x triangles) and skips a cluster above 2^21. A first limit of 2^18 was too low: eight synthetic slabs lost a merge that works, and seven of them were no longer closed. The largest needs 2.04 million. The figures below were measured with 2^18. On the reduced file one call aligned 3133 prisms with 37,636 triangles and was then discarded. Skipping it takes the load from 1312 G to 27 G instructions, with the same 269 failed cuts. Footprint snapping took most of what the pass still cost: it compared every vertex with every earlier contour. It now skips contours out of reach, which changes no coordinate, and the load is at 22 G (20.6 G with the pass off). The largest fuse any local model keeps needs about 2,400, and all 164 local models stay byte-identical. A refused cluster also no longer leaves its own failure on record, so failure counts can drop without a geometry change.
 
 **Lesson:** a speculative pass that promises to be "never worse than exact" must not draw on the budget of the path it falls back to. A drop in geometry time that comes with `OperandTooLarge` failures is lost work, not a win.
+
+## GLB/glTF unused scan phases and bulk binary encoding
+
+The bounded single-GLB and multi-buffer glTF assemblers previously drove the
+streaming processor with space/zone property resolution and presentation-layer
+assignment enabled, even though glTF/GLB export never reads either field.
+Streamed passes now disable unused properties and presentation layers on all
+targets while keeping default chunking unchanged so cut-cache representative
+eligibility across chunk boundaries remains identical.
+
+Across the bounded, in-memory, from-meshes, and multi-buffer assemblers, binary
+attribute writing now uses bulk slice copies and stack-batched `bytemuck` writes
+instead of per-scalar byte loops and per-vertex `Vec::extend_from_slice` calls,
+skips copying triangle indices through `YUpScratch` (a proper rotation leaves
+indices unchanged), skips normal and index conversion during multi-buffer
+first-pass bounds collection, hoists the model-wide instancing conjugation basis
+out of per-occurrence loops, replaces per-node `serde_json::Value` maps with
+typed `NodeExtras` and `AssetExtras` structs using interned `Arc<str>` fields,
+and pre-sizes node lists and the JSON serialization buffer. Output bytes are
+unchanged (unmeasured; pending runner verification).

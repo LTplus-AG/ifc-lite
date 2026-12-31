@@ -14,7 +14,7 @@ use super::bounded_emit::assemble_bounded_plan;
 use super::bounded_write::{BoundedGlbPlan, Retention, StreamedMeshMeta};
 use super::build::geometry_ok;
 use super::finish::{with_finishes, OnFinishedBatch, SparseFinishes};
-use super::material::{geom_color_key, FlatKey};
+use super::material::{geom_color_key, FlatKey, TypeInterner};
 use super::matrix::{affine_inverse, compose_world_meta};
 use super::nodes::{bounds_midpoint, site_restore};
 use super::options::{GltfOptions, GltfStats, VisibilityFilter};
@@ -87,7 +87,7 @@ impl GroupingPlan {
         reps: &[(u128, [f64; 16])],
         rep_of: &FxHashMap<u32, u32>,
         material_finishes: &SparseFinishes,
-    ) -> Option<RepBucket> {
+    ) -> Option<(RepBucket, usize)> {
         rep_bucket_for(&self.refused, mi, m, reps, rep_of, material_finishes)
     }
 }
@@ -99,12 +99,13 @@ fn rep_bucket_for(
     reps: &[(u128, [f64; 16])],
     rep_of: &FxHashMap<u32, u32>,
     material_finishes: &SparseFinishes,
-) -> Option<RepBucket> {
-    let rid = reps[*rep_of.get(&(mi as u32))? as usize].0;
+) -> Option<(RepBucket, usize)> {
+    let slot = *rep_of.get(&(mi as u32))? as usize;
+    let rid = reps[slot].0;
     if refused.contains(&rid) {
         return None;
     }
-    Some((rid, MaterialKey::from_bits(m.color, material_finishes.bits_at(mi))))
+    Some(((rid, MaterialKey::from_bits(m.color, material_finishes.bits_at(mi))), slot))
 }
 
 /// Project the single-GLB size for `content` from pass 1 only — the world AABB +
@@ -180,9 +181,10 @@ fn collect_pass1(
     retain_budget: u64,
 ) -> Pass1Data {
     let filter = VisibilityFilter::new(opts);
+    let keep_global_id = opts.include_metadata || opts.name_by_global_id;
     let mut yscratch = crate::frame::YUpScratch::new();
     // Intern IFC type names so each distinct type is heap-allocated once, not per mesh.
-    let mut type_intern: FxHashMap<String, Arc<str>> = FxHashMap::default();
+    let mut type_intern = TypeInterner::default();
     let mut metas: Vec<StreamedMeshMeta> = Vec::new();
     let mut material_finishes = SparseFinishes::default();
     let mut reps: Vec<(u128, [f64; 16])> = Vec::new();
@@ -199,15 +201,11 @@ fn collect_pass1(
         &with_finishes(streamed_request(opts, &index)),
         &mut OnFinishedBatch::new(|batch, finishes| {
             for (i, m) in batch.iter().enumerate() {
-                if !filter.visible(m) {
+                if !filter.visible(m) || !geometry_ok(&m.positions, &m.normals, &m.indices) {
                     continue;
                 }
-                crate::frame::to_yup_into(&mut yscratch, &m.positions, &m.normals, &m.indices, m.origin);
+                crate::frame::to_yup_verts_into(&mut yscratch, &m.positions, &m.normals, m.origin);
                 let y = &yscratch;
-                // Same geometry-sanity gate as `view_ok` on the in-memory path.
-                if !geometry_ok(&y.positions, &y.normals, &y.indices) {
-                    continue;
-                }
                 let (lmin, lmax) = local_bounds(&y.positions);
                 // World AABB from the local bbox: `x as f64` is exact and the fold
                 // is order-independent, so this equals the in-memory per-vertex fold.
@@ -215,16 +213,7 @@ fn collect_pass1(
                     wmin[k] = wmin[k].min(lmin[k] as f64 + y.origin[k]);
                     wmax[k] = wmax[k].max(lmax[k] as f64 + y.origin[k]);
                 }
-                // Intern: clone the String key only the first time a type is seen; every
-                // later mesh of that type just bumps the shared Arc<str> refcount.
-                let ifc_type = match type_intern.get(m.ifc_type.as_str()) {
-                    Some(a) => a.clone(),
-                    None => {
-                        let a: Arc<str> = Arc::from(m.ifc_type.as_str());
-                        type_intern.insert(m.ifc_type.clone(), a.clone());
-                        a
-                    }
-                };
+                let ifc_type = type_intern.intern(&m.ifc_type);
                 // Shape identity and this occurrence's composed world
                 // placement, for meshes the geometry engine says are provably
                 // shareable. `canonical_transform` marks the rotation-
@@ -253,22 +242,22 @@ fn collect_pass1(
                     rep_of.insert(metas.len() as u32, reps.len() as u32);
                     reps.push((inst.rep_identity, compose_world_meta(inst)));
                 }
-                let key = geom_color_key(&y.positions, &y.normals, &y.indices, m.color);
+                let key = geom_color_key(&y.positions, &y.normals, &m.indices, m.color);
                 material_finishes.record(metas.len(), m.color, finishes[i]);
                 metas.push(StreamedMeshMeta {
                     express_id: m.express_id,
                     ifc_type,
-                    global_id: m.global_id.clone(),
+                    global_id: if keep_global_id { m.global_id.clone() } else { None },
                     color: m.color,
                     origin: y.origin,
                     nverts: (y.positions.len() / 3) as u32,
-                    nidx: y.indices.len() as u32,
+                    nidx: m.indices.len() as u32,
                     local_min: lmin,
                     local_max: lmax,
                     key,
                     write: None,
                 });
-                retention.keep(key, y);
+                retention.keep_parts(key, &y.positions, &y.normals, &m.indices);
             }
         }),
     );
@@ -335,23 +324,23 @@ fn build_grouping_plan(pass1: &Pass1Data) -> GroupingPlan {
         bad
     };
     let rep_groups: FxHashMap<RepBucket, RepGroup> = {
-        let mut counts: FxHashMap<RepBucket, (usize, u32)> = FxHashMap::default();
+        let mut counts: FxHashMap<RepBucket, (usize, usize, u32)> = FxHashMap::default();
         for (i, meta) in pass1.metas.iter().enumerate() {
-            let Some(bucket) =
+            let Some((bucket, slot)) =
                 rep_bucket_for(&refused, i, meta, &pass1.reps, &pass1.rep_of, &pass1.material_finishes)
             else {
                 continue;
             };
-            let e = counts.entry(bucket).or_insert((i, 0));
-            e.1 += 1;
+            let e = counts.entry(bucket).or_insert((i, slot, 0));
+            e.2 += 1;
         }
         counts
             .into_iter()
-            .filter(|&(_, (_, n))| n >= 2)
-            .filter_map(|(bucket, (first, _))| {
+            .filter(|&(_, (_, _, n))| n >= 2)
+            .filter_map(|(bucket, (first, first_slot, _))| {
                 // A singular placement has no inverse, so the shape cannot be
                 // recovered from its baked form and the bucket stays flat.
-                let m_ref = pass1.reps[*pass1.rep_of.get(&(first as u32))? as usize].1;
+                let m_ref = pass1.reps[first_slot].1;
                 let m_ref_inv = affine_inverse(&m_ref)?;
                 Some((
                     bucket,
@@ -369,7 +358,7 @@ fn build_grouping_plan(pass1: &Pass1Data) -> GroupingPlan {
     let mut key_counts: FxHashMap<FlatKey, u32> = FxHashMap::default();
     for (i, meta) in pass1.metas.iter().enumerate() {
         if rep_bucket_for(&refused, i, meta, &pass1.reps, &pass1.rep_of, &pass1.material_finishes)
-            .is_some_and(|b| rep_groups.contains_key(&b))
+            .is_some_and(|(b, _)| rep_groups.contains_key(&b))
         {
             continue;
         }

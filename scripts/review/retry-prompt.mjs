@@ -12,8 +12,8 @@
  * this (a validator failure never reaches an export at runtime). That leaves
  * the list written down TWICE, so both copies are pinned, in different
  * places: `validate-findings.test.mjs` pins the CONTENTS of this Set
- * exactly, and `run-reviewer.test.mjs` pins the workflow's grep
- * alternation against it. The second did not exist until a reason was
+ * exactly, and `claude-review-lane.test.mjs` runs the workflow's
+ * retry step against it. The second did not exist until a reason was
  * added here and nothing failed: a reason in the Set but not in the grep
  * is a retry that can never fire.
  */

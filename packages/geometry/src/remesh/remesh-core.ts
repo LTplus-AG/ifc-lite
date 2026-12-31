@@ -19,6 +19,7 @@ import type { MeshCollection } from '@ifc-lite/wasm';
 import { restashWasmPanicLocation, takeWasmPanicStash } from '../wasm-panic-forward.js';
 import { convertMeshCollectionToBatch } from '../geometry-coordinate.js';
 import type { ByteStreamingPrePassResult } from '../byte-streaming-prepass-result.js';
+import { splitJobsByProjectUnits } from '../project-unit-batches.js';
 import type { RtcFrame } from '../rtc-frame.js';
 import type { MeshData, TessellationQuality } from '../types.js';
 import { DEFAULT_GEOM_HASH_TOLERANCE } from '../geometry-processor-events.js';
@@ -173,38 +174,47 @@ export function remeshOnApi(api: RemeshApi, req: RemeshRequest, now: () => numbe
     }
     const { frame, geometryEvidence } = req;
     const usePrepassStyles = geometryEvidence === 'only' || geometryEvidence === 'source-meshes';
+    const unitBatches = splitJobsByProjectUnits(
+      jobs, prePass.unitScale, prePass.planeAngleToRadians, prePass.projectUnits,
+    );
+    const meshes: MeshData[] = [];
+    const fingerprints = geometryEvidence === 'only' ? new Map<number, EntityGeometryFingerprint>() : undefined;
+    let csgFailures = 0;
     if (geometryEvidence) api.setComputeGeometryHashes?.(DEFAULT_GEOM_HASH_TOLERANCE);
-    let collection: MeshCollection;
     try {
-      collection = api.processGeometryBatch(
-        req.buffer, jobs, prePass.unitScale,
-        frame.x, frame.y, frame.z, frame.needsShift,
-        prePass.voidKeys, prePass.voidCounts, prePass.voidValues,
-        usePrepassStyles ? prePass.styleIds : req.styleIds, usePrepassStyles ? prePass.styleColors : req.styleColors,
-        prePass.planeAngleToRadians, prePass.materialElementIds ?? req.materialElementIds,
-        prePass.materialColorCounts ?? req.materialColorCounts, prePass.materialColors ?? req.materialColors,
-      );
+      for (const unitBatch of unitBatches) {
+        const collection = api.processGeometryBatch(
+          req.buffer, unitBatch.jobs, unitBatch.unitScale,
+          frame.x, frame.y, frame.z, frame.needsShift,
+          prePass.voidKeys, prePass.voidCounts, prePass.voidValues,
+          usePrepassStyles ? prePass.styleIds : req.styleIds, usePrepassStyles ? prePass.styleColors : req.styleColors,
+          unitBatch.planeAngleToRadians, prePass.materialElementIds ?? req.materialElementIds,
+          prePass.materialColorCounts ?? req.materialColorCounts, prePass.materialColors ?? req.materialColors,
+        );
+        if (fingerprints) {
+          try {
+            for (const [id, fp] of extractGeometryFingerprints(collection)) fingerprints.set(id, fp);
+          } finally {
+            collection.free();
+          }
+          continue;
+        }
+        try {
+          const diagnostics = collection.diagnostics as { totalCsgFailures?: number } | undefined;
+          csgFailures += diagnostics?.totalCsgFailures ?? 0;
+        } catch (error) {
+          collection.free();
+          throw error;
+        }
+        for (const m of convertMeshCollectionToBatch(collection)) meshes.push(m);
+      }
     } finally {
       if (geometryEvidence) api.setComputeGeometryHashes?.(null);
     }
-    if (geometryEvidence === 'only') {
-      try {
-        return { meshes: [], fingerprints: extractGeometryFingerprints(collection), csgFailures: 0,
-          ms: { prepass: prepassDone - start, produce: now() - prepassDone } };
-      } finally {
-        collection.free();
-      }
+    if (fingerprints) {
+      return { meshes: [], fingerprints, csgFailures: 0,
+        ms: { prepass: prepassDone - start, produce: now() - prepassDone } };
     }
-    // Read before conversion: `convertMeshCollectionToBatch` frees the collection.
-    let csgFailures: number;
-    try {
-      const diagnostics = collection.diagnostics as { totalCsgFailures?: number } | undefined;
-      csgFailures = diagnostics?.totalCsgFailures ?? 0;
-    } catch (error) {
-      collection.free();
-      throw error;
-    }
-    const meshes = convertMeshCollectionToBatch(collection);
     return { meshes, csgFailures, ms: { prepass: prepassDone - start, produce: now() - prepassDone } };
   });
 }

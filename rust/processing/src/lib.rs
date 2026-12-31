@@ -67,6 +67,7 @@ mod ifczip;
 pub use ifczip::{unwrap_ifczip, IfcZipError, IFCZIP_MAX_MODEL_BYTES};
 pub mod pipeline_diagnostics;
 pub mod prepass;
+pub mod project_units;
 mod prepass_styled;
 pub use prepass_styled::flat_styles_rgba8_from_geometry_columns;
 mod prepass_type_material;

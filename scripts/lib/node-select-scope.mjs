@@ -93,38 +93,55 @@ export function namedPaths(lines) {
 }
 
 /**
- * Which of the affected packages to test within `budget` seconds: the changed
- * packages always, then nearest first and, at one distance, the longest suite
- * first (the big suites are the integration-heavy ones: cli, mcp, create). A
- * package that does not fit is skipped and a shorter, farther one may still run.
+ * Which of the affected packages to test. One running total, two caps:
+ *   1. the changed packages (`always`), whatever they cost;
+ *   2. their direct dependents while the total stays within `directBudget`,
+ *      shortest suite first, so that when they do not all fit the fewest are
+ *      lost. Any that do not fit are `directLeftOut`: the caller must not
+ *      report that sample as a pass;
+ *   3. the rest (packages/wasm for a Rust change and what depends on it, readers,
+ *      transitive dependents) while the total, tiers 1 and 2 included, stays
+ *      within `budget`: nearest first and, at one distance, the longest suite
+ *      first (the big suites are the integration-heavy ones).
+ * A package that does not fit is skipped and a shorter, later one may still run.
  *
  * @param {{ affected: string[], changed: string[], always: Set<string>, dependencies: Map<string, string[]>,
- *   seconds: Record<string, number>, budget: number }} input
+ *   seconds: Record<string, number>, budget: number, directBudget: number }} input
  *   `changed` starts the distances, `always` runs whatever it costs.
- * @returns {{ ran: string[], leftOut: string[], estimatedSeconds: number, untimed: string[] }}
+ * @returns {{ ran: string[], leftOut: string[], directLeftOut: string[], estimatedSeconds: number, untimed: string[] }}
  */
-export function withinBudget({ affected, changed, always, dependencies, seconds, budget }) {
+export function withinBudget({ affected, changed, always, dependencies, seconds, budget, directBudget }) {
   const distance = new Map(changed.map((name) => [name, 0]));
   for (let near = changed, d = 1; near.length > 0; d++) {
     const next = [...dependencies].filter(([name, deps]) => !distance.has(name) && deps.some((dep) => near.includes(dep)));
     for (const [name] of next) distance.set(name, d);
     near = next.map(([name]) => name);
   }
-  // A package that only reads a changed file is not a dependent: right after the changed ones.
+  // A package that only reads a changed file is not a dependent: before the dependents of tier 3.
   const far = (name) => distance.get(name) ?? 0.5;
   const known = Object.values(seconds).sort((a, b) => a - b);
   const cost = (name) => seconds[name] ?? known[known.length >> 1] ?? 0;
-  const order = [...affected].sort((a, b) => always.has(b) - always.has(a) || far(a) - far(b) || cost(b) - cost(a) || (a < b ? -1 : 1));
+  const direct = new Set(affected.filter((name) => !always.has(name) && (dependencies.get(name) ?? []).some((dep) => always.has(dep))));
+  const tier = (name) => (always.has(name) ? 0 : direct.has(name) ? 1 : 2);
+  const order = [...affected].sort((a, b) => tier(a) - tier(b)
+    || (direct.has(a) ? cost(a) - cost(b) : far(a) - far(b) || cost(b) - cost(a))
+    || (a < b ? -1 : 1));
   const ran = [];
   const leftOut = [];
   let used = 0;
   for (const name of order) {
-    if (always.has(name) || used + cost(name) <= budget) {
+    if (always.has(name) || used + cost(name) <= (direct.has(name) ? directBudget : budget)) {
       ran.push(name);
       used += cost(name);
     } else leftOut.push(name);
   }
-  return { ran, leftOut, estimatedSeconds: Math.round(used), untimed: affected.filter((name) => seconds[name] === undefined) };
+  return {
+    ran,
+    leftOut,
+    directLeftOut: leftOut.filter((name) => direct.has(name)),
+    estimatedSeconds: Math.round(used),
+    untimed: affected.filter((name) => seconds[name] === undefined),
+  };
 }
 
 const names = (name, path) => (name.endsWith('${')

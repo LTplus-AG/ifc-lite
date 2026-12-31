@@ -15,11 +15,13 @@
 import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useMemo } from 'react';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { googleBlocksImages, NO_IMAGES_WITH_GOOGLE } from '@/lib/geo/google-image-export';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { selectHasModelsLoaded, selectModelCount } from '@/hooks/model-presence';
 import { useHasChangesToReview } from '@/hooks/useUnexportedChanges';
 import { useExtensionExporters } from '@/components/extensions/useExtensionExporters';
 import { useViewerStore } from '@/store';
+import { showsGoogleMaps } from '@/store/slices/cesiumSlice';
 import { listIonExportModels } from '../export-model-selection';
 import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS, STEP_MODEL_EXPORTS, needsEnabledLayers } from '@/lib/export/native-policy';
 import { activeModelName, downloadBlob, downloadFile, downloadDataUrl, modelExportFilename } from '@/lib/export/download';
@@ -168,7 +170,9 @@ export function useExportCommands(surface: ExportSurface) {
     }
   }, [surface, t]);
 
+  const googleShown = useViewerStore(showsGoogleMaps);
   const handleScreenshot = useCallback(async () => {
+    if (googleBlocksImages()) { toast.error(t(NO_IMAGES_WITH_GOOGLE)); return; }
     try {
       if (photorealActive()) {
         const renderPng = await capturePhotorealScreenshot();
@@ -208,7 +212,9 @@ export function useExportCommands(surface: ExportSurface) {
   const allLayered = stores.every(store => store && isFederatedIfcxStore(store));
   const allOff = allLayered && stores.every(store => store && hasAllFederatedLayersDisabled(store));
   const commands = useMemo<ResolvedExportCommand[]>(
-    () => EXPORT_COMMANDS.filter(isExportCommandAvailable).map((command) => unboundedStreaming && command.id !== 'screenshot'
+    () => EXPORT_COMMANDS.filter(isExportCommandAvailable).map((command) => googleShown && command.id === 'screenshot'
+      ? { command, disabled: true, disabledReasonKey: NO_IMAGES_WITH_GOOGLE }
+      : unboundedStreaming && command.id !== 'screenshot'
       ? { command, disabled: true, disabledReasonKey: UNBOUNDED_READ_ONLY_REASON }
       : shapeOnly && MESH_DERIVED_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_SHAPE_ONLY_REASON }
@@ -226,7 +232,7 @@ export function useExportCommands(surface: ExportSurface) {
           : command.requires === 'changes' ? !hasChanges
           : !canExport,
       }),
-    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, unboundedStreaming, hasIonModel, activeLayered, allLayered, allOff],
+    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, unboundedStreaming, hasIonModel, activeLayered, allLayered, allOff, googleShown],
   );
 
   return {

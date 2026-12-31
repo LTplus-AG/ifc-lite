@@ -13,7 +13,7 @@ name: PR review signal
 #    existed, was correct, and was unreachable on its own input. With no filter
 #    here, no edit to the script or its config can dodge the job that runs them
 #    ON THE PATH THAT MERGES IT. Asserted in
-#    scripts/check-pr-review-signal.test.mjs.
+#    scripts/pr-review-signal-workflow.test.mjs.
 #
 #    THE SCOPE OF THAT CLAIM, stated rather than left to be discovered: this job
 #    used to carry the SAME `branches: [main]` filter as test.yml, on the

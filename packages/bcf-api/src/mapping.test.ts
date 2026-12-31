@@ -71,6 +71,14 @@ describe('topicFromApi', () => {
     expect(topicFromApi({ guid: 'g1', server_assigned_id: null }).serverAssignedId).toBeUndefined();
   });
 
+  it('keeps an issue number of zero and drops one no archive can store (#15994)', () => {
+    expect(topicFromApi({ guid: 'g1', index: 0 }).index).toBe(0);
+    expect(topicFromApi({ guid: 'g1', index: 42 }).index).toBe(42);
+    for (const index of [undefined, null, 1.5, Number.NaN, 2147483648]) {
+      expect(topicFromApi({ guid: 'g1', index }).index).toBeUndefined();
+    }
+  });
+
   it('defaults a missing title rather than producing an untitled crash', () => {
     const topic = topicFromApi({ guid: 'g1' });
     expect(topic.title).toBe('Untitled topic');

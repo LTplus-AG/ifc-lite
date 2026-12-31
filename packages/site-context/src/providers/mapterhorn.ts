@@ -15,8 +15,9 @@ import type { ContextSnapshot } from '../snapshot-types.js';
  */
 const TILES = 'https://tiles.mapterhorn.com';
 const TILE_PIXELS = 512;
-const GLOBAL_ZOOM = 12;
-const MAX_ZOOM = 17;
+/** Terrain is published worldwide to this zoom. */
+export const TERRAIN_GLOBAL_ZOOM = 12;
+export const TERRAIN_MAX_ZOOM = 17;
 const MAX_TILES = 9;
 const MAX_SAMPLES = 65_536;
 const HALF_WORLD = 20_037_508.342789244;
@@ -165,6 +166,62 @@ async function readBoundedTileBlob(
 
 const modulo = (value: number, size: number) => (value % size + size) % size;
 
+async function fetchTile(zoom: number, x: number, y: number, { signal, usage, budget, ...host }: Pick<TileReadOptions, 'decodeTile' | 'fetch'>
+  & { signal: AbortSignal; usage: { requests: number; bytes: number }; budget: MapterhornBudget }): Promise<Uint8ClampedArray | null> {
+  signal.throwIfAborted();
+  if (usage.requests >= budget.maxRequests) throw new Error('Terrain tile request budget exceeded');
+  usage.requests += 1;
+  const response = await (host.fetch ?? fetch)(`${TILES}/${zoom}/${modulo(x, 2 ** zoom)}/${y}.webp`, {
+    signal, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer',
+  });
+  if (response.status === 404) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Terrain tiles unavailable (HTTP ${response.status})`);
+  }
+  const blob = await readBoundedTileBlob(response, budget.maxTileBytes, usage, budget.maxBytes);
+  signal.throwIfAborted();
+  const pixels = await host.decodeTile(blob);
+  signal.throwIfAborted();
+  if (pixels.length !== TILE_PIXELS ** 2 * 4) throw new Error('Terrain tile has an unexpected size');
+  return pixels;
+}
+
+/** Height in metres above sea level (EGM2008) of the pixel at `column`, `row`, or null for nodata. */
+const heightOf = (pixels: Uint8ClampedArray, column: number, row: number): number | null => {
+  const at = (row * TILE_PIXELS + column) * 4;
+  const height = pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES;
+  return pixels[at + 3] !== 0 && height > LOWEST_LAND && height < HIGHEST_LAND ? height : null;
+};
+
+export interface TerrainTile {
+  /** Pixels along each side; pixel centres carry the heights. */
+  size: number;
+  /** Metres above sea level at a pixel of this tile, or null when the pixel has no valid elevation. */
+  heightAt(column: number, row: number): number | null;
+}
+
+/**
+ * One tile for a host that streams terrain by level of detail, under the same transfer limits as a site
+ * read. Null where none is published: every tile from zoom 13 without an open national model, and open sea.
+ */
+export async function readTerrainTile(zoom: number, x: number, y: number,
+  options: Pick<TileReadOptions, 'decodeTile' | 'fetch' | 'timeoutMs'> & { signal?: AbortSignal }): Promise<TerrainTile | null> {
+  const side = 2 ** zoom;
+  if (![zoom, x, y].every(value => Number.isSafeInteger(value) && value >= 0) || zoom > TERRAIN_MAX_ZOOM || x >= side || y >= side) {
+    throw new Error('No such terrain tile');
+  }
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 30_000);
+  const pixels = await fetchTile(zoom, x, y, {
+    decodeTile: options.decodeTile, fetch: options.fetch, budget: DEFAULT_MAPTERHORN_BUDGET, usage: { requests: 0, bytes: 0 },
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+  });
+  return pixels && { size: TILE_PIXELS, heightAt: (column, row) => heightOf(pixels, column, row) };
+}
+
 /** The finest published lattice that covers the bounds within the sample budget. */
 async function readLattice(options: TileReadOptions): Promise<Lattice> {
   const { bounds } = options;
@@ -186,36 +243,16 @@ async function readWindow(options: Omit<TileReadOptions, 'bounds'>, windowFor: (
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const usage = { requests: 0, bytes: 0 };
-  const readTile = async (zoom: number, { x, y }: { x: number; y: number }): Promise<Uint8ClampedArray | null> => {
-    signal.throwIfAborted();
-    if (usage.requests >= budget.maxRequests) throw new Error('Terrain tile request budget exceeded');
-    usage.requests += 1;
-    const response = await (options.fetch ?? fetch)(`${TILES}/${zoom}/${modulo(x, 2 ** zoom)}/${y}.webp`, {
-      signal, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer',
-    });
-    if (response.status === 404) {
-      await response.body?.cancel();
-      return null;
-    }
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`Terrain tiles unavailable (HTTP ${response.status})`);
-    }
-    const blob = await readBoundedTileBlob(response, budget.maxTileBytes, usage, budget.maxBytes);
-    signal.throwIfAborted();
-    const pixels = await options.decodeTile(blob);
-    signal.throwIfAborted();
-    if (pixels.length !== TILE_PIXELS ** 2 * 4) throw new Error('Terrain tile has an unexpected size');
-    return pixels;
-  };
+  const readTile = (zoom: number, { x, y }: { x: number; y: number }) =>
+    fetchTile(zoom, x, y, { signal, usage, budget, decodeTile: options.decodeTile, fetch: options.fetch });
 
-  let window = windowFor(MAX_ZOOM);
+  let window = windowFor(TERRAIN_MAX_ZOOM);
   while (window.zoom > 0 && (window.width * window.height > MAX_SAMPLES || tilesOf(window).length > MAX_TILES)) {
     window = windowFor(window.zoom - 1);
   }
   // Detail above the global zoom exists only where a national model is open.
   let tiles = await Promise.all(tilesOf(window).map(tile => readTile(window.zoom, tile)));
-  while (window.zoom > GLOBAL_ZOOM && tiles.includes(null)) {
+  while (window.zoom > TERRAIN_GLOBAL_ZOOM && tiles.includes(null)) {
     signal.throwIfAborted();
     window = windowFor(window.zoom - 1);
     tiles = await Promise.all(tilesOf(window).map(tile => readTile(window.zoom, tile)));
@@ -294,7 +331,7 @@ export async function readTerrainHeight(options: Omit<TileReadOptions, 'bounds'>
   }
   // Checked pixel by pixel: a damaged one can carry so little weight that the mixed height looks right.
   const height = interpolate(lattice.heightAt, ...worldPixel(lon, lat, lattice.zoom));
-  return height === null ? null : { height, detailed: lattice.zoom > GLOBAL_ZOOM, attribution: MAPTERHORN_CREDIT };
+  return height === null ? null : { height, detailed: lattice.zoom > TERRAIN_GLOBAL_ZOOM, attribution: MAPTERHORN_CREDIT };
 }
 
 export async function prepareTerrainTileSnapshot(options: TerrainTileOptions): Promise<ContextSnapshot> {
@@ -337,7 +374,7 @@ export async function prepareTerrainTileSnapshot(options: TerrainTileOptions): P
     // is a ballpark step of about a metre: stated in the operation and shown as a warning.
     outputFrame: { crs: target, verticalCrs: 'EPSG:3855' },
     originalFrame: { crs: 'EPSG:3857', verticalCrs: null, horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },
-    operation: { kind: 'converted', description: `${operation.operation.description}; ${zoom === GLOBAL_ZOOM ? 'source EGM2008 heights unchanged' : 'national heights taken as EGM2008 without a geoid correction'}.`, accuracyMetres: null },
+    operation: { kind: 'converted', description: `${operation.operation.description}; ${zoom === TERRAIN_GLOBAL_ZOOM ? 'source EGM2008 heights unchanged' : 'national heights taken as EGM2008 without a geoid correction'}.`, accuracyMetres: null },
     attribution: [MAPTERHORN_CREDIT],
     provenance: { decoderVersion: options.decoderVersion, zoom, sampleSpacingMetres: spacing, transport: { ...usage }, requestedBounds: [...bounds] },
   });

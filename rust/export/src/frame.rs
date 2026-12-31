@@ -89,18 +89,53 @@ fn is_rigid(m: &[f64]) -> bool {
 pub(crate) struct YUpScratch {
     pub positions: Vec<f32>,
     pub normals: Vec<f32>,
+    #[cfg(test)]
     pub indices: Vec<u32>,
     pub origin: [f64; 3],
 }
 
 impl YUpScratch {
     pub(crate) fn new() -> Self {
-        Self { positions: Vec::new(), normals: Vec::new(), indices: Vec::new(), origin: [0.0; 3] }
+        Self {
+            positions: Vec::new(),
+            normals: Vec::new(),
+            #[cfg(test)]
+            indices: Vec::new(),
+            origin: [0.0; 3],
+        }
     }
+}
+
+/// Convert positions, normals, and origin into reusable scratch buffers without
+/// copying `indices` (a determinant +1 frame rotation leaves indices unchanged).
+pub(crate) fn to_yup_verts_into(
+    scratch: &mut YUpScratch,
+    positions: &[f32],
+    normals: &[f32],
+    origin: [f64; 3],
+) {
+    let plen = positions.len() - (positions.len() % 3);
+    scratch.positions.resize(plen, 0.0);
+    for (dst, src) in scratch.positions.chunks_exact_mut(3).zip(positions.chunks_exact(3)) {
+        let y = zup_to_yup([src[0], src[1], src[2]]);
+        dst[0] = y[0];
+        dst[1] = y[1];
+        dst[2] = y[2];
+    }
+    let nlen = normals.len() - (normals.len() % 3);
+    scratch.normals.resize(nlen, 0.0);
+    for (dst, src) in scratch.normals.chunks_exact_mut(3).zip(normals.chunks_exact(3)) {
+        let y = zup_to_yup([src[0], src[1], src[2]]);
+        dst[0] = y[0];
+        dst[1] = y[1];
+        dst[2] = y[2];
+    }
+    scratch.origin = zup_to_yup(origin);
 }
 
 /// Convert into reusable buffers, preserving triangle winding. The scratch is
 /// cleared and refilled, so its capacity is retained across calls.
+#[cfg(test)]
 pub(crate) fn to_yup_into(
     scratch: &mut YUpScratch,
     positions: &[f32],
@@ -108,22 +143,12 @@ pub(crate) fn to_yup_into(
     indices: &[u32],
     origin: [f64; 3],
 ) {
-    scratch.positions.clear();
-    scratch.positions.reserve(positions.len());
-    for c in positions.chunks_exact(3) {
-        scratch.positions.extend_from_slice(&zup_to_yup([c[0], c[1], c[2]]));
-    }
-    scratch.normals.clear();
-    scratch.normals.reserve(normals.len());
-    for c in normals.chunks_exact(3) {
-        scratch.normals.extend_from_slice(&zup_to_yup([c[0], c[1], c[2]]));
-    }
+    to_yup_verts_into(scratch, positions, normals, origin);
     scratch.indices.clear();
     scratch.indices.extend_from_slice(indices);
-    scratch.origin = zup_to_yup(origin);
 }
 
-/// In-place variant of [`to_yup_into`], without allocating new buffers.
+/// In-place variant of [`to_yup_verts_into`], without allocating new buffers.
 /// The determinant +1 frame rotation preserves triangle indices and winding.
 pub(crate) fn to_yup_in_place(
     positions: &mut [f32],

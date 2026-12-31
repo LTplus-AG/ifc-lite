@@ -18,7 +18,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -35,6 +35,11 @@ import {
 } from './module-size-ratchet.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/** The vectors the Rust half of the ratchet is held to as well. */
+const VECTORS = createRequire(import.meta.url)(
+  join(ROOT, 'rust/processing/tests/fixtures/module_size_scope_vectors.json'),
+);
 
 test('LIMIT is the AGENTS.md house rule', () => {
   assert.equal(LIMIT, 400);
@@ -249,59 +254,42 @@ test('the digest is a function of content, not of line order', () => {
 });
 
 test('the SCOPE RULE agrees with the Rust twin, on vectors production data does not contain', () => {
-  // The digest-table parity test below cannot see a scope-rule divergence. It
-  // exercises the shared rule only over the RUST allowlist, which holds zero
-  // `packages/` rows, so that branch is dead on its only input: deleting it
-  // from the Rust side leaves every digest byte-identical and every gate green.
-  // Measured -- that mutation passed everything before these vectors existed.
+  // The Rust allowlist holds zero `packages/` rows, so that branch of the rule
+  // is dead on production data: deleting it from the Rust side leaves every
+  // pinned digest byte-identical and every gate green. Measured -- that
+  // mutation passed everything before these vectors existed.
   //
   // Same shared-fixture pattern as csv_cell_vectors.json / unit_scale_vectors.json.
-  const vectors = JSON.parse(
-    readFileSync(
-      join(ROOT, 'rust', 'processing', 'tests', 'fixtures', 'module_size_scope_vectors.json'),
-      'utf8',
-    ),
-  );
   // Anti-vacuity: an empty or mis-shaped fixture would pass a bare for-loop.
-  assert.ok(Array.isArray(vectors.cases) && vectors.cases.length >= 10, 'fixture must carry the full vector set');
-  for (const { path, scope } of vectors.cases) {
+  assert.ok(Array.isArray(VECTORS.cases) && VECTORS.cases.length >= 10, 'fixture must carry the full vector set');
+  for (const { path, scope } of VECTORS.cases) {
     assert.equal(allowlistScope(path), scope, `scope rule disagrees for ${JSON.stringify(path)}`);
   }
   // The cases that matter most are the ones neither allowlist contains, since
   // those are exactly what a digest comparison cannot reach.
-  const paths = vectors.cases.map((c) => c.path);
+  const paths = VECTORS.cases.map((c) => c.path);
   assert.ok(paths.some((p) => p.startsWith('packages/')), 'must cover packages/, absent from the Rust allowlist');
   assert.ok(paths.some((p) => p === '' || p.startsWith('/')), 'must cover the falsy-first-segment fallback');
 });
 
 test('the digest agrees with the Rust ratchet, byte for byte', () => {
-  // Not a self-comparison: this runs the JS FNV-1a over the RUST allowlist and
-  // asserts it reproduces the u64 pinned in module_size_ratchet.rs. If the two
-  // hashes ever drift, one language's gate stops meaning what the other's
-  // does — and this is the only place that would notice.
-  const rustAllowlist = join(ROOT, 'rust', 'processing', 'tests', 'module_size_allowlist.txt');
-  const rustSource = readFileSync(join(ROOT, 'rust', 'processing', 'tests', 'module_size_ratchet.rs'), 'utf8');
-  // Both sides are sharded by scope now (#3291), so the parity claim is
-  // per-scope: every entry of the Rust `ALLOWLIST_DIGESTS` table must equal
-  // what the JS `allowlistDigests` computes for that scope over the SAME file.
-  const block = /const ALLOWLIST_DIGESTS: &\[\(&str, u64\)\] = &\[([\s\S]*?)\];/.exec(rustSource);
-  assert.ok(block, 'could not find ALLOWLIST_DIGESTS in module_size_ratchet.rs');
-  const pinned = new Map(
-    [...block[1].matchAll(/\("([^"]+)",\s*(\d+)\)/g)].map(([, scope, d]) => [scope, d]),
-  );
-  const computed = allowlistDigests(
-    parseAllowlist(readFileSync(rustAllowlist, 'utf8'), 'Rust allowlist', { allowEmpty: true }),
-  );
-  assert.deepEqual([...computed].sort(), [...pinned].sort());
+  // Both languages hash the same fixed rows: `digest_matches_the_shared_vector`
+  // in module_size_ratchet.rs is the twin. If the two hashes ever drift, one
+  // language's gate stops meaning what the other's does.
+  const { rows, fnv1a64 } = VECTORS.digest;
+  assert.equal(allowlistDigest(new Map(Object.entries(rows))), fnv1a64);
+});
 
-  // The Rust list may become empty, and the live comparison above then holds
-  // between two empty maps. Both languages also hash the same fixed rows:
-  // `digest_matches_the_shared_vector` in module_size_ratchet.rs is the twin.
-  const { digest } = JSON.parse(readFileSync(
-    join(ROOT, 'rust', 'processing', 'tests', 'fixtures', 'module_size_scope_vectors.json'),
-    'utf8',
-  ));
-  assert.equal(allowlistDigest(new Map(Object.entries(digest.rows))), digest.fnv1a64);
+test('the per-scope table is that digest, taken over each scope of the shared vectors', () => {
+  // With the two vector tests above, this is what makes ALLOWLIST_DIGESTS mean
+  // the same thing in both languages: same scopes, same hash, one per scope.
+  const rows = VECTORS.cases.map(({ path }, i) => [path, 401 + i]);
+  const scopes = [...new Set(VECTORS.cases.map(({ scope }) => scope))];
+  const expected = scopes.map((scope) => [
+    scope,
+    allowlistDigest(new Map(rows.filter((_row, i) => VECTORS.cases[i].scope === scope))),
+  ]);
+  assert.deepEqual([...allowlistDigests(new Map(rows))].sort(), expected.sort());
 });
 
 // ---------------------------------------------------------------------------

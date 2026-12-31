@@ -11,8 +11,11 @@
  */
 
 import { Suspense } from 'react';
+import { useTranslation } from '@/i18n';
 import { isFeatureEnabled } from '@/lib/features';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useViewerStore } from '@/store';
+import { showsGoogleMaps } from '@/store/slices/cesiumSlice';
 import type { LocationMapProps } from './LocationMap';
 
 export type { PickedPosition } from './LocationMap';
@@ -20,7 +23,10 @@ export type { PickedPosition } from './LocationMap';
 const HostedLocationMap = lazyChunk(() => import('./LocationMap').then((m) => ({ default: m.LocationMap })));
 
 export function LocationMap(props: LocationMapProps) {
-  return isFeatureEnabled('privacy.third-party')
-    ? <Suspense fallback={null}><HostedLocationMap {...props} /></Suspense>
-    : null;
+  const { t } = useTranslation();
+  const google = useViewerStore(showsGoogleMaps);
+  if (!isFeatureEnabled('privacy.third-party')) return null;
+  // Google Maps may not be shown beside another map.
+  if (google) return <p className="px-3 py-2 text-2xs text-muted-foreground">{t('cesiumGeo.google.otherMaps')}</p>;
+  return <Suspense fallback={null}><HostedLocationMap {...props} /></Suspense>;
 }

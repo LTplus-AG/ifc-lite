@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/components/viewer/cesium/satellite-images.ts b/apps/viewer/src/components/viewer/cesium/satellite-images.ts
+--- a/apps/viewer/src/components/viewer/cesium/satellite-images.ts
++++ b/apps/viewer/src/components/viewer/cesium/satellite-images.ts
+@@ -148,7 +148,7 @@
+       return tile;
+     } catch (error) {
+       // Before the first image any failure counts: a service that is blocked here never answers.
+-      if (host.signal.aborted || error) throw error;
++      if (host.signal.aborted || (shown && !(error instanceof Refused))) throw error;
+       if (refusedKey !== key) {
+         refusedKey = key;
+         console.warn('[globe] satellite images unavailable:', error);

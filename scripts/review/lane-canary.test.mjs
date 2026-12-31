@@ -11,12 +11,18 @@
  * thing this repository keeps paying for. So it is exercised in BOTH directions:
  * the passing case is here too, or every assertion below would be satisfied by a
  * judge that always fails.
+ *
+ * What the canary WORKFLOW passes in is tested by running its step, in
+ * lane-canary-workflow.test.mjs: this file runs before packages are installed
+ * and cannot parse YAML.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { writeFileSync, mkdtempSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { delimiter, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // A NAMESPACE import, not named ones: the revert oracle reverts
 // lane-canary.mjs to main, where `describeFindings`/`PLANTED_DEFECT` do not
@@ -24,14 +30,15 @@ import { fileURLToPath } from 'node:url';
 // time, so no assertion runs. Through the namespace a missing export is
 // `undefined` and only the tests that need it fail.
 import * as canary from './lane-canary.mjs';
-import { readInput, quotableLines } from './validate-findings.mjs';
+import { readInput, quotableLines, SENTINEL } from './validate-findings.mjs';
 import { addedLineRanges, newFileLines } from './lib/patch-lines.mjs';
+import { shippedJson } from './test-fixtures/shipped-inputs.mjs';
 
 const { judge } = canary;
 const HERE = dirname(fileURLToPath(import.meta.url));
 // One path, read fresh per test: a second literal is a second thing to drift.
 const FIXTURE = join(HERE, 'lane-canary-fixture.json');
-const fixture = () => JSON.parse(readFileSync(FIXTURE, 'utf8'));
+const fixture = () => shippedJson('scripts/review/lane-canary-fixture.json');
 const finding = (extra = {}) => ({
   path: 'src/session-timeout.ts',
   line: 3,
@@ -160,15 +167,29 @@ test('a non-object response fails rather than throwing', () => {
 
 // ============================================== the fixture is the ground truth
 
-test('THE FIXTURE ACTUALLY CONTAINS THE DEFECT the canary demands be found', () => {
+/** One side of the fixture's patch, as a module that runs. */
+function sideOfPatch(patch, side) {
+  const source = newFileLines(patch).filter((l) => l.kind === 'context' || l.kind === side).map((l) => l.text).join('\n');
+  const js = stripTypeScriptTypes(`const DEFAULT_TIMEOUT_MS = 30_000;\n${source}`);
+  return import(`data:text/javascript,${encodeURIComponent(js)}`);
+}
+
+test('THE FIXTURE ACTUALLY CONTAINS THE DEFECT the canary demands be found', async () => {
   // If the fixture were ever edited to remove the bug, the canary would demand a
   // finding that is not there and go permanently red -- a false alarm that would
   // then be "fixed" by weakening the judge. Pin the input, not just the output.
   const f = fixture();
-  const patch = f.files[0].patch;
-  assert.match(patch, /Number\(raw\)/, 'the NaN source');
-  assert.match(patch, /timeoutMs > 0/, 'the one-ended bound');
-  assert.match(patch, /return 0;/, 'the destructive fall-through');
+  // RUN, not read: the patch's two sides are executed, and the change is what
+  // turns a missing timeout into "close the session now".
+  const { patch } = f.files[0];
+  const before = await sideOfPatch(patch, 'removed');
+  const after = await sideOfPatch(patch, 'added');
+  for (const bad of [undefined, 'abc']) {
+    assert.equal(before.resolveTimeout(bad), 30_000);
+    assert.equal(after.resolveTimeout(bad), 0, 'the NaN fall-through to the destructive default');
+  }
+  assert.equal(after.resolveTimeout('Infinity'), Infinity, 'the bound is guarded at one end only');
+  assert.equal(after.resolveTimeout('5000'), 5000, 'and an ordinary value still works, or this is a different bug');
   assert.equal(f.files[0].path, 'src/session-timeout.ts');
   // And the judge must be asking about the file the fixture actually sends, or
   // the canary demands a finding the validator would drop as never sent.
@@ -215,54 +236,52 @@ test('the fixture\'s ranges are what the BUILDER emits, and the quote is where i
   assert.ok(quotableLines(patch).includes(want), 'and the lane\'s own matcher must accept it');
 });
 
+/**
+ * Run the canary as the workflow does, with a `claude` on PATH whose script
+ * is `cli`. Everything between that CLI and the exit code is the shipped code.
+ */
+function runCanary(cli) {
+  const bin = mkdtempSync(join(tmpdir(), 'canary-cli-'));
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\ncat > /dev/null\n${cli}\n`, { mode: 0o755 });
+  const r = spawnSync(process.execPath, [join(HERE, 'lane-canary.mjs')], {
+    encoding: 'utf8',
+    // Only what the canary needs: a provider key from the caller's shell would
+    // send this test to a real model.
+    env: { PATH: `${bin}${delimiter}/usr/bin${delimiter}/bin`, HOME: bin, TMPDIR: tmpdir(), CLAUDE_CODE_OAUTH_TOKEN: `sk-ant-oat01-${'x'.repeat(80)}` },
+  });
+  return { code: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+/** A `claude` that prints the CLI's own envelope around a model answer. */
+const answering = (text) => `cat <<'ENVELOPE'\n${JSON.stringify({ result: text })}\nENVELOPE`;
+const modelAnswer = (found) => ({
+  verdict: 'findings',
+  files_reviewed: ['src/session-timeout.ts'],
+  riskiest_change: { path: 'src/session-timeout.ts', quoted_line: 'const timeoutMs = Number(raw);' },
+  findings: [found],
+  end: SENTINEL,
+});
+
 test('THE CANARY RUNS THE LANE\'S REAL PIPELINE, not a shortcut past it', () => {
   // Its first live run failed BAD_OUTPUT because it JSON.parsed the reviewer's
-  // RAW text. `run-reviewer.mjs --out` writes raw model output; it is
-  // `validate-findings.mjs` that parses it, strips fencing, checks quotes
-  // against the diff and drops unanchored findings.
-  //
-  // So the canary was exercising a pipeline the lane does not have. A canary on
-  // a different path from the thing it watches is worth less than none, and this
-  // asserts the two stay the same shape. Static, because the alternative is a
-  // live model call per test run.
-  // COMMENTS STRIPPED FIRST. The first version of this assertion matched the
-  // string anywhere in the file, and the docblock above DISCUSSES
-  // `validate-findings.mjs` -- so deleting the actual call left the test green.
-  // A check satisfied by prose about the thing, rather than the thing, is the
-  // defect this repository has now paid for four times in one day.
-  const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*(\/\/|#).*$/gm, '');
-  const canarySrc = strip(readFileSync(join(HERE, 'lane-canary.mjs'), 'utf8'));
-  const lane = strip(readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8'));
-  for (const stage of ['run-reviewer.mjs', 'validate-findings.mjs']) {
-    assert.ok(lane.includes(stage), `the lane must still use ${stage}`);
-    assert.ok(canarySrc.includes(stage), `the canary must RUN ${stage}, not merely mention it`);
-  }
+  // RAW text. It is `validate-findings.mjs` that strips the fence, checks quotes
+  // against the diff and drops unanchored findings. A canary on a different path
+  // from the thing it watches is worth less than none, so each case below has an
+  // answer that only the real chain treats this way.
+  const good = runCanary(answering(`\`\`\`json\n${JSON.stringify(modelAnswer(finding()))}\n\`\`\``));
+  assert.equal(good.code, 0, good.out);
+  assert.match(good.out, /Lane canary OK/, 'a FENCED answer parses only through the validator');
+
+  const invented = runCanary(answering(JSON.stringify(modelAnswer(finding({ quote: 'const invented = notInTheDiff();' })))));
+  assert.equal(invented.code, 1, invented.out);
+  assert.match(invented.out, /VALIDATION_FAILED/, 'the body names the defect, so only the quote check can refuse this');
 });
 
-test('#3808: the live canary passes every review fallback credential', () => {
-  const workflow = readFileSync(join(HERE, '..', '..', '.github/workflows/review-lane-canary.yml'), 'utf8');
-  const step = workflow.split('- name: Ask the reviewer for a known answer')[1]?.split('- name: Raise or update')[0] ?? '';
-  for (const secret of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_2', 'OPENROUTER_API_KEY', 'OPENAI_API_KEY']) {
-    assert.match(step, new RegExp(`${secret}:\\s*\\$\\{\\{\\s*secrets\\.${secret}\\s*\\}\\}`));
-  }
-  assert.match(step, /OPENROUTER_REVIEW_MODELS:\s*\$\{\{\s*vars\.OPENROUTER_REVIEW_MODELS\s*\}\}/);
-});
-
-test('the live canary passes the ensemble variables too, so it exercises that path when configured', () => {
-  const workflow = readFileSync(join(HERE, '..', '..', '.github/workflows/review-lane-canary.yml'), 'utf8');
-  const step = workflow.split('- name: Ask the reviewer for a known answer')[1]?.split('- name: Raise or update')[0] ?? '';
-  assert.match(step, /REVIEW_ENSEMBLE_MODELS:\s*\$\{\{\s*vars\.REVIEW_ENSEMBLE_MODELS\s*\}\}/);
-  assert.match(step, /REVIEW_ENSEMBLE_STRONG_ON_RISK:\s*\$\{\{\s*vars\.REVIEW_ENSEMBLE_STRONG_ON_RISK\s*\}\}/);
-});
-
-test('the reviewer and retry steps in the real workflow both pass the ensemble variables', () => {
-  const workflow = readFileSync(join(HERE, '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  const reviewerStep = workflow.split('- name: Run the reviewer')[1]?.split('- name: Validate the findings')[0] ?? '';
-  const validateStep = workflow.split('- name: Validate the findings')[1]?.split('- name: Judge the findings')[0] ?? '';
-  for (const step of [reviewerStep, validateStep]) {
-    assert.match(step, /REVIEW_ENSEMBLE_MODELS:\s*\$\{\{\s*vars\.REVIEW_ENSEMBLE_MODELS\s*\}\}/);
-    assert.match(step, /REVIEW_ENSEMBLE_STRONG_ON_RISK:\s*\$\{\{\s*vars\.REVIEW_ENSEMBLE_STRONG_ON_RISK\s*\}\}/);
-  }
+test('a reviewer that cannot answer is LANE_DOWN, with its own reason above', () => {
+  const r = runCanary("echo 'Usage limit reached' >&2; exit 1");
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /QUOTA_DRAINED/);
+  assert.match(r.out, /LANE_DOWN/);
 });
 
 test('THE FIXTURE PASSES THE VALIDATOR THE LANE ACTUALLY RUNS, and it can still refuse', () => {

@@ -4,9 +4,13 @@
 
 /** Which catalogue sources the viewer can load. The planner and the coverage list both read it. */
 
-import { FOOTPRINT_PREVIEW_ADAPTER_ID, GLOBAL_ELEVATION_ADAPTER_ID, THREE_D_BAG_AREA_ADAPTER_ID } from '@ifc-lite/site-context';
+import { FOOTPRINT_PREVIEW_ADAPTER_ID, GLOBAL_ELEVATION_ADAPTER_ID, THREE_D_BAG_AREA_ADAPTER_ID, WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
+import { NYC_TERRAIN } from './nyc-terrain';
+
+export const VIEWER_DATASETS: (typeof WORLDWIDE_CONTEXT_CATALOG)['datasets'] = [NYC_TERRAIN, ...WORLDWIDE_CONTEXT_CATALOG.datasets];
 
 export const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
+  'nyc-3dep': { provider: 'nyc-3dep', maxWidth: 1200 },
   'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
   'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
   'helsinki-v1': { provider: 'helsinki', maxWidth: 1000 },

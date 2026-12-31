@@ -12,9 +12,16 @@ use ifc_lite_processing::{process, ProcessingRequest};
 /// step per axis, in 3D); 1.5 leaves room for f32 output.
 const GRID: f64 = 1.0 / 65_536.0;
 
-/// A 0.2 m slab with one opening through it, written in `unit` metres.
-fn model(slab: f64, hole: &[[f64; 2]; 4], unit: f64) -> String {
-    let ring = |first: usize, p: &[[f64; 2]; 4]| -> String {
+type Quad = [[f64; 2]; 4];
+
+fn square(from: f64, to: f64) -> Quad {
+    [[from, from], [to, from], [to, to], [from, to]]
+}
+
+/// A 0.2 m slab with one opening through it, written in `unit` metres. With a
+/// `scale`, the opening is drawn that much smaller and mapped in at that scale.
+fn model(slab: &Quad, hole: &Quad, unit: f64, scale: Option<f64>) -> String {
+    let ring = |first: usize, p: &Quad, unit: f64| -> String {
         let points: String = p
             .iter()
             .enumerate()
@@ -26,6 +33,15 @@ fn model(slab: f64, hole: &[[f64; 2]; 4], unit: f64) -> String {
         )
     };
     let length = if unit == 1.0 { "$" } else { ".MILLI." };
+    let drawn = unit * scale.unwrap_or(1.0);
+    let body = match scale {
+        None => "#51=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#50));\n".to_string(),
+        Some(scale) => format!(
+            "#60=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#50));\n#61=IFCREPRESENTATIONMAP(#4,#60);\n\
+             #62=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,{scale:?},$);\n#63=IFCMAPPEDITEM(#61,#62);\n\
+             #51=IFCSHAPEREPRESENTATION(#5,'Body','MappedRepresentation',(#63));\n"
+        ),
+    };
     format!(
         "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
          #1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCDIRECTION((0.,0.,1.));\n#4=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
@@ -34,18 +50,24 @@ fn model(slab: f64, hole: &[[f64; 2]; 4], unit: f64) -> String {
          {}{}\
          #40=IFCEXTRUDEDAREASOLID(#25,#4,#2,{thick:?});\n#41=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#40));\n\
          #42=IFCPRODUCTDEFINITIONSHAPE($,$,(#41));\n#100=IFCSLAB('0000000000000000000002',$,'slab',$,$,#9,#42,$,.FLOOR.);\n\
-         #50=IFCEXTRUDEDAREASOLID(#35,#4,#2,{thick:?});\n#51=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#50));\n\
+         #50=IFCEXTRUDEDAREASOLID(#35,#4,#2,{depth:?});\n{body}\
          #52=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));\n#53=IFCOPENINGELEMENT('0000000000000000000003',$,'o',$,$,#9,#52,$,.OPENING.);\n\
          #54=IFCRELVOIDSELEMENT('0000000000000000000004',$,$,$,#100,#53);\nENDSEC;\nEND-ISO-10303-21;\n",
-        ring(20, &[[0.0, 0.0], [slab, 0.0], [slab, slab], [0.0, slab]]),
-        ring(30, hole),
+        ring(20, slab, unit),
+        ring(30, hole, drawn),
         thick = 0.2 / unit,
+        depth = 0.2 / drawn,
     )
 }
 
-/// The authored corner, on either face, furthest from any slab vertex.
-fn largest_gap(slab: f64, hole: &[[f64; 2]; 4], unit: f64) -> f64 {
-    let result = process(model(slab, hole, unit).as_bytes(), &ProcessingRequest::full_pass(), &mut ());
+/// [`corner_gap`] in a square slab with its opening drawn at full size.
+fn largest_gap(slab: f64, hole: &Quad, unit: f64) -> f64 {
+    corner_gap(&square(0.0, slab), hole, unit, None)
+}
+
+/// The authored corner of slab or opening, on either face, furthest from any slab vertex.
+fn corner_gap(slab: &Quad, hole: &Quad, unit: f64, scale: Option<f64>) -> f64 {
+    let result = process(model(slab, hole, unit, scale).as_bytes(), &ProcessingRequest::full_pass(), &mut ());
     let vertices: Vec<[f64; 3]> = result
         .meshes
         .iter()
@@ -53,7 +75,8 @@ fn largest_gap(slab: f64, hole: &[[f64; 2]; 4], unit: f64) -> f64 {
         .flat_map(|m| m.positions.chunks_exact(3).map(|p| [0, 1, 2].map(|k| f64::from(p[k]) + m.origin[k])))
         .map(|p| result.frame.to_world(p))
         .collect();
-    hole.iter()
+    slab.iter()
+        .chain(hole)
         .flat_map(|p| [[p[0], p[1], 0.0], [p[0], p[1], 0.2]])
         .map(|c| {
             vertices
@@ -99,5 +122,35 @@ fn a_real_rectangle_keeps_its_corners_at_any_turn() {
         let hole = [[-0.6, -0.4], [0.6, -0.4], [0.6, 0.4], [-0.6, 0.4]].map(|[x, y]| [2.0 + x * cos - y * sin, 2.0 + x * sin + y * cos]);
         let gap = largest_gap(4.0, &hole, 1.0);
         assert!(gap <= 1.5 * GRID, "{degrees} degrees: corner {} mm off", gap * 1e3);
+    }
+}
+
+#[test]
+fn a_scaled_mapped_opening_keeps_its_corners() {
+    // Drawn 1000 times smaller or larger than it stands in the model. The limit
+    // on a missed corner is metres in the model, not in the drawing.
+    for unit in [1.0, 0.001] {
+        for scale in [1000.0, 0.001] {
+            for slant in [1.6e-4, 5.0e-3, 9.0e-3, 2.0e-2] {
+                let hole = [[1.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0 + slant, 2.0]];
+                let gap = corner_gap(&square(0.0, 3.0), &hole, unit, Some(scale));
+                assert!(gap <= 1.5 * GRID, "unit {unit}, scale {scale}, slant {} mm: corner {} mm off", slant * 1e3, gap * 1e3);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_slanted_slab_keeps_its_corners() {
+    // A slab within 0.1 mm of a box was squared off by the rectangle cut. A wider
+    // slant was already refused there, and must still reach the outline cut.
+    for unit in [1.0, 0.001] {
+        for slant in [4.0e-5, 6.0e-5, 1.0e-3, 5.0e-3, 2.5e-2] {
+            let slab = [[1.0, 1.0], [4.0, 1.0], [4.0, 4.0], [1.0 + slant, 4.0]];
+            for hole in [square(2.0, 3.0), [[2.0, 2.0], [3.0, 2.0], [3.0, 3.0], [2.0 + slant, 3.0]]] {
+                let gap = corner_gap(&slab, &hole, unit, None);
+                assert!(gap <= 1.5 * GRID, "unit {unit}, slant {} mm: corner {} mm off", slant * 1e3, gap * 1e3);
+            }
+        }
     }
 }

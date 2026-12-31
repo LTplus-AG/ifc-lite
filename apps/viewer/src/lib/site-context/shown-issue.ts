@@ -15,7 +15,7 @@ import { getLocale } from '@/i18n';
 import { featureRefusal } from '../feature-refusals';
 import { shownRefusal, type Refusal, type Translate } from '../refusal';
 import { issueText } from './issue-messages';
-import { BUILDING_HEIGHTS_NOT_MEASURED, FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED, FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-issue-codes';
+import { BUILDING_HEIGHTS_NOT_MEASURED, FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED, FOOTPRINT_SOURCE_HEIGHTS_EMPTY, NYC_BUILDINGS_FALLBACK } from './site-context-issue-codes';
 
 export interface ViewerSiteIssue extends SiteContextIssue { refusals?: readonly Refusal[] }
 
@@ -36,6 +36,7 @@ function byCode({ code, count, message }: SiteContextIssue): Refusal | null {
   switch (code) {
     case 'context-subject-ambiguous': return featureRefusal('site.subjectAmbiguous');
     case 'elevation-provider-fallback': return featureRefusal('site.elevationFallback');
+    case NYC_BUILDINGS_FALLBACK: return featureRefusal('site.nycBuildingsFallback');
     case 'building-heights-measured': return heightsMeasured(message);
     case 'building-heights-surface-gaps': return featureRefusal('site.heightsSurfaceGaps', cause(message));
     case BUILDING_HEIGHTS_NOT_MEASURED: return featureRefusal('site.heightsNotMeasured', cause(message));

@@ -168,7 +168,7 @@ function renameSet(set: EntityRef, name: string, fallback: string): string {
 }
 ```
 
-The error names the element (`entityId`), the set (`setId`), `memberName`, `oldName`, `newName` and `kind` (`'property'` or `'quantity'`). It is exported from `@ifc-lite/mutations`; [Changing a set record's Name](mutations.md#changing-a-set-records-name) describes the rule. A context connected through a transport (`createBimContext({ transport })`) receives a plain `Error` with the same message, which begins with `Cannot rename property set`. Test the message there: the class and its fields do not cross the transport.
+The error names the element (`entityId`), the set (`setId`), `memberName`, `oldName`, `newName` and `kind` (`'property'` or `'quantity'`). It is exported from `@ifc-lite/mutations`; [Changing a set record's Name](mutations.md#changing-a-set-records-name) describes the rule. A context connected through a transport (`createBimContext({ transport })`) receives a plain `Error` with the same message, which begins with `Cannot rename property set` or `Cannot rename quantity set`. Test the message there: the class and its fields do not cross the transport.
 
 Upgrading from 14.x: a script that edits or deletes properties and then renames their set needs the `try`/`catch` above. Nothing else changes.
 

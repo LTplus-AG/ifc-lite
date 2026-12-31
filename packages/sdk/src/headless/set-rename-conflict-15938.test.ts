@@ -155,8 +155,12 @@ describe('#15938 a conflicting property set rename reaches the SDK caller', () =
 
       expect(caught(() => bim.store.setPositionalAttribute(setP, NAME_SLOT, 'R'))).toBeUndefined();
 
-      // The set took the name: the wall shows nothing under `P` any more.
-      expect(rows().filter((row) => row.startsWith('P.'))).toEqual([]);
+      // The set took the name: the wall shows nothing under `P` any more,
+      // and both source (`R.N=a`) and destination (`R.B=b`) payloads are retained.
+      const after = rows();
+      expect(after.filter((row) => row.startsWith('P.'))).toEqual([]);
+      expect(after).toContain('R.N=a');
+      expect(after).toContain('R.B=b');
     } finally { model.close(); }
   });
 });

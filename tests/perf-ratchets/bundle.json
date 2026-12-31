@@ -38,14 +38,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "summed raw size of every JS file dist/index.html loads eagerly: the module <script src> plus <link rel=modulepreload>",
-      "ceiling": 5370812,
+      "ceiling": 3757653,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:30:34.323Z"
+        "commit": "681c1d9dfee260ef6ee95ba1d4fc217bac484ded",
+        "measuredAt": "2026-12-31T10:13:28.633Z"
       }
     },
     {
@@ -53,14 +53,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of apps/viewer/dist/assets/parser.worker-*.js, the parser worker's own chunk (chunks it imports on demand are not counted)",
-      "ceiling": 1357807,
+      "ceiling": 236824,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:30:34.323Z"
+        "commit": "681c1d9dfee260ef6ee95ba1d4fc217bac484ded",
+        "measuredAt": "2026-12-31T10:13:28.633Z"
       }
     }
   ]

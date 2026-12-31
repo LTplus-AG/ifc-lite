@@ -11,8 +11,8 @@ use super::*;
 
 const Z: P = [0.0, 0.0, 1.0];
 
-/// How many of the openings, given with their depth, are left to cut.
-fn left(host: &Mesh, openings: &[(Mesh, P)], at: &Placement) -> usize {
+/// The host and its openings, given with their depth, at `at`.
+fn at_place(host: &Mesh, openings: &[(Mesh, P)], at: &Placement) -> (Mesh, VoidContext) {
     let openings: Vec<CutterKind> = openings
         .iter()
         .map(|(mesh, depth)| {
@@ -22,9 +22,13 @@ fn left(host: &Mesh, openings: &[(Mesh, P)], at: &Placement) -> usize {
             CutterKind::NonRectangular(mesh, lo.cast::<f64>() + o, hi.cast::<f64>() + o, Some(turned(*depth, at.degrees).into()))
         })
         .collect();
+    (placed(host, at.degrees, at.host_origin, [0.0; 3]), ctx_of(openings))
+}
+
+/// How many of the openings, given with their depth, are left to cut.
+fn left(host: &Mesh, openings: &[(Mesh, P)], at: &Placement) -> usize {
     let count = openings.len();
-    let host = placed(host, at.degrees, at.host_origin, [0.0; 3]);
-    let ctx = ctx_of(openings);
+    let (host, ctx) = at_place(host, openings, at);
     let left = idle(&host, &ctx).map_or(count, |idle| idle.iter().filter(|&&idle| !idle).count());
     assert_eq!(all_idle(&host, &ctx), left == 0, "{}", at.name);
     left
@@ -241,4 +245,99 @@ fn a_host_with_a_face_missing_keeps_its_openings_14136() {
     host.indices = host.indices.chunks_exact(3).filter(|t| !top(t) && !bottom(t)).flatten().copied().collect();
     let opening = (block([-0.5, -0.5, -0.4], [0.5, 0.5, 0.0]), Z);
     assert_eq!(left(&host, &[opening], &PLACEMENTS[0]), 1);
+}
+
+/// The core of a layered wall, 5 m long and 0.3 m thick, with its window.
+fn core_with_window() -> Mesh {
+    cells([&[-2.0, -0.5, 0.5, 3.0], &[0.0, 0.3], &[0.0, 0.9, 2.1, 3.0]], |[x, _, z]| x != 1 || z != 1)
+}
+
+const Y: P = [0.0, 1.0, 0.0];
+
+#[track_caller]
+fn expect_all(what: &str, openings: &[(P, P)], expected: bool) {
+    let openings: Vec<(Mesh, P)> = openings.iter().map(|&(lo, hi)| (block(lo, hi), Y)).collect();
+    for at in &PLACEMENTS {
+        let (host, ctx) = at_place(&core_with_window(), &openings, at);
+        assert_eq!(all_idle(&host, &ctx), expected, "{what}, {}", at.name);
+        // The order the file lists them in says nothing.
+        let (host, ctx) = at_place(&core_with_window(), &openings.iter().rev().cloned().collect::<Vec<_>>(), at);
+        assert_eq!(all_idle(&host, &ctx), expected, "{what}, reversed, {}", at.name);
+    }
+}
+
+/// As the hole, over the whole thickness.
+const WINDOW: (P, P) = ([-0.5, 0.0, 0.9], [0.5, 0.3, 2.1]);
+
+/// Each layer of a wall comes with all openings of the wall. One that does not
+/// touch this layer has nothing to remove from it (#15940).
+#[test]
+fn a_layer_with_its_hole_is_idle_beside_openings_that_miss_it_15940() {
+    let past_the_end = ([3.5, 0.0, 0.9], [4.0, 0.3, 2.1]);
+    // Seen along its depth, the solid part of the layer stands behind this one.
+    let groove_in_the_plaster = ([-2.0, -0.137, 2.5], [3.0, -0.126, 2.52]);
+    expect_all("both miss", &[WINDOW, groove_in_the_plaster, past_the_end], true);
+    expect_all("without a hole of its own", &[groove_in_the_plaster, past_the_end], false);
+    expect_all("no opening", &[], false);
+}
+
+/// Along the depth the gap has to be real: an opening flush with the layer, or
+/// as good as flush, can be extended into it.
+#[test]
+fn an_opening_in_front_of_material_is_left_out_only_across_a_gap_15940() {
+    for (what, end, idle) in [
+        ("1 mm short of the layer", -1.0e-3, true),
+        ("less than the flush band short of it", -3.0e-5, false),
+        ("flush with it", 0.0, false),
+        ("1 mm into it", 1.0e-3, false),
+    ] {
+        expect_all(what, &[WINDOW, ([1.0, -0.1, 0.9], [1.5, end, 2.1])], idle);
+    }
+    // The limit itself, 61 um this close to the stored origin.
+    for (share, idle) in [(0.9, false), (1.1, true)] {
+        let end = -share * flush_band_at(0.0);
+        expect_all("around the limit", &[WINDOW, ([1.0, -0.1, 0.9], [1.5, end, 2.1])], idle);
+    }
+}
+
+/// Far from the stored origin the same gap can be rounding.
+#[test]
+fn a_gap_counts_only_above_the_rounding_of_the_stored_coordinates_15940() {
+    let at = &PLACEMENTS[0];
+    let idle_at = |x: f64, gap: f64| {
+        let by = |mesh: Mesh| super::super::sealed::contact_tests::moved(&mesh, [x, 0.0, 0.0]);
+        let groove = block([1.0, -0.1, 0.9], [1.5, -gap, 2.1]);
+        let openings = [(by(block(WINDOW.0, WINDOW.1)), Y), (by(groove), Y)];
+        let (host, ctx) = at_place(&by(core_with_window()), &openings, at);
+        all_idle(&host, &ctx)
+    };
+    assert!(idle_at(0.0, 7.0e-5));
+    assert!(!idle_at(200.0, 7.0e-5));
+    assert!(idle_at(200.0, 1.0e-3));
+}
+
+#[test]
+fn an_opening_that_grazes_a_layer_is_idle_only_without_an_overlap_15940() {
+    expect_all("flush with the face, over the hole", &[WINDOW, ([-0.5, -0.1, 0.9], [0.5, 0.0, 2.1])], true);
+    expect_all("flush with the face, over the rim", &[WINDOW, ([0.3, -0.1, 1.0], [0.51, 0.0, 2.0])], false);
+    expect_all("beside the end face", &[WINDOW, ([3.0, 0.0, 0.9], [3.5, 0.3, 2.1])], true);
+    expect_all("1 mm into the end face", &[WINDOW, ([2.999, 0.0, 0.9], [3.5, 0.3, 2.1])], false);
+}
+
+/// One hole is there and the other is not: the missing one is cut.
+#[test]
+fn a_layer_that_misses_one_of_its_holes_is_cut_15940() {
+    use crate::program::openings::execute::Execution;
+    let door = ([1.0, 0.0, 0.0], [1.5, 0.3, 2.0]);
+    let groove_in_the_plaster = ([-2.0, -0.137, 2.5], [3.0, -0.126, 2.52]);
+    expect_all("the door is missing", &[WINDOW, door, groove_in_the_plaster], false);
+    let openings = [WINDOW, door, groove_in_the_plaster].map(|(lo, hi)| (block(lo, hi), Y));
+    for at in &PLACEMENTS {
+        let (host, ctx) = at_place(&core_with_window(), &openings, at);
+        let before = crate::mesh_check::signed_volume(&host).abs();
+        let cut = Execution::new(Default::default()).cut_original_host(host, &ctx, 1);
+        let removed = before - crate::mesh_check::signed_volume(&cut).abs();
+        assert!((removed - 0.5 * 0.3 * 2.0).abs() < 1.0e-3, "{removed} m3 removed, {}", at.name);
+        assert!(closed_enough_to_emit(&cut), "{}", at.name);
+    }
 }

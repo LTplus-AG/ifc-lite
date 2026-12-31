@@ -227,7 +227,8 @@ pub(in crate::router::voids) fn host_face_inside_opening(
     })
 }
 
-fn triangle_intersects_inset_box(
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::router::voids) fn triangle_intersects_inset_box(
     points: [Point3<f64>; 3],
     lower: Point3<f64>,
     upper: Point3<f64>,

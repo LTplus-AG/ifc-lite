@@ -20,7 +20,7 @@ use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
 use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh, TessellationQuality};
-use std::f64::consts::FRAC_PI_4;
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4, PI};
 
 /// The host box `#6`, the shared directions and the identity placement `#4`.
 const HOST: &str = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
@@ -649,4 +649,171 @@ fn issue_14115_close_degree_one_knots_keep_both_profile_corners() {
         mesh_item_at(&data, 41, TessellationQuality::Medium)
             .assert_volume(3.0, 0.01, &format!("scale {scale:e}"));
     }
+}
+
+fn short_span_lower_side(
+    degree: usize,
+    ys: &[f64],
+    mults: &str,
+    knots: &str,
+    top: f64,
+) -> Meshed {
+    let pts = ys
+        .iter()
+        .enumerate()
+        .map(|(i, &y)| {
+            let id = 100 + i;
+            let x = i as f64 / degree as f64;
+            format!("#{id}=IFCCARTESIANPOINT(({x:.17},{y:.17}));")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let refs = (0..ys.len())
+        .map(|i| format!("#{}", 100 + i))
+        .collect::<Vec<_>>()
+        .join(",");
+    let data = format!(
+        "{HOST}{pts}\n\
+#30=IFCCARTESIANPOINTLIST2D(((3.,0.),(3.,{top:.1}),(0.,{top:.1}),(0.,0.)));\n\
+#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n\
+#50=IFCBSPLINECURVEWITHKNOTS({degree},({refs}),.UNSPECIFIED.,.F.,.F.,({mults}),({knots}),.UNSPECIFIED.);\n\
+#51=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#31);\n\
+#52=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#50);\n\
+#53=IFCCOMPOSITECURVE((#51,#52),.F.);\n\
+#54=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#53);\n\
+#55=IFCEXTRUDEDAREASOLID(#54,#4,#2,1.);\n"
+    );
+    mesh_item(&data, 55)
+}
+
+fn closed_quadratic_lowest(coords: &[(f64, f64)], mults: &str, knots: &str) -> Meshed {
+    let pts = coords
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, y))| format!("#{}=IFCCARTESIANPOINT(({x:.17},{y:.17}));", 100 + i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let refs = (0..coords.len())
+        .map(|i| format!("#{}", 100 + i))
+        .collect::<Vec<_>>()
+        .join(",");
+    let data = format!(
+        "{HOST}{pts}\n\
+#50=IFCBSPLINECURVEWITHKNOTS(2,({refs}),.UNSPECIFIED.,.T.,.F.,({mults}),({knots}),.UNSPECIFIED.);\n\
+#54=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#50);\n\
+#55=IFCEXTRUDEDAREASOLID(#54,#4,#2,1.);\n"
+    );
+    mesh_item_at(&data, 55, TessellationQuality::Lowest)
+}
+
+/// A non-degraded quartic profile with a 1/512-wide interior Bézier span
+/// (`y = 16u(1-u)(1-2u)^2`, zero at both ends and midpoint, signed area 8/15)
+/// must follow its Bézier chord bound instead of vanishing at fixed probes.
+#[test]
+fn issue_14115_short_span_quartic_profile_keeps_its_area() {
+    let ys = [0.0, 0.0, 0.0, 0.0, 0.0, 4.0, -16.0 / 3.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let k1 = 105.0 / 256.0;
+    let k2 = 211.0 / 512.0;
+    let knots = format!("0.,{k1:.17},{k2:.17},1.");
+    short_span_lower_side(4, &ys, "5,4,4,5", &knots, 2.0)
+        .assert_volume(6.0 - 8.0 / 15.0, 0.01, "quartic short-span bump");
+}
+
+/// A non-degraded cubic profile with an 11/512-wide interior Bézier span
+/// (`y = 3u(1-u)(7-11u)`, zero at the 280/512 refinement probe `u = 7/11`,
+/// signed area 3/4) must follow its Bézier chord bound too.
+#[test]
+fn issue_14115_short_span_cubic_profile_keeps_its_area() {
+    let ys = [0.0, 0.0, 0.0, 0.0, 7.0, -4.0, 0.0, 0.0, 0.0, 0.0];
+    let k1 = 273.0 / 512.0;
+    let k2 = 284.0 / 512.0;
+    let knots = format!("0.,{k1:.17},{k2:.17},1.");
+    short_span_lower_side(3, &ys, "4,3,3,4", &knots, 4.0)
+        .assert_volume(12.0 - 0.75, 0.01, "cubic short-span wave");
+}
+
+/// Small closed rational circles (`r = 6 mm` and `r = 3 mm`, below `Lowest`'s
+/// 8 mm chord tolerance) must not collapse to a zero-area 2-point ring or refuse.
+#[test]
+fn issue_14115_small_closed_bspline_circle_keeps_its_area_at_lowest() {
+    let w = FRAC_1_SQRT_2;
+    for r in [0.006_f64, 0.003_f64] {
+        let coords = [
+            (r, 0.0), (r, r), (0.0, r), (-r, r), (-r, 0.0),
+            (-r, -r), (0.0, -r), (r, -r), (r, 0.0),
+        ];
+        let pts = coords
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y))| format!("#{}=IFCCARTESIANPOINT(({x:.17},{y:.17}));", 100 + i))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let data = format!(
+            "{HOST}{pts}\n\
+#50=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#100,#101,#102,#103,#104,#105,#106,#107,#108),.CIRCULAR_ARC.,.T.,.F.,\
+(3,2,2,2,3),(0.,0.25,0.5,0.75,1.),.UNSPECIFIED.,(1.,{w:.17},1.,{w:.17},1.,{w:.17},1.,{w:.17},1.));\n\
+#54=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#50);\n\
+#55=IFCEXTRUDEDAREASOLID(#54,#4,#2,1.);\n"
+        );
+        let expected = PI * r * r;
+        mesh_item_at(&data, 55, TessellationQuality::Lowest).assert_volume(
+            expected,
+            0.15 * expected,
+            &format!("closed circle r={r} at Lowest"),
+        );
+    }
+}
+
+/// A shallow 4 mm parabolic arch over a 60 mm chord (exact area 80 mm²) must
+/// keep its area at `Lowest` both directly and after knot insertion at
+/// `u = 0.2, 0.6, 0.8`.
+#[test]
+fn issue_14115_shallow_closed_parabolic_arch_keeps_its_area_at_lowest() {
+    let expected = 0.060 * 0.004 / 3.0;
+    let orig = [
+        (0.0, 0.0), (0.015, 0.0), (0.030, 0.0), (0.045, 0.0),
+        (0.060, 0.0), (0.030, 0.004), (0.0, 0.0),
+    ];
+    closed_quadratic_lowest(&orig, "3,2,2,3", "0.,0.125,0.25,1.").assert_volume(
+        expected,
+        0.15 * expected,
+        "shallow closed parabolic arch at Lowest",
+    );
+    let split = [
+        (0.0, 0.0), (0.015, 0.0), (0.030, 0.0), (0.045, 0.0), (0.060, 0.0),
+        (0.054, 0.0008), (0.048, 0.00128), (0.036, 0.00224), (0.024, 0.00192),
+        (0.018, 0.00176), (0.012, 0.00128), (0.006, 0.0008), (0.0, 0.0),
+    ];
+    closed_quadratic_lowest(&split, "3,2,2,2,2,2,3", "0.,0.125,0.25,0.4,0.7,0.85,1.").assert_volume(
+        expected,
+        0.15 * expected,
+        "knot-inserted parabolic arch at Lowest",
+    );
+}
+
+/// Simple CCW closed quadratic loops whose coarse chords self-cross must
+/// resolve their true area at `Lowest`: both zero-net-area cancelling loops
+/// (`160 mm²`, at `1 mm` and `0.7 µm` corner offsets) and a branched loop with
+/// nonzero coarse net area (`194.5 mm²`, coarse ring `34.5 mm²` with crossings).
+#[test]
+fn issue_14115_cancelling_chord_closed_loop_keeps_its_area_at_lowest() {
+    let expected = 1.6e-4;
+    for (label, dy) in [("1mm offset", 0.001_f64), ("near-floor offset", 7e-7_f64)] {
+        let coords = [
+            (0.0, 0.0), (-0.015, 0.5 * dy), (-0.030, dy), (0.0, -0.004),
+            (0.030, 0.0), (0.045, 0.5 * dy), (0.060, dy), (0.030, 0.004), (0.0, 0.0),
+        ];
+        closed_quadratic_lowest(&coords, "3,2,2,2,3", "0.,0.25,0.5,0.75,1.").assert_volume(
+            expected,
+            0.15 * expected,
+            label,
+        );
+    }
+    let branched = [
+        (0.0, 0.0), (-0.0005, 0.035), (-0.001, 0.070), (-0.001, 0.035), (-0.001, 0.0),
+        (-0.0155, 0.0005), (-0.030, 0.001), (0.0, -0.004), (0.030, 0.0),
+        (0.045, 0.0005), (0.060, 0.001), (0.030, 0.004), (0.0, 0.0),
+    ];
+    closed_quadratic_lowest(&branched, "3,2,2,2,2,2,3", "0.,0.125,0.25,0.375,0.5,0.75,1.")
+        .assert_volume(1.945e-4, 0.15 * 1.945e-4, "branched crossing loop at Lowest");
 }

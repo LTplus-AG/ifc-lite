@@ -14,6 +14,8 @@ use crate::{Mesh, Point3, Vector3};
 use nalgebra::Matrix3;
 
 mod split_edge_multiplicity;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use split_edge_multiplicity::compact_sort_by;
 
 const WELD_TOL: f64 = 1.0e-5;
 

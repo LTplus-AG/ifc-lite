@@ -51,7 +51,7 @@ fn with_knot_breaks_impl(
     corner: &dyn Fn(usize, usize) -> bool,
     bends: &dyn Fn(f64, f64, f64) -> bool,
 ) -> (Vec<f64>, bool) {
-    let (lo, hi) = (grid[0], grid[grid.len() - 1]);
+    let (Some(&lo), Some(&hi)) = (grid.first(), grid.last()) else { return (grid.to_vec(), true) };
     // An overflowing knot range (a NaN or infinite grid end) has no order
     // to break the grid in.
     if !(lo.is_finite() && hi.is_finite() && lo < hi) {
@@ -96,7 +96,7 @@ fn with_knot_breaks_impl(
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn push_if_bends(t: f64, prefix_len: usize, merged: &mut Vec<f64>, bends: &dyn Fn(f64, f64, f64) -> bool) {
-    if chord(t, &merged[..prefix_len]).is_some_and(|(a, b)| bends(t, a, b)) {
+    if merged.get(..prefix_len).and_then(|s| chord(t, s)).is_some_and(|(a, b)| bends(t, a, b)) {
         merged.push(t);
     }
 }
@@ -114,7 +114,7 @@ fn settle(
     bends: &dyn Fn(f64, f64, f64) -> bool,
 ) -> Option<Vec<f64>> {
     let mut merged = take_grid_slots(grid, breaks, cap)?;
-    let (lo, hi) = (grid[0], grid[grid.len() - 1]);
+    let (lo, hi) = (*grid.first()?, *grid.last()?);
     let original_len = merged.len();
     // Test every displaced grid point against its replacement chord before
     // restoring robbed spans: a displaced interior sample can catch a bend
@@ -123,9 +123,9 @@ fn settle(
     for &t in grid {
         push_if_bends(t, original_len, &mut merged, bends);
     }
-    for pair in distinct.windows(2) {
-        let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
-        if holds(grid, a, b) && !holds(&merged[..original_len], a, b) {
+    for (&(k0, _), &(k1, _)) in distinct.iter().zip(distinct.get(1..).unwrap_or(&[])) {
+        let (a, b) = (k0.max(lo), k1.min(hi));
+        if holds(grid, a, b) && !holds(merged.get(..original_len).unwrap_or(&[]), a, b) {
             // Test against the same sorted prefix throughout this pass.
             push_if_bends(a, original_len, &mut merged, bends);
             push_if_bends(b, original_len, &mut merged, bends);
@@ -134,7 +134,7 @@ fn settle(
     }
 
     order(&mut merged);
-    (merged.len() - 1 <= cap).then_some(merged)
+    (merged.len().saturating_sub(1) <= cap).then_some(merged)
 }
 
 // Share the crate's NaN-last, -0.0 == +0.0 float ordering.
@@ -149,7 +149,8 @@ fn order(points: &mut Vec<f64>) {
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn chord(t: f64, samples: &[f64]) -> Option<(f64, f64)> {
     let i = lower_bound(samples, t);
-    (0 < i && i < samples.len() && samples[i] != t).then(|| (samples[i - 1], samples[i]))
+    let (prev, cur) = (*i.checked_sub(1).and_then(|j| samples.get(j))?, *samples.get(i)?);
+    (cur != t).then_some((prev, cur))
 }
 
 /// Whether increasing `samples` hold a parameter strictly between `a` and `b`.
@@ -169,17 +170,21 @@ fn take_grid_slots(grid: &[f64], mut breaks: Vec<f64>, cap: usize) -> Option<Vec
         return None;
     }
     // A grid of only its two ends (one seed at `Lowest`) has no slot.
-    let (mut merged, last) = (grid.to_vec(), grid.len() - 2);
+    let (mut merged, last) = (grid.to_vec(), grid.len().saturating_sub(2));
     // `near` never decreases over the sorted breaks, so only the slot the
     // previous break took can be taken already (0 is never a slot).
     let mut taken = 0;
     for knot in breaks {
         // An end is no slot: a break nearer to one than to its neighbour joins.
         let after = lower_bound(grid, knot);
-        let (left, right) = (knot - grid[after - 1], grid[after] - knot);
+        let (Some(&prev), Some(&cur)) = (after.checked_sub(1).and_then(|j| grid.get(j)), grid.get(after)) else {
+            merged.push(knot);
+            continue;
+        };
+        let (left, right) = (knot - prev, cur - knot);
         let near = if right < left || (right == left && after <= last) { after } else { after - 1 };
         if (1..=last).contains(&near) && near != taken {
-            merged[near] = knot;
+            if let Some(slot) = merged.get_mut(near) { *slot = knot; }
             taken = near;
         } else {
             merged.push(knot);
@@ -189,6 +194,16 @@ fn take_grid_slots(grid: &[f64], mut breaks: Vec<f64>, cap: usize) -> Option<Vec
     Some(merged)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn cached_point(slot: &Cell<Option<(f64, Point3<f64>)>>, s: f64, at: &dyn Fn(f64) -> Point3<f64>) -> Point3<f64> {
+    if let Some((key, p)) = slot.get() {
+        if key == s { return p; }
+    }
+    let p = at(s);
+    slot.set(Some((s, p)));
+    p
+}
+
 /// Consecutive probes share chord endpoints. Cache just the last point in
 /// each role so memory stays constant even on a curve with thousands of knots.
 pub(super) fn bend_test(
@@ -196,28 +211,22 @@ pub(super) fn bend_test(
     off_chord: impl Fn(&Point3<f64>, &Point3<f64>, &Point3<f64>) -> bool,
 ) -> impl Fn(f64, f64, f64) -> bool {
     let cache = [const { Cell::new(None) }; 3];
-    move |t, a, b| {
-        let point = |i: usize, s: f64| {
-            if let Some((key, p)) = cache[i].get() {
-                if key == s {
-                    return p;
-                }
-            }
-            let p = at(s);
-            cache[i].set(Some((s, p)));
-            p
-        };
-        off_chord(&point(0, t), &point(1, a), &point(2, b))
-    }
+    move |t, a, b| off_chord(&cached_point(&cache[0], t, &at), &cached_point(&cache[1], a, &at), &cached_point(&cache[2], b, &at))
 }
 
 /// Distance from `p` to the segment `a`-`b`.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
-    let ab = b - a;
-    let len_sq = ab.norm_squared();
-    let s = if len_sq > 0.0 { ((p - a).dot(&ab) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
-    (p - (a + ab * s)).norm()
+    let (abx, aby, abz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+    let len_sq = abx * abx + aby * aby + abz * abz;
+    let s = if len_sq > 0.0 {
+        let t = ((p.x - a.x) * abx + (p.y - a.y) * aby + (p.z - a.z) * abz) / len_sq;
+        if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+    } else {
+        0.0
+    };
+    let (dx, dy, dz) = (p.x - (a.x + abx * s), p.y - (a.y + aby * s), p.z - (a.z + abz * s));
+    (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
 /// Distinct knot values with their multiplicities. Only exact equality
@@ -253,14 +262,13 @@ pub(super) fn turns_at(points: &[Point3<f64>], i: usize) -> bool {
     !(along > 0.0 && leg.cross(&next).norm() <= NOISE * along)
 }
 
-#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn skipped_span(k0: f64, k1: f64, lo: f64, hi: f64, long: f64, samples: &[f64]) -> Option<(f64, f64, f64, f64)> {
     let (a, b) = (k0.max(lo), k1.min(hi));
     if b <= a || k1 - k0 >= long {
         return None;
     }
     let i = upper_bound(samples, a);
-    let (before, after) = (samples[i - 1], samples[i]);
+    let (before, after) = (*i.checked_sub(1).and_then(|j| samples.get(j))?, *samples.get(i)?);
     (after >= b && (before, after) != (a, b)).then_some((a, b, before, after))
 }
 
@@ -281,15 +289,15 @@ fn skipped_span_ends(
     cap: usize,
     bends: &dyn Fn(f64, f64, f64) -> bool,
 ) -> (Vec<f64>, bool) {
-    let (lo, hi) = (samples[0], samples[samples.len() - 1]);
-    let long = (hi - lo) / (samples.len() - 1) as f64 / 4.0;
+    let (Some(&lo), Some(&hi)) = (samples.first(), samples.last()) else { return (Vec::new(), false) };
+    let long = (hi - lo) / samples.len().saturating_sub(1) as f64 / 4.0;
     // Check the budget before evaluating the curve without duplicating the loop.
     let mut ends = Vec::new();
     let mut probe = false;
     loop {
         let mut seen = 0usize;
-        for pair in distinct.windows(2) {
-            let Some((a, b, before, after)) = skipped_span(pair[0].0, pair[1].0, lo, hi, long, samples) else { continue };
+        for (&(k0, _), &(k1, _)) in distinct.iter().zip(distinct.get(1..).unwrap_or(&[])) {
+            let Some((a, b, before, after)) = skipped_span(k0, k1, lo, hi, long, samples) else { continue };
             if !probe {
                 seen += 1;
                 if seen > cap { return (Vec::new(), true); }
@@ -322,12 +330,12 @@ fn skipped_span_ends(
 /// cap is always reachable.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn span_depths(breaks: &[f64], cap: usize, seeds: usize, knotted: bool) -> Vec<u32> {
-    let spans = breaks.len() - 1;
+    let spans = breaks.len().saturating_sub(1);
     if !knotted {
         return vec![(cap / seeds).max(1).ilog2(); spans];
     }
-    let range = breaks[spans] - breaks[0];
-    let length = |i: usize| breaks[i + 1] - breaks[i];
+    let range = breaks.last().copied().unwrap_or(0.0) - breaks.first().copied().unwrap_or(0.0);
+    let length = |i: usize| breaks.get(i + 1).copied().unwrap_or(0.0) - breaks.get(i).copied().unwrap_or(0.0);
     let most = cap.max(1).ilog2();
     let mut depths = Vec::with_capacity(spans);
     let mut total = 0usize;
@@ -338,19 +346,15 @@ pub(super) fn span_depths(breaks: &[f64], cap: usize, seeds: usize, knotted: boo
         total += 1 << depth;
     }
     while total > cap {
-        let mut deepest = 0;
-        for i in 1..spans {
-            if depths[i] > depths[deepest]
-                || (depths[i] == depths[deepest] && length(i) <= length(deepest))
-            {
-                deepest = i;
+        let (mut deepest, mut best_depth, mut best_len) = (0, depths.first().copied().unwrap_or(0), length(0));
+        for (i, &d) in depths.iter().enumerate().skip(1) {
+            if d > best_depth || (d == best_depth && length(i) <= best_len) {
+                (deepest, best_depth, best_len) = (i, d, length(i));
             }
         }
-        if depths[deepest] == 0 {
-            break;
-        }
-        depths[deepest] -= 1;
-        total -= 1 << depths[deepest];
+        if best_depth == 0 { break; }
+        if let Some(slot) = depths.get_mut(deepest) { *slot = best_depth - 1; }
+        total -= 1 << (best_depth - 1);
     }
     depths
 }

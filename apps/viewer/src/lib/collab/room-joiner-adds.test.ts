@@ -1502,7 +1502,25 @@ describe('the records of the file in a room (#14903)', () => {
       if (order !== 'delete concurrently') {
         send();
         if (order === 'place first') { await room.file(); move(); receive(); }
+        const fillMesh = () => {
+          const id = entityForPath(room.store(), path);
+          return id === null ? undefined
+            : state().models.get(room.modelId)?.geometryResult?.meshes.find((mesh) => mesh.expressId === displayed(id));
+        };
+        const localFillMesh = order === 'move first' ? fillMesh() : undefined;
         await room.rebuilt();
+        if (order === 'move first') {
+          assert.ok(localFillMesh, 'the local fill mesh is drawn before the rebuild');
+          // room.rebuilt() resolves when the store swaps, before async blob hydration and synchronous placement replay.
+          const isHydrated = () => {
+            const current = fillMesh();
+            return Boolean(current && current !== localFillMesh);
+          };
+          for (const end = Date.now() + 5_000; Date.now() < end && !isHydrated();) {
+            await new Promise((next) => setTimeout(next, 15));
+          }
+          assert.ok(isHydrated(), 'the rebuilt fill mesh hydrated before checking queued moves');
+        }
         await compare();
         remove();
       }

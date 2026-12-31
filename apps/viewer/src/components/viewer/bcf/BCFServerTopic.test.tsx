@@ -6,9 +6,11 @@
 // The fetch boundary simulates replacement PUT, vendor fields and lost receipts.
 import '@/test/setup-dom.js';
 import '@/test/content-backup-fixture.js';
+import { installLayout } from '@/test/dom-layout.js';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
+import { readBCF, writeBCF } from '@ifc-lite/bcf';
 import { cleanup, click, render, type, waitFor } from '@/test/render.js';
 import { decodeBcfProject, encodeBcfProject } from '@/lib/bcf-project/project-codec';
 import { decodePublication } from '@/lib/bcf-publication/outbox-codec';
@@ -21,6 +23,8 @@ import { useViewerStore } from '@/store';
 import { BCFPanel } from '../BCFPanel.js';
 import { BCFDraftsDialog } from './BCFDraftsDialog.js';
 import { BCFServerDialog } from './BCFServerDialog.js';
+
+installLayout();
 
 const realFetch = globalThis.fetch;
 const realLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
@@ -59,7 +63,8 @@ async function load(remote: Record<string, unknown> = {}, beforeCreate?: Promise
   topics.set('a', { guid: 'a', title: 'Wall', description: 'Review', topic_status: 'Active', topic_type: 'Query',
     priority: 'LegacyPriority', assigned_to: 'former@example.org', labels: ['legacy-tag'],
     custom_fields: [{ id: 8, value: 'Fire' }], reference_links: ['https://example.org/spec'], ...remote });
-  const peer = { tabs, topics, createAllowed: true, editAllowed: true, closeAllowed: true, loseResponse: false, dropBeforeCommit: false, refuse: false, repeatPages: false, writes: [] as string[] };
+  const peer = { tabs, topics, createAllowed: true, editAllowed: true, closeAllowed: true, loseResponse: false, dropBeforeCommit: false, refuse: false, repeatPages: false, writes: [] as string[],
+    bodies: [] as Record<string, unknown>[], nextNumber: {} as Record<string, unknown> };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { 'Content-Type': 'application/json' },
   });
@@ -92,6 +97,7 @@ async function load(remote: Record<string, unknown> = {}, beforeCreate?: Promise
         throw new TypeError('connection dropped before commit');
       }
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      peer.bodies.push(body);
       const id = guid ?? 'server-' + topics.size;
       const bodyLabels = Array.isArray(body.labels) ? body.labels.map(String) : [];
       const stored = {
@@ -101,6 +107,7 @@ async function load(remote: Record<string, unknown> = {}, beforeCreate?: Promise
         ...(!guid ? {
           assigned_to: body.assigned_to ?? 'triage@example.org',
           labels: bodyLabels.includes('server-default') ? bodyLabels : [...bodyLabels, 'server-default'],
+          ...peer.nextNumber,
         } : {}),
       };
       topics.set(id, stored);
@@ -619,4 +626,112 @@ test('#15513 the form keeps an untouched title and assignee, and still trims and
   const cleared = state().bcfProject?.topics.get('a');
   assert.equal(cleared?.description, undefined);
   assert.equal(cleared?.labels, undefined);
+});
+
+const shownNumber = () => document.body.querySelector('[data-topic-number]')?.textContent ?? null;
+
+for (const index of [0, 42]) {
+  test(`#15994 issue ${index} keeps its number through the pull, the autosave and an update`, async () => {
+    const peer = await load({ index });
+    const project = state().bcfProject;
+    assert.ok(project);
+    assert.equal(project.topics.get('a')?.index, index);
+    const encoded = encodeBcfProject(project);
+    assert.ok(encoded.ok);
+    assert.equal(decodeBcfProject(encoded.data)?.topics.get('a')?.index, index);
+    // The number belongs to the server: a different local one must never reach it.
+    act(() => state().updateTopic('a', { title: 'Wall reviewed', index: 7 }));
+    press(update);
+    await waitFor(() => text().includes('Server receipt a'), 'update confirmed');
+    // BIMcollab replaces the issue on PUT, so its own number goes back unchanged.
+    assert.equal(peer.bodies[0]?.index, index);
+    const entry = await pendingWrite();
+    assert.equal(entry?.receipt?.index, index);
+    assert.equal(Object.hasOwn(entry?.payload ?? {}, 'index'), false);
+    assert.ok(text().includes(`#${index} `), 'the publication names the issue');
+  });
+}
+
+test('#15994 a created topic takes the server number at once: header, list, search and archive', async () => {
+  const peer = await load();
+  addTopic();
+  act(() => state().updateTopic('local', { index: 7 }));
+  const modified = state().bcfProject?.topics.get('local')?.modifiedDate;
+  peer.nextNumber = { index: 43 };
+  press(create);
+  await waitFor(() => text().includes('Server receipt server-1') && shownNumber() === '#43', 'the header shows the server number');
+  assert.equal(Object.hasOwn(peer.bodies[0] ?? {}, 'index'), false);
+  assert.ok(text().includes('#43 Door'), 'the publication names the issue');
+  const created = state().bcfProject?.topics.get('local');
+  assert.ok(created);
+  assert.equal(created.modifiedDate, modified, 'adopting a number is no edit');
+  const archive = await readBCF(await (await writeBCF({ version: '2.1', topics: new Map([['local', created]]) })).arrayBuffer());
+  assert.equal(archive.topics.get('local')?.index, 43);
+
+  act(() => state().setActiveTopic(null));
+  const search = document.body.querySelector<HTMLInputElement>('input[type="search"]');
+  assert.ok(search);
+  for (const query of ['#43', '43']) {
+    type(search, query);
+    assert.deepEqual([...document.body.querySelectorAll('[data-topic-number]')].map(item => item.textContent), ['#43'], query);
+  }
+});
+
+test('#15994 a project restored after its receipts takes the number without the panel open', async () => {
+  const peer = await load();
+  addTopic();
+  const unnumbered = state().bcfProject;
+  assert.ok(unnumbered);
+  peer.nextNumber = { index: 43 };
+  press(create);
+  await waitFor(() => shownNumber() === '#43', 'the header shows the server number');
+  cleanup();
+  act(() => state().setBcfProject(unnumbered));
+  assert.equal(state().bcfProject?.topics.get('local')?.index, 43);
+});
+
+test('#15994 a created topic takes the id of a server that sends no index', async () => {
+  const peer = await load();
+  addTopic();
+  peer.nextNumber = { server_assigned_id: 'ISSUE-00043' };
+  press(create);
+  await waitFor(() => shownNumber() === 'ISSUE-00043', 'the header shows the server id');
+  assert.equal(state().bcfProject?.topics.get('local')?.index, undefined);
+});
+
+test('#15994 a lost create takes its number from the match the user chooses, zero included', async () => {
+  const peer = await createBesideNamesake(2);
+  peer.topics.set('older', { ...peer.topics.get('older'), index: 0 });
+  peer.topics.set('older-1', { ...peer.topics.get('older-1'), index: 42 });
+  press('Check server');
+  await waitFor(() => text().includes('#0 · Door') && text().includes('#42 · Door'), 'matches with one title are numbered');
+  assert.equal(shownNumber(), null, 'a possible match is not a receipt');
+  await waitFor(() => find('This is ours')?.disabled === false, 'a match can be chosen');
+  press('This is ours');
+  await waitFor(() => shownNumber() === '#0', 'the header shows the chosen number');
+  assert.equal(state().bcfProject?.topics.get('local')?.index, 0);
+});
+
+test('#15994 numbered matches that were all ruled out compare equal after storage and leave the topic unnumbered', async () => {
+  const peer = await createBesideNamesake();
+  peer.topics.set('older', { ...peer.topics.get('older'), index: 42 });
+  press('Check server');
+  await waitFor(() => text().includes('#42 · Door') && find('None of these is ours')?.disabled === false, 'numbered match');
+  press('None of these is ours');
+  await waitFor(() => find(create)?.disabled === false, 'pending write closed');
+  assert.equal(shownNumber(), null);
+  assert.deepEqual(peer.writes, ['POST ']);
+});
+
+test('#15994 an outbox entry with unusable stored numbers is kept without them', async () => {
+  await load({ index: 42 });
+  act(() => state().updateTopic('a', { title: 'Wall reviewed' }));
+  press(update);
+  await waitFor(() => text().includes('Server receipt a'), 'update confirmed');
+  const [record] = await readPublications();
+  const decoded = decodePublication({ ...record, entries: [{ ...record.entries[0], index: 2147483648, serverAssignedId: 42 }] });
+  assert.equal(decoded?.entries.length, 1);
+  assert.equal(decoded?.entries[0].index, undefined);
+  assert.equal(decoded?.entries[0].serverAssignedId, undefined);
+  assert.equal(decoded?.entries[0].receipt?.index, 42);
 });

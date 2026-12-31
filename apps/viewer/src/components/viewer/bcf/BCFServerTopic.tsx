@@ -21,6 +21,13 @@ function matches(source: PanelSource, config: BcfServerConfig | null): boolean {
     && config.clientId === source.clientId;
 }
 
+/** Same topic with the same edits. A number adopted from the server replaces the topic object but is no edit (#15994). */
+function sameContent(left: BCFTopic, right: BCFTopic): boolean {
+  const { index: _leftIndex, serverAssignedId: _leftId, ...a } = left;
+  const { index: _rightIndex, serverAssignedId: _rightId, ...b } = right;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(key => Reflect.get(a, key) === Reflect.get(b, key));
+}
+
 export function BCFServerTopic({ topic }: { topic: BCFTopic }) {
   const source = useViewerStore(s => s.bcfProject?.topics.get(topic.guid) === topic ? s.bcfServerSource : null);
   return source ? <PublishTopic key={source.id} source={source} topic={topic} /> : null;
@@ -31,7 +38,7 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
   const { config, connect } = useBcfConnection();
   const { busy, start } = useAsyncRun();
   const [feedback, setFeedback] = useState<{ topic: BCFTopic; result: PanelResult | 'retry' } | null>(null);
-  const result = feedback?.topic === topic ? feedback.result : null;
+  const result = feedback && sameContent(feedback.topic, topic) ? feedback.result : null;
   const { target } = source;
   const id = panelRecordId(source, topic.guid);
   const record = useBcfOutbox(s => s.entries.find(item => item.id === id));

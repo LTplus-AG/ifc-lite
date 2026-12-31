@@ -23,7 +23,18 @@ export type OutboxOperation = 'createTopic' | 'updateTopic' | 'createComment' | 
 export type OutboxState = 'queued' | 'sending' | 'done' | 'failed' | 'uncertain' | 'blocked';
 export type OutboxBlock = 'imported' | 'remote-conflict';
 
-export interface OutboxReceipt {
+/**
+ * How the server numbers a topic (#15994): on a receipt and a match candidate
+ * as the server stated it, on an update as last read. Never part of a payload.
+ */
+export interface OutboxIssueNumber {
+  /** BIMcollab's issue number. */
+  index?: number;
+  /** A BCF API 3.0 server's own id. */
+  serverAssignedId?: string;
+}
+
+export interface OutboxReceipt extends OutboxIssueNumber {
   /** Server GUID of the created/updated topic, comment or viewpoint. */
   remoteGuid: string;
   at: string;
@@ -53,7 +64,7 @@ export interface OutboxFailure {
   at: string;
 }
 
-export interface OutboxCandidate {
+export interface OutboxCandidate extends OutboxIssueNumber {
   guid: string;
   title?: string;
   author?: string;
@@ -72,7 +83,7 @@ export interface OutboxCheck {
   noteCode?: 'list-incomplete' | 'other-author' | 'flow-title' | 'flow-comment' | 'topic-unknown' | 'topic-differs';
 }
 
-export interface OutboxEntry {
+export interface OutboxEntry extends OutboxIssueNumber {
   id: string;
   operation: OutboxOperation;
   /** Local draft topic GUID; empty for a Flow topic create. */

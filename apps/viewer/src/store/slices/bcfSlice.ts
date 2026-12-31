@@ -162,8 +162,8 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
       const newTopics = new Map(state.bcfProject.topics);
       newTopics.set(topicId, {
         ...topic,
-        ...updates,
         modifiedDate: new Date().toISOString(),
+        ...updates,
       });
 
       return {

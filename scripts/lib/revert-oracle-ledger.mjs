@@ -11,6 +11,7 @@ import {
   UNOBSERVED,
   INCONCLUSIVE,
 } from './revert-oracle.mjs';
+import { failedAssertion, failingBaseline } from './revert-oracle-failed-tests.mjs';
 
 const completePass = (run) => run?.kind === PASS && run.attributed === true
   && run.exitCode === 0 && run.signal === null && Number.isInteger(run.total) && run.total > 0;
@@ -48,6 +49,7 @@ export function buildExecutionLedger({ plans, gaps = [], support = [], deferred 
     attributed: run.attributed === true,
     files: run.attributed === true ? [plan.file] : [],
     testIdentities: [...new Set(run.identities ?? [])],
+    failedTests: run.failedTests ?? [],
     evidence: run.evidence ?? [],
   } : null;
   const entries = plans.map((plan, index) => ({
@@ -67,24 +69,30 @@ export function buildExecutionLedger({ plans, gaps = [], support = [], deferred 
   for (const gap of gaps) entries.push({ file: gap.file, role: 'capability-gap', reason: gap.reason });
   for (const file of support) entries.push({ file, role: 'support', reason: 'test support/fixture; executed through an entrypoint, not independently attributable' });
   // #6267 / #15376: a browser spec or remaining reverted plan not run because
-  // an earlier changed test already observed the revert.
+  // an earlier changed test already observed the revert, or already fails
+  // without one, so no further run can change the verdict.
+  const settledBy = baselineResults.some(failedAssertion) ? 'fails before the revert' : 'observed the revert';
   for (const plan of deferred) entries.push({
     file: plan.file,
     role: 'deferred',
     ...(plan.browser ? {} : { runKey: plan.key, features: plan.features ?? [] }),
     reason: plan.browser
-      ? 'Playwright spec not run: another changed test already observed the revert'
-      : 'reverted run skipped: another changed test already observed the revert',
+      ? `Playwright spec not run: another changed test already ${settledBy}`
+      : `reverted run skipped: another changed test already ${settledBy}`,
   });
   return entries;
 }
 
 /**
- * Judge exact-file evidence asymmetrically: one valid witness is sufficient,
- * while UNOBSERVED requires complete pass/pass evidence for every executable.
+ * Judge exact-file evidence asymmetrically: one valid witness is sufficient
+ * unless a changed test fails an assertion on the unreverted branch, while
+ * UNOBSERVED requires complete pass/pass evidence for every executable.
  */
 export function ledgerVerdict(ledger) {
   const runs = ledger.filter((entry) => entry.role === 'executable');
+  const failing = failingBaseline(runs);
+  if (failing) return { verdict: BASELINE_BROKEN, exitCode: 3, ...failing };
+
   const witness = runs.find((entry) => assertionWitness(entry.baseline, entry.reverted));
   if (witness) {
     return {

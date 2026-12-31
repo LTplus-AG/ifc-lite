@@ -48,6 +48,7 @@ import type { Subject } from '../rule-set/rule-set.js';
 import { stringifyValue, materialNamesOf } from './filter-match.js';
 import { defaultStoreyName } from './filter-storey.js';
 import { pickPredefinedType, resolveEntityPredefinedType } from './entity-predefined-type.js';
+import type { OffsetUnit } from './measure-units.js';
 import { readMeasureSubject } from './read-measure-subject.js';
 import { cachedGet, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 import { assignedGroupNames } from './filter-group-rule.js';
@@ -89,6 +90,8 @@ export interface SubjectValue {
    * `valueUnits`; `undefined` for a value with no unit (#5225), `NaN` for one whose unit cannot be read (#14926).
    */
   valueSiScales?: ReadonlyArray<number | undefined>;
+  /** Properties only: scale and offset (`si = value * scale + offset`) of a temperature in °C or °F, which has no factor in `valueSiScales`. */
+  valueOffsetUnits?: ReadonlyArray<OffsetUnit | undefined>;
   /** Physical dimension token aligned with `values`, when known. */
   valueDimensions?: ReadonlyArray<string | undefined>;
   /**
@@ -102,6 +105,8 @@ export interface SubjectValue {
   displayValueUnits?: ReadonlyArray<string | undefined>;
   /** Properties only: per-property SI factor aligned with `displayValues`. */
   displayValueSiScales?: ReadonlyArray<number | undefined>;
+  /** Properties only: as `valueOffsetUnits`, aligned with `displayValues`. */
+  displayValueOffsetUnits?: ReadonlyArray<OffsetUnit | undefined>;
   /** Properties only: per-property physical dimension aligned with `displayValues`. */
   displayValueDimensions?: ReadonlyArray<string | undefined>;
 }
@@ -122,6 +127,7 @@ export function readSubjectWholeWithCache(subject: Subject, ctx: ReadSubjectCont
     ...(read.unit !== undefined ? { unit: read.unit } : {}),
     ...(read.displayValueUnits !== undefined ? { valueUnits: read.displayValueUnits } : {}),
     ...(read.displayValueSiScales !== undefined ? { valueSiScales: read.displayValueSiScales } : {}),
+    ...(read.displayValueOffsetUnits !== undefined ? { valueOffsetUnits: read.displayValueOffsetUnits } : {}),
     ...(read.displayValueDimensions !== undefined ? { valueDimensions: read.displayValueDimensions } : {}),
   };
 }

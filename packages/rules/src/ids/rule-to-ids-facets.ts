@@ -27,6 +27,7 @@
 import type { IDSConstraint, IDSFacet } from '@ifc-lite/ids';
 import type { FilterGroup } from '../filter/filter-groups.js';
 import type { FilterRule, NumericOp, PropertyRule, QuantityRule, TextKind } from '../filter/filter-rules.js';
+import { offsetToSi } from '../filter/measure-units.js';
 import { escapeXsdLiteral, hasAstralCaveat, jsRegexOf, jsRegexToIdsPattern, type JsRegex } from './ids-regex.js';
 
 export type FacetRole = 'applicability' | 'requirement';
@@ -99,12 +100,12 @@ function valueConstraint(op: string, value: string, valueKind: TextKind | undefi
 
 /**
  * How a numeric check on a value stored in model units reaches SI, which
- * IDS states every measure in (#5225 decision). `scale` converts the
- * rule's operand to SI; `unitless` means the value has no unit, so it
+ * IDS states every measure in (#5225 decision). `scale`, and `offset`
+ * for °C or °F, convert the rule's operand to SI; `unitless` means the value has no unit, so it
  * exports as it is; `unknown` carries why the unit could not be settled.
  */
 export type StoredUnitScale =
-  | { kind: 'scale'; scale: number }
+  | { kind: 'scale'; scale: number; offset?: number }
   | { kind: 'unitless' }
   | { kind: 'unknown'; reason: string };
 
@@ -115,13 +116,14 @@ const NO_MODEL: StoredUnitScaleOf = () => ({
   reason: 'the value is compared in model units, and converting it to the SI units IDS uses needs a loaded model',
 });
 
-/** `c` with every number multiplied by `scale`. */
-function scaleConstraint(c: IDSConstraint, scale: number): IDSConstraint {
-  if (c.type === 'simpleValue') return { ...c, value: String(Number(c.value) * scale) };
+/** `c` with every number `n` as `n * scale + offset`. */
+function scaleConstraint(c: IDSConstraint, scale: number, offset = 0): IDSConstraint {
+  const toSi = (n: number) => (offset === 0 ? n * scale : offsetToSi(n, { scale, offset }));
+  if (c.type === 'simpleValue') return { ...c, value: String(toSi(Number(c.value))) };
   if (c.type !== 'bounds') return c;
   const out = { ...c };
   for (const key of ['minInclusive', 'minExclusive', 'maxInclusive', 'maxExclusive'] as const) {
-    if (out[key] !== undefined) out[key] = (out[key] as number) * scale;
+    if (out[key] !== undefined) out[key] = toSi(out[key] as number);
   }
   return out;
 }
@@ -208,7 +210,7 @@ function mapRule(rule: FilterRule, scaleOf: StoredUnitScaleOf): Mapped {
       if (numeric && value && rule.valueUnit !== 'si') {
         const stored = scaleOf(rule);
         if (stored.kind === 'unknown') return { reason: stored.reason };
-        if (stored.kind === 'scale') exported = scaleConstraint(value, stored.scale);
+        if (stored.kind === 'scale') exported = scaleConstraint(value, stored.scale, stored.offset);
       }
       return {
         facet: { type: 'property', propertySet: setName, baseName, ...(exported ? { value: exported } : {}) },

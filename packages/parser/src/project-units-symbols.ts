@@ -34,6 +34,9 @@ const SI_PREFIX_SYMBOLS: Record<string, string> = {
   PICO: 'p', FEMTO: 'f', ATTO: 'a',
 };
 
+/** The symbols of `IfcSIUnit` DEGREE_CELSIUS, alone or with a prefix (`m°C`): their zero is not that of kelvin. */
+export const CELSIUS_SYMBOLS: ReadonlySet<string> = new Set(['', ...Object.values(SI_PREFIX_SYMBOLS)].map((prefix) => `${prefix}°C`));
+
 interface SiName {
   symbol: string;
   prefixPower: number;

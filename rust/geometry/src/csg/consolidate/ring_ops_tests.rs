@@ -153,7 +153,7 @@ fn tracked_weld_reports_only_merges_from_beyond_the_conform_tolerance() {
     let corners = [p(0.0, 0.0), p(4.0, 0.0), p(4.0, 4.0), p(0.0, 4.0)];
     let (a, b, last) = (p(1.5e-4, 0.0), p(4.0, 4.0 + 5.0e-5), p(0.0, 2.0e-4));
     let ring = [corners[0], a, corners[1], corners[2], b, corners[3], last];
-    let (kept, welded) = weld_near_coincident_2d_tracked(&ring);
+    let (kept, welded, ..) = weld_near_coincident_2d_tracked(&ring);
     assert_eq!(kept, corners);
     assert_eq!(
         welded,
@@ -173,7 +173,7 @@ fn tracked_weld_re_anchors_what_was_merged_onto_a_last_vertex_the_closing_merge_
     let corners = [p(0.0, 0.0), p(4.0, 0.0), p(4.0, 4.0), p(0.0, 4.0)];
     let (last, d1, d2) = (p(-2.0e-4, 0.0), p(-2.0e-4, 1.5e-4), p(-3.5e-4, 1.5e-4));
     let ring = [corners[0], corners[1], corners[2], corners[3], last, d1, d2];
-    let (kept, welded) = weld_near_coincident_2d_tracked(&ring);
+    let (kept, welded, ..) = weld_near_coincident_2d_tracked(&ring);
     assert_eq!(kept, corners);
     let ahead = |dropped| Welded { kept: corners[0], dropped, before: true };
     assert_eq!(welded, [ahead(d2), ahead(d1), ahead(last)]);
@@ -187,7 +187,7 @@ fn tracked_weld_judges_a_merge_against_the_neighbour_the_closing_merge_leaves_it
     let p = nalgebra::Point2::new;
     let (first, last, d) = (p(0.0, 0.0), p(-9.0e-5, -9.0e-5), p(-1.7e-4, -1.8e-4));
     let ring = [first, p(4.0, 0.0), p(4.0, 4.0), p(-4.0, 4.0), p(-4.0, -1.0), last, d];
-    let (kept, welded) = weld_near_coincident_2d_tracked(&ring);
+    let (kept, welded, ..) = weld_near_coincident_2d_tracked(&ring);
     assert_eq!(kept, ring[..5]);
     assert_eq!(welded, [Welded { kept: first, dropped: d, before: true }]);
 }
@@ -231,4 +231,168 @@ fn floor_pow2_is_exact_and_never_above_its_input() {
     for x in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert_eq!(floor_pow2(x), 0.0, "{x}");
     }
+}
+
+/// #4692: the raw top face has a diagonal crossing just inside the rim
+/// weld. The cap must keep the mitre corner shared with the two side faces.
+#[test]
+fn mitre_corner_survives_the_rim_weld_in_either_direction_4692() {
+    let x = 8.0_f32 / (1.0 + 1.0 / 1024.0);
+    let crossing = [f64::from(x), f64::from(x / 32.0)];
+    let corner = [8.0 - 1.0 / 128.0, 0.25];
+    let mut ring = vec![[0.0, 0.0], [8.0, 0.0], crossing, corner, [0.0, 0.25]];
+    for _ in 0..2 {
+        for _ in 0..ring.len() {
+            let cleaned = super::clean_shapes(&[vec![ring.clone()]], 2.0, 1.0);
+            assert_eq!(cleaned.len(), 1);
+            let cap = &cleaned[0].outer;
+            assert_eq!(cap.len(), 4);
+            assert!(cap.contains(&Point2::from(corner)));
+            assert!(!cap.contains(&Point2::from(crossing)));
+            ring.rotate_left(1);
+        }
+        ring.reverse();
+    }
+}
+
+const NARROW_CAP: [[f64; 2]; 4] = [
+    [0.0, 0.0],
+    [4.0, -1.0e-8],
+    [4.0002, 0.0],
+    [4.0002, 0.0003],
+];
+
+/// #4692: the corner weld normally leaves an initial triangle. Deferring
+/// the crossing must not expose its narrow tip to terminal collapse.
+#[test]
+fn deferred_weld_keeps_the_initial_triangle_in_every_order_4692() {
+    let [p, k, c, d] = NARROW_CAP;
+    check_corner_orders(vec![k, c, d, p], 0.00060005, &[c, d, p]);
+}
+
+/// #4692: removing A before K changes K's turn from 8e-5 to 1.2e-4,
+/// stranding a 200 µm edge. Both windings must keep the same four corners.
+#[test]
+fn deferred_crossing_precedes_the_ordinary_sweep_4692() {
+    let p = [-1.0, 0.0];
+    let a = [0.0, 0.0];
+    let k = [1.0, 0.00008];
+    let c = [1.0002, 0.000080032];
+    let d = [1.0002, 1.0];
+    let e = [-1.0, 1.0];
+    check_corner_orders(vec![p, a, k, c, d, e], 2.0, &[p, c, d, e]);
+}
+
+fn check_corner_orders(mut ring: Vec<[f64; 2]>, area: f64, expected: &[[f64; 2]]) {
+    for _ in 0..2 {
+        for _ in 0..ring.len() {
+            let cleaned = super::clean_shapes(&[vec![ring.clone()]], area, 1.0);
+            assert_eq!(cleaned.len(), 1, "lost {ring:?}");
+            let cap = &cleaned[0].outer;
+            assert_eq!(cap.len(), expected.len(), "wrong contour for {ring:?}");
+            for &corner in expected {
+                assert!(cap.contains(&Point2::from(corner)), "missing {corner:?} in {ring:?}");
+            }
+            ring.rotate_left(1);
+        }
+        ring.reverse();
+    }
+}
+
+/// #4692: a second outer touches the swept ear at C, vetoing the shortcut
+/// P-C. Keeping K must not let the ordinary sweep discard P in its place.
+#[test]
+fn vetoed_crossing_preserves_both_touching_outers_4692() {
+    let [p, k, c, d] = NARROW_CAP;
+    let peer = [c, [4.0102, 0.0], [4.0102, 0.01]];
+    check_touching_orders([k, c, d, p], peer, 0.00065005, [k, c, d, p]);
+}
+
+/// #4692: P and E have nearly the same turn sine. Only E is a forward
+/// sample. Removing the reversal tip P leaves a sliver discarded as noise.
+#[test]
+fn vetoed_crossing_keeps_the_reversal_tip_in_every_order_4692() {
+    let [p, k, c, d] = NARROW_CAP;
+    let e = [3.9997, 0.0003];
+    let peer = [c, [4.0402, 0.0], [4.0402, 0.04]];
+    check_touching_orders([p, k, c, d, e], peer, 0.001400125001, [p, k, c, d]);
+}
+
+/// #4692: once both crossings are removed, P is still a reversal tip.
+/// E is a forward sample. The simplified cap must be the triangle PCD.
+#[test]
+fn two_accepted_crossings_keep_the_reversal_tip_4692() {
+    let [p, k, c, d] = NARROW_CAP;
+    let upper = [4.0, 0.00030001];
+    let e = [3.9997, 0.0003];
+    check_corner_orders(vec![p, k, c, d, upper, e], 0.0006001250035, &[p, c, d]);
+}
+
+/// #4692: removing F first drops the face below the plane share threshold.
+/// Removing E perturbs the area less and leaves F above the angular cutoff.
+#[test]
+fn competing_forward_samples_keep_the_larger_face_4692() {
+    let [p, k, c, d] = NARROW_CAP;
+    let e = [3.0, 0.000325];
+    let f = [2.0, 0.000270];
+    let peer = [c, [8.1002, 0.0], [8.1002, 4.0]];
+    check_touching_orders([e, f, p, k, c, d], peer, 8.200880082501, [f, p, k, c, d]);
+}
+
+/// #4692: both swept ears have exactly twice-area 5/65536. The smaller
+/// x coordinate breaks the tie, so F goes and E survives in every order.
+#[test]
+fn equal_area_samples_use_coordinates_4692() {
+    let p = [0.0, 0.0];
+    let k = [2.9998, -1.0e-8];
+    let c = [3.0, 0.0];
+    let d = [3.0, 24.0 / 65536.0];
+    let e = [2.0, 21.0 / 65536.0];
+    let f = [1.0, 13.0 / 65536.0];
+    let peer = [c, [3.01, 0.0], [3.01, 0.01]];
+    check_touching_orders([e, f, p, k, c, d], peer, 0.000752, [e, p, k, c, d]);
+}
+
+fn check_touching_orders<const N: usize, const M: usize>(
+    mut ring: [[f64; 2]; N],
+    mut peer: [[f64; 2]; 3],
+    area: f64,
+    expected: [[f64; 2]; M],
+) {
+    for _ in 0..2 {
+        for _ in 0..ring.len() {
+            for _ in 0..2 {
+                for _ in 0..peer.len() {
+                    let shapes = [vec![ring.to_vec()], vec![peer.to_vec()]];
+                    let cleaned = super::clean_shapes(&shapes, area, 1.0);
+                    assert_eq!(cleaned.len(), 2, "lost a face in {shapes:?}");
+                    let cap = &cleaned[0].outer;
+                    assert_eq!(cap.len(), expected.len(), "wrong cap in {shapes:?}");
+                    for corner in expected {
+                        assert!(
+                            cap.contains(&Point2::from(corner)),
+                            "lost {corner:?} in {shapes:?}"
+                        );
+                    }
+                    assert_eq!(cleaned[1].outer, peer.map(Point2::from));
+                    peer.rotate_left(1);
+                }
+                peer.reverse();
+            }
+            ring.rotate_left(1);
+        }
+        ring.reverse();
+    }
+}
+
+/// #4692: keeping a vetoed crossing does not bypass the area check.
+/// The two lobes of this folded contour have equal and opposite areas.
+#[test]
+fn vetoed_crossing_still_rejects_zero_area_4692() {
+    let c = [4.0002, 0.0];
+    let folded = vec![[4.0, -1.8e-8], c, [4.0005, -1.8e-8], [0.0, 0.0]];
+    let peer = [c, [4.0102, 0.0], [4.0102, 0.01]];
+    let cleaned = super::clean_shapes(&[vec![folded], vec![peer.to_vec()]], 0.00005, 1.0);
+    assert_eq!(cleaned.len(), 1);
+    assert_eq!(cleaned[0].outer, peer.map(Point2::from));
 }

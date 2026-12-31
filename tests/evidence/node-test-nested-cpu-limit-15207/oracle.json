@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Omitting --test-concurrency under a nested cgroup v2 CPU limit must fail the node-test worker helper test (#15207).",
+  "key": "scripts/lib/node-test-workers.mjs",
+  "mutation": "tests/evidence/node-test-nested-cpu-limit-15207/drop-concurrency.oracle.patch",
+  "test": "scripts/lib/node-test-workers.test.mjs"
+}

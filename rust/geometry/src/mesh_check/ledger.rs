@@ -149,9 +149,24 @@ impl EdgeLedger {
     }
 
     #[inline]
-    pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
+    fn edge_slot(&mut self, from: Key3, to: Key3) -> (&mut (u32, u32), bool) {
         let (lo, hi, forward) = if from < to { (from, to, true) } else { (to, from, false) };
-        let slot = self.uses.entry((lo, hi)).or_insert((0, 0));
+        (self.uses.entry((lo, hi)).or_default(), forward)
+    }
+
+    /// Record one oriented surplus from `unbalanced` after remapping its ends.
+    /// Several distinct edges may land on one slot. Never wrap a count to zero.
+    pub(crate) fn record_edge_uses(&mut self, from: Key3, to: Key3, uses: i64) -> Option<()> {
+        let uses = u32::try_from(uses).ok()?;
+        let (slot, forward) = self.edge_slot(from, to);
+        let count = if forward { &mut slot.0 } else { &mut slot.1 };
+        *count = count.checked_add(uses)?;
+        Some(())
+    }
+
+    #[inline]
+    pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
+        let (slot, forward) = self.edge_slot(from, to);
         if forward {
             slot.0 += 1;
         } else {
@@ -376,25 +391,5 @@ impl EdgeLedger {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::EdgeLedger;
-
-    #[test]
-    fn indexed_boundary_skips_only_collapsed_edges_13373() {
-        // The two nonzero edges of a collapsed triangle use the same edge
-        // in opposite directions. It is distinct but no longer open.
-        assert_eq!(EdgeLedger::indexed_boundary_counts([[0, 0, 1]].into_iter()), (0, 1));
-        assert_eq!(EdgeLedger::indexed_boundary_counts([[0, 0, 0]].into_iter()), (0, 0));
-    }
-
-    #[test]
-    fn indexed_boundary_counts_only_single_uses_13373() {
-        // Three faces share edge 0–1. Each contributes two more boundary
-        // edges, and the third use must leave the shared edge off the boundary.
-        let faces = [[0, 1, 2], [1, 0, 3], [0, 1, 4]];
-        for (n, expected) in [(1, (3, 3)), (2, (4, 5)), (3, (6, 7))] {
-            let counts = EdgeLedger::indexed_boundary_counts(faces[..n].iter().copied());
-            assert_eq!(counts, expected, "{n} face(s)");
-        }
-    }
-}
+#[path = "ledger_tests.rs"]
+mod tests;

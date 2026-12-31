@@ -215,7 +215,10 @@ describe('2. closing or replacing the tab fails pending calls', () => {
     expect(result.isError).toBe(true);
     expect(code(result)).toBe('VIEWER_NOT_CONNECTED');
     expect(reason(result)).toBe('disconnected');
-    expect(await agent.listTools()).toEqual([BRIDGE_STATUS_TOOL]);
+    const afterClose = await agent.listTools();
+    expect(afterClose[0]).toBe(BRIDGE_STATUS_TOOL);
+    expect(afterClose).toContain(tabTool('query_entities'));
+    expect(afterClose).not.toContain(tabTool(MUTATING_TOOL.name));
   });
 
   it('fails the old tab\'s pending call when a new tab replaces it, and closes the old socket', async () => {
@@ -427,14 +430,18 @@ describe('5. upgrade guards', () => {
 });
 
 describe('6. no connected viewer', () => {
-  it('lists only bridge_status and fails any other call at once', async () => {
+  it('lists bridge_status and static tab_* tools and fails any tab_* call at once', async () => {
     // With a 10-minute call timeout, only the immediate path can answer in time.
     const agent = await startAgent({ tuning: { callTimeoutMs: 600_000 } });
-    expect(await agent.listTools()).toEqual([BRIDGE_STATUS_TOOL]);
+    const listed = await agent.listTools();
+    expect(listed[0]).toBe(BRIDGE_STATUS_TOOL);
+    expect(listed).toContain('tab_query_entities');
+    expect(listed).toContain('tab_model_info');
     const result = await agent.call('tab_query_entities', { type: 'IfcWall' });
     expect(result.isError).toBe(true);
     expect(code(result)).toBe('VIEWER_NOT_CONNECTED');
     expect(reason(result)).toBe('no-viewer');
+    expect((result.content[0] as { text: string }).text).toMatch(/viewer not connected/i);
   });
 
   it('bridge_status returns the code and a link with port and code in the fragment only', async () => {

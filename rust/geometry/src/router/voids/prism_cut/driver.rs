@@ -368,7 +368,7 @@ pub(super) fn finish_prism(
     // large triangles — 2-3x fewer output triangles on the advanced_model
     // walls, matching the exact kernel's tessellation density.
     let (consolidated, consolidated_closure) =
-        reconsolidate::consolidate(out, mesh, || mesh_from_ptris(tris, mesh));
+        reconsolidate::consolidate(out, mesh, final_cut, || mesh_from_ptris(tris, mesh));
     let boundary = consolidated.boundary;
     out = consolidated.mesh;
     if consolidated_closure.closed_enough_to_emit()

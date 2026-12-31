@@ -48,16 +48,16 @@ pub(in crate::router::voids) fn open_edges(mesh: &Mesh) -> usize {
 pub(super) fn consolidate(
     cut: Mesh,
     host: &Mesh,
+    final_cut: bool,
     raw: impl FnOnce() -> Mesh,
 ) -> (ConsolidationOutcome, ClosureVerdict) {
     let first = ClippingProcessor::consolidate_prism_cut(cut, host);
     let verdict = ClosureVerdict::for_mesh(&first.mesh);
-    // A host stored about its own origin has its own seam pass after the
-    // finalizer (`tjunction_close`, #5739), sized for that frame's weld; it
-    // runs on the hairline result and is skipped for a closed one. A non-
-    // emittable tear would be rejected before that pass runs (#14763).
+    // In a local frame, leave hairlines to #5739 and partial cuts to the
+    // residual route (#15331). A welded intermediate can tear on the next
+    // cut. Only recover a non-emittable final cut here (#14763).
     if verdict.is_directed_closed()
-        || (host.origin != [0.0; 3] && verdict.closed_enough_to_emit())
+        || (host.origin != [0.0; 3] && (!final_cut || verdict.closed_enough_to_emit()))
         || open_edges(&first.mesh) == 0
         || crate::resource::is_stopped()
     {
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn a_cut_that_consolidates_closed_is_never_rebuilt() {
         let cube = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
-        let (outcome, verdict) = consolidate(cube.clone(), &cube, || panic!("the raw cut is not needed"));
+        let (outcome, verdict) = consolidate(cube.clone(), &cube, true, || panic!("the raw cut is not needed"));
         assert!(verdict.is_directed_closed());
         assert_eq!(outcome.mesh.triangle_count(), 12);
     }
@@ -193,7 +193,7 @@ mod tests {
         let mut open = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
         open.indices.truncate(open.indices.len() - 6);
         let expected = ClippingProcessor::consolidate_prism_cut(open.clone(), &open).mesh;
-        let (outcome, verdict) = consolidate(open.clone(), &open, || open.clone());
+        let (outcome, verdict) = consolidate(open.clone(), &open, true, || open.clone());
         assert!(!verdict.is_directed_closed());
         assert_eq!(outcome.mesh.positions, expected.positions);
         assert_eq!(outcome.mesh.indices, expected.indices);
@@ -210,17 +210,19 @@ mod tests {
         (raw.origin, raw.rtc_applied) = (host.origin, true);
         let mut open = raw.clone();
         open.indices.truncate(open.indices.len() - 6);
+        let (_, partial) = consolidate(open.clone(), &host, false, || panic!("residual cut pending"));
+        assert!(!partial.closed_enough_to_emit());
         let (_, v) = with_cancellation(Some(Arc::new(AtomicBool::new(true))), || {
-            consolidate(open.clone(), &host, || panic!("cancelled"))
+            consolidate(open.clone(), &host, true, || panic!("cancelled"))
         });
         assert!(!v.is_directed_closed());
         let (mid, raw_mid) = (Arc::new(AtomicBool::new(false)), raw.clone());
         let hook = Arc::clone(&mid);
         let (mid_out, mid_v) = with_cancellation(Some(Arc::clone(&mid)), || {
-            consolidate(open.clone(), &host, move || { hook.store(true, Ordering::Release); raw_mid })
+            consolidate(open.clone(), &host, true, move || { hook.store(true, Ordering::Release); raw_mid })
         });
         assert!(mid.load(Ordering::Acquire) && !mid_v.is_directed_closed() && open_edges(&mid_out.mesh) > 0);
-        let (out, verdict) = consolidate(open, &host, || raw.clone());
+        let (out, verdict) = consolidate(open, &host, true, || raw.clone());
         assert!(verdict.is_directed_closed() && open_edges(&out.mesh) == 0);
         assert_eq!((out.mesh.origin, out.mesh.rtc_applied), (host.origin, true));
     }

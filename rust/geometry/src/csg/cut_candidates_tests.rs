@@ -283,7 +283,7 @@ fn a_boolean_cut_cannot_lose_a_disconnected_cube_to_cleanup_14933() {
     assert!(step.spare.is_none());
 }
 
-/// #14763: consolidation dropping a 180 um end-stub leaves five open edges
+/// #14763: dropping a 180 um end-stub leaves four to six open edges
 /// that still pass hairline closure in wall-local frame yet lose measurable
 /// volume and area; prefer the closed raw kernel cut while keeping a benign
 /// collinear T-junction merged mesh untouched.
@@ -302,22 +302,26 @@ fn raw_or_merged_recovers_raw_when_hairline_drops_thin_strip() {
         raw_tris.push([b[i], b[j], t[j]]);
         raw_tris.push([b[i], t[j], t[i]]);
     }
-    // Drop the 180 um stub side quad (indices 6, 7) and top cap sliver (index 3).
-    let merged_tris: Vec<_> = raw_tris
-        .iter()
-        .enumerate()
-        .filter(|&(idx, _)| idx != 3 && idx != 6 && idx != 7)
-        .map(|(_, &tri)| tri)
-        .collect();
     let raw = tris_to_mesh(&raw_tris);
-    let merged = tris_to_mesh(&merged_tris);
-    let merged_verdict = ClosureVerdict::for_mesh(&merged);
-    assert!(!merged_verdict.is_directed_closed());
-    assert!(merged_verdict.closed_enough_to_emit());
+    // Losing the top sliver and half the side (3, 7) mimics the four-edge
+    // mitre seam (#4692), but cuts two planes. Also lose the whole side
+    // (6, 7), then the bottom sliver (0), leaving only long edges.
+    for dropped in [&[3, 7][..], &[3, 6, 7], &[0, 3, 6, 7]] {
+        let merged_tris: Vec<_> = raw_tris
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| !dropped.contains(idx))
+            .map(|(_, &tri)| tri)
+            .collect();
+        let merged = tris_to_mesh(&merged_tris);
+        let merged_verdict = ClosureVerdict::for_mesh(&merged);
+        assert!(!merged_verdict.is_directed_closed());
+        assert!(merged_verdict.closed_enough_to_emit());
 
-    let chosen = clipper.raw_or_merged(raw.clone(), merged, true, false);
-    assert_eq!(chosen.cut.triangle_count(), raw.triangle_count());
-    assert!(chosen.spare.is_some());
+        let chosen = clipper.raw_or_merged(raw.clone(), merged, true, false);
+        assert_eq!(chosen.cut.triangle_count(), raw.triangle_count(), "lost {dropped:?}");
+        assert!(chosen.spare.is_some());
+    }
 
     // Negative control: a collinear T-junction loses no area or volume and stays merged.
     let box_tris = box_mesh([0.0; 3], [3.0, 0.125, 3.0]);
@@ -335,4 +339,30 @@ fn raw_or_merged_recovers_raw_when_hairline_drops_thin_strip() {
     let kept = clipper.raw_or_merged(raw_box, tj.clone(), true, false);
     assert_eq!(kept.cut.triangle_count(), tj.triangle_count());
     assert!(kept.spare.is_none());
+}
+
+/// #14763: retriangulating the cap can leave a planar slit with the same
+/// four-edge imbalance as a shifted mitre corner. Keep the closed cut.
+#[test]
+fn raw_or_merged_recovers_a_retriangulated_planar_slit_14763() {
+    let a = [1.5, 0.00018, 3.0];
+    let c = [1.5, 0.0, 3.0];
+    let mut sides = box_mesh([0.0; 3], [3.0, 0.125, 3.0]);
+    let [b, d, e] = sides[2];
+    let f = sides[3][2];
+    // Split the front face's top edge D-B at C in both meshes.
+    let [lo, _, _] = sides.remove(9);
+    sides.extend([[lo, d, c], [lo, c, b]]);
+    sides.drain(2..4);
+    let mut raw = sides.clone();
+    raw.extend([[b, c, f], [c, d, e], [c, e, a], [e, f, a], [f, c, a]]);
+    sides.extend([[b, a, f], [a, d, e], [e, f, a]]);
+    let raw = tris_to_mesh(&raw);
+    let merged = tris_to_mesh(&sides);
+    assert!(crate::mesh_check::directed_closed_exact(&raw));
+    let verdict = ClosureVerdict::for_mesh(&merged);
+    assert!(!verdict.is_directed_closed() && verdict.closed_enough_to_emit());
+    let chosen = ClippingProcessor::new().raw_or_merged(raw, merged, true, false);
+    assert!(crate::mesh_check::directed_closed_exact(&chosen.cut));
+    assert!(chosen.spare.is_some());
 }

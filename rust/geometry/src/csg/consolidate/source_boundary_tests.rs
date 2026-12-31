@@ -362,3 +362,17 @@ fn issue_7943_planar_height_certificate_matches_rational_oracle_on_every_axis() 
         assert_eq!(certify_height_span(&source,2), exact);
     }
 }
+
+/// Every boundary segment is owed exactly one directed use: a repeated ring, a
+/// reversed ring and a dropped corner all refuse.
+#[test]
+fn constraints_need_each_boundary_segment_once() {
+    let ids = [0, 1, 2, 3];
+    let square = [0, 1, 2, 0, 2, 3];
+    let ring = vec![0, 1, 2, 3];
+    assert!(constraints_preserved(std::slice::from_ref(&ring), &ids, &square));
+    assert!(!constraints_preserved(&[ring.clone(), ring.clone()], &ids, &square));
+    assert!(!constraints_preserved(&[vec![3, 2, 1, 0]], &ids, &square));
+    assert!(!constraints_preserved(&[vec![0, 1, 3]], &ids, &square));
+    assert!(!constraints_preserved(&[], &ids, &square));
+}

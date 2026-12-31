@@ -8,6 +8,22 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Compact integer widths for internal geometry and prepass sort keys (#13918)
+
+**Shipped: compact internal sorting keys to fixed integer widths across CDT spokes, retriangulation constraints, prepass wire/styled tables, and global GPU mesh key plans.**
+Wide and tuple-keyed internal sorts across `rust/geometry`, `rust/processing`, and `rust/wasm-bindings` monomorphized redundant sort instantiations into the capped single-thread core engine WASM binary. Compacting those internal keys into fixed integer widths removed duplicated sort code across both raw and Brotli core WASM payloads while keeping JS glue, TypeScript declarations, and inline snippets identical. Matched base-vs-branch native and WASM verification established identical mesh/vertex/triangle counts, fingerprints, and CSG diagnostics across small architectural, CSG-heavy, and large models (including Holter), identical arm64 and wasm32 determinism snapshots, unchanged native allocator peaks and WASM peak pages under high-volume prepass stress tests, and overlapping shared-VM timing ranges with no speed claim.
+
+Lessons:
+
+- **Narrow internal sort keys to fixed integer widths before touching hot algorithms.** Consolidating key widths cuts core WASM codegen substantially without altering sort stability, float ordering, or runtime memory peaks.
+- **Pair size measurements with wire-equality and high-volume memory harnesses on the exact retained WASM artifact.** Checking zero-skip paired WASM contract tests and peak allocator/page counts (`D4`) alongside interleaved multi-model probes catches silent build-artifact drift and memory regressions early.
+
+## File-adaptive pre-scan and post-scan skipping (`ModelNeeds`)
+
+**Measurement pending.** Reuse the scanner’s geometry spans and project ids for RTC and unit discovery. Use feature presence to skip irrelevant material, opening, layer, door and georeferencing work. Default loads move the void index instead of cloning it.
+
+A missing style index rules out a colour match. It does not rule out decoder diagnostics. A type map can include a valid item alongside a mapped item whose target is missing. Geometry stops before reading that source. Keep the bounded representation-map walk in `type_parts` so a strict decoder still records a malformed nested source. For skipped pre-pass records, preserve refusal accounting with `check_span_refusal` or `check_id_refusal`. Compare diagnostics as well as mesh output when qualifying a skip.
+
 ## Core WASM non-sort size trim (`perf/wasm-size-trim-non-sort`)
 
 **Pending measurement (bit-identical refactor, disjoint from sort compaction).**
@@ -44,6 +60,16 @@ API surfaces, or native hot-loop codegen:
   `#[inline]`), moves `set_js_prop` and `js_serialize` field setters out of
   line, and converts order-independent internal `std::collections::HashMap`/
   `HashSet` instances to `FxHashMap`/`FxHashSet`.
+
+## Shared wasm32 stable sort for rare geometry and bindings sorts (#13918)
+
+**Shipped: route rare and short-list sorts through one shared `wasm32` index sort (`rust/geometry/src/shared_sort.rs`).**
+Seventeen rarely executed or short-list sort sites across `rust/geometry` and `rust/wasm-bindings` previously monomorphized separate copies of `core::slice::sort` into the capped single-thread engine WASM and extras bundles. Wrapping the existing `compact_sort_by` index sort on `wasm32` while keeping standard `slice::sort_by` / `slice::sort_unstable` on native removed sixteen compiled sort copies (fifteen stable and one plain-integer unstable copy), shrank both the capped engine and extras WASM bundles substantially, and kept native fingerprints, four-route WASM outputs, and cross-platform determinism pins bit-identical with noise-level timing on standard fixtures (very large single faces remained unmeasured after a synthetic stress timeout). `kernel/broadphase.rs` (`build_node`), `core/columnar_index.rs` (`from_hashmap_consuming`), and budget-charging `kernel/arrangement/mixed.rs` intentionally stayed on standard `slice::sort`, with `mixed.rs` shrinking only its per-call comparison helper.
+
+Lessons:
+
+- **Profile the capped `--profile wasm-core --no-default-features --features core,console_error_panic_hook` artifact, not an all-features unstripped binary.** Unstripped all-features dumps include `ifc_lite_export` and other crates absent from the capped engine, overstating available sort savings by several times.
+- **Reuse an existing `wasm32` sort helper and leave hot or side-effecting comparators on standard `slice::sort`.** Preserving stability, exact float comparators (`total_cmp` vs `cmp_f64_nan_last`), and comparison-count semantics in budget-charging paths keeps outputs byte-identical without adding a second sort implementation.
 
 ## Large-pack IDS linting (`perf/ids-lint-large-packs`)
 
@@ -735,6 +761,24 @@ Dead ends refuted during this work (do not re-spike without a new mechanism):
   re-enables `wasm-opt` (ignoring `[package.metadata.wasm-pack.profile.release]`);
   and `strip = "none"` leaves the `name` custom section intact. Always pair
   `--profile wasm-core` with `--no-opt` and `strip = true`.
+
+## Faceted BREP output: one buffer pair per shell (#13918)
+
+**Verified native instruction-count win (`Ir`); end-to-end worker-pool timing,
+WASM size, and peak-memory checks still pending.** Each face used to return its
+own vertex and index vectors, which a second pass concatenated. A shell, or an
+ordered Rayon chunk of it, now writes one pair, and hole-free faces share their
+projection scratch. Positions, indices and refusal records are unchanged: a
+refused face still leaves no gap in the index base. Holed faces are left out of
+the sizing pass, and resource accounting charges capacity, so the finished mesh
+is shrunk to its lengths.
+
+- **Evidence status:** Paired native instruction-count runs on the Pop!_OS
+  benchmark host verified lower instruction counts on both `AC20-FZK-Haus` and
+  `ISSUE_129` with unchanged mesh output. End-to-end worker-pool throughput,
+  WASM binary size, and peak memory (since a chunk buffer can grow while it
+  fills, before shrinking to its lengths) remain pending before closing the
+  end-to-end perf verdict.
 
 ## Indexed curves in IFC2X3 export (#12611)
 
@@ -3371,6 +3415,25 @@ faces in the merged host. The retry certifies complete consecutive shells,
 unites them without losing volume, and cuts with the original recess depth.
 The shell scan runs only on a gate rejection. Builds without the manifold gate
 keep the existing void routing.
+
+## Opening unions after element budget exhaustion
+
+**Unmeasured.** A refused slab fusion can spend the element allowance.
+Returning that work lets each overlapping cutter split the previous cut's
+already torn mesh. A limit on fusion size misses small sets of intricate
+outlines. Keep the work charged, stop speculative unions and disjoint
+batching once the element is exhausted, and leave each remaining opening
+to the existing diagnostics and guarded fallback. A single operation
+reaching its own limit still leaves later cuts eligible. Check closure,
+failed cuts and mesh identity alongside worker time before claiming a win.
+
+The split-slab refund still applies to ordinary refusals. In particular,
+different extensions of through-openings can put the step outside the host.
+Depth alone is ambiguous on a wedge. After a stack exhausts the element,
+withhold pending refunds only when a contributing cutter cap lies in local
+material. Require a closed host, agreeing inside rays and clearance from
+the surface at a cap triangle centre. Keep the refund if the bounded search
+finds no witness. Compare the wedge, through slab and recess together.
 
 ## Exact rectangular opening union (#7941)
 
@@ -9709,3 +9772,23 @@ Models whose elements stay under the cap keep byte-identical output. An element 
 Follow-up: the union pass now estimates its alignment work (operands x triangles) and skips a cluster above 2^21. A first limit of 2^18 was too low: eight synthetic slabs lost a merge that works, and seven of them were no longer closed. The largest needs 2.04 million. The figures below were measured with 2^18. On the reduced file one call aligned 3133 prisms with 37,636 triangles and was then discarded. Skipping it takes the load from 1312 G to 27 G instructions, with the same 269 failed cuts. Footprint snapping took most of what the pass still cost: it compared every vertex with every earlier contour. It now skips contours out of reach, which changes no coordinate, and the load is at 22 G (20.6 G with the pass off). The largest fuse any local model keeps needs about 2,400, and all 164 local models stay byte-identical. A refused cluster also no longer leaves its own failure on record, so failure counts can drop without a geometry change.
 
 **Lesson:** a speculative pass that promises to be "never worse than exact" must not draw on the budget of the path it falls back to. A drop in geometry time that comes with `OperandTooLarge` failures is lost work, not a win.
+
+## GLB/glTF unused scan phases and bulk binary encoding
+
+The bounded single-GLB and multi-buffer glTF assemblers previously drove the
+streaming processor with space/zone property resolution and presentation-layer
+assignment enabled, even though glTF/GLB export never reads either field.
+Streamed passes now disable unused properties and presentation layers on all
+targets while keeping default chunking unchanged so cut-cache representative
+eligibility across chunk boundaries remains identical.
+
+Across the bounded, in-memory, from-meshes, and multi-buffer assemblers, binary
+attribute writing now uses bulk slice copies and stack-batched `bytemuck` writes
+instead of per-scalar byte loops and per-vertex `Vec::extend_from_slice` calls,
+skips copying triangle indices through `YUpScratch` (a proper rotation leaves
+indices unchanged), skips normal and index conversion during multi-buffer
+first-pass bounds collection, hoists the model-wide instancing conjugation basis
+out of per-occurrence loops, replaces per-node `serde_json::Value` maps with
+typed `NodeExtras` and `AssetExtras` structs using interned `Arc<str>` fields,
+and pre-sizes node lists and the JSON serialization buffer. Output bytes are
+unchanged (unmeasured; pending runner verification).

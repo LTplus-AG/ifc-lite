@@ -110,7 +110,7 @@ test('a service that hangs costs its own layers, not the ones that finished', as
   time.abort(new Error('Out of time'));
   const plan = await reading;
   assert.deepEqual(summary(plan), {
-    road: ['unknown', 0], water: ['unknown', 0], bridge: ['unknown', 0], tree: ['received', 1], vegetation: ['unknown', 0],
+    road: ['unknown', 0], water: ['unknown', 0], bridge: ['unknown', 0], tree: ['received', 1], vegetation: ['unknown', 0], rail: ['unknown', 0],
   });
   assert.ok(plan.layers.filter(layer => layer.kind !== 'tree').every(layer => layer.reasons.length > 0), 'each missing layer has a cause');
 });

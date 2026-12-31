@@ -239,3 +239,30 @@ mod frame_rotate;
 pub(super) mod opening_frame;
 #[path = "parity.rs"]
 pub(super) mod parity;
+
+/// Whether a shrinking no-cut re-tessellation (`GroupCut::Retessellated`)
+/// degrades edge multiplicity on a host that is already directed-closed, at
+/// either bit-exact vertices or the 1 mm census grid (#14763).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::router::voids) fn retessellation_degrades_multiplicity(
+    candidate: &Mesh,
+    host: &Mesh,
+) -> bool {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+
+    if candidate.triangle_count() >= host.triangle_count() {
+        return false;
+    }
+    [VertexKey::BitsZeroFolded, VertexKey::GridMul(1.0e3)]
+        .into_iter()
+        .any(|key| {
+            let before = EdgeLedger::build(host, key, Degenerate::SkipTriangle);
+            if before.is_empty() || !before.directed_closed() {
+                return false;
+            }
+            let after = EdgeLedger::build(candidate, key, Degenerate::SkipTriangle)
+                .multiplicity_defects();
+            let before = before.multiplicity_defects();
+            after.over_used > before.over_used || after.same_direction > before.same_direction
+        })
+}

@@ -109,7 +109,10 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
         </h3>
       </div>
       {anchor.ok ? (
-        <Suspense fallback={null}><SwissLayersPanel modelId={modelId} anchor={anchor} addModel={addModel} removeModel={removeModel} loadContext={loadContext} /></Suspense>
+        <Suspense fallback={null}>
+          <SwissLayersPanel modelId={modelId} anchor={anchor} addModel={addModel} removeModel={removeModel} loadContext={loadContext} />
+          <TerrainRoadsNote modelId={modelId} />
+        </Suspense>
       ) : anchor.reason === 'outside-switzerland' ? (
         <Suspense fallback={null}>
           <WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} onConfirmVerticalDatum={onConfirmVerticalDatum} />

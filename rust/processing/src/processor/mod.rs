@@ -41,6 +41,7 @@ pub(crate) mod instancing;
 mod job;
 use job::{normalize_optional_string, EntityJob};
 mod jobs;
+mod model_needs;
 mod model_structure;
 pub use model_structure::{BuildingStorey, ModelStructure};
 mod opening_filter;
@@ -64,6 +65,7 @@ mod sink;
 pub use sink::ClosureSink;
 pub use sink::{FrameEvent, OnBatch, ProcessingSink};
 mod site_local;
+mod unit_routers;
 
 pub use quick_metadata::is_quick_spatial_type_ci;
 pub use schema_detection::detect_schema_version;

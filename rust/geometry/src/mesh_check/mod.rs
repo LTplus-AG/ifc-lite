@@ -73,7 +73,7 @@ pub use closure::edge_multiplicity_defects;
 pub(crate) use area::surface_area;
 pub(crate) use connected::edge_connected;
 pub(crate) use hairline::MAX_UNMATCHED;
-pub(crate) use ledger::bits_zero_folded;
+pub(crate) use ledger::{bits_zero_folded, NumberedEdgeLedger};
 pub use ledger::{Degenerate, EdgeLedger, Key3, VertexKey};
 pub use shape::triangle_shape;
 #[cfg(feature = "test-support")]

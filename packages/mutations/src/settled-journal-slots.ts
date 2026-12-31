@@ -90,22 +90,27 @@ function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: str
 }
 
 /** Whether the set is masked, and which members the created set of its name has. */
-function setState(masked: boolean, created: { properties: { name: string }[] } | { quantities: { name: string }[] } | null | undefined): State {
+function setState(
+  masked: boolean,
+  created: { properties: { name: string }[] } | { quantities: { name: string }[] } | null | undefined,
+  deletedRecordIds?: Iterable<number>,
+): State {
   const members = !created ? null : 'properties' in created ? created.properties : created.quantities;
-  return set([masked, members && members.map(member => member.name)]);
+  const ids = deletedRecordIds ? [...deletedRecordIds].sort((a, b) => a - b) : [];
+  return set([masked, members && members.map(member => member.name), ids.length ? ids : null]);
 }
 
 /** A whole-set edit writes every row of its set, also those it leaves as they are. */
 function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['setOverlay']>): Write[] {
   const { kind, entityId, setName } = after;
   const maskKey = `${entityId}:${setName}`;
-  const own = { before: setState(before.masked, before.created), after: setState(after.masked, after.created) };
+  const own = { before: setState(before.masked, before.created, before.deletedRecordIds), after: setState(after.masked, after.created, after.deletedRecordIds) };
   const writes: Write[] = [{
     slot: {
       key: '\0set', // no member has this name
       row: () => kind === 'property'
-        ? setState(overlay.deletedPsets.has(maskKey), overlay.newPsets.get(entityId)?.get(setName))
-        : setState(overlay.deletedQsets.has(maskKey), overlay.newQsets.get(entityId)?.get(setName)),
+        ? setState(overlay.deletedPsets.has(maskKey), overlay.newPsets.get(entityId)?.get(setName), overlay.deletedPsetRecords?.get(entityId)?.get(setName))
+        : setState(overlay.deletedQsets.has(maskKey), overlay.newQsets.get(entityId)?.get(setName), overlay.deletedQsetRecords?.get(entityId)?.get(setName)),
     },
     ...own,
   }];

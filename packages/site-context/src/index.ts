@@ -57,7 +57,7 @@ export { matchContextSubject } from './buildings-footprint.js';
 export { prepareBasemapContext } from './providers/basemap.js';
 export { fetchThreeDBagBuilding, THREE_D_BAG_AREA_ADAPTER_ID } from './providers/three-d-bag.js';
 export { readBgtContext } from './providers/bgt.js';
-export { readOsmStreetscape } from './providers/osm-streetscape.js';
+export { OSM_STREETSCAPE_CREDITS, readOsmStreetscape, readStreetMapTile, STREETSCAPE_ZOOM, type StreetMapShape } from './providers/osm-streetscape.js';
 export { ELEVATION_CATALOG, readElevationWindow } from './providers/elevation.js';
 export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
@@ -71,12 +71,17 @@ export type { ElevationCogSource, ElevationTransport, ElevationWindowGrid, Eleva
 export { createElevationGridSampler } from './providers/elevation-planetary.js';
 export {
   DEFAULT_MAPTERHORN_BUDGET,
+  MAPTERHORN_CREDIT,
   prepareTerrainTileSnapshot,
   readTerrainGround,
   readTerrainHeight,
+  readTerrainTile,
+  TERRAIN_GLOBAL_ZOOM,
+  TERRAIN_MAX_ZOOM,
   type DecodeTile,
   type MapterhornBudget,
   type TerrainHeight,
+  type TerrainTile,
   type TerrainTileOptions,
 } from './providers/mapterhorn.js';
 export {
@@ -157,3 +162,6 @@ export { loadEnglandContext } from './providers/england-context.js';
 export { loadDutchTerrain } from './providers/dutch-ahn.js';
 export { loadAustriaTerrain } from './providers/austria-bev.js';
 export { ENGLAND_TERRAIN_DATASET_ID, loadEnglandSurface } from './providers/england-surface.js';
+export { fetchViennaBlocks, type ViennaBlocksOptions } from './providers/vienna/blocks.js';
+export { VIENNA_BLOCKS_DATASET } from './providers/vienna/catalog.js';
+export type { ViennaHeights } from './providers/vienna/heights.js';

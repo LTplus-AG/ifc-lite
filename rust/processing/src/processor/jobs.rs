@@ -180,10 +180,14 @@ fn with_worker_caches<'c, T>(
 /// The per-job router: a fresh one at the pass scale, armed with the model-wide
 /// caches (content dedup #1109, brep signatures, IfcMappedItem sources #1623)
 /// and, when enabled, the #1623 Phase 2 don't-bake plan and the cut cache.
-fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
+fn job_router(
+    ctx: &PassContext<'_>,
+    unit_scale: f64,
+    mapped_items: ifc_lite_geometry::SharedMappedItemCache,
+) -> GeometryRouter {
     let mut router = crate::execution::build_router(
         RouterConfig {
-            unit_scale: ctx.unit_scale,
+            unit_scale,
             tessellation_quality: ctx.quality,
             rtc_offset: ctx.rtc_offset,
             ..RouterConfig::default()
@@ -192,7 +196,7 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
         crate::execution::RouterCaches {
             items: ctx.item_dedup_cache.clone(),
             brep_signatures: ctx.brep_signature_cache.clone(),
-            mapped_items: ctx.mapped_item_cache.clone(),
+            mapped_items,
         },
         ctx.material_layers.clone(),
         ctx.instancing_plan.as_ref(),
@@ -221,10 +225,15 @@ fn mesh_job<'c>(
         return Vec::new();
     }
 
+    let unit_class = ctx.project_units.class_for(job.id);
+    let scales = ctx.project_units.scales_for_class(unit_class);
+    let unit_scale = if ctx.project_units.is_uniform() { ctx.unit_scale } else { scales.geometry_length_scale() };
+    let plane_angle = if ctx.project_units.is_uniform() { ctx.seed_plane_angle_to_radians } else { scales.plane_angle_to_radians };
     let mut local_decoder = ctx.entity_index.decoder(ctx.content).with_strict_reals(); // #7678
-    // Seed the unit scales so each fresh decoder skips the O(file) IFCPROJECT scan.
-    local_decoder.seed_unit_scales(ctx.unit_scale, ctx.seed_plane_angle_to_radians);
-    let mut decoder = WorkerCacheGuard::new(local_decoder, worker_point_cache, worker_decoder_cache);
+    local_decoder.seed_unit_scales(unit_scale, plane_angle);
+    let mut isolated_decoder_cache = DecoderCaches::default();
+    let active_decoder_cache = if ctx.project_units.is_uniform() { worker_decoder_cache } else { &mut isolated_decoder_cache };
+    let mut decoder = WorkerCacheGuard::new(local_decoder, worker_point_cache, active_decoder_cache);
 
     let span = crate::execution::JobSpan { id: job.id, start: job.start, end: job.end };
     let entity = match crate::execution::decode_job(&mut decoder, span, crate::execution::SchedulerPolicy::PerJob) {
@@ -235,7 +244,8 @@ fn mesh_job<'c>(
         }
     };
 
-    let local_router = job_router(ctx);
+    let mapped_items = if unit_class == 0 { ctx.mapped_item_cache.clone() } else { ctx.extra_mapped_item_caches[unit_class - 1].clone() };
+    let local_router = job_router(ctx, unit_scale, mapped_items);
     let metadata = crate::element::ElementMeshMetadata {
         global_id: job.global_id.clone(),
         name: job.name.clone(),

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const siteLayersDe = {
+  "siteContext.plan.treeCoverageUnknown": "Baumstandorte · Abdeckung unbekannt",
   "siteContext.workspace.close": "Standortfenster schließen",
   "siteContext.worldwide.confirmHeight": "{crs} deklarieren",
   "siteContext.height.trieste": "Triest 1875 (Adria), Kataster und Bau (EPSG:5778)",
@@ -18,6 +19,9 @@ export const siteLayersDe = {
   "siteContext.worldwide.groundInterpolated": "Ein Teil des Bodens wurde nicht gemessen, meist unter Gebäuden und auf Wasser. Er ist aus dem Boden ringsum interpoliert; der Anteil steht unter „Hinweise“.",
   "siteContext.worldwide.groundMissing": "Für einen Teil dieses Gebiets gibt es keinen gemessenen Boden, er bleibt offen; der Anteil steht unter „Hinweise“.",
   "siteContext.worldwide.heightsConverted": "Die Höhen wurden mit dem Höhen-Grid des BEV von EVRF2000 Austria umgerechnet in: {crs}.",
+  "siteContext.worldwide.heightsRaised": "Die Höhen wurden von Wiener Null in EPSG:5778 umgerechnet: plus die festgelegten 156,68 m.",
+  "siteContext.worldwide.blocksOnly": "Blöcke, die auf Traufhöhe flach enden. Echte Dachformen sind nicht dargestellt.",
+  "siteContext.source.buildingsBlocks": "Gebäude dieser Region als Blöcke, ohne Dachformen",
   "siteContext.worldwide.hideContextBuilding": "Umgebungsgebäude ausblenden",
   "siteContext.worldwide.hideContextBuildingHint": "Überlappendes Umgebungsgebäude in 3D auswählen und in den Eigenschaften ausblenden.",
   "siteContext.worldwide.restoreContextBuildings": "Ausgeblendete Umgebungsgebäude einblenden ({count})",
@@ -30,6 +34,8 @@ export const siteLayersDe = {
   "siteContext.coverage.region.austria": "Österreich",
   "siteContext.coverage.region.berlin": "Berlin (Deutschland)",
   "siteContext.coverage.region.helsinki": "Helsinki (Finnland)",
+  "siteContext.coverage.region.vienna": "Wien (Österreich)",
+  "siteContext.coverage.region.nyc": "New York City (USA)",
   "siteContext.coverage.region.global": "Weltweit",
   "terrainImagery.failure.noSurface": "Das Gelände hat keine dargestellte Oberfläche, für die Bilder angefordert werden könnten.",
   "terrainImagery.failure.crsUnresolved": "{crs} kann nicht aufgelöst werden ({reason}).",

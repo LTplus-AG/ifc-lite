@@ -59,6 +59,8 @@ mod flat_contact;
 mod flush;
 pub(crate) mod geom;
 mod malformed_opening_repair;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use malformed_opening_repair::compact_sort_by;
 mod local_frame;
 mod frame_snap;
 pub(crate) mod hygiene;

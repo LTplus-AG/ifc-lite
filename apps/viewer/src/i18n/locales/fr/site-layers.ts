@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const siteLayersFr = {
+  "siteContext.plan.treeCoverageUnknown": "Emplacement des arbres · Couverture inconnue",
   "siteContext.workspace.close": "Fermer le panneau Site",
   "siteContext.worldwide.confirmHeight": "Déclarer {crs}",
   "siteContext.height.trieste": "Trieste 1875 (Adriatique), cadastre et construction (EPSG:5778)",
@@ -18,6 +19,9 @@ export const siteLayersFr = {
   "siteContext.worldwide.groundInterpolated": "Une partie du sol n’a pas été mesurée, surtout sous les bâtiments et sur l’eau. Elle est interpolée à partir du sol voisin ; la part figure sous « Problèmes ».",
   "siteContext.worldwide.groundMissing": "Une partie de cette zone n’a pas de sol mesuré et reste ouverte ; la part figure sous « Problèmes ».",
   "siteContext.worldwide.heightsConverted": "Les altitudes ont été converties d’EVRF2000 Austria avec la grille du BEV vers : {crs}.",
+  "siteContext.worldwide.heightsRaised": "Les altitudes ont été converties de Wiener Null vers EPSG:5778 en ajoutant les 156,68 m définis.",
+  "siteContext.worldwide.blocksOnly": "Blocs terminés à plat à la hauteur de l’égout. Les vraies formes de toit ne sont pas représentées.",
+  "siteContext.source.buildingsBlocks": "Bâtiments de cette région en blocs, sans formes de toit",
   "siteContext.worldwide.hideContextBuilding": "Masquer le bâtiment de contexte",
   "siteContext.worldwide.hideContextBuildingHint": "Sélectionnez en 3D un bâtiment de contexte qui chevauche le projet, puis masquez-le dans les propriétés.",
   "siteContext.worldwide.restoreContextBuildings": "Réafficher les bâtiments de contexte masqués ({count})",
@@ -30,6 +34,8 @@ export const siteLayersFr = {
   "siteContext.coverage.region.austria": "Autriche",
   "siteContext.coverage.region.berlin": "Berlin (Allemagne)",
   "siteContext.coverage.region.helsinki": "Helsinki (Finlande)",
+  "siteContext.coverage.region.vienna": "Vienne (Autriche)",
+  "siteContext.coverage.region.nyc": "New York (États-Unis)",
   "siteContext.coverage.region.global": "Monde entier",
   "terrainImagery.failure.noSurface": "Le terrain n’a pas de surface affichée pour laquelle demander des images.",
   "terrainImagery.failure.crsUnresolved": "{crs} ne peut pas être résolu ({reason}).",
@@ -105,6 +111,7 @@ export const siteLayersFr = {
   'terrainImagery.background.noCrs': 'L’orthophoto n’a pas de système de coordonnées EPSG ; fournissez son fichier .prj ou .aux.xml.',
   'terrainImagery.background.modelsChanged': 'Les modèles ont changé pendant le chargement de l’orthophoto. Rouvrez l’image.',
   'terrainImagery.background.noCanvas': 'Ce navigateur ne peut pas préparer l’orthophoto.',
+  "siteContext.plan.rail": "Voies ferrées",
   "siteContext.roads.title": "Routes sur le terrain",
   "siteContext.roads.limit": "La limite de dessin est atteinte : seules les routes à moins de {radius} m du site sont dessinées.",
   "siteContext.roads.gaps": "Environ {length} m de lignes de route ne sont pas dessinés, car le terrain y présente une lacune ou s’arrête avant.",

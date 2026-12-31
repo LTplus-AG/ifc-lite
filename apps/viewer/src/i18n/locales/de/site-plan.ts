@@ -13,6 +13,7 @@ export const sitePlanDe = {
   "siteContext.plan.loadFailed": "Der Lageplan konnte nicht geladen werden.",
   "siteContext.plan.partial": "{layer} · {count} · Teilweise Abdeckung",
   "siteContext.plan.road": "Straßen",
+  "siteContext.plan.rail": "Bahnstrecken",
   "siteContext.plan.sources": "Beim Laden des Lageplans wird ein Rechteck um den Standort, das auf einem Raster von mindestens 100 m liegt, gesendet an:",
   "siteContext.plan.summary": "Lageplan · Norden oben · {width} m breit",
   "siteContext.plan.tree": "Baumstandorte",

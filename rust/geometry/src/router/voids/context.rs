@@ -48,6 +48,7 @@ impl VoidContext {
     /// The context without the openings marked in `dropped` (one flag for each of
     /// `openings`), the others grouped as they are for a host that never had
     /// those. The plans describe the full set, so they are not carried over.
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     pub(super) fn without(&self, dropped: &[bool]) -> VoidContext {
         let kept = self.openings.iter().zip(dropped).filter(|(_, dropped)| !**dropped);
         let openings: Vec<CutterKind> = kept.map(|(opening, _)| opening.clone()).collect();

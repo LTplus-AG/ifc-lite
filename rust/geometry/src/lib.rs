@@ -189,6 +189,7 @@ pub(crate) mod profile_generic;
 #[cfg(test)]
 #[path = "scalar_adjoint_tests.rs"]
 mod scalar_adjoint;
+mod shared_sort;
 mod telemetry_transaction;
 pub use rect_fast::RectFastStats;
 pub(crate) mod router;
@@ -243,6 +244,8 @@ pub use csg::{calculate_normals, ClippingProcessor, GroupCut, GroupReject, Plane
 pub use diagnostics::{BoolFailure, BoolFailureReason, BoolOp, PendingDiagnosticState};
 pub use error::{Error, Result};
 pub use float_order::cmp_f64_nan_last;
+#[doc(hidden)] // shared with `ifc-lite-wasm`
+pub use shared_sort::stable_sort_by;
 #[allow(deprecated)]
 pub use grid_axis::grid_axis_endpoints;
 pub use grid_axis::GridAxisReader;

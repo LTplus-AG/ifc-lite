@@ -15,6 +15,7 @@
  */
 
 import type { ViewerState } from '@/store';
+import { completeRoomGeometry } from '@/store/slices/roomElementGeometry';
 import { requestRemesh, type EditCause } from './remesh-service';
 
 type Get = () => ViewerState;
@@ -59,6 +60,14 @@ export function forgetRemesh(get: Get, batchId: string): void {
   entries(get).delete(batchId);
 }
 
+/** Re-mesh; what a model rebuilt from a shared room refuses is drawn from its IFC records (#14903). */
+async function remeshOrDraw(get: Get, modelId: string, expressIds: readonly number[], cause: EditCause, movedIds?: readonly number[]): Promise<void> {
+  const outcome = await requestRemesh(get, modelId, expressIds, cause, movedIds);
+  if (outcome.status !== 'refused') return;
+  try { completeRoomGeometry(get, modelId, expressIds); }
+  catch (error) { console.error('[remesh] the shapes of a room model could not be drawn from its records', error); }
+}
+
 /**
  * Record a just-committed geometry edit and re-mesh it now: the one call an
  * authoring action makes after writing its batch. A null batch (nothing was
@@ -69,7 +78,7 @@ export function remeshAfterCommit(
 ): void {
   if (batchId === null) return;
   rememberRemesh(get, batchId, modelId, expressIds, cause, { movedIds });
-  void requestRemesh(get, modelId, expressIds, cause, movedIds);
+  void remeshOrDraw(get, modelId, expressIds, cause, movedIds);
 }
 
 /** Re-mesh what `batchId` re-shaped, after undo or redo restored its view. */
@@ -83,5 +92,5 @@ export function remeshForBatch(get: Get, modelId: string, batchId: string | unde
       entry.onAfterReplayError?.(error);
     }
   }
-  void requestRemesh(get, entry.modelId, entry.expressIds, entry.cause, entry.movedIds);
+  void remeshOrDraw(get, entry.modelId, entry.expressIds, entry.cause, entry.movedIds);
 }

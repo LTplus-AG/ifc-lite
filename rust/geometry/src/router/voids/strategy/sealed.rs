@@ -18,6 +18,8 @@ use crate::{telemetry_transaction, Mesh};
 /// All or nothing. The cut runs on a provisional execution, and when its result
 /// is not certain to hold the cavities the host goes on with every opening,
 /// its diagnostics and work counters as if this had not been tried.
+#[cfg_attr(target_arch = "wasm32", cold)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, element_id: u32) -> Option<Cut> {
     let Split { cavities, rest, closed_host } = split(host, ctx, execution.tessellation_quality)?;
     let host_is_cut = !rest.is_noop();

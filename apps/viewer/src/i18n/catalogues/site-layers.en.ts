@@ -5,6 +5,7 @@
 import type { TranslationValue } from '../types';
 
 export const siteLayersEn = {
+  'siteContext.plan.treeCoverageUnknown': 'Tree locations · Coverage unknown',
   'siteContext.workspace.close': 'Close Site panel',
   'siteContext.worldwide.confirmHeight': 'Declare {crs}',
   'siteContext.height.trieste': 'Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778)',
@@ -20,6 +21,9 @@ export const siteLayersEn = {
   'siteContext.worldwide.groundInterpolated': 'Some of the ground was not measured, mostly under buildings and on water. It is interpolated from the ground around it; the share is listed under Issues.',
   'siteContext.worldwide.groundMissing': 'Part of this area has no measured ground and stays open; the share is listed under Issues.',
   'siteContext.worldwide.heightsConverted': 'Heights were converted from EVRF2000 Austria to {crs} with the height grid of the BEV.',
+  'siteContext.worldwide.heightsRaised': 'Heights were converted from Wiener Null to EPSG:5778 by adding the defined 156.68 m.',
+  'siteContext.worldwide.blocksOnly': 'Blocks with flat tops at the eaves. Real roof shapes are not shown.',
+  'siteContext.source.buildingsBlocks': 'Buildings of this region as blocks, without roof shapes',
   'siteContext.worldwide.hideContextBuilding': 'Hide context building',
   'siteContext.worldwide.hideContextBuildingHint': 'Select an overlapping context building in 3D, then choose Hide context building in Properties.',
   'siteContext.worldwide.restoreContextBuildings': 'Restore hidden context buildings ({count})',
@@ -32,6 +36,8 @@ export const siteLayersEn = {
   'siteContext.coverage.region.austria': 'Austria',
   'siteContext.coverage.region.berlin': 'Berlin (Germany)',
   'siteContext.coverage.region.helsinki': 'Helsinki (Finland)',
+  'siteContext.coverage.region.vienna': 'Vienna (Austria)',
+  'siteContext.coverage.region.nyc': 'New York City (USA)',
   'siteContext.coverage.region.global': 'Global (worldwide)',
   'terrainImagery.failure.noSurface': 'The terrain has no rendered surface to request imagery for.',
   'terrainImagery.failure.crsUnresolved': '{crs} cannot be resolved ({reason}).',

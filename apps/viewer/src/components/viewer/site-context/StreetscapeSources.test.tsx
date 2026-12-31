@@ -20,6 +20,7 @@ import { installFakeWorker, type FakeWorker } from '@/test/race';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
 import { StreetscapePlanView } from './StreetscapePlanView';
+import { SwissLayersPanel } from './SwissLayersPanel';
 import { WorldwideContextSection } from './WorldwideContextSection';
 
 const initial = useViewerStore.getState();
@@ -31,6 +32,20 @@ afterEach(() => {
 
 const links = (root: ParentNode) => [...root.querySelectorAll('a')].map(link => link.getAttribute('href'));
 const OSM_LINKS = ['https://openfreemap.org/tos/', 'https://openmaptiles.org/', 'https://www.openstreetmap.org/copyright'];
+
+// First in this file: the index is kept once it has loaded, and the same null stays when it cannot be loaded.
+test('without the coordinate system index the Swiss layers can still be loaded, but not the plan alone', () => {
+  const { setSwissContextChoice } = useViewerStore.getState();
+  setSwissContextChoice({ sitePlan: true, categories: ['terrain'] });
+  const container = render(<SwissLayersPanel modelId="project" addModel={async () => null} removeModel={() => {}}
+    anchor={{ ok: true, centre: { x: 2_600_000, y: 1_200_000 }, heightAssumed: false, mapUnitAssumed: false }}
+    loadContext={async () => ({ loadSiteContext: async () => {} })} />);
+  const load = () => [...container.querySelectorAll('button')].find(button => button.textContent?.includes('Load site context'));
+  assert.match(container.querySelector('[data-testid="site-plan-sources"]')?.textContent ?? '', /Finding data sources/, 'no index yet');
+  assert.equal(load()?.disabled, false);
+  act(() => setSwissContextChoice({ categories: [] }));
+  assert.equal(load()?.disabled, true);
+});
 
 /** A project that states no height datum, in Lambert-93 unless told otherwise. */
 function projectAt(eastings: number, northings: number, crs = 'EPSG:2154') {
@@ -129,6 +144,7 @@ test('each area is filled by itself with its own holes, then the outlines withou
   const drawn: string[] = [];
   t.mock.method(HTMLCanvasElement.prototype, 'getContext', () => ({
     fillRect() {},
+    setLineDash(pattern: number[]) { drawn.push('dash ' + pattern.join(',')); },
     stroke({ rings, points }: Path) { drawn.push(`stroke ${rings} rings, ${points} points`); },
     fill({ rings, points }: Path, rule: string) { drawn.push(`fill ${rings} rings, ${points} points, ${rule}`); },
   }));
@@ -145,6 +161,8 @@ test('each area is filled by itself with its own holes, then the outlines withou
         { id: 'arm cut off by a tile', geometry: { type: 'Polygon', coordinates: [square(0, 0.5)] }, outline: [[[0, 0], [0.5, 0], [0.5, 0.5]]] },
         { id: 'pond with an island', geometry: { type: 'Polygon', coordinates: [square(0.1, 0.9), square(0.4, 0.6)] } },
       ] },
+      { kind: 'rail', status: 'received', reasons: [], attribution: [],
+        features: [{ id: 'tram', geometry: { type: 'LineString', coordinates: [[0, 0], [1, 1]] } }] },
       { kind: 'tree', status: 'received', reasons: [], attribution: [], features: [{ id: 'oak', geometry: { type: 'Point', coordinates: [0.5, 0.5] } }] },
     ],
   }} />);
@@ -152,6 +170,7 @@ test('each area is filled by itself with its own holes, then the outlines withou
     'fill 1 rings, 5 points, evenodd', 'fill 1 rings, 4 points, evenodd', 'stroke 1 rings, 5 points', 'stroke 1 rings, 4 points',
     'fill 1 rings, 5 points, evenodd', 'fill 2 rings, 10 points, evenodd',
     'stroke 0 rings, 3 points', 'stroke 0 rings, 3 points', 'stroke 2 rings, 10 points',
+    'dash 7,4', 'stroke 0 rings, 2 points', 'dash ',
     'fill 1 rings, 0 points, evenodd', 'stroke 1 rings, 0 points',
   ]);
 });
@@ -262,7 +281,7 @@ for (const { what, change } of [
 
 test('a plan that fails for one project leaves the plan of another, and no load of the plan changes the chosen layers', async t => {
   const { root, load, finish } = await openPlan(t);
-  const choice = { radius: 300, categories: ['parcel'], imagery: true } as const;
+  const choice = { radius: 300, categories: ['parcel'], imagery: true, sitePlan: false } as const;
   useViewerStore.setState({ swissContextChoice: choice });
   const own = { ...PLAN, modelId: 'other', declaration: '', radius: 100 };
   useViewerStore.setState({ siteStreetscapePlan: own });

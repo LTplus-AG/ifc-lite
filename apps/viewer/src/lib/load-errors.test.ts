@@ -12,6 +12,7 @@ import { RetainedStallError } from './retained/retainedGeometrySource.js';
 import { formatLoadError } from './load-error-message.js';
 import { resolve } from '../i18n/registry.js';
 import { scrubEvent } from './analytics-scrub.js';
+import { isStaleDeploymentError } from './stale-deployment.js';
 
 describe('classifyLoadError', () => {
   it('classifies the wasm-bindgen non-OK HTTP status as wasm_engine_load', () => {
@@ -977,6 +978,28 @@ describe('invalid .ifcZIP contents (#8258)', () => {
       assert.match(guidance, /Extract and open a single model directly/);
       assert.match(guidance, /export a smaller model/);
     }
+  });
+
+  it('tells the user to fetch a damaged archive again, whatever its entry is called (#14998)', async () => {
+    for (const name of ['room.ifc', 'out of memory.ifc', 'Failed to fetch dynamically imported module.ifc']) {
+      const zip = new JSZip();
+      zip.file(name, 'ISO-10303-21; 4.125');
+      const bytes = await zip.generateAsync({ type: 'uint8array' });
+      bytes[new TextDecoder('latin1').decode(bytes).indexOf('4.125')] ^= 1;
+      const error = await unwrapIfcZipWithResources(bytes.slice().buffer).then(
+        () => { throw new Error('expected the parser to refuse the archive'); },
+        (refusal: unknown) => refusal,
+      );
+      assert.equal(classifyLoadError(error), 'invalid_archive', String(error));
+      assert.equal(isStaleDeploymentError(error), false, String(error));
+      const guidance = formatLoadError(error, 'bundle.ifczip');
+      assert.match(guidance, /"bundle\.ifczip".*is damaged/);
+      assert.match(guidance, /Copy or download the file again/);
+      assert.doesNotMatch(guidance, /closing other tabs|exactly one/);
+    }
+    const refusal = 'This .ifcZIP archive\'s extracted entry "a.ifc" is damaged: its content does not match its checksum. Copy or download the file again.';
+    assert.equal(classifyLoadError(`Upload failed: ${refusal}`), 'unknown');
+    assert.equal(classifyLoadError(`${refusal} Internal state corrupted.`), 'unknown');
   });
 
   it('retains classification after analytics filename scrubbing, including the production form', () => {

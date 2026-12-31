@@ -709,13 +709,46 @@ test('street plans ask the site’s own country, in capped boxes that do not giv
   }
 });
 
-test('a declared height system without measured terrain nearby gets the approximate worldwide layers', async t => {
+test('Lower Manhattan plans USGS ground with NAVD88 and credits both possible building sources', async t => {
   restoreAfter(t);
-  // Lower Manhattan: no catalogued source has NAVD88 heights.
   const planned = await planFor(placedModel('new-york', 'EPSG:32618', [583960, 4507380], 'NAVD88'), 200);
   assert.equal(planned.verticalCrs, 'EPSG:5703');
-  assert.deepEqual(summary(planned), APPROXIMATE_ONLY);
-  assert.deepEqual(planned.unavailable, [], 'no detailed source was tried, so none failed');
+  const buildings = planned.layers.find(layer => layer.kind === 'buildings');
+  assert.ok(buildings);
+  assert.deepEqual(buildings.dataset.attribution.map(a => a.datasetId), ['5zhs-2jue', 'overture-footprints-preview']);
+  const descriptor = regionalContextRequest(JSON.parse(await worldwideContextPlan.buildWorldwideLayerFile(
+    buildings, planned.crs, 'estimated',
+  ).text()));
+  assert.equal(descriptor.provider, 'prepared-footprints');
+  assert.deepEqual(descriptor.bounds, planned.bounds, 'both providers get the same grid box');
+  assert.deepEqual(summary(planned), [['terrain', 'nyc-3dep', false], APPROXIMATE_ONLY[1]]);
+  assert.equal(planned.layers[0].fallback?.approximatePreview, true);
+  assert.equal(planned.layers[0].fallback?.dataset.datasetId, 'copernicus-dsm-30m');
+});
+
+test('the NYC terrain descriptor covers the privacy cell and requires matching heights inside the city', async t => {
+  restoreAfter(t);
+  const crs = 'EPSG:32618';
+  const at: Point = [585631.396, 4511327.034];
+  const model = placedModel('midtown', crs, at, 'NAVD88');
+  for (const radius of [100, 200, 300, 500]) {
+    const plan = await planFor(model, radius);
+    assert.equal(plan.layers[0].dataset.datasetId, 'nyc-3dep');
+    if (radius !== 100) continue;
+    const file = worldwideContextPlan.buildWorldwideLayerFile(plan.layers[0], crs, 'estimated');
+    assert.deepEqual(regionalContextRequest(JSON.parse(await file.text())), {
+      provider: 'nyc-3dep', layer: 'terrain', bounds: [585502, 4511177, 585805, 4511490],
+    });
+  }
+  const undeclared = await planFor(placedModel('no-datum', crs, at), 100);
+  assert.deepEqual(summary(undeclared), APPROXIMATE_ONLY);
+  assert.deepEqual(undeclared.heightReferences, ['EPSG:5703', 'EPSG:3855']);
+  assert.deepEqual(summary(await planFor(placedModel('other-datum', crs, at, 'EPSG:3855'), 100)), APPROXIMATE_ONLY);
+  // Jersey City lies inside the catalogue rectangle but outside the city polygon.
+  const outside = await planFor(placedModel('jersey-city', crs, [580600, 4507900], 'NAVD88'), 100);
+  assert.equal(outside.verticalCrs, 'EPSG:5703');
+  assert.deepEqual(summary(outside), APPROXIMATE_ONLY);
+  assert.deepEqual(outside.unavailable, []);
 });
 
 test('every layer and radius asks for the same boxes wherever the site lies in its grid cell', async t => {
@@ -792,6 +825,7 @@ test('a Dutch project with NAP heights gets the Dutch terrain at every radius, a
 
 test('an Austrian project gets the Austrian terrain in its own heights at every radius, and the worldwide one behind it', async t => {
   restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
   // St. Stephen's, and a site at the edge between two of the published files; both also by PROJ in EPSG:3035.
   const systems = [['EPSG:9274', 'als-dtm-1m'], ['EPSG:5778', 'als-dtm-1m-trieste'], ['Wiener Null', 'als-dtm-1m-vienna']] as const;
   for (const [datum, dataset] of systems) for (const [at, [e, n]] of [[[602012.63, 5340385.84], [4794226, 2808768]], [[607947.47, 5342615.43], [4800000, 2811400]]] satisfies [Point, Point][]) {
@@ -932,5 +966,34 @@ test('a plan fails while its projection cannot be resolved, and a retry reaches 
   await settled.promise;
   stop();
   assert.deepEqual(seen, ['failed', 'pending', 'ready']);
-  assert.deepEqual(summary(worldwideContextPlan.getWorldwideContextPlanSnapshot(model.id, 100, key)), APPROXIMATE_ONLY);
+  assert.deepEqual(summary(worldwideContextPlan.getWorldwideContextPlanSnapshot(model.id, 100, key)), [['terrain', 'nyc-3dep', false], APPROXIMATE_ONLY[1]]);
+});
+
+test('Vienna plans blocks then worldwide footprints with BEV terrain in Wiener Null and Trieste heights', async t => {
+  restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
+  const chain = async (datum?: string) => {
+    const model = placedModel('vienna', 'EPSG:31256', [2_900, 341_100], datum);
+    showOnly(model);
+    const { value } = await planAsNewSubscriber(model.id, 100);
+    assert.ok(value);
+    const buildings = value.layers.find(layer => layer.kind === 'buildings');
+    return {
+      buildings: [buildings?.dataset.datasetId, buildings?.fallback?.dataset.datasetId].filter((id): id is string => Boolean(id)),
+      terrain: value.layers.find(layer => layer.kind === 'terrain')?.dataset.datasetId,
+      verticalCrs: value.verticalCrs,
+      layers: value.layers,
+    };
+  };
+  const [blocks, worldwide] = ['wien-baukoerpermodell', 'overture-footprints-preview'];
+  assert.deepEqual((await chain('Wiener Null')).buildings, [blocks, worldwide]);
+  assert.deepEqual((await chain('EPSG:5778')).buildings, [`${blocks}-trieste`, worldwide]);
+  assert.deepEqual((await chain('EPSG:9274')).buildings, [worldwide]);
+  assert.deepEqual((await chain()).buildings, [worldwide]);
+  clearWorldwideContextPlanCache();
+  for (const [datum, terrain] of [['Wiener Null', 'als-dtm-1m-vienna'], ['EPSG:5778', 'als-dtm-1m-trieste'], ['EPSG:9274', 'als-dtm-1m']]) {
+    const planned = await chain(datum);
+    assert.equal(planned.terrain, terrain);
+    for (const layer of planned.layers) if (!layer.approximatePreview) assert.equal(layer.dataset.frame.verticalCrs, planned.verticalCrs);
+  }
 });

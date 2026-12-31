@@ -27,6 +27,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { IfcServerClient, IfcServerError, type HealthResponse, type ParquetBatch, type ParquetParseResponse, type ProcessedModelRef } from '@ifc-lite/server-client';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { clearDirectSnapshotOwner, hasActiveDirectSnapshotOwner, registerDirectSnapshotOwner } from '@/components/viewer/sceneSnapshotOwnership.js';
+import { posthog } from '@/lib/analytics';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -176,6 +177,24 @@ it('opens the stored result from the reference alone and publishes its propertie
   assert.equal(model()?.ifcDataStore?.fileSize, 46_000_000);
   assert.equal(useViewerStore.getState().toGlobalId(model()!.id, 2), 2);
 });
+
+// A retry after a WASM memory failure can land on the server path, so its row says so. The server
+// applies neither local fidelity input: reporting one would fabricate an attribution (#2388).
+for (const isResourceRetry of [true, false]) {
+  it(`#2388 the server ifc_model_loaded event says is_resource_retry: ${isResourceRetry}, and no local fidelity input`, async () => {
+    const captured: Array<Record<string, unknown>> = [];
+    mock.method(posthog, 'capture', (...[event, props]: Parameters<typeof posthog.capture>) => {
+      if (event === 'ifc_model_loaded') captured.push({ ...(props ?? {}) });
+      return undefined;
+    });
+    await act(async () => { root.render(<Probe />); });
+    await act(async () => { await loadStored({ ...processedModel, name: 'stored.ifc' }, undefined, { isResourceRetry, tierOverride: 'lowest' }); });
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].load_path, 'server');
+    assert.equal(captured[0].is_resource_retry, isResourceRetry);
+    for (const field of ['tessellation_tier', 'skip_small_cuts']) assert.equal(field in captured[0], false, field);
+  });
+}
 
 // Each cause has its own message; only a transient one offers Retry.
 const CAUSES: ReadonlyArray<readonly [string, () => unknown, RegExp, string, boolean]> = [

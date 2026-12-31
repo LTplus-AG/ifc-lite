@@ -10,8 +10,8 @@ import { jcsCanonicalBytes } from './jcs.js';
 export { PARAM_BAKED, paramRecord };
 
 export class CarrierError extends Error {
-  constructor(readonly code: string, key: string) {
-    super(`${code} on ${key}`);
+  constructor(readonly code: string, readonly key: string, readonly edge?: string) {
+    super(`${code} on ${key}${edge === undefined ? '' : ` at its edge ${edge}`}`);
   }
 }
 

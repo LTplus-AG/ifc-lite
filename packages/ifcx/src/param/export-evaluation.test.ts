@@ -38,7 +38,7 @@ it('asks once for each set of values, with the packages that the record names an
   const asked = evaluator(catalog);
   const { elements, issues } = await readEvaluatedExportScene([catalog], asked);
   assert.equal(asked.requests.length, 3);
-  for (const { representations } of asked.requests) assert.deepEqual(representations, ['Body', 'Clearance']);
+  assert.deepEqual(asked.requests.map(({ representations }) => representations), [['Body', 'Clearance'], ['Body', 'Clearance'], ['Body']]);
   assert.deepEqual(asked.requests.map(({ documents }) => documents.map(json => JSON.parse(json).id)), [[], [], ['example.org/pipe/copper-elbow-dims']]);
   assert.deepEqual(asked.requests.map(({ values }) => values.width), [0.6, 0.5, undefined]);
   for (const { meshes, path } of elements) assert.equal(meshes.find(({ name }) => name === 'Body')!.solids?.length, 1, path);
@@ -150,11 +150,16 @@ const opUsing = (name: string, json: string, more: object = {}) =>
   ({ op: 'use', id: name, ref: { definition: `example.org/${name}@1.0.0`, digest: digestOf(json) }, ...more });
 
 /** The catalog, whose basins have these ops too, and with these documents. The record of an evaluation lists `uses`. */
-function basinsWith(ops: object[], uses: Record<string, string>, documents: string[], slot?: { definition: string; digest: string }): IfcxFile {
+function basinsWith(ops: object[], uses: Record<string, string>, documents: string[], options: {
+  slot?: { definition: string; digest: string };
+  context?: Record<string, object>;
+} = {}): IfcxFile {
+  const { slot, context } = options;
   const old = recordOf(nodeOf(catalog, 'Basin_1')).dependencies.definition as string;
   const json = catalog.data.find(({ attributes }) => String(attributes?.['ifcxparam::definition']).includes('"id":"example.org/sanitary/wall-basin",'))!.attributes!['ifcxparam::definition'] as string;
   const definition = JSON.parse(json);
   definition.representations[0].ops.push(...ops);
+  if (context) definition.context = context;
   if (slot) definition.inputs.trap = { type: { slot: 'trap' }, scope: 'instance' };
   const changed = jcsCanonicalString(definition);
   const file = JSON.parse(JSON.stringify(catalog).replaceAll(old.slice(7), digestOf(changed).slice(7))) as IfcxFile;
@@ -207,7 +212,7 @@ it('gives the evaluator what stands behind a condition that is false', async () 
 it('gives the evaluator what a value names, and what that uses in turn', async () => {
   // The record does not list it, since the op that reads the slot is behind a condition that is false.
   const { ref } = opUsing('b', b);
-  const file = basinsWith([{ op: 'use', id: 'trap', slot: 'trap', when: { op: 'lit', args: [false] } }], {}, [b, c, unused], ref);
+  const file = basinsWith([{ op: 'use', id: 'trap', slot: 'trap', when: { op: 'lit', args: [false] } }], {}, [b, c, unused], { slot: ref });
   assert.deepEqual(await idsFor(file), Array(2).fill(['example.org/b', 'example.org/c']));
 });
 
@@ -282,4 +287,106 @@ it('keeps the record context in the evaluation key and refuses a malformed stamp
   const { issues } = await readEvaluatedExportScene([file], asked);
   assert.deepEqual(asked.requests.filter(r => r.values.width === 0.6).map(r => r.handedness), ['normal', 'mirrored']);
   assert.ok(issues.some(issue => issue.path === third.path && issue.message.includes('Invalid derived record at /context')));
+});
+
+it('ifcx-param#95 excludes only the occurrence with a missing, malformed or mismatched profile stamp', async () => {
+  for (const stamp of [undefined, 'malformed', `sha256-${'0'.repeat(64)}`]) {
+    const file = structuredClone(catalog);
+    const target = nodeOf(file, 'Basin_3');
+    if (stamp === undefined) Reflect.deleteProperty(recordOf(target), 'bakeProfileDigest');
+    else Object.assign(recordOf(target), { bakeProfileDigest: stamp });
+    const asked = evaluator(file);
+    for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+      assert.deepEqual(scene.elements.filter(e => e.fault).map(e => [e.path, e.fault?.code]), [[target.path, 'instanceStatus']]);
+      assert.match(scene.elements.find(e => e.path === target.path)!.fault!.message, /bake profile/);
+    }
+    assert.deepEqual(asked.requests.map(r => r.values.width), [0.6, undefined]);
+  }
+});
+
+it('ifcx-param#95 defaults an absent project profile to Body and checks each definition before dispatch', async () => {
+  const file = structuredClone(catalog);
+  const project = file.data.find(node => node.attributes?.['ifcxparam::bakeProfile'])!;
+  delete project.attributes!['ifcxparam::bakeProfile'];
+  const asked = evaluator(file);
+  const scene = await readEvaluatedExportScene([file], asked);
+  assert.deepEqual(scene.elements.filter(e => e.fault).map(e => e.name), ['Basin_1', 'Basin_2', 'Basin_3']);
+  assert.deepEqual(asked.requests.map(r => r.representations), [['Body']]);
+});
+
+it('#15934 checks 1.0 stamps against representation names even with a project cut height', async () => {
+  const file = basinsWith([], {}, [], { context: { cut: { kind: 'viewCut' } } });
+  const project = file.data.find(node => node.attributes?.['ifcxparam::bakeProfile'])!;
+  project.attributes!['ifcxparam::bakeProfile'] = { representations: ['Body', 'Clearance'], cutHeight: 1 };
+  const asked = evaluator(file);
+  for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+    assert.equal(scene.elements.length, 4);
+    assert.deepEqual(scene.elements.flatMap(e => e.fault ? [e.fault] : []), []);
+  }
+  const basins = asked.requests.filter(r => r.definitionJson.includes('viewCut'));
+  assert.deepEqual(basins.map(r => r.representations), [['Body', 'Clearance'], ['Body', 'Clearance']]);
+});
+
+it('#15934 refuses a missing unconditional clearance even if the stored output names agree', async () => {
+  const file = structuredClone(catalog);
+  const target = nodeOf(file, 'Basin_3');
+  const { outputDigest } = target.attributes!['ifcxparam::derived'] as { outputDigest: Record<string, string> };
+  const key = 'Clearance.installation';
+  assert.ok(target.children![key] && outputDigest[key]);
+  delete target.children![key];
+  delete outputDigest[key];
+  const asked = evaluator(file);
+  for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+    assert.deepEqual(scene.elements.filter(e => e.fault).map(e => [e.path, e.fault?.code]), [[target.path, 'instanceStatus']]);
+  }
+  assert.deepEqual(asked.requests.map(r => r.values.width), [0.6, undefined]);
+});
+
+it('#15934 requires a valid profile stamp even if the pinned definition is unavailable', async () => {
+  const file = structuredClone(catalog);
+  const elbow = nodeOf(file, 'Elbow_1');
+  const type = file.data.find(({ path }) => path === Object.values(elbow.inherits!)[0])!;
+  const { digest } = type.attributes!['ifcxparam::ref'] as { digest: string };
+  const embedded = nodeOf(file, `definition:${digest.slice(7)}`);
+  file.data = file.data.filter(node => node !== embedded);
+  const fault = (scene: ReturnType<typeof readExportScene>) => scene.elements.find(e => e.path === elbow.path)!.fault;
+  assert.equal(fault(readExportScene([file])), undefined);
+  for (const stamp of [undefined, 'bad']) {
+    if (stamp === undefined) Reflect.deleteProperty(recordOf(elbow), 'bakeProfileDigest');
+    else Object.assign(recordOf(elbow), { bakeProfileDigest: stamp });
+    for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], evaluator(file))]) {
+      assert.match(fault(scene)!.message, /bake profile/);
+    }
+  }
+});
+
+it('#15934 refuses a mixed representation array before dispatching any evaluations', async () => {
+  const file = structuredClone(catalog);
+  const project = file.data.find(node => node.attributes?.['ifcxparam::bakeProfile'])!;
+  project.attributes!['ifcxparam::bakeProfile'] = { representations: ['Clearance', 7, null] };
+  const asked = evaluator(file);
+  for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+    assert.equal(scene.elements.filter(e => e.fault?.code === 'instanceStatus').length, 4);
+  }
+  assert.equal(asked.requests.length, 0);
+});
+
+it('#15934 a dangling edge cannot hide conflicting authors with identical inherited values', async () => {
+  for (const shared of [true, false]) {
+    const file = structuredClone(catalog);
+    const elbow = nodeOf(file, 'Elbow_1');
+    const type = file.data.find(({ path }) => path === Object.values(elbow.inherits!)[0])!;
+    const key = 'ifcxparam::value::org.example::pipe.copper-elbow::angle';
+    const value = type.attributes![key];
+    assert.ok(value !== undefined);
+    file.data.push(shared ? { path: 'extra', inherits: { base: type.path } } : { path: 'extra', attributes: { [key]: value } });
+    Object.assign(elbow.inherits!, { missing: 'nowhere', extra: 'extra' });
+    const asked = evaluator(file);
+    for (const scene of [readExportScene([file]), await readEvaluatedExportScene([file], asked)]) {
+      const { fault } = scene.elements.find(e => e.path === elbow.path)!;
+      if (shared) assert.equal(fault, undefined);
+      else assert.match(fault?.message ?? '', /inheritsConflict.*angle/);
+    }
+    if (!shared) assert.ok(asked.requests.every(r => !r.definitionJson.includes('copper-elbow')));
+  }
 });

@@ -1,5 +1,6 @@
 ---
 "@ifc-lite/wasm": patch
+"@ifc-lite/server-bin": patch
 ---
 
 Slabs with many void formers cast into them load quickly and keep their voids. Openings that lie wholly inside a slab are now taken out before the boolean cuts and added to the result as closed cavities, at any rotation of the building in plan. Where the other openings leave the slab open, all of them are cut together as before (#14136).

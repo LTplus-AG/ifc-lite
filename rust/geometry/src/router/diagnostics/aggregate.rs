@@ -13,7 +13,7 @@ use super::{
 
 /// Most frequent first, then by name.
 pub(super) fn sort_reasons(reasons: &mut [ReasonCount]) {
-    reasons.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.reason.cmp(&b.reason)));
+    crate::stable_sort_by(reasons, |a, b| b.count.cmp(&a.count).then_with(|| a.reason.cmp(&b.reason)));
 }
 
 /// Build a v5 [`GeometryDiagnostics`] from drained router data and triangle counts.
@@ -86,7 +86,7 @@ pub fn aggregate_diagnostics(
         .iter()
         .filter(|(_, hd)| hd.csg_failure_count > 0)
         .collect();
-    worst.sort_by(|a, b| {
+    crate::stable_sort_by(&mut worst, |a, b| {
         b.1.csg_failure_count.cmp(&a.1.csg_failure_count).then_with(|| a.0.cmp(b.0))
     });
     let worst_hosts: Vec<WorstHost> = worst

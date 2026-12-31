@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 /// Whether every triangle of `mesh` is reached from every other one over shared
 /// edges. Corners are equal when their stored coordinates are, `-0.0` and `0.0`
 /// included. `false` for no triangles. An out-of-range index panics.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 pub(crate) fn edge_connected(mesh: &Mesh) -> bool {
     let key = |i: u32| {
         let at = i as usize * 3;
@@ -36,6 +37,7 @@ pub(crate) fn edge_connected(mesh: &Mesh) -> bool {
     pieces == 1
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn root(parent: &mut [u32], mut i: u32) -> u32 {
     while parent[i as usize] != i {
         parent[i as usize] = parent[parent[i as usize] as usize];

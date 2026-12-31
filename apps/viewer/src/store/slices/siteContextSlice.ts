@@ -3,11 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Site context state: the request the user made ("Load site context"), how
- * each category of it is doing, and what every loaded site-context model
- * carries that the viewport and the metadata panel must show (attribution,
- * issues, the height assumption).
- *
+ * Site context state for the panel and viewport.
  * Two lifetimes live here on purpose. A REQUEST belongs to the fetch the user
  * started: it has an abort handle and per-category progress, and a new
  * request replaces it. A MODEL record belongs to a loaded site-context model,
@@ -27,10 +23,12 @@ import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient'
 import type { LayerRequest } from '@/lib/site-context/request-boxes';
 import type { OwnedStreetscapePlan, StreetscapeFailure } from '@/lib/site-context/streetscape-plan';
 import type { ContextVisualStyle } from '@/lib/site-context/context-lookdev';
+import type { SiteContextRadius } from '@/lib/site-context/site-context-radii';
 import { defineSliceTeardown } from '../teardown.js';
 
-export type SiteContextRadius = 100 | 200 | 300 | 500;
-export const SITE_CONTEXT_RADII: readonly SiteContextRadius[] = [100, 200, 300, 500];
+type ViewerContextProgress = SiteContextProgress | { stage: 'site-plan' };
+
+export { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/lib/site-context/site-context-radii';
 /** The categories the viewer can request. `buildings` arrives from the core when it is built; nothing here changes then. */
 export const SITE_CONTEXT_CATEGORIES: readonly SiteContextLayerKind[] = ['terrain', 'parcel', 'buildings'];
 
@@ -151,8 +149,9 @@ export interface SwissContextChoice {
   radius: SiteContextRadius;
   categories: readonly SiteContextLayerKind[];
   imagery: boolean;
+  sitePlan: boolean;
 }
-const SWISS_CHOICE: SwissContextChoice = { radius: 200, categories: ['terrain', 'parcel', 'buildings'], imagery: true };
+const SWISS_CHOICE: SwissContextChoice = { radius: 200, categories: ['terrain', 'parcel', 'buildings'], imagery: true, sitePlan: false };
 
 /**
  * Run state belongs to one run. `siteContextAbort` is the run's identity: a
@@ -168,7 +167,7 @@ export interface SiteContextSlice {
   swissContextChoice: SwissContextChoice;
   worldwideContextChoice: WorldwideContextChoice;
   siteContextCategories: Partial<Record<SiteContextLayerKind, SiteContextCategoryState>>;
-  siteContextProgress: SiteContextProgress | null;
+  siteContextProgress: ViewerContextProgress | null;
   siteContextAbort: AbortController | null;
   siteContextStats: SiteContextRunStats | null;
   /** Request-level failures (coverage, network) that belong to no category. */
@@ -184,7 +183,7 @@ export interface SiteContextSlice {
   beginSiteContextRequest: (request: SiteContextRequest, abort: AbortController) => void;
   /** True while `run` is the current run: every write below from a run is ignored otherwise. */
   isSiteContextRunCurrent: (run: AbortController) => boolean;
-  setSiteContextProgress: (run: AbortController, progress: SiteContextProgress | null) => void;
+  setSiteContextProgress: (run: AbortController, progress: ViewerContextProgress | null) => void;
   setSiteContextCategory: (run: AbortController, kind: SiteContextLayerKind, patch: Partial<SiteContextCategoryState>) => void;
   /** The run ended (normally or not): categories still `fetching` become `error` with `reason`. */
   finishSiteContextRequest: (run: AbortController, stats: SiteContextRunStats | null, reason?: string) => void;

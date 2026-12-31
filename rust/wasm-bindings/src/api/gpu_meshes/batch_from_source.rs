@@ -65,7 +65,7 @@ impl IfcAPI {
         // Both flat leaves and merged maps use source-local STEP ids. Keep
         // the index and columns a worker may already have installed.
         super::super::content_lifetime::discard(&self.content.cached_item_dedup);
-        super::super::content_lifetime::discard(&self.content.cached_mapped_item);
+        self.content.clear_mapped_item_caches();
         let mut slot = self.content.cached_source_bytes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

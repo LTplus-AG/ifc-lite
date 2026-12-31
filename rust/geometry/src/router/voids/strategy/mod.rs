@@ -98,6 +98,7 @@ impl Execution {
         self.run_stages(&HOST_STAGES.retryable, mesh, ctx, element_id)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn run_stages(&self, stages: &[HostStage], mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
         let mut preserved = None;
         let settled = std::cell::OnceCell::new();
@@ -134,6 +135,7 @@ impl Execution {
 }
 
 impl HostStage {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn try_cut(self, execution: &Execution, host: &Mesh, ctx: &VoidContext, element_id: u32) -> Option<Cut> {
         match self {
             Self::Partition => partition::try_cut(execution, host, ctx, element_id),

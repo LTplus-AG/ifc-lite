@@ -36,6 +36,7 @@ function sample({ body = bake(triangle()), embed = true, n = 4 } = {}) {
   const derived = {
     language: 'ifcx-param/1.0', evaluator: 'fixture@1.0.0', sourceHash: sha('source'), inputsHash,
     dependencies: { definition: pin.digest, uses: {}, packages: {} }, outputDigest: { Body: digestOf(body) },
+    bakeProfileDigest: sha('{"bakeProfile":{"representations":["Body"]},"v":"ifcx-param-profile/1"}'),
   };
   const type: IfcxNode = {
     path: 'type', attributes: { 'bsi::ifc::class': { code: 'IfcValve' }, 'ifcxparam::ref': pin, [input]: n },
@@ -218,10 +219,10 @@ it('ifcx-param#34 a child that fails verification is counted once', () => {
   assert.deepEqual(codes(5), [['valve', 'outputDigest'], ['shared', 'outputDigest'], ['last', 'limitMesh']]);
 });
 
-it('ifcx-param#34 a mismatch is reported although another check cannot finish', async () => {
+it('ifcx-param#34 a mismatch is reported first, before a missing node', async () => {
   const { nodes, body } = sample();
   nodes[3].inherits = { ...nodes[3].inherits, material: 'missing' };
-  assert.deepEqual(await report([nodes]), [['valve', 'unverified', 'unverified']]);
+  assert.deepEqual(await report([nodes]), [['valve', 'invalid', 'inheritsMissing']]);
   body.attributes['usd::usdgeom::mesh'] = triangle(1.5);
   assert.deepEqual(await report([nodes]), [['valve', 'invalid', 'outputDigest']]);
 });
@@ -369,4 +370,43 @@ it('ifcx-param#34 ports are expected exactly when the embedded definition declar
   const away = sample({ embed: false });
   Object.assign(away.derived, { ports: {}, portsDigest: none });
   assert.deepEqual(await report([away.nodes], never), [['valve', 'unresolved']]);
+});
+
+it('allows diffuseColor and opacity inherited from a material node while rejecting non-material templates', async () => {
+  const matPath = 'mat-ceramic';
+  const makeCase = (matAttrs: Record<string, unknown>, edge = 'material') => {
+    const s = sample();
+    const mesh = triangle(1);
+    const inherits = { [edge]: matPath };
+    const digest = sha(`{"attributes":{"usd::usdgeom::mesh":${JSON.stringify(mesh)}},"inherits":${JSON.stringify(inherits)}}`);
+    const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + digest);
+    s.nodes[4] = { path: id, inherits, attributes: { 'usd::usdgeom::mesh': mesh, 'ifcxparam::baked': { outputDigest: digest } } };
+    s.nodes[3].children = { Body: id };
+    s.derived.outputDigest = { Body: digest };
+    s.nodes.push({ path: matPath, attributes: matAttrs });
+    return s;
+  };
+
+  // Legitimate material node with diffuseColor + opacity: no unverified error code, and stale edits re-evaluate.
+  const coloured = makeCase({
+    'bsi::ifc::material': { code: 'CERAMIC', uri: 'https://example.org/CERAMIC' },
+    'bsi::ifc::presentation::diffuseColor': [0.94, 0.93, 0.89],
+    'bsi::ifc::presentation::opacity': 0.95,
+  });
+  assert.deepEqual(await report([coloured.nodes], never), [['valve', 'unverified']]);
+  let evaluated = 0;
+  const layer: IfcxNode[] = [{ path: 'type', attributes: { [input]: 5 } }];
+  await report([coloured.nodes, layer], { evaluate: async () => (evaluated++, { status: 'failed', message: 'reached' }) });
+  assert.equal(evaluated, 2);
+
+  // Non-material template carrying diffuseColor must still be flagged unverified and refused re-evaluation.
+  const nonMaterial = makeCase({ 'bsi::ifc::presentation::diffuseColor': [0.9, 0.1, 0.1] });
+  assert.deepEqual(await report([nonMaterial.nodes], never), [['valve', 'unverified', 'unverified']]);
+
+  // Material node injecting a transform must still be flagged unverified.
+  const tamperedMaterial = makeCase({
+    'bsi::ifc::material': { code: 'CERAMIC', uri: 'https://example.org/CERAMIC' },
+    'usd::xformop': { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [5, 0, 0, 1]] },
+  });
+  assert.deepEqual(await report([tamperedMaterial.nodes], never), [['valve', 'unverified', 'unverified']]);
 });

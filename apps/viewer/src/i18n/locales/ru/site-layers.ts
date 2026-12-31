@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const siteLayersRu = {
+  "siteContext.plan.treeCoverageUnknown": "Расположение деревьев · Охват неизвестен",
   "siteContext.workspace.close": "Закрыть панель Участок",
   "siteContext.worldwide.confirmHeight": "Указать {crs}",
   "siteContext.height.trieste": "Триест 1875 (Адриатика), кадастр и строительство (EPSG:5778)",
@@ -18,6 +19,9 @@ export const siteLayersRu = {
   "siteContext.worldwide.groundInterpolated": "Часть поверхности земли не измерена, в основном под зданиями и на воде. Она интерполирована по соседним участкам; доля указана в разделе «Замечания».",
   "siteContext.worldwide.groundMissing": "Для части этой территории нет измеренной поверхности, она остаётся открытой; доля указана в разделе «Замечания».",
   "siteContext.worldwide.heightsConverted": "Высоты пересчитаны из EVRF2000 Austria по сетке BEV в систему: {crs}.",
+  "siteContext.worldwide.heightsRaised": "Высоты пересчитаны из Wiener Null в EPSG:5778: прибавлены установленные 156,68 м.",
+  "siteContext.worldwide.blocksOnly": "Блоки с плоским верхом на высоте карниза. Настоящие формы крыш не показаны.",
+  "siteContext.source.buildingsBlocks": "Здания этого региона в виде блоков, без форм крыш",
   "siteContext.worldwide.hideContextBuilding": "Скрыть здание окружения",
   "siteContext.worldwide.hideContextBuildingHint": "Выберите в 3D здание окружения, пересекающееся с проектом, и скройте его в панели свойств.",
   "siteContext.worldwide.restoreContextBuildings": "Показать скрытые здания окружения ({count})",
@@ -30,6 +34,8 @@ export const siteLayersRu = {
   "siteContext.coverage.region.austria": "Австрия",
   "siteContext.coverage.region.berlin": "Берлин (Германия)",
   "siteContext.coverage.region.helsinki": "Хельсинки (Финляндия)",
+  "siteContext.coverage.region.vienna": "Вена (Австрия)",
+  "siteContext.coverage.region.nyc": "Нью-Йорк (США)",
   "siteContext.coverage.region.global": "Весь мир",
   "terrainImagery.failure.noSurface": "У рельефа нет отображаемой поверхности, для которой можно запросить изображения.",
   "terrainImagery.failure.crsUnresolved": "Не удалось определить {crs} ({reason}).",

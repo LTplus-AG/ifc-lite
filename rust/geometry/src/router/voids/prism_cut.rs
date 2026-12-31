@@ -92,6 +92,7 @@ mod inclined_seam;
 pub(super) mod interface_patch;
 mod stored_seam;
 pub(in crate::router::voids) mod tjunction_close;
+pub(crate) use tjunction_close::close_t_junctions;
 mod planar_correction;
 pub(super) mod paired_cap;
 pub(super) mod idle;

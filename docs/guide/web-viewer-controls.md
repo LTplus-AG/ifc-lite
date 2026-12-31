@@ -423,6 +423,7 @@ The reader accepts version 1 portable files and the original single native saved
 
 ### Parametric definitions
 
+Choose **Author → Parametric** or search for **Parametric** to open the definition editor.
 The Script panel also edits [ifcx-param](https://github.com/LTplus-AG/ifcx-param)
 definitions. Choose **Parametric definition** at the top of the panel, then open a
 JSON file, or use **Copy from model** to edit a copy of a definition that a loaded
@@ -436,6 +437,8 @@ opened. **Save as file** downloads the text. The loaded model is never changed.
 
 ### Parameters of an object
 
+Try [changing the length of a handle](parametric-products.md#try-a-change-in-the-viewer).
+
 Select an object of an IFCX file that was made from an
 [ifcx-param](https://github.com/LTplus-AG/ifcx-param) definition. The
 **Properties** tab then starts with its **Parameters**: the inputs of the definition with
@@ -444,6 +447,21 @@ their units and limits, in the groups and the language the definition gives them
 Change a value and the 3D view shows the result. It is a preview: the file, exports,
 drawings, zones and clash detection keep the stored geometry. **Restore the values
 of the file**, another selection or closing the section ends the preview.
+
+For a locally loaded model, **Apply to draft** becomes available once the
+3D view shows the current values. It keeps the edit in a private draft in this
+tab. Nothing is published or written to the source file. Reopen the object's
+parameters to see the applied values again. Closing the model or reloading
+the page clears the draft. Shared room sessions only support preview here.
+
+**Cancel** stops a pending application. **Restore draft values** drops changes
+made since the last application. To undo the most recent application, select
+the object you last edited and choose **Undo last apply**. Only one model
+can have a pending parameter draft at a time.
+
+Clearing an optional value set by the file restores its type value or default.
+If neither exists, enter a replacement value or reset the edit. A private
+draft cannot remove the value from the underlying file.
 
 - Typed numbers are taken over after a short pause or with <kbd>Enter</kbd>. The up
   and down arrow keys move by the step of the input.

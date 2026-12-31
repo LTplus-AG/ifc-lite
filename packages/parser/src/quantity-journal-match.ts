@@ -14,6 +14,7 @@ interface QuantityJournalRow { type: string; entityId: number; psetName?: string
 // Existing concrete views expose canonical quantity claims; partial metadata
 // providers retain their native-only contract. Export nomination is history-led.
 export interface QuantityJournalView extends MetadataReadView {
+    getMutationsForCurrentSets?(entityId: number): readonly QuantityJournalRow[];
     getMutationsForEntity?(entityId: number): readonly QuantityJournalRow[];
     getMutations?(): readonly QuantityJournalRow[];
     /** `includeReplaced`: also an edit that a set created again hides while the view has no reader (#14735). */
@@ -61,7 +62,7 @@ export function editsInSets(
 
 /** Set names the journal deletes on one entity. History rows carry them; the views expose no direct query. */
 export const journalRows = (journal: QuantityJournalView, entityId: number) =>
-    journal.getMutationsForEntity?.(entityId) ?? journal.getMutations?.() ?? [];
+    journal.getMutationsForCurrentSets?.(entityId) ?? journal.getMutationsForEntity?.(entityId) ?? journal.getMutations?.() ?? [];
 
 /** The quantities a row edits. One that writes a whole set lists them as its value. */
 const editedNames = (row: QuantityJournalRow): string[] => row.propName !== undefined ? [row.propName]

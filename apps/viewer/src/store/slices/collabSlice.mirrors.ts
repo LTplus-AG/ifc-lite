@@ -212,7 +212,7 @@ export function runMirrorEntityGeometry(params: {
   /** Where its own placement stands now, as `meshes` have it. */
   point: Vec3 | null;
   /** File placements captured when a remesh read the IFC store (before any mid-remesh peer moves). */
-  bakedPlacement?: BakedFilePlacement;
+  bakedPlacement?: BakedFilePlacement | 'room-baseline';
 }): void {
   const {
     session, store, attempt, geom, getRuntime, setGeometryNotice,
@@ -224,14 +224,17 @@ export function runMirrorEntityGeometry(params: {
   let shape = meshes, start: Vec3 | null = null, nativeStart: Vec3 | null = null;
   let bakedCarrierYaws: ReadonlyArray<readonly [number, number]> | null = null;
   if (!hasOwnFile(store)) {
-    // Moves by others are not in the edits here, so the new shape, made from them, is without those moves.
-    attempt.placementAppliedLoc.delete(globalId);
-    attempt.placementAppliedYaw.delete(globalId);
+    // Usually the new mesh has lost peer moves. A room-baseline mirror deliberately kept them in the
+    // local mesh or its pending translation, so the next placement sweep must not apply them twice.
+    if (bakedPlacement !== 'room-baseline') {
+      attempt.placementAppliedLoc.delete(globalId);
+      attempt.placementAppliedYaw.delete(globalId);
+    }
   } else {
     // It has the moves that were in the file when it was meshed. Everyone applies all of them on top of the shape in the room (#14949).
     const placed = attempt.placementsFor(store);
     const live = filePlacementWithCarriedMove(placed.file, entityId, placementGraph(store, state.mutationViews.get(modelId) ?? null).carriers);
-    const { move, yaw, ownMove, carrierYaws } = bakedPlacement ? bakedPlacement(attempt.roomId, entityId) : live;
+    const { move, yaw, ownMove, carrierYaws } = typeof bakedPlacement === 'function' ? bakedPlacement(attempt.roomId, entityId) : live;
     bakedCarrierYaws = carrierYaws;
     const at = standsAt(state, modelId, globalId);
     const from: Vec3 | null = at && [at[0] - move[0], at[1] - move[1], at[2] - move[2]];

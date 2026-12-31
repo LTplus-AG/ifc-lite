@@ -267,29 +267,31 @@ const PARITY_DIR_B: Vector3<f64> = Vector3::new(-0.412_889_7, 0.734_115_3, -0.53
 /// from the point, `-1` when they point at it. `None` when `mesh` does not
 /// enclose the point in exactly one layer, or when two independent rays
 /// disagree (see [`point_inside_mesh_agreed`], which this implies).
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 pub(in crate::router::voids) fn enclosing_winding_agreed(mesh: &Mesh, point: Point3<f64>) -> Option<i32> {
-    let winding = winding_along(mesh, point, PARITY_DIR_A);
-    (winding.abs() == 1 && winding_along(mesh, point, PARITY_DIR_B) == winding).then_some(winding)
+    let winding = ray_counts(mesh, point, PARITY_DIR_A, true).1;
+    (winding.abs() == 1 && ray_counts(mesh, point, PARITY_DIR_B, true).1 == winding).then_some(winding)
 }
 
-/// Shells the ray leaves less those it enters.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn winding_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> i32 {
-    let ray = ParityRay::new(point.into(), dir.into(), 1e-9);
-    crossings(mesh, &ray).map(|t| if ray.leaves_through(&t) { 1 } else { -1 }).sum()
-}
-
 fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
-    crossings(mesh, &ParityRay::new(point.into(), dir.into(), 1e-9)).count() % 2 == 1
+    ray_counts(mesh, point, dir, false).0 % 2 == 1
 }
 
-/// The triangles of `mesh` that `ray` crosses.
-fn crossings<'a>(mesh: &'a Mesh, ray: &'a ParityRay) -> impl Iterator<Item = [V3; 3]> + 'a {
-    mesh.indices.chunks_exact(3).filter_map(move |tri| {
-        let corner = |i: usize| mesh_point(mesh, tri[i]).map(V3::from);
-        let t = [corner(0)?, corner(1)?, corner(2)?];
-        ray.crosses(&t).then_some(t)
-    })
+/// Shared ray walk for crossing parity and signed shell winding.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn ray_counts(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>, want_winding: bool) -> (usize, i32) {
+    let ray = ParityRay::new(point.into(), dir.into(), 1e-9);
+    let (mut count, mut winding) = (0usize, 0i32);
+    for tri in mesh.indices.chunks_exact(3) {
+        let (Some(a), Some(b), Some(c)) = (mesh_point(mesh, tri[0]), mesh_point(mesh, tri[1]), mesh_point(mesh, tri[2])) else { continue };
+        let t = [V3::from(a), V3::from(b), V3::from(c)];
+        if ray.crosses(&t) {
+            count += 1;
+            if want_winding { winding += if ray.leaves_through(&t) { 1 } else { -1 }; }
+        }
+    }
+    (count, winding)
 }
 
 /// Forward-ray crossing parity: `true` when `point` lies inside the closed

@@ -179,3 +179,34 @@ fn contact_free_air_and_walls_are_left_to_the_stages() {
     let window = framed_box_mesh([0.0; 3], axis_frame(), [0.5, 0.1, 0.5]);
     assert!(!splits(&wall, vec![opening(window, Vector3::y())]), "a horizontal opening");
 }
+
+/// #14540, #14997. The shortest side is the window height. Only the authored
+/// vertical cut may end inside this turned wall. The same slot fits a slab.
+#[test]
+fn inferred_vertical_slot_uses_the_turned_wall_normal_14540() {
+    use crate::mesh_check::directed_closed;
+    use crate::router::voids::geom::infer_opening_frame;
+
+    let axes = rot_z_frame(33_f64.to_radians());
+    let host = framed_box_mesh([0.0; 3], axes, [2.0, 0.15, 1.5]);
+    let slot = |depth: Option<Vector3<f64>>| {
+        let mesh = framed_box_mesh([0.0; 3], axes, [0.5, 0.1, 0.075]);
+        let frame = infer_opening_frame(&mesh, depth.as_ref()).unwrap();
+        assert!(frame.depth.z.abs() > 0.999);
+        CutterKind::DiagonalRectangular(mesh, frame)
+    };
+    let check = |host: &Mesh, opening: CutterKind, expected: f64| {
+        let router = GeometryRouter::new();
+        let cut = router.apply_void_context(host.clone(), &ctx_of(vec![opening]), 1);
+        let removed = mesh_volume(host) - mesh_volume(&cut);
+        assert!(directed_closed(&cut));
+        assert!(router.take_csg_failures().is_empty());
+        assert!((removed - expected).abs() < 0.00025, "removed {removed}, expected {expected}");
+    };
+
+    let floor = framed_box_mesh([0.0; 3], axes, [2.0, 2.0, 0.2]);
+    assert!(splits(&floor, vec![slot(None)]));
+    check(&floor, slot(None), 0.2 * 0.15);
+    check(&host, slot(Some(Vector3::z())), 0.2 * 0.15);
+    check(&host, slot(None), 0.3 * 0.15);
+}

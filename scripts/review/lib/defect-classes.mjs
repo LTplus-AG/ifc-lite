@@ -18,7 +18,7 @@
  * is the ONE place the class list lives. `rubric.md` prints the ids to the model
  * and `finding-schema.mjs` checks the answer against the same array, so the
  * prompt and the validator cannot ask for and enforce different lists. The guard
- * that holds them together is in `../validate-findings.test.mjs` ("the rubric
+ * that holds them together is in `../validate-findings-contract.test.mjs` ("the rubric
  * names EVERY class the validator enforces"), which is where it has to live:
  * `.github/workflows/test.yml` globs `scripts/review/*.test.mjs` and NOT
  * `scripts/review/lib/`, so a test file next to this one would never run in CI.

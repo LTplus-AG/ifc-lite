@@ -47,18 +47,18 @@ export function isInertPath(path) {
 
 /**
  * Test-support modules outside any test directory and not named `*.test.*`,
- * which exist only to serve a test entrypoint: `shard-refusal-boundary`
- * registers assertions for `scripts/test-wasm-contract.mjs`, and
- * `relocated-gate-source` prepares the copy of the source-text gate that
- * `check-source-text-assertions.test.mjs` and its identity twin run in a
- * synthetic tree; nothing else imports either. Editing one changes what a
- * test asserts or runs. Classifying it as production tripped the "changes
- * production code and adds/changes NO test file" ABORT on #4501, and
- * reverting one as production takes the tests that import it down at load
- * time — an attribution gap (INCONCLUSIVE), never a verdict (#4536). The
- * same classifier false-positive shape the inert list above fixed for
- * binary assets. Kept exact, not a pattern: `scripts/lib/` is otherwise real
- * production tooling and must keep reading as such.
+ * which exist only to serve a test entrypoint: `shard-refusal-boundary` and
+ * `prepass-class-boundary` register assertions for
+ * `scripts/test-wasm-contract.mjs`, and `relocated-gate-source` prepares the
+ * copy of the source-text gate that `check-source-text-assertions.test.mjs`
+ * and its identity twin run in a synthetic tree; nothing else imports them.
+ * Editing one changes what a test asserts or runs. Classifying it as
+ * production tripped the "changes production code and adds/changes NO test
+ * file" ABORT on #4501, and reverting one as production takes the tests that
+ * import it down at load time — an attribution gap (INCONCLUSIVE), never a
+ * verdict (#4536). The same classifier false-positive shape the inert list
+ * above fixed for binary assets. Kept exact, not a pattern: `scripts/lib/` is
+ * otherwise real production tooling and must keep reading as such.
  *
  * `host-preconditions` and the xmatch `build-output-guard` (#7030) compute the
  * `skip` value script tests pass to `node:test` when a tool or build output is
@@ -66,6 +66,7 @@ export function isInertPath(path) {
  */
 const TEST_SUPPORT_EXACT = new Set([
   'scripts/lib/shard-refusal-boundary.mjs',
+  'scripts/lib/prepass-class-boundary.mjs',
   'scripts/lib/relocated-gate-source.mjs',
   'scripts/lib/wasm-rtc-precision-contracts.mjs',
   'scripts/lib/host-preconditions.mjs',

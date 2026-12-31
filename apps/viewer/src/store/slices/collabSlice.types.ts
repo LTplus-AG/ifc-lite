@@ -199,7 +199,10 @@ export interface CollabSlice {
     propName: string,
   ) => boolean | void;
   /** Give the room this property set as the model has it now: made, removed, or changed back by an undo. */
-  mirrorPropertySet: (modelId: string, entityId: number, psetName: string) => void;
+  mirrorPropertySet: (
+    modelId: string, entityId: number, psetName: string,
+    restoredTypes?: ReadonlyMap<string, { type: PropertyValueType; dataType?: string }>,
+  ) => void;
   mirrorAttributeEdit: (modelId: string, entityId: number, attrName: string, value: unknown) => boolean | void;
   /**
    * Mirror a geometry move/rotate to the CRDT after a local STEP edit. Composes
@@ -277,7 +280,7 @@ export interface CollabSlice {
    * baseline to identity for the new blob. No-op without a session, edit
    * rights or meshes.
    */
-  mirrorEntityGeometry: (modelId: string, entityId: number, meshes: readonly MeshData[], bakedPlacement?: BakedFilePlacement) => void;
+  mirrorEntityGeometry: (modelId: string, entityId: number, meshes: readonly MeshData[], bakedPlacement?: BakedFilePlacement | 'room-baseline') => void;
   // ── Annotation mirror (collab markup) — called by annotationsSlice after a
   //    local create/edit/delete. No-ops without a session or comment permission.
   mirrorAnnotationUpsert: (annotation: Annotation) => void;

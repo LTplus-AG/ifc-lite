@@ -184,7 +184,7 @@ fn a_face_that_is_not_what_its_outline_encloses_is_not_decided_14136() {
             mesh.indices.push(mesh.positions.len() as u32 / 3);
             mesh.positions.extend([*x as f32, *y as f32, 0.0]);
         }
-        Footprint::new(&mesh, |[x, y, _]| [x, y], SNAP_GRID)
+        Footprint::new(&mesh, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], SNAP_GRID)
     };
     let is_decided = |face: &[[V2; 3]]| footprint(face).is_some();
     let quad = |[x0, y0]: V2, [x1, y1]: V2| [[[x0, y0], [x1, y0], [x1, y1]], [[x0, y0], [x1, y1], [x0, y1]]];

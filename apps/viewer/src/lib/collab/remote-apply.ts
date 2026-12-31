@@ -43,7 +43,7 @@ export function attachRemoteApply(
     dispatchedQuantitiesInTxn!.add(JSON.stringify([entityPath, qset, qty]));
   };
 
-  const hosts = new RoomHosts(entities);
+  const hosts = new RoomHosts(entities, path => resolve(path)?.store.lengthUnitScale);
   hosts.refresh();
   const apply = (events: readonly RoomChangeEvent[], txn: { readonly local: boolean }): void => {
     // A receive may create elements and edit others. The viewer has one

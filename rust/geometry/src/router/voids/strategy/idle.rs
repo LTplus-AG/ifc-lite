@@ -11,6 +11,8 @@ use super::{world_host_bounds, Cut, VoidContext};
 use crate::program::openings::execute::Execution;
 use crate::Mesh;
 
+#[cfg_attr(target_arch = "wasm32", cold)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, element_id: u32) -> Option<Cut> {
     if !all_idle(host, ctx) {
         return None;

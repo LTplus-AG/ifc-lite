@@ -13,6 +13,7 @@ export const sitePlanIt = {
   "siteContext.plan.loadFailed": "Impossibile caricare la planimetria.",
   "siteContext.plan.partial": "{layer} · {count} · Copertura parziale",
   "siteContext.plan.road": "Strade",
+  "siteContext.plan.rail": "Ferrovie",
   "siteContext.plan.sources": "Il caricamento della planimetria invia un rettangolo intorno al sito, posizionato su una griglia di almeno 100 m, a:",
   "siteContext.plan.summary": "Planimetria · nord in alto · larghezza {width} m",
   "siteContext.plan.tree": "Posizioni degli alberi",

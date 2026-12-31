@@ -1,0 +1,7 @@
+diff --git a/apps/viewer/src/lib/geo/google-image-export.ts b/apps/viewer/src/lib/geo/google-image-export.ts
+--- a/apps/viewer/src/lib/geo/google-image-export.ts
++++ b/apps/viewer/src/lib/geo/google-image-export.ts
+@@ -12,2 +12,2 @@
+ /** Google's picture may leave the page only with its logo and credits, which an exported image does not carry. */
+-export const googleBlocksImages = (): boolean => showsGoogleMaps(useViewerStore.getState()) && false;
++export const googleBlocksImages = (): boolean => showsGoogleMaps(useViewerStore.getState());

@@ -318,6 +318,31 @@ The first view of a place loads about 15 to 25 MB, most of it for the buildings.
 around adds little. With [your own Cesium ion token](exporting.md#keep-a-token-for-the-3d-world)
 the 3D World uses that account's sources instead and also offers photorealistic tiles.
 
+### Photorealistic tiles
+
+A site with a [Google Maps key](environment-variables.md#viewer-build-vite_) offers
+**Photorealistic** as an extra choice under **3D World**: Google's textured 3D tiles around
+your model, from Google Maps. The line at the top shows the Google Maps logo or name, whose data you
+see, and which part is your model. Without a key the choice is not there.
+
+While Google Maps is shown, the location map, the globe for picking a place, and the open
+terrain, images and buildings are hidden. IFClite goes back to the open 3D World by itself,
+with a notice, when
+
+- the site's daily limit is reached
+- Google does not answer or refuses the key
+- Google has no 3D data at this place
+- you load surroundings with **Site context**
+
+Google Maps is never the default. After a reload the 3D World starts with the base map you had before.
+
+Google's terms set two more limits while its map is shown:
+
+- **Images.** **Screenshot** and the Render panel's **Save viewport as PNG** are off, and a
+  notice says why. Choose another base map first.
+- **Placement.** You place the model by hand. The viewer never reads a height or a position
+  from Google's surface. The suggested ground height still comes from the open terrain.
+
 ## Attribution is required
 
 Every layer carries the attribution its data owners require, in the JSON

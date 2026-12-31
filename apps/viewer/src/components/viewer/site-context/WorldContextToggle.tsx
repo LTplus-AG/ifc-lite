@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * One-click 3D World toggle. With the user's own ion token it also chooses
+ * One-click 3D World toggle. With a Google Maps key or the user's own ion token it also chooses
  * between photorealistic tiles and buildings. Enables sky/atmosphere alongside the globe
  * directly in the click handler (zero useEffect).
  */

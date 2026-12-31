@@ -6,6 +6,8 @@
 /// <reference types="unplugin-icons/types/react" />
 
 interface ImportMetaEnv {
+  /** Google Maps key for photorealistic tiles in the 3D World. Public in the built page: limit it to the site's address and set daily limits. Unset, they are not offered. */
+  readonly VITE_GOOGLE_MAPS_KEY?: string;
   /** Elevation relay route prefix (same origin: /api/context/elevation), or `planetary-computer`. Unset, the browser reads public Mapterhorn tiles with Planetary Computer Copernicus fallback. */
   readonly VITE_ELEVATION_SERVICE_URL?: string;
   /** Prepared footprint route (same origin: /api/context/footprints). Unset, the browser reads public Overture GeoParquet data directly. */

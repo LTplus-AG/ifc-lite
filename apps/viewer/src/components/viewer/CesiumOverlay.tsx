@@ -23,6 +23,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { useViewerStore } from '@/store';
+import { showsGoogleMaps } from '@/store/slices/cesiumSlice';
 import { useTranslation } from '@/i18n';
 import { HudChip, HudItem } from '../viewport-ui/hud';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
@@ -35,6 +36,8 @@ import { configureCesiumScene, createCesiumViewer, setupCesiumDataSource } from 
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { createOpenTerrain } from './cesium/open-terrain';
 import { OpenBuildingsSession, type OpenBuildingsPlace } from './cesium/open-buildings-session';
+import { startGoogleTiles } from './cesium/google-tiles-session';
+import { GoogleMapsMark } from './cesium/GoogleMapsMark';
 import { useCesiumBridge } from './cesium/useCesiumBridge';
 import { useCesiumModel, type UseCesiumModelParams } from './cesium/useCesiumModel';
 import { useCesiumSolar } from './cesium/useCesiumSolar';
@@ -110,7 +113,9 @@ export function CesiumOverlay({
   // selected, so editing the URL elsewhere does not tear down the viewer.
   const customTilesetUrl = dataSource === 'custom-3dtiles' ? storedCustomTilesetUrl : null;
   const ionToken = useViewerStore((s) => s.cesiumIonToken);
-  const terrainEnabled = useViewerStore((s) => s.cesiumTerrainEnabled);
+  const googleShown = useViewerStore(showsGoogleMaps);
+  // Google's tiles are terrain already, and no other map may stand beside them.
+  const terrainEnabled = useViewerStore((s) => s.cesiumTerrainEnabled) && !googleShown;
 
   // Active 3D context tileset (Google Photorealistic / OSM buildings) — kept so
   // solar mode can toggle its shadow casting/receiving.
@@ -211,6 +216,12 @@ export function CesiumOverlay({
             () => setOsmIncomplete(false),
           )
           : null;
+        if (googleShown) {
+          startGoogleTiles({
+            Cesium, lifetime, tilesetRef, origin: () => bridgeRef.current?.modelOrigin ?? null,
+            onLoaded: () => setBuildingsEpoch((value) => value + 1),
+          });
+        }
         setStatus('ready');
       } catch (err) {
         if (!cancelled) {
@@ -241,7 +252,7 @@ export function CesiumOverlay({
       setOsmIncomplete(false);
       setBasemapWarning(null);
     };
-  }, [cesiumEnabled, ionToken, terrainEnabled, dataSource, customBasemap, customTilesetUrl, groundReader]);
+  }, [cesiumEnabled, ionToken, terrainEnabled, googleShown, dataSource, customBasemap, customTilesetUrl, groundReader]);
 
   // ─── Coordinate bridge: georeference to a place on the globe ────────────
   // After the viewer effect (it needs a live viewer for terrain sampling) and
@@ -312,14 +323,14 @@ export function CesiumOverlay({
       <div ref={containerRef} className="absolute inset-0 z-0" style={{ pointerEvents: 'none' }} />
       {/* The model canvas covers the globe and takes every click, so the attribution sits above it.
           Only its links and the popup take the pointer; a drag between them still orbits. */}
-      <div
-        ref={creditLineRef}
-        className="pointer-events-none absolute left-0 top-0 z-(--z-scene) max-w-full [&_.cesium-widget-credits]:static! [&_a]:pointer-events-auto"
-      />
+      <div className="pointer-events-none absolute left-0 top-0 z-(--z-scene) max-w-full">
+        <GoogleMapsMark />
+        <div ref={creditLineRef} className="[&_.cesium-widget-credits]:static! [&_a]:pointer-events-auto" />
+      </div>
       <div ref={creditPopupRef} className="pointer-events-none absolute inset-0 z-(--z-hud-popover) *:pointer-events-auto" />
       {/* Starts the status chips below the 28px attribution line, which they would otherwise cover. */}
       <HudItem region="top-left" order={-1}>
-        <div aria-hidden className="h-1" />
+        <div aria-hidden className={googleShown ? 'h-8' : 'h-1'} />
       </HudItem>
       {(status === 'loading' || (status === 'error' && error) || basemapWarning || osmIncomplete) && (
         // Top-left HudChips (#5504, charter #5478 item 22), stacked below the

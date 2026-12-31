@@ -1285,7 +1285,7 @@ describe('Japan GSI DEM10B browser terrain', () => {
   // Access through the public entry so the revert oracle can load this file on main.
   const provider = async () => (await import('../index.js')).JAPAN_GSI_TERRAIN;
   const header = Uint8Array.from(Buffer.from('89504e470d0a1a0a0000000d4948445200000100000001000802000000', 'hex'));
-  const png = (data = header) => new Response(data, { headers: { 'content-type': 'image/png' } });
+  const png = (data = header, type = 'image/png') => new Response(data, { headers: { 'content-type': type } });
   const bounds = [139.7668, 35.6810, 139.7674, 35.6814] as const;
   const base = { bounds, decoderVersion: 'test', buildHeightGrid: fakeHeightGrid };
 
@@ -1300,6 +1300,20 @@ describe('Japan GSI DEM10B browser terrain', () => {
     expect(gsi.covers([NaN, 35, 140, 36])).toBe(false);
   });
 
+  it('refuses a box across two UTM zones before requesting any tile', async () => {
+    const gsi = await provider();
+    let requests = 0;
+    for (const [lon, lat] of [[132, 34.3], [138, 35.68], [144, 43]]) {
+      const across = [lon - .0003, lat, lon + .0003, lat + .0004] as const;
+      expect(gsi.covers(across)).toBe(true);
+      await expect(gsi.prepare({
+        ...base, bounds: across, fetch: async () => { requests++; return png(); },
+        decodeTile: async () => new Uint8ClampedArray(256 * 256 * 4),
+      })).rejects.toThrow(/UTM/);
+    }
+    expect(requests).toBe(0);
+  });
+
   it('places a Tokyo Station pixel at its PROJ control, retaining negative, sea-level and masked neighbours', async () => {
     const gsi = await provider();
     const tile = new Uint8ClampedArray(256 * 256 * 4);
@@ -1311,7 +1325,7 @@ describe('Japan GSI DEM10B browser terrain', () => {
       fetch: async (url, init) => {
         expect(url).toBe('https://cyberjapandata.gsi.go.jp/xyz/dem_png/14/14552/6451.png');
         expect(init).toMatchObject({ redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
-        return png();
+        return png(header, 'Image/PNG ; charset=binary');
       },
       decodeTile: async () => tile,
       buildHeightGrid(bytes) {

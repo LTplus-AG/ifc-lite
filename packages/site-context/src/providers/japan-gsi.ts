@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { SiteContextAttribution } from '../attribution.js';
+import { elevationTargetFrame } from '../elevation-snapshot.js';
 import type { ContextSnapshot } from '../snapshot-types.js';
 import type { TerrainTileOptions } from './mapterhorn.js';
 import { HALF_WORLD, readBoundedTileBlob, terrainGridSnapshot, tilesOf, windowAt, type Bounds } from './terrain-grid.js';
@@ -61,6 +62,7 @@ function metres(tile: Uint8ClampedArray, x: number, y: number): number | null {
 
 async function prepare(options: Omit<TerrainTileOptions, 'budget' | 'timeoutMs'>): Promise<ContextSnapshot> {
   if (!covers(options.bounds)) throw new Error('Outside GSI terrain request limits');
+  elevationTargetFrame(options.bounds); // Refuse a box across two UTM zones before any tile is requested.
   const window = windowAt(options.bounds, ZOOM, SIZE);
   const tiles = tilesOf(window, SIZE);
   const timeout = AbortSignal.timeout(10_000);
@@ -74,7 +76,7 @@ async function prepare(options: Omit<TerrainTileOptions, 'budget' | 'timeoutMs'>
     const response = await (options.fetch ?? fetch)(`https://cyberjapandata.gsi.go.jp/xyz/dem_png/${ZOOM}/${x}/${y}.png`, {
       signal, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
     });
-    if (response.status !== 200 || response.headers.get('content-type')?.split(';')[0] !== 'image/png') {
+    if (response.status !== 200 || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'image/png') {
       await response.body?.cancel();
       throw new Error('GSI terrain unavailable');
     }

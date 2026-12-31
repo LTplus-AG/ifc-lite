@@ -29,9 +29,11 @@ fn disc() -> Mesh {
 #[test]
 fn issue_14344_the_cleanups_of_a_cut_keep_no_small_part() {
     type Cleanup = fn(&mut Mesh);
-    let cleanups: [(Cleanup, bool); 3] = [
+    let cleanups: [(Cleanup, bool); 5] = [
         (Mesh::clean_degenerate_exact_indexed, false),
         (Mesh::clean_degenerate_by_splits, false),
+        (Mesh::clean_degenerate_by_splits_deep, false),
+        (Mesh::clean_degenerate_watertight_deep, false),
         (Mesh::clean_degenerate_watertight, true),
     ];
     let small = disc();
@@ -201,4 +203,75 @@ fn issue_14344_sliver_patch_touching_two_kept_triangles_still_goes() {
     mesh.indices.extend([0, 1, base, 1, 0, base + 1]);
     mesh.clean_degenerate_watertight();
     assert_eq!(mesh.indices, [0, 1, base, 1, 0, base + 1]);
+}
+
+/// Closed 0.1 mm double-cone of 512 sub-grid triangles whose rim[0] touches
+/// `[0.0, 0.0, 0.0]` (a corner vertex of `collinear_cap_prism`, with no shared
+/// edge). Relative area (~1.6e-8) and volume (~1.7e-12) stay well within the
+/// void-host drift guard (`1e-6`), while every face is below `SNAP_GRID`.
+fn vertex_touching_small_double_cone() -> Mesh {
+    let radius = 0.0001_f64;
+    let rise = 0.4 * radius;
+    let mut mesh = Mesh::new();
+    mesh.positions.extend([-radius as f32, 0.0, rise as f32]);
+    mesh.positions.extend([-radius as f32, 0.0, -rise as f32]);
+    for k in 0..FAN {
+        let pos = if k == 0 {
+            [0.0_f32, 0.0, 0.0]
+        } else {
+            let (sin, cos) = (std::f64::consts::TAU * f64::from(k) / f64::from(FAN)).sin_cos();
+            [(-radius + radius * cos) as f32, (radius * sin) as f32, 0.0]
+        };
+        mesh.positions.extend(pos);
+    }
+    mesh.normals = [0.0, 0.0, 1.0].repeat(mesh.vertex_count());
+    for k in 0..FAN {
+        let (a, b) = (2 + k, 2 + (k + 1) % FAN);
+        mesh.indices.extend([0, a, b, 1, b, a]);
+    }
+    mesh
+}
+
+/// Under `WatertightDeep` / `clean_degenerate_void_host` (#14763), a small
+/// all-sliver part touching the host at a single vertex must not be retained:
+/// keeping sub-grid triangles causes `needs_degenerate_cleanup()` to stay true
+/// and makes `HostMetrics::adopts` reject the deep void-host repair. Ordinary
+/// `clean_degenerate_watertight` (#14344) still preserves the part.
+#[test]
+fn issue_14344_watertight_deep_drops_vertex_touching_small_part() {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+    let host = collinear_cap_prism(0.0, true);
+    let small = vertex_touching_small_double_cone();
+    let offset = host.vertex_count() as u32;
+    let mut both = host.clone();
+    both.positions.extend(&small.positions);
+    both.normals.extend(&small.normals);
+    both.indices.extend(small.indices.iter().map(|i| i + offset));
+
+    let before = EdgeLedger::build(&both, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
+    assert!(before.directed_closed(), "premise: host + vertex-touching small part is closed");
+
+    let mut exact = both.clone();
+    exact.clean_degenerate_exact_indexed();
+    assert!(!crate::exact_topology::strict_closed_mesh(&exact), "premise: ExactIndexed leaves copied cap edge open");
+
+    let mut watertight = both.clone();
+    watertight.clean_degenerate_watertight();
+    assert_eq!(
+        watertight.indices.len() / 3,
+        12 + (2 * FAN as usize),
+        "Repair::Watertight keeps the vertex-touching small part alongside the repaired host"
+    );
+
+    let mut deep = both.clone();
+    deep.clean_degenerate_watertight_deep();
+    assert_eq!(deep.indices.len(), 36, "Repair::WatertightDeep drops the vertex-touching small part");
+    assert!(!deep.needs_degenerate_cleanup(), "WatertightDeep leaves zero sub-grid slivers");
+    assert!(crate::exact_topology::strict_closed_mesh(&deep), "WatertightDeep closes the host");
+
+    let mut void_host = both;
+    void_host.clean_degenerate_void_host();
+    assert_eq!(void_host.indices.len(), 36, "clean_degenerate_void_host adopts the deep repair");
+    assert!(!void_host.needs_degenerate_cleanup(), "adopted void host has no sub-grid slivers");
+    assert!(crate::exact_topology::strict_closed_mesh(&void_host), "adopted void host stays closed");
 }

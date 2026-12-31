@@ -94,7 +94,11 @@ export function notesOf(definition: PanelDefinition, { report, unreadable, misse
     const identity = JSON.stringify([problem.input, problem.code, problem.message]);
     const occurrence = occurrences.get(identity) ?? 0;
     occurrences.set(identity, occurrence + 1);
-    add(problem.input, { key: `problem:${identity}:${occurrence}`, severity: 'error', text: problemText(problem, text) });
+    const blocked = problem.code === 'draftUnset' && definition.inputs.find(input => input.id === problem.input);
+    add(problem.input, {
+      key: `problem:${identity}:${occurrence}`, severity: 'error',
+      text: blocked ? text.t('paramPanel.error.draftUnset', { id: labelOf(blocked, text) }) : problemText(problem, text),
+    });
   }
   for (const id of new Set(report?.failedChecks)) {
     const check = definition.checks.find((candidate) => candidate.id === id);

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { UnboundedTileMeta } from './tile-codec.js';
+import type { UnboundedTileMeta, UnboundedTilePayload } from './tile-codec.js';
 import { DEFAULT_MIN_DEMAND_SSE, pictureWeight, type DemandLens } from './unbounded-demand-scheduler.js';
 
 type Point = readonly [number, number, number];
@@ -27,17 +27,44 @@ function tilesInPicture(tiles: readonly UnboundedTileMeta[], { eye, height, forw
 export class MissingTiles {
   private inPicture?: readonly UnboundedTileMeta[];
   private missing?: boolean;
+  private readonly measured = new Map<number, UnboundedTileMeta>();
+  private measuredInPicture?: readonly UnboundedTileMeta[];
 
   constructor(private readonly onChange?: (missing: boolean) => void) {}
 
   /** The view moved, or a tile got its place. */
-  viewChanged(): void { this.inPicture = undefined; }
+  viewChanged(): void { this.inPicture = this.measuredInPicture = undefined; }
+
+  /** A successful upload can be evicted after its tiny scan box has left demand.
+   * Keep only its measured extent, separate from the scan box and camera ranking.
+   * Explicit room refusals use the same picture test. */
+  remember(tile: UnboundedTileMeta, { boundsMin, boundsMax }: UnboundedTilePayload): void {
+    if (!tile.suppressHlod) return;
+    this.forget(tile.tileId);
+    if (!boundsMin.every((v, i) => Number.isFinite(v) && Number.isFinite(boundsMax[i]) && v <= boundsMax[i]!)) return;
+    this.measured.set(tile.tileId, { ...tile, min: [...boundsMin], max: [...boundsMax] });
+    this.measuredInPicture = undefined;
+  }
+
+  /** A split, unreadable tile or loss unrelated to room invalidates the evidence. */
+  forget(id: number): void {
+    if (this.measured.delete(id)) this.measuredInPicture = undefined;
+  }
+
+  visibleMeshes(view?: DemandView): readonly UnboundedTileMeta[] {
+    if (!view) return [];
+    return this.measuredInPicture ??= tilesInPicture([...this.measured.values()], view);
+  }
 
   /** `atRest`: nothing is being loaded any more. Until then parts are only on their way, so the answer can change to no, but not to yes. */
-  judge(view: DemandView | undefined, tiles: readonly UnboundedTileMeta[], atRest: boolean, hasNoRoom: (tile: UnboundedTileMeta) => boolean): void {
+  judge(
+    view: DemandView | undefined, tiles: readonly UnboundedTileMeta[], atRest: boolean,
+    missingRoot: (tile: UnboundedTileMeta) => boolean, missingPart: (tile: UnboundedTileMeta) => boolean,
+  ): void {
     if (!this.onChange || !view || (!atRest && !this.missing)) return;
     this.inPicture ??= tilesInPicture(tiles, view);
-    const missing = this.inPicture.some(hasNoRoom);
+    // A measured leaf can share its id with the root. Its bounds say nothing about missing siblings.
+    const missing = this.inPicture.some(missingRoot) || this.visibleMeshes(view).some(missingPart);
     if (missing === this.missing || (missing && !atRest)) return;
     this.missing = missing;
     this.onChange(missing);

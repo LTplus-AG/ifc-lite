@@ -752,8 +752,18 @@ owns its mesh. The missing information could affect placement or visibility.
 A child IfcProduct owns its own geometry. A representation entity remains
 part of its owner's geometry. Stamps without a language still undergo output
 and profile checks. They may also have separate unmarked, unclassified leaf
-details outside Body and Clearance. The evaluator receives the
-authored representation list. The effective profile includes Body even when
+details outside Body and Clearance.
+
+Use `bakeProfileDigest(definition, profile)` from `@ifc-lite/ifcx` to compute the
+digest for a pinned definition and the project's `ifcxparam::bakeProfile`.
+Pass `undefined` for a project without a profile. For a 1.0 record, a missing
+digest leaves freshness unverified. Regenerate the bake from the inputs before
+product export. See [migration steps](parametric-products.md#migrate-a-stored-bake).
+The optional `missingMaterials` array identifies material references with no
+node in the loaded layers. These warnings leave the stored values intact.
+
+The evaluator receives the applicable representation names. A nested definition
+can need names the root does not declare. The effective profile includes Body even when
 omitted and includes requested Clearance only when declared. A stored bake
 can omit Body or a conditional envelope that emitted no geometry. The stamp
 lists emitted children only, so their absence alone cannot establish a

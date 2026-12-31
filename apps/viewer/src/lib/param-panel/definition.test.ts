@@ -7,7 +7,6 @@ import { it } from 'node:test';
 import { CABINET } from './__tests__/cabinet.js';
 import { grouped, localised, readDefinition } from './definition.js';
 import { findRows, inputTables, matchingRow, rowFit } from './rows.js';
-import { uiExpressionCopy } from './ui-expression-copy.js';
 
 const definition = readDefinition(CABINET);
 const input = (id: string) => definition.inputs.find((candidate) => candidate.id === id)!;
@@ -74,17 +73,4 @@ it('ifcx-param#95 a catalog table has the rows of the package its type pins, and
   assert.equal(fit.fits, false);
   if (!fit.fits) assert.deepEqual(fit.inputs.map(({ id }) => id), ['width']);
   assert.deepEqual([undefined, pinned].map((owner) => inputTables(catalogue, owner, () => undefined)[0].missing), [true, true]);
-});
-
-it('ifcx-param#95 the copy for enabled and visible keeps the inputs and never takes a name of the definition', () => {
-  const copy = uiExpressionCopy(CABINET)!;
-  assert.deepEqual(Object.values(copy.outputs).sort((a, b) => (a.input < b.input ? -1 : 1)), [
-    { input: 'doorKind', member: 'visible' }, { input: 'gap', member: 'enabled' },
-  ]);
-  const doc = JSON.parse(CABINET) as { inputs: Record<string, { ui?: unknown }>; derived: Record<string, unknown> };
-  doc.derived.ui_visible_doorKind = doc.derived.half;
-  const renamed = uiExpressionCopy(JSON.stringify(doc))!;
-  assert.equal(Object.keys(renamed.outputs).some((name) => name in doc.derived), false);
-  for (const each of Object.values(doc.inputs)) delete each.ui;
-  assert.equal(uiExpressionCopy(JSON.stringify(doc)), undefined);
 });

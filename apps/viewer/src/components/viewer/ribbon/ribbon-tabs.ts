@@ -13,6 +13,7 @@ import type { SurfaceCommandId } from '../surface-command-registry';
 export const AUTHOR_GROUPS = {
   edit: ['author:undo', 'author:redo', 'panel:changeSets', 'panel:changes'],
   create: ['panel:appearance'],
+  definitions: ['panel:parametric'],
   properties: ['author:bulk-properties', 'author:import-data'],
   customize: ['panel:extensions', 'extensions:flavors'],
 } as const satisfies Record<string, readonly SurfaceCommandId[]>;

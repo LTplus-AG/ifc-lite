@@ -15,6 +15,7 @@ import {
   GLOBAL_ELEVATION_ADAPTER_ID,
   planContext,
   validateThreeDBagAreaBounds,
+  VIENNA_BLOCKS_DATASET,
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextPlan,
 } from '@ifc-lite/site-context';
@@ -93,6 +94,10 @@ export function buildWorldwideLayerFile(
 
 /** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
 const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
+
+/** Whether a layer shows measured blocks without roof shapes. Its credits tell, also once it is loaded. */
+export const isBlocks = (attribution: readonly { datasetId: string }[] | undefined): boolean =>
+  attribution !== undefined && attribution.some(credit => credit.datasetId === VIENNA_BLOCKS_DATASET.datasetId);
 
 /** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
 export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {

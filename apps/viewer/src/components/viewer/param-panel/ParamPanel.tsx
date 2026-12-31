@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { registerEnglish, useTranslation } from '@/i18n';
 import { paramPanelEn } from '@/i18n/catalogues/param-panel.en';
+import { isMutationDenialReason, mutationDenialKey } from '@/store/mutation-permission';
 import { grouped } from '@/lib/param-panel/definition';
 import { notesOf, type PanelText } from '@/lib/param-panel/panel-text';
 import type { PanelSession, PanelStatus } from '@/lib/param-panel/session';
@@ -70,6 +71,10 @@ function PanelInputs({ session, scene, text }: { session: PanelSession; scene: P
   }
   const { t } = text;
   const { definition, occurrence: { type } } = session;
+  const { draft } = state;
+  const dirty = draft?.dirty ?? state.changed;
+  const refresh = () => replaceFields(definition.inputs.map(input => input.id));
+  const button = 'h-auto min-h-8 max-w-full whitespace-normal break-words py-1 text-left';
   const { byInput, linked, invalid, rest } = notesOf(definition, state, text);
   const groups = grouped(definition.inputs.filter((input) => !state.report?.hidden.includes(input.id)));
   const typeLocked = definition.inputs.some((input) => session.lock(input) === 'type');
@@ -81,39 +86,66 @@ function PanelInputs({ session, scene, text }: { session: PanelSession; scene: P
         {t('paramPanel.definition', { id: definition.id, version: definition.version })}
         {typeLocked && <span className="block">{typeName ? t('paramPanel.typeLock', { name: typeName }) : t('paramPanel.typeLockUnnamed')}</span>}
       </p>
-      {session.tables.map((table) => (
-        <RowChooser
-          key={table.name} table={table} session={session} state={state} types={scene.types} text={text}
-          onChoose={(values) => { session.set(values); replaceFields(Object.keys(values)); }}
-        />
-      ))}
-      {groups.map(({ group, inputs }) => (
-        <fieldset key={group ?? ''} className="m-0 min-w-0 border-0 p-0" aria-label={group ?? (groups.length > 1 ? t('paramPanel.group.other') : t('paramPanel.title'))}>
-          {groups.length > 1 && <p className={`${INSPECTOR_SUBHEADING} px-3 pt-1.5`}>{group ?? t('paramPanel.group.other')}</p>}
-          {inputs.map((input) => (
-            <ParamInputField
-              key={`${input.id}:${replaced.get(input.id) ?? 0}`} input={input} values={state.values} lock={session.lock(input)} text={text}
-              notes={byInput.get(input.id) ?? []} notesId={notesId(input.id)} linkedNotes={[...linked.get(input.id) ?? []].map(notesId)}
-              unreadable={state.unreadable.get(input.id)} invalid={invalid.has(input.id)}
-              onChange={(value) => session.set({ [input.id]: value })} onUnreadable={(typed) => session.setUnreadable(input.id, typed)}
-            />
-          ))}
-        </fieldset>
-      ))}
+      <fieldset className="m-0 min-w-0 border-0 p-0" disabled={draft?.busy}>
+        {session.tables.map((table) => (
+          <RowChooser
+            key={table.name} table={table} session={session} state={state} types={scene.types} text={text}
+            onChoose={(values) => { session.set(values); replaceFields(Object.keys(values)); }}
+          />
+        ))}
+        {groups.map(({ group, inputs }) => (
+          <fieldset key={group ?? ''} className="m-0 min-w-0 border-0 p-0" aria-label={group ?? (groups.length > 1 ? t('paramPanel.group.other') : t('paramPanel.title'))}>
+            {groups.length > 1 && <p className={`${INSPECTOR_SUBHEADING} px-3 pt-1.5`}>{group ?? t('paramPanel.group.other')}</p>}
+            {inputs.map((input) => (
+              <ParamInputField
+                key={`${input.id}:${replaced.get(input.id) ?? 0}`} input={input} values={state.values} lock={session.lock(input)} text={text}
+                notes={byInput.get(input.id) ?? []} notesId={notesId(input.id)} linkedNotes={[...linked.get(input.id) ?? []].map(notesId)}
+                unreadable={state.unreadable.get(input.id)} invalid={invalid.has(input.id)}
+                onTyping={session.typing}
+                onChange={(value) => session.set({ [input.id]: value })} onUnreadable={(typed) => session.setUnreadable(input.id, typed)}
+              />
+            ))}
+          </fieldset>
+        ))}
+      </fieldset>
       <div className="px-3 py-1.5 text-xs">
         {rest.map((note) => <NoteLine key={note.key} note={note} />)}
         {!session.occurrence.fault && (
           <output className="block" data-param-status={state.status.is} data-param-view={state.view}>
-            <span className="block text-muted-foreground">{statusText(state.status, text)}</span>
+            <span className="block text-muted-foreground">{
+              draft?.busy ? t('paramPanel.applying')
+                : draft?.saved && !dirty && state.status.is === 'shown' ? t('paramPanel.applied')
+                : statusText(state.status, text)
+            }</span>
             {(state.view === 'earlier' || (state.view === 'file' && state.changed)) && (
               <span className="block font-medium text-foreground">{t(state.view === 'file' ? 'paramPanel.view.file' : 'paramPanel.view.earlier')}</span>
             )}
           </output>
         )}
-        {state.changed && !session.occurrence.fault && (
-          <Button variant="outline" size="sm" className="mt-1.5 h-auto min-h-8 whitespace-normal py-1 text-left" onClick={() => { session.reset(); replaceFields(definition.inputs.map(input => input.id)); }}>
-            {t('paramPanel.reset')}
-          </Button>
+        {draft?.error && (
+          <p className="mt-1 break-words font-medium" role="alert">{t('paramPanel.applyError', {
+            reason: isMutationDenialReason(draft.error) ? t(mutationDenialKey(draft.error)) : draft.error,
+          })}</p>
+        )}
+        {draft && (dirty || draft.saved) && <p className="mt-1 text-muted-foreground">{t('paramPanel.local')}</p>}
+        {!session.occurrence.fault && (dirty || draft?.undo) && (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {draft && dirty && (
+              <Button type="button" size="sm" className={button} disabled={!draft.ready} onClick={() => void session.apply()}>
+                {t('paramPanel.apply')}
+              </Button>
+            )}
+            {dirty && (
+              <Button type="button" variant="outline" size="sm" className={button} onClick={() => { session.reset(); refresh(); }}>
+                {t(draft?.busy ? 'paramPanel.cancel' : draft?.saved ? 'paramPanel.restoreDraft' : 'paramPanel.reset')}
+              </Button>
+            )}
+            {!dirty && draft?.undo && (
+              <Button type="button" variant="outline" size="sm" className={button} disabled={draft.busy} onClick={() => void session.undo().then(refresh)}>
+                {t('paramPanel.undo')}
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </>

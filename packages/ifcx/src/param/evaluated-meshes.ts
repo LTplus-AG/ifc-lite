@@ -77,7 +77,8 @@ export function readEvaluationResult(value: unknown): EvaluationResult {
     }
   }
   if (result?.status === 'ok') {
-    const { sourceHash, meshes } = result;
+    const { sourceHash, meshes, bakeProfileDigest } = result;
+    if (bakeProfileDigest !== undefined && typeof bakeProfileDigest !== 'string') throw new Error('Invalid IFCX evaluator profile digest');
     const records = paramRecord(result.records);
     if (typeof sourceHash === 'string' && records && Array.isArray(meshes)) {
       const validated: EvaluationMesh[] = [];
@@ -87,7 +88,7 @@ export function readEvaluationResult(value: unknown): EvaluationResult {
         names.add(mesh.name);
         validated.push(mesh);
       }
-      return { status: 'ok', sourceHash, records, meshes: validated };
+      return { status: 'ok', sourceHash, ...(bakeProfileDigest !== undefined && { bakeProfileDigest }), records, meshes: validated };
     }
   }
   throw new Error('Invalid IFCX evaluator result');

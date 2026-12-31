@@ -4,7 +4,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
 import { buildRegionalCoverageSummary, regionalHeightCandidates } from './regional-coverage';
+import { DEFAULT_ADAPTERS } from './worldwide-adapters';
 import { regionalCoverageSummary } from './regional-coverage-summary';
 
 test('the coverage list names only what the viewer can load', () => {
@@ -18,8 +20,25 @@ test('the coverage list names only what the viewer can load', () => {
     austria: ['terrain'],
     berlin: ['terrain', 'buildings'],
     helsinki: ['terrain'],
+    vienna: ['terrain', 'buildings'],
     global: ['terrain', 'buildings'],
   });
+});
+
+test('global coverage keeps EPSG:3855 with both worldwide services and with each alone', () => {
+  for (const [label, services, layers] of [
+    ['both', { elevation: true, footprints: true }, ['terrain', 'buildings']],
+    ['elevation only', { elevation: true, footprints: false }, ['terrain']],
+    ['footprints only', { elevation: false, footprints: true }, ['buildings']],
+  ] as const) {
+    const summary = buildRegionalCoverageSummary(services);
+    assert.deepEqual(regionalCoverageSummary(services), summary, label);
+    const global = summary.find(entry => entry.id === 'global');
+    assert.deepEqual(global && { layers: global.layers, heights: global.heights }, { layers: [...layers], heights: ['EPSG:3855'] }, label);
+  }
+  const neither = buildRegionalCoverageSummary({ elevation: false, footprints: false });
+  assert.deepEqual(regionalCoverageSummary({ elevation: false, footprints: false }), neither, 'neither');
+  assert.equal(neither.find(entry => entry.id === 'global'), undefined, 'neither');
 });
 
 test('an entry named after a country is offered all over it, not only in its best-known city', () => {
@@ -30,9 +49,18 @@ test('an entry named after a country is offered all over it, not only in its bes
     ['france', 'Marseille', 5.3698, 43.2965], ['france', 'Brest', -4.4861, 48.3904],
     ['austria', 'Bregenz', 9.7471, 47.503], ['austria', 'Graz', 15.4395, 47.0707],
   ] as const) {
-    const { crs, verticalCrs } = systems[id];
-    assert.ok(verticalCrs && regionalHeightCandidates(around(lon, lat), crs).includes(verticalCrs), city);
+    const { crs, heights } = systems[id];
+    assert.ok(heights.length && heights.every(height => regionalHeightCandidates(around(lon, lat), crs).includes(height)), city);
   }
+});
+
+test('Vienna is listed with the heights in which both its terrain and its buildings can be used', () => {
+  const systems = Object.fromEntries(buildRegionalCoverageSummary().map(entry => [entry.id, entry]));
+  assert.deepEqual([systems.vienna.heights, systems.austria.heights], [['EPSG:8881', 'EPSG:5778'], ['EPSG:5778', 'EPSG:9274']]);
+  const served = (layer: 'terrain' | 'buildings') => ['EPSG:8881', 'EPSG:5778', 'EPSG:9274'].filter(height => WORLDWIDE_CONTEXT_CATALOG.datasets.some(dataset =>
+    DEFAULT_ADAPTERS.includes(dataset.adapterId) && ['bev', 'stadt-wien'].includes(dataset.providerId) && dataset.layers.includes(layer) && dataset.frame.verticalCrs === height));
+  assert.deepEqual(served('buildings'), systems.vienna.heights);
+  assert.deepEqual(served('terrain'), ['EPSG:8881', 'EPSG:5778', 'EPSG:9274']);
 });
 
 const around = (lon: number, lat: number): [number, number, number, number] => [lon - 0.003, lat - 0.003, lon + 0.003, lat + 0.003];

@@ -60,7 +60,7 @@ export type LocalValues = Required<Pick<ParamWriterHost, 'id' | 'values' | 'cano
 
 function valuesSession(evaluator: ValuesEvaluator) {
   const version = evaluator.version();
-  if (version !== '0.5.0') throw new Error(`Expected ifcx-param 0.5.0, got ${version}`);
+  if (version !== '0.6.0') throw new Error(`Expected ifcx-param 0.6.0, got ${version}`);
   const released = new WeakSet<EvaluationFile>();
   let disposed = false;
   function check(file: EvaluationFile): void {

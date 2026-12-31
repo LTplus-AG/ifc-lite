@@ -347,3 +347,48 @@ fn an_open_sheet_never_gets_more_open_edges() {
         assert!(after <= before, "without triangle {missing}: {before} open edges before, {after} after");
     }
 }
+
+/// A closed thin tetrahedron whose sliver side spells a shared corner as `-0.0`
+/// while its neighbour spells `+0.0` stays closed after cleanup.
+#[test]
+fn negative_zero_sliver_corners_match_positive_zero_in_opened_check_15108() {
+    let mut mesh = Mesh::new();
+    mesh.positions = [
+        [0.0_f32, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1e-6],
+        [0.0, -0.0, 0.0],
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    mesh.normals = [0.0_f32, 0.0, 1.0].repeat(5);
+    mesh.indices = vec![0, 2, 1, 1, 2, 3, 4, 3, 2, 0, 1, 3];
+    assert_eq!(open_edges(&mesh), 0, "control: closed before cleanup");
+    mesh.clean_degenerate_watertight();
+    assert_eq!(open_edges(&mesh), 0, "stays closed with -0.0/+0.0 sliver corners");
+    assert_eq!(mesh.indices.len(), 12, "both required sliver sides stay");
+}
+
+/// An out-of-range triangle dropped as `gone` beside a closed sliver solid must
+/// not panic when building the filtered before-cleanup edge ledger.
+#[test]
+fn out_of_range_gone_triangle_beside_closed_sliver_solid_does_not_panic_15108() {
+    let mut mesh = Mesh::new();
+    mesh.positions = [
+        [0.0_f32, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1e-6],
+        [0.0, -0.0, 0.0],
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    mesh.normals = [0.0_f32, 0.0, 1.0].repeat(5);
+    mesh.indices = vec![0, 2, 1, 1, 2, 3, 4, 3, 2, 0, 1, 3, 0, 1, 999];
+    mesh.clean_degenerate_watertight();
+    assert_eq!(mesh.indices.len(), 12, "only the out-of-range triangle is dropped");
+    assert_eq!(open_edges(&mesh), 0, "remaining solid stays closed");
+}

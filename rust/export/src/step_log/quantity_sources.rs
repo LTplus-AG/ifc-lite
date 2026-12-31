@@ -20,7 +20,7 @@ use super::jsval::JsVal;
 use super::ledger::Kind;
 use super::lines::read_slots;
 use super::live_members::{current_line, current_name, set_member_ids};
-use super::overlay::{Op, QuantMut};
+use super::overlay::{Op, Overlay, QuantMut};
 use super::pass::Pass;
 use super::readers::{element_quantity_name, has_empty_source_members, property_ids_in_set};
 use super::values::Unwritable;
@@ -72,7 +72,7 @@ struct SourceSet {
 }
 
 /// `sourceSetsOf`: the quantity sets of the file the element reaches, one entry per record.
-fn source_sets(pass: &Pass<'_, '_>, rels: &[(u32, u32)], sets: &[QSet]) -> Vec<SourceSet> {
+fn source_sets(pass: &Pass<'_, '_>, entity: u32, rels: &[(u32, u32)], sets: &[QSet]) -> Vec<SourceSet> {
     let mut found: Vec<SourceSet> = Vec::new();
     for &(rel, id) in rels {
         if let Some(known) = found.iter_mut().find(|s| s.id == id) {
@@ -81,8 +81,11 @@ fn source_sets(pass: &Pass<'_, '_>, rels: &[(u32, u32)], sets: &[QSet]) -> Vec<S
         }
         let Some(line) = pass.src.line(id) else { continue };
         let file_name = element_quantity_name(&line).unwrap_or_default();
-        let Some(name) = current_name(pass, id, element_quantity_name).filter(|n| !n.is_empty()) else { continue };
-        let renamed = name != file_name && sets.iter().any(|s| s.source == Some(id));
+        let name = current_name(pass, id, element_quantity_name).filter(|n| !n.is_empty());
+        let record_deleted = name.is_none() && pass.overlay.is_qset_deleted(entity, "", Some(id));
+        if name.is_none() && !record_deleted { continue; }
+        let name = name.unwrap_or_default();
+        let renamed = !name.is_empty() && name != file_name && sets.iter().any(|s| s.source == Some(id));
         // An edit that cannot be written is refused where it is written.
         let ids = if renamed { set_member_ids(pass, id).unwrap_or_default() } else { Vec::new() };
         let members = ids.iter().map(|&m| name_of(current_record(pass, m).as_ref()).to_string()).collect();
@@ -96,18 +99,25 @@ fn source_sets(pass: &Pass<'_, '_>, rels: &[(u32, u32)], sets: &[QSet]) -> Vec<S
 /// `withCurrentSetNames`: the base reads the file, so a renamed set still has
 /// its old name there and the edits under the new name stand in a second set.
 fn bring_together(pass: &Pass<'_, '_>, entity: u32, base: &[QSet], sources: &[SourceSet], sets: &mut Vec<QSet>, names: &mut Vec<String>) {
+    let member_edits = pass.overlay.quant_keys.get(&entity).map(Vec::as_slice).unwrap_or(&[]);
     for source in sources.iter().filter(|s| s.name != s.file_name) {
         let Some(at) = sets.iter().position(|s| s.source == Some(source.id)) else { continue };
-        // The base gives the edits under the new name to a set that has it in the file.
-        let namesake = sources.iter().any(|s| s.file_name == source.name);
-        if !namesake && pass.overlay.deleted_qsets.contains(&(entity, source.name.clone())) {
+        // The base gives the edits under the new name to a live set that has it in the file.
+        let namesake = sources.iter().any(|s| {
+            s.file_name == source.name && !pass.overlay.is_qset_deleted(entity, &s.file_name, Some(s.id))
+        });
+        if !namesake && pass.overlay.is_qset_deleted(entity, &source.name, Some(source.id)) {
             sets.remove(at);
             continue;
         }
         let deleted = |q: &Quantity| {
-            let owned = |s: &QSet| s.name == source.name && s.quantities.iter().any(|x| x.name == q.name);
+            let owned = |s: &QSet| {
+                s.name == source.name
+                    && !pass.overlay.is_qset_deleted(entity, &s.name, s.source)
+                    && s.quantities.iter().any(|x| x.name == q.name)
+            };
             !base.iter().any(owned)
-                && renamed_claimant(sources, &source.name, &q.name) == Some(source.id)
+                && renamed_claimant(&pass.overlay, entity, sources, &source.name, &q.name) == Some(source.id)
                 && pass.overlay.quants.get(&(entity, source.name.clone(), q.name.clone())).is_some_and(|m| m.op == Op::Delete)
         };
         sets[at].name.clone_from(&source.name);
@@ -116,14 +126,15 @@ fn bring_together(pass: &Pass<'_, '_>, entity: u32, base: &[QSet], sources: &[So
             let last = sources.iter().rfind(|s| s.renamed && s.name == source.name).is_some_and(|s| s.id == source.id);
             let edits = if last { sets.remove(edits) } else { sets[edits].clone() };
             let rows = &mut sets.iter_mut().find(|s| s.source == Some(source.id)).expect("found above").quantities;
-            for q in edits.quantities.into_iter().filter(|q| renamed_claimant(sources, &source.name, &q.name) == Some(source.id)) {
+            for q in edits.quantities.into_iter().filter(|q| renamed_claimant(&pass.overlay, entity, sources, &source.name, &q.name) == Some(source.id)) {
                 match rows.iter_mut().find(|r| r.name == q.name) {
                     Some(row) => *row = q,
                     None => rows.push(q),
                 }
             }
         }
-        if names.contains(&source.file_name) && !names.contains(&source.name) {
+        // Only member edits follow the rename. Deleting a namesake also touches the old name (#15076).
+        if !names.contains(&source.name) && member_edits.iter().any(|(name, _)| name == &source.file_name) {
             names.push(source.name.clone());
         }
     }
@@ -179,7 +190,7 @@ fn members_of(
     let edit_of = |quantity: &str| -> Option<&QuantMut> {
         [&set.name, &source.file_name]
             .into_iter()
-            .filter(|name| claimant(base, sources, name, quantity).is_none_or(|id| id == source.id))
+            .filter(|name| claimant(&pass.overlay, entity, base, sources, name, quantity).is_none_or(|id| id == source.id))
             .find_map(|name| pass.overlay.quants.get(&(entity, name.clone(), quantity.to_string())))
     };
     let in_file_set = pass.src.line(source.id).map(|line| property_ids_in_set(&line)).unwrap_or_default();
@@ -281,25 +292,27 @@ pub(crate) fn collect_quantity_sets(
             missing.insert(set.as_str());
         }
     }
-    if !missing.is_empty() {
-        // Recover the replay rows for writes that lost their last link (#15532).
-        in_file.extend(base.qsets(entity).into_iter().filter(|s| missing.contains(s.name.as_str())));
+    if !missing.is_empty() { in_file.extend(base.qsets(entity).into_iter().filter(|s| missing.contains(s.name.as_str()))); }
+    for set in in_file.iter_mut().filter(|s| s.source.is_some_and(|id| pass.overlay.migrated_qsets.contains(&(entity, id)))) {
+        if let Some(name) = set.source.and_then(|id| current_name(pass, id, element_quantity_name)).filter(|n| !n.is_empty()) { set.name = name; }
     }
     let mut sets = qsets_for(&pass.overlay, &in_file, entity);
-    let mut sources = source_sets(pass, rels, &sets);
+    let mut sources = source_sets(pass, entity, rels, &sets);
     bring_together(pass, entity, &in_file, &sources, &mut sets, &mut names);
     let current: HashSet<String> = sources.iter().map(|s| s.name.clone()).collect();
-    let is_deleted = |name: &str| pass.overlay.deleted_qsets.contains(&(entity, name.to_string()));
+    let is_deleted = |name: &str, id: u32| pass.overlay.is_qset_deleted(entity, name, Some(id));
     for source in &mut sources {
         // `quantitySetDeleted`: a deletion under the old name holds while the element does not have the
         // set again, unless the deletion came after the rename and another set has the old name.
         let given = sets.iter().any(|s| s.source == Some(source.id));
-        source.deleted = if source.name == source.file_name {
-            is_deleted(&source.name)
+        source.deleted = if source.name.is_empty() {
+            is_deleted("", source.id)
+        } else if source.name == source.file_name {
+            is_deleted(&source.name, source.id)
         } else {
             let before = pass.overlay.deleted_before_rename.contains(&(entity, source.id));
-            (is_deleted(&source.name) && !given)
-                || (is_deleted(&source.file_name) && (before || (!given && !current.contains(&source.file_name))))
+            (is_deleted(&source.name, source.id) && !given)
+                || (is_deleted(&source.file_name, source.id) && (before || (!given && !current.contains(&source.file_name))))
         };
     }
     sets.retain(|s| names.contains(&s.name));

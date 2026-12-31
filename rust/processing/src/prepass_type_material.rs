@@ -2,10 +2,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Type-associated material fallback (split from `prepass.rs`): an
+//! The pre-pass material-chain stage (#407) and its type-associated material
+//! fallback (split from `prepass.rs` and `prepass_styled.rs`): an
 //! `IfcRelAssociatesMaterial` may target an `IfcTypeObject` (e.g.
 //! `IfcWallType`) rather than an occurrence directly — authoring tools
-//! commonly attach material at the type. `resolve_prepass`'s direct-
+//! commonly attach material at the type. The stage's direct-
 //! association loop already records that in `element_to_material` under the
 //! TYPE's own express id (it's just another entry in `RelatedObjects`); this
 //! pass gives every occurrence of that type the same material, UNLESS the
@@ -50,6 +51,76 @@ pub(crate) fn propagate_type_material(
             element_to_material.entry(occurrence_id).or_insert(type_material);
         }
     }
+}
+
+/// Material-chain prepass stage (#407). Native consumers only read
+/// `element_material_colors`, which is always empty unless orphan styled items,
+/// material definition representations, and material associations are all
+/// present; when skipped, zero-allocation refusal checks keep
+/// `refused_record_ids()` identical on malformed records.
+pub(crate) fn resolve_material_chain_stage(
+    spans: &crate::prepass::PrepassSpans,
+    decoder: &mut EntityDecoder,
+    require_orphan_styles: bool,
+    out: &mut crate::prepass::ResolvedPrepass,
+) {
+    let run_materials = !require_orphan_styles
+        || (!out.orphan_styled_items.is_empty()
+            && !spans.material_def_reprs.is_empty()
+            && !spans.rel_associates_material.is_empty());
+    if !run_materials {
+        for &(id, start, end) in spans
+            .material_def_reprs
+            .iter()
+            .chain(&spans.rel_associates_material)
+            .chain(&spans.defines_by_type)
+        {
+            decoder.check_span_refusal(id, start, end);
+        }
+        return;
+    }
+    for &(id, start, end) in &spans.material_def_reprs {
+        if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
+            if let Some(material_id) = entity.get_ref(
+                slot::IfcMaterialDefinitionRepresentation::REPRESENTED_MATERIAL.index(),
+            ) {
+                if let Some(reprs) = entity.get_refs(
+                    slot::IfcMaterialDefinitionRepresentation::REPRESENTATIONS.index(),
+                ) {
+                    out.material_def_reprs
+                        .entry(material_id)
+                        .or_default()
+                        .extend(reprs);
+                }
+            }
+        }
+    }
+    for &(id, start, end) in &spans.rel_associates_material {
+        if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
+            if let Some(material_select_id) =
+                entity.get_ref(slot::IfcRelAssociatesMaterial::RELATING_MATERIAL.index())
+            {
+                if let Some(related) =
+                    entity.get_refs(slot::IfcRelAssociatesMaterial::RELATED_OBJECTS.index())
+                {
+                    for element_id in related {
+                        out.element_to_material.insert(element_id, material_select_id);
+                    }
+                }
+            }
+        }
+    }
+    propagate_type_material(
+        &spans.defines_by_type,
+        decoder,
+        &mut out.element_to_material,
+    );
+    out.element_material_colors = crate::style::build_element_material_colors(
+        &out.material_def_reprs,
+        &out.orphan_styled_items,
+        &out.element_to_material,
+        decoder,
+    );
 }
 
 #[cfg(test)]

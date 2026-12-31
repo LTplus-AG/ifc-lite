@@ -85,7 +85,9 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
     const row = creationRow(made.get(id), rows);
     if (row) pending.set(id, row.id);
   }
-  const deletedNames = new Map<number, Set<string>>();
+  const deletedAt = new Map<number, Map<string, number>>();
+  const restoredAt = new Map<number, Map<number | undefined, Map<number, number>>>();
+  let clock = 0;
   const changed = new Map<number, RecordSlots>();
   const schema = ctx.dataStore.schemaVersion;
   const sourceSchema = schema === 'IFC2X3' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : 'IFC4';
@@ -93,18 +95,19 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
 
   // A later explicit write restores just the listed attachments. Keep
   // the deletion for other owners, other relationships and unlisted sets.
+  // Match each set against its final Name once the log has finished replaying (#15377).
   function restore(owner: number, relation: number | undefined, sets: readonly number[]): void {
-    const names = deletedNames.get(owner);
-    if (!names) return;
+    if (!deletedAt.has(owner)) return;
     const deleted = result.attachments.get(owner)?.get(relation);
+    const relations = restoredAt.get(owner) ?? new Map<number | undefined, Map<number, number>>();
+    const times = relations.get(relation) ?? new Map<number, number>();
     for (const id of sets) {
       deleted?.delete(id);
-      const set = read(id);
-      const name = set?.type === PROPERTY_SET ? stepName(set.slots[NAME]) : null;
-      if (name === null || !names.has(name)) continue;
-      const relations = result.reattached.get(owner) ?? new Map<number | undefined, Set<number>>();
-      relations.set(relation, (relations.get(relation) ?? new Set<number>()).add(id));
-      result.reattached.set(owner, relations);
+      times.set(id, ++clock);
+    }
+    if (times.size) {
+      relations.set(relation, times);
+      restoredAt.set(owner, relations);
     }
   }
 
@@ -197,8 +200,9 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
       if (isTypeClass(owner?.type ?? '')) add(slotReferences(owner?.slots[DEFINITIONS]));
       for (const rel of related.get(id) ?? []) add(slotReferences(read(rel)?.slots[DEFINITIONS]), rel);
 
-      deletedNames.set(id, (deletedNames.get(id) ?? new Set<string>()).add(name));
-      const reattached = result.reattached.get(id);
+      const deletedNames = deletedAt.get(id) ?? new Map<string, number>();
+      deletedNames.set(name, ++clock);
+      deletedAt.set(id, deletedNames);
       const emptyOnly = result.emptyOnly.get(id) ?? new Set<string>();
       const attachments = result.attachments.get(id) ?? new Map<number | undefined, Set<number>>();
       let empty = false;
@@ -206,7 +210,6 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
       for (const [setId, relations] of candidates) {
         const set = read(setId);
         if (set?.type !== PROPERTY_SET || stepName(set.slots[NAME]) !== name) continue;
-        for (const rel of relations) reattached?.get(rel)?.delete(setId);
         const sourceEmpty = fileEmpty.get(setId) ?? hasEmptySourceMembers(ctx, setId, PROPERTY_SET);
         fileEmpty.set(setId, sourceEmpty);
         const members = unwrapReferenceListSlot(set.slots[MEMBERS] ?? '');
@@ -271,6 +274,21 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
       for (const owner of slotReferences(record.slots[MEMBERS])) related.get(owner)?.add(id);
     }
     changed.set(id, record);
+  }
+  for (const [owner, relations] of restoredAt) {
+    const names = deletedAt.get(owner);
+    if (!names) continue;
+    for (const [relation, sets] of relations) {
+      for (const [setId, attached] of sets) {
+        const set = read(setId);
+        const name = set?.type === PROPERTY_SET ? stepName(set.slots[NAME]) : null;
+        const deleted = name === null ? undefined : names.get(name);
+        if (deleted === undefined || attached <= deleted) continue;
+        const out = result.reattached.get(owner) ?? new Map<number | undefined, Set<number>>();
+        out.set(relation, (out.get(relation) ?? new Set<number>()).add(setId));
+        result.reattached.set(owner, out);
+      }
+    }
   }
   return result;
 }

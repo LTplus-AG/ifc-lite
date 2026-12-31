@@ -36,7 +36,7 @@ export function resolveSourceTypeName(
   return entities.typeEnum ? IfcTypeEnum[entities.typeEnum[row]] : undefined;
 }
 
-function stringAttributeValue(raw: unknown): string {
+export function stringAttributeValue(raw: unknown): string {
   if (typeof raw === 'string') return raw;
   if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'literal' in raw && typeof raw.literal === 'string') {
     return raw.literal;

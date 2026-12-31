@@ -16,10 +16,12 @@ use super::overlay::{Op, Overlay};
 
 /// `computeSetClaims`: (set name, member name) -> claiming instance, and set
 /// name -> first instance, as indices into the base list.
-fn claims<'n>(sets: impl Iterator<Item = (&'n str, Vec<&'n str>)>) -> (HashMap<(String, String), usize>, HashMap<String, usize>) {
+fn claims<'n>(
+    sets: impl Iterator<Item = (usize, &'n str, Vec<&'n str>)>,
+) -> (HashMap<(String, String), usize>, HashMap<String, usize>) {
     let mut member = HashMap::new();
     let mut first = HashMap::new();
-    for (i, (set, members)) in sets.enumerate() {
+    for (i, set, members) in sets {
         first.entry(set.to_string()).or_insert(i);
         for m in members {
             member.entry((set.to_string(), m.to_string())).or_insert(i);
@@ -31,12 +33,17 @@ fn claims<'n>(sets: impl Iterator<Item = (&'n str, Vec<&'n str>)>) -> (HashMap<(
 /// `getForEntity` over `base_sets`, the viewer's base of `e`'s sets (renamed
 /// members under their new names, `renames.rs`).
 pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> {
-    let (member_claim, first) =
-        claims(base_sets.iter().map(|s| (s.name.as_str(), s.properties.iter().map(|p| p.name.as_str()).collect())));
+    let (member_claim, first) = claims(
+        base_sets
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !o.is_pset_deleted(e, &s.name, s.source))
+            .map(|(i, s)| (i, s.name.as_str(), s.properties.iter().map(|p| p.name.as_str()).collect())),
+    );
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for (i, set) in base_sets.iter().enumerate() {
-        if o.deleted_psets.contains(&(e, set.name.clone())) {
+        if o.is_pset_deleted(e, &set.name, set.source) {
             continue;
         }
         seen.insert(set.name.clone());
@@ -87,7 +94,7 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
             }
         }
         if !members.is_empty() {
-            out.push(PSet { name: set.name.clone(), global_id: set.global_id.clone(), properties: members });
+            out.push(PSet { name: set.name.clone(), global_id: set.global_id.clone(), source: set.source, properties: members });
         }
     }
     for set in o.new_psets.get(&e).map(Vec::as_slice).unwrap_or(&[]) {
@@ -99,12 +106,17 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
 }
 
 pub(crate) fn qsets_for(o: &Overlay, base_sets: &[QSet], e: u32) -> Vec<QSet> {
-    let (member_claim, first) =
-        claims(base_sets.iter().map(|s| (s.name.as_str(), s.quantities.iter().map(|q| q.name.as_str()).collect())));
+    let (member_claim, first) = claims(
+        base_sets
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !o.is_qset_deleted(e, &s.name, s.source))
+            .map(|(i, s)| (i, s.name.as_str(), s.quantities.iter().map(|q| q.name.as_str()).collect())),
+    );
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for (i, set) in base_sets.iter().enumerate() {
-        if o.deleted_qsets.contains(&(e, set.name.clone())) {
+        if o.is_qset_deleted(e, &set.name, set.source) {
             continue;
         }
         seen.insert(set.name.clone());

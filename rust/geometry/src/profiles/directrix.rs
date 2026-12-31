@@ -14,6 +14,7 @@ mod gradient;
 #[path = "directrix_length.rs"]
 mod length;
 pub(crate) use gradient::CurveMeasure;
+use crate::placement::note_substitution;
 use crate::tessellation::TessellationQuality;
 use crate::{Error, Point3, Result, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -126,7 +127,12 @@ impl ProfileProcessor {
             .real_at(first_radius)
             .ok_or_else(|| Error::geometry("Conic missing radius".to_string()))?;
         let radius2 = if conic.ifc_type == IfcType::IfcEllipse {
-            conic.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(radius)
+            conic
+                .real_at(slot::IfcEllipse::SEMI_AXIS2)
+                .unwrap_or_else(|| {
+                    note_substitution();
+                    radius
+                })
         } else {
             radius
         };

@@ -262,8 +262,9 @@ const WRITES: Record<string, (view: MutablePropertyView, store: IfcDataStore) =>
 
 test('the lists are those of a scan after every method that writes (#15259)', async () => {
   // A method added to the view needs a line in WRITES: `locallyEdited` may have to know it.
+  // `settledForFile` starts with `set`, but only returns a detached read snapshot for file export (#15377).
   const methods = Object.getOwnPropertyNames(MutablePropertyView.prototype)
-    .filter((name) => /^(set|create|delete|remove|restore|rename|replay|apply|import|clear|run|prepare)/.test(name));
+    .filter((name) => name !== 'settledForFile' && /^(set|create|delete|remove|restore|rename|replay|apply|import|clear|run|prepare)/.test(name));
   assert.deepEqual(methods.sort(), Object.keys(WRITES).sort());
   for (const [method, write] of Object.entries(WRITES)) {
     const store = await walls(80, { quantities: true, special: [1001, 1002] }), view = createModelMutationView(store, 'm');

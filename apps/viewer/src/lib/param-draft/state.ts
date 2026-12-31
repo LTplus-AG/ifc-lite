@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcxNode, IfcxSchema, ParamDraftView } from '@ifc-lite/ifcx';
+import type { IfcxFile, IfcxNode, IfcxSchema, ParamDraftView } from '@ifc-lite/ifcx';
 import type { LayerStackEntry } from '@/store/slices/layerStackSlice';
+import type { LoadedSource, Store } from './loaded-source.js';
 
 export interface DraftContent {
   layer: readonly IfcxNode[];
@@ -13,7 +14,8 @@ export interface DraftContent {
 
 export interface ParamDraft extends DraftContent {
   modelId: string;
-  stack: readonly LayerStackEntry[];
+  /** Single files have no viewer layer stack. */
+  stack: readonly LayerStackEntry[] | null;
   /** Objects stay path-keyed until a viewport assigns display ids. */
   view: ParamDraftView;
   past: readonly DraftContent[];
@@ -31,8 +33,6 @@ export function contentOf(draft: ParamDraft | null): DraftContent {
   return { layer, paths, schemas };
 }
 
-type Store = { schemaVersion: string };
-
 export interface DraftSource {
   getState(): {
     models: ReadonlyMap<string, { ifcDataStore?: Store | null }>;
@@ -43,26 +43,43 @@ export interface DraftSource {
     mutationViews: ReadonlyMap<string, { getMutationRevision(): number }>;
     georefMutations: ReadonlyMap<string, unknown>;
   };
+  loadedSource(store: Store): LoadedSource | undefined;
   subscribe(listener: () => void): () => void;
   denied(modelId: string): string | undefined;
 }
 
-/** Only the canonical loader owns the stack. Never synthesize one from another model's source bytes. */
-export function ownerOf(source: DraftSource, modelId: string) {
-  const state = source.getState();
-  const store = state.models.get(modelId)?.ifcDataStore;
-  if (store?.schemaVersion !== 'IFC5' || state.layerStackModelId !== modelId || !state.layerStack.length) {
-    throw new Error('The model has no loaded IFCX layer stack');
-  }
-  return { modelId, store, stack: state.layerStack };
+export interface Owner {
+  modelId: string;
+  store: Store;
+  stack: ParamDraft['stack'];
+  files: readonly IfcxFile[];
 }
 
-export type Owner = ReturnType<typeof ownerOf>;
+/** Only a stack's own model can draft over it. An ordinary file remains separate
+ * even while another model owns the Layers panel. */
+export function ownerOf(source: DraftSource, modelId: string): Owner {
+  const state = source.getState();
+  const store = state.models.get(modelId)?.ifcDataStore;
+  if (store?.schemaVersion === 'IFC5') {
+    const loaded = source.loadedSource(store);
+    if (loaded?.kind === 'single') return { modelId, store, stack: null, files: loaded.files };
+    // Publication copies the array, keeping its entries. Until the new stack is
+    // published the panel can still name this id with the previous store's layers.
+    const stack = state.layerStack;
+    if (loaded && state.layerStackModelId === modelId && stack.length && stack.length === loaded.files.length
+      && stack.every((entry, i) => entry.file === loaded.files[i])) {
+      return { modelId, store, stack, files: loaded.files };
+    }
+  }
+  throw new Error('The model has no loaded IFCX layer stack or parametric source');
+}
 
 export function currentOwner(source: DraftSource, owner: Owner): boolean {
   const state = source.getState();
-  return owner.store.schemaVersion === 'IFC5' && state.layerStack === owner.stack && state.layerStackModelId === owner.modelId
-    && state.models.get(owner.modelId)?.ifcDataStore === owner.store;
+  if (owner.store.schemaVersion !== 'IFC5' || state.models.get(owner.modelId)?.ifcDataStore !== owner.store) return false;
+  // Check the registered source as well as the panel's publication identity.
+  return source.loadedSource(owner.store)?.files === owner.files
+    && (!owner.stack || (state.layerStack === owner.stack && state.layerStackModelId === owner.modelId));
 }
 
 /** Other open models may be edited independently. Include aliases of the composition's store. */

@@ -238,7 +238,7 @@ pub(crate) fn resolve_prepass_staged(
     }
 
     // ── Material chain (#407), fills, and voids (#845) ──
-    crate::prepass_styled::resolve_material_chain_stage(
+    crate::prepass_type_material::resolve_material_chain_stage(
         spans,
         decoder,
         stages.require_orphan_styles_for_materials,

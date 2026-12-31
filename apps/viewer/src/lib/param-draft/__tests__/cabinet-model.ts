@@ -8,10 +8,13 @@ import { CabinetEvaluator, cabinetFile } from '../../param-panel/__tests__/cabin
 import type { DraftHost } from '../host.js';
 import type { DraftSource } from '../state.js';
 
+const sources = new WeakMap<object, ReturnType<DraftSource['loadedSource']>>();
+
 export function cabinetSource() {
   const file = JSON.parse(cabinetFile()) as IfcxFile;
   const store = { schemaVersion: 'IFC5' };
   const stack = [{ id: 'base', name: 'cabinet.ifcx', file, nodeCount: file.data.length, byteLength: cabinetFile().length, isMerge: false }];
+  sources.set(store, { kind: 'stack', files: [file] });
   const other = { schemaVersion: 'IFC4' };
   const models = new Map([['m', { ifcDataStore: store }], ['other', { ifcDataStore: other }]]);
   const undoStacks = new Map([['m', [{ name: 'pending' }]], ['other', [{ name: 'peer' }]]]);
@@ -22,6 +25,7 @@ export function cabinetSource() {
   let locked = false;
   const source: DraftSource = {
     getState: () => state,
+    loadedSource: store => sources.get(store),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     denied: () => locked ? 'workflow-running' : undefined,
   };

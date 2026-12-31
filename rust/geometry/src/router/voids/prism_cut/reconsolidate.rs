@@ -54,48 +54,46 @@ pub(super) fn consolidate(
     let verdict = ClosureVerdict::for_mesh(&first.mesh);
     // A host stored about its own origin has its own seam pass after the
     // finalizer (`tjunction_close`, #5739), sized for that frame's weld; it
-    // runs on the hairline result and is skipped for a closed one.
-    if verdict.is_directed_closed() || host.origin != [0.0; 3] || open_edges(&first.mesh) == 0 {
+    // runs on the hairline result and is skipped for a closed one. A non-
+    // emittable tear would be rejected before that pass runs (#14763).
+    if verdict.is_directed_closed()
+        || (host.origin != [0.0; 3] && verdict.closed_enough_to_emit())
+        || open_edges(&first.mesh) == 0
+        || crate::resource::is_stopped()
+    {
         return (first, verdict);
     }
     let raw = raw();
-    if open_edges(&raw) != 0 {
+    if crate::resource::is_stopped() || open_edges(&raw) != 0 {
         return (first, verdict);
     }
     let retry = ClippingProcessor::consolidate_prism_cut(dedup_cut_vertices(&raw, host), host);
+    if crate::resource::is_stopped() { return (first, verdict); }
     // Strictly closed, not just closed on the 1 mm grid, and the same solid:
     // with no cutter volume to spend, the bound allows quantization only.
     let retried = ClosureVerdict::for_mesh(&retry.mesh);
     if retried.is_directed_closed() && result_volume_within_bounds(&raw, &retry.mesh, 0.0) {
-        return (retry, retried);
+        return if crate::resource::is_stopped() { (first, verdict) } else { (retry, retried) };
     }
-    // Neither consolidation kept the cut closed and whole. Consolidating is a
-    // saving in triangles, not a correction: the cut as it was made stands,
-    // provided it is still closed once finished, strictly and on the 1 mm
-    // grid. Otherwise the opening goes to the exact kernel, as it did. The raw
-    // cut carries no remote repair, so it is finished as an established one.
+    if crate::resource::is_stopped() { return (first, verdict); }
+    // Neither consolidation kept the cut closed; keep raw only if it finishes
+    // strictly closed on both grids, carrying no remote repair.
     let boundary = ConsolidationBoundary::Established;
     let finishes_closed = finish_cut_verdict(raw.clone(), host, boundary)
         .is_some_and(|(finished, directed)| directed && open_edges(&finished) == 0);
-    if !finishes_closed {
+    if crate::resource::is_stopped() || !finishes_closed {
         return (first, verdict);
     }
     let raw_verdict = ClosureVerdict::for_mesh(&raw);
+    if crate::resource::is_stopped() { return (first, verdict); }
     (ConsolidationOutcome { mesh: raw, boundary }, raw_verdict)
 }
 
-/// Narrow raw-cut fallback for a local-frame (`host.origin != [0.0; 3]`) host
-/// after consolidation and `#5739` seam repair (`tjunction_close::close_seams`)
-/// both left the cut open on the 1 mm grid (`open_edges(&out) > 0`).
-///
-/// Enforces the exact same strict raw verdict as [`consolidate`]
-/// (`open_edges(&raw) == 0`, finished strictly directed-closed under
-/// [`ConsolidationBoundary::Established`] with `open_edges(&finished) == 0`),
-/// keeps `host`'s coordinate frame (`origin` + `rtc_applied` from
-/// `mesh_from_ptris`), honours cancellation and resource limits
-/// (`crate::resource::is_stopped`, covering both independent request tokens
-/// and `ExecutionAccount` / allowance stops), and preserves measurable-change
-/// rejection (`Err(4)`).
+/// Raw-cut fallback after consolidation and `#5739` seam repair left an
+/// unresolved open cut (1 mm or 0.1 mm for local-frame; 0.1 mm with 0 open at
+/// 1 mm for world-frame). Enforces [`consolidate`]'s strict raw verdict,
+/// `is_stopped`, host frame, and `Err(4)` rejection.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn recover_local_raw(
     out: Mesh,
     unresolved: bool,
@@ -104,14 +102,19 @@ pub(super) fn recover_local_raw(
     refine_boxes: &[([f64; 3], [f64; 3])],
     final_cut: bool,
 ) -> Result<(Mesh, bool), usize> {
-    if !unresolved || host.origin == [0.0; 3] {
+    if !unresolved {
         return Ok((out, unresolved));
     }
     crate::progress::tick();
     if crate::resource::is_stopped() {
         return Ok((out, unresolved));
     }
-    if open_edges(&out) == 0 || crate::resource::is_stopped() {
+    let needs_recovery = if host.origin == [0.0; 3] {
+        open_edges(&out) == 0 && !ClosureVerdict::for_mesh(&out).is_directed_closed()
+    } else {
+        open_edges(&out) > 0 || !ClosureVerdict::for_mesh(&out).is_directed_closed()
+    };
+    if !needs_recovery || crate::resource::is_stopped() {
         return Ok((out, unresolved));
     }
     let raw = raw();
@@ -194,6 +197,32 @@ mod tests {
         assert!(!verdict.is_directed_closed());
         assert_eq!(outcome.mesh.positions, expected.positions);
         assert_eq!(outcome.mesh.indices, expected.indices);
+    }
+
+    #[test]
+    fn consolidate_recovers_non_emittable_local_frame_cut() {
+        use crate::resource::with_cancellation;
+        use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+
+        let mut host = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+        (host.origin, host.rtc_applied) = ([1.5, 0.0, 1.5], true);
+        let mut raw = tris_to_mesh(&box_mesh([0.0; 3], [0.5, 1.0, 1.0]));
+        (raw.origin, raw.rtc_applied) = (host.origin, true);
+        let mut open = raw.clone();
+        open.indices.truncate(open.indices.len() - 6);
+        let (_, v) = with_cancellation(Some(Arc::new(AtomicBool::new(true))), || {
+            consolidate(open.clone(), &host, || panic!("cancelled"))
+        });
+        assert!(!v.is_directed_closed());
+        let (mid, raw_mid) = (Arc::new(AtomicBool::new(false)), raw.clone());
+        let hook = Arc::clone(&mid);
+        let (mid_out, mid_v) = with_cancellation(Some(Arc::clone(&mid)), || {
+            consolidate(open.clone(), &host, move || { hook.store(true, Ordering::Release); raw_mid })
+        });
+        assert!(mid.load(Ordering::Acquire) && !mid_v.is_directed_closed() && open_edges(&mid_out.mesh) > 0);
+        let (out, verdict) = consolidate(open, &host, || raw.clone());
+        assert!(verdict.is_directed_closed() && open_edges(&out.mesh) == 0);
+        assert_eq!((out.mesh.origin, out.mesh.rtc_applied), (host.origin, true));
     }
 
     #[test]
@@ -318,5 +347,52 @@ mod tests {
         assert!(u);
         assert_eq!(returned.positions, open.positions);
         assert_eq!(returned.indices, open.indices);
+    }
+
+    #[test]
+    fn recover_local_raw_recovers_submillimetre_open_cut_inside_single_1mm_cell() {
+        // Offset one triangle corner by 200 um: invisible to the 1 mm grid
+        // (`open_edges == 0`) yet open on the 0.1 mm `ClosureVerdict` grid,
+        // matching both `ISSUE_098 #1017574` (local) and same-1 mm-cell stubs
+        // (world & local).
+        for (origin, rtc_applied) in [([1.5, 0.0, 1.5], true), ([0.0; 3], false)] {
+            let mut host = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+            host.origin = origin;
+            host.rtc_applied = rtc_applied;
+
+            let mut cut_raw = tris_to_mesh(&box_mesh([0.0; 3], [0.5, 1.0, 1.0]));
+            cut_raw.origin = origin;
+            cut_raw.rtc_applied = rtc_applied;
+
+            let mut slit = cut_raw.clone();
+            let v0 = slit.indices[0] as usize;
+            let p = [
+                slit.positions[v0 * 3] + 2.0e-4,
+                slit.positions[v0 * 3 + 1],
+                slit.positions[v0 * 3 + 2],
+            ];
+            let new_idx = (slit.positions.len() / 3) as u32;
+            slit.positions.extend_from_slice(&p);
+            if !slit.normals.is_empty() {
+                let n = [
+                    slit.normals[v0 * 3],
+                    slit.normals[v0 * 3 + 1],
+                    slit.normals[v0 * 3 + 2],
+                ];
+                slit.normals.extend_from_slice(&n);
+            }
+            slit.indices[0] = new_idx;
+
+            assert_eq!(open_edges(&slit), 0);
+            assert!(!ClosureVerdict::for_mesh(&slit).is_directed_closed());
+
+            let (recovered, u) =
+                recover_local_raw(slit, true, &host, || cut_raw.clone(), &[], true).unwrap();
+            assert!(!u);
+            assert_eq!(recovered.origin, origin);
+            assert_eq!(recovered.rtc_applied, rtc_applied);
+            assert_eq!(open_edges(&recovered), 0);
+            assert!(ClosureVerdict::for_mesh(&recovered).is_directed_closed());
+        }
     }
 }

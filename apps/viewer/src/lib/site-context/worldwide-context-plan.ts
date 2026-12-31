@@ -15,6 +15,7 @@ import {
   GLOBAL_ELEVATION_ADAPTER_ID,
   planContext,
   validateThreeDBagAreaBounds,
+  VIENNA_BLOCKS_DATASET,
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextPlan,
 } from '@ifc-lite/site-context';
@@ -87,12 +88,16 @@ export function buildWorldwideLayerFile(
   }
   const adapter = AREA_ADAPTERS[layer.dataset.adapterId];
   if (!adapter) throw new Error('Unsupported context adapter');
-  if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds);
+  if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds, layer.fallback !== undefined);
   return new File([JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: adapter.provider, bounds: layer.bounds, layer: layer.kind })], `${adapter.provider}.context.json`, { type: 'application/json' });
 }
 
 /** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
 const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
+
+/** Whether a layer shows measured blocks without roof shapes. Its credits tell, also once it is loaded. */
+export const isBlocks = (attribution: readonly { datasetId: string }[] | undefined): boolean =>
+  attribution !== undefined && attribution.some(credit => credit.datasetId === VIENNA_BLOCKS_DATASET.datasetId);
 
 /** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
 export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {
@@ -225,9 +230,10 @@ async function widestRadius(dataset: Dataset, cell: RequestBox, wgs84: RequestBo
   return null;
 }
 
-export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {
+/** `requireAll`: another source can stand in, so an area with gaps is refused. */
+export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number], requireAll = false): File {
   validateThreeDBagAreaBounds(bounds);
-  const payload = JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds });
+  const payload = JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds, ...(requireAll ? { requireAll } : {}) });
   return new File([payload], '3dbag-area.context.json', { type: 'application/json' });
 }
 

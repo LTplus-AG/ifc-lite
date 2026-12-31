@@ -298,7 +298,7 @@ function normalizeName(name: string): string {
  * `EPSG:2056`, `EPSG::2056`, `EPSG 2056`, `urn:ogc:def:crs:EPSG::2056`,
  * `urn:ogc:def:crs:EPSG:9.9.1:2056` and a bare `2056`.
  */
-const CODE_FORM = /^(?:urn:ogc:def:crs:)?epsg(?:\s*:\s*[0-9.]*\s*:\s*|\s*:\s*|\s+)(\d+)$|^(\d+)$/i;
+const CODE_FORM = /^(?:urn:ogc:def:crs:)?epsg(?:\s*:\s*(?:[0-9.]+\s*)?:\s*|\s*:\s*|\s+)(\d+)$|^(\d+)$/i;
 
 /** Bounding hull of every box. Throws if one crosses the antimeridian (the data has no such CRS today). */
 function hullOf(boxes: Array<[number, number, number, number]>, code: string): [number, number, number, number] {

@@ -144,12 +144,10 @@ export function SourceFolderStep({
 
     for (const file of allFiles) {
       let currentId = file.containerId;
-      const seen = new Set<string>();
-
-      while (currentId && !seen.has(currentId)) {
+      // A marked folder's chain is already covered. This also stops a
+      // cycle in the current chain without a separate set for each file.
+      while (currentId && !active.has(currentId)) {
         active.add(currentId);
-        seen.add(currentId);
-        if (currentId === selectedFileArea.id) break;
         currentId = containerById.get(currentId)?.parentId ?? selectedFileArea.id;
       }
     }

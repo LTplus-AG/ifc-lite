@@ -68,15 +68,17 @@ export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameRepla
   const paired = new Set<Mutation>();
   const last = new Map<number, Mutation>();
   for (const row of mutations) {
-    const prior = last.get(row.entityId);
-    last.set(row.entityId, row);
     const path = row.renamedPath;
     if (!path) {
       if (row.renameRemoval || (row.propertyRename && row.type !== 'UPDATE_PROPERTY')) {
         throw new Error(`Incomplete rename history for ${formatRenameMutationPath(row)}: missing renamedPath`);
       }
+      // An ordinary edit breaks adjacency only for its own owner.
+      if (last.size) last.delete(row.entityId);
       continue;
     }
+    const prior = last.get(row.entityId);
+    last.set(row.entityId, row);
     if (!path.operation?.trim()) {
       throw new Error(`Incomplete rename history for ${formatRenameMutationPath(row)}: missing operation id`);
     }

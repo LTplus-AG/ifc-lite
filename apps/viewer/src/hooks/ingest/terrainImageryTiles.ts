@@ -9,6 +9,7 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import { translateImageryRefusal } from '@/lib/terrain-imagery/imagery-refusal.js';
 import { projectionRefusalText } from '@/lib/terrain-imagery/projection-refusal.js';
 import proj4 from 'proj4';
 import { localViewerToProjected } from '@ifc-lite/geometry';
@@ -98,13 +99,22 @@ const IMAGE_TIMEOUT_MS = 60_000;
 export async function fetchBitmap(url: string): Promise<ImageBitmap> {
   const response = await fetch(url, { mode: 'cors', credentials: 'omit', signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS) });
   const host = new URL(url).host;
-  if (!response.ok) throw new TileServerAnswer(`${host} answered HTTP ${response.status}`, undefined, response.status);
+  if (!response.ok) throw new TileServerAnswer(translateImageryRefusal('imagery.httpStatus', { host, status: response.status }), undefined, response.status);
   const type = response.headers.get('content-type') ?? '';
   if (!/^image\//i.test(type.trim())) {
     const exception = ogcException(await response.text());
     throw exception
-      ? new TileServerAnswer(`${host} answered with an OGC exception${exception.code ? ` (${exception.code})` : ''}: ${exception.text}`, exception.code)
-      : new TileServerAnswer(`${host} answered ${type || 'without a content type'}, not an image`);
+      ? new TileServerAnswer(
+          exception.code
+            ? translateImageryRefusal('imagery.ogcExceptionCode', { host, code: exception.code, text: exception.text })
+            : translateImageryRefusal('imagery.ogcException', { host, text: exception.text }),
+          exception.code,
+        )
+      : new TileServerAnswer(
+          type
+            ? translateImageryRefusal('imagery.notAnImage', { host, type })
+            : translateImageryRefusal('imagery.noContentType', { host }),
+        );
   }
   return createImageBitmap(await response.blob());
 }

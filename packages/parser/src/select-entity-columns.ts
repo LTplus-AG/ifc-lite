@@ -4,6 +4,7 @@
 
 import type { ScannedEntityColumns } from './entity-refs-from-index.js';
 import { CompactEntityIndex } from './compact-entity-index.js';
+import { widenTypeIndices, type TypeIndexArray } from './compact-entity-index-columns.js';
 import { yieldToEventLoop } from '@ifc-lite/data';
 
 /** Select a stable subsequence without materializing EntityRefs (#3985).
@@ -20,7 +21,7 @@ export async function selectEntityColumns(
   const ids = new Uint32Array(count);
   const starts = new Uint32Array(count);
   const lengths = new Uint32Array(count);
-  const types = new Uint16Array(count);
+  let types: TypeIndexArray = new Uint16Array(count);
   const typeStrings: string[] = [];
   const remap = new Map<number, number>();
   const includedTypes = includeType ? columns.typeStrings.map(includeType) : undefined;
@@ -44,6 +45,7 @@ export async function selectEntityColumns(
     ids[out] = columns.expressIds[row];
     starts[out] = columns.byteOffsets[row];
     lengths[out] = columns.byteLengths[row];
+    types = widenTypeIndices(types, out, type);
     types[out] = type;
     out++;
   }

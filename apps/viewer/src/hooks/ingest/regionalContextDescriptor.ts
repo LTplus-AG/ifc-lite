@@ -85,16 +85,18 @@ export function regionalContextRequest(value: unknown): RegionalContextRequest {
     const kind: Partial<Record<RegionalAreaProvider, 'buildings' | 'terrain'>> = {
       'berlin-lod2': 'buildings', 'berlin-dgm1': 'terrain', helsinki: 'terrain', 'england-cog': 'terrain', 'pdok-ahn': 'terrain', 'bev-als': 'terrain',
       'bev-als-trieste': 'terrain', 'bev-als-vienna': 'terrain',
+      'vienna-blocks': 'buildings', 'vienna-blocks-trieste': 'buildings',
     };
     if (kind[areaProvider] && kind[areaProvider] !== layer) throw new Error('Context provider does not supply this layer');
     return { provider: areaProvider, layer, bounds: [bounds[0], bounds[1], bounds[2], bounds[3]] };
   }
   if (entry.type === 'IfcLiteContextSource' && entry.version === 1 && entry.provider === '3dbag-area') {
-    if (Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds'].includes(key))) {
+    if (Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds', 'requireAll'].includes(key))
+      || (entry.requireAll !== undefined && entry.requireAll !== true)) {
       throw new Error('Invalid 3DBAG area descriptor');
     }
     validateThreeDBagAreaBounds(entry.bounds);
-    return { provider: '3dbag-area', bounds: entry.bounds };
+    return { provider: '3dbag-area', bounds: entry.bounds, ...(entry.requireAll ? { requireAll: true } : {}) };
   }
   if (entry.type !== 'IfcLiteContextSource' || entry.version !== 1 || entry.provider !== '3dbag'
     || typeof entry.bagId !== 'string' || !/^NL\.IMBAG\.Pand\.\d{16}$/.test(entry.bagId)

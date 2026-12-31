@@ -192,6 +192,25 @@ fn oblique_extruded_wall_with_subgrid_stub_stays_closed_when_voided() {
 }
 
 #[test]
+fn oblique_extruded_wall_with_same_1mm_cell_stub_stays_closed_when_voided() {
+    // 180 um end stub matching ISSUE_098 #1017574: shifted inside one 1 mm cell
+    // (y = -62.20 mm and -62.02 mm both round to -62 on GridMul(1e3), while
+    // remaining distinct on the 0.1 mm ClosureVerdict grid -622 vs -620).
+    // Consolidation drops the 180 um stub with open_edges==0 at 1 mm yet 5
+    // exact/0.1 mm open edges; raw recovery must close both world and local modes.
+    let pts = [
+        (-0.001, -62.02),
+        (0.0, -62.20),
+        (3000.0, -62.20),
+        (3000.0, 62.20),
+        (0.0, 62.20),
+    ];
+    let ifc = extruded_wall_ifc(&pts, 3300.0, 1400.0, 800.0);
+    // 3.0 * 0.1244 * 3.3 - 0.8 * 0.1244 * 2.1 = 1.022568 m^3
+    check_void_paths(&ifc, 1.022568, true, "oblique_stub_180um_same_1mm_cell");
+}
+
+#[test]
 fn oblique_extruded_wall_with_2mm_stub_stays_closed_when_voided() {
     // 2.0 mm end stub (above consolidation's 244 um needle/ring-weld cap on a
     // 3.0 m wall) with a 10 um non-exact-collinear sub-grid cap ear
@@ -398,7 +417,7 @@ fn assert_corpus_host_closed(
     voids: &rustc_hash::FxHashMap<u32, Vec<u32>>,
     host_id: u32,
     model: &str,
-) {
+) -> Mesh {
     let mut decoder = frame.decoder();
     let entity = decoder.decode_by_id(host_id).expect("decode corpus host");
     let router = frame.router(&mut decoder);
@@ -428,6 +447,7 @@ fn assert_corpus_host_closed(
         "{model} #{host_id}: 1mm-grid open edges = {}",
         grid.unbalanced().count(),
     );
+    mesh
 }
 
 #[test]
@@ -450,6 +470,42 @@ fn rvt01_walls_with_openings_stay_closed() {
     let mut decoder = frame.decoder();
     let voids = void_index_from_content(content.as_str(), &mut decoder);
     for host_id in [7_295, 11_627, 12_449, 37_455, 7_403] {
-        assert_corpus_host_closed(&frame, &voids, host_id, "rvt01");
+        let mesh = assert_corpus_host_closed(&frame, &voids, host_id, "rvt01");
+        if host_id == 12_449 {
+            // Regression guard (#14763 / b-2485): must not drop from 98 to 92
+            // triangles or inflate strict 1 mm multiplicity from 2 to 12 via a
+            // degraded no-cut re-tessellation.
+            assert!(
+                mesh.triangle_count() >= 98,
+                "rvt01 #12449: expected >= 98 triangles, got {}",
+                mesh.triangle_count(),
+            );
+            let exact = EdgeLedger::build_raw(
+                &mesh.positions,
+                &mesh.indices,
+                VertexKey::BitsZeroFolded,
+                Degenerate::Reject,
+            );
+            let exact_defects = exact.multiplicity_defects();
+            assert!(
+                !exact.rejected()
+                    && exact.directed_closed()
+                    && exact_defects.over_used <= 2
+                    && exact_defects.same_direction == 0,
+                "rvt01 #12449: exact multiplicity regressed: rejected={} defects={exact_defects:?}",
+                exact.rejected(),
+            );
+            let grid = EdgeLedger::build_raw(
+                &mesh.positions,
+                &mesh.indices,
+                VertexKey::GridMul(1.0e3),
+                Degenerate::SkipTriangle,
+            );
+            let defects = grid.multiplicity_defects();
+            assert!(
+                defects.over_used <= 2 && defects.same_direction == 0,
+                "rvt01 #12449: 1mm multiplicity defects regressed: {defects:?}",
+            );
+        }
     }
 }

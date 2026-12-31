@@ -25,9 +25,12 @@ function normalizeLimit(limit: number | undefined, fallback = 25): number {
 
 const REGION = /^(africa|arctic|asia|caribbean|central america|europe|latin america|north america|oceania|south america|world)$/;
 /** EPSG shortens these two in the area of use. */
-const COUNTRY_SHORT: Readonly<Record<string, string>> = {
-  'united kingdom': 'uk', 'great britain': 'uk', 'united states': 'usa', 'united states of america': 'usa',
-};
+const COUNTRY_SHORT: ReadonlyMap<string, string> = new Map([
+  ['united kingdom', 'uk'],
+  ['great britain', 'uk'],
+  ['united states', 'usa'],
+  ['united states of america', 'usa'],
+]);
 
 /** Split the same way for both sides, so a name that contains "and" (Bosnia and Herzegovina) still matches whole. */
 function countryList(text: string): string {
@@ -42,7 +45,7 @@ function countryList(text: string): string {
 function scoreCountry(entry: EpsgIndexEntry, query: string): number {
   const parts = entry.area.toLowerCase().split(' - ');
   if (parts.length > 1 && REGION.test(parts[0])) parts.shift();
-  if (!countryList(parts[0]).includes(countryList(COUNTRY_SHORT[query] ?? query))) return 0;
+  if (!countryList(parts[0]).includes(countryList(COUNTRY_SHORT.get(query) ?? query))) return 0;
   // A system to draw in, for the whole country, is the likely intent. Both outweigh the country in the name.
   const whole = parts.length === 1 || /^(onshore$|britain and ukcs\b)/.test(parts[1]);
   return 400 + (entry.kind === 'Projected' ? 250 : 0) + (whole ? 250 : 0);

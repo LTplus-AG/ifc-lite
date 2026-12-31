@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Allow late geometry and values requests to reopen a released file and reset its evaluation budget.",
+  "key": "packages/param-runtime/src/local.ts",
+  "mutation": "tests/evidence/ifcx-draft-runtime/regression.oracle.patch",
+  "test": "packages/param-runtime/src/local.test.ts"
+}

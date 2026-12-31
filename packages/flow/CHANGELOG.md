@@ -4,8 +4,10 @@
 
 ### Patch Changes
 
-- [#15477](https://github.com/LTplus-AG/ifc-lite/pull/15477) [`ded16e4`](https://github.com/LTplus-AG/ifc-lite/commit/ded16e4ea887ac278f335c6b4d1d6ac8aeb72fb5) Thanks [@louistrue](https://github.com/louistrue)! - Identify a directed cycle without its downstream nodes.
-- Updated dependencies [[`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511)]:
+- [#15903](https://github.com/LTplus-AG/ifc-lite/pull/15903) [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31) Thanks [@louistrue](https://github.com/louistrue)! - Update package READMEs with setup instructions, usage examples and links to the relevant guides. Package APIs and runtime behavior are unchanged.
+
+- [#15855](https://github.com/LTplus-AG/ifc-lite/pull/15855) [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c) Thanks [@louistrue](https://github.com/louistrue)! - Identify a directed cycle without its downstream nodes.
+- Updated dependencies [[`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
   - @ifc-lite/encoding@2.6.1
 
 ## 0.11.0

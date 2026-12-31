@@ -417,8 +417,8 @@ source declarations to `contextSnapshotFromCityModel`; ordinary local files keep
 unknown rights by default. Host declarations never come from arbitrary file
 attributes.
 
-`fetchThreeDBagArea({ bounds, signal, fetch })` accepts an RD New bounding box
-at most 2 km on either side. It clips the query to the publisher's collection
+`fetchThreeDBagArea({ bounds, requireAll, signal, fetch })` accepts an RD New bounding box
+at most 2 km on either side. By default it clips the query to the publisher's collection
 envelope. Coverage inside that envelope is a hint. Empty responses have unknown
 coverage, including when the query crosses the source boundary.
 
@@ -430,13 +430,20 @@ exceeding its cap can retry the same window once at 25 rows. A 429 or 5xx stops 
 admitted pages remain available as partial coverage, and caller cancellation
 rejects the entire query.
 
+With `requireAll: true`, a bounding box partly or entirely outside the collection envelope
+fails before any network request. This and other failures that would leave buildings out
+start with `THREE_D_BAG_AREA_INCOMPLETE`. If the service reports more matches
+than 20 requests can return (2,000), it fails after the first request. Buildings without LoD2.2 geometry and counts
+that cannot be verified are still only reported.
+
 The ceilings are 20 requests and 16 MiB of decoded response data charged
-across the query, 2 MiB per decoded page, 10 seconds per request, and 30 seconds
+across the query, 2 MiB per decoded page, 30 seconds per request, and 60 seconds
 overall. Each assembled page is capped at 3 MiB, 80,000 vertices, 512 CityObjects
 and 80,000 boundary references or lists. The assembled query is capped at 16 MiB,
 500,000 vertices, 4,000 CityObjects and 400,000 boundary references. The
 adapter also budgets the snapshot work of source attributes, hierarchy, and
-per-surface provenance, leaving headroom for query and source declarations.
+per-surface provenance with the snapshot's own allowance for each CityObject, leaving
+headroom for query and source declarations.
 The reader stops admitting data at the applicable byte cap. The browser may
 buffer chunks before it observes cancellation.
 
@@ -720,6 +727,13 @@ Austrian projects mostly use Trieste heights (EPSG:5778), and in Vienna Wiener N
 the Trieste heights. The grid is one file of 1.4 MB for the whole country, read once per load from `data.bev.gv.at`. Ground
 where it has no value stays open (`bev-ground-missing`), and without the grid there is no terrain: nothing is approximated.
 The conversion is the source's `operation` and the issue `bev-heights-converted`.
+
+### Vienna building blocks
+
+`fetchViennaBlocks({ bounds, heights })` reads the City of Vienna's block model
+(`ogdwien:FMZKBKMOGD` on `data.wien.gv.at`, CC BY 4.0) directly in EPSG:31256 up to
+1.5 km per side. Heights default to Wiener Null (`EPSG:8881`) and can be shifted by
+the defined 156.68 m to Trieste heights (`EPSG:5778`, issue `vienna-heights-converted`).
 
 Terrain and grid are CC BY 4.0; show the credits of the layer with their links and the licence.
 

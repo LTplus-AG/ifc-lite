@@ -33,7 +33,7 @@ export function getInitialHierarchyMode(): HierarchyMode {
   if (typeof window === 'undefined') return 'spatial';
   try {
     const stored = localStorage.getItem(HIERARCHY_MODE_STORAGE_KEY);
-    if (stored === 'spatial' || stored === 'type' || stored === 'ifc-type' || stored === 'material' || stored === 'groups' || stored === 'presentation-layers') {
+    if (stored === 'spatial' || stored === 'type' || stored === 'ifc-type' || stored === 'material' || stored === 'groups' || stored === 'classifications' || stored === 'presentation-layers') {
       return stored;
     }
   } catch (err) {

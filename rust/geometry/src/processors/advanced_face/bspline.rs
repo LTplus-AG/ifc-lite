@@ -4,8 +4,9 @@
 
 //! Pure B-spline / NURBS surface and curve math, plus B-spline attribute parsing.
 
-use crate::math::tol;
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
+use super::bspline_weights::weighted_point;
+use crate::math::tol;
 use crate::Point3;
 
 /// Evaluate every basis function `N_{i,degree}(u)` for `i` in `0..count` in
@@ -113,31 +114,29 @@ fn evaluate_bspline_surface(
     control_points: &[Vec<Point3<f64>>],
     weights: Option<&[Vec<f64>]>,
 ) -> Point3<f64> {
-    let mut result = Point3::new(0.0, 0.0, 0.0);
-    let mut weight_sum = 0.0;
-    for &(i, n_i) in u_basis {
-        let Some(row) = control_points.get(i) else { continue };
-        for &(j, n_j) in v_basis {
-            let Some(cp) = row.get(j) else { continue };
-            let basis = n_i * n_j;
-            if basis.abs() > tol::BASIS_EPS {
-                let w = weights
-                    .and_then(|ws| ws.get(i))
-                    .and_then(|row_w| row_w.get(j))
-                    .copied()
-                    .unwrap_or(1.0);
-                let weighted_basis = basis * w;
-                result.x += weighted_basis * cp.x;
-                result.y += weighted_basis * cp.y;
-                result.z += weighted_basis * cp.z;
-                weight_sum += weighted_basis;
-            }
-        }
+    let samples = u_basis
+        .iter()
+        .filter_map(|&(i, u)| control_points.get(i).map(|row| (i, u, row)))
+        .flat_map(|(i, u, row)| {
+            v_basis.iter().filter_map(move |&(j, v)| {
+                let cp = row.get(j)?;
+                ((u * v).abs() > tol::BASIS_EPS).then_some((i, j, u, v, cp))
+            })
+        });
+    if let Some(ws) = weights {
+        let terms = samples.map(|(i, j, u, v, cp)| {
+            let w = ws.get(i).and_then(|row| row.get(j)).copied().unwrap_or(1.0);
+            (u, v, w, cp)
+        });
+        return weighted_point(terms).0;
     }
-    if weights.is_some() && weight_sum.abs() > tol::BASIS_EPS {
-        result.x /= weight_sum;
-        result.y /= weight_sum;
-        result.z /= weight_sum;
+
+    let mut result = Point3::origin();
+    for (_, _, u, v, cp) in samples {
+        let basis = u * v;
+        result.x += basis * cp.x;
+        result.y += basis * cp.y;
+        result.z += basis * cp.z;
     }
     result
 }
@@ -263,27 +262,26 @@ pub(super) fn evaluate_bspline_curve(
     weights: Option<&[f64]>,
     knots: &[f64],
 ) -> Point3<f64> {
-    let mut result = Point3::new(0.0, 0.0, 0.0);
-    let mut weight_sum = 0.0;
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
-    for (i, cp) in control_points.iter().enumerate() {
-        let basis = table.get(i).copied().unwrap_or(0.0);
-        if basis.abs() > tol::BASIS_EPS {
-            let weighted = basis * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0);
-            result.x += weighted * cp.x;
-            result.y += weighted * cp.y;
-            result.z += weighted * cp.z;
-            weight_sum += weighted;
-        }
+    let samples = control_points
+        .iter()
+        .zip(table.iter().copied())
+        .enumerate()
+        .filter(|(_, (_, basis))| basis.abs() > tol::BASIS_EPS);
+    if let Some(ws) = weights {
+        let terms = samples.map(|(i, (cp, basis))| {
+            (basis, 1.0, ws.get(i).copied().unwrap_or(1.0), cp)
+        });
+        return weighted_point(terms).0;
     }
-    // Weights are validated > 0, so any positive sum is a real denominator:
-    // a fixed floor collapsed a NURBS whose weights are all uniformly tiny.
-    if weights.is_some() && weight_sum > 0.0 {
-        result.x /= weight_sum;
-        result.y /= weight_sum;
-        result.z /= weight_sum;
+
+    let mut result = Point3::origin();
+    for (_, (cp, basis)) in samples {
+        result.x += basis * cp.x;
+        result.y += basis * cp.y;
+        result.z += basis * cp.z;
     }
     result
 }

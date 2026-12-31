@@ -158,21 +158,25 @@ flowchart LR
 ```mermaid
 graph LR
     subgraph CSR["CSR Format"]
-        Offsets["offsets: [0, 2, 5, 7, ...]"]
-        Edges["edges: [2, 3, 4, 5, 6, 7, 8, ...]"]
-        Types["types: [1, 1, 2, 2, 2, 3, 3, ...]"]
+        Offsets["offsets: Map id → start<br/>{1: 0, 2: 2, ...}"]
+        Counts["counts: Map id → length<br/>{1: 2, 2: 3, ...}"]
+        Edges["edgeTargets: Uint32Array<br/>[2, 3, 4, 5, 6, ...]"]
+        Types["edgeTypes: Uint16Array<br/>[1, 1, 2, 2, 2, ...]"]
     end
 
-    subgraph Query["Query: Get children of #1"]
-        Start["offsets[1] = 0"]
-        End["offsets[2] = 2"]
-        Children["edges[0..2] = [2, 3]"]
+    subgraph Query["Query: Get targets of #1"]
+        Start["offsets.get(1) = 0"]
+        Length["counts.get(1) = 2"]
+        Children["edgeTargets[0..2] = [2, 3]"]
     end
 
     Offsets --> Start
-    Offsets --> End
+    Counts --> Length
     Edges --> Children
 ```
+
+The graph holds two such edge sets, `forward` and `inverse`
+(`packages/data/src/relationship-graph.ts`).
 
 ## Geometry Data Flow
 
@@ -376,23 +380,21 @@ Exporters are implemented in Rust (`rust/export`: glTF/GLB, STEP/IFC, IFC5/IFCX,
 
 ```mermaid
 flowchart TB
-    subgraph Input["Input"]
-        ParseResult["ParseResult"]
-        Meshes["Mesh Data"]
-        Props["Properties"]
+    subgraph Input["Input (either)"]
+        Bytes["IFC bytes"]
+        Meshes["Pre-built meshes"]
     end
 
-    subgraph Convert["Conversion"]
+    subgraph Convert["Conversion (rust/export)"]
         Nodes["Build Node Tree"]
         Buffers["Pack Buffers"]
         Materials["Export Materials"]
-        Extras["Add Extras (props)"]
+        Extras["Optional extras<br/>(counts, expressId, modelId)"]
     end
 
     subgraph Output["Output"]
-        JSON[".gltf JSON"]
-        BIN[".bin Binary"]
-        GLB[".glb (combined)"]
+        GLB[".glb"]
+        JSON[".gltf JSON + buffers<br/>(Rust streaming API, from IFC bytes)"]
     end
 
     Input --> Convert

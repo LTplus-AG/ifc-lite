@@ -142,7 +142,9 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   /** One slot's snapshot as a model of its own, not yet registered. Null once the room is left. */
   const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<{ payload: ViewerModelPayload; helperClasses: Map<number, string> } | null> => {
     const shown = pathsOf(slot);
-    const hosts = new RoomHosts(session.doc.getMap('entities')), { held } = hosts.refresh();
+    // Match applyRoomUnits below: the file's length unit takes precedence over its spatial context.
+    const scale = slot.units?.LENGTHUNIT?.siScale ?? slot.spatialContext?.lengthUnitScale;
+    const hosts = new RoomHosts(session.doc.getMap('entities'), () => scale), { held } = hosts.refresh();
     const snapshot = reader.snapshot(slot);
     const { filtered, helpers } = splitSharedHelperNodes(slot, held.size
       ? { ...snapshot, data: snapshot.data.filter(node => !held.has(node.path)) } : snapshot);

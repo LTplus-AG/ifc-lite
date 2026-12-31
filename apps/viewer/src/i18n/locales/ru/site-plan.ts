@@ -13,6 +13,7 @@ export const sitePlanRu = {
   "siteContext.plan.loadFailed": "Не удалось загрузить план участка.",
   "siteContext.plan.partial": "{layer} · {count} · Частичное покрытие",
   "siteContext.plan.road": "Дороги",
+  "siteContext.plan.rail": "Железные дороги",
   "siteContext.plan.sources": "При загрузке плана участка прямоугольник вокруг участка, привязанный к сетке с шагом не менее 100 м, передаётся:",
   "siteContext.plan.summary": "План участка · север вверху · ширина {width} м",
   "siteContext.plan.tree": "Расположение деревьев",
@@ -25,4 +26,5 @@ export const sitePlanRu = {
   "siteContext.worldwide.next": "При следующей загрузке: {source}",
   "siteContext.worldwide.fallback": "Если источник не загрузится: {source}",
   "siteContext.worldwide.standsIn": "Предусмотренный источник не загрузился. Вместо него используется другой; причина указана в разделе «Замечания».",
+  "siteContext.worldwide.standsInWholeArea": "Подробные здания здесь не удалось загрузить полностью. На всей территории вместо них показаны упрощённые; часть их высот оценочная.",
 } as const;

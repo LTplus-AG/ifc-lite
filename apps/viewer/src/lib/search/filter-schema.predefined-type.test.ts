@@ -49,7 +49,7 @@ END-ISO-10303-21;`;
     assert.deepEqual(matches('COLUMN'), symbol === 'COLUMN' ? [id] : []);
     assert.deepEqual(picker(), values);
   }
-  return { editor, check };
+  return { editor, check, store, view, picker, matches };
 }
 
 test('picker and filter replace SHEAR with COLUMN after a retype (#14993)', async () => {
@@ -75,4 +75,27 @@ test('a blank retype preserves SHEAR when the target allows it (#14993)', async 
   const { editor, check } = await wall();
   assert.ok(editor.setEntityType(id, 'IfcWallStandardCase'));
   check('IfcWallStandardCase', 'SHEAR');
+});
+
+test('picker, filter and saved STEP agree on free text and on a carried value the class lacks (#15380)', async () => {
+  const saved = (store: Awaited<ReturnType<typeof wall>>['store'], view: Awaited<ReturnType<typeof wall>>['view']) =>
+    new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content)
+      .split('\n').find(row => row.startsWith('#20='));
+
+  const free = await wall();
+  assert.ok(free.editor.setEntityType(id, 'IfcRoof', { predefinedType: 'Mansard' }));
+  assert.equal(saved(free.store, free.view), `#20=IFCROOF('${guid}',$,'Wall',$,'Mansard',$,$,$,.USERDEFINED.);`);
+  const rows = attributesFor(free.store, id, free.view);
+  assert.equal(rows.find(row => row.name === 'PredefinedType')?.value, 'USERDEFINED');
+  assert.equal(rows.find(row => row.name === 'ObjectType')?.value, 'Mansard');
+  assert.deepEqual(free.matches('USERDEFINED'), [id]);
+  for (const symbol of ['MANSARD', 'Mansard']) assert.deepEqual(free.matches(symbol), []);
+  // The picker never offers USERDEFINED, and must not offer the raw text.
+  assert.deepEqual(free.picker(), []);
+
+  const carried = await wall();
+  carried.view.setAttribute(id, 'PredefinedType', 'PARAPET');
+  assert.ok(carried.editor.setEntityType(id, 'IfcColumn'));
+  carried.check('IfcColumn');
+  assert.deepEqual(carried.matches('PARAPET'), []);
 });

@@ -222,6 +222,9 @@ test('SiteContextSection shows regional coverage before placement', async () => 
   assert.ok(text.includes('EPSG:28992 / NAP height (EPSG:5709)'), 'shows EPSG:28992 / EPSG:5709');
   assert.ok(text.includes('EPSG:27700 / ODN height (EPSG:5701)'), 'shows EPSG:27700 / EPSG:5701');
   assert.ok(text.includes('EPSG:2154 / NGF-IGN69 height (EPSG:5720)'), 'shows EPSG:2154 / EPSG:5720');
+  const vienna = coverage.querySelector('[data-region="vienna"]')?.textContent ?? '';
+  assert.ok(vienna.includes('EPSG:31256 / Wiener Null, City of Vienna (EPSG:8881) / Trieste 1875 (Adriatic), cadastre and construction (EPSG:5778)'), vienna);
+  assert.ok(vienna.includes('Terrain · Buildings'), vienna);
 });
 
 test('SiteContextSection does not call a model that is only streamed, or still loading, not georeferenced', async () => {

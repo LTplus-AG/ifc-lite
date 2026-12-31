@@ -137,7 +137,7 @@ export {
   type GeoidGridEvaluationResult,
 } from './geodetic-cert.js';
 
-export { fetchThreeDBagArea, validateThreeDBagAreaBounds, type ThreeDBagAreaOptions, type ThreeDBagAreaResult } from './providers/three-d-bag-area.js';
+export { fetchThreeDBagArea, THREE_D_BAG_AREA_INCOMPLETE, validateThreeDBagAreaBounds, type ThreeDBagAreaOptions, type ThreeDBagAreaResult } from './providers/three-d-bag-area.js';
 export { fetchBerlinLod2, berlinLod2Snapshot, type BerlinLod2Result } from './providers/berlin/lod2.js';
 export { fetchBerlinDgm1, type BerlinDgm1Result } from './providers/berlin/dgm.js';
 export type { BerlinAreaOptions } from './providers/berlin/request.js';
@@ -157,3 +157,6 @@ export { loadEnglandContext } from './providers/england-context.js';
 export { loadDutchTerrain } from './providers/dutch-ahn.js';
 export { loadAustriaTerrain } from './providers/austria-bev.js';
 export { ENGLAND_TERRAIN_DATASET_ID, loadEnglandSurface } from './providers/england-surface.js';
+export { fetchViennaBlocks, type ViennaBlocksOptions } from './providers/vienna/blocks.js';
+export { VIENNA_BLOCKS_DATASET } from './providers/vienna/catalog.js';
+export type { ViennaHeights } from './providers/vienna/heights.js';

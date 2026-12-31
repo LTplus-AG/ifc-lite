@@ -685,8 +685,8 @@ importers:
         specifier: ^3.0.5
         version: 3.0.5
       ifcx-param:
-        specifier: 0.5.0
-        version: 0.5.0
+        specifier: 0.6.0
+        version: 0.6.0
       jspdf:
         specifier: ^4.2.1
         version: 4.2.1
@@ -1558,8 +1558,8 @@ importers:
         specifier: workspace:^
         version: link:../wasm
       ifcx-param:
-        specifier: 0.5.0
-        version: 0.5.0
+        specifier: 0.6.0
+        version: 0.6.0
     devDependencies:
       '@ifc-lite/bcf-api':
         specifier: workspace:^
@@ -2485,6 +2485,9 @@ importers:
       '@ifc-lite/oci':
         specifier: workspace:^
         version: link:../oci
+      '@ifc-lite/param-runtime':
+        specifier: workspace:^
+        version: link:../param-runtime
       '@ifc-lite/parser':
         specifier: workspace:^
         version: link:../parser
@@ -2516,8 +2519,8 @@ importers:
         specifier: ^7.0.6
         version: 7.1.1
       ifcx-param:
-        specifier: 0.5.0
-        version: 0.5.0
+        specifier: 0.6.0
+        version: 0.6.0
       ws:
         specifier: ^8.23.0
         version: 8.23.4
@@ -2645,6 +2648,9 @@ importers:
         specifier: workspace:^
         version: link:../wasm-lifecycle
     devDependencies:
+      ifcx-param:
+        specifier: 0.6.0
+        version: 0.6.0
       tsx:
         specifier: ^4.23.15
         version: 4.23.16
@@ -7495,8 +7501,8 @@ packages:
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
 
-  ifcx-param@0.5.0:
-    resolution: {integrity: sha512-GUCb3uHmCNCzmvg0+eegSLtAbIr3ZUkt0R6vt6Qv9XDUlTPRRitzVN2KYI1LLBio08m08DhfW66lXcoAuUyGRg==}
+  ifcx-param@0.6.0:
+    resolution: {integrity: sha512-+U8F+KR9HGbEnzgfSFVPghuFXtRy/P3baxFVE6k/3T2ZwHQS+nkvgYFyejM0CuZamG+Mznrzcost8aI4IA9png==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -13550,7 +13556,7 @@ snapshots:
 
   ieee754@1.2.1: {}
 
-  ifcx-param@0.5.0: {}
+  ifcx-param@0.6.0: {}
 
   immediate@3.0.6: {}
 

@@ -1,5 +1,5 @@
 {
-  "source": "LTplus-AG/ifcx-param@1f3fcfebe7838f728e9a9895fda3b768915a5c3a/spec/vectors/hashes.json",
+  "source": "LTplus-AG/ifcx-param@d3a2340af246220a0402fdd0401f35ed6aa606c5/spec/vectors/hashes.json",
   "inputsHash": [
     {
       "name": "basin B600 occurrence (catalog-products.ifcx)",
@@ -99,7 +99,7 @@
             "packages": {}
           },
           "outputDigest": {
-            "Body": "sha256-6273faa9ed010a11a6d7203fdc71a84ed1bfd61c41b9233a7bbada3fe1535da5",
+            "Body": "sha256-88f0683f919260e0d30b67525fa15b034395d167619d6719a21b21b493c418f2",
             "Clearance.installation": "sha256-7849bea23a644f05dc8ae0e0f48f18c94011aae5ee05ae004582210399144cd5",
             "Clearance.functional": "sha256-f2d982aa8e20e4637e32777ed2960fec9df11e92f0d98549537c1de123894859"
           },
@@ -155,6 +155,7 @@
             }
           },
           "portsDigest": "sha256-e256c60e4574b42ab1202a67f2a24b2e880c68c3f5dfc29c212f23b3e1c2b222",
+          "bakeProfileDigest": "sha256-b4dea6d14225b453a6793c34c47b7ada6c7cf7ce37fdcf4ae0dd98de9d4ccd0b",
           "evaluator": "ifcx-param-example-build@1.0.0",
           "language": "ifcx-param/1.0"
         }
@@ -259,7 +260,7 @@
             "packages": {}
           },
           "outputDigest": {
-            "Body": "sha256-6273faa9ed010a11a6d7203fdc71a84ed1bfd61c41b9233a7bbada3fe1535da5",
+            "Body": "sha256-88f0683f919260e0d30b67525fa15b034395d167619d6719a21b21b493c418f2",
             "Clearance.installation": "sha256-7849bea23a644f05dc8ae0e0f48f18c94011aae5ee05ae004582210399144cd5",
             "Clearance.functional": "sha256-f2d982aa8e20e4637e32777ed2960fec9df11e92f0d98549537c1de123894859"
           },
@@ -315,6 +316,7 @@
             }
           },
           "portsDigest": "sha256-e256c60e4574b42ab1202a67f2a24b2e880c68c3f5dfc29c212f23b3e1c2b222",
+          "bakeProfileDigest": "sha256-b4dea6d14225b453a6793c34c47b7ada6c7cf7ce37fdcf4ae0dd98de9d4ccd0b",
           "evaluator": "ifcx-param-example-build@1.0.0",
           "language": "ifcx-param/1.0"
         }
@@ -420,7 +422,7 @@
             "packages": {}
           },
           "outputDigest": {
-            "Body": "sha256-9aa2f8038ca8d38df62edb1975d6bdebaae798847f9f599f9f58884b0e46ea2b",
+            "Body": "sha256-ff4b22ba1db3963e2feb8cc3ddacedc402161e87c122391429f0c016d6d87bc0",
             "Clearance.installation": "sha256-fb731369aa476e94b21b2b6027c43cb735ccb0d8aa503bb38bc88adfe719de6a",
             "Clearance.functional": "sha256-9c9c1171b486b7e7aa1f2b5f130d0f1e4e577ea5df0d0ed422158e392a4265c2"
           },
@@ -476,6 +478,7 @@
             }
           },
           "portsDigest": "sha256-c811166396819d813fb4085c22caab340cf809215623be867591c83b334cd420",
+          "bakeProfileDigest": "sha256-b4dea6d14225b453a6793c34c47b7ada6c7cf7ce37fdcf4ae0dd98de9d4ccd0b",
           "evaluator": "ifcx-param-example-build@1.0.0",
           "language": "ifcx-param/1.0"
         }
@@ -614,6 +617,7 @@
             }
           },
           "portsDigest": "sha256-8d647f324a51336e5d61eec4075177efa66353b81a913151aee04eb332413ec0",
+          "bakeProfileDigest": "sha256-b51dda2865d301599fa2b43f711f4e6fa5b27de79f223886272d6ece65022ff9",
           "evaluator": "ifcx-param-example-build@1.0.0",
           "language": "ifcx-param/1.0"
         }

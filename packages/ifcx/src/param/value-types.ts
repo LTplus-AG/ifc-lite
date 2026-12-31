@@ -25,12 +25,17 @@ export type QuantityKind = keyof typeof QUANTITIES;
 export const isQuantity = (type: unknown): type is QuantityKind => typeof type === 'string' && Object.hasOwn(QUANTITIES, type);
 
 export const sameDimension = (a: Dimension, b: Dimension): boolean =>
-  Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([base, exponent]) => b[base] === exponent);
+  Object.keys(a).length === Object.keys(b).length
+  && Object.entries(a).every(([base, exponent]) => Object.hasOwn(b, base) && b[base] === exponent);
 
 /** The dimension of a product, or of a quotient with `sign` -1. */
 export function combine(a: Dimension, b: Dimension, sign: 1 | -1): Dimension {
   const bases = [...new Set([...Object.keys(a), ...Object.keys(b)])];
-  return Object.fromEntries(bases.map(base => [base, (a[base] ?? 0) + sign * (b[base] ?? 0)] as const).filter(([, exponent]) => exponent));
+  return Object.fromEntries(
+    bases
+      .map(base => [base, (Object.hasOwn(a, base) ? a[base] : 0) + sign * (Object.hasOwn(b, base) ? b[base] : 0)] as const)
+      .filter(([, exponent]) => exponent),
+  );
 }
 
 /** Factor to SI as a fraction, and dimension. */
@@ -57,15 +62,20 @@ const COMPOUND = /^([A-Za-z0-9.]+)(?:\/(?:([A-Za-z0-9]+)|\(([A-Za-z0-9.]+)\)))?$
 const DECIMAL = /^(-?)([0-9]+)(?:\.([0-9]+))?$/;
 /** `limitDigits` of the ifcx-param resource profile. */
 const MAX_DIGITS = 400;
+const MAX_UNIT_LENGTH = 64;
+const MAX_UNIT_FACTORS = 16;
 
 function unitOf(name: string): Unit | undefined {
   if (name === '1') return [1n, 1n, {}];
+  if (name.length > MAX_UNIT_LENGTH) return undefined;
   const [, above, one, product] = COMPOUND.exec(name) ?? [];
   if (above === undefined) return undefined;
   const below = one ?? product;
+  let factors = 0;
   let result: Unit = [1n, 1n, {}];
   for (const [names, sign] of [[above, 1], [below, -1]] as const) {
     for (const part of names?.split('.') ?? []) {
+      if (++factors > MAX_UNIT_FACTORS) return undefined;
       const unit = UNITS.get(part);
       if (!unit) return undefined;
       const [n, d] = sign > 0 ? unit : [unit[1], unit[0]];

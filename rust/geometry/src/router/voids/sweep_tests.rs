@@ -30,6 +30,35 @@ fn mesh_to_keep_keeps_a_cut_and_a_count_changing_retessellation_4692() {
     assert_eq!(kept(GroupCut::Rejected(GroupReject::GateRejected)), None, "a rejection leaves the host");
 }
 
+#[test]
+fn mesh_to_keep_rejects_shrinking_retessellation_that_degrades_multiplicity() {
+    let mut host = box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0));
+    host.merge(&box_mesh((2.0, 0.0, 0.0), (3.0, 1.0, 1.0)));
+    assert_eq!(host.triangle_count(), 24);
+
+    // Smaller directed-closed mesh with a doubled triangle pair (3 edges 2f/2r).
+    let mut degraded = box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0));
+    let (a, b, c) = (degraded.indices[0], degraded.indices[1], degraded.indices[2]);
+    degraded.indices.extend_from_slice(&[a, b, c, a, c, b]);
+    assert_eq!(degraded.triangle_count(), 14);
+
+    assert!(
+        mesh_to_keep(GroupCut::Retessellated(degraded.clone()), &host).is_none(),
+        "a shrinking no-cut miss may not introduce non-manifold edge multiplicity",
+    );
+    assert_eq!(
+        mesh_to_keep(GroupCut::Cut(degraded), &host).map(|m| m.triangle_count()),
+        Some(14),
+        "real cuts are still accepted",
+    );
+    let clean_smaller = box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0));
+    assert_eq!(
+        mesh_to_keep(GroupCut::Retessellated(clean_smaller), &host).map(|m| m.triangle_count()),
+        Some(12),
+        "a shrinking miss that keeps clean multiplicity is still accepted",
+    );
+}
+
 /// Axis-aligned box mesh, outward-wound, `min`..`max`. Volume is exactly
 /// `(max-min).x * (max-min).y * (max-min).z` (up to f32 rounding).
 fn box_mesh(min: (f64, f64, f64), max: (f64, f64, f64)) -> Mesh {

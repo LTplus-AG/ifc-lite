@@ -1164,6 +1164,63 @@ fn from_hex(hex: &str) -> Vec<u8> {
         .collect()
 }
 
+// #13373: this cached v1 shard has two templates, each with 12 position
+// components, 12 normal components and 4 indices. All three pools are full.
+#[test]
+fn template_ranges_cannot_cross_into_the_next_pool_or_trailer() {
+    let mut shard = from_hex(FIXTURE_V1_HEX);
+    crate::append_own_order_mark(&mut shard);
+    let decoded = decode_instanced(&shard).expect("the trailer is outside the pools");
+    assert_eq!(decoded.templates[1].indices, [0, 1, 2, 3]);
+
+    // Move the second range one element forward without changing its length.
+    // A whole-buffer check would silently read a normal, an index or IFNO.
+    let second = 32_usize + 48;
+    for (field, start) in [(0, 13_u32), (8, 13), (16, 5)] {
+        let mut shifted = shard.clone();
+        let offset = second + field;
+        shifted[offset..offset + 4].copy_from_slice(&start.to_le_bytes());
+        assert!(decode_instanced(&shifted).is_none(), "offset field {field}");
+    }
+}
+
+#[test]
+fn template_copies_together_cannot_exceed_each_pool() {
+    // #13373: lengthen only the first range. Each range still fits on its
+    // own, but the shared element would be copied twice into the output.
+    for (field, len) in [(4_usize, 13_u32), (12, 13), (20, 5)] {
+        let mut shard = from_hex(FIXTURE_V1_HEX);
+        let offset = 32 + field;
+        shard[offset..offset + 4].copy_from_slice(&len.to_le_bytes());
+        assert!(decode_instanced(&shard).is_none(), "length field {field}");
+    }
+}
+
+#[test]
+fn geometry_requires_the_entire_declared_index_pool_even_if_unused() {
+    // #13373: all eight referenced indices still fit, but the header now
+    // promises nine. The finishes-only reader needs just the tables.
+    let mut shard = from_hex(FIXTURE_V1_HEX);
+    shard[24..28].copy_from_slice(&9_u32.to_le_bytes());
+    assert!(decode_instanced(&shard).is_none());
+    let finishes = crate::decode_instance_finishes(&shard).expect("intact v1 tables");
+    assert_eq!(finishes.len(), 3);
+    assert!(finishes.iter().flatten().all(|value| value.is_nan()));
+}
+
+#[test]
+fn template_ranges_can_be_out_of_order() {
+    // #13373: offsets address the original pool, even after an earlier read.
+    let mut shard = from_hex(FIXTURE_V1_HEX);
+    let original = decode_instanced(&shard).expect("v1 geometry");
+    shard[32..36].copy_from_slice(&12_u32.to_le_bytes());
+    shard[80..84].copy_from_slice(&0_u32.to_le_bytes());
+    let swapped = decode_instanced(&shard).expect("two disjoint ranges");
+    assert_ne!(original.templates[0].positions, original.templates[1].positions);
+    assert_eq!(swapped.templates[0].positions, original.templates[1].positions);
+    assert_eq!(swapped.templates[1].positions, original.templates[0].positions);
+}
+
 /// The no-cache-invalidation claim, measured rather than asserted in prose: the
 /// v2 decoder reads a v1 shard whole. Templates, ids, colours and transforms all
 /// come back; only `item_id` is absent, because v1 had no such field.

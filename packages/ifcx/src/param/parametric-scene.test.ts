@@ -87,6 +87,19 @@ async function reach(scene: ParametricScene, id: number, own: Record<string, unk
   return result.meshes.map(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0))).sort((a, b) => a - b);
 }
 
+it('ifcx-param#95 only an opted-in parametric parse keeps the original file for a draft', async () => {
+  assert.equal((await parseIfcx(file(), { retainDraftSource: true })).draftSource, undefined);
+  assert.equal((await open()).model.draftSource, undefined);
+  const options = { retainParametric: true, retainDraftSource: true };
+  const plain = file(nodes => { for (const path of ['first', 'second']) nodes.delete(path); });
+  assert.equal((await parseIfcx(plain, options)).draftSource, undefined);
+  const { draftSource } = await parseIfcx(file(), options);
+  const second = draftSource?.data.find(node => node.path === 'second');
+  assert.equal(second?.inherits?.buildingElementProxyType, 'type');
+  assert.equal(second?.attributes?.[key('width')], undefined, 'inherited width stays on the type');
+  assert.equal(draftSource?.data.find(node => node.path === 'type')?.attributes?.[key('width')], 1);
+});
+
 it('ifcx-param#95 a parse keeps its parametric occurrences only when asked, and nothing for a file without one', async () => {
   assert.equal((await parseIfcx(file())).parametric, undefined);
   const plain = await parseIfcx(file(nodes => { for (const path of ['first', 'second']) nodes.delete(path); }), { retainParametric: true });
@@ -249,7 +262,7 @@ it('ifcx-param#95 a missing type remains missing in the retained scene', async (
     nodes.delete('type');
     nodes.get('first')!.attributes!['ifcxparam::ref'] = pin;
   });
-  assert.equal(scene.occurrence(id('first'))?.fault?.code, 'invalidTypeEdge');
+  assert.equal(scene.occurrence(id('first'))?.fault?.code, 'inheritsMissing');
 });
 
 it('ifcx-param#95 retaining a wide occurrence does not pass its children as function arguments', async () => {
@@ -301,4 +314,17 @@ it('ifcx-param#95 says before any change that a child the file does not mark as 
   const asked = recorder();
   const result = await scene.evaluate(id('first'), { width: 3 }, asked.evaluator);
   assert.deepEqual([result.status, 'code' in result && result.code, asked.requests.length], ['failed', 'authoredChild', 0]);
+});
+
+it('ifcx-param#95 previews with Body by default and refuses a mismatched evaluator profile', async () => {
+  const { scene, id } = await open(nodes => {
+    nodes.get('project')!.attributes!['ifcxparam::bakeProfile'] = { representations: ['Clearance'] };
+  });
+  const asked = recorder({
+    status: 'ok', sourceHash: digest('changed'), bakeProfileDigest: digest('wrong profile'), records: {},
+    meshes: [{ name: 'Body', positions: new Float64Array(9), indices: new Uint32Array([0, 1, 2]) }],
+  });
+  const result = await scene.evaluate(id('first'), { width: 3 }, asked.evaluator);
+  assert.deepEqual(asked.requests[0].profile, ['Body']);
+  assert.deepEqual([result.status, 'code' in result && result.code], ['failed', 'profile']);
 });

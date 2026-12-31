@@ -25,6 +25,7 @@ impl Mesh {
     /// [`Self::clean_degenerate_watertight_deep`] and adopts that result only when
     /// it drops all sub-grid slivers, stays closed without degrading edge
     /// pairing, and preserves signed volume and surface area.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn clean_degenerate_void_host(&mut self) {
         if !self.needs_degenerate_cleanup() {
             return;

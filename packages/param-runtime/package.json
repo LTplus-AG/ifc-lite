@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/param-runtime",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Worker-backed parametric IFCX evaluation",
   "type": "module",
   "sideEffects": [
@@ -14,6 +14,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./local": {
+      "types": "./dist/local.d.ts",
+      "import": "./dist/local.js",
+      "default": "./dist/local.js"
     }
   },
   "scripts": {
@@ -27,6 +32,7 @@
     "@ifc-lite/wasm-lifecycle": "workspace:^"
   },
   "devDependencies": {
+    "ifcx-param": "0.6.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3"
   },

@@ -228,6 +228,12 @@ export function readMeshRecord(reader: BufferReader, version: number, meshIndex:
   if (indexCount > MAX_INDEX_COUNT) {
     throw new Error(`Invalid cache: indexCount ${indexCount} exceeds maximum ${MAX_INDEX_COUNT} at mesh ${meshIndex}. Cache may be corrupted or from incompatible version.`);
   }
+  if (indexCount % 3 !== 0) {
+    throw new Error(`Invalid cache: indexCount ${indexCount} is not a multiple of 3 at mesh ${meshIndex}`);
+  }
+  if (vertexCount === 0 && indexCount > 0) {
+    throw new Error(`Invalid cache: mesh ${meshIndex} has ${indexCount} indices with 0 vertices`);
+  }
 
   const color: [number, number, number, number] = [
     reader.readFloat32(),
@@ -235,6 +241,9 @@ export function readMeshRecord(reader: BufferReader, version: number, meshIndex:
     reader.readFloat32(),
     reader.readFloat32(),
   ];
+  if (!Number.isFinite(color[0]) || !Number.isFinite(color[1]) || !Number.isFinite(color[2]) || !Number.isFinite(color[3])) {
+    throw new Error(`Invalid cache: mesh ${meshIndex} (expressId=${expressId}) has non-finite color`);
+  }
 
   // Read ifcType (only in version 2+)
   let ifcType: string | undefined = undefined;
@@ -269,12 +278,23 @@ export function readMeshRecord(reader: BufferReader, version: number, meshIndex:
     const ox = reader.readFloat64();
     const oy = reader.readFloat64();
     const oz = reader.readFloat64();
-    if (ox || oy || oz) origin = [ox, oy, oz];
+    if (!Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(oz)) {
+      throw new Error(`Invalid cache: mesh ${meshIndex} (expressId=${expressId}) has non-finite origin`);
+    }
+    if (ox !== 0 || oy !== 0 || oz !== 0) origin = [ox, oy, oz];
   }
 
   const positions = reader.readFloat32Array(vertexCount * 3);
   const normals = reader.readFloat32Array(vertexCount * 3);
   const indices = reader.readUint32Array(indexCount);
+
+  for (let i = 0; i < indices.length; i++) {
+    if (indices[i] >= vertexCount) {
+      throw new Error(
+        `Invalid cache: mesh ${meshIndex} (expressId=${expressId}) has out-of-bounds index ${indices[i]} >= ${vertexCount}`,
+      );
+    }
+  }
 
   // Reject a NaN/Infinity-bombed vertex region instead of letting it flow
   // downstream unfiltered. Structural guards elsewhere in this package (the

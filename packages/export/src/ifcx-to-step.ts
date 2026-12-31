@@ -11,7 +11,7 @@
  */
 
 import { escapeStepString, validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
-import { composeIfcx, IFCLITE_ATTR, parseIfcxJson, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
+import { composeIfcx, IFCLITE_ATTR, parseIfcxJson, readIfcxStack, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import { getIfcRootTypes } from './subset-roots.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
@@ -71,11 +71,11 @@ function decodeStrictUtf8(bytes: Uint8Array): string {
 
 function parseIfcxInput(input: Uint8Array | string | IfcxFile): IfcxFile {
   let file: IfcxFile;
-  if (typeof input === 'string') {
-    const clean = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
-    file = parseIfcxJson(clean) as IfcxFile;
-  } else if (input instanceof Uint8Array) {
-    file = parseIfcxJson(decodeStrictUtf8(input)) as IfcxFile;
+  if (typeof input === 'string' || input instanceof Uint8Array) {
+    [file] = readIfcxStack([{ content: input, label: 'IFCX input' }], ({ content }) => {
+      if (typeof content !== 'string') return parseIfcxJson(decodeStrictUtf8(content)) as IfcxFile;
+      return parseIfcxJson(content.charCodeAt(0) === 0xfeff ? content.slice(1) : content) as IfcxFile;
+    });
   } else {
     file = input;
   }

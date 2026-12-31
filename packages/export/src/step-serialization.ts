@@ -278,15 +278,14 @@ export function serializeAttributeValue(value: string, currentToken: string, not
   if (trimmed === '$' || trimmed === '*') return trimmed;
   if (/^#\d+$/.test(trimmed)) return trimmed.replace(/^#0+(?=\d)/, '#');
 
-  if (/^\.[A-Z0-9_]+\.$/i.test(current) || /^\.[A-Z0-9_]+\.$/i.test(trimmed)) {
-    return `.${trimmed.replace(/^\./, '').replace(/\.$/, '').toUpperCase()}.`;
-  }
-
   if (/^(?:\.T\.|\.F\.|\.U\.)$/i.test(current)) {
     const normalized = trimmed.toLowerCase();
-    if (normalized === 'true' || normalized === '.t.') return '.T.';
-    if (normalized === 'false' || normalized === '.f.') return '.F.';
-    return '.U.';
+    return normalized === 'true' || normalized === '.t.' ? '.T.' : normalized === 'false' || normalized === '.f.' ? '.F.' : '.U.';
+  }
+  if (/^\.[A-Z0-9_]+\.$/i.test(current) || /^\.[A-Z0-9_]+\.$/i.test(trimmed)) {
+    const bare = trimmed.replace(/^\./, '').replace(/\.$/, '');
+    if (!/^[A-Z][A-Z0-9_]*$/i.test(bare)) throw new Error(`Invalid STEP enum literal: ${JSON.stringify(value)}`);
+    return `.${bare.toUpperCase()}.`;
   }
 
   // The one STEP numeric grammar (core's `step_numeric_literal_len`): `.5`,

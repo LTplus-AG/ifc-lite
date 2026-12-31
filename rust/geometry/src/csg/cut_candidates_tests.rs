@@ -282,3 +282,57 @@ fn a_boolean_cut_cannot_lose_a_disconnected_cube_to_cleanup_14933() {
     assert_eq!(step.closed, Some(false));
     assert!(step.spare.is_none());
 }
+
+/// #14763: consolidation dropping a 180 um end-stub leaves five open edges
+/// that still pass hairline closure in wall-local frame yet lose measurable
+/// volume and area; prefer the closed raw kernel cut while keeping a benign
+/// collinear T-junction merged mesh untouched.
+#[test]
+fn raw_or_merged_recovers_raw_when_hairline_drops_thin_strip() {
+    let clipper = ClippingProcessor::new();
+    let v = [[0.0, 1.8e-4], [0.0, 0.0], [3.0, 0.0], [3.0, 0.125], [0.0, 0.125]];
+    let b = v.map(|[x, y]| [x, y, 0.0]);
+    let t = v.map(|[x, y]| [x, y, 3.0]);
+    let mut raw_tris = vec![
+        [b[0], b[2], b[1]], [b[0], b[3], b[2]], [b[0], b[4], b[3]],
+        [t[0], t[1], t[2]], [t[0], t[2], t[3]], [t[0], t[3], t[4]],
+    ];
+    for i in 0..5 {
+        let j = (i + 1) % 5;
+        raw_tris.push([b[i], b[j], t[j]]);
+        raw_tris.push([b[i], t[j], t[i]]);
+    }
+    // Drop the 180 um stub side quad (indices 6, 7) and top cap sliver (index 3).
+    let merged_tris: Vec<_> = raw_tris
+        .iter()
+        .enumerate()
+        .filter(|&(idx, _)| idx != 3 && idx != 6 && idx != 7)
+        .map(|(_, &tri)| tri)
+        .collect();
+    let raw = tris_to_mesh(&raw_tris);
+    let merged = tris_to_mesh(&merged_tris);
+    let merged_verdict = ClosureVerdict::for_mesh(&merged);
+    assert!(!merged_verdict.is_directed_closed());
+    assert!(merged_verdict.closed_enough_to_emit());
+
+    let chosen = clipper.raw_or_merged(raw.clone(), merged, true, false);
+    assert_eq!(chosen.cut.triangle_count(), raw.triangle_count());
+    assert!(chosen.spare.is_some());
+
+    // Negative control: a collinear T-junction loses no area or volume and stays merged.
+    let box_tris = box_mesh([0.0; 3], [3.0, 0.125, 3.0]);
+    let mut tj_tris = box_tris.clone();
+    let [p4, p5, p6] = tj_tris.remove(2);
+    let mid = [1.5, 0.0, 3.0];
+    tj_tris.push([p4, mid, p6]);
+    tj_tris.push([mid, p5, p6]);
+    let raw_box = tris_to_mesh(&box_tris);
+    let tj = tris_to_mesh(&tj_tris);
+    let tj_verdict = ClosureVerdict::for_mesh(&tj);
+    assert!(!tj_verdict.is_directed_closed());
+    assert!(tj_verdict.closed_enough_to_emit());
+
+    let kept = clipper.raw_or_merged(raw_box, tj.clone(), true, false);
+    assert_eq!(kept.cut.triangle_count(), tj.triangle_count());
+    assert!(kept.spare.is_none());
+}

@@ -2,8 +2,59 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use super::{grid, MAX_TRIANGLES};
+use super::{grid, grid_face, MAX_TRIANGLES, MAX_WORK};
 use crate::types::Source;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+thread_local! {
+    static ALLOCATION_REQUESTS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+struct CountingAllocator;
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+fn count_allocation() {
+    // The harness runs other solar tests concurrently. Count only the calling
+    // test's work, and allow allocator calls during thread-local teardown.
+    let _ = ALLOCATION_REQUESTS.try_with(|counter| {
+        if let Some(count) = counter.get() {
+            counter.set(Some(count + 1));
+        }
+    });
+}
+
+// SAFETY: The counter uses non-allocating thread-local storage. All allocation
+// requests and deallocations are forwarded to System with the original inputs.
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count_allocation();
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count_allocation();
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        count_allocation();
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+fn allocation_requests<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    ALLOCATION_REQUESTS.set(Some(0));
+    let result = run();
+    let requests = ALLOCATION_REQUESTS.replace(None).unwrap();
+    (result, requests)
+}
 
 fn source(triangles: Vec<f32>, receiver: bool) -> Source {
     Source {
@@ -22,6 +73,83 @@ fn quad(x: f32, z: f32) -> [f32; 18] {
     let c = [x + 1.0, 4.0, z + 1.0];
     let d = [x + 1.0, 4.0, z];
     [a, b, c, a, c, d].concat().try_into().unwrap()
+}
+
+fn rectangular_roof(width: f32, depth: f32) -> Source {
+    let mut triangles = quad(0.0, 0.0).to_vec();
+    for vertex in triangles.chunks_exact_mut(3) {
+        vertex[0] *= width;
+        vertex[2] *= depth;
+    }
+    source(triangles, true)
+}
+
+#[test]
+fn grids_a_commercial_roof_without_allocating_per_cell_15259() {
+    let site = [rectangular_roof(64.25, 48.5)];
+    let (faces, requests) = allocation_requests(|| grid(&site, 1.0).unwrap());
+    let [face] = faces.as_slice() else {
+        panic!("expected one plane");
+    };
+    assert_eq!((face.nx, face.ny), (65, 49));
+    assert_eq!(face.areas.last(), Some(&0.125));
+    assert!((face.areas.iter().sum::<f64>() - 64.25 * 48.5).abs() < 1e-9);
+    assert!(
+        requests <= face.areas.len() / 8,
+        "{requests} allocation requests for {} cells",
+        face.areas.len()
+    );
+}
+
+#[test]
+fn grids_tiled_roof_with_an_opening_using_bounded_allocations_15259() {
+    let mut face = grid(&[rectangular_roof(32.0, 24.0)], 1.0).unwrap().remove(0);
+    let mut polygons = Vec::new();
+    let mut expected_areas: Vec<f64> = Vec::new();
+    for y in 0..24 {
+        for x in 0..32 {
+            let opening = (14..18).contains(&x) && (10..14).contains(&y);
+            expected_areas.push(if opening { 0.0 } else { 1.0 });
+            if !opening {
+                let (x, y) = (f64::from(x), f64::from(y));
+                let [a, b, c, d] = [[x, y], [x + 1.0, y], [x + 1.0, y + 1.0], [x, y + 1.0]];
+                // Opposite windings on either side of the diagonal.
+                polygons.extend([[a, b, c], [d, c, a]]);
+            }
+        }
+    }
+    face.triangles.clear();
+    face.triangles.reserve(polygons.len() * 6);
+    let mut work = 0;
+    let (result, requests) = allocation_requests(|| grid_face(&mut face, &polygons, &mut work));
+    result.unwrap();
+    assert!(face
+        .areas
+        .iter()
+        .map(|area| area.to_bits())
+        .eq(expected_areas.iter().map(|area| area.to_bits())));
+    assert!(face.triangles.iter().eq(polygons.iter().flatten().flatten()));
+    // Two bin memberships and one 3-by-3 union comparison per occupied cell.
+    assert_eq!(work, (32 * 24 - 16) * 11);
+    assert!(requests <= 64, "{requests} allocation requests in grid_face");
+}
+
+#[test]
+fn refuses_grid_work_at_membership_and_union_charges_15259() {
+    let polygons = [
+        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+        [[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+    ];
+    let mut face = grid(&[rectangular_roof(1.0, 1.0)], 1.0).unwrap().remove(0);
+    for (remaining, charged) in [(1, 2), (2, 11)] {
+        let mut work = MAX_WORK - remaining;
+        let error = grid_face(&mut face, &polygons, &mut work).unwrap_err();
+        assert_eq!(
+            error,
+            "Solar grid has too many triangle and cell intersections."
+        );
+        assert_eq!(work, MAX_WORK - remaining + charged);
+    }
 }
 
 #[test]

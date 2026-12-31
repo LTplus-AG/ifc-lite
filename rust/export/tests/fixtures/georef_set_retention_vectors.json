@@ -1,0 +1,303 @@
+{
+  "source": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0Project00000000000001',$,'P',$,$,$,$,(#10),#2);",
+    "#2=IFCUNITASSIGNMENT((#3));",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#11=IFCAXIS2PLACEMENT3D(#12,$,$);",
+    "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#40=IFCSITE('0Site00000000000000001',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#41=IFCRELAGGREGATES('0Aggregates00000000001',$,$,$,#1,(#40,#42));",
+    "#42=IFCSITE('0Site00000000000000042',$,'Other site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#50=IFCPROPERTYSINGLEVALUE('Eastings','measured',IFCLENGTHMEASURE(1000.),$);",
+    "#51=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(2000.),$);",
+    "#52=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCLENGTHMEASURE(3000.),$);",
+    "#53=IFCPROPERTYSINGLEVALUE('Surveyor',$,IFCLABEL('J. Doe'),$);",
+    "#54=IFCPROPERTYSET('0Conversion00000000001',$,'ePSet_MapConversion','from site',(#50,#51,#52,#53));",
+    "#55=IFCRELDEFINESBYPROPERTIES('0ConversionRel00000001',$,$,$,(#40),#54);",
+    "#60=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);",
+    "#61=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('METRE'),$);",
+    "#64=IFCPROPERTYSET('0Projected000000000001',$,'ePSet_ProjectedCRS',$,(#60,#61));",
+    "#65=IFCRELDEFINESBYPROPERTIES('0ProjectedRel000000001',$,$,$,(#40),#64);",
+    "#70=IFCPROPERTYSET('0Survey000000000000001',$,'Pset_Survey',$,(#50,#53,#72));",
+    "#71=IFCRELDEFINESBYPROPERTIES('0SurveyRel000000000001',$,$,$,(#40),#70);",
+    "#72=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('old'),$);",
+    "#90=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#4);",
+    "#91=IFCMAPCONVERSION(#10,#90,1000.,2000.,3000.,$,$,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+  ],
+  "cases": [
+    {
+      "name": "rewritten legacy set keeps the atom shared with an edited set",
+      "omit": [],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "UPDATE_PROPERTY", "entityId": 40, "psetName": "Pset_Survey", "propName": "Surveyor", "newValue": "R. Roe", "valueType": 0 }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5, "northings": 6, "orthogonalHeight": 7 } }
+      },
+      "contains": ["#53=IFCPROPERTYSINGLEVALUE('Surveyor',$,IFCLABEL('J. Doe'),$);", "IFCLABEL('R. Roe')"],
+      "memberships": { "ePSet_MapConversion": [53] },
+      "removed": [],
+      "warning": null
+    },
+    {
+      "name": "edited ordinary set keeps the source atom replaced by the legacy set",
+      "omit": [],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "UPDATE_PROPERTY", "entityId": 40, "psetName": "Pset_Survey", "propName": "Note", "newValue": "new", "valueType": 0 }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5, "northings": 6, "orthogonalHeight": 7 } }
+      },
+      "contains": ["#50=IFCPROPERTYSINGLEVALUE('Eastings','measured',IFCLENGTHMEASURE(1000.),$);", "IFCLABEL('new')"],
+      "memberships": { "Pset_Survey": [50] },
+      "removed": [],
+      "warning": null
+    },
+    {
+      "name": "deleted member ids do not enter the rewritten legacy set",
+      "omit": [],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "DELETE_ENTITY", "entityId": 50 },
+          { "id": "m1", "timestamp": 0, "modelId": "model", "type": "DELETE_ENTITY", "entityId": 53 }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5, "northings": 6, "orthogonalHeight": 7 } }
+      },
+      "contains": ["IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(5.),$);"],
+      "memberships": {},
+      "removed": [50, 53],
+      "warning": null
+    },
+    {
+      "name": "positional MapUnit wins over the requested unit",
+      "omit": [],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 90, "attributeName": "@6", "newValue": "#3" }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5, "northings": 6, "orthogonalHeight": 7 }, "projectedCRS": { "mapUnit": "METRE" } }
+      },
+      "contains": ["IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#3);", "'MapUnit',$,IFCLABEL('MILLIMETRE'),$"],
+      "memberships": {},
+      "removed": [],
+      "warning": null
+    },
+    {
+      "name": "conversion uses the project unit after a positional prefix edit",
+      "omit": [60, 61, 64, 65],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 3, "attributeName": "@2", "newValue": null }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5, "northings": 6, "orthogonalHeight": 7 } }
+      },
+      "contains": ["#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "'Eastings','measured',IFCLENGTHMEASURE(5.),$"],
+      "memberships": {},
+      "removed": [],
+      "warning": null
+    },
+    {
+      "name": "a deleted map unit cannot supply a label",
+      "omit": [],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 90, "attributeName": "@6", "newValue": "#3" },
+          { "id": "m1", "timestamp": 0, "modelId": "model", "type": "DELETE_ENTITY", "entityId": 3 }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5, "northings": 6, "orthogonalHeight": 7 } }
+      },
+      "contains": ["#50=IFCPROPERTYSINGLEVALUE('Eastings','measured',IFCLENGTHMEASURE(1000.),$);"],
+      "memberships": {},
+      "removed": [],
+      "warning": "the length unit of the map coordinates cannot be named or read"
+    },
+    {
+      "name": "explicit deletion does not restore a legacy set during georeferencing (#14603)",
+      "omit": [],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "DELETE_PROPERTY_SET", "entityId": 40, "psetName": "ePSet_MapConversion" }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5, "northings": 6, "orthogonalHeight": 7 } }
+      },
+      "contains": ["#91=IFCMAPCONVERSION(#10,#90,5.,6.,7.,$,$,$);"],
+      "absent": [",'ePSet_MapConversion',"],
+      "memberships": {},
+      "removed": [54, 55],
+      "warning": null
+    },
+    {
+      "name": "edit after deletion belongs to a new legacy set record (#14603)",
+      "omit": [],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "DELETE_PROPERTY_SET", "entityId": 40, "psetName": "ePSet_MapConversion" },
+          { "id": "m1", "timestamp": 1, "modelId": "model", "type": "CREATE_PROPERTY", "entityId": 40, "psetName": "ePSet_MapConversion", "propName": "Surveyor", "newValue": "Replacement surveyor", "valueType": 0 }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5, "northings": 6, "orthogonalHeight": 7 } }
+      },
+      "contains": ["#91=IFCMAPCONVERSION(#10,#90,5.,6.,7.,$,$,$);", "IFCLABEL('Replacement surveyor')"],
+      "attached": [{ "owner": 40, "set": "ePSet_MapConversion", "property": "Surveyor", "value": "IFCLABEL('Replacement surveyor')" }],
+      "absent": ["IFCPROPERTYSINGLEVALUE('Eastings','measured',IFCLENGTHMEASURE(5.),$);"],
+      "memberships": {},
+      "removed": [54, 55],
+      "warning": "they were edited in this session"
+    },
+    {
+      "name": "positional member edit survives a map conversion edit (#14603)",
+      "omit": [],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 51, "attributeName": "@2", "newValue": { "typed": { "type": "IFCLENGTHMEASURE", "value": 42 } } }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5 } }
+      },
+      "contains": ["#91=IFCMAPCONVERSION(#10,#90,5.,2000.,3000.,$,$,$);", "#51=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(42.),$);"],
+      "attached": [{ "owner": 40, "set": "ePSet_MapConversion", "property": "Northings", "value": "IFCLENGTHMEASURE(42.)" }],
+      "memberships": { "ePSet_MapConversion": [50, 51] },
+      "removed": [],
+      "warning": "they were edited in this session"
+    },
+    {
+      "name": "complex property retains the original Eastings during map conversion sync (#14603)",
+      "omit": [70],
+      "add": [
+        "#70=IFCPROPERTYSET('0Survey000000000000001',$,'Pset_Survey',$,(#73,#53,#72));",
+        "#73=IFCCOMPLEXPROPERTY('Survey',$,'Observed',(#50));"
+      ],
+      "log": { "mutations": [], "georefMutations": { "mapConversion": { "eastings": 5 } } },
+      "contains": [
+        "#91=IFCMAPCONVERSION(#10,#90,5.,2000.,3000.,$,$,$);",
+        "#73=IFCCOMPLEXPROPERTY('Survey',$,'Observed',(#50));",
+        "#50=IFCPROPERTYSINGLEVALUE('Eastings','measured',IFCLENGTHMEASURE(1000.),$);"
+      ],
+      "attached": [{ "owner": 40, "set": "ePSet_MapConversion", "property": "Eastings", "value": "IFCLENGTHMEASURE(5.)" }],
+      "memberships": { "Pset_Survey": [73] },
+      "removed": [],
+      "warning": null
+    },
+    {
+      "name": "complex property no longer referencing Eastings releases the original during map conversion sync (#14603)",
+      "omit": [70],
+      "add": [
+        "#70=IFCPROPERTYSET('0Survey000000000000001',$,'Pset_Survey',$,(#73,#53,#72));",
+        "#73=IFCCOMPLEXPROPERTY('Survey',$,'Observed',(#50));"
+      ],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 73, "attributeName": "@3", "newValue": ["#72"] }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5 } }
+      },
+      "contains": ["#91=IFCMAPCONVERSION(#10,#90,5.,2000.,3000.,$,$,$);", "#73=IFCCOMPLEXPROPERTY('Survey',$,'Observed',(#72));"],
+      "attached": [{ "owner": 40, "set": "ePSet_MapConversion", "property": "Eastings", "value": "IFCLENGTHMEASURE(5.)" }],
+      "memberships": { "Pset_Survey": [73] },
+      "removed": [50],
+      "warning": null
+    },
+    {
+      "name": "a retained complex parent rescues a child withheld with a deleted set (#14603)",
+      "omit": [70],
+      "add": [
+        "#70=IFCPROPERTYSET('0Survey000000000000001',$,'Pset_Survey',$,(#73,#53,#72));",
+        "#73=IFCCOMPLEXPROPERTY('Survey',$,'Observed',(#50));",
+        "#74=IFCCOMPLEXPROPERTY('Station',$,'Reported',(#73));",
+        "#75=IFCPROPERTYSET('0Station00000000000001',$,'Pset_Station',$,(#74));",
+        "#76=IFCRELDEFINESBYPROPERTIES('0StationRel00000000001',$,$,$,(#42),#75);"
+      ],
+      "log": {
+        "mutations": [
+          { "id": "m0", "timestamp": 0, "modelId": "model", "type": "DELETE_PROPERTY_SET", "entityId": 40, "psetName": "Pset_Survey" }
+        ],
+        "georefMutations": { "mapConversion": { "eastings": 5 } }
+      },
+      "contains": [
+        "#91=IFCMAPCONVERSION(#10,#90,5.,2000.,3000.,$,$,$);",
+        "#73=IFCCOMPLEXPROPERTY('Survey',$,'Observed',(#50));",
+        "#50=IFCPROPERTYSINGLEVALUE('Eastings','measured',IFCLENGTHMEASURE(1000.),$);",
+        "#74=IFCCOMPLEXPROPERTY('Station',$,'Reported',(#73));"
+      ],
+      "attached": [{ "owner": 40, "set": "ePSet_MapConversion", "property": "Eastings", "value": "IFCLENGTHMEASURE(5.)" }],
+      "memberships": { "Pset_Station": [74] },
+      "removed": [70],
+      "warning": null
+    },
+    {
+      "name": "unrelated Eastings edit preserves ePSet_ProjectedCRS.VerticalDatum when IfcProjectedCRS leaves it unset (#14603)",
+      "omit": [64],
+      "add": [
+        "#62=IFCPROPERTYSINGLEVALUE('VerticalDatum',$,IFCLABEL('LN02'),$);",
+        "#64=IFCPROPERTYSET('0Projected000000000001',$,'ePSet_ProjectedCRS',$,(#60,#61,#62));"
+      ],
+      "log": { "mutations": [], "georefMutations": { "mapConversion": { "eastings": 5 } } },
+      "contains": [
+        "#91=IFCMAPCONVERSION(#10,#90,5.,2000.,3000.,$,$,$);",
+        "#62=IFCPROPERTYSINGLEVALUE('VerticalDatum',$,IFCLABEL('LN02'),$);",
+        "#64=IFCPROPERTYSET('0Projected000000000001',$,'ePSet_ProjectedCRS',$,(#60,#61,#62));"
+      ],
+      "attached": [
+        { "owner": 40, "set": "ePSet_MapConversion", "property": "Eastings", "value": "IFCLENGTHMEASURE(5.)" },
+        { "owner": 40, "set": "ePSet_ProjectedCRS", "property": "VerticalDatum", "value": "IFCLABEL('LN02')" }
+      ],
+      "memberships": { "ePSet_ProjectedCRS": [60, 61, 62] },
+      "removed": [],
+      "warning": null
+    },
+    {
+      "name": "changing CRS Name clears stale ePSet_ProjectedCRS.VerticalDatum (#14603)",
+      "omit": [64],
+      "add": [
+        "#62=IFCPROPERTYSINGLEVALUE('VerticalDatum',$,IFCLABEL('LN02'),$);",
+        "#64=IFCPROPERTYSET('0Projected000000000001',$,'ePSet_ProjectedCRS',$,(#60,#61,#62));"
+      ],
+      "log": { "mutations": [], "georefMutations": { "projectedCRS": { "name": "EPSG:3857" } } },
+      "contains": [
+        "#90=IFCPROJECTEDCRS('EPSG:3857',$,$,$,$,$,#4);",
+        "IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:3857'),$);",
+        "IFCPROPERTYSINGLEVALUE('VerticalDatum',$,$,$);"
+      ],
+      "absent": ["IFCLABEL('LN02')"],
+      "attached": [
+        { "owner": 40, "set": "ePSet_ProjectedCRS", "property": "Name", "value": "IFCLABEL('EPSG:3857')" },
+        { "owner": 40, "set": "ePSet_ProjectedCRS", "property": "VerticalDatum", "value": "$" }
+      ],
+      "memberships": {},
+      "removed": [60, 62],
+      "warning": null
+    },
+    {
+      "name": "explicitly clearing VerticalDatum clears it while preserving GeodeticDatum on the same CRS (#14603)",
+      "omit": [64],
+      "add": [
+        "#62=IFCPROPERTYSINGLEVALUE('VerticalDatum',$,IFCLABEL('LN02'),$);",
+        "#63=IFCPROPERTYSINGLEVALUE('GeodeticDatum',$,IFCLABEL('CH1903+'),$);",
+        "#64=IFCPROPERTYSET('0Projected000000000001',$,'ePSet_ProjectedCRS',$,(#60,#61,#62,#63));"
+      ],
+      "log": { "mutations": [], "georefMutations": { "projectedCRS": { "verticalDatum": "" } } },
+      "contains": [
+        "#90=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#4);",
+        "#63=IFCPROPERTYSINGLEVALUE('GeodeticDatum',$,IFCLABEL('CH1903+'),$);",
+        "IFCPROPERTYSINGLEVALUE('VerticalDatum',$,$,$);"
+      ],
+      "absent": ["IFCLABEL('LN02')"],
+      "attached": [
+        { "owner": 40, "set": "ePSet_ProjectedCRS", "property": "GeodeticDatum", "value": "IFCLABEL('CH1903+')" },
+        { "owner": 40, "set": "ePSet_ProjectedCRS", "property": "VerticalDatum", "value": "$" }
+      ],
+      "memberships": { "ePSet_ProjectedCRS": [60, 61, 63] },
+      "removed": [62],
+      "warning": null
+    }
+  ]
+}

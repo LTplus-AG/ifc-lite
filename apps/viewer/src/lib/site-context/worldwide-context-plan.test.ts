@@ -105,6 +105,11 @@ test('worldwide request builders produce canonical IfcLiteContextSource descript
   const dutchBounds: [number, number, number, number] = [120600, 487100, 120800, 487300];
   const bagFile = worldwideContextPlan.buildThreeDBagAreaRequestFile(dutchBounds);
   assert.deepEqual(regionalContextRequest(JSON.parse(await bagFile.text())), { provider: '3dbag-area', bounds: dutchBounds });
+  const wholeFile = worldwideContextPlan.buildThreeDBagAreaRequestFile(dutchBounds, true);
+  assert.deepEqual(regionalContextRequest(JSON.parse(await wholeFile.text())), { provider: '3dbag-area', bounds: dutchBounds, requireAll: true });
+  assert.throws(() => regionalContextRequest({
+    type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds: dutchBounds, requireAll: false,
+  }), /3DBAG area descriptor/);
   assert.throws(() => regionalContextRequest({
     type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds: dutchBounds, endpoint: 'https://example.com',
   }), /3DBAG area descriptor/);
@@ -787,6 +792,7 @@ test('a Dutch project with NAP heights gets the Dutch terrain at every radius, a
 
 test('an Austrian project gets the Austrian terrain in its own heights at every radius, and the worldwide one behind it', async t => {
   restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
   // St. Stephen's, and a site at the edge between two of the published files; both also by PROJ in EPSG:3035.
   const systems = [['EPSG:9274', 'als-dtm-1m'], ['EPSG:5778', 'als-dtm-1m-trieste'], ['Wiener Null', 'als-dtm-1m-vienna']] as const;
   for (const [datum, dataset] of systems) for (const [at, [e, n]] of [[[602012.63, 5340385.84], [4794226, 2808768]], [[607947.47, 5342615.43], [4800000, 2811400]]] satisfies [Point, Point][]) {
@@ -928,4 +934,33 @@ test('a plan fails while its projection cannot be resolved, and a retry reaches 
   stop();
   assert.deepEqual(seen, ['failed', 'pending', 'ready']);
   assert.deepEqual(summary(worldwideContextPlan.getWorldwideContextPlanSnapshot(model.id, 100, key)), APPROXIMATE_ONLY);
+});
+
+test('Vienna plans blocks then worldwide footprints with BEV terrain in Wiener Null and Trieste heights', async t => {
+  restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => zeroShiftGrid() });
+  const chain = async (datum?: string) => {
+    const model = placedModel('vienna', 'EPSG:31256', [2_900, 341_100], datum);
+    showOnly(model);
+    const { value } = await planAsNewSubscriber(model.id, 100);
+    assert.ok(value);
+    const buildings = value.layers.find(layer => layer.kind === 'buildings');
+    return {
+      buildings: [buildings?.dataset.datasetId, buildings?.fallback?.dataset.datasetId].filter((id): id is string => Boolean(id)),
+      terrain: value.layers.find(layer => layer.kind === 'terrain')?.dataset.datasetId,
+      verticalCrs: value.verticalCrs,
+      layers: value.layers,
+    };
+  };
+  const [blocks, worldwide] = ['wien-baukoerpermodell', 'overture-footprints-preview'];
+  assert.deepEqual((await chain('Wiener Null')).buildings, [blocks, worldwide]);
+  assert.deepEqual((await chain('EPSG:5778')).buildings, [`${blocks}-trieste`, worldwide]);
+  assert.deepEqual((await chain('EPSG:9274')).buildings, [worldwide]);
+  assert.deepEqual((await chain()).buildings, [worldwide]);
+  clearWorldwideContextPlanCache();
+  for (const [datum, terrain] of [['Wiener Null', 'als-dtm-1m-vienna'], ['EPSG:5778', 'als-dtm-1m-trieste'], ['EPSG:9274', 'als-dtm-1m']]) {
+    const planned = await chain(datum);
+    assert.equal(planned.terrain, terrain);
+    for (const layer of planned.layers) if (!layer.approximatePreview) assert.equal(layer.dataset.frame.verticalCrs, planned.verticalCrs);
+  }
 });

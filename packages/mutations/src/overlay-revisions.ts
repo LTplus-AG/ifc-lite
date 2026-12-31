@@ -33,7 +33,7 @@ const isLabel = (entityId: number, attribute: string | number, hasGlobalId: (id:
 const SHAPELESS_ROWS: ReadonlySet<string> = new Set<keyof OverlaySnapshot>([
   'propertyTargets', 'propertyMutations', 'propertyKeysByEntity', 'newPsets', 'deletedPsets', 'blindPropertyEntities',
   'quantityTargets', 'quantityMutations', 'quantityKeysByEntity', 'newQsets', 'deletedQsets', 'detachedSets',
-  'attributeKeysByEntity', 'overriddenEntities', 'overriddenSourceIds', 'mutationHistory', 'nextAllocatedId',
+  'attributeKeysByEntity', 'priorSetNames', 'overriddenEntities', 'overriddenSourceIds', 'mutationHistory', 'nextAllocatedId',
 ]);
 
 function changedKeys<K, V>(before: ReadonlyMap<K, V> | undefined, after: ReadonlyMap<K, V> | undefined): K[] {

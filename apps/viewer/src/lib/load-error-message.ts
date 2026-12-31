@@ -17,6 +17,7 @@ import { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError } from '@ifc-lite/parser';
 import { resolve as translate } from '../i18n/registry.js';
 import { fileOpeningRefusal, fileOpeningText } from './file-opening-text.js';
 import { RefusalError, shownRefusal } from './refusal.js';
+import { ifcxIntakeReason } from './invalid-input-errors.js';
 
 import { isStaleDeploymentError } from './stale-deployment.js';
 import {
@@ -59,8 +60,11 @@ export function formatLoadError(err: unknown, fileName?: string, context?: unkno
       return fileOpeningText('error.workerCrash', params);
     case 'geometry_stream_stalled':
       return fileOpeningText('error.stalled', params);
-    case 'invalid_input':
-      return translate('viewportLighting.container.loadErrorCard.invalidInput');
+    case 'invalid_input': {
+      const invalid = translate('viewportLighting.container.loadErrorCard.invalidInput');
+      const reason = ifcxIntakeReason(messageOf(err));
+      return reason ? `${invalid} IFCX: ${reason}.` : invalid;
+    }
     case 'invalid_archive':
       return (
         `Couldn't open ${subject} as an .ifcZIP archive. ` +

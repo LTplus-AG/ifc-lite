@@ -228,7 +228,7 @@ export function evaluateAutoColorLens(
     ruleEntityIds.set(ruleId, entityIds);
     const displayName = autoColor.source === 'model'
       ? (provider.getModelName?.(value) ?? value)
-      : (valueLabels.get(value) ?? value);
+      : (valueLabels?.get(value) ?? value);
     legend.push({ id: ruleId, name: displayName, color, count: entityIds.length });
   }
 

@@ -2,6 +2,23 @@
 
 The viewer's **Section** tool cuts the model with up to eight planes at once. What stays on screen is what *every* cutting plane keeps, so two planes carve a wedge, three a corner, and so on. Every plane is named (A, B, C, or a name you give it), and each can be moved, flipped, shown or hidden on its own.
 
+## Cut through a building and measure inside it
+
+1. With a model open, press `X` in the viewport to open **Section**. For a
+   first cut choose **Down (Z)**. If you already have a plane, use **Add plane**
+   to add another or select its chip to edit it.
+2. Move **Offset** with `−` or `+` until you can see the room. Use **Flip** if
+   the part you want to inspect disappears. With several planes, turn off
+   **Cut** in the other planes' **⋯** menus to check one cut at a time.
+3. Close the Section bar and switch to **Measure**. The cut stays in place
+   while you pick points inside the room.
+
+To compare with the uncut model, use the eye on the scissors chip at the top
+left of the viewport after leaving Section. Click it again to restore the cuts.
+The curved arrow shows the cuts and reopens Section. The **×** on this chip
+clears **all** planes. To hide only a plane's marker while keeping the cut,
+use **⋯ → Show plane** in the bar.
+
 ## The bar
 
 Open **Section** from the ribbon. The bar has two rows:
@@ -12,6 +29,10 @@ Open **Section** from the ribbon. The bar has two rows:
 Remove and Clear all offer **Undo** for a few seconds: it gives back the planes that were removed and keeps whatever you did since. Planes are listed in the order you made them. Add is disabled at eight planes, with the reason in its tooltip.
 
 ## Placing a plane
+
+Check the unit beside **Offset** before typing. A percentage means the viewer
+has no usable model bounds along that axis yet. Wait for the model to load
+before entering a distance.
 
 - **Offset** is the distance of the plane, in the project's own length unit, to the millimetre. A face-picked plane reads from its face (a fresh pick is `0.000`; negative goes into the solid), a level plane reads its elevation, and an alignment plane reads its station in metres. Type a value, drag it, use `−` / `+`, the arrow keys, or the **mouse wheel** over the field: one notch is one step.
 - **Alignment…** cuts across an `IfcAlignment` of an infrastructure model. Choose the **Alignment model** and the alignment; the plane then follows the evaluated tangent at the station you set. The station is the geometric horizontal distance in metres from the alignment's physical start, not the authored chainage. Dragging the plane in the scene detaches it from the alignment; choose the alignment again to resume.
@@ -47,5 +68,5 @@ Planes tell themselves apart by state, never by colour: the active plane's tag i
 ## Limits
 
 - Eight planes (the renderer clips against the primary plane plus seven more). A box cut uses the one box slot, and a switched-off box does not hold it against one that is cutting.
-- In the Section tool `,` and `.` select the previous and next plane (wrapping); the chips are tabs too (arrow keys move, F2 renames, Delete removes).
+- With Section open, press `,` or `.` to select the previous or next plane. With a plane chip focused, use `Left` or `Right` to switch planes, `F2` to rename or `Delete` to remove it. Both ways of switching wrap at the ends.
 - Caps are cut from the model's meshes on the CPU, one plane at a time; with many planes on a very large model the caps of the planes you are not editing arrive a moment after the clip itself.

@@ -8,10 +8,10 @@ import { usePendingPropertyFocus } from './properties/usePendingPropertyFocus';
 import { useTranslation } from '@/i18n';
 import { ModelBadge } from './ModelBadge';
 import { useViewerStore } from '@/store';
-import { revealUnderStructuralMode } from '@/lib/visibility/structural-view';
 import { mutationDenialKey } from '@/store/mutation-permission';
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { useSelectAssembly } from './properties/useSelectAssembly';
+import { useSelectRelatedEntity } from './properties/useSelectRelatedEntity';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { useIfc } from '@/hooks/useIfc';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
@@ -51,9 +51,7 @@ export function PropertiesPanel() {
   const selectedEntities = useViewerStore((s) => s.selectedEntities);
   const selectedModelId = useViewerStore((s) => s.selectedModelId);
   const cameraCallbacks = useViewerStore((s) => s.cameraCallbacks);
-  // Relationship navigation: select a related entity (e.g. an IfcZone) to show
-  // its attributes, or isolate a group's members in 3D (#1075).
-  const setSelectedEntity = useViewerStore((s) => s.setSelectedEntity);
+  // Relationship navigation: isolate a group's members in 3D (#1075).
   const setSelectedEntityIds = useViewerStore((s) => s.setSelectedEntityIds);
   const isolateEntities = useViewerStore((s) => s.isolateEntities);
   const typeVisibility = useViewerStore((s) => s.typeVisibility);
@@ -140,22 +138,7 @@ export function PropertiesPanel() {
     documents, quantityUnitContext, projectUnits, typeProperties, occurrenceProperties, inheritedTypeProperties,
   } = data;
 
-  // Select a related entity by express id (e.g. click an IfcZone in the
-  // Relationships card to inspect its Name/attributes). Resolves in the same
-  // model as the currently-selected entity. Frames geometric targets; a no-op
-  // frame for non-geometric ones like IfcZone (#1075). A target the structural view mode hides shows both (#10604).
-  const handleSelectRelatedEntity = useCallback((expressId: number) => {
-    if (!selectedEntity) return;
-    const globalId = toGlobalIdFromModels(models, selectedEntity.modelId, expressId);
-    setSelectedEntityIds([globalId]);
-    setSelectedEntity({ modelId: selectedEntity.modelId, expressId });
-    revealUnderStructuralMode(useViewerStore.getState(), selectedEntity.modelId, expressId);
-    if (useViewerStore.getState().selectedEntitiesSet.size > 0) {
-      useViewerStore.setState({ selectedEntitiesSet: new Set<string>() });
-    }
-    if (cameraCallbacks.frameSelection) window.setTimeout(() => cameraCallbacks.frameSelection?.(), 50);
-  }, [selectedEntity, models, setSelectedEntity, setSelectedEntityIds, cameraCallbacks]);
-
+  const handleSelectRelatedEntity = useSelectRelatedEntity();
   const handleSelectAssembly = useSelectAssembly();
 
   // Isolate + select all member objects of a group/zone (the IfcSpace /

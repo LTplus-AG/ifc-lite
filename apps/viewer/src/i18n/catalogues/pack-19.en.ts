@@ -287,6 +287,7 @@ export const pack19En = {
   'properties.panel.crsLabel': 'CRS',
   'properties.panel.localCoordinates': 'Local',
   'properties.panel.entityActionsLabel': 'Element actions',
+  'properties.panel.backToPreviousSelection': 'Back to the previous selection',
   'properties.panel.sizeLabel': 'Size',
   'properties.panel.sizeDisplay': '{x} x {y} x {z}',
   // PropertiesPanel: IFC Attributes / Structure / Zones sections

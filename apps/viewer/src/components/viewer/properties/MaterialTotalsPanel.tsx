@@ -33,6 +33,7 @@ import { QuantityType, RelationshipType } from '@ifc-lite/data';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { useCurrentProjectUnits } from './useCurrentProjectUnits';
 import { PropertySetCard } from './PropertySetCard';
+import { SelectionBackButton } from './SelectionBackButton';
 import type { PropertySet } from './encodingUtils';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
@@ -183,7 +184,8 @@ export function MaterialTotalsPanel({ materialId, modelId }: { materialId: numbe
       {/* Header */}
       <div className="p-4 border-b-2 border-border bg-muted space-y-2">
         <div className="flex items-start gap-3">
-          <div className="p-2 border-2 border-border bg-card shrink-0">
+          <SelectionBackButton />
+          <div className="p-2 border-2 border-border bg-card shrink-0 [button+&]:hidden">
             <Layers className="h-5 w-5 text-muted-foreground" />
           </div>
           <div className="flex-1 min-w-0 pt-0.5">

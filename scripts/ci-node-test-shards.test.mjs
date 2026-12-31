@@ -20,6 +20,7 @@ import {
   shardFilters,
   workspacePackageNames,
 } from './ci-node-test-shards.mjs';
+import recordedDurations from './node-test-durations.json' with { type: 'json' };
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = join(ROOT, 'scripts/ci-node-test-shards.mjs');
@@ -171,6 +172,14 @@ function runPreflight(prFiles, expectedEligible, opts) {
   }, opts);
 }
 
+/** What the latest `--shadow-run` wrote to its step summary; the temp repo that held the file is gone by then. */
+let lastStepSummary;
+
+// Kept apart from the run's result, so check-source-text-assertions.mjs does not take stdout for file text.
+function keepStepSummary(env) {
+  lastStepSummary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+}
+
 function runShadowWithStubPnpm(prFiles, { allPackages, affectedPackages, testExit = 0 }, opts) {
   return withShadowRepo(prFiles, ({ root, env }) => {
     const binDir = join(root, '.stub-bin');
@@ -219,8 +228,8 @@ if (args.includes('--dry=json')) {
     const planFilters = planLine ? JSON.parse(planLine.slice('__STUB_PLAN__='.length)) : null;
     const recordLine = res.stderr.split('\n').find((line) => line.startsWith('__STUB_RECORD__='));
     const record = recordLine ? JSON.parse(recordLine.slice('__STUB_RECORD__='.length)) : null;
-    const stepSummary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
-    return { status: res.status, stdout: res.stdout, stderr: res.stderr, execArgs, planFilters, record, stepSummary };
+    keepStepSummary(env);
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr, execArgs, planFilters, record };
   }, opts);
 }
 
@@ -365,8 +374,7 @@ test('shadow run: docs, viewer source, scripts and Rust do not stop the selectio
 
 /** `lists` changed, and every other package with a recorded time depends on it: far past the direct cap. */
 function runDirectOverflow(testExit) {
-  const recorded = JSON.parse(readFileSync(join(ROOT, 'scripts/node-test-durations.json'), 'utf8'));
-  const affected = Object.keys(recorded).filter((name) => name.startsWith('@ifc-lite/'));
+  const affected = Object.keys(recordedDurations).filter((name) => name.startsWith('@ifc-lite/'));
   const run = runShadowWithStubPnpm({ 'packages/lists/src/foo.ts': 'export const foo = 2;\n' }, { allPackages: affected, affectedPackages: affected, testExit }, {
     packages: affected.map((name) => name.slice('@ifc-lite/'.length)), dependencies: ['lists'],
   });
@@ -386,8 +394,10 @@ test('shadow run: direct dependents past 1,050 s fail the check, by name, though
   const names = run.record.leftOut.join(', ');
   assert.match(run.stdout, /^Turbo test wall time: .*\(exit 0\)$/m, 'the packages that fit still ran, and passed');
   assert.ok(run.stdout.split('\n').some((line) => line.startsWith('::error title=') && line.includes(names)), run.stdout);
-  assert.ok(run.stepSummary.includes('**Direct dependents of a changed package were NOT tested (1050 s budget): ' + names + '**'), run.stepSummary);
-  assert.ok(run.stepSummary.indexOf('NOT TESTED') < run.stepSummary.indexOf('Selected: '), 'above the selection details');
+  // @source-text-assertion-ok step summary the script under test wrote, not source text
+  assert.ok(lastStepSummary.includes('**Direct dependents of a changed package were NOT tested (1050 s budget): ' + names + '**'), lastStepSummary);
+  // @source-text-assertion-ok step summary the script under test wrote, not source text
+  assert.ok(lastStepSummary.indexOf('NOT TESTED') < lastStepSummary.indexOf('Selected: '), 'above the selection details');
 });
 
 test('shadow run: a failing test keeps its own exit code when direct dependents are left out too', () => {
@@ -409,7 +419,8 @@ test('shadow run: a transitive dependent that does not fit is a warning on the c
   const names = run.record.leftOut.join(', ');
   assert.ok(run.stdout.split('\n').some((line) => line.startsWith('::warning title=') && line.includes(names)), run.stdout);
   assert.doesNotMatch(run.stdout, /^::error/m);
-  assert.ok(run.stepSummary.includes('Other affected packages not tested (600 s budget): ' + names), run.stepSummary);
+  // @source-text-assertion-ok step summary the script under test wrote, not source text
+  assert.ok(lastStepSummary.includes('Other affected packages not tested (600 s budget): ' + names), lastStepSummary);
 });
 
 test('shadow run: nothing left out prints no annotation', () => {

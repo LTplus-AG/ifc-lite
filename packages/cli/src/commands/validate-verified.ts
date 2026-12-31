@@ -63,8 +63,8 @@ export async function runVerifiedValidation(source: Uint8Array, flags: VerifiedF
       ...(flags.rattleSchema !== undefined ? { expressSchema: flags.rattleSchema } : {}),
     });
     const status = report.schema === 'unsupported' ? 'unsupported'
-      : report.notEvaluated.length > 0 ? 'not-evaluated'
-        : report.valid ? 'valid' : 'invalid';
+      : report.findings.length > 0 ? 'invalid'
+        : report.valid && report.notEvaluated.length === 0 ? 'valid' : 'not-evaluated';
     return {
       status, valid: status === 'valid', schema: report.schema, schemaIdentifiers: report.schemaIdentifiers ?? [],
       ...(report.schemaNote !== undefined ? { schemaNote: report.schemaNote } : {}),
@@ -77,6 +77,15 @@ export async function runVerifiedValidation(source: Uint8Array, flags: VerifiedF
     }
     return { ...none, status: 'error', error };
   }
+}
+
+/** The result of the whole command, and with it the exit code: 0, 1 or 2. */
+export type VerifiedOutcome = 'valid' | 'invalid' | 'not-evaluated';
+
+/** A confirmed error comes first. Without one, only a file with an answer to every check is valid. `other` stands for the checks beside the verified ones. */
+export function verifiedOutcome({ status }: VerifiedSummary, other: { confirmedError: boolean; complete: boolean }): VerifiedOutcome {
+  if (status === 'invalid' || other.confirmedError) return 'invalid';
+  return status === 'valid' && other.complete ? 'valid' : 'not-evaluated';
 }
 
 export function verifiedIssues(verified: VerifiedSummary): VerifiedIssue[] {
@@ -106,7 +115,7 @@ export function verifiedIssues(verified: VerifiedSummary): VerifiedIssue[] {
     });
   }
   for (const entry of verified.notEvaluated) {
-    issues.push({ severity: 'error', rule: 'verified-not-evaluated', source: 'rattle', message: `${entry.label} was not evaluated: ${entry.reason}` });
+    issues.push({ severity: 'error', rule: 'verified-not-evaluated', source: 'rattle', message: `${entry.owner === 'rattle' ? '' : `${entry.owner} `}${entry.label} was not evaluated: ${entry.reason}` });
   }
   return issues;
 }
@@ -114,13 +123,18 @@ export function verifiedIssues(verified: VerifiedSummary): VerifiedIssue[] {
 export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
   const { attestation } = verified;
   if (!attestation) {
-    process.stdout.write(`  Verified: ${verified.status} (${verified.error})\n`);
+    process.stdout.write(`  Verified: ${verified.fallback ? 'no, the verified programs did not run' : verified.status} (${verified.error})\n`);
     return;
   }
   const { counts, placements } = attestation;
-  process.stdout.write(`  Verified: ${verified.status} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
+  const open = verified.notEvaluated.length > 0;
+  const result = verified.status === 'valid' ? `no violation found, all ${Object.keys(attestation.checks).length} checks complete`
+    : verified.status === 'not-evaluated' ? 'not fully checked, no violation found'
+      : `${verified.status}${open ? ', and not fully checked' : ''}`;
+  process.stdout.write(`  Verified: ${result} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
   if (attestation.transport === 'docker') {
     process.stdout.write(`  Transport: docker (${attestation.dockerImage})\n`);
+    if (attestation.dockerImageId) process.stdout.write(`  Image id: ${attestation.dockerImageId}\n`);
   }
   if (attestation.manifestSha256) {
     process.stdout.write(`  Manifest SHA-256: ${attestation.manifestSha256}\n`);

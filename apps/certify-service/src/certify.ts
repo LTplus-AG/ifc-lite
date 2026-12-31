@@ -96,15 +96,6 @@ export async function certify(source: Uint8Array, options: CertifyOptions): Prom
   const rules = schemaFamily ? await ruleCoverage(binDir, schemaFamily) : { total: 0, skipped: [] };
   const findings = report.findings.map(receiptFinding);
   const notEvaluated = report.notEvaluated.map(({ label, reason }) => clean(`${label}: ${reason}`));
-  if (attestation.whereUnknown > 0) {
-    notEvaluated.push(`Entity WHERE evaluations with an UNKNOWN result: ${attestation.whereUnknown}. These are not confirmed violations.`);
-  }
-  if (schema !== 'unsupported') {
-    for (const [check, status] of Object.entries(checks)) {
-      if (status === 'unsupported') notEvaluated.push(`${check}: no verified program covers this check for ${schema}`);
-      if (status === 'not-installed') notEvaluated.push(`${check}: the program or its rule table is not installed`);
-    }
-  }
   const hashes = (items: ReadonlyArray<{ name: string; sha256: string }>) => Object.fromEntries(items.map(({ name, sha256 }) => [name, sha256]));
   const body: ReceiptBody = {
     format: RECEIPT_FORMAT, issuer, issuedAt: new Date().toISOString(),

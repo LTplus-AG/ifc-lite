@@ -1461,9 +1461,9 @@ ifc-lite validate model.ifc
 ifc-lite validate model.ifc --json
 ifc-lite validate model.ifc --express
 ifc-lite validate model.ifc --express --json
-ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --json
-ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --rattle-verify-sums ./rattle/bin/SHA256SUMS --json
-ifc-lite validate model.ifc --verified --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest --json
+ifc-lite validate model.ifc --verified --rattle-bin ./dist --json
+ifc-lite validate model.ifc --verified --rattle-bin ./dist --rattle-verify-sums ./dist/SHA256SUMS --json
+ifc-lite validate model.ifc --verified --rattle-docker my-rattle-image --json
 ```
 
 Checks:
@@ -1495,11 +1495,12 @@ Without `--express`, `@ifc-lite/validate` is not imported or run, keeping the de
 
 Under `--express`, the original declared `FILE_SCHEMA` identifier is preserved in `schema` (and `express.schemaIdentifiers`), rather than replaced by a parser fallback. The `--json` output adds an `express` object carrying `status` (`valid`, `invalid`, `unsupported`, `not-evaluated`, or `error`), `valid`, `schema` (the bundled EXPRESS table name, `'unsupported'`, or `null` on runtime error), `schemaIdentifiers`, optional `schemaNote`, complete `findings` and `notEvaluated` arrays, `stats`, and optional `error`. Top-level `issues` (and human-readable text output) surface up to 50 EXPRESS findings (prioritizing `evaluation_error` findings) and up to 50 unevaluated rules plus a rollup issue when more exist, keeping text output bounded and preventing duplicate bloat while `express.findings` and `express.notEvaluated` remain complete in `--json`.
 
-With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. They run natively on Linux x64 and cross-platform on macOS and Windows via Docker / WSL2 (`--rattle-docker <image>` or `IFC_LITE_RATTLE_DOCKER`, invoking `docker run --rm -i --network=none --read-only --platform=linux/amd64`). For native Linux x64 execution, the CLI looks in `--rattle-bin`, then `IFC_LITE_RATTLE_BIN`, then the optional `@ifc-lite/rattle-linux-x64` package, then `~/.cache/ifc-lite/rattle-bin`. Pass `--rattle-verify-sums <SHA256SUMS>` to verify every binary and bundle against a pinned `SHA256SUMS` manifest before execution. If the engine is missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified (checksum or runtime errors are never hidden by `--fallback`).
+With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. IFC-Lite does not include them. They need Linux on x86-64 with AVX2: download and unpack the [v0.2.0 release](https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0) and pass the folder with `--rattle-bin` or `IFC_LITE_RATTLE_BIN`. Without either, the CLI looks in `~/.cache/ifc-lite/rattle-bin`. To use a container instead, build an image from `docker/rattle/Dockerfile` and pass it with `--rattle-docker <image>` or `IFC_LITE_RATTLE_DOCKER`. The CLI copies the programs and the rule tables out of the image and hashes them, then runs each program from the same image id with `docker run --rm -i --network=none --read-only --platform=linux/amd64 --entrypoint=`. Pass `--rattle-verify-sums <SHA256SUMS>` to verify every program and rule table, in the folder or in the image, against a pinned `SHA256SUMS` manifest before any program starts. Up to CLI 0.60 the flag did not check the programs of an image, although the report named the hashes of the manifest. If the engine is missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified (checksum or runtime errors are never hidden by `--fallback`).
 
 | Verified check | IFC4, IFC4X3 | IFC2X3 |
 |---|---|---|
 | STEP syntax, instance ids and references | yes | yes |
+| Contents of STEP strings, such as escapes | with `ifc-certify` | with `ifc-certify` and `--rattle-schema IFC2X3_TC1.exp` |
 | Attribute count, abstract entities, mandatory and derived attributes, sign rules, `GlobalId` form | yes | with `--rattle-schema IFC2X3_TC1.exp` |
 | `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules | yes | no |
 | Entity `WHERE` rules with a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) | with `ifc-where` and its bundle | no |
@@ -1507,27 +1508,42 @@ With `--verified`, `validate` runs the formally verified Rattle programs on the 
 | `IfcSingleProjectInstance` | yes | yes |
 | `IfcLocalPlacement` chains, composed exactly | yes | yes |
 
+With `--verified`, a file is valid only when every check and every rule that applies to it gave an answer:
+
+1. A confirmed error gives exit code `1`: a finding of the verified programs, a structural error, or a finding of `--express` when that runs too. This also holds when other checks stayed open.
+2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a program or rule table that is not in the folder, or a number that STEP does not allow. A malformed string is a confirmed error (`string-syntax`).
+3. Only a file without an error whose checks all gave an answer gives exit code `0`.
+
+**IFC2X3 files never give `0` with `--verified` today**, because no verified program checks `INVERSE` and `UNIQUE` rules, `WHERE` rules and attribute types for that schema. A CI job that requires `0` therefore fails for every IFC2X3 file. Two ways to handle that:
+
+- Use `--express` instead. It covers these rules for IFC2X3 and can give `0`, but it is not verified.
+- Keep `--verified`, let the job fail on `1`, and look at `2` before you accept it. The code `2` also stands for a run that failed or never started. With `--json`, accept it only when `status` is `not-evaluated`, `verified.status` is `not-evaluated`, and `verified.notEvaluated` lists nothing but the checks in the last column of the table above.
+
+The JSON says the same as the exit code: `valid` is `true` only with `0`, and `status` is `valid`, `invalid` or `not-evaluated` for `0`, `1` and `2`. `verified.status` describes the verified programs alone, so it can be `not-evaluated` while a structural error makes the file `invalid`. When the programs are missing and `--fallback` is not set, there is no JSON, only an error on stderr.
+
+`--fallback` is not a verified run. If the programs are missing, it runs the `--express` checks and gives their exit codes, so `0` is possible. The first line then says `VALID (not verified)` or `INVALID (not verified)`. The JSON has no `status`, `verified.valid` is `false`, `verified.status` is `unavailable` and `verified.fallback` is `express`. A job that needs a verified result must not use this flag.
+
 The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
 
-The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run and `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`. That does not change the exit code, so check it before relying on a valid result.
+The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run, `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`, and a file without an error gives exit code `2`.
 
 Exit codes:
 
-- `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly)
+- `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly; under `--verified`, every check and rule that applies gave an answer)
 - `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
-- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, also when the programs are missing without `--fallback`, fail, or leave a check undecided
+- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, no confirmed error, but the programs are missing without `--fallback`, fail, or leave a check or rule without an answer
 
 **Flags:**
 
 | Flag | Description |
 |------|-------------|
 | `--express` | Also run EXPRESS schema validation via `@ifc-lite/validate` |
-| `--verified` | Also run the formally verified Rattle engine (native Linux x64 or via `--rattle-docker`) |
+| `--verified` | Also run the formally verified Rattle engine (a separate download for Linux x86-64 with AVX2) |
 | `--rattle-bin <dir>` | Directory with the verified Linux x64 programs |
-| `--rattle-docker <image>` | Run the verified Linux x64 programs in an isolated Docker container (`--network=none --read-only --platform=linux/amd64`) |
+| `--rattle-docker <image>` | Run the verified programs from an image that you built yourself, in an isolated container (`--network=none --read-only --platform=linux/amd64`) |
 | `--rattle-verify-sums <file>` | Pin and verify Rattle binaries and bundles against a `SHA256SUMS` manifest before executing |
-| `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp` |
-| `--fallback` | Run the `--express` checks when the verified programs are missing |
+| `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp`, which is also found when it lies beside the programs |
+| `--fallback` | Run the `--express` checks when the verified programs are missing; the result is marked as not verified |
 | `--json` | Full report as JSON |
 
 ---

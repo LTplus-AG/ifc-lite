@@ -67,13 +67,13 @@ const result = IfcWall.safeParse({
 // result.error: IfcWall.CorrectPredefinedType (USERDEFINED needs an ObjectType)
 ```
 
-## Verified engine (Node: Linux x64 native, macOS/Windows via Docker)
+## Verified engine (Node, Linux x86-64 with AVX2)
 
 `@ifc-lite/validate/rattle` runs the formally verified Rattle programs on a file. They are not bundled in this package:
 
-- **Linux x64 (native):** pass `binDir`, set `IFC_LITE_RATTLE_BIN`, install the optional `@ifc-lite/rattle-linux-x64` package (not published to npm yet), or download and verify a release into `~/.cache/ifc-lite/rattle-bin` with `installRattleBinaries({ releaseUrl, expectedSha256 })`.
-- **macOS & Windows (container transport):** pass `dockerImage` (or set `IFC_LITE_RATTLE_DOCKER`, e.g. `ghcr.io/ltplus-ag/ifc-lite-rattle:latest`) to execute the exact same static Linux x86-64 binaries inside `docker run --rm -i --network=none --read-only --platform=linux/amd64`.
-- **Checksum pinning:** pass `verifySums` (path or bytes of `SHA256SUMS`) or call `verifyRattleManifest(binDir, sha256sumsText)` to refuse tampered or mismatched binaries and bundles before execution.
+- **Programs:** download and unpack the [v0.2.0 release](https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0), then pass the folder as `binDir` or in `IFC_LITE_RATTLE_BIN`.
+- **Container transport:** pass `dockerImage` (or set `IFC_LITE_RATTLE_DOCKER`) with an image that you built from `docker/rattle/Dockerfile`. The programs run inside `docker run --rm -i --network=none --read-only --platform=linux/amd64 --entrypoint=`.
+- **Checksum pinning:** pass `verifySums` (path or bytes of `SHA256SUMS`) or call `verifyRattleManifest(binDir, sha256sumsText)` to refuse tampered or mismatched binaries and bundles before execution. `verifySums` covers a directory and a Docker image; for an image, `attestation.dockerImageId` names the one that was checked and run.
 
 The package's other entries never import `./rattle`, so browsers and Workers stay free of Node built-ins.
 
@@ -89,15 +89,17 @@ if (engine.available) {
   const { agrees, onlyJs, onlyRattle } = await compareWithJsValidator(source);
   console.log(agrees, onlyJs, onlyRattle);
 } else {
-  // On macOS/Windows, run the same verified Linux x64 binaries in Docker:
-  const report = await validateWithRattle(source, { dockerImage: 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest' });
+  // The same programs from an image that you built yourself:
+  const report = await validateWithRattle(source, { dockerImage: 'my-rattle-image' });
   console.log(report.valid, report.attestation.transport, report.attestation.dockerImage);
 }
 ```
 
+`report.valid` is `true` only without a finding and when every check and every rule that applies to the file gave an answer. `report.notEvaluated` has one entry for each open check or rule. No program checks `INVERSE`, `UNIQUE` and `WHERE` rules or attribute types for IFC2X3, so an IFC2X3 file is never `valid` today. `report.findings` tells a confirmed error from an open check.
+
 The report is a `ValidationReport` whose findings also carry the deciding `check` and a `span` of byte offsets. The programs check syntax, ids and references, the field ledger (counts, mandatory and derived attributes, sign rules, GlobalId form), `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules, `IfcSingleProjectInstance` and local placement chains.
 
-Two optional programs add more for IFC4 and IFC4X3. `ifc-where` evaluates the entity `WHERE` rules that have a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) and needs `ifc4.wherebin` with `ifc4.where.json`, or the `ifc4x3` pair, beside the programs. `ifc-type` checks every attribute value against its declared type, including reference targets, enumerations, `SELECT` values and aggregates, and needs `ifc4.typebin` or `ifc4x3.typebin`. Without them the other checks still run, the attestation marks `entity-where` or `attribute-type` as `not-installed`, and `notCovered` names the gap. A rule that two programs decide is reported once. `attestation.whereFailures` and `typeFailures` count before that merge.
+Two optional programs add more for IFC4 and IFC4X3. `ifc-where` evaluates the entity `WHERE` rules that have a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) and needs `ifc4.wherebin` with `ifc4.where.json`, or the `ifc4x3` pair, beside the programs. `ifc-type` checks every attribute value against its declared type, including reference targets, enumerations, `SELECT` values and aggregates, and needs `ifc4.typebin` or `ifc4x3.typebin`. Without them the other checks still run, the attestation marks `entity-where` or `attribute-type` as `not-installed`, and the file cannot be valid. A rule that two programs decide is reported once. `attestation.whereFailures` and `typeFailures` count before that merge.
 
 A valid report says nothing about the rule families in `attestation.notCovered`. For IFC2X3 pass `expressSchema: 'IFC2X3_TC1.exp'`; WR11, `INVERSE`, `UNIQUE`, entity `WHERE` rules and attribute types are not covered there.
 

@@ -414,11 +414,15 @@ it('clears stale translucent material when live preview switches to an unstyled 
   assert.deepEqual(legacyBody.color, [1, 0, 0, 0.3]);
 });
 
-it('preserves composed appearance including inherited template null masks when material ref is unchanged', async () => {
+it('preserves composed appearance including inherited template null masks across unchanged and switched material refs', async () => {
   const { scene, id } = await open(nodes => {
     nodes.set('mat-tint', {
       path: 'mat-tint',
       attributes: { [ATTR.MATERIAL]: { code: 'Tint' }, [ATTR.DIFFUSE_COLOR]: [0.2, 0.6, 0.9], [ATTR.OPACITY]: 0.7 },
+    });
+    nodes.set('mat-bronze', {
+      path: 'mat-bronze',
+      attributes: { [ATTR.MATERIAL]: { code: 'Bronze' }, [ATTR.DIFFUSE_COLOR]: [0.4, 0.3, 0.2], [ATTR.OPACITY]: 0.5 },
     });
     nodes.set('mask-opacity', {
       path: 'mask-opacity',
@@ -439,16 +443,20 @@ it('preserves composed appearance including inherited template null masks when m
       'ifcxparam::derived': { ...(first.attributes!['ifcxparam::derived'] as Record<string, unknown>), outputDigest: { Body: out } },
     };
   });
-  const asked = recorder({
-    status: 'ok',
-    sourceHash: digest('unchanged-tint'),
-    records: { representations: { Body: [{ material: { ref: 'mat-tint' } }] } },
-    meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
-  });
-  const result = await scene.evaluate(id('first'), { width: 2 }, asked.evaluator);
-  assert.equal(result.status, 'ok');
-  const bodyMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
-  assert.ok(bodyMesh);
-  // Inherited opacity mask keeps alpha at 1 instead of restoring mat-tint's 0.7 opacity.
-  assert.deepEqual(bodyMesh.color, [0.2, 0.6, 0.9, 1]);
+  const evalMat = async (ref: string) => {
+    const asked = recorder({
+      status: 'ok',
+      sourceHash: digest(`eval-${ref}`),
+      records: { representations: { Body: [{ material: { ref } }] } },
+      meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+    });
+    const result = await scene.evaluate(id('first'), { width: 2 }, asked.evaluator);
+    assert.equal(result.status, 'ok');
+    const bodyMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
+    assert.ok(bodyMesh);
+    return bodyMesh.color;
+  };
+  // Unchanged ref keeps alpha 1; switched ref takes new RGB [0.4, 0.3, 0.2] while zMask still masks opacity to 1.
+  assert.deepEqual(await evalMat('mat-tint'), [0.2, 0.6, 0.9, 1]);
+  assert.deepEqual(await evalMat('mat-bronze'), [0.4, 0.3, 0.2, 1]);
 });

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { ATTR, type ComposedNode } from '../types.js';
-import { ownKeys, ownNullMasks, PRESENTATION } from './carrier.js';
+import { ownKeys, ownNullMasks, PRESENTATION, renderMasksOf } from './carrier.js';
 import type { EvaluatedScene, EvaluationMesh, EvaluationResult } from './evaluator.js';
 import { PARAM_BAKED, paramRecord } from './inputs-hash.js';
 
@@ -174,9 +174,13 @@ export function applyEvaluatedMeshes(
     const materialNode = candidate?.attributes.has(ATTR.MATERIAL) ? candidate : undefined;
     const prevOwn = previous ? ownKeys(previous) : undefined;
     const prevNulls = previous ? ownNullMasks(previous) : undefined;
+    const inheritEdges = previous?.inherits ? Object.keys(previous.inherits) : [];
+    const materialIndex = inheritEdges.indexOf('material');
+    const hasLaterTemplate = materialIndex >= 0 && materialIndex < inheritEdges.length - 1;
+    const prevLaterMasks = previous && hasLaterTemplate ? renderMasksOf(previous) : undefined;
     const materialChanged = typeof prevMaterial === 'string' && prevMaterial !== materialPath;
     for (const key of APPEARANCE) {
-      if (prevNulls?.has(key)) {
+      if (prevNulls?.has(key) || prevLaterMasks?.has(key)) {
         attributes.delete(key);
         continue;
       }

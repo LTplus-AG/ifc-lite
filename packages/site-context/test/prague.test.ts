@@ -25,7 +25,7 @@ import {
 import { fetchPragueDtm } from '../src/providers/prague/dtm.js';
 import { streamCropPragueGml } from '../src/providers/prague/gml-crop.js';
 import { fetchPragueLod2, pragueLod2Snapshot } from '../src/providers/prague/lod2.js';
-import { PragueDatumError, pragueRequest, verifyPragueSrsName } from '../src/providers/prague/request.js';
+import { createXmlTagScanner, PragueDatumError, pragueRequest, verifyPragueSrsName } from '../src/providers/prague/request.js';
 import { parseZipCentralDirectory, streamSingleGmlZip } from '../src/providers/prague/zip.js';
 
 const PRAH_3_6_AOI: [number, number, number, number] = [-734_975, -1_052_725, -734_955, -1_052_705];
@@ -44,6 +44,7 @@ interface ZipInputEntry {
   diskStart?: number;
   overrideLocalName?: string;
   overrideUncompressed?: number;
+  overrideLocalUncompressed?: number;
 }
 
 function buildZip(entries: readonly ZipInputEntry[], opts?: { disk?: number; cdGap?: number }): Uint8Array<ArrayBuffer> {
@@ -59,6 +60,7 @@ function buildZip(entries: readonly ZipInputEntry[], opts?: { disk?: number; cdG
     const cdNameBuf = Buffer.from(entry.name);
     const localNameBuf = Buffer.from(entry.overrideLocalName ?? entry.name);
     const uncompressed = entry.overrideUncompressed ?? raw.length;
+    const localUncompressed = entry.overrideLocalUncompressed ?? uncompressed;
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
@@ -66,7 +68,7 @@ function buildZip(entries: readonly ZipInputEntry[], opts?: { disk?: number; cdG
     local.writeUInt16LE(method, 8);
     local.writeUInt32LE((flags & 0x8) ? 0 : checksum, 14);
     local.writeUInt32LE((flags & 0x8) ? 0 : compressed.length, 18);
-    local.writeUInt32LE((flags & 0x8) ? 0 : uncompressed, 22);
+    local.writeUInt32LE((flags & 0x8) ? 0 : localUncompressed, 22);
     local.writeUInt16LE(localNameBuf.length, 26);
 
     const desc = (flags & 0x8) ? Buffer.alloc(16) : Buffer.alloc(0);
@@ -186,7 +188,10 @@ async function* asChunks(bytes: Uint8Array, size: number): AsyncGenerator<Uint8A
 }
 
 describe('Prague IPR Praha official LoD2/LoD3 buildings and bare-earth TIN DTM provider', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it('registers degraded CC BY 4.0 catalog descriptors gated on prague-download-transport', () => {
     expect(PRAGUE_LOD2_CATALOG_URL).toContain('/en/data-and-services/');
@@ -251,7 +256,14 @@ describe('Prague IPR Praha official LoD2/LoD3 buildings and bare-earth TIN DTM p
       ['https://www.arcgis.com:443/sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data', 'data'],
       ['https://www.arcgis.com:8443/sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data', 'data'],
       ['https://user:pass@www.arcgis.com/sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data', 'data'],
+      ['https://@www.arcgis.com/sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data', 'data'],
       ['https://www.arcgis.com/sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data?token=x', 'data'],
+      ['https://www.arcgis.com/sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data?', 'data'],
+      ['https://www.arcgis.com/sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data#', 'data'],
+      [' https://www.arcgis.com/sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data', 'data'],
+      ['https://www.arcgis.com\\sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data', 'data'],
+      ['https://www.arcgis.com/SHARING/rest/content/items/e924eed62fd3444aa8b176301f478ecd/DATA', 'data'],
+      ['https://www.arcgis.com/sharing/rest/content/items/E924EED62FD3444AA8B176301F478ECD/data', 'data'],
       ['https://iprpraha.maps.arcgis.com/sharing/rest/content/items/e924eed62fd3444aa8b176301f478ecd/data', 'data'],
       ['https://www.arcgis.com/sharing/rest/content/items/7e6316e95cfe4f36ae06bbfb687bf34b/info/metadata/metadata.xml', 'metadata'],
       ['https://iprpraha.maps.arcgis.com/sharing/rest/content/items/not-32-hex/info/metadata/metadata.xml', 'metadata'],
@@ -279,6 +291,7 @@ describe('Prague IPR Praha official LoD2/LoD3 buildings and bare-earth TIN DTM p
       'urn:ogc:def:crs,crs:EPSG::5514,crs:EPSG::8357',
       'https://www.opengis.net/def/crs/EPSG/0/5514',
       'https://www.opengis.net/def/crs-compound?1=https://www.opengis.net/def/crs/EPSG/0/5514&2=https://www.opengis.net/def/crs/EPSG/0/8357',
+      'https://www.opengis.net/def/crs-compound?1=https://www.opengis.net/def/crs/EPSG/0/5514&amp;2=https://www.opengis.net/def/crs/EPSG/0/8357',
     ]) {
       expect(() => verifyPragueSrsName(ok, 'test', false)).not.toThrow();
     }
@@ -295,6 +308,32 @@ describe('Prague IPR Praha official LoD2/LoD3 buildings and bare-earth TIN DTM p
     ]) {
       expect(() => verifyPragueSrsName(bad, 'test', true)).toThrow(PragueDatumError);
     }
+
+    // Direct 1-char-at-a-time isolation of createXmlTagScanner with >128-byte padded srsName.
+    const scanner = createXmlTagScanner('t', false);
+    const paddedTag = `<gml:Point${' '.repeat(220)}srsName='EPSG:5621'/>`;
+    expect(() => {
+      for (const ch of paddedTag) scanner.feed(ch);
+      scanner.flush();
+    }).toThrow(PragueDatumError);
+
+    // Non-Bpv expectedVerticalCrs assertion rejects immediately for both LoD2 and DTM.
+    await expect(fetchPragueLod2({ bounds: PRAH_3_6_AOI, expectedVerticalCrs: 'EPSG:5705' })).rejects.toThrow(PragueDatumError);
+    await expect(fetchPragueDtm({ bounds: PRAH_3_6_AOI, expectedVerticalCrs: 'EPSG:5705' })).rejects.toThrow(PragueDatumError);
+
+    // Datum error at fetchPragueLod2 level omits the sheet and returns 0 pages with partial coverage.
+    const poisonedAtFetch = new TextEncoder().encode(
+      samplePragueCityGml(sampleBuilding('_202272', -734_970, -1_052_720, 284, `<gml:Point srsName='EPSG:3855'/>`)),
+    );
+    const datumFetchRes = await fetchPragueLod2({
+      bounds: PRAH_3_6_AOI,
+      fetch: async input => String(input) === PRAGUE_LOD2_METADATA_URL
+        ? new Response(metadataXml([{ name: 'BD3_Prah_3-6', url: BD3_SHEET_URL, size: poisonedAtFetch.length }]), { status: 200 })
+        : chunkedResponse(poisonedAtFetch, 31),
+    });
+    expect(datumFetchRes.pages).toHaveLength(0);
+    expect(datumFetchRes.coverage.status).toBe('partial');
+    expect(datumFetchRes.coverage.reasons[0]).toMatch(/Prague LoD2 sheet BD3_Prah_3-6 omitted: .*datum mismatch/);
 
     // >128-byte padded chunk-split srsName + multiline srsName="EPSG:4326\n" in LoD2 stream.
     const pad = ' '.repeat(220);
@@ -443,32 +482,142 @@ describe('Prague IPR Praha official LoD2/LoD3 buildings and bare-earth TIN DTM p
     expect(capped.pages.length).toBeGreaterThan(0);
     expect(capped.coverage.reasons.some(r => /truncated/.test(r))).toBe(true);
     expect(fetched).toEqual([PRAGUE_LOD2_METADATA_URL, BD3_SHEET_URL]);
+
+    // Core sheets run before alphabetically earlier halo sheets so an oversized halo sheet cannot starve core.
+    const nearNorth: [number, number, number, number] = [-734_900, -1_052_080, -734_880, -1_052_020];
+    const coreBuilding = new TextEncoder().encode(samplePragueCityGml(
+      sampleBuilding('_core', -734_895, -1_052_060, 284), 'srsName="EPSG:5514"', 'UTF-8',
+    ));
+    const order: string[] = [];
+    const prioritized = await fetchPragueLod2({
+      bounds: nearNorth,
+      fetch: async input => {
+        const url = String(input);
+        order.push(url);
+        if (url === PRAGUE_LOD2_METADATA_URL) {
+          return new Response(metadataXml([
+            // Prah_3-5 sorts alphabetically BEFORE Prah_3-6, and declares > 192 MiB!
+            { name: 'BD3_Prah_3-5', url: BD3_NEIGHBOR_URL, size: 220 * 1024 * 1024 },
+            { name: 'BD3_Prah_3-6', url: BD3_SHEET_URL, size: coreBuilding.length },
+          ]), { status: 200 });
+        }
+        return new Response(coreBuilding, { status: 200 });
+      },
+    });
+    expect(order).toEqual([PRAGUE_LOD2_METADATA_URL, BD3_SHEET_URL]);
+    expect(prioritized.usage.buildings).toBe(1);
+    expect(prioritized.coverage.reasons[0]).toMatch(/BD3_Prah_3-5 omitted: declared size exceeds transfer budget/);
+
+    // Declared-size skip before download for both LoD2 and DTM.
+    const dtmFetched: string[] = [];
+    const oversizedDtm = await fetchPragueDtm({
+      bounds: PRAH_3_6_AOI,
+      fetch: async input => {
+        dtmFetched.push(String(input));
+        return new Response(metadataXml([
+          { name: 'TER_Prah_3-6_gml', url: TER_SHEET_URL, size: 30 * 1024 * 1024 },
+        ]), { status: 200 });
+      },
+    });
+    expect(dtmFetched).toEqual([PRAGUE_DTM_METADATA_URL]);
+    expect(oversizedDtm.bytes).toBeNull();
+    expect(oversizedDtm.coverage.reasons[0]).toMatch(/declared size exceeds transfer budget/);
   });
 
-  it('retains collected pages on deadline timeout while rejecting on caller AbortSignal and enforcing budgets/bounds', async () => {
+  it('handles header-phase timeout, mid-sheet timeout retention, deadline scaling, caller aborts, and budgets deterministically', async () => {
+    vi.useFakeTimers();
     const nearEdge: [number, number, number, number] = [-734_980, -1_052_720, -734_960, -1_052_700];
     const gml1 = new TextEncoder().encode(samplePragueCityGml(sampleBuilding('_first', -734_975, -1_052_715, 284), 'srsName="EPSG:5514"', 'UTF-8'));
     const meta = new TextEncoder().encode(metadataXml([
       { name: 'BD3_Prah_3-6', url: BD3_SHEET_URL, size: gml1.length },
       { name: 'BD3_Prah_4-6', url: BD3_NEIGHBOR_URL, size: 1000 },
     ]));
-    const timedOut = await fetchPragueLod2({
+
+    // 1. Header-phase stall on sheet 2 (fetch never resolves) retains sheet 1 pages deterministically.
+    const headerTimeoutPromise = fetchPragueLod2({
       bounds: nearEdge,
-      timeoutMs: 60,
+      timeoutMs: 100,
       fetch: async input => {
         const url = String(input);
         if (url === PRAGUE_LOD2_METADATA_URL) return new Response(meta, { status: 200 });
         if (url === BD3_SHEET_URL) return new Response(gml1, { status: 200 });
-        // Stall sheet 2 until deadline expires inside reader.read() race.
-        return new Response(new ReadableStream({ pull() { return new Promise(() => {}); } }), { status: 200 });
+        return new Promise<Response>(() => {});
       },
     });
-    expect(timedOut.usage.buildings).toBe(1);
-    expect(timedOut.pages).toHaveLength(1);
-    expect(timedOut.coverage.status).toBe('partial');
-    expect(timedOut.coverage.reasons.some(r => /timed out/.test(r))).toBe(true);
+    await vi.advanceTimersByTimeAsync(150);
+    const headerTimedOut = await headerTimeoutPromise;
+    expect(headerTimedOut.usage.buildings).toBe(1);
+    expect(headerTimedOut.pages).toHaveLength(1);
+    expect(headerTimedOut.coverage.status).toBe('partial');
+    expect(headerTimedOut.coverage.reasons[0]).toMatch(/timed out while reading sheet BD3_Prah_4-6; sheet omitted; earlier pages retained/);
 
-    // Caller AbortSignal rejects immediately instead of returning partial.
+    // 2. Mid-sheet timeout retains buildings already parsed from the stalling sheet.
+    const midPrefix = new TextEncoder().encode(samplePragueCityGml(
+      sampleBuilding('_mid_kept', -734_975, -1_052_715, 284), 'srsName="EPSG:5514"', 'UTF-8', '-735000 -1054000 264 -732500 -1052000 320', '',
+    ));
+    let sentPrefix = false;
+    const midTimeoutPromise = fetchPragueLod2({
+      bounds: PRAH_3_6_AOI,
+      timeoutMs: 100,
+      fetch: async input => {
+        if (String(input) === PRAGUE_LOD2_METADATA_URL) {
+          return new Response(metadataXml([{ name: 'BD3_Prah_3-6', url: BD3_SHEET_URL, size: midPrefix.length + 500 }]), { status: 200 });
+        }
+        return new Response(new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (!sentPrefix) {
+              sentPrefix = true;
+              controller.enqueue(midPrefix);
+              return;
+            }
+            return new Promise(() => {});
+          },
+        }), { status: 200 });
+      },
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    const midTimedOut = await midTimeoutPromise;
+    expect(midTimedOut.usage.buildings).toBe(1);
+    expect(midTimedOut.pages).toHaveLength(1);
+    expect(midTimedOut.coverage.reasons[0]).toMatch(/timed out mid-sheet BD3_Prah_3-6; partial sample retained/);
+
+    // 3. Byte-scaled deadline allows >30 s for a 100 MiB declared sheet before timing out around ~80 s.
+    let resolveLateSheet!: (res: Response) => void;
+    const scaledPromise = fetchPragueLod2({
+      bounds: PRAH_3_6_AOI,
+      fetch: async input => {
+        if (String(input) === PRAGUE_LOD2_METADATA_URL) {
+          return new Response(metadataXml([{ name: 'BD3_Prah_3-6', url: BD3_SHEET_URL, size: 100 * 1024 * 1024 }]), { status: 200 });
+        }
+        return new Promise<Response>(resolve => { resolveLateSheet = resolve; });
+      },
+    });
+    await vi.advanceTimersByTimeAsync(40_000);
+    resolveLateSheet(new Response(gml1, { status: 200 }));
+    const scaledResult = await scaledPromise;
+    expect(scaledResult.usage.buildings).toBe(1);
+    expect(scaledResult.coverage.status).toBe('complete');
+
+    // 4. Mid-flight caller abort rejects immediately with caller's abort reason.
+    const midAbort = new AbortController();
+    const midAbortPromise = fetchPragueLod2({
+      bounds: PRAH_3_6_AOI,
+      signal: midAbort.signal,
+      fetch: async input => {
+        if (String(input) === PRAGUE_LOD2_METADATA_URL) {
+          return new Response(metadataXml([{ name: 'BD3_Prah_3-6', url: BD3_SHEET_URL, size: 1000 }]), { status: 200 });
+        }
+        return new Promise<Response>(() => {});
+      },
+    });
+    const handledAbort = midAbortPromise.catch(error => error);
+    await vi.advanceTimersByTimeAsync(10);
+    midAbort.abort(new Error('mid-flight-cancel'));
+    expect(await handledAbort).toEqual(new Error('mid-flight-cancel'));
+
+    vi.useRealTimers();
+
+    // 5. Pre-aborted caller AbortSignal rejects immediately before arming timers.
     const abort = new AbortController();
     abort.abort(new Error('caller-cancelled'));
     await expect(fetchPragueLod2({ bounds: PRAH_3_6_AOI, signal: abort.signal })).rejects.toThrow('caller-cancelled');
@@ -586,14 +735,16 @@ describe('Prague IPR Praha official LoD2/LoD3 buildings and bare-earth TIN DTM p
       method: 8,
       corruptCrc: true,
     }]);
-    // Case B: Stored sheet 2 > 64 KiB puts valid triangles in chunk 1 (rasterized immediately) and a >128-byte padded foreign srsName in chunk 2!
-    const chunkSpacer = `<!-- ${'x'.repeat(70_000)} -->`;
-    const lateDatumGml = sampleTinGml(
-      sheet2Tris,
-      'srsName="EPSG:5514"',
-      `${chunkSpacer}<gml:Point${' '.repeat(220)}srsName='EPSG:5621'/>`,
-    );
-    expect(lateDatumGml.length).toBeGreaterThan(65_536);
+    // Case B: Stored sheet 2 sized so the >128-byte padded foreign srsName tag literally straddles byte offset 65,536 (64 KiB chunk boundary)!
+    const poisonedTag = `<gml:Point${' '.repeat(220)}srsName='EPSG:5621'/>`;
+    const baseWithoutSuffix = sampleTinGml(sheet2Tris, 'srsName="EPSG:5514"', 'MARKER');
+    const markerIdx = baseWithoutSuffix.indexOf('MARKER');
+    const padLen = Math.max(10, 65_536 - markerIdx - 9 - 100);
+    const chunkSpacer = `<!-- ${'x'.repeat(padLen)} -->`;
+    const lateDatumGml = sampleTinGml(sheet2Tris, 'srsName="EPSG:5514"', `${chunkSpacer}${poisonedTag}`);
+    const tagOffset = lateDatumGml.indexOf(poisonedTag);
+    expect(tagOffset).toBeLessThan(65_536);
+    expect(tagOffset + poisonedTag.length).toBeGreaterThan(65_536);
     const storedLateDatum = buildZip([{
       name: 'TER_Prah_4-6_gml.gml',
       content: new TextEncoder().encode(lateDatumGml),
@@ -683,8 +834,11 @@ describe('Prague IPR Praha official LoD2/LoD3 buildings and bare-earth TIN DTM p
     ]))).rejects.toThrow(/exactly one GML/);
     // Filename not pinned to sheet
     await expect(drain(buildZip([{ name: 'other.gml', content: payload }]))).rejects.toThrow(/does not match expected sheet/);
-    // Local header disagrees with CD
+    // Stored (method 0) CRC-32 refusal via shared crc32Bytes.
+    await expect(drain(buildZip([{ name: 'TER_Prah_3-6_gml.gml', content: payload, method: 0, corruptCrc: true }]))).rejects.toThrow(/integrity check/);
+    // Local header disagrees with CD (filename mismatch and size mismatch).
     await expect(drain(buildZip([{ name: 'TER_Prah_3-6_gml.gml', content: payload, overrideLocalName: 'TER_Prah_9-9_gml.gml' }]))).rejects.toThrow(/disagrees with central directory/);
+    await expect(drain(buildZip([{ name: 'TER_Prah_3-6_gml.gml', content: payload, overrideLocalUncompressed: payload.length + 1 }]))).rejects.toThrow(/local header sizes or CRC disagree/);
     // Expanded-size cap exceeded
     await expect(drain(buildZip([{ name: 'TER_Prah_3-6_gml.gml', content: new Uint8Array(2000) }]), 1024)).rejects.toThrow(/expanded byte budget/);
     // Unsupported compression method

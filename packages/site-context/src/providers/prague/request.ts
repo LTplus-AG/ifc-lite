@@ -4,12 +4,7 @@
 
 import type { ContextBounds } from '../../catalog/types.js';
 import type { ContextSnapshotLayer } from '../../snapshot-types.js';
-import {
-  assertPinnedPragueUrl,
-  PRAGUE_CRS,
-  PRAGUE_NATIVE_BOUNDS,
-  PRAGUE_VERTICAL_CRS,
-} from './catalog.js';
+import { assertPinnedPragueUrl, PRAGUE_CRS, PRAGUE_NATIVE_BOUNDS, PRAGUE_VERTICAL_CRS } from './catalog.js';
 
 export interface PragueAreaOptions {
   /** [west, south, east, north], EPSG:5514 metres, up to 1 km per side. */
@@ -18,7 +13,7 @@ export interface PragueAreaOptions {
   expectedVerticalCrs?: string;
   /** Optional override for catalog metadata URL (must match pinned IPR ArcGIS metadata endpoint). */
   metadataUrl?: string;
-  /** Optional deadline override in milliseconds (scaled automatically for large LoD2 sheets). */
+  /** Optional deadline override in milliseconds (clamped to <= 180 s; disables byte-based auto-scaling). */
   timeoutMs?: number;
   signal?: AbortSignal;
   fetch?: typeof globalThis.fetch;
@@ -27,11 +22,13 @@ export interface PragueAreaOptions {
 export const MAX_SIDE = 1000;
 export const PRAGUE_MAX_OUTPUT = 32 * 1024 * 1024;
 export const PRAGUE_MAX_OBJECTS = 3000;
+export const PRAGUE_MIN_ELEVATION = 50;
+export const PRAGUE_MAX_ELEVATION = 700;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_SCALED_TIMEOUT_MS = 180_000;
 const MAX_OPEN_TAG_CHARS = 16_384;
 
-/** Fatal datum or CRS mismatch — never downgraded to an omitted-building warning. */
+/** Fatal datum or CRS mismatch — aborts the sheet/archive rather than silently omitting buildings. */
 export class PragueDatumError extends Error {
   constructor(message: string) {
     super(message);
@@ -51,7 +48,7 @@ const ANCHORED_COMPOUND_FORMS = [
   /^EPSG:5514\+(?:EPSG:)?8357$/i,
   new RegExp(`^urn:ogc:def:crs:EPSG:${URN_VER}:5514\\+8357$`, 'i'),
   new RegExp(`^urn:ogc:def:crs,crs:EPSG:${URN_VER}:5514,crs:EPSG:${URN_VER}:8357$`, 'i'),
-  new RegExp(`^https?:\\/\\/www\\.opengis\\.net\\/def\\/crs-compound\\?1=https?:\\/\\/www\\.opengis\\.net\\/def\\/crs\\/EPSG\\/${URL_VER}\\/5514&2=https?:\\/\\/www\\.opengis\\.net\\/def\\/crs\\/EPSG\\/${URL_VER}\\/8357$`, 'i'),
+  new RegExp(`^https?:\\/\\/www\\.opengis\\.net\\/def\\/crs-compound\\?1=https?:\\/\\/www\\.opengis\\.net\\/def\\/crs\\/EPSG\\/${URL_VER}\\/5514(?:&amp;|&)2=https?:\\/\\/www\\.opengis\\.net\\/def\\/crs\\/EPSG\\/${URL_VER}\\/8357$`, 'i'),
 ];
 
 /**
@@ -218,6 +215,7 @@ export function pragueRequest(
     || e - w > MAX_SIDE || n - s > MAX_SIDE || e <= minX || n <= minY || w >= maxX || s >= maxY) {
     throw new RangeError('Prague requires an EPSG:5514 extent intersecting the city envelope, up to 1 km per side');
   }
+  options.signal?.throwIfAborted();
   const baseTimeoutMs = options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
     ? Math.min(MAX_SCALED_TIMEOUT_MS, options.timeoutMs)
     : DEFAULT_TIMEOUT_MS;
@@ -239,7 +237,6 @@ export function pragueRequest(
   const signal = options.signal
     ? AbortSignal.any([options.signal, deadlineController.signal])
     : deadlineController.signal;
-  signal.throwIfAborted();
   const fetchResource = options.fetch ?? globalThis.fetch;
   const state = { requests: 0, bytes: 0 };
 
@@ -255,10 +252,7 @@ export function pragueRequest(
   };
 
   const dispose = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
+    if (timer !== null) { clearTimeout(timer); timer = null; }
   };
 
   const checkTime = () => {
@@ -268,22 +262,22 @@ export function pragueRequest(
     }
   };
 
-  const raceRead = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+  const raceDeadline = async <T>(pending: Promise<T>): Promise<T> => {
     checkTime();
     const remainingMs = Math.max(0, deadline - performance.now());
-    let readTimer: ReturnType<typeof setTimeout> | null = null;
+    let opTimer: ReturnType<typeof setTimeout> | null = null;
     let onAbort: (() => void) | null = null;
     try {
       return await Promise.race([
-        reader.read(),
+        pending,
         new Promise<never>((_, reject) => {
           onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
           signal.addEventListener('abort', onAbort, { once: true });
-          readTimer = setTimeout(() => reject(new DOMException('The Prague request took too long.', 'TimeoutError')), remainingMs);
+          opTimer = setTimeout(() => reject(new DOMException('The Prague request took too long.', 'TimeoutError')), remainingMs);
         }),
       ]);
     } finally {
-      if (readTimer !== null) clearTimeout(readTimer);
+      if (opTimer !== null) clearTimeout(opTimer);
       if (onAbort) signal.removeEventListener('abort', onAbort);
     }
   };
@@ -293,13 +287,20 @@ export function pragueRequest(
     checkTime();
     if (state.requests >= maxRequests) throw new RangeError('Prague request budget exhausted');
     state.requests += 1;
-    const response = await fetchResource(url, {
+    const rawPromise = fetchResource(url, {
       cache,
       credentials: 'omit',
       redirect: 'error',
       referrerPolicy: 'no-referrer',
       signal,
     });
+    let response: Response;
+    try {
+      response = await raceDeadline(rawPromise);
+    } catch (error) {
+      void rawPromise.then(late => late.body?.cancel()).catch(() => { /* swallow-ok: late fetch cleanup after abort/timeout */ });
+      throw error;
+    }
     if (!response.ok) {
       await response.body?.cancel().catch(() => { /* swallow-ok: draining error response body */ });
       throw new Error(`HTTP ${response.status}`);
@@ -333,7 +334,7 @@ export function pragueRequest(
         let itemBytes = 0;
         try {
           for (;;) {
-            const { done, value } = await raceRead(reader);
+            const { done, value } = await raceDeadline(reader.read());
             if (done) break;
             itemBytes += value.byteLength;
             if (itemBytes > limit || state.bytes + value.byteLength > maxBytes) {
@@ -378,11 +379,7 @@ export function pragueRequest(
   return { bounds, signal, callerSignal: options.signal, client, checkTime, scaleDeadlineForBytes, dispose };
 }
 
-export function coverage(
-  bounds: ContextBounds,
-  reasons: string[],
-  extent: ContextBounds | null,
-): ContextSnapshotLayer['coverage'] {
+export function coverage(bounds: ContextBounds, reasons: string[], extent: ContextBounds | null): ContextSnapshotLayer['coverage'] {
   return { status: reasons.length ? 'partial' : 'complete', requestedExtent: bounds, receivedExtent: extent, reasons };
 }
 

@@ -123,9 +123,15 @@ export async function fetchPragueLod2(options: PragueAreaOptions): Promise<Pragu
       };
     }
 
-    const matching = haloSheets
+    // Process core sheets before halo-only neighbors so a large halo sheet cannot starve the core AOI.
+    const coreMatched = coreSheets
       .map(sheet => catalog.get(sheet))
       .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
+    const haloOnlyMatched = haloSheets
+      .filter(sheet => !coreSheetSet.has(sheet))
+      .map(sheet => catalog.get(sheet))
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
+    const matching = [...coreMatched, ...haloOnlyMatched];
     const candidates = matching.slice(0, MAX_SHEETS);
 
     if (!matching.length) {
@@ -143,15 +149,13 @@ export async function fetchPragueLod2(options: PragueAreaOptions): Promise<Pragu
     const plannedBytes = candidates.reduce((sum, entry) => sum + (entry.declaredBytes ?? 0), 0);
     scaleDeadlineForBytes(plannedBytes);
 
-    let outputCapReached = false;
     for (const sheet of candidates) {
-      if (outputCapReached) break;
       try {
         checkTime();
       } catch (error) {
         callerSignal?.throwIfAborted();
         if (isDeadlineTimeout(error, callerSignal)) {
-          reasons.push(`Prague LoD2 timed out before fetching sheet ${sheet.name}; partial sample retained.`);
+          reasons.push(`Prague LoD2 timed out before fetching sheet ${sheet.name}; ${pages.length ? 'earlier pages retained' : 'sheet omitted'}.`);
           break;
         }
         throw error;
@@ -169,6 +173,7 @@ export async function fetchPragueLod2(options: PragueAreaOptions): Promise<Pragu
         const cropped = await streamCropPragueGml(stream, bounds, checkTime, {
           remainingOutputChars: Math.max(0, PRAGUE_MAX_OUTPUT - outputBytes),
           remainingObjects: Math.max(0, PRAGUE_MAX_OBJECTS - ids.size),
+          callerSignal,
         });
         if (cropped.skippedByEnvelope) {
           if (coreSheetSet.has(sheet.sheet)) {
@@ -178,15 +183,15 @@ export async function fetchPragueLod2(options: PragueAreaOptions): Promise<Pragu
         }
         appendOmissionReasons(reasons, sheet.name, cropped.omissions);
         let sheetTruncated = cropped.budgetTruncated;
-        if (!cropped.reachedEnd && !sheetTruncated) {
+        if (!cropped.reachedEnd && !sheetTruncated && !cropped.timedOut) {
           reasons.push(`Prague LoD2 sheet ${sheet.name} ended before CityModel close tag; partial sample retained.`);
         }
+        let addedFromSheet = 0;
         if (cropped.members.length) {
           const prefix = encode.encode(cropped.header);
           const suffix = encode.encode(cropped.closeTag);
           let parts: Uint8Array[] = [prefix];
           let length = prefix.length + suffix.length;
-          let addedFromSheet = 0;
           const flush = () => {
             if (parts.length === 1) return;
             const page = new Uint8Array(length);
@@ -217,15 +222,20 @@ export async function fetchPragueLod2(options: PragueAreaOptions): Promise<Pragu
           flush();
           if (addedFromSheet > 0) usedSheets.push(sheet.name);
         }
+        if (cropped.timedOut) {
+          reasons.push(addedFromSheet > 0
+            ? `Prague LoD2 timed out mid-sheet ${sheet.name}; partial sample retained.`
+            : `Prague LoD2 timed out while reading sheet ${sheet.name}; sheet omitted${pages.length ? '; earlier pages retained' : ''}.`);
+          break;
+        }
         if (sheetTruncated) {
-          outputCapReached = true;
           reasons.push(`Prague LoD2 sheet ${sheet.name} truncated at output or object budget; partial sample retained.`);
           break;
         }
       } catch (error) {
         callerSignal?.throwIfAborted();
         if (isDeadlineTimeout(error, callerSignal)) {
-          reasons.push(`Prague LoD2 timed out while reading sheet ${sheet.name}; partial sample retained.`);
+          reasons.push(`Prague LoD2 timed out while reading sheet ${sheet.name}; sheet omitted${pages.length ? '; earlier pages retained' : ''}.`);
           break;
         }
         reasons.push(`Prague LoD2 sheet ${sheet.name} omitted: ${pragueError(error)}`);

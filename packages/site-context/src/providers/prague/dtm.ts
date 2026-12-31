@@ -18,6 +18,8 @@ import {
 import {
   coverage,
   createXmlTagScanner,
+  PRAGUE_MAX_ELEVATION,
+  PRAGUE_MIN_ELEVATION,
   pragueError,
   pragueRequest,
   type PragueAreaOptions,
@@ -31,8 +33,6 @@ const MAX_SHEET_BYTES = 24 * 1024 * 1024;
 const MAX_TRANSFER = 64 * 1024 * 1024;
 const MAX_EXPANDED_TIN = 32 * 1024 * 1024;
 const MAX_GRID_SIDE = 201;
-const MIN_ELEVATION = 50;
-const MAX_ELEVATION = 700;
 const BARY_EPS = 1e-9;
 
 function gridBounds(bounds: ContextBounds): ContextBounds {
@@ -127,8 +127,9 @@ async function streamTinArchive(
         && Math.abs(values[1] - values[10]) <= 1e-6
         && Math.abs(values[2] - values[11]) <= 1e-6) {
         const z0 = values[2], z1 = values[5], z2 = values[8];
-        if (z0 < MIN_ELEVATION || z0 > MAX_ELEVATION || z1 < MIN_ELEVATION || z1 > MAX_ELEVATION
-          || z2 < MIN_ELEVATION || z2 > MAX_ELEVATION) {
+        if (z0 < PRAGUE_MIN_ELEVATION || z0 > PRAGUE_MAX_ELEVATION
+          || z1 < PRAGUE_MIN_ELEVATION || z1 > PRAGUE_MAX_ELEVATION
+          || z2 < PRAGUE_MIN_ELEVATION || z2 > PRAGUE_MAX_ELEVATION) {
           throw new Error('Prague DTM triangle elevation falls outside Bpv bounds');
         }
         rasterizeTriangle(values, extent, xs, ys, zs, valid);

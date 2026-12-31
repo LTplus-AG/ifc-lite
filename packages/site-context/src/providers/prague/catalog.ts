@@ -27,12 +27,12 @@ export const PRAGUE_WGS84_BOUNDS: ContextBounds = [14.2015, 49.9188, 14.7696, 50
 export const SM5_SHEET_WIDTH = 2500;
 export const SM5_SHEET_HEIGHT = 2000;
 
-const METADATA_PATH_RE = /^\/sharing\/rest\/content\/items\/[a-f0-9]{32}\/info\/metadata\/metadata\.xml$/i;
-const DATA_PATH_RE = /^\/sharing\/rest\/content\/items\/[a-f0-9]{32}\/data$/i;
+const METADATA_PATH_RE = /^\/sharing\/rest\/content\/items\/[a-f0-9]{32}\/info\/metadata\/metadata\.xml$/;
+const DATA_PATH_RE = /^\/sharing\/rest\/content\/items\/[a-f0-9]{32}\/data$/;
 
 /**
- * Validate that a Prague request URL uses HTTPS, no explicit port, no userinfo, no query/hash,
- * and matches the exact pinned host and path template for either metadata XML or item data.
+ * Validate that a Prague request URL is in canonical HTTPS form (no whitespace, explicit port,
+ * userinfo, backslashes, or query/hash) and matches the exact pinned host and path template.
  */
 export function assertPinnedPragueUrl(url: string, kind: 'metadata' | 'data'): void {
   let parsed: URL;
@@ -41,10 +41,10 @@ export function assertPinnedPragueUrl(url: string, kind: 'metadata' | 'data'): v
   } catch {
     throw new Error(`Invalid Prague request URL: ${url}`);
   }
-  if (parsed.protocol !== 'https:' || parsed.port !== '' || /^https:\/\/[^/]+:\d+\//i.test(url)
+  if (parsed.origin + parsed.pathname !== url || parsed.protocol !== 'https:' || parsed.port !== ''
     || parsed.username !== '' || parsed.password !== ''
     || parsed.search !== '' || parsed.hash !== '') {
-    throw new Error(`Prague ${kind} URL must be a plain HTTPS URL without port, userinfo, or query`);
+    throw new Error(`Prague ${kind} URL must be a canonical HTTPS URL without port, userinfo, or query`);
   }
   if (kind === 'metadata') {
     if (parsed.hostname !== PRAGUE_CATALOG_HOST || !METADATA_PATH_RE.test(parsed.pathname)) {

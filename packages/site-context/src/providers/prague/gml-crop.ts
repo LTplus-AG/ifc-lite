@@ -7,8 +7,11 @@ import { PRAGUE_CRS, PRAGUE_NATIVE_BOUNDS } from './catalog.js';
 import {
   createXmlTagScanner,
   intersectsBounds,
+  isDeadlineTimeout,
+  PRAGUE_MAX_ELEVATION,
   PRAGUE_MAX_OBJECTS,
   PRAGUE_MAX_OUTPUT,
+  PRAGUE_MIN_ELEVATION,
   PragueDatumError,
   SRS_NAME_ATTR,
   verifyPragueSrsName,
@@ -17,8 +20,6 @@ import {
 const MAX_HEADER = 16_384;
 const MAX_MEMBER = 2 * 1024 * 1024;
 const MAX_RAW_MEMBER = 8 * 1024 * 1024;
-const MIN_ELEVATION = 50;
-const MAX_ELEVATION = 700;
 
 export interface CroppedPragueMember { id: string; xml: string }
 
@@ -116,7 +117,7 @@ function selectMember(rawXml: string, bounds: ContextBounds): MemberOutcome {
       }
       for (let i = 0; i < values.length; i += 3) {
         const [x, y, z] = [values[i], values[i + 1], values[i + 2]];
-        if (x < minX || x > maxX || y < minY || y > maxY || z < MIN_ELEVATION || z > MAX_ELEVATION) {
+        if (x < minX || x > maxX || y < minY || y > maxY || z < PRAGUE_MIN_ELEVATION || z > PRAGUE_MAX_ELEVATION) {
           return { kind: 'invalidGeometry' };
         }
         if (x < extent[0]) extent[0] = x;
@@ -141,11 +142,13 @@ export interface CropPragueResult {
   reachedEnd: boolean;
   skippedByEnvelope: boolean;
   budgetTruncated: boolean;
+  timedOut: boolean;
 }
 
 export interface CropPragueBudgets {
   remainingOutputChars?: number;
   remainingObjects?: number;
+  callerSignal?: AbortSignal;
 }
 
 function detectDecoder(firstChunk: Uint8Array): TextDecoder {
@@ -201,6 +204,7 @@ export async function streamCropPragueGml(
   let reachedEnd = false;
   let skippedByEnvelope = false;
   let budgetTruncated = false;
+  let timedOut = false;
 
   const processCarry = (final: boolean): boolean => {
     checkTime();
@@ -283,12 +287,28 @@ export async function streamCropPragueGml(
     return processCarry(false);
   };
 
-  for await (const chunk of chunks) {
-    checkTime();
-    if (!decoder) {
-      probeParts.push(chunk);
-      probeLen += chunk.byteLength;
-      if (probeLen < 256) continue;
+  try {
+    for await (const chunk of chunks) {
+      checkTime();
+      if (!decoder) {
+        probeParts.push(chunk);
+        probeLen += chunk.byteLength;
+        if (probeLen < 256) continue;
+        const merged = new Uint8Array(probeLen);
+        let off = 0;
+        for (const part of probeParts) {
+          merged.set(part, off);
+          off += part.byteLength;
+        }
+        probeParts = [];
+        decoder = detectDecoder(merged);
+        if (feedBytes(decoder, merged)) break;
+        continue;
+      }
+      if (feedBytes(decoder, chunk)) break;
+    }
+
+    if (!skippedByEnvelope && !budgetTruncated && !decoder && probeLen > 0) {
       const merged = new Uint8Array(probeLen);
       let off = 0;
       for (const part of probeParts) {
@@ -297,33 +317,26 @@ export async function streamCropPragueGml(
       }
       probeParts = [];
       decoder = detectDecoder(merged);
-      if (feedBytes(decoder, merged)) break;
-      continue;
+      feedBytes(decoder, merged);
     }
-    if (feedBytes(decoder, chunk)) break;
-  }
 
-  if (!skippedByEnvelope && !budgetTruncated && !decoder && probeLen > 0) {
-    const merged = new Uint8Array(probeLen);
-    let off = 0;
-    for (const part of probeParts) {
-      merged.set(part, off);
-      off += part.byteLength;
+    if (!skippedByEnvelope && !budgetTruncated && decoder) {
+      const tail = decoder.decode();
+      if (tail) {
+        tagScanner.feed(tail);
+        carry += tail;
+      }
+      tagScanner.flush();
+      processCarry(true);
     }
-    probeParts = [];
-    decoder = detectDecoder(merged);
-    feedBytes(decoder, merged);
-  }
-
-  if (!skippedByEnvelope && !budgetTruncated && decoder) {
-    const tail = decoder.decode();
-    if (tail) {
-      tagScanner.feed(tail);
-      carry += tail;
+  } catch (error) {
+    budgets.callerSignal?.throwIfAborted();
+    if (isDeadlineTimeout(error, budgets.callerSignal) && headerParsed) {
+      timedOut = true;
+    } else {
+      throw error;
     }
-    tagScanner.flush();
-    processCarry(true);
   }
   if (!headerParsed) throw new Error('Prague LoD2 CityGML 2.0 stream was empty');
-  return { header, closeTag: closeModel, members, omissions, reachedEnd, skippedByEnvelope, budgetTruncated };
+  return { header, closeTag: closeModel, members, omissions, reachedEnd, skippedByEnvelope, budgetTruncated, timedOut };
 }

@@ -11,10 +11,13 @@
 mod topology;
 #[path = "ring_regions.rs"]
 mod regions;
+#[path = "ring_simplify.rs"]
+mod simplification;
+use simplification::simplify_with_guard;
 #[path = "ring_corner.rs"]
 mod corner;
 pub(super) use corner::{crossing_seam_ends, sort_indices};
-use corner::is_crossing_beside_corner;
+use corner::{is_crossing_beside_corner, record_removed_crossings};
 #[cfg(test)]
 pub(super) use regions::clean_shapes;
 
@@ -54,6 +57,41 @@ pub(super) struct Welded {
     pub(super) before: bool,
 }
 
+/// Sine of the largest turn the guarded collinear simplifier may remove.
+const COLLINEAR_SIN: f64 = 1.0e-4;
+
+/// Send the crossing of an isolated near pair to the topology guard in
+/// either winding (#4692). Even welding it onto the true corner directly
+/// could bypass a veto at that corner and expose a narrow tip to collapse.
+fn defer_corner_weld(
+    ring: &[nalgebra::Point2<f64>],
+    i: usize,
+    [left, right]: [usize; 2],
+    eps2: f64,
+    clustered: bool,
+) -> Option<usize> {
+    let n = ring.len();
+    let (a, b) = (ring[(i + n - 1) % n], ring[i]);
+    if clustered || within_conform_tol(a, b) {
+        return None;
+    }
+    let incoming = a - ring[(i + n - 2) % n];
+    let step = b - a;
+    let outgoing = ring[(i + 1) % n] - b;
+    if incoming.norm_squared() < eps2 || outgoing.norm_squared() < eps2 {
+        return None;
+    }
+    let before = incoming.perp(&step).abs() / (incoming.norm() * step.norm());
+    let after = step.perp(&outgoing).abs() / (step.norm() * outgoing.norm());
+    if before < COLLINEAR_SIN && after >= COLLINEAR_SIN && incoming.dot(&step) > 0.0 {
+        Some(left)
+    } else if after < COLLINEAR_SIN && before >= COLLINEAR_SIN && step.dot(&outgoing) > 0.0 {
+        Some(right)
+    } else {
+        None
+    }
+}
+
 /// How close two consecutive vertices of `ring` must be to merge. `None` for a
 /// ring without a finite, positive extent.
 fn weld_reach(ring: &[nalgebra::Point2<f64>]) -> Option<f64> {
@@ -81,8 +119,9 @@ fn weld_reach(ring: &[nalgebra::Point2<f64>]) -> Option<f64> {
 /// not remove them, so earcut frames the notch out to a far vertex → a degenerate
 /// needle (aspect ≫ 10⁵) that renders as a flap across the opening.
 ///
-/// This collapses any vertex within `eps` of its kept predecessor onto that
-/// predecessor. `eps` is a POWER OF TWO scaled to the ring's bounding-box extent
+/// Except at a collinear crossing (see [`defer_corner_weld`]), a vertex within
+/// `eps` of its kept predecessor collapses onto it. The weld radius `eps` is
+/// a POWER OF TWO scaled to the ring's bounding-box extent
 /// (`floor_pow2(extent) · 2⁻¹³` ≈ extent/8192) and CAPPED at an absolute
 /// 2⁻¹² m (244 µm) — bit-deterministic. On the #1007 fixture the rim
 /// duplicates span 6–72 µm on ~2 m faces (~3·10⁻⁶ … 4·10⁻⁵ of the extent)
@@ -97,21 +136,23 @@ fn weld_reach(ring: &[nalgebra::Point2<f64>]) -> Option<f64> {
 /// non-exact consolidation post-pass; it does NOT touch the exact kernel's
 /// interner/predicates (no float weld in the determinism path).
 ///
-/// The vertex met first is kept, unless it is only a point of the edge that runs
-/// into the other one, and that other one is a real corner (`ring_corner.rs`, #15450).
+/// Of a pair that is not left to the guard, the vertex met first is kept, unless it
+/// is only a point of the edge that runs into the other one, and that other one is a
+/// real corner (`ring_corner.rs`, #15450).
 ///
 /// Also returns each vertex merged away from more than `CONFORM_TOL` off its
-/// kept neighbour, in the order `conform::restore` reads it back.
+/// kept neighbour, in the order `conform::restore` reads it back, and the
+/// indices of crossings left for the topology guard in the welded ring.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn weld_near_coincident_2d_tracked(
     ring: &[nalgebra::Point2<f64>],
-) -> (Vec<nalgebra::Point2<f64>>, Vec<Welded>) {
+) -> (Vec<nalgebra::Point2<f64>>, Vec<Welded>, Vec<usize>) {
     let n = ring.len();
     if n < 4 {
-        return (ring.to_vec(), Vec::new());
+        return (ring.to_vec(), Vec::new(), Vec::new());
     }
     let Some(eps) = weld_reach(ring) else {
-        return (ring.to_vec(), Vec::new());
+        return (ring.to_vec(), Vec::new(), Vec::new());
     };
     let eps2 = eps * eps;
     // Every merge is recorded, near or far, and `welded[tail..]` is what was
@@ -119,35 +160,37 @@ pub(super) fn weld_near_coincident_2d_tracked(
     // that onto `first`. The near ones go once every `kept` is final.
     let (mut welded, mut tail): (Vec<Welded>, usize) = (Vec::new(), 0);
     let mut kept: Vec<nalgebra::Point2<f64>> = Vec::with_capacity(n);
-    let mut points = ring.iter();
-    while let Some(&p) = points.next() {
-        let dup = kept.last().is_some_and(|q| {
-            let dx = p.x - q.x;
-            let dy = p.y - q.y;
-            dx * dx + dy * dy < eps2
-        });
-        if !dup {
-            kept.push(p);
-            tail = welded.len();
-        } else if let Some((last, prefix)) = kept.split_last_mut() {
+    let mut deferred = Vec::new();
+    for (i, &p) in ring.iter().enumerate() {
+        if let Some((last, prefix)) = kept.split_last_mut() {
             let q = *last;
-            let from = *prefix.last().unwrap_or(&ring[n - 1]);
-            if tail == welded.len()
-                && is_crossing_beside_corner(from, q, p, *points.as_slice().first().unwrap_or(&ring[0]), eps)
-            {
-                *last = p;
-                welded.push(Welded { kept: p, dropped: q, before: true });
-            } else {
-                welded.push(Welded { kept: q, dropped: p, before: false });
+            if (p - q).norm_squared() < eps2 {
+                let pair = [prefix.len(), prefix.len() + 1];
+                if let Some(k) = defer_corner_weld(ring, i, pair, eps2, welded.len() != tail) {
+                    deferred.push(k);
+                } else {
+                    let from = *prefix.last().unwrap_or(&ring[n - 1]);
+                    if tail == welded.len()
+                        && is_crossing_beside_corner(from, q, p, ring[(i + 1) % n], eps)
+                    {
+                        *last = p;
+                        welded.push(Welded { kept: p, dropped: q, before: true });
+                    } else {
+                        welded.push(Welded { kept: q, dropped: p, before: false });
+                    }
+                    continue;
+                }
             }
         }
+        kept.push(p);
+        tail = welded.len();
     }
-    // close-the-loop check: last vs first.
-    if kept.len() >= 2 {
-        let (first, last) = (kept[0], *kept.last().unwrap());
-        let dx = last.x - first.x;
-        let dy = last.y - first.y;
-        if dx * dx + dy * dy < eps2 {
+    if kept.len() >= 2 && (kept[0] - kept[kept.len() - 1]).norm_squared() < eps2 {
+        let pair = [kept.len() - 1, 0];
+        if let Some(k) = defer_corner_weld(ring, 0, pair, eps2, welded.len() != tail) {
+            deferred.push(k);
+        } else {
+            let (first, last) = (kept[0], *kept.last().unwrap());
             kept.pop();
             let lone = !welded.iter().any(|w| w.kept == first || w.kept == last);
             if lone && kept.len() > 2
@@ -170,9 +213,9 @@ pub(super) fn weld_near_coincident_2d_tracked(
     }
     welded.retain(|w| !within_conform_tol(w.dropped, w.kept));
     if kept.len() >= 3 {
-        (kept, welded)
+        (kept, welded, deferred)
     } else {
-        (ring.to_vec(), Vec::new())
+        (ring.to_vec(), Vec::new(), Vec::new())
     }
 }
 
@@ -182,105 +225,7 @@ pub(super) fn weld_near_coincident_2d_tracked(
 /// without this pass earcut would emit one sliver triangle per phantom.
 #[cfg(test)]
 pub(super) fn simplify_2d_collinear(ring: &[nalgebra::Point2<f64>]) -> Vec<nalgebra::Point2<f64>> {
-    simplify_with_guard(ring, |_, _, _, _, _, _| true)
-}
-
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn simplify_with_guard(
-    ring: &[nalgebra::Point2<f64>],
-    mut admits: impl FnMut(&[nalgebra::Point2<f64>], &[bool], usize, usize, usize, usize) -> bool,
-) -> Vec<nalgebra::Point2<f64>> {
-    let n = ring.len();
-    #[cfg(feature = "opening-perf-trace")]
-    let mut work = crate::opening_perf_trace::RingSimplifierWork {
-        input_vertices: n as u64,
-        ..Default::default()
-    };
-    if n < 4 {
-        #[cfg(feature = "opening-perf-trace")]
-        work.record();
-        return ring.to_vec();
-    }
-    let mut keep = vec![true; n];
-    let mut live = n;
-    let mut changed = true;
-    while changed {
-        #[cfg(feature = "opening-perf-trace")]
-        {
-            work.sweeps = work.sweeps.saturating_add(1);
-        }
-        changed = false;
-        for i in 0..n {
-            if !keep[i] {
-                continue;
-            }
-            #[cfg(feature = "opening-perf-trace")]
-            {
-                work.live_vertex_visits = work.live_vertex_visits.saturating_add(1);
-            }
-            // Each lazily generated candidate is exactly one find/keep probe.
-            // Diagnostic accounting neither looks up extra candidates nor
-            // changes the circular index order or the search predicate.
-            let prev = (1..n)
-                .map(|k| {
-                    #[cfg(feature = "opening-perf-trace")]
-                    {
-                        work.prev_probes = work.prev_probes.saturating_add(1);
-                        work.max_prev_probe_distance = work.max_prev_probe_distance.max(k as u64);
-                    }
-                    (i + n - k) % n
-                })
-                .find(|&k| keep[k]);
-            let next = (1..n)
-                .map(|k| {
-                    #[cfg(feature = "opening-perf-trace")]
-                    {
-                        work.next_probes = work.next_probes.saturating_add(1);
-                        work.max_next_probe_distance = work.max_next_probe_distance.max(k as u64);
-                    }
-                    (i + k) % n
-                })
-                .find(|&k| keep[k]);
-            let (prev, next) = match (prev, next) {
-                // `(1..n)` offsets never revisit `i`; only `p == n` (two live
-                // vertices) leaves no corner to test.
-                (Some(p), Some(n)) if p != n => (p, n),
-                _ => continue,
-            };
-            let a = ring[prev];
-            let b = ring[i];
-            let c = ring[next];
-            let e1x = b.x - a.x;
-            let e1y = b.y - a.y;
-            let e2x = c.x - b.x;
-            let e2y = c.y - b.y;
-            let cross = e1x * e2y - e1y * e2x;
-            let len1 = (e1x * e1x + e1y * e1y).sqrt();
-            let len2 = (e2x * e2x + e2y * e2y).sqrt();
-            let denom = len1 * len2;
-            // 1e-4 = sin(0.006°). Real arc samples sit well above this
-            // (cavity 6-seg per quadrant ⇒ 15°/segment ⇒ sin ≈ 0.26); the
-            // i_overlay union of split fragments leaves "phantom" vertices
-            // whose sin(angle) ranges 1e-7..1e-5, all caught here.
-            if (denom < 1.0e-18 || (cross.abs() / denom) < 1.0e-4)
-                && admits(ring, &keep, prev, i, next, live)
-            {
-                keep[i] = false;
-                live -= 1;
-                changed = true;
-                #[cfg(feature = "opening-perf-trace")]
-                {
-                    work.removals = work.removals.saturating_add(1);
-                }
-            }
-        }
-    }
-    #[cfg(feature = "opening-perf-trace")]
-    work.record();
-    ring.iter()
-        .zip(keep.iter())
-        .filter_map(|(p, k)| if *k { Some(*p) } else { None })
-        .collect()
+    simplify_with_guard(ring, &[], |_, _, _, _, _, _| true)
 }
 
 /// Keep the same weld/noise decision while retaining an optional pre-simplify

@@ -368,7 +368,7 @@ pub(super) fn finish_prism(
     // large triangles — 2-3x fewer output triangles on the advanced_model
     // walls, matching the exact kernel's tessellation density.
     let (consolidated, consolidated_closure) =
-        reconsolidate::consolidate(out, mesh, || mesh_from_ptris(tris, mesh));
+        reconsolidate::consolidate(out, mesh, final_cut, || mesh_from_ptris(tris, mesh));
     let boundary = consolidated.boundary;
     out = consolidated.mesh;
     if consolidated_closure.closed_enough_to_emit()
@@ -393,6 +393,7 @@ pub(super) fn finish_prism(
         let closed = tjunction_close::close_seams(&out, mesh);
         unresolved = closed.is_none();
         out = finish::adopt_seam_closure(out, closed, boundary);
+        (out, unresolved) = reconsolidate::recover_local_raw(out, unresolved, mesh, || mesh_from_ptris(tris, mesh), refine_boxes, final_cut)?;
     }
     Ok((out, unresolved))
 }

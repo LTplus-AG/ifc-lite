@@ -184,7 +184,7 @@ const ALLOWLIST_PATH = join(ROOT, 'scripts', 'source-text-assertion-allowlist.tx
  * The cache-hit half of #2388 is NOT covered by that exception and is tested
  * behaviourally against real `posthog.capture` payloads.
  *
- * 7 -> 8 (#3018): `packages/data/scripts/generate-ifc-schema.test.ts` is a
+ * 7 -> 8 (#3018, row since removed): `packages/data/scripts/generate-ifc-schema.test.ts` is a
  * different KIND of entry from the rest. Every other row is a genuine
  * source-text assertion that cannot yet be written behaviourally. This one is
  * already behavioural — it spawns the generator and asserts on `r.status`,
@@ -212,8 +212,8 @@ const ALLOWLIST_PATH = join(ROOT, 'scripts', 'source-text-assertion-allowlist.tx
 // grandfathered in the commit that makes them visible. Ratchets DOWN only.
 // 22 -> 31 (#3754): SOURCE_LITERAL lacked `mjs` -- same shape, 9 more files.
 // 31 -> 33 (#3754 follow-up): still lacked `cjs`/`js` -- 2 more, same shape.
-// 33 -> 26 -> 23 -> 21 -> 20: allowlisted files fixed, deleted or unflagged (check-module-size.test.mjs & check-doc-samples.test.mjs converted to behavioural; release-crates-order.test.mjs imports CRATES but keeps its Cargo.toml regexes, #13376).
-const ALLOWLIST_CEILING = 20;
+// 33 -> 26 -> 23 -> 21 -> 20 -> 9: allowlisted files fixed, deleted or unflagged (check-module-size.test.mjs & check-doc-samples.test.mjs converted to behavioural; release-crates-order.test.mjs imports CRATES but keeps its Cargo.toml regexes, #13376).
+const ALLOWLIST_CEILING = 9;
 
 function walk(dir, found = []) {
   // Fail closed. Swallowing an unreadable directory would let this guard

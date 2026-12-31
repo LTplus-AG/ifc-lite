@@ -10,18 +10,19 @@ use rustc_hash::FxHashMap;
 use crate::error::ExportError;
 use crate::material_key::MaterialKey;
 use ifc_lite_core::EntityIndex;
+use ifc_lite_geometry::math::frame::zup_to_yup;
 use ifc_lite_processing::style::SpecularMaterial;
 use ifc_lite_processing::{process, MeshData, OnBatch, ProcessingRequest, ProcessingResult};
 
-use super::build::{view_ok, MeshView};
+use super::build::{geometry_ok, MeshView};
 use super::chunker::Chunker;
 use super::element_nodes::SceneNodes;
 use super::emit_mesh::{push_mesh, push_mesh_quantized};
 use super::finish::{with_finishes, OnFinishedBatch};
-use super::material::node_extras;
+use super::material::{node_extras, TypeInterner};
 use super::nodes::{bounds_midpoint, scene_root, site_restore};
 use super::options::{GltfOptions, GltfStats, VisibilityFilter};
-use super::schema::{assemble_gltf_document, Accessor, Material, Mesh, Node};
+use super::schema::{assemble_gltf_document, serialize_gltf_json, Accessor, Material, Mesh, Node};
 use super::texture::GltfTextures;
 
 /// One finished external buffer of a multi-buffer glTF export.
@@ -81,7 +82,6 @@ fn compute_streamed_scene_center(
     content: &[u8],
     stream_request: &impl Fn() -> ProcessingRequest,
     filter: &VisibilityFilter,
-    yscratch: &mut crate::frame::YUpScratch,
 ) -> (ProcessingResult, [f64; 3]) {
     let mut wmin = [f64::INFINITY; 3];
     let mut wmax = [f64::NEG_INFINITY; 3];
@@ -97,11 +97,11 @@ fn compute_streamed_scene_center(
                 if !filter.visible(m) {
                     continue;
                 }
-                crate::frame::to_yup_into(yscratch, &m.positions, &m.normals, &m.indices, m.origin);
-                let y = &*yscratch;
-                for p in y.positions.chunks_exact(3) {
+                let origin = zup_to_yup(m.origin);
+                for p in m.positions.chunks_exact(3) {
+                    let yp = zup_to_yup([p[0], p[1], p[2]]);
                     for k in 0..3 {
-                        let w = p[k] as f64 + y.origin[k];
+                        let w = yp[k] as f64 + origin[k];
                         wmin[k] = wmin[k].min(w);
                         wmax[k] = wmax[k].max(w);
                     }
@@ -124,6 +124,8 @@ struct StreamedAccumulator<'a> {
     nodes: Vec<Node>,
     materials: Vec<Material>,
     material_map: FxHashMap<MaterialKey, u32>,
+    type_intern: TypeInterner,
+    model_id: Option<Arc<str>>,
     scene_parts: SceneNodes,
     stats: GltfStats,
     ch: Chunker<'a>,
@@ -137,6 +139,8 @@ impl<'a> StreamedAccumulator<'a> {
             nodes: Vec::new(),
             materials: Vec::new(),
             material_map: FxHashMap::default(),
+            type_intern: TypeInterner::default(),
+            model_id: opts.model_id.as_deref().map(Arc::from),
             scene_parts: SceneNodes::new(opts.name_by_global_id),
             stats: GltfStats {
                 meshes: 0,
@@ -163,16 +167,13 @@ impl<'a> StreamedAccumulator<'a> {
             global_id: m.global_id.as_deref(),
             positions: &y.positions,
             normals: &y.normals,
-            indices: &y.indices,
+            indices: &m.indices,
             color: m.color,
             finish,
             origin: y.origin,
             instance: None,
             appearance: None,
         };
-        if !view_ok(&view) {
-            return;
-        }
         let placement = [
             y.origin[0] - scene_center[0],
             y.origin[1] - scene_center[1],
@@ -214,6 +215,12 @@ impl<'a> StreamedAccumulator<'a> {
             );
             (mi, None, None)
         };
+        let extras = if opts.include_metadata {
+            let ifc_type = self.type_intern.intern(&m.ifc_type);
+            node_extras(true, m.express_id, &ifc_type, m.global_id.clone(), self.model_id.as_ref())
+        } else {
+            None
+        };
         let node_idx = self.nodes.len() as u32;
         self.nodes.push(Node {
             name: None,
@@ -223,13 +230,7 @@ impl<'a> StreamedAccumulator<'a> {
             translation,
             scale,
             matrix: None,
-            extras: node_extras(
-                opts.include_metadata,
-                m.express_id,
-                &m.ifc_type,
-                m.global_id.as_deref(),
-                opts.model_id.as_deref(),
-            ),
+            extras,
         });
         self.scene_parts.push(node_idx, m.express_id, m.global_id.as_deref());
     }
@@ -259,12 +260,10 @@ fn export_gltf_streaming_impl(
     // neither re-scans `content` for its entity index (#1516).
     let stream_request = || streamed_request(opts, &index);
     let filter = VisibilityFilter::new(opts);
-    // One reusable Y-up scratch for BOTH passes (they run sequentially, so the mutable
-    // borrow never overlaps) instead of 3 fresh allocations per mesh per pass.
-    let mut yscratch = crate::frame::YUpScratch::new();
     let (meta_result, scene_center) =
-        compute_streamed_scene_center(content, &stream_request, &filter, &mut yscratch);
+        compute_streamed_scene_center(content, &stream_request, &filter);
 
+    let mut yscratch = crate::frame::YUpScratch::new();
     let mut adapt = |name: String, bytes: Vec<u8>| sink(GltfBuffer { name, bytes });
     let ch = Chunker::new(if opts.quantize { 8 } else { 12 }, chunk_cap, Some(&mut adapt));
     let mut acc = StreamedAccumulator::new(opts, ch);
@@ -274,10 +273,10 @@ fn export_gltf_streaming_impl(
         &with_finishes(stream_request()),
         &mut OnFinishedBatch::new(|batch, finishes| {
             for (i, m) in batch.iter().enumerate() {
-                if !filter.visible(m) {
+                if !filter.visible(m) || !geometry_ok(&m.positions, &m.normals, &m.indices) {
                     continue;
                 }
-                crate::frame::to_yup_into(&mut yscratch, &m.positions, &m.normals, &m.indices, m.origin);
+                crate::frame::to_yup_verts_into(&mut yscratch, &m.positions, &m.normals, m.origin);
                 let y = &yscratch;
                 acc.emit_mesh(opts, m, finishes[i], y, scene_center);
             }
@@ -313,7 +312,7 @@ fn export_gltf_streaming_impl(
     // Buffers already handed to `sink` stay there; the error says not to use them.
     acc.ch.refuse_oversize()?;
     super::refuse_non_finite(&gltf)?;
-    Ok(serde_json::to_vec(&gltf).expect("glTF JSON serializes"))
+    serialize_gltf_json(&gltf)
 }
 
 /// The request each streamed pass of the bounded assemblers makes: batches are
@@ -323,10 +322,16 @@ pub(super) fn streamed_request(
     opts: &GltfOptions,
     index: &Option<Arc<EntityIndex>>,
 ) -> ProcessingRequest {
-    let request = ProcessingRequest::default()
+    let mut request = ProcessingRequest::default()
         .quality(opts.tessellation_quality)
         .layer_slicing(opts.layer_slicing)
         .retain_meshes(false);
+    // glTF/GLB exports never read space/zone property sets or presentation
+    // layers; skipping them avoids scanning/decoding those records every pass.
+    // Keep the default 50-product batching so cut-cache representative
+    // eligibility across chunk boundaries stays byte-identical to `origin/main`.
+    let features = request.features.properties(false).presentation_layers(false);
+    request = request.features(features);
     match index {
         Some(index) => request.index(index.clone()),
         None => request,

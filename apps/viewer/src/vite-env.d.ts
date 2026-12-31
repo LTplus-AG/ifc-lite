@@ -45,8 +45,6 @@ interface ImportMetaEnv {
   readonly VITE_LLM_IMAGE_MODELS?: string;
   /** Comma-separated model IDs that support file attachment context */
   readonly VITE_LLM_FILE_ATTACHMENT_MODELS?: string;
-  /** Build-time default Cesium ion access token */
-  readonly VITE_CESIUM_ION_TOKEN?: string;
   /** PostHog project API key — analytics are disabled when unset */
   readonly VITE_POSTHOG_KEY?: string;
   /** PostHog ingestion host — analytics are disabled when unset */

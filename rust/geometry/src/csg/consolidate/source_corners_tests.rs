@@ -2,7 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::super::ring_ops::weld_near_coincident_2d_tracked;
 use super::super::{buckets, conform::{emit_plans, PlanRegion}, ring_ops::Welded, plans, supported_cells::Supported, ConsolidationUse};
 use super::*;
 use rustc_hash::FxHashSet;
@@ -369,9 +368,11 @@ fn only_a_lone_crossing_names_an_edge() {
     let corners = [p(0.0, 0.0), p(4.0, 0.0), p(4.0, 4.0), p(0.0, 4.0)];
     let (after, before) = (p(1.5e-4, 0.0), p(0.0, 2.0e-4));
     let seams = |ring: &[Point2<f64>]| {
-        let (kept, welded) = weld_near_coincident_2d_tracked(ring);
-        assert_eq!(kept, corners);
-        crossing_seam_ends(&kept, &welded)
+        // The weld leaves a lone crossing to the topology guard: run both (#4692).
+        let raw = ring.iter().map(|p| [p.x, p.y]).collect();
+        let region = PlanRegion::from_shapes(&[vec![raw]], 16.0, 1.0).remove(0);
+        assert_eq!(region.outer, corners);
+        crossing_seam_ends(&region.outer, &region.outer_welded)
     };
     let [c0, c1, c2, c3] = corners;
     assert!(seams(&[c0, after, c1, c2, c3, before]).is_empty());

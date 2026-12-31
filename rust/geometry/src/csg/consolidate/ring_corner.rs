@@ -11,7 +11,12 @@
 //! rings in opposite directions: one cap kept the corner and the other the
 //! crossing, 244 um short of it, while the side faces ended at the corner
 //! (#15450). Moving the crossing to f32 bends the edge it lies on, so the
-//! collinear simplify does not see it as a point of that edge either.
+//! collinear simplify may not see it as a point of that edge either.
+//!
+//! Where it does, the weld leaves the pair to the topology guard, which may keep
+//! both vertices (`defer_corner_weld`, #4692). The rule here settles the rest. A
+//! crossing lost either way is recorded alike, because the repair of the edge it
+//! was on (`source_corners.rs`) starts from that record.
 
 use super::{weld_reach, within_conform_tol, Welded};
 use crate::csg::consolidate::conform::CONFORM_TOL;
@@ -89,6 +94,33 @@ pub(super) fn is_crossing_beside_corner(from: P, crossing: P, corner: P, to: P, 
         && off_edge(crossing, to, corner).is_none_or(|off| off > CONFORM_TOL)
 }
 
+/// Record the crossings the weld left to the topology guard and the guard let go,
+/// as if the weld had merged each onto its corner. `deferred` numbers them in the
+/// welded `ring`, and `simplified` is what the guarded simplify kept of it.
+///
+/// The corner is the nearer neighbour: the pair is within the weld's reach, and the
+/// vertex on the crossing's other side is outside it.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn record_removed_crossings(
+    ring: &[P],
+    deferred: &[usize],
+    simplified: &[P],
+    welded: &mut Vec<Welded>,
+) {
+    if deferred.is_empty() { return; }
+    let n = ring.len();
+    let mut is_deferred = vec![false; n];
+    for &k in deferred { is_deferred[k] = true; }
+    // The simplify only deletes vertices, so one walk along both rings finds them.
+    let mut survivors = simplified.iter().peekable();
+    for (k, &dropped) in ring.iter().enumerate() {
+        if survivors.next_if(|&&p| p == dropped).is_some() || !is_deferred[k] { continue; }
+        let (previous, next) = (ring[(k + n - 1) % n], ring[(k + 1) % n]);
+        let before = (next - dropped).norm_squared() < (previous - dropped).norm_squared();
+        welded.push(Welded { kept: if before { next } else { previous }, dropped, before });
+    }
+}
+
 fn push_if_crossing(ring: &[P], at: usize, gone: Welded, eps: f64, ends: &mut Vec<P>) {
     let n = ring.len();
     let (previous, next) = (ring[(at + n - 1) % n], ring[(at + 1) % n]);
@@ -150,4 +182,38 @@ pub(in crate::csg::consolidate) fn crossing_seam_ends(ring: &[P], welded: &[Weld
         }
     }
     ends
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::csg::consolidate::ring_ops::{simplify_with_guard, weld_near_coincident_2d_tracked};
+
+    /// #15450 beside #4692: the first crossing bends its edge and the weld takes it, the
+    /// second does not and is left to the guard. Both edges must name their two ends.
+    /// Where the guard keeps its crossing, only the first edge does.
+    #[test]
+    fn a_crossing_lost_to_either_rule_names_its_edge_15450() {
+        let p = P::new;
+        let [c0, c1, c2, c3] = [p(0.0, 0.0), p(4.0, 0.0), p(4.0, 4.0), p(0.0, 4.0)];
+        let (bent, straight) = (p(4.0 - 2.0e-4, -1.0 / 131_072.0), p(4.0 - 2.0e-4, 4.0));
+        let mut ring = vec![c0, bent, c1, c2, straight, c3];
+        for turn in 0..2 * ring.len() {
+            let (kept, welded, deferred) = weld_near_coincident_2d_tracked(&ring);
+            assert_eq!(kept.len(), 5, "premise: the weld takes one, turn {turn}");
+            assert_eq!(deferred.iter().map(|&k| kept[k]).collect::<Vec<_>>(), [straight]);
+            assert_eq!(welded.len(), 1, "premise: turn {turn}");
+            for admits in [true, false] {
+                let simplified = simplify_with_guard(&kept, &deferred, |_, _, _, _, _, _| admits);
+                assert_eq!(simplified.contains(&straight), !admits, "turn {turn}");
+                let mut record = welded.clone();
+                record_removed_crossings(&kept, &deferred, &simplified, &mut record);
+                let ends = crossing_seam_ends(&simplified, &record);
+                let expected = if admits { vec![c0, c1, c3, c2] } else { vec![c0, c1] };
+                assert_eq!(ends, expected, "turn {turn}, admits {admits}");
+            }
+            ring.rotate_left(1);
+            if turn + 1 == ring.len() { ring.reverse(); }
+        }
+    }
 }

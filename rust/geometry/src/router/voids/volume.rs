@@ -8,7 +8,7 @@ use super::strategy::{openings_in_frame, HostPose};
 use super::{CutterKind, VoidContext};
 use crate::csg::plane_eps::PlaneEps;
 use crate::math::aabb::Aabb3;
-use crate::mesh_check::{cut_measures, directed_closed, referenced_bounds, CutMeasures};
+use crate::mesh_check::{cut_measures, directed_closed, has_conflicting_shell_winding, referenced_bounds, CutMeasures};
 use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3, Vector3};
 
@@ -61,7 +61,7 @@ pub(crate) fn before(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> O
     let (lo, hi) = referenced_bounds(host)?;
     let bounds = Aabb3 { min: lo.map(f64::from), max: hi.map(f64::from) };
     let reference = std::array::from_fn(|k| (bounds.min[k] + bounds.max[k]) * 0.5);
-    let CutMeasures { area, volume, unbalanced } = cut_measures(host, &reference)?;
+    let CutMeasures { area, volume, unbalanced, mixed_signs } = cut_measures(host, &reference)?;
     if area == 0.0 {
         return None;
     }
@@ -71,7 +71,11 @@ pub(crate) fn before(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> O
     // Only the cutter extension needs world rounding. Keep the volume
     // comparison itself in the original stored frame.
     let pose = HostPose::with_world_bounds(host, false, None, super::world_host_bounds(host));
-    let allowance = if !unbalanced || directed_closed(host) {
+    let before_tol = area * flush_band_at(magnitude);
+    let allowance = if volume > before_tol
+        && (!unbalanced || directed_closed(host))
+        && (!mixed_signs || !has_conflicting_shell_winding(host, &reference))
+    {
         let axes = common_axes(ctx);
         let wall = match &axes {
             Some(axes) => project_aabb_in_frame(host, axes, Vector3::zeros())?,
@@ -103,7 +107,7 @@ pub(crate) fn after(
         return (false, Verdict::Unchecked);
     };
     let reference = std::array::from_fn(|k| before.reference[k] + (before.origin[k] - cut.origin[k]));
-    let Some(CutMeasures { area, volume, unbalanced }) = cut_measures(cut, &reference) else {
+    let Some(CutMeasures { area, volume, unbalanced, mixed_signs }) = cut_measures(cut, &reference) else {
         return (false, Verdict::Unchecked);
     };
     const RELATIVE_TOLERANCE: f64 = 1.0e-3;
@@ -128,7 +132,9 @@ pub(crate) fn after(
     // Confirm every proposed failure with the directed ledger. An
     // exact-bit seam can also be closed on the standard 0.1 mm grid.
     let verdict = if !cut.indices.is_empty()
-        && (area == 0.0 || ((suspect || unbalanced) && !directed_closed(cut)))
+        && (area == 0.0
+            || ((suspect || unbalanced) && !directed_closed(cut))
+            || (suspect && mixed_signs && has_conflicting_shell_winding(cut, &reference)))
     {
         Verdict::Unchecked
     } else if suspect {
@@ -353,10 +359,16 @@ fn upper_bound(
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn solid_volume(mesh: &Mesh) -> Option<f64> {
-    let reference = crate::mesh_check::volume_reference(mesh);
+    let (lo, hi) = referenced_bounds(mesh)?;
+    let bounds = Aabb3 { min: lo.map(f64::from), max: hi.map(f64::from) };
+    let reference = std::array::from_fn(|k| (bounds.min[k] + bounds.max[k]) * 0.5);
     let measures = cut_measures(mesh, &reference)?;
-    (measures.volume > 0.0 && (!measures.unbalanced || directed_closed(mesh)))
-        .then_some(measures.volume)
+    let tol = measures.area
+        * flush_band_at(bounds.to_array6().into_iter().map(f64::abs).fold(0.0, f64::max));
+    (measures.volume > tol
+        && (!measures.unbalanced || directed_closed(mesh))
+        && (!measures.mixed_signs || !has_conflicting_shell_winding(mesh, &reference)))
+    .then_some(measures.volume)
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -377,7 +389,7 @@ fn finite3(v: [f64; 3]) -> bool {
 impl Before {
     /// Inspect the independently estimated credit before the host volume
     /// limits how much loss a final-result comparison can expose (#14997).
-    pub(super) fn credit_for_test(&self, execution: &Execution, ctx: &VoidContext) -> (f64, f64) {
+    pub(crate) fn credit_for_test(&self, execution: &Execution, ctx: &VoidContext) -> (f64, f64) {
         let cap = execution.exact_volume_cap(ctx.openings.len());
         let credit = self.allowance.expect("measurable closed host").capped(cap);
         (credit.boxes, credit.solids)

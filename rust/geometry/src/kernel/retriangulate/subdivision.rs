@@ -6,7 +6,7 @@
 //! left by constraint recovery.
 
 use super::prefilter::{aabb_excludes, coord2d_approx, coord2d_cached, PREFILTER_MIN};
-use super::{cmp_lex_v, lex_cmp, orient2d_v, Mesh2d, SubTri};
+use super::{cmp_lex_v, lex_cmp, orient2d_v, pack_edge, tri_edges, Mesh2d, SubTri};
 use crate::kernel::interner::{Interner, Vid};
 use crate::kernel::{DropAxis, Sign};
 
@@ -80,12 +80,9 @@ pub(crate) fn insert_point(mesh: &mut Mesh2d, it: &Interner, p: Vid) {
     if cavity.is_empty() {
         return; // p not inside T
     }
-    let mut edges: Vec<(Vid, Vid)> = Vec::with_capacity(cavity.len() * 3);
+    let mut edges: Vec<u64> = Vec::with_capacity(cavity.len() * 3);
     for &ti in &cavity {
-        let [a, b, c] = mesh.tris[ti];
-        edges.push((a, b));
-        edges.push((b, c));
-        edges.push((c, a));
+        edges.extend(tri_edges(mesh.tris[ti]).map(pack_edge));
     }
     edges.sort_unstable();
     edges.dedup();
@@ -98,8 +95,9 @@ pub(crate) fn insert_point(mesh: &mut Mesh2d, it: &Interner, p: Vid) {
         ti += 1;
         !drop_it
     });
-    for &(u, v) in &edges {
-        if edges.binary_search(&(v, u)).is_err() && orient2d_v(it, u, v, p, axis) != Sign::Zero {
+    for &edge in &edges {
+        let (u, v) = ((edge >> 32) as Vid, edge as Vid);
+        if edges.binary_search(&pack_edge((v, u))).is_err() && orient2d_v(it, u, v, p, axis) != Sign::Zero {
             mesh.tris.push([u, v, p]);
         }
     }

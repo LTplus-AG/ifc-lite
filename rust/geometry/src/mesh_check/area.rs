@@ -10,12 +10,12 @@ pub(super) fn corners(mesh: &Mesh, t: &[u32; 3]) -> Option<[V3; 3]> {
 }
 
 #[inline]
-fn widen(p: [f32; 3]) -> V3 {
+pub(super) fn widen(p: [f32; 3]) -> V3 {
     [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]
 }
 
 #[inline]
-fn stored_corners(mesh: &Mesh, t: &[u32; 3]) -> Option<[[f32; 3]; 3]> {
+pub(super) fn stored_corners(mesh: &Mesh, t: &[u32; 3]) -> Option<[[f32; 3]; 3]> {
     let point = |i: u32| -> Option<[f32; 3]> {
         let start = (i as usize).checked_mul(3)?;
         mesh.positions.get(start..start.checked_add(3)?)?.try_into().ok()
@@ -46,6 +46,7 @@ pub(crate) struct CutMeasures {
     pub(crate) area: f64,
     pub(crate) volume: f64,
     pub(crate) unbalanced: bool,
+    pub(crate) mixed_signs: bool,
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -59,17 +60,22 @@ pub(crate) fn cut_measures(mesh: &Mesh, reference: &[f64; 3]) -> Option<CutMeasu
     let mut area = 0.0;
     let mut six = 0.0;
     let mut balance = 0_u64;
+    let (mut pos_tet, mut neg_tet) = (false, false);
     for t in triangles {
         let [pa, pb, pc] = stored_corners(mesh, t)?;
         balance = balance.wrapping_add(triangle_balance(pa, pb, pc));
         let [a, b, c] = [pa, pb, pc].map(widen);
         area += 0.5 * norm(tri_normal(a, b, c));
-        six += tetra_volume6(&a, &b, &c, reference);
+        let tet = tetra_volume6(&a, &b, &c, reference);
+        pos_tet |= tet > 0.0;
+        neg_tet |= tet < 0.0;
+        six += tet;
     }
     (area.is_finite() && six.is_finite()).then_some(CutMeasures {
         area,
         volume: six.abs() / 6.0,
         unbalanced: balance != 0,
+        mixed_signs: pos_tet && neg_tet,
     })
 }
 

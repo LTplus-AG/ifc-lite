@@ -76,6 +76,10 @@ member. Choose a different name or undo the conflicting edit. The error
 identifies the owner (`entityId`), set (`setId`), `memberName`, `oldName` and
 `newName`. Its `kind` has type `SetRenameKind`, either `'property'` or `'quantity'`.
 
+The SDK does not catch it: `bim.store.setPositionalAttribute` and
+`bim.mutate.setAttribute` throw the same error to the script. See
+[Renaming a property set with pending edits](scripting-sdk.md#renaming-a-property-set-with-pending-edits).
+
 Undo, redo, journal import and remote changes apply the rename, leave a
 conflicting edit under the old name and warn about it. Room integrations
 can wrap a synchronous incoming write in `withRemoteApply(view, fn)`.

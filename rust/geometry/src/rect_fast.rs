@@ -327,7 +327,7 @@ fn dedup_axis(mut edges: Vec<f64>, near_eps: f64) -> Option<Vec<f64>> {
     if edges.iter().any(|v| !v.is_finite()) {
         return None;
     }
-    edges.sort_by(|a, b| a.total_cmp(b));
+    edges.sort_by(f64::total_cmp);
     let mut out: Vec<f64> = Vec::with_capacity(edges.len());
     for c in edges {
         match out.last() {

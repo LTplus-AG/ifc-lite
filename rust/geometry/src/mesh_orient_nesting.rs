@@ -162,7 +162,8 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
 }
 
 /// Winding number of the closed shell `tris` about `p`.
-fn winding(tris: &[usize], tri: &dyn Fn(usize) -> Tri, p: [f64; 3]) -> f64 {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn winding(tris: &[usize], tri: &dyn Fn(usize) -> [[f64; 3]; 3], p: [f64; 3]) -> f64 {
     let sub = |a: [f64; 3]| [a[0] - p[0], a[1] - p[1], a[2] - p[2]];
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let norm = |a: [f64; 3]| dot(a, a).sqrt();

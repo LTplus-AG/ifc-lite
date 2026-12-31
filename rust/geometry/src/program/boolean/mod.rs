@@ -192,9 +192,14 @@ impl BooleanMachine {
             Frame::RetainedAfterStep { steps, operator, host } => self.retained_solid(*steps, operator, *host),
             Frame::Operand { entity, operator, .. } if !Frame::dispatches(&entity) => {
                 let mark = ReadMark::begin(recorder);
-                let value = recorder.reading(|| recorder.leaf_operand(operator, &entity, decoder, self.quality))?;
-                self.finish_operand(recorder, value, mark);
-                Ok(())
+                let failure_mark = recorder.failure_mark();
+                match recorder.reading(|| recorder.leaf_operand(operator, &entity, decoder, self.quality)) {
+                    Ok(value) => {
+                        self.finish_operand(recorder, value, mark);
+                        Ok(())
+                    }
+                    Err(error) => self.drop_cutter(error, &entity, failure_mark, recorder),
+                }
             }
             Frame::Walk(walk) => self.walk(walk, recorder, decoder),
             Frame::Steps(steps) => self.steps(steps, recorder, decoder),
@@ -290,7 +295,11 @@ impl BooleanMachine {
         if guarded {
             self.enter_path(entity.id)?;
         }
-        let root = resolve_tree_root(&entity, decoder)?;
+        let failure_mark = recorder.failure_mark();
+        let root = match resolve_tree_root(&entity, decoder) {
+            Ok(root) => root,
+            Err(error) => return self.drop_cutter(error, &entity, failure_mark, recorder),
+        };
         match root.ifc_type {
             IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult => {
                 self.frames.push(Frame::Boolean(root, depth));
@@ -299,10 +308,46 @@ impl BooleanMachine {
             _ => {
                 if self.retained.is_some() { return Err(Error::geometry("retained CSG primitive unsupported")); }
                 let mark = ReadMark::begin(recorder);
-                let mesh = recorder.reading(|| primitive_root_mesh(&root, decoder, recorder.schema(), self.quality))?;
-                self.finish_operand(recorder, (mesh, false), mark);
+                let failure_mark = recorder.failure_mark();
+                match recorder.reading(|| primitive_root_mesh(&root, decoder, recorder.schema(), self.quality)) {
+                    Ok(mesh) => self.finish_operand(recorder, (mesh, false), mark),
+                    Err(error) => return self.drop_cutter(error, &root, failure_mark, recorder),
+                }
             }
         }
+        Ok(())
+    }
+
+    /// An operand that does not mesh inside a SecondOperand resolves to
+    /// `#14734`'s `stand_in` (empty in a cutter, `Operand::Everything` in the
+    /// hole of a cutter) instead of dropping the whole element, host included
+    /// (#14115). The item's own base, resource stops, and retained replay still
+    /// propagate. `ExitPath` frames settle normally on return.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn drop_cutter(
+        &mut self,
+        error: Error,
+        operand: &DecodedEntity,
+        failure_mark: usize,
+        recorder: &BooleanClippingProcessor,
+    ) -> Result<()> {
+        if self.retained.is_some()
+            || matches!(error, Error::ProgramStopped(_))
+            || !self.in_second_operand()
+        {
+            return Err(error);
+        }
+        recorder.rewind_to(failure_mark);
+        let operator = self.operand_operator();
+        crate::diag::diag_debug!(
+            { operand = operand.id, error = %error, "boolean: operand could not be meshed, cutter dropped" }
+            else {
+                #[cfg(feature = "debug_geometry")]
+                eprintln!("[ifc-lite][boolean] {operator} operand #{} not meshed, cutter dropped: {error}", operand.id);
+            }
+        );
+        recorder.record_failure(operator, BoolFailureReason::UnsupportedOperand(operand.ifc_type.to_string()));
+        self.value = Some(self.stand_in(BoolOp::Unknown));
         Ok(())
     }
 

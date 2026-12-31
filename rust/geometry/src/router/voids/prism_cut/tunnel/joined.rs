@@ -25,11 +25,12 @@ pub(super) fn joined(view: &View, rings: &[Ring]) -> Option<Vec<Ring>> {
 }
 
 /// What is left of a host outline around openings that reach over its edge.
-/// `None` if they cut it in two.
+/// `None` if they cut it in two, or if it is several bodies.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 pub(super) fn trimmed(view: &View, host: &[Ring], openings: &[Ring]) -> Option<Vec<Ring>> {
     let mut holes = contours(view, host);
-    let outer = holes.iter().position(|ring| crate::bool2d::compute_signed_area(ring) > 0.0)?;
+    let mut bodies = (0..holes.len()).filter(|&i| crate::bool2d::compute_signed_area(&holes[i]) > 0.0);
+    let (outer, None) = (bodies.next()?, bodies.next()) else { return None };
     let host = Profile2D { outer: holes.swap_remove(outer), holes };
     let (left, pieces) = subtract_multiple_2d_counted(&host, &contours(view, openings)).ok()?;
     if pieces == 1 { clear_rings(view, vec![left]) } else { None }
@@ -94,6 +95,9 @@ fn clear_rings(view: &View, shapes: Vec<Profile2D>) -> Option<Vec<Ring>> {
     for end in ends {
         let ring = &corners[first..end];
         first = end;
+        if ring.len() < 3 {
+            return None;
+        }
         let mut lift = Ring::with_capacity(ring.len());
         for (e, &a) in ring.iter().enumerate() {
             let b = ring[(e + 1) % ring.len()];

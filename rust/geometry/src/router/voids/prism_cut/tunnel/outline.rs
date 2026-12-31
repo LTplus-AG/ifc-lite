@@ -299,7 +299,7 @@ fn sweep_between(view: &View, solid: &Solid, ends: V3) -> Option<Tunnel> {
     Some(Tunnel { lo: height(&far), hi: height(&rings), rings })
 }
 
-/// Whether each of `rings` is one of `far` walked backwards, and no other is.
+/// Whether each of `rings` is one of `far` walked backwards, each another one.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn matching(far: &[Ring], rings: &[Ring], same: &dyn Fn(V3, V3) -> bool) -> bool {
     let backwards = |far: &Ring, ring: &Ring| {
@@ -308,5 +308,10 @@ fn matching(far: &[Ring], rings: &[Ring], same: &dyn Fn(V3, V3) -> bool) -> bool
             && far.iter().position(|&p| same(p, ring[0]))
                 .is_some_and(|first| (0..len).all(|i| same(far[(first + len - i) % len], ring[i])))
     };
-    far.len() == rings.len() && rings.iter().all(|ring| far.iter().any(|far| backwards(far, ring)))
+    let mut free: Vec<&Ring> = far.iter().collect();
+    for ring in rings {
+        let Some(found) = free.iter().position(|far| backwards(far, ring)) else { return false };
+        free.swap_remove(found);
+    }
+    free.is_empty()
 }

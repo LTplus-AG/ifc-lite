@@ -365,3 +365,48 @@ fn a_coarse_outline_alone_is_left_to_the_prism_cut() {
         assert_eq!(try_cut(&host, &context(vec![opening]), FLOOR).is_some(), cut, "{corners} corners");
     }
 }
+
+/// Two bodies in one element that overlap: the faces do not come by turns.
+#[test]
+fn a_recess_into_layers_that_overlap_comes_back() {
+    let mut host = sweep(rect([0.0, 0.0], [2.0, 1.0]), 0.0, 0.15, 0.0);
+    host.merge(&sweep(rect([0.0, 0.0], [2.0, 1.0]), 0.1, 0.3, 0.0));
+    for from in [0.05, -0.1] {
+        assert!(try_cut(&host, &context(vec![round([1.0, 0.5], from, 0.4, 0.0)]), FLOOR).is_none(), "from {from}");
+    }
+}
+
+/// A sliver at the first seam has a cap to spare. It must not stand in for the
+/// cap on the far side of a gap of 10 cm.
+#[test]
+fn a_gap_behind_a_sliver_is_no_seam() {
+    let host = sweep(rect([0.0, 0.0], [2.0, 1.0]), 0.0, 0.3, 0.0);
+    let part = |from: f64, to: f64| sweep(ring([1.0, 0.5], CORNERS, RADIUS), from, to, 0.0);
+    let mut parts = part(-0.3, 0.1);
+    parts.merge(&part(0.1, 0.100_001));
+    parts.merge(&part(0.2, 0.6));
+    assert!(try_cut(&host, &context(vec![cutter(parts, 0.0)]), FLOOR).is_none());
+}
+
+/// Only what is one body, and loses something, is swept again.
+#[test]
+fn an_opening_over_the_edge_of_one_body_leaves_the_others_as_they_are() {
+    let over = || context(vec![round([1.0, 1.0], -0.1, 0.4, 0.0)]);
+    let mut bodies = sweep(rect([0.0, 0.0], [2.0, 1.0]), 0.0, 0.3, 0.0);
+    bodies.merge(&sweep(rect([3.0, 0.0], [5.0, 1.0]), 0.0, 0.3, 0.0));
+    assert!(try_cut(&bodies, &over(), FLOOR).is_none());
+    let bend = [[0.0, 0.0], [2.0, 0.0], [2.0, 0.5], [0.5, 0.5], [0.5, 2.0], [0.0, 2.0]].map(|[x, y]| Point2::new(x, y));
+    let host = sweep(bend.to_vec(), 0.0, 0.3, 0.0);
+    assert!(try_cut(&host, &context(vec![round([1.3, 1.3], -0.1, 0.4, 0.0)]), FLOOR).is_none());
+}
+
+/// An outline thinner than the grid is two points, and no outline.
+#[test]
+fn an_outline_thinner_than_the_grid_is_refused() {
+    let host = Solid::new(&ptris_from_mesh(&sweep(rect([0.0, 0.0], [2.0, 1.0]), 0.0, 0.3, 0.0)).unwrap(), [0.0; 3]);
+    let view = View::new(&host, [0.0, 0.0, 1.0]).unwrap();
+    let square = |x: f64| vec![[x, 0.0, 0.0], [x + 0.1, 0.0, 0.0], [x + 0.1, 0.1, 0.0], [x, 0.1, 0.0]];
+    assert_eq!(joined(&view, &[square(0.0), square(1.0)]).unwrap().len(), 2);
+    let thin = vec![[0.5, 0.5, 0.0], [1.5, 0.5, 0.0], [1.5, 0.500_001, 0.0]];
+    assert!(joined(&view, &[square(0.0), thin]).is_none());
+}

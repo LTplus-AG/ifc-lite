@@ -80,7 +80,9 @@ pub(in crate::router::voids) fn try_cut(
         }
         if tried.is_empty() {
             // A clipped host arrives with seams a few float steps apart. Its
-            // own triangles stay, so they have to be joined first.
+            // own triangles stay, so they have to be joined first, which only
+            // finite points can be.
+            ptris_from_mesh(&host)?;
             host = std::borrow::Cow::Owned(dedup_cut_vertices(&host, &Mesh::new()));
         } else if tried.len() == MAX_DIRECTIONS {
             break;
@@ -202,7 +204,11 @@ fn solid_of(op: &CutterKind, origin: V3) -> Option<Solid> {
         }
         Some((mesh, _)) => mesh,
     };
-    Some(Solid::new(&ptris_from_mesh(mesh)?, sub(mesh.origin, origin)))
+    let shift = sub(mesh.origin, origin);
+    if !norm(shift).is_finite() {
+        return None;
+    }
+    Some(Solid::new(&ptris_from_mesh(mesh)?, shift))
 }
 
 /// The openings in groups that come closer than [`GAP`] to one another. Their
@@ -312,7 +318,8 @@ impl Scene {
             stops.push(floor(t.hi, true)?);
         }
         let by_turns = |pair: &[Stop]| !pair[0].along && pair[1].along && pair[1].at - pair[0].at >= GAP;
-        stops.chunks(2).all(by_turns).then_some(stops)
+        // Layers that overlap leave an odd one.
+        (stops.len().is_multiple_of(2) && stops.chunks_exact(2).all(by_turns)).then_some(stops)
     }
 
     /// Take what `rings` enclose out of the material between two stops.

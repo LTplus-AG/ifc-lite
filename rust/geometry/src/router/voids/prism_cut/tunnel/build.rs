@@ -4,6 +4,7 @@
 
 //! The triangles that the tunnel cut writes.
 
+use super::super::checks::result_volume_within_bounds;
 use super::super::kit::{cross, norm, normalize, scale, sub, V3};
 use super::super::opening_prism::weld_points;
 use super::super::ptri::{mesh_from_ptris, PTri};
@@ -37,7 +38,7 @@ pub(super) fn triangulate(view: &View, face: &Face, out: &mut Vec<PTri>) -> Opti
     for ring in face.rings.iter().chain(&face.holes) {
         raw.extend_from_slice(ring);
     }
-    let (points, ids) = weld_points(&raw, |c| c.to_bits() as i64);
+    let (points, ids) = weld_points(&raw, |c| (c + 0.0).to_bits() as i64);
     let mut segments = Vec::with_capacity(ids.len());
     let mut rest = &ids[..];
     for ring in face.rings.iter().chain(&face.holes) {
@@ -62,15 +63,20 @@ pub(super) fn triangulate(view: &View, face: &Face, out: &mut Vec<PTri>) -> Opti
 }
 
 /// The host again, a straight sweep itself, without what the openings over its
-/// edge enclose.
+/// edge enclose. `None` if they enclose none of it, or if more than that is gone.
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 pub(super) fn around(view: &View, whole: &Tunnel, openings: &[Ring], host: &Mesh) -> Option<Mesh> {
     let left = trimmed(view, &whole.rings, openings)?;
+    let gone = view.area(&whole.rings) - view.area(&left);
+    if gone <= SNAP_GRID * view.area(&whole.rings) {
+        return None;
+    }
     let [front, back] = [whole.lo[0], whole.hi[1]].map(|at| view.onto(&left, at));
     let mut out = Vec::new();
     walls(&back, &front, &mut out)?;
     for (at, along, rings) in [(whole.lo[0], false, front), (whole.hi[1], true, back)] {
         triangulate(view, &Face::new(at, along, rings), &mut out)?;
     }
-    Some(mesh_from_ptris(&out, host))
+    let mesh = mesh_from_ptris(&out, host);
+    result_volume_within_bounds(host, &mesh, gone * (whole.hi[1] - whole.lo[0])).then_some(mesh)
 }

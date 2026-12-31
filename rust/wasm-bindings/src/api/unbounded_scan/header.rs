@@ -5,7 +5,7 @@
 //! Record headers. Whitespace and comments both separate STEP tokens.
 
 use super::core::UnboundedStreamScannerCore;
-use super::parse::{body_cap_for_kind, classify_type, REL_CONTAINED, REL_PROPS};
+use super::parse::{body_cap_for_kind, classify_type, K_POINT_LIST, REL_CONTAINED, REL_PROPS};
 use super::wire::ChunkOutput;
 use ifc_lite_core::{parser::is_step_space, IfcType};
 
@@ -64,6 +64,7 @@ impl UnboundedStreamScannerCore {
                 let kind = classify_type(&self.rec_ifc_type);
                 self.rec_kind = kind;
                 self.rec_body_cap = body_cap_for_kind(kind);
+                if kind == K_POINT_LIST { self.points.begin(); }
                 if (1..=u64::from(u32::MAX)).contains(&self.rec_id)
                     && (REL_PROPS..=REL_CONTAINED).contains(&kind)
                 {

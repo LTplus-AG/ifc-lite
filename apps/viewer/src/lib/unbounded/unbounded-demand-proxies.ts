@@ -6,12 +6,28 @@ import { UNBOUNDED_INSTANCE_STRIDE, type UnboundedHlodBoxRecord, type UnboundedT
 import type { UnboundedPrototypePayload, UnboundedTileMeta, UnboundedTilePayload } from './tile-codec.js';
 import { protoHashKey } from './unbounded-mesher-pack.js';
 
+/** Synchronous layers have no GPU readiness callback. Require an indexed page or a verifiable prototype. */
+export function hasTileGeometry(payload: UnboundedTilePayload): boolean {
+  const indexed = (page: UnboundedTilePayload['opaquePages'][number]) => page.vertices.byteLength > 0 && page.indices.length >= 3;
+  return (payload.productIds.length > 0 && (payload.opaquePages.some(indexed) || payload.transparentPages.some(indexed)))
+    || payload.instancedGroups.some(({ instances, hashLo, hashHi }) => {
+      if (!instances.byteLength || instances.byteLength % UNBOUNDED_INSTANCE_STRIDE || hashLo === undefined || hashHi === undefined) return false;
+      const shape = payload.prototypes.find(p => p.hashLo === hashLo && p.hashHi === hashHi);
+      return !!shape && shape.vertices.byteLength > 0 && shape.indices.length >= 3;
+    });
+}
+
 export interface DemandLayer {
   signal: AbortSignal;
   onWarning: (error: Error) => void;
   layer: Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'>
-    & Partial<Pick<UnboundedTileLayer, 'setHlodBoxes'>>;
-  hlod?: { boxes: UnboundedTileMeta[]; origin: readonly [number, number, number]; redraw: () => void };
+    & Partial<Pick<UnboundedTileLayer, 'setHlodBoxes' | 'isTileReady'>>;
+  hlod?: {
+    boxes: UnboundedTileMeta[];
+    origin: readonly [number, number, number];
+    modelBounds?: Parameters<UnboundedTileLayer['setHlodBoxes']>[2];
+    redraw: () => void;
+  };
 }
 
 type Point = [number, number, number];
@@ -360,7 +376,7 @@ export class DemandProxies {
     this.changed = false;
     const base = hlod?.boxes ?? this.tiles.filter(t => !t.suppressHlod);
     try {
-      layer.setHlodBoxes?.([...base.filter(box => !this.retired.has(box.tileId)), ...this.extra], hlod?.origin ?? [0, 0, 0]);
+      layer.setHlodBoxes?.([...base.filter(box => !this.retired.has(box.tileId)), ...this.extra], hlod?.origin ?? [0, 0, 0], hlod?.modelBounds);
     } catch (error) {
       // A rejected proxy list must not interrupt demand or retry on every pump.
       this.extra.length = before;

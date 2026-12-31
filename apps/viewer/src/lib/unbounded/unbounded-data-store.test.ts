@@ -1390,6 +1390,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     ['of version 2 with the current geometry revision', { version: 2, geometryRevision: current }, false],
     ['of version 6, which reads chained units as metres or degrees (#14664),', { version: 6 }, false],
     ['of version 9, which may use metres for a gap in the length chain (#15458),', { version: 9 }, false],
+    ['of version 10, which lacks drawn bounds for displaced face sets (#14545),', { version: 10 }, false],
     ['of the previous geometry revision', { geometryRevision: current - 1 }, false],
     ['of a later geometry revision', { geometryRevision: current + 1 }, false],
     ['with the geometry revision as a string', { geometryRevision: String(current) }, false],

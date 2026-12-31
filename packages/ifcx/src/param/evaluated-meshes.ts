@@ -170,29 +170,37 @@ export function applyEvaluatedMeshes(
     // When the material reference is unchanged, `previous.attributes` already holds
     // the exact composed appearance (including inherited template masks and own overrides).
     if (previous && prevMaterial === materialPath) return;
-    const candidate = materialPath ? materialNodes.get(materialPath) : undefined;
-    const materialNode = candidate?.attributes.has(ATTR.MATERIAL) ? candidate : undefined;
+    // Replay `previous.inherits` in exact composition order with `material` substituted,
+    // then reapply `previous`'s own opinions so earlier/later template overrides and null
+    // masks match fresh composition identically.
+    const existing = Object.entries(previous?.inherits ?? {});
+    const hasMaterialEdge = previous?.inherits !== undefined && Object.hasOwn(previous.inherits, 'material');
+    const chain: [string, string | undefined][] = hasMaterialEdge
+      ? existing.map(([edge, path]) => [edge, edge === 'material' ? materialPath : path])
+      : materialPath !== undefined
+        ? [...existing, ['material', materialPath]]
+        : existing;
+    for (const key of APPEARANCE) attributes.delete(key);
+    for (const [edge, targetPath] of chain) {
+      if (!targetPath) continue;
+      const candidate = materialNodes.get(targetPath);
+      const node = edge === 'material'
+        ? (candidate?.attributes.has(ATTR.MATERIAL) ? candidate : undefined)
+        : candidate;
+      if (!node) continue;
+      const masks = renderMasksOf(node);
+      for (const key of APPEARANCE) {
+        if (masks?.has(key)) attributes.delete(key);
+        if (node.attributes.has(key)) attributes.set(key, node.attributes.get(key));
+      }
+    }
     const prevOwn = previous ? ownKeys(previous) : undefined;
     const prevNulls = previous ? ownNullMasks(previous) : undefined;
-    const inheritEdges = previous?.inherits ? Object.keys(previous.inherits) : [];
-    const materialIndex = inheritEdges.indexOf('material');
-    const hasLaterTemplate = materialIndex >= 0 && materialIndex < inheritEdges.length - 1;
-    const prevLaterMasks = previous && hasLaterTemplate ? renderMasksOf(previous) : undefined;
-    const materialChanged = typeof prevMaterial === 'string' && prevMaterial !== materialPath;
     for (const key of APPEARANCE) {
-      if (prevNulls?.has(key) || prevLaterMasks?.has(key)) {
+      if (prevNulls?.has(key)) {
         attributes.delete(key);
-        continue;
-      }
-      if (prevOwn?.has(key)) {
-        if (previous?.attributes.has(key)) attributes.set(key, previous.attributes.get(key));
-        continue;
-      }
-      if (materialNode) {
-        if (materialNode.attributes.has(key)) attributes.set(key, materialNode.attributes.get(key));
-        else attributes.delete(key);
-      } else if (materialChanged) {
-        attributes.delete(key);
+      } else if (prevOwn?.has(key) && previous?.attributes.has(key)) {
+        attributes.set(key, previous.attributes.get(key));
       }
     }
   }

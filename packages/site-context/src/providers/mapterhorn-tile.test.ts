@@ -20,8 +20,8 @@ describe('one terrain tile', () => {
     expect(siteContext.readTerrainTile, 'no reader for one terrain tile').toBeTypeOf('function');
     const fetch = answer(200);
     const data = pixels();
-    data.set([0, 0, 0, 0], 4); // transparent black nodata at (1, 0)
-    data.set([0, 0, 0, 255], 8); // -32768 m damaged/nodata pixel at (2, 0)
+    data[7] = 0; // transparent pixel at (1, 0) carrying valid 408.5 m RGB channels
+    data.set([0, 0, 0, 255], 8); // opaque -32768 m damaged/nodata pixel at (2, 0)
     const tile = await siteContext.readTerrainTile(12, 2145, 1434, { fetch, decodeTile: async () => data });
     expect(fetch.mock.calls[0][0]).toBe('https://tiles.mapterhorn.com/12/2145/1434.webp');
     expect([tile?.size, tile?.heightAt(0, 0), tile?.heightAt(1, 0), tile?.heightAt(2, 0), tile?.heightAt(511, 511)])

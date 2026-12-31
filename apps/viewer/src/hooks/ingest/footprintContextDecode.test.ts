@@ -529,4 +529,23 @@ test('configured footprint service honors elevation service privacy with and wit
   assert.equal(suppressed.layers[0].features[0].mesh, null);
   assert.equal(suppressed.layers[0].complete, false);
   assert.equal(suppressed.layers[0].issues[0].code, FOOTPRINT_GROUND_UNAVAILABLE);
+
+  // 4. Aborting during the configured elevation read propagates cancellation instead of resolving a warning snapshot.
+  const abortController = new AbortController();
+  const abortReason = new Error('user cancelled footprint load');
+  await assert.rejects(
+    decodeFootprintContext([7.64, 46.34, 7.67, 46.37], 'EPSG:32632', 'https://ops.test/api/context/footprints', 'estimated', undefined, {
+      signal: abortController.signal,
+      elevationEndpoint: 'https://ops.test/api/context/elevation',
+      fetch: async (url) => {
+        if (new URL(url).pathname.startsWith('/api/context/elevation')) {
+          abortController.abort(abortReason);
+          throw abortReason;
+        }
+        return makeFetch(200, new Set<string>())(url);
+      },
+      extrude: extrudeStub,
+    }),
+    abortReason,
+  );
 });

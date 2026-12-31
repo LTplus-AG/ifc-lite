@@ -174,7 +174,7 @@ The customisation system itself does not make network calls. The default local-f
    - buildings around the model: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`), for a box around the grid cell the site lies in
    - the base map **OSM Map**, and the globe for picking a place: OpenStreetMap (`tile.openstreetmap.org`)
 
-   A search for a place sends your search text to Nominatim (`nominatim.openstreetmap.org`). A custom base map or tileset asks the address you entered. Cesium ion is asked for nothing, unless you [keep a token of your own](exporting.md#keep-a-token-for-the-3d-world) in this browser; then terrain, images and buildings come from your ion account, and photorealistic tiles from Google through it.
+   A search for a place sends your search text to Nominatim (`nominatim.openstreetmap.org`), or to Google through Cesium ion when **Photorealistic** tiles are selected and your saved token is active. A custom base map or tileset asks the address you entered. Cesium ion is asked for nothing, unless you [keep a token of your own](exporting.md#keep-a-token-for-the-3d-world) in this browser; then terrain, images and buildings come from your ion account, and photorealistic tiles from Google through it.
 
    Outside Switzerland, Site context loads its [worldwide surroundings](site-context.md#worldwide-surroundings) from the services the site and the chosen layers call for:
 

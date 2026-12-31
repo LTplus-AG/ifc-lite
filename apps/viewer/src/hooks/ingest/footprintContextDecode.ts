@@ -166,6 +166,7 @@ async function resolvePublicGroundSampler(
         ...(deps.signal ? { signal: deps.signal } : {}),
         ...(deps.fetch ? { fetch: deps.fetch } : {}),
       });
+      if (deps.signal?.aborted) throw deps.signal.reason ?? new Error('Footprint context load cancelled');
       if (!mosaic.grids.length) {
         const gapMsg = mosaic.gaps[0]?.message ?? 'no elevation coverage';
         return { warning: `Context terrain ground unavailable (Mapterhorn: ${primaryMsg}; Copernicus fallback: ${gapMsg}).` };
@@ -201,6 +202,7 @@ async function resolveConfiguredGroundSampler(
         ? { catalog: 'planetary-computer' as const, budget: COPERNICUS_DIRECT_BUDGET, timeoutMs: 30_000 }
         : { catalog: 'service' as const, transport: { kind: 'service' as const, endpoint: elevationEndpoint } }),
     });
+    if (deps.signal?.aborted) throw deps.signal.reason ?? new Error('Footprint context load cancelled');
     if (!mosaic.grids.length) {
       const gapMsg = mosaic.gaps[0]?.message ?? 'no elevation coverage';
       return { warning: `Context terrain ground unavailable (${gapMsg}).` };

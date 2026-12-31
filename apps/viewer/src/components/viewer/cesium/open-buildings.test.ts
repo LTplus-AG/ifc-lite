@@ -104,12 +104,13 @@ test('OpenBuildingsSession retries same-origin failures and preserves warnings o
   const lifetime = new CesiumViewerLifetime(viewer);
   const tilesetRef: { current: { shadows?: unknown } | null } = { current: null };
   let incomplete = false, loaded = 0, calls = 0;
-  const fake = { destroy() {} } as unknown as Cesium.Primitive;
+  const partialPrimitive = { id: 'partial', destroy() {} } as unknown as Cesium.Primitive;
+  const completePrimitive = { id: 'complete', destroy() {} } as unknown as Cesium.Primitive;
   const outcomes: Array<() => Promise<{ primitive: Cesium.Primitive; complete: boolean } | null>> = [
     async () => null,
     async () => { throw new Error('offline'); },
-    async () => ({ primitive: fake, complete: false }),
-    async () => ({ primitive: fake, complete: true }),
+    async () => ({ primitive: partialPrimitive, complete: false }),
+    async () => ({ primitive: completePrimitive, complete: true }),
   ];
   const session = new OpenBuildingsSession(Cesium, lifetime, tilesetRef, () => { loaded++; }, () => { incomplete = true; }, () => { incomplete = false; },
     async () => outcomes[calls++]());
@@ -133,11 +134,15 @@ test('OpenBuildingsSession retries same-origin failures and preserves warnings o
     incomplete = false;
     session.update({ latitude: 46.5, longitude: 8.5 });
     await until(() => loaded === 1);
-    assert.deepEqual([incomplete, loaded, calls, primitives.length, credits.length], [true, 1, 3, 1, 1], 'partial site attaches buildings while keeping warning');
-    // 4. Complete load at a new location clears warning.
+    assert.deepEqual([incomplete, loaded, calls, credits.length], [true, 1, 3, 1], 'partial site attaches buildings while keeping warning');
+    assert.deepEqual(primitives, [partialPrimitive]);
+    assert.equal(tilesetRef.current, partialPrimitive);
+    // 4. Complete load at a new location replaces the partial primitive and clears warning.
     session.update({ latitude: 47.37, longitude: 8.54 });
     await until(() => loaded === 2);
-    assert.deepEqual([incomplete, loaded, calls, primitives.length, credits.length], [false, 2, 4, 1, 1], 'complete site clears warning and attaches buildings');
+    assert.deepEqual([incomplete, loaded, calls, credits.length], [false, 2, 4, 1], 'complete site clears warning and attaches buildings');
+    assert.deepEqual(primitives, [completePrimitive]);
+    assert.equal(tilesetRef.current, completePrimitive);
   } finally { console.warn = warn; }
   session.update(null);
   assert.deepEqual([primitives.length, credits.length, tilesetRef.current], [0, 0, null]);

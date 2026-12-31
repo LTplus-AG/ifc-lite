@@ -224,6 +224,24 @@ test('never switches while tiles are still loading or refining, and isolates dis
   } as never, ubPlace), false, 'coarse tile with unloaded child');
   assert.equal(lacksGoogleTiles(C, {
     root: WORLD_ROOT([
+      {
+        boundingSphere: new C.BoundingSphere(ubPlace, 128),
+        content: { ready: true, trianglesLength: 100 },
+        children: [{ boundingSphere: new C.BoundingSphere(ubPlace, 64), children: [], content: null }],
+      },
+    ]),
+  } as never, ubPlace), false, 'fine tile with unloaded child');
+  assert.equal(lacksGoogleTiles(C, {
+    root: WORLD_ROOT([
+      {
+        boundingSphere: new C.BoundingSphere(ubPlace, 64),
+        content: { ready: true, trianglesLength: 73 },
+        children: [{ boundingSphere: new C.BoundingSphere(ubPlace, 32), children: [], content: { ready: false, trianglesLength: 0 } }],
+      },
+    ]),
+  } as never, ubPlace), false, 'fine tile with not-ready external tileset child');
+  assert.equal(lacksGoogleTiles(C, {
+    root: WORLD_ROOT([
       { boundingSphere: new C.BoundingSphere(ubPlace, 510), children: [], content: { ready: true, trianglesLength: 104 } },
     ]),
   } as never, ubPlace), false, 'mid-zoom tile still refining');

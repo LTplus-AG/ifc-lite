@@ -163,16 +163,16 @@ export function lacksGoogleTiles(
     }
   }
 
-  let finestLoadedOverPlace = Infinity;
-  let hasUnloadedLeafOverPlace = false;
+  let finestTerminalLoaded = Infinity;
+  let hasUnloadedTerminal = false;
   let sawTriangleCount = false;
   let foundRichMesh = false;
 
-  const visit = (tile: TileNode): void => {
-    if (foundRichMesh) return;
+  const visit = (tile: TileNode): boolean => {
+    if (foundRichMesh) return false;
     const { center, radius } = tile.boundingSphere;
     const col = columnDistance(C, center, up);
-    if (col > radius + LOCAL_NEIGHBORHOOD_METRES) return;
+    if (col > radius + LOCAL_NEIGHBORHOOD_METRES) return false;
 
     const coversPlace = col <= radius;
     const loaded = hasLoadedMesh(tile);
@@ -181,24 +181,27 @@ export function lacksGoogleTiles(
       sawTriangleCount = true;
       if (trianglesLength >= MIN_3D_TRIANGLES) {
         foundRichMesh = true;
-        return;
+        return coversPlace;
       }
     }
-    if (coversPlace) {
-      if (loaded) finestLoadedOverPlace = Math.min(finestLoadedOverPlace, radius);
-      if (tile.children.length === 0 && !loaded) hasUnloadedLeafOverPlace = true;
-    }
+    let childCoversPlace = false;
     for (const child of tile.children) {
-      visit(child);
-      if (foundRichMesh) return;
+      if (visit(child)) childCoversPlace = true;
+      if (foundRichMesh) return coversPlace;
     }
+    if (coversPlace && !childCoversPlace) {
+      if (loaded) finestTerminalLoaded = Math.min(finestTerminalLoaded, radius);
+      else hasUnloadedTerminal = true;
+    }
+    return coversPlace;
   };
 
   visit(tileset.root as TileNode);
 
   if (foundRichMesh) return false;
-  if (finestLoadedOverPlace === Infinity) return false;
-  if (finestLoadedOverPlace <= FINE_TILE_METRES) return sawTriangleCount;
-  if (finestLoadedOverPlace > COARSE_TILE_METRES) return !hasUnloadedLeafOverPlace;
+  if (finestTerminalLoaded === Infinity) return false;
+  if (hasUnloadedTerminal) return false;
+  if (finestTerminalLoaded <= FINE_TILE_METRES) return sawTriangleCount;
+  if (finestTerminalLoaded > COARSE_TILE_METRES) return true;
   return false;
 }

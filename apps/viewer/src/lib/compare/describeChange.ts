@@ -20,14 +20,13 @@ import { RelationshipType } from '@ifc-lite/data';
 import {
   extractAllEntityAttributes,
   extractAllMaterialsOnDemand,
-  scaledPropertyValue,
-  scaledQuantityValue,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { lensMaterialNames } from '@ifc-lite/rules';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import type { FederatedModel } from '../../store/types.js';
 import type { CompareRef } from './buildFingerprints.js';
+import { propertyField, quantityField, unitBeside, type ComparedField } from './comparedField.js';
 import { projectUnitsByEntity } from '../units/entity-owner-units.js';
 import { isGeometricDataName } from './geometricData.js';
 import { compareProperties, compareQuantities } from './comparePropertySets.js';
@@ -116,20 +115,13 @@ function sameValue(a: unknown, b: unknown): boolean {
   return displayValue(a) === displayValue(b);
 }
 
-interface ExtractedField { group: string; name: string; value: unknown }
-
 interface ExtractedData {
   attributes: Map<string, unknown>;
   /** `${psetName} ${propName}` → value */
-  properties: Map<string, ExtractedField>;
+  properties: Map<string, ComparedField>;
   /** `${qtoName} ${qtyName}` -> value */
-  quantities: Map<string, ExtractedField>;
+  quantities: Map<string, ComparedField>;
 }
-
-/** The number as the file has it. One in a unit that cannot be read is compared together with that unit, so it is shown
- *  with it too: 3000 against 3000 would not say what changed (#14926). */
-const shownNumber = (value: unknown, compared: unknown): unknown =>
-  typeof value === 'number' && typeof compared === 'string' ? compared : value;
 
 function extractData(store: IfcDataStore, localId: number): ExtractedData {
   const units = projectUnitsByEntity(store)(localId);
@@ -145,30 +137,22 @@ function extractData(store: IfcDataStore, localId: number): ExtractedData {
     attributes.set(attr.name, attr.value);
   }
 
-  const properties = new Map<string, ExtractedField>();
+  const properties = new Map<string, ComparedField>();
   for (const set of compareProperties(store, localId)) {
     for (const prop of set.properties) {
       if (isGeometricDataName(prop.name) || isGeometricDataName(set.name)) continue;
-      properties.set(`${set.name} ${prop.name}`, {
-        group: set.name,
-        name: prop.name,
-        value: shownNumber(prop.value, scaledPropertyValue(prop.value, prop.dataType, units)),
-      });
+      properties.set(`${set.name} ${prop.name}`, propertyField(set.name, prop, units, store));
     }
   }
 
   // Quantities mirror the data fingerprint (buildFingerprints.ts) so an added /
   // removed / edited quantity surfaces here as a concrete field delta (#1198).
-  const quantities = new Map<string, ExtractedField>();
+  const quantities = new Map<string, ComparedField>();
   for (const set of compareQuantities(store, localId)) {
     if (isGeometricDataName(set.name)) continue;
     for (const qty of set.quantities) {
       if (isGeometricDataName(qty.name)) continue;
-      quantities.set(`${set.name} ${qty.name}`, {
-        group: set.name,
-        name: qty.name,
-        value: shownNumber(qty.value, scaledQuantityValue(qty, units)),
-      });
+      quantities.set(`${set.name} ${qty.name}`, quantityField(set.name, qty, units));
     }
   }
   return { attributes, properties, quantities };
@@ -218,8 +202,8 @@ function diffData(a: ExtractedData, b: ExtractedData): FieldDelta[] {
  *  user-defined label for display only (#1401); they never fire for quantities
  *  (numeric) and never change the comparison key. */
 function diffFieldMap(
-  a: Map<string, ExtractedField>,
-  b: Map<string, ExtractedField>,
+  a: Map<string, ComparedField>,
+  b: Map<string, ComparedField>,
   category: 'property' | 'quantity',
   out: FieldDelta[],
   aCompanion?: string,
@@ -232,7 +216,7 @@ function diffFieldMap(
     const group = (af ?? bf)!.group;
     const name = (af ?? bf)!.name;
     if (af && bf) {
-      if (!sameValue(af.value, bf.value)) out.push({ category, group, name, before: displayEnumValue(af.value, aCompanion), after: displayEnumValue(bf.value, bCompanion), kind: 'changed' });
+      if (!sameValue(af.compared, bf.compared)) out.push({ category, group, name, before: displayEnumValue(af.value, aCompanion) + unitBeside(af, bf), after: displayEnumValue(bf.value, bCompanion) + unitBeside(bf, af), kind: 'changed' });
     } else if (bf) {
       out.push({ category, group, name, after: displayEnumValue(bf.value, bCompanion), kind: 'added' });
     } else if (af) {

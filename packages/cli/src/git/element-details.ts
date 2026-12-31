@@ -123,6 +123,15 @@ export interface ElementDiffDetail {
   readonly geometry?: GeometryDiffDetail;
 }
 
+interface PropertySnapshot {
+  /** The value in SI with its dimension: decides whether the property changed. */
+  readonly comparable: string;
+  /** The value as the file has it. */
+  readonly display: string;
+  /** Unit of a number, its own or that of the project. */
+  readonly unit?: string;
+}
+
 export interface ElementSnapshot {
   readonly expressId: number;
   readonly globalId: string;
@@ -130,7 +139,7 @@ export interface ElementSnapshot {
   readonly name?: string;
   readonly container?: string;
   readonly attributes: ReadonlyMap<string, string | null>;
-  readonly propertySets: ReadonlyMap<string, ReadonlyMap<string, { readonly comparable: string; readonly display: string }>>;
+  readonly propertySets: ReadonlyMap<string, ReadonlyMap<string, PropertySnapshot>>;
   readonly quantitySets: ReadonlyMap<string, ReadonlyMap<string, number>>;
   readonly typeAssignments: readonly string[];
   readonly materials: readonly string[];
@@ -201,17 +210,18 @@ export function extractElementSnapshot(
     attributes.set(attrName, normalizeStepToken(raw));
   }
 
-  const propertySets = new Map<string, Map<string, { comparable: string; display: string }>>();
+  const propertySets = new Map<string, Map<string, PropertySnapshot>>();
   const rawPsets = isTypeObject
     ? extractTypeEntityOwnProperties(store, expressId)
     : extractPropertiesOnDemand(store, expressId);
   for (const set of rawPsets) {
-    const props = propertySets.get(set.name) ?? new Map<string, { comparable: string; display: string }>();
+    const props = propertySets.get(set.name) ?? new Map<string, PropertySnapshot>();
     for (const prop of set.properties) {
-      const scaled = scaledPropertyValue(prop.value, prop.dataType, units);
+      const scaled = scaledPropertyValue(prop.value, prop.dataType, units, prop, store);
       props.set(prop.name, {
         comparable: formatScalarValue(scaled),
         display: formatScalarValue(prop.value),
+        unit: typeof prop.value === 'number' ? prop.unit ?? (prop.dataType ? units.unitForMeasure(prop.dataType)?.symbol : undefined) : undefined,
       });
     }
     propertySets.set(set.name, props);
@@ -260,6 +270,11 @@ export function extractElementSnapshot(
   };
 }
 
+/** The value as the file has it, with its unit where the other side has another: 2.5 m against 2.5 mm. */
+function shownBeside(value: PropertySnapshot, other: PropertySnapshot): string {
+  return value.unit !== undefined && value.unit !== other.unit ? `${value.display} ${value.unit}` : value.display;
+}
+
 /** Build a rich per-element diff detail between base and head snapshots. */
 export function diffElementSnapshots(
   baseSnap: ElementSnapshot,
@@ -301,7 +316,7 @@ export function diffElementSnapshots(
       } else if (bVal && !hVal) {
         properties.push({ set: setName, name: propName, kind: 'removed', from: bVal.display });
       } else if (bVal && hVal && bVal.comparable !== hVal.comparable) {
-        properties.push({ set: setName, name: propName, kind: 'changed', from: bVal.display, to: hVal.display });
+        properties.push({ set: setName, name: propName, kind: 'changed', from: shownBeside(bVal, hVal), to: shownBeside(hVal, bVal) });
       }
     }
   }

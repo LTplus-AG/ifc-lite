@@ -358,3 +358,45 @@ it('applies material node colour and opacity to newly-appearing parts during liv
   assert.ok(glassMesh);
   assert.deepEqual(glassMesh.color, [0.7, 0.85, 0.9, 0.25]);
 });
+
+it('clears stale translucent material when live preview switches to an unstyled code-only material', async () => {
+  const { scene, id } = await open(nodes => {
+    nodes.set('mat-red', {
+      path: 'mat-red',
+      attributes: { [ATTR.MATERIAL]: { code: 'Red' }, [ATTR.DIFFUSE_COLOR]: [1, 0, 0], [ATTR.OPACITY]: 0.3 },
+    });
+    const first = nodes.get('first')!;
+    const bodyPath = first.children!.Body;
+    assert.equal(typeof bodyPath, 'string');
+    const bodyNode = nodes.get(bodyPath as string)!;
+    const meshAttrs = { [ATTR.MESH]: bodyNode.attributes![ATTR.MESH] };
+    const redInherits = { material: 'mat-red' };
+    const redOutput = digest(jcsCanonicalString({ attributes: meshAttrs, inherits: redInherits }));
+    const redPath = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', `baked/${redOutput}`);
+    nodes.set(redPath, {
+      path: redPath,
+      inherits: redInherits,
+      attributes: { ...meshAttrs, 'ifcxparam::baked': { outputDigest: redOutput } },
+    });
+    first.children = { ...first.children, Body: redPath };
+    first.attributes = {
+      ...first.attributes,
+      'ifcxparam::derived': {
+        ...(first.attributes!['ifcxparam::derived'] as Record<string, unknown>),
+        outputDigest: { Body: redOutput },
+      },
+    };
+  });
+  // Switch to `oak`, which has `bsi::ifc::material` (`Oak`) and no diffuseColor/opacity.
+  const asked = recorder({
+    status: 'ok',
+    sourceHash: digest('switched-to-plain-oak'),
+    records: { representations: { Body: [{ material: { ref: 'oak' } }] } },
+    meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+  });
+  const result = await scene.evaluate(id('first'), { width: 2, finish: { ref: 'oak' } }, asked.evaluator);
+  assert.equal(result.status, 'ok');
+  const bodyMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
+  assert.ok(bodyMesh);
+  assert.deepEqual(bodyMesh.color, [0.8, 0.8, 0.8, 1]);
+});

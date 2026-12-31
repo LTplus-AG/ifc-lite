@@ -157,7 +157,7 @@ export function retainParametricScene(
     for (const key of [ATTR.DIFFUSE_COLOR, ATTR.OPACITY] as const) {
       if (target.attributes.has(key)) attributes.set(key, target.attributes.get(key));
     }
-    if (attributes.size) materialNodes.set(path, { path, attributes, children: new Map() });
+    materialNodes.set(path, { path, attributes, children: new Map() });
   };
   for (const [path, node] of composed) {
     if (node.attributes.has(ATTR.MATERIAL)) retainMaterial(path, node);

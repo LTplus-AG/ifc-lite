@@ -3,10 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { ATTR, type ComposedNode } from '../types.js';
+import { ownKeys, ownNullMasks, PRESENTATION } from './carrier.js';
 import type { EvaluatedScene, EvaluationMesh, EvaluationResult } from './evaluator.js';
 import { PARAM_BAKED, paramRecord } from './inputs-hash.js';
 
-export const PRESENTATION = [ATTR.TRANSFORM, ATTR.VISIBILITY, ATTR.DIFFUSE_COLOR, ATTR.OPACITY];
+export { PRESENTATION };
+const APPEARANCE = [ATTR.DIFFUSE_COLOR, ATTR.OPACITY] as const;
+const PLACEMENT = [ATTR.TRANSFORM, ATTR.VISIBILITY] as const;
 
 // The profile identifies representation families. The evaluation's records
 // identify individual children within them (ifcx-param, Material partition).
@@ -101,8 +104,8 @@ export function recordedBakes(owner: ComposedNode, outputDigest: unknown): Map<s
     digests && Object.hasOwn(digests, name) && typeof digests[name] === 'string' && child.attributes.has(PARAM_BAKED)));
 }
 
-/** Map each evaluated child name to the material node path its first record names. */
-function recordedMaterials(records?: Readonly<Record<string, unknown>>): Map<string, string> {
+/** The material node of each baked child that has one, from the records of its evaluation. */
+export function recordedMaterials(records?: Readonly<Record<string, unknown>>): Map<string, string> {
   const result = new Map<string, string>();
   const representations = paramRecord(records?.representations);
   if (!representations) return result;
@@ -145,50 +148,78 @@ export function applyEvaluatedMeshes(
       throw new Error(`Evaluated IFCX mesh would replace authored child ${name}`);
     }
   }
-  function presentation(previous?: ComposedNode) {
+  function pick(previous: ComposedNode | undefined, keys: readonly string[]) {
     const attributes = new Map<string, unknown>();
-    for (const key of PRESENTATION) {
+    for (const key of keys) {
       if (previous?.attributes.has(key)) attributes.set(key, previous.attributes.get(key));
     }
     return attributes;
+  }
+  function uniquePath(prefix: string, previous?: ComposedNode) {
+    let index = 0;
+    while (composed.has(prefix + index) || previous?.children.has(prefix + index)) index++;
+    return prefix + index;
+  }
+  function applyMaterial(
+    attributes: Map<string, unknown>,
+    previous: ComposedNode | undefined,
+    materialPath: string | undefined,
+  ): void {
+    const materialNode = materialPath ? materialNodes.get(materialPath) : undefined;
+    const prevOwn = previous ? ownKeys(previous) : undefined;
+    const prevNulls = previous ? ownNullMasks(previous) : undefined;
+    const prevMaterial = previous?.inherits?.material;
+    const materialChanged = typeof prevMaterial === 'string' && prevMaterial !== materialPath;
+    for (const key of APPEARANCE) {
+      if (prevNulls?.has(key)) {
+        attributes.delete(key);
+        continue;
+      }
+      if (prevOwn?.has(key)) {
+        if (previous?.attributes.has(key)) attributes.set(key, previous.attributes.get(key));
+        continue;
+      }
+      if (materialNode) {
+        if (materialNode.attributes.has(key)) attributes.set(key, materialNode.attributes.get(key));
+        else attributes.delete(key);
+      } else if (materialChanged) {
+        attributes.delete(key);
+      }
+    }
   }
   // Keep a presentation-only copy of a non-leaf bake at its original path.
   // The graph uses that path for root discovery. Dropping it would re-root
   // the old subtree and render its products without the occurrence transform.
   function retainSubtree(previous: ComposedNode, replacement?: ComposedNode): ComposedNode {
-    const attributes = presentation(previous);
-    const nested = new Map(previous.children);
-    if (replacement) nested.set(replacement.path, replacement);
+    if (!replacement) {
+      return { path: previous.path, attributes: pick(previous, PRESENTATION), children: new Map(previous.children) };
+    }
+    // Keep only placement/visibility on the shared wrapper so previous material
+    // presentation never leaks into a replacement with a different or unstyled material.
+    const attributes = pick(previous, PLACEMENT);
+    const appearance = pick(previous, APPEARANCE);
+    const nested = new Map<string, ComposedNode>();
+    if (appearance.size) {
+      const retainedPath = uniquePath(`\0ifcx-param:retained:${JSON.stringify([owner.path, previous.path])}:`, previous);
+      nested.set(retainedPath, { path: retainedPath, attributes: appearance, children: new Map(previous.children) });
+    } else {
+      for (const [edge, nestedChild] of previous.children) nested.set(edge, nestedChild);
+    }
+    nested.set(replacement.path, replacement);
     return { path: previous.path, attributes, children: nested };
   }
   for (const mesh of meshes) {
     const previous = bakedEdges.get(mesh.name);
     bakedEdges.delete(mesh.name);
-    const leafPrevious = previous?.children.size ? undefined : previous;
-    const attributes = presentation(leafPrevious);
-    const materialPath = materials.get(mesh.name);
-    const materialNode = materialPath ? materialNodes.get(materialPath) : undefined;
-    if (materialNode) {
-      const prevMaterial = leafPrevious?.inherits?.material;
-      const materialChanged = typeof prevMaterial === 'string' && prevMaterial !== materialPath;
-      for (const key of [ATTR.DIFFUSE_COLOR, ATTR.OPACITY] as const) {
-        if (materialChanged) {
-          if (materialNode.attributes.has(key)) attributes.set(key, materialNode.attributes.get(key));
-          else attributes.delete(key);
-        } else if (!attributes.has(key) && materialNode.attributes.has(key)) {
-          attributes.set(key, materialNode.attributes.get(key));
-        }
-      }
-    }
+    const nonLeaf = Boolean(previous?.children.size);
+    const attributes = nonLeaf ? pick(previous, APPEARANCE) : pick(previous, PRESENTATION);
+    applyMaterial(attributes, previous, materials.get(mesh.name));
     // A new envelope has no stored visibility to copy; the bake says it is hidden.
     if (mesh.invisible && !previous?.attributes.has(ATTR.VISIBILITY)) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
     // Use an extraction-only identity so a shared baked node stays addressable.
-    const prefix = `\0ifcx-param:${JSON.stringify([owner.path, mesh.name])}:`;
-    let index = 0;
-    while (composed.has(prefix + index) || previous?.children.has(prefix + index)) index++;
-    const path = prefix + index;
+    const path = uniquePath(`\0ifcx-param:${JSON.stringify([owner.path, mesh.name])}:`, previous);
     const child: ComposedNode = { path, attributes, children: new Map() };
-    children.set(mesh.name, previous?.children.size ? retainSubtree(previous, child) : child);
+    children.set(mesh.name, nonLeaf ? retainSubtree(previous!, child) : child);
     scene.meshes.set(child, mesh);
   }
   for (const [name, previous] of bakedEdges) {

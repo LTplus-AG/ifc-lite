@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { CrsEngine } from '@ifc-lite/geo';
+import { resolveTransformOperation, type CrsEngine } from '@ifc-lite/geo';
 import type { SiteContextAttribution } from '../attribution.js';
 import type { CityModelData } from '../city-model.js';
 import {

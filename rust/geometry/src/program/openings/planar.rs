@@ -99,6 +99,8 @@ pub(super) struct Capture<'a> {
     residual: Option<Classifier<'a>>,
     phase: Phase,
     next: Option<OpeningPoll>,
+    /// Handed to the residual pass: see [`super::lies_outside`].
+    host_bounds: Option<super::HostBounds>,
 }
 
 #[derive(Clone, Copy)]
@@ -112,7 +114,7 @@ enum Phase {
 }
 
 impl<'a> Capture<'a> {
-    pub(super) fn new(element: &'a DecodedEntity, ids: &'a [u32]) -> Self {
+    pub(super) fn new(element: &'a DecodedEntity, ids: &'a [u32], host_bounds: Option<super::HostBounds>) -> Self {
         Self {
             element,
             ids: ids.iter(),
@@ -127,6 +129,7 @@ impl<'a> Capture<'a> {
             residual: None,
             phase: Phase::Host,
             next: None,
+            host_bounds,
         }
     }
 
@@ -219,8 +222,9 @@ impl<'a> Capture<'a> {
                     }
                 }
                 Phase::Residual => {
-                    let ids = std::mem::take(&mut self.residual_ids);
-                    self.residual = Some(Classifier::residual(self.element, ids));
+                    let mut residual = Classifier::residual(self.element, std::mem::take(&mut self.residual_ids));
+                    residual.host_bounds = self.host_bounds;
+                    self.residual = Some(residual);
                 }
                 Phase::Waiting => {
                     return OpeningPoll::Complete(Err(protocol("planar reply pending")))

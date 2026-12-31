@@ -5,7 +5,7 @@
 //! only when its stage is reached.
 use super::classify::Classifier;
 use super::requests::{OpeningReady, OpeningReply, OpeningSource};
-use super::{planar, protocol, rectangular, OpeningOutput, OpeningPoll};
+use super::{planar, protocol, rectangular, HostBounds, OpeningOutput, OpeningPoll};
 use crate::program::opening::OpeningChild;
 use crate::router::voids::bool2d_path::{self, Bool2dCut};
 use crate::router::voids::{CutterKind, ParamRectCut, VoidContext};
@@ -20,6 +20,7 @@ pub(crate) struct HostOpenings<'a> {
     merged_openings: Vec<CutterKind>,
     param: Option<ParamRectCut>,
     next: Option<OpeningPoll>,
+    host_bounds: Option<HostBounds>,
 }
 
 enum Stage<'a> {
@@ -40,6 +41,15 @@ impl<'a> HostOpenings<'a> {
             merged_openings: Vec::new(),
             param: None,
             next: None,
+            host_bounds: None,
+        }
+    }
+
+    /// Set before the first poll; both classification passes read it.
+    pub(super) fn within(&mut self, bounds: Option<HostBounds>) {
+        self.host_bounds = bounds;
+        if let Stage::Classify(classifier) = &mut self.stage {
+            classifier.host_bounds = bounds;
         }
     }
 
@@ -101,7 +111,7 @@ impl<'a> HostOpenings<'a> {
     /// their output and only the remaining hosts reach the 2D re-extrude.
     fn planar(&mut self) {
         if bool2d_path::enabled() {
-            self.stage = Stage::Planar(planar::Capture::new(self.host, self.ids));
+            self.stage = Stage::Planar(planar::Capture::new(self.host, self.ids, self.host_bounds));
         } else {
             self.finish(None);
         }

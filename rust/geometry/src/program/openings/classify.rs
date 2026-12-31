@@ -3,7 +3,7 @@
 //! occurrence owns its body parts and probe results; per-item probes run as
 //! child controls and every classification decision is a numerical packet.
 use super::requests::{OpeningReady, OpeningReply, OpeningSource};
-use super::{protocol, source_option, OpeningOutput, OpeningPoll};
+use super::{protocol, source_option, HostBounds, OpeningOutput, OpeningPoll};
 use crate::program::opening::{OpeningBounds, OpeningChild, OpeningProgram};
 use crate::router::voids::geom::{bounds_are_the_box, signed_permutation_map};
 use crate::router::voids::CutterKind;
@@ -32,6 +32,7 @@ pub(crate) struct Classifier<'a> {
     diagnostic: Vec<OpeningDiagnostic>,
     /// Requested id and vertex count attributed to the running decisions.
     decision: (u32, usize),
+    pub(super) host_bounds: Option<HostBounds>,
 }
 
 /// The requested ids: the gateway's borrowed list, or a residual subset the
@@ -100,6 +101,7 @@ impl<'a> Classifier<'a> {
             output: Vec::new(),
             diagnostic: if recording { Vec::with_capacity(count) } else { Vec::new() },
             decision: (0, 0),
+            host_bounds: None,
         }
     }
 
@@ -253,6 +255,10 @@ impl<'a> Classifier<'a> {
             OpeningReply::Metrics(parts, triangles, vertices) => {
                 if parts.is_empty() {
                     self.unmeshable(router);
+                    return Ok(());
+                }
+                if super::lies_outside(self.host_bounds, &parts) {
+                    self.skip();
                     return Ok(());
                 }
                 let current = self.current()?;

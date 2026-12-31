@@ -189,3 +189,21 @@ fn an_opening_standard_case_takes_both_opening_fast_paths() {
         assert_eq!(calls.get(), 0, "{ifc_type:?}: no block callback for an all-extrusion host");
     }
 }
+
+/// A slab split into parts gives every part all of the slab's openings
+/// (#14136). An opening whose body lies wholly outside the walked host is
+/// dropped after its body: no bounds or item probe, no classification, and
+/// the host is left as walked.
+#[test]
+fn an_opening_outside_the_host_is_not_classified_14136() {
+    let far = SOURCE.replace("#30=IFCCARTESIANPOINT((3.,-0.2,-1.));", "#30=IFCCARTESIANPOINT((50.,-0.2,-1.));");
+    let (router, calls) = router(usize::MAX);
+    let mut decoder = EntityDecoder::new(&far);
+    let host = decoder.decode_by_id(10).unwrap();
+    let walked = router.process_element_with_voids(&host, &mut decoder, &FxHashMap::default()).unwrap();
+    let voids: FxHashMap<u32, Vec<u32>> = [(10, vec![21])].into_iter().collect();
+    let cut = router.process_element_with_voids(&host, &mut decoder, &voids).unwrap();
+    assert_eq!(calls.get(), 1, "only the block's body");
+    assert_eq!(classified(&router), 0);
+    assert_eq!((cut.positions, cut.indices), (walked.positions, walked.indices));
+}

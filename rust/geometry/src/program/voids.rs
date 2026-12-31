@@ -305,7 +305,7 @@ fn hosts_complete<'a>(host: &'a DecodedEntity, ids: &'a [u32], hosts: Result<Pro
             Phase::Complete(Ok(ProductOutput::Styled(StyledParts::new())))
         }
         Ok(hosts) if ids.is_empty() => Phase::Complete(Ok(hosts)),
-        Ok(hosts) => poll_openings(Box::new(OpeningControl::host(host, ids)), hosts),
+        Ok(hosts) => poll_openings(Box::new(OpeningControl::host(host, ids).within(&hosts)), hosts),
         Err(error) => Phase::Complete(Err(error)),
     }
 }

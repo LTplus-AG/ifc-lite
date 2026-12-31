@@ -634,6 +634,13 @@ ${validTri.repeat(80)}
       fetch: async (_u, init) => init?.method === 'HEAD' ? new Response(null, { status: 405 }) : new Response(singleZip('pad-mnt.gml', padded, 8)),
     })).rejects.toThrow(/datum mismatch.*EPSG:6647/);
 
+    // Split whitespace between srsName and '=' across DecompressionStream chunks is caught via trailingKey.
+    const paddedBeforeEq = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml"><!--${noise}--><gml:Envelope srsName${' '.repeat(220)}='EPSG:6647'/></CityModel>`;
+    await expect(fetchMontrealMnt({
+      bounds: OUTREMONT_TIN_BOX,
+      fetch: async (_u, init) => init?.method === 'HEAD' ? new Response(null, { status: 405 }) : new Response(singleZip('pad-eq-mnt.gml', paddedBeforeEq, 8)),
+    })).rejects.toThrow(/datum mismatch.*EPSG:6647/);
+
     // Unfinished MNT GML lacking </CityModel> is rejected before committing samples.
     const unfinishedMnt = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">${validTri}`;
     const unfinishedRes = await fetchMontrealMnt({
@@ -644,12 +651,15 @@ ${validTri.repeat(80)}
     expect(unfinishedRes.usage.validSamples).toBe(0);
     expect(unfinishedRes.coverage.reasons[0]).toMatch(/missing <\/CityModel>/);
 
-    // Unclosed srsName at EOF in MNT is rejected before committing samples.
-    const unclosedSrsMnt = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml"><gml:Envelope srsName="EPSG:2950`;
-    await expect(fetchMontrealMnt({
-      bounds: OUTREMONT_TIN_BOX,
+    // Unclosed srsName at EOF in MNT omits the archive before committing samples.
+    const unclosedSrsMnt = `<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">${validTri}<gml:Envelope srsName="EPSG:2950`;
+    const unclosedSrsRes = await fetchMontrealMnt({
+      bounds: [295_629, 5_041_520, 295_631, 5_041_522],
       fetch: async (_u, init) => init?.method === 'HEAD' ? new Response(null, { status: 405 }) : new Response(singleZip('unclosed-srs.gml', unclosedSrsMnt)),
-    })).rejects.toThrow(/unclosed srsName/);
+    });
+    expect(unclosedSrsRes.bytes).toBeNull();
+    expect(unclosedSrsRes.usage.validSamples).toBe(0);
+    expect(unclosedSrsRes.coverage.reasons[0]).toMatch(/unclosed srsName/);
 
     // XML-escaped HTTP crs-compound and MTM 8 + CGVD28 are accepted; bare MTM 8 alone is rejected.
     for (const ok of [

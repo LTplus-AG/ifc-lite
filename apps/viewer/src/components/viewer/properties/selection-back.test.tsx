@@ -176,6 +176,30 @@ test('each step back restores the view it was left from', async () => {
   assert.equal(framed, 4);
 });
 
+test('a selection made right after going back keeps its own view', async () => {
+  await act(() => new Promise<void>((done) => { setTimeout(done, 80); }));
+  let restored = 0;
+  useViewerStore.setState({ cameraCallbacks: {
+    getViewpoint: () => ({
+      position: { x: 1, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, fov: 45, projectionMode: 'perspective',
+    }),
+    applyViewpoint: () => { restored++; },
+    frameSelection: () => {},
+  } });
+  await select(north(WALL_A));
+  await follow(STOREY);
+  const back = arrow();
+  assert.ok(back);
+  act(() => {
+    back.click();
+    state().setSelectedEntityIds([globalId(north(WALL_B))]);
+    state().setSelectedEntity(north(WALL_B));
+  });
+  await act(() => new Promise<void>((done) => { setTimeout(done, 80); }));
+  assert.equal(title(), 'Wall B');
+  assert.equal(restored, 0);
+});
+
 test('a deleted element is skipped', async () => {
   await select(north(WALL_A));
   await follow(STOREY);

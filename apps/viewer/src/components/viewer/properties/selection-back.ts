@@ -94,12 +94,11 @@ function goBack(): void {
   state.setSelectedEntityIds([...highlighted.filter((id) => id !== primaryId), primaryId]);
   state.setSelectedEntity(primary);
   useViewerStore.setState({ selectedEntitiesSet: new Set(members.map(entityRefToString)) });
-  useHistory.setState({
-    steps: history.steps.slice(0, index),
-    revision: useViewerStore.getState().selectionRevision,
-  });
+  const revision = useViewerStore.getState().selectionRevision;
+  useHistory.setState({ steps: history.steps.slice(0, index), revision });
   window.setTimeout(() => {
-    const { applyViewpoint, frameSelection } = useViewerStore.getState().cameraCallbacks;
+    const { cameraCallbacks: { applyViewpoint, frameSelection }, selectionRevision } = useViewerStore.getState();
+    if (selectionRevision !== revision) return; // Something else was selected meanwhile.
     if (step.viewpoint && applyViewpoint) applyViewpoint(step.viewpoint, true);
     else frameSelection?.();
   }, 50);

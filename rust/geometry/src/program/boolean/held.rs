@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Small cuts wait until the other cuts of a spine are made, and are then made together or
-//! left out (#16101, `small_cuts`). Only then it shows what they do to the part. And made
-//! one by one, each would run over the triangles the ones before it left, and so would the
-//! larger cuts that follow.
+//! Small cuts wait until the other cuts of a spine are made, and are then made one by one
+//! or left out (#16101, `small_cuts`). Only then it shows what they do to the part. And the
+//! larger cuts do not run over the triangles that the small ones leave.
 //!
 //! They wait only where nothing but differences follows: these can be made in any order.
 //! Before a union, and in a cutter, each is made where it stands. Only an item that is given

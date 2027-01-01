@@ -9,25 +9,24 @@
 //!
 //! The decision is made on the finished item: what is a recess at first can go through once
 //! another cutter has taken the wall behind it. So small cuts wait until the other cuts of
-//! the item are made (`program/boolean/held.rs`), and are then made together or left out
-//! ([`settle`]). It reads the meshes and not the class of the product, because products of
-//! different classes share items of equal content.
+//! the item are made (`program/boolean/held.rs`), and are then made one by one, as in
+//! full mode, or left out ([`settle`]). It reads the meshes and not the class of the product,
+//! because products of different classes share items of equal content.
 //!
 //! Small cuts have a work allowance of their own, so no other cut of the product is refused
 //! for them.
 
 mod convex;
-mod make;
 mod openings;
 
 use super::cut_heuristics::cutter_below_skip_ratio;
 use super::BooleanClippingProcessor;
 use crate::exact_topology::strict_closed_mesh;
+use crate::kernel::budget;
 use crate::mesh_check::{signed_volume_about, volume_reference};
-use crate::{Mesh, Point3};
+use crate::{BoolFailureReason, BoolOp, ClippingProcessor, Mesh, Point3};
 pub(crate) use convex::Convex;
 use convex::{apart, cut_through, triangle};
-use make::cut_all;
 use openings::{groups, Reached};
 
 /// A part whose second-longest side reaches this many metres is flat or bulky, not
@@ -224,6 +223,30 @@ impl Part {
         let k = (1..3).fold(0, |thin, k| if side[k] < side[thin] { k } else { thin });
         f64::from(min[k]) <= f64::from(self.bounds.0[k]) + self.slack
             && f64::from(max[k]) >= f64::from(self.bounds.1[k]) - self.slack
+    }
+}
+
+/// The cuts of one round of [`settle`]: `holes` in the order they have in the file, each cut
+/// out of `host` as it is then with the operation of full mode (`SolidBooleanPlan::evaluate`),
+/// but on the allowance for small cuts. One that is refused leaves the part as it was and is
+/// on record. It is not tried again, as full mode may do with a chain (`recut_chain`).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn cut_all(recorder: &BooleanClippingProcessor, host: &mut Mesh, holes: &[Small], scale: f64) {
+    for Small { cutter, .. } in holes {
+        let made = budget::small_cuts(|| {
+            let clipper = ClippingProcessor::with_unit_scale(scale);
+            let cut = clipper.subtract_operand(host, cutter).into_mesh();
+            recorder.absorb_failures(clipper.take_failures());
+            Some(cut)
+        });
+        match made {
+            Some(Some(cut)) => *host = cut,
+            Some(None) => {}
+            // The allowance was used up before.
+            None => recorder.record_failure(BoolOp::Difference, BoolFailureReason::OperandTooLarge {
+                polys_a: host.triangle_count(), polys_b: cutter.triangle_count(),
+            }),
+        }
     }
 }
 

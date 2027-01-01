@@ -123,12 +123,6 @@ impl ClippingProcessor {
         self.subtract_mesh_many_inner::<true>(host_mesh, cutters, false)
     }
 
-    /// [`Self::subtract_mesh_many`] for `IfcBooleanResult` operands, which keep the
-    /// weld of [`Self::subtract_operand`].
-    pub(crate) fn subtract_operands(&self, host_mesh: &Mesh, operands: &[&Mesh]) -> GroupCut {
-        self.subtract_mesh_many_inner::<false>(host_mesh, operands, false)
-    }
-
     /// Reuse a validated, consolidated conforming miss only for a void group
     /// whose welded operands equal the sequential kernel operands (#6516).
     /// Other callers retain the public batch outcome contract.

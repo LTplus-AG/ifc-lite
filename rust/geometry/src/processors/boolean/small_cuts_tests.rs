@@ -3,8 +3,7 @@
 use super::*;
 use crate::kernel::arrangement::box_mesh;
 use crate::kernel::mesh_bridge::{orient_outward, tris_to_mesh};
-use crate::mesh_check::{unpaired_edges, ClosureVerdict};
-use crate::ClippingProcessor;
+use crate::mesh_check::unpaired_edges;
 
 fn block(min: V, max: V) -> Mesh {
     tris_to_mesh(&box_mesh(min, max))
@@ -262,23 +261,34 @@ fn a_cut_through_the_section_is_made_at_any_angle() {
     ]));
     // An end cut by a cutter with a dent in its far side, so it is not convex.
     let dented = minus(&block([8.6, -0.1, -0.1], [9.2, 0.3, 0.6]), &block([9.1, 0.05, 0.1], [9.3, 0.15, 0.3]));
-    for (name, cutter, expected) in [
-        ("its end cut off", &block([8.7, -0.1, -0.1], [9.1, 0.3, 0.6]), "section"),
-        ("a piece out of its middle", &block([4.0, -0.1, -0.1], [4.6, 0.3, 0.6]), "section"),
-        ("a wedge out of its middle", &wedge, "section"),
-        ("its end cut off by a cutter with a dent", &dented, "cut"),
-        ("a notch", &notch, "cut"),
-        ("a cope at its end", &block([-0.1, -0.1, 0.4], [0.3, 0.3, 0.6]), "cut"),
-        ("a hole in its web", &block([2.0, -0.1, 0.1], [2.5, 0.3, 0.3]), "cut"),
+    // The litres are those of the file: what the cutter and the beam share.
+    for (name, cutter, expected, litres) in [
+        ("its end cut off", &block([8.7, -0.1, -0.1], [9.1, 0.3, 0.6]), "section", 30.0),
+        ("a piece out of its middle", &block([4.0, -0.1, -0.1], [4.6, 0.3, 0.6]), "section", 60.0),
+        ("a wedge out of its middle", &wedge, "either", 65.0),
+        ("its end cut off by a cutter with a dent", &dented, "cut", 40.0),
+        ("a notch", &notch, "cut", 75.0 / 7.0),
+        ("a cope at its end", &block([-0.1, -0.1, 0.4], [0.3, 0.3, 0.6]), "cut", 6.0),
+        ("a hole in its web", &block([2.0, -0.1, 0.1], [2.5, 0.3, 0.3]), "cut", 20.0),
     ] {
-        for (host, cutter) in [(beam.clone(), cutter.clone()), (tilted(&beam), tilted(cutter))] {
-            assert_eq!(kind(&host, &cutter, 1.0), expected, "{name}");
-            if let Ok(mesh) = cut_off(&host, &cutter, 1.0) {
-                // The kernel moves every corner of the host by up to half a step of its grid, and
-                // the planes none: 0.2 litres over 13 m2 at most. The cut takes 30 and more.
-                let (cut, full) = (volume(&mesh), volume(&minus(&host, &cutter)));
-                assert!((cut - full).abs() < 2e-4, "{name}: {cut} is not {full}");
-            }
+        for (turned, host, cutter) in [(false, beam.clone(), cutter.clone()), (true, tilted(&beam), tilted(cutter))] {
+            // Planes do it only where the corners of the cap are stored bit for bit as those of
+            // the walls. At a face that is not along an axis they seldom are, and the kernel does it.
+            let kind = kind(&host, &cutter, 1.0);
+            let either = expected == "either" || (turned && expected == "section");
+            assert!(kind == expected || (either && ["cut", "section"].contains(&kind)), "{name}, turned {turned}: {kind}");
+            let recorder = BooleanClippingProcessor::with_skip_small_cuts(true);
+            let cut = match cut_off(&host, &cutter, 1.0) {
+                Ok(left) => left,
+                Err(convex) => settle(&recorder, host.clone(), vec![Small { cutter: cutter.clone(), convex }], 1.0),
+            };
+            assert_eq!(recorder.failure_mark(), 0, "{name}, turned {turned}: {:?}", recorder.take_failures());
+            // The kernel moves every corner by up to half a step of its grid, and the planes
+            // none: 0.2 litres over 13 m2 at most.
+            let taken = (volume(&host) - volume(&cut)) * 1000.0;
+            assert!((taken - litres).abs() < 0.3, "{name}, turned {turned}: {taken} litres and not {litres}");
+            let full = (volume(&host) - volume(&minus(&host, &cutter))) * 1000.0;
+            assert!((taken - full).abs() < 0.3, "{name}, turned {turned}: {taken} litres, by the kernel {full}");
         }
     }
 }
@@ -365,31 +375,24 @@ fn recesses_that_share_a_face_are_one_opening() {
     assert_eq!(Part::of(&beam, 0.001).to_cut(&beam, &held), [false, false]);
 }
 
+/// Small cuts are made as in full mode: the same corners and triangles in the same order.
 #[test]
-fn holes_cut_together_take_what_they_take_one_by_one() {
+fn small_cuts_are_made_one_by_one_in_the_order_of_the_file() {
     // In millimetres, where every corner is on the grid of the kernel and stays.
     let wall = block([0.0; 3], [10_000.0, 200.0, 3000.0]);
     let niche = |x: f64, z: f64| block([x, 100.0, z], [x + 100.0, 300.0, z + 100.0]);
-    // Two that overlap by half, two that share a face, and nineteen apart.
+    // Two that overlap by half, two that share a face, and nineteen apart. Made in groups that
+    // lie apart, they left three edges without a partner.
     let mut holes = vec![niche(1000.0, 1000.0), niche(1050.0, 1000.0), niche(2000.0, 1000.0), niche(2100.0, 1000.0)];
     holes.extend((0..19).map(|i| niche(300.0 + 500.0 * f64::from(i), 2000.0)));
     let expected = 6e9 - (1.5 + 2.0 + 19.0) * 1e6;
-    for backwards in [false, true] {
-        let mut held: Vec<Small> = holes.iter().map(|cutter| Small { cutter: cutter.clone(), convex: None }).collect();
-        if backwards {
-            held.reverse();
-        }
-        let recorder = BooleanClippingProcessor::with_skip_small_cuts(true);
-        let mut cut = wall.clone();
-        cut_all(&recorder, &mut cut, &held, 0.001);
-        assert!((volume(&cut) - expected).abs() < 10.0, "{} is not {expected}", volume(&cut));
-        // Closed as the kernel's own audit has it, and no worse than one by one.
-        let one_by_one = held.iter().fold(wall.clone(), |host, hole| {
-            ClippingProcessor::with_unit_scale(0.001).subtract_operand(&host, &hole.cutter).into_mesh().unwrap()
-        });
-        let edges = [&cut, &one_by_one].map(unpaired_edges);
-        let closed = ClosureVerdict::for_mesh_in_units(&cut, 0.001).closed_enough_to_emit();
-        assert!(closed && edges[0] <= edges[1], "backwards {backwards}: closed {closed}, edges without a partner {edges:?}");
-        assert_eq!(recorder.failure_mark(), 0);
-    }
+    let recorder = BooleanClippingProcessor::with_skip_small_cuts(true);
+    let clipper = ClippingProcessor::with_unit_scale(0.001);
+    let one_by_one = holes.iter().fold(wall.clone(), |host, hole| clipper.subtract_operand(&host, hole).into_mesh().unwrap());
+    let held = holes.into_iter().map(|cutter| Small { cutter, convex: None }).collect();
+    let cut = settle(&recorder, wall, held, 0.001);
+    assert_eq!(recorder.failure_mark(), 0);
+    assert_eq!((&cut.positions, &cut.indices), (&one_by_one.positions, &one_by_one.indices));
+    assert!((volume(&cut) - expected).abs() < 10.0, "{} is not {expected}", volume(&cut));
+    assert_eq!(unpaired_edges(&cut), 0);
 }

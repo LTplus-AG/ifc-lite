@@ -56,6 +56,7 @@ export const exportWarningsEn = {
   'exportWarning.structConfig': 'Structural conversion ({total}). The load configuration is incomplete. Omitted attributes: {attributes}.',
   'exportWarning.structPortLost': 'Structural conversion ({total}). No IfcRelConnectsPortToElement was written. OwnerHistory, Name or Description of IfcRelNests was omitted.',
   'exportWarning.georefNoContext': 'Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.',
+  'exportWarning.georefOtherUnitContext': 'Cannot create IfcMapConversion: every IfcGeometricRepresentationContext belongs to an IfcProject whose length unit cannot be read or differs from that of the georeference. Give the IfcProject of the georeference a context of its own. The IfcProjectedCRS is unaffected.',
   'exportWarning.georefNoCrs': 'Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.',
   'exportWarning.georefPartialPosition': 'Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.',
   'exportWarning.georefDifferentTarget': 'IfcMapConversion targets another coordinate reference system, such as IfcGeographicCRS. This export cannot edit or replace it. No changes were written.',

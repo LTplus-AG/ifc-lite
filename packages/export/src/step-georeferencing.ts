@@ -271,7 +271,11 @@ function createMapConversion(pass: ExportPass, ctx: GeorefContext, crsId: number
   const contextId = sourceCrs === undefined || sourceCrs.length === 0 ? findPreferredGeometricRepresentationContextId(pass, ctx)
     : sourceCrs.find((id) => pass.effective.typeOf(id) === 'IFCGEOMETRICREPRESENTATIONCONTEXT') ?? null;
   // Emitting it anyway would leave `SourceCRS` pointing at nothing. The file cannot say it was left out, so the caller is told (#2067).
-  if (!contextId) return reportWarning(pass, 'georefNoContext');
+  if (!contextId) {
+    // With several projects the file may have contexts, none of which takes the values (#14634).
+    const others = !sourceCrs?.length && (pass.effective.byType.get('IFCPROJECT')?.length ?? 0) > 1 && !!pass.effective.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT')?.length;
+    return reportWarning(pass, others ? 'georefOtherUnitContext' : 'georefNoContext');
+  }
   pass.newGeorefLines.push(mapConversionLine(ctx.allocateExpressId(), contextId, crsId, mc, pass, pass.schemaToken));
   pass.newEntityCount++;
 }

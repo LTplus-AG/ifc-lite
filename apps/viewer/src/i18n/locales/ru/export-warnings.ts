@@ -53,6 +53,7 @@ export const exportWarningsRu = {
   'exportWarning.structConfig': 'Преобразование конструкций ({total}). Конфигурация нагрузок неполная. Пропущенные атрибуты: {attributes}.',
   'exportWarning.structPortLost': 'Преобразование конструкций ({total}). Связь IfcRelConnectsPortToElement не создана. Пропущены OwnerHistory, Name или Description у IfcRelNests.',
   'exportWarning.georefNoContext': 'Не удалось создать IfcMapConversion: нет IfcGeometricRepresentationContext для SourceCRS. IfcProjectedCRS это не затрагивает.',
+  'exportWarning.georefOtherUnitContext': 'Не удалось создать IfcMapConversion: контексты представления в файле относятся к IfcProject, единицу длины которого не удаётся прочитать или которая отличается от единицы геопривязки. Добавьте в IfcProject геопривязки собственный IfcGeometricRepresentationContext. IfcProjectedCRS это не затрагивает.',
   'exportWarning.georefNoCrs': 'Не удалось создать IfcMapConversion: для TargetCRS не указан IfcProjectedCRS, и в файле его нет. Ничего не записано.',
   'exportWarning.georefPartialPosition': 'Не удалось создать IfcMapConversion по неполным данным: нужны Eastings, Northings и OrthogonalHeight.',
   'exportWarning.georefDifferentTarget': 'IfcMapConversion ссылается на другую систему координат, например IfcGeographicCRS. При экспорте её нельзя изменить или заменить. Изменения не записаны.',

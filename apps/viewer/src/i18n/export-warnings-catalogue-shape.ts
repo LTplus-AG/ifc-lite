@@ -57,6 +57,7 @@ const shape = {
   'structConfig': ['attributes', 'total'],
   'structPortLost': ['total'],
   'georefNoContext': [],
+  'georefOtherUnitContext': [],
   'georefNoCrs': [],
   'georefPartialPosition': [],
   'georefDifferentTarget': [],

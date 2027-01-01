@@ -214,6 +214,14 @@ describe('a georeference saved into a file with several projects (#14634)', () =
     const text = file({ a: 'm', b: 'mm' }).replace('(#110),#102', '$,#102').replace(/#110=[^\n]*\n/, '');
     const saved = await save(text, whole(METRES.mm));
     expect(saved.text).not.toContain('IFCMAPCONVERSION(');
-    expect(saved.warnings.join()).toContain('IfcGeometricRepresentationContext');
+    // There is a context, of the other project: the reason is its unit.
+    expect(saved.warnings.join()).toContain('differs from that of the georeference');
+    const without = await save(text.replace('(#10),#2', '$,#2').replace(/#10=[^\n]*\n/, ''), whole(METRES.mm));
+    expect(without.warnings.join()).toContain('no IfcGeometricRepresentationContext is available');
+    // No georeference yet, and only the second project has a context.
+    const bare = file({ a: 'm', b: 'mm' }).replace(/#15[45]=[^\n]*\n/g, '').replace('(#10),#2', '$,#2').replace(/#10=[^\n]*\n/, '');
+    const first = await save(bare, whole(METRES.m));
+    expect(first.text).not.toContain('IFCMAPCONVERSION(');
+    expect(first.warnings.join()).toContain('differs from that of the georeference');
   });
 });

@@ -24,6 +24,7 @@ use super::values::Unwritable;
 use super::wire::GeorefMutations;
 
 const WITHOUT_CONTEXT: &str = "Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.";
+const OTHER_UNIT_CONTEXT: &str = "Cannot create IfcMapConversion: every IfcGeometricRepresentationContext belongs to an IfcProject whose length unit cannot be read or differs from that of the georeference. Give the IfcProject of the georeference a context of its own. The IfcProjectedCRS is unaffected.";
 const WITHOUT_CRS: &str = "Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.";
 pub(super) const UNPLANNED_REFUSAL: &str = "Georeferencing was not exported:";
 const CRS_BESIDE_ANOTHER_TARGET: &str = "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
@@ -249,7 +250,11 @@ fn create_map_conversion(
             pass.georef_lines.push((mc_id, line));
             pass.new_entity_count += 1;
         }
-        None => pass.warnings.push(WITHOUT_CONTEXT.to_string()),
+        None => {
+            // With several projects the file may have contexts, none of which takes the values (#14634).
+            let others = source_crs.is_empty() && pass.of_type("IFCPROJECT").len() > 1 && !pass.of_type("IFCGEOMETRICREPRESENTATIONCONTEXT").is_empty();
+            pass.warnings.push(if others { OTHER_UNIT_CONTEXT } else { WITHOUT_CONTEXT }.to_string());
+        }
     }
     Ok(())
 }

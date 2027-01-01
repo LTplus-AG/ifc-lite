@@ -213,7 +213,16 @@ fn a_second_project_without_a_context_gets_no_conversion_on_the_first_ones_14634
     let text = file(&sets_only("m", "mm")).replace("(#110),#102", "$,#102").replace("#110=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);\n", "");
     let (text, warnings) = save(&text, Some(0.001));
     assert!(!text.contains("IFCMAPCONVERSION("), "{text}");
-    assert!(warnings.iter().any(|w| w.contains("IfcGeometricRepresentationContext")), "{warnings:?}");
+    // There is a context, of the other project: the reason is its unit.
+    assert!(warnings.iter().any(|w| w.contains("differs from that of the georeference")), "{warnings:?}");
+    // No georeference yet, and only the second project has a context; then none at all.
+    let bare: Vec<String> = file(&sets_only("m", "mm")).replace("(#10),#2)", "$,#2)").lines().filter(|line| !["#10=", "#154=", "#155="].iter().any(|id| line.starts_with(id))).map(str::to_string).collect();
+    let none: Vec<String> = bare.iter().filter(|line| !line.starts_with("#110=")).map(|line| line.replace("(#110),#102)", "$,#102)")).collect();
+    for (lines, reason) in [(bare, "differs from that of the georeference"), (none, "no IfcGeometricRepresentationContext is available")] {
+        let (text, warnings) = save(&lines.join("\n"), Some(1.0));
+        assert!(!text.contains("IFCMAPCONVERSION("), "{text}");
+        assert!(warnings.iter().any(|w| w.contains(reason)), "{warnings:?}");
+    }
 }
 
 /// B's plain set, which readers prefer, without a height, and A's scaled set

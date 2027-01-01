@@ -53,6 +53,7 @@ export const exportWarningsDe = {
   'exportWarning.structConfig': 'Tragwerkskonvertierung ({total}). Die Lastkonfiguration ist unvollständig. Ausgelassene Attribute: {attributes}.',
   'exportWarning.structPortLost': 'Tragwerkskonvertierung ({total}). IfcRelConnectsPortToElement fehlt. Angaben zu OwnerHistory, Name oder Description von IfcRelNests entfallen.',
   'exportWarning.georefNoContext': 'IfcMapConversion kann nicht angelegt werden: Es gibt keinen IfcGeometricRepresentationContext für SourceCRS. IfcProjectedCRS ist davon nicht betroffen.',
+  'exportWarning.georefOtherUnitContext': 'IfcMapConversion kann nicht angelegt werden: Die Darstellungskontexte der Datei gehören zu einem IfcProject, dessen Längeneinheit nicht lesbar ist oder von der Einheit der Georeferenzierung abweicht. Dem IfcProject der Georeferenzierung einen eigenen IfcGeometricRepresentationContext geben. IfcProjectedCRS ist davon nicht betroffen.',
   'exportWarning.georefNoCrs': 'IfcMapConversion kann nicht angelegt werden: Für TargetCRS wurde kein IfcProjectedCRS angegeben, und die Datei enthält keines. Es wurde nichts geschrieben.',
   'exportWarning.georefPartialPosition': 'IfcMapConversion kann nicht aus unvollständigen Angaben angelegt werden: Eastings, Northings und OrthogonalHeight sind alle nötig.',
   'exportWarning.georefDifferentTarget': 'IfcMapConversion verweist auf ein anderes Koordinatenreferenzsystem, etwa IfcGeographicCRS. Beim Export lässt es sich weder ändern noch ersetzen. Es wurden keine Änderungen geschrieben.',

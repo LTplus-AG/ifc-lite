@@ -26,6 +26,8 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
+import { cn } from '@/lib/utils';
+import { useEditMarks } from './properties/EditMarks';
 import { PropertyValueType } from '@ifc-lite/data';
 import { useTranslation } from '@/i18n';
 import { INLINE_VALUE_TYPES } from './property-editor-options';
@@ -92,6 +94,7 @@ export function PropertyEditor({
 
   const [value, setValue] = useState<string>(formatValue(currentValue));
   const [valueType, setValueType] = useState<PropertyValueType>(detectValueType(currentValue, currentType));
+  const marks = useEditMarks();
   const [isEditing, setIsEditing] = useState(false);
   const [showScopeConfirm, setShowScopeConfirm] = useState(false);
   const focusedEditRef = useRef(false);
@@ -183,9 +186,9 @@ export function PropertyEditor({
   // Non-editing view: value with pen icon on right (always visible)
   if (!isEditing) {
     return (
-      <div className="group flex items-center gap-2 min-w-0">
+      <div className="group/edit flex items-center gap-2 min-w-0">
         <PlainButton
-          className="font-mono text-foreground select-all break-words flex-1 min-w-0 cursor-text border-0 bg-transparent p-0 text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring focus-visible:ring-0"
+          className={cn('font-mono text-foreground select-all break-words flex-1 min-w-0 cursor-text border-0 bg-transparent p-0 text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring focus-visible:ring-0', marks.value)}
           onClick={() => setIsEditing(true)}
           title={t('propertyEditor.inline.clickToEdit')}
           aria-label={`${propName}: ${displayValue}`}
@@ -195,7 +198,7 @@ export function PropertyEditor({
         <IconButton
           label={t('propertyEditor.inline.editProperty')}
           tooltipSide="left"
-          className="h-5 w-5 shrink-0 text-ink-3 hover:bg-accent hover:text-foreground focus-visible:text-foreground group-hover:text-foreground"
+          className={cn('h-5 w-5 shrink-0 hover:bg-accent hover:text-foreground', marks.pencil)}
           onClick={() => setIsEditing(true)}
         >
           <PenLine className="h-3 w-3" />

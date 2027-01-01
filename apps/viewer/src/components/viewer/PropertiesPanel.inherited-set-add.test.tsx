@@ -23,7 +23,7 @@ import { extractPropertiesOnDemand, extractTypeEntityOwnProperties, type IfcData
 import { PropertyValueType } from '@ifc-lite/data';
 import { replayWorkspaceHistory } from '@/lib/model-placement/history';
 import { addToPropertySet } from '@/lib/properties/add-to-property-set';
-import { exportAndReparse, fileRows, openInlineEditor, panelRows, parseStep, seedModel } from '@/test/properties-panel-harness.js';
+import { chooseFromAddMenu, exportAndReparse, fileRows, openInlineEditor, panelRows, parseStep, seedModel } from '@/test/properties-panel-harness.js';
 import { toast } from '@/components/ui/toast';
 import { PropertiesPanel } from './PropertiesPanel.js';
 
@@ -107,10 +107,7 @@ describe('Adding to a type-inherited set overrides it with every property (#5966
     const mirrored: string[] = [];
     const mirror: ViewerState['mirrorPropertyEdit'] = (_m, id, pset, prop) => { mirrored.push(`${id}:${pset}:${prop}`); };
     useViewerStore.setState({ mirrorPropertyEdit: mirror });
-    const trigger = container.querySelector('button[aria-label="Add property"]');
-    assert.ok(trigger);
-    click(trigger);
-    await advance(0);
+    await chooseFromAddMenu(container, 'Add property');
     click(buttonByText('Custom name'));
     await advance(0);
     type(inputByPlaceholder('e.g., Pset_MyCustomProperties'), 'Custom_T');

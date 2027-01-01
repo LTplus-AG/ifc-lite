@@ -13,7 +13,7 @@ import '@/test/setup-dom.js';
 import { afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { advance, cleanup, render, settle, type } from '@/test/render.js';
-import { parseStep, seedModel } from '@/test/properties-panel-harness.js';
+import { addMenuButton, parseStep, seedModel } from '@/test/properties-panel-harness.js';
 import { useViewerStore } from '@/store';
 import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index';
 import { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store';
@@ -120,7 +120,7 @@ describe('the address of a site or building in the properties panel (#14112)', (
     const { container } = await mountPanel(source({
       address: "IFCPOSTALADDRESS($,'',$,$,('','Example Street 12',' '),$,'Sampletown','  ',$,$)",
     }));
-    assert.ok(container.querySelector('button[aria-label="Add property"]'), 'the panel itself is in edit mode');
+    assert.ok(addMenuButton(container), 'the panel itself is in edit mode');
     assert.deepEqual(addressRows(container), [['Address lines', 'Example Street 12'], ['Town', 'Sampletown']]);
     assert.equal(addressSection(container)?.querySelector('input, textarea, [aria-label^="Edit"]'), null);
   });

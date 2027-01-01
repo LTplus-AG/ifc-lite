@@ -9,6 +9,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { act } from 'react';
 import { advance, click, type } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
@@ -70,12 +71,26 @@ function buttonByText(text: string): HTMLButtonElement {
   return button as HTMLButtonElement;
 }
 
+/** The "Add" menu of the edit toolbar; null where the panel offers no editing. */
+export function addMenuButton(container: HTMLElement): HTMLButtonElement | null {
+  return [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find((b) => b.textContent?.trim() === 'Add') ?? null;
+}
+
+/** Open "Add" and choose one of its lines, such as "Add property". */
+export async function chooseFromAddMenu(container: HTMLElement, line: string): Promise<void> {
+  const button = addMenuButton(container);
+  assert.ok(button, 'the edit toolbar must offer "Add"');
+  act(() => { button.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })); });
+  await advance(0);
+  const item = [...document.body.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent?.trim() === line);
+  assert.ok(item, `"Add" must list "${line}"`);
+  click(item);
+  await advance(0);
+}
+
 /** Open "Add property", pick a custom set name, fill it in, submit. */
 export async function addPropertyThroughDialog(container: HTMLElement, psetName: string, propName: string, value: string): Promise<void> {
-  const trigger = container.querySelector('button[aria-label="Add property"]');
-  assert.ok(trigger, 'the edit toolbar must offer "Add property"');
-  click(trigger);
-  await advance(0);
+  await chooseFromAddMenu(container, 'Add property');
   click(buttonByText('Custom name'));
   await advance(0);
   type(inputByPlaceholder('e.g., Pset_MyCustomProperties'), psetName);

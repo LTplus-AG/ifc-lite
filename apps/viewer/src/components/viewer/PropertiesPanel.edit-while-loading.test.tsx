@@ -19,7 +19,7 @@ import { QuantityType } from '@ifc-lite/data';
 import { createBimContext } from '@ifc-lite/sdk';
 import { parseModelChangeBatch } from '@ifc-lite/ai/artifacts';
 import { advance, cleanup, click, render, settle, type } from '@/test/render.js';
-import { addPropertyThroughDialog, exportAndReparse, fileRows, panelRows, parseStep, seedModel } from '@/test/properties-panel-harness.js';
+import { addMenuButton, addPropertyThroughDialog, exportAndReparse, fileRows, panelRows, parseStep, seedModel } from '@/test/properties-panel-harness.js';
 import { commitModelChanges } from '@/lib/actions/model-change-commit';
 import { previewModelChanges } from '@/lib/actions/model-change-preview';
 import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes';
@@ -155,7 +155,7 @@ describe('edits before the properties of a file are there (#14735)', () => {
       await settle();
       assert.deepEqual(panelRows(panel), [], 'no set of the file shows yet');
       assert.match(panel.textContent ?? '', MESSAGE[state]);
-      assert.equal(panel.querySelector('button[aria-label="Add property"]') === null, true, 'the panel offers no edit');
+      assert.equal(addMenuButton(panel), null, 'the panel offers no edit');
 
       await finishLoading(full);
       assert.doesNotMatch(panel.textContent ?? '', MESSAGE[state]);

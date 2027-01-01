@@ -84,7 +84,7 @@ describe('PropertiesPanel & RawStepCard with { literal } created attributes (#14
     });
     const panel = render(<TooltipProvider><PropertiesPanel /></TooltipProvider>);
     const rows = [...panel.querySelectorAll('.inspector-kv')]
-      .filter((row) => row.querySelector('[class*="group/attr"]'));
+      .filter((row) => !row.hasAttribute('data-prop-key') && row.querySelector('[class*="group/edit"]'));
     const rowFor = (name: string) => rows.find((row) => row.querySelector(':scope > span')?.textContent?.trim() === name);
     assert.ok(rowFor('Name')?.textContent?.includes('#12'));
     assert.ok(rowFor('Description')?.textContent?.includes('$'));
@@ -151,7 +151,7 @@ describe('PropertiesPanel & RawStepCard with { literal } created attributes (#14
       // Attributes section lists the exact same display attribute names as a loaded wall
       // and never exposes GlobalId / OwnerHistory / ObjectPlacement / Representation for editing.
       const editableAttrNames = [...panel.querySelectorAll('.inspector-kv')]
-        .filter((row) => row.querySelector('[class*="group/attr"]'))
+        .filter((row) => !row.hasAttribute('data-prop-key') && row.querySelector('[class*="group/edit"]'))
         .map((row) => row.querySelector(':scope > span')?.textContent?.trim() ?? '');
       assert.deepEqual(editableAttrNames, loadedAttrNames);
       for (const forbidden of ['GlobalId', 'OwnerHistory', 'ObjectPlacement', 'Representation']) {

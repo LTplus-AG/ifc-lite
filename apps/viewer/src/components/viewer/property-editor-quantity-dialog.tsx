@@ -19,17 +19,19 @@ import { getQtoDefinitionsForType, getQuantitiesForQto, getQuantityUnit, type Qt
 import { useTranslation } from '@/i18n';
 import { hasActiveTranslation } from '@/i18n/registry';
 import { SchemaSetMemberDialog } from './property-editor-set-member-dialog';
+import type { DialogControl } from './useDialogOpen';
 
 interface AddQuantityDialogProps {
   modelId: string;
   entityId: number;
   entityType: string;
   existingQtos: string[];
+  control?: DialogControl;
 }
 
 /** Schema-aware dialog for adding quantities: filters available quantity
  *  sets by IFC entity type and suggests correctly-typed IFC4 quantities. */
-export function AddQuantityDialog({ modelId, entityId, entityType, existingQtos }: AddQuantityDialogProps) {
+export function AddQuantityDialog({ modelId, entityId, entityType, existingQtos, control }: AddQuantityDialogProps) {
   const { t, locale } = useTranslation();
   const createPropertySet = useViewerStore((s) => s.createPropertySet);
   const setProperty = useViewerStore((s) => s.setProperty);
@@ -65,6 +67,7 @@ export function AddQuantityDialog({ modelId, entityId, entityType, existingQtos 
 
   return (
     <SchemaSetMemberDialog
+      control={control}
       triggerLabel={t('propertyEditor.quantity.trigger')}
       triggerIcon={<Ruler className="h-3.5 w-3.5" />}
       titleIcon={<Ruler className="h-4 w-4" />}

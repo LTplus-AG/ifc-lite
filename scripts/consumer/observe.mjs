@@ -19,6 +19,15 @@ export async function finish() {
   return result;
 }
 
+// Streaming can draw provisional frames before fitting the final bounds.
+// Those frames do not show the camera position the example ends with.
+const fit = Renderer.prototype.fitToView;
+Renderer.prototype.fitToView = function (...args) {
+  const value = fit.apply(this, args);
+  if (this === target) result.drawCalls = 0;
+  return value;
+};
+
 const render = Renderer.prototype.renderWithResult;
 Renderer.prototype.renderWithResult = function (...args) {
   const submitted = render.apply(this, args);

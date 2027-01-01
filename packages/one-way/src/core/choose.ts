@@ -5,7 +5,7 @@
 import { exactTypeName, expandTypeNamesToDescendants, isSpatialStructureTypeName } from '@ifc-lite/data';
 import { getCanonicalEntityName, getSchemaRegistryForVersion, isKnownType, normalizeIfcTypeName } from '@ifc-lite/parser';
 import { IfcError } from '../errors.js';
-import { treeOf } from './tree.js';
+import { treeOf, type Tree } from './tree.js';
 import type { Problem } from '../types/model.js';
 import type { Key } from './ids.js';
 import type { State } from './opened-file.js';
@@ -62,6 +62,11 @@ export function classMembers(state: State, name: string): Chosen {
   return { keys, problems };
 }
 
+/** The other elements selected by one id. Also used by synchronous viewer styles. */
+export function membersOf(state: State, tree: Tree, key: Key): readonly Key[] {
+  return isSpatialStructureTypeName(state.store.entities.getTypeName(key)) ? tree.within(key) : tree.pieces(key);
+}
+
 /**
  * What `what` stands for, the same in shapes(), measure(), write(), clash() and style(): a class with its subclasses, an
  * element with all its pieces, a storey, room or building with everything in it. An empty list gives nothing.
@@ -74,6 +79,7 @@ export async function choose(state: State, what: string | readonly string[]): Pr
   if (names.size === 0) return { keys, problems };
   const tree = await treeOf(state);
   const { ids, store } = state;
+  const spatial = new Set<Key>();
   const add = (key: Key) => {
     if (keys.has(key)) return;
     keys.add(key);
@@ -82,22 +88,25 @@ export async function choose(state: State, what: string | readonly string[]): Pr
   for (const name of names) {
     const key = ids.key(name);
     if (key !== undefined) {
-      if (isSpatialStructureTypeName(store.entities.getTypeName(key))) {
-        keys.add(key);
-        for (const child of tree.within(key)) keys.add(child);
-      } else add(key);
+      keys.add(key);
+      for (const child of membersOf(state, tree, key)) keys.add(child);
       continue;
     }
     if (!/^ifc/i.test(name)) throw new IfcError('not-found', `No element has the id "${name}".`);
     const members = classMembers(state, name);
     problems.push(...members.problems);
-    for (const member of members.keys) add(member);
-    if (members.keys.size && ['IfcBuildingStorey', 'IfcBuilding', 'IfcSite'].includes(name)) {
-      problems.push({
-        code: 'unclear', ids: [...members.keys].map((member) => ids.id(member)!),
-        message: `${name} has no shape of its own. Give the ids to include everything inside.`,
-      });
+    for (const member of members.keys) {
+      add(member);
+      const type = store.entities.getTypeName(member);
+      if (isSpatialStructureTypeName(type) && type !== 'IfcSpace' && !store.entities.hasGeometry(member)) spatial.add(member);
     }
+  }
+  const omitted = [...spatial].filter((key) => tree.within(key).some((child) => !keys.has(child)));
+  if (omitted.length) {
+    problems.push({
+      code: 'unclear', ids: omitted.map((key) => ids.id(key)!),
+      message: 'These containers have no shape of their own. Give their ids to include everything inside.',
+    });
   }
   for (const problem of tree.problems) {
     if (problem.ids.some((id) => keys.has(ids.key(id)!))) problems.push(problem);

@@ -89,3 +89,15 @@ it('keeps both states usable after a change', async () => {
   expect((await choose(first, 'IfcWall')).keys.size).toBe(3);
   expect((await choose(next, 'IfcWall')).keys.size).toBe(4);
 });
+
+it('warns only for shapeless spatial rows with omitted contents, including inherited classes', async () => {
+  const terrain = houseText().replace("'Site',$,$,$,$,", "'Site',$,$,$,#72,")
+    .replace('ENDSEC;\nEND-ISO', "#72=IFCPRODUCTDEFINITIONSHAPE($,$,(#73));\n#73=IFCSHAPEREPRESENTATION(#5,'Body','SurfaceModel',(#74));\nENDSEC;\nEND-ISO");
+  const state = await fileOf(await open(new TextEncoder().encode(terrain), { shapes: 'none' })).now();
+  expect((await choose(state, 'IfcSite')).problems).toEqual([]);
+  expect((await choose(state, 'IfcProduct')).problems).toEqual([]);
+  expect((await choose(state, ['IfcBuildingStorey', 'IfcWall', 'IfcStair'])).problems).toEqual([]);
+  const { problems } = await choose(state, 'IfcSpatialStructureElement');
+  expect(problems).toHaveLength(1);
+  expect(new Set(problems[0].ids)).toEqual(new Set(['00000000000000Building', ID.ground, ID.upper]));
+});

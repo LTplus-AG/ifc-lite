@@ -225,16 +225,13 @@ function inheritedPropertySetSources(
 }
 
 /**
- * A type object's property sets and quantity sets as one list (#7542). Each
- * property set named like a quantity set on the same type gets every quantity
- * that individual property set lacks, while keeping any same-named property of
- * its own. Listed separately, the property set would fail a requirement on the
- * quantity set's items and the other way round, since IDS requires every set
- * matching the facet's `propertySet` to satisfy it. Merging per property set
- * (not shadowing across all same-named sets on the type) keeps quantities
- * available on a twin set that does not define that name itself. A quantity set
- * with no matching property set stays its own set, so two same-named quantity
- * sets stay two.
+ * A type object's property sets and quantity sets as one list (#7542). IDS
+ * requires every set that matches the facet's `propertySet` to satisfy it, so
+ * a requirement for an item that only one side has would fail if the two were
+ * listed separately. Quantity sets are taken in order, and each adds the names
+ * still missing from each matching property set on its own. A name on one
+ * property set does not hide it from its twin. A quantity set that matches no
+ * property set stays separate.
  */
 function typeObjectSets(psets: PropertySetInfo[], qsets: PropertySetInfo[]): PropertySetInfo[] {
   if (qsets.length === 0) return psets.slice();

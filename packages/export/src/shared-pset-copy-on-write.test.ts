@@ -554,6 +554,89 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
     expect(text).toContain("IFCPROPERTYLISTVALUE('Layers',$,(IFCLABEL('a'),IFCLABEL('b')),$)");
   });
 
+  it('leaves out an empty IFC2X3 list edit with a warning while saving other edits and keeping the old value', async () => {
+    const source = SHARED_PSET_IFC.replace("(IFCLABEL('p'),IFCLABEL('q')),$",
+      '(IFCLENGTHMEASURE(10.),IFCLENGTHMEASURE(20.)),#10');
+    const store = await parse(source);
+    const view = liveView(store);
+    view.setAttribute(WALL_A, 'Name', 'Renamed Wall');
+    view.setProperty(WALL_A, 'Custom_B', 'Layers', [], PropertyValueType.List);
+    const result = new StepExporter(store, view).export({ schema: 'IFC2X3', applyMutations: true });
+    const text = new TextDecoder().decode(result.content);
+    const saved = await parse(text);
+    expect(text).toContain("'Renamed Wall'");
+    expect(text).toContain("IFCPROPERTYLISTVALUE('Layers',$,(IFCLENGTHMEASURE(10.),IFCLENGTHMEASURE(20.)),#10)");
+    expect(extractPropertiesOnDemand(saved, WALL_A).find((p) => p.name === 'Custom_B')
+      ?.properties.find((p) => p.name === 'Layers')).toMatchObject({ dataType: 'IFCLENGTHMEASURE', values: ['10', '20'] });
+    expect(result.stats.warnings).toContainEqual(expect.stringMatching(/#20.*Custom_B.*Layers.*empty list.*IFC2X3/));
+    expect(view.getPropertyMutation(WALL_A, 'Custom_B', 'Layers')?.value).toEqual([]);
+
+    // Sibling edit in the same set still saves while the bad list edit keeps its exact source record.
+    view.setProperty(WALL_A, 'Custom_B', 'B1', 'kept sibling', PropertyValueType.Label);
+    const sibling = new StepExporter(store, view).export({ schema: 'IFC2X3', applyMutations: true });
+    const siblingText = new TextDecoder().decode(sibling.content);
+    const siblingStore = await parse(siblingText);
+    const props = extractPropertiesOnDemand(siblingStore, WALL_A).find((p) => p.name === 'Custom_B')!.properties;
+    expect(props.find((p) => p.name === 'B1')?.value).toBe('kept sibling');
+    expect(props.find((p) => p.name === 'Layers')).toMatchObject({ dataType: 'IFCLENGTHMEASURE', values: ['10', '20'] });
+    expect(siblingText).toContain("IFCPROPERTYLISTVALUE('Layers',$,(IFCLENGTHMEASURE(10.),IFCLENGTHMEASURE(20.)),#10)");
+    expect(sibling.stats.warnings).toContainEqual(expect.stringMatching(/#20.*Custom_B.*Layers.*empty list.*IFC2X3/));
+
+    // IFC4 and IFC4X3 allow empty lists cleanly.
+    for (const schema of ['IFC4', 'IFC4X3'] as const) {
+      const targetStore = await parse(SHARED_PSET_IFC.replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema}'))`));
+      const targetView = liveView(targetStore);
+      targetView.setProperty(WALL_A, 'Custom_B', 'Flags', [], PropertyValueType.List);
+      const out = new StepExporter(targetStore, targetView).export({ schema, applyMutations: true });
+      expect(new TextDecoder().decode(out.content)).toContain("IFCPROPERTYLISTVALUE('Flags',$,$,$)");
+      expect(out.stats.warnings.some((w) => w.includes('Flags'))).toBe(false);
+    }
+  });
+
+  it('leaves out a bad IFC2X3 list edit during merge with model name while saving other edits', async () => {
+    const storeA = await parse(SHARED_PSET_IFC);
+    const storeB = await parse(SHARED_PSET_IFC.replace(/2Z2BGIG3j5fRzbeoRb82L/g, '3Z2BGIG3j5fRzbeoRb82L'));
+    const viewA = liveView(storeA);
+    viewA.setAttribute(WALL_A, 'Name', 'Merged Wall');
+    viewA.setProperty(WALL_A, 'Custom_B', 'Layers', [], PropertyValueType.List);
+    const merged = await new MergedExporter([
+      { id: 'm1', name: 'ModelA', dataStore: storeA, mutationView: viewA },
+      { id: 'm2', name: 'ModelB', dataStore: storeB },
+    ]).exportAsync({ schema: 'IFC2X3' });
+    const text = new TextDecoder().decode(merged.content);
+    expect(text).toContain("'Merged Wall'");
+    expect(text).toContain("IFCPROPERTYLISTVALUE('Layers',$,(IFCLABEL('p'),IFCLABEL('q')),$)");
+    expect(merged.stats.warnings).toContainEqual(expect.stringMatching(/ModelA:.*#20.*Custom_B.*Layers.*empty list.*IFC2X3/));
+  });
+
+  it('leaves out new bad list properties without emitting empty sets or dangling references', async () => {
+    const sparse: string[] = [];
+    sparse[1] = 'a';
+    const badCases: Array<[string, Array<string | number | boolean | null | string[]>, RegExp]> = [
+      ['NullItem', [1, null], /#20.*Pset_OnlyBad.*NullItem.*empty member \(null\)/],
+      ['SparseGap', sparse, /#20.*Pset_OnlyBad.*SparseGap.*missing member \(sparse gap\)/],
+      ['Nested', [['a,b'], ['a', 'b']], /#20.*Pset_OnlyBad.*Nested.*nested list/],
+      ['NestedLong', [['😀'.repeat(256)]], /#20.*Pset_OnlyBad.*NestedLong.*nested list/],
+    ];
+    for (const [name, value, pattern] of badCases) {
+      const store = await parse(SHARED_PSET_IFC);
+      const view = liveView(store);
+      view.setAttribute(WALL_A, 'Name', 'Valid Name');
+      view.setProperty(WALL_A, 'Pset_OnlyBad', name, value, PropertyValueType.List);
+      const result = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+      const text = new TextDecoder().decode(result.content);
+      expect(text).toContain("'Valid Name'");
+      expect(text).not.toContain('Pset_OnlyBad');
+      expect(text).not.toContain(`'${name}'`);
+      const recs = records(text);
+      for (const rec of recs.values()) {
+        if (rec.type === 'IFCRELDEFINESBYPROPERTIES') expect(recs.has(refs(rec.args).at(-1)!)).toBe(true);
+      }
+      expect(result.stats.warnings).toContainEqual(expect.stringMatching(pattern));
+      expect(view.getPropertyMutation(WALL_A, 'Pset_OnlyBad', name)).toBeDefined();
+    }
+  });
+
   it('a deleted member is dropped from the copy and kept in the shared original', async () => {
     const { text } = await exportEdited((view) => {
       view.deleteProperty(WALL_A, 'Custom_B', 'Layers');

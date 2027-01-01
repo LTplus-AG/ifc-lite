@@ -1493,6 +1493,11 @@ Inputs still pass the CLI STEP envelope and record pre-parse (`validateStepInput
 
 Without `--express`, `@ifc-lite/validate` is not imported or run, keeping the default structural check lightweight.
 
+With and without `--express`, two kinds of files get `NOT EVALUATED` and exit code `2`, because a result could come from an incomplete reading:
+
+- **Characters that the checks do not support yet.** The answer holds one entry that names the reason and the way out, no other finding, and no entity count (`entityCount` is `null` in `--json`). Without `--express` its rule is `file-not-evaluated`. This says nothing about the quality of the file.
+- **Records that were not read**, for example because a `;` is missing. Each of these messages appears as a `records-not-read` error, next to what the checks found in the rest of the file. When `--express` finds an error in such a file, the answer stays `INVALID` with exit code `1`.
+
 Under `--express`, the original declared `FILE_SCHEMA` identifier is preserved in `schema` (and `express.schemaIdentifiers`), rather than replaced by a parser fallback. The `--json` output adds an `express` object carrying `status` (`valid`, `invalid`, `unsupported`, `not-evaluated`, or `error`), `valid`, `schema` (the bundled EXPRESS table name, `'unsupported'`, or `null` on runtime error), `schemaIdentifiers`, optional `schemaNote`, complete `findings` and `notEvaluated` arrays, `stats`, and optional `error`. Top-level `issues` (and human-readable text output) surface up to 50 EXPRESS findings (prioritizing `evaluation_error` findings) and up to 50 unevaluated rules plus a rollup issue when more exist, keeping text output bounded and preventing duplicate bloat while `express.findings` and `express.notEvaluated` remain complete in `--json`.
 
 With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. IFC-Lite does not include them. They need Linux on x86-64 with AVX2: download and unpack the [v0.2.0 release](https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0) and pass the folder with `--rattle-bin` or `IFC_LITE_RATTLE_BIN`. Without either, the CLI looks in `~/.cache/ifc-lite/rattle-bin`. To use a container instead, build an image from `docker/rattle/Dockerfile` and pass it with `--rattle-docker <image>` or `IFC_LITE_RATTLE_DOCKER`. The CLI copies the programs and the rule tables out of the image and hashes them, then runs each program from the same image id with `docker run --rm -i --network=none --read-only --platform=linux/amd64 --entrypoint=`. Pass `--rattle-verify-sums <SHA256SUMS>` to verify every program and rule table, in the folder or in the image, against a pinned `SHA256SUMS` manifest before any program starts. Up to CLI 0.60 the flag did not check the programs of an image, although the report named the hashes of the manifest. If the engine is missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified (checksum or runtime errors are never hidden by `--fallback`).
@@ -1517,8 +1522,15 @@ The verified programs do not check everything. They leave out most `WHERE` rules
 With `--verified`, a file is valid only when every check and every rule that applies to it gave an answer:
 
 1. A confirmed error gives exit code `1`: a finding of the verified programs, a structural error, or a finding of `--express` when that flag is given too. This also holds when other checks stayed open.
-2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A malformed string in the DATA section is a confirmed error (`string-syntax`). When its only fault is a character written directly in UTF-8, such as `ü` instead of `\X2\00FC\X0\`, it is an open check (`STEP strings`) and not an error, because `ifc-certify` does not accept these characters. Strings in the file header are not checked.
+2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A file with characters that the check does not support yet stays open as a whole, and no program starts. A malformed string in the DATA section is a confirmed error (`string-syntax`). A string there whose only fault is a line break, a tab or another control character is an open check (`STEP strings`). The verified programs do not read the strings in the file header. Ordinary code reads them, so a malformed string there is an open check (`STEP header strings`) and not an error. The same check stays open when that code does not find the end of the header.
 3. Only a file without an error whose checks all gave an answer gives exit code `0`.
+
+A character outside ASCII can stand in a string directly, in UTF-8, or as an escape such as `\X2\00E9\X0\` for `é`. An escape is accepted in every file. A direct character alone is not reported as an error. A string in the DATA section that is also malformed in another way still is. In the file header, the result depends on the level in `FILE_DESCRIPTION`, such as `2;1`:
+
+| Direct UTF-8 character | `2;1`, `3;1`, or a missing or unknown level | `4;1`, `4;2`, `4;3` |
+|---|---|---|
+| In the DATA section | open check `STEP strings`, with the first character and how to write it as an escape | the same |
+| In the file header | a `Note` line (`verified.headerNote`); the file can still be valid | accepted |
 
 **IFC2X3 files never give `0` with `--verified` today**, because no verified program checks `INVERSE` and `UNIQUE` rules, `WHERE` rules and attribute types for that schema. A CI job that requires `0` therefore fails for every IFC2X3 file. Two ways to handle that:
 
@@ -1527,9 +1539,19 @@ With `--verified`, a file is valid only when every check and every rule that app
 
 The JSON says the same as the exit code: `valid` is `true` only with `0`, and `status` is `valid`, `invalid` or `not-evaluated` for `0`, `1` and `2`. `verified.status` leaves the structural checks out, so it can be `not-evaluated` while a structural error makes the file `invalid`. When the programs are missing and `--fallback` is not set, there is no JSON, only an error on stderr.
 
+A script should accept a file only when the exit code is `0`:
+
+```bash
+if ifc-lite validate model.ifc --verified --json > result.json; then
+  echo "accepted"
+fi
+```
+
+**`valid: true` does not mean that everything was proved.** `verified.attestation.notCovered` lists what the verified programs did not check. For the rules in it, only the ordinary checker found nothing. It also covers the 255 characters of `IfcLabel` and `IfcIdentifier`, and equal texts with different spelling in a list that allows no repeats. Two rules of the STEP format are checked by neither: capital letters, and at most 32,769 bytes for one text. With `--fallback`, `valid` can even be `true` although no verified program ran.
+
 `--fallback` is not a verified run. If the programs are missing, it runs the `--express` checks and gives their exit codes, so `0` is possible. The first line then says `VALID (not verified)` or `INVALID (not verified)`. The JSON has no `status`, `verified.valid` is `false`, `verified.status` is `unavailable` and `verified.fallback` is `express`. A job that needs a verified result must not use this flag.
 
-The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. `verified.ordinary` says what the ordinary checker did for those rules: `status` (`complete`, `not-run` or `failed`), the rule `families` it has a check for, `evaluations` and the number of `open` entries. It runs inside Node and needs memory for large files; when that is not enough, its part stays open and the message says how to raise the limit. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
+The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, what this engine does not check. `verified.ordinary` says what the ordinary checker did for those rules: `status` (`complete`, `not-run` or `failed`), the rule `families` it has a check for, `evaluations` and the number of `open` entries. It runs inside Node and needs memory for large files; when that is not enough, its part stays open and the message says how to raise the limit. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
 
 The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run, `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`, and a file without an error gives exit code `2`.
 
@@ -1537,7 +1559,7 @@ Exit codes:
 
 - `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly; under `--verified`, every verified check that applies gave an answer and the ordinary checker found nothing broken in the rest)
 - `1` — invalid (structural errors, findings of the verified programs under `--verified`, and/or EXPRESS findings under `--express`) or CLI usage error
-- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, no confirmed error, but the programs are missing without `--fallback`, fail, or leave a check or rule without an answer, or the ordinary checker finds a rule broken or cannot decide it
+- `2` — the file was not read completely (see above); under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, no confirmed error, but the programs are missing without `--fallback`, fail, or leave a check or rule without an answer, or the ordinary checker finds a rule broken or cannot decide it
 
 **Flags:**
 
@@ -1551,6 +1573,8 @@ Exit codes:
 | `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp`, which is also found when it lies beside the programs |
 | `--fallback` | Run the `--express` checks when the verified programs are missing; the result is marked as not verified |
 | `--json` | Full report as JSON |
+
+With `--verified`, the rule name `field-ledger` in a finding marks a confirmed error in an attribute value for which the CLI knows no EXPRESS rule name. The message says what is wrong.
 
 ---
 
@@ -2064,7 +2088,8 @@ Every check reports one of three outcomes, never folded together:
 - **`fail`** — the check ran and found a violation (a structural error, a
   failed IDS specification, or a `.rules.json` rule).
 - **`error`** — the check could **not** be run: an unreadable/empty/corrupt
-  model, an unreadable or unparsable IDS/rules file, an IDS document
+  model, a model with characters that the structural check does not support
+  yet, an unreadable or unparsable IDS/rules file, an IDS document
   declaring zero specifications, a rule set declaring zero rules, or a rule
   or IDS specification the engine itself could not evaluate. An unevaluable
   check is never counted as a pass, nor as a violation.
@@ -2424,7 +2449,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `git-merge` | Git three-way merge driver for .ifc by GlobalId and content, with sequential ID renumbering |
 | `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
-| `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
+| `validate` | Structural validation checks (--express: IFC EXPRESS schema rules; exit 2 when the file was not read completely) |
 | `verify-receipt` | Check a signed receipt of certify.ifclite.dev against the IFC file (exit 0 genuine / 1 not genuine / 2 no answer) |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |

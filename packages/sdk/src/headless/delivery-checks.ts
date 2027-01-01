@@ -34,7 +34,7 @@ import { createHash } from 'node:crypto';
 import { IfcParser, assertParsedEntities, unwrapIfcZipView, type IfcDataStore } from '@ifc-lite/parser';
 import { readTextFile, type ReadText } from './delivery-recipe.js';
 import { computeValidationIssues } from './compute-validation-issues.js';
-import type { ValidationIssue } from './validation-issues.js';
+import { FILE_NOT_EVALUATED, type ValidationIssue } from './validation-issues.js';
 
 export type CheckStatus = 'pass' | 'fail' | 'error';
 
@@ -118,9 +118,11 @@ export interface StructuralCheckResult {
   error?: string;
 }
 
-/** Run the same structural rules `ifc-lite validate` runs. `fail` iff at least one error-severity issue was found. */
+/** Run the same structural rules `ifc-lite validate` runs. `fail` iff at least one error-severity issue was found, `error` when the rules could not be run on this file. */
 export function runStructuralCheck(modelPath: string, store: IfcDataStore): StructuralCheckResult {
   const issues = computeValidationIssues(store);
+  const stopped = issues.find(({ rule }) => rule === FILE_NOT_EVALUATED);
+  if (stopped) return { type: 'structural', model: modelPath, status: 'error', errorCount: 0, warningCount: 0, infoCount: 0, issues: [], error: stopped.message };
   const errorCount = issues.filter(i => i.severity === 'error').length;
   const warningCount = issues.filter(i => i.severity === 'warning').length;
   const infoCount = issues.filter(i => i.severity === 'info').length;

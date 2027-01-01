@@ -1,0 +1,165 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** `ifc-lite validate`, with and without `--express`, answers `NOT EVALUATED` (exit `2`) for a file that it does not read completely. */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { OPEN_FILE_REASONS, type Ambiguity } from '@ifc-lite/encoding';
+import { IfcParser } from '@ifc-lite/parser';
+import { deliveryCommand } from './delivery.js';
+import { validateCommand } from './validate.js';
+
+const dirs: string[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  process.exitCode = undefined;
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const PROJECT = "#1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);";
+// The same GlobalId twice, and no site or building: the other rules have something to say about every one of these files.
+const file = (project: string, more = '') => `ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('x.ifc','2026-01-01T00:00:00',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
+${project}
+#2=IFCBUILDINGSTOREY('0Project00000000000001',$,'Storey',$,$,$,$,$,.ELEMENT.,0.);
+${more}ENDSEC;END-ISO-10303-21;
+`;
+
+const clean = `#1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCSITE('0Site00000000000000001',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('0Bldg00000000000000001',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#4=IFCBUILDINGSTOREY('0Storey000000000000001',$,'Storey',$,$,$,$,$,.ELEMENT.,0.);
+#6=IFCRELAGGREGATES('0RelAgg000000000000001',$,$,$,#1,(#2));
+#7=IFCRELAGGREGATES('0RelAgg000000000000002',$,$,$,#2,(#3));
+#8=IFCRELAGGREGATES('0RelAgg000000000000003',$,$,$,#3,(#4));
+`;
+const step = (data: string) => file('').replace(/\n#2=.*\n/, `\n${data}`);
+
+async function run(content: string, ...flags: string[]): Promise<{ code: unknown; out: string }> {
+  const dir = mkdtempSync(join(tmpdir(), 'validate-open-'));
+  dirs.push(dir);
+  const path = join(dir, 'model.ifc');
+  writeFileSync(path, content, 'latin1');
+  let out = '';
+  const write = (chunk: unknown) => { out += String(chunk); return true; };
+  vi.spyOn(process.stdout, 'write').mockImplementation(write);
+  vi.spyOn(console, 'log').mockImplementation((...args) => { write(`${args.join(' ')}\n`); });
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  process.exitCode = undefined;
+  await validateCommand([path, ...flags]);
+  const code = process.exitCode;
+  vi.restoreAllMocks();
+  return { code, out };
+}
+
+const OPEN: Array<[Ambiguity, string]> = [
+  ['text', PROJECT.replace("'Project'", "'\\S\\''")],
+  ['comment', `/* a *\n/${PROJECT}`],
+  ['slashes', `/*/ a */${PROJECT}`],
+  ['zero', `${PROJECT}/*\0*/`],
+];
+
+describe('validate: a file with characters that the checks do not support yet', () => {
+  for (const [name, project] of OPEN) for (const flags of [[], ['--express']]) {
+    it(`gives one reason and nothing else: ${name} ${flags.join('')}`, async () => {
+      const text = await run(file(project), ...flags);
+      expect(text.code).toBe(2);
+      expect(text.out.trimStart()).toMatch(/^NOT EVALUATED: /);
+      expect(text.out).toContain(OPEN_FILE_REASONS[name]);
+      expect(text.out).toContain('Entities: unknown');
+      expect(text.out.match(/\[(ERR|WRN|INF)\]/g)).toHaveLength(1);
+
+      const json = await run(file(project), ...flags, '--json');
+      const summary = JSON.parse(json.out);
+      expect(json.code).toBe(2);
+      expect(summary).toMatchObject({ valid: false, entityCount: null, errors: 1, warnings: 0, info: 0 });
+      expect(summary.issues).toHaveLength(1);
+      expect(summary.issues[0].message).toContain(OPEN_FILE_REASONS[name]);
+    });
+  }
+
+  it('leaves ordinary comments and letters to the other rules', async () => {
+    for (const flags of [[], ['--express']]) {
+      const { code, out } = await run(file(`/* a *//**/${PROJECT.replace("'Project'", "'\\S\\d \\X2\\00A7\\X0\\'")}`), ...flags);
+      expect(code).toBe(1);
+      expect(out.trimStart()).toMatch(/^INVALID: /);
+      expect(out).toContain('Entities: 2');
+    }
+  });
+});
+
+describe('validate: a web address with a star between two slashes', () => {
+  const named = (name: string) => step(clean.replace("'Building'", `'${name}'`));
+
+  it('names the spelling that is checked, and accepts it', async () => {
+    const { code, out } = await run(named('https://example.com/files/*/latest'));
+    expect(code).toBe(2);
+    const spelling = '/\\X\\2A/';
+    expect(out).toContain(`write \`${spelling}\` in the file instead`);
+    const text = `https://example.com/files${spelling}latest`;
+    for (const flags of [[], ['--express']]) expect((await run(named(text), ...flags)).code).toBe(0);
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(named(text)).buffer as ArrayBuffer);
+    expect(store.entities.getName(3)).toBe('https://example.com/files/*/latest');
+  });
+});
+
+describe('validate: a file with a record that was not read', () => {
+  // The number is too large for the reader. Every other check is content with the file, or finds nothing wrong with this record.
+  const unread = '#99999999999=IFCDIRECTION((1.,0.,0.));\n';
+
+  it('is neither valid nor invalid', async () => {
+    for (const flags of [[], ['--express']]) {
+      expect((await run(step(clean), ...flags)).code).toBe(0);
+      const text = await run(step(clean + unread), ...flags);
+      expect(text.code).toBe(2);
+      expect(text.out.trimStart()).toMatch(/^NOT EVALUATED: /);
+      expect(text.out).toMatch(/\[ERR\] records-not-read: /);
+      const json = JSON.parse((await run(step(clean + unread), ...flags, '--json')).out);
+      expect(json.valid).toBe(false);
+      expect(json.issues[0].rule).toBe('records-not-read');
+    }
+  });
+
+  it('stays invalid when --express finds an error', async () => {
+    const twice = clean + "#5=IFCDIRECTION((1.,0.,0.));\n#5=IFCDIRECTION((0.,1.,0.));\n";
+    expect((await run(step(twice))).code).toBe(2);
+    const { code, out } = await run(step(twice), '--express');
+    expect(code).toBe(1);
+    expect(out).toContain('records-not-read');
+    expect(out).toContain('duplicate-id');
+  });
+});
+
+describe('delivery: a file with characters that the structural check does not support yet', () => {
+  async function deliver(content: string, ...flags: string[]): Promise<{ code: unknown; out: string; html: string }> {
+    const dir = mkdtempSync(join(tmpdir(), 'delivery-open-'));
+    dirs.push(dir);
+    writeFileSync(join(dir, 'model.ifc'), content);
+    writeFileSync(join(dir, 'recipe.json'), JSON.stringify({ models: ['model.ifc'], structural: true }));
+    let out = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation(text => { out += String(text); return true; });
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    process.exitCode = undefined;
+    await deliveryCommand([join(dir, 'recipe.json'), '--html', join(dir, 'report.html'), ...flags]);
+    const code = process.exitCode;
+    vi.restoreAllMocks();
+    return { code, out, html: readFileSync(join(dir, 'report.html'), 'utf8') };
+  }
+
+  it('is an error with the reason, and not a violation', async () => {
+    const url = step(clean.replace("'Building'", "'https://example.com/files/*/latest'"));
+    const json = await deliver(url, '--json');
+    const { verdict, checks } = JSON.parse(json.out);
+    expect([json.code, verdict]).toEqual([1, 'fail']);
+    expect(checks).toEqual([expect.objectContaining({ type: 'structural', status: 'error', errorCount: 0, issues: [], error: OPEN_FILE_REASONS.slashes })]);
+    expect(json.html).toContain(`<td>${OPEN_FILE_REASONS.slashes}</td>`);
+    const text = await deliver(url);
+    expect(text.out).toContain(OPEN_FILE_REASONS.slashes);
+    expect(text.out).toContain('0 pass, 0 fail, 1 error (of 1)');
+    expect(JSON.parse((await deliver(step(clean), '--json')).out).verdict).toBe('pass');
+  });
+});

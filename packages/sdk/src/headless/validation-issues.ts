@@ -5,6 +5,7 @@
 import { EntityNode } from '@ifc-lite/query';
 import { expandTypes, getInheritanceChainAcrossSchemas, structuralConsistencyReport, type IfcDataStore, type StructuralLine, type StructuralSkipReason, type StructuralSkippedMember } from '@ifc-lite/parser';
 import { resolvedTypeName } from '@ifc-lite/data';
+import { OPEN_FILE_REASONS, sourceAmbiguity } from '@ifc-lite/encoding';
 import { collectDanglingReferences } from './validate-references.js';
 
 export interface ValidationIssue {
@@ -104,6 +105,9 @@ export function needsPhysicalAxes(store: IfcDataStore): boolean {
   return hasCurveMember && store.schemaVersion !== 'IFC5';
 }
 
+/** The rule of the one issue for a file that stays open as a whole, because it holds characters that the checks do not support yet. */
+export const FILE_NOT_EVALUATED = 'file-not-evaluated';
+
 /** Shared structural checks for a parsed store: required entities, storeys,
  * GlobalId uniqueness, naming, schema, quantities, reference integrity, and
  * (as warnings) physical vs structural analysis model consistency (#9668).
@@ -114,6 +118,9 @@ export function validationIssuesWith(
   store: IfcDataStore,
   readPhysicalAxes: ((store: IfcDataStore) => Map<number, StructuralLine>) | undefined,
 ): ValidationIssue[] {
+  const ambiguity = sourceAmbiguity(store.source);
+  if (ambiguity) return [{ severity: 'error', rule: FILE_NOT_EVALUATED, message: OPEN_FILE_REASONS[ambiguity] }];
+
   const issues: ValidationIssue[] = [];
 
   // 1. Check required spatial entities

@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { onTestFinished } from 'vitest';
 import { loadConfig, type Config } from '../src/config.js';
 import { createCertifyServer } from '../src/server.js';
@@ -35,3 +36,13 @@ export async function start(env: Record<string, string>, changes: Partial<Config
 }
 
 export const STEP = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;ENDSEC;END-ISO-10303-21;";
+
+/** The lines of a PDF from `pdf-lib`: compressed streams with one hexadecimal text per line. */
+export function printed(pdf: Uint8Array): string[] {
+  const bytes = Buffer.from(pdf);
+  return Array.from(bytes.toString('latin1').matchAll(/\/Length (\d+)[^>]*>>\s*stream\r?\n/g)).flatMap(({ 0: head, 1: length, index }) => {
+    const start = index + head.length, stream = bytes.subarray(start, start + Number(length));
+    const text = stream[0] === 0x78 ? inflateSync(stream).toString('latin1') : '';
+    return Array.from(text.matchAll(/<([0-9A-F]+)> Tj/gi), ([, hex]) => Buffer.from(hex, 'hex').toString('latin1'));
+  });
+}

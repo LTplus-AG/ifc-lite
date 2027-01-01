@@ -7,6 +7,7 @@ use super::style_finishes::BatchFinishes;
 pub(super) fn recover(
     outputs: &mut Vec<ElementMeshOutput>,
     all_occurrences: Vec<(ifc_lite_processing::RawInstanceOccurrence, ifc_lite_processing::element::StyleSource)>,
+    unjoined: &[ifc_lite_processing::element::Unjoined],
     mapped_item_cache: &ifc_lite_geometry::SharedMappedItemCache,
     rtc: [f64; 3],
     batch_finishes: &BatchFinishes<'_>,
@@ -20,19 +21,31 @@ pub(super) fn recover(
         // The native finalize's template selection over this batch's meshes
         // only. Eligibility is the partition's same opaque, untextured class-0
         // candidate gate, so recovery and output cannot drift.
+        let mut larger = rustc_hash::FxHashMap::default();
         let template_by_rep = ifc_lite_processing::index_templates_by_rep(
             outputs.iter().flat_map(|out| out.meshes.iter()),
-            |_, m| super::instancing::TemplateInfo {
-                eligible: is_instancing_candidate(m),
-                indices: m.indices.len(),
-                // `index_templates_by_rep` offers only meshes that have it.
-                world_transform: m
-                    .instance
-                    .as_ref()
-                    .map_or([0.0; 16], ifc_lite_geometry::compose_instance_world_row_major),
+            |_, m| {
+                if let (Some(meta), Some(copies)) = (&m.instance, ifc_lite_processing::LargerCopies::of(m, unjoined)) {
+                    larger.insert(meta.rep_identity, copies);
+                }
+                super::instancing::TemplateInfo {
+                    eligible: is_instancing_candidate(m),
+                    // `index_templates_by_rep` offers only meshes that have it.
+                    world_transform: m
+                        .instance
+                        .as_ref()
+                        .map_or([0.0; 16], ifc_lite_geometry::compose_instance_world_row_major),
+                }
             },
         );
         let mut recovered_flats: Vec<(ifc_lite_processing::MeshData, ifc_lite_processing::element::StyleSource)> = Vec::new();
+        // In a larger copy the change of a joined template would be too large (#14824).
+        let (own, all_occurrences): (Vec<_>, Vec<_>) = all_occurrences
+            .into_iter()
+            .partition(|(occ, _)| larger.get(&occ.rep_identity).is_some_and(|copies| copies.include(occ)));
+        recovered_flats.extend(own.into_iter().filter_map(|(occ, style)| {
+            Some((larger.get(&occ.rep_identity)?.bake(&occ, mapped_item_cache, rtc)?, style))
+        }));
         let mut shard = super::instancing::resolve_batch_occurrences(
             all_occurrences,
             &template_by_rep,

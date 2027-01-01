@@ -84,12 +84,6 @@ impl ElementPart<'_> {
     }
 }
 
-/// Whether an edge of the element is not met by one that runs back, bit for bit. Only then
-/// can [`join_rounding_gaps`] change it, here or wherever all its corners are placed alike.
-pub fn has_open_edges(parts: &[ElementPart]) -> bool {
-    open_hashes(parts).is_some()
-}
-
 /// New positions for the `parts` of one element, with corners joined, if that closes gaps.
 /// The vertices keep their order, and the triangles stay as they are. Every element is
 /// asked, so a closed one must be cheap: see [`open_hashes`].

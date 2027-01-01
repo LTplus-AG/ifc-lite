@@ -291,6 +291,7 @@ fn mesh_job<'c>(
         return super::run_snapshot::refused_by_context();
     };
     let failed_items = produced.take_failed_items();
+    ctx.unjoined.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend(produced.take_unjoined());
     // `into_parts` gives one source per mesh, in order; they are paired again
     // below once the diagnostics have read the plain output.
     let (mut produced, mut mesh_styles, occurrence_styles) = produced.into_parts();

@@ -19,6 +19,8 @@ pub(super) struct BatchState {
     pub refused: u64,
     /// Each don't-bake occurrence with the source of its colour (#10698).
     pub occurrences: Vec<(ifc_lite_processing::RawInstanceOccurrence, StyleSource)>,
+    /// The corners of templates that joining changed (#14824).
+    pub unjoined: Vec<ifc_lite_processing::element::Unjoined>,
     /// Opt-in compact `IFGP` binary GPU parametric descriptors emitted this batch.
     pub gpu_parametric: ifc_lite_geometry::GpuParametricWriter,
     /// Only carriers that surface `takeGpuParametric()` (`MeshCollection`, `PartitionedBatch`)
@@ -136,6 +138,7 @@ impl IfcAPI {
             return;
         };
         state.failed_items.add(id, &produced.take_failed_items());
+        state.unjoined.extend(produced.take_unjoined());
         // One source per mesh and per occurrence, in their order.
         let (produced, mesh_styles, occurrence_styles) = produced.into_parts();
 

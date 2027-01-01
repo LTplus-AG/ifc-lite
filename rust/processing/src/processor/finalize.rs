@@ -106,7 +106,7 @@ pub(super) fn finish(
         spent: _spent,
     } = passed;
     let PassContext {
-        diag, raw_instance_collector, mapped_item_cache, item_dedup_cache, brep_signature_cache,
+        diag, raw_instance_collector, unjoined, mapped_item_cache, item_dedup_cache, brep_signature_cache,
         entity_index, unit_scale, rtc_offset, worker_point_caches, worker_decoder_caches,
         run, geometry_style_index, skipped_entity_ids, material_layers: ctx_material_layers,
         instancing_plan, indexed_colour_split_ids, ..
@@ -143,11 +143,12 @@ pub(super) fn finish(
     // path (no armed plan => no occurrences collected). `meshes` is only appended to
     // (orphan recovery), so the flat output stays byte-identical.
     let first_recovered = meshes.len();
-    let (instances, instance_styles, recovered_styles) = instancing::finalize_instances(
+    let (instances, instance_styles, recovered_styles) = instancing::finalize_joined_instances(
         raw_instance_collector
             .into_inner()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
         &mut meshes,
+        &unjoined.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()),
         &mapped_item_cache,
         [rtc_offset.0, rtc_offset.1, rtc_offset.2],
     );

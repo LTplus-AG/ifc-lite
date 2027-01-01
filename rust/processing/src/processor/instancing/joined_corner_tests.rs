@@ -35,16 +35,17 @@ fn scaled(x: f64, y: f64, z: f64) -> [f64; 16] {
 }
 
 /// What ships of the copies #2, #3, ... of `source` at `worlds`: the template #1, which is
-/// closed where it is published, the records and the meshes made for copies.
-fn shipped(source: &Mesh, worlds: &[[f64; 16]]) -> (MeshData, Vec<InstanceRecord>, Vec<MeshData>) {
+/// closed where it is published, the records and the meshes made for copies. `kept`: the
+/// cache has the shape as it was cut, which it has not where cutting took too long.
+fn shipped(source: &Mesh, worlds: &[[f64; 16]], kept: bool) -> (MeshData, Vec<InstanceRecord>, Vec<MeshData>) {
     let cut = MeshData::new(1, "IfcBeam".into(), source.positions.clone(), source.normals.clone(), source.indices.clone(), [1.0; 4]);
-    let template = crate::element::close_copy(cut).with_instance(Some(InstanceMeta {
+    let (template, unjoined) = crate::element::close_template(cut.with_instance(Some(InstanceMeta {
         transform: scaled(1.0, 1.0, 1.0),
         local_transform: None,
         canonical_transform: None,
         rep_identity: REP,
         instanceable: true,
-    }));
+    })));
     let copies = (2..).zip(worlds).map(|(express_id, &world_transform)| {
         let occurrence = RawInstanceOccurrence {
             express_id,
@@ -59,9 +60,9 @@ fn shipped(source: &Mesh, worlds: &[[f64; 16]]) -> (MeshData, Vec<InstanceRecord
         };
         (occurrence, StyleSource::Unstyled)
     });
-    let cache = Arc::new(Mutex::new([(REP as u32, Arc::new(source.clone()))].into_iter().collect()));
+    let cache = Arc::new(Mutex::new(kept.then(|| (REP as u32, Arc::new(source.clone()))).into_iter().collect()));
     let mut meshes = vec![template];
-    let (records, _, _) = finalize_instances(copies.collect(), &mut meshes, &cache, [0.0; 3]);
+    let (records, _, _) = finalize_joined_instances(copies.collect(), &mut meshes, &unjoined, &cache, [0.0; 3]);
     let made = meshes.split_off(1);
     (meshes.remove(0), records, made)
 }
@@ -103,21 +104,23 @@ fn no_larger_copy_changes_by_more_than_a_mesh_may_14824() {
         scaled(1.0, 1.0, 4.0),
         scaled(-1.0, 1.0, 1.0),
     ];
-    let (template, records, made) = shipped(&source, &worlds);
-    assert_ne!(template.positions, source.positions, "nothing was joined");
-    for (id, world) in (2..).zip(&worlds) {
-        let ships = match records.iter().find(|record| record.express_id == id) {
-            Some(record) => {
-                let of = made.iter().find(|m| m.express_id == record.template_express_id).unwrap_or(&template);
-                placed(of, &record.transform)
-            }
-            None => corners(made.iter().find(|m| m.express_id == id).expect("the copy ships")),
-        };
-        let (moved, volume) = change(&source, world, &ships);
-        assert!(moved <= 1e-4 && volume < 1e-6, "#{id}: {moved} m, {volume} m3");
+    for kept in [true, false] {
+        let (template, records, made) = shipped(&source, &worlds, kept);
+        assert_ne!(template.positions, source.positions, "nothing was joined");
+        for (id, world) in (2..).zip(&worlds) {
+            let ships = match records.iter().find(|record| record.express_id == id) {
+                Some(record) => {
+                    let of = made.iter().find(|m| m.express_id == record.template_express_id).unwrap_or(&template);
+                    placed(of, &record.transform)
+                }
+                None => corners(made.iter().find(|m| m.express_id == id).expect("the copy ships")),
+            };
+            let (moved, volume) = change(&source, world, &ships);
+            assert!(moved <= 1e-4 && volume < 1e-6, "#{id}, kept {kept}: {moved} m, {volume} m3");
+        }
+        let shared: Vec<_> = records.iter().filter(|r| r.template_express_id == 1).map(|r| r.express_id).collect();
+        assert_eq!(shared, [2, 4], "copies that are no larger share the template");
     }
-    let shared: Vec<_> = records.iter().filter(|r| r.template_express_id == 1).map(|r| r.express_id).collect();
-    assert_eq!(shared, [2, 4], "copies that are no larger share the template");
 }
 
 /// The first step closed one floor of the template, 0.84 cm3. The second would close the
@@ -127,7 +130,7 @@ fn no_larger_copy_changes_by_more_than_a_mesh_may_14824() {
 fn a_copy_of_a_template_is_not_joined_a_second_time_14824() {
     let source = cut_shape_of(&[([0.0, 0.96875, 1.0], 0.9e-6), ([2.0, 0.296875, 1.0], 9.8e-6)]);
     let mirrored = scaled(-1.0, 1.0, 1.0);
-    let (template, records, made) = shipped(&source, &[mirrored]);
+    let (template, records, made) = shipped(&source, &[mirrored], true);
     let (_, once) = change(&source, &scaled(1.0, 1.0, 1.0), &corners(&template));
     assert!(once > 0.8e-6 && once < 1e-6, "{once} m3");
     let [copy] = &made[..] else { panic!("{} meshes, {} records", made.len(), records.len()) };
@@ -135,10 +138,13 @@ fn a_copy_of_a_template_is_not_joined_a_second_time_14824() {
     assert_eq!(volume, once);
 }
 
-/// Where the cut shape is closed, joining changes nothing and larger copies share as ever.
+/// Where joining changed nothing larger copies share as ever: the shape is closed, or its
+/// gap is too wide.
 #[test]
-fn larger_copies_of_a_closed_shape_share_its_template_14824() {
-    let source = cut_shape_of(&[([0.0, 0.3125, 1.0], 0.0)]);
-    let (_, records, made) = shipped(&source, &[scaled(2.0, 2.0, 2.0), scaled(1.0, 1.0, 4.0)]);
-    assert_eq!((records.len(), made.len()), (2, 0));
+fn larger_copies_of_an_unchanged_shape_share_its_template_14824() {
+    for low in [0.0, 1e-3] {
+        let source = cut_shape_of(&[([0.0, 0.3125, 1.0], low)]);
+        let (_, records, made) = shipped(&source, &[scaled(2.0, 2.0, 2.0), scaled(1.0, 1.0, 4.0)], true);
+        assert_eq!((records.len(), made.len()), (2, 0));
+    }
 }

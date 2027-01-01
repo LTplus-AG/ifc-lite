@@ -735,8 +735,7 @@ mod orphan_recovery_tests {
         // Source triangle with vertex (1, 0, 0) -> ref maps it to template (1, 1, 0).
         let src_pos = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
         let src_nrm = [0.0, 0.0, 1.0].repeat(3);
-        // Two-sided, so closed: no corner can have been joined, and a larger copy may share it (#14824).
-        let src_idx = vec![0, 1, 2, 0, 2, 1];
+        let src_idx = vec![0, 1, 2];
         let mut source = ifc_lite_geometry::Mesh::new();
         source.positions = src_pos;
         source.normals = src_nrm.clone();

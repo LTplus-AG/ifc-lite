@@ -14,7 +14,7 @@
 //!
 //! [`produce_element_meshes_owned_styled`]: super::produce_element_meshes_owned_styled
 
-use super::{MeshData, ProducedElementMeshes, RawInstanceOccurrence};
+use super::{MeshData, ProducedElementMeshes, RawInstanceOccurrence, Unjoined};
 use ifc_lite_geometry::ItemFailures;
 
 /// Where a produced mesh's colour came from: what an authored finish
@@ -93,13 +93,15 @@ pub(crate) struct StyledProduction {
     pub(crate) rest: ProducedElementMeshes,
     /// In no other field until [`Self::split`] records them in `rest`.
     pub(crate) failed_items: FailedItems,
+    /// The corners that joining changed on meshes others may be copies of (#14824).
+    pub(crate) unjoined: Vec<Unjoined>,
 }
 
 impl StyledProduction {
     pub(crate) fn unstyled(produced: ProducedElementMeshes) -> Self {
         let ProducedElementMeshes { meshes, instance_occurrences, .. } = &produced;
         debug_assert!(meshes.is_empty() && instance_occurrences.is_empty(), "only an empty output has no sources");
-        Self { meshes: Vec::new(), occurrences: Vec::new(), rest: produced, failed_items: FailedItems::default() }
+        Self { meshes: Vec::new(), occurrences: Vec::new(), rest: produced, failed_items: FailedItems::default(), unjoined: Vec::new() }
     }
 
     /// The public output: the meshes and occurrences in order, sources dropped.
@@ -110,7 +112,7 @@ impl StyledProduction {
     /// The public output and the sources, one per mesh and one per occurrence,
     /// in the same order.
     pub(crate) fn split(self) -> (ProducedElementMeshes, Vec<StyleSource>, Vec<StyleSource>) {
-        let Self { meshes, occurrences, mut rest, mut failed_items } = self;
+        let Self { meshes, occurrences, mut rest, mut failed_items, unjoined: _ } = self;
         failed_items.record_in(&mut rest);
         let (meshes, mesh_styles) = meshes.into_iter().map(|m| (m.mesh, m.style)).unzip();
         let (occurrences, occurrence_styles) = occurrences.into_iter().map(|o| (o.occurrence, o.style)).unzip();
@@ -139,6 +141,13 @@ impl StyledElementMeshes {
     /// product. [`Self::into_parts`] then leaves them out of `csg_failures`.
     pub fn take_failed_items(&mut self) -> Vec<ItemFailures> {
         std::mem::take(&mut self.production.failed_items.items)
+    }
+
+    /// Take the corners of the templates that joining changed (#14824), for a caller that
+    /// places the instance occurrences: [`crate::LargerCopies`] needs them.
+    #[doc(hidden)]
+    pub fn take_unjoined(&mut self) -> Vec<Unjoined> {
+        std::mem::take(&mut self.production.unjoined)
     }
 
     /// The output, with one source per mesh (`meshes[i]` ↔ `mesh_styles[i]`)

@@ -140,6 +140,8 @@ pub use ifc_lite_geometry::TessellationQuality;
 pub use processor::instancing::{
     group_occurrences_by_rep, index_templates_by_rep, recover_occurrences_flat,
 };
+#[doc(hidden)] // shared with the browser batch
+pub use processor::instancing::LargerCopies;
 #[allow(deprecated)] // the deprecated delegates stay exported until the next major
 pub use processor::{
     convert_mesh_to_site_local, detect_schema_version, is_quick_spatial_type_ci, native_to_baked,

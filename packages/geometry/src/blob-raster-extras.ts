@@ -7,6 +7,16 @@ import * as wasmNs from '@ifc-lite/wasm';
 let inFlight: Promise<boolean> | null = null;
 let loaded = false;
 
+/** True once the optional raster decoder is loaded or compiled directly into the engine. */
+export function isOptionalBlobRasterDecoderLoaded(): boolean {
+  if (loaded) return true;
+  if ('ENGINE_BINARY_URL' in wasmNs && wasmNs.ENGINE_BINARY_URL !== null) {
+    loaded = true;
+    return true;
+  }
+  return false;
+}
+
 /**
  * Lazily load the optional `@ifc-lite/wasm/extras` bundle so embedded
  * `IfcBlobTexture` PNG/JPEG payloads decode with the same Rust decoder.
@@ -16,12 +26,7 @@ let loaded = false;
  * opens with identical geometry and a clear warning.
  */
 export function ensureOptionalBlobRasterDecoder(): Promise<boolean> {
-  if (loaded) return Promise.resolve(true);
-  // `@ifc-lite/wasm/core` compiles the raster decoder directly into its binary.
-  if ('ENGINE_BINARY_URL' in wasmNs && wasmNs.ENGINE_BINARY_URL !== null) {
-    loaded = true;
-    return Promise.resolve(true);
-  }
+  if (isOptionalBlobRasterDecoderLoaded()) return Promise.resolve(true);
   const initExtras = 'initExtras' in wasmNs
     ? (wasmNs as { initExtras?: () => Promise<void> }).initExtras
     : undefined;

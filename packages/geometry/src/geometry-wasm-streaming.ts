@@ -23,13 +23,17 @@ import {
   hasRefusedProjectUnitClass,
   splitJobsByProjectUnits,
 } from './project-unit-batches.js';
-import { buildPrePassWithFinishes } from './style-finishes.js';
+import { buildPrePassWithFinishes, forgetAppliedFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 import { configureGpuParametric, extractCollectionGpuParametric } from './worker-gpu-parametric.js';
 import type { DynamicBatchConfig, StreamingGeometryEvent } from './geometry-processor-events.js';
-import { ensureOptionalBlobRasterDecoder } from './blob-raster-extras.js';
+import {
+  ensureOptionalBlobRasterDecoder,
+  isOptionalBlobRasterDecoderLoaded,
+} from './blob-raster-extras.js';
+import { assertNoWasmStreamOn } from './wasm-streaming-guard.js';
 
 /**
  * Surface the world→render metadata (unit scale + applied RTC offset) from
@@ -125,11 +129,20 @@ export function collectMeshesViaPrePass(
     throw error;
   } finally {
     // Always release the pre-pass cache, even if processGeometryBatch throws. A trap freed it with the handle.
-    if (!trapped) api.clearPrePassCache?.();
+    if (!trapped) {
+      forgetAppliedFinishes(api);
+      api.clearPrePassCache?.();
+    }
   }
 }
 
-/** Async counterpart that lazily loads the blob-raster decoder only when the pre-pass saw `IfcBlobTexture`. */
+/**
+ * Async counterpart that lazily loads the blob-raster decoder only when the pre-pass saw `IfcBlobTexture`.
+ *
+ * Never suspends with pre-pass state or style finishes installed on the shared `IfcAPI`: if the
+ * optional decoder must be fetched, the initial pre-pass is released in `finally` before awaiting
+ * `ensureOptionalBlobRasterDecoder()`, then re-run synchronously in one unbroken turn with its batches.
+ */
 export async function collectMeshesViaPrePassAsync(
   bridge: IfcLiteBridge | null,
   coordinateHandler: CoordinateHandler,
@@ -140,21 +153,39 @@ export async function collectMeshesViaPrePassAsync(
     throw new Error('WASM bridge not initialized');
   }
 
+  let needsDecoderLoad = false;
   const api = bridge.getApi();
   let trapped = false;
   try {
     const prePass = buildPrePassWithFinishes(api, buffer);
-    if (prePass.hasBlobTexture) await ensureOptionalBlobRasterDecoder();
-    return collectMeshesFromPrePass(api, coordinateHandler, buffer, prePass, sharedRtcOffset);
+    if (!prePass.hasBlobTexture || isOptionalBlobRasterDecoderLoaded()) {
+      return collectMeshesFromPrePass(api, coordinateHandler, buffer, prePass, sharedRtcOffset);
+    }
+    needsDecoderLoad = true;
   } catch (error) {
     trapped = bridge.retireTrappedApi(api, error);
     throw error;
   } finally {
-    if (!trapped) api.clearPrePassCache?.();
+    if (!trapped) {
+      forgetAppliedFinishes(api);
+      api.clearPrePassCache?.();
+    }
   }
+
+  if (needsDecoderLoad) {
+    await ensureOptionalBlobRasterDecoder();
+    assertNoWasmStreamOn(bridge, 'synchronous load');
+    return collectMeshesViaPrePass(bridge, coordinateHandler, buffer, sharedRtcOffset);
+  }
+  throw new Error('unreachable');
 }
 
-/** Stream job batches on the main thread via the Family-A pre-pass + batch WASM entry points. */
+/**
+ * Stream job batches on the main thread via the Family-A pre-pass + batch WASM entry points.
+ * `GeometryProcessorStreaming.processStreaming` holds `acquireWasmStreamingOperation` for the full
+ * generator lifetime (and worker batches serialize via `messageTail`), so awaiting the optional
+ * blob-raster decoder here has no unprotected overlap with another load on the same engine.
+ */
 export async function* processStreamingBytes(
   bridge: IfcLiteBridge | null,
   coordinateHandler: CoordinateHandler,
@@ -253,7 +284,10 @@ export async function* processStreamingBytes(
     trapped = bridge.retireTrappedApi(api, error);
     throw error;
   } finally {
-    if (!trapped) api.clearPrePassCache?.();
+    if (!trapped) {
+      forgetAppliedFinishes(api);
+      api.clearPrePassCache?.();
+    }
   }
 }
 

@@ -72,9 +72,9 @@ csg_topology_gate = []
 # to whichever gate happened to fire first.
 #
 # It was TRIED as a default. It reads a defect class benign tessellation cannot
-# produce, and over the fixture corpus (115 models, 2071 void hosts) it rejects
-# 110 hosts, all of which a downstream fallback still cuts — which looked like
-# enough to ship. It is not: on this repo's own pinned quality fixtures the
+# produce, and over the fixture corpus it then rejected 110 of 2071 void hosts
+# (now 4 of 4713), all of which a downstream fallback still cuts — which looked
+# like enough to ship. It is not: on this repo's own pinned quality fixtures the
 # fallback is WORSE than the torn result it replaces. `issue_098_reveal_wall`
 # goes from ~42 to 380 unpaired edges, `issue_098_v5c` from ~108 to 416, and
 # `issue_960_segmented_roof_clip` grows back the full-height seam sliver that

@@ -4,6 +4,7 @@
 
 import type { GeometryDiagnostics, SkippedHungElements, StallPhase, StallPhaseHandle, TessellationQuality } from '@ifc-lite/geometry';
 import { resolve } from '@/i18n/registry';
+import { DRAWN_TO_LINE_END } from '@/lib/loadReport';
 
 /**
  * Read the phase a #4902 `stallPhaseHandle` reports, if any. Extracted as its
@@ -121,7 +122,8 @@ export function warnGeometryDiagnostics(
     );
   }
   for (const refusal of (diagnostics.budgetRefusals ?? []).slice(0, 16)) {
-    console.warn(`[useIfc] ${fileName}: work budget refusal: ${refusal.budget} ` +
+    console.warn(`[useIfc] ${fileName}: ` +
+      `${refusal.budget === DRAWN_TO_LINE_END ? 'drawn to the end of its line' : 'work budget refusal'}: ${refusal.budget} ` +
       `limit=${refusal.limit} reached=${refusal.reached} product=#${refusal.productId ?? 'unknown'} ` +
       `${refusal.productType ?? 'unknown'} GlobalId=${refusal.GlobalId ?? 'unavailable'} source=#${refusal.sourceId}`);
   }

@@ -18,6 +18,9 @@
 
 use ifc_lite_geometry::GeometryDiagnostics;
 
+/// The engine's name for a solid whose sections run past the end of its line.
+const LENGTH_ON_LINE: &str = "length in mm of a sectioned solid on its line";
+
 /// The console method a summary line goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Level {
@@ -87,8 +90,10 @@ pub(super) fn console_summary(d: &GeometryDiagnostics) -> Vec<(Level, String)> {
         lines.push((Level::Warn, unsupported_line(d)));
     }
     for refusal in d.budget_refusals.iter().take(16) {
+        // Not a work budget: the solid is drawn, up to the end of its line (#16102).
+        let kind = if refusal.budget == LENGTH_ON_LINE { "Drawn to the end of its line" } else { "Work budget refusal" };
         lines.push((Level::Warn, format!(
-            "[IFC-LITE] Work budget refusal: {} limit={} reached={} product=#{} {} GlobalId={} source=#{}",
+            "[IFC-LITE] {kind}: {} limit={} reached={} product=#{} {} GlobalId={} source=#{}",
             refusal.budget, refusal.limit, refusal.reached,
             refusal.product_id.map_or_else(|| "unknown".into(), |id| id.to_string()),
             refusal.product_type.as_deref().unwrap_or("unknown"),

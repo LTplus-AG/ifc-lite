@@ -22,6 +22,8 @@ pub(crate) struct UnsupportedItemState {
     /// element or batch by `take_unsupported_items`.
     counts: FxHashMap<String, u64>,
     pub(super) budget_refusals: Option<Box<super::budget::BudgetRefusalLog>>,
+    /// Shortened solids whose walk has not ended yet.
+    pub(super) line_cuts: Vec<super::budget::PendingLineCut>,
     /// `IfcRepresentationMap` source ids already counted, so a source is
     /// counted ONCE however many `IfcMappedItem` occurrences walk it.
     sources_recorded: FxHashSet<u32>,

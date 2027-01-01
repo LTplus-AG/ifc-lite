@@ -14,6 +14,9 @@ import { formatCount } from './output.js';
 export const NO_DIAGNOSTICS_LINE =
   'No CSG / opening diagnostics recorded (no openings cut, no failures).';
 
+/** The engine's name for a solid that is drawn, but only up to the end of its line (#16102). */
+const DRAWN_TO_LINE_END = 'length in mm of a sectioned solid on its line';
+
 /**
  * Append one right-aligned `count  reason` row per entry. Shared by the
  * failures-by-reason and dropped-items sections so the column width is defined
@@ -54,7 +57,8 @@ export function formatGeometryReport(d: GeometryDiagnostics): string {
   );
 
   for (const refusal of (d.budgetRefusals ?? []).slice(0, 16)) {
-    lines.push(`Work budget refusal: ${refusal.budget} limit=${refusal.limit} reached=${refusal.reached} ` +
+    const heading = refusal.budget === DRAWN_TO_LINE_END ? 'Drawn to the end of its line' : 'Work budget refusal';
+    lines.push(`${heading}: ${refusal.budget} limit=${refusal.limit} reached=${refusal.reached} ` +
       `product=#${refusal.productId ?? 'unknown'} ${refusal.productType ?? 'unknown'} GlobalId=${refusal.GlobalId ?? 'unavailable'} source=#${refusal.sourceId}`);
   }
   const moreRefusals = (d.totalBudgetRefusals ?? d.budgetRefusals?.length ?? 0)

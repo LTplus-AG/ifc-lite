@@ -11,7 +11,7 @@
 
 use super::sectioned_mesh::Section;
 use super::sectioned_positions::PositionAlongDirectrix;
-use crate::{alignment::station::admit_station, Error, Result};
+use crate::{alignment::station::ENDPOINT_REL_TOL, Error, Result};
 
 type Authored = (Section, PositionAlongDirectrix);
 
@@ -39,12 +39,16 @@ pub(crate) fn take_line_cuts() -> Vec<LineCut> {
 }
 
 /// Move the outer sections of `authored` (sorted by station) onto the line
-/// `[0, end]`. `None` when every station is on the line already.
+/// `[0, end]`. `None` when every station is on the line already, within the
+/// endpoint rounding [`admit_station`](crate::alignment::station::admit_station)
+/// allows; here it holds at both ends.
 pub(super) fn keep_part_on_line(authored: &mut Vec<Authored>, end: f64, solid: u32) -> Result<Option<LineCut>> {
     let station = |(_, pos): &Authored| pos.distance_along;
-    let before = authored.partition_point(|a| station(a) < 0.0);
-    let inside = authored.partition_point(|a| admit_station(station(a).max(0.0), end).is_ok());
+    let slack = ENDPOINT_REL_TOL * end;
+    let before = authored.partition_point(|a| station(a) < -slack);
+    let inside = authored.partition_point(|a| station(a) <= end + slack);
     if before == 0 && inside == authored.len() {
+        authored.iter_mut().for_each(|a| a.1.distance_along = station(a).max(0.0));
         return Ok(None);
     }
     let (first, last) = (station(&authored[0]), station(&authored[authored.len() - 1]));
@@ -53,8 +57,22 @@ pub(super) fn keep_part_on_line(authored: &mut Vec<Authored>, end: f64, solid: u
             "#{solid}: sections from {first} to {last} along a line that runs from 0 to {end}: {why}"
         )))
     };
+    if !(first.is_finite() && last.is_finite()) {
+        return refuse("a position is not a number");
+    }
     if before == authored.len() || inside == 0 {
         return refuse("no part of it is on the line");
+    }
+    // IFC 4.3.2.0 `NoLongitudinalOffsets`: one would move a section off its station.
+    if authored.iter().any(|(_, pos)| pos.offset_longitudinal != 0.0) {
+        return refuse("a section has a longitudinal offset");
+    }
+    for (_, pos) in &mut authored[before..inside] {
+        if pos.distance_along <= slack {
+            pos.distance_along = 0.0;
+        } else if pos.distance_along >= end - slack {
+            pos.distance_along = end;
+        }
     }
     if inside < authored.len() {
         if station(&authored[inside - 1]) < end {
@@ -78,11 +96,13 @@ pub(super) fn keep_part_on_line(authored: &mut Vec<Authored>, end: f64, solid: u
             authored.drain(..before);
         }
     }
-    if authored.len() < 2 {
+    // Rounding can leave the same section twice on an end: one ring, not two.
+    authored.dedup_by(|b, a| station(a) == station(b) && same_section(a, b));
+    let (from, to) = (station(&authored[0]), station(&authored[authored.len() - 1]));
+    if from >= to {
         return refuse("no part of it is on the line");
     }
-    let drawn = station(&authored[authored.len() - 1]) - station(&authored[0]);
-    Ok(Some(LineCut { source_id: solid, drawn, missing: (last - first) - drawn }))
+    Ok(Some(LineCut { source_id: solid, drawn: to - from, missing: (last - first) - (to - from) }))
 }
 
 /// Same outline, offsets and orientation: only the station differs.

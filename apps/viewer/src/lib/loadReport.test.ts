@@ -290,3 +290,37 @@ it('issue 9268 keeps a budget refusal on the CSG row of the same product', () =>
     { budget: 'logical mapped attempts', limit: 3, reached: 4, sourceId: 8 },
   ]);
 });
+
+// #16102: a solid drawn up to the end of its line is drawn, so it is no work-budget refusal.
+describe('elements drawn shorter than authored', () => {
+  const shorter = (productId: number | null, sourceId: number) => ({
+    budget: 'length in mm of a sectioned solid on its line', limit: 5000, reached: 5020, sourceId,
+    productId, productType: productId === null ? null : 'IfcBeam', GlobalId: null });
+  const work = { budget: 'walk Items members', limit: 4, reached: 5, sourceId: 9,
+    productId: 3, productType: 'IfcWall', GlobalId: null };
+
+  it('counts each element once, apart from the work budgets', () => {
+    const r = buildLoadReport(model({ diagnostics: diag({ totalBudgetRefusals: 4,
+      budgetRefusals: [shorter(null, 7), work, shorter(5, 7), shorter(5, 8)] }) }));
+    assert.deepEqual(r.drawnShorter, { elements: 2, unlisted: 0 });
+    assert.equal(r.actions.length, 1);
+    assert.match(r.actions[0], /^1 work budget refusal/);
+    assert.equal(r.isClean, false);
+  });
+
+  it('is an issue of its own, without a work-budget line', () => {
+    const r = buildLoadReport(model({ diagnostics: diag({ totalBudgetRefusals: 1, budgetRefusals: [shorter(5, 7)] }) }));
+    assert.deepEqual(r.actions, []);
+    assert.equal(r.isClean, false);
+    assert.equal(r.affectedEntities[0].ifcType, 'IfcBeam');
+    assert.deepEqual((buildLoadReportJSON([r]).models as Array<Record<string, unknown>>)[0].drawnShorter,
+      { elements: 1, unlisted: 0 });
+  });
+
+  it('says how many entries the capped list leaves out', () => {
+    const r = buildLoadReport(model({ diagnostics: diag({ totalBudgetRefusals: 20,
+      budgetRefusals: Array.from({ length: 16 }, (_, i) => shorter(i + 1, 7)) }) }));
+    assert.deepEqual(r.drawnShorter, { elements: 16, unlisted: 4 });
+    assert.deepEqual(r.actions, [], 'the unlisted entries are not claimed to be work-budget refusals');
+  });
+});

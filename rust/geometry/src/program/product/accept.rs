@@ -45,7 +45,6 @@ impl<'a> ProductControl<'a> {
             }
         };
         self.action = next;
-        router.name_line_cuts(self.element);
     }
 
     /// The next action once the cache child has completed; `None` while it

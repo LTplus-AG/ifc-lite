@@ -35,8 +35,6 @@ impl ConstructionBatch {
         }
         let (mut batch, mut reports) = crate::processors::diagnostic_capture::capture(||
             Self::compile_admitted(router, schema, decoder, roots));
-        // A batch reports no shortened solid; don't leave one for the next caller.
-        let _ = crate::processors::take_line_cuts();
         reports.decoder_refused_record_ids = decoder.refused_record_ids();
         reports.decoder_refused_record_ids.sort_unstable();
         batch.reports = reports;
@@ -45,6 +43,7 @@ impl ConstructionBatch {
 
     fn compile_admitted(router: &GeometryRouter, schema: &IfcSchema,
         decoder: &mut EntityDecoder, roots: &[u32]) -> Self {
+        let _ = crate::processors::take_line_cuts(); // left by an earlier direct processor call
         let mut compiler = Compiler { router, schema, decoder,
             program: Vec::new(), program_sources: Vec::new(), states: HashMap::new(), work: 0 };
         let mut nodes = Vec::new();
@@ -92,7 +91,13 @@ impl Compiler<'_, '_> {
                     if self.states.len() >= MAX_GRAPH_NODES { return Err(Requirement::GraphBudgetExhausted); }
                     self.states.insert(key, State::Visiting);
                     let substituted = substitutions();
-                    match source::admit(self.router, self.schema, self.decoder, key)? {
+                    let admitted = source::admit(self.router, self.schema, self.decoder, key);
+                    // A batch has no list for a shortened solid, so it stays refused here.
+                    if let Some(cut) = crate::processors::take_line_cuts().first() {
+                        return Err(Requirement::SourceAdmission(format!(
+                            "#{}: its sections run past the end of its line", cut.source_id)));
+                    }
+                    match admitted? {
                         Admission::Leaf(plan) => {
                             let certain = substitutions() == substituted;
                             self.emit(key, Instruction::Leaf { plan, certain });

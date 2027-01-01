@@ -164,6 +164,17 @@ export const pack31It = {
     many: '«{name}»: non è stato possibile leggere {count} definizioni di tipo, quindi la loro geometria di tipo è stata esclusa.',
     other: '«{name}»: non è stato possibile leggere {count} definizioni di tipo, quindi la loro geometria di tipo è stata esclusa.',
   },
+  'loadReportPanel.drawnShorter': {
+    one: '«{name}»: {count} elemento è disegnato più corto di quanto indica il file, perché le sue sezioni superano la fine della sua linea. Controlla la posizione delle sezioni nel modello di origine.',
+    many: '«{name}»: {count} elementi sono disegnati più corti di quanto indica il file, perché le loro sezioni superano la fine delle loro linee. Controlla la posizione delle sezioni nel modello di origine.',
+    other: '«{name}»: {count} elementi sono disegnati più corti di quanto indica il file, perché le loro sezioni superano la fine delle loro linee. Controlla la posizione delle sezioni nel modello di origine.',
+  },
+  'loadReportPanel.drawnShorterUnlisted': {
+    one: '{count} altra voce non è elencata. Anche il suo elemento può mancare o essere incompleto.',
+    many: '{count} altre voci non sono elencate. Anche i loro elementi possono mancare o essere incompleti.',
+    other: '{count} altre voci non sono elencate. Anche i loro elementi possono mancare o essere incompleti.',
+  },
+  'loadReportPanel.drawnShorterEntity': '{limit} mm disegnati su {reached} mm; sorgente #{sourceId}',
   "loadReportPanel.unreadableLength": "Impossibile leggere l’unità di lunghezza di «{name}». La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
   "loadReportPanel.invalidLengthFactor": "Il fattore di conversione delle lunghezze di «{name}» non è valido. La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
   "loadReportPanel.refusedLength": "L’unità di lunghezza di «{name}» è illeggibile o il fattore di conversione non è valido. La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",

@@ -35,7 +35,7 @@ pub(crate) use super::station_map::AuthoredDomain;
 /// bounded curve so IEEE-754 summation drift, `ArcLengthMap` quadrature
 /// inversion, and 10-digit STEP decimal serialization of an authored endpoint
 /// station are admitted without admitting genuinely out-of-range stations.
-pub(super) const ENDPOINT_REL_TOL: f64 = 1e-9;
+pub(crate) const ENDPOINT_REL_TOL: f64 = 1e-9;
 
 /// Exact analytic lengths retained alongside a chord-tessellated
 /// [`AlignmentCurve`] so curved endpoints stay admitted without opening a wide

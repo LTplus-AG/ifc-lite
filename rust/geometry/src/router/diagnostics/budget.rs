@@ -48,32 +48,48 @@ pub(super) struct BudgetRefusalLog {
 
 /// `limit` and `reached` of a solid drawn only up to the end of its line: the
 /// drawn and the authored length. Not a work budget: it uses this list because
-/// the list already names the product and its `GlobalId`.
+/// the list already names the product and its `GlobalId`. The viewer and the
+/// CLI know this name and give it its own line.
 const LENGTH_ON_LINE_MM: &str = "length in mm of a sectioned solid on its line";
 
+/// A shortened solid that waits for its walk to end, which names the element.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PendingLineCut { source_id: u32, drawn_mm: u32, authored_mm: u64 }
+
 impl GeometryRouter {
-    /// The product is filled in by [`Self::name_line_cuts`]; the item step does
-    /// not know it. Silent inside a source scope that does not record.
+    /// Keep a line cut until its walk ends: the item step does not know the
+    /// element. Silent inside a source scope that does not record, and when
+    /// both lengths read the same in whole millimetres.
     #[cold]
     #[inline(never)]
     pub(crate) fn record_line_cut(&self, cut: &crate::processors::LineCut) {
-        if self.unsupported.borrow().records() {
-            let mm = |length: f64| (length * self.unit_scale() * 1000.0).round();
-            self.record_budget_refusal(cut.source_id, LENGTH_ON_LINE_MM, mm(cut.drawn) as u32,
-                mm(cut.drawn + cut.missing) as u64, None);
+        let mm = |length: f64| (length * self.unit_scale() * 1000.0).round();
+        let (drawn_mm, authored_mm) = (mm(cut.drawn) as u32, mm(cut.drawn + cut.missing) as u64);
+        let mut state = self.unsupported.borrow_mut();
+        if state.records() && u64::from(drawn_mm) != authored_mm {
+            state.line_cuts.push(PendingLineCut { source_id: cut.source_id, drawn_mm, authored_mm });
         }
     }
 
-    /// Give line cuts without a product to `product`. Called after every
-    /// accepted step, so it is one check while nothing was refused.
-    pub(crate) fn name_line_cuts(&self, product: &DecodedEntity) {
-        let mut state = self.unsupported.borrow_mut();
-        let Some(log) = state.budget_refusals.as_mut() else { return };
-        for entry in log.entries.iter_mut().filter(|e| e.product_id.is_none() && e.budget == LENGTH_ON_LINE_MM) {
-            let owner = BudgetProductIdentity::from_product(product);
-            entry.product_id = Some(owner.id);
-            entry.product_type = Some(owner.ifc_type.to_string());
-            entry.global_id = owner.global_id;
+    /// Line cuts that wait for a name. A walk reads it when it starts.
+    pub(crate) fn pending_line_cuts(&self) -> usize {
+        self.unsupported.borrow().line_cuts.len()
+    }
+
+    /// Report the line cuts noted since `start`, as `owner`'s. Without an owner
+    /// they stay for the walk around this one.
+    pub(crate) fn name_line_cuts(&self, start: usize, owner: Option<&DecodedEntity>) {
+        if owner.is_some() && self.pending_line_cuts() > start {
+            self.report_line_cuts(start, owner);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn report_line_cuts(&self, start: usize, owner: Option<&DecodedEntity>) {
+        let cuts = self.unsupported.borrow_mut().line_cuts.split_off(start);
+        for cut in cuts {
+            self.record_budget_refusal(cut.source_id, LENGTH_ON_LINE_MM, cut.drawn_mm, cut.authored_mm, owner);
         }
     }
 
@@ -107,6 +123,7 @@ impl GeometryRouter {
     /// Drain bounded details and the complete distinct-refusal count together.
     /// The dedup set lives until this drain, including across repeated walks.
     pub fn take_budget_refusal_report(&self) -> (u64, Vec<BudgetRefusal>) {
+        self.report_line_cuts(0, None); // a single item's: no walk knows its element
         self.unsupported.borrow_mut().budget_refusals.take()
             .map_or_else(|| (0, Vec::new()), |log| (log.seen.len() as u64, log.entries))
     }

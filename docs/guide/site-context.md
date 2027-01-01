@@ -128,6 +128,10 @@ sources:
   models are open. The 30 m data can include trees and buildings in the ground height.
 - **Buildings** use Overture Maps footprints, with a local source for 3D in New York City.
 
+Once loaded, terrain from GSI and buildings from New York City are labelled **Official terrain
+of this region, approximate heights** and **Official building footprints of this city,
+simplified shapes**.
+
 #### New York City
 
 When the project's height reference is **NAVD88 (EPSG:5703)** and the area fits inside

@@ -24,6 +24,8 @@ export const siteLayersFr = {
   "siteContext.worldwide.heightsRaised": "Les altitudes ont été converties de Wiener Null vers EPSG:5778 en ajoutant les 156,68 m définis.",
   "siteContext.worldwide.blocksOnly": "Blocs terminés à plat à la hauteur de l’égout. Les vraies formes de toit ne sont pas représentées.",
   "siteContext.source.buildingsBlocks": "Bâtiments de cette région en blocs, sans formes de toit",
+  "siteContext.source.terrainOfficial": "Terrain officiel de cette région, altitudes approximatives",
+  "siteContext.source.buildingsOfficial": "Emprises de bâtiments officielles de cette ville, formes simplifiées",
   "siteContext.worldwide.hideContextBuilding": "Masquer le bâtiment de contexte",
   "siteContext.worldwide.hideContextBuildingHint": "Sélectionnez en 3D un bâtiment de contexte qui chevauche le projet, puis masquez-le dans les propriétés.",
   "siteContext.worldwide.restoreContextBuildings": "Réafficher les bâtiments de contexte masqués ({count})",

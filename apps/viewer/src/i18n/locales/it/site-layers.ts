@@ -24,6 +24,8 @@ export const siteLayersIt = {
   "siteContext.worldwide.heightsRaised": "Le quote sono state convertite da Wiener Null a EPSG:5778 aggiungendo i 156,68 m stabiliti per definizione.",
   "siteContext.worldwide.blocksOnly": "Blocchi che terminano piatti all’altezza della gronda. Le vere forme dei tetti non sono rappresentate.",
   "siteContext.source.buildingsBlocks": "Edifici di questa regione come blocchi, senza forme dei tetti",
+  "siteContext.source.terrainOfficial": "Terreno ufficiale di questa regione, quote approssimative",
+  "siteContext.source.buildingsOfficial": "Impronte ufficiali degli edifici di questa città, forme semplificate",
   "siteContext.worldwide.hideContextBuilding": "Nascondi edificio di contesto",
   "siteContext.worldwide.hideContextBuildingHint": "Seleziona in 3D un edificio di contesto sovrapposto al progetto, quindi nascondilo nelle proprietà.",
   "siteContext.worldwide.restoreContextBuildings": "Mostra gli edifici di contesto nascosti ({count})",

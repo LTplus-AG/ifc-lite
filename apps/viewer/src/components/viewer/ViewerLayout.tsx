@@ -134,15 +134,13 @@ export function ViewerLayout() {
 
   // The shared dispatcher owns the Ctrl+K chord and text-entry exception.
   useEffect(() => {
-    return registerKeyboardCommand('ui.commandPalette', () => {
+    const unregister = registerKeyboardCommand('ui.commandPalette', () => {
       setCommandPaletteOpen((prev) => !prev);
     }, { allowInTextEntry: true });
-  }, []);
-
-  useEffect(() => {
     const openCommandPalette = () => setCommandPaletteOpen(true);
     window.addEventListener(EVENT_OPEN_COMMAND_PALETTE, openCommandPalette);
     return () => {
+      unregister();
       window.removeEventListener(EVENT_OPEN_COMMAND_PALETTE, openCommandPalette);
     };
   }, []);

@@ -1,0 +1,94 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { IDSFacet, IFCDataAccessor, IDSSpecificationResult } from '../types.js';
+import { formatConstraint } from '../constraints/index.js';
+import { unverifiableBounds } from '../facets/unverifiable-bounds.js';
+import { facetPasses } from '../facets/index.js';
+
+type Gap = NonNullable<IDSSpecificationResult['notEvaluated']>[number];
+
+// Source evidence is optional. Custom and tabular accessors without STEP
+// references retain ordinary missing-value semantics.
+export interface SourceEvidence {
+  propertyRisk(id: number): boolean;
+  inspect(id: number, facet: IDSFacet, accessor: IFCDataAccessor): Gap | undefined;
+}
+export const evidence = new WeakMap<IFCDataAccessor, SourceEvidence>();
+
+/** One specification, including uncertain applicability before cardinality. */
+export class EvaluationGaps {
+  private readonly entries = new Map<number | null, Set<string>>();
+  private readonly bounds = new Map<IDSFacet, string | undefined>();
+  private readonly source?: SourceEvidence;
+  private uncertainCandidates = 0;
+  definiteFailure = false;
+
+  constructor(private readonly accessor: IFCDataAccessor) {
+    this.source = evidence.get(accessor);
+  }
+
+  record({ expressId, reason }: Gap): void {
+    let reasons = this.entries.get(expressId);
+    if (!reasons) this.entries.set(expressId, reasons = new Set());
+    reasons.add(reason);
+  }
+
+  restriction(facet: IDSFacet): string | undefined {
+    if (!this.bounds.has(facet)) {
+      const bad = unverifiableBounds(facet);
+      this.bounds.set(facet, bad && `Cannot verify ${formatConstraint(bad)}`);
+    }
+    return this.bounds.get(facet);
+  }
+
+  inspect(id: number, facet: IDSFacet): Gap | undefined {
+    const reason = this.restriction(facet);
+    if (reason) return { expressId: id, reason };
+    return this.source?.inspect(id, facet, this.accessor);
+  }
+
+  matches(id: number, facets: readonly IDSFacet[]): boolean {
+    let pending: Gap[] | undefined;
+    for (const facet of facets) {
+      const gap = this.inspect(id, facet);
+      if (gap) (pending ??= []).push(gap);
+      // A definite non-match excludes the candidate regardless of other gaps.
+      else if (!facetPasses(facet, id, this.accessor)) return false;
+    }
+    if (!pending) return true;
+    for (const gap of pending) this.record(gap);
+    this.uncertainCandidates++;
+    return false;
+  }
+
+  finish(result: IDSSpecificationResult): IDSSpecificationResult {
+    // A malformed selector cannot be certified by an empty index lookup.
+    if (!this.uncertainCandidates && result.applicableCount === 0) {
+      for (const facet of result.specification.applicability.facets) {
+        const reason = this.restriction(facet);
+        if (reason) this.record({ expressId: null, reason });
+      }
+      if (this.entries.size) result.cardinalityResult = undefined;
+    }
+    if (!this.entries.size) return result;
+    const notEvaluated = Array.from(this.entries, ([expressId, reasons]) => ({
+      expressId, reason: [...reasons].join(' '),
+    }));
+    const cardinality = result.cardinalityResult;
+    // A lower bound may still be satisfied by unknown candidates. An
+    // exceeded upper bound, or an unreachable minimum, is already proven.
+    const definiteCardinality = cardinality?.passed === false &&
+      (result.applicableCount >= (cardinality.minExpected ?? 0) ||
+       result.applicableCount + this.uncertainCandidates < (cardinality.minExpected ?? 0));
+    const failed = this.definiteFailure || definiteCardinality;
+    return {
+      ...result, status: 'fail', notEvaluated,
+      passRate: result.passRate === 100 ? 0 : result.passRate,
+      cardinalityResult: this.uncertainCandidates && !definiteCardinality ? undefined : cardinality,
+      // A definite failure takes precedence. Keep the affected elements in both cases.
+      ...(!failed && { error: `Specification could not be checked. ${notEvaluated[0].reason}` }),
+    };
+  }
+}

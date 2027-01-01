@@ -29,6 +29,7 @@ import {
   isStrictNumericLiteral,
   isBooleanLiteral,
 } from '../constraints/comparators.js';
+import { evidence } from './evaluation-gaps.js';
 import { isStringOnlyValue } from '../facets/property-facet-helpers.js';
 
 const KEY_SEP = '\u0000';
@@ -60,6 +61,7 @@ export class ApplicabilityPropertyIndex {
    * on the first property that permits coercion. */
   private readonly stringOnlyCodes = new Map<string, IDSPropertyFacet>();
   /** Entities already folded into the buckets. */
+  private readonly uncertain = new Set<number>();
   private readonly indexed = new Set<number>();
   /** key → entityIds that carry the property at all (any value). */
   private readonly hasProp = new Map<string, Set<number>>();
@@ -164,6 +166,9 @@ export class ApplicabilityPropertyIndex {
       // to the next specification (validateIDS), and an entity marked
       // before the fold would be missing from every bucket, so narrow()
       // would drop it and that specification could pass it unchecked.
+      // Missing STEP members and unresolved units can drop a real match
+      // from either bucket. Keep these candidates for facet confirmation.
+      if (evidence.get(this.accessor)?.propertyRisk(id)) this.uncertain.add(id);
       this.indexed.add(id);
     }
   }
@@ -215,7 +220,7 @@ export class ApplicabilityPropertyIndex {
       superset = this.hasProp.get(key) ?? new Set();
     }
 
-    if (superset.size === 0) return [];
-    return candidates.filter((id) => superset!.has(id));
+    if (superset.size === 0 && !this.uncertain.size) return [];
+    return candidates.filter((id) => superset!.has(id) || this.uncertain.has(id));
   }
 }

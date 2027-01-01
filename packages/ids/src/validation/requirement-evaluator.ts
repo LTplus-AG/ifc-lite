@@ -22,6 +22,7 @@ import { formatConstraint } from '../constraints/index.js';
 import { unverifiableBounds } from '../facets/unverifiable-bounds.js';
 import { checkFacet } from '../facets/index.js';
 import { formatFailureReason, formatRequirementDescription } from './format-failure-reason.js';
+import type { EvaluationGaps } from './evaluation-gaps.js';
 import { boundedPassRate } from './pass-rate.js';
 
 /**
@@ -44,6 +45,7 @@ export function validateEntityRequirements(
   modelId: string,
   accessor: IFCDataAccessor,
   descriptionCache: DescriptionCache,
+  gaps: EvaluationGaps,
   translator?: TranslationService
 ): IDSEntityResult {
   const requirementResults: IDSRequirementResult[] = [];
@@ -52,6 +54,14 @@ export function validateEntityRequirements(
   // A prohibited specification adds a failing check per element (#7403).
   for (const requirement of checks) {
     const result = checkRequirement(requirement, expressId, accessor, descriptionCache, translator);
+    const gap = gaps.inspect(expressId, requirement.facet);
+    if (gap) {
+      gaps.record(gap);
+      result.status = 'fail';
+      result.failureReason = descriptionCache.get(requirement)?.boundsFailure?.reason ?? gap.reason;
+    } else if (result.status === 'fail') {
+      gaps.definiteFailure = true;
+    }
     requirementResults.push(result);
     if (result.status === 'fail') allPassed = false;
   }
@@ -260,6 +270,7 @@ export function calculateSummary(
   let totalSpecifications = specificationResults.length;
   let passedSpecifications = 0;
   let failedSpecifications = 0;
+  let notEvaluatedSpecifications = 0;
   let totalEntitiesChecked = 0;
   let totalEntitiesPassed = 0;
   let totalEntitiesFailed = 0;
@@ -269,6 +280,7 @@ export function calculateSummary(
       passedSpecifications++;
     } else if (result.status === 'fail') {
       failedSpecifications++;
+      if (result.notEvaluated?.length && result.error) notEvaluatedSpecifications++;
     }
 
     totalEntitiesChecked += result.applicableCount;
@@ -293,6 +305,7 @@ export function calculateSummary(
     totalSpecifications,
     passedSpecifications,
     failedSpecifications,
+    ...(notEvaluatedSpecifications && { notEvaluatedSpecifications }),
     totalEntitiesChecked,
     totalEntitiesPassed,
     totalEntitiesFailed,

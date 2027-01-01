@@ -184,7 +184,7 @@ await geometry.init();
 
 const result = await geometry.process(new Uint8Array(buffer));
 
-// Get all meshes
+// Get all meshes, also type geometry, rooms and openings (see "Batching" to draw only the building)
 for (const mesh of result.meshes) {
   console.log(`Entity #${mesh.expressId}:`);
   console.log(`  Vertices: ${mesh.positions.length / 3}`);
@@ -833,14 +833,20 @@ repeated elements still renders in a handful of draws — no manual step:
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
 const geometry = new GeometryProcessor();
 await geometry.init();
 
 const result = await geometry.process(new Uint8Array(buffer));
 
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(result.meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+
 // The renderer batches by colour when you load the meshes.
-renderer.loadGeometry(result);
+renderer.loadGeometry(model);
 ```
 
 In addition, repeated opaque geometry (e.g. Tekla-style bolt/part repetition)
@@ -1002,6 +1008,7 @@ const store = await parser.parseColumnar(buffer);
 // Get expressIds for types you want
 const wantedIds = new Set([
   ...(store.entityIndex.byType.get('IFCWALL') ?? []),
+  ...(store.entityIndex.byType.get('IFCWALLSTANDARDCASE') ?? []), // many files store walls under this name
   ...(store.entityIndex.byType.get('IFCDOOR') ?? []),
   ...(store.entityIndex.byType.get('IFCWINDOW') ?? [])
 ]);
@@ -1026,7 +1033,7 @@ await geometry.init();
 
 const result = await geometry.process(new Uint8Array(buffer));
 
-// Totals are precomputed on the result
+// Totals are precomputed on the result. They count every mesh, also type geometry, rooms and openings.
 console.log('Geometry Statistics:');
 console.log(`  Total meshes: ${result.meshes.length}`);
 console.log(`  Total triangles: ${result.totalTriangles}`);

@@ -122,6 +122,7 @@ storey nodes (sorted by elevation), `onStorey(storeyId)` returns the elements
 contained on that storey, and `inBounds(aabb)` queries by a bounding box.
 
 ```typescript
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { buildSpatialIndex } from '@ifc-lite/spatial';
 
 // Get all elements on ground floor (find the storey node by name first)
@@ -136,7 +137,9 @@ const groundFloorElements = groundFloor
 // (`npm install @ifc-lite/spatial`), or this throws
 // "Spatial index not available. Geometry must be processed first."
 // The box is in the mesh frame: Y-up, not the IFC file's Z-up.
-store.spatialIndex = buildSpatialIndex(geometryResult.meshes);
+// selectModelMeshes leaves out type geometry: shapes of IFC type objects that
+// have no place in the building.
+store.spatialIndex = buildSpatialIndex(selectModelMeshes(geometryResult.meshes));
 const buildingElements = query
   .inBounds({ min: [0, 0, 0], max: [100, 100, 30] })
   .execute();

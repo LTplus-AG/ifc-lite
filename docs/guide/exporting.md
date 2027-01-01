@@ -158,6 +158,7 @@ Export IFC to GLB directly in the browser with zero setup:
 
     <script type="module">
         import { GeometryProcessor } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry/+esm";
+        import { selectModelMeshes } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry/geometry-class/+esm";
         import initWasm from "https://cdn.jsdelivr.net/npm/@ifc-lite/wasm/+esm";
 
         // Initialize WASM with explicit path for CDN
@@ -175,11 +176,16 @@ Export IFC to GLB directly in the browser with zero setup:
                 const buffer = new Uint8Array(await file.arrayBuffer());
                 const result = await processor.process(buffer);
 
+                // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+                const notBuilt = ["IfcSpace", "IfcSpatialZone", "IfcOpeningElement", "IfcOpeningStandardCase", "IfcVirtualElement"];
+                const model = selectModelMeshes(result.meshes) // without type geometry
+                  .filter((m) => !notBuilt.includes(m.ifcType ?? ""));
+
                 // GLB is assembled in Rust (ifc-lite-export) over the meshes the
                 // processor already produced — no re-meshing. Load the lazy extras
                 // WASM module once before calling Rust exporters in the browser.
                 await processor.ensureExtras();
-                const glb = processor.exportGlbFromMeshes(result.meshes);
+                const glb = processor.exportGlbFromMeshes(model);
 
                 // Download the GLB file
                 const blob = new Blob([glb], { type: "model/gltf-binary" });
@@ -253,6 +259,7 @@ in `@ifc-lite/geometry`. (The old `GLTFExporter` class was retired.)
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 
 const gp = new GeometryProcessor();
@@ -272,8 +279,12 @@ await saveFile('model.glb', glb);
 
 // Or, if you already meshed the model, skip the re-mesh:
 const result = await gp.process(bytes);
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(result.meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
 const glb2 = gp.exportGlbFromMeshes(
-  result.meshes,
+  model,
   /* includeMetadata */ true,
   /* lit */ true,
   /* emissive */ false,

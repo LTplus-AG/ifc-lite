@@ -648,7 +648,7 @@ const result = await processor.process(ifcBytes);
 // Large files: stream events (rtcOffset, batches of meshes, progress)
 for await (const event of processor.processStreaming(ifcBytes)) {
   if (event.type === 'batch') {
-    // handle each batch of meshes
+    // handle event.meshes and, with enableInstancing, the repeated parts in event.instancedShards
   }
 }
 ```

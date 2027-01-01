@@ -134,7 +134,8 @@ flowchart TD
 
     // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
     const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-    const model = selectModelMeshes(meshes) // without type geometry
+    // Without type geometry. In a file that holds only types, selectModelMeshes keeps the unused ones.
+    const model = selectModelMeshes(meshes)
       .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
     renderer.loadGeometry(model);
     renderer.fitToView();
@@ -161,6 +162,7 @@ flowchart TD
     ```
 
     ```typescript
+    import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
     import { IfcServerClient, type MeshData as ServerMeshData } from '@ifc-lite/server-client';
 
     const client = new IfcServerClient({ baseUrl: 'https://your-server.com' });
@@ -184,12 +186,18 @@ flowchart TD
       material: { metallic: m.metallic, roughness: m.roughness },
     });
 
+    // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+    const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+    // Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
+    const isBuilt = (m: ServerMeshData) =>
+      isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
+
+    renderer.addMeshes(result.meshes.filter(isBuilt).map(toRendererMesh));
+
     // Or stream geometry for large files
     for await (const event of client.parseStream(file)) {
       if (event.type === 'batch') {
-        // Class 2 is an instanced type template, not drawn in the model view
-        const meshes = event.meshes.filter((m) => (m.geometry_class ?? 0) !== 2);
-        renderer.addMeshes(meshes.map(toRendererMesh));
+        renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));
       }
     }
     ```

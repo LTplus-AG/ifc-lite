@@ -129,7 +129,8 @@ async function main() {
 
   // Load geometry into renderer (creates GPU buffers and batches).
   // selectModelMeshes leaves out type geometry: shapes of IFC type objects that
-  // have no place in the building.
+  // have no place in the building. In a file without any placed geometry (a type
+  // library) it keeps the types that no element uses.
   // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
   const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
   const model = selectModelMeshes(meshes) // without type geometry
@@ -316,7 +317,7 @@ for await (const event of client.parseStream(file)) {
 
     case 'batch':
       // event.meshes are server MeshData (snake_case fields like express_id);
-      // map them to your renderer's mesh format before uploading.
+      // the Server Guide shows how to map them for the renderer and which to leave out.
       console.log(`Batch ${event.batch_number}: ${event.meshes.length} meshes`);
       break;
 
@@ -459,7 +460,8 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
 }
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-const model = selectModelMeshes(meshes) // without type geometry
+// Without type geometry. In a file that holds only types, selectModelMeshes keeps the unused ones.
+const model = selectModelMeshes(meshes)
   .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
 renderer.loadGeometry(model);
 

@@ -75,7 +75,7 @@ const renderer = new Renderer(canvas);
 // Initialize WebGPU
 await renderer.init();
 
-// Add meshes (from parser or server)
+// Add meshes. The Quick Start shows how to get them from a file and which ones to leave out.
 renderer.addMeshes(meshes);
 
 // Fit camera to model
@@ -1180,8 +1180,8 @@ Frustum culling is enabled by passing a spatial index to render options:
 ```typescript
 import { buildSpatialIndex } from '@ifc-lite/spatial';
 
-// Build spatial index from meshes
-const spatialIndex = buildSpatialIndex(geometryResult.meshes);
+// Build the spatial index from the same meshes you loaded into the renderer
+const spatialIndex = buildSpatialIndex(meshes);
 
 // Enable frustum culling in render
 renderer.render({
@@ -1227,6 +1227,7 @@ const index: SpatialIndex = buildSpatialIndex([]);
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { buildSpatialIndex } from '@ifc-lite/spatial';
 import { Renderer } from '@ifc-lite/renderer';
 
@@ -1236,13 +1237,18 @@ await geometry.init();
 // Process geometry
 const geometryResult = await geometry.process(new Uint8Array(buffer));
 
-// Build spatial index for frustum culling
-const spatialIndex = buildSpatialIndex(geometryResult.meshes);
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(geometryResult.meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+
+// Build spatial index for frustum culling, from the same meshes the renderer gets
+const spatialIndex = buildSpatialIndex(model);
 
 // Load geometry into renderer
 const renderer = new Renderer(canvas);
 await renderer.init();
-renderer.loadGeometry(geometryResult);
+renderer.loadGeometry(model);
 
 // Render with frustum culling enabled
 renderer.render({
@@ -1368,6 +1374,9 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
 }
 ```
 
+With this filter, a file that holds only types (a type library) draws nothing. The
+[streaming example](geometry.md#streaming-example) explains what to do for such a file.
+
 Selection, hide/isolate, section planes, and picking all work on instanced
 occurrences; the renderer mirrors `selectedIds`, `hiddenIds`, and
 `isolatedIds` onto the instanced pass automatically. Instancing is
@@ -1461,8 +1470,31 @@ later upload without it draws unclipped again.
 ## Complete Example
 
 ```typescript
+import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { Renderer } from '@ifc-lite/renderer';
-import { IfcServerClient } from '@ifc-lite/server-client';
+import { IfcServerClient, type MeshData as ServerMeshData } from '@ifc-lite/server-client';
+
+// Server meshes use snake_case fields; map them to the renderer's MeshData.
+// Keep `origin`: positions are relative to it (world = origin + position).
+const toRendererMesh = (m: ServerMeshData) => ({
+  expressId: m.express_id,
+  ifcType: m.ifc_type,
+  positions: m.positions,
+  normals: m.normals,
+  indices: m.indices,
+  color: m.color,
+  origin: m.origin,
+  geometryClass: m.geometry_class,
+  geometryItemId: m.geometry_item_id,
+  materialId: m.material_id,
+  material: { metallic: m.metallic, roughness: m.roughness },
+});
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
+const isBuilt = (m: ServerMeshData) =>
+  isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
 
 async function createViewer() {
   const canvas = document.getElementById('viewer') as HTMLCanvasElement;
@@ -1473,16 +1505,7 @@ async function createViewer() {
   const client = new IfcServerClient({ baseUrl: 'http://localhost:3001' });
   const result = await client.parseParquet(file);
 
-  // Server meshes use snake_case fields (express_id); map them into the
-  // renderer's camelCase MeshData shape before uploading.
-  renderer.addMeshes(result.meshes.map((m) => ({
-    expressId: m.express_id,
-    ifcType: m.ifc_type,
-    positions: m.positions,
-    normals: m.normals,
-    indices: m.indices,
-    color: m.color,
-  })));
+  renderer.addMeshes(result.meshes.filter(isBuilt).map(toRendererMesh));
   renderer.fitToView();
 
   // Visibility and selection state

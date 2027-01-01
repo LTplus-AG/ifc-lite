@@ -209,7 +209,7 @@ export const pack05En = {
   'ribbon.home.home': 'Home',
   'ribbon.home.homeTooltip': 'Home (isometric camera + fit)',
   'ribbon.home.walkOptionsAriaLabel': 'Walk navigation options',
-  'ribbon.file.federationGroup': 'Federation',
+  'ribbon.file.federationGroup': 'Project',
   'ribbon.file.ifcOptionsAriaLabel': 'More IFC export options',
   'ribbon.file.moreFormats': 'More formats',
   'ribbon.file.moreFormatsTooltip': 'Export GLB, USD, Rhino (.3dm), CityJSON, KMZ, Cesium ion, Energy, LandXML, JSON, and video',

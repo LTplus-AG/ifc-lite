@@ -184,7 +184,7 @@ export const pack32De = {
   'ribbon.home.home': 'Startansicht',
   'ribbon.home.homeTooltip': 'Startansicht (isometrische Kamera + Einpassen)',
   'ribbon.home.walkOptionsAriaLabel': 'Optionen für Gehnavigation',
-  'ribbon.file.federationGroup': 'Föderation',
+  'ribbon.file.federationGroup': 'Projekt',
   'ribbon.file.ifcOptionsAriaLabel': 'Weitere IFC-Exportoptionen',
   'ribbon.file.moreFormats': 'Weitere Formate',
   'ribbon.file.moreFormatsTooltip': 'GLB, USD, Rhino (.3dm), CityJSON, KMZ, Cesium ion, Energie, LandXML, JSON und Video exportieren',

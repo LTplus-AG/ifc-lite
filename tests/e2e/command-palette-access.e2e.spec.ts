@@ -172,17 +172,17 @@ async function downloadBytes(file: Download): Promise<Buffer> {
 test('palette saved federation opens both real pickers and reaches cancellable source review (#8947)', async ({ page }, info) => {
   await start(page, true);
   const downloaded = page.waitForEvent('download');
-  await run(page, 'file:save-federation-setup', 'save federation setup');
+  await run(page, 'file:save-federation-setup', 'save project setup');
   const saved = await downloaded;
   expect(saved.suggestedFilename()).toMatch(/\.federation\.json$/);
   const setupBytes = await downloadBytes(saved);
   await info.attach('saved-federation.json', { body: setupBytes, contentType: 'application/json' });
   const firstPicker = page.waitForEvent('filechooser');
-  await run(page, 'file:open-federation-setup', 'open federation setup');
+  await run(page, 'file:open-federation-setup', 'open project setup');
   const setupPicker = await firstPicker;
   expect(setupPicker.isMultiple()).toBe(false);
   await setupPicker.setFiles({ name: saved.suggestedFilename(), mimeType: 'application/json', buffer: setupBytes });
-  const review = page.getByRole('dialog', { name: 'Reopen federation setup', exact: true });
+  const review = page.getByRole('dialog', { name: 'Reopen project setup', exact: true });
   await expect(review.getByText('building-architecture.ifc', { exact: true })).toBeVisible();
   const [sources] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -195,7 +195,7 @@ test('palette saved federation opens both real pickers and reaches cancellable s
   await expect(review).toBeVisible();
   await expect(review.getByText('building-architecture.ifc', { exact: true })).toBeVisible();
   await expect(review.getByText('Matched', { exact: true })).toBeVisible();
-  await expect(review.getByRole('button', { name: 'Restore federation', exact: true })).toBeEnabled();
+  await expect(review.getByRole('button', { name: 'Restore project', exact: true })).toBeEnabled();
   await review.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(review).toBeHidden();
   expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().models.size)).toBe(1);

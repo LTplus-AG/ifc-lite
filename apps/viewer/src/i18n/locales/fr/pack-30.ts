@@ -44,7 +44,7 @@ export const pack30Fr = {
   'ribbon.home.home': 'Accueil',
   'ribbon.home.homeTooltip': 'Accueil (caméra isométrique + tout afficher)',
   'ribbon.home.walkOptionsAriaLabel': 'Options de navigation en marche',
-  'ribbon.file.federationGroup': 'Fédération',
+  'ribbon.file.federationGroup': 'Projet',
   'ribbon.file.ifcOptionsAriaLabel': 'Plus d’options d’export IFC',
   'ribbon.file.moreFormats': 'Autres formats',
   'ribbon.file.moreFormatsTooltip': 'Exporter GLB, USD, Rhino (.3dm), CityJSON, KMZ, Cesium ion, Énergie, LandXML, JSON et vidéo',

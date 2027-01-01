@@ -21,8 +21,8 @@ export const pack10Fr = {
   'commandPalette.state.off': 'Désactivé',
   // ── File ──
   'commandPalette.file.open.label': 'Ouvrir un fichier',
-  'commandPalette.file.saveFederationSetup.label': 'Enregistrer la configuration de fédération',
-  'commandPalette.file.openFederationSetup.label': 'Ouvrir une configuration de fédération',
+  'commandPalette.file.saveFederationSetup.label': 'Enregistrer la configuration du projet',
+  'commandPalette.file.openFederationSetup.label': 'Ouvrir une configuration de projet',
   'commandPalette.file.modelTags.label': 'Étiquettes de modèle',
   // ── View ──
   'commandPalette.view.home.label': 'Accueil',

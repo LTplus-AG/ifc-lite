@@ -60,11 +60,11 @@ import type { TranslationValue } from '../types';
  * rule as an IFC class/property/tag NAME anywhere else in this sweep.
  */
 export const miscPanelsBEn = {
-  "federationSetupControls.saved": "Federation setup saved.",
-  "federationSetupControls.invalid": "Not a valid federation setup file: {reason}",
+  "federationSetupControls.saved": "Project setup saved.",
+  "federationSetupControls.invalid": "Not a valid project setup file: {reason}",
   'federationSetupControls.chooseSources': 'Choose source files',
   'federationSetupControls.readFailed': 'Could not read the selection. Choose the files again.',
-  'federationSetupControls.restoreFailed': 'Could not finish restoring the federation. Any models already loaded remain open. {reason}',
+  'federationSetupControls.restoreFailed': 'Could not finish restoring the project. Any models already loaded remain open. {reason}',
   "federationSetupControls.pickSources": "Loaded a setup with {count} model slots — now pick the source files to match.",
   "federationSetupControls.result.restored": "Restored {restored}/{total} models",
   "federationSetupControls.result.missing": "source files missing: {names}",
@@ -145,11 +145,11 @@ export const miscPanelsBEn = {
   },
 
   // ---- FederationSetupControls.tsx --------------------------------------
-  'federationSetupControls.reopenTitle': 'Reopen federation setup',
+  'federationSetupControls.reopenTitle': 'Reopen project setup',
   'federationSetupControls.reopenDescription':
     'Review how each saved model slot matched your local files before restoring.',
   'federationSetupControls.restoringButton': 'Restoring…',
-  'federationSetupControls.restoreButton': 'Restore federation',
+  'federationSetupControls.restoreButton': 'Restore project',
   'federationSetupControls.confidence.content': 'Matched',
   'federationSetupControls.confidence.nameSize': 'Matched (by name)',
   'federationSetupControls.confidence.nameOnly': 'Same name, different file',

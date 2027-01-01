@@ -44,7 +44,7 @@ export const pack37It = {
   'ribbon.home.home': 'Vista iniziale',
   'ribbon.home.homeTooltip': 'Vista iniziale (telecamera isometrica + adatta)',
   'ribbon.home.walkOptionsAriaLabel': 'Opzioni di navigazione a piedi',
-  'ribbon.file.federationGroup': 'Federazione',
+  'ribbon.file.federationGroup': 'Progetto',
   'ribbon.file.ifcOptionsAriaLabel': 'Altre opzioni di esportazione IFC',
   'ribbon.file.moreFormats': 'Altri formati',
   'ribbon.file.moreFormatsTooltip': 'Esporta GLB, USD, Rhino (.3dm), CityJSON, KMZ, Cesium ion, Energia, LandXML, JSON e video',

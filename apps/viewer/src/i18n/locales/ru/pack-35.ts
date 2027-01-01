@@ -44,7 +44,7 @@ export const pack35Ru = {
   "ribbon.home.home": "Исходный вид",
   "ribbon.home.homeTooltip": "Исходный вид (изометрическая проекция + вписывание)",
   "ribbon.home.walkOptionsAriaLabel": "Параметры режима прогулки",
-  "ribbon.file.federationGroup": "Федерация",
+  "ribbon.file.federationGroup": "Проект",
   "ribbon.file.ifcOptionsAriaLabel": "Дополнительные параметры экспорта IFC",
   "ribbon.file.moreFormats": "Другие форматы",
   "ribbon.file.moreFormatsTooltip": "Экспорт GLB, USD, Rhino (.3dm), CityJSON, KMZ, Cesium ion, Energy, LandXML, JSON и видео",

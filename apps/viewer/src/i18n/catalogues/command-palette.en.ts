@@ -152,8 +152,8 @@ export const commandPaletteEn = {
 
   // ── File ──
   'commandPalette.file.open.label': 'Open File',
-  'commandPalette.file.saveFederationSetup.label': 'Save Federation Setup',
-  'commandPalette.file.openFederationSetup.label': 'Open Federation Setup',
+  'commandPalette.file.saveFederationSetup.label': 'Save Project Setup',
+  'commandPalette.file.openFederationSetup.label': 'Open Project Setup',
   'commandPalette.file.modelTags.label': 'Model Tags',
 
   // ── View ──

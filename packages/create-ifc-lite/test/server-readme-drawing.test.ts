@@ -34,7 +34,9 @@ const asSent = (m: MeshData) => ({
 it('the README example draws every part in its place, and nothing else', async () => {
   createServerTemplate(dir, 'demo-server');
   const blocks = [...readFileSync(join(dir, 'README.md'), 'utf8').matchAll(/```typescript\n(.*?)```/gs)].map((m) => m[1]);
+  // @source-text-assertion-ok finds the example in the scaffolder's emitted README in order to run it
   const lines = blocks.find((block) => block.includes('parseParquetStream('))!.split('\n');
+  // @source-text-assertion-ok moves the example's imports to the top of the file that runs it
   const isImport = (line: string) => line.startsWith('import ');
   writeFileSync(join(dir, 'example.ts'), [
     ...lines.filter(isImport),

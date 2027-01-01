@@ -6,7 +6,7 @@ use super::item_dedup_cache::{CachedItem, MappedKey};
 use super::transforms::instancing_enabled;
 use super::GeometryRouter;
 use crate::{Error, InstanceMeta, Mesh};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use std::sync::Arc;
 
 /// High tag bit distinguishing direct-solid rep_identity (a 128-bit local-mesh
@@ -38,7 +38,6 @@ impl GeometryRouter {
     /// already have reported the item (#14192). `None` when the item's failures
     /// are not reported per item.
     pub(crate) fn mapped_boolean_mark(&self, item: &DecodedEntity) -> Option<usize> {
-        use ifc_lite_core::IfcType;
         if !matches!(
             item.ifc_type,
             IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult

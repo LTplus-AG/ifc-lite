@@ -57,6 +57,22 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('portable worker pool (#13916)', () => {
+  it('explains private copies without claiming that the pool is unavailable (#16104)', async () => {
+    vi.stubGlobal('document', { documentElement: { hasAttribute: () => false } });
+    vi.stubGlobal('crossOriginIsolated', false);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const processor = new GeometryProcessor({ workerFactory: factory, workerWasm: wasm });
+    try {
+      await drain(processor.processAdaptive(new Uint8Array(2 * 1024 ** 2)));
+      expect(workers.length).toBeGreaterThan(1);
+      expect(warn.mock.calls.map(String).filter(line => line.includes('ifclite.dev')))
+        .toEqual([expect.stringMatching(/workers.*private cop.*cross-origin isolation.*https:/i)]);
+    } finally {
+      processor.dispose();
+      warn.mockRestore();
+    }
+  });
+
   it('accounts for private sources and the pre-pass even on many cores with a forced count', () => {
     expect(canRunWorkerPool()).toBe(false);
     expect(canRunWorkerPool(8 * 1024 ** 2, factory)).toBe(true);

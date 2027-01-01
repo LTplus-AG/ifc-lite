@@ -10,6 +10,7 @@ const wasmMocks = vi.hoisted(() => {
 
   class MockIfcAPI {
     free = vi.fn();
+    setMergeLayers = vi.fn();
     buildPrePassOnce(data: Uint8Array) {
       return buildPrePassOnce(data);
     }
@@ -257,6 +258,38 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
     } finally {
       processor.dispose();
       error.mockRestore();
+    }
+  });
+
+  it('warns once per large main-thread load and stays quiet for Node, the viewer and small files (#16104)', async () => {
+    const input = new Uint8Array(2 * 1024 ** 2);
+    input.set(new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;'));
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: new Uint32Array(), totalJobs: 0, unitScale: 1, rtcOffset: new Float64Array(3), needsShift: false,
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const processor = new GeometryProcessor();
+    const drain = async (events: AsyncIterable<unknown>) => {
+      for await (const _ of events) { /* include completion */ }
+    };
+    try {
+      vi.stubGlobal('Worker', undefined);
+      await drain(processor.processAdaptive(input));
+      vi.stubGlobal('document', { documentElement: { hasAttribute: (name: string) => name === 'data-ifc-lite-viewer' } });
+      await drain(processor.processAdaptive(input));
+      vi.stubGlobal('document', { documentElement: { hasAttribute: () => false } });
+      await drain(processor.processAdaptive(input.subarray(0, 100)));
+      const messages = () => warn.mock.calls.map(String).filter(line => line.includes('ifclite.dev'));
+      expect(messages()).toEqual([]);
+      await drain(processor.processAdaptive(input));
+      await drain(processor.processStreaming(input));
+      await processor.process(input);
+      expect(messages()).toEqual(Array(3).fill(
+        expect.stringMatching(/main thread.*workers.*https:\/\/ifclite\.dev\/docs\/guide\/geometry/i)));
+    } finally {
+      processor.dispose();
+      warn.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 

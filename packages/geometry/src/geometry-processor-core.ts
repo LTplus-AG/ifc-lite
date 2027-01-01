@@ -9,6 +9,7 @@
  */
 
 import { createLifetime } from '@ifc-lite/wasm-lifecycle';
+import { warnGeometryRoute } from './geometry-route-warning.js';
 import { BufferBuilder } from './buffer-builder.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import { DEFAULT_GEOM_HASH_TOLERANCE } from './geometry-processor-events.js';
@@ -144,6 +145,7 @@ export abstract class GeometryProcessorCore {
       if (!this.bridge?.isInitialized()) {
         await this.init();
       }
+      warnGeometryRoute(buffer.length, 'main', !!this.workerOptions.workerFactory);
       const mainThreadResult = await this.collectMeshesMainThread(buffer, coordinates);
       meshes = mainThreadResult.meshes;
       // Merge building rotation from WASM into coordinate info

@@ -7,8 +7,8 @@
       "bytes": 263745
     },
     "AC20-FZK-Haus": {
-      "fnv1a64": "40bdfcd9d3018adc",
-      "bytes": 2122298
+      "fnv1a64": "d767387184144129",
+      "bytes": 2122290
     },
     "BIMcollab_STR_IFC2X3": {
       "fnv1a64": "6f7cff303cb3fa40",
@@ -27,8 +27,8 @@
       "bytes": 4273
     },
     "signal_IFC4X3_ADD2": {
-      "fnv1a64": "7504c30b8c80f1f8",
-      "bytes": 674529
+      "fnv1a64": "c47d0e802e0e02bc",
+      "bytes": 674329
     }
   }
 }

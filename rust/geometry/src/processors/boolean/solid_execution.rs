@@ -28,6 +28,13 @@ pub(crate) struct SolidBooleanPlan {
 }
 
 impl SolidBooleanPlan {
+    /// Whether a preview tier or the per-build switch leaves this small cut out (#1286).
+    pub(crate) fn leaves_out(&self, first: &Mesh, second: &Mesh) -> bool {
+        self.operator == BoolOp::Difference
+            && (quality_skips_small_cuts(self.quality) || self.skip_small_cuts)
+            && cutter_below_skip_ratio(first, second)
+    }
+
     /// Apply the step to `first` (the host so far) and `second` (the meshed
     /// operand). `certain`: nothing was lost or in doubt while either was
     /// meshed; asked only about an empty result, as it may read a long log.
@@ -65,10 +72,7 @@ impl SolidBooleanPlan {
         // field, which the viewer turns on WITHOUT dropping to a preview tier
         // so curves stay full-density while the tiny cuts are skipped (#1286).
         // With neither set (the default), EVERY cut runs.
-        if self.operator == BoolOp::Difference
-            && (quality_skips_small_cuts(self.quality) || self.skip_small_cuts)
-            && cutter_below_skip_ratio(&first, &second)
-        {
+        if self.leaves_out(&first, &second) {
             return Ok((first, false));
         }
         let clipper = ClippingProcessor::with_unit_scale(self.length_unit_scale);

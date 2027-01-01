@@ -2,6 +2,7 @@
 //! Owned control frames. A suspended operand owns its host and remaining spine.
 use super::bound::Bound;
 use super::lost::Operand;
+use super::chain::Chain;
 use crate::processors::boolean::solid_execution::SolidBooleanPlan;
 use crate::processors::boolean::{BoundedPrismPlan, HalfSpacePlan};
 use crate::processors::BooleanClippingProcessor;
@@ -55,6 +56,7 @@ impl Walk {
             everything,
             bound,
             exact,
+            chain: None,
             retained: None,
         }
     }
@@ -81,6 +83,8 @@ pub(super) struct Steps {
     /// Per-axis bitmask (`1 << k`): set when `mesh` came straight from a leaf
     /// whose coordinates narrowed from `f64` to `f32` without rounding.
     pub exact: u8,
+    /// The steps so far, while all of them were solid cuts from one base.
+    pub chain: Option<Box<Chain>>,
     pub retained: Option<Box<crate::program::retained::LogicalRetainedValue>>,
 }
 
@@ -98,6 +102,7 @@ impl Steps {
         self.mesh = mesh;
         self.stepped = true;
         self.exact = 0;
+        self.chain = None;
     }
 }
 

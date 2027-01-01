@@ -27,6 +27,7 @@ use crate::{BoolFailureReason, BoolOp, Error, Result, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
 mod bound;
+mod chain;
 mod lost;
 mod spine;
 mod retained;
@@ -84,8 +85,7 @@ impl BooleanMachine {
     pub(crate) fn numerical(&mut self, recorder: &BooleanClippingProcessor) -> Result<()> {
         match self.frames.pop() {
             Some(Frame::Solid { steps, plan, host, second: (second, explained), exact }) => {
-                let result = plan.evaluate(recorder, host, second, explained, exact, &|| steps.certain(recorder))?;
-                self.applied(steps, result)?;
+                self.solid(steps, plan, host, (second, explained), exact, recorder)?;
             }
             Some(Frame::HalfSpace { cut, plan }) => self.half_space(cut, plan, recorder)?,
             Some(Frame::Polygonal { cut, cutter, plane }) => self.polygonal(cut, cutter, plane)?,

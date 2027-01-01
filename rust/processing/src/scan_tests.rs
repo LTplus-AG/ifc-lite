@@ -174,3 +174,34 @@ fn wire_codes_round_trip() {
     assert_eq!(ScanClass::try_from(crate::PREPASS_CLASS_NONE), Err(crate::PREPASS_CLASS_NONE));
     assert_eq!(ScanClass::try_from(1), Err(1));
 }
+
+/// Callers outside the crate can cast this public enum, so a variant keeps its
+/// number: a new one goes last. In the middle it is a breaking change, which
+/// `cargo semver-checks` reports only once the version has been raised.
+#[test]
+fn variant_numbers_stay_as_published() {
+    let published = [
+        ScanClass::StyledItem,
+        ScanClass::IndexedColourMap,
+        ScanClass::MaterialDefinitionRepresentation,
+        ScanClass::RelAssociatesMaterial,
+        ScanClass::RelVoidsElement,
+        ScanClass::RelFillsElement,
+        ScanClass::RelAggregates,
+        ScanClass::RelDefinesByType,
+        ScanClass::MappedItem,
+        ScanClass::Project,
+        ScanClass::Site,
+        ScanClass::Building,
+        ScanClass::MaterialLayerSet,
+        ScanClass::PresentationLayerAssignment,
+        ScanClass::PropertySet,
+        ScanClass::RelDefinesByProperties,
+        ScanClass::Property,
+        ScanClass::Other,
+        ScanClass::BlobTexture,
+    ];
+    for (number, class) in published.into_iter().enumerate() {
+        assert_eq!(class as usize, number, "{class:?}");
+    }
+}

@@ -789,7 +789,7 @@ from another load or without a move you made yourself.
 that its openings are cut out, for example after a load with `skipVoids`. Its
 openings then stay as they are too. If your `meshes` leave openings out, the
 session loads the file once to look at them. Both are in `skipped` as `invalid-geometry`, and a console warning names
-the elements. Level 5 is a bounding box without holes, so this check does not
+the uncut elements. Level 5 is a bounding box without holes, so this check does not
 apply there. Leftovers thinner than 5 mm are not noticed.
 
 After `session.simplify(expressIds)`, call `session.getSimplifiedGeometry()` to take a

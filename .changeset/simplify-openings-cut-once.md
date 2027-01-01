@@ -14,4 +14,4 @@ Three cases now leave the original in place instead of writing something wrong:
 - The openings of a wall that is not simplified. They were simplified on their own and changed the hole.
 - An opening with a pending edit to its shape. Its simplified shape replaced the edit.
 
-They are listed as skipped with the reason `invalid-geometry`, and a warning names them. `report.strippedOpeningCount` counts an opening that stays without a shape as one, a removed opening and its relationship as two.
+They are listed as skipped with the reason `invalid-geometry`. A warning names the uncut walls and the edited openings. `report.strippedOpeningCount` counts an opening that stays without a shape as one, a removed opening and its relationship as two.

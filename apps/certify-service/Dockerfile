@@ -8,7 +8,7 @@
 #   docker run --read-only --tmpfs /tmp:size=256m,mode=1777 --cap-drop ALL --security-opt no-new-privileges \
 #     -e CERTIFY_SIGNING_KEY_PEM -p 3006:3006 certify-service
 
-ARG RATTLE_IMAGE=ghcr.io/ltplus-ag/ifc-lite-rattle:latest
+ARG RATTLE_IMAGE=ghcr.io/ltplus-ag/ifc-lite-rattle:v0.1.0
 FROM --platform=linux/amd64 ${RATTLE_IMAGE} AS rattle
 
 FROM --platform=linux/amd64 node:24-bookworm-slim AS build

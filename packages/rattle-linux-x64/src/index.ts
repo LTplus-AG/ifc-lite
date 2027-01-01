@@ -17,14 +17,14 @@ export const PLATFORM_PACKAGE_NAME = '@ifc-lite/rattle-linux-x64';
 export const RATTLE_PLATFORM = 'linux';
 export const RATTLE_ARCH = 'x64';
 
-/** The 30 standalone verified Linux x86-64 binaries shipped in Rattle releases. */
+/** The 31 standalone verified Linux x86-64 binaries shipped in Rattle v0.3.0 releases. */
 export const RATTLE_RELEASE_BINARIES = [
   'ifc-scan', 'ifc-parse', 'ifc-check', 'ifc-objects', 'ifc-columns', 'ifc-segments',
   'ifc-exact', 'ifc-big', 'ifc-decimal', 'ifc-frame', 'ifc-layout', 'ifc-conform',
   'ifc-aggregate', 'ifc-required', 'ifc-positive', 'ifc-negative', 'ifc-project',
   'ifc-scale', 'ifc-logic', 'ifc-compose', 'ifc-bind', 'ifc-exp', 'ifc-rel',
-  'ifc-type', 'ifc-where', 'ifc-place', 'ifc-certify', 'ifc-str',
-  'ifc-exptype', 'ifc-expwhere',
+  'ifc-type', 'ifc-where', 'ifc-place', 'ifc-schema-check', 'ifc-str',
+  'ifc-exptype', 'ifc-expwhere', 'ifc-mvd',
 ] as const;
 
 /** Compiled rule and attribute-type bundles shipped alongside the binaries. */
@@ -40,17 +40,20 @@ export function getRattleBinDir(): string {
   return join(PACKAGE_ROOT, 'bin');
 }
 
+function isExecutableFile(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    // swallow-ok: missing or non-executable binary means the package has not been populated yet.
+    return false;
+  }
+}
+
 /** Returns true when the required core binaries are present and executable in `bin/`. */
 export function hasInstalledRattleBinaries(binDir: string = getRattleBinDir()): boolean {
-  for (const name of ['ifc-parse', 'ifc-check', 'ifc-certify']) {
-    try {
-      const path = join(binDir, name);
-      accessSync(path, constants.X_OK);
-      if (!statSync(path).isFile()) return false;
-    } catch {
-      // swallow-ok: missing or non-executable binary means the package has not been populated yet.
-      return false;
-    }
+  if (!isExecutableFile(join(binDir, 'ifc-parse')) || !isExecutableFile(join(binDir, 'ifc-check'))) {
+    return false;
   }
-  return true;
+  return isExecutableFile(join(binDir, 'ifc-schema-check')) || isExecutableFile(join(binDir, 'ifc-certify'));
 }

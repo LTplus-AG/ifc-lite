@@ -42,9 +42,9 @@ describe('georeferencing edits and a later project with an unreadable length uni
     }
   });
 
-  it('refuses it where the unit list names no record, or nothing: the readers take neither for a project without a unit', async () => {
-    for (const list of [`(#${LATER + 999})`, '()', '$']) {
-      const text = file(project(0, 'm'), project(1, 'm', 'conversion').replace(`IFCUNITASSIGNMENT((#${LATER + 3}))`, `IFCUNITASSIGNMENT(${list})`));
+  it('refuses it where the unit list, or a member of it, cannot be read: the readers take none of them for a project without a unit', async () => {
+    for (const list of [`(#${LATER + 999})`, '()', '$', '($)', `(#${LATER + 4})`]) {
+      const text = file(project(0, 'm'), `#${LATER + 4}=IFCCONTEXTDEPENDENTUNIT(#9,$,'PIECE');`, project(1, 'm', 'conversion').replace(`IFCUNITASSIGNMENT((#${LATER + 3}))`, `IFCUNITASSIGNMENT(${list})`));
       await expect(save(text, WHOLE), list).rejects.toThrow('belongs to an IfcProject whose length unit cannot be read');
     }
   });

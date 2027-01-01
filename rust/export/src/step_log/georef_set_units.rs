@@ -176,13 +176,15 @@ fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Opt
     let Some((_, units)) = record(pass, assignment).filter(|(ty, _)| ty == "IFCUNITASSIGNMENT") else { return Some(None) };
     let Some(members) = units.get(slot::IfcUnitAssignment::UNITS.index()).and_then(JsVal::as_arr) else { return Some(None) };
     let mut declared = false;
-    for id in members.iter().filter_map(JsVal::as_num) {
-        if let Some(unit) = length_unit(pass, id as u32) {
+    for member in members {
+        let id = member.as_num().map(|id| id as u32);
+        if let Some(unit) = id.and_then(|id| length_unit(pass, id)) {
             return Some(Some(unit));
         }
-        // A member that names no record may be a length unit, as the reader takes it.
-        declared |= record(pass, id as u32)
-            .is_none_or(|(_, attrs)| token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())) == "LENGTHUNIT");
+        // A member that is no reference, names no record or does not say its kind may be a length unit, as the reader takes it.
+        declared |= id.and_then(|id| record(pass, id)).is_none_or(|(ty, attrs)| {
+            ty != "IFCMONETARYUNIT" && matches!(token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())).as_str(), "" | "LENGTHUNIT")
+        });
     }
     declared.then_some(None)
 }

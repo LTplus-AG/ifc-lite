@@ -201,6 +201,20 @@ describe('LayerProof', () => {
     }
     return ring;
   };
+  /** A ring whose many teeth point inwards, round a square of 0.12 mm. They cut its border into pieces too short to look at. */
+  const serrated = (count: number): XY[] => {
+    const ring: XY[] = [];
+    for (let side = 0; side < 4; side++) {
+      const put = (x: number, y: number): void => {
+        for (let k = 0; k < side; k++) [x, y] = [-y, x];
+        ring.push([x / 1000, y / 1000]);
+      };
+      for (let k = 0; k <= 2 * count; k++) put(-0.06 + 0.06 * k / count, k % 2 ? -0.24 : -0.08);
+      put(0.16, -0.16);
+    }
+    return ring;
+  };
+  const tiny = body(box(-6e-5, 6e-5, -6e-5, 6e-5));
 
   /** `before`: the fills when each layer is closed alone. None means that all of them are new. */
   it.each<[string, Layer[], XY[][][][]]>([
@@ -213,6 +227,8 @@ describe('LayerProof', () => {
     ['a star with wider teeth', [body(square), body(star(0.008))], [[], [[star(0.008)]]]],
     ['two toothed bodies half a tooth apart', [body(teeth(0, 1)), body(teeth(Math.PI / 24, 1))], []],
     ['the same twice as large', [body(teeth(0, 2)), body(teeth(Math.PI / 24, 2))], []],
+    ['a square whose border a serrated ring cuts into very short pieces', [tiny, body(serrated(800))], []],
+    ['the same with half as many teeth', [tiny, body(serrated(400))], []],
     ['a body whose edges are all shorter than the weld tolerance', [body(square), body(Array.from({ length: 400 }, (_, k): XY => [0.5 + 0.004 * Math.cos(k * Math.PI / 200), 0.15 + 0.004 * Math.sin(k * Math.PI / 200)]))], []],
     ['the same star twice', [body(star(0.004)), body([...star(0.004)].reverse())], []],
     // The hole was closed by wrong edges, so nothing asks for it. Its outline and the body in it are as before.

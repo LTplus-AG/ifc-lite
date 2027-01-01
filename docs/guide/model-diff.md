@@ -20,6 +20,7 @@ type for a temperature difference, so an `IfcThermodynamicTemperatureMeasure` is
 always read as a temperature: 5 °C counts as 278.15 K even when a file means a
 difference of 5 K. The change details of the viewer and `git-diff` show the numbers as
 each file has them, with their units where the two files use different ones.
+Only the quantities in `git-diff` are listed in SI, without a unit.
 
 ## Compare two revisions in the viewer
 

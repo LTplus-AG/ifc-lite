@@ -11,7 +11,7 @@ use super::bounded::is_bounded_surface;
 use super::{overlap, FacePlan};
 use crate::math::tol;
 use crate::trial_counts::Trial;
-use crate::{scale_segments, TessellationQuality};
+use crate::{scale_segments, Point3, TessellationQuality};
 use ifc_lite_core::{slot, EntityDecoder, IfcType};
 use std::cell::Cell;
 
@@ -110,6 +110,13 @@ pub(in crate::processors) fn is_on_round_surface(face_id: u32, decoder: &mut Ent
     false
 }
 
+/// One face of a shell as the choice of steps sees it.
+pub(in crate::processors) enum ShellFace<'a> {
+    Planned(&'a mut FacePlan),
+    /// A polygon that is meshed without a plan.
+    Plain { outer: &'a [Point3<f64>], holes: &'a [Vec<Point3<f64>>] },
+}
+
 /// Lower the faces of one shell, and whether they took even steps.
 ///
 /// The round faces of a `round` shell follow their edges, and its arcs take the
@@ -120,7 +127,7 @@ pub(in crate::processors) fn lower_shell<F>(
     round: bool,
     quality: TessellationQuality,
     mut lower: impl FnMut() -> Vec<F>,
-    plan: fn(&mut F) -> Option<&mut FacePlan>,
+    seen: fn(&mut F) -> Option<ShellFace<'_>>,
 ) -> (Vec<F>, bool) {
     if !round {
         return (lower(), false);
@@ -131,9 +138,9 @@ pub(in crate::processors) fn lower_shell<F>(
         let faces = lower();
         (faces, STEPS.get() == Steps::Used)
     });
-    let shell: Vec<_> = faces.iter_mut().filter_map(plan).collect();
+    let shell: Vec<_> = faces.iter_mut().filter_map(seen).collect();
     // A face on a round surface may still have come out flat or been refused.
-    let follows = shell.iter().any(|face| face.geometry.is_round());
+    let follows = shell.iter().any(|face| matches!(face, ShellFace::Planned(face) if face.geometry.is_round()));
     let even = follows && overlap::plane_faces_overlap(&shell);
     if used && (even || !follows) {
         trial.discard();
@@ -143,8 +150,10 @@ pub(in crate::processors) fn lower_shell<F>(
         drop(trial);
     }
     if even {
-        for face in faces.iter_mut().filter_map(plan) {
-            face.geometry.step_evenly(quality);
+        for face in faces.iter_mut().filter_map(seen) {
+            if let ShellFace::Planned(face) = face {
+                face.geometry.step_evenly(quality);
+            }
         }
     }
     (faces, even)

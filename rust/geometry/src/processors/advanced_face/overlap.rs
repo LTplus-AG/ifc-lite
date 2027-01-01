@@ -5,7 +5,7 @@
 //! of a plane face its own filled face instead of a hole (#14983).
 use super::bounds::{edge_distance_2d, inside_2d};
 use super::plan::FaceGeometry;
-use super::{analytic_plan::PlanarPlan, FacePlan};
+use super::shared_steps::ShellFace;
 use crate::math::tol;
 use crate::Point3;
 use nalgebra::{Point2, Vector3};
@@ -14,7 +14,8 @@ type Ring = Vec<Point2<f64>>;
 
 /// Work one shell may take: a unit per pair of faces whose spans meet along
 /// the sweep, one per corner of a pair looked at closely, and one per corner
-/// that an edge of the other face in the place both may share is held against.
+/// that an edge of the other face in the place both may share, or one of the
+/// pieces it is cut into there, is held against.
 const MAX_WORK: usize = 1 << 24;
 
 /// How deep an edge has to run inside another face to count, as a part of its
@@ -24,7 +25,8 @@ const SHALLOW: f64 = 0.125;
 
 /// One filled region with what every comparison needs, worked out once.
 struct Region<'a> {
-    plan: &'a PlanarPlan,
+    outer: &'a [Point3<f64>],
+    holes: &'a [Vec<Point3<f64>>],
     /// The outer ring, then the holes, seen along axis `drop`.
     rings: Vec<Ring>,
     drop: usize,
@@ -50,9 +52,9 @@ fn flatten(ring: &[Point3<f64>], drop: usize) -> Ring {
 
 /// The outer ring, then the holes.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn rings(plan: &PlanarPlan, drop: usize) -> Vec<Ring> {
-    let mut all = vec![flatten(&plan.outer, drop)];
-    for hole in &plan.hole_points {
+fn rings(outer: &[Point3<f64>], holes: &[Vec<Point3<f64>>], drop: usize) -> Vec<Ring> {
+    let mut all = vec![flatten(outer, drop)];
+    for hole in holes {
         all.push(flatten(hole, drop));
     }
     all
@@ -92,11 +94,11 @@ fn inner_point(rings: &[Ring]) -> Option<Point2<f64>> {
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn region(plan: &PlanarPlan) -> Option<Region<'_>> {
-    let first = plan.outer.first()?;
+fn region<'a>(outer: &'a [Point3<f64>], holes: &'a [Vec<Point3<f64>>]) -> Option<Region<'a>> {
+    let first = outer.first()?;
     let (mut normal, mut size) = (Vector3::zeros(), 0.0_f64);
     let (mut low, mut high) = (*first, *first);
-    for w in plan.outer.windows(2) {
+    for w in outer.windows(2) {
         let (a, b) = (w[0] - first, w[1] - first);
         normal += a.cross(&b);
         size = size.max(b.norm());
@@ -105,7 +107,7 @@ fn region(plan: &PlanarPlan) -> Option<Region<'_>> {
     }
     let normal = normal.try_normalize(0.0).filter(|_| size.is_finite())?;
     let drop = normal.iamax();
-    let rings = rings(plan, drop);
+    let rings = rings(outer, holes, drop);
     let inner = inner_point(&rings).map(|flat| {
         let (u, v) = ((drop + 1) % 3, (drop + 2) % 3);
         let mut p = *first;
@@ -114,7 +116,7 @@ fn region(plan: &PlanarPlan) -> Option<Region<'_>> {
         p
     });
     let corners = rings.iter().map(Vec::len).sum();
-    Some(Region { plan, rings, drop, normal, size, low, high, corners, inner })
+    Some(Region { outer, holes, rings, drop, normal, size, low, high, corners, inner })
 }
 
 impl Region<'_> {
@@ -138,7 +140,7 @@ impl Region<'_> {
             return Some(false);
         }
         let mut cuts = Vec::new();
-        for ring in rings(other.plan, self.drop) {
+        for ring in rings(other.outer, other.holes, self.drop) {
             for (i, p) in ring.iter().enumerate() {
                 let q = &ring[(i + 1) % ring.len()];
                 let (from, to) = (p.inf(q), p.sup(q));
@@ -166,6 +168,7 @@ impl Region<'_> {
                 }
                 crate::float_order::sort_nan_last(&mut cuts);
                 for w in cuts.windows(2) {
+                    *room = room.checked_sub(self.corners)?;
                     let middle = p + along * (0.5 * (w[0] + w[1]));
                     let clear = flat.max((w[1] - w[0]) * along.norm() * SHALLOW);
                     if self.covers_flat(&middle) && self.rings.iter().all(|own| edge_distance_2d(&middle, own) > clear) {
@@ -192,8 +195,8 @@ impl Region<'_> {
             return other.overlaps(self, room);
         }
         let flat = self.size * tol::ANALYTIC_RIM_REL;
-        let in_plane = |p: &Point3<f64>| (p - self.plan.outer[0]).dot(&self.normal).abs() <= flat;
-        if !other.plan.outer.iter().all(in_plane) {
+        let in_plane = |p: &Point3<f64>| (p - self.outer[0]).dot(&self.normal).abs() <= flat;
+        if !other.outer.iter().all(in_plane) {
             return Some(false);
         }
         // Equal faces have no edge inside each other, but a common inner point.
@@ -236,13 +239,22 @@ fn any_overlap(regions: &mut [Region<'_>], mut room: usize) -> bool {
 /// Whether two plane faces of the shell cover the same place. Closed at its
 /// round seams, such a shell would have those two turned against each other.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn plane_faces_overlap(shell: &[&mut FacePlan]) -> bool {
+pub(super) fn plane_faces_overlap(shell: &[ShellFace<'_>]) -> bool {
     let mut regions = Vec::new();
     for face in shell {
-        match &face.geometry {
-            FaceGeometry::Planar(plan) => regions.extend(region(plan)),
-            FaceGeometry::PlanarRegions(plans) => regions.extend(plans.iter().filter_map(region)),
-            _ => {}
+        let plans = match face {
+            ShellFace::Plain { outer, holes } => {
+                regions.extend(region(outer, holes));
+                continue;
+            }
+            ShellFace::Planned(face) => match &face.geometry {
+                FaceGeometry::Planar(plan) => std::slice::from_ref(plan),
+                FaceGeometry::PlanarRegions(plans) => plans,
+                _ => continue,
+            },
+        };
+        for plan in plans {
+            regions.extend(region(&plan.outer, &plan.hole_points));
         }
     }
     any_overlap(&mut regions, MAX_WORK)

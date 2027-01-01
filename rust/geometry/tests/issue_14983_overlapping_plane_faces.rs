@@ -23,6 +23,7 @@ fn reversed(ring: &[(usize, bool)]) -> Loop {
 /// A closed ring at one height, counter-clockwise seen from above.
 struct Ring {
     z: f64,
+    points: Vec<usize>,
     vertices: Vec<usize>,
     /// The centre and radius of each round edge.
     arcs: Vec<Option<(f64, f64, f64)>>,
@@ -66,9 +67,10 @@ impl Solid {
     }
 
     fn ring(&mut self, z: f64, corners: &[(f64, f64)], arcs: Vec<Option<(f64, f64, f64)>>) -> Ring {
-        let mut vertices = Vec::new();
+        let (mut points, mut vertices) = (Vec::new(), Vec::new());
         for &(x, y) in corners {
             let at = self.point(x, y, z);
+            points.push(at);
             vertices.push(self.add(&format!("IFCVERTEXPOINT(#{at})")));
         }
         let mut edges = Vec::new();
@@ -83,7 +85,7 @@ impl Solid {
             let (from, to) = (vertices[i], vertices[(i + 1) % vertices.len()]);
             edges.push((self.add(&format!("IFCEDGECURVE(#{from},#{to},{curve},.T.)")), true));
         }
-        Ring { z, vertices, arcs, edges }
+        Ring { z, points, vertices, arcs, edges }
     }
 
     /// A square of half width `h` whose corners are rounded with radius `r`.
@@ -166,13 +168,24 @@ impl Solid {
         }
     }
 
+    /// A polygon that is no advanced face.
+    fn plain(&mut self, corners: [usize; 4]) -> usize {
+        let polygon = self.add(&format!("IFCPOLYLOOP(({}))", corners.map(|id| format!("#{id}")).join(",")));
+        let bound = self.add(&format!("IFCFACEOUTERBOUND(#{polygon},.T.)"));
+        self.add(&format!("IFCFACE((#{bound}))"))
+    }
+
+    fn mesh(self) -> Mesh {
+        self.mesh_as("IFCADVANCEDBREP(#21)", "AdvancedBrep")
+    }
+
     /// The solid as the viewer gets it: read, then turned outward.
-    fn mesh(mut self) -> Mesh {
+    fn mesh_as(mut self, item: &str, kind: &str) -> Mesh {
         let faces: Vec<_> = self.faces.iter().map(|id| format!("#{id}")).collect();
         writeln!(
             self.source,
-            "#21=IFCCLOSEDSHELL(({}));#22=IFCADVANCEDBREP(#21);\n\
-             #23=IFCSHAPEREPRESENTATION(#8,'Body','AdvancedBrep',(#22));#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));\n\
+            "#21=IFCCLOSEDSHELL(({}));#22={item};\n\
+             #23=IFCSHAPEREPRESENTATION(#8,'Body','{kind}',(#22));#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));\n\
              #25=IFCLOCALPLACEMENT($,#7);#26=IFCMEMBER('0000000000000000000002',$,'solid',$,$,#25,#24,$,$);",
             faces.join(",")
         )
@@ -289,6 +302,36 @@ fn issue_14983_the_parts_of_a_socket_keep_their_facing() {
     // On the far side, only one of the pin lids faces the other way.
     let (up, down) = areas(&mesh, -0.011);
     assert!((up - body - pin).abs() < 0.01 * body && down < 1.01 * pin, "{up} m2 up and {down} m2 down on the far side");
+}
+
+/// A block with round corners as a surface model. Its four flat walls are
+/// polygons, and one of them has an `opening` written as a filled polygon.
+fn block(opening: bool) -> Mesh {
+    let mut s = Solid::new();
+    let (low, high) = (s.square(0.0, 0.2, 0.02), s.square(0.1, 0.2, 0.02));
+    s.filled(&reversed(&low.edges), true);
+    s.filled(&high.edges, true);
+    let first = s.faces.len();
+    s.walls(&low, &high, false, Round::Cylinder);
+    for i in (0..8).step_by(2) {
+        s.faces[first + i] = s.plain([low.points[i], low.points[i + 1], high.points[i + 1], high.points[i]]);
+    }
+    if opening {
+        let corners = [(-0.05, 0.03), (0.05, 0.03), (0.05, 0.07), (-0.05, 0.07)].map(|(y, z)| s.point(0.2, y, z));
+        let face = s.plain(corners);
+        s.faces.push(face);
+    }
+    s.mesh_as("IFCSHELLBASEDSURFACEMODEL((#21))", "SurfaceModel")
+}
+
+#[test]
+fn issue_14983_polygons_on_top_of_each_other_count_as_well() {
+    let corner = |mesh: &Mesh| {
+        let on_corner = |p: &[f64; 3]| p[0] > 0.1799 && p[1] > 0.1799 && ((p[0] - 0.18).hypot(p[1] - 0.18) - 0.02).abs() < 1e-5;
+        triangles(mesh).filter(|t| t.iter().all(on_corner) && t.iter().any(|p| p[2] != t[0][2])).count()
+    };
+    assert_eq!(corner(&block(false)), 2 * 10, "a round corner steps with its edges");
+    assert_eq!(corner(&block(true)), 2 * 9 * 3, "under a doubled wall it keeps its even steps");
 }
 
 #[test]

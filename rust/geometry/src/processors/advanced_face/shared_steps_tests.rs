@@ -12,7 +12,7 @@ const ALL: [TessellationQuality; 5] = [
 
 const MEDIUM: TessellationQuality = TessellationQuality::Medium;
 
-fn no_plan(_: &mut usize) -> Option<&mut FacePlan> {
+fn no_plan(_: &mut usize) -> Option<ShellFace<'_>> {
     None
 }
 

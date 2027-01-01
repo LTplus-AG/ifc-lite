@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-use super::{any_overlap, region, PlanarPlan, MAX_WORK};
+use super::super::analytic_plan::PlanarPlan;
+use super::{any_overlap, region, MAX_WORK};
 use crate::Point3;
 
 /// A rectangle at height `z`, wound either way round.
@@ -16,7 +17,7 @@ fn face(outer: Vec<Point3<f64>>, hole_points: Vec<Vec<Point3<f64>>>) -> PlanarPl
 }
 
 fn overlap(faces: &[&PlanarPlan], room: usize) -> bool {
-    let mut regions: Vec<_> = faces.iter().map(|face| region(face).expect("a face with area")).collect();
+    let mut regions: Vec<_> = faces.iter().map(|face| region(&face.outer, &face.hole_points).expect("a face with area")).collect();
     any_overlap(&mut regions, room)
 }
 
@@ -70,7 +71,7 @@ fn issue_14983_only_faces_that_cover_a_common_place_overlap() {
 fn issue_14983_a_face_without_area_is_no_region() {
     let p = Point3::new(1.0, 2.0, 3.0);
     for outer in [vec![], vec![p], vec![p; 4]] {
-        assert!(region(&face(outer, vec![])).is_none());
+        assert!(region(&outer, &[]).is_none());
     }
 }
 
@@ -94,4 +95,23 @@ fn issue_14983_a_shell_past_the_work_limit_is_left_as_it_is() {
     assert!(!overlap(&[&a, &b], 9), "work at the limit is done");
     assert!(overlap(&[&a, &b], 8), "work past it is not, and the shell counts as one to leave");
     assert!(!overlap(&[], 0) && !overlap(&[&a], 0), "no pair, no work");
+}
+
+#[test]
+fn issue_14983_every_piece_of_a_cut_edge_counts_as_work() {
+    // The bar dips into every tooth but the first, too little to count as inside.
+    // Its ends stand in gaps.
+    let teeth = 100;
+    let end = f64::from(2 * teeth);
+    let mut comb = [(0.0, -1.0), (end, -1.0), (end, 0.0)].map(|(x, y)| Point3::new(x, y, 0.0)).to_vec();
+    for k in (0..teeth).rev().map(|k| f64::from(2 * k)) {
+        comb.extend([(k + 1.0, 0.0), (k + 1.0, 1.0), (k, 1.0), (k, 0.0)].map(|(x, y)| Point3::new(x, y, 0.0)));
+    }
+    let bar = rect([1.5, 0.99, end - 0.5, 1.5], 0.0, false);
+    let (comb, bar) = (region(&comb, &[]).unwrap(), region(&bar, &[]).unwrap());
+    let (mut room, flat) = (MAX_WORK, 1e-6);
+    assert_eq!(comb.is_entered_by(&bar, flat, &mut room), Some(false));
+    let (work, pieces) = (MAX_WORK - room, 2 * 99 + 1);
+    assert!(work >= pieces * comb.corners, "{work} for {pieces} pieces held against {} corners", comb.corners);
+    assert_eq!(comb.is_entered_by(&bar, flat, &mut (work - 1)), None, "one less is not enough");
 }

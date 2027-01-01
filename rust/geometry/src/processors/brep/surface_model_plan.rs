@@ -12,7 +12,8 @@
 //! authored face order, exactly as the single-pass walk produced it.
 
 use super::super::advanced_face::{bounded::is_bounded_surface, note_face_refused};
-use super::super::advanced_face::{conform, lower_face, shared_steps, FacePlan};
+use super::super::advanced_face::shared_steps::{self, ShellFace};
+use super::super::advanced_face::{conform, lower_face, FacePlan};
 use super::super::diagnostic_capture;
 use super::super::helpers::FaceData;
 use super::faceted::FacetedBrepProcessor;
@@ -41,10 +42,11 @@ struct FaceEntry {
 }
 
 impl FaceEntry {
-    fn advanced(&mut self) -> Option<&mut FacePlan> {
-        match &mut self.face {
-            Some(SurfaceFace::Advanced { plan, .. }) => Some(plan),
-            _ => None,
+    fn seen(&mut self) -> Option<ShellFace<'_>> {
+        match self.face.as_mut()? {
+            SurfaceFace::Advanced { plan, .. } => Some(ShellFace::Planned(plan)),
+            SurfaceFace::Simple { outer, holes, .. } => Some(ShellFace::Plain { outer, holes }),
+            SurfaceFace::RefusedAdvanced { .. } => None,
         }
     }
 }
@@ -108,7 +110,7 @@ pub(super) fn lower(
                 };
                 face_ids.iter().map(&mut lower).collect()
             },
-            FaceEntry::advanced,
+            FaceEntry::seen,
         );
         plan.faces.extend(faces);
         if even {

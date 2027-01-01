@@ -61,7 +61,7 @@ pub(crate) fn lower_brep(
         round,
         quality,
         || lower_faces(faces, decoder, quality, rtc_file_units),
-        |entry| entry.plan.as_mut(),
+        |entry| entry.plan.as_mut().map(shared_steps::ShellFace::Planned),
     );
     Ok(AdvancedBrepPlan {
         faces: plans,

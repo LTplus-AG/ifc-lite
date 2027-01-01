@@ -123,7 +123,7 @@ export const pack26De = {
   "measure.panel.close": "Bereich schließen",
   "measure.panel.startMeasuring": "Messung beginnen",
   "measure.clearAll": "Alle löschen",
-  "measure.clearAllConfirm": "Jede Messung löschen? Dies kann nicht rückgängig gemacht werden.",
+  "measure.cleared": { one: "{count} Messung gelöscht", other: "{count} Messungen gelöscht" },
   "measure.hint.faces.first": "Erste Fläche anklicken",
   "measure.hint.faces.second": "Zweite Fläche anklicken · Esc zum Abbrechen",
   "measure.hint.edges.firstStart": "Auf den Anfang der ersten Kante klicken",

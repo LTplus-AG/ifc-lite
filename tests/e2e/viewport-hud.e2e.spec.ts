@@ -47,7 +47,7 @@ async function enterModelWorkspace(page: Page): Promise<void> {
   }, STORE)).toBe('model');
 }
 
-test('#5813 Measure Clear all uses the themed dialog', async ({ page }, testInfo) => {
+test('#5813 Measure Clear all clears at once and offers Undo', async ({ page }, testInfo) => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)), `${FIXTURE} missing — run \`pnpm fixtures\``);
   await page.goto('/');
   await page.waitForFunction((key) => !!(globalThis as Record<string, unknown>)[key], STORE);
@@ -72,17 +72,12 @@ test('#5813 Measure Clear all uses the themed dialog', async ({ page }, testInfo
   const clear = page.locator('[data-testid="measure-toolbar"] button[aria-label="Clear all"]');
   await expect(clear).toBeVisible();
   await clear.click();
-  const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('Clear every measurement? This cannot be undone.');
-  await testInfo.attach('measure-clear-dialog.png', { body: await page.screenshot(), contentType: 'image/png' });
-
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
-  await expect(clear).toBeVisible();
-  await clear.click();
-  await dialog.getByRole('button', { name: 'Confirm' }).click();
   await expect(clear).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await testInfo.attach('measure-cleared.png', { body: await page.screenshot(), contentType: 'image/png' });
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
+  await expect(clear).toBeVisible();
 });
 
 type StoreState = Record<string, (...args: never[]) => unknown> & {

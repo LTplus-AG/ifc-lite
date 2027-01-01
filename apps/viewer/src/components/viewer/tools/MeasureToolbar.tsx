@@ -13,13 +13,13 @@
 import { useCallback } from 'react';
 import { Crosshair, Eye, Globe, List, Magnet, Ruler, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n/useTranslation';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { useAnchorGeoreference } from '@/lib/geo/useAnchorGeoreference';
 import { HudItem, HudSegmented, HudToolbar, type HudSegmentedOption } from '../../viewport-ui/hud';
 import { HudDivider, HudToggle } from '../../viewport-ui/hud/HudToggle';
+import { useClearMeasurements } from './useClearMeasurements';
 import { ANGLE_KIND_LABELS, MEASURE_MODE_LABELS } from './measure-modes/readouts';
 import type { AngleKind, MeasureMode } from '@/store/types';
 
@@ -38,7 +38,6 @@ function selectMeasurementsPanelOpen(s: {
 
 export function MeasureToolbar() {
   const { t } = useTranslation();
-  const { confirmDialog } = useDialogs();
   const measureMode = useViewerStore((s) => s.measureMode);
   const setMeasureMode = useViewerStore((s) => s.setMeasureMode);
   const angleKind = useViewerStore((s) => s.angleKind);
@@ -49,7 +48,6 @@ export function MeasureToolbar() {
   const toggleSnapXray = useViewerStore((s) => s.toggleSnapXray);
   const geoReadoutEnabled = useViewerStore((s) => s.geoReadoutEnabled);
   const toggleGeoReadout = useViewerStore((s) => s.toggleGeoReadout);
-  const clearMeasurements = useViewerStore((s) => s.clearMeasurements);
   const setActiveTool = useViewerStore((s) => s.setActiveTool);
   const toggleWorkspacePanel = useViewerStore((s) => s.toggleWorkspacePanel);
   const panelOpen = useViewerStore(selectMeasurementsPanelOpen);
@@ -80,9 +78,7 @@ export function MeasureToolbar() {
     title: t(hintKey),
   }));
 
-  const handleClear = useCallback(async () => {
-    if (await confirmDialog({ description: t('measure.clearAllConfirm'), destructive: true })) clearMeasurements();
-  }, [clearMeasurements, confirmDialog, t]);
+  const handleClear = useClearMeasurements();
 
   return (
     <HudItem region="top-center" order={0}>

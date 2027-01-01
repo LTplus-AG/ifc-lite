@@ -13,7 +13,7 @@ export const pack28Ru = {
   "measure.panel.close": "Закрыть панель",
   "measure.panel.startMeasuring": "Начать измерение",
   "measure.clearAll": "Очистить всё",
-  "measure.clearAllConfirm": "Удалить все измерения? Это действие нельзя отменить.",
+  "measure.cleared": { one: "Удалено {count} измерение", few: "Удалено {count} измерения", many: "Удалено {count} измерений", other: "Удалено {count} измерения" },
   "measure.hint.faces.first": "Укажите первую грань",
   "measure.hint.faces.second": "Укажите вторую грань · Esc для отмены",
   "measure.hint.edges.firstStart": "Укажите начало первого ребра",

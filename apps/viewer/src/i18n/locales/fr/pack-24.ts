@@ -160,7 +160,7 @@ export const pack24Fr = {
   "measure.panel.close": "Fermer le panneau",
   "measure.panel.startMeasuring": "Commencer à mesurer",
   "measure.clearAll": "Tout effacer",
-  "measure.clearAllConfirm": "Effacer toutes les mesures ? Cette action est irréversible.",
+  "measure.cleared": { one: "{count} mesure effacée", many: "{count} mesures effacées", other: "{count} mesures effacées" },
   "measure.hint.faces.first": "Cliquez sur la première face",
   "measure.hint.faces.second": "Cliquez sur la deuxième face · Échap pour annuler",
   "measure.hint.edges.firstStart": "Cliquez sur le début de la première arête",

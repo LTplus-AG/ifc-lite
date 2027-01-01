@@ -134,7 +134,7 @@ describe('shapes', () => {
     around(parts).forEach((n, i) => expect(Math.abs(n - [x, y, z, x + 2, y + 1, z + 3][i])).toBeLessThan(0.001));
     expect(Math.hypot(parts[0].zero.x - x, parts[0].zero.y - y)).toBeLessThan(1_000);
     expect(new Set([...parts, ...await collect(model, 'IfcSpace')].map((part) => part.zero)).size).toBe(1);
-    expect(await fileOf(model).zero).toEqual(parts[0].zero);
+    expect(await fileOf(model).zero()).toBe(parts[0].zero);
   });
 
   it('cuts the openings', async () => {
@@ -143,8 +143,28 @@ describe('shapes', () => {
     expect(await triangles(ID.wall)).toBeGreaterThan(await triangles(ID.flight));
   });
 
-  it('a file with nothing but type shapes shows them', async () => {
-    expect(idsOf(await collect(await open(boxes({ only: 'type' }))))).toEqual([ID.type]);
+  it('a file with nothing but types gives nothing without an argument, and says how to see them', async () => {
+    const model = await open(boxes({ only: 'type' }));
+    expect(await collect(model)).toEqual([]);
+    const { reports } = await fileOf(model).now();
+    expect(reports.soFar()).toEqual([{ code: 'unclear', ids: [], message: expect.stringContaining("'IfcTypeProduct'") }]);
+    expect(idsOf(await collect(model, 'IfcTypeProduct'))).toEqual([ID.type]);
+  });
+
+  it('says nothing about types when there is a building', async () => {
+    const model = await open(boxes());
+    await collect(model);
+    expect((await fileOf(model).now()).reports.soFar()).toEqual([]);
+  });
+
+  it("knows its zero before anybody asks for shapes, also with 'none', and keeps it", async () => {
+    const at = [2_600_000, 1_200_000, 430] as const;
+    const model = await open(boxes({ at }), { shapes: 'none' });
+    const [zero, again] = await Promise.all([fileOf(model).zero(), fileOf(model).zero()]);
+    expect(Math.hypot(zero.x - at[0], zero.y - at[1])).toBeLessThan(1_000);
+    expect(again).toBe(zero);
+    expect((await collect(model))[0].zero).toBe(zero);
+    expect(await fileOf(await open(boxes({ only: 'type' }))).zero()).toEqual({ x: 0, y: 0, height: 0 });
   });
 
   it('an empty list gives nothing, an unknown id or class is an error', async () => {

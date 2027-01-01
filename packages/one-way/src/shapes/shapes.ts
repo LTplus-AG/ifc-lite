@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { choose } from '../core/choose.js';
+import { isSpatialStructureTypeName } from '@ifc-lite/data';
+import { choose, classMembers } from '../core/choose.js';
 import type { Key } from '../core/ids.js';
 import type { OpenedFile, State } from '../core/opened-file.js';
 import { treeOf } from '../core/tree.js';
@@ -20,6 +21,20 @@ function report(state: State, problem: Problem): void {
   state.reports.add(problem);
 }
 
+/** Nothing came without an argument. If that's because the file is only a collection of types, say how to see them. */
+async function onlyTypes(state: State, signal: AbortSignal): Promise<Problem | null> {
+  for (const key of classMembers(state, 'IfcProduct').keys) {
+    const name = state.store.entities.getTypeName(key);
+    if (name === 'IfcSpace' || !isSpatialStructureTypeName(name)) return null;
+  }
+  const { keys } = classMembers(state, 'IfcTypeProduct');
+  for await (const part of state.shapes.parts(keys, { detail: 'full', signal })) {
+    void part;
+    return { code: 'unclear', ids: [], message: "This file has only types, no building. Ask for 'IfcTypeProduct' to see them." };
+  }
+  return null;
+}
+
 export async function* shapes(file: OpenedFile, what?: string | readonly string[]): AsyncGenerator<Part, void, undefined> {
   const state = await file.now();
   const { ids } = state;
@@ -30,7 +45,9 @@ export async function* shapes(file: OpenedFile, what?: string | readonly string[
     keys = chosen.keys;
   }
   const tree = await treeOf(state);
+  let any = false;
   for await (const { key, ...part } of state.shapes.parts(keys, { detail: 'full', signal: file.ended })) {
+    any = true;
     const id = ids.id(key);
     if (id === undefined) {
       report(state, { code: 'not-read', ids: [], message: `Record #${key} has a shape, but couldn't be read as an element. Its shape is left out.` });
@@ -39,4 +56,7 @@ export async function* shapes(file: OpenedFile, what?: string | readonly string[
     const record = ids.record(key);
     yield { id, partOf: tree.wholes(key).map((whole) => ids.id(whole)!), ...part, ...(record === null ? {} : { record }) };
   }
+  if (any || what !== undefined) return;
+  const problem = await onlyTypes(state, file.ended);
+  if (problem) report(state, problem);
 }

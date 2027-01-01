@@ -5,7 +5,7 @@
 import {
   canRunWorkerPool, GeometryProcessor, type GeometryProcessorOptions, type MeshData, type StreamingGeometryEvent,
 } from '@ifc-lite/geometry';
-import { GEOM_CLASS_INSTANCED_TYPE, geometryClassOf, isPlacedGeometryClass, isTypeLibraryGeometryClass } from '@ifc-lite/geometry/geometry-class';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { ifcToViewerAxes, renderFrameWorldOffset, totalYupOffset, viewerToIfcAxes, type RenderFrameInfo } from '@ifc-lite/geometry/world-frame';
 import type { Key } from '../core/ids.js';
 import type { RawPart, ShapeSource } from '../core/opened-file.js';
@@ -20,22 +20,24 @@ const MIB = 1024 * 1024;
 /** Has a shape in the file, but doesn't stand in the building. Comes only when somebody asks for it. */
 const NOT_BUILT: ReadonlySet<string> = new Set(['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement', 'IfcExternalSpatialElement']);
 
-/** Where 0,0,0 of all parts of a model lies. The first shapes decide it, and every later state keeps it. */
+/** Where 0,0,0 of all parts of a model lies. The first shape decides it, and every later state keeps it. */
 export class Zero {
-  readonly known: Promise<Point>;
   #point: Point | null = null;
-  #tell!: (point: Point) => void;
-
-  constructor() {
-    this.known = new Promise((resolve) => { this.#tell = resolve; });
-  }
+  #search: Promise<Point> | null = null;
 
   settle(choose: () => Point): Point {
-    if (!this.#point) {
-      this.#point = Object.freeze(choose());
-      this.#tell(this.#point);
-    }
-    return this.#point;
+    return this.#point ??= Object.freeze(choose());
+  }
+
+  /** Computes shapes until the first one decides it. Everybody who asks meanwhile waits for the same search. */
+  find(shapes: ShapeSource, signal: AbortSignal): Promise<Point> {
+    if (this.#point) return Promise.resolve(this.#point);
+    this.#search ??= (async () => {
+      for await (const part of shapes.parts(null, { detail: 'quick', signal })) return part.zero;
+      // Nothing stands there, so nothing is measured from it.
+      return this.settle(() => ({ x: 0, y: 0, height: 0 }));
+    })().finally(() => { this.#search = null; });
+    return this.#search;
   }
 }
 
@@ -103,34 +105,23 @@ export function engineShapes(read: () => Promise<Uint8Array>, zero: Zero): Shape
     let placed = false;
     let refused = false;
     let complete = false;
-    /** Shapes of types that no element uses. Like our viewer, a file with nothing else shows them. */
-    const unused: RawPart[] = [];
-    try {
-      for await (const event of events) {
-        signal.throwIfAborted();
-        if (event.type === 'unitRefused') refused = true;
-        else if (event.type === 'rtcOffset' && event.hasRtc) frame = { ...frame, wasmRtcOffset: event.rtcOffset };
-        else if (event.type === 'complete') complete = true;
-        if (event.type !== 'batch') continue;
-        if (event.coordinateInfo) frame = event.coordinateInfo;
-        for (const mesh of event.meshes) {
-          const kind = geometryClassOf(mesh);
-          placed ||= isPlacedGeometryClass(kind);
-          if (keys ? !keys.has(mesh.expressId) : kind === GEOM_CLASS_INSTANCED_TYPE || NOT_BUILT.has(mesh.ifcType ?? '')) continue;
-          const part = makePart(mesh, frame, zero.settle(() => nearby(mesh, frame)));
-          if (!keys && isTypeLibraryGeometryClass(kind)) unused.push(part);
-          else yield part;
-        }
-        if (placed) unused.length = 0;
-      }
+    for await (const event of events) {
       signal.throwIfAborted();
-      if (!complete) throw new IfcError('damaged', 'The engine stopped before all shapes were done.');
-      if (refused && !placed) throw new IfcError('no-unit', "The file doesn't say which unit its lengths have, so its shapes can't be computed.");
-      if (!placed) yield* unused;
-    } finally {
-      // No shape decided it, so nothing is measured from it.
-      zero.settle(() => ({ x: 0, y: 0, height: 0 }));
+      if (event.type === 'unitRefused') refused = true;
+      else if (event.type === 'rtcOffset' && event.hasRtc) frame = { ...frame, wasmRtcOffset: event.rtcOffset };
+      else if (event.type === 'complete') complete = true;
+      if (event.type !== 'batch') continue;
+      if (event.coordinateInfo) frame = event.coordinateInfo;
+      for (const mesh of event.meshes) {
+        const kind = geometryClassOf(mesh);
+        placed ||= isPlacedGeometryClass(kind);
+        if (keys ? !keys.has(mesh.expressId) : !isPlacedGeometryClass(kind) || NOT_BUILT.has(mesh.ifcType ?? '')) continue;
+        yield makePart(mesh, frame, zero.settle(() => nearby(mesh, frame)));
+      }
     }
+    signal.throwIfAborted();
+    if (!complete) throw new IfcError('damaged', 'The engine stopped before all shapes were done.');
+    if (refused && !placed) throw new IfcError('no-unit', "The file doesn't say which unit its lengths have, so its shapes can't be computed.");
   }
   return {
     parts,

@@ -5,7 +5,7 @@
 import type { EntityScanReport, IfcDataStore } from '@ifc-lite/parser';
 import type { OpenOptions, Part, Point, Problem } from '../types/model.js';
 import { notMoved, type Alignment } from './alignment.js';
-import { cancelled } from './ending.js';
+import { cancelled, whileOpen } from './ending.js';
 import { readIds, type Ids, type Key } from './ids.js';
 import type { MissingParts } from './missing-parts.js';
 import { Reports } from './reports.js';
@@ -76,8 +76,8 @@ export interface OpenedFile {
   /** false as soon as the first edit is asked for, also while it's running. `firstShapes` only count as long as this is true. */
   untouched(): boolean;
   readonly alignment: Promise<Alignment>;
-  /** `Part.zero` of all parts, in the shared coordinates. */
-  readonly zero: Promise<Point>;
+  /** `Part.zero` of all parts, in the shared coordinates. Finds it itself if nobody has asked for shapes yet, also with 'none'. */
+  zero(): Promise<Point>;
   /** Aborted as soon as the model is closed or cancelled; `reason` is what every later call throws. */
   readonly ended: AbortSignal;
   end(reason: unknown): void;
@@ -93,7 +93,7 @@ export interface OpenedParts {
   /** For the states after an edit. */
   shapesOf: (data: FileData) => ShapeSource;
   alignment?: Promise<Alignment>;
-  zero?: Promise<Point>;
+  zero?: (signal: AbortSignal) => Promise<Point>;
   signal?: AbortSignal;
 }
 
@@ -144,7 +144,7 @@ export function openedFile(parts: OpenedParts): OpenedFile {
   return {
     name, schema, prepared, firstShapes,
     alignment: kept(parts.alignment ?? Promise.resolve(notMoved)),
-    zero: kept(parts.zero ?? Promise.resolve({ x: 0, y: 0, height: 0 })),
+    zero: () => whileOpen(ending.signal, async () => parts.zero?.(ending.signal) ?? { x: 0, y: 0, height: 0 }),
     ended: ending.signal,
     now: () => state,
     async change(make) {

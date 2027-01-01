@@ -33,9 +33,10 @@ export async function openModel(source: Source | readonly Source[], options: Ope
       const { store } = data;
       const zero = new Zero();
       const shapesOf = (now: FileData) => engineShapes(async () => now.store.source.materialize(), zero);
+      const firstShapes = shapesOf(data);
       return makeModel(openedFile({
         name, schema: store.sourceHeader?.schemaIdentifiers[0] ?? store.schemaVersion, prepared: options.shapes ?? 'full',
-        data: Promise.resolve(data), firstShapes: shapesOf(data), shapesOf, zero: zero.known, signal: options.signal,
+        data: Promise.resolve(data), firstShapes, shapesOf, zero: (signal) => zero.find(firstShapes, signal), signal: options.signal,
       }));
     });
   } finally {

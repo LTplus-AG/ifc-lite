@@ -2,12 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { MATCH_MARK_CLASS } from '@/components/ui/match-highlight';
 import { foldPropertySearchText } from './propertySearch';
 
-export function PropertySearchHighlight({ text, query }: { text: string; query?: string }) {
-  if (!query) return text;
+/** Lets a name such as "ThermalTransmittance" wrap between its words instead of inside one. Copied text stays the same. */
+function wrapBetweenWords(text: string): ReactNode {
+  const words = text.replace(/([\p{Ll}\d])(?=\p{Lu})|([_.])(?=.)/gu, '$&\u200b').split('\u200b');
+  return words.length === 1 ? text : words.map((word, index) => <Fragment key={index}>{index > 0 && <wbr />}{word}</Fragment>);
+}
+
+/** `name`: the text is the name of a property or quantity, which wraps between its words. */
+export function PropertySearchHighlight({ text, query, name = false }: { text: string; query?: string; name?: boolean }) {
+  const show = name ? wrapBetweenWords : (part: string): ReactNode => part;
+  if (!query) return <>{show(text)}</>;
   // Locale lowercasing can expand one source character into multiple code
   // units (İ → i + combining dot). Track each folded unit's original span so
   // a match after an expansion still highlights the correct source text.
@@ -32,12 +40,12 @@ export function PropertySearchHighlight({ text, query }: { text: string; query?:
     const from = starts[index];
     const to = ends[index + foldedQuery.length - 1];
     if (from >= start) {
-      fragments.push(text.slice(start, from));
+      fragments.push(<Fragment key={`before-${from}`}>{show(text.slice(start, from))}</Fragment>);
       fragments.push(<mark key={from} className={MATCH_MARK_CLASS}>{text.slice(from, to)}</mark>);
       start = to;
     }
     index = lower.indexOf(foldedQuery, index + foldedQuery.length);
   }
-  fragments.push(text.slice(start));
+  fragments.push(<Fragment key="rest">{show(text.slice(start))}</Fragment>);
   return <>{fragments}</>;
 }

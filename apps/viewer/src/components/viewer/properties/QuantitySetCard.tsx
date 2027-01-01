@@ -66,7 +66,7 @@ export function QuantitySetCard({ qset, projectUnits, projectUnitsAvailable = tr
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="min-w-0 break-words py-1 leading-tight cursor-help text-muted-foreground" title={q.name}>
-                    <PropertySearchHighlight text={q.name} query={searchQuery} />
+                    <PropertySearchHighlight name text={q.name} query={searchQuery} />
                   </span>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="text-2xs">
@@ -76,7 +76,7 @@ export function QuantitySetCard({ qset, projectUnits, projectUnitsAvailable = tr
                   <span className="text-muted-foreground">{t(typeKey)}</span>
                 </TooltipContent>
               </Tooltip>
-            ) : <span className="min-w-0 break-words py-1 leading-tight text-muted-foreground" title={q.name}><PropertySearchHighlight text={q.name} query={searchQuery} /></span>;
+            ) : <span className="min-w-0 break-words py-1 leading-tight text-muted-foreground" title={q.name}><PropertySearchHighlight name text={q.name} query={searchQuery} /></span>;
             return (
               <InspectorRow key={`${q.name}-${index}`} label={q.name} labelCell={nameNode} value={display} mono className="hover:bg-muted/50">
                 <PropertySearchHighlight text={display} query={searchQuery} />

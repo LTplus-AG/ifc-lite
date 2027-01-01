@@ -176,7 +176,7 @@ export function ActivityBarOverflow({
               )}
             >
               <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden />
-              <span data-rail-overflow-caption="" className={cn('max-w-full text-2xs font-medium leading-none', named ? 'text-center line-clamp-2' : 'truncate px-0.5')}>
+              <span data-rail-overflow-caption="" className={cn('max-w-full text-2xs font-medium tracking-tight leading-none', named ? 'text-center line-clamp-2' : 'truncate px-0.5')}>
                 {t(named ? 'shellChrome.activityBar.allPanelsCaption' : 'shellChrome.activityBar.panelsCaption')}
               </span>
               {anyOpen && (

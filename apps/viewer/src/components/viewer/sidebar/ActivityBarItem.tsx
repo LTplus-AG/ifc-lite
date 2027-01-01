@@ -122,7 +122,7 @@ export function ActivityBarItem({
             <span className={cn('absolute top-1.5 bottom-1.5 w-0.5 rounded-r bg-primary', named ? '-left-0.5' : '-left-1.5')} aria-hidden />
           )}
           <Icon className="h-4 w-4 shrink-0" />
-          {named && <span data-rail-name="" className="max-w-full text-center text-2xs font-medium leading-none break-words hyphens-auto line-clamp-2">{title}</span>}
+          {named && <span data-rail-name="" className="max-w-full text-center text-2xs font-medium tracking-tight leading-none break-words hyphens-auto line-clamp-2">{title}</span>}
           {!customizing && badge !== undefined && badge > 0 && (
             <span
               className="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-warn-solid px-1 text-2xs font-medium text-solid-foreground ring-1 ring-background"

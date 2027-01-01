@@ -12,20 +12,29 @@ export function panelHeader(page: Page, title: string): Locator {
 /**
  * Runs a panel header action wherever the header put it: inline while it fits
  * among the two visible actions, otherwise a row in its "…" menu.
+ *
+ * Both helpers try again: while a panel loads, a stand-in title row is shown.
+ * The panel's own row replaces it and closes an open menu.
  */
 export async function clickPanelAction(page: Page, header: Locator, name: string): Promise<void> {
   const inline = header.getByRole('button', { name, exact: true });
-  if (await inline.count() > 0) {
-    await inline.click();
-    return;
-  }
-  await header.locator('[data-panel-overflow]').click();
-  await page.getByRole('menu').getByRole('menuitem', { name, exact: true }).click();
+  const item = page.getByRole('menu').getByRole('menuitem', { name, exact: true });
+  await expect(async () => {
+    if (!await item.isVisible()) {
+      // The stand-in's menu, or none: everything behind an open menu is out of reach.
+      if (await page.getByRole('menu').count() > 0) await page.keyboard.press('Escape');
+      if (await inline.count() > 0) {
+        await inline.click({ timeout: 2_000 });
+        return;
+      }
+      await header.locator('[data-panel-overflow]').click({ timeout: 2_000 });
+    }
+    await item.click({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
 }
 
 /** A window command of the (upper) docked side panel, from the end of its "…" menu. */
 export async function clickPanelWindowCommand(page: Page, name: string): Promise<void> {
-  // While a panel loads, a stand-in title row is shown. The panel's own row replaces it and closes an open menu.
   const item = page.getByRole('menuitem', { name, exact: true });
   await expect(async () => {
     if (!await item.isVisible()) await page.locator('[data-panel-title-row] [data-panel-overflow]').first().click({ timeout: 2_000 });

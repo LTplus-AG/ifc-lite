@@ -11,13 +11,18 @@
   <x-code lang="ts" title="Draw as it arrives">
 import { GeometryProcessor }
   from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass }
+  from '@ifc-lite/geometry/geometry-class';
 
-const g = new GeometryProcessor();
+const g = new GeometryProcessor({ enableInstancing: false });
 await g.init();
 const bytes = new Uint8Array(buffer);
-for await (const e of g.processAdaptive(bytes))
-  if (e.type === 'batch')
-    renderer.addMeshes(e.meshes, true);
+for await (const e of g.processAdaptive(bytes)) {
+  if (e.type !== 'batch') continue;
+  const placed = e.meshes.filter(m =>
+    isPlacedGeometryClass(geometryClassOf(m)));
+  if (placed.length) renderer.addMeshes(placed, true);
+}
   </x-code>
   <p class="more"><a href="/docs/guide/geometry/">Geometry guide</a> <a href="/docs/guide/server/">Rust server</a></p>
 </how>

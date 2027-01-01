@@ -34,6 +34,7 @@ import {
 import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geometry-class';
 import { IfcParser, scanIfcEntities } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { collectExportMeshes } from './export-geometry.js';
 import { elementLengthScales } from './element-length-scales.js';
 import { StepExporter } from './step-exporter.js';
 import {
@@ -54,7 +55,7 @@ export interface DemeshSessionOptions {
   originShift?: { x: number; y: number; z: number };
   /** Metres per length unit of every element; read from the file, per project, when omitted. */
   unitScale?: number;
-  /** Reuse the app's initialized GeometryProcessor instead of creating one. */
+  /** Reuse an initialized processor. Self-meshing requires flat batches (enableInstancing: false). */
   geometryProcessor?: GeometryProcessor;
 }
 
@@ -315,7 +316,7 @@ export class DemeshSession {
       const shared = this.options.geometryProcessor;
       let gp = shared;
       if (!gp) {
-        const owned = new GeometryProcessor();
+        const owned = new GeometryProcessor({ enableInstancing: false });
         // Hand ownership to destroy() before initialization can suspend.
         this.ownedProcessor = owned;
         gp = owned;
@@ -351,17 +352,9 @@ export class DemeshSession {
       const generation = this.generation;
       const gp = await this.ensureProcessor();
       this.checkGeneration(generation);
-      const meshes: MeshData[] = [];
-      for await (const event of gp.processAdaptive(this.source, { sizeThreshold: 0 })) {
-        this.checkGeneration(generation);
-        if (event.type === 'batch') {
-          meshes.push(...event.meshes);
-          if (event.coordinateInfo) this.originShift = event.coordinateInfo.originShift;
-        } else if (event.type === 'complete' && event.coordinateInfo) {
-          this.originShift = event.coordinateInfo.originShift;
-        }
-      }
+      const { meshes, coordinateInfo } = await collectExportMeshes(gp, this.source, () => this.checkGeneration(generation));
       this.checkGeneration(generation);
+      if (coordinateInfo) this.originShift = coordinateInfo.originShift;
       this.meshes = meshes;
       return meshes;
     })();

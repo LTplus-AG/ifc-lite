@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { collectExportMeshes, ExportGeometryError } from './export-geometry.js';
 import { ifcToViewerAxes, renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 import { extractGlbMapping } from './glb.js';
 import { generateLod0 } from './lod0-generator.js';
@@ -115,47 +116,13 @@ function buildFallbackGeometryFromLod0(lod0: Lod0Json): { meshes: MeshData[]; fa
   return { meshes, failed };
 }
 
-function emptyCoordinateInfo(): GeometryResult['coordinateInfo'] {
-  const zero = { x: 0, y: 0, z: 0 };
-  return {
-    originShift: zero,
-    originalBounds: { min: { ...zero }, max: { ...zero } },
-    shiftedBounds: { min: { ...zero }, max: { ...zero } },
-    hasLargeCoordinates: false,
-  };
-}
-
-async function processGeometryAdaptive(gp: GeometryProcessor, buffer: ArrayBuffer): Promise<GeometryResult> {
-  const meshes: MeshData[] = [];
-  let coordinateInfo: GeometryResult['coordinateInfo'] | null = null;
-
-  for await (const event of gp.processAdaptive(new Uint8Array(buffer), {
-    // LOD export is not latency-sensitive UI work. Force the async streaming
-    // strategy so this path does not call the legacy sync parseMeshes API.
-    sizeThreshold: 0,
-  })) {
-    if (event.type === 'batch') {
-      meshes.push(...event.meshes);
-      coordinateInfo = event.coordinateInfo ?? coordinateInfo;
-    } else if (event.type === 'complete') {
-      coordinateInfo = event.coordinateInfo;
-    }
-  }
-
-  return {
-    meshes,
-    totalTriangles: meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0),
-    totalVertices: meshes.reduce((sum, mesh) => sum + mesh.positions.length / 3, 0),
-    coordinateInfo: coordinateInfo ?? emptyCoordinateInfo(),
-  };
-}
-
 export async function generateLod1(input: LodInput, options: GenerateLod1Options = {}): Promise<GenerateLod1Result> {
   // LOD0 is mandatory and used for degraded detection + fallback.
   const lod0 = await generateLod0(input);
   const allExpress = new Set<number>(lod0.elements.map((e) => e.expressID));
 
   const notes: string[] = [];
+  let unitRefused = false;
 
   try {
     if (options.__forceMeshingErrorForTest) {
@@ -163,20 +130,23 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
     }
 
     const buffer = toIfcArrayBuffer(input);
-    const gp = new GeometryProcessor();
+    const gp = new GeometryProcessor({ enableInstancing: false });
     let glb: Uint8Array;
     let mapping: ReturnType<typeof extractGlbMapping>;
     try {
       await gp.init();
       await gp.ensureExtras();
-      const geom = await processGeometryAdaptive(gp, buffer);
+      const geom = await collectExportMeshes(gp, new Uint8Array(buffer));
+      unitRefused = geom.unitRefused;
+      if (unitRefused) notes.push('A project was omitted because its length unit is unusable.');
 
       // Assemble the GLB in Rust over the meshes (no re-meshing); extractGlbMapping
       // reads node `extras.expressId`, which the from-meshes path emits.
       // The meshes are in the shifted render frame; the GLB root restores the
       // IFC world position from the frame they were meshed in (#7734).
       const result = gp.exportGlbFromMeshes(
-        geom.meshes,
+        // An early type-only batch does not imply a pure catalogue.
+        selectModelMeshes(geom.meshes),
         true,
         true,
         false,
@@ -195,7 +165,7 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
       if (!mappedIds.has(id)) failedElements.push(id);
     }
 
-    const status: Lod1MetaJson['status'] = failedElements.length > 0 ? 'degraded' : 'ok';
+    const status: Lod1MetaJson['status'] = unitRefused || failedElements.length > 0 ? 'degraded' : 'ok';
     if (status === 'degraded') {
       notes.push('Some elements did not produce mesh output; GLB contains partial geometry.');
     }
@@ -211,13 +181,14 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
 
     return { glb, meta };
   } catch (e: unknown) {
+    if (e instanceof ExportGeometryError || unitRefused) throw e;
     // Full failure => mandatory fallback GLB from LOD0 bboxes
     const errMsg = e instanceof Error ? e.message : String(e);
     notes.push(`Meshing failed; using fallback boxes from LOD0. (${errMsg})`);
 
     const { meshes } = buildFallbackGeometryFromLod0(lod0);
 
-    const gp = new GeometryProcessor();
+    const gp = new GeometryProcessor({ enableInstancing: false });
     let glb: Uint8Array | null;
     try {
       await gp.init();

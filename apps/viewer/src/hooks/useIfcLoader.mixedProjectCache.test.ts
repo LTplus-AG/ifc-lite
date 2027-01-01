@@ -8,6 +8,8 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Blob as NativeBlob } from 'node:buffer';
 import { act } from 'react';
+import { StepExporter } from '@ifc-lite/export';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { renderFrameWorldOffset } from '@ifc-lite/geometry/world-frame';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { bounds, load, skip, wallMeshes } from '@/test/blank-ifc-loader-harness.js';
@@ -116,7 +118,28 @@ async function waitForWrite(id: string) {
   });
 }
 
-it('#14634 reopens fresh cached geometry in each owning project’s units', { skip }, async (t) => {
+const projectRecord = step.match(/^#106=.*\n/m)![0];
+/** The same walls, with the project in metres or the one in millimetres first: that one gives the file its unit. */
+const ORDERS = [
+  ['metres', step],
+  ['millimetres', step.replace(projectRecord, '').replace(/^#6=/m, `${projectRecord}#6=`)],
+] as const;
+
+for (const [first, text] of ORDERS) it(`#14634 draws both projects in their own units after an edit is saved and reopened, ${first} first`, { skip }, async () => {
+  const opened = await load(new File([text], 'mixed.ifc', { lastModified: 1 }));
+  checkCoordinates(opened);
+  const view = new MutablePropertyView(null, opened.id);
+  for (const wall of [16, 116]) view.setProperty(wall, 'Pset_Edit', 'Mark', `edited ${wall}`);
+  const { content } = new StepExporter(opened.ifcDataStore!, view).export({ schema: 'IFC4', applyMutations: true });
+  const saved = new TextDecoder().decode(content);
+  assert.equal(saved.match(/'edited \d+'/g)?.length, 2, 'both edits are in the file');
+  await act(async () => { useViewerStore.getState().clearAllModels(); });
+  const reopened = await load(new File([saved], 'saved.ifc', { lastModified: 2 }));
+  checkCoordinates(reopened);
+  await act(async () => { useViewerStore.getState().clearAllModels(); });
+});
+
+for (const [first, text] of ORDERS) it(`#14634 reopens fresh cached geometry in each owning project’s units, ${first} first`, { skip }, async (t) => {
   // fake-indexeddb clones native blobs. Only the compression worker transport
   // is substituted, leaving the loader, WASM engine and cache codec in place.
   const priorBlob = globalThis.Blob;
@@ -126,8 +149,8 @@ it('#14634 reopens fresh cached geometry in each owning project’s units', { sk
   t.after(() => transport.dispose());
 
   // Whitespace makes the two-wall file eligible for the normal cache tier.
-  const bytes = new TextEncoder().encode(step.replace('ENDSEC;\nEND-ISO', ' '.repeat(CACHE_SIZE_THRESHOLD) + 'ENDSEC;\nEND-ISO'));
-  const file = () => new File([bytes], 'mixed-cache.ifc', { lastModified: 4321 });
+  const bytes = new TextEncoder().encode(text.replace('ENDSEC;\nEND-ISO', ' '.repeat(CACHE_SIZE_THRESHOLD) + 'ENDSEC;\nEND-ISO'));
+  const file = () => new File([bytes], `mixed-cache-${first}.ifc`, { lastModified: 4321 });
   const cold = await load(file());
   assert.equal(cold.loadPath, 'wasm');
   checkCoordinates(cold);
@@ -140,4 +163,5 @@ it('#14634 reopens fresh cached geometry in each owning project’s units', { sk
   assert.equal(warm.cacheState, 'hit');
   assert.notEqual(warm.ifcDataStore, cold.ifcDataStore);
   checkCoordinates(warm);
+  await act(async () => { useViewerStore.getState().clearAllModels(); });
 });

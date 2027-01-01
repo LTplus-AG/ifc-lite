@@ -158,7 +158,7 @@ export function propertySetProject(pass: ExportPass, ctx: PropertySetContext, se
 }
 
 /** The project an object is, or is placed in, as written; `undefined` for an object in none. */
-function objectProjects(pass: ExportPass, ctx: PropertySetContext, projects: readonly number[]): (object: number) => number | undefined {
+export function objectProjects(pass: ExportPass, ctx: PropertySetContext, projects: readonly number[]): (object: number) => number | undefined {
   let ownership: Ownership | undefined;
   return (object) => projects.includes(object) ? object
     : resolveOwningIfcProjectId({ ...ctx.dataStore.entityIndex, byType: pass.effective.byType }, ownership ??= ownershipAsWritten(pass, ctx), object);
@@ -185,7 +185,7 @@ export function operationSetProject(pass: ExportPass, ctx: PropertySetContext): 
 }
 
 /** The length unit `project` declares: `undefined` when it declares none, `null` when that cannot be read. */
-function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): LengthUnit | null | undefined {
+export function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): LengthUnit | null | undefined {
   const units = finalRecord(pass, ctx, project)?.attributes[8];
   if (typeof units !== 'number') return undefined;
   const assignment = finalRecord(pass, ctx, units);

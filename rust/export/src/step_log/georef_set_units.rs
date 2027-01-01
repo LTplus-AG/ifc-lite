@@ -171,7 +171,7 @@ pub(super) fn object_projects<'p>(pass: &'p Pass<'_, '_>, projects: &'p [u32]) -
 
 /// The length unit `project` declares: `None` when it declares none,
 /// `Some(None)` when that cannot be read.
-fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Option<LengthUnit>> {
+pub(super) fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Option<LengthUnit>> {
     let (_, attrs) = record(pass, project?)?;
     let assignment = attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()? as u32;
     let Some((_, units)) = record(pass, assignment).filter(|(ty, _)| ty == "IFCUNITASSIGNMENT") else { return Some(None) };

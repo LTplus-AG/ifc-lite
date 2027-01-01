@@ -26,6 +26,7 @@ DATA;
 #41= IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
 #42= IFCUNITASSIGNMENT((#43));
 #43= IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);
+#44= IFCUNITASSIGNMENT((#31));
 #50= IFCBUILDING('0Build00000000000000050',$,'A',$,$,$,$,$,$,$,$,$);
 #51= IFCBUILDING('0Build00000000000000051',$,'B',$,$,$,$,$,$,$,$,$);
 #52= IFCRELAGGREGATES('0Rel0000000000000000052',$,$,$,#1,(#50));
@@ -60,6 +61,12 @@ describe('a rule in SI over a file with a metre and a millimetre project (#14634
     const wide = await parse(3000);
     assert.deepEqual(names(wide, width), ['Wall A', 'Wall B']);
     assert.deepEqual(names(wide, height), ['Wall B']);
+  });
+
+  it('does so with the millimetre project first', async () => {
+    const store = await parse(3, '#44', '#41');
+    assert.deepEqual(names(store, width), ['Wall B']);
+    assert.deepEqual(names(store, height), ['Wall B']);
   });
 
   it('reads a wall in the units of the file when its project states none', async () => {

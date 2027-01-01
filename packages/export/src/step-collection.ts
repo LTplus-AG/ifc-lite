@@ -40,6 +40,7 @@ import { emptyPropertySetDeletions } from './step-empty-source-psets.js';
 import { nominateViewBaseQuantitySets } from './step-derived-quantities.js';
 import { type PropertySetContext } from './step-property-set-readers.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
+import { warnAboutDeletedProjects } from './step-deleted-project.js';
 import { updateGeoreferencingPropertySets } from './step-georef-property-sets.js';
 import { retainReusedSourceMembers } from './step-pset-copy-on-write.js';
 import { splitRelationsForIfc2x3, type DefinedRelation } from './step-relation-splits.js';
@@ -280,6 +281,7 @@ export function* collectModifications(
     pass.georeferencingWarnings.push(...pass.warnings.slice(before));
     updateGeoreferencingPropertySets(pass, options.georefMutations, ctx.propertySetContext(), options.deltaOnly === true);
   }
+  warnAboutDeletedProjects(pass, ctx.propertySetContext());
   retainReusedSourceMembers(pass);
 }
 

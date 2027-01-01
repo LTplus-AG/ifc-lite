@@ -272,6 +272,7 @@ fn emit<W: Write>(
         super::georef::apply(&mut pass, georef, &regenerated, &declared_schema(content, converting, &target)).map_err(unwritable)?;
         super::georef_sets::update(&mut pass, georef, regenerated.iter().map(|(_, name)| *name)).map_err(unwritable)?;
     }
+    super::deleted_project::warn(&mut pass);
     retain_regenerated_sources(&mut pass, &collected);
     retain_shared_atoms(&mut pass);
     if converting { pass.left_out = super::boundaries_left_out(&pass, &src, &collected, &source_label, &target); }

@@ -5,9 +5,10 @@
 import type { OpfsDirLike } from './opfs-storage-host.js';
 import { hasUnresolvedDuplicates, writeShadowedRecords } from './duplicate-records.js';
 import { UnusableLengthUnitError } from './length-unit-refusal.js';
+import { keepsOneUnit, unitsOfProjects } from './project-unit-plan.js';
 import { ReplayUnitBudgetError } from './replay-unit-decode.js';
 import { SHADOWED_RECORDS_NAME, ShadowedRecordMask } from './shadowed-record-file.js';
-import { fileReader, replayUnits, scanFile } from './unbounded-file-scan.js';
+import { fileReader, originForUnits, replayUnits, scanFile } from './unbounded-file-scan.js';
 import type { ScanCompletePayload, ScanFrame } from './unbounded-scan-protocol.js';
 
 export async function scanWithDuplicateReplay(
@@ -15,7 +16,7 @@ export async function scanWithDuplicateReplay(
   frame: ScanFrame,
   openDirectory: () => Promise<OpfsDirLike>,
   consume: (scan: ReturnType<typeof scanFile>) => Promise<ScanCompletePayload>,
-  resetTentativeIndex: () => Promise<void>,
+  resetTentativeIndex: (projectUnits: boolean) => Promise<void>,
   maxBlocks?: number,
   onDuplicateRead?: () => void,
 ): Promise<ScanCompletePayload> {
@@ -50,31 +51,44 @@ export async function scanWithDuplicateReplay(
     }
   }
   // A gap needs the same bounded index lookup and fresh spatial bins even when every record is unique.
-  if (!shadowedRecords && !frame.lengthUnitPending) {
-    if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
-    return first;
-  }
+  const again = Boolean(shadowedRecords || frame.lengthUnitPending);
+  if (!again && frame.lengthUnitRefused) throw new UnusableLengthUnitError();
+  // A file with one project ends here, without reading anything again.
+  if (!again && projectIds.size < 2) return first;
   const mask = shadowedRecords ? new ShadowedRecordMask(shadowedRecords, file.size) : undefined;
   let resolvedUnits: Awaited<ReturnType<typeof replayUnits>>;
   try {
     resolvedUnits = await replayUnits(file, mask, first.blocks, projectIds, onDuplicateRead);
   } catch (error) {
     if (!(error instanceof ReplayUnitBudgetError)) throw error;
+    if (!again) { keepsOneUnit(error); return first; }
     await removeUnusedMask(openedDir);
     if (frame.lengthUnitRefused || frame.lengthUnitPending) throw new UnusableLengthUnitError();
     console.warn('[unbounded-scan] replay unit search exceeded read budget; keeping initial scan:', error);
     return { ...first, unresolvedDuplicates: true };
   }
   const { lengthUnitRefused, lengthUnitPending, ...units } = resolvedUnits;
-  if (lengthUnitRefused || lengthUnitPending) throw new UnusableLengthUnitError();
-  await resetTentativeIndex();
+  if (lengthUnitRefused || lengthUnitPending) {
+    if (again) throw new UnusableLengthUnitError();
+    // The unit of the first project cannot be used, and the scan has drawn it in another one.
+    units.lengthScale = frame.lengthScale;
+  }
+  const projects = projectIds.size > 1
+    ? await unitsOfProjects(file, frame, shadowedRecords, first.blocks, projectIds, units, onDuplicateRead) : undefined;
+  if (!again && !projects) return first;
+  const origin = projects && await originForUnits(file, mask, projects.products, units);
+  await resetTentativeIndex(Boolean(projects));
   const { stripeHashes } = first;
   first = undefined;
-  const result = await consume(scanFile(file, { ...frame, lengthScale: units.lengthScale }, maxBlocks, mask));
+  const result = await consume(scanFile(
+    file, { ...frame, ...origin, lengthScale: units.lengthScale }, maxBlocks, mask, undefined, undefined, projects?.products));
   if (result.stripeHashes.some((hash, i) => hash !== stripeHashes[i])) {
     throw new Error('IFC file changed during duplicate replay');
   }
-  return { ...result, shadowedRecords, replayUnits: units };
+  return {
+    ...result, shadowedRecords,
+    replayUnits: { ...units, ...origin, ...(projects?.products && { projectUnits: projects.products.table() }) },
+  };
 }
 
 async function removeUnusedMask(openedDir: OpfsDirLike | undefined): Promise<void> {

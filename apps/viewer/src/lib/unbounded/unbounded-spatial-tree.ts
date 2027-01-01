@@ -243,11 +243,12 @@ export function deserializeSpatialTree(buf: ArrayBuffer): UnboundedSpatialTreeDa
 /**
  * Every hierarchy consumer reads storey elevations in metres. This is the only
  * place that applies `lengthScale` (metres per file unit): cold scans and saved
- * trees both arrive here with the file's own values.
+ * trees both arrive here with the file's own values, which are in the unit of the
+ * storey's own project (#14634).
  */
 export function buildSpatialHierarchyFacade(
   data: UnboundedSpatialTreeData,
-  lengthScale: number,
+  lengthScale: number | ((expressId: number) => number),
   fallbackProjectName = 'Model',
 ): UnboundedSpatialHierarchyFacade {
   const nodeMap = new Map<number, SpatialNode>();
@@ -263,7 +264,7 @@ export function buildSpatialHierarchyFacade(
   let project: SpatialNode | null = null;
   for (const rec of data.nodes) {
     const type = KIND_TO_IFC_TYPE[rec.kind] ?? IfcTypeEnum.IfcBuildingStorey;
-    const elevation = rec.elevation * lengthScale;
+    const elevation = rec.elevation * (typeof lengthScale === 'number' ? lengthScale : lengthScale(rec.expressId));
     const node: SpatialNode = {
       expressId: rec.expressId,
       type,

@@ -75,6 +75,16 @@ describe('streaming cache boundary (#13165)', () => {
     }
   });
 
+  it('refuses an index with one unit for all projects, and one whose units are damaged (#14634)', () => {
+    const warm = warmRecord(), { manifest } = warm;
+    assert.equal(isValidUnboundedManifest({ ...manifest, version: 12 }, manifest.fileSize, manifest.lastModified), false);
+    const projectUnits = { scales: [{ lengthScale: 0.001, planeAngleToRadians: 1 }, { lengthScale: 1, planeAngleToRadians: 1 }], starts: [20], classes: [1] };
+    const open = (units: unknown) => decodeWarmIndex({ ...warm, manifest: { ...manifest, projectUnits: units } as UnboundedManifest }, 'key');
+    assert.deepEqual(open(projectUnits)?.frame, { ...decodeWarmIndex(warm, 'key')!.frame,
+      projectUnits: { ...projectUnits, starts: Uint32Array.of(20), classes: Uint16Array.of(1) } });
+    for (const damaged of [null, 7, { ...projectUnits, classes: [2] }]) assert.equal(open(damaged), null);
+  });
+
   it('repeats what the scan reported about the units, which a saved index does not read again (#14664)', () => {
     const warm = warmRecord();
     const warn = mock.method(console, 'warn', () => undefined);

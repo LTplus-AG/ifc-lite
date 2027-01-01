@@ -238,6 +238,20 @@ describe('projects in different units (#14566)', () => {
     assert.deepEqual(await mixedProjectUnitsOf(null), []);
   });
 
+  it('streamed: names only units that cannot be read when each project is drawn in its own (#14634)', async () => {
+    const { readMixedProjectUnits: read } = await streamedComparison();
+    const first = { lengthScale: 0.001, planeAngleToRadians: 1 };
+    const projectUnits = { scales: [first, { lengthScale: 1, planeAngleToRadians: 1 }], starts: Uint32Array.of(2), classes: Uint16Array.of(1) };
+    const of = (...projects: string[][]) => read(streamed(step(projects)), projects.map((_, i) => i + 1), { ...first, projectUnits });
+    assert.deepEqual(await of([MM, RAD], [M, degree()]), []);
+    const mixed = await of([MM, RAD], [M, RAD], [CONTEXT_UNIT, RAD]);
+    assert.deepEqual(await messages(mixed), [
+      '"merged.ifc" holds projects in different units, and the length unit of at least one of them cannot be read. The 3D view draws that project in mm, so its objects can have the wrong size and position. All other projects are drawn in their own unit.',
+    ]);
+    const PACED_ANGLE = "IFCCONTEXTDEPENDENTUNIT(#9,.PLANEANGLEUNIT.,'PACES')";
+    assert.match((await messages(await of([MM, RAD], [M, PACED_ANGLE]))).join(), /the angle unit of at least one of them cannot be read.* in rad,/);
+  });
+
   it('names every unit and the one that is drawn', async () => {
     assert.deepEqual(await messages([length('mm', 'm', null), angle('°', 'rad')]), [
       '"merged.ifc" holds projects in different length units (mm, m, unreadable unit). The 3D view draws everything in one unit (mm), so objects of projects in another unit can have the wrong size and position. To see them correctly, open the source files instead.',

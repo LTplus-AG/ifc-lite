@@ -11,6 +11,7 @@ import { loadPhase } from '../file-opening-text.js';
 import { RefusalError } from '../refusal.js';
 import { browserStorageRefusal, browserStorageRefusalError } from '../storage/storage-refusals.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { unitsOfElement } from './project-unit-classes.js';
 import { refreshReplayPreview } from './replay-preview.js';
 import { admitStorage } from './storage-admission.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
@@ -203,9 +204,9 @@ export class UnboundedSessionCoordinator {
         },
       });
       this.track(scan.then(async result => {
-        const finalFrame = result.replayUnits ? { ...frame, ...result.replayUnits } : frame;
+        const finalFrame: TileFrame = { ...frame, projectUnits: undefined, ...result.replayUnits };
         await addPlacementElevations(file, result, signal);
-        if (result.shadowedRecords) await refreshReplayPreview({ file, scout, frame: finalFrame, result, session,
+        if (result.replayUnits || scout.projectUnits) await refreshReplayPreview({ file, scout, frame: finalFrame, result, session,
           opfs, signal, liveLayer: () => this.layer, onWarning: callbacks.onWarning });
         signal.throwIfAborted();
         this.installIndex(finalFrame, result, store, opfs, callbacks, started);
@@ -350,7 +351,7 @@ export class UnboundedSessionCoordinator {
     const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup, shadowedRecords,
       totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates } = result;
     const scanMs = performance.now() - started;
-    store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, frame.lengthScale));
+    store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, id => unitsOfElement(frame, id).lengthScale));
     const meshers = this.meshers = new RecyclingMesherPool({
       file: this.file, blocks, shadowedRecords, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
     }, ids => opfs.lookupTileSideData(ids));

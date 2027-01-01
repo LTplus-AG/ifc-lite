@@ -4,6 +4,7 @@
 
 import type { SerializedEntityBlocks } from './entity-block-index.js';
 import type { AppendScanPayload } from './opfs-storage-host.js';
+import type { ProjectUnitClasses } from './project-unit-classes.js';
 import type { UnboundedTileMeta } from './tile-codec.js';
 import type { UnboundedSpatialTreeData } from './unbounded-spatial-tree.js';
 
@@ -11,6 +12,8 @@ type Point = [number, number, number];
 
 export interface ScanFrame {
   lengthScale: number;
+  /** The scan measures no angles. It only compares this one with those of the projects. */
+  planeAngleToRadians?: number;
   rtcZup: Point;
   needsShift: boolean;
   /** The scout could not establish a usable scale. A duplicate may replace that unit in the full scan. */
@@ -24,6 +27,8 @@ export interface ScoutResult extends ScanFrame {
   planeAngleToRadians: number;
   /** What the scan assumed about the units and wrote to the console. */
   unitReports?: string[];
+  /** The units of the projects in the head, when they differ. The full scan reads all of them. */
+  projectUnits?: ProjectUnitClasses;
   preamble: Uint8Array;
   blocks: SerializedEntityBlocks;
   firstProductIds: Uint32Array;
@@ -58,7 +63,9 @@ export interface ScanCompletePayload {
   shadowedRecords?: File;
   unresolvedDuplicates?: true;
   joinedBlocks?: boolean;
-  replayUnits?: Pick<ScoutResult, 'lengthScale' | 'planeAngleToRadians' | 'unitReports'>;
+  /** What the second scan was made with, in place of what the scout said. */
+  replayUnits?: Pick<ScoutResult, 'lengthScale' | 'planeAngleToRadians' | 'unitReports' | 'projectUnits'>
+    & Partial<Pick<ScanFrame, 'rtcZup' | 'needsShift'>>;
 }
 
 // The hot tables live in OPFS. Bound the remaining resident metadata too,
@@ -79,7 +86,7 @@ export type ScanReply =
   | { kind: 'scoutDone'; scout: ScoutResult }
   | { kind: 'scanBatch'; batch: AppendScanPayload; bytesScanned: number; totalEntities: number }
   | { kind: 'scanAlive'; limitMs: number }
-  | { kind: 'scanReplay' }
+  | { kind: 'scanReplay'; projectUnits?: true }
   | { kind: 'scanComplete'; result: ScanCompletePayload }
   | { kind: 'error'; error: string; lengthUnitRefused?: true };
 

@@ -11,16 +11,14 @@ import { declaredUnitScale, nextInChain, sizeByName, type UnitRecord } from './s
 import { parseRefList, splitStepArgs, stripStepComments, type DecodedStepRecord } from './step-record-decode.js';
 import type { LocatedStepRecord } from './step-record-fetch.js';
 import { collectNextUnitHopRefs, conversionUnitSymbol, parseExplicitUnitRef, resolveExplicitUnit } from './step-unit-decode.js';
-import type { TileFrame } from './unbounded-sparse-tile.js';
-
-type DrawnScales = Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
+import type { UnitFrame, UnitScales } from './project-unit-classes.js';
 
 interface StepRecordReader {
   fetchStepRecordsBatch(ids: readonly number[]): Promise<Map<number, LocatedStepRecord>>;
 }
 
 /** The units a streamed file is drawn in, named by their scale: no project may declare them. */
-function drawnUnits({ lengthScale, planeAngleToRadians }: DrawnScales): ProjectDrawnUnits {
+function drawnUnits({ lengthScale, planeAngleToRadians }: UnitScales): ProjectDrawnUnits {
   return {
     length: { symbol: lengthScale === 1 ? 'm' : `${Number(lengthScale.toPrecision(7))} m`, siScale: lengthScale },
     angle: {
@@ -69,21 +67,16 @@ function projectUnits(assignment: DecodedStepRecord | undefined, records: Readon
   return { length: projectUnit('length', assignment, records), angle: projectUnit('angle', assignment, records) };
 }
 
-/**
- * The mixed units of the projects the index found, in file order. `drawn` is the
- * scale the scout read. It only looks at the start and the end of the file, so
- * that can be the unit of a later project, or metres and degrees, which no
- * project may declare.
- */
-export async function readMixedProjectUnits(
-  store: StepRecordReader, projectIds: readonly number[], drawn: DrawnScales,
-): Promise<MixedProjectUnits[]> {
-  if (projectIds.length < 2) return [];
+/** A project and the units it declares. */
+export interface ProjectWithUnits extends ProjectDrawnUnits { id: number }
+
+/** The projects the index found with the units each one declares, in the order of the file. */
+export async function readProjectUnits(store: StepRecordReader, projectIds: readonly number[]): Promise<ProjectWithUnits[]> {
   // As one batch: a file can hold thousands of projects, many in one block.
   const projects = [...(await store.fetchStepRecordsBatch(projectIds)).values()]
     .sort((a, b) => a.byteOffset - b.byteOffset)
-    .map((record) => parseExplicitUnitRef(splitStepArgs(record.body)[8]).refId);
-  const assignments = await store.fetchStepRecordsBatch(projects.filter((id) => id !== null));
+    .map((record) => ({ id: record.expressId, assignment: parseExplicitUnitRef(splitStepArgs(record.body)[8]).refId }));
+  const assignments = await store.fetchStepRecordsBatch(projects.flatMap(({ assignment }) => assignment ?? []));
   const records = await store.fetchStepRecordsBatch(
     [...assignments.values()].flatMap((record) => parseRefList(splitStepArgs(record.body)[0])));
   // A unit leads to its conversion measure, and that to the measure's own unit. The geometry follows eight units
@@ -95,5 +88,23 @@ export async function readMixedProjectUnits(
     for (const id of next) asked.add(id);
     for (const [id, record] of await store.fetchStepRecordsBatch(next)) records.set(id, record);
   }
-  return findMixedProjectUnits(projects.map((id) => projectUnits(id === null ? undefined : assignments.get(id), records)), drawnUnits(drawn));
+  return projects.map(({ id, assignment }) => ({ id, ...projectUnits(assignment === null ? undefined : assignments.get(assignment), records) }));
+}
+
+/**
+ * What the user has to know about the units of the projects the index found. `drawn` is the frame of the scan. With
+ * `projectUnits`, each project is drawn in its own unit, and only one whose unit cannot be read is named (#14634).
+ * Without, the scan could not tell which element belongs to which project, and everything is in one unit, which can
+ * then be metres and degrees that no project declares.
+ */
+export async function readMixedProjectUnits(
+  store: StepRecordReader, projectIds: readonly number[], drawn: UnitFrame,
+): Promise<MixedProjectUnits[]> {
+  if (projectIds.length < 2) return [];
+  const projects = await readProjectUnits(store, projectIds), scales = drawnUnits(drawn);
+  if (!drawn.projectUnits) return findMixedProjectUnits(projects, scales);
+  return (['length', 'angle'] as const).filter((kind) => projects.some((project) => project[kind] === null)).map((kind) => {
+    const named = projects.find((project) => project[kind]?.siScale === scales[kind]!.siScale)?.[kind] ?? scales[kind]!;
+    return { kind, units: [null], drawn: named.symbol, separate: true };
+  });
 }

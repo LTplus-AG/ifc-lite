@@ -12,6 +12,7 @@ import { refusal } from '../refusal.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { OpfsSilenceError } from './opfs-storage-error.js';
 import { STEP_LIMIT_MS, type FinalizeColdPayload } from './opfs-storage-host.js';
+import { saveUnitClasses } from './project-unit-classes.js';
 import { serializeTilesMeta } from './tile-codec.js';
 import {
   SCAN_CREDITS, scanTransfers, type ScanCompletePayload, type ScanReply, type ScanRequest, type ScoutResult,
@@ -103,9 +104,9 @@ export function runHeadTailScout(file: File, wasmModule: WebAssembly.Module | nu
 
 function collectScan(options: ScanOptions, folder?: string): Promise<ScanCompletePayload> {
   const { file, scout, worker, signal, opfs, onProgress } = options;
-  const { rtcZup, needsShift, lengthScale, lengthUnitRefused, lengthUnitPending } = scout;
+  const { rtcZup, needsShift, lengthScale, planeAngleToRadians, lengthUnitRefused, lengthUnitPending } = scout;
   const frame = {
-    rtcZup, needsShift, lengthScale,
+    rtcZup, needsShift, lengthScale, planeAngleToRadians,
     ...(lengthUnitRefused && { lengthUnitRefused }), ...(lengthUnitPending && { lengthUnitPending }),
   };
   let inFlight = 0;
@@ -114,6 +115,7 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
   let complete: ScanCompletePayload | undefined;
   let lastPercent = -1;
   let replaying = false;
+  let replayText: 'unboundedStreaming.progress.replay' | 'unboundedStreaming.progress.projectUnits' = 'unboundedStreaming.progress.replay';
   let restarting = false;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let watchdogArmed = false;
@@ -150,6 +152,7 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
       if (replaying || scanned !== file.size) throw new Error('Unexpected IFC duplicate replay');
       restarting = true;
       replaying = true;
+      if (reply.projectUnits) replayText = 'unboundedStreaming.progress.projectUnits';
       // Appends and the reset are serialized in the storage worker. It holds
       // the same handles throughout, and none of these runs are committed.
       void opfs.appendScan({ restart: true }).then(() => {
@@ -172,7 +175,7 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
           !Number.isSafeInteger(result.totalProducts) || result.totalProducts < 0 || result.totalProducts > entities ||
           (result.totalProducts > 0 && !result.tiles.length) ||
           result.stripeHashes.length !== expectedStripeCount(file.size) ||
-          Boolean(result.shadowedRecords || lengthUnitPending) !== replaying ||
+          (Boolean(result.shadowedRecords || lengthUnitPending) && !replaying) ||
           Boolean(result.replayUnits) !== replaying || (replaying && result.unresolvedDuplicates)) {
         throw new Error('Incomplete IFC scan');
       }
@@ -195,7 +198,7 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
     const pct = Math.min(95, 5 + Math.floor(90 * bytesScanned / file.size));
     if (pct !== lastPercent) {
       lastPercent = pct;
-      const replay = replaying ? refusal('unboundedStreaming.progress.replay') : undefined;
+      const replay = replaying ? refusal(replayText) : undefined;
       onProgress?.(
         replay ? { phase: replay.reason, message: replay.message } : loadPhase('unboundedIndexing', { count: totalEntities }),
         pct,
@@ -225,14 +228,16 @@ function preambleBase64(bytes: Uint8Array): string {
 }
 
 function coldPayload({ file, fingerprint, scout }: ScanOptions, result: ScanCompletePayload): FinalizeColdPayload {
-  const { schema, rtcZup, needsShift } = scout;
-  const { lengthScale, planeAngleToRadians, unitReports } = result.replayUnits ?? scout;
+  const { schema } = scout;
+  const { lengthScale, planeAngleToRadians, unitReports, projectUnits } = result.replayUnits ?? { ...scout, projectUnits: undefined };
+  const { rtcZup, needsShift } = { ...scout, ...result.replayUnits };
   const { totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
     stripeHashes, boundsMinYup, boundsMaxYup, shadowedRecords, unresolvedDuplicates } = result;
   return {
     manifestBase: {
       fingerprint, fileName: file.name, fileSize: file.size, lastModified: file.lastModified,
       schema, lengthScale, planeAngleToRadians, unitReports, rtcZup, needsShift, stripeHashes,
+      ...(projectUnits && { projectUnits: saveUnitClasses(projectUnits) }),
       totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
       ...(shadowedRecords && { shadowedRecordBytes: shadowedRecords.size }),
       ...(unresolvedDuplicates && { unresolvedDuplicates: true }),
@@ -265,7 +270,7 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
     signal.throwIfAborted();
     options.onProgress?.(loadPhase('unboundedMergeIndex'), 96);
     signal.throwIfAborted();
-    const blob = result.replayUnits ? null : options.takeWindow0Blob?.();
+    const blob = result.replayUnits || options.scout.projectUnits ? null : options.takeWindow0Blob?.();
     if (blob) await opfs.writeCachedTile(0, blob);
     signal.throwIfAborted();
     const payload = coldPayload(options, result);

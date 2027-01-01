@@ -1256,10 +1256,13 @@ features work in one unit only and refuse instead of guessing: appearance editin
 leaves out elements of a later project with other units, and the flood check
 refuses a file whose projects have different length units.
 
-Read-only streaming of huge files still scouts a single scale from the start or
-end of the file, so the viewer compares all projects when opening a streamed file
-and warns in both the toast and the **Load report** if their length or angle
-units differ.
+Read-only streaming of huge files also draws every project in its own units, by the
+same rule. To tell which project an element belongs to, the viewer reads a file
+with projects in different units twice more when it is first opened. The saved
+index keeps the result. A toast and the **Load report** still warn in two cases:
+a length or angle unit of a project cannot be read, so that project is drawn in
+the units of the first one, or the file has more relationships or projects than
+the viewer can tell apart, so everything is drawn in one unit.
 
 #### Spatial matching strategy
 

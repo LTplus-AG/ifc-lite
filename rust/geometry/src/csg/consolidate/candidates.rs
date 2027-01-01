@@ -18,6 +18,7 @@ use super::{
 };
 use crate::math::tol::PHYSICAL_WELD_M;
 use crate::mesh::Mesh;
+use crate::mesh_check::{edge_multiplicity_defects, unpaired_edges};
 use nalgebra::Vector3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,23 +61,19 @@ fn raw_welded_closed(mesh: &Mesh, length_unit_scale: f64) -> bool {
 /// cut where the consolidated mesh closes: the openings of
 /// `841_house_stack_overflow.ifc` #2152, alternate triangulation.
 fn rescue_stays_closed(raw: &Mesh, cleaned: PhysicalCleanupScore) -> bool {
-    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
-    let paired_as_cut = || {
-        EdgeLedger::build(raw, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle)
-            .undirected_defects()
-            == 0
-    };
-    cleaned.welded == 0 || paired_as_cut()
+    cleaned.welded == 0 || unpaired_edges(raw) == 0
 }
 
 /// When conform, source-boundary, and retry all leave a faceted boolean operand
-/// torn, keep a raw mesh that is already 10 µm-welded closed and has fewer
-/// 1 mm-grid open edges than the torn consolidation if it also survives
+/// torn, keep a raw mesh with fewer 1 mm-grid open edges if it also survives
 /// physical cleanup with strictly fewer defects (e.g. tall slender mitred steel
 /// sections whose real flange/web faces exceed the 50:1 spike ratio in
-/// `prefer_raw_if_cleaner`). Purely axis-aligned hosts keep consolidation so
-/// intermediate cuts do not carry raw needles into later boolean steps (#8051).
-/// [`rescue_stays_closed`] must hold as well.
+/// `prefer_raw_if_cleaner`). A raw mesh that is 10 µm-welded closed must hold
+/// [`rescue_stays_closed`] as well. One that is torn itself must at least halve the
+/// open edges, or its needles are not worth it, and have no more edges with over
+/// two uses, which the next cut could not take as a solid (#14933). Purely
+/// axis-aligned hosts keep consolidation so intermediate cuts do not carry raw
+/// needles into later boolean steps (#8051).
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn adopt_welded_closed_raw(
     raw: &Mesh,
@@ -89,9 +86,14 @@ fn adopt_welded_closed_raw(
         || crate::resource::is_stopped()
         || (output.indices.len() == raw.indices.len() && output.indices == raw.indices)
         || !is_faceted_buckets(buckets)
-        || count_open_boundary_edges(raw) >= count_open_boundary_edges(output)
-        || !raw_welded_closed(raw, length_unit_scale)
     {
+        return None;
+    }
+    let (raw_open, output_open) = (count_open_boundary_edges(raw), count_open_boundary_edges(output));
+    if raw_open >= output_open { return None; }
+    let raw_closed = raw_welded_closed(raw, length_unit_scale);
+    let over_used = |mesh| edge_multiplicity_defects(mesh).over_used;
+    if !raw_closed && (2 * raw_open > output_open || over_used(raw) > over_used(output)) {
         return None;
     }
     let out_score = physical_cleanup_defects(output, length_unit_scale, true);
@@ -101,7 +103,7 @@ fn adopt_welded_closed_raw(
     let raw_score = physical_cleanup_defects(raw, length_unit_scale, false);
     (!crate::resource::is_stopped()
         && should_adopt_physical_retry(out_score, raw_score)
-        && rescue_stays_closed(raw, raw_score))
+        && (!raw_closed || rescue_stays_closed(raw, raw_score)))
     .then(|| raw.clone())
 }
 

@@ -160,14 +160,32 @@ fn a_boolean_cut_the_cleanup_would_open_is_not_preferred_14933() {
 #[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
 #[test]
 fn fine_arc_rescue_does_not_worsen_beam_edges() {
+    assert_no_more_torn(&[
+        ("S_Office_Integrated Design Archi", &[(510150, 110, 2), (796047, 85, 0)][..]),
+        ("ISSUE_021_Mini Project", &[(21700, 184, 0)][..]),
+    ]);
+}
+
+/// #14475: cut by solids with flush faces. The limits are the edges these had
+/// when single corners were moved. Whole faces alone make the first five worse.
+/// They close the last, a column of the kind the change is for (40 before).
+#[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
+#[test]
+fn whole_flush_faces_do_not_worsen_steel_and_plasterboard() {
+    assert_no_more_torn(&[("S_Office_Integrated Design Archi", &[
+        (796047, 76, 0), (796414, 25, 0), (797639, 31, 4), (472469, 0, 0), (931749, 7, 0), (483899, 0, 0),
+    ][..])]);
+}
+
+/// Panics if an element has more unmatched edge uses, or more edges with over
+/// two uses, than its two limits.
+#[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
+fn assert_no_more_torn(files: &[(&str, &[(u32, i64, usize)])]) {
     use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
     use ifc_lite_core::{build_entity_index, EntityDecoder};
 
     let mut worse = Vec::new();
-    for (file, beams) in [
-        ("S_Office_Integrated Design Archi", &[(510150, 110, 2), (796047, 85, 0)][..]),
-        ("ISSUE_021_Mini Project", &[(21700, 184, 0)][..]),
-    ] {
+    for &(file, beams) in files {
         let Some(data) = ifc_lite_testkit::fixture_bytes(&format!("ara3d/{file}.ifc")) else { continue };
         let mut decoder = EntityDecoder::with_index(&data, build_entity_index(&data));
         let router = crate::GeometryRouter::with_units(&data, &mut decoder);

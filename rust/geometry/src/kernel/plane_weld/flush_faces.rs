@@ -110,6 +110,30 @@ impl Crossings {
     }
 }
 
+/// Leave a face that is flush but not flat to the corner rules.
+///
+/// The file can hold a face a fraction of a snap step out of plane, so the grid
+/// puts some of its corners one step beside the others. Its flat triangles alone
+/// would move, and the face would fold along their rim. With a hole in the
+/// face, the cut then keeps a loose sheet around it.
+fn leave_uneven_faces(
+    cutter: &[Tri], axis: usize, planes: &[f64], band2: f64, sources: &mut [f64], moving: &mut FxHashMap<Key, usize>,
+) {
+    for t in cutter {
+        for corner in t {
+            let Some(&i) = moving.get(&key(corner)) else { continue };
+            let flush = t.iter().all(|p| {
+                let d = p[axis] - planes[i];
+                d * d <= band2
+            });
+            if flush && t.iter().any(|p| p[axis] != sources[i]) {
+                sources[i] = f64::NAN;
+            }
+        }
+    }
+    moving.retain(|_, i| !sources[*i].is_nan());
+}
+
 /// Move every axis-aligned cutter face that lies within the weld band of a
 /// parallel host plane onto that plane. Returns the number of vertices moved.
 ///
@@ -117,7 +141,8 @@ impl Crossings {
 /// stays put when it is exactly on a host plane, when one of its corners is a
 /// host vertex (#3353), when a corner would leave another face it shares exactly
 /// with the host, such as a chamfer, when an incident edge would lose a
-/// finite crossing (#7292), or when two coordinates target the same plane.
+/// finite crossing (#7292), when two coordinates target the same plane, or when
+/// the face is not flat as a whole, see [`leave_uneven_faces`].
 /// A finite-contact veto also protects the patch during corner promotion.
 /// As with the corner rules, a cutter thinner than the band can flatten
 /// when its other side is on the plane already.
@@ -200,6 +225,7 @@ fn align_with_work_limit(
                 }
             }
         }
+        leave_uneven_faces(original, axis, &planes, band2, &mut sources, &mut moving);
         if moving.is_empty() { continue; }
         // Veto the entire source plane before writing any copy of a corner.
         // As in #7292, a facet wholly inside the normal band is near-flush.

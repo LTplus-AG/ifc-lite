@@ -106,12 +106,33 @@ fn a_face_with_a_host_vertex_stays() {
     assert_eq!(xs(&cutter), [1.0, corner[0]]);
 }
 
-// #14475 / #7292. ADE is flush, but AB crosses the host at x = 13L/20.
+/// One corner of the cutter's right side is a grid step beside the others, so
+/// only one of its two triangles is flat. Moving that one alone would fold the
+/// side along its diagonal.
+#[test]
+fn a_flush_face_that_is_not_flat_stays_in_one_piece() {
+    let host = box_mesh([0.0, 0.0, 0.0], [4.0, 4.0, 4.0]);
+    let side = 4.0 - 3.0 * G;
+    let (mut uneven, mut moved) = (0, 0);
+    for corner in [[1.0, 1.0], [1.0, 2.0], [2.0, 1.0], [2.0, 2.0]] {
+        let mut cutter = box_mesh([1.0, 1.0, 1.0], [side, 2.0, 2.0]);
+        for p in cutter.iter_mut().flatten() {
+            if *p == [side, corner[0], corner[1]] { p[0] = side + G; }
+        }
+        let before = cutter.clone();
+        uneven += usize::from(before.iter().any(|t| t.iter().all(|p| p[0] == side)));
+        moved += align(&mut cutter, &host);
+        assert_eq!(cutter, before);
+    }
+    assert_eq!((uneven, moved), (2, 0), "two of the four corners leave one triangle flat");
+}
+
+// #14475 / #7292. ACED is flush, but AB crosses the host at x = 13L/20.
 // Snapping A onto y = 0 would move that crossing all the way to x = L.
 fn crossing_cutter() -> [Tri; 8] {
     let a = [3729.999755859375, -7.0 * G, 65.0];
     let b = [0.0, 13.0 * G, 65.0];
-    let c = [0.0; 3];
+    let c = [0.0, -7.0 * G, 0.0];
     let d = [3500.0, -7.0 * G, 50.0];
     let e = [3600.0, -7.0 * G, 50.0];
     let f = [1000.0, 10.0, 60.0];

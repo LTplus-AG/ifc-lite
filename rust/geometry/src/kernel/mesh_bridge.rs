@@ -24,6 +24,8 @@ pub use batch_subtract::BatchSubtract;
 mod capped_host;
 pub(crate) use capped_host::subtract_from_capped;
 
+mod flush_or_corners;
+
 mod fine_grid;
 pub(crate) use fine_grid::{folds_on_grid, subtract_on_fine_grid};
 
@@ -206,7 +208,8 @@ pub fn subtract(host: &Mesh, cutter: &Mesh) -> Mesh {
 /// on conformity. The third element says whether the arrangement conformed.
 ///
 /// `opening` picks the weld: an opening cutter takes the guarded subtract weld
-/// (#6940), an `IfcBooleanResult` operand the plain one, as before #6940.
+/// (#6940), an `IfcBooleanResult` operand the plain one, as before #6940, after
+/// whole flush faces where that is the less torn cut ([`flush_or_corners`]).
 pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) -> (Mesh, bool, bool) {
     #[cfg(feature = "csg_capture")]
     crate::csg_capture::record_single(host, cutter, opening);
@@ -222,7 +225,8 @@ pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) ->
     }
     let c = orient_outward(c);
     let (tris, changed, conforming) = difference_all_lenient_with_conformity(&h, &[&c]);
-    (tris_to_mesh_without_plane_tags(&tris), changed, conforming)
+    let cut = (tris_to_mesh_without_plane_tags(&tris), changed, conforming);
+    if opening { cut } else { flush_or_corners::less_torn(&h, cutter, &c, cut) }
 }
 
 /// `host − (∪ cutters)` as a `Mesh` — the batched void-group subtract.

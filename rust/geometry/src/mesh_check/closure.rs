@@ -167,6 +167,12 @@ pub fn edge_multiplicity_defects(mesh: &Mesh) -> EdgeMultiplicityDefects {
     EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle).multiplicity_defects()
 }
 
+/// Edges that are not used exactly twice, same key and rule as
+/// [`edge_multiplicity_defects`]. Zero for a closed mesh: how torn a cut is.
+pub(crate) fn unpaired_edges(mesh: &Mesh) -> usize {
+    EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle).undirected_defects()
+}
+
 /// Closed-surface check on exact f32 bit coords: every directed edge paired and
 /// no degenerate edge. The #2176 lesson: only per-component-watertight solid
 /// cutters may join a batched group; an open component poisons the whole

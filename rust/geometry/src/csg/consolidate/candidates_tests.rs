@@ -449,6 +449,14 @@ fn issue_14833_welded_closed_raw_rescues_failed_retry_on_slender_step() {
         "faceted host must retain the 10 um-welded-closed raw mesh over a torn fallback"
     );
 
+    // A raw mesh that is torn itself, here without one wedge triangle, is still
+    // kept over a result that is torn further (the beams of S_Office, #14475).
+    let mut torn = raw.clone();
+    torn.indices.truncate(torn.indices.len() - 3);
+    assert!(!raw_welded_closed(&torn, 0.001), "premise: the hole is no seam");
+    let out_torn = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(torn.clone());
+    assert_eq!(unpaired_edges(&out_torn), unpaired_edges(&torn), "no edge may open in addition");
+
     // Axis-aligned host must NOT trigger the welded-closed raw rescue (#8051).
     let axis_raw = build_slender_step(false);
     let axis_out = ClippingProcessor::with_unit_scale(0.001).consolidate_operand(axis_raw);

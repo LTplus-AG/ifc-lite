@@ -109,7 +109,7 @@ async function engine() {
   const { IfcAPI, initSync } = await import('@ifc-lite/wasm');
   initSync({ module: readFileSync(WASM) });
   const api = new IfcAPI();
-  const columnsOnly = { scanEntityIndexShard: api.scanEntityIndexShard.bind(api) };
+  const columnsOnly: WasmScanApi & Pick<typeof api, 'scanEntityIndexShard'> = { scanEntityIndexShard: api.scanEntityIndexShard.bind(api) };
   const records = vi.fn(api.scanEntitiesFastBytes.bind(api));
   return { columnsOnly, both: { ...columnsOnly, scanEntitiesFastBytes: records }, recordsOnly: { scanEntitiesFastBytes: api.scanEntitiesFastBytes.bind(api) }, records };
 }

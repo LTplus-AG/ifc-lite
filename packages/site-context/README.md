@@ -625,7 +625,9 @@ horizontal CRS alone does not establish the IFC's vertical reference. See
 
 ### Montréal official buildings and terrain
 
-For code that uses this package. The IFClite viewer does not offer or request these sources.
+For code that uses this package. The Site context panel in the IFClite viewer does not offer or
+request these sources. Only a context source file that names one makes the viewer ask
+`donnees.montreal.ca`.
 
 The worldwide catalogue lists both Montréal datasets under provider ID `montreal`.
 Dataset and adapter IDs are `montreal-lod2` for 2020 CityGML 2.0 LoD2 buildings

@@ -706,13 +706,15 @@ required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
 `fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
-`fetchMontrealLod2`, `fetchMontrealMnt`,
 `fetchViennaBlocks`, `loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
-has the frames and limits of these readers. The viewer does not offer or request the two
-Montréal sources; a Montréal site gets the worldwide ones. The package readers take Ville de
-Montréal's 2020 CityGML 2.0 LoD2 buildings (Outremont, Ville-Marie and
+has the frames and limits of these readers.
+
+`fetchMontrealLod2` and `fetchMontrealMnt` are not among them: the Site context panel does not
+offer or request the two Montréal sources, and a Montréal site gets the worldwide ones. Only a
+context source file that names one makes the viewer ask `donnees.montreal.ca`. The two readers
+take Ville de Montréal's 2020 CityGML 2.0 LoD2 buildings (Outremont, Ville-Marie and
 Côte-des-Neiges–Notre-Dame-de-Grâce) and 2015
 bare-earth MNT TIN archives from Données Québec (`donnees.montreal.ca`, CC BY 4.0) in
 NAD83(CSRS) MTM zone 8 (`EPSG:2950`) with CGVD28 heights (`EPSG:5713`); other datums such as

@@ -192,12 +192,13 @@ The customisation system itself does not make network calls. The default local-f
    - Netherlands: 3DBAG (`archive.3dbag.nl`) and terrain via PDOK (`service.pdok.nl`)
    - France: IGN Géoplateforme (`data.geopf.fr`)
    - Berlin: the state's geodata service (`gdi.berlin.de`)
+   - Montréal: the city's open data (`donnees.montreal.ca`), only when you open a context source file that uses it. The panel does not offer this source
    - Helsinki: City of Helsinki (`kartta.hel.fi`)
    - England: Environment Agency terrain, and its surface model to measure buildings that have no recorded height, on Source Cooperative (`data.source.coop`). Both are requested for the same area
    - Austria: terrain of the Bundesamt für Eich- und Vermessungswesen, and its height grid, one file for the whole country (`data.bev.gv.at`)
    - Vienna: building blocks of the City of Vienna (`data.wien.gv.at`)
 
-   The requests for terrain, buildings and site plan go out only when you choose **Load site context**, **Load Estimated 3D** or **Load Flat 2D**, or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box depends only on the radius and on the grid cell the site lies in. The cell is at least 100 m wide and the same for every source and radius, so the requests do not carry the building's exact position, not even together. No model file, property value or GlobalId is sent. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
+   The requests for terrain, buildings and site plan go out only when you choose **Load site context**, **Load Estimated 3D** or **Load Flat 2D**, or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box depends only on the radius and on the grid cell the site lies in. The cell is at least 100 m wide and the same for every source and radius, so the requests do not carry the building's exact position, not even together. No model file, property value or GlobalId is sent. A context source file contacts the services above that its source needs. It sends the area written in the file, or the number of a single Dutch building, without the grid. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
 
    **Aerial images.** Worldwide terrain shows official aerial images in the **Natural** style. They are requested when you pick that style, when you click **Show official aerial images** on the terrain's card, and when terrain loads while the style is selected. The image comes from the service whose area holds the terrain, and nowhere else is anything requested:
 

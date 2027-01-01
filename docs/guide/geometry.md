@@ -400,10 +400,11 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
 }
 ```
 
-Two details in this example keep the picture complete and correct:
+Three details decide what you see:
 
 - **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
 - **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `isPlaced` leaves these shapes out of every batch. A file without any placed geometry (a type library) then draws nothing. For such a file, collect all meshes first and call `selectModelMeshes()` from the same module once on the whole list: it then keeps the types that no element uses.
+- **Rooms and openings:** `IfcSpace` and `IfcOpeningElement` arrive as meshes too. Drawn like other parts, they cover walls, doors and windows. To show only the building itself, also leave out meshes with these values of `mesh.ifcType`.
 
 The examples below use the same `geometry` and the same filter.
 

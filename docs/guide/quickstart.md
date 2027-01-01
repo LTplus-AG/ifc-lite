@@ -129,8 +129,10 @@ async function main() {
 
   // Load geometry into renderer (creates GPU buffers and batches).
   // selectModelMeshes leaves out type geometry: shapes of IFC type objects that
-  // have no place in the building.
-  renderer.loadGeometry(selectModelMeshes(meshes));
+  // have no place in the building. Rooms and openings would cover doors and windows.
+  const model = selectModelMeshes(meshes)
+    .filter((m) => m.ifcType !== 'IfcSpace' && m.ifcType !== 'IfcOpeningElement');
+  renderer.loadGeometry(model);
 
   // Fit camera to model bounds
   renderer.fitToView();
@@ -453,7 +455,9 @@ const meshes = [];
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
   if (event.type === 'batch') meshes.push(...event.meshes);
 }
-renderer.loadGeometry(selectModelMeshes(meshes)); // without type geometry
+const model = selectModelMeshes(meshes) // without type geometry
+  .filter((m) => m.ifcType !== 'IfcSpace' && m.ifcType !== 'IfcOpeningElement'); // without rooms and openings
+renderer.loadGeometry(model);
 
 // Fit camera to model
 renderer.fitToView();

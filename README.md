@@ -113,7 +113,9 @@ for await (const event of geometry.processAdaptive(new Uint8Array(arrayBuffer)))
   if (event.type === 'batch') meshes.push(...event.meshes);
 }
 
-renderer.loadGeometry(selectModelMeshes(meshes)); // without type geometry
+const model = selectModelMeshes(meshes) // without type geometry
+  .filter((m) => m.ifcType !== 'IfcSpace' && m.ifcType !== 'IfcOpeningElement'); // without rooms and openings
+renderer.loadGeometry(model);
 renderer.fitToView();
 renderer.render(); // draws one frame; call it again (e.g. per requestAnimationFrame) after camera changes
 
@@ -122,14 +124,15 @@ const hit = await renderer.pick(120, 240);
 if (hit) console.log(`Picked expressId ${hit.expressId}`);
 ```
 
-Two details in this example keep the picture complete and correct:
+Three details in this example decide what you see:
 
 - **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
 - **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `selectModelMeshes()` leaves these shapes out. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
+- **Rooms and openings:** `IfcSpace` and `IfcOpeningElement` arrive as meshes too. Drawn like other parts, they cover walls, doors and windows, so the example leaves them out.
 
 On Vite 7, this needs the [worker and WASM config from the Quick Start](https://ifclite.dev/docs/guide/quickstart/#2-or-add-to-existing-project).
 
-For Three.js or Babylon.js, parse and extract geometry the same way, feed `selectModelMeshes(meshes)` to your engine, and move every mesh by `mesh.origin ?? [0, 0, 0]`: positions are relative to it. See [Three.js integration](https://ifclite.dev/docs/tutorials/threejs-integration/) and [Babylon.js integration](https://ifclite.dev/docs/tutorials/babylonjs-integration/).
+For Three.js or Babylon.js, parse and extract geometry the same way, feed `model` to your engine, and move every mesh by `mesh.origin ?? [0, 0, 0]`: positions are relative to it. See [Three.js integration](https://ifclite.dev/docs/tutorials/threejs-integration/) and [Babylon.js integration](https://ifclite.dev/docs/tutorials/babylonjs-integration/).
 
 ## Query entities
 

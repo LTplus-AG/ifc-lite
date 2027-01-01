@@ -132,7 +132,9 @@ flowchart TD
       if (event.type === 'batch') meshes.push(...event.meshes);
     }
 
-    renderer.loadGeometry(selectModelMeshes(meshes)); // without type geometry
+    const model = selectModelMeshes(meshes) // without type geometry
+      .filter((m) => m.ifcType !== 'IfcSpace' && m.ifcType !== 'IfcOpeningElement'); // without rooms and openings
+    renderer.loadGeometry(model);
     renderer.fitToView();
     renderer.render();
     ```

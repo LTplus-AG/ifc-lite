@@ -6,7 +6,6 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import { act } from 'react';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -23,7 +22,7 @@ import { exportWarnings, warningOfModel } from '@/lib/export/export-warnings';
 import { shownWarning, type ExportWarning } from '@/lib/export/shown-warning';
 import { useViewerStore } from '@/store';
 import { markGap } from '@/store/slices/mutation-history-gap';
-import { parseStep } from '@/test/agent-tools-fixture';
+import { fileBytes, parseStep } from '@/test/agent-tools-fixture';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { advance, cleanup, click, press, render, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -403,6 +402,7 @@ describe('factors of a map conversion that are changed while the file is written
       }
       assert.equal(question() !== null, from !== 1, questionLines().join());
       if (question()) { assert.match(questionLines()[0], /[Ff]actor/); choose('Cancel'); await closed(); }
+      else assert.deepEqual([downloadedNames().length, error.mock.callCount()], [1, 0]);
     });
   }
 });
@@ -488,7 +488,7 @@ describe('an ordinary save', () => {
     post2x3: 'rust/processing/tests/fixtures/touching_opening_post_1401204.ifc',
     wall: 'apps/viewer/public/samples/hello-wall.ifc', building: 'apps/viewer/public/samples/building-architecture.ifc', bridge: 'apps/viewer/public/samples/infra-bridge.ifc',
   };
-  const load = async (name: keyof typeof MODELS) => parseStep(new Uint8Array(await readFile(new URL(MODELS[name], ROOT))));
+  const load = async (name: keyof typeof MODELS) => parseStep(await fileBytes(new URL(MODELS[name], ROOT)));
   const edit = (id: string) => {
     const { byType } = useViewerStore.getState().models.get(id)!.ifcDataStore!.entityIndex;
     const [element] = ['IFCWALLSTANDARDCASE', 'IFCWALL', 'IFCSLAB', 'IFCCOLUMN', 'IFCBEAM', 'IFCMEMBER', 'IFCBUILDINGELEMENTPROXY'].flatMap((type) => byType.get(type) ?? []);

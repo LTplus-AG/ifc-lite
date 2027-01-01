@@ -209,15 +209,16 @@ console.log(view.getMutations()); // change history for undo / export
 ## Export
 
 ```typescript
-import { exportToStep, ParquetExporter, Ifc5Exporter } from '@ifc-lite/export';
+import { StepExporter, ParquetExporter, Ifc5Exporter } from '@ifc-lite/export';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
-// Assumes `store`, `meshes` and `arrayBuffer` from the steps above.
+// Assumes `store`, `meshes`, `arrayBuffer` and `view` (the edits) from the steps above.
 const bytes = new Uint8Array(arrayBuffer);
 
-// IFC STEP, applies any pending mutations
-const stepText = exportToStep(store, { schema: 'IFC4', applyMutations: true });
+// IFC STEP with the edits. Without `view`, the file has no edits in it.
+const step = new StepExporter(store, view).export({ schema: store.schemaVersion });
+const ifcBytes = step.content; // Uint8Array
 
 // glTF / GLB, CSV and JSON-LD are assembled in Rust (ifc-lite-export)
 // via the GeometryProcessor

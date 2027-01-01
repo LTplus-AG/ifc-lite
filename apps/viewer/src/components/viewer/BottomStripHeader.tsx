@@ -102,16 +102,19 @@ export function BottomStripHeader({
                 {Icon && <Icon className="panel-compact-icon h-3 w-3 shrink-0" />}
                 <span className="panel-compact-text whitespace-nowrap">{label}</span>
               </TabsTrigger>
-              <PlainButton
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCloseTab(id);
-                }}
-                aria-label={t('bottomStrip.closeTabAriaLabel', { name: label })}
-                className="shrink-0 rounded p-0.5 opacity-60 hover:bg-accent hover:opacity-100"
-              >
-                <X className="h-3 w-3" />
-              </PlainButton>
+              {/* The panel on show is closed by the strip's own Close, at the end of this row. */}
+              {id !== activePanel && (
+                <PlainButton
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseTab(id);
+                  }}
+                  aria-label={t('bottomStrip.closeTabAriaLabel', { name: label })}
+                  className="shrink-0 rounded p-0.5 opacity-60 hover:bg-accent hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </PlainButton>
+              )}
             </div>
           );
         })}

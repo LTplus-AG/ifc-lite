@@ -81,6 +81,20 @@ fn a_corner_may_slide_along_its_edge_but_no_face_may_change_places() {
     assert_eq!(compare(&[floor(0.0), floor(2.0)], &[floor(2.0), floor(0.0)]), Err(ELSEWHERE));
 }
 
+/// A triangle 3 um high may move past itself by 7 um with the edge of its face, by more than a
+/// grid step and a half it lies somewhere else, and it may not turn over where it is.
+#[test]
+fn a_low_triangle_may_move_with_its_face_but_not_turn() {
+    let low = |x: f64, height: f64| {
+        let positions = [[0.0, x], [0.004, x], [0.004, x + height]].iter().flat_map(|&[a, b]| [a as f32, b as f32, 0.0]).collect();
+        Mesh { positions, indices: vec![0, 1, 2], ..Mesh::default() }
+    };
+    let moved = |x: f64, height: f64| compare(&[low(0.0, 3.0e-6)], &[low(x, height)]);
+    assert_eq!([moved(7.0e-6, 3.0e-6), moved(-7.0e-6, 3.0e-6)], [Ok(()); 2]);
+    assert_eq!([moved(4.0e-5, 3.0e-6), moved(-4.0e-5, 3.0e-6)], [Err(ELSEWHERE); 2]);
+    assert_eq!([moved(0.0, -3.0e-6), moved(7.0e-6, -3.0e-6)], [Err(ELSEWHERE); 2], "turned over");
+}
+
 /// A finished wall closes over all its parts, and its triangles are higher than what storing
 /// it once more can take from them: 0.31 mm at 1.5 km, on each side of that limit.
 #[test]

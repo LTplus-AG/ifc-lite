@@ -86,9 +86,12 @@ fn place(p: &Point3<f64>) -> [u64; 3] {
     [p.x, p.y, p.z].map(|c| (c + 0.0).to_bits())
 }
 
-/// Whether `now` lies on `before`: in its plane up to `most`, facing the same way, and with
-/// its middle inside. Where a layer parts a face, a corner can slide along the edge it is on,
-/// by more than `most` on a long wall, but the two triangles still cover each other.
+/// Whether `now` lies on `before`: facing the same way, in its plane up to `most`, and with its
+/// middle inside, up to `most` as well. Where a layer parts a face, a corner can slide along the
+/// edge it is on, by more than `most` on a long wall, but the two triangles still cover each
+/// other. In the end face of a strip 0.3 mm high a boundary leaves triangles of 3 um, which move
+/// past themselves with the edge of the face. That is no fold: every edge is used as before, and
+/// in one plane triangles that all face the same way and close can't lie over each other.
 fn replaces(now: &Triangle, before: &Triangle, most: f64) -> bool {
     let normal = |[a, b, c]: &Triangle| (b - a).cross(&(c - a));
     let (up, up_now) = (normal(before), normal(now));
@@ -98,7 +101,8 @@ fn replaces(now: &Triangle, before: &Triangle, most: f64) -> bool {
         return up_now.norm() == 0.0 && now.iter().zip(before).all(|(a, b)| (a - b).norm() <= most);
     }
     let middle = Point3::from((now[0].coords + now[1].coords + now[2].coords) / 3.0);
-    let inside = |k: usize| (before[(k + 1) % 3] - before[k]).cross(&(middle - before[k])).dot(&up) > 0.0;
+    let inside = |k: usize| (before[(k + 1) % 3] - before[k]).cross(&(middle - before[k])).dot(&up)
+        > -most * length * (before[(k + 1) % 3] - before[k]).norm();
     up_now.dot(&up) > 0.0
         && now.iter().all(|corner| (corner - before[0]).dot(&up).abs() <= most * length)
         && (0..3).all(inside)

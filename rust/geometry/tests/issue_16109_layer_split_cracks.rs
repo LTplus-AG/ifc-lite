@@ -100,6 +100,8 @@ fn area_at(mesh: &Mesh, off: impl Fn([f64; 3]) -> f64) -> f64 {
 /// A cut wall, whole and in layers.
 struct Drawn {
     what: String,
+    /// The cut on the grid, which the layers are made of here: a corner on a boundary keeps the
+    /// wall there.
     host: Mesh,
     layers: Vec<Mesh>,
 }
@@ -108,12 +110,20 @@ fn draw(frame: &Frame, place: &str, recess: [f64; 4], layers: &[f64], boundary: 
     let thickness: f64 = layers.iter().sum();
     let first = -thickness / 2.;
     let what = format!("{} wall {layers:?}, recess at its {place} ends at boundary {boundary}", frame.name);
-    let content = model(frame, thickness, first + layers[..boundary].iter().sum::<f64>(), recess);
-    let mut decoder = EntityDecoder::new(&content);
-    let wall = decoder.decode_by_id(100).unwrap();
+    let floor = first + layers[..boundary].iter().sum::<f64>();
     let router = GeometryRouter::new();
     let voids = FxHashMap::from_iter([(100, vec![150])]);
+    // Without layers the wall has the planes of the file. With all of them on the grid in the
+    // file it is the cut on the grid, to the bit.
+    let snap = |c: f64| (c * 65_536.).round() / 65_536.;
+    let content = model(frame, 2. * snap(thickness / 2.), snap(floor), recess.map(snap));
+    let mut decoder = EntityDecoder::new(&content);
+    let wall = decoder.decode_by_id(100).unwrap();
     let host = router.process_element_with_voids(&wall, &mut decoder, &voids).unwrap();
+
+    let content = model(frame, thickness, floor, recess);
+    let mut decoder = EntityDecoder::new(&content);
+    let wall = decoder.decode_by_id(100).unwrap();
     let buildup = LayerBuildup::Sliceable {
         layers: (1000..).zip(layers).map(|(material_id, &thickness)| LayerInfo { material_id, thickness }).collect(),
         axis: LayerAxis::Axis2,

@@ -3,10 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! On a turned `IfcSite` away from the origin the native pipeline turns each finished mesh into
-//! the frame of the site and stores it in `f32` again. A wall cut on the planes of the file was compared with
-//! the one on the grid before that, and the layers can leave corners 10 um apart which the last
-//! rounding then makes one. Such a wall stays on the grid, as every wall does in a model with an
-//! offset: which site the meshes are turned by is not known where the wall is cut.
+//! the frame of the site and stores it in `f32` again. A wall cut on the planes of the file was
+//! compared with the one on the grid before that, and the layers can leave corners 10 um apart
+//! which the last rounding then makes one. Such a wall stays on the grid, as every wall does in a
+//! model with an offset: which site the meshes are turned by is not known where the wall is cut.
 
 use ifc_lite_processing::{process, MeshData, ProcessingRequest};
 use std::collections::BTreeSet;
@@ -120,10 +120,47 @@ fn a_site_at_the_origin_lets_the_wall_leave_the_grid() {
     }
 }
 
-/// A straight wall of 100 m in the model, which is turned with the site at the end. Once it is 1.1 km
-/// above the turned site, where the cut is not made in the frame of the site. And once it is on a
-/// second, straight site in the same place. With the planes of the file it was 1,487 cm³ off,
-/// and is 131 on the grid.
+/// The wall without layers, `length` m long and with a recess over all of it that ends at `end`:
+/// its volume, and how far it gets along `run` and across it.
+fn recessed(content: &str, length: f64, end: f64, run: [f64; 2]) -> [f64; 3] {
+    let mut content = content.to_string();
+    for (from, to) in [
+        ("$,$,4.,0.250000000);", format!("$,$,{length:?},0.25);")),
+        ("(-0.00057220458984375,-0.5,1.5)", "(0.,-0.25,1.5)".into()),
+        ("3.9988555908203125,3.);", format!("{length:?},3.);")),
+        ("IFCEXTRUDEDAREASOLID(#34,#33,#3,1.);", format!("IFCEXTRUDEDAREASOLID(#34,#33,#3,{:.9});", 0.25 + end)),
+    ] {
+        assert_eq!(content.matches(from).count(), 1, "{from}");
+        content = content.replace(from, &to);
+    }
+    let mut meshes = process(content.as_bytes(), &ProcessingRequest::full_pass(), &mut ()).meshes;
+    meshes.retain(|mesh| mesh.express_id == 100 && !mesh.indices.is_empty());
+    assert_eq!(meshes.len(), 1);
+    let corners = corners(&meshes[0]);
+    let from = corners[0];
+    let volume: f64 = meshes[0].indices.chunks_exact(3).map(|t| {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| [0, 1, 2].map(|k| corners[i as usize][k] - from[k]));
+        (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
+    }).sum();
+    let furthest = |[x, y]: [f64; 2]| corners.iter().map(|p| (p[0] * x + p[1] * y).abs()).fold(0.0, f64::max);
+    [volume.abs(), furthest(run), furthest([-run[1], run[0]])]
+}
+
+/// A turned site at the origin gives no offset, so nothing is turned in the end: the wall stays
+/// along the axis of the site and has the volume of the file. On the grid it is 72 cm³ off.
+#[test]
+fn a_turned_site_at_the_origin_lets_the_wall_leave_the_grid() {
+    let content = model(TURNED, 0.0, GRID).replace("(10000.,20000.,0.)", "(0.,0.,0.)");
+    let [volume, along, across] = recessed(&content, 4.0, 6.0e-6, TURNED);
+    assert!((along - 2.0).abs() < 1.0e-5 && (across - 0.125).abs() < 1.0e-5, "turned: {along} by {across}");
+    let off = (volume - 12.0 * (0.125 - 6.0e-6)).abs();
+    assert!(off < 1.0e-5, "{off} m³ off the file");
+}
+
+/// A straight wall of 100 m in the model, which is turned back with the first site at the end.
+/// Once it is 1.1 km above that site, where the cut is not made in the frame of the site. And
+/// once it is on a second, straight site in the same place. With the planes of the file it was
+/// 1,487 cm³ off, and is 131 on the grid. Turned by the second site it would still be straight.
 #[test]
 fn a_wall_that_is_turned_in_the_end_stays_on_the_grid() {
     let above = [
@@ -136,25 +173,14 @@ fn a_wall_that_is_turned_in_the_end_stays_on_the_grid() {
     ];
     for (name, place) in [("above", above), ("second site", beside)] {
         let mut content = model(TURNED, 0.0, GRID);
-        for (from, to) in place.into_iter().chain([
-            ("$,$,4.,0.250000000);", "$,$,100.,0.25);"),
-            ("(-0.00057220458984375,-0.5,1.5)", "(0.,-0.25,1.5)"),
-            ("3.9988555908203125,3.);", "100.,3.);"),
-            ("IFCEXTRUDEDAREASOLID(#34,#33,#3,1.);", "IFCEXTRUDEDAREASOLID(#34,#33,#3,0.250003);"),
-        ]) {
+        for (from, to) in place {
             assert_eq!(content.matches(from).count(), 1, "{from}");
             content = content.replace(from, to);
         }
-        let mut meshes = process(content.as_bytes(), &ProcessingRequest::full_pass(), &mut ()).meshes;
-        meshes.retain(|mesh| mesh.express_id == 100 && !mesh.indices.is_empty());
-        assert_eq!(meshes.len(), 1, "{name}");
-        let corners = corners(&meshes[0]);
-        let from = corners[0];
-        let volume: f64 = meshes[0].indices.chunks_exact(3).map(|t| {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|i| [0, 1, 2].map(|k| corners[i as usize][k] - from[k]));
-            (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
-        }).sum();
-        let off = (volume.abs() - 37.4991).abs();
+        // The straight wall, turned back by `TURNED`.
+        let [volume, along, across] = recessed(&content, 100.0, 3.0e-6, [TURNED[0], -TURNED[1]]);
+        assert!((along - 50.0).abs() < 1.0e-4 && (across - 0.125).abs() < 1.0e-4, "{name}: not turned back: {along} by {across}");
+        let off = (volume - 300.0 * (0.125 - 3.0e-6)).abs();
         assert!(off < 5.0e-4, "{name}: {off} m³ off the file");
     }
 }

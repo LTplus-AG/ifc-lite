@@ -142,12 +142,15 @@ pub(super) fn on_site(content: &str, [x, y, z]: [f64; 3], [c, s]: [f64; 2]) -> S
 
 const AHEAD: [f64; 2] = [1.0, 0.0];
 
-/// The opening leaves a strip 55 um high under the top. 512 m up, where `f32` steps are
-/// 61 um, the two edges of the strip became one when they were off the grid: eight
-/// triangles without an area.
+/// An opening of two halves leaves a strip 55 um high under the top. 512 m up, where `f32` steps
+/// are 61 um, the two edges of the strip would become one off the grid, and its triangles would
+/// have no area. Near the origin the strip is as high as in the file.
 #[test]
 fn a_low_strip_keeps_its_height_on_a_site_far_up() {
-    let (content, voids) = model([4.0, 0.25], &[(-0.2, 0.2, rect(-2.0, 2.0, -1.499_944_964_843_75, 0.5))]);
+    let hole = rect(-1.0, 1.0, -1.499_944_964_843_75, 0.5);
+    let (content, voids) = model([4.0, 0.25], &[(-0.2, 0.0, hole), (0.0, 0.2, hole)]);
+    let near = along(&cut(&(content.clone(), voids.clone())), 2);
+    assert!(near.iter().any(|&z| is_at(z, 2.999_944_964_843_75)), "near the origin: {near:?}");
     let mesh = cut(&(on_site(&content, [0.0, 0.0, 509.250_027], AHEAD), voids));
     let corner = |&i: &u32| [0, 1, 2].map(|k| f64::from(mesh.positions[i as usize * 3 + k]));
     for t in mesh.indices.chunks_exact(3) {

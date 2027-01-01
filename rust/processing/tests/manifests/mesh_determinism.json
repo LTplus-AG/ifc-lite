@@ -1,5 +1,5 @@
 {
-  "hash": "0xcffaade94be11612",
+  "hash": "0xbe5957b8cdfcdec5",
   "mesh_count": 7,
   "vertex_count": 513,
   "triangle_count": 550,
@@ -15,7 +15,7 @@
       "geometry_class": 0,
       "vertex_count": 48,
       "triangle_count": 32,
-      "positions_hash": "0xf7644f11ac208315",
+      "positions_hash": "0x81a890a073e93365",
       "normals_hash": "0xa88e5063a279b7a5",
       "indices_origin_hash": "0x9b0470dcf50dd0f6"
     },
@@ -51,7 +51,7 @@
       "geometry_class": 0,
       "vertex_count": 48,
       "triangle_count": 32,
-      "positions_hash": "0x3c3dcacbe0e4a9e5",
+      "positions_hash": "0x751c79e45ce24875",
       "normals_hash": "0xa88e5063a279b7a5",
       "indices_origin_hash": "0x2bd37de922a65ae4"
     },

@@ -31,6 +31,7 @@ import {
   RelationshipGraphBuilder,
   RelationshipType,
   QuantityTableBuilder,
+  QuantityType,
 } from '@ifc-lite/data';
 import type { QuantityTable, RelationshipGraph } from '@ifc-lite/data';
 import type { FederatedCompositionResult } from './federated-composition.js';
@@ -338,6 +339,8 @@ function buildQuantities(
   strings: StringTable
 ): QuantityTable {
   const builder = new QuantityTableBuilder(strings);
+  let unsafeCounts = 0;
+  let example = '';
 
   for (const node of composed.values()) {
     const expressId = pathToId.get(node.path);
@@ -357,7 +360,13 @@ function buildQuantities(
 
       const v5a = parseV5aKey(key);
       const propName = (v5a ?? parseUserKey(key))?.name ?? key.split('::').pop() ?? '';
-      const effective = isTypedPropertyValue(value) ? value.value : value;
+      const effective = (isTypedPropertyValue(value) ? value.value : value) as number;
+      const quantityType = (v5a ? quantityTypeOf(value) : undefined) ?? guessQuantityType(propName, v5a?.setName ?? 'Qto_');
+      // Counts stay numeric. Beyond the safe integer range the original
+      // decimal digits may already have changed during JSON decoding.
+      if (quantityType === QuantityType.Count && Math.abs(effective) > Number.MAX_SAFE_INTEGER) {
+        if (unsafeCounts++ === 0) example = `“${propName}” on “${node.path}”`;
+      }
 
       builder.add({
         entityId: expressId,
@@ -365,12 +374,15 @@ function buildQuantities(
         qsetName: v5a ? v5a.setName : qsetName,
         qsetGlobalId: '', // IFCX's flat model has no qset GlobalId; parity with property-extractor.ts's psetGlobalId.
         quantityName: propName,
-        quantityType: (v5a ? quantityTypeOf(value) : undefined) ?? guessQuantityType(propName, v5a?.setName ?? 'Qto_'),
-        value: effective as number,
+        quantityType,
+        value: effective,
         ...(isTypedPropertyValue(value) && value.unit ? { unitSymbol: value.unit } : {}),
       });
     }
   }
 
+  if (unsafeCounts) {
+    console.warn(`[ifcx] ${unsafeCounts} count(s) may have lost digits, for example ${example}.`);
+  }
   return builder.build();
 }

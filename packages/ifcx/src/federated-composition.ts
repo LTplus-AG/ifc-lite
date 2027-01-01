@@ -17,7 +17,7 @@
 
 import { type IfcxLayer, LayerStack, layerPaths } from './layer-stack.js';
 import { PathIndex, composedPathIndex } from './path-resolver.js';
-import { resolveChildPaths } from './composition-paths.js';
+import { resolveChildPaths, warnMissingReferences } from './composition-paths.js';
 import { composeInheritance } from './federated-inheritance.js';
 import { applyTombstones } from './tombstones.js';
 import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLostAliases, type LostEdges } from './removed-children.js';
@@ -149,6 +149,7 @@ export function composeLayers(layers: IfcxLayer[], options: ComposeOptions): Fed
   applyTombstones(composed);
   // A child that only `null` took from its parents goes too, and is no root (#14459).
   dropRemovedChildren(composed, lostEdges);
+  warnMissingReferences(preComposed, composed);
 
   // Find roots
   const roots = findRoots(composed);

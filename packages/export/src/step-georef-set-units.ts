@@ -25,7 +25,10 @@ export function finalLine(pass: ExportPass, ctx: PropertySetContext, id: number)
 export function finalRecord(pass: ExportPass, ctx: PropertySetContext, id: IfcAttributeValue | undefined): WrittenRecord | null {
   if (typeof id !== 'number') return null;
   const line = finalLine(pass, ctx, id);
-  if (line === null) return null;
+  return line === null ? null : recordOf(line, id);
+}
+
+function recordOf(line: string, id: number): WrittenRecord | null {
   try {
     return decodeNativeSetLine(line, id);
   } catch {
@@ -191,36 +194,58 @@ export function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, pr
   const assignment = finalRecord(pass, ctx, units);
   if (assignment?.type.toUpperCase() !== 'IFCUNITASSIGNMENT') return null;
   const members = Array.isArray(assignment.attributes[0]) ? assignment.attributes[0] : [];
-  // As the readers take it: an empty list, and a member that does not say its kind, may be a length unit.
+  // As the readers take it: an empty list may have been meant to state one.
   let declared = members.length === 0;
   for (const id of members) {
     const unit = typeof id === 'number' ? lengthUnit(pass, ctx, id) : null;
     if (unit) return unit;
-    const member = finalRecord(pass, ctx, id);
-    declared ||= member?.type.toUpperCase() !== 'IFCMONETARYUNIT' && ['', 'LENGTHUNIT'].includes(token(member?.attributes[1]));
+    declared ||= mayBeLengthUnit(finalRecord(pass, ctx, id));
   }
   return declared ? null : undefined;
 }
 
 /** The slot of each record of a length unit that names the next one. */
-const UNIT_REFS: Readonly<Record<string, number>> = { IFCUNITASSIGNMENT: 0, IFCCONVERSIONBASEDUNIT: 3, IFCCONVERSIONBASEDUNITWITHOFFSET: 3, IFCMEASUREWITHUNIT: 1 };
+const UNIT_REFS: Readonly<Record<string, number>> = { IFCCONVERSIONBASEDUNIT: 3, IFCCONVERSIONBASEDUNITWITHOFFSET: 3, IFCMEASUREWITHUNIT: 1 };
 
-/** Whether this session gave `project` of the opened file another list of units, or changed the list or a unit in it. */
-export function areUnitsEdited(pass: ExportPass, ctx: PropertySetContext, project: number): boolean {
-  // @raw-entity-enumeration-ok the units the opened file names, compared with the ones that are written
-  const ref = ctx.dataStore.entityIndex.byId.get(project);
-  const units = finalRecord(pass, ctx, project)?.attributes[8];
-  if (!ref || units !== ctx.entityExtractor?.extractEntity(ref)?.attributes[8]) return true;
+/** Record `id` as the opened file states it. */
+export function sourceRecord(ctx: PropertySetContext, id: IfcAttributeValue | undefined): WrittenRecord | null {
+  const line = typeof id === 'number' ? entityLineText(ctx, id) : null;
+  return line === null ? null : recordOf(line, id as number);
+}
+
+/**
+ * Whether this session changed the length unit of `project` of the opened file, or a record it is made of. Its other
+ * units do not count, unless one of them was or became the length unit.
+ */
+export function isLengthUnitEdited(pass: ExportPass, ctx: PropertySetContext, project: number): boolean {
+  const read = (id: IfcAttributeValue | undefined) => finalRecord(pass, ctx, id);
+  const written = lengthUnitMembers(read, project);
+  const before = lengthUnitMembers((id) => sourceRecord(ctx, id), project);
+  if (written.length !== before.length || written.some((id, at) => id !== before[at])) return true;
   const seen = new Set<number>();
   const edited = (id: IfcAttributeValue | undefined): boolean => {
     if (typeof id !== 'number' || seen.has(id)) return false;
     seen.add(id);
-    if (!pass.willBeEmitted(id) || isEdited(pass, ctx, id)) return true;
-    const record = finalRecord(pass, ctx, id);
+    if (finalLine(pass, ctx, id) !== entityLineText(ctx, id)) return true;
+    const record = read(id);
     const slot = record ? UNIT_REFS[record.type.toUpperCase()] : undefined;
-    return slot !== undefined && [record?.attributes[slot]].flat().some(edited);
+    return slot !== undefined && edited(record?.attributes[slot]);
   };
-  return edited(units);
+  return written.some(edited);
+}
+
+/** The members of the unit list of `project` that are, or may be, its length unit; what it names instead of a list. */
+function lengthUnitMembers(read: (id: IfcAttributeValue | undefined) => WrittenRecord | null, project: number): IfcAttributeValue[] {
+  const units = read(project)?.attributes[8] ?? null;
+  const list = read(units);
+  if (list?.type.toUpperCase() !== 'IFCUNITASSIGNMENT') return [units];
+  const members = list.attributes[0];
+  return Array.isArray(members) ? members.filter((id) => mayBeLengthUnit(read(id))) : [];
+}
+
+/** A member that does not say its kind may be a length unit, as the readers take it. */
+function mayBeLengthUnit(member: WrittenRecord | null): boolean {
+  return member?.type.toUpperCase() !== 'IFCMONETARYUNIT' && ['', 'LENGTHUNIT'].includes(token(member?.attributes[1]));
 }
 
 /**

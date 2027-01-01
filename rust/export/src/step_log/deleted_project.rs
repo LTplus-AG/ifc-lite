@@ -11,10 +11,11 @@ use std::collections::BTreeMap;
 
 use ifc_lite_core::{slot, IfcType};
 
+use super::base::{definition_refs, refs};
 use super::extract::extract_entity;
 use super::georef_context::OPERATION_SETS;
 use super::georef_set_members::final_line;
-use super::georef_set_units::{context_project, declared_length_unit, file_unit_unreadable, object_projects, property_set_project, record};
+use super::georef_set_units::{context_project, declared_length_unit, file_unit_unreadable, may_be_length_unit, object_projects, property_set_project, record};
 use super::jsval::JsVal;
 use super::live_members::current_set_name;
 use super::overlay::Overlay;
@@ -44,38 +45,44 @@ fn has_empty_units(pass: &Pass<'_, '_>, project: u32) -> bool {
         .is_some_and(|(ty, attrs)| ty == "IFCUNITASSIGNMENT" && attrs.get(slot::IfcUnitAssignment::UNITS.index()).and_then(JsVal::as_arr).is_some_and(<[JsVal]>::is_empty))
 }
 
-/// Whether this session gave `project` of the file another list of units, or
-/// changed the list or a unit in it.
-fn units_edited(opened: &Pass<'_, '_>, pass: &Pass<'_, '_>, project: u32) -> bool {
-    let units = |pass: &Pass<'_, '_>| record(pass, project).and_then(|(_, attrs)| attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()).map(|id| id as u32);
-    let written = units(pass);
-    if written != units(opened) {
+/// The members of the unit list of `project` that are, or may be, its length
+/// unit; what it names instead of a list.
+fn length_unit_members(pass: &Pass<'_, '_>, project: u32) -> Vec<Option<u32>> {
+    let id = |value: &JsVal| value.as_num().map(|id| id as u32);
+    let units = record(pass, project).and_then(|(_, attrs)| attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index()).and_then(id));
+    let Some((_, list)) = units.and_then(|units| record(pass, units)).filter(|(ty, _)| ty == "IFCUNITASSIGNMENT") else { return vec![units] };
+    let members = list.get(slot::IfcUnitAssignment::UNITS.index()).and_then(JsVal::as_arr).unwrap_or_default();
+    members.iter().map(id).filter(|member| may_be_length_unit(pass, *member)).collect()
+}
+
+/// Whether this session changed the length unit of `project` of the file, or
+/// a record it is made of. Its other units do not count, unless one of them
+/// was or became the length unit.
+fn length_unit_edited(opened: &Pass<'_, '_>, pass: &Pass<'_, '_>, project: u32) -> bool {
+    let written = length_unit_members(pass, project);
+    if written != length_unit_members(opened, project) {
         return true;
     }
     let mut seen = rustc_hash::FxHashSet::default();
-    let mut next: Vec<u32> = written.into_iter().collect();
-    while let Some(id) = next.pop() {
-        if !seen.insert(id) {
-            continue;
+    written.into_iter().any(|member| {
+        let mut next = member;
+        while let Some(id) = next.filter(|id| seen.insert(*id)) {
+            let (Ok(now), Ok(before)) = (final_line(pass, id), final_line(opened, id)) else { return true };
+            if now != before {
+                return true;
+            }
+            // The slot of each record of a length unit that names the next one.
+            next = now.as_deref().and_then(extract_entity).and_then(|(_, ty, attrs)| {
+                let slot = match ty.as_str() {
+                    "IFCCONVERSIONBASEDUNIT" | "IFCCONVERSIONBASEDUNITWITHOFFSET" => slot::IfcConversionBasedUnit::CONVERSION_FACTOR.index(),
+                    "IFCMEASUREWITHUNIT" => slot::IfcMeasureWithUnit::UNIT_COMPONENT.index(),
+                    _ => return None,
+                };
+                attrs.get(slot)?.as_num().map(|id| id as u32)
+            });
         }
-        let (Ok(Some(now)), Ok(Some(before))) = (final_line(pass, id), final_line(opened, id)) else { return true };
-        if now != before {
-            return true;
-        }
-        // The slot of each record of a length unit that names the next one.
-        let Some((_, ty, attrs)) = extract_entity(&now) else { return true };
-        let named = match ty.as_str() {
-            "IFCUNITASSIGNMENT" => slot::IfcUnitAssignment::UNITS.index(),
-            "IFCCONVERSIONBASEDUNIT" | "IFCCONVERSIONBASEDUNITWITHOFFSET" => slot::IfcConversionBasedUnit::CONVERSION_FACTOR.index(),
-            "IFCMEASUREWITHUNIT" => slot::IfcMeasureWithUnit::UNIT_COMPONENT.index(),
-            _ => continue,
-        };
-        match attrs.get(named) {
-            Some(JsVal::Arr(members)) => next.extend(members.iter().filter_map(JsVal::as_num).map(|id| id as u32)),
-            other => next.extend(other.and_then(JsVal::as_num).map(|id| id as u32)),
-        }
-    }
-    false
+        false
+    })
 }
 
 /// The project whose length unit `project` is in, and its metres per unit:
@@ -88,7 +95,7 @@ fn read_in(opened: &Pass<'_, '_>, pass: &Pass<'_, '_>, project: Option<u32>) -> 
             Some(Some(unit)) => return (Some(id), Some(unit.metres)),
             // A unit this export cannot rewrite may still be one readers can
             // follow, as long as the session left it as it was.
-            Some(None) if pass.src.has(id) && !file_unit_unreadable(pass, id) && !units_edited(opened, pass, id) => {
+            Some(None) if pass.src.has(id) && !file_unit_unreadable(pass, id) && !length_unit_edited(opened, pass, id) => {
                 let decoder = &mut ifc_lite_core::EntityDecoder::new(pass.src.content);
                 return (Some(id), Some(ifc_lite_core::ProjectUnits::resolve(decoder, id).length_unit().scale));
             }
@@ -196,18 +203,33 @@ fn conversions_left(opened: &Pass<'_, '_>, pass: &Pass<'_, '_>, regenerated: &[(
     if pass.georef_lines.iter().any(|(_, line)| line.contains("=IFCMAPCONVERSION")) {
         return Vec::new();
     }
-    let operation = |name: &str| OPERATION_SETS.iter().any(|known| name.eq_ignore_ascii_case(known));
-    let (kept, replaced): (Vec<u32>, Vec<u32>) = pass
+    let operation = |name: &str| OPERATION_SETS.into_iter().find(|known| name.eq_ignore_ascii_case(known));
+    let (kept, replaced): (Vec<_>, Vec<_>) = pass
         .of_type("IFCPROPERTYSET")
         .into_iter()
-        .filter(|&id| !pass.is_overlay_created(id) && current_set_name(pass, id).is_some_and(|name| operation(&name)))
-        .partition(|id| !pass.skip.contains(id));
-    let mut left: Vec<_> = kept.into_iter().map(|id| (property_set_project(opened, id), property_set_project(pass, id))).collect();
-    // A set the session edited is written anew for its object; its other values are still in the unit of the file.
+        .filter(|&id| !pass.is_overlay_created(id))
+        .filter_map(|id| Some((id, operation(&current_set_name(pass, id)?)?)))
+        .partition(|(id, _)| !pass.skip.contains(id));
+    let mut left: Vec<_> = kept.into_iter().map(|(id, _)| (property_set_project(opened, id), property_set_project(pass, id))).collect();
+    // A set the session edited is written anew for the object that has it in
+    // the file, and its other values are still in the unit of the file. One
+    // the session gave to an object has no values from the file.
     if !replaced.is_empty() {
+        let had = |object: u32, name: &str| replaced.iter().any(|&(set, known)| operation(name) == Some(known) && has_set(opened, object, set));
         let (in_file, live) = (opened.of_type("IFCPROJECT"), pass.of_type("IFCPROJECT"));
         let (mut owner_of, mut reader_of) = (object_projects(opened, &in_file), object_projects(pass, &live));
-        left.extend(regenerated.iter().filter(|(_, name)| operation(name)).map(|(object, _)| (owner_of(*object), reader_of(*object))));
+        left.extend(regenerated.iter().filter(|(object, name)| had(*object, name)).map(|(object, _)| (owner_of(*object), reader_of(*object))));
     }
     left
+}
+
+/// Whether `object` has property set `set`: through a relationship, or in the
+/// HasPropertySets of a type.
+fn has_set(pass: &Pass<'_, '_>, object: u32, set: u32) -> bool {
+    let slot_of = |id: u32, slot: usize| record(pass, id).and_then(|(_, attrs)| attrs.get(slot).cloned());
+    refs(slot_of(object, slot::IfcTypeObject::HAS_PROPERTY_SETS.index()).as_ref()).contains(&set)
+        || pass.of_type("IFCRELDEFINESBYPROPERTIES").into_iter().any(|rel| {
+            definition_refs(slot_of(rel, slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()).as_ref()).contains(&set)
+                && refs(slot_of(rel, slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index()).as_ref()).contains(&object)
+        })
 }

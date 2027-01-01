@@ -10,13 +10,16 @@
  * the save says how far off they are. The Rust twin is `step_log/deleted_project.rs`.
  */
 
+import { RelationshipType } from '@ifc-lite/data';
 import {
   contextOwnerProject, georefPsetKey, projectLengthUnitScale, propertySetOwnerProject, resolveOwningIfcProjectId,
 } from '@ifc-lite/parser';
 import { getProductTypes } from './entity-type-sets.js';
 import { reportWarning } from './export-warning-details.js';
 import type { ExportPass } from './step-exporter.js';
-import { areUnitsEdited, contextProject, declaredLengthUnit, finalRecord, objectProjects, propertySetProject } from './step-georef-set-units.js';
+import {
+  contextProject, declaredLengthUnit, finalRecord, isLengthUnitEdited, objectProjects, propertySetProject, sourceRecord,
+} from './step-georef-set-units.js';
 import { getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
 
 /** Metres per unit, `null` when it cannot be read, and the project that declares it: the first one for those that declare none. */
@@ -52,7 +55,7 @@ export function warnAboutDeletedProjects(pass: ExportPass, ctx: PropertySetConte
     const declared = declaredLengthUnit(pass, ctx, project);
     if (declared) return { project, metres: declared.metres };
     // A unit this export cannot rewrite may still be one readers can follow, as long as the session left it as it was.
-    if (declared === null) return { project, metres: areUnitsEdited(pass, ctx, project!) ? null : projectLengthUnitScale(ctx.dataStore, project!) ?? null };
+    if (declared === null) return { project, metres: isLengthUnitEdited(pass, ctx, project!) ? null : projectLengthUnitScale(ctx.dataStore, project!) ?? null };
     return project === live[0] ? { project, metres: 1 } : now(live[0]);
   });
 
@@ -111,11 +114,19 @@ function conversionsLeft(pass: ExportPass, ctx: PropertySetContext): Array<[owne
     });
   }
   if (pass.newGeorefLines.some((line) => line.includes('=IFCMAPCONVERSION'))) return [];
-  const isOperation = (name: string | null): boolean => ['mapConversion', 'mapConversionScaled'].includes(georefPsetKey(name ?? undefined) ?? '');
-  const sets = left('IFCPROPERTYSET').filter((id) => !pass.isOverlayCreated(id) && isOperation(getPropertySetName(ctx, id)));
+  const operation = (name: string | null): string | undefined =>
+    ['mapConversion', 'mapConversionScaled'].find((key) => key === georefPsetKey(name ?? undefined));
+  const sets = left('IFCPROPERTYSET').filter((id) => !pass.isOverlayCreated(id) && operation(getPropertySetName(ctx, id)));
   const kept = sets.filter((id) => !pass.skipPropertySetIds.has(id));
-  // A set the session edited is written anew for its object; its other values are still in the unit of the file.
-  const edited = sets.length === kept.length ? [] : pass.newPropertySets.filter(({ psets }) => psets.some(({ name }) => isOperation(name)));
+  const replaced = sets.filter((id) => pass.skipPropertySetIds.has(id));
+  // A set the session edited is written anew for the object that has it in the file, and its other values are still in
+  // the unit of the file. One the session gave to an object has no values from the file.
+  const has = (object: number, set: number): boolean =>
+    dataStore.relationships.getRelated(object, RelationshipType.DefinesByProperties, 'inverse').includes(set)
+    // HasPropertySets of a type
+    || [sourceRecord(ctx, object)?.attributes[5]].flat().includes(set);
+  const edited = replaced.length === 0 ? [] : pass.newPropertySets.filter(({ entityId, psets }) => replaced.some((set) =>
+    psets.some(({ name }) => operation(name) === operation(getPropertySetName(ctx, set))) && has(entityId, set)));
   const live = pass.effective.byType.get('IFCPROJECT') ?? [];
   const readerOf = objectProjects(pass, ctx, live);
   return [

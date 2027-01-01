@@ -13,11 +13,19 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 
-type Unit = 'm' | 'mm' | 'nm' | 'ft' | 'survey ft' | 'none' | 'unreadable';
+type Unit = 'm' | 'nested m' | 'mm' | 'nm' | 'ft' | 'survey ft' | 'none' | 'unreadable';
 const ORDERS = [['m', 'mm', '1000', '0.001'], ['mm', 'm', '0.001', '1000']] as const;
 
 const PREFIX: Partial<Record<Unit, string>> = { mm: '.MILLI.', nm: '.NANO.' };
-const units = (at: number, unit: Unit): string[] => unit === 'none' ? [] : [
+/** 'nested m': a metre by way of two conversion based units, which this export cannot rewrite but readers follow; with a degree and a franc. */
+const nested = (at: number): string[] => [
+  `#${at + 2}=IFCUNITASSIGNMENT((#${at + 8},#${at + 9},#${at + 3}));`,
+  `#${at + 3}=IFCCONVERSIONBASEDUNIT(#${at + 20},.LENGTHUNIT.,'outer',#${at + 4});`, `#${at + 4}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.),#${at + 5});`,
+  `#${at + 5}=IFCCONVERSIONBASEDUNIT(#${at + 20},.LENGTHUNIT.,'inner',#${at + 6});`, `#${at + 6}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.),#${at + 7});`,
+  `#${at + 7}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`, `#${at + 20}=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);`,
+  `#${at + 8}=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);`, `#${at + 9}=IFCMONETARYUNIT('CHF');`,
+];
+const units = (at: number, unit: Unit): string[] => unit === 'none' ? [] : unit === 'nested m' ? nested(at) : [
   `#${at + 2}=IFCUNITASSIGNMENT((#${at + 3}));`,
   ...(unit === 'ft' || unit === 'survey ft' ? [
     `#${at + 3}=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'${unit}',#${at + 4});`,
@@ -56,6 +64,7 @@ async function save(text: string, edit: (view: MutablePropertyView) => void) {
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
   const view = new MutablePropertyView(null, 'model');
   view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+  view.setExpressIdWatermark(899);
   edit(view);
   const { stats } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
   return { lines: stats.warnings.filter((w) => w.startsWith('IfcProject ')), details: stats.warningDetails?.filter(({ code }) => code.startsWith('deletedProject')) };
@@ -154,6 +163,39 @@ describe('a save after the session deleted a project in another length unit (#16
     const edited = (view: MutablePropertyView) => { view.deleteEntity(101); view.setProperty(140, 'ePSet_MapConversion', 'Eastings', 2600001, PropertyValueType.Real); };
     const text = file(project(0, 'A', a), project(100, 'B', b, 'set'));
     expect((await save(text, edited)).lines).toEqual([elements('#101 "B"', b, a, second, 3), conversion('#101 "B"', b, a, second)]);
+  });
+
+  it('takes only the length unit of the project that is left as changed, not its other units', async () => {
+    const text = file(project(0, 'A', 'm'), project(100, 'B', 'nested m'));
+    const after = async (...edits: Array<[id: number, slot: number, value: string | string[]]>) =>
+      (await save(text, (view) => { view.deleteEntity(1); for (const [id, slot, value] of edits) view.setPositionalAttribute(id, slot, value); })).lines;
+    expect(await after()).toEqual([]);
+    expect(await after([108, 2, '.MILLI.'], [109, 0, 'EUR'])).toEqual([]);
+    // Another list with the same length unit, and the value a record already has.
+    expect(await after([102, 0, ['#103']], [107, 3, '.METRE.'])).toEqual([]);
+    // Now in millimetres by a way this export cannot follow, and a unit that became a length unit it cannot read.
+    expect(await after([107, 2, '.MILLI.'])).toEqual([unknown('#1 "A"')]);
+    expect(await after([108, 1, '.LENGTHUNIT.'])).toEqual([unknown('#1 "A"')]);
+    // No longer a length unit: B states none, so it is read in metres.
+    expect(await after([103, 1, '.PLANEANGLEUNIT.'])).toEqual([]);
+  });
+
+  it.each(ORDERS)('%s then %s: does not count a map conversion the session itself wrote', async (a, b, second, first) => {
+    const write = (view: MutablePropertyView, id: number) => view.setProperty(id, 'ePSet_MapConversion', 'Eastings', 2600001, PropertyValueType.Real);
+    const text = file(project(0, 'A', a), project(100, 'B', b, 'set'));
+    // The set of B is edited, and B stays. Neither a new wall nor a wall of A had a set of that name.
+    const created = (view: MutablePropertyView) => {
+      view.deleteEntity(1); write(view, 140);
+      write(view, view.createEntity('IfcWall', ['0000000000000000000900', null, 'New', null, null, null, null, null, null]).expressId);
+    };
+    expect((await save(text, created)).lines).toEqual([elements('#1 "A"', a, b, first, 3)]);
+    expect((await save(text, (view) => { view.deleteEntity(1); write(view, 140); write(view, 42); })).lines).toEqual([elements('#1 "A"', a, b, first, 3)]);
+    // The other way round, the set of A is the edited one and the wall of deleted B got a new one.
+    const other = file(project(0, 'A', a, 'set'), project(100, 'B', b));
+    expect((await save(other, (view) => { view.deleteEntity(101); write(view, 40); write(view, 142); })).lines).toEqual([elements('#101 "B"', b, a, second, 3)]);
+    // A second set of another name on the same object is new as well.
+    const scaled = (view: MutablePropertyView) => { view.deleteEntity(101); write(view, 140); view.setProperty(140, 'ePSet_MapConversionScaled', 'Eastings', 1, PropertyValueType.Real); };
+    expect((await save(text, scaled)).lines).toEqual([elements('#101 "B"', b, a, second, 3), conversion('#101 "B"', b, a, second)]);
   });
 
   it('follows the elements a session gave to the other project, and names each project deleted', async () => {

@@ -12,13 +12,27 @@ use ifc_lite_processing::process_geometry;
 /// The units, then the factor for the elements of the second project, and of the first.
 const ORDERS: [(&str, &str, &str, &str); 2] = [("m", "mm", "1000", "0.001"), ("mm", "m", "0.001", "1000")];
 
+/// 'nested m': a metre by way of two conversion based units, which this export
+/// cannot rewrite but readers follow; with a degree and a franc.
+fn nested(at: u32) -> String {
+    let [list, outer, by, inner, of, metre, angle, franc, size] = [2, 3, 4, 5, 6, 7, 8, 9, 20].map(|n| format!("#{}", at + n));
+    format!(
+        "{list}=IFCUNITASSIGNMENT(({angle},{franc},{outer}));\n\
+         {outer}=IFCCONVERSIONBASEDUNIT({size},.LENGTHUNIT.,'outer',{by});\n{by}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.),{inner});\n\
+         {inner}=IFCCONVERSIONBASEDUNIT({size},.LENGTHUNIT.,'inner',{of});\n{of}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.),{metre});\n\
+         {metre}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n{angle}=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n{franc}=IFCMONETARYUNIT('CHF');\n{size}=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);"
+    )
+}
+
 /// A project with a site and two walls on it, its records from `at` on.
 /// `map`: how it states a map conversion.
 fn project(at: u32, name: &str, unit: &str, map: &str) -> String {
     let id = |n: u32| format!("#{}", at + n);
     let guid = |n: u32| format!("'{:0>22}'", at + n);
     let mut lines = vec![format!("{}=IFCPROJECT({},$,'{name}',$,$,$,$,({}),{});", id(1), guid(1), id(10), if unit == "none" { "$".into() } else { id(2) })];
-    if unit != "none" {
+    if unit == "nested m" {
+        lines.push(nested(at));
+    } else if unit != "none" {
         lines.push(format!("{}=IFCUNITASSIGNMENT(({}));", id(2), id(3)));
         let prefix = match unit { "mm" => ".MILLI.", "nm" => ".NANO.", _ => "$" };
         let si = if unit == "unreadable" { ".CUBIT." } else { ".METRE." };
@@ -48,11 +62,16 @@ fn project(at: u32, name: &str, unit: &str, map: &str) -> String {
 
 /// The lines about deleted projects, of a save after the edits `mutations`.
 fn save(projects: &[String], mutations: &str) -> Vec<String> {
+    save_with(projects, mutations, "")
+}
+
+/// [`save`], with the records the session created.
+fn save_with(projects: &[String], mutations: &str, created: &str) -> Vec<String> {
     let text = format!(
         "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n",
         projects.join("\n")
     );
-    let log = MutationLog::from_json(&format!("{{\"mutations\":[{mutations}]}}")).expect("edits");
+    let log = MutationLog::from_json(&format!("{{\"mutations\":[{mutations}],\"newEntities\":[{created}]}}")).expect("edits");
     let (_, stats) = export_step_with_log(text.as_bytes(), &StepOptions::default(), &log).expect("export");
     stats.warnings.into_iter().filter(|w| w.starts_with("IfcProject ")).collect()
 }
@@ -63,7 +82,16 @@ fn remove(ids: &[u32]) -> String {
 
 /// Project `id` deleted, and slot `index` of record `at` set to `value`.
 fn remove_and_set(id: u32, at: u32, index: usize, value: &str) -> String {
-    format!("{},{{\"type\":\"UPDATE_POSITIONAL_ATTRIBUTE\",\"entityId\":{at},\"attributeName\":\"@{index}\",\"newValue\":{value}}}", remove(&[id]))
+    format!("{},{}", remove(&[id]), set(at, index, value))
+}
+
+fn set(at: u32, index: usize, value: &str) -> String {
+    format!("{{\"type\":\"UPDATE_POSITIONAL_ATTRIBUTE\",\"entityId\":{at},\"attributeName\":\"@{index}\",\"newValue\":{value}}}")
+}
+
+/// The Eastings of map conversion set `name` of object `id` written.
+fn eastings(id: u32, name: &str) -> String {
+    format!("{{\"type\":\"UPDATE_PROPERTY\",\"entityId\":{id},\"psetName\":\"{name}\",\"propName\":\"Eastings\",\"newValue\":2600001}}")
 }
 
 fn unknown(project: &str) -> String {
@@ -166,6 +194,43 @@ fn a_map_conversion_in_a_property_set_the_session_edited_is_named_16082() {
     for (a, b, second, _) in ORDERS {
         let edits = format!("{},{{\"type\":\"UPDATE_PROPERTY\",\"entityId\":140,\"psetName\":\"ePSet_MapConversion\",\"propName\":\"Eastings\",\"newValue\":2600001}}", remove(&[101]));
         assert_eq!(save(&[project(0, "A", a, ""), project(100, "B", b, "set")], &edits), [elements("#101 \"B\"", b, a, second, 3), conversion("#101 \"B\"", b, a, second)]);
+    }
+}
+
+#[test]
+fn only_the_length_unit_of_the_project_that_is_left_counts_as_changed_16082() {
+    let file = [project(0, "A", "m", ""), project(100, "B", "nested m", "")];
+    let after = |edits: &[String]| save(&file, &[&[remove(&[1])], edits].concat().join(","));
+    assert_eq!(after(&[]), [""; 0]);
+    assert!(after(&[set(108, 2, "\".MILLI.\""), set(109, 0, "\"EUR\"")]).is_empty());
+    // Another list with the same length unit, and the value a record already has.
+    assert!(after(&[set(102, 0, "[\"#103\"]"), set(107, 3, "\".METRE.\"")]).is_empty());
+    // Now in millimetres by a way this export cannot follow, and a unit that became a length unit it cannot read.
+    assert_eq!(after(&[set(107, 2, "\".MILLI.\"")]), [unknown("#1 \"A\"")]);
+    assert_eq!(after(&[set(108, 1, "\".LENGTHUNIT.\"")]), [unknown("#1 \"A\"")]);
+    // No longer a length unit: B states none, so it is read in metres.
+    assert!(after(&[set(103, 1, "\".PLANEANGLEUNIT.\"")]).is_empty());
+}
+
+#[test]
+fn a_map_conversion_the_session_itself_wrote_does_not_count_16082() {
+    const PLAIN: &str = "ePSet_MapConversion";
+    for (a, b, second, first) in ORDERS {
+        let file = [project(0, "A", a, ""), project(100, "B", b, "set")];
+        // The set of B is edited, and B stays. Neither a new wall nor a wall of A had a set of that name.
+        let create = "{\"type\":\"CREATE_ENTITY\",\"entityId\":900,\"attributeName\":\"IfcWall\"}";
+        let wall = "{\"expressId\":900,\"type\":\"IfcWall\",\"attributes\":[\"0000000000000000000900\",null,\"New\",null,null,null,null,null,null]}";
+        let edits = [remove(&[1]), eastings(140, PLAIN), create.to_string(), eastings(900, PLAIN)].join(",");
+        assert_eq!(save_with(&file, &edits, wall), [elements("#1 \"A\"", a, b, first, 3)]);
+        let edits = [remove(&[1]), eastings(140, PLAIN), eastings(42, PLAIN)].join(",");
+        assert_eq!(save(&file, &edits), [elements("#1 \"A\"", a, b, first, 3)]);
+        // The other way round, the set of A is the edited one and the wall of deleted B got a new one.
+        let other = [project(0, "A", a, "set"), project(100, "B", b, "")];
+        let edits = [remove(&[101]), eastings(40, PLAIN), eastings(142, PLAIN)].join(",");
+        assert_eq!(save(&other, &edits), [elements("#101 \"B\"", b, a, second, 3)]);
+        // A second set of another name on the same object is new as well.
+        let edits = [remove(&[101]), eastings(140, PLAIN), eastings(140, "ePSet_MapConversionScaled")].join(",");
+        assert_eq!(save(&file, &edits), [elements("#101 \"B\"", b, a, second, 3), conversion("#101 \"B\"", b, a, second)]);
     }
 }
 

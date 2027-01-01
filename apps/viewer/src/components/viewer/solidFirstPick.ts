@@ -33,6 +33,7 @@ function withoutAnnotations(hiddenIds: ReadonlySet<number> | undefined, hit: num
   const { models } = useViewerStore.getState();
   const ids = new Set(hiddenIds).add(hit);
   for (const [modelId, model] of models) {
+    // @raw-entity-enumeration-ok ids to leave out of one pick; a deleted or retyped one is not drawn as an annotation anyway
     for (const id of model.ifcDataStore?.entityIndex.byType.get('IFCANNOTATION') ?? []) ids.add(toGlobalIdFromModels(models, modelId, id));
   }
   return ids;

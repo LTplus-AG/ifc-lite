@@ -18,10 +18,13 @@ export type AddKind = SectionPlaneAxis | 'face' | 'box' | 'alignment';
 function storeyDoorCount(storey: SectionStorey): number {
   const { models, ifcDataStore } = useViewerStore.getState();
   const data = models.get(storey.modelId)?.ifcDataStore ?? ifcDataStore;
+  // @raw-entity-enumeration-ok the file's own doors only suggest which storey a new cut starts on
   const storeyOf = data?.spatialHierarchy?.elementToStorey;
   if (!data || !storeyOf) return 0;
+  // @raw-entity-enumeration-ok the file's own doors only suggest which storey a new cut starts on
+  const { byType } = data.entityIndex;
   return ['IFCDOOR', 'IFCDOORSTANDARDCASE']
-    .flatMap((type) => data.entityIndex.byType.get(type) ?? [])
+    .flatMap((type) => byType.get(type) ?? [])
     .filter((id) => storeyOf.get(id) === storey.expressId).length;
 }
 

@@ -46,6 +46,7 @@ function familyMembers(family: string, elements: readonly number[]): number[] {
     ? [...models].map(([modelId, model]) => [modelId, model.ifcDataStore] as const)
     : [['legacy', ifcDataStore] as const];
   for (const [modelId, store] of stores) {
+    // @raw-entity-enumeration-ok file rows, each checked against its effective class below; retyped and added parts arrive as `elements`
     for (const [type, members] of store?.entityIndex.byType ?? []) {
       if (classFamily(type) !== family) continue;
       for (const expressId of members) {

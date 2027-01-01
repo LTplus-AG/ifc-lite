@@ -44,8 +44,9 @@ to check that the selection changes in the scene.
 
 `npm run build` typechecks and writes a production bundle to `dist/`.
 Serve it with `npm run preview`. In a standalone copy, use
-`npm exec -- tsc --noEmit` to check types alone. The `typecheck` script
-calls `../../scripts/tsc7.mjs` from the repository.
+`npm exec -- tsc --project tsconfig.build.json --noEmit` to check types alone.
+The `typecheck` and `test` scripts only work inside the repository: they also
+use files from other folders in it.
 
 This folder is self-contained: it depends on the **published** `@ifc-lite/*`
 packages (not `workspace:*`), so you can copy it out of the monorepo and

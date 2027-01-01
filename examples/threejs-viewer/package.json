@@ -7,9 +7,9 @@
   "description": "Lightweight Three.js viewer using @ifc-lite/geometry",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --project tsconfig.build.json --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "node ../../scripts/tsc7.mjs --noEmit && node ../../scripts/typecheck-tests.mjs",
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit",
     "test": "node ../../scripts/run-node-test.mjs tsx --test test/*.test.ts"
   },
   "dependencies": {

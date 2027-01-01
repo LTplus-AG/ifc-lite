@@ -19,7 +19,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { ArrowRight, Lightbulb, MessageSquarePlus, Wrench, RefreshCw } from 'lucide-react';
+import { ArrowRight, Lightbulb, Bot, Wrench, RefreshCw } from 'lucide-react';
 import {
   STARTER_IDEAS,
   type AuthoringPlan,
@@ -308,7 +308,7 @@ export function IdeasPanel({ onApprovePlan }: IdeasPanelProps) {
                     title={t('extensionsPanels.ideasPanel.sendToChatTitle')}
                     className="shrink-0"
                   >
-                    <MessageSquarePlus className="mr-1 h-3.5 w-3.5" />
+                    <Bot className="mr-1 h-3.5 w-3.5" />
                     {t('extensionsPanels.ideasPanel.tryItButton')}
                   </Button>
                 </div>
@@ -327,7 +327,7 @@ export function IdeasPanel({ onApprovePlan }: IdeasPanelProps) {
             className="w-full justify-start"
             onClick={handleAuthorFromScratch}
           >
-            <MessageSquarePlus className="mr-2 h-3.5 w-3.5" />
+            <Bot className="mr-2 h-3.5 w-3.5" />
             {t('extensionsPanels.ideasPanel.authorFromScratchButton')}
           </Button>
           <p className="mt-1 text-2xs text-muted-foreground">

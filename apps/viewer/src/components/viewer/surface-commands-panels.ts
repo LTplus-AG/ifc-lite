@@ -117,7 +117,7 @@ export const PANEL_SURFACE_COMMANDS = [
       state.showWorkspacePanel('hierarchy', 'palette');
     },
   },
-  rightCommand('panel:assistant', 'assistant', 'assistant analysis ai evidence discussion report saved conversations recipes project preferences placement generation language API keys classify all proposal review apply reviewed groups undo proposal IDS draft rules draft workflow from conversation', MessageSquare),
+  rightCommand('panel:assistant', 'assistant', 'assistant analysis ai evidence discussion report saved conversations recipes project preferences placement generation language API keys classify all proposal review apply reviewed groups undo proposal IDS draft rules draft workflow from conversation', Bot),
   rightCommand('panel:bcf', 'bcf', 'collaboration topics comments viewpoint BCF server connect review import export issues snapshots', MessageSquare, true),
   rightCommand('panel:ids', 'validation', 'ids validation information delivery specification check', ClipboardCheck, true),
   rightCommand('panel:idsStudio', 'idsStudio', 'ids studio author edit write information delivery specification requirements facets', ClipboardPen, true),
@@ -136,7 +136,7 @@ export const PANEL_SURFACE_COMMANDS = [
     id: 'panel:chat', panelId: 'script', panelGroup: panelGroupFor('script'),
     labelKey: 'commandPalette.panel.chat.label', searchLabel: 'AI Chat',
     keywords: 'ai assistant script chat ask model API keys attachments apply code replace code run code repair script',
-    keywordsKey: 'commandPalette.paths.panels.chat', detailKey: 'commandPalette.paths.panels.chat', category: 'Panels', icon: MessageSquare,
+    keywordsKey: 'commandPalette.paths.panels.chat', detailKey: 'commandPalette.paths.panels.chat', category: 'Panels', icon: Bot,
     surfaces: paletteOnly, enabled: alwaysEnabled,
     run: (context: SurfaceCommandContext) => {
       if (!context.activateBottomPanel) throw new Error('Cannot open chat without a panel host');

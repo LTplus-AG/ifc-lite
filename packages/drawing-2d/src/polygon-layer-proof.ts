@@ -9,16 +9,16 @@
  * face runs is not asked either.
  */
 
-import type { Bounds2D, DrawingPolygon, Point2D, Polygon2D } from './types.js';
+import type { DrawingPolygon, Point2D, Polygon2D } from './types.js';
 import type { PolygonLoop } from './polygon-open-bands.js';
-import { point2DDistance, polygonLocalArea } from './math.js';
+import { polygonLocalArea } from './math.js';
 import { polygonBounds } from './polygon-helpers.js';
 import { pointInPolygon } from './polygon-loop-assembly.js';
+import { over, runsInto, type Fill } from './polygon-layer-overlap.js';
+import { FITS, WRONG, inOrder, same, flat, ways, carried, look, boundary, type Here } from './polygon-layer-place.js';
 
 /** Pieces of a line shorter than this many weld tolerances are not looked at: corners may be off by that much. */
 const LEAST = 4;
-/** Two edges no further apart than this part of the weld tolerance are one: the coordinates are no more exact than that. */
-const SAME = 1e-3;
 /** How often an edge may be looked at for one cut, in all its tries. To sort one counts as many. A cut that needs more stays as its layers close alone. */
 const MOST_WORK = 4e6;
 
@@ -29,20 +29,12 @@ const MOST_WORK = 4e6;
 const MIN_X = 0, MAX_X = 1, MIN_Y = 2, MAX_Y = 3, X = 4, Y = 5, END_X = 6, END_Y = 7, UX = 8, UY = 9, LENGTH = 10, LAYER = 11, CUT = 12, SIDE = 13, RING = 14, ROW = 15;
 /** An edge that only meets the one looked at, in one place. */
 const MEETS = -1;
-/** What {@link look} finds, or a layer. */
-const FITS = -1, WRONG = -2;
-
-/** What lies at one piece of a line, for every layer: lines of the cut, outlines drawn, and how many of these have their fill on the left less those on the right. */
-interface Here { cut: number[]; drawn: number[]; net: number[] }
 
 /** A ring of the fills that layers close alone which a new result doesn't have. `inside`: what it is the outline of, unless it is a hole. */
 interface Gone { ring: number; layer: number; inside?: Polygon2D }
 
 /** The row and the ring of an edge that is wrong, a place on it, and how far off it to look on both sides. */
 interface WrongEdge { row: number; ring: number; layer: number; x: number; y: number; offX: number; offY: number }
-
-/** A fill, and how it lies along the part, in a box. `left`: whether a ring has the fill on its left. `kept`: whether it is there when each layer closes alone, once that was asked. */
-interface Fill { polygon: Polygon2D; turned: Polygon2D; rings: Array<{ ring: Point2D[]; left: boolean }>; layer: number; box: Bounds2D; kept?: boolean }
 
 /** One cut of a part. `lines`: every layer's cut lines, joined end to end. */
 export class LayerProof {
@@ -177,60 +169,9 @@ export class LayerProof {
     });
   }
 
-  /**
-   * Infinity if an edge of one fill runs through another one. Otherwise the length of all pieces too short to look
-   * at: one of them doesn't matter, but a whole border can consist of them.
-   *
-   * Every edge is cut where the other outline crosses it, comes near it or leaves it again. So a piece is inside or
-   * outside as a whole, and its middle tells. Where both outlines run along one line, the fills lie over each other
-   * if they are on the same side of it.
-   * Whether they do is a local numerical test at the middle of a piece, not a bound on the whole overlap:
-   * overlaps smaller than the weld tolerance are not looked for.
-   */
+  /** {@link runsInto}, paid for from the work left. */
   private runsInto(one: Fill, other: Fill): number {
-    const near = this.tolerance, exact = near * SAME, { min, max } = other.box;
-    let unseen = 0;
-    for (const { ring, left } of one.rings) for (let k = 0; k < ring.length; k++) {
-      if (--this.work < 0) return Infinity;
-      const p = ring[k], q = ring[(k + 1) % ring.length];
-      if ((p.x < min.x && q.x < min.x) || (p.x > max.x && q.x > max.x) || (p.y < min.y && q.y < min.y) || (p.y > max.y && q.y > max.y)) continue;
-      const length = point2DDistance(p, q);
-      if (length <= exact) { unseen += length; continue; }
-      const ux = (q.x - p.x) / length, uy = (q.y - p.y) / length, at = [0, length];
-      const along = ({ x, y }: Point2D): number => ux * (x - p.x) + uy * (y - p.y), off = ({ x, y }: Point2D): number => ux * (y - p.y) - uy * (x - p.x);
-      const put = (place: number): void => { if (place > 0 && place < length) at.push(place); };
-      for (const { ring: points } of other.rings) {
-        if ((this.work -= points.length) < 0) return Infinity;
-        let a = points[points.length - 1];
-        for (const b of points) {
-          const from = off(a), to = off(b);
-          for (const edge of [-near, 0, near]) if (from > edge !== to > edge) put(along(a) + (along(b) - along(a)) * (edge - from) / (to - from));
-          if (Math.abs(to) <= near) put(along(b));
-          a = b;
-        }
-      }
-      if ((this.work -= at.length * 16) < 0) return Infinity;
-      at.sort((a, b) => a - b);
-      for (let e = 1; e < at.length; e++) {
-        if (at[e] - at[e - 1] <= exact) { unseen += at[e] - at[e - 1]; continue; }
-        const middle = (at[e] + at[e - 1]) / 2;
-        let nearest = Infinity, together = true;
-        for (const { ring: points, left: its } of other.rings) {
-          if ((this.work -= points.length) < 0) return Infinity;
-          let a = points[points.length - 1];
-          for (const b of points) {
-            const start = along(a), end = along(b);
-            if (start > middle !== end > middle) {
-              const far = Math.abs(off(a) + (off(b) - off(a)) * (middle - start) / (end - start)), same = (end > start ? its : !its) === left;
-              if (far <= near && (far < nearest || (same && far === nearest))) { nearest = far; together = same; }
-            }
-            a = b;
-          }
-        }
-        if (nearest <= exact ? together : this.fills(other.turned, { x: p.x + middle * ux, y: p.y + middle * uy })) return Infinity;
-      }
-    }
-    return this.exhausted ? Infinity : unseen;
+    return runsInto(one, other, this.tolerance, (steps) => (this.work -= steps) < 0, (p) => this.fills(other.turned, p));
   }
 
   /** Whether two rings are the same, for as long as there is work left. */
@@ -436,11 +377,6 @@ export class LayerProof {
   }
 }
 
-/** Whether two boxes lie over each other by more than this. */
-function over(a: Bounds2D, b: Bounds2D, least: number): boolean {
-  return Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > least && Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > least;
-}
-
 /** How often the outlines in these rows go round this place, those that run the wrong way round taken off. */
 function covers(table: Float64Array, from: number, to: number, x: number, y: number): number {
   let times = 0;
@@ -461,85 +397,4 @@ function spans(table: Float64Array, row: number, ax: number, ay: number, bx: num
 
 function offLine(start: number, rise: number, apart: number): boolean {
   return start > apart || start < -apart || start + rise > apart || start + rise < -apart;
-}
-
-/** Puts the first `events` of both lists in order of `at`. */
-function inOrder(at: number[], what: number[], events: number): void {
-  if (events > 32) {
-    const order = Array.from({ length: events }, (_, e): [number, number] => [at[e], what[e]]).sort((a, b) => a[0] - b[0]);
-    for (let e = 0; e < events; e++) [at[e], what[e]] = order[e];
-    return;
-  }
-  for (let e = 1; e < events; e++) {
-    const place = at[e], it = what[e];
-    let k = e;
-    for (; k > 0 && at[k - 1] > place; k--) { at[k] = at[k - 1]; what[k] = what[k - 1]; }
-    at[k] = place; what[k] = it;
-  }
-}
-
-/** Whether two rings have the same corners, up to the weld tolerance, whichever they start at and whichever way they run. */
-function same(one: readonly Point2D[], other: readonly Point2D[], tolerance: number): boolean {
-  const near = (p: Point2D, q: Point2D): boolean => Math.abs(p.x - q.x) <= tolerance && Math.abs(p.y - q.y) <= tolerance;
-  let a = one, b = other;
-  if (a.length !== b.length) {
-    // Points that close together are one corner.
-    const welded = (ring: readonly Point2D[]): Point2D[] => {
-      const kept: Point2D[] = [];
-      for (const p of ring) if (kept.length === 0 || !near(p, kept[kept.length - 1])) kept.push(p);
-      if (kept.length > 1 && near(kept[0], kept[kept.length - 1])) kept.pop();
-      return kept;
-    };
-    a = welded(a); b = welded(b);
-  }
-  const n = a.length, first = b.findIndex((p) => near(p, a[0]));
-  return n === b.length && first >= 0 && (a.every((p, k) => near(b[(first + k) % n], p)) || a.every((p, k) => near(b[(first + n - k) % n], p)));
-}
-
-/** Whether a ring runs back along itself, as an end face does that is closed on its own: there is nothing to see then. */
-function flat(ring: readonly Point2D[], tolerance: number): boolean {
-  let round = 0;
-  ring.forEach((p, k) => { round += point2DDistance(p, ring[k === 0 ? ring.length - 1 : k - 1]); });
-  return Math.abs(polygonLocalArea(ring)) <= round / 2 * tolerance;
-}
-
-/** In how many layers an outline runs here with its fill on the left, and in how many with its fill on the right. */
-function ways({ drawn, net }: Here): [left: number, right: number] {
-  let left = 0, right = 0;
-  for (let k = 0; k < drawn.length; k++) {
-    if (drawn[k] + net[k] > 0) left++;
-    if (drawn[k] > net[k]) right++;
-  }
-  return [left, right];
-}
-
-/** Whether every outline of this layer here has one of another layer that runs the other way. */
-function carried({ drawn, net }: Here, [left, right]: [number, number], k: number): boolean {
-  const onLeft = drawn[k] + net[k] > 0, onRight = drawn[k] > net[k];
-  return (!onLeft || right > (onRight ? 1 : 0)) && (!onRight || left > (onLeft ? 1 : 0));
-}
-
-/** FITS, WRONG, or the layer whose only line has no fill of its own but one of another layer on one side. */
-function look({ cut, drawn, net }: Here): number {
-  let lines = 0, sum = 0, own = true, once = true, of = 0, ends = 0;
-  for (let k = 0; k < cut.length; k++) {
-    lines += cut[k]; sum += net[k];
-    if (drawn[k] > cut[k] || ((cut[k] ^ drawn[k]) & 1) !== 0) own = false;
-    if (drawn[k] > 1) once = false;
-    if (cut[k] > 0) of = k;
-    if (net[k] !== 0) ends++;
-  }
-  if (lines === 0) return sum === 0 && once ? FITS : WRONG;
-  if (own) return FITS;
-  return lines === 1 && ends === 1 && net[of] === 0 && (sum === 1 || sum === -1) ? of : WRONG;
-}
-
-/** The layer that shares a boundary with `layer` where the cut has no line, or -1. */
-function boundary({ cut, net }: Here, layer: number): number {
-  let other = -1;
-  for (let k = 0; k < cut.length; k++) {
-    if (cut[k] > 0) return -1;
-    if (k !== layer && net[k] !== 0) other = k;
-  }
-  return net[layer] === 0 ? -1 : other;
 }

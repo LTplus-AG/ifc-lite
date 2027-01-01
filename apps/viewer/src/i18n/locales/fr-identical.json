@@ -1803,10 +1803,6 @@
     "value": "Surface",
     "reason": "French uses the same spelling « Surface » for this contextual label; reviewed against its feature meaning."
   },
-  "ribbon.commandsShortcut": {
-    "value": "Ctrl+K",
-    "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
-  },
   "ribbon.elements.type": {
     "value": "Type",
     "reason": "French uses the same spelling « Type » for this contextual label; reviewed against its feature meaning."

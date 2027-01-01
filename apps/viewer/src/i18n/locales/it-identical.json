@@ -1347,10 +1347,6 @@
     "value": "CO₂ / LCA",
     "reason": "ribbon.analyze.lca: LCA is the abbreviation Italian practice and standards use for the life cycle assessment, next to the chemical formula."
   },
-  "ribbon.commandsShortcut": {
-    "value": "Ctrl+K",
-    "reason": "ribbon.commandsShortcut: Literal keyboard shortcut notation; modifier names and the shortcut key identify physical commands."
-  },
   "ribbon.tab.file": {
     "value": "File",
     "reason": "ribbon.tab.file: File is the established Italian computing noun used for the file menu or file-name column."

@@ -38,6 +38,9 @@ interface CommandBase {
    *  rows built from runtime content (recent files, tour titles, extension
    *  contributions, script templates) have none and render `label` as-is. */
   keywords: string;           // extra search tokens (no UI display)
+  /** Comma-separated words people type for this command, in the active language
+   *  (`i18n/catalogues/command-words.en.ts`). A whole one counts as much as a name. */
+  words?: string;
   category: Exclude<Category, 'Recent'>;
   icon: React.ElementType;
   /** Keyboard command whose keys the row shows (`lib/commands`). */
@@ -164,6 +167,49 @@ export function score(query: string, text: string): number {
   return avgGap > 5 ? 0 : Math.max(1, 25 - Math.round(avgGap * 3));
 }
 
+const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** A whole phrase from the command's own word list beats every label but a leading one; part of one beats metadata. */
+function scoreWords(query: string, words: string | undefined): number {
+  const q = query.trim().toLowerCase();
+  if (!words || !q) return 0;
+  const phrases = words.toLowerCase().split(',').map(phrase => phrase.trim());
+  if (phrases.includes(q)) return 650;
+  if (q.length < 3) return 0;
+  return phrases.some(phrase => phrase.startsWith(q) || wordsOf(phrase).some(word => word.startsWith(q))) ? 450 : 0;
+}
+
+/** "overlaps" knows "overlap", "Raumfläche" knows "Fläche": inflected and compound words share a long start or end. */
+function sameWord(asked: string, known: string): boolean {
+  if (known.startsWith(asked)) return true;
+  if (known.length >= 5 && (asked.startsWith(known) || asked.endsWith(known))) return true;
+  let same = 0;
+  while (same < asked.length && asked[same] === known[same]) same++;
+  return same >= 5 && same >= Math.max(asked.length, known.length) - 2;
+}
+
+/**
+ * Ranks for a query by its single words, in any order ("cut through building"),
+ * below every direct match. A word few commands know says more than "model" or
+ * "save"; a command needs half of what the query says.
+ */
+function rankByWords(query: string, texts: readonly string[]): number[] {
+  const asked = [...new Set(wordsOf(query))].filter(word => word.length >= 3);
+  const found = texts.map(text => {
+    const known = wordsOf(text);
+    return asked.map(word => known.some(other => sameWord(word, other)));
+  });
+  const weights = asked.map((_, index) => {
+    const commands = found.filter(hits => hits[index]).length;
+    return commands > 0 ? 1 / Math.sqrt(commands) : 0;
+  });
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  return found.map(hits => {
+    const share = total > 0 ? weights.reduce((sum, weight, index) => sum + (hits[index] ? weight : 0), 0) / total : 0;
+    return share >= 0.5 ? 200 + Math.round(90 * share) : 0;
+  });
+}
+
 /** Localized and English labels share tiers. Metadata cannot outrank a label. */
 export function rankCommand(cmd: Command, query: string, displayLabel?: string, displayCategory?: string): number {
   const label = Math.max(score(query, cmd.label), score(query, displayLabel ?? ''));
@@ -173,7 +219,8 @@ export function rankCommand(cmd: Command, query: string, displayLabel?: string, 
   // ("secton" → Section, ahead of Down's "section" keyword, #8947).
   return Math.max(label >= 400 ? label : label > 0 ? 100 + label : 0,
     keywords >= 400 ? 300 : keywords > 0 ? 50 + keywords : 0,
-    category >= 400 ? 200 : category);
+    category >= 400 ? 200 : category,
+    scoreWords(query, cmd.words));
 }
 
 /** Equal matches use most-recent usage, then the original registry order. */
@@ -183,8 +230,9 @@ export function searchCommands(
   displayCategory: (command: Command) => string = command => command.category,
 ): Command[] {
   const recent = new Map(recentIds.map((id, index) => [id, index]));
+  const byWords = rankByWords(query, commands.map(cmd => `${cmd.label} ${displayLabel(cmd)} ${cmd.words ?? ''} ${cmd.keywords}`));
   const ranked = commands.map((cmd, index) => ({
-    cmd, index, rank: rankCommand(cmd, query, displayLabel(cmd), displayCategory(cmd)),
+    cmd, index, rank: Math.max(rankCommand(cmd, query, displayLabel(cmd), displayCategory(cmd)), byWords[index]),
   }));
   // Direct label/metadata hits answer the query; loose subsequences only help
   // recover a typo when there are no direct hits (#8946). Category hits start at 200.

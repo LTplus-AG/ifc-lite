@@ -8,21 +8,24 @@
   <p>Properties are read when you ask for them.</p>
 </what>
 <how>
-  <x-code lang="ts" title="Draw as it arrives">
-import { GeometryProcessor }
+  <x-code lang="ts" title="Draw the model">
+import { GeometryProcessor, type MeshData }
   from '@ifc-lite/geometry';
-import { geometryClassOf, isPlacedGeometryClass }
+import { selectModelMeshes }
   from '@ifc-lite/geometry/geometry-class';
 
 const g = new GeometryProcessor({ enableInstancing: false });
 await g.init();
-const bytes = new Uint8Array(buffer);
-for await (const e of g.processAdaptive(bytes)) {
-  if (e.type !== 'batch') continue;
-  const placed = e.meshes.filter(m =>
-    isPlacedGeometryClass(geometryClassOf(m)));
-  if (placed.length) renderer.addMeshes(placed, true);
+const meshes: MeshData[] = [];
+for await (const e of g.processAdaptive(new Uint8Array(buffer))) {
+  if (e.type === 'batch') meshes.push(...e.meshes);
 }
+
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement',
+  'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(meshes)
+  .filter(m => !notBuilt.includes(m.ifcType ?? ''));
+renderer.loadGeometry(model);
   </x-code>
   <p class="more"><a href="/docs/guide/geometry/">Geometry guide</a> <a href="/docs/guide/server/">Rust server</a></p>
 </how>

@@ -187,7 +187,8 @@ const lod1 = await generateLod1(bytes);
 //   { glb: Uint8Array, meta: { status, failedElements, mapping, ... } }
 
 // LOD0 element IDs missing from the GLB mapping are listed in meta.failedElements.
-// A meshing or GLB assembly error triggers a fallback attempt using LOD0 boxes.
+// LOD1 tries LOD0 boxes after a meshing or GLB assembly error, except when
+// a length unit is unusable. It keeps valid projects and rejects a full refusal.
 // A successful fallback sets meta.fallback to 'boxes_from_lod0'.
 ```
 

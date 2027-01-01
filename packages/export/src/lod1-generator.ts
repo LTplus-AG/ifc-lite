@@ -138,7 +138,7 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
       await gp.ensureExtras();
       const geom = await collectExportMeshes(gp, new Uint8Array(buffer));
       unitRefused = geom.unitRefused;
-      if (unitRefused) notes.push('A project was omitted because its length unit is unusable.');
+      if (unitRefused) notes.push('A project has an unusable length unit.');
 
       // Assemble the GLB in Rust over the meshes (no re-meshing); extractGlbMapping
       // reads node `extras.expressId`, which the from-meshes path emits.
@@ -166,7 +166,7 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
     }
 
     const status: Lod1MetaJson['status'] = unitRefused || failedElements.length > 0 ? 'degraded' : 'ok';
-    if (status === 'degraded') {
+    if (failedElements.length > 0) {
       notes.push('Some elements did not produce mesh output; GLB contains partial geometry.');
     }
 

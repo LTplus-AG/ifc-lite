@@ -789,7 +789,7 @@ the summary is printed only when `--out` names where the document went.
 - a GLB geometry file
 - a metadata JSON file with generation status and expressId mapping
 
-If meshing fails, LOD1 falls back to box geometry derived from LOD0.
+If meshing fails, LOD1 tries to use boxes derived from LOD0. It never substitutes boxes for a project with an unusable length unit. LOD1 keeps geometry from valid projects and reports the omitted elements. If no geometry remains after a unit refusal, the command fails.
 
 **Flags:**
 

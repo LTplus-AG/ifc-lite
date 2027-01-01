@@ -34,7 +34,7 @@ import {
 import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geometry-class';
 import { IfcParser, scanIfcEntities } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { collectExportMeshes } from './export-geometry.js';
+import { collectExportMeshes, demeshUnitWarning } from './export-geometry.js';
 import { elementLengthScales } from './element-length-scales.js';
 import { StepExporter } from './step-exporter.js';
 import {
@@ -352,8 +352,13 @@ export class DemeshSession {
       const generation = this.generation;
       const gp = await this.ensureProcessor();
       this.checkGeneration(generation);
-      const { meshes, coordinateInfo } = await collectExportMeshes(gp, this.source, () => this.checkGeneration(generation));
+      const { meshes, coordinateInfo, unitRefused } = await collectExportMeshes(
+        gp, this.source, () => this.checkGeneration(generation),
+      );
       this.checkGeneration(generation);
+      const warning = unitRefused ? await demeshUnitWarning(this.source) : undefined;
+      this.checkGeneration(generation);
+      if (warning) console.warn(warning);
       if (coordinateInfo) this.originShift = coordinateInfo.originShift;
       this.meshes = meshes;
       return meshes;

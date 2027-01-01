@@ -57,6 +57,17 @@ ENDSEC;
 END-ISO-10303-21;`);
 }
 
+// The second project declares an offset length unit, which cannot scale a mesh.
+// Use real ownership edges so the WASM pre-pass decides which jobs to refuse.
+function twoProjects(withProducts = true, refuseFirst = false) {
+  return fixture(`${walls}
+#200=IFCPROJECT('0000000000000000000200',$,'Other',$,$,$,$,(#20),#201);
+#201=IFCUNITASSIGNMENT((#${refuseFirst ? 13 : 10}));
+${withProducts ? `#203=IFCWALL('0000000000000000000203',$,'A',$,$,#102,#41,$,.NOTDEFINED.);
+#204=IFCWALL('0000000000000000000204',$,'B',$,$,#106,#41,$,.NOTDEFINED.);
+#205=IFCRELAGGREGATES('0000000000000000000205',$,$,$,#200,(#203,#204));` : ''}`, refuseFirst);
+}
+
 function checkWalls(meshes: MeshData[]) {
   expect(meshes.map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
   for (const m of meshes) {
@@ -174,21 +185,69 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     }
   });
 
-  it('keeps valid projects and reports the missing ID on partial unit refusal', async () => {
-    const original = GeometryProcessor.prototype.processAdaptive;
-    vi.spyOn(GeometryProcessor.prototype, 'processAdaptive').mockImplementation(async function* (
-      this: GeometryProcessor, bytes, options,
-    ): AsyncGenerator<StreamingGeometryEvent> {
-      yield { type: 'unitRefused' };
-      for await (const e of original.call(this, bytes, options)) {
-        yield e.type === 'batch' ? { ...e, meshes: e.meshes.filter(m => m.expressId !== ids[0]) } : e;
-      }
-    });
-    const { meta, glb } = await generateLod1(fixture());
+  it('keeps valid projects and reports the missing IDs on partial unit refusal', async () => {
+    const { meta, glb } = await generateLod1(twoProjects());
     expect(meta.status).toBe('degraded');
     expect(meta.notes.join(' ')).toMatch(/length unit/i);
-    expect(meta.failedElements).toEqual([ids[0]]);
+    expect(meta.failedElements).toEqual([203, 204]);
     expect(meta.fallback).toBeUndefined();
-    expect(parseGLBToMeshData(glb).map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids.slice(1));
+    checkWalls(parseGLBToMeshData(glb));
+  });
+
+  it('does not report missing meshes when the refused project has no products', async () => {
+    const { meta, glb } = await generateLod1(twoProjects(false));
+    expect(meta.status).toBe('degraded');
+    expect(meta.failedElements).toEqual([]);
+    expect(meta.notes).toHaveLength(1);
+    expect(meta.notes[0]).toMatch(/length unit/i);
+    checkWalls(parseGLBToMeshData(glb));
+  });
+
+  it('warns once about the two omitted walls even when simplification follows ranking', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const session = new DemeshSession(twoProjects());
+    try {
+      const ranked = await session.heaviest(20);
+      expect(ranked.map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+      const result = await session.simplify([ids[0], 203]);
+      expect(result.elements.map(m => m.expressId)).toEqual([ids[0]]);
+      expect(result.skipped.map(m => m.expressId)).toEqual([203]);
+      const warnings = warn.mock.calls.map(args => args.join(' ')).filter(text => text.includes('DemeshSession'));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/2 elements.*length unit/i);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('also counts omitted walls when the first project is refused', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const session = new DemeshSession(twoProjects(true, true));
+    try {
+      const ranked = await session.heaviest(20);
+      expect(ranked.map(m => m.expressId).sort((a, b) => a - b)).toEqual([203, 204]);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/DemeshSession.*8 elements.*length unit/i));
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('refuses GPU parametric parts alongside flat meshes from a shared processor', async () => {
+    const gp = new GeometryProcessor({ gpuParametric: true });
+    const session = new DemeshSession(fixture(), { geometryProcessor: gp });
+    try {
+      await gp.init();
+      const { meshes } = await gp.process(fixture());
+      vi.spyOn(gp, 'processAdaptive').mockImplementation(async function* (): AsyncGenerator<StreamingGeometryEvent> {
+        yield {
+          type: 'batch', meshes, totalSoFar: meshes.length + 1,
+          gpuParametricBlobs: [new ArrayBuffer(16)], gpuParametricItems: 1,
+        };
+      });
+      await expect(session.heaviest(8)).rejects.toThrow(/gpuParametric: false/);
+    } finally {
+      session.destroy();
+      gp.dispose();
+    }
   });
 });

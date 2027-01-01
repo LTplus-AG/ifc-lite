@@ -65,12 +65,13 @@ mod tests {
 
     #[test]
     fn a_solid_drawn_to_the_end_of_its_line_is_no_work_budget_refusal() {
-        let mut d = GeometryDiagnostics::default();
-        d.total_budget_refusals = 1;
-        d.budget_refusals = vec![serde_json::from_value(serde_json::json!({
+        let refusal = serde_json::from_value(serde_json::json!({
             "budget": super::LENGTH_ON_LINE, "limit": 505, "reached": 705, "sourceId": 169529,
             "productId": 169518, "productType": "IfcBeam", "GlobalId": "beam",
-        })).unwrap()];
+        })).unwrap();
+        let d = GeometryDiagnostics {
+            total_budget_refusals: 1, budget_refusals: vec![refusal], ..Default::default()
+        };
         assert_eq!(budget_refusal_lines(&d), ["Drawn to the end of its line: length in mm of a sectioned solid \
             on its line limit=505 reached=705 product=#169518 IfcBeam GlobalId=beam source=#169529"]);
     }

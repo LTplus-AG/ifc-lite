@@ -32,8 +32,9 @@ const SOLIDS: &str = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
 #20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.5,0.5);\n\
 #19=IFCEXTRUDEDAREASOLID(#20,#18,#2,3.);\n";
 
-/// A type the boolean operand mesher has no branch for, so it is lost.
-const LOST: &str = "#30=IFCRIGHTCIRCULARCYLINDER($,1.,0.5);\n";
+/// The polygonal subtype has no registered processor (#16095).
+const LOST: &str = "#29=IFCPOLYLINE((#11,#1));\n\
+#30=IFCSWEPTDISKSOLIDPOLYGONAL(#29,0.5,$,$,$,$);\n";
 
 /// Mesh item `#50` of `SOLIDS` plus `tail`: its volume and the recorded losses.
 fn mesh(tail: &str) -> (f64, Vec<BoolFailureReason>) {

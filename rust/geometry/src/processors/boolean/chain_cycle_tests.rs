@@ -1370,11 +1370,11 @@ fn collect_polygonal_chain_stops_at_an_unreadable_operator() {
 }
 
 /// `#5` meshes EMPTY as an operand because no built-in processor takes its
-/// type, so the operand walk records `UnsupportedOperand` for it. It was an
-/// `IfcSphere` until #4560 routed operands through the router's table, which
-/// meshes spheres; the triangle-count asserts below fail if this one gains a
-/// processor too.
-const UNSUPPORTED_BASE: &str = "#5=IFCRIGHTCIRCULARCYLINDER($,1.,0.5);\n";
+/// type, so the operand walk records `UnsupportedOperand` for it. The polygonal
+/// subtype has no registration of its own (#16095).
+const UNSUPPORTED_BASE: &str = "#7=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#8=IFCPOLYLINE((#7,#4));\n\
+#5=IFCSWEPTDISKSOLIDPOLYGONAL(#8,0.5,$,$,$,$);\n";
 
 /// Count `(UnsupportedOperand, EmptyOperand)` records: one dropped operand
 /// must produce exactly one of them, the cause over the consequence.
@@ -1612,7 +1612,7 @@ fn a_nested_operand_emptied_by_an_unsupported_operand_records_it_once() {
 #[test]
 fn a_nested_union_of_two_unsupported_operands_records_each_once() {
     let data = format!(
-        "{TWO_BLOCKS}{UNSUPPORTED_BASE}#6=IFCRIGHTCIRCULARCONE($,1.,0.5);\n\
+        "{TWO_BLOCKS}{UNSUPPORTED_BASE}#6=IFCSWEPTDISKSOLIDPOLYGONAL(#8,0.25,$,$,$,$);\n\
          #13=IFCBOOLEANRESULT(.UNION.,#5,#6);\n\
          #20=IFCBOOLEANRESULT(.DIFFERENCE.,#1,#13);\n"
     );

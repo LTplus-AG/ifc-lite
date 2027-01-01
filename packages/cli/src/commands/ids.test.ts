@@ -233,6 +233,31 @@ async function validateText(rules: string, json = false) {
 }
 
 describe('IDS evaluation gaps', () => {
+  // #4259: this fixture has a GlobalId but no Name, so check the populated attribute.
+  const refused = `<specification name="Refused pattern" ifcVersion="IFC4">
+    <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+    <requirements><attribute><name><simpleValue>GlobalId</simpleValue></name>
+      <value><xs:restriction base="xs:string"><xs:pattern value="(a+)+b"/></xs:restriction></value>
+    </attribute></requirements></specification>`;
+
+  it('exits 2 for a refused pattern and explains the incomplete check', async () => {
+    const out = await validateText(refused);
+    expect(out.code).toBe(2);
+    expect(out.text).toContain('Result: NOT EVALUATED');
+    expect(out.text).toContain('unsafe regex pattern rejected');
+  });
+
+  it('reports a refused pattern as a rule-wide gap in JSON', async () => {
+    const out = await validateText(refused, true);
+    expect(out.code).toBe(2);
+    expect(JSON.parse(out.text)).toMatchObject({
+      summary: { failedSpecifications: 1, notEvaluatedSpecifications: 1 },
+      report: { specificationResults: [{ notEvaluated: [
+        { expressId: null, reason: expect.stringContaining('unsafe regex pattern rejected') },
+      ] }] },
+    });
+  });
+
   it('reports the reason and exits 2 when only verification failed', async () => {
     const out = await validateText(unresolved);
     expect(out.code).toBe(2);

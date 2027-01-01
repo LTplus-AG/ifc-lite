@@ -11,7 +11,7 @@ import type { CompactEntityIndex } from './compact-entity-index.js';
 import { compactEntityIndexFromColumns } from './compact-entity-index-transport.js';
 import { buildCompactEntityIndexAsync } from './compact-entity-index.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
-import { selectEntityColumns } from './select-entity-columns.js';
+import { rowsInIdOrder, selectEntityColumns } from './select-entity-columns.js';
 import {
   isElementEntityType,
   isGroupEntityType,
@@ -365,13 +365,17 @@ export async function prepareColumnarEntities(
     },
     async buildPrimaryIndex() {
       if (refs) return buildCompactEntityIndexAsync(deferPropertyAtomIndex ? refs.filter((ref, i) => isDeferredRow ? !isDeferredRow(i) : isPrimary(ref.type)) : refs);
-      if (!deferPropertyAtomIndex || propertyAtomCount === 0) return compactEntityIndexFromColumns(columns!);
-      return isDeferredRow ? selectEntityColumns(columns!, indexedCount, undefined, collectPrimaryRowIndices(count, isDeferredRow)) : selectEntityColumns(columns!, indexedCount, isPrimary);
+      const ids = columns!.expressIds;
+      if (deferPropertyAtomIndex && propertyAtomCount > 0) {
+        return isDeferredRow ? selectEntityColumns(columns!, indexedCount, undefined, rowsInIdOrder(ids, collectPrimaryRowIndices(count, isDeferredRow))) : selectEntityColumns(columns!, indexedCount, isPrimary, rowsInIdOrder(ids));
+      }
+      const rows = rowsInIdOrder(ids);
+      return rows ? selectEntityColumns(columns!, count, undefined, rows) : compactEntityIndexFromColumns(columns!);
     },
     async buildDeferredIndex() {
       if (!deferPropertyAtomIndex || propertyAtomCount === 0) return undefined;
       if (refs) return buildCompactEntityIndexAsync(propertyAtomRefs, undefined, 1024, 2);
-      return selectEntityColumns(columns!, propertyAtomCount, undefined, deferredRows, 1024, 2);
+      return selectEntityColumns(columns!, propertyAtomCount, undefined, rowsInIdOrder(columns!.expressIds, deferredRows), 1024, 2);
     },
   };
 }

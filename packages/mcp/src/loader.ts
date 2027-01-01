@@ -17,6 +17,7 @@ import { buildIfcxDataStore, IfcParser, validateStepInput, type IfcDataStore } f
 import { sourceModelIdentity } from '@ifc-lite/cache';
 import type { EvaluationFile } from '@ifc-lite/ifcx';
 import { createBimContext, type BimContext } from '@ifc-lite/sdk';
+import { withColumnScan } from './column-scan.js';
 import type { LoadedModel, ModelRegistry } from './context.js';
 import { HeadlessLikeBackend } from './headless-backend.js';
 import { rememberLoadedSource } from './loaded-source.js';
@@ -101,9 +102,10 @@ export async function loadIfcModelFromBytes(bytes: Uint8Array, name: string, mod
       const { parseIfcx } = await import('@ifc-lite/ifcx');
       store = buildIfcxDataStore(await parseIfcx(arrayBuffer, { onEmbeddedDocuments: (file) => { embedded = file; } }), arrayBuffer);
     } else {
-      store = await parser.parseColumnar(arrayBuffer, {
+      store = await withColumnScan(arrayBuffer.byteLength, (wasmApi) => parser.parseColumnar(arrayBuffer, {
+        wasmApi,
         onDiagnostic: (m) => { if (m.startsWith('scan: ')) scanWarnings.push(m); },
-      });
+      }));
     }
     store.fileSize = buffer.byteLength;
   } finally {

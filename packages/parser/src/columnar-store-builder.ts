@@ -367,5 +367,6 @@ export async function scanAndBuildColumnarStore(
         if (validationLabel !== undefined) assertParsedSourceEntities({ entityCount: 0 }, input, validationLabel);
         else warnEmptyRecovery(input);
     }
-    return buildColumnarStore(buffer, entityColumns ?? entityRefs, options);
+    // `lazyIndexes` is for pre-pass columns only; those of a scan give the plain `Map`s a record scan gives.
+    return buildColumnarStore(buffer, entityColumns ?? entityRefs, scanPath === 'wasm' ? { ...options, lazyIndexes: false } : options);
 }

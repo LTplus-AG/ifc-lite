@@ -11,6 +11,7 @@ import type { EntityScanWorkerResult } from './scan-worker-inline.js';
 import { isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import { StepTokenizer } from './tokenizer.js';
 import type { EntityRef } from './types.js';
+import { scanColumnsWithWasm } from './wasm-column-scan.js';
 
 export type EntityScanPath = 'worker' | 'wasm' | 'tokenizer' | 'pre-scanned';
 
@@ -204,6 +205,17 @@ export async function scanEntitiesCore(
     uint8Buffer = (buffer as IfcSourceBytes).materialize();
   }
 
+  if (keepColumns && processed === 0 && uint8Buffer && wasmBytesScanAllowed(uint8Buffer.byteLength)) {
+    entityColumns = scanColumnsWithWasm(options.wasmApi, uint8Buffer) ?? undefined;
+    if (entityColumns) {
+      processed = entityColumns.expressIds.length;
+      scanPath = 'wasm';
+      // Columns are only accepted from a scan that refused nothing; a count here is from a discarded worker scan.
+      oversizedIdCount = malformedRecordCount = 0;
+      oversizedReported = malformedReported = true;
+    }
+  }
+
   const wasmScanFn = processed === 0 && uint8Buffer ? selectWasmScanFunction(options.wasmApi, uint8Buffer) : null;
   if (processed === 0 && wasmScanFn) {
     try {
@@ -275,7 +287,7 @@ export async function scanEntitiesCore(
   options.onDiagnostic?.(`scan complete: entities=${processed} elapsed=${elapsedMs.toFixed(0)}ms`);
   options.onProgress?.({ phase: 'scanning', percent: 100 });
 
-  return { report, entityRefs, ...(entityColumns && processed > 0 && scanPath === 'pre-scanned' ? { entityColumns } : {}), processed, elapsedMs, scanPath, oversizedIdCount, malformedRecordCount };
+  return { report, entityRefs, ...(entityColumns && processed > 0 ? { entityColumns } : {}), processed, elapsedMs, scanPath, oversizedIdCount, malformedRecordCount };
 }
 
 /**

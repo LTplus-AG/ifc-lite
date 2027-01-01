@@ -32,7 +32,8 @@ enum Steps {
     Edge,
     /// Finer steps are asked for; nothing has taken them yet.
     Finer,
-    /// Finer steps are asked for, and at least one edge or rim took them.
+    /// Finer steps are asked for, and at least one edge or rim took them, or a
+    /// plane face had an opening cut.
     Used,
 }
 
@@ -83,6 +84,16 @@ pub(super) fn gap_segments(gap: f64, whole: bool, bare: bool, quality: Tessellat
     }
     STEPS.set(Steps::Used);
     scale_segments(round_base(gap), if whole { 6 } else { 1 }, 48, quality)
+}
+
+/// Whether the edges that are read now take the finer steps.
+pub(super) fn takes_finer() -> bool {
+    STEPS.get() != Steps::Edge
+}
+
+/// Note that the shell differs from one with the steps of its edges.
+pub(super) fn take_finer() {
+    STEPS.set(Steps::Used);
 }
 
 /// Whether a face lies on a surface that can give a cylindrical or revolved

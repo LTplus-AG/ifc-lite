@@ -36,6 +36,15 @@ pub(super) enum FaceGeometry {
     Extrusion(ExtrusionMesh),
 }
 impl FaceGeometry {
+    /// One region is a face as before; several are the disjoint outer bounds of one face (#9945).
+    pub(super) fn of_plane(mut plans: Vec<PlanarPlan>) -> Self {
+        match plans.len() {
+            0 => Self::Empty,
+            1 => Self::Planar(plans.remove(0)),
+            _ => Self::PlanarRegions(plans),
+        }
+    }
+
     pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
         match self {
             Self::Empty => Ok((Vec::new(), Vec::new())),

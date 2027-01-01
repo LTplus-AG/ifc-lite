@@ -63,10 +63,10 @@ async function handle(msg: ScanRequest): Promise<void> {
   const { file, frame, folder } = msg;
   const alive = signsOfLife(limitMs => send({ kind: 'scanAlive', limitMs }));
   const result = await scanWithDuplicateReplay(file, frame,
-    () => openHeldFolder(folder ?? '', alive), sendScan, async () => {
+    () => openHeldFolder(folder ?? '', alive), sendScan, async projectUnits => {
       await new Promise<void>(resolve => {
         startReplay = resolve;
-        send({ kind: 'scanReplay' });
+        send({ kind: 'scanReplay', ...(projectUnits && { projectUnits: true as const }) });
       });
       credits = SCAN_CREDITS;
     }, undefined, alive);

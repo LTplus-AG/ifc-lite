@@ -107,6 +107,8 @@ export interface StepScanStateResult {
    * there is one only when the scan started inside a literal.
    */
   strayQuotes: number;
+  /** Where a scan of the next slice has to begin, and in which state: everything before `at` is done with. */
+  resume: { at: number; inData: boolean; inComment: boolean };
 }
 
 /**
@@ -128,12 +130,14 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
   let inComment = Boolean(opts.initialInComment);
   let atRecordBoundary = opts.initialAtRecordBoundary ?? (!inQuote && !inComment);
 
+  let resume = { at: i, inData: Boolean(inData), inComment };
   const result = (): StepScanStateResult => ({
-    schema, endedInQuote: inQuote, endedInComment: inComment, unquotedPageOperand, strayQuotes,
+    schema, resume, endedInQuote: inQuote, endedInComment: inComment, unquotedPageOperand, strayQuotes,
     endedPagePrefix: inQuote ? pageTail(bytes, prior) : undefined,
   });
 
   while (i < len) {
+    if (atRecordBoundary && !inComment) { resume.at = i; resume.inData = inData; resume.inComment = false; }
     const ch = bytes[i]!;
     if (inComment) {
       if (ch === 42 && i + 1 < len && bytes[i + 1] === 47) { inComment = false; i += 2; }
@@ -193,6 +197,8 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
         if (end.kind === 'stray') {
           strayQuotes++;
           i = nextDeclaration(bytes, end.at);
+          // The text of the damaged record can go on in the next slice.
+          if (i === len) return result();
           continue;
         }
         i = end.at + 1;
@@ -208,6 +214,8 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
     atRecordBoundary = false;
     i++;
   }
+  // Of a comment that goes on, only a `*` at the very end can matter to the next slice.
+  if (atRecordBoundary && !inQuote) resume = { at: inComment && bytes[len - 1] === 42 ? len - 1 : len, inData, inComment };
   return result();
 }
 

@@ -33,7 +33,8 @@ export function layerSetLengthScale(store: IfcDataStore, view: View, materialId:
   };
   const layerSetId = setOf(materialId);
   for (const { relatingId, relatedIds } of readRelatedLists(store, 'IfcRelAssociatesMaterial', view)) {
-    if (relatingId === undefined || setOf(relatingId) !== layerSetId) continue;
+    // Two usages that name no layer set have nothing in common.
+    if (relatingId === undefined || (relatingId !== materialId && (layerSetId === null || setOf(relatingId) !== layerSetId))) continue;
     for (const id of relatedIds) {
       const scale = elementLengthUnitScale(store, id, fileScale);
       if (scale !== fileScale) return scale;

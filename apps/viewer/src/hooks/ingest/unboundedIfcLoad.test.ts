@@ -1229,7 +1229,7 @@ const tileAt = (tileId: number, at: number) => encodeTilePayload({
  */
 function serveStreamingIndex({
   open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, scout = Promise.resolve(), release = Promise.resolve(),
-  fails = () => undefined, unplacedAt,
+  fails = () => undefined, unplacedAt, projectIds,
 }: {
   open: 'cold' | 'warm'; lengthScale: number; spatialTree: ArrayBuffer; nodes: object[]; totalEntities?: number;
   scout?: Promise<void>; release?: Promise<void>;
@@ -1237,9 +1237,11 @@ function serveStreamingIndex({
   fails?: (kind: string) => { name: string; error: string } | undefined;
   /** The scan finds no position for any object, and gives its usual box for that. The tiles 1, 2, ... are 10 m boxes at these places. */
   unplacedAt?: readonly number[];
+  /** Named by the scan, and in the saved index, when there are several. */
+  projectIds?: number[];
 } & Awaited<ReturnType<typeof makeWarmFixture>>) {
   const warm = open === 'warm'
-    ? { ...warmPayload, manifest: { ...warmPayload.manifest, lengthScale, totalEntities, ...(unplacedAt && { ...NOWHERE, tileCount: unplacedAt.length }) },
+    ? { ...warmPayload, manifest: { ...warmPayload.manifest, lengthScale, totalEntities, ...(projectIds && { projectIds }), ...(unplacedAt && { ...NOWHERE, tileCount: unplacedAt.length }) },
       spatialTreeBuf: spatialTree, ...(unplacedAt && { tilesMetaBuf: serializeTilesMeta(unplacedTiles(unplacedAt)) }) }
     : { hit: false };
   const none = new Uint32Array(0);
@@ -1272,7 +1274,7 @@ function serveStreamingIndex({
           blocks, knownRepMapIds: none, stripeHashes: ['0123456789abcdef'], spatialTree: { nodes },
           tiles: unplacedAt ? unplacedTiles(unplacedAt) : [{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }],
           ...(unplacedAt ? NOWHERE : { boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1] }),
-          totalEntities, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
+          totalEntities, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0, ...(projectIds && { projectIds }),
         } });
       }, (error: Error) => reply({ kind: 'error', error: error.message }));
       else if (msg.id !== undefined) reply({ id: msg.id, ok: true });
@@ -1975,7 +1977,7 @@ async function withTwoProjects(
     const fixture = await makeWarmFixture(`mixed-${open}.ifc`, 21, twoProjects(second));
     const nodes = [1, 2].map((expressId) => (
       { expressId, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'P', parentId: 0, containedCount: 0 }));
-    serveStreamingIndex({ ...fixture, lengthScale: 1, ...gates, open, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
+    serveStreamingIndex({ ...fixture, lengthScale: 1, ...gates, open, nodes, spatialTree: tree.serializeSpatialTree({ nodes }), projectIds: [1, 2] });
     const { renderer } = makeStubRenderer(device);
     markGlobalRendererConfigured(renderer);
     setGlobalRendererRef({ current: renderer });

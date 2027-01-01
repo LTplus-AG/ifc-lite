@@ -7,8 +7,8 @@
 
 The `@ifc-lite/diff` package compares two revisions of a model and classifies every entity as **added**, **modified**, **deleted**, or **unchanged**. It is a pure, headless, store-agnostic engine: you supply fingerprints, it matches and classifies. The viewer's Compare UI and the [CLI](cli.md) both build on the same core.
 
-For local STEP files, the CLI’s `diff --by-content` and MCP’s `model_diff` compare
-numeric properties in SI using the property's explicit `Unit` when present.
+For local STEP files, the viewer, the CLI’s `diff --by-content` and `git-diff`, and
+MCP’s `model_diff` compare numeric properties in SI using the property's explicit `Unit` when present.
 For example, 2 m and 2000 mm compare equal even within a metre project,
 while 2 m² differs from either, and 20 °C equals 293.15 K. For fingerprints, use
 `scaledPropertyValue(value, dataType, projectUnits, property, store)` from
@@ -18,7 +18,9 @@ the scaled number. The source store identifies the unit of a generic
 unit stays unknown. The three-argument form still returns a scalar. IFC has no measure
 type for a temperature difference, so an `IfcThermodynamicTemperatureMeasure` is
 always read as a temperature: 5 °C counts as 278.15 K even when a file means a
-difference of 5 K.
+difference of 5 K. The change details of the viewer and `git-diff` show the numbers as
+each file has them, with their units where the two files use different ones.
+Only the quantities in `git-diff` are listed in SI, without a unit.
 
 ## Compare two revisions in the viewer
 

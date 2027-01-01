@@ -142,6 +142,34 @@ describe('LayerProof', () => {
     expect(after([lower, [[0, 0.1], [0, 0.2], [4, 0.2]]], stepped)).toBe(true);
   });
 
+  it('an outline that was right does not count as kept where it is a hole now', () => {
+    const open = (ring: XY[]): XY[][] => [[...ring, ring[0]]];
+    const points = (ring: XY[]): Point2D[] => ring.map(([x, y]) => ({ x, y }));
+    const inner = box(1, 3, 0.02, 0.08), outer = box(0, 4, 0, 0.1);
+    const fill = (ring: XY[], ...holes: XY[][]): DrawingPolygon => ({ polygon: { outer: points(ring), holes: holes.map(points) }, entityId: 1, ifcType: 'IfcWall', modelIndex: 0, isCut: true });
+    const after = (...alone: DrawingPolygon[]): boolean => {
+      const proof = new LayerProof([[...open(outer), ...open(inner)].map(points)], 1e-4);
+      proof.mayStay([alone]);
+      return proof.fits([[fill(outer, [...inner].reverse())]]);
+    };
+    expect(after(fill([...outer].reverse(), inner))).toBe(true);
+    expect(after(fill(inner))).toBe(false);
+  });
+
+  it('a wrong edge in a slot 0.5 mm wide does not run through the inside of the ring around it', () => {
+    const points = (ring: XY[]): Point2D[] => ring.map(([x, y]) => ({ x, y }));
+    const fill = (ring: XY[], ...holes: XY[][]): DrawingPolygon => ({ polygon: { outer: points(ring), holes: holes.map(points) }, entityId: 1, ifcType: 'IfcWall', modelIndex: 0, isCut: true });
+    // Two layers, whose joint may have a step or not. A third one has next to no area and no lines: its edges are wrong, in both of the others.
+    const joint: XY[] = [[3, 0.1], [3, 0.12], [2, 0.12], [2, 0.1]], edge = (y: number): DrawingPolygon => fill([[1, y], [1.8, y], [1.4, y + 1e-5]]);
+    const after = (...slot: XY[][]): boolean => {
+      const proof = new LayerProof([[...LOWER, ...slot.map((ring) => [...ring, ring[0]])].map(points), UPPER.map(points), []], 1e-4);
+      proof.mayStay([[fill(box(0, 4, 0, 0.1), ...slot)], [fill(box(0, 4, 0.1, 0.2))], [edge(0.05), edge(0.15)]]);
+      return proof.fits([[fill([[0, 0], [4, 0], [4, 0.1], ...joint, [0, 0.1]], ...slot)], [fill([[0, 0.1], ...[...joint].reverse(), [4, 0.1], [4, 0.2], [0, 0.2]])], []]);
+    };
+    expect(after()).toBe(true);
+    expect(after(box(0.5, 2.3, 0.04975, 0.05025))).toBe(false);
+  });
+
   it('gives up on two thousand lines on top of each other', () => {
     // Each begins where the others do and ends 0.05 mm farther on, so that no piece is long enough to be refused.
     const lines = (count: number): Point2D[][][] => Array.from({ length: count }, (_, i) => [[{ x: 0, y: 0 }, { x: 0.00005 * (i + 1), y: 0 }]]);

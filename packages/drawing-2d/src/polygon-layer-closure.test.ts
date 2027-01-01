@@ -13,6 +13,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { polygonSignedArea } from './math.js';
 import { PolygonBuilder } from './polygon-builder.js';
 import { SectionCutter } from './section-cutter.js';
+import { pointInPolygon } from './polygon-loop-assembly.js';
 import type { CutSegment, DrawingPolygon, Point2D } from './types.js';
 
 type Color = [number, number, number, number];
@@ -478,6 +479,22 @@ describe('fills of a part of several colours', () => {
     const polygons = new PolygonBuilder().buildPolygons([...tabbed(0), ...caps(RED), ...moved([...tabbed(0), ...caps(BLUE)], along, 0.02)]);
     expect(area(polygons, GREEN)).toBeCloseTo(1.3, 6);
     for (const color of [RED, BLUE]) expect(area(polygons, color)).toBeCloseTo(0.004, 6);
+  });
+
+  it.each<[string, Color | undefined, number | undefined, number | undefined, boolean]>([
+    ['of the same layer, its ends closed to points', GREEN, undefined, undefined, true],
+    ['of another material, the ends of the core closed to points', GREEN, undefined, 100, true],
+    ['of the same layer', undefined, 99, 99, false],
+  ])('a second solid in the core of a beam, %s: what was filled does not become a hole', (_, color, core, own, pointed) => {
+    const as = (materialId: number | undefined, segments: CutSegment[]): CutSegment[] => materialId === undefined ? segments : segments.map((s) => ({ ...s, materialId }));
+    const ends: Array<[XZ, XZ]> = pointed ? [...path([1.2, 0.45], [1.19, 0.4], [1.2, 0.35]), ...path([2.2, 0.35], [2.21, 0.4], [2.2, 0.45])]
+      : [[[1.2, 0.35], [1.2, 0.45]], [[2.2, 0.35], [2.2, 0.45]]];
+    const solid = box(1.21, 2.19, 0.355, 0.445);
+    const polygons = new PolygonBuilder().buildPolygons([
+      ...cut(GREY, ...path([1.2, 0.35], [1.2, 0.25], [2.2, 0.25], [2.2, 0.35])), ...as(core, cut(color, ...ends)),
+      ...as(own, cut(color, ...path(...solid, solid[0]))), ...cut(BLUE, ...path([1.2, 0.45], [1.2, 0.55], [2.2, 0.55], [2.2, 0.45]))]);
+    const at = { x: 1.7, y: 0.4 };
+    expect(polygons.some(({ materialId, polygon: { outer, holes } }) => materialId === own && pointInPolygon(at, outer) && !holes.some((hole) => pointInPolygon(at, hole)))).toBe(true);
   });
 
   it.each([0.25, 0.35])('panels that are right stay, though a beam %s m up in the same part is not; on its own the beam is closed anew', (z) => {

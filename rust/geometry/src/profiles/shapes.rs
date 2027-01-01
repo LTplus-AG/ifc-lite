@@ -77,8 +77,12 @@ impl ProfileProcessor {
             .real_at(slot::IfcCircleProfileDef::RADIUS)
             .ok_or_else(|| Error::geometry("Circle missing Radius".to_string()))?;
 
-        // 36 segments at Medium for a smooth appearance; scaled by quality.
-        let segments = self.quality().circle_profile_segments(36);
+        Ok(Self::circle_disk(radius, self.quality()))
+    }
+
+    /// The same stored rim must fit a circular extrusion and a CSG primitive (#16095).
+    pub(crate) fn circle_disk(radius: f64, quality: crate::TessellationQuality) -> Profile2D {
+        let segments = quality.circle_profile_segments(36);
         let mut points = Vec::with_capacity(segments);
 
         for i in 0..segments {
@@ -88,7 +92,7 @@ impl ProfileProcessor {
             points.push(Point2::new(x, y));
         }
 
-        Ok(Profile2D::new(points))
+        Profile2D::new(points)
     }
 
     /// Process ellipse profile

@@ -122,6 +122,7 @@ pub(super) fn is_drawable_rep_item(ty: &IfcType) -> bool {
             | IfcType::IfcBSplineSurfaceWithKnots | IfcType::IfcRationalBSplineSurfaceWithKnots
             | IfcType::IfcShellBasedSurfaceModel | IfcType::IfcFaceBasedSurfaceModel
             | IfcType::IfcBlock | IfcType::IfcSphere | IfcType::IfcCsgSolid
+            | IfcType::IfcRightCircularCylinder | IfcType::IfcRightCircularCone | IfcType::IfcRectangularPyramid
             | IfcType::IfcAlignment | IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge
             | IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace | IfcType::IfcSurfaceOfLinearExtrusion
             | IfcType::IfcCurveBoundedPlane | IfcType::IfcRectangularTrimmedSurface | IfcType::IfcCurveBoundedSurface

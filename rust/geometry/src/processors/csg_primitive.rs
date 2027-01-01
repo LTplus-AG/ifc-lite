@@ -6,9 +6,7 @@
 //!
 //! Handles `IfcCsgSolid` (the solid-model wrapper around a CSG tree) and the
 //! `IfcCsgPrimitive3D` subtypes that can sit at the leaves of that tree.
-//! `IfcBlock` is here; `IfcSphere` lives in the `sphere` sibling. The rest
-//! (`IfcRectangularPyramid`, `IfcRightCircularCone`, `IfcRightCircularCylinder`)
-//! are not yet implemented.
+//! The cylinder, cone and pyramid share a base profile and a placement.
 
 use crate::{BoolFailure, Error, Mesh, Result, TessellationQuality, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
@@ -117,6 +115,11 @@ impl Default for CsgSolidProcessor {
     }
 }
 
+pub(crate) fn is_tree_root(kind: &IfcType) -> bool {
+    matches!(kind, IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult
+        | IfcType::IfcBlock | IfcType::IfcSphere) || plan::has_base_profile(kind)
+}
+
 /// Resolve and validate `IfcCsgSolid.TreeRootExpression`.
 ///
 /// Per IFC 4.3 (`TreeRootExpression : IfcCsgSelect`), the root must be an
@@ -124,8 +127,7 @@ impl Default for CsgSolidProcessor {
 /// Reject that case explicitly so a malformed (or adversarial) file with a
 /// self-reference cannot recurse. That guard is one hop wide; the operand
 /// path threaded through the boolean continuation closes the two-hop
-/// CSG -> Boolean -> CSG cycle it cannot see (#2866). Only a boolean, an
-/// `IfcBlock` or an `IfcSphere` is returned.
+/// CSG -> Boolean -> CSG cycle it cannot see (#2866).
 pub(crate) fn resolve_tree_root(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
@@ -137,10 +139,7 @@ pub(crate) fn resolve_tree_root(
         .resolve_ref(root_attr)?
         .ok_or_else(|| Error::geometry("IfcCsgSolid TreeRootExpression unresolved".to_string()))?;
     match root.ifc_type {
-        IfcType::IfcBooleanResult
-        | IfcType::IfcBooleanClippingResult
-        | IfcType::IfcBlock
-        | IfcType::IfcSphere => Ok(root),
+        ref kind if is_tree_root(kind) => Ok(root),
         IfcType::IfcCsgSolid => Err(Error::geometry(
             "IfcCsgSolid TreeRootExpression must be IfcBooleanResult or \
              IfcCsgPrimitive3D, not another IfcCsgSolid (spec violation)"
@@ -164,6 +163,7 @@ pub(crate) fn primitive_root_mesh(
     match root.ifc_type {
         IfcType::IfcBlock => BlockProcessor::new().process(root, decoder, schema, quality),
         IfcType::IfcSphere => SphereProcessor::new().process(root, decoder, schema, quality),
+        ref kind if plan::has_base_profile(kind) => plan::lower_primitive(root, decoder, quality, None)?.evaluate(),
         ref other => Err(Error::geometry(format!(
             "Unsupported IfcCsgSolid TreeRootExpression: {other}"
         ))),
@@ -171,6 +171,29 @@ pub(crate) fn primitive_root_mesh(
 }
 
 impl GeometryProcessor for CsgSolidProcessor {
+    fn lower_owned(
+        &self,
+        entity: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        quality: TessellationQuality,
+        rtc_file_units: Option<(f64, f64, f64)>,
+    ) -> Option<Result<crate::program::OwnedConstructor>> {
+        use crate::program::{constructor::Constructor, OwnedConstructor};
+        // Only unwrap a single leaf here for the item's f64 rebase. Other
+        // wrappers keep the boolean continuation, recorder and cycle guards.
+        let root;
+        let leaf = if entity.ifc_type == IfcType::IfcCsgSolid {
+            rtc_file_units?;
+            root = resolve_tree_root(entity, decoder).ok()?;
+            if !plan::has_base_profile(&root.ifc_type) { return None; }
+            &root
+        } else {
+            entity
+        };
+        Some(plan::lower_primitive(leaf, decoder, quality, rtc_file_units)
+            .map(|plan| OwnedConstructor::new(Constructor::Primitive(plan))))
+    }
+
     fn process(
         &self,
         entity: &DecodedEntity,
@@ -178,6 +201,9 @@ impl GeometryProcessor for CsgSolidProcessor {
         _schema: &IfcSchema,
         quality: TessellationQuality,
     ) -> Result<Mesh> {
+        if plan::has_base_profile(&entity.ifc_type) {
+            return plan::lower_primitive(entity, decoder, quality, None)?.evaluate();
+        }
         // Top-level entry: the program's continuation from the unguarded CSG
         // hop, drained with this processor's recorder. The router drives the
         // same continuation step by step.
@@ -189,7 +215,8 @@ impl GeometryProcessor for CsgSolidProcessor {
     }
 
     fn supported_types(&self) -> Vec<IfcType> {
-        vec![IfcType::IfcCsgSolid]
+        vec![IfcType::IfcCsgSolid, IfcType::IfcRightCircularCylinder,
+            IfcType::IfcRightCircularCone, IfcType::IfcRectangularPyramid]
     }
 
     fn take_bool_failures(&self) -> Vec<BoolFailure> {

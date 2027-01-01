@@ -72,7 +72,7 @@ impl GeometryRouter {
             IfcType::IfcFaceBasedSurfaceModel | IfcType::IfcShellBasedSurfaceModel => {
                 self.surface_model_first_vertex(item, decoder)
             }
-            _ => None,
+            _ => crate::processors::csg_primitive::plan::base_origin(item, decoder),
         }?;
         Some((
             point.0 * self.unit_scale(),

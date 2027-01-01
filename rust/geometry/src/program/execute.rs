@@ -13,6 +13,7 @@ pub(super) fn construct(plan: OwnedConstructor) -> Result<Mesh> {
         Constructor::SweptArea(plan) => plan.evaluate(),
         Constructor::Block(plan) => Ok(plan.evaluate()),
         Constructor::Sphere(plan) => Ok(plan.evaluate()),
+        Constructor::Primitive(plan) => plan.evaluate(),
         Constructor::Triangles(plan) => Ok(plan.evaluate()),
         Constructor::Polygons(plan) => Ok(plan.evaluate()),
         Constructor::FacetedBrep(plan) => Ok(plan.evaluate()),

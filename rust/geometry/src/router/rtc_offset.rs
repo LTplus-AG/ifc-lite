@@ -244,7 +244,7 @@ impl GeometryRouter {
             // Structural topology: faces, and a member's edges (#12087).
             IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace => self.face_first_vertex(item, decoder),
             IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge => structural_edge::first_vertex(item, decoder),
-            _ => None,
+            _ => crate::processors::csg_primitive::plan::base_origin(item, decoder),
         }
     }
 }

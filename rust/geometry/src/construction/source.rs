@@ -62,8 +62,7 @@ pub(super) fn admit(router: &GeometryRouter, schema: &IfcSchema,
                 .ok_or_else(|| Requirement::SourceAdmission("IfcCsgSolid missing TreeRootExpression reference".into()))?;
             let root_entity = decoder.decode_by_id(root)
                 .map_err(|error| Requirement::SourceAdmission(error.to_string()))?;
-            if !matches!(root_entity.ifc_type, IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult
-                | IfcType::IfcBlock | IfcType::IfcSphere) {
+            if !crate::processors::csg_primitive::is_tree_root(&root_entity.ifc_type) {
                 return Err(Requirement::SourceAdmission(format!("Unsupported IfcCsgSolid TreeRootExpression: {}", root_entity.ifc_type)));
             }
             Ok(Admission::Operation(Pending::Csg { root: (root, Role::Base) }))

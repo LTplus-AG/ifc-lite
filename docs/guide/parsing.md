@@ -269,8 +269,11 @@ await geometry.init();
 // Parse first (fast, metadata only)
 const store = await parser.parseColumnar(buffer);
 
-// Leaves out type geometry: shapes of IFC type objects that have no place in the building
-const isPlaced = (mesh: MeshData) => isPlacedGeometryClass(geometryClassOf(mesh));
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
 // Stream geometry progressively
 for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
@@ -280,7 +283,7 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
       break;
     case 'batch':
       // Add meshes to renderer as they arrive
-      renderer.addMeshes(event.meshes.filter(isPlaced), true);  // isStreaming = true
+      renderer.addMeshes(event.meshes.filter(isBuilt), true);  // isStreaming = true
       progressBar.value = event.totalSoFar;  // cumulative mesh count (no percentage on batch events)
       break;
     case 'complete':

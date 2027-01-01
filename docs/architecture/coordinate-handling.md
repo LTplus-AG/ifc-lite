@@ -520,6 +520,9 @@ stream event before the first batch, then yields RTC-shifted meshes:
 ```typescript
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
 const geometry = new GeometryProcessor();
 await geometry.init();
 
@@ -530,7 +533,9 @@ for await (const event of geometry.processStreaming(buffer)) {
     } else if (event.type === 'batch') {
         // Meshes already have RTC applied
         // (class 1 and 2 meshes are type geometry, without a place in the building)
-        renderer.addMeshes(event.meshes.filter((m) => isPlacedGeometryClass(geometryClassOf(m))));
+        renderer.addMeshes(event.meshes.filter(
+          (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+        ));
     }
 }
 ```

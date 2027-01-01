@@ -371,8 +371,11 @@ await geometry.init();
 const renderer = new Renderer(canvas);
 await renderer.init();
 
-// Leaves out type geometry: shapes of IFC type objects that have no place in the building
-const isPlaced = (mesh: MeshData) => isPlacedGeometryClass(geometryClassOf(mesh));
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
 // Stream geometry progressively
 for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
@@ -383,7 +386,7 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
 
     case 'batch':
       // Upload meshes to GPU as they arrive
-      renderer.addMeshes(event.meshes.filter(isPlaced), true);  // isStreaming = true
+      renderer.addMeshes(event.meshes.filter(isBuilt), true);  // isStreaming = true
 
       // Render current state
       renderer.render();
@@ -400,11 +403,11 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
 }
 ```
 
-Three details decide what you see:
+Three details in this example decide what you see:
 
 - **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
-- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `isPlaced` leaves these shapes out of every batch. A file without any placed geometry (a type library) then draws nothing. For such a file, collect all meshes first and call `selectModelMeshes()` from the same module once on the whole list: it then keeps the types that no element uses.
-- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows. To show only the building itself, also leave out meshes whose `mesh.ifcType` is `IfcSpace`, `IfcSpatialZone`, `IfcOpeningElement`, `IfcOpeningStandardCase` or `IfcVirtualElement`.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `isBuilt` leaves these shapes out of every batch. A file without any placed geometry (a type library) then draws nothing. For such a file, collect all meshes first and call `selectModelMeshes()` from the same module once on the whole list: it then keeps the types that no element uses.
+- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the example leaves them out by `ifcType`.
 
 The examples below use the same `geometry` and the same filter.
 
@@ -417,10 +420,15 @@ list. Batches arrive as each worker completes them.
 ```typescript
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
 // Explicit worker-pool streaming
 for await (const event of geometry.processParallel(new Uint8Array(buffer))) {
   if (event.type !== 'batch') continue;
-  const placed = event.meshes.filter((m) => isPlacedGeometryClass(geometryClassOf(m)));
+  const placed = event.meshes.filter(
+    (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+  );
   renderer.addMeshes(placed, true);
 }
 ```
@@ -433,13 +441,18 @@ when available, falling back to main-thread streaming otherwise:
 ```typescript
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
   switch (event.type) {
     case 'batch':
       // Note: multiple meshes may share an expressId (one per material/part);
       // group by expressId for per-element rendering or picking.
       renderer.addMeshes(
-        event.meshes.filter((m) => isPlacedGeometryClass(geometryClassOf(m))),
+        event.meshes.filter(
+          (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+        ),
         true,
       );
       break;
@@ -605,13 +618,18 @@ or a newer load):
 import { DEFAULT_HUNG_JOB_TIMEOUT_MS } from '@ifc-lite/geometry';
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
 const controller = new AbortController();
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer), {
   signal: controller.signal,
   hungJobTimeoutMs: DEFAULT_HUNG_JOB_TIMEOUT_MS,
 })) {
   if (event.type === 'batch') {
-    const placed = event.meshes.filter((m) => isPlacedGeometryClass(geometryClassOf(m)));
+    const placed = event.meshes.filter(
+      (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+    );
     renderer.addMeshes(placed, true);
   }
   if (event.type === 'complete' && event.skippedHungElements) {
@@ -955,13 +973,16 @@ import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geome
 const geometry = new GeometryProcessor();
 await geometry.init();
 
-// Leaves out type geometry: shapes of IFC type objects that have no place in the building
-const isPlaced = (mesh: MeshData) => isPlacedGeometryClass(geometryClassOf(mesh));
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
 // Stream geometry in batches
 for await (const event of geometry.processStreaming(new Uint8Array(buffer), undefined, 50)) {
   if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes.filter(isPlaced), true);
+    renderer.addMeshes(event.meshes.filter(isBuilt), true);
     console.log(`Meshes so far: ${event.totalSoFar}`);
   }
 }

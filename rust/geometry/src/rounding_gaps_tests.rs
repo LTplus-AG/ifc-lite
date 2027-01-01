@@ -38,6 +38,34 @@ impl Shape {
     }
 }
 
+fn is_closed(parts: &[ElementPart]) -> bool {
+    closed(&balance(parts).expect("no index is wrong"))
+}
+
+/// How many edges are open, and how many are used twice the same way.
+fn counted(parts: &[ElementPart]) -> [i32; 2] {
+    let base = parts[0].origin;
+    let hash = |p: [f64; 3]| mixed(p.map(f64::to_bits));
+    let edges: Vec<_> = (parts.iter().flat_map(|p| p.triangles(&base)).map(|t| t.map(hash)))
+        .flat_map(|[a, b, c]| [(0, a, b), (0, b, c), (0, c, a)])
+        .collect();
+    let mut sum = [[0; 2]];
+    tally(edges.into_iter(), 1, &mut sum);
+    sum[0]
+}
+
+/// Corners that are all close to each other, with how many triangles use each, and the
+/// edges that run between them.
+fn gaps(corners: &[([f64; 3], u32)], edges: &[[u32; 2]]) -> Gaps {
+    let end = |c: u32| (mixed([u64::from(c), 0, 0]), c);
+    Gaps {
+        stored: vec![],
+        corners: corners.to_vec(),
+        pairs: (0..corners.len() as u32).flat_map(|a| (0..a).map(move |b| (a, b))).collect(),
+        edges: edges.iter().map(|&[a, b]| (0, [end(a), end(b)])).collect(),
+    }
+}
+
 /// The copy goes back to where the other triangles have the corner, bit for bit.
 #[test]
 fn a_corner_stored_twice_goes_where_most_triangles_have_it_14824() {
@@ -72,7 +100,7 @@ fn the_sides_of_a_thin_sheet_never_meet_14824() {
     assert!(boxed([1.0, step, 2.0]).joined().is_none());
     let mut holed = boxed([1.0, step, 2.0]);
     holed.indices.drain(18..30);
-    assert!(!closed(&[holed.part()]));
+    assert!(!is_closed(&[holed.part()]));
     assert!(holed.joined().is_none());
 }
 
@@ -119,7 +147,7 @@ fn two_layers_with_a_real_gap_stay_two_at_any_distance_14824() {
             assert!(join_rounding_gaps(&[a.part(), b.part()]).is_none(), "{out} m, {hollow}");
             a.indices.extend(b.indices.iter().map(|i| i + 36));
             a.positions.extend(&b.positions);
-            assert_eq!(closed(&[a.part()]), !hollow);
+            assert_eq!(is_closed(&[a.part()]), !hollow);
             assert!(a.joined().is_none(), "{out} m, {hollow}, one part");
         }
     }
@@ -129,13 +157,11 @@ fn two_layers_with_a_real_gap_stay_two_at_any_distance_14824() {
 /// That order is part of the mesh, so neither threads nor hash tables decide.
 #[test]
 fn a_tie_goes_to_the_first_corner_14824() {
-    let corners = vec![[1.0, 0.0, 0.0], [1.0 + 1e-7, 0.0, 0.0], [5.0, 0.0, 0.0]];
-    for (uses, kept) in [(vec![2, 2, 2], 0), (vec![2, 3, 2], 1)] {
-        let edges = Edges { corners: corners.clone(), uses, all: vec![(0, 2), (1, 2)], open: vec![(0, 2), (1, 2)], doubled: 0 };
-        let to = edges.targets(1e-6);
-        assert_eq!(to.len(), 1);
-        assert_eq!(to[&key(corners[1 - kept])], corners[kept]);
+    let [a, b] = [[1.0, 0.0, 0.0], [1.0 + 1e-7, 0.0, 0.0]];
+    for (uses, to) in [([2, 2], [None, Some(a)]), ([2, 3], [Some(b), None])] {
+        assert_eq!(gaps(&[(a, uses[0]), (b, uses[1])], &[]).targets(1e-6), to);
     }
+    assert_eq!(gaps(&[(a, 2), (b, 2)], &[[0, 1]]).targets(1e-6), [None, None], "two ends of one edge");
 }
 
 #[test]
@@ -209,10 +235,10 @@ fn two_parts_meet_at_one_position_14824() {
     let (a, b) = whole.indices.split_at(12);
     let split = boxed(SIZE).split(1e-7);
     let parts = [ElementPart { indices: a, ..split.part() }, ElementPart { indices: b, ..whole.part() }];
-    assert!(!closed(&parts));
+    assert!(!is_closed(&parts));
     let joined = join_rounding_gaps(&parts).expect("the gap closes");
-    assert!(closed(&view(Some(&joined), &parts)));
-    assert!(!closed(&[view(Some(&joined), &parts)[0]]), "one part alone is half a box");
+    assert!(is_closed(&view(Some(&joined), &parts)));
+    assert!(!is_closed(&[view(Some(&joined), &parts)[0]]), "one part alone is half a box");
 }
 
 #[test]
@@ -236,7 +262,7 @@ fn far_out_a_step_is_no_gap_14824() {
     let far = [1.0, 5000.0, 2.7];
     let mut shape = boxed(far);
     shape.positions[7] = shape.positions[7].next_up();
-    assert!(!closed(&[shape.part()]));
+    assert!(!is_closed(&[shape.part()]));
     assert!(shape.joined().is_none());
 }
 
@@ -244,45 +270,62 @@ fn far_out_a_step_is_no_gap_14824() {
 #[test]
 fn a_part_may_not_drift_in_two_steps_14824() {
     let base = boxed(SIZE).part().origin;
-    let kept = |d: f32| is_kept(&boxed(SIZE).part(), &boxed([1.0 + d, 0.1, 2.7]).part(), &base, 1e-5);
+    let kept = |d: f32| is_near(&boxed(SIZE).part(), &boxed([1.0 + d, 0.1, 2.7]).part(), &base, 1e-5);
     assert!(kept(1.9e-5) && !kept(2.1e-5));
 }
 
 /// A face laid over itself once each way cancels out in the open edges. It still counts
-/// against a result, in the whole element and in each part.
+/// against a result.
 #[test]
 fn a_doubled_face_is_no_gain_14824() {
-    let (open, good, mut doubled) = (boxed(SIZE).split(1e-7), boxed(SIZE), boxed(SIZE));
+    let mut doubled = boxed(SIZE);
     doubled.indices.extend([0, 1, 2, 0, 2, 1]);
-    assert!(closed(&[doubled.part()]));
-    let edges = |s: &Shape| Edges::of(&[s.part()]);
-    assert!(edges(&good).better_than(&edges(&open)));
-    assert!(!edges(&doubled).better_than(&edges(&open)));
-    assert!(!is_kept(&open.part(), &doubled.part(), &open.part().origin, 1e-6));
+    assert!(is_closed(&[doubled.part()]));
+    assert_eq!(counted(&[doubled.part()]), [0, 3]);
+
+    // Two more sheets on that face, each with a corner of its own: joined, all edges would
+    // be closed, but those of the sheets would lie on those of the box.
+    let mut sheets = boxed(SIZE).split(1e-7);
+    assert!(sheets.joined().is_some());
+    for (x, [a, b, c]) in [(2e-7, [0, 1, 2]), (3e-7, [0, 2, 1])] {
+        let first = sheets.positions.len() as u32 / 3;
+        sheets.positions.extend_from_within(..9);
+        let corner = sheets.positions.len() - 6;
+        sheets.positions[corner] = x;
+        sheets.indices.extend([a, b, c].map(|i| first + i));
+    }
+    assert_eq!(counted(&[sheets.part()]), [8, 1]);
+    assert!(sheets.joined().is_none());
+}
+
+/// Each part is judged by how it came: what an earlier step gained or lost there counts.
+#[test]
+fn no_part_may_end_up_more_open_14824() {
+    let shape = boxed(SIZE).split(1e-7);
+    let parts = [shape.part()];
+    let gaps = Gaps::of(&parts, balance(&parts).expect("no index is wrong")).expect("a gap");
+    for (before, after) in [([0, 0], Some([-4, 0])), ([4, 0], Some([0, 0])), ([5, 0], None), ([0, 1], None)] {
+        assert_eq!(gaps.joined(&parts, 1e-6, &[before]).map(|(_, change)| change), after.map(|n| vec![n]), "{before:?}");
+    }
 }
 
 #[test]
-fn a_part_may_not_open_or_change_its_volume_14824() {
+fn a_part_may_not_change_its_volume_14824() {
     let base = boxed(SIZE).part().origin;
-    let kept = |a: &Shape, b: &Shape| is_kept(&a.part(), &b.part(), &base, 1.0);
-    let (open, good) = (boxed(SIZE).split(1e-7), boxed(SIZE));
-    assert!(kept(&open, &good) && kept(&good, &good));
-    assert!(!kept(&good, &open), "more open edges");
-    assert!(!kept(&good, &boxed([1.0, 0.100_03, 2.7])), "0.03 % more volume");
+    let kept = |a: &Shape, b: &Shape| is_as_large(&[a.part()], &[b.part()], &base);
+    assert!(kept(&boxed(SIZE).split(1e-7), &boxed(SIZE)));
+    assert!(!kept(&boxed(SIZE), &boxed([1.0, 0.100_03, 2.7])), "0.03 % more volume");
     assert!(!kept(&boxed([50.0, 1.0, 50.0]), &boxed([50.0, 1.000_05, 50.0])), "over 100 cm3");
 }
 
 /// A row of corners each within reach of the next does not pull in the far end.
 #[test]
 fn no_corner_goes_farther_than_twice_the_reach_14824() {
-    let corners: Vec<[f64; 3]> = (0..9).map(|k| [f64::from(k) * 0.9e-6, 0.0, 0.0]).collect();
-    let open: Vec<_> = (0..8).map(|k| (k, k + 1)).collect();
-    let edges = Edges { corners: corners.clone(), uses: vec![1; 9], open, all: vec![], doubled: 0 };
-    let to = edges.targets(1e-6);
-    assert!(!to.is_empty());
-    for (from, target) in &to {
-        let from = from.map(f64::from_bits);
-        assert!((from[0] - target[0]).abs() <= 2e-6, "{from:?}");
+    let corners: Vec<_> = (0..9).map(|k| ([f64::from(k) * 0.9e-6, 0.0, 0.0], 1)).collect();
+    let to = gaps(&corners, &[]).targets(1e-6);
+    assert_eq!(to.iter().flatten().count(), 2);
+    for ((from, _), target) in corners.iter().zip(&to) {
+        assert!(target.is_none_or(|target| (from[0] - target[0]).abs() <= 2e-6), "{from:?}");
     }
 }
 
@@ -290,10 +333,8 @@ fn no_corner_goes_farther_than_twice_the_reach_14824() {
 #[test]
 fn far_out_no_corner_goes_farther_than_a_tenth_of_a_millimetre_14824() {
     for (apart, joins) in [(0.9e-4, true), (1.03e-4, false)] {
-        let corners = vec![[500.0, 0.0, 0.0], [500.0 + apart, 0.0, 0.0], [505.0, 0.0, 0.0]];
-        let open = vec![(0, 2), (1, 2)];
-        let edges = Edges { corners, uses: vec![2; 3], all: open.clone(), open, doubled: 0 };
-        assert_eq!(edges.targets(1e-6).len(), usize::from(joins), "{apart}");
+        let corners = [([500.0, 0.0, 0.0], 2), ([500.0 + apart, 0.0, 0.0], 2)];
+        assert_eq!(gaps(&corners, &[]).targets(1e-6)[1].is_some(), joins, "{apart}");
     }
     let base = boxed(SIZE).part().origin;
     let kept = |d: f32| is_near(&boxed(SIZE).shifted(500.0).part(), &boxed(SIZE).shifted(500.0 + d).part(), &base, 1e-6);
@@ -307,12 +348,12 @@ fn both_ways_to_find_an_open_edge_agree_14824() {
         let mut open = whole.indices.clone();
         open.drain(3 * skip..3 * skip + 3);
         let part = ElementPart { indices: &open, ..whole.part() };
-        assert!(!closed(&[part]));
-        assert_eq!(Edges::of(&[part]).open.len(), 3);
+        assert!(!is_closed(&[part]));
+        assert_eq!(counted(&[part]), [3, 0]);
         assert!(join_rounding_gaps(&[part]).is_none(), "a missing triangle is no rounding");
     }
     let flipped: Vec<u32> = whole.indices.iter().rev().copied().collect();
-    assert!(closed(&[ElementPart { indices: &flipped, ..whole.part() }]));
+    assert!(is_closed(&[ElementPart { indices: &flipped, ..whole.part() }]));
 }
 
 /// A floor 10 um below the walls: closing that lifts three of its corners, over 25 m2 that
@@ -326,6 +367,6 @@ fn what_the_faces_sweep_counts_not_where_it_is_seen_from_14824() {
     };
     let small = gap(2.0);
     let positions = small.joined().expect("27 cm3: the gap closes");
-    assert!(closed(&[Shape { positions, indices: small.indices }.part()]));
+    assert!(is_closed(&[Shape { positions, indices: small.indices }.part()]));
     assert!(gap(5.0).joined().is_none());
 }

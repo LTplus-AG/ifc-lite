@@ -5320,6 +5320,7 @@
     "applyWallJoinToStore: function",
     "arrayCopyTransforms: function",
     "assertElementUnit: function",
+    "assertLayerSetUnit: function",
     "assignClassificationInStore: function",
     "assignCostItemsToScheduleInStore: function",
     "assignMaterialInStore: function",

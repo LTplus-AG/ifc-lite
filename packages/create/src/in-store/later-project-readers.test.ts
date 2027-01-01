@@ -18,6 +18,7 @@ import { deriveBaseQuantitySet } from './base-quantities.js';
 import { addColumnToStore } from './column.js';
 import { extractGridAxesForStorey } from './extract-grids.js';
 import { extractWallSegmentsForStorey } from './extract-walls.js';
+import { listStoreys } from './generate-spaces-all.js';
 import { addGridToStore, rectangularGridAxes } from './grid.js';
 import { addHostedElementInStore } from './hosted-element.js';
 import { readHostedElementSize } from './hosted-element-edit.js';
@@ -69,6 +70,7 @@ const READERS: Reader[] = [
   ['the grid axes of a storey', (store, from) => extractGridAxesForStorey(store, from + STOREY).axes],
   ['the elevation of a storey', (store, from) => effectiveStoreyElevation(store, viewOf(), from + STOREY)],
   ['the elevation of a storey without a session', (store, from) => effectiveStoreyElevation(store, null, from + STOREY)],
+  ['the elevation in the list of storeys', (store, from) => listStoreys(store).find(({ id }) => id === from + STOREY)?.elevation],
   ['the floor of a storey', (store, from) => {
     const inventory = readStoreyInventory(store, viewOf());
     const storey = inventory.storeys.find(({ expressId }) => expressId === from + STOREY);
@@ -130,6 +132,11 @@ describe('readers in a file with several projects (#14634)', () => {
     expect(structuralPhysicalAxes(store).has(idOf(store, 'IFCCOLUMN', LATER, true))).toBe(false);
     expect(structuralPhysicalAxes(store).has(idOf(store, 'IFCCOLUMN', 0, true))).toBe(true);
     expect(storeyPlanFrame(store, LATER + STOREY)).toBeNull();
+    expect([STOREY, LATER + STOREY].map(id => effectiveStoreyElevation(store, viewOf(), id))).toEqual([3000, 0]);
+    const inventory = readStoreyInventory(store, viewOf());
+    const floor = (id: number) => storeyFloorWorld(inventory, inventory.storeys.find(({ expressId }) => expressId === id)!);
+    expect(floor(STOREY)).toBeCloseTo(3000, 6);
+    expect(() => floor(LATER + STOREY)).toThrow(/length unit/);
     expect(extractGridAxesForStorey(store, LATER + STOREY).axes).toEqual([]);
     expect(extractWallSegmentsForStorey(store, LATER + STOREY).segments).toEqual([]);
     expect([...existingSpaceFootprintsByStorey(store).keys()]).toEqual([STOREY]);

@@ -6,7 +6,7 @@ import { AnchorEntityReader } from '../../../../../packages/create/src/in-store/
 import { placementInAncestor, type Frame3 } from '../../../../../packages/create/src/in-store/host-geometry-frame';
 import { objectPlacementOf } from '../../../../../packages/create/src/in-store/element-transform-frames';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
-import { entityLengthScale } from '@/lib/units/entity-owner-units';
+import { elementLengthUnitScale } from '@/lib/element-length-unit';
 import { effectiveStoreyId } from '../../../../../packages/create/src/in-store/edit/effective-storey';
 import type { ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { nativeLengthUnitAvailable } from './model-authoring-read-target';
@@ -33,8 +33,8 @@ export function nativePlacementFromTarget(target: ModelEditTarget | null, expres
     if (placementId === null || ancestorId === null) return null;
     const frame = placementInAncestor(new AnchorEntityReader(target.dataStore, target.view), placementId, ancestorId);
     if (!frame) return null;
-    const scale = entityLengthScale(target.dataStore, expressId, getModelLengthUnitScale(target.dataStore));
-    if (!Number.isFinite(scale)) return null;
+    const scale = elementLengthUnitScale(target.dataStore, expressId, getModelLengthUnitScale(target.dataStore));
+    if (scale === null) return null;
     return { units: 'm', expressId, storeyId, layout: 'spatial', placementId,
       frame: { ...frame, o: [frame.o[0] * scale, frame.o[1] * scale, frame.o[2] * scale] } };
   }

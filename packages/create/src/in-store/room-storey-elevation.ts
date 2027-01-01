@@ -14,7 +14,8 @@ function unwrapLiteral(value: unknown): unknown {
     : value;
 }
 
-/** Renderer-frame floor height for a live storey, including authored Elevation. */
+/** Renderer-frame floor height for a live storey, including authored Elevation. 0 where the file states none, or
+ *  states it in a unit that cannot be read. */
 export function effectiveStoreyElevation(
   store: IfcDataStore,
   view: MutablePropertyView | null | undefined,
@@ -70,7 +71,11 @@ export function effectiveStoreyElevation(
       : typeof tupleValue === 'number' ? tupleValue
       : typeof tupleValue === 'string' && tupleValue.trim() ? Number(tupleValue)
       : undefined;
-    if (raw !== undefined && Number.isFinite(raw)) return raw * (elementLengthUnitScale(store, storeyId, store.lengthUnitScale ?? 1) ?? 1);
+    if (raw !== undefined && Number.isFinite(raw)) {
+      const scale = elementLengthUnitScale(store, storeyId, store.lengthUnitScale ?? 1);
+      // A height in a unit that cannot be read is no height (#14634): never take it for metres.
+      if (scale !== null) return raw * scale;
+    }
   }
   // The parsed hierarchy also includes ObjectPlacement-Z when Elevation is null.
   return store.spatialHierarchy?.storeyElevations.get(storeyId) ?? 0;

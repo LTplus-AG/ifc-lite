@@ -11,7 +11,7 @@
  */
 
 import { declaresMapConversionScaled } from '@ifc-lite/export';
-import { GEOREF_PSET_NAMES, georefPsetKey, parseSourceHeader, type IfcDataStore } from '@ifc-lite/parser';
+import { contextOwnerProject, GEOREF_PSET_NAMES, georefPsetKey, laterGeoreferenceProject, parseSourceHeader, resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities } from './effective-entities.js';
 import { locateConventionSets, relevance, WRITTEN_PSET_KEYS } from './epset-locator.js';
@@ -86,9 +86,15 @@ export interface GeorefModelFacts {
    * context, else the first 3D one, else the first.
    */
   preferredContext: number | null;
-  /** Every context in the planner's order of preference: the preferred one, then the other 3D ones, then the rest. */
+  /**
+   * Every context a new IfcMapConversion may convert from, in the planner's order of preference: the preferred one,
+   * then the other 3D ones, then the rest. When the file's georeference belongs to a later IfcProject in another
+   * length unit, only that project's contexts: its values are in that project's unit (#14634).
+   */
   rankedContexts: number[];
   sites: number[];
+  /** The sites the IFC2X3 sets may be written to: as `rankedContexts`, those of one project where that matters. */
+  anchorSites: number[];
   /** `sourceCrs`: the conversion's SourceCRS reference (a representation context). */
   mapConversions: Array<{ id: number; scaled: boolean; sourceCrs: number | null }>;
   rigidOperations: number[];
@@ -139,7 +145,8 @@ export function collectGeorefModelFacts(store: IfcDataStore, view: MutableProper
       tier.set(id, type.trim().toUpperCase() === 'MODEL' ? 0 : 1);
     }
   }
-  const ranked = [...contexts].sort((a, b) => (tier.get(a) ?? 2) - (tier.get(b) ?? 2));
+  const owner = laterGeoreferenceProject(store);
+  const ranked = contexts.filter((id) => owner === undefined || contextOwnerProject(store, id) === owner).sort((a, b) => (tier.get(a) ?? 2) - (tier.get(b) ?? 2));
   const sourceCrsOf = (id: number): number | null => {
     const ref = attributes(id)[0];
     return typeof ref === 'number' ? ref : null;
@@ -156,6 +163,7 @@ export function collectGeorefModelFacts(store: IfcDataStore, view: MutableProper
     preferredContext: ranked[0] ?? null,
     rankedContexts: ranked,
     sites,
+    anchorSites: owner === undefined ? sites : sites.filter((id) => resolveOwningIfcProjectId(store.entityIndex, store.relationships, id) === owner),
     mapConversions: [
       ...live('IFCMAPCONVERSION').map((id) => ({ id, scaled: false, sourceCrs: sourceCrsOf(id) })),
       ...live('IFCMAPCONVERSIONSCALED').map((id) => ({ id, scaled: true, sourceCrs: sourceCrsOf(id) })),

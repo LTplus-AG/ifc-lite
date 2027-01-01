@@ -2,6 +2,7 @@
 //! Effective units for legacy georeferencing property sets (#14603).
 
 use ifc_lite_core::slot;
+use ifc_lite_processing::project_units::ProjectOwners;
 
 use super::extract::extract_entity;
 use super::georef_set_members::final_line;
@@ -75,7 +76,7 @@ pub(super) fn length_unit(pass: &Pass<'_, '_>, id: u32) -> Option<LengthUnit> {
 /// The project whose `RepresentationContexts` lists context `source_crs`, or
 /// the context it is a sub-context of: the project a map conversion belongs
 /// to (#14634). The first project when there is one, or none lists it.
-fn context_project(pass: &Pass<'_, '_>, source_crs: Option<u32>) -> Option<u32> {
+pub(super) fn context_project(pass: &Pass<'_, '_>, source_crs: Option<u32>) -> Option<u32> {
     let projects = pass.of_type("IFCPROJECT");
     let first = projects.first().copied();
     let (true, Some(context)) = (projects.len() > 1, source_crs) else { return first };
@@ -96,19 +97,92 @@ fn context_project(pass: &Pass<'_, '_>, source_crs: Option<u32>) -> Option<u32> 
     projects.iter().copied().find(|&project| lists(project)).or(first)
 }
 
-/// The length unit of the project the map conversion on context `source_crs` belongs to.
-pub(super) fn project_length_unit(pass: &Pass<'_, '_>, source_crs: Option<u32>) -> Option<LengthUnit> {
-    let project = context_project(pass, source_crs)?;
-    let (_, attrs) = record(pass, project)?;
-    let assignment = attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()? as u32;
-    let (ty, units) = record(pass, assignment)?;
-    if ty != "IFCUNITASSIGNMENT" {
-        return None;
+/// The project property set `set` belongs to (#14634): the object
+/// `IfcRelDefinesByProperties` attaches it to, or that object's project. An
+/// object in no project is passed over. The first project when there is one,
+/// or none is found. The rule readers use, on the relationships as written.
+fn property_set_project(pass: &Pass<'_, '_>, set: u32) -> Option<u32> {
+    let projects = pass.of_type("IFCPROJECT");
+    let first = projects.first().copied();
+    if projects.len() <= 1 {
+        return first;
     }
-    units
-        .get(slot::IfcUnitAssignment::UNITS.index())?
-        .as_arr()?
-        .iter()
-        .filter_map(JsVal::as_num)
-        .find_map(|id| length_unit(pass, id as u32))
+    let mut owners = None;
+    for rel in pass.of_type("IFCRELDEFINESBYPROPERTIES") {
+        let Some((_, attrs)) = record(pass, rel) else { continue };
+        let to = attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()).and_then(JsVal::as_num);
+        if to != Some(f64::from(set)) {
+            continue;
+        }
+        let objects = attrs.get(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index()).and_then(JsVal::as_arr).unwrap_or_default();
+        for object in objects.iter().filter_map(JsVal::as_num).map(|id| id as u32) {
+            if projects.contains(&object) {
+                return Some(object);
+            }
+            let owners = owners.get_or_insert_with(|| {
+                let content = pass.src.content;
+                ProjectOwners::resolve(content, &mut ifc_lite_core::EntityDecoder::new(content))
+            });
+            if let Some(owner) = owners.placed_in(object) {
+                return Some(owner);
+            }
+        }
+    }
+    first
+}
+
+/// The length unit `project` declares: `None` when it declares none,
+/// `Some(None)` when that cannot be read.
+fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Option<LengthUnit>> {
+    let (_, attrs) = record(pass, project?)?;
+    let assignment = attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()? as u32;
+    let Some((_, units)) = record(pass, assignment).filter(|(ty, _)| ty == "IFCUNITASSIGNMENT") else { return Some(None) };
+    let mut declared = false;
+    for id in units.get(slot::IfcUnitAssignment::UNITS.index()).and_then(JsVal::as_arr)?.iter().filter_map(JsVal::as_num) {
+        if let Some(unit) = length_unit(pass, id as u32) {
+            return Some(Some(unit));
+        }
+        declared |= record(pass, id as u32)
+            .is_some_and(|(_, attrs)| token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())) == "LENGTHUNIT");
+    }
+    declared.then_some(None)
+}
+
+/// The project whose length unit `project` is in: itself, or the first one
+/// when it declares none.
+fn length_unit_project(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<u32> {
+    let first = pass.of_type("IFCPROJECT").first().copied();
+    if project == first || declared_length_unit(pass, project).is_some() { project } else { first }
+}
+
+/// What the map unit of a written conversion is.
+#[derive(Clone, Copy)]
+pub(super) enum MapUnit {
+    /// Unset: the length unit of the conversion's project.
+    Project,
+    Metres(f64),
+}
+
+/// What the conversion's offsets and Scale are multiplied by to say the same
+/// in the operation set `set`; `None` when a unit it takes cannot be read.
+/// The CRS set names the map unit (`named`); without one the offsets have to
+/// be in the length unit of the set's own project, which may not be the
+/// project the conversion belongs to (#14634).
+pub(super) fn set_factors(pass: &Pass<'_, '_>, source_crs: Option<u32>, set: Option<u32>, map_unit: MapUnit, named: bool) -> Option<(f64, f64)> {
+    let conversion_project = length_unit_project(pass, context_project(pass, source_crs));
+    let set_project = set.map_or(conversion_project, |set| length_unit_project(pass, property_set_project(pass, set)));
+    let metres = |project| declared_length_unit(pass, project).flatten().map(|unit| unit.metres);
+    if set_project == conversion_project {
+        return match map_unit {
+            MapUnit::Metres(unit) if !named => metres(set_project).map(|project| (unit / project, unit / project)),
+            _ => Some((1.0, 1.0)),
+        };
+    }
+    let (from, to) = (metres(conversion_project)?, metres(set_project)?);
+    Some(match map_unit {
+        // The set says the offsets in the same unit as the record, and Scale for its own project's unit.
+        MapUnit::Metres(_) if named => (1.0, to / from),
+        MapUnit::Metres(unit) => (unit / to, unit / from),
+        MapUnit::Project => (from / to, 1.0),
+    })
 }

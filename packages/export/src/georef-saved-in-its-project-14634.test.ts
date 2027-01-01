@@ -1,0 +1,166 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14634: a georeference saved into a file with several projects is written, and reads back, in the length unit of the
+ * project it belongs to. The Rust twin is `step_log_georef_saved_in_its_project_14634.rs`.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { IfcParser, extractGeoreferenceCandidatesOnDemand, extractPropertiesOnDemand, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { StepExporter } from './step-exporter.js';
+
+type Unit = 'm' | 'mm';
+const METRES: Record<Unit, number> = { m: 1, mm: 0.001 };
+const ORDERS: ReadonlyArray<readonly [Unit, Unit]> = [['m', 'mm'], ['mm', 'm']];
+const num = (value: number) => (Number.isInteger(value) ? `${value}.` : `${value}`);
+
+interface Shape {
+  a: Unit;
+  /** `null`: project B declares no length unit, so it is in the first project's. */
+  b: Unit | null;
+  /** The context of an IfcMapConversion in the file, if any. */
+  conversionOn?: '#10' | '#110';
+  /** The objects the set is attached to. */
+  hosts?: string;
+  /** With an ePSet_ProjectedCRS that names metres. */
+  crsSet?: boolean;
+}
+
+/** Project A (context #10) in `a`, then project B (context #110, site #140) in `b` with an ePSet_MapConversion on its site. */
+function file({ a, b, conversionOn, hosts = '#140', crsSet = false }: Shape): string {
+  const si = (unit: Unit) => `IFCSIUNIT(*,.LENGTHUNIT.,${unit === 'mm' ? '.MILLI.' : '$'},.METRE.)`;
+  const own = METRES[b ?? a];
+  const offset = (metres: number) => num(crsSet ? metres : metres / own);
+  const lines = [
+    `#1=IFCPROJECT('0ProjectA0000000000001',$,'A',$,$,$,$,(#10),#2);`,
+    '#2=IFCUNITASSIGNMENT((#3));', `#3=${si(a)};`,
+    `#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);`,
+    '#11=IFCAXIS2PLACEMENT3D(#12,$,$);', '#12=IFCCARTESIANPOINT((0.,0.,0.));',
+    `#40=IFCSITE('0SiteA0000000000000001',$,'Site A',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+    `#41=IFCRELAGGREGATES('0AggregatesA000000001',$,$,$,#1,(#40));`,
+    `#101=IFCPROJECT('0ProjectB0000000000001',$,'B',$,$,$,$,(#110),${b ? '#102' : '$'});`,
+    ...(b ? ['#102=IFCUNITASSIGNMENT((#103));', `#103=${si(b)};`] : []),
+    `#110=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);`,
+    `#140=IFCSITE('0SiteB0000000000000001',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+    `#141=IFCRELAGGREGATES('0AggregatesB000000001',$,$,$,#101,(#140));`,
+    // In no project: it says nothing about whose set it carries.
+    `#142=IFCBUILDINGELEMENTPROXY('0Orphan000000000000001',$,'Orphan',$,$,$,$,$,$);`,
+    `#150=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(${offset(2600000)}),$);`,
+    `#151=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(${offset(1200000)}),$);`,
+    `#152=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCLENGTHMEASURE(${offset(400)}),$);`,
+    `#153=IFCPROPERTYSINGLEVALUE('Scale',$,IFCREAL(${num(crsSet ? own : 1)}),$);`,
+    `#154=IFCPROPERTYSET('0ConversionB000000001',$,'ePSet_MapConversion',$,(#150,#151,#152,#153));`,
+    `#155=IFCRELDEFINESBYPROPERTIES('0ConversionRelB000001',$,$,$,(${hosts}),#154);`,
+  ];
+  if (crsSet) lines.push(
+    `#160=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);`, `#161=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('METRE'),$);`,
+    `#162=IFCPROPERTYSET('0ProjectedCrsB0000001',$,'ePSet_ProjectedCRS',$,(#160,#161));`,
+    `#163=IFCRELDEFINESBYPROPERTIES('0ProjectedRelB0000001',$,$,$,(#140),#162);`,
+  );
+  if (conversionOn) {
+    const local = conversionOn === '#10' ? METRES[a] : own;
+    lines.push(
+      `#130=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#131);`, '#131=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      `#132=IFCMAPCONVERSION(${conversionOn},#130,2600000.,1200000.,400.,$,$,${num(local)});`,
+    );
+  }
+  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+}
+
+const parse = (text: string): Promise<IfcDataStore> => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
+
+type Edits = NonNullable<Parameters<StepExporter['export']>[0]['georefMutations']>;
+
+async function save(text: string, georefMutations: Edits): Promise<{ text: string; warnings: readonly string[] }> {
+  const store = await parse(text);
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
+  const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, georefMutations });
+  return { text: new TextDecoder().decode(content), warnings: stats.georeferencingWarnings ?? [] };
+}
+
+/** Offsets in metres, and metres on the map per metre of the model, of an operation in the local unit `local`. */
+function place(mc: MapConversion, mapUnit: number | undefined, local: number): number[] {
+  const unit = mapUnit ?? local;
+  return [mc.eastings * unit, mc.northings * unit, mc.orthogonalHeight * unit, ((mc.scale ?? 1) * unit) / local].map((v) => Number(v.toFixed(6)));
+}
+
+/** Where the saved file's IfcMapConversion and its property set place the model, each in the unit of its own project. */
+async function reread(text: string, conversionUnit: number, setUnit: number): Promise<{ conversion: number[]; set: number[] }> {
+  const { entities, ePSetMapConversion } = extractGeoreferenceCandidatesOnDemand(await parse(text))!;
+  return {
+    conversion: place(entities!.mapConversion!, entities!.projectedCRS?.mapUnitScale, conversionUnit),
+    set: place(ePSetMapConversion!.mapConversion!, ePSetMapConversion!.projectedCRS?.mapUnitScale, setUnit),
+  };
+}
+
+/** What the viewer sends for a file that has property sets only: a whole IfcProjectedCRS and IfcMapConversion, for B's unit. */
+const whole = (own: number): Edits => ({
+  projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' },
+  mapConversion: { eastings: 2600010, northings: 1200020, orthogonalHeight: 430, scale: own },
+});
+const EDITED = [2600010, 1200020, 430, 1];
+
+describe('a georeference saved into a file with several projects (#14634)', () => {
+  it.each(ORDERS)('property sets only, %s then %s: the new map conversion and the set both belong to the second project', async (a, b) => {
+    for (const hosts of ['#140', '#142,#140', '#101']) for (const crsSet of [false, true]) {
+      const saved = await save(file({ a, b, hosts, crsSet }), whole(METRES[b]));
+      expect(saved.warnings).toEqual([]);
+      expect(saved.text).toMatch(/=IFCMAPCONVERSION\(#110,/);
+      expect(await reread(saved.text, METRES[b], METRES[b])).toEqual({ conversion: EDITED, set: EDITED });
+    }
+  });
+
+  it.each(ORDERS)('a map conversion of the first project beside a set of the second, %s then %s: both say the same place', async (a, b) => {
+    for (const crsSet of [false, true]) {
+      const saved = await save(file({ a, b, conversionOn: '#10', crsSet }), { mapConversion: { eastings: 2600010, northings: 1200020, orthogonalHeight: 430 } });
+      expect(saved.warnings).toEqual([]);
+      expect(await reread(saved.text, METRES[a], METRES[b])).toEqual({ conversion: EDITED, set: EDITED });
+    }
+  });
+
+  it.each(ORDERS)('a set in each project, %s then %s: each says the place in its own unit', async (a, b) => {
+    // B's plain set, which readers prefer, and A's scaled set, which alone names the FactorX both readers leave to it.
+    const scaled = [
+      `#50=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(${num(2600000 / METRES[a])}),$);`, `#51=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCLENGTHMEASURE(${num(400 / METRES[a])}),$);`,
+      `#54=IFCPROPERTYSET('0ConversionA000000001',$,'ePSet_MapConversionScaled',$,(#50,#51));`, `#55=IFCRELDEFINESBYPROPERTIES('0ConversionRelA000001',$,$,$,(#40),#54);`,
+    ].join('\n');
+    const text = file({ a, b }).replace('#101=IFCPROJECT', `${scaled}\n#101=IFCPROJECT`).replace('(#150,#151,#152,#153)', '(#150,#151,#153)').replace(/#152=[^\n]*\n/, '');
+    const saved = await save(text, whole(METRES[b]));
+    expect(saved.warnings).toEqual([]);
+    // The height is added to B's set, since A's cannot complete it.
+    expect(await reread(saved.text, METRES[b], METRES[b])).toEqual({ conversion: EDITED, set: EDITED });
+    const values = (id: number) => Object.fromEntries([...new RegExp(`#${id}=IFCPROPERTYSET\\([^;]*\\(([^)]*)\\)\\);`).exec(saved.text)![1].split(',')]
+      .map((ref) => new RegExp(`${ref}=IFCPROPERTYSINGLEVALUE\\('(\\w+)',\\$,IFC\\w+\\(([^)]*)\\)`).exec(saved.text)!).map(([, name, value]) => [name, Number(value)]));
+    expect(values(54)).toEqual({ Eastings: 2600010 / METRES[a], OrthogonalHeight: 430 / METRES[a] });
+  });
+
+  it('a set whose relationship names it with leading zeros is still the set of its project', async () => {
+    const saved = await save(file({ a: 'm', b: 'mm', conversionOn: '#10' }).replace('(#140),#154);', '(#140),#000154);'), { mapConversion: { eastings: 2600010, northings: 1200020, orthogonalHeight: 430 } });
+    expect(await reread(saved.text, METRES.m, METRES.mm)).toEqual({ conversion: EDITED, set: EDITED });
+  });
+
+  it('a second project that declares no length unit is saved in the first project one', async () => {
+    const saved = await save(file({ a: 'mm', b: null, conversionOn: '#110' }), { mapConversion: { eastings: 2600010, northings: 1200020, orthogonalHeight: 430 } });
+    expect(saved.warnings).toEqual([]);
+    expect(await reread(saved.text, METRES.mm, METRES.mm)).toEqual({ conversion: EDITED, set: EDITED });
+  });
+
+  it('projects in the same unit are saved as before: on the first context', async () => {
+    for (const unit of ['m', 'mm'] as const) {
+      const saved = await save(file({ a: unit, b: unit }), whole(METRES[unit]));
+      expect(saved.text).toMatch(/=IFCMAPCONVERSION\(#10,/);
+      expect(await reread(saved.text, METRES[unit], METRES[unit])).toEqual({ conversion: EDITED, set: EDITED });
+    }
+  });
+
+  it('a second project without a context of its own gets no map conversion on the first project one', async () => {
+    const text = file({ a: 'm', b: 'mm' }).replace('(#110),#102', '$,#102').replace(/#110=[^\n]*\n/, '');
+    const saved = await save(text, whole(METRES.mm));
+    expect(saved.text).not.toContain('IFCMAPCONVERSION(');
+    expect(saved.warnings.join()).toContain('IfcGeometricRepresentationContext');
+  });
+});

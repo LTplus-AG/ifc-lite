@@ -140,8 +140,8 @@ export { isUnrepresentableNumericValue } from './attribute-helpers.js';
 export { relatingValue } from './relation-members.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
 export { inferMapUnitScaleFromLabel, normalizeMapUnitName } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
-export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
-export { georeferenceLengthUnitScale } from './georef-owner.js';
+export { extractGeoreferenceCandidatesOnDemand, laterGeoreferenceProject } from './on-demand-georeferencing.js';
+export { contextOwnerProject, georeferenceLengthUnitScale } from './georef-owner.js';
 export { extractGeoreferencing, mapAxisPair, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
 export { buildClassificationUsageTree, type ClassificationEdition, type ClassificationUsageNode } from './classification-usage-tree.js';

@@ -145,3 +145,82 @@ fn the_processing_answer_carries_the_owner_units_14634() {
         assert_eq!(metadata.georeferencing, extract_georeferencing(&text), "{later}");
     }
 }
+
+/// Attached to an object in no project first: the next object tells whose the set is.
+#[test]
+fn an_object_in_no_project_is_passed_over_14634() {
+    let orphan = "#77=IFCBUILDINGELEMENTPROXY('0orphan000000000000000',$,'O',$,$,$,$,$,$);";
+    // The objects the relationship attaches the set to.
+    let site = format!("(#{}),#{});", LATER + 20, LATER + 40);
+    for (first, later, scale) in [("m", "mm", 0.001), ("mm", "m", 1.0)] {
+        let set = project(1, later, "epset", "none");
+        // In the same relationship, and in one of its own before it.
+        let mixed = set.replace(&site, &format!("(#77,#{}),#{});", LATER + 20, LATER + 40));
+        let before = format!("#78=IFCRELDEFINESBYPROPERTIES('0orphanrel0000000000000',$,$,$,(#77),#{});\n{set}", LATER + 40);
+        for text in [mixed, before] {
+            let (_, units) = answer(&[project(0, first, "none", "none"), orphan.to_string(), text]);
+            assert_eq!((units.length_unit_scale, units.project), (Some(scale), Some(LATER + 1)), "{first} then {later}");
+        }
+        // Attached to nothing in a project: the first project's unit, as before.
+        let (_, units) = answer(&[project(0, first, "none", "none"), orphan.to_string(), set.replace(&site, &format!("(#77),#{});", LATER + 40))]);
+        assert_eq!(units, GeoreferencingUnits::default());
+    }
+}
+
+/// The first project's unreadable length unit is not the second project's.
+#[test]
+fn an_unreadable_first_unit_is_not_the_later_projects_14634() {
+    let first = || project(0, "unreadable", "none", "none");
+    // None declared: nothing is refused, and no scale is named.
+    let (geo, units) = answer(&[first(), project(1, "none", "conversion", "none")]);
+    assert_eq!((geo.source.as_deref(), geo.eastings, units), (Some("mapConversion"), 2_600_000.0, GeoreferencingUnits::default()));
+    // Metres declared: named, though equal to the placeholder of the unit that cannot be read.
+    for (later, scale) in [("m", 1.0), ("mm", 0.001)] {
+        let (geo, units) = answer(&[first(), project(1, later, "conversion", "none")]);
+        assert_eq!((geo.source.as_deref(), units.length_unit_scale, units.refused), (Some("mapConversion"), Some(scale), None), "{later}");
+    }
+}
+
+/// With both operation sets, the plain one tells whose they are, as in the TS twin.
+#[test]
+fn the_plain_operation_set_names_the_project_14634() {
+    let scaled = "#70=IFCPROPERTYSET('0scaled000000000000000',$,'ePSet_MapConversionScaled',$,(#71));\n#71=IFCPROPERTYSINGLEVALUE('FactorX',$,IFCREAL(1.),$);\n#72=IFCRELDEFINESBYPROPERTIES('0scaledrel000000000000',$,$,$,(#20),#70);";
+    let (_, units) = answer(&[project(0, "m", "none", "none"), scaled.to_string(), project(1, "mm", "epset", "none")]);
+    assert_eq!(units.length_unit_scale, Some(0.001));
+}
+
+/// A conversion factor that overflows is no unit either: the first project's
+/// does not hide the later one's, and the later project's own is refused.
+#[test]
+fn an_overflowing_length_factor_is_unreadable_14634() {
+    let overflow = |text: String, project: u32| {
+        let id = |n: u32| n + project * LATER;
+        let si = format!("#{}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", id(3));
+        assert!(text.contains(&si));
+        text.replace(&si, &format!("#{}=IFCCONVERSIONBASEDUNIT(#{},.LENGTHUNIT.,'ROD',#{});\n#{}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),#{});\n#{}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", id(3), id(9), id(91), id(91), id(92), id(92)))
+    };
+    let (geo, units) = answer(&[overflow(project(0, "m", "none", "none"), 0), project(1, "mm", "conversion", "none")]);
+    assert_eq!((geo.eastings, units.length_unit_scale, units.refused), (2_600_000.0, Some(0.001), None));
+    let (geo, units) = answer(&[project(0, "m", "none", "none"), overflow(project(1, "m", "conversion", "none"), 1)]);
+    assert_eq!((geo.source, units.length_unit_scale, units.refused), (None, None, Some(LATER + 1)));
+}
+
+#[test]
+fn a_property_set_named_with_leading_zeros_is_found_14634() {
+    let set = project(1, "mm", "epset", "none");
+    let padded = set.replace(&format!("),#{});", LATER + 40), &format!("),#000{});", LATER + 40));
+    assert_ne!(padded, set);
+    assert_eq!(answer(&[project(0, "m", "none", "none"), padded]).1.length_unit_scale, Some(0.001));
+}
+
+/// The plain set of the first project, in metres, states no northing; the
+/// scaled set of the second one does, in its own unit.
+#[test]
+fn a_scaled_set_completes_the_plain_one_only_in_the_same_length_unit_14634() {
+    let plain = "#40=IFCPROPERTYSET('0mapconversion00000000',$,'ePSet_MapConversion',$,(#41));\n#41=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);\n#47=IFCRELDEFINESBYPROPERTIES('0defines0000000000000',$,$,$,(#1),#40);";
+    for (unit, northings) in [("mm", 0.0), ("m", 1_200_000.0)] {
+        let scaled = project(1, unit, "epset", "none").replace("'ePSet_MapConversion'", "'ePSet_MapConversionScaled'");
+        let (geo, units) = answer(&[project(0, "m", "none", "none"), plain.to_string(), scaled]);
+        assert_eq!((geo.eastings, geo.northings, units), (2_600_000.0, northings, GeoreferencingUnits::default()), "{unit}");
+    }
+}

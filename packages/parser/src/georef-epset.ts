@@ -121,6 +121,18 @@ function scalarValues(
   return values;
 }
 
+/** Whether the `ePSet_GeographicCRS` record `pset` states its `AngleUnit`: an unset or empty value states none. */
+export function statesAngleUnit(
+  pset: { attributes: unknown[] } | undefined,
+  read: (id: number) => { attributes: unknown[] } | undefined,
+): boolean {
+  const members = pset?.attributes[4];
+  return Array.isArray(members) && members.some((ref) => {
+    const member = read(getReference(ref) ?? -1)?.attributes;
+    return getString(member?.[0]) === 'AngleUnit' && isCountedValue(unwrapNominalValue(member?.[2]));
+  });
+}
+
 export type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
 
 /**

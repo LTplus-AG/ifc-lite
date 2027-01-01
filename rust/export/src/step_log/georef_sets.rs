@@ -17,6 +17,7 @@
 use std::borrow::Cow;
 
 use ifc_lite_core::slot;
+use rustc_hash::FxHashMap;
 
 use crate::schema_structural_links::slot_ref;
 use crate::step_text::quoted;
@@ -24,7 +25,7 @@ use crate::step_text::quoted;
 use super::georef_set_members::{
     conversion_values, final_conversion, final_line, nominal, read_members, said, source_crs_name, text, Member, Said, Wanted,
 };
-use super::georef_set_units::{length_unit, project_length_unit, LengthUnit};
+use super::georef_set_units::{length_unit, set_factors, LengthUnit, MapUnit};
 use super::lines::{read_slots, replace_argument};
 use super::live_members::{current_line, current_set_name};
 use super::pass::Pass;
@@ -212,33 +213,35 @@ pub(crate) fn update<'a>(
     let requested_unit = g.projected_crs.as_ref().and_then(|c| c.get("mapUnit"));
     let unit = unit_ref.and_then(|id| length_unit(pass, id));
     let source_crs = conversion.get(slot::IfcCoordinateOperation::SOURCE_CRS.index()).and_then(|s| slot_ref(s));
-    let Some(factor) = resolve_unit_factor(pass, projected, (unit_ref, source_crs), requested_unit.is_some(), unit.as_ref()) else {
+    let factors_of = |set: Option<u32>| {
+        resolve_unit_factors(pass, projected, (source_crs, set), unit_ref.is_some(), requested_unit.is_some(), unit.as_ref())
+    };
+    // Each operation set in the unit of its own project: two of them need not be in the same one.
+    let in_use = sets.iter().filter(|set| operation.contains(&set.key));
+    let factors: Option<FxHashMap<u32, (f64, f64)>> = in_use.map(|set| Some((set.id, factors_of(Some(set.id))?))).collect();
+    let Some(factors) = factors.filter(|_| !operation.is_empty() || factors_of(None).is_some()) else {
         leave(pass, &present, NO_UNIT);
         return Ok(());
     };
 
     let target = ("TargetCRS", text(crs.first(), "Name"));
-    let mut placement = conversion_values(&conversion, factor)?;
-    if !projected {
-        placement.push(target.clone());
+    let mut naming: FxHashMap<u32, Wanted> = FxHashMap::default();
+    for (&set, &own) in &factors {
+        let mut values = conversion_values(&conversion, own)?;
+        values.push(target.clone());
+        naming.insert(set, values);
     }
     let mut reference: Wanted = CRS_TEXTS.iter().enumerate().map(|(i, name)| (*name, text(crs.get(i), name))).collect();
     let label = unit.and_then(|u| u.label).map_or_else(|| "$".to_string(), |label| format!("IFCLABEL({})", quoted(&label)));
     reference.push(("MapUnit", label));
 
-    let mut naming = placement.clone();
-    if projected {
-        naming.push(target);
-    }
     let source_name = source_crs_name(pass, crs_id);
     let crs_edited = edited_crs_details(pass, g, crs_id);
     let wanted_for = |set: &SetRecord| -> Option<Wanted> {
         if set.key == Key::Projected {
             Some(crs_wanted(set, &reference, source_name.as_ref(), &crs_edited))
-        } else if operation.contains(&set.key) {
-            Some(naming.clone())
         } else {
-            None
+            naming.get(&set.id).cloned()
         }
     };
 
@@ -259,9 +262,14 @@ pub(crate) fn update<'a>(
         return Ok(());
     }
 
-    // The set that takes a value neither operation set has yet: the plain one, which readers prefer.
+    // The set that takes a value neither operation set has yet: the plain one, which readers prefer. A set in another
+    // unit does not complete it (`sets_share_length_unit` in ifc-lite-core).
     let home = operation.last().copied();
-    let stated = |name: &str| operation.iter().filter_map(|&key| first(key)).any(|at| sets[at].has(name));
+    let own = |key: Key| first(key).map(|at| &sets[at]).map(|set| (set, factors.get(&set.id)));
+    let home_factors = home.and_then(own).map(|(_, own)| own);
+    let completing: Vec<&SetRecord> =
+        operation.iter().filter_map(|&key| own(key)).filter(|(_, own)| Some(*own) == home_factors).map(|(set, _)| set).collect();
+    let stated = |name: &str| (projected && name == "TargetCRS") || completing.iter().any(|set| set.has(name));
     let mut others = false;
     let mut retained_members = Vec::new();
     for (at, set) in sets.iter().enumerate() {
@@ -274,7 +282,7 @@ pub(crate) fn update<'a>(
         let missing: Vec<&str> = if set.key == Key::Projected {
             set_wanted.iter().map(|(name, _)| *name).filter(|name| !set.has(name)).collect()
         } else if home == Some(set.key) {
-            placement.iter().map(|(name, _)| *name).filter(|name| !stated(name)).collect()
+            set_wanted.iter().map(|(name, _)| *name).filter(|name| !stated(name)).collect()
         } else {
             Vec::new()
         };
@@ -291,21 +299,21 @@ pub(crate) fn update<'a>(
     Ok(())
 }
 
-/// The CRS set names the unit; without one the offsets have to be in the project's.
-fn resolve_unit_factor(
+/// `set_factors` of the written conversion, `None` where its map unit cannot be named or read.
+fn resolve_unit_factors(
     pass: &Pass<'_, '_>,
     projected: bool,
-    (unit_ref, source_crs): (Option<u32>, Option<u32>),
+    (source_crs, set): (Option<u32>, Option<u32>),
+    has_unit: bool,
     requested_unit: bool,
     unit: Option<&LengthUnit>,
-) -> Option<f64> {
-    if unit_ref.is_none() {
-        return (!requested_unit).then_some(1.0);
-    }
-    if projected {
-        return unit.filter(|u| u.label.is_some()).map(|_| 1.0);
-    }
-    Some(unit?.metres / project_length_unit(pass, source_crs)?.metres)
+) -> Option<(f64, f64)> {
+    let map_unit = match unit {
+        _ if !has_unit && !requested_unit => MapUnit::Project,
+        Some(unit) if !projected || unit.label.is_some() => MapUnit::Metres(unit.metres),
+        _ => return None,
+    };
+    set_factors(pass, source_crs, set, map_unit, projected)
 }
 
 fn edited_crs_details(pass: &Pass<'_, '_>, g: &GeorefMutations, crs_id: u32) -> Vec<&'static str> {

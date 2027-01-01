@@ -92,6 +92,9 @@ pub struct GeoreferencingUnits {
     /// Metres per length unit of that project, when it is not the file's
     /// `length_unit_scale`: the unit to read the map conversion with.
     pub length_unit_scale: Option<f64>,
+    /// That project, with `length_unit_scale`: a map conversion written for
+    /// this georeference converts from one of its contexts.
+    pub project: Option<u32>,
     /// That project, when its units cannot be read: the coordinate operation
     /// is dropped and its CRS kept, or the site elevation is left out.
     pub refused: Option<u32>,
@@ -168,10 +171,16 @@ impl Georeferencing {
         let mut units = GeoreferencingUnits::default();
         let Some(owner) = details.owner_project else { return (Self::from_core(geo, details), units) };
         let first = first.map(|id| UnitScales::resolve_complete(decoder, id)).unwrap_or_default();
-        let own = later_project_scales(decoder, owner, first);
+        // The first project's unreadable unit is not this project's refusal: NaN marks an inherited one, which names
+        // no scale. A unit this project declares itself is then named even when it equals the file's placeholder.
+        let unread = first.length_unit_refused.is_some();
+        let inherited = if unread { f64::NAN } else { first.length_unit_scale };
+        let own = later_project_scales(decoder, owner, UnitScales { length_unit_scale: inherited, length_unit_refused: None, ..first });
         if !details.owner_angle_unit_refused && own.length_unit_refused.is_none() {
             let (scale, file) = (own.length_unit_scale, first.length_unit_scale);
-            units.length_unit_scale = ((scale - file).abs() > 1e-9 * scale.max(file)).then_some(scale);
+            let named = !scale.is_nan() && (unread || (scale - file).abs() > 1e-9 * scale.max(file));
+            units.length_unit_scale = named.then_some(scale);
+            units.project = named.then_some(owner);
             return (Self::from_core(geo, details), units);
         }
         let mut kept = geo.clone();
@@ -268,7 +277,7 @@ pub(crate) fn extract_georeferencing_from_candidates(
     // file with several projects (#14634).
     let projects: Vec<u32> = entity_types.iter().filter(|(_, ty)| *ty == IfcType::IfcProject).map(|(id, _)| *id).collect();
     let owners = (projects.len() > 1).then(|| ProjectOwners::resolve(content, decoder));
-    let owner_of = |id: u32| owners.as_ref().and_then(|owners| owners.of(id));
+    let owner_of = |id: u32| owners.as_ref().and_then(|owners| owners.placed_in(id));
     match GeoRefExtractor::extract_with_owners(decoder, entity_types, &owner_of) {
         Ok(Some((geo, details))) => Some(Georeferencing::from_core_owned(decoder, projects.first().copied(), &geo, &details)),
         Ok(None) => None,

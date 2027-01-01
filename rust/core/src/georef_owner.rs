@@ -51,11 +51,11 @@ pub(super) fn property_set_project(
     if projects.len() <= 1 {
         return None;
     }
-    let token = format!("#{pset}");
+    let digits = pset.to_string();
     let content = decoder.content;
     let mut scanner = EntityScanner::new(content);
     while let Some((id, keyword, start, end)) = scanner.next_entity() {
-        if !keyword_eq(keyword, "IFCRELDEFINESBYPROPERTIES") || !names_reference(&content[start..end], token.as_bytes()) {
+        if !keyword_eq(keyword, "IFCRELDEFINESBYPROPERTIES") || !names_reference(&content[start..end], digits.as_bytes()) {
             continue;
         }
         let Ok(rel) = decoder.decode_by_id(id) else { continue };
@@ -74,11 +74,32 @@ pub(super) fn property_set_project(
     None
 }
 
-/// Whether `bytes` name `token` (`#id`) as a whole reference.
-fn names_reference(bytes: &[u8], token: &[u8]) -> bool {
-    bytes.windows(token.len()).enumerate().any(|(at, window)| {
-        window == token && !bytes.get(at + token.len()).is_some_and(u8::is_ascii_digit)
+/// Whether `bytes` name `#digits` as a whole reference, leading zeros
+/// included (`#000123` is 123).
+fn names_reference(bytes: &[u8], digits: &[u8]) -> bool {
+    bytes.split(|byte| *byte == b'#').skip(1).any(|rest| {
+        let zeros = rest.iter().take_while(|byte| **byte == b'0').count();
+        rest[zeros..].strip_prefix(digits).is_some_and(|after| !after.first().is_some_and(u8::is_ascii_digit))
     })
+}
+
+/// Whether property sets `a` and `b` belong to projects in the same length
+/// unit, so the numbers of one can complete the other's: their offsets and
+/// Scale are in the unit of their own project.
+pub(super) fn sets_share_length_unit(
+    decoder: &mut EntityDecoder,
+    projects: &[u32],
+    [a, b]: [u32; 2],
+    owner_of: &dyn Fn(u32) -> Option<u32>,
+) -> bool {
+    let Some(&first) = projects.first().filter(|_| projects.len() > 1) else { return true };
+    let [a, b] = [a, b].map(|set| property_set_project(decoder, projects, set, owner_of).unwrap_or(first));
+    if a == b {
+        return true;
+    }
+    let file = ProjectUnits::resolve(decoder, first).length_unit();
+    let [a, b] = [a, b].map(|project| ProjectUnits::resolve(decoder, project).length_unit_or_inherit(file));
+    a.unusable_factor.is_none() && b.unusable_factor.is_none() && (a.scale - b.scale).abs() <= 1e-9 * a.scale.max(b.scale)
 }
 
 /// The project whose plane-angle unit a rigid operation of `owner` is read

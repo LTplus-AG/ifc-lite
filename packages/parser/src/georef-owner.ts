@@ -66,12 +66,14 @@ export function contextOwnerProject(store: IfcDataStore, contextId: number | und
   return undefined;
 }
 
-/** Whether `bytes` name `#id` as a whole reference. */
+/** Whether `bytes` name `#id` as a whole reference, leading zeros included (`#000123` is 123). */
 function namesReference(bytes: Uint8Array, id: number): boolean {
-  const token = `#${id}`;
-  outer: for (let i = bytes.indexOf(0x23); i >= 0 && i + token.length <= bytes.length; i = bytes.indexOf(0x23, i + 1)) {
-    for (let k = 1; k < token.length; k++) if (bytes[i + k] !== token.charCodeAt(k)) continue outer;
-    const next = bytes[i + token.length];
+  const digits = String(id);
+  outer: for (let i = bytes.indexOf(0x23); i >= 0; i = bytes.indexOf(0x23, i + 1)) {
+    let at = i + 1;
+    while (bytes[at] === 0x30) at++;
+    for (let k = 0; k < digits.length; k++) if (bytes[at + k] !== digits.charCodeAt(k)) continue outer;
+    const next = bytes[at + digits.length];
     if (next === undefined || next < 0x30 || next > 0x39) return true;
   }
   return false;
@@ -134,6 +136,22 @@ function fileLengthUnitScale(store: IfcDataStore): number {
 }
 
 /**
+ * Whether property sets `a` and `b` belong to projects in the same length unit, so the numbers of one can complete the
+ * other's. Their offsets and Scale are in the unit of their own project.
+ */
+export function propertySetsShareLengthUnit(store: IfcDataStore, a: number, b: number): boolean {
+  const projects = projectIds(store);
+  if (projects.length <= 1) return true;
+  const [one, other] = [a, b].map((id) => propertySetOwnerProject(store, id) ?? projects[0]);
+  if (one === other) return true;
+  const [left, right] = [one, other].map((id) => {
+    const own = ownLengthUnitScale(store, id);
+    return own === undefined ? ownLengthUnitScale(store, projects[0]) ?? fileLengthUnitScale(store) : own;
+  });
+  return left !== null && right !== null && Math.abs(left - right) <= 1e-9 * Math.max(left, right);
+}
+
+/**
  * The project whose plane-angle unit a rigid operation belonging to `owner` is read in: the owner's own when it
  * declares one, else the first project's, the rule the owner's objects follow (#14634). `unreadable` when a later
  * owner declares one that cannot be read.
@@ -174,6 +192,8 @@ export function withOwnerLengthUnit(store: IfcDataStore, info: GeoreferenceInfo)
   if (scale === undefined) return info;
   if (scale === null) return refusedForOwnerUnits(info, owner, 'length');
   const file = fileLengthUnitScale(store);
+  // The file's unit is a placeholder when the first project's cannot be read: this project's own is then named, equal or not.
+  if (ownLengthUnitScale(store, projects[0]) === null) return { ...info, projectLengthUnitScale: scale };
   return Math.abs(scale - file) <= 1e-9 * Math.max(scale, file) ? info : { ...info, projectLengthUnitScale: scale };
 }
 

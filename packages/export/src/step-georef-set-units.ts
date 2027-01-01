@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { inferMapUnitScaleFromLabel, type IfcAttributeValue } from '@ifc-lite/parser';
+import { inferMapUnitScaleFromLabel, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { ExportPass } from './step-exporter.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
@@ -65,7 +65,7 @@ export function lengthUnit(pass: ExportPass, ctx: PropertySetContext, id: number
  * The project whose `RepresentationContexts` lists context `sourceCrs`, or the one it is a sub-context of: the project
  * a map conversion belongs to (#14634). The first project when there is one, or none lists it.
  */
-function contextProject(pass: ExportPass, ctx: PropertySetContext, sourceCrs: number | null): number | undefined {
+export function contextProject(pass: ExportPass, ctx: PropertySetContext, sourceCrs: number | null): number | undefined {
   const projects = pass.effective.byType.get('IFCPROJECT') ?? [];
   if (projects.length <= 1 || sourceCrs === null) return projects[0];
   // A visited set bounds the ParentContext walk, cycles included.
@@ -82,15 +82,52 @@ function contextProject(pass: ExportPass, ctx: PropertySetContext, sourceCrs: nu
   return owner ?? projects[0];
 }
 
-/** The length unit of the project the map conversion on context `sourceCrs` belongs to. */
-export function projectLengthUnit(pass: ExportPass, ctx: PropertySetContext, sourceCrs: number | null): LengthUnit | null {
-  const project = finalRecord(pass, ctx, contextProject(pass, ctx, sourceCrs));
-  const assignment = finalRecord(pass, ctx, project?.attributes[8]);
-  if (assignment?.type.toUpperCase() !== 'IFCUNITASSIGNMENT') return null;
-  const list = assignment.attributes[0];
-  for (const id of Array.isArray(list) ? list : []) {
-    const unit = typeof id === 'number' ? lengthUnit(pass, ctx, id) : null;
-    if (unit) return unit;
+/**
+ * The project property set `setId` belongs to (#14634): the object `IfcRelDefinesByProperties` attaches it to, or that
+ * object's project. An object in no project is passed over. The first project when there is one, or none is found.
+ * The rule readers use (`propertySetOwnerProject` in `@ifc-lite/parser`), on the relationships as written.
+ */
+export function propertySetProject(pass: ExportPass, ctx: PropertySetContext, setId: number): number | undefined {
+  const projects = pass.effective.byType.get('IFCPROJECT') ?? [];
+  if (projects.length <= 1) return projects[0];
+  const names = new RegExp(`#0*${setId}(?!\\d)`);
+  for (const relId of pass.effective.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []) {
+    if (!pass.isOverlayCreated(relId) && !names.test(entityLineText(ctx, relId) ?? '')) continue;
+    const rel = finalRecord(pass, ctx, relId);
+    if (rel?.attributes[5] !== setId) continue;
+    for (const object of Array.isArray(rel.attributes[4]) ? rel.attributes[4] : []) {
+      if (typeof object !== 'number') continue;
+      if (projects.includes(object)) return object;
+      const owner = resolveOwningIfcProjectId(ctx.dataStore.entityIndex, ctx.dataStore.relationships, object);
+      if (owner !== undefined) return owner;
+    }
   }
-  return null;
+  return projects[0];
+}
+
+/** The length unit `project` declares: `undefined` when it declares none, `null` when that cannot be read. */
+function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): LengthUnit | null | undefined {
+  const units = finalRecord(pass, ctx, project)?.attributes[8];
+  if (typeof units !== 'number') return undefined;
+  const assignment = finalRecord(pass, ctx, units);
+  if (assignment?.type.toUpperCase() !== 'IFCUNITASSIGNMENT') return null;
+  let declared = false;
+  for (const id of Array.isArray(assignment.attributes[0]) ? assignment.attributes[0] : []) {
+    if (typeof id !== 'number') continue;
+    const unit = lengthUnit(pass, ctx, id);
+    if (unit) return unit;
+    declared ||= token(finalRecord(pass, ctx, id)?.attributes[1]) === 'LENGTHUNIT';
+  }
+  return declared ? null : undefined;
+}
+
+/** The project whose length unit `project` is in: itself, or the first one when it declares none. */
+export function lengthUnitProject(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): number | undefined {
+  const first = pass.effective.byType.get('IFCPROJECT')?.[0];
+  return project === first || declaredLengthUnit(pass, ctx, project) !== undefined ? project : first;
+}
+
+/** The length unit of `project`, which declares it itself ({@link lengthUnitProject}). */
+export function projectLengthUnit(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): LengthUnit | null {
+  return declaredLengthUnit(pass, ctx, project) ?? null;
 }

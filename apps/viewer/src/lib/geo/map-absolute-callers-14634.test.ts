@@ -34,7 +34,8 @@ const conversion: MapConversion = {
   xAxisAbscissa: 0.8, xAxisOrdinate: 0.6, scale: 2,
 };
 const [siteE, siteN] = [conversion.eastings * GEOREF_UNIT, conversion.northings * GEOREF_UNIT];
-const bounds = { min: { x: siteE + 30, y: 0, z: -siteN - 10 }, max: { x: siteE + 50, y: 10, z: -siteN + 10 } };
+/** Above 0, so that the height of the lowest point takes part in every height below. */
+const bounds = { min: { x: siteE + 30, y: 3, z: -siteN - 10 }, max: { x: siteE + 50, y: 10, z: -siteN + 10 } };
 const frame: CoordinateInfo = { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: true, lengthUnitScale: 1 };
 /** The same geometry with no unit stated: no #9480 check runs. */
 const unchecked: CoordinateInfo = { ...frame, lengthUnitScale: undefined };
@@ -56,6 +57,7 @@ describe('#9480 callers read the anchor in the unit of the georeference (#14634)
     const height = (c: MapConversion, f: CoordinateInfo) =>
       computeOrthogonalHeightForBaseAltitude({ coordinateInfo: f, projectedCRS: crs, mapConversion: c, lengthUnitScale: GEOREF_UNIT, targetBaseAltitude: 500 });
     assert.equal(height(conversion, frame), height(neutral, unchecked));
+    assert.notEqual(height(conversion, unchecked), height(neutral, unchecked), 'the up scale takes part');
     assert.deepEqual(viewerDeltaToProjectedDeltaForGeometry(3, 4, conversion, crs, GEOREF_UNIT, frame), viewerDeltaToProjectedDeltaForGeometry(3, 4, neutral, crs, GEOREF_UNIT, unchecked));
     assert.deepEqual(projectedDeltaToViewerDeltaForGeometry(3, 4, conversion, crs, GEOREF_UNIT, frame), projectedDeltaToViewerDeltaForGeometry(3, 4, neutral, crs, GEOREF_UNIT, unchecked));
     assert.equal(viewerUpScaleForGeometry(conversion, crs, GEOREF_UNIT, frame), viewerUpScaleForGeometry(neutral, crs, GEOREF_UNIT, unchecked));
@@ -79,15 +81,30 @@ describe('#9480 callers read the anchor in the unit of the georeference (#14634)
   });
 
   it('map pin, footprint, globe origin and bridge: as for the project alone', async () => {
-    assert.deepEqual(await reprojectToLatLon(conversion, crs, frame, GEOREF_UNIT), await reprojectToLatLon(conversion, crs, alone, GEOREF_UNIT));
-    assert.deepEqual(await computeFootprintGeoJSON(conversion, crs, frame, GEOREF_UNIT), await computeFootprintGeoJSON(conversion, crs, alone, GEOREF_UNIT));
+    const pin = await reprojectToLatLon(conversion, crs, frame, GEOREF_UNIT);
+    assert.ok(pin);
+    assert.deepEqual(pin, await reprojectToLatLon(neutral, crs, unchecked, GEOREF_UNIT));
+    const footprint = await computeFootprintGeoJSON(conversion, crs, frame, GEOREF_UNIT);
+    assert.ok(footprint);
+    assert.deepEqual(footprint, await computeFootprintGeoJSON(neutral, crs, unchecked, GEOREF_UNIT));
     const origin = await computeCesiumModelOrigin(conversion, crs, frame, GEOREF_UNIT);
-    assert.ok(origin);
+    const expected = await computeCesiumModelOrigin(neutral, crs, unchecked, GEOREF_UNIT);
+    assert.ok(origin && expected);
+    assert.deepEqual([origin.longitude, origin.latitude], [expected.longitude, expected.latitude]);
     assert.deepEqual(origin, await computeCesiumModelOrigin(conversion, crs, alone, GEOREF_UNIT));
     const bridge = await createCesiumBridge(conversion, crs, frame, GEOREF_UNIT);
     const own = await createCesiumBridge(conversion, crs, alone, GEOREF_UNIT);
     assert.ok(bridge && own);
     assert.deepEqual([bridge.modelOrigin, bridge.rotationAngle, bridge.viewerRotation], [own.modelOrigin, own.rotationAngle, own.viewerRotation]);
+  });
+
+  it('the globe mapping reads an unstated unit as the globe origin does', async () => {
+    const bridge = await createCesiumBridge({ ...conversion, operation: 'rigidOperation' }, crs, alone);
+    assert.ok(bridge?.geoMapping);
+    const point = bridge.geoMapping.toGeodetic(siteE + 40, 3, -siteN);
+    assert.ok(point);
+    // The anchor taken in the wrong unit puts the two kilometres apart.
+    assert.ok(Math.abs(point.latitude - bridge.modelOrigin.latitude) < 1e-4, `${point.latitude} beside ${bridge.modelOrigin.latitude}`);
   });
 
   it('DXF export', () => {

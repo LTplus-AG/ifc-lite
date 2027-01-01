@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::step_text::quoted;
 
+use super::georef_set_units::context_project;
 use super::jsval::{js_to_number, json_to_js_string, to_step_real, JsVal};
 use super::pass::Pass;
 use super::refs::{record_refs, Slot};
@@ -89,10 +90,19 @@ fn map_unit(pass: &mut Pass<'_, '_>, name: &str) -> Result<Option<u32>, Unwritab
     Ok(None)
 }
 
-/// `findPreferredGeometricRepresentationContextId`.
+/// `findPreferredGeometricRepresentationContextId`. In a file with several
+/// projects the edited georeference may belong to a later one in another
+/// length unit: only a context of that project can take its values (#14634).
 fn preferred_context(pass: &Pass<'_, '_>) -> Option<u32> {
-    let ids: Vec<u32> =
-        pass.of_type("IFCGEOMETRICREPRESENTATIONCONTEXT").into_iter().filter(|&id| pass.src.has(id)).collect();
+    let owner = (pass.of_type("IFCPROJECT").len() > 1)
+        .then(|| ifc_lite_processing::extract_georeferencing_with_units(pass.src.content))
+        .flatten()
+        .and_then(|(_, units)| units.project);
+    let ids: Vec<u32> = pass
+        .of_type("IFCGEOMETRICREPRESENTATIONCONTEXT")
+        .into_iter()
+        .filter(|&id| pass.src.has(id) && (owner.is_none() || context_project(pass, Some(id)) == owner))
+        .collect();
     let mut first_3d = None;
     for &id in &ids {
         let Some((_, attrs)) = pass.src.entity(id) else { continue };

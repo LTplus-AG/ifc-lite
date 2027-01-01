@@ -182,7 +182,7 @@ export async function createCesiumBridge(
   );
   // A geographic CRS is a topocentric frame: the anchor placement is its exact meaning.
   const globe = geographic ? null : createBridgeGlobe({
-    projDef, mapConversion: authoredConversion, projectedCRS, lengthUnitScale, origin, coordinateInfo,
+    projDef, mapConversion: authoredConversion, projectedCRS, lengthUnitScale: statedLengthUnitScale, origin, coordinateInfo,
     heightsAreEllipsoidal, requested: placementMode,
   });
   const placement: GlobePlacementPlan = globe?.plan

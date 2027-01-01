@@ -109,6 +109,14 @@ export function getIfcLengthUnitScale(dataStore: IfcDataStore | null | undefined
 }
 
 /**
+ * Whether the georeference belongs to a later project whose units cannot be read (#14634): nothing places the model,
+ * an edit least of all, since its numbers would be taken in a unit nobody stated. A site keeps its latitude and longitude.
+ */
+export function hasUnreadableProjectUnit(georef: Pick<GeoreferenceInfo, 'projectLengthUnitScale' | 'source'> | null | undefined): boolean {
+  return georef?.projectLengthUnitScale === null && georef.source !== 'siteLocation';
+}
+
+/**
  * Metres per local length unit of the model's georeference: the unit of the project it belongs to, which in a file
  * with several projects need not be the file's {@link getIfcLengthUnitScale} (#14634). Only for map conversions.
  */
@@ -325,7 +333,7 @@ export function getEffectiveGeoreference(
   }
   // Another name does not move the point: until they are edited, the degrees are no position in the new system, and nor
   // is a height in the unit of the old one, unless it is 0.
-  const mapConversion = mergeMapConversion(
+  const mapConversion = hasUnreadableProjectUnit(original) ? undefined : mergeMapConversion(
     original?.mapConversion,
     mutations?.mapConversion,
     mutations?.explicitMapConversion,

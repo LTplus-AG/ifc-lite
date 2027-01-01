@@ -22,7 +22,7 @@
  * assembly loop some 330 lines later is where those lines become bytes.
  */
 
-import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
+import { contextOwnerProject, laterGeoreferenceProject, type IfcDataStore, type EntityExtractor } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { linkConversionToCrs, refuseUnreachableCrsEdit, targetCrsOf } from './step-georef-target.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
@@ -320,13 +320,18 @@ function mapConversionLine(id: number, contextId: number, crsId: number, mc: Map
  * `effective` again: the id returned here becomes the new IfcMapConversion's
  * SourceCRS, so a tombstoned context would leave the created line pointing at
  * a record the export skips — a dangling reference and an invalid file.
+ *
+ * In a file with several projects the edited georeference may belong to a later
+ * one in another length unit: its values are in that project's unit, so only a
+ * context of that project can take them (#14634).
  */
 function findPreferredGeometricRepresentationContextId(effective: EffectiveEntityIndex, ctx: GeorefLookupContext): number | null {
   if (!ctx.entityExtractor) return null;
 
+  const owner = laterGeoreferenceProject(ctx.dataStore);
   // @raw-entity-enumeration-ok effective.byType chooses live contexts; source byId only restricts to records this source-byte reader can decode
   const contextIds = (effective.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [])
-    .filter((id) => ctx.dataStore.entityIndex.byId.has(id));
+    .filter((id) => ctx.dataStore.entityIndex.byId.has(id) && (owner === undefined || contextOwnerProject(ctx.dataStore, id) === owner));
   let first3dContext: number | null = null;
 
   for (const contextId of contextIds) {

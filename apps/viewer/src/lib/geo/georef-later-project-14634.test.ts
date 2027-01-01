@@ -10,10 +10,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
-import { IfcParser, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, IfcParser, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
 import { file, LATER, METRES, project } from '../../../../../packages/parser/test/support/georef-projects.js';
 import { getEffectiveGeoreference } from './effective-georef';
 import { georefCompletion } from './complete-position';
+import { georefEditRefusal } from './georef-edit-refusal';
+import { mergeEffectiveGeoref } from '@/components/viewer/properties/georef-authoring';
+import { isReadOnlyCoordinateOperation } from '@/components/viewer/properties/georef-notices';
 import { changesGeoreferencing } from './georef-changes';
 import { kmzSuggestsAbsoluteAltitude } from './kmz-export';
 import { matchMapAbsoluteGeometry } from './map-absolute';
@@ -60,6 +63,25 @@ describe('the viewer reads a later project georeference in its unit (#14634)', (
     const coordinateInfo: CoordinateInfo = { originalBounds: bounds, shiftedBounds: bounds, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false };
     const geometryResult: Pick<GeometryResult, 'coordinateInfo'> = { coordinateInfo };
     assert.equal(kmzSuggestsAbsoluteAltitude({ geometryResult: geometryResult as GeometryResult, dataStore, mutations: undefined }), true);
+  });
+
+  it('an edit does not put a model on the map whose project has an unreadable unit, and is refused', async () => {
+    for (const georef of ['conversion', 'epset'] as const) {
+      const store = await parse(file(project(0, 'm'), project(1, 'unreadable', georef)));
+      const mutations = { mapConversion: { eastings: 2600010, northings: 1200020, orthogonalHeight: 430 } };
+      const effective = getEffectiveGeoreference(store, undefined, mutations);
+      assert.equal(effective?.projectedCRS?.name, 'EPSG:2056');
+      assert.equal(effective?.mapConversion, undefined, georef);
+      const info = extractGeoreferencingOnDemand(store);
+      assert.equal(mergeEffectiveGeoref(info, mutations, 1).mergedConversion, undefined);
+      assert.equal(isReadOnlyCoordinateOperation(info), true);
+      assert.equal(georefEditRefusal(store)?.message?.labelKey, 'properties.georef.check.notJudgedUnreadable');
+    }
+    // A readable unit, and a site whose latitude and longitude need none, stay editable.
+    for (const store of [await parse(file(project(0, 'm'), project(1, 'mm', 'conversion'))), await parse(file(project(0, 'm'), project(1, 'unreadable', 'site')))]) {
+      assert.equal(georefEditRefusal(store), null);
+      assert.ok(getEffectiveGeoreference(store)?.mapConversion);
+    }
   });
 
   it('a shared room carries the unit of the project the georeference belongs to', async () => {

@@ -167,7 +167,7 @@ export function collectGeorefFacts(store: IfcDataStore, options: CollectGeorefFa
   };
   // The georeference of a later project in another length unit, or with units that cannot be read (#14634).
   const own = extractGeoreferencingOnDemand(store)?.projectLengthUnitScale;
-  if (own !== undefined) facts.georeferenceLengthUnitScale = own;
+  if (own !== undefined && own !== facts.lengthUnitScale) facts.georeferenceLengthUnitScale = own;
   const entities = sourceFact(candidates.entities, 'IfcMapConversion', 'IfcProjectedCRS');
   if (entities) facts.entities = entities;
   const ePSet = sourceFact(candidates.ePSetMapConversion, 'ePSet_MapConversion', 'ePSet_ProjectedCRS');

@@ -27,7 +27,7 @@ import { slotRef, slotUnset, stepString } from './schema-converter-structural-so
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { currentSetLine } from './step-native-set-record.js';
-import { finalLine, lengthUnit, projectLengthUnit } from './step-georef-set-units.js';
+import { contextProject, finalLine, lengthUnit, lengthUnitProject, projectLengthUnit, propertySetProject } from './step-georef-set-units.js';
 import { entityLineText, getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
 import { escapeStepString, toStepReal } from './step-serialization.js';
 import { parseStepNumber } from './step-slot-grammar.js';
@@ -122,15 +122,19 @@ export function updateGeoreferencingPropertySets(
   const requestedUnit = projectedCRS?.mapUnit;
   if (unitRef === null && requestedUnit !== undefined) return leave(present, 'georefSetsNoUnit');
   const unit = unitRef === null ? null : lengthUnit(pass, ctx, unitRef);
-  // The CRS set names the unit; without one the offsets have to be in the project's.
-  let factor = 1;
-  if (used.crs ? unitRef !== null && !unit?.label : unitRef !== null) {
-    const project = used.crs ? null : projectLengthUnit(pass, ctx, slotRef(conversion[0]));
-    if (!unit || !project) return leave(present, 'georefSetsNoUnit');
-    factor = unit.metres / project.metres;
+  if (used.crs && unitRef !== null && !unit?.label) return leave(present, 'georefSetsNoUnit');
+  const factorsOf = (set?: SetRecord) =>
+    setFactors(pass, ctx, slotRef(conversion[0]), set?.id, unitRef === null ? 'project' : unit, used.crs !== undefined);
+  if (!used.operation.length && !factorsOf()) return leave(present, 'georefSetsNoUnit');
+  // Each operation set in the unit of its own project: two of them need not be in the same one.
+  const factors = new Map<SetRecord, SetFactors>();
+  for (const set of sets) {
+    if (!used.operation.includes(set.key)) continue;
+    const own = factorsOf(set);
+    if (!own) return leave(present, 'georefSetsNoUnit');
+    factors.set(set, own);
   }
 
-  const placement = new Map([...conversionValues(conversion, factor), ...used.crs ? [] : [['TargetCRS', text(crs.slots[0])] as const]]);
   const reference: Wanted = new Map([...CRS_TEXTS.map((name, i) => [name, text(crs.slots[i], name)] as const),
     ['MapUnit', unit?.label && unitRef !== null ? `IFCLABEL('${escapeStepString(unit.label)}')` : '$']]);
 
@@ -148,9 +152,10 @@ export function updateGeoreferencingPropertySets(
         || ctx.mutationView?.getPositionalMutationsForEntity?.(crsId)?.has(slot) === true)
       .map(([attr]) => attr),
   );
-  const naming: Wanted = new Map([...placement, ['TargetCRS', text(crs.slots[0])]]);
   const wantedFor = (set: SetRecord): Wanted => {
-    if (set.key !== used.crs) return naming;
+    if (set.key !== used.crs) {
+      return new Map([...conversionValues(conversion, factors.get(set) ?? { offsets: 1, scale: 1 }), ['TargetCRS', text(crs.slots[0])]]);
+    }
     const setName = said(set.members.find((m) => m.name === 'Name')?.slots?.[2]);
     const sameCrs = setName !== null ? setName === finalCrsName : sourceCrsName === finalCrsName;
     if (!sameCrs) return reference;
@@ -170,9 +175,14 @@ export function updateGeoreferencingPropertySets(
     return set.members.some(({ name, slots }) => name !== null && wanted.has(name) && !slotUnset(slots?.[3]));
   })) return leave(present, 'georefSetsExplicitUnit');
 
-  // The set that takes a value neither operation set has yet: the plain one, which readers prefer.
+  // The set that takes a value neither operation set has yet: the plain one, which readers prefer. A set in another
+  // unit does not complete it (`propertySetsShareLengthUnit` in `@ifc-lite/parser`).
   const [home] = used.operation.slice(-1);
-  const stated = new Set(used.operation.flatMap((key) => first.get(key)!.members.map(({ name }) => name)));
+  const homeFactors = home && factors.get(first.get(home)!);
+  const stated = new Set(used.operation.map((key) => first.get(key)!)
+    .filter((set) => factors.get(set)?.offsets === homeFactors?.offsets && factors.get(set)?.scale === homeFactors?.scale)
+    .flatMap((set) => set.members.map(({ name }) => name)));
+  if (used.crs) stated.add('TargetCRS');
   let others = false;
   const retainedMembers = new Set<number>();
   for (const set of sets) {
@@ -182,13 +192,40 @@ export function updateGeoreferencingPropertySets(
     const setWanted = wantedFor(set);
     const rewrittenMembers = set.key === used.crs
       ? rewriteSet(pass, ctx, set, setWanted, [...setWanted.keys()].filter((name) => !set.members.some((m) => m.name === name)))
-      : rewriteSet(pass, ctx, set, naming, set.key === home ? [...placement.keys()].filter((name) => !stated.has(name)) : []);
+      : rewriteSet(pass, ctx, set, setWanted, set.key === home ? [...setWanted.keys()].filter((name) => !stated.has(name)) : []);
     for (const id of rewrittenMembers) retainedMembers.add(id);
   }
   // The source pass skips these rewritten containers. Keep the source atoms
   // their replacement lines still name, after every rewrite has nominated its omissions.
   for (const id of retainedMembers) pass.skipPropertySetIds.delete(id);
   if (others) leave(present, 'georefSetsOtherCopies');
+}
+
+interface SetFactors { offsets: number; scale: number }
+
+/**
+ * What the conversion's offsets and Scale are multiplied by to say the same in the operation set `setId`; null when a
+ * unit it takes cannot be read. The CRS set names the map unit (`named`); without one the offsets have to be in the
+ * length unit of the set's own project, which may not be the project the conversion belongs to (#14634).
+ */
+function setFactors(
+  pass: ExportPass, ctx: PropertySetContext, sourceCrs: number | null, setId: number | undefined,
+  mapUnit: 'project' | { metres: number } | null, named: boolean,
+): SetFactors | null {
+  const conversionProject = lengthUnitProject(pass, ctx, contextProject(pass, ctx, sourceCrs));
+  const setProject = setId === undefined ? conversionProject : lengthUnitProject(pass, ctx, propertySetProject(pass, ctx, setId));
+  if (setProject === conversionProject) {
+    if (named || mapUnit === 'project') return { offsets: 1, scale: 1 };
+    const project = projectLengthUnit(pass, ctx, setProject);
+    const factor = mapUnit && project ? mapUnit.metres / project.metres : null;
+    return factor === null ? null : { offsets: factor, scale: factor };
+  }
+  const [from, to] = [projectLengthUnit(pass, ctx, conversionProject), projectLengthUnit(pass, ctx, setProject)];
+  if (!mapUnit || !from || !to) return null;
+  // The set says the offsets in the same unit as the record, and Scale for its own project's unit.
+  if (named && mapUnit !== 'project') return { offsets: 1, scale: to.metres / from.metres };
+  const written = mapUnit === 'project' ? from.metres : mapUnit.metres;
+  return { offsets: written / to.metres, scale: written / from.metres };
 }
 
 /** The slots of the map conversion this export writes: the new one, else the edited source one. */
@@ -237,18 +274,18 @@ function text(slot: string | undefined, name = 'Name'): string {
   return value === null || value === '' ? '$' : `${name === 'Description' ? 'IFCTEXT' : 'IFCLABEL'}('${value}')`;
 }
 
-/** The conversion's numbers as property values, `factor` project units to the map unit (1 keeps every token as it is). */
-function conversionValues(slots: readonly string[], factor: number): Wanted {
+/** The conversion's numbers as property values, times {@link setFactors} (1 keeps every token as it is). */
+function conversionValues(slots: readonly string[], { offsets, scale }: SetFactors): Wanted {
   const value = (measure: string, slot: string | undefined, by: number, unset = '$') => {
     const number = slot === undefined ? NaN : parseStepNumber(slot);
     if (!Number.isFinite(number)) return unset;
     return `${measure}(${by === 1 ? slot!.trim() : toStepReal(number * by)})`;
   };
   return new Map([
-    ...OFFSETS.map((name, i) => [name, value('IFCLENGTHMEASURE', slots[2 + i], factor)] as const),
+    ...OFFSETS.map((name, i) => [name, value('IFCLENGTHMEASURE', slots[2 + i], offsets)] as const),
     // An absent Scale is 1, which a change of unit makes a number of its own.
     ...RATIOS.map((name, i) => [name, name === 'Scale'
-      ? value('IFCREAL', slots[5 + i], factor, factor === 1 ? '$' : `IFCREAL(${toStepReal(factor)})`)
+      ? value('IFCREAL', slots[5 + i], scale, scale === 1 ? '$' : `IFCREAL(${toStepReal(scale)})`)
       : value('IFCREAL', slots[5 + i], 1)] as const),
   ]);
 }

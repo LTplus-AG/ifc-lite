@@ -150,6 +150,31 @@ describe('forwardEntityIndexTo (#3790 pre-pass handoff)', () => {
 });
 
 describe('deferred entity-index handoff for cold-load memory', () => {
+  it('ends an unfulfilled index wait on stream shutdown, not on early release (#16104)', async () => {
+    let releases = 0;
+    let wake!: () => void;
+    const waiting = new Promise<void>(resolve => { wake = resolve; });
+    const handoff = forwardEntityIndexTo(() => null, true, null, () => { releases++; wake(); });
+    handoff.release();
+    assert.equal(releases, 0);
+    handoff.release(true);
+    handoff.release(true);
+    await Promise.race([waiting, new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('still waiting for an index after shutdown')), 50))]);
+    assert.equal(releases, 1);
+  });
+
+  it('delivers an index that arrived before the parser started (#16104)', () => {
+    let parser: EntityIndexSink | null = null;
+    const handoff = forwardEntityIndexTo(() => parser, false, null, () => assert.fail('index was available'));
+    handoff(IDS, STARTS, LENGTHS, 1, 1);
+    handoff.release(true);
+    const { sink, calls } = recordingSink();
+    parser = sink;
+    handoff.connect();
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 1, 1, undefined, undefined]]);
+  });
+
   it('keeps the original shared views and both refusal diagnostics until release', () => {
     const { sink, calls } = recordingSink();
     const handoff = forwardEntityIndexTo(() => sink, true);

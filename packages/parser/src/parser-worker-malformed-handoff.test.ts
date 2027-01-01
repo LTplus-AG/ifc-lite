@@ -304,7 +304,11 @@ describe('parser.worker.ts entity-index wait on an out-of-core source', () => {
     if (source instanceof SharedArrayBuffer) expect(vi.getTimerCount()).toBe(1);
     vi.advanceTimersByTime(61_000);
     vi.useRealTimers();
-    return warn.mock.calls.some(([m]) => String(m).includes('entity-index timeout'));
+    const timeouts = warn.mock.calls.map(String).filter(line => line.includes('entity-index timeout'));
+    if (source instanceof SharedArrayBuffer) {
+      expect(timeouts).toEqual([expect.stringMatching(/geometry.*60000ms.*scan/i)]);
+    }
+    return timeouts.length > 0;
   }
 
   it('a resident source still gives up after 60 s (control: the fake clock drives the timeout)', async () => {

@@ -40,7 +40,7 @@ export interface GeometryEngineContext {
 /** `null` when the load went stale during engine init. */
 export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
   const {
-    targetKind, fileSizeMB, loadedBufferByteLength, trace, isStale, isCurrent, geometryKernel, streamingFileOoc, loadTessellationTier, skipSmallCutsAtLoad, mergeLayersAtLoad,
+    targetKind, loadedBufferByteLength, trace, isStale, isCurrent, geometryKernel, streamingFileOoc, loadTessellationTier, skipSmallCutsAtLoad, mergeLayersAtLoad,
     compactSizeForLoad, onDisposer, setStage,
   } = ctx;
   // Initialize geometry processor first (WASM init is fast if already loaded)
@@ -79,8 +79,8 @@ export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
   const geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose()); onDisposer(geometryHandle); configureOutOfCore(geometryProcessor, { primary: targetKind === 'primary', isCurrent }); // out-of-core, for this load's pool only
   if (streamingFileOoc) { geometryProcessor.outOfCore = true; geometryProcessor.globalInstancing = false; } // a streamed load read no whole file: keep the arm it streamed under
   setStage('engine-init');
-  // Preserve the File-based prewarm threshold. Charge private copies for the unwrapped source.
-  const willUseWorkerPool = geometryKernel.kind === 'exact' && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024)
+  // Match processAdaptive: an IFCZIP archive and its unwrapped STEP can cross the threshold in either direction.
+  const willUseWorkerPool = geometryKernel.kind === 'exact' && loadedBufferByteLength >= ADAPTIVE_SYNC_THRESHOLD_BYTES
     && canRunWorkerPool(loadedBufferByteLength);
   // Fetch load-only parser code beside the engine. A failed chunk load
   // still leaves the main-thread parser available for this request.

@@ -88,7 +88,7 @@ export interface GeometryStreamRun extends GeometryStreamStateContext {
   /** The stream request, built once admitted; the scope adds its own abort signal. */
   request(): Omit<GeometryEventRequest, 'signal'>;
   loadedBufferByteLength: number;
-  parserEntityIndexHandoff: { release(): void };
+  parserEntityIndexHandoff: { release(endOfStream?: boolean): void };
   oocSession: StreamingFileOocSession;
   geometryHandle: GeometryProcessorDisposer | undefined;
   dataStorePromise: Promise<unknown>;
@@ -112,7 +112,7 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
   } = run;
   const { state } = outcome;
   const stream = createGeometryStreamScope(geometryKernel, () => {
-    parserEntityIndexHandoff.release();
+    parserEntityIndexHandoff.release(true);
     if (!outcome.finalizePromise || isStale()) oocSession.cleanup(() => run.geometryHandle?.parseSettled()); // successful finalization still needs the identity
   });
   run.onStreamOpened(stream.abort);
@@ -358,7 +358,7 @@ export async function settleGeometryStreamFailure(ctx: GeometryStreamFailureCont
     await stream.closeIterator();
   }
   void dataStorePromise.catch(() => {
-    // swallow-ok: the parser worker may be parked in `waitForEntityIndex` and self-terminates on its own watchdog; its orphaned rejection must not surface as an unhandled rejection
+    // swallow-ok: the geometry error already ends this load. Own any rejection from the cancelled parser
   });
   if (isStale()) return;
   console.error('[useIfc] Error in processing:', err);

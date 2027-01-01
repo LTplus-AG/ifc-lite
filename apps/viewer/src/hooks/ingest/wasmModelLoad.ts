@@ -213,6 +213,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
       }),
     }, stream);
   } catch (err) {
+    metadataAbort.abort(); // A failed stream has no finalizer to consume the parser result.
     await settleGeometryStreamFailure({ file, modelId, fileSizeMB, isStale, wasHidden, options, loadStage: b.loadStage, oocSession: b.oocSession, geometryHandle: b.geometryHandle, stream, dataStorePromise, stallPhaseHandle,
       streamWatchdog, geometryKernel, tryResourceRetry, updateModel, showLoadError, activity, settleLoadUi: () => settleLoadUi() }, err);
     return;

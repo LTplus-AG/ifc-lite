@@ -106,6 +106,22 @@ fn a_face_with_a_host_vertex_stays() {
     assert_eq!(xs(&cutter), [1.0, corner[0]]);
 }
 
+/// Snapping gives a coordinate just below zero as `-0.0`. The corner is the same
+/// point as the host's, so the face stays, whichever of the two has the sign.
+#[test]
+fn a_face_with_a_host_vertex_stays_for_both_signs_of_zero() {
+    assert_eq!(crate::kernel::mesh_bridge::snap(-1e-9).to_bits(), (-0.0_f64).to_bits());
+    for (on_host, on_cutter) in [(0.0, 0.0), (0.0, -0.0), (-0.0, 0.0), (-0.0, -0.0)] {
+        let mut host = box_mesh([0.0, -2.0, 0.0], [4.0, 4.0, 4.0]);
+        let x = 4.0 - 3.0 * G;
+        host.push([[x, on_host, 1.0], [5.0, 1.0, 1.5], [6.0, 2.0, 1.0]]);
+        let mut cutter = box_mesh([1.0, on_cutter, 1.0], [x, 2.0, 2.0]);
+
+        assert_eq!(align(&mut cutter, &host), 0, "host {on_host:?}, cutter {on_cutter:?}");
+        assert_eq!(xs(&cutter), [1.0, x]);
+    }
+}
+
 /// One corner of the cutter's right side is a grid step beside the others, so
 /// only one of its two triangles is flat. Moving that one alone would fold the
 /// side along its diagonal.

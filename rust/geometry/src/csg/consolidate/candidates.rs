@@ -54,12 +54,14 @@ fn raw_welded_closed(mesh: &Mesh, length_unit_scale: f64) -> bool {
     !ledger.is_empty() && ledger.undirected_defects() == 0
 }
 
-/// An adopted raw mesh is the operand of the next cut, which sees its exact
-/// coordinates, not the 10 µm weld. Either every raw edge pairs exactly
-/// (triangles with two equal corners aside), or the mesh is still 10 µm closed
-/// after physical cleanup. With neither, the seam can stay open after the next
-/// cut where the consolidated mesh closes: the openings of
-/// `841_house_stack_overflow.ifc` #2152, alternate triangulation.
+/// Only for a raw mesh that is closed at 10 µm. The next cut sees its exact
+/// coordinates, not that weld, so either every raw edge pairs exactly (triangles
+/// with two equal corners aside), or the mesh is still 10 µm closed after physical
+/// cleanup. With neither, the seam can stay open after the next cut where the
+/// consolidated mesh closes: the openings of `841_house_stack_overflow.ifc`
+/// #2152, alternate triangulation. A torn raw mesh is not held to this: the merged
+/// mesh it replaces is open too, so the next cut gets the less torn of two open
+/// operands, not an open one for a closed one ([`adopt_welded_closed_raw`]).
 fn rescue_stays_closed(raw: &Mesh, cleaned: PhysicalCleanupScore) -> bool {
     cleaned.welded == 0 || unpaired_edges(raw) == 0
 }

@@ -6,23 +6,12 @@
 //! nearly the same section.
 
 use ifc_lite_geometry::kernel::{mesh_bridge::subtract, mesh_volume::mesh_volume};
+use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{triangulate_polygon, Mesh, Point2};
-use std::collections::HashMap;
 
 /// Edges that are not paired with their reverse, at exact `f32` positions.
 fn exact_open_edges(mesh: &Mesh) -> usize {
-    let key = |i: u32| {
-        let at = i as usize * 3;
-        [0, 1, 2].map(|axis| mesh.positions[at + axis].to_bits())
-    };
-    let mut edges: HashMap<_, i64> = HashMap::new();
-    for t in mesh.indices.chunks_exact(3) {
-        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            *edges.entry((key(a), key(b))).or_insert(0) += 1;
-            *edges.entry((key(b), key(a))).or_insert(0) -= 1;
-        }
-    }
-    edges.values().filter(|&&uses| uses != 0).count()
+    EdgeLedger::build(mesh, VertexKey::Bits, Degenerate::SkipEdge).unbalanced().count()
 }
 
 /// A closed prism over `ring` from z = `bottom` to z = `top(y)`, with the caps

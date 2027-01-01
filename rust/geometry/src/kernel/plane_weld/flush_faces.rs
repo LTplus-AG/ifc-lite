@@ -24,7 +24,7 @@ use crate::kernel::{
     arrangement::{exact_seg_touches_tri, Tri},
     broadphase::{tri_aabb, Bvh},
     budget::{self, incidence_work::OP_LIMIT},
-    near_band::{exact_vertex_set, vertex_bits, NearBand},
+    near_band::NearBand,
     retriangulate::projection_axis,
     tritri::{tri_tri_intersection_with_band, TriTri},
 };
@@ -198,7 +198,8 @@ fn align_with_work_limit(
             let value = t[0][axis];
             let Some(i) = nearest(value) else { continue };
             let (vertices, shared) = kept.get_or_insert_with(|| {
-                (exact_vertex_set(host), ExactFaceIncidences::new(original, host))
+                let vertices: FxHashSet<Key> = host.iter().flatten().map(key).collect();
+                (vertices, ExactFaceIncidences::new(original, host))
             });
             if sources[i] == planes[i] {
                 sources[i] = value;
@@ -207,7 +208,7 @@ fn align_with_work_limit(
                 let mut foot = *corner;
                 foot[axis] = planes[i];
                 if sources[i] != value
-                    || vertices.contains(&vertex_bits(corner))
+                    || vertices.contains(&key(corner))
                     || !shared.admits(*corner, foot, host)
                 {
                     sources[i] = f64::NAN;

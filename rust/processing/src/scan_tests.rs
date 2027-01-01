@@ -44,6 +44,8 @@ fn chain(type_name: &str) -> ScanClass {
         || keyword_eq(type_name, "IFCMATERIALLAYERSETUSAGE")
     {
         ScanClass::MaterialLayerSet
+    } else if keyword_eq(type_name, "IFCBLOBTEXTURE") {
+        ScanClass::BlobTexture
     } else {
         ScanClass::Other
     }
@@ -69,6 +71,7 @@ const KEYWORDS: &[&str] = &[
     "IFCRELDEFINESBYTYPE",
     "IFCMATERIALLAYERSET",
     "IFCMATERIALLAYERSETUSAGE",
+    "IFCBLOBTEXTURE",
 ];
 
 /// Spellings a file may use: as written, lowercase, CamelCase-ish, and off by one.
@@ -131,6 +134,7 @@ fn every_keyword_reaches_its_class() {
         ("IFCRELDEFINESBYTYPE", ScanClass::RelDefinesByType),
         ("IFCMATERIALLAYERSET", ScanClass::MaterialLayerSet),
         ("IFCMATERIALLAYERSETUSAGE", ScanClass::MaterialLayerSet),
+        ("IFCBLOBTEXTURE", ScanClass::BlobTexture),
         ("IFCWALL", ScanClass::Other),
     ];
     for (keyword, class) in expected {
@@ -157,6 +161,7 @@ fn wire_codes_round_trip() {
         ScanClass::MappedItem,
         ScanClass::RelDefinesByType,
         ScanClass::MaterialLayerSet,
+        ScanClass::BlobTexture,
     ];
     for class in named {
         let code = u8::from(class);

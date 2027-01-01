@@ -29,6 +29,7 @@ import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 import { configureGpuParametric, extractCollectionGpuParametric } from './worker-gpu-parametric.js';
 import type { DynamicBatchConfig, StreamingGeometryEvent } from './geometry-processor-events.js';
+import { ensureOptionalBlobRasterDecoder } from './blob-raster-extras.js';
 
 /**
  * Surface the world→render metadata (unit scale + applied RTC offset) from
@@ -52,6 +53,54 @@ export function applyPrePassMetadata(
   return frame;
 }
 
+function collectMeshesFromPrePass(
+  api: ReturnType<IfcLiteBridge['getApi']>,
+  coordinateHandler: CoordinateHandler,
+  buffer: Uint8Array,
+  prePass: ByteStreamingPrePassResult,
+  sharedRtcOffset?: { x: number; y: number; z: number },
+): { meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number } {
+  const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
+  const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
+  const meshes: MeshData[] = [];
+  const totalJobs = prePass.totalJobs ?? 0;
+
+  if (prePass.jobs && totalJobs > 0) {
+    for (const unitBatch of splitJobsByProjectUnits(
+      prePass.jobs,
+      prePass.unitScale,
+      prePass.planeAngleToRadians,
+      prePass.projectUnits,
+    )) {
+      const collection = api.processGeometryBatch(
+        buffer,
+        unitBatch.jobs,
+        unitBatch.unitScale,
+        rtc.x,
+        rtc.y,
+        rtc.z,
+        rtc.needsShift,
+        prePass.voidKeys,
+        prePass.voidCounts,
+        prePass.voidValues,
+        prePass.styleIds,
+        prePass.styleColors,
+        unitBatch.planeAngleToRadians,
+        prePass.materialElementIds,
+        prePass.materialColorCounts,
+        prePass.materialColors,
+      );
+      // Loop, not `push(...batch)`: spreading passes one ARGUMENT per mesh,
+      // and past V8's ~65k argument ceiling that throws RangeError "Maximum
+      // call stack size exceeded" — Holter Tower (~110k meshes) hits it.
+      const batch = convertMeshCollectionToBatch(collection);
+      for (let i = 0; i < batch.length; i++) meshes.push(batch[i]);
+    }
+  }
+
+  return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords };
+}
+
 /**
  * Collect ALL meshes for a buffer via the Family-A pre-pass + job-batch
  * path — the single synchronous main-thread mesh-production implementation.
@@ -70,50 +119,37 @@ export function collectMeshesViaPrePass(
   let trapped = false;
   try {
     const prePass = buildPrePassWithFinishes(api, buffer);
-    const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
-    const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
-    const meshes: MeshData[] = [];
-    const totalJobs = prePass.totalJobs ?? 0;
-
-    if (prePass.jobs && totalJobs > 0) {
-      for (const unitBatch of splitJobsByProjectUnits(
-        prePass.jobs,
-        prePass.unitScale,
-        prePass.planeAngleToRadians,
-        prePass.projectUnits,
-      )) {
-        const collection = api.processGeometryBatch(
-          buffer,
-          unitBatch.jobs,
-          unitBatch.unitScale,
-          rtc.x,
-          rtc.y,
-          rtc.z,
-          rtc.needsShift,
-          prePass.voidKeys,
-          prePass.voidCounts,
-          prePass.voidValues,
-          prePass.styleIds,
-          prePass.styleColors,
-          unitBatch.planeAngleToRadians,
-          prePass.materialElementIds,
-          prePass.materialColorCounts,
-          prePass.materialColors,
-        );
-        // Loop, not `push(...batch)`: spreading passes one ARGUMENT per mesh,
-        // and past V8's ~65k argument ceiling that throws RangeError "Maximum
-        // call stack size exceeded" — Holter Tower (~110k meshes) hits it.
-        const batch = convertMeshCollectionToBatch(collection);
-        for (let i = 0; i < batch.length; i++) meshes.push(batch[i]);
-      }
-    }
-
-    return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords };
+    return collectMeshesFromPrePass(api, coordinateHandler, buffer, prePass, sharedRtcOffset);
   } catch (error) {
     trapped = bridge.retireTrappedApi(api, error);
     throw error;
   } finally {
     // Always release the pre-pass cache, even if processGeometryBatch throws. A trap freed it with the handle.
+    if (!trapped) api.clearPrePassCache?.();
+  }
+}
+
+/** Async counterpart that lazily loads the blob-raster decoder only when the pre-pass saw `IfcBlobTexture`. */
+export async function collectMeshesViaPrePassAsync(
+  bridge: IfcLiteBridge | null,
+  coordinateHandler: CoordinateHandler,
+  buffer: Uint8Array,
+  sharedRtcOffset?: { x: number; y: number; z: number },
+): Promise<{ meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number }> {
+  if (!bridge) {
+    throw new Error('WASM bridge not initialized');
+  }
+
+  const api = bridge.getApi();
+  let trapped = false;
+  try {
+    const prePass = buildPrePassWithFinishes(api, buffer);
+    if (prePass.hasBlobTexture) await ensureOptionalBlobRasterDecoder();
+    return collectMeshesFromPrePass(api, coordinateHandler, buffer, prePass, sharedRtcOffset);
+  } catch (error) {
+    trapped = bridge.retireTrappedApi(api, error);
+    throw error;
+  } finally {
     if (!trapped) api.clearPrePassCache?.();
   }
 }
@@ -137,6 +173,7 @@ export async function* processStreamingBytes(
   let trapped = false;
   try {
     const prePass = buildPrePassWithFinishes(api, buffer);
+    if (prePass.hasBlobTexture) await ensureOptionalBlobRasterDecoder();
     const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
     const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
 

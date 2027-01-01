@@ -160,6 +160,8 @@ pub(crate) mod mesh_check;
 /// Cooperative heartbeat from long geometry work to a host that must tell a
 /// slow call from a hung one (see the module docs).
 pub mod progress;
+#[doc(hidden)]
+pub mod raster_decoder;
 pub mod representation;
 pub(crate) mod mesh_orient;
 pub(crate) mod scratch_map;

@@ -21,6 +21,11 @@ opening-perf-trace = []
 # legacy BSP port were removed in the kernel consolidation
 # (docs/architecture/geometry-pipeline.md).
 default = []
+# Embedded PNG/JPEG raster decoding for `IfcBlobTexture` (#961). Always on for
+# native targets; on wasm32 the default core bundle leaves it off and delegates
+# lazily to `pkg-extras`, which enables this feature (as do `pkg-core`,
+# `pkg-retained`, and `pkg-threaded`).
+raster-decode = ["dep:png", "dep:jpeg-decoder"]
 # Enable rayon parallelism inside wasm32 builds (used only by the threaded
 # wasm bundle; single-threaded wasm skips rayon so rayon_core is stripped).
 wasm-threads = []
@@ -110,16 +115,6 @@ rustc-hash.workspace = true
 # the wasm tree transitively via ifc-lite-processing; no new bundle weight).
 serde.workspace = true
 
-# PNG decode for IfcBlobTexture (issue #961). Already in the dependency tree
-# (transitive), so it adds no new wasm weight. Pure-Rust inflate
-# (miniz_oxide / fdeflate) — wasm-safe.
-png.workspace = true
-
-# JPEG decode for IfcBlobTexture with RasterFormat 'JPG'/'JPEG' (issue #961).
-# `default-features = false` drops the `rayon` parallelism (no threads on
-# wasm32) — pure-Rust, wasm-safe. ~adds a small decoder to the bundle.
-jpeg-decoder = { version = "0.3", default-features = false }
-
 # Small vector optimization for frequently allocated small collections
 smallvec = "1.13"
 
@@ -202,5 +197,15 @@ large_enum_variant = "allow"
 needless_range_loop = "allow"
 should_implement_trait = "allow"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Native targets always decode `IfcBlobTexture` PNG/JPEG in-process.
+png.workspace = true
+jpeg-decoder = { version = "0.3", default-features = false }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "=0.2.130", optional = true }
+# Optional on wasm32 so the cold-start core bundle omits the raster decoders
+# and delegates `IfcBlobTexture` lazily to `pkg-extras` (which enables
+# `raster-decode`).
+png = { workspace = true, optional = true }
+jpeg-decoder = { version = "0.3", default-features = false, optional = true }

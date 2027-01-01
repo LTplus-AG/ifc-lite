@@ -22,6 +22,13 @@ import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './is-main-entry.mjs';
 import { parseClassMembers, parseTopLevelDecls } from './wasm-dts-scanner.mjs';
 import { compareWasmExports } from './wasm-export-parity.mjs';
+import {
+  BLOB_RASTER_BRIDGE_JS,
+  INTERNAL_BRIDGE_EXPORTS,
+  stripInternalCoreDts,
+  stripInternalExtrasDts,
+  wireCoreBlobRasterBridge,
+} from './stitch-blob-raster.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MARKER_JS = '// ifc-lite lazy extras bridge (scripts/lib/stitch-wasm-extras.mjs)';
@@ -38,6 +45,7 @@ export function buildLazyExtrasBridgeJs({ extrasMethods, extrasFunctions, extras
 
   return `
 ${MARKER_JS}
+${BLOB_RASTER_BRIDGE_JS}
 let __extrasMod = null;
 let __extrasReady = null;
 let __extrasInitKey;
@@ -258,9 +266,10 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
   const extrasDtsPath = join(extrasDir, 'ifc-lite-extras.d.ts');
   const extrasJsPath = join(extrasDir, 'ifc-lite-extras.js');
 
-  const coreDts = readFileSync(coreDtsPath, 'utf8');
-  const coreJs = readFileSync(coreJsPath, 'utf8');
-  const extrasDts = readFileSync(extrasDtsPath, 'utf8');
+  const coreDts = stripInternalCoreDts(readFileSync(coreDtsPath, 'utf8'));
+  const coreJs = wireCoreBlobRasterBridge(readFileSync(coreJsPath, 'utf8'));
+  const rawExtrasDts = readFileSync(extrasDtsPath, 'utf8');
+  const extrasDts = stripInternalExtrasDts(rawExtrasDts);
   const extrasJs = readFileSync(extrasJsPath, 'utf8');
 
   if (coreJs.includes(MARKER_JS) || coreDts.includes(MARKER_DTS)) {
@@ -302,7 +311,7 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
     (d) => d.kind === 'class' && d.name !== 'IfcAPI' && !coreInfo.names.has(d.name),
   );
   const extrasFnDecls = extrasInfo.decls.filter(
-    (d) => d.kind === 'function' && !coreInfo.names.has(d.name),
+    (d) => d.kind === 'function' && !coreInfo.names.has(d.name) && !INTERNAL_BRIDGE_EXPORTS.has(d.name),
   );
 
   // Insert extras IfcAPI methods directly before the closing `}` of core's IfcAPI.
@@ -340,6 +349,7 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
     );
   }
 
+  if (extrasDts !== rawExtrasDts) writeFileSync(extrasDtsPath, extrasDts);
   if (guardedExtrasJs !== extrasJs) writeFileSync(extrasJsPath, guardedExtrasJs);
   writeFileSync(coreDtsPath, mergedDts);
   writeFileSync(coreJsPath, mergedJs);

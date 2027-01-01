@@ -67,6 +67,7 @@ pub use utils::stash_location_parts;
 pub use wasm_bindgen_rayon::init_thread_pool;
 
 mod api;
+mod blob_raster_hook;
 #[cfg(any(feature = "core", not(feature = "extras")))]
 mod progress_hook;
 // Private retained-geometry module-Worker executor (opt-in; see the module docs).

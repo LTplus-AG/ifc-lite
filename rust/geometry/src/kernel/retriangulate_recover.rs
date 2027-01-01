@@ -392,3 +392,6 @@ fn drop_tris(mesh: &mut Mesh2d, dead: &[usize]) {
 #[path = "retriangulate_constraints.rs"]
 mod constraints;
 pub(crate) use constraints::enforce_constraint;
+#[path = "retriangulate_vertex_list.rs"]
+mod vertex_list;
+pub(crate) use vertex_list::VertexList;

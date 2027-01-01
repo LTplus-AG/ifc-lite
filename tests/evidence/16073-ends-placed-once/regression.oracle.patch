@@ -1,0 +1,15 @@
+diff --git a/rust/geometry/src/kernel/tritri_ends.rs b/rust/geometry/src/kernel/tritri_ends.rs
+--- a/rust/geometry/src/kernel/tritri_ends.rs
++++ b/rust/geometry/src/kernel/tritri_ends.rs
+@@ -23,9 +23,9 @@
+ 
+     /// [`super::cmp_along`] of the two points, with the same tiers in the same order.
+     pub(super) fn compare(&self, b: &Self, u: [f64; 3]) -> Sign {
+-        let sign = Self::new(self.p, u)
++        let sign = self
+             .at
+-            .compare(&Self::new(b.p, u).at)
++            .compare(&b.at)
+             .or_else(|| fixed::cmp_along(self.p, b.p, u))
+             .unwrap_or_else(|| rational::cmp_along(self.p, b.p, u));
+         debug_assert_eq!(sign, super::cmp_along(self.p, b.p, u));

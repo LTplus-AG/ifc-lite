@@ -60,7 +60,7 @@ fn issue_7292_attempt_flag_reuses_existing_edge_gate_and_reports_bail() {
     let _element=budget::enter_element();budget::begin();
     let (mut it,mut mesh,canon)=square();let (a,c)=canon.segments[0];
     assert!(!recover_subsegment(&mut mesh,&it,a,c));
-    assert!(!enforce_constraint(&mut mesh,&it,a,c));
+    assert!(!enforce_constraint(&mut mesh,&it,a,c, &mut Default::default()));
     let outside=it.intern(point(3.,3.));
     assert!(recover_subsegment(&mut mesh,&it,a,outside),"missing edge is attempted even if its channel bails");
     assert!(mesh.audit_needed);assert!(!budget::tripped());

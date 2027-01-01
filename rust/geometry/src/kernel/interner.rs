@@ -45,6 +45,8 @@ pub struct Interner {
     lambdas: Vec<OnceCell<Option<fixed::Lam>>>,
     // Per-Vid cached f64-INTERVAL homogeneous lambda (computed once at intern).
     lambdas_iv: Vec<interval::IvLam>,
+    // Per-Vid LAZY `fixed::point_to_f64`, an I1024 lambda and three divisions.
+    images: Vec<OnceCell<Option<[f64; 3]>>>,
 }
 
 impl Interner {
@@ -102,6 +104,7 @@ impl Interner {
                 self.points.push(p);
                 self.lambdas.push(new_lam);
                 self.lambdas_iv.push(new_lam_iv);
+                self.images.push(OnceCell::new());
                 self.sorted.insert(idx, vid);
                 if let Some(key) = exp_key {
                     if self.points.len() >= 16 {
@@ -130,6 +133,22 @@ impl Interner {
         &self.lambdas_iv[v as usize]
     }
 
+    /// `fixed::point_to_f64` of a Vid, computed once. Not taken from [`Self::lam`]:
+    /// its positive denominator can give a zero the other sign.
+    pub(crate) fn f64_image(&self, v: Vid) -> Option<[f64; 3]> {
+        let vi = v as usize;
+        let image = *self.images[vi].get_or_init(|| {
+            #[cfg(test)]
+            IMAGED.with(|n| n.set(n.get() + 1));
+            fixed::point_to_f64(&self.points[vi])
+        });
+        debug_assert_eq!(
+            image.map(|p| p.map(f64::to_bits)),
+            fixed::point_to_f64(&self.points[vi]).map(|p| p.map(f64::to_bits)),
+        );
+        image
+    }
+
     // `is_empty` was deleted as dead code (D13 dead-code sweep: zero callers,
     // production or test) alongside `lex_order`; an interner is never
     // constructed and left empty in any live code path, so the clippy pairing
@@ -138,6 +157,12 @@ impl Interner {
     pub fn len(&self) -> usize {
         self.points.len()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Images this thread worked out.
+    pub(super) static IMAGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

@@ -330,35 +330,24 @@ fn tri_tri_intersection_scoped(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], paired_ba
     if matches!(i2, PI::Coplanar) {
         return TriTri::Coplanar;
     }
-    let ends = |pi: &PI| -> Option<[ImplicitPoint; 2]> {
-        match pi {
-            PI::Point(p) => Some([p.clone(), p.clone()]),
-            PI::Chord([a, b]) => Some([a.clone(), b.clone()]),
-            _ => None,
-        }
-    };
-    let ([a1, b1], [a2, b2]) = match (ends(&i1), ends(&i2)) {
-        (Some(s1), Some(s2)) => (s1, s2),
-        _ => return TriTri::None,
-    };
+    if matches!(i1, PI::None) || matches!(i2, PI::None) {
+        return TriTri::None;
+    }
     let u = line_direction(t1, t2);
-    let order = |a: ImplicitPoint, b: ImplicitPoint| {
-        if cmp_along(&a, &b, u) == Sign::Positive {
-            (b, a)
-        } else {
-            (a, b)
-        }
+    let (Some((lo1, hi1)), Some((lo2, hi2))) = (ends::ordered(&i1, u), ends::ordered(&i2, u)) else {
+        return TriTri::None;
     };
-    let (lo1, hi1) = order(a1, b1);
-    let (lo2, hi2) = order(a2, b2);
-    let lo = if cmp_along(&lo1, &lo2, u) == Sign::Positive { lo1 } else { lo2 };
-    let hi = if cmp_along(&hi1, &hi2, u) == Sign::Negative { hi1 } else { hi2 };
-    match cmp_along(&lo, &hi, u) {
-        Sign::Positive => TriTri::None,           // intervals disjoint
-        Sign::Zero => TriTri::Point(lo),          // a single shared point
-        Sign::Negative => TriTri::Segment([lo, hi]),
+    let lo = if lo1.compare(&lo2, u) == Sign::Positive { lo1 } else { lo2 };
+    let hi = if hi1.compare(&hi2, u) == Sign::Negative { hi1 } else { hi2 };
+    match lo.compare(&hi, u) {
+        Sign::Positive => TriTri::None,                  // intervals disjoint
+        Sign::Zero => TriTri::Point(lo.p.clone()),       // a single shared point
+        Sign::Negative => TriTri::Segment([lo.p.clone(), hi.p.clone()]),
     }
 }
+
+#[path = "tritri_ends.rs"]
+mod ends;
 
 #[cfg(test)]
 #[path = "tritri_tests.rs"]

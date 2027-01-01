@@ -7,11 +7,19 @@
 use crate::kernel::interner::{Interner, Vid};
 use crate::kernel::retriangulate::{cmp_lex_v, coord2d_cached, edge_exists, orient2d_v, sort_vids, Mesh2d, PREFILTER_MIN};
 use crate::kernel::Sign;
-use super::{between, distinct, recover_subsegment, recover_via_traversal};
+use super::{between, recover_subsegment, recover_via_traversal, VertexList};
 
-pub(crate) fn enforce_constraint(mesh: &mut Mesh2d, it: &Interner, s: Vid, t: Vid) -> bool {
+/// Returns whether any sub-edge was missing. `false` leaves `mesh` as it was, so
+/// `verts` carries over to the next constraint; otherwise it is forgotten.
+pub(crate) fn enforce_constraint(
+    mesh: &mut Mesh2d,
+    it: &Interner,
+    s: Vid,
+    t: Vid,
+    verts: &mut VertexList,
+) -> bool {
     let axis = mesh.axis;
-    let verts = distinct(mesh.tris.iter().flatten().copied());
+    let all = verts.of(&mesh.tris);
     // Broadphase: a vertex collinear with AND between s,t must lie in the
     // segment's 2D f64 AABB. Skip the (i1024, WASM-emulated) exact orient2d for
     // vertices outside the widened box. Same conservative margin as the
@@ -20,7 +28,7 @@ pub(crate) fn enforce_constraint(mesh: &mut Mesh2d, it: &Interner, s: Vid, t: Vi
     // This is the hot loop: enforce runs per constraint per fixed-point pass, so
     // the unfiltered O(verts) exact scan is what stalls many-opening facades.
     // Engaged only once the vertex set is large enough to amortise the cache.
-    let seg_box: Option<[f64; 4]> = if verts.len() > PREFILTER_MIN {
+    let seg_box: Option<[f64; 4]> = if all.len() > PREFILTER_MIN {
         match (
             coord2d_cached(it, s, axis, &mut mesh.coords),
             coord2d_cached(it, t, axis, &mut mesh.coords),
@@ -36,8 +44,9 @@ pub(crate) fn enforce_constraint(mesh: &mut Mesh2d, it: &Interner, s: Vid, t: Vi
     } else {
         None
     };
-    let mut on_seg: Vec<Vid> = verts
-        .into_iter()
+    let mut on_seg: Vec<Vid> = all
+        .iter()
+        .copied()
         .filter(|&v| {
             if v == s || v == t {
                 return false;
@@ -74,6 +83,11 @@ pub(crate) fn enforce_constraint(mesh: &mut Mesh2d, it: &Interner, s: Vid, t: Vi
         if !edge_exists(mesh, w[0], w[1]) {
             recover_via_traversal(mesh, it, w[0], w[1]);
         }
+    }
+    // Both recoveries change the triangles only where the edge was missing, and
+    // `recover_subsegment` reports every such edge.
+    if attempted {
+        verts.forget();
     }
     attempted
 }

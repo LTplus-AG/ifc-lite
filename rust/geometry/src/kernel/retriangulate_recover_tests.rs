@@ -243,7 +243,7 @@ fn pocket_walk_bails_on_a_pinch_instead_of_closing_a_short_loop() {
     assert_eq!(mesh.tris, original, "the boundary walk must leave a pinched channel untouched");
     assert!(mesh.audit_needed, "a bailed recovery must leave the audit requested");
 
-    super::retriangulate_recover::enforce_constraint(&mut mesh, &it, a, b);
+    super::retriangulate_recover::enforce_constraint(&mut mesh, &it, a, b, &mut Default::default());
     assert!(edge_exists(&mesh, a, b), "the traversal fallback recovers a-b");
     assert_eq!(area_sum(&it, &mesh.tris, axis), before, "coverage changed: overlap or hole");
     assert_directed_edges_unique(&mesh);

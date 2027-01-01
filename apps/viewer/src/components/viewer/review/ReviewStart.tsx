@@ -11,7 +11,7 @@
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { usePanelControls } from '@/hooks/usePanelControls';
-import { getPanelDef, type WorkspacePanelId } from '@/lib/panels/registry';
+import type { WorkspacePanelId } from '@/lib/panels/registry';
 import { panelIcon } from '../house-icons';
 
 const CHECKS: readonly { panel: WorkspacePanelId; labelKey: TranslationKey }[] = [

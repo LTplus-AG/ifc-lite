@@ -10,7 +10,6 @@
  * `MeasureHint` and the geo readout in `MeasureGeoReadout`.
  */
 
-import { useCallback } from 'react';
 import { Crosshair, Eye, Globe, List, Magnet, Trash2, X } from 'lucide-react';
 import { Measure } from '@/icons';
 import { Button } from '@/components/ui/button';

@@ -7,40 +7,22 @@
  * several of them the button asks which one; with one it opens right away.
  */
 
+import { Suspense } from 'react';
 import { FloorPlan } from '@/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useReturnFocusAfterKeyboard } from '@/components/viewport-ui/hud/returnFocusAfterKeyboard';
 import { useFloorplanView } from '@/hooks/useFloorplanView';
 import { useTranslation } from '@/i18n';
-import type { SectionStorey } from '@/lib/section/section-distance';
-import { useViewerStore } from '@/store';
-import { useStoreyDisplayElevations } from '../tools/useStoreyDisplayElevations';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { RibbonContentLargeButton } from './primitives';
 
-function StoreyItems({ storeys, onPick }: {
-  storeys: readonly SectionStorey[];
-  onPick: (storey: SectionStorey) => void;
-}) {
-  const { t } = useTranslation();
-  const models = useViewerStore((state) => state.models);
-  return useStoreyDisplayElevations(storeys).map((storey) => (
-    <DropdownMenuItem key={`${storey.modelId}:${storey.expressId}`} onSelect={() => onPick(storey)} className="justify-between gap-6 text-xs">
-      <span className="min-w-0">
-        <span className="block truncate">{storey.name}</span>
-        {models.size > 1 && <span className="block truncate text-2xs text-muted-foreground">{models.get(storey.modelId)?.name}</span>}
-      </span>
-      <span className="shrink-0 tabular-nums text-muted-foreground">
-        {t('sectionTool.storeys.elevation', { elevation: storey.displayElevation.toFixed(2) })}
-      </span>
-    </DropdownMenuItem>
-  ));
-}
+// The heights it shows need the georeferencing code, which stays out of the start-up bundle.
+const StoreyItems = lazyChunk(() => import('./FloorPlanStoreys').then((module) => ({ default: module.FloorPlanStoreys })));
 
 export function FloorPlanButton() {
   const { t } = useTranslation();
@@ -66,7 +48,7 @@ export function FloorPlanButton() {
       <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
       <DropdownMenuContent {...focusReturn} align="start" className="max-h-80 min-w-52 max-w-80 overflow-y-auto">
         <DropdownMenuLabel className="text-xs">{t('ribbon.home.floorPlanPick')}</DropdownMenuLabel>
-        <StoreyItems storeys={availableStoreys} onPick={activateFloorplan} />
+        <Suspense fallback={null}><StoreyItems storeys={availableStoreys} onPick={activateFloorplan} /></Suspense>
       </DropdownMenuContent>
     </DropdownMenu>
   );

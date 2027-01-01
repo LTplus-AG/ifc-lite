@@ -10,10 +10,10 @@
 
 use crate::error::{Error, Result};
 use crate::math::v2::{point_in_ring_by, signed_area_by};
+use crate::overlay_grid;
 use crate::profile::Profile2D;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
-use i_overlay::float::single::SingleFloatOverlay;
 use nalgebra::Point2;
 
 mod staged_grid;
@@ -59,7 +59,8 @@ pub fn subtract_2d(profile: &Profile2D, void_contour: &[Point2<f64>]) -> Result<
 
     // Perform boolean difference using i_overlay
     // Result is Vec<Vec<Vec<[f64; 2]>>> - Vec of shapes, each shape is Vec of contours
-    let result = subject.overlay(&clip, OverlayRule::Difference, FillRule::NonZero);
+    let result = overlay_grid::overlay(&subject, &clip, OverlayRule::Difference, FillRule::NonZero)
+        .ok_or_else(invalid_coordinate)?;
 
     // Convert result back to Profile2D (take first shape if multiple)
     shapes_to_profile(&result)
@@ -99,7 +100,8 @@ pub fn subtract_multiple_2d_counted(
     }
     let subject = profile_to_paths(profile);
     let clip = ccw_paths(valid_contours.iter().map(|c| c.as_slice()));
-    let result = subject.overlay(&clip, OverlayRule::Difference, FillRule::NonZero);
+    let result = overlay_grid::overlay(&subject, &clip, OverlayRule::Difference, FillRule::NonZero)
+        .ok_or_else(invalid_coordinate)?;
     // Count EVERY non-empty output shape (any outer contour with >= 3 vertices),
     // NOT just those above MIN_AREA_THRESHOLD. This gate decides single-vs-multi
     // shape for the caller: only `shapes == 1` lets the re-extrude proceed with the
@@ -135,7 +137,7 @@ pub(crate) fn subtract_staged_2d_counted(
         return Ok((profile.clone(), 1, Vec::new()));
     }
     let subject = profile_to_paths(profile);
-    let overlay = staged_grid::shared_overlay(&subject, &clip);
+    let overlay = staged_grid::shared_overlay(&subject, &clip).ok_or_else(invalid_coordinate)?;
     let result = overlay(&subject, &clip, OverlayRule::Difference, FillRule::EvenOdd);
     let shapes = result
         .iter()
@@ -167,7 +169,10 @@ pub fn union_contours_to_shapes(contours: &[Vec<Point2<f64>>]) -> Vec<Profile2D>
     // Self-union: overlay the subject against an empty clip with the Union rule and
     // NonZero fill so overlapping subject paths dissolve into merged shapes.
     let empty: Vec<Vec<[f64; 2]>> = Vec::new();
-    let result = subject.overlay(&empty, OverlayRule::Union, FillRule::NonZero);
+    let Some(result) = overlay_grid::overlay(&subject, &empty, OverlayRule::Union, FillRule::NonZero)
+    else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for shape in &result {
         let Some(outer_raw) = shape.first() else {
@@ -266,6 +271,11 @@ fn profile_to_paths(profile: &Profile2D) -> Vec<Vec<[f64; 2]>> {
 /// Convert a Point2 contour to i_overlay path format
 fn contour_to_path(contour: &[Point2<f64>]) -> Vec<[f64; 2]> {
     contour.iter().map(|p| [p.x, p.y]).collect()
+}
+
+/// What a subtraction answers when [`overlay_grid`] refuses its input.
+fn invalid_coordinate() -> Error {
+    Error::InvalidProfile("Profile or void has an invalid coordinate".to_string())
 }
 
 /// Every contour handed to an overlay, normalised CCW, in i_overlay's path

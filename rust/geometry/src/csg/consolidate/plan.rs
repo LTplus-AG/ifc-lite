@@ -25,7 +25,6 @@ use super::ConsolidationUse;
 use crate::triangulation::project_to_2d_with_basis;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
-use i_overlay::float::single::SingleFloatOverlay;
 use i_overlay::i_shape::base::data::{Contour, Shapes};
 use nalgebra::Vector3;
 
@@ -210,12 +209,15 @@ impl ConsolidationUse {
     fn projected_union(
         self, subject: &[Contour<[f64; 2]>], clip: &[Contour<[f64; 2]>],
     ) -> Shapes<[f64; 2]> {
-        let ordinary = subject.overlay(&clip, OverlayRule::Union, FillRule::NonZero);
+        // No shapes leaves the bucket's triangles as they are.
+        let ordinary = crate::overlay_grid::overlay(subject, clip, OverlayRule::Union, FillRule::NonZero)
+            .unwrap_or_default();
         #[cfg(feature = "csg_manifold_gate")]
         if matches!(self, Self::ShellUnionRetry) && matches!(ordinary.as_slice(), [shape] if shape.len() == 1) {
             // Only refine a single simple ring. A hole or multiple regions
             // keep their ordinary plan and its matching i32 separation proof.
-            let wide = subject.overlay_as::<i64>(&clip, OverlayRule::Union, FillRule::NonZero);
+            let wide = crate::overlay_grid::overlay_wide(subject, clip, OverlayRule::Union, FillRule::NonZero)
+                .unwrap_or_default();
             if matches!(wide.as_slice(), [shape] if shape.len() == 1) {
                 return wide;
             }

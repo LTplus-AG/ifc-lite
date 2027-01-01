@@ -1,0 +1,12 @@
+diff --git a/rust/geometry/src/overlay_grid.rs b/rust/geometry/src/overlay_grid.rs
+--- a/rust/geometry/src/overlay_grid.rs
++++ b/rust/geometry/src/overlay_grid.rs
+@@ -92,7 +92,7 @@
+     C: ShapeResource<Point> + ?Sized,
+ {
+     let points = subject.iter_paths().chain(clip.iter_paths()).flatten();
+-    let bounds = FloatRect::with_iter(points).unwrap_or_default().unwrap_or(FloatRect::zero());
++    let bounds = FloatRect::with_iter(points).ok()?.unwrap_or(FloatRect::zero());
+     Some(FloatPointAdapter::new_conservative(bounds))
+ }
+ 

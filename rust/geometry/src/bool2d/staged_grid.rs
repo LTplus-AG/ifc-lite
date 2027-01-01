@@ -2,11 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use crate::overlay_grid;
 use i_overlay::core::fill_rule::FillRule;
-use i_overlay::core::overlay::ShapeType;
 use i_overlay::core::overlay_rule::OverlayRule;
-use i_overlay::float::overlay::FloatOverlay;
-use i_overlay::i_float::adapter::FloatPointAdapter;
 
 type Ring = Vec<[f64; 2]>;
 type Shape = Vec<Ring>;
@@ -14,20 +12,15 @@ type Shape = Vec<Ring>;
 /// Use one grid for the precursor and its intersection with the original
 /// cutters. Recomputing the origin from the snapped precursor can move shared
 /// boundaries by one step and create false correction slivers (#10834).
+/// `None` if a coordinate is invalid.
 pub(super) fn shared_overlay(
     subject: &[Ring],
     clip: &[Ring],
-) -> impl Fn(&[Ring], &[Ring], OverlayRule, FillRule) -> Vec<Shape> {
-    let adapter = FloatPointAdapter::<[f64; 2], i32>::with_iter_conservative(
-        subject.iter().chain(clip).flatten(),
-    );
-    move |subject, clip, rule, fill| {
-        let capacity = subject.iter().chain(clip).map(Vec::len).sum();
-        // Both the original cutters and the precursor's snapped vertices
-        // lie on the original adapter's enclosing grid.
-        FloatOverlay::with_adapter(adapter.clone(), capacity)
-            .unsafe_add_source(subject, ShapeType::Subject)
-            .unsafe_add_source(clip, ShapeType::Clip)
-            .overlay(rule, fill)
-    }
+) -> Option<impl Fn(&[Ring], &[Ring], OverlayRule, FillRule) -> Vec<Shape>> {
+    let grid = overlay_grid::grid(subject, clip)?;
+    // Both the original cutters and the precursor's snapped vertices
+    // lie on the original grid.
+    Some(move |subject: &[Ring], clip: &[Ring], rule, fill| {
+        overlay_grid::overlay_on(grid.clone(), subject, clip, rule, fill)
+    })
 }

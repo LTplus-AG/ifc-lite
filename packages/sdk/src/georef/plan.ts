@@ -112,29 +112,36 @@ export function requireStorage(facts: GeorefModelFacts): GeorefStorage {
 /** The anchor an IfcMapConversion (or the IFC2X3 sets) hangs off, or a refusal. */
 export function requireAnchor(facts: GeorefModelFacts, storage: GeorefStorage): number {
   if (storage === 'entities') {
-    if (facts.contexts.length === 0) {
+    if (facts.rankedContexts.length === 0) {
+      if (facts.contexts.length > 0) throw otherProjectOnly('IfcGeometricRepresentationContext');
       throw new GeoreferencingError(
         'NO_ANCHOR',
         'The model has no IfcGeometricRepresentationContext, so an IfcMapConversion has no SourceCRS to convert from. Nothing was written.',
         ['IfcGeometricRepresentationContext'],
       );
     }
-    return facts.contexts[0];
+    return facts.rankedContexts[0];
   }
-  if (facts.sites.length === 0) {
+  if (facts.anchorSites.length === 0) {
+    if (facts.sites.length > 0) throw otherProjectOnly('IfcSite');
     throw new GeoreferencingError(
       'NO_ANCHOR',
       'The model has no IfcSite to carry the IFC2X3 ePSet_MapConversion/ePSet_ProjectedCRS property sets. Nothing was written.',
       ['IfcSite'],
     );
   }
-  if (facts.sites.length > 1) {
+  if (facts.anchorSites.length > 1) {
     throw new GeoreferencingError(
       'AMBIGUOUS',
-      `The model has ${facts.sites.length} IfcSites (${idList(facts.sites)}); the IFC2X3 property-set convention names one. Nothing was written.`,
+      `The model has ${facts.anchorSites.length} IfcSites (${idList(facts.anchorSites)}); the IFC2X3 property-set convention names one. Nothing was written.`,
     );
   }
-  return facts.sites[0];
+  return facts.anchorSites[0];
+}
+
+/** The refusal when only an IfcProject that cannot take the georeference has a record of class `type` to write to (#14634). */
+function otherProjectOnly(type: string): GeoreferencingError {
+  return new GeoreferencingError('NO_ANCHOR', `The model's georeference belongs to an IfcProject in another length unit than the first one, or the length unit of a later IfcProject cannot be read or differs from the first one's, and the project it can be written to has no ${type} of its own. Nothing was written.`, [type]);
 }
 
 /** The georeferencing records a `set --replace` or `remove` deletes. */
@@ -326,6 +333,7 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
   }
   const { crs, mc, mapUnit, notes } = resolveFullInput(input, ctx);
   if (existing.length > 0) notes.push(`Replaced: ${existing.join(', ')}.`);
+  if (ctx.facts.unreadableUnitConversion !== null) notes.push(`${ctx.facts.unreadableUnitConversion} belonged to an IfcProject whose length unit cannot be read. The new georeference belongs to another IfcProject, and its values are in the unit of that one.`);
   if (storage === 'entities') notes.push(...contextNotes(ctx.facts));
   notes.push(...siteNotes(ctx.facts));
   const base = {

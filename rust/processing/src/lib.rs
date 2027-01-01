@@ -125,7 +125,7 @@ pub use analytic_export::{check_swept_disk, extract_analytic_quantity_sources,
     AnalyticSourceContext, AnalyticSourceKey, ExtrusionDefinition,
     ExtrusionDefinitions, ExtrusionInstance};
 pub use georeferencing::{
-    extract_georeferencing, extract_georeferencing_with_index, Georeferencing,
+    extract_georeferencing, extract_georeferencing_with_index, extract_georeferencing_with_units, Georeferencing, GeoreferencingUnits,
 };
 pub use pipeline_diagnostics::{
     PipelineDiagnostics, PipelineDiagnosticsReport, PipelinePhaseTimings, PIPELINE_DIAGNOSTICS_SCHEMA_VERSION,

@@ -148,24 +148,25 @@ export interface DoubleGeoreference {
  * @param conversion      Effective `IfcMapConversion` (file values + any edits).
  * @param crs             Effective `IfcProjectedCRS` (for `mapUnitScale`).
  * @param coordinateInfo  Geometry bounds + origin/RTC shifts.
- * @param lengthUnitScale IFC project length unit to metres.
+ * @param statedLengthUnitScale Metres per length unit of the georeference (the project it belongs to); 1 when not given.
  */
 export function detectDoubleGeoreference(
   conversion: MapConversion | undefined,
   crs: Pick<ProjectedCRS, 'mapUnitScale'> | undefined,
   coordinateInfo: CoordinateInfo | undefined,
-  lengthUnitScale = 1,
+  statedLengthUnitScale?: number,
 ): DoubleGeoreference | null {
   if (!conversion || !coordinateInfo) return null;
+  const lengthUnitScale = statedLengthUnitScale ?? 1;
 
   const mapScale = resolveMapUnitToMetreScale(crs?.mapUnitScale, lengthUnitScale);
-  const neutralised = effectiveMapConversionForGeometry(conversion, mapScale, coordinateInfo);
+  const neutralised = effectiveMapConversionForGeometry(conversion, mapScale, coordinateInfo, statedLengthUnitScale);
   if (neutralised === conversion) return null;
 
   const easting = conversion.eastings * mapScale;
   const northing = conversion.northings * mapScale;
   const { ifcX: rawX, ifcY: rawY } = computeModelCenterInIfcMeters(coordinateInfo);
-  const match = matchMapAbsoluteGeometry(conversion, mapScale, coordinateInfo);
+  const match = matchMapAbsoluteGeometry(conversion, mapScale, coordinateInfo, statedLengthUnitScale);
   const anchorUnitRatio = match?.kind === 'unitMismatchedAnchor' ? match.anchorUnitRatio : null;
   const siteHeightShiftMetres = match?.kind === 'unitMismatchedAnchor' ? match.siteHeightShiftMetres ?? null : null;
   // Where ifc-lite puts the centre in the map: the neutralised conversion is a

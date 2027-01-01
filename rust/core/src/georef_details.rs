@@ -30,6 +30,11 @@ pub struct GeoReferenceDetails {
     /// carry into a write: the METRE default of an unreadable unit, or a name whose declared factor disagrees (a survey
     /// foot named FOOT). `None` when no MapUnit is authored. The TS twin's `mapUnitResolved`.
     pub map_unit_resolved: Option<bool>,
+    /// The `IfcProject` the georeference belongs to, when the file has several and it is not the first (#14634).
+    pub owner_project: Option<u32>,
+    /// The plane-angle unit of that project, which its rigid operation needs, cannot be read: nothing is placed, the
+    /// CRS is kept, and no other source is taken instead.
+    pub owner_angle_unit_refused: bool,
 }
 
 impl GeoReferenceDetails {

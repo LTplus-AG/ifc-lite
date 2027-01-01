@@ -33,6 +33,8 @@ pub(crate) struct PrePassData {
     pub type_candidate_spans: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     /// Whether any `IfcMaterialLayerSet` entity was seen during the scan.
     pub has_layer_set: bool,
+    /// Whether any `IfcBlobTexture` entity was seen during the scan.
+    pub has_blob_texture: bool,
 }
 
 struct PrePassScan {
@@ -44,6 +46,7 @@ struct PrePassScan {
     mapped_item_spans: Vec<(u32, usize, usize)>,
     type_candidate_spans: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     has_layer_set: bool,
+    has_blob_texture: bool,
     index: Option<std::sync::Arc<ifc_lite_core::ColumnarEntityIndex>>,
 }
 
@@ -70,6 +73,7 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
     let mut mapped_item_spans = Vec::new();
     let mut type_candidate_spans = Vec::new();
     let mut has_layer_set = false;
+    let mut has_blob_texture = false;
 
     let mut scanner = EntityScanner::new(content);
 
@@ -86,6 +90,9 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
         }
         if class == ifc_lite_processing::scan::ScanClass::MaterialLayerSet {
             has_layer_set = true;
+        }
+        if class == ifc_lite_processing::scan::ScanClass::BlobTexture {
+            has_blob_texture = true;
         }
         if class == ifc_lite_processing::scan::ScanClass::MappedItem {
             mapped_item_spans.push((id, start, end));
@@ -122,6 +129,7 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
         mapped_item_spans,
         type_candidate_spans,
         has_layer_set,
+        has_blob_texture,
         index,
     }
 }
@@ -149,6 +157,7 @@ fn finish_pre_pass(scan: PrePassScan, decoder: &mut ifc_lite_core::EntityDecoder
         mapped_item_spans: scan.mapped_item_spans,
         type_candidate_spans: scan.type_candidate_spans,
         has_layer_set: scan.has_layer_set,
+        has_blob_texture: scan.has_blob_texture,
     }
 }
 

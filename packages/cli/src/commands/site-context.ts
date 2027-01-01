@@ -30,6 +30,7 @@ import {
   type SiteContextGeodata,
   type SiteContextLayerKind,
 } from '@ifc-lite/site-context';
+import { extractGeoreferencingOnDemand, georeferenceLengthUnitScale } from '@ifc-lite/parser';
 import { loadIfcBytes } from '../loader.js';
 import { fatal, printJson } from '../output.js';
 import { defaultCacheDir, diskCache, offlineFetch, offlineTilesFetch, tilesDiskCache } from './site-context-cache.js';
@@ -279,7 +280,7 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
     centre = model.centre;
     centreSource = 'model';
     if (layers.includes('buildings')) {
-      footprint = await modelFootprint(input.bytes, model, store.lengthUnitScale ?? 1);
+      footprint = await modelFootprint(input.bytes, model, georeferenceLengthUnitScale(extractGeoreferencingOnDemand(store), store.lengthUnitScale ?? 1));
       if (!footprint) model.warnings.push('the model gives no footprint (no placed element, or a corner that could not be converted) to find its own building by');
       else model.warnings.push(...footprint.warnings);
     }

@@ -130,6 +130,16 @@ export interface ModelMetadata {
    * model carries no map-conversion data.
    */
   georeferencing?: Georeferencing;
+  /**
+   * Metres per length unit of the later IfcProject the georeference belongs to, when it is not
+   * `length_unit_scale` (#14634). Read the map conversion with this unit.
+   */
+  georeferencing_length_unit_scale?: number;
+  /**
+   * The later IfcProject the georeference belongs to, when its units cannot be read: the coordinate operation is
+   * dropped and its CRS kept, or the site elevation left out (#14634).
+   */
+  georeferencing_units_refused?: number;
   /** Area unit scale to square metres when the first project declares AREAUNIT. */
   area_unit_scale?: number;
   area_unit_status?: string;

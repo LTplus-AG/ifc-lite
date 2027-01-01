@@ -52,6 +52,8 @@ pub enum ScanClass {
     Building,
     /// `IFCMATERIALLAYERSET` / `IFCMATERIALLAYERSETUSAGE`.
     MaterialLayerSet,
+    /// `IFCBLOBTEXTURE`.
+    BlobTexture,
     /// `IFCPRESENTATIONLAYERASSIGNMENT`.
     PresentationLayerAssignment,
     /// `IFCPROPERTYSET`.
@@ -84,6 +86,7 @@ impl ScanClass {
             13 if is(raw, "IFCSTYLEDITEM") => Self::StyledItem,
             13 if is(raw, "IFCMAPPEDITEM") => Self::MappedItem,
             14 if is(raw, "IFCPROPERTYSET") => Self::PropertySet,
+            14 if is(raw, "IFCBLOBTEXTURE") => Self::BlobTexture,
             16 if is(raw, "IFCRELAGGREGATES") => Self::RelAggregates,
             18 if is(raw, "IFCRELVOIDSELEMENT") => Self::RelVoidsElement,
             18 if is(raw, "IFCRELFILLSELEMENT") => Self::RelFillsElement,
@@ -122,6 +125,7 @@ impl ScanClass {
             Self::MappedItem => w::PREPASS_CLASS_MAPPED_ITEM,
             Self::RelDefinesByType => w::PREPASS_CLASS_REL_DEFINES_BY_TYPE,
             Self::MaterialLayerSet => w::PREPASS_CLASS_MATERIAL_LAYER_SET,
+            Self::BlobTexture => w::PREPASS_CLASS_BLOB_TEXTURE,
             Self::Building
             | Self::PresentationLayerAssignment
             | Self::PropertySet
@@ -159,6 +163,7 @@ impl TryFrom<u8> for ScanClass {
             w::PREPASS_CLASS_MAPPED_ITEM => Self::MappedItem,
             w::PREPASS_CLASS_REL_DEFINES_BY_TYPE => Self::RelDefinesByType,
             w::PREPASS_CLASS_MATERIAL_LAYER_SET => Self::MaterialLayerSet,
+            w::PREPASS_CLASS_BLOB_TEXTURE => Self::BlobTexture,
             other => return Err(other),
         })
     }

@@ -17,10 +17,11 @@
 use rustc_hash::FxHashMap;
 
 use super::georef_operation::{
-    apply_rigid_translation, plane_angle_label_to_degrees, project_plane_angle_unit_to_degrees, typed_measure,
+    apply_rigid_translation, plane_angle_label_to_degrees, typed_measure,
     RigidTarget,
 };
-use super::{GeoRefExtractor, GeoRefSource, GeoReference};
+use super::georef_owner::{owner_plane_angle_to_degrees, property_set_project, sets_share_length_unit};
+use super::{GeoRefExtractor, GeoRefSource, GeoReference, GeoReferenceDetails};
 use crate::decoder::EntityDecoder;
 use crate::error::Result;
 use crate::generated::IfcType;
@@ -101,15 +102,15 @@ struct GeorefPsets {
     project: Option<u32>,
 }
 
-impl GeoRefExtractor {
-    /// Extract from georeferencing property sets (fallback). Returns the
-    /// placement and whether an `ePSet_ProjectedCRS.MapUnit` label resolved
-    /// (`None` when none is authored).
-    pub(super) fn extract_from_pset(
+impl GeorefPsets {
+    /// Find the sets by name, leaving out a scaled set in another unit than
+    /// the plain one it would complete.
+    fn find(
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],
-        well_known_text: &mut Option<String>,
-    ) -> Result<Option<(GeoReference, Option<bool>)>> {
+        projects: &[u32],
+        owner_of: &dyn Fn(u32) -> Option<u32>,
+    ) -> Result<Self> {
         // The match is case-insensitive: the buildingSMART geo-referencing
         // guide spells these `ePSet_…` (capital S), but real authoring tools
         // (e.g. the `ifc-georeferencer` post-processor) write `ePset_…`
@@ -118,7 +119,7 @@ impl GeoRefExtractor {
         // CRS. IfcPropertySet.Name is attribute 2 (attribute 0 is GlobalId);
         // reading attribute 0 here never matched the ePSet at all (issue #900
         // review).
-        let mut found = GeorefPsets::default();
+        let mut found = Self::default();
         for (id, ifc_type) in entity_types {
             match ifc_type {
                 IfcType::IfcProject => {
@@ -148,6 +149,31 @@ impl GeoRefExtractor {
             first.get_or_insert(*id);
         }
 
+        // The scaled set completes the plain one, unless it is in the length unit of another project (#14634).
+        if let (Some(plain), Some(scaled)) = (found.map_conversion, found.map_conversion_scaled) {
+            if !sets_share_length_unit(decoder, projects, [plain, scaled], owner_of) {
+                found.map_conversion_scaled = None;
+            }
+        }
+        Ok(found)
+    }
+}
+
+impl GeoRefExtractor {
+    /// Extract from georeferencing property sets (fallback). Returns the
+    /// placement and whether an `ePSet_ProjectedCRS.MapUnit` label resolved
+    /// (`None` when none is authored). Names in `details` the project the
+    /// operation set is attached to, when it is a later one of `projects`
+    /// (#14634).
+    pub(super) fn extract_from_pset(
+        decoder: &mut EntityDecoder,
+        entity_types: &[(u32, IfcType)],
+        details: &mut GeoReferenceDetails,
+        projects: &[u32],
+        owner_of: &dyn Fn(u32) -> Option<u32>,
+    ) -> Result<Option<(GeoReference, Option<bool>)>> {
+        let found = GeorefPsets::find(decoder, entity_types, projects, owner_of)?;
+
         // ePSet_MapConversion and/or ePSet_MapConversionScaled, else
         // ePSet_RigidOperation. Scaled is read first so ePSet_MapConversion
         // wins where both name a property (TS parity). With none, an
@@ -160,6 +186,10 @@ impl GeoRefExtractor {
             (conversion, scaled, _) => (scaled.into_iter().chain(conversion).collect(), false),
         };
         let (props, placement_refused) = Self::read_operation_psets(decoder, &operation_psets)?;
+        // The plain set when there are both, as in the TS twin.
+        let owner = operation_psets.last().and_then(|&set| property_set_project(decoder, projects, set, owner_of));
+        details.owner_project = owner.filter(|owner| Some(*owner) != found.project);
+        let mut angle_refused = false;
 
         let mut georef = GeoReference::new();
         // `ePSet_ProjectedCRS`, else `ePSet_GeographicCRS` for a rigid operation only: a geographic set is
@@ -177,15 +207,21 @@ impl GeoRefExtractor {
         let placed = !operation_psets.is_empty()
             && !placement_refused
             && if rigid {
+                let measure = |name: &str| props.get(name).and_then(|prop| typed_measure(prop.attr(nominal)));
                 let target = RigidTarget {
                     geographic,
                     angle_unit_to_degrees: match (geographic, crs.angle_unit) {
                         (false, _) => None,
                         (true, Some(label)) => plane_angle_label_to_degrees(&label),
-                        (true, None) => project_plane_angle_unit_to_degrees(decoder, found.project),
+                        (true, None) => {
+                            let (degrees, refused) = owner_plane_angle_to_degrees(decoder, found.project, owner);
+                            // Lengths need no angle unit: they are refused for themselves, and a fallback may place the file.
+                            let angles = measure("FirstCoordinate").is_some_and(|(ty, _)| ty == "IFCPLANEANGLEMEASURE");
+                            angle_refused = refused && angles;
+                            degrees
+                        }
                     },
                 };
-                let measure = |name: &str| props.get(name).and_then(|prop| typed_measure(prop.attr(nominal)));
                 apply_rigid_translation(
                     measure("FirstCoordinate"),
                     measure("SecondCoordinate"),
@@ -227,7 +263,7 @@ impl GeoRefExtractor {
         match georef.crs_name.as_deref().map(str::trim) {
             Some("WKT") if !geographic => {
                 if let Some(text) = georef.crs_description.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-                    *well_known_text = Some(text.to_owned());
+                    details.well_known_text = Some(text.to_owned());
                 }
             }
             None | Some("") => {
@@ -237,8 +273,10 @@ impl GeoRefExtractor {
             _ => {}
         }
 
+        // A later project's plane-angle unit that cannot be read places nothing, and nothing else is taken (#14634).
+        details.owner_angle_unit_refused = !placed && angle_refused;
         georef.sanitize_transform();
-        Ok(georef.has_georef().then_some((georef, crs.map_unit_resolved)))
+        Ok((georef.has_georef() || details.owner_angle_unit_refused).then_some((georef, crs.map_unit_resolved)))
     }
 
     /// The operation sets' members by name, a later copy winning (the TS twin's `scalarValues`), and whether the

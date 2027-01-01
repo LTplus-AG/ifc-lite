@@ -122,6 +122,7 @@ pub(super) fn plan_sampled_appearance(bytes: &[u8], spec: &AppearanceRequest, so
     };
     Ok(PageAppearancePlan { plan, item_images, assets, texels_per_metre: density })
 }
+#[cfg(any(not(target_arch = "wasm32"), feature = "appearance-png"))]
 pub(super) fn encode_png(atlas: &page_atlas::Atlas, limit: usize) -> Result<Vec<u8>, String> {
     struct Bounded { bytes: Vec<u8>, limit: usize }
     impl std::io::Write for Bounded {
@@ -140,6 +141,11 @@ pub(super) fn encode_png(atlas: &page_atlas::Atlas, limit: usize) -> Result<Vec<
     writer.write_image_data(&atlas.rgba).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
     Ok(output.bytes)
+}
+
+#[cfg(all(target_arch = "wasm32", not(feature = "appearance-png")))]
+pub(super) fn encode_png(_atlas: &page_atlas::Atlas, _limit: usize) -> Result<Vec<u8>, String> {
+    Err("PNG encoding requires the appearance-png feature".into())
 }
 /// `IfcImageTexture.URLReference` in the record the plan authors. Appearance
 /// authoring is IFC4/IFC4X3 only (`plan_with_source`), and both put it at 5

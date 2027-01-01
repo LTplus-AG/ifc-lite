@@ -163,7 +163,7 @@ impl Conic {
             }
         });
         let sign = if forward { 1.0 } else { -1.0 };
-        let n = scale_segments((delta / tol::EDGE_SEGMENT_ANGLE).ceil() as usize, 2, 32, quality);
+        let n = super::shared_steps::arc_segments(delta, quality);
         let mut points = Vec::with_capacity(n + usize::from(matches!(span, Span::Trimmed(..))));
         points.push(start);
         for i in 1..n {

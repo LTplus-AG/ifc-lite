@@ -342,3 +342,80 @@ export default async function __wbg_init(arg) {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+function createBlobBridgeFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'ifc-stitch-blob-'));
+  const pkgDir = join(root, 'pkg');
+  const extrasDir = join(root, 'pkg-extras');
+  mkdirSync(pkgDir, { recursive: true });
+  mkdirSync(extrasDir, { recursive: true });
+  writeFileSync(
+    join(pkgDir, 'ifc-lite.d.ts'),
+    `export type InitInput = string | URL | BufferSource;\nexport interface InitOutput {\n  readonly __ifcLiteSetBlobRasterDecoder: (a: number) => void;\n}\nexport class IfcAPI {\n  constructor();\n  free(): void;\n}\n/** Internal blob decoder setter. */\nexport function __ifcLiteSetBlobRasterDecoder(cb?: Function | null): void;\nexport function initSync(): InitOutput;\nexport default function __wbg_init(module_or_path?: InitInput): Promise<InitOutput>;\n`,
+  );
+  writeFileSync(
+    join(pkgDir, 'ifc-lite.js'),
+    `let wasm, wasmInstance, wasmModule, hook = null;\nexport function __ifcLiteSetBlobRasterDecoder(cb) { hook = cb; }\nexport class IfcAPI {\n  constructor() { this.__wbg_ptr = 1; }\n  decode(bytes) { return hook ? hook(bytes) : undefined; }\n  free() { this.__wbg_ptr = 0; }\n}\nfunction __wbg_finalize_init(instance, module) {\n    wasmInstance = instance;\n    wasm = instance.exports;\n    wasmModule = module;\n    wasm.__wbindgen_start();\n    return wasm;\n}\nexport function initSync() {\n  return __wbg_finalize_init({ exports: { __wbindgen_start() {} } }, {});\n}\nexport default async function __wbg_init() {\n  return initSync();\n}\n`,
+  );
+  writeFileSync(
+    join(extrasDir, 'ifc-lite-extras.d.ts'),
+    `export type InitInput = string | URL | BufferSource;\nexport interface InitOutput {\n  readonly __ifcLiteDecodeBlobRaster: (a: number, b: number) => number;\n}\nexport class IfcAPI {\n  constructor();\n  free(): void;\n}\n/** Internal blob decoder. */\nexport function __ifcLiteDecodeBlobRaster(bytes: Uint8Array): Uint8Array | undefined;\nexport default function __wbg_init(module_or_path?: InitInput): Promise<InitOutput>;\n`,
+  );
+  writeFileSync(
+    join(extrasDir, 'ifc-lite-extras.js'),
+    `export class IfcAPI { free() {} }\nexport function __ifcLiteDecodeBlobRaster(bytes) {\n  const out = new Uint8Array(8 + bytes.length);\n  out[0] = 1; out[4] = 1; out.set(bytes, 8);\n  return out;\n}\nexport function initSync() {}\nexport default async function __wbg_init() {}\n`,
+  );
+  writeFileSync(join(extrasDir, 'ifc-lite-extras_bg.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d]));
+  return { root, pkgDir, extrasDir };
+}
+
+test('stitcher hides internal blob-raster symbols, wires finalize init, and handles Node + missing-extras fallback', async () => {
+  const { root, pkgDir, extrasDir } = createBlobBridgeFixture();
+  try {
+    runStitchCli(pkgDir, extrasDir);
+    const coreDts = readFileSync(join(pkgDir, 'ifc-lite.d.ts'), 'utf8');
+    const coreJs = readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8');
+    const extrasDts = readFileSync(join(extrasDir, 'ifc-lite-extras.d.ts'), 'utf8');
+
+    // @source-text-assertion-ok asserts generated stitcher .d.ts output in temp dir omits internal symbol
+    assert.equal(coreDts.includes('__ifcLiteSetBlobRasterDecoder'), false);
+    // @source-text-assertion-ok asserts generated stitcher .d.ts output in temp dir omits internal symbol
+    assert.equal(coreDts.includes('__ifcLiteDecodeBlobRaster'), false);
+    // @source-text-assertion-ok asserts generated stitcher .d.ts output in temp dir omits internal symbol
+    assert.equal(extrasDts.includes('__ifcLiteDecodeBlobRaster'), false);
+    // @source-text-assertion-ok asserts generated stitcher output in temp dir omits forbidden startup signature
+    assert.equal(coreJs.includes('ifc-lite-extras_bg'), false);
+    assert.deepEqual(compareWasmExports(coreDts, coreJs), { missing: [], extra: [] });
+
+    // 1) Node sync fallback decodes on first call without explicit initExtras().
+    const nodeMod = await import(`${pathToFileURL(join(pkgDir, 'ifc-lite.js')).href}?blobnode=${Date.now()}`);
+    assert.equal('__ifcLiteSetBlobRasterDecoder' in nodeMod, false);
+    assert.equal('__ifcLiteDecodeBlobRaster' in nodeMod, false);
+    nodeMod.initSync();
+    const api = new nodeMod.IfcAPI();
+    assert.deepEqual([...api.decode(Uint8Array.of(9, 8, 7, 6))], [1, 0, 0, 0, 1, 0, 0, 0, 9, 8, 7, 6]);
+    api.free();
+
+    // 2) Browser mode without initExtras() returns undefined and warns exactly once.
+    const savedGetBuiltin = process.getBuiltinModule;
+    const savedWarn = console.warn;
+    const warnings = [];
+    process.getBuiltinModule = undefined;
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+      const browserMod = await import(`${pathToFileURL(join(pkgDir, 'ifc-lite.js')).href}?blobbrowser=${Date.now()}`);
+      await browserMod.default();
+      const bApi = new browserMod.IfcAPI();
+      assert.equal(bApi.decode(Uint8Array.of(1, 2, 3, 4)), undefined);
+      assert.equal(bApi.decode(Uint8Array.of(5, 6, 7, 8)), undefined);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /IfcBlobTexture decoder is not initialized/);
+      bApi.free();
+    } finally {
+      process.getBuiltinModule = savedGetBuiltin;
+      console.warn = savedWarn;
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

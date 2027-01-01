@@ -20,8 +20,11 @@ import {
 } from './georef-extractor.js';
 import { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './georef-candidates.js';
 import { oncePerStore } from './on-demand-cache.js';
-import { georefPsetKey, type GeorefPsetKey } from './georef-epset.js';
-import { getString } from './attribute-helpers.js';
+import { georefPsetKey, georefPsetsInUse, type GeorefPsetKey } from './georef-epset.js';
+import { getReference, getString } from './attribute-helpers.js';
+import { mayContainGeorefName } from './georef-name-filter.js';
+import { contextOwnerProject, georeferenceOwnerProject, needsProjectAngleUnit, planeAngleUnitProject, propertySetOwnerProject, propertySetsShareLengthUnit, refusedForOwnerUnits, withOwnerLengthUnit } from './georef-owner.js';
+import { projectPlaneAngleUnitToDegrees } from './georef-coordinate-operation.js';
 
 /**
  * Extract georeferencing info from on-demand store (source buffer + entityIndex).
@@ -46,6 +49,17 @@ export function extractGeoreferencingOnDemand(store: IfcDataStore): Georeference
 }
 
 /**
+ * The later project the file's georeference belongs to when its length unit is not the file's, else `undefined`. A map
+ * conversion written for that georeference converts from a context of this project, in its unit (#14634).
+ */
+export function laterGeoreferenceProject(store: IfcDataStore): number | undefined {
+    // @raw-entity-enumeration-ok the georef reading is of the immutable source
+    if ((store.entityIndex?.byType.get('IFCPROJECT')?.length ?? 0) <= 1) return undefined;
+    const info = extractGeoreferencingOnDemand(store);
+    return typeof info?.projectLengthUnitScale === 'number' ? georeferenceOwnerProject(store, info) : undefined;
+}
+
+/**
  * Every georeferencing source the store's file carries, losers included (see
  * {@link extractGeoreferenceCandidates}). Unlike
  * {@link extractGeoreferencingOnDemand} this always scans the property sets
@@ -56,8 +70,26 @@ export function extractGeoreferencingOnDemand(store: IfcDataStore): Georeference
 export function extractGeoreferenceCandidatesOnDemand(store: IfcDataStore): GeoreferenceCandidates | null {
     const loaded = loadGeorefEntities(store);
     if (!loaded) return null;
+    // Read before the property sets are loaded: a plane-angle operation of theirs may be in the unit of another project
+    // than the entities' (#14634).
+    const entities = nativeGeoreferencing(loaded);
+    loaded.unreadableAngleOwner = undefined;
     loadGeorefPropertySets(store, loaded);
-    return extractGeoreferenceCandidates(loaded.entities, loaded.typeMap);
+    const candidates = extractGeoreferenceCandidates(loaded.entities, loaded.typeMap, entities);
+    const sets = candidates.ePSetMapConversion;
+    if (loaded.unreadableAngleOwner === undefined || sets?.mapConversion?.operation !== 'rigidOperation') return candidates;
+    const ePSetMapConversion = refusedForOwnerUnits(sets, loaded.unreadableAngleOwner, 'plane-angle');
+    return { ...candidates, ePSetMapConversion, winner: entities.hasGeoreference ? entities.source : undefined };
+}
+
+/**
+ * The IFC4 reading. A rigid operation of a later project whose plane-angle unit cannot be read places nothing: radians
+ * are the default of a project that declares no unit, not of one whose unit is unknown (#14634).
+ */
+function nativeGeoreferencing(loaded: LoadedGeorefEntities): GeoreferenceInfo {
+    const ifc4 = extractIfc4Georeferencing(loaded.entities, loaded.typeMap);
+    const refused = loaded.unreadableAngleOwner !== undefined && (!ifc4.mapConversion || ifc4.source === 'rigidOperation');
+    return refused ? refusedForOwnerUnits(ifc4, loaded.unreadableAngleOwner!, 'plane-angle') : ifc4;
 }
 
 function computeGeoreferencingOnDemand(store: IfcDataStore): GeoreferenceInfo | null {
@@ -72,12 +104,19 @@ function computeGeoreferencingOnDemand(store: IfcDataStore): GeoreferenceInfo | 
     // refused IfcMapConversion beside a nameless CRS takes the fallbacks too, and
     // gating on the conversion's presence reported the site there instead of the
     // ePSet (#4695). Only the georef ePSets + their values are pulled in.
-    const ifc4 = extractIfc4Georeferencing(loaded.entities, loaded.typeMap);
+    const ifc4 = nativeGeoreferencing(loaded);
+    // Refused for its owner's units: nothing else is taken in its place (#14634).
+    if (ifc4.projectLengthUnitScale === null) return ifc4;
     if (!ifc4.hasGeoreference) loadGeorefPropertySets(store, loaded);
 
     if (loaded.entities.size === 0) return null;
 
-    return withGeoreferenceFallbacks(ifc4, loaded.entities, loaded.typeMap);
+    // In the length unit of the project it belongs to (#14634).
+    const info = withGeoreferenceFallbacks(ifc4, loaded.entities, loaded.typeMap);
+    if (loaded.unreadableAngleOwner !== undefined && (!info.mapConversion || info.source === 'siteLocation' || info.mapConversion.operation === 'rigidOperation')) {
+        return refusedForOwnerUnits(info.source === 'siteLocation' ? { hasGeoreference: false } : info, loaded.unreadableAngleOwner, 'plane-angle');
+    }
+    return withOwnerLengthUnit(store, info);
 }
 
 interface LoadedGeorefEntities {
@@ -86,6 +125,8 @@ interface LoadedGeorefEntities {
     typeMap: Map<string, number[]>;
     /** Pull an entity and what it references (to `depth` hops) into `entities`. */
     include: (id: number | null, depth: number) => void;
+    /** The later project whose plane-angle unit a rigid operation needs and cannot be read. */
+    unreadableAngleOwner?: number;
 }
 
 /** The georef entity types and what they reference, keyed the way the georef extractor reads them. */
@@ -192,22 +233,42 @@ function loadGeorefEntities(store: IfcDataStore): LoadedGeorefEntities | null {
         typeMap,
         include,
     };
-    if (typeMap.has('IfcRigidOperation') && typeMap.has('IfcGeographicCRS')) loadProjectPlaneAngleUnit(store, loaded);
+    if (typeMap.has('IfcRigidOperation') && typeMap.has('IfcGeographicCRS')) {
+        // Only plane angles against a geographic CRS without its own AngleUnit take the project's unit.
+        const rigid = loaded.entities.get(typeMap.get('IfcRigidOperation')![0]);
+        const target = loaded.entities.get(getReference(rigid?.attributes?.[1]) ?? -1);
+        const first = rigid?.attributes?.[2];
+        const projectAngle = target?.type.toUpperCase() === 'IFCGEOGRAPHICCRS' && getReference(target.attributes?.[4]) === undefined
+            && Array.isArray(first) && String(first[0]).toUpperCase() === 'IFCPLANEANGLEMEASURE';
+        loadProjectPlaneAngleUnit(store, loaded, projectAngle ? contextOwnerProject(store, getReference(rigid?.attributes?.[0])) : undefined);
+    }
     return loaded;
 }
 
 /**
  * A plane-angle rigid operation against a geographic CRS without its own
- * AngleUnit is in the project's plane-angle unit: IfcProject →
- * IfcUnitAssignment → unit → IfcMeasureWithUnit → SI unit.
+ * AngleUnit is in the plane-angle unit of the project it belongs to (`owner`;
+ * see `planeAngleUnitProject`, #14634): IfcProject → IfcUnitAssignment → unit →
+ * IfcMeasureWithUnit → SI unit. The readers take the first id of `IfcProject`.
  */
-function loadProjectPlaneAngleUnit(store: IfcDataStore, loaded: LoadedGeorefEntities): void {
+function loadProjectPlaneAngleUnit(store: IfcDataStore, loaded: LoadedGeorefEntities, owner: number | undefined): void {
     // @raw-entity-enumeration-ok the on-demand georef reading is of the immutable source, like loadGeorefEntities
     const projectIds = store.entityIndex?.byType.get('IFCPROJECT') ?? [];
-    if (!projectIds.length || loaded.typeMap.has('IfcProject')) return;
-    loaded.typeMap.set('IfcProject', projectIds);
-    loaded.include(projectIds[0], 0);
-    const unitsId = loaded.entities.get(projectIds[0])?.attributes?.[8];
+    const { project, unreadable } = planeAngleUnitProject(store, owner);
+    if (project === undefined) return;
+    if (loaded.typeMap.get('IfcProject')?.[0] !== project) {
+        loaded.typeMap.set('IfcProject', [project, ...projectIds.filter((id) => id !== project)]);
+        loaded.include(project, 0);
+        // A later project's unit is read through the whole chain the reader follows (8 units, two records each).
+        loadPlaneAngleUnitOf(store, loaded, project, project === projectIds[0] ? 3 : 16);
+    }
+    if (project === projectIds[0]) return;
+    const read = projectPlaneAngleUnitToDegrees([project], (id) => loaded.entities.get(id)) !== undefined;
+    if (unreadable || !read) loaded.unreadableAngleOwner = project;
+}
+
+function loadPlaneAngleUnitOf(store: IfcDataStore, loaded: LoadedGeorefEntities, project: number, depth: number): void {
+    const unitsId = loaded.entities.get(project)?.attributes?.[8];
     if (typeof unitsId !== 'number') return;
     loaded.include(unitsId, 0);
     const units = loaded.entities.get(unitsId)?.attributes?.[0];
@@ -227,7 +288,7 @@ function loadProjectPlaneAngleUnit(store: IfcDataStore, loaded: LoadedGeorefEnti
         if (!entity) continue;
         if (getString(entity.attributes?.[1])?.replace(/\./g, '').toUpperCase() !== 'PLANEANGLEUNIT') continue;
         loaded.entities.set(ref, entity);
-        loaded.include(ref, 3);
+        loaded.include(ref, depth);
         break;
     }
 }
@@ -240,8 +301,8 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     const { extractor, entities: entityMap, typeMap } = loaded;
     const psetIds = byType.get('IFCPROPERTYSET');
     if (!psetIds?.length) return;
-    const matchedGeoref: Array<{ order: number; id: number }> = [];
-    const names = new Set<GeorefPsetKey>();
+    const matchedGeoref: Array<{ order: number; id: number; key: GeorefPsetKey }> = [];
+    const firstOf: Partial<Record<GeorefPsetKey, number>> = {};
     const childIds = new Set<number>();
     const compactById = byId instanceof CompactEntityIndex ? byId : null;
     // An out-of-core load (lazy type index over a block-compressed source) byte-filters
@@ -286,9 +347,8 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         // IfcPropertySet: Name (2), HasProperties (4)
         const key = georefPsetKey(getString(entity.attributes[2]));
         if (key === undefined) continue;
-        names.add(key);
         entityMap.set(id, entity);
-        matchedGeoref.push({ order: origIdx, id });
+        matchedGeoref.push({ order: origIdx, id, key });
         const props = entity.attributes[4];
         if (Array.isArray(props)) {
             for (const propRef of props) {
@@ -308,30 +368,19 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     }
     if (matchedGeoref.length) {
         if (scanOrder && matchedGeoref.length > 1) matchedGeoref.sort((a, b) => a.order - b.order);
-        typeMap.set('IfcPropertySet', matchedGeoref.map((entry) => entry.id));
+        for (const { key, id } of matchedGeoref) firstOf[key] ??= id;
+        // The scaled set completes the plain one, unless it is in the length unit of another project (#14634).
+        const { mapConversion, mapConversionScaled } = firstOf;
+        const mixed = mapConversion !== undefined && mapConversionScaled !== undefined
+            && !propertySetsShareLengthUnit(store, mapConversion, mapConversionScaled);
+        typeMap.set('IfcPropertySet', matchedGeoref.filter(({ key }) => !mixed || key !== 'mapConversionScaled').map((entry) => entry.id));
     }
-    // A plane-angle ePSet_RigidOperation may be in the project's unit.
-    if (names.has('rigidOperation') && names.has('geographicCRS')) {
-        loadProjectPlaneAngleUnit(store, loaded);
+    // A plane-angle ePSet_RigidOperation the reader takes, without an AngleUnit in its ePSet_GeographicCRS, may be in
+    // the unit of the project the set is attached to.
+    const used = georefPsetsInUse(firstOf);
+    if (used.operation[0] === 'rigidOperation' && used.crs === 'geographicCRS') {
+        const read = (id: number) => entityMap.get(id);
+        const needed = needsProjectAngleUnit(read(firstOf.rigidOperation!), read(firstOf.geographicCRS!), read);
+        loadProjectPlaneAngleUnit(store, loaded, needed ? propertySetOwnerProject(store, firstOf.rigidOperation!) : undefined);
     }
-}
-
-/**
- * Negative filter only: every supported name contains ASCII `ePSet_`. Any STEP
- * escape may encode part of that prefix, so a backslash always keeps the full
- * decoder. Matches anywhere (including comments/other attributes) also keep it;
- * only the canonical decoder decides whether Name actually identifies an ePSet.
- * Runs on resident sources and out-of-core block-compressed ones, so non-matching
- * property sets skip UTF-8 decoding and full STEP parsing.
- */
-function mayContainGeorefName(bytes: Uint8Array): boolean {
-    for (let i = 0; i < bytes.length; i++) {
-        const byte = bytes[i];
-        if (byte === 0x5c) return true;
-        if ((byte | 0x20) === 0x65 && i + 5 < bytes.length
-            && (bytes[i + 1] | 0x20) === 0x70 && (bytes[i + 2] | 0x20) === 0x73
-            && (bytes[i + 3] | 0x20) === 0x65 && (bytes[i + 4] | 0x20) === 0x74
-            && bytes[i + 5] === 0x5f) return true;
-    }
-    return false;
 }

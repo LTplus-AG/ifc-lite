@@ -45,8 +45,9 @@ export function useCesiumPlacementController({
   baseMapConversion,
   projectedCRS,
   coordinateInfo,
-  lengthUnitScale = 1,
+  lengthUnitScale: statedLengthUnitScale,
 }: CesiumPlacementControllerProps) {
+  const lengthUnitScale = statedLengthUnitScale ?? 1;
   const { t } = useTranslation();
   const projectionKind = usePlacementProjectionKind(projectedCRS);
   // An IfcRigidOperation or WKT-defined CRS is read-only: the exporter writes
@@ -109,8 +110,8 @@ export function useCesiumPlacementController({
   );
 
   const mapAbsoluteActive = useMemo(
-    () => effectiveMapConversionForGeometry(guardConversion, mapUnitScale, coordinateInfo) !== guardConversion,
-    [guardConversion, mapUnitScale, coordinateInfo],
+    () => effectiveMapConversionForGeometry(guardConversion, mapUnitScale, coordinateInfo, statedLengthUnitScale) !== guardConversion,
+    [guardConversion, mapUnitScale, coordinateInfo, statedLengthUnitScale],
   );
 
   const updateDraft = useCallback((values: Partial<CesiumPlacementDraft>) => {

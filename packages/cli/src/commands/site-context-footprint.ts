@@ -34,8 +34,8 @@ export interface ModelFootprint {
 const NOT_BUILDING = new Set(['IfcSite', 'IfcGeographicElement', 'IfcAnnotation', 'IfcGrid', 'IfcVirtualElement', 'IfcExternalSpatialElement', 'IfcCivilElement', 'IfcProject']);
 
 /**
- * `null` when no element is placed, or a corner cannot be converted to EPSG:2056 (said in `model.warnings`). `lengthUnitScale` is the project's length
- * unit in metres; the LOD0 boxes are in metres already.
+ * `null` when no element is placed, or a corner cannot be converted to EPSG:2056 (said in `model.warnings`). `lengthUnitScale` is the length
+ * unit in metres of the project the map conversion belongs to; the LOD0 boxes are in metres already.
  */
 export async function modelFootprint(bytes: Uint8Array, model: ModelCentre, lengthUnitScale: number): Promise<ModelFootprint | null> {
   const lod0 = await generateLod0(bytes);

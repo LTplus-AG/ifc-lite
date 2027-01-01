@@ -11,7 +11,7 @@
  */
 
 import { resolveCrs, type CrsTransformer } from '@ifc-lite/geo';
-import { computeAngleToGridNorth, extractGeoreferencingOnDemand, GEOREF_PSET_NAMES, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
+import { computeAngleToGridNorth, extractGeoreferencingOnDemand, georeferenceLengthUnitScale, GEOREF_PSET_NAMES, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
 
 /** The model cannot give a site centre; the message says how to fix it. */
 export class SiteContextModelError extends Error {
@@ -59,8 +59,8 @@ const LN02 = /\bLN\s*-?\s*02\b|EPSG:?\s*5728\b/i;
 function mapUnitScale(info: GeoreferenceInfo, store: IfcDataStore): { scale: number; source: ModelCentre['mapUnitSource'] } {
   const crsScale = info.projectedCRS?.mapUnitScale;
   if (crsScale !== undefined) return { scale: crsScale, source: 'MapUnit' };
-  // IFC: without MapUnit, the project's length unit applies.
-  return { scale: store.lengthUnitScale ?? 1, source: 'project length unit' };
+  // IFC: without MapUnit, the length unit of the project the conversion belongs to applies (#14634).
+  return { scale: georeferenceLengthUnitScale(info, store.lengthUnitScale ?? 1), source: 'project length unit' };
 }
 
 /**
@@ -91,6 +91,9 @@ export async function siteCentreFromModel(store: IfcDataStore): Promise<ModelCen
   const rigid = mc?.operation === 'rigidOperation';
   const usable = !rigid && (info?.source === 'mapConversion' || info?.source === 'ePSetMapConversion');
   const rigidCarrier = info?.source === 'ePSetMapConversion' ? GEOREF_PSET_NAMES.rigidOperation : 'IfcRigidOperation';
+  if (info?.projectLengthUnitScale === null) {
+    throw new SiteContextModelError('the units of the IfcProject the georeference belongs to cannot be read, so the site cannot be placed: correct its IfcUnitAssignment in the authoring tool');
+  }
   if (!info || !mc || !crsInfo || !usable) {
     const what = info?.source === 'siteLocation'
       ? 'only IfcSite RefLatitude/RefLongitude, no map conversion'

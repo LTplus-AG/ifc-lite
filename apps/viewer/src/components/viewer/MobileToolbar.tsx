@@ -91,6 +91,8 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
 
   // Multi-selection counts too (#5852): Hide acts on it even with no primary.
   const hasSelection = useViewerStore((state) => state.selectedEntityIds.size > 0) || selectedEntityId !== null;
+  // Isolate also brings back the collection when nothing is selected.
+  const hasCollection = useViewerStore((state) => state.pinboardEntities.size > 0);
 
   // Every export the toolbars and the palette offer, from the same registry
   // rows and through the same handlers and dialogs (#5842). The dialog is
@@ -278,7 +280,7 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
           )}
 
           {/* Visibility */}
-          {menuItem('vis:isolate')}
+          {menuItem('vis:isolate', !hasSelection && !hasCollection)}
           {menuItem('vis:hide', !hasSelection)}
           {menuItem('vis:show')}
           {hasSelection && menuItem('view:frame')}

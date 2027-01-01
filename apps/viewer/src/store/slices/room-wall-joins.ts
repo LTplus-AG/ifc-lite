@@ -33,7 +33,7 @@ export function ownsRoomRecord(store: IfcDataStore, id: number): boolean {
 }
 
 /** Whether the room shows this wall elsewhere than its IFC placement says: a move in a room is a transform beside it. */
-function isMoved(state: ViewerState, store: IfcDataStore, wallId: number): boolean {
+export function isMoved(state: ViewerState, store: IfcDataStore, wallId: number): boolean {
   const path = pathForEntity(store, wallId);
   const row = path === null ? undefined : state.collabSession?.doc.getMap('entities').get(path) as Row | undefined;
   const matrix = (part: string, key: string) =>

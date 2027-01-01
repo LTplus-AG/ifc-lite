@@ -20,6 +20,7 @@ export const pack32Ru = {
   "properties.panel.emptyHintMultiModel": "Выбрать модель или элемент, чтобы просмотреть подробную информацию",
   "properties.panel.emptyHintSingleModel": "Выбрать элемент, чтобы просмотреть подробности",
   "properties.panel.layersMergedBadge": "Слои объединены",
+  "properties.panel.backToPreviousSelection": "Вернуться к предыдущему выбору",
   "properties.panel.layersMergedTooltip": "Части многослойных стен объединены в родительское тело.",
   "properties.panel.associatedTypeFallback": "Тип",
   "properties.panel.worldCoordinates": "Мир",

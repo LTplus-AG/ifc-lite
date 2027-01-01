@@ -17,6 +17,7 @@ export interface ConfigureViewportRendererContext {
   hiddenEntitiesRef: RefObject<Set<number>>;
   isolatedEntitiesRef: RefObject<Set<number> | null>;
   annotationLineVertexCountRef: RefObject<number>;
+  gridLineVertexCountRef?: RefObject<number>;
 }
 
 /**
@@ -80,5 +81,6 @@ export function configureInitializedRenderer(
       isolatedIds: context.isolatedEntitiesRef.current,
     }),
     () => context.annotationLineVertexCountRef.current,
+    () => context.gridLineVertexCountRef?.current ?? 0,
   );
 }

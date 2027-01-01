@@ -154,7 +154,7 @@ export function hasUnidentifiableHiddenSibling(
 }
 
 /** Encode removed native member id(s) as `removedId` (single) or `removedIds` (multiple). */
-function removedIdentity(
+export function removedIdentity(
   ids: readonly number[] | undefined,
 ): Pick<PropertyMutation, 'removedId' | 'removedIds'> | undefined {
   if (!ids?.length) return undefined;

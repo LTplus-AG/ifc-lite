@@ -9,7 +9,7 @@ import { ATTR, type IfcxNode } from '../../types.js';
 import { bakedDigest, bakedPath } from '../carrier.js';
 import type { EvaluationMesh } from '../evaluator.js';
 import { IDENTITY_NAMESPACE } from '../generated-use.js';
-import { PARAM_BAKED, paramRecord, sha256Digest } from '../inputs-hash.js';
+import { PARAM_BAKED, sha256Digest } from '../inputs-hash.js';
 import { jcsCanonicalBytes } from '../jcs.js';
 
 /** The namespace of URLs (RFC 9562). */
@@ -50,27 +50,12 @@ export function bakedNode({ positions, indices, invisible }: Omit<EvaluationMesh
   };
 }
 
-/** The material node of each baked child that has one, from the records of its evaluation. */
-export function recordedMaterials(records: Readonly<Record<string, unknown>>): Map<string, string> {
-  const materials = new Map<string, string>();
-  for (const [key, list] of Object.entries(paramRecord(records.representations) ?? {})) {
-    if (!Array.isArray(list)) continue;
-    const parts = new Map<unknown, unknown>();
-    for (const value of list) {
-      const { part, material } = paramRecord(value) ?? {};
-      if (!parts.has(part)) parts.set(part, material);
-    }
-    for (const [part, material] of parts) {
-      const ref = paramRecord(material)?.ref;
-      if (typeof ref === 'string') materials.set(parts.size === 1 ? key : `${key}.${String(part)}`, ref);
-    }
-  }
-  return materials;
-}
+export { recordedMaterials } from '../evaluated-meshes.js';
 
 export interface DerivedRecord {
   inputsHash: string;
   sourceHash: string;
+  bakeProfileDigest: string;
   /** Digest of the definition and, by table, of the data packages it pins. */
   definition: string;
   packages?: Readonly<Record<string, string>>;
@@ -87,7 +72,7 @@ export interface DerivedRecord {
 /** The value of `ifcxparam::derived` on an occurrence of release 1.0. */
 export function derivedRecord({ definition, packages = {}, handedness, ports, ...record }: DerivedRecord): Record<string, unknown> {
   return {
-    inputsHash: record.inputsHash, sourceHash: record.sourceHash,
+    inputsHash: record.inputsHash, sourceHash: record.sourceHash, bakeProfileDigest: record.bakeProfileDigest,
     ...(handedness && { context: { handedness } }),
     dependencies: { definition, uses: {}, packages },
     outputDigest: record.outputDigest,

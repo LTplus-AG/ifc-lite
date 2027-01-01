@@ -8,7 +8,7 @@ use super::{
 };
 use crate::api::IfcAPI;
 use ifc_lite_core::{ColumnarEntityIndex, EntityDecoder, EntityScanner};
-use ifc_lite_processing::stream_meta::{resolve_stream_meta, MetaMode};
+use ifc_lite_processing::stream_meta::{resolve_project_meta, MetaMode};
 use js_sys::Function;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -17,6 +17,7 @@ pub(super) struct ScannedPrepass {
     pub(super) index: Arc<ColumnarEntityIndex>,
     pub(super) discovery: ColumnsDiscovery,
     pub(super) plane_angle_to_radians: f64,
+    pub(super) first_scales: ifc_lite_core::UnitScales,
     pub(super) oversized_id_count: usize,
     pub(super) malformed_record_found: bool,
     /// The host already holds the index (stitched shard columns) and resolves
@@ -31,22 +32,18 @@ fn emit_meta(
     discovery: &ColumnsDiscovery,
     decoder: &mut EntityDecoder<'_>,
     mode: MetaMode,
-) -> Result<f64, JsValue> {
-    let meta_res = resolve_stream_meta(
+) -> Result<ifc_lite_core::UnitScales, JsValue> {
+    let resolved = resolve_project_meta(
         mode,
         content,
-        discovery.project_id,
+        &discovery.project_ids,
         discovery.site_position,
         decoder,
     );
-    let site_origin = ifc_lite_processing::stream_meta::resolve_site_origin(
-        &meta_res,
-        discovery.site_position,
-        decoder,
-    );
+    let meta_res = resolved.meta;
     api.collect_pipeline_refusals(decoder);
-    super::prepass_events::emit_meta(on_event, &meta_res, site_origin)?;
-    Ok(meta_res.plane_angle_to_radians)
+    super::prepass_events::emit_meta(on_event, &meta_res, resolved.site_origin)?;
+    Ok(meta_res.unit_scales(discovery.project_id))
 }
 
 pub(super) fn scan(
@@ -74,7 +71,7 @@ pub(super) fn scan(
             }
             let index = Arc::new(index);
             let mut decoder = EntityDecoder::with_arc_columnar_index(content, index.clone());
-            let plane_angle_to_radians = emit_meta(
+            let first_scales = emit_meta(
                 api,
                 content,
                 on_event,
@@ -86,7 +83,8 @@ pub(super) fn scan(
             Ok(ScannedPrepass {
                 index,
                 discovery,
-                plane_angle_to_radians,
+                plane_angle_to_radians: first_scales.plane_angle_to_radians,
+                first_scales,
                 oversized_id_count: 0,
                 malformed_record_found: false,
                 external_styles: !sparse,
@@ -102,7 +100,7 @@ pub(super) fn scan_serial<'a>(
     content: &'a [u8],
     disabled_types: &rustc_hash::FxHashSet<String>,
     collect_sparse_facts: bool,
-    mut on_meta: impl FnMut(&ColumnsDiscovery, &mut EntityDecoder<'a>, MetaMode) -> Result<f64, JsValue>,
+    mut on_meta: impl FnMut(&ColumnsDiscovery, &mut EntityDecoder<'a>, MetaMode) -> Result<ifc_lite_core::UnitScales, JsValue>,
 ) -> Result<ScannedPrepass, JsValue> {
     let mut index = SerialIndex::new(content.len());
     let mut discovery = ColumnsDiscovery::default();
@@ -123,7 +121,8 @@ pub(super) fn scan_serial<'a>(
             end,
             disabled_types,
         );
-        // Emit at the same 50th accepted job, even with a late IFCPROJECT.
+        // Emit at the same 50th accepted job, even with a late IFCPROJECT, but
+        // not once a second one is known.
         // This temporary decoder must drop before the next index insertion.
         if let Some(scanned_through) = discovery.early_meta_end(plane_angle.is_some()) {
             let mut decoder = index.decoder(content);
@@ -135,9 +134,12 @@ pub(super) fn scan_serial<'a>(
         }
     }
     discovery.prepass_spans = shared.prepass_spans;
-    let plane_angle_to_radians = match plane_angle {
-        Some(scale) => scale,
-        None => on_meta(
+    let first_scales = match plane_angle {
+        Some(scales) if discovery.project_ids.len() <= 1 => scales,
+        // No meta yet, or a second IFCPROJECT came after the early one, which
+        // then judged that project's elements in the first one's units. A second
+        // meta corrects it (#14634); no job has been sent.
+        _ => on_meta(
             &discovery,
             &mut index.decoder(content),
             MetaMode::SmallFileSingle,
@@ -150,7 +152,8 @@ pub(super) fn scan_serial<'a>(
     Ok(ScannedPrepass {
         index,
         discovery,
-        plane_angle_to_radians,
+        plane_angle_to_radians: first_scales.plane_angle_to_radians,
+        first_scales,
         oversized_id_count,
         malformed_record_found,
         external_styles: false,

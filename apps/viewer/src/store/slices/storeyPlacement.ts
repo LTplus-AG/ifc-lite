@@ -4,7 +4,7 @@
 
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
-import { effectiveStoreyElevation } from '@ifc-lite/create';
+import { assertElementUnit, effectiveStoreyElevation } from '@ifc-lite/create';
 import { refusal, RefusalError } from '@/lib/refusal';
 import { getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import { referenceFloor } from '@/lib/geo/storey-heights';
@@ -61,6 +61,9 @@ export function ensureStoreyPlacement(
   const existing = positional?.has(5) ? positional.get(5) : attrs[5];
   if (typeof existing === 'number' && Number.isFinite(existing)) return false;
   if (typeof existing === 'string' && existing.startsWith('#')) return false;
+
+  // The height below is written in the unit of the file (#14634).
+  assertElementUnit(dataStore, view, storeyExpressId);
 
   // An unplaced storey's plan frame is identity. Keep it world-rooted, at
   // the same floor as the preview, converting metres to file units once.

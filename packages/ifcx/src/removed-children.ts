@@ -28,6 +28,7 @@
 import { type ComposedNode } from './types.js';
 import { ifcClassCode, isMaterialEdge, materialDefinitions } from './definitions.js';
 import { nameStarts, slashNodes, type NameStart } from './child-names.js';
+import { missingReferences, removedNodes } from './param/carrier.js';
 import { isOccurrenceOf, typeNodes } from './param/type-node.js';
 
 export interface LostEdges {
@@ -356,5 +357,11 @@ export function dropRemovedChildren(composed: Map<string, ComposedNode>, { child
       .map(([, target]) => target);
     return [...childrenOf(path), ...definitions];
   });
-  for (const path of composed.keys()) if (!kept.has(path)) composed.delete(path);
+  const held = new Set<string>();
+  for (const [path, node] of composed) {
+    if (kept.has(path)) continue;
+    composed.delete(path);
+    if (!missingReferences.has(node)) held.add(path);
+  }
+  removedNodes.set(composed, held);
 }

@@ -9,8 +9,9 @@
  * wall picks up the Model inspector's chosen IfcWallType and layer set the
  * moment it exists, and one Ctrl+Z removes wall and assignment together.
  *
- * A pick from another model, or one that no longer exists (its creation was
- * undone), is skipped. A layer set is attached through an
+ * A pick from another model, one that no longer exists (its creation was
+ * undone), or one whose layers are in the length unit of a later project of
+ * the file (#14634), is skipped. A layer set is attached through an
  * IfcMaterialLayerSetUsage per element: across a wall, centred on its axis;
  * along a slab's depth from its reference plane.
  *
@@ -25,6 +26,7 @@ import { liveEntityConforms, typeLayerScopeInStore, typeLayerSetInStore } from '
 import type { AuthoredElementKind } from '@/store/slices/authoringDefaultsSlice';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from '@/store/slices/mutation-modelling-records';
 import { layerSenseOf, takeLayerFollow, type LayerFollow } from '@/lib/authoring/material-layers';
+import { layerSetUnitRefusal } from '../../../../../../packages/create/src/in-store/layer-set-unit.js';
 import { AUTHORED_KINDS, authoredKindOf, readLayerSet } from './authored-kinds.js';
 
 /**
@@ -50,10 +52,13 @@ export function applyAuthoredDefaults(store: ModellingStore, modelId: string, id
   const live = (pick: { modelId: string; expressId: number } | undefined, ifcClass: string) =>
     pick && pick.modelId === modelId && liveEntityConforms(model.dataStore, pick.expressId, ifcClass, model.view) ? pick.expressId : null;
 
+  const inFileUnit = (layerSetId: number | null) => layerSetId === null || layerSetUnitRefusal(model.dataStore, model.view, layerSetId) === null;
+
   const plan = [...byKind].map(([kind, elements]) => {
     const info = AUTHORED_KINDS[kind];
-    const typeId = live(typeIds[kind], info.type);
-    const defaultSet = info.layers ? live(layerSetIds[kind], 'IfcMaterialLayerSet') : null;
+    const typePick = live(typeIds[kind], info.type), setPick = info.layers ? live(layerSetIds[kind], 'IfcMaterialLayerSet') : null;
+    const typeId = typePick !== null && inFileUnit(typeLayerSetInStore(model, typePick)) ? typePick : null;
+    const defaultSet = inFileUnit(setPick) ? setPick : null;
     let layerSetId = defaultSet, adopt = false;
     if (typeId !== null && info.layers) {
       const scope = typeLayerScopeInStore(model, typeId);

@@ -49,7 +49,7 @@ fn append_digit_checked(value: u32, byte: u8) -> Option<u32> {
 /// An empty or overflowing run yields None, but overflow never stops scanning:
 /// callers still need the exact prefix end to validate the declaration (#3987).
 /// First-nine-digit arithmetic is unchecked because it cannot exceed 999999999.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub(crate) fn parse_express_id_prefix(input: &[u8]) -> (usize, Option<u32>) {
     let mut end = 0;
     let mut result = 0u32;

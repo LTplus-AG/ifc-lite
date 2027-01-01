@@ -67,6 +67,7 @@ describe('one file per reference definition (LTplus-AG/ifcx-param#94)', () => {
     expect(attributes(file!, type!)).toMatchObject({ 'bsi::ifc::prop::TypeName': 'MT_100', 'ifcxparam::row': 'MT_100', 'ifcxparam::ref': { digest: report.definition.digest } });
     expect(attributes(file!, type!)).not.toHaveProperty(['ifcxparam::derived']);
     const derived = attributes(file!, occurrence!)['ifcxparam::derived'] as { ports: object; portsDigest: string; dependencies: object };
+    expect(derived).toHaveProperty('bakeProfileDigest', expect.stringMatching(/^sha256-[0-9a-f]{64}$/));
     expect(Object.keys(derived.ports)).toHaveLength(ports);
     expect(derived).toMatchObject({ portsDigest: digestOf({ v: 'ifcx-param-ports/1', ports: derived.ports }), dependencies: { definition: report.definition.digest } });
 
@@ -277,31 +278,34 @@ describe('what ifcx-param refuses to read (LTplus-AG/ifcx-param#94)', () => {
   const definition = (input: BatchRequest) => input.definition as { inputs: Record<string, Attributes>; properties: Record<string, unknown> };
   const weight = { role: 'property', type: 'mass', property: 'example.muster::prop::Weight', uri: 'https://muster.example/prop/Weight' };
 
+  // ifcx-param 0.6 checks the display unit while loading the definition or package.
+  const wrongDimension = 'a unit of another dimension than the value';
+  const count = 'an integer is a count and has no unit';
+  const fault = (path: string, reason: string) => `#/${path}/displayUnit load at /${path}/displayUnit: ${reason} (load)`;
+  const invalidDefinition = (reason: string, ...paths: string[]) =>
+    `definition.json does not load:\n  ${paths.map(path => fault(path, reason)).join('\n  ')}`;
+  const invalidColumn = (reason: string, key: string) =>
+    `the package is refused as a whole: ${fault(`columns/${key}`, reason)}`;
+
   it.each([
-    ['an input', (input) => { definition(input).inputs.diameter!.displayUnit = 'kg'; }, /^definition\.json has a displayUnit .*: the input diameter \("kg"\)$/],
-    ['an integer', (input) => { definition(input).inputs.count = { type: 'integer', default: 1, displayUnit: 'mm' }; }, /the input count \("mm"\)$/],
-    ['an integer, also the 1', (input) => { definition(input).inputs.count = { type: 'integer', default: 1, displayUnit: '1' }; }, /: the input count \("1"\)$/],
-    ['an integer in a column, also the 1', (input) => { columns(input).count = { ...weight, type: 'integer', displayUnit: '1' }; }, /: the column count \("1"\)$/],
+    ['an input', (input) => { definition(input).inputs.diameter!.displayUnit = 'kg'; }, invalidDefinition(wrongDimension, 'inputs/diameter')],
+    ['an integer', (input) => { definition(input).inputs.count = { type: 'integer', default: 1, displayUnit: 'mm' }; }, invalidDefinition(count, 'inputs/count')],
+    ['an integer, also the 1', (input) => { definition(input).inputs.count = { type: 'integer', default: 1, displayUnit: '1' }; }, invalidDefinition(count, 'inputs/count')],
+    ['an integer in a column, also the 1', (input) => { columns(input).count = { ...weight, type: 'integer', displayUnit: '1' }; }, invalidColumn(count, 'count')],
     ['an integer among the properties, also the 1', (input) => { Object.assign(definition(input).properties, {
       'org.example::prop::Ends': { expr: '= 2', displayUnit: '1' }, 'org.example::prop::Ratio': { expr: '= diameter / length1', displayUnit: '1' }, 'org.example::prop::Whole': { expr: '= round(diameter / length1)', displayUnit: '1' },
-    }); }, /: the property org\.example::prop::Ends \("1"\), the property org\.example::prop::Whole \("1"\)$/],
-    ['a property', (input) => { definition(input).properties['org.example::prop::Speed'] = { expr: '= diameter / 1 s', displayUnit: 'm3/h' }; }, /the property org\.example::prop::Speed \("m3\/h"\)$/],
+    }); }, invalidDefinition(count, 'properties/org.example::prop::Ends', 'properties/org.example::prop::Whole')],
+    ['a property', (input) => { definition(input).properties['org.example::prop::Speed'] = { expr: '= diameter / 1 s', displayUnit: 'm3/h' }; }, invalidDefinition(wrongDimension, 'properties/org.example::prop::Speed')],
     ['a column of a table in the definition', (input) => { (input.definition as { tables: Attributes }).tables.extra = {
       mustMatchRow: false, columns: { plate: { role: 'input' }, size: { role: 'property', type: 'length', property: 'org.example::prop::Extra', uri: 'https://muster.example/prop/Extra', displayUnit: 'kg' } },
       rows: { a: { plate: { q: '1', u: 'mm' }, size: { q: '2', u: 'mm' } } },
-    }; }, /^definition\.json has a displayUnit .*: the table column extra\.size \("kg"\)$/],
-    ['a column', (input) => { columns(input).weight = { ...weight, displayUnit: 'l' }; }, /^package\.json has a displayUnit .*: the column weight \("l"\)$/],
-  ] as [string, (input: BatchRequest) => void, RegExp][])('a displayUnit of something else on %s', (_, change, message) => {
+    }; }, invalidDefinition(wrongDimension, 'tables/extra/columns/size')],
+    ['a column', (input) => { columns(input).weight = { ...weight, displayUnit: 'l' }; }, invalidColumn(wrongDimension, 'weight')],
+  ] as [string, (input: BatchRequest) => void, string][])('a displayUnit of something else on %s', (_, change, message) => {
     const input = batch('duct-valve', ['A']);
     delete (input.definition as Attributes).flex;
     change(input);
-    expect(() => runBatch(input)).toThrow(message);
-  });
-
-  it('a displayUnit that cannot be compared with its value', () => {
-    const elsewhere = { ok: false as const, diagnostics: [{ diagnostic: { path: '#/id' }, message: 'a limit of the copy' }], unsupported: [] };
-    const load: typeof evaluator.load = (...args) => (typeof args[0] === 'string' && args[0].includes('"typed0"') ? elsewhere : evaluator.load(...args));
-    expect(() => runParts(batch('duct-valve', ['A']), { ...evaluator, load }, bake, () => undefined)).toThrow(/^the displayUnits of definition\.json could not be compared/);
+    expect(() => runBatch(input)).toThrow(new InputError(message));
   });
 
   it('but writes every displayUnit that fits, a compound one and the 1 too', () => {
@@ -444,6 +448,7 @@ describe('what the kernel says (LTplus-AG/ifcx-param#94)', () => {
       return result.status === 'ok' ? { ...result, ...change(result) } : result;
     };
     const other = 'sha256-0';
+    expect(() => runBatch(one(), changed(() => ({ bakeProfileDigest: other })))).toThrow(/different bake profile/);
     expect(() => runBatch(one(), changed(() => ({ sourceHash: other })))).toThrow(InputError);
     expect(() => runBatch(one(), changed(({ children }) => ({ children: children.map((c) => ({ ...c, outputDigest: other })) })))).toThrow(/does not match its own digests/);
     expect(() => runBatch(basin(), changed(({ children }) => ({ children: children.map((c) => ({ ...c, outputDigest: other })) })))).toThrow(/fits no material/);
@@ -487,7 +492,7 @@ describe('what others compute as well (LTplus-AG/ifcx-param#94)', () => {
     expect(schemasFor(Object.keys(properties), {})).toEqual(properties);
     const stockKeys = ['bsi::ifc::class', 'bsi::ifc::material', 'bsi::ifc::prop::TypeName', 'usd::xformop', 'usd::usdgeom::mesh', 'usd::usdgeom::visibility'];
     expect(schemasFor(stockKeys, {})).toEqual(Object.fromEntries(stockKeys.map((key) => [key, stock[key]])));
-    // The `schemas` of spec/schemas/core-1.ifcx of ifcx-param 0.5.0, without `mesh` and `stale`, which are never written here.
+    // The `schemas` of spec/schemas/core-1.ifcx of ifcx-param 0.6.0, without `mesh` and `stale`, which are never written here.
     const core = ['ref', 'row', 'catalog', 'classification', 'ifc', 'derived', 'baked', 'bakeProfile', 'definition'].map((name) => `ifcxparam::${name}`);
     expect(digestOf(schemasFor(core, {}))).toBe('sha256-66a74034c2bc8ddec8c1f59cbde2e25737f3fbff909c199e4e5203f08246a799');
     expect(propertySchema(1.2, 'length')).toEqual(stock['bsi::ifc::prop::Width']);

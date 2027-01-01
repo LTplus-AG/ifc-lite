@@ -61,15 +61,14 @@ function cutBox(triangles: readonly Triangle[], corner: Vec3, edges: CutBox['edg
       const from = sub(vertex.position, corner);
       return { ...vertex, at: [dot(from, axes[0]), dot(from, axes[1]), dot(from, axes[2])] };
     });
-    // A flush cutter meets both exterior faces exactly. Cut those faces, but leave the
-    // opposite winding (a solid merely touching the outside of an end plane) intact.
+    // The visible side faces away from a flush cutter and towards one that only touches.
+    // Streamed IFC triangles can have either winding, even on the same wall.
     const clear = size.some((length, axis) => {
       const low = own.every(({ at }) => at[axis] <= TOUCH);
       const high = own.every(({ at }) => at[axis] >= length - TOUCH);
       if (!low && !high) return false;
       if (axis !== 2 || !own.every(({ at }) => Math.abs(at[2] - (low ? 0 : length)) <= TOUCH)) return true;
-      const [a, b, c] = triangle;
-      const facing = dot(cross(sub(b.position, a.position), sub(c.position, a.position)), axes[2]);
+      const facing = triangle.reduce((sum, vertex) => sum + dot(vertex.normal, axes[2]), 0);
       return low ? facing >= 0 : facing <= 0;
     });
     if (clear) { kept.push(triangle); continue; }

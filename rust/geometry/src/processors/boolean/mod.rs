@@ -18,6 +18,7 @@ pub(crate) mod brep_void_plan;
 mod brep_voids;
 pub(crate) mod cut_heuristics;
 mod failures;
+mod half_space_own_face;
 mod half_space_plan;
 mod polygonal_group_execution;
 pub(crate) mod solid_execution;
@@ -55,7 +56,7 @@ pub(crate) const MAX_BOOLEAN_DEPTH: u32 = 10;
 pub(crate) const MAX_OPERAND_PATH_NODES: usize = 64;
 
 pub(crate) use operand::{boolean_operator, OperandPath, MAX_OPERAND_VISITS};
-pub(crate) use authored_emptiness::plane_takes_all;
+pub(crate) use authored_emptiness::{closed_box, plane_takes_all};
 pub(crate) use bounded_prism_plan::BoundedPrismPlan;
 pub(crate) use failures::records_a_loss;
 pub(crate) use half_space_plan::HalfSpacePlan;

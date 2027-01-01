@@ -13,8 +13,10 @@ import { localViewerToProjected } from '@ifc-lite/geometry';
 import {
   FOOTPRINT_PREVIEW_ADAPTER_ID,
   GLOBAL_ELEVATION_ADAPTER_ID,
+  JAPAN_GSI_TERRAIN,
   planContext,
   validateThreeDBagAreaBounds,
+  VIENNA_BLOCKS_DATASET,
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextPlan,
 } from '@ifc-lite/site-context';
@@ -25,10 +27,12 @@ import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
-import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
+import { configuredContextServices, contextServiceCapabilities, elevationServiceMode, footprintGroundPolicy } from './context-services';
+import { nycTerrainWindow } from './nyc-terrain';
+import { nycCovers, NYC_CREDIT } from './nyc-coverage';
 import { declarableHeightReferences } from './regional-coverage';
 import { registerSiteContextCleanup } from './session-cleanup';
-import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES } from './worldwide-adapters';
+import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES, VIEWER_DATASETS } from './worldwide-adapters';
 import type { TerrainGroundGrid } from '@/hooks/ingest/terrainGroundGrid';
 import type { StreetscapeArea } from './streetscape-plan';
 import { planStreetscapeQueries, streetscapeArea, type StreetscapeQueries } from './streetscape-queries';
@@ -94,18 +98,9 @@ export function buildWorldwideLayerFile(
 /** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
 const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
 
-/** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
-export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {
-  const clampedLat = Math.max(-79.9, Math.min(83.9, lat));
-  const dLat = radiusMetres / 111_320;
-  const cos = Math.max(0.05, Math.cos((clampedLat * Math.PI) / 180));
-  const dLon = Math.min(0.12, radiusMetres / (111_320 * cos));
-  const south = Math.max(-80, clampedLat - dLat);
-  const north = Math.min(84, clampedLat + dLat);
-  const west = Math.max(-180, lon - dLon);
-  const east = Math.min(180, lon + dLon);
-  return [west, south, east, north];
-}
+/** Whether a layer shows measured blocks without roof shapes. Its credits tell, also once it is loaded. */
+export const isBlocks = (attribution: readonly { datasetId: string }[] | undefined): boolean =>
+  attribution !== undefined && attribution.some(credit => credit.datasetId === VIENNA_BLOCKS_DATASET.datasetId);
 
 /** Resolve WGS84 site coordinates and run declarative worldwide provider planning. */
 export async function resolveWorldwideContextPlan(
@@ -161,7 +156,7 @@ export async function resolveWorldwideContextPlan(
     availableCapabilities: capabilities,
   }, {
     ...WORLDWIDE_CONTEXT_CATALOG,
-    datasets: WORLDWIDE_CONTEXT_CATALOG.datasets.filter(dataset =>
+    datasets: VIEWER_DATASETS.filter(dataset =>
       dataset.health !== 'unavailable' && !Object.values(dataset.rights).includes('deny')
       && (isBrowserDirect(dataset) || (verticalCrs !== null
         && (dataset.frame.verticalCrs === verticalCrs || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID)))),
@@ -179,11 +174,20 @@ export async function resolveWorldwideContextPlan(
       try {
         const extent = await layerBounds(dataset, cell, geoBounds, radiusMetres, requestBoxes);
         if (!extent) {
-          const within = await widestRadius(dataset, cell, geoBounds, radiusMetres);
+          const within = await widestRadius(dataset, cell, radiusMetres);
           if (within && within > (detailedWithin[kind] ?? 0)) detailedWithin[kind] = within;
           continue;
         }
         const candidate: WorldwideLayer = { kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) };
+        // The direct 3D preview tries NYC first. Show both possible recipients before loading.
+        if (dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID && !configured.footprints && nycCovers(extent)) {
+          candidate.dataset = { ...dataset, attribution: [NYC_CREDIT, ...dataset.attribution] };
+        }
+        // The direct worker may try GSI before the worldwide sources. Disclose it before loading.
+        if (dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID && elevationServiceMode() === 'browser-direct'
+          && JAPAN_GSI_TERRAIN.covers(extent)) {
+          candidate.dataset = { ...dataset, attribution: [JAPAN_GSI_TERRAIN.credit, ...dataset.attribution] };
+        }
         if (preferred) { preferred.fallback = candidate; break; }
         preferred = candidate;
         layers.push(preferred);
@@ -210,17 +214,19 @@ export async function resolveWorldwideContextPlan(
 async function layerBounds(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number, projected: Record<string, RequestBox>): Promise<RequestBox | null> {
   const adapter = AREA_ADAPTERS[dataset.adapterId];
   if (!adapter) return wgs84;
+  if (adapter.provider === 'nyc-3dep' && !nycCovers(wgs84)) return null;
   const { crs, horizontalUnitToMetres } = dataset.frame;
   if (!crs || horizontalUnitToMetres !== 1) return null;
   const box = projected[crs] ??= await projectedBox(cell, radius, crs);
+  if (adapter.provider === 'nyc-3dep' && !nycTerrainWindow(box)) return null;
   const [west, south, east, north] = box;
   return Math.max(east - west, north - south) <= adapter.maxWidth ? box : null;
 }
 
 /** The widest radius on offer below `radius` that `dataset` serves around the cell. */
-async function widestRadius(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number): Promise<SiteContextRadius | null> {
+async function widestRadius(dataset: Dataset, cell: RequestBox, radius: number): Promise<SiteContextRadius | null> {
   for (const smaller of SITE_CONTEXT_RADII.filter(offered => offered < radius).sort((a, b) => b - a)) {
-    if (await layerBounds(dataset, cell, wgs84, smaller, {})) return smaller;
+    if (await layerBounds(dataset, cell, geographicBox(cell, smaller), smaller, {})) return smaller;
   }
   return null;
 }

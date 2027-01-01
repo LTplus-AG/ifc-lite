@@ -35,6 +35,26 @@ fn a_limit_reports_its_code() {
     assert!(json.get("path").is_none(), "{json}");
 }
 
+/// #95: retain both the check that failed and the expression that caused it.
+#[test]
+fn a_check_error_names_the_check_and_locates_its_cause() {
+    let json = json(Diagnostic::evaluation(Failure::CheckError {
+        site: "handle:sash1".into(),
+        id: "fits".into(),
+        error: Box::new(Failure::Evaluation {
+            code: "divisionByZero",
+            path: "handle:sash1#/derived/ratio".into(),
+            at: Some("handle:sash1#/checks/fits/expr".into()),
+            source: None,
+        }),
+    }));
+    assert_eq!(json["status"], "evaluation-error");
+    assert_eq!(json["code"], "divisionByZero");
+    assert_eq!(json["path"], "handle:sash1#/derived/ratio");
+    assert_eq!(json["at"], "handle:sash1#/checks/fits/expr");
+    assert!(json["message"].as_str().unwrap().contains("fits"));
+}
+
 /// An unresolved slot is a load error, at the definition's default or at the given input.
 #[test]
 fn a_slot_failure_reports_its_code_and_place() {

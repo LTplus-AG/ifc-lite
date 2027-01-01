@@ -1,0 +1,37 @@
+{
+  "run": 52707394268,
+  "attempt": 1,
+  "commit": "0e7cf7ee1ad07cf7a46947da407a86d766392823",
+  "artifact": 18224481316,
+  "digest": "sha256:e991b9b9e04cf51616a15c648313096cff7ff61019f5e5cd4c7f338ca4e7192b",
+  "environment": {
+    "runtime": "browser-wasm",
+    "cacheMode": "default",
+    "buildMode": "production",
+    "uploadMode": "timed"
+  },
+  "models": {
+    "AC20-FZK-Haus.ifc": {
+      "timestamp": "2026-12-30T08:19:17.816Z",
+      "sha256": "d42ab0dee01173106c16cd823b4614efe188fa15dd65195d95b9879bec59acc5",
+      "metrics": {
+        "fileSizeMB": 2.41,
+        "totalMeshes": 317,
+        "entityCount": null,
+        "firstVisibleGeometryMs": 457,
+        "totalWallClockMs": 1399
+      }
+    },
+    "01_Snowdon_Towers_Sample_Structural(1).ifc": {
+      "timestamp": "2026-12-30T08:20:35.324Z",
+      "sha256": "fab102eb5f9152bc7053d7e4920a8b75d0d34683c834078f0735c88308eb00a4",
+      "metrics": {
+        "fileSizeMB": 8.31,
+        "totalMeshes": 17380,
+        "entityCount": null,
+        "firstVisibleGeometryMs": 417,
+        "totalWallClockMs": 2362
+      }
+    }
+  }
+}

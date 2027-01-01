@@ -21,7 +21,7 @@
 //! disagree at `.5` ties, and that is tolerance work, not refactoring).
 
 use super::closure::EdgeMultiplicityDefects;
-use crate::mesh::Mesh;
+use crate::{math::round_to_i64, mesh::Mesh};
 use rustc_hash::FxHashMap;
 
 /// A quantised or bit-exact vertex identity.
@@ -49,17 +49,17 @@ fn bits(p: [f32; 3]) -> Key3 {
 
 #[inline]
 pub(crate) fn bits_zero_folded(p: [f32; 3]) -> Key3 {
-    p.map(|c| i64::from((if c == 0.0 { 0.0f32 } else { c }).to_bits()))
+    p.map(|c| { let b = c.to_bits(); i64::from(if b == 0x8000_0000 { 0 } else { b }) })
 }
 
 #[inline]
 fn grid_div(p: [f32; 3], q: f64) -> Key3 {
-    p.map(|c| (f64::from(c) / q).round() as i64)
+    p.map(|c| round_to_i64(f64::from(c) / q))
 }
 
 #[inline]
 fn grid_mul(p: [f32; 3], k: f64) -> Key3 {
-    p.map(|c| (f64::from(c) * k).round() as i64)
+    p.map(|c| round_to_i64(f64::from(c) * k))
 }
 
 impl VertexKey {
@@ -112,6 +112,7 @@ impl EdgeLedger {
     }
 
     /// [`build`](Self::build) over raw `positions` (xyz triples) and `indices`.
+    #[cfg(not(target_arch = "wasm32"))] // one shared walk there: `ledger_wasm.rs`
     pub fn build_raw(positions: &[f32], indices: &[u32], key: VertexKey, degenerate: Degenerate) -> Self {
         // One monomorphised walk per key spelling: the key is a closure, not a
         // branch in the loop.
@@ -127,36 +128,44 @@ impl EdgeLedger {
 
     #[inline]
     fn walk(indices: &[u32], degenerate: Degenerate, key: impl Fn(u32) -> Key3) -> Self {
-        let mut ledger = Self { uses: FxHashMap::default(), rejected: false };
+        let cap = (indices.len() / 2).min(4096);
+        let mut ledger = Self { uses: FxHashMap::with_capacity_and_hasher(cap, Default::default()), rejected: false };
         for t in indices.chunks_exact(3) {
             let (ka, kb, kc) = (key(t[0]), key(t[1]), key(t[2]));
             if degenerate != Degenerate::SkipEdge && (ka == kb || kb == kc || kc == ka) {
-                if degenerate == Degenerate::Reject {
-                    ledger.rejected = true;
-                    break;
-                }
+                if degenerate == Degenerate::Reject { ledger.rejected = true; break; }
                 continue;
             }
             for (x, y) in [(ka, kb), (kb, kc), (kc, ka)] {
-                // The other policies already checked all three pairs above.
-                if degenerate == Degenerate::SkipEdge && x == y {
-                    continue;
-                }
+                if degenerate == Degenerate::SkipEdge && x == y { continue; }
                 ledger.record_edge(x, y);
             }
         }
         ledger
     }
 
-    #[inline]
-    pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn edge_slot(&mut self, from: Key3, to: Key3) -> (&mut (u32, u32), bool) {
         let (lo, hi, forward) = if from < to { (from, to, true) } else { (to, from, false) };
-        let slot = self.uses.entry((lo, hi)).or_insert((0, 0));
-        if forward {
-            slot.0 += 1;
-        } else {
-            slot.1 += 1;
-        }
+        (self.uses.entry((lo, hi)).or_default(), forward)
+    }
+
+    /// Record one oriented surplus from `unbalanced` after remapping its ends.
+    /// Several distinct edges may land on one slot. Never wrap a count to zero.
+    pub(crate) fn record_edge_uses(&mut self, from: Key3, to: Key3, uses: i64) -> Option<()> {
+        let uses = u32::try_from(uses).ok()?;
+        let (slot, forward) = self.edge_slot(from, to);
+        let count = if forward { &mut slot.0 } else { &mut slot.1 };
+        *count = count.checked_add(uses)?;
+        Some(())
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
+        let (slot, forward) = self.edge_slot(from, to);
+        if forward { slot.0 += 1; } else { slot.1 += 1; }
         slot
     }
 
@@ -208,9 +217,7 @@ impl EdgeLedger {
             });
             let [Some(a), Some(b), Some(c)] = keys else { return None };
             for (from, to) in [(a, b), (b, c), (c, a)] {
-                if from == to {
-                    return None;
-                }
+                if from == to { return None; }
                 match ledger.record_edge(from, to) {
                     (1, 0) | (0, 1) => pending += 1,
                     (1, 1) => pending -= 1,
@@ -236,33 +243,30 @@ impl EdgeLedger {
         welded: &[u32],
         on_plane: &[bool],
     ) -> Option<Vec<(u32, u32)>> {
-        let mut ledger = Self { uses: FxHashMap::default(), rejected: false };
+        // One bit per direction used, by the packed pair of indices.
+        let mut uses = FxHashMap::<u64, u8>::default();
         let mut edges = Vec::new();
-        let key = |i: u32| [i64::from(i), 0, 0];
+        let key = |a: u32, b: u32| (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
         for &[i, j, k] in indices.as_chunks::<3>().0 {
             let a = *welded.get(i as usize)?;
             let b = *welded.get(j as usize)?;
             let c = *welded.get(k as usize)?;
             // #5314: the two directions of a collapsed sliver would mask
             // the real section edge that runs along its surviving side.
-            if a == b || b == c || c == a {
-                continue;
-            }
+            if a == b || b == c || c == a { continue; }
             for (from, to) in [(a, b), (b, c), (c, a)] {
                 if !*on_plane.get(from as usize)? || !*on_plane.get(to as usize)? {
                     continue;
                 }
-                let counts = ledger.record_edge(key(from), key(to));
-                if matches!(*counts, (1, 0) | (0, 1)) {
+                let used = uses.entry(key(from, to)).or_default();
+                if *used == 0 {
                     edges.push((from, to));
                 }
+                *used |= if from < to { 1 } else { 2 };
             }
         }
         // Only the first use of each undirected edge entered the list.
-        edges.retain(|&(a, b)| {
-            let pair = (key(a.min(b)), key(a.max(b)));
-            matches!(ledger.uses.get(&pair), Some((0, _) | (_, 0)))
-        });
+        edges.retain(|&(a, b)| uses.get(&key(a, b)) != Some(&3));
         Some(edges)
     }
 
@@ -283,12 +287,14 @@ impl EdgeLedger {
 
     /// Every edge is used as often forward as backward. Vacuously true on an
     /// empty ledger; false on a rejected one.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn directed_closed(&self) -> bool {
         !self.rejected && self.uses.values().all(|&(f, r)| f == r)
     }
 
     /// Every edge is used exactly once each way. Vacuously true on an empty
     /// ledger; false on a rejected one.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn strictly_paired(&self) -> bool {
         !self.rejected && self.uses.values().all(|&u| u == (1, 1))
     }
@@ -302,23 +308,29 @@ impl EdgeLedger {
     /// `usize::MAX` on a rejected ledger: the walk stopped early, so its
     /// counts describe a prefix of the mesh, not the mesh.
     pub fn undirected_defects(&self) -> usize {
-        if self.rejected {
-            return usize::MAX;
-        }
+        if self.rejected { return usize::MAX; }
         self.uses.values().filter(|&&(f, r)| f + r != 2).count()
     }
 
     /// The signed tally of directed edge `a -> b`: uses `a->b` minus uses
     /// `b->a`. Zero for an edge never seen.
     pub fn net(&self, a: Key3, b: Key3) -> i64 {
-        let (lo, hi, sign) = if a < b { (a, b, 1) } else { (b, a, -1) };
-        self.uses.get(&(lo, hi)).map_or(0, |&(f, r)| sign * (i64::from(f) - i64::from(r)))
+        let (f, r) = self.directed_uses(a, b); i64::from(f) - i64::from(r)
+    }
+
+    /// Total undirected uses of edge `{a, b}` (`uses a->b + uses b->a`). Zero if never seen.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn undirected_uses(&self, a: Key3, b: Key3) -> u32 {
+        let (f, r) = self.directed_uses(a, b); f + r
     }
 
     /// How often the edge is used `(a -> b, b -> a)`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn directed_uses(&self, a: Key3, b: Key3) -> (u32, u32) {
-        let (f, r) = self.uses.get(&(a.min(b), a.max(b))).copied().unwrap_or_default();
-        if a < b { (f, r) } else { (r, f) }
+        let (lo, hi, forward) = if a < b { (a, b, true) } else { (b, a, false) };
+        let (f, r) = self.uses.get(&(lo, hi)).copied().unwrap_or_default();
+        if forward { (f, r) } else { (r, f) }
     }
 
     /// Edges with a net directed tally, oriented so the tally is positive.
@@ -358,6 +370,7 @@ impl EdgeLedger {
     /// and exactly two uses running the same way. An edge used once is an open
     /// boundary, not a multiplicity defect. Both counts are `usize::MAX` on a
     /// rejected ledger, whose prefix walk proves nothing clean.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn multiplicity_defects(&self) -> EdgeMultiplicityDefects {
         if self.rejected {
             return EdgeMultiplicityDefects { over_used: usize::MAX, same_direction: usize::MAX };
@@ -375,26 +388,12 @@ impl EdgeLedger {
     }
 }
 
+#[path = "ledger_numbered.rs"]
+mod numbered;
+#[cfg(target_arch = "wasm32")] #[path = "ledger_wasm.rs"]
+mod wasm;
+pub(crate) use numbered::NumberedEdgeLedger;
+
 #[cfg(test)]
-mod tests {
-    use super::EdgeLedger;
-
-    #[test]
-    fn indexed_boundary_skips_only_collapsed_edges_13373() {
-        // The two nonzero edges of a collapsed triangle use the same edge
-        // in opposite directions. It is distinct but no longer open.
-        assert_eq!(EdgeLedger::indexed_boundary_counts([[0, 0, 1]].into_iter()), (0, 1));
-        assert_eq!(EdgeLedger::indexed_boundary_counts([[0, 0, 0]].into_iter()), (0, 0));
-    }
-
-    #[test]
-    fn indexed_boundary_counts_only_single_uses_13373() {
-        // Three faces share edge 0–1. Each contributes two more boundary
-        // edges, and the third use must leave the shared edge off the boundary.
-        let faces = [[0, 1, 2], [1, 0, 3], [0, 1, 4]];
-        for (n, expected) in [(1, (3, 3)), (2, (4, 5)), (3, (6, 7))] {
-            let counts = EdgeLedger::indexed_boundary_counts(faces[..n].iter().copied());
-            assert_eq!(counts, expected, "{n} face(s)");
-        }
-    }
-}
+#[path = "ledger_tests.rs"]
+mod tests;

@@ -21,7 +21,7 @@ import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { readEffectiveEntity } from '@/lib/effective-entity';
-import { undoPropertyEdit } from './mutation-property-undo.js';
+import { restoreHistoryOverlay, undoPropertyEdit } from './mutation-property-undo.js';
 import { deleteQuantityAgain, replayedRecord } from './mutation-quantity-alone.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
 import { moveElementMeshes } from '@/lib/model-placement/move-element';
@@ -165,7 +165,7 @@ function undoClassChoice(view: MutablePropertyView, row: Mutation): boolean {
 function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation, stash?: Map<string, NewEntity>): void {
   if (mutation.setOverlay) {
     // A whole-set edit carries its set's overlay rows from right before (#5965).
-    view.restoreSetOverlay(mutation.setOverlay.before);
+    restoreHistoryOverlay(view, mutation.setOverlay.before, mutation.propName);
   } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
     undoPropertyEdit(view, mutation);
   } else if (mutation.type === 'CREATE_QUANTITY' && !mutation.propName) {
@@ -303,7 +303,7 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
 function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
   if (mutation.setOverlay) {
     // ...and from right after, so redo lands the edit exactly again (#5965).
-    view.restoreSetOverlay(mutation.setOverlay.after);
+    restoreHistoryOverlay(view, mutation.setOverlay.after, mutation.propName);
   } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
     replayPropertyMutation(view, mutation, 'redo', true);
   } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY') {

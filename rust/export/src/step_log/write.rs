@@ -264,6 +264,7 @@ fn emit<W: Write>(
     let repeats: Vec<String> = src.duplicates.iter().filter(|&&id| !pass.is_deleted(id))
         .map(|&id| crate::step_index::RecordIndex::duplicate_warning(id)).collect();
     pass.warnings.extend(repeats);
+    pass.warnings.append(&mut pass.overlay.rename_warnings);
     let unwritable = |e: super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
     let collected = collect(&mut pass, &mut base).map_err(unwritable)?;
     if let Some(georef) = &log.georef_mutations {

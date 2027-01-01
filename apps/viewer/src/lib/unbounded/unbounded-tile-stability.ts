@@ -5,13 +5,14 @@
 /**
  * View-local residency stability for streamed tiles:
  * - Keeps LOADED_BONUS local to the view where a tile loaded so large camera jumps do not pin stale tiles over foreground ones.
- * - Tracks tiles well outside the picture so off-screen tiles do not displace wanted resident tiles.
+ * - Tracks tiles outside the picture so off-screen tiles do not displace wanted resident tiles.
  * - Serializes lower-ranked uploads while a higher-ranked tile awaits deferred GPU memory release.
  */
 
 import type { UnboundedTileMeta } from './tile-codec.js';
-import { OUTSIDE_PICTURE_WEIGHT, pictureWeight, type DemandLens } from './unbounded-demand-scheduler.js';
+import type { DemandLens } from './unbounded-demand-scheduler.js';
 import type { DemandView } from './unbounded-missing-tiles.js';
+import { pictureShare, seenFrom } from './unbounded-picture-part.js';
 
 type Point = readonly [number, number, number];
 interface StickyAnchor { readonly eye: Point; readonly forward?: Point; readonly orthoHalfHeight?: number }
@@ -40,9 +41,10 @@ export function awaitMemoryFreed(memoryFreed: () => Promise<boolean>, signal: Ab
 
 /** Beyond 30 degrees of turn from where a tile loaded, its loaded bonus no longer applies. */
 const COS_MAX_STICKY_TURN = Math.cos(Math.PI / 6);
+/** After this long without a move the camera is at rest. */
+const REST_MS = 500;
 /** Beyond half a tile's distance of eye travel from where it loaded, its loaded bonus expires. */
 const MAX_STICKY_MOVE_RATIO = 0.5;
-const OUTSIDE_EPSILON = 1e-9;
 
 function normalize(v: Point | undefined): Point | undefined {
   if (!v) return undefined;
@@ -76,6 +78,26 @@ export class TileStability {
   private readonly waitingRoom = new Set<number>();
   private readonly roomWaiters = new Set<() => void>();
   hasPicture = false;
+  private atRest = false;
+  private resting?: ReturnType<typeof setTimeout>;
+
+  /**
+   * Ranks and loads for a new view, and again once the camera is at rest if that changes the order. Loaded tiles have no
+   * bonus from then on: a still picture depends on the view alone, not on the views before it.
+   */
+  follow(current: () => readonly UnboundedTileMeta[], rank: () => readonly UnboundedTileMeta[], load: () => void): void {
+    this.atRest = false;
+    rank();
+    load();
+    clearTimeout(this.resting);
+    this.resting = setTimeout(() => {
+      const before = current();
+      this.atRest = true;
+      if (rank().some((tile, i) => tile !== before[i])) load();
+    }, REST_MS);
+  }
+
+  stop(): void { clearTimeout(this.resting); this.notifyRoomWaiters(); }
 
   onViewChange(prev: DemandView | undefined, next: DemandView, targets: readonly UnboundedTileMeta[]): void {
     if (!prev) return;
@@ -102,6 +124,7 @@ export class TileStability {
     parts: ReadonlyMap<number, readonly UnboundedTileMeta[]>,
     known: readonly UnboundedTileMeta[],
   ): (tileId: number) => boolean {
+    if (this.atRest) return () => false;
     const byId = new Map<number, UnboundedTileMeta>();
     for (const tile of known) byId.set(tile.tileId, tile);
     const isPartSticky = (part: UnboundedTileMeta): boolean => {
@@ -117,23 +140,24 @@ export class TileStability {
     };
   }
 
-  updateOutside(view: DemandView, ranked: readonly UnboundedTileMeta[], parts: ReadonlyMap<number, readonly UnboundedTileMeta[]>): void {
+  /** Tiles that the picture does not show. They only use room that is left, so that they do not take turns with each other. */
+  updateOutside(
+    view: DemandView,
+    ranked: readonly UnboundedTileMeta[],
+    parts: ReadonlyMap<number, readonly UnboundedTileMeta[]>,
+    /** The box of a part, once its mesh is there. */
+    measured: ReadonlyMap<number, UnboundedTileMeta>,
+  ): void {
     this.outside.clear();
-    const fwd = normalize(view.forward);
-    const weight = fwd ? pictureWeight(fwd, view.lens) : undefined;
-    this.hasPicture = !!weight;
-    if (!weight) return;
-    const [ex, ey, ez] = view.eye;
+    const forward = normalize(view.forward), inPicture = forward && pictureShare(forward, view.lens);
+    this.hasPicture = !!inPicture;
+    if (!inPicture) return;
     for (const tile of ranked) {
-      const cx = (tile.min[0] + tile.max[0]) * 0.5;
-      const cy = (tile.min[1] + tile.max[1]) * 0.5;
-      const cz = (tile.min[2] + tile.max[2]) * 0.5;
-      const radius = Math.max(2, Math.hypot(tile.max[0] - cx, tile.max[1] - cy, tile.max[2] - cz));
-      const dx = cx - ex, dy = cy - ey, dz = cz - ez;
-      const dist = Math.max(1, Math.hypot(dx, dy, dz));
-      if (weight(dx, dy, dz, dist, radius) <= OUTSIDE_PICTURE_WEIGHT + OUTSIDE_EPSILON) {
-        this.outside.add(tile.tileId);
-        for (const part of parts.get(tile.tileId) ?? []) this.outside.add(part.tileId);
+      const shown = (box: UnboundedTileMeta) => inPicture(seenFrom(view.eye, box)) !== undefined, root = shown(tile);
+      if (!root) this.outside.add(tile.tileId);
+      for (const part of parts.get(tile.tileId) ?? []) {
+        const box = measured.get(part.tileId);
+        if (box ? shown(box) : root) this.outside.delete(part.tileId); else this.outside.add(part.tileId);
       }
     }
   }

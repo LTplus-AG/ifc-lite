@@ -6,12 +6,28 @@ import { UNBOUNDED_INSTANCE_STRIDE, type UnboundedHlodBoxRecord, type UnboundedT
 import type { UnboundedPrototypePayload, UnboundedTileMeta, UnboundedTilePayload } from './tile-codec.js';
 import { protoHashKey } from './unbounded-mesher-pack.js';
 
+/** Synchronous layers have no GPU readiness callback. Require an indexed page or a verifiable prototype. */
+export function hasTileGeometry(payload: UnboundedTilePayload): boolean {
+  const indexed = (page: UnboundedTilePayload['opaquePages'][number]) => page.vertices.byteLength > 0 && page.indices.length >= 3;
+  return (payload.productIds.length > 0 && (payload.opaquePages.some(indexed) || payload.transparentPages.some(indexed)))
+    || payload.instancedGroups.some(({ instances, hashLo, hashHi }) => {
+      if (!instances.byteLength || instances.byteLength % UNBOUNDED_INSTANCE_STRIDE || hashLo === undefined || hashHi === undefined) return false;
+      const shape = payload.prototypes.find(p => p.hashLo === hashLo && p.hashHi === hashHi);
+      return !!shape && shape.vertices.byteLength > 0 && shape.indices.length >= 3;
+    });
+}
+
 export interface DemandLayer {
   signal: AbortSignal;
   onWarning: (error: Error) => void;
   layer: Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'>
-    & Partial<Pick<UnboundedTileLayer, 'setHlodBoxes'>>;
-  hlod?: { boxes: UnboundedTileMeta[]; origin: readonly [number, number, number]; redraw: () => void };
+    & Partial<Pick<UnboundedTileLayer, 'setHlodBoxes' | 'isTileReady'>>;
+  hlod?: {
+    boxes: UnboundedTileMeta[];
+    origin: readonly [number, number, number];
+    modelBounds?: Parameters<UnboundedTileLayer['setHlodBoxes']>[2];
+    redraw: () => void;
+  };
 }
 
 type Point = [number, number, number];
@@ -332,27 +348,35 @@ export class DemandProxies {
 
   /** After a complete idle scheduling pass a sampled tile has a known size.
    * An unattempted nonresident target was skipped by inOrder for lack of room.
-   * Attempted tiles require an explicit full-pool refusal. */
-  settle(targets: readonly UnboundedTileMeta[], attempted: ReadonlySet<number>, unread: ReadonlySet<number>, failed: ReadonlySet<number>): void {
+   * After eviction the scan can be below threshold while the measured mesh remains
+   * in view. Give current targets first use of the remaining stand-in budget. */
+  settle(
+    targets: readonly UnboundedTileMeta[], attempted: ReadonlySet<number>, unread: ReadonlySet<number>,
+    failed: ReadonlySet<number>, visibleMeshes: readonly UnboundedTileMeta[],
+  ): void {
     const { layer, hlod } = this.options;
     if (!this.samples.size && !this.changed) return;
     const before = this.extra.length;
     const addedIds: number[] = [];
-    for (const { tileId: id } of targets) {
+    const commit = ({ tileId: id }: UnboundedTileMeta) => {
       const boxes = this.samples.get(id);
-      if (!boxes || layer.hasTile(id) || unread.has(id) || failed.has(id)) continue;
-      if (attempted.has(id) && !this.refusedIds.has(id)) continue;
-      if (this.extra.length + boxes.length > MAX_EXTRA) continue;
+      if (!boxes || layer.hasTile(id) || unread.has(id) || failed.has(id)) return;
+      if (this.extra.length + boxes.length > MAX_EXTRA) return;
       this.extra.push(...boxes);
       addedIds.push(id);
       this.samples.delete(id);
+    };
+    for (const tile of targets) {
+      if (!attempted.has(tile.tileId) || this.refusedIds.has(tile.tileId)) commit(tile);
     }
+    // Measured meshes were previously uploaded or explicitly refused. A cancelled read alone never qualifies.
+    for (const tile of visibleMeshes) commit(tile);
     this.refusedIds.clear();
     if (this.extra.length === before && !this.changed) return;
     this.changed = false;
     const base = hlod?.boxes ?? this.tiles.filter(t => !t.suppressHlod);
     try {
-      layer.setHlodBoxes?.([...base.filter(box => !this.retired.has(box.tileId)), ...this.extra], hlod?.origin ?? [0, 0, 0]);
+      layer.setHlodBoxes?.([...base.filter(box => !this.retired.has(box.tileId)), ...this.extra], hlod?.origin ?? [0, 0, 0], hlod?.modelBounds);
     } catch (error) {
       // A rejected proxy list must not interrupt demand or retry on every pump.
       this.extra.length = before;

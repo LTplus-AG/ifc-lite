@@ -7,12 +7,13 @@ import { useCallback } from 'react';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { EntityRef } from '@/store/types';
+import { followSelection } from './selection-back';
 
 /**
  * Select the parent `IfcElementAssembly` from the "Part of Assembly" badge
  * (#3620).
  *
- * Not `handleSelectRelatedEntity`: that leaves `selectedEntityId` -- the
+ * Not `useSelectRelatedEntity`: that leaves `selectedEntityId` -- the
  * globalId the properties panel's own render gate requires -- at whatever
  * `setSelectedEntityIds([])` derives, which is null, so its target never
  * becomes visible in the panel. `setSelectedEntityId` is the field every
@@ -21,7 +22,7 @@ import type { EntityRef } from '@/store/types';
 export function useSelectAssembly(): (expressId: number) => void {
   return useCallback((expressId: number) => {
     const selected = useViewerStore.getState().selectedEntity;
-    if (selected) selectOnlyEntity({ modelId: selected.modelId, expressId });
+    if (selected) followSelection(() => selectOnlyEntity({ modelId: selected.modelId, expressId }));
   }, []);
 }
 

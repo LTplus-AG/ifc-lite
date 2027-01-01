@@ -13,6 +13,7 @@ const SKIN_MAX: f64 = 1.0e-3;
 
 /// Enumerate the same eight corners in X, Y, Z bit order for both boxes.
 /// Using opposite corners alone fails for axes with mixed signs.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn projected_span(
     lo: Point3<f64>,
     hi: Point3<f64>,
@@ -33,6 +34,23 @@ fn projected_span(
     (min, max)
 }
 
+/// Classify whether one end sits on a host face while the opposite end stops
+/// inside the wall, at tolerance `tol`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn flush_recess_side(
+    open_min_proj: f64,
+    open_max_proj: f64,
+    wall_min_proj: f64,
+    wall_max_proj: f64,
+    tol: f64,
+) -> (bool, bool) {
+    let min_flush =
+        (open_min_proj - wall_min_proj).abs() < tol && open_max_proj < wall_max_proj - tol;
+    let max_flush =
+        (open_max_proj - wall_max_proj).abs() < tol && open_min_proj > wall_min_proj + tol;
+    (min_flush, max_flush)
+}
+
 impl crate::program::openings::execute::Execution {
     /// Extend an opening that floats between the wall's two faces until it
     /// passes both. Any other opening keeps its authored bounds: one that runs
@@ -43,14 +61,14 @@ impl crate::program::openings::execute::Execution {
     /// a window that ends short of the wall faces is authored too short, but a
     /// solid inside a floor is a void former, and extending it would open both
     /// faces (#14976).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(in super::super) fn extend_opening_along_direction(
         &self,
-        open_min: Point3<f64>,
-        open_max: Point3<f64>,
-        wall_min: Point3<f64>,
-        wall_max: Point3<f64>,
+        (open_min, open_max): (Point3<f64>, Point3<f64>),
+        (wall_min, wall_max): (Point3<f64>, Point3<f64>),
         extrusion_direction: Vector3<f64>, // World-space, normalized
-        lies_flat: impl FnOnce() -> bool,
+        world_rounding: f64,
+        lies_flat: &dyn Fn() -> bool,
     ) -> (Point3<f64>, Point3<f64>) {
         // Use opening center as reference point for projection
         let open_center = Point3::new(
@@ -116,14 +134,46 @@ impl crate::program::openings::execute::Execution {
         // short" pattern the opening floats inside the wall (neither end on
         // a face); in a recess one end is on a face and the other is inside.
         let bounds = [wall_min, wall_max, open_min, open_max];
-        let face_align_tol = recess_face_tol(&bounds, &extrusion_direction, wall_proj_extent);
-        let near_at_min_face = (open_min_proj - wall_min_proj).abs() < face_align_tol;
-        let near_at_max_face = (open_max_proj - wall_max_proj).abs() < face_align_tol;
-        let far_inside_min = open_min_proj > wall_min_proj + face_align_tol;
-        let far_inside_max = open_max_proj < wall_max_proj - face_align_tol;
-        let is_recess =
-            (near_at_min_face && far_inside_max) || (near_at_max_face && far_inside_min);
-        if is_recess {
+        let local_tol = recess_face_tol(&bounds, &extrusion_direction, wall_proj_extent);
+        // Preserve a locally unambiguous recess before widening for world-scale
+        // f32 rounding so a large world_rounding cannot swallow a thin remaining
+        // skin on the far face into a through cut (#14570).
+        let (mut min_flush_recess, mut max_flush_recess) = flush_recess_side(
+            open_min_proj,
+            open_max_proj,
+            wall_min_proj,
+            wall_max_proj,
+            local_tol,
+        );
+        if !min_flush_recess && !max_flush_recess && world_rounding > local_tol {
+            (min_flush_recess, max_flush_recess) = flush_recess_side(
+                open_min_proj,
+                open_max_proj,
+                wall_min_proj,
+                wall_max_proj,
+                world_rounding,
+            );
+        }
+        if min_flush_recess || max_flush_recess {
+            // When world-scale f32 rounding drifted the flush end inward, bring
+            // only that flush end back to the host face so RectFast/exact do not
+            // seal the recess mouth with a thin outer skin, while leaving the
+            // non-flush inner end untouched (#14570).
+            if world_rounding > 0.0 {
+                let extend_backward =
+                    if min_flush_recess { (open_min_proj - wall_min_proj).max(0.0) } else { 0.0 };
+                let extend_forward =
+                    if max_flush_recess { (wall_max_proj - open_max_proj).max(0.0) } else { 0.0 };
+                if extend_backward > 0.0 || extend_forward > 0.0 {
+                    return extended_bounds(
+                        open_min,
+                        open_max,
+                        extrusion_direction,
+                        extend_backward,
+                        extend_forward,
+                    );
+                }
+            }
             return (open_min, open_max);
         }
 
@@ -149,6 +199,7 @@ impl crate::program::openings::execute::Execution {
 
 /// Translate both corners at both ends of the extrusion. For a mixed-sign
 /// direction the furthest X and Y can belong to opposite translations.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn extended_bounds(
     open_min: Point3<f64>,
     open_max: Point3<f64>,

@@ -24,6 +24,13 @@ const PLACING_EDGES = [
   RelationshipType.Declares,
 ] as const;
 
+/** What an object without a place belongs to: its group, the item a structural activity acts on, the building a system serves. */
+const GROUP_EDGES = [
+  [RelationshipType.AssignsToGroup, 'inverse'],
+  [RelationshipType.ConnectsStructuralActivity, 'inverse'],
+  [RelationshipType.ServicesBuildings, 'forward'],
+] as const;
+
 /** Minimal relationship-graph surface {@link resolveOwningIfcProjectId} needs. */
 export interface RelatedLookup {
   getRelated(entityId: number, relType: RelationshipType, direction: 'forward' | 'inverse'): number[];
@@ -54,7 +61,9 @@ export interface RelatedLookup {
  * are reached, the one earliest in the file owns the entity, the same answer
  * the geometry gives (#14634). Only when none is reached does a type take the
  * project of the first object it defines (`IfcRelDefinesByType`), so the cost
- * does not depend on how many objects share the type.
+ * does not depend on how many objects share the type. What still has none,
+ * such as the members of a structural analysis model, takes the project its
+ * group leads to.
  *
  * @returns The owning project's express id, or `undefined` when the file has
  *   zero or one `IFCPROJECT` (nothing to resolve) or the walk can't reach one
@@ -73,11 +82,19 @@ export function resolveOwningIfcProjectId(
   if (!relationships) return undefined;
 
   // Terminates on any input: an id joins `climbed` once, and `hop` only grows.
-  const visited = new Set([expressId]);
-  const climbed = [expressId];
+  let visited = new Set([expressId]);
+  let climbed = [expressId];
+  let grouped = false;
   let owner = -1;
   let next = 0;
   let hop = 0;
+  const climb = (parents: readonly number[]): void => {
+    for (const parent of parents) {
+      if (visited.has(parent)) continue;
+      visited.add(parent);
+      climbed.push(parent);
+    }
+  };
   for (;;) {
     for (; next < climbed.length; next++) {
       const rank = projectIds.indexOf(climbed[next]);
@@ -85,20 +102,22 @@ export function resolveOwningIfcProjectId(
         if (owner < 0 || rank < owner) owner = rank;
         continue;
       }
-      for (const edge of PLACING_EDGES) {
-        for (const parent of relationships.getRelated(climbed[next], edge, 'inverse')) {
-          if (visited.has(parent)) continue;
-          visited.add(parent);
-          climbed.push(parent);
-        }
-      }
+      for (const edge of PLACING_EDGES) climb(relationships.getRelated(climbed[next], edge, 'inverse'));
+      if (grouped) for (const [edge, direction] of GROUP_EDGES) climb(relationships.getRelated(climbed[next], edge, direction));
     }
     if (owner >= 0) return projectIds[owner];
+    if (grouped) return undefined;
     let defined: number | undefined;
     for (; hop < climbed.length && defined === undefined; hop++) {
       defined = relationships.getRelated(climbed[hop], RelationshipType.DefinesByType, 'forward')[0];
     }
-    if (defined === undefined) return undefined;
+    if (defined === undefined) {
+      grouped = true;
+      visited = new Set([expressId]);
+      climbed = [expressId];
+      next = 0;
+      continue;
+    }
     if (visited.has(defined)) continue;
     visited.add(defined);
     climbed.push(defined);

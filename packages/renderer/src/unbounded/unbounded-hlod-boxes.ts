@@ -11,9 +11,10 @@
  * cut in ONE instanced WebGPU draw call (32 B/box, <= 4.0 MiB per buffer).
  */
 
+import { unionUnboundedBounds } from './unbounded-clip.js';
 import { UnboundedHlodOctree, type HlodBoundsBox, type HlodCameraView } from './unbounded-hlod-octree.js';
 import { cloneCameraView, sameCameraView, type CachedHlodCamera } from './unbounded-hlod-projection.js';
-import type { UnboundedHlodBoxRecord } from './unbounded-tile-types.js';
+import type { UnboundedBounds, UnboundedHlodBoxRecord } from './unbounded-tile-types.js';
 
 const BOX_STRIDE_BYTES = 32; // min f32x3 (12) + max f32x3 (12) + rgba8 u32 (4) + sampleProductId u32 (4)
 const MAX_HLOD_BOXES = 131_072;
@@ -55,6 +56,7 @@ export class UnboundedHlodBoxes {
   private originYup: [number, number, number] = [0, 0, 0];
   private boxes: UnboundedHlodBoxRecord[] = [];
   private octree: UnboundedHlodOctree | null = null;
+  private modelBounds: UnboundedBounds | null = null;
   private defaultModel = 0;
   private singleModelIndex: number | null = null;
   private lastSyncedIds = new Set<number>();
@@ -81,7 +83,9 @@ export class UnboundedHlodBoxes {
     device.queue.writeBuffer(this.unitIb, 0, UNIT_BOX_INDICES);
   }
 
-  setBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number], defaultModelIndex = 0): void {
+  /** `modelBounds` is where the whole model is, also the parts that no box stands for. */
+  setBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number], defaultModelIndex = 0, modelBounds: UnboundedBounds | null = null): void {
+    this.modelBounds = modelBounds;
     // Cap admitted leaves at MAX_HLOD_BOXES so every leaf rendered via octree collapse is also guaranteed pickable.
     this.boxes = boxes.length > MAX_HLOD_BOXES ? boxes.slice(0, MAX_HLOD_BOXES) : boxes;
     this.originYup = [originYup[0], originYup[1], originYup[2]];
@@ -120,9 +124,10 @@ export class UnboundedHlodBoxes {
   get octreeLevels(): number { return this.octree && this.octree.rootIndex >= 0 ? this.octree.maxLevel + 1 : 0; }
 
   getBounds(): { min: [number, number, number]; max: [number, number, number] } | null {
-    if (!this.octree || this.octree.rootIndex < 0) return null;
-    const root = this.octree.nodes[this.octree.rootIndex]!;
-    return { min: [root.minX, root.minY, root.minZ], max: [root.maxX, root.maxY, root.maxZ] };
+    const root = this.octree?.nodes[this.octree.rootIndex];
+    return unionUnboundedBounds(this.modelBounds, root ? [{
+      boundsMin: [root.minX, root.minY, root.minZ], boundsMax: [root.maxX, root.maxY, root.maxZ],
+    }] : []);
   }
 
   getResidentGpuBytes(): number {
@@ -372,6 +377,7 @@ export class UnboundedHlodBoxes {
     this.useDedicatedPickBuf = false;
     this.boxes = [];
     this.octree = null;
+    this.modelBounds = null;
     this.lastColorCam = null;
     this.lastColorNodes = [];
     this.lastPickNodes = [];

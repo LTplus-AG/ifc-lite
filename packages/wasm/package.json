@@ -5,10 +5,10 @@
     "IFC-Lite Contributors"
   ],
   "description": "WebAssembly bindings for IFC-Lite",
-  "version": "19.1.1",
+  "version": "20.0.0",
   "scripts": {
     "build": "node ../../scripts/run-build-wasm.mjs",
-    "test": "node --experimental-strip-types --test test/*.test.mjs"
+    "test": "node ../../scripts/run-node-test.mjs node --experimental-strip-types --test test/*.test.mjs"
   },
   "license": "MPL-2.0",
   "repository": {

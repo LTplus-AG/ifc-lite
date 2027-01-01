@@ -15,7 +15,7 @@ pub struct AlignmentAxisJs {
 impl AlignmentAxisJs {
     #[wasm_bindgen(constructor)]
     pub fn new(content: &str, express_id: u32) -> std::result::Result<Self, JsValue> {
-        AlignmentAxis::from_content(content, express_id)
+        ifc_lite_processing::alignment_axis(content.as_bytes(), express_id)
             .map(|axis| Self { axis })
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }

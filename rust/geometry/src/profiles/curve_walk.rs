@@ -6,11 +6,24 @@
 //! Keep both recursive paths together so the reference walk check sees them.
 
 use super::{axis2_placement_location_and_x_axis_3d, ProfileProcessor, MAX_CURVE_DEPTH};
+use crate::extrusion_generic::MIN_SIDE_EDGE_SQ;
+use crate::placement::note_substitution;
 use crate::{math::tol, Error, Point2, Point3, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
+#[cold] #[inline(never)]
+fn depth_limit_err(depth: u32) -> Error {
+    Error::geometry(format!("Curve nesting depth {} exceeds limit {}", depth, MAX_CURVE_DEPTH))
+}
+
+#[cold] #[inline(never)]
+fn lift_2d_to_3d(pts: Vec<Point2<f64>>) -> Vec<Point3<f64>> {
+    pts.into_iter().map(|p| Point3::new(p.x, p.y, 0.0)).collect()
+}
+
 /// Both samplers read an IfcCompositeCurveSegment the same way. The spatial
 /// sampler also reaches this path for unexpected records in the segment list.
+#[inline(never)]
 fn segment_parent(
     segment: &DecodedEntity,
     decoder: &mut EntityDecoder,
@@ -28,25 +41,33 @@ fn segment_parent(
 }
 
 impl ProfileProcessor {
-    /// Process curve with depth tracking to prevent stack overflow
+    /// Process curve with depth tracking to prevent stack overflow.
+    ///
+    /// `bsplines` admits untrimmed B-spline segments (#14115). Only an area
+    /// profile's curve passes `true`: the 3D readers' 2D fallbacks would
+    /// flatten a B-spline to z = 0, and a trimmed curve's basis fallback would
+    /// read it without its trims.
     pub(super) fn process_curve_with_depth(
         &self,
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
         depth: u32,
+        bsplines: bool,
     ) -> Result<Vec<Point2<f64>>> {
         if depth > MAX_CURVE_DEPTH {
-            return Err(Error::geometry(format!(
-                "Curve nesting depth {} exceeds limit {}",
-                depth, MAX_CURVE_DEPTH
-            )));
+            return Err(depth_limit_err(depth));
         }
-        self.spend_curve_node()?;
+        self.spend_curve_nodes(1)?;
         match curve.ifc_type {
             IfcType::IfcPolyline => self.process_polyline(curve, decoder),
             IfcType::IfcIndexedPolyCurve => self.process_indexed_polycurve(curve, decoder),
+            IfcType::IfcBSplineCurveWithKnots | IfcType::IfcRationalBSplineCurveWithKnots
+                if bsplines =>
+            {
+                self.process_bspline_curve(curve, decoder)
+            }
             IfcType::IfcCompositeCurve => {
-                self.process_composite_curve_with_depth(curve, decoder, depth)
+                self.process_composite_curve_with_depth(curve, decoder, depth, bsplines)
             }
             IfcType::IfcTrimmedCurve => {
                 self.process_trimmed_curve_with_depth(curve, decoder, depth)
@@ -75,12 +96,9 @@ impl ProfileProcessor {
         depth: u32,
     ) -> Result<Vec<Point3<f64>>> {
         if depth > MAX_CURVE_DEPTH {
-            return Err(Error::geometry(format!(
-                "Curve nesting depth {} exceeds limit {}",
-                depth, MAX_CURVE_DEPTH
-            )));
+            return Err(depth_limit_err(depth));
         }
-        self.spend_curve_node()?;
+        self.spend_curve_nodes(1)?;
         match curve.ifc_type {
             IfcType::IfcPolyline => self.process_polyline_3d(curve, decoder),
             IfcType::IfcCompositeCurve => {
@@ -145,25 +163,16 @@ impl ProfileProcessor {
                         }
                     }
                 }
-                // Other basis curves (splines): get 2D points and lift to 3D.
-                let points_2d = self.process_trimmed_curve_with_depth(curve, decoder, depth)?;
-                Ok(points_2d
-                    .into_iter()
-                    .map(|p| Point3::new(p.x, p.y, 0.0))
-                    .collect())
+                // Other basis curves: get 2D points and lift to 3D. A B-spline
+                // basis is refused there rather than flattened (#14115).
+                Ok(lift_2d_to_3d(self.process_trimmed_curve_with_depth(curve, decoder, depth)?))
             }
-            _ => {
-                // Fallback: try 2D curve and convert to 3D
-                let points_2d = self.process_curve_with_depth(curve, decoder, depth)?;
-                Ok(points_2d
-                    .into_iter()
-                    .map(|p| Point3::new(p.x, p.y, 0.0))
-                    .collect())
-            }
+            _ => Ok(lift_2d_to_3d(self.process_curve_with_depth(curve, decoder, depth, false)?)),
         }
     }
 
     /// Process composite curve into 3D points
+    #[inline(never)]
     fn process_composite_curve_3d_with_depth(
         &self,
         curve: &DecodedEntity,
@@ -182,13 +191,9 @@ impl ProfileProcessor {
         let mut last_curve_segment_terminal: Option<Point3<f64>> = None;
 
         for segment in segments {
-            // IFC4x3 IfcCurveSegment (0 Transition, 1 Placement, 2 SegmentStart,
-            // 3 SegmentLength, 4 ParentCurve) differs from IFC2x3/IFC4
-            // IfcCompositeCurveSegment. Line / circle / clothoid parents are
-            // sampled densely (`curve_segment.rs`, #5327) so arcs stay arcs;
-            // other parents fall back to one point per segment (its
-            // Placement.Location), which the linear-placement sampler
-            // interpolates between (#859).
+            // IFC4x3 IfcCurveSegment differs from IfcCompositeCurveSegment:
+            // line/circle/clothoid parents sample densely (`curve_segment.rs`, #5327);
+            // others fall back to Placement.Location (#859).
             if segment.ifc_type == IfcType::IfcCurveSegment {
                 if let Some(points) =
                     crate::curve_segment::try_sample_curve_segment(&segment, decoder).transpose()?
@@ -213,31 +218,19 @@ impl ProfileProcessor {
                             }) {
                                 result.push(origin);
                             }
-                            // Stash the segment's projected terminal in
-                            // case this turns out to be the last segment.
-                            // SegmentLength may be wrapped in an
-                            // IfcLengthMeasure typed record or be a bare REAL.
                             let segment_length = segment
                                 .attr(slot::IfcCurveSegment::SEGMENT_LENGTH)
                                 .and_then(|value| value.as_float())
                                 .unwrap_or(0.0);
-                            if segment_length > tol::LENGTH_ZERO_EPS {
-                                last_curve_segment_terminal =
-                                    Some(origin + x_axis * segment_length);
-                            } else {
-                                last_curve_segment_terminal = None;
-                            }
+                            last_curve_segment_terminal = (segment_length > tol::LENGTH_ZERO_EPS)
+                                .then(|| origin + x_axis * segment_length);
                             continue;
                         }
                     }
                 }
-                // No placement resolved; present unsupported/unreadable frames error above.
                 last_curve_segment_terminal = None;
                 continue;
             }
-            // Non-IfcCurveSegment branch (IfcCompositeCurveSegment): the
-            // explicit ParentCurve samples below already give us the segment
-            // end, so clear the stashed terminal.
             last_curve_segment_terminal = None;
 
             let (parent_curve, same_sense) = segment_parent(&segment, decoder)?;
@@ -269,8 +262,8 @@ impl ProfileProcessor {
         Ok(result)
     }
 
-    /// Process trimmed curve
-    /// IfcTrimmedCurve: BasisCurve, Trim1, Trim2, SenseAgreement, MasterRepresentation
+    /// Process trimmed curve: BasisCurve, Trim1, Trim2, SenseAgreement, MasterRepresentation
+    #[inline(never)]
     fn process_trimmed_curve_with_depth(
         &self,
         curve: &DecodedEntity,
@@ -285,8 +278,8 @@ impl ProfileProcessor {
             .resolve_ref(basis_attr)?
             .ok_or_else(|| Error::geometry("Failed to resolve BasisCurve".to_string()))?;
 
-        // MasterRepresentation (attribute 4) selects which trim flavour wins when
-        // both an IfcParameterValue and an IfcCartesianPoint are supplied for the
+        // MasterRepresentation selects which trim flavour wins when both an
+        // IfcParameterValue and an IfcCartesianPoint are supplied for the
         // same Trim*. `.CARTESIAN.` means resolve the bounds from the points;
         // anything else (`.PARAMETER.`, `.UNSPECIFIED.`, or missing) keeps the
         // parameter-first behaviour. Either way `extract_trim_select` falls back
@@ -307,9 +300,11 @@ impl ProfileProcessor {
 
         let sense = curve
             .logical_at(slot::IfcTrimmedCurve::SENSE_AGREEMENT)
-            .unwrap_or(true);
+            .unwrap_or_else(|| {
+                note_substitution();
+                true
+            });
 
-        // Process basis curve based on type
         match basis_curve.ifc_type {
             IfcType::IfcCircle | IfcType::IfcEllipse => {
                 self.process_trimmed_conic(&basis_curve, trim1, trim2, sense, decoder)
@@ -324,28 +319,29 @@ impl ProfileProcessor {
                     .map(|p| Point2::new(p.x, p.y))
                     .collect())
             }
-            _ => {
-                // Fallback: try to process as a regular curve (with depth tracking)
-                self.process_curve_with_depth(&basis_curve, decoder, depth + 1)
-            }
+            // Fallback: the basis read whole, Trim1/Trim2 dropped. A B-spline
+            // anywhere in it stays refused, as before #14115, rather than
+            // drawing an untrimmed curve it could not draw before.
+            _ => self.process_curve_with_depth(&basis_curve, decoder, depth + 1, false),
         }
     }
 
     /// Process composite curve into 2D points
-    /// IfcCompositeCurve: Segments (list of IfcCompositeCurveSegment), SelfIntersect
+    #[inline(never)]
     fn process_composite_curve_with_depth(
         &self,
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
         depth: u32,
+        bsplines: bool,
     ) -> Result<Vec<Point2<f64>>> {
         let segments_attr = curve
             .attr(slot::IfcCompositeCurve::SEGMENTS)
             .ok_or_else(|| Error::geometry("CompositeCurve missing Segments".to_string()))?;
 
         let segments = decoder.resolve_ref_list(segments_attr)?;
-
-        let mut all_points = Vec::new();
+        let mut all_points: Vec<Point2<f64>> = Vec::new();
+        let mut joins = Vec::new();
 
         for segment in segments {
             if segment.ifc_type != IfcType::IfcCompositeCurveSegment {
@@ -354,13 +350,19 @@ impl ProfileProcessor {
 
             let (parent_curve, same_sense) = segment_parent(&segment, decoder)?;
             let mut segment_points =
-                self.process_curve_with_depth(&parent_curve, decoder, depth + 1)?;
+                self.process_curve_with_depth(&parent_curve, decoder, depth + 1, bsplines)?;
 
             if !same_sense {
                 segment_points.reverse();
             }
 
-            // Append to result, avoiding duplicates at connection points
+            // Record only segment joins without a side wall. Preserve the
+            // f64 samples until we know the rim actually splits in f32.
+            if let (Some(a), Some(b)) = (all_points.last(), segment_points.first()) {
+                if a != b && (a - b).norm_squared() < MIN_SIDE_EDGE_SQ {
+                    joins.push(all_points.len());
+                }
+            }
             for pt in segment_points {
                 if all_points.last() != Some(&pt) {
                     all_points.push(pt);
@@ -368,6 +370,29 @@ impl ProfileProcessor {
             }
         }
 
+        reconcile_composite_joins(&mut all_points, &joins, depth);
         Ok(all_points)
     }
+}
+
+/// Preserve f32-shared joins (#12381) unless a split needs repair (#57084).
+#[cold] #[inline(never)]
+fn reconcile_composite_joins(all_points: &mut Vec<Point2<f64>>, joins: &[usize], depth: u32) {
+    let distinct = |a: &Point2<f64>, b: &Point2<f64>| a.x as f32 != b.x as f32 || a.y as f32 != b.y as f32;
+    let mut split = joins.iter().any(|&i| distinct(&all_points[i - 1], &all_points[i]));
+    if let [first, _, .., last] = all_points.as_mut_slice() {
+        if depth == 0 && (*last - *first).norm_squared() < MIN_SIDE_EDGE_SQ && distinct(first, last) {
+            *last = *first; split = true;
+        }
+    }
+    if !split { return; }
+    let (mut next_join, mut kept) = (0usize, 1usize);
+    for i in 1..all_points.len() {
+        let is_join = next_join < joins.len() && joins[next_join] == i;
+        if is_join { next_join += 1; }
+        if is_join && (all_points[i] - all_points[kept - 1]).norm_squared() < MIN_SIDE_EDGE_SQ { continue; }
+        all_points[kept] = all_points[i];
+        kept += 1;
+    }
+    all_points.truncate(kept);
 }

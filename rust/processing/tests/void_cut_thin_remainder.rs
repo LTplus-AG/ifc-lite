@@ -228,8 +228,9 @@ fn a_thin_sheet_cut_through_keeps_its_own_triangles() {
 /// 0.8.2 cuts the wall to 45.1495 m2 of surface and 1.778319 m3. Without the
 /// fix the layer with the recess comes back 13.1168 m2: the 1 mm skin, 19.2 mm
 /// by 3.65 m, is gone with both of its faces (0.140 m2) and its 70 cm3. Each
-/// of the three rules in the module doc loses it alone. The volume bound is
-/// 30 cm3, so a skin left 2 mm thick (70 cm3 over) fails as well.
+/// of the three rules in the module doc loses it alone. The volume bounds of
+/// that layer lie closer than the 70 cm3 a lost skin or one left 2 mm thick
+/// changes it by, so both fail there as well.
 #[test]
 fn a_finish_layer_keeps_the_skin_behind_an_11_mm_recess() {
     let ifc = include_str!("fixtures/thin_skin_recess_rvt01_14638.ifc");
@@ -244,6 +245,16 @@ fn a_finish_layer_keeps_the_skin_behind_an_11_mm_recess() {
     }
     let total: f64 = areas.iter().sum();
     assert!((total - 45.1495).abs() < 0.01, "wall surface {total:.4} m2, IfcOpenShell 45.1495");
-    let volume: f64 = layers.iter().map(|mesh| signed_volume(&mesh.positions, &mesh.indices).abs()).sum();
-    assert!((volume - 1.778319).abs() < 3.0e-5, "wall volume {volume:.6} m3, IfcOpenShell 1.778319");
+    // Layer by layer: in the sum, 43 cm3 missing from one layer hid 56 cm3 too
+    // many in another (#15940). The inner layer and the core have their window
+    // already and are not cut. The faces of the outer layer, which is cut, land
+    // on the kernel's 15 um grid 8.7 um too far apart: a known limit.
+    for (what, mesh, want, below, above) in [
+        ("inner layer", layers[0], 0.077916353, 1.0e-5, 1.0e-5),
+        ("outer layer", layers[1], 0.077145377, 5.0e-6, 6.0e-5),
+        ("core", layers[2], 1.623257345, 1.0e-5, 1.0e-5),
+    ] {
+        let volume = signed_volume(&mesh.positions, &mesh.indices).abs();
+        assert!(volume > want - below && volume < want + above, "{what} {volume:.9} m3, IfcOpenShell {want}");
+    }
 }

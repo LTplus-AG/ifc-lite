@@ -10,7 +10,9 @@ mod conform;
 mod exact_boundary;
 mod plans;
 mod plan;
+mod reclose;
 mod recovery;
+mod operand_seam;
 mod outcome;
 pub(crate) use outcome::{ConsolidationBoundary, ConsolidationOutcome};
 mod plane_merge;
@@ -19,6 +21,8 @@ mod preservation;
 mod supported_cells;
 mod source_boundary;
 mod source_boundary_graph;
+pub(crate) use source_boundary_graph::rings as boundary_rings;
+mod source_corners;
 mod sub_results;
 
 use super::ClippingProcessor;
@@ -106,6 +110,7 @@ fn count_open_boundary_edges(mesh: &Mesh) -> usize {
 /// into a "badness" score so the consolidation fallback reverts to raw ONLY when raw
 /// is the cleaner mesh overall (a curved / offset-jittered host's raw is watertight
 /// AND well-formed), never when raw carries needle fans consolidation would merge.
+#[cold] #[inline(never)]
 fn count_spike_triangles(mesh: &Mesh) -> usize {
     let mut n = 0usize;
     for tri in mesh.indices.chunks_exact(3) {
@@ -167,8 +172,9 @@ impl ClippingProcessor {
     /// retain represented closed subgrid boundaries.
     pub(super) fn consolidated(&self, mesh: &Mesh, opening: bool) -> Option<Mesh> {
         let usage = if opening { ConsolidationUse::ClosedOutput } else { ConsolidationUse::BooleanOperand };
-        Self::consolidate_closing_gaps_borrowed(mesh, self.length_unit_scale, true, true,
-            usage, true, None).map(|outcome| outcome.mesh)
+        let merged = Self::consolidate_closing_gaps_borrowed(mesh, self.length_unit_scale, true, true,
+            usage, true, None)?.mesh;
+        Some(if opening { merged } else { reclose::repair_operand(mesh, merged, self.length_unit_scale) })
     }
 
     fn consolidate_coplanar_with_unit_scale(mesh: Mesh, length_unit_scale: f64) -> Mesh {
@@ -190,8 +196,7 @@ impl ClippingProcessor {
 
     #[cfg(test)]
     pub(super) fn consolidate_operand(&self, mesh: Mesh) -> Mesh {
-        Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
-            ConsolidationUse::BooleanOperand, true)
+        self.consolidated(&mesh, false).unwrap_or(mesh)
     }
 
     #[cfg(any(test, feature = "csg_manifold_gate"))]
@@ -296,23 +301,21 @@ impl ClippingProcessor {
             let exact = crate::exact_topology::strict_closed_mesh(&output);
             let certified = !supported_cells::has_uncertified_needle(&output, &supported);
             let public = preservation::public_weld_closed(&output);
-            // The retry closes by moving corners onto the seam (#14833), so it
-            // gives way to certified cells that are closed as they are.
-            if baseline_closed && !(exact && certified && public) { return Some(ConsolidationOutcome::established(baseline)); }
-            // Connected thin patches change the input to subsequent boolean
-            // cuts. A partial boundary improvement cannot certify that input
-            // (#8051): require closure before adopting a connected rescue.
+            // Connected thin patches require closure before adopting a rescue
+            // (#8051, S_Office); recover the operand seam before retry fallback.
             if supported.has_connected_patch {
-                // Boolean source hygiene runs after file-unit output is scaled
-                // to metres. A locally closed patch that this established
-                // cleanup removes is not a usable rescue (#8051, S_Office).
-                if !exact || !public { return Some(ConsolidationOutcome::established(baseline)); }
-                if matches!(usage, ConsolidationUse::BooleanOperand) {
-                    let mut physical = output.clone();
-                    crate::router::processing::scale_positions(&mut physical, length_unit_scale);
-                    if physical.needs_degenerate_cleanup() { return Some(ConsolidationOutcome::established(baseline)); }
+                let operand = usage == ConsolidationUse::BooleanOperand;
+                if !public || !exact || !certified || (operand && operand_seam::loses_face(&output, length_unit_scale)) {
+                    if operand {
+                        let source = (public && certified).then_some(&output);
+                        let closed = operand_seam::recover(mesh, source, length_unit_scale, &supported);
+                        if let Some(closed) = closed { return Some(ConsolidationOutcome::established(closed)); }
+                    }
+                    return Some(ConsolidationOutcome::established(baseline));
                 }
             }
+            // Retry moves corners onto the seam (#14833); yield to closed cells.
+            if baseline_closed && !(exact && certified && public) { return Some(ConsolidationOutcome::established(baseline)); }
             if (!certified || !exact || !public)
                 && (!certified
                     || (!public && preservation::public_weld_closed(&baseline))
@@ -355,11 +358,8 @@ impl ClippingProcessor {
 /// the side facets ending at the middle one (#8190 slab: six cap slivers, 18
 /// open edges). The candidate is then cleaned the way void output is, splitting
 /// the triangle across each dropped sliver at its apex, and judged again.
-fn complete_conformed_candidate(
-    mut candidate: Mesh,
-    complete: bool,
-    require_exact: bool,
-) -> Option<Mesh> {
+#[cold] #[inline(never)]
+fn complete_conformed_candidate(mut candidate: Mesh, complete: bool, require_exact: bool) -> Option<Mesh> {
     if !complete {
         return None;
     }
@@ -377,7 +377,7 @@ fn complete_conformed_candidate(
         return None; // nothing was dropped, so there is nothing to repair
     }
     candidate.indices = original;
-    candidate.clean_degenerate_by_splits();
+    candidate.clean_degenerate_by_splits_deep();
     closed(&candidate).then_some(candidate)
 }
 

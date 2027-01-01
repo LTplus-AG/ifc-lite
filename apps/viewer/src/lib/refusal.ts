@@ -12,6 +12,7 @@
  * that has no catalogue; its English is shown as it is.
  */
 
+import { SetRenameConflictError } from '@ifc-lite/mutations';
 import { getLocale, resolve, resolveEnglish } from '@/i18n/registry';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
@@ -44,6 +45,18 @@ export function refusal(labelKey: TranslationKey, params?: RefusalMessage['param
 /** The refusal behind a caught error: the one it was thrown with, else its own words. */
 export function refusalFrom(error: unknown): Refusal {
   if (error instanceof RefusalError) return error.refusal;
+  if (error instanceof SetRenameConflictError) {
+    const message: RefusalMessage = {
+      labelKey: 'editRefusal.setRenameConflict',
+      params: {
+        entityId: error.entityId,
+        memberName: error.memberName,
+        newName: error.newName,
+        oldName: error.oldName,
+      },
+    };
+    return { reason: error.message, message };
+  }
   return { reason: error instanceof Error ? error.message : String(error) };
 }
 

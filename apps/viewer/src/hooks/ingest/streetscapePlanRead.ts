@@ -25,7 +25,7 @@ const KINDS = {
   bag: ['building'], bgt: ['road', 'water', 'bridge', 'tree'], helsinki: ['road', 'building'],
   france: ['road', 'water', 'tree'], berlin: ['road', 'water', 'bridge', 'tree'], vienna: ['tree'],
 } as const satisfies Record<StreetscapeQuery['provider'], readonly PlanKind[]>;
-const FALLBACK_KINDS = ['road', 'water', 'bridge', 'tree', 'vegetation'] as const;
+const FALLBACK_KINDS = ['road', 'water', 'bridge', 'tree', 'vegetation', 'rail'] as const;
 
 type SourcePoint = readonly [number, number] | readonly [number, number, number];
 type SourceGeometry = { type: 'Point'; coordinates: SourcePoint }
@@ -185,7 +185,10 @@ async function withFallback(layers: StreetscapeLayer[], { bounds, limitedRadius 
       const layer = await planLayer({
         kind, status, attribution: streetscapeCredits('osm', bounds),
         // OpenStreetMap marks what is not on the ground, so an unmarked road is.
-        features: result.features.filter(feature => feature.kind === kind).map(feature => ({ ...feature, onGround: feature.grade === 'unknown' })),
+        // A tree POI with no level gives us a location only.
+        features: result.features.filter(feature => feature.kind === kind).map(feature => ({
+          ...feature, onGround: kind === 'tree' ? isGround(feature.grade, ['at-grade']) : feature.grade === 'unknown',
+        })),
         reasons: [...before?.reasons ?? [], ...result.gaps.map(gap => gap.message)],
       });
       if (kind === 'road' && lacksGround) groundRoads = layer.features.length ? withQueryLimit(layer, limitedRadius) : undefined;

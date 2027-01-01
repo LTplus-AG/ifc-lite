@@ -60,6 +60,19 @@ describe('diff --by-content: measure-property unit scale', () => {
     expect((await compare('IFCLENGTHMEASURE(2.)', '$'))?.state).toBe('unchanged');
   });
 
+  it('compares temperatures in kelvin, so 20 °C is 293.15 K and not 20 K', async () => {
+    const units = '#31= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);\n#32= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);';
+    const temperature = (value: string, projectUnit: string, ownUnit = '$') => fingerprintsOf(UNIT_SCALE_METRE_MODEL
+      .replace('#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', units)
+      .replace('IFCUNITASSIGNMENT((#31))', `IFCUNITASSIGNMENT((${projectUnit}))`)
+      .replace("'Width',$,IFCLENGTHMEASURE(2.5),$", `'Temperature',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(${value}),${ownUnit}`));
+    const celsius = await temperature('20.', '#32');
+    const state = async (head: ReturnType<typeof temperature>) => diffModels(celsius, await head, { scope: 'data' }).byKey.get(guid('WALL'))?.state;
+    expect(await state(temperature('293.15', '#31'))).toBe('unchanged');
+    expect(await state(temperature('20.', '#31'))).toBe('modified');
+    expect(await state(temperature('20.', '#31', '#32'))).toBe('unchanged');
+  });
+
   it('compares the explicit Unit even when the project assignment stays in metres', async () => {
     const explicitWidth = (value: string, unit: string) => UNIT_SCALE_METRE_MODEL
       .replace('#40=', '#32= IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#40=')

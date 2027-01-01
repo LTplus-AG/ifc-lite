@@ -2,18 +2,19 @@
 //! The cut frame of one voided host (`router::transforms::cut_frame`): chosen
 //! on the first request, given up when the host's geometry outgrows it, and
 //! undone once by placing the finished cut.
-use super::{hosts_complete, Phase, VoidControl};
+use super::{Phase, VoidControl};
 use crate::program::product::{ProductControl, ProductOutput};
 use crate::router::processing::SourceHygiene;
 use crate::{GeometryRouter, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 /// The walk of a host that has openings to cut.
-pub(super) fn host_walk(host: &DecodedEntity, styled: bool) -> ProductControl<'_> {
+pub(super) fn host_walk<'a>(host: &'a DecodedEntity, styled: bool, ids: &[u32]) -> ProductControl<'a> {
+    let hygiene = if ids.is_empty() { SourceHygiene::Watertight } else { SourceHygiene::VoidHost };
     if styled {
-        ProductControl::styled(host, false, None, SourceHygiene::BooleanOperand)
+        ProductControl::styled(host, false, None, hygiene)
     } else {
-        ProductControl::merged(host, SourceHygiene::BooleanOperand)
+        ProductControl::merged(host, hygiene)
     }
 }
 
@@ -34,9 +35,9 @@ impl<'a> VoidControl<'a> {
             _ => false,
         };
         if outgrown {
-            return Phase::Host(host_walk(self.host, self.styled), ids);
+            return Phase::Host(host_walk(self.host, self.styled, ids), ids);
         }
-        hosts_complete(self.host, ids, hosts)
+        self.hosts_complete(ids, hosts)
     }
 
     /// Place a completed cut into the caller's frame, once.
@@ -44,17 +45,110 @@ impl<'a> VoidControl<'a> {
         let Phase::Complete(Ok(output)) = &mut self.phase else {
             return;
         };
+        // Moving a cut that rejoined small parts onto a copy would re-round them.
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::mem::take(&mut self.any_rejoined) {
+            router.observe_cut_part(self.host.id, || false);
+        }
         let Some(at) = self.frame.take_placement() else {
             return;
         };
         match output {
             ProductOutput::Parts(parts) => {
-                parts.iter_mut().for_each(|part| router.place_root_frame_cut(part, &at))
+                for part in parts {
+                    router.place_root_frame_cut(part, &at);
+                    // Baking the site can round distinct skin edges into the
+                    // same grid cell after the cut-frame check (#14671).
+                    crate::csg::ClippingProcessor::separate_skin_edges(part);
+                }
             }
             ProductOutput::Styled(subs) => {
                 subs.subs_mut(0).for_each(|sub| router.place_root_frame_cut_sub(sub, &at))
             }
             ProductOutput::Retained(..) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
+    use crate::router::RouterConfig;
+    use crate::styled_parts::StyledParts;
+    use crate::world_frame_fixture::{placed_box_mesh, WorldFrameCase};
+
+    #[test]
+    fn translated_site_rechecks_only_unstyled_cut_skins_14671() {
+        let mut decoder = EntityDecoder::new(
+            "
+#1=IFCCARTESIANPOINT((0.,0.,-0.0004730224609375));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCLOCALPLACEMENT($,#2);
+#4=IFCSITE('0000000000000000000004',$,'Site',$,$,#3,$,$,.ELEMENT.,$,$,$,$,$);
+#5=IFCCARTESIANPOINT((0.,0.,0.));
+#6=IFCAXIS2PLACEMENT3D(#5,$,$);
+#7=IFCLOCALPLACEMENT(#3,#6);
+#8=IFCWALL('0000000000000000000008',$,'Wall',$,$,#7,$,$,$);
+",
+        );
+        let host = decoder.decode_by_id(8).unwrap();
+        let router = GeometryRouter::from_config(RouterConfig {
+            local_frame: Some(false),
+            ..RouterConfig::default()
+        });
+
+        // Isolate the last placement using a finished cut. The skins straddle
+        // 0.5 mm in site space. Translating by -31/65536 m puts both within
+        // 0.05 mm of zero, so their diagonals now coincide on both grids.
+        let cut = placed_box_mesh(
+            WorldFrameCase::AtOrigin,
+            [0., 0., 14. / 32768.],
+            [0.125, 0.125, 17. / 32768.],
+        );
+        let volume = signed_volume(&cut);
+        let grids = [VertexKey::GridMul(1e4), VertexKey::GridMul(1e3)];
+        for key in grids {
+            assert!(EdgeLedger::build(&cut, key, Degenerate::SkipTriangle).strictly_paired());
+        }
+        for styled in [true, false] {
+            let mut control = if styled {
+                VoidControl::styled(&host, &[9], None)
+            } else {
+                VoidControl::merged(&host, &[9])
+            };
+            control.choose_frame(&router, &mut decoder);
+            let mut mesh = cut.clone();
+            super::super::clean_cut(&mut mesh, styled);
+            let output = if styled {
+                let mut subs = StyledParts::new();
+                subs.add(10, mesh);
+                ProductOutput::Styled(subs)
+            } else {
+                ProductOutput::Parts(vec![mesh])
+            };
+            control.phase = Phase::Complete(Ok(output));
+            control.place(&router);
+            let output = control.take_result().unwrap().unwrap();
+            let placed = match &output {
+                ProductOutput::Parts(parts) => &parts[0],
+                ProductOutput::Styled(subs) => &subs.parts[0].sub.mesh,
+                ProductOutput::Retained(..) => unreachable!(),
+            };
+            assert_eq!(placed.origin, [0.; 3]);
+            assert_eq!(placed.bounds().0.z, -3. / 65536.);
+            assert!((signed_volume(placed) - volume).abs() <= volume * f64::from(f32::EPSILON));
+            assert!(EdgeLedger::build(placed, VertexKey::BitsZeroFolded, Degenerate::Reject).strictly_paired());
+            for key in grids {
+                let ledger = EdgeLedger::build(placed, key, Degenerate::SkipTriangle);
+                assert!(!ledger.is_empty());
+                if styled {
+                    assert_eq!(placed.triangle_count(), cut.triangle_count());
+                    assert!(ledger.multiplicity_defects().over_used > 0);
+                } else {
+                    assert!(ledger.strictly_paired(), "{key:?}");
+                }
+            }
         }
     }
 }

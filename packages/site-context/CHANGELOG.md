@@ -1,5 +1,40 @@
 # @ifc-lite/site-context
 
+## 0.6.0
+
+### Minor Changes
+
+- [#15757](https://github.com/LTplus-AG/ifc-lite/pull/15757) [`0e99b4a`](https://github.com/LTplus-AG/ifc-lite/commit/0e99b4a1360c9eccf7122121fbd3c2206c8186b6) Thanks [@louistrue](https://github.com/louistrue)! - Add `loadAustriaTerrain`, which reads the measured Austrian terrain model of the BEV in EPSG:3035 and EVRF2000 Austria heights (EPSG:9274). It reads byte ranges of the published files directly from the BEV, at 1 to 4 m depending on the area. With `heights` it also serves projects with Trieste heights (EPSG:5778) and, in Vienna, Wiener Null (EPSG:8881), converted with the BEV's official height grid (EPSG:9275, stated accuracy 5 cm). Land outside the model or the grid stays open and is reported. The worldwide context catalogue lists this terrain.
+
+- [#15825](https://github.com/LTplus-AG/ifc-lite/pull/15825) [`b9e90cb`](https://github.com/LTplus-AG/ifc-lite/commit/b9e90cb6c5f4e66511228925860e694b7652d123) Thanks [@louistrue](https://github.com/louistrue)! - Dense Dutch areas now load their detailed 3DBAG buildings completely more often, for example all of them within 200 m of the Dam in Amsterdam. `fetchThreeDBagArea` uses the snapshot's metadata allowance for each building instead of one fixed limit for the whole area, may take 60 seconds overall (30 seconds per request), and supports `requireAll: true` with `THREE_D_BAG_AREA_INCOMPLETE`. When 3DBAG still cannot cover a whole area, the viewer fills the area with simpler worldwide buildings using estimated heights, and buildings that stand in for any detailed source now always use estimated heights rather than a height setting chosen at another site.
+
+- [#15749](https://github.com/LTplus-AG/ifc-lite/pull/15749) [`7a29d2a`](https://github.com/LTplus-AG/ifc-lite/commit/7a29d2af5b10392aebe59f99e7ecebdf87216573) Thanks [@louistrue](https://github.com/louistrue)! - Add `loadDutchTerrain`, which reads the measured Dutch terrain model AHN4 from PDOK in RD New and NAP heights. Gaps under buildings and on water are interpolated up to 100 m and reported; wider ones stay open. The worldwide context catalogue lists this terrain.
+
+- [#15834](https://github.com/LTplus-AG/ifc-lite/pull/15834) [`9cd836a`](https://github.com/LTplus-AG/ifc-lite/commit/9cd836a552658a42b0c1b7b707d80babd1e66cc4) Thanks [@louistrue](https://github.com/louistrue)! - `loadEnglandContext` and `loadEnglandSurface` accept up to 1,120 m per side instead of 1,000 m. Terrain for an area over 1,000 m is read from the 2 m overview in the source files, and the issue `england-terrain-2m` says so. Smaller areas, and the surface model at any size, are read at 1 m as before.
+
+- [#15834](https://github.com/LTplus-AG/ifc-lite/pull/15834) [`9cd836a`](https://github.com/LTplus-AG/ifc-lite/commit/9cd836a552658a42b0c1b7b707d80babd1e66cc4) Thanks [@louistrue](https://github.com/louistrue)! - Buildings in England whose source states no height can be measured instead of estimated. `loadEnglandSurface` reads the Environment Agency's first-return surface model in byte ranges, and `contextSnapshotFromFootprintIntermediate` takes it as `surface`: the height is the median of the surface inside the outline, less the ground. Measured buildings have the `height_provenance` `measured-surface-model`; stated heights stay as they are, and outlines that cannot be measured are estimated as before and say why. The snapshot counts both and credits the survey.
+
+- [#15937](https://github.com/LTplus-AG/ifc-lite/pull/15937) [`25377ed`](https://github.com/LTplus-AG/ifc-lite/commit/25377edf50a3c0665188bfb573749759d0366f4b) Thanks [@louistrue](https://github.com/louistrue)! - Read mapped railway and urban rail lines as a separate site plan layer. Preserve bridge and tunnel grades without assigning ground heights.
+
+- [#15932](https://github.com/LTplus-AG/ifc-lite/pull/15932) [`e88a995`](https://github.com/LTplus-AG/ifc-lite/commit/e88a9958c9ccfc2f1fcd90a91ae281f2a06e70a1) Thanks [@louistrue](https://github.com/louistrue)! - Read the City of Vienna's building block model (Baukörpermodell, LoD1.4) directly from data.wien.gv.at in Wiener Null (EPSG:8881) and Trieste heights (EPSG:5778), paired with BEV Austrian terrain.
+
+### Patch Changes
+
+- [#15755](https://github.com/LTplus-AG/ifc-lite/pull/15755) [`2b83bc3`](https://github.com/LTplus-AG/ifc-lite/commit/2b83bc37633b73cd7588facf40aab8052f54c3f2) Thanks [@louistrue](https://github.com/louistrue)! - Outside Switzerland, the roads of the 2D site plan are also drawn on the loaded terrain in 3D. They follow its surface and stop where it has a gap or ends. Only the outline of the road is drawn, not the borders between neighbouring road areas: dark grey on a plain ground, light with a dark edge on aerial images, in every theme. Buildings hide the roads behind them. Bridges and tunnels stay in the plan only. Where an area holds more than can be drawn, the roads nearest to the site come first, and the Site panel states how far they reach and what was left out.
+  
+  `Renderer.setLineOverlay` has a new independent channel, `roads`, which never changes the scene bounds. It is drawn 2 CSS pixels wide and 0.01 % of its distance in front of the terrain, 6 cm at 600 m.
+  
+  `Renderer.setOverlayTheme` takes the optional `roads`: the colour of the `roads` line channel (`line`) and, if wanted, of an edge of 1 CSS pixel (`casing`). Without `roads` the channel takes the overlay line colour and has no edge. The other channels do not change.
+  
+  `readOsmStreetscape` reads OpenStreetMap's `layer` too: a road above or below another one is reported as elevated or subsurface also where no bridge or tunnel is tagged.
+
+- [#15821](https://github.com/LTplus-AG/ifc-lite/pull/15821) [`17acdf0`](https://github.com/LTplus-AG/ifc-lite/commit/17acdf0766431718ea3a2bf6011abfdd08397490) Thanks [@louistrue](https://github.com/louistrue)! - Reduce allocations during coordinate transforms and elevation sampling, and speed up terrain tile lookups and flood boundary searches.
+
+- [#15805](https://github.com/LTplus-AG/ifc-lite/pull/15805) [`af06584`](https://github.com/LTplus-AG/ifc-lite/commit/af06584b38d9e3e43cdbe63b7b66d2268d06a5b4) Thanks [@louistrue](https://github.com/louistrue)! - Reduce temporary allocations and redundant buffer copies during terrain chunk and skirt meshing, building mesh welding and orientation, and site-context GLB encoding and decoding without changing outputs.
+- Updated dependencies [[`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31), [`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`930fd3b`](https://github.com/LTplus-AG/ifc-lite/commit/930fd3b6fd94a51a0c3498942ce46c8f9ff1dd0f), [`5e64e74`](https://github.com/LTplus-AG/ifc-lite/commit/5e64e74b6d3716814addd1672d304261634d2f98), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c), [`95063e5`](https://github.com/LTplus-AG/ifc-lite/commit/95063e5c8d9102af08dfb336c84040e23c9bac93), [`aa37d52`](https://github.com/LTplus-AG/ifc-lite/commit/aa37d52970761d57e82e9b76f2c175b12c57d692), [`17acdf0`](https://github.com/LTplus-AG/ifc-lite/commit/17acdf0766431718ea3a2bf6011abfdd08397490), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/data@7.6.0
+  - @ifc-lite/geo@0.4.2
+
 ## 0.5.0
 
 ### Minor Changes

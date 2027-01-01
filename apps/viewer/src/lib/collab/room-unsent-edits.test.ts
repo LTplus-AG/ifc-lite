@@ -474,10 +474,8 @@ describe('an edit the room holds can be undone after the model was built again (
   it('is still there beneath a newer step that cannot be kept, which undo names first', async (t) => {
     const room = await join(t);
     setStatus(room, WALL, 'Mine');
-    // A relationship that puts one wall of the file under another.
-    recordModellingEdit(useViewerStore, room.modelId, (_methods, draft) => {
-      draft.addEntity('IfcRelAggregates', ['0relnew0000000000000000', null, null, null, `#${room.id(WALL)}`, [`#${room.id(OTHER)}`]]);
-    });
+    // An attribute edit recorded without its prior value has no way back after a rebuild.
+    assert.ok(state().setAttribute(room.modelId, room.id(OTHER), 'Description', 'WithoutPrior'));
     await room.rebuild();
     state().undo(room.modelId);
     assert.match(String(state().collabGeometryNotice), /can no longer be undone/);

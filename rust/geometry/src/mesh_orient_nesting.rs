@@ -35,6 +35,14 @@ const SAMPLES: usize = 8;
 /// of many nested shells costs at most this much, never `O(C^2 * T)`.
 pub(super) const NESTING_WORK_BUDGET: usize = 1 << 26;
 
+/// Preliminary limit on candidate-to-shell comparisons and host triangle
+/// visits. This omits host component pairs and other nesting work, so the
+/// caller must still verify the actual winding of the combined mesh.
+pub(crate) fn affords_cavities(count: usize, shells: usize, triangles: usize) -> bool {
+    let each = shells.saturating_add(SAMPLES.saturating_mul(triangles));
+    count.saturating_mul(each) <= NESTING_WORK_BUDGET - NESTING_WORK_BUDGET / 8
+}
+
 type Tri = [[f64; 3]; 3];
 
 /// One closed orientable component: its triangles are `tris[start..end]`,
@@ -94,6 +102,13 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
     if spans.len() < 2 || !has(1) || !has(-1) {
         return None;
     }
+    // Charge all box rows before walking any. Even an exact fit leaves no
+    // room for the winding sum needed to identify a single cavity (#14136).
+    let rows = spans.iter().filter(|s| s.authored != 0 && s.start < s.end).count();
+    let mut work = rows.saturating_mul(spans.len());
+    if work >= NESTING_WORK_BUDGET {
+        return None;
+    }
     let members = |c: &ClosedSpan| &tris[c.start..c.end];
     let boxes: Vec<([f64; 3], [f64; 3])> = spans
         .iter()
@@ -110,7 +125,6 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             (lo, hi)
         })
         .collect();
-    let mut work = 0usize;
     let mut out = vec![false; spans.len()];
     // Refilled per candidate, allocated once per mesh.
     let mut in_box: Vec<usize> = Vec::new();
@@ -128,10 +142,6 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             let (lo, hi) = boxes[o];
             (0..3).all(|k| boxes[c].0[k] >= lo[k] && boxes[c].1[k] <= hi[k])
         }));
-        work = work.saturating_add(spans.len());
-        if work > NESTING_WORK_BUDGET {
-            return None;
-        }
         if !in_box.iter().any(|&o| spans[o].authored == -span.authored) {
             continue;
         }
@@ -147,7 +157,7 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             if work > NESTING_WORK_BUDGET {
                 return None;
             }
-            if samples.iter().all(|&p| winding(theirs, tri, p).abs() > INSIDE_WINDING) {
+            if samples.iter().all(|&p| crate::mesh_check::winding(theirs, tri, p).abs() > INSIDE_WINDING) {
                 containers.push(o);
             }
         }
@@ -159,25 +169,4 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             && innermost.is_some_and(|o| spans[o].authored == -span.authored);
     }
     Some(out)
-}
-
-/// Winding number of the closed shell `tris` about `p`.
-fn winding(tris: &[usize], tri: &dyn Fn(usize) -> Tri, p: [f64; 3]) -> f64 {
-    let sub = |a: [f64; 3]| [a[0] - p[0], a[1] - p[1], a[2] - p[2]];
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let norm = |a: [f64; 3]| dot(a, a).sqrt();
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-    };
-    let total: f64 = tris
-        .iter()
-        .map(|&t| {
-            let [a, b, c] = tri(t).map(sub);
-            let (la, lb, lc) = (norm(a), norm(b), norm(c));
-            let denom = la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb;
-            // Van Oosterom-Strackee solid angle of the triangle seen from `p`.
-            2.0 * dot(a, cross(b, c)).atan2(denom)
-        })
-        .sum();
-    total / (4.0 * std::f64::consts::PI)
 }

@@ -117,7 +117,7 @@ export function* collectModifications(
   // Process mutations if we have a mutation view
   if (ctx.mutationView && applyMutations) {
     const mutationView = ctx.mutationView;
-    const mutations = mutationView.getMutations();
+    const mutations = mutationView.getMutationsForCurrentSets?.() ?? mutationView.getMutations();
 
     // Attribute values come from the *overlay*, never from the mutation
     // history. The history is append-only and undo writes its reverse edit

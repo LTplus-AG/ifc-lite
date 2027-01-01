@@ -1,5 +1,21 @@
 # @ifc-lite/validate
 
+## 0.3.0
+
+### Minor Changes
+
+- [#15664](https://github.com/LTplus-AG/ifc-lite/pull/15664) [`dd22590`](https://github.com/LTplus-AG/ifc-lite/commit/dd225903d7b94f06919df2b6540ec86e1ace9cff) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite validate --verified` checks an IFC file with the formally verified Rattle engine natively on Linux x64, or cross-platform on macOS and Windows via Docker / WSL2 (`--rattle-docker <image>` / `IFC_LITE_RATTLE_DOCKER` running `--network=none --read-only --platform=linux/amd64`). It covers attribute counts, mandatory and derived attributes, sign rules, GlobalId form, `INVERSE`, `UNIQUE`, `IfcShapeModel.WR11`, the single project rule and local placements. With the optional `ifc-where` and `ifc-type` programs it also evaluates 1,403 of 1,404 entity `WHERE` rules of IFC4 and IFC4X3 (651/652 IFC4, 752/752 IFC4X3) and checks every attribute value against its declared type. Each finding carries its byte range, and the report names the file's SHA-256, transport, programs used and the rules outside their coverage. `@ifc-lite/validate/rattle` offers the same engine to Node code alongside `installRattleBinaries`, `verifyRattleManifest`, and `compareWithJsValidator`. Pass `--rattle-verify-sums <SHA256SUMS>` to pin and verify binaries before execution, install the optional `@ifc-lite/rattle-linux-x64` package, or use `--rattle-bin` / `IFC_LITE_RATTLE_BIN` / `~/.cache/ifc-lite/rattle-bin`.
+
+### Patch Changes
+
+- [#15903](https://github.com/LTplus-AG/ifc-lite/pull/15903) [`4d8aabc`](https://github.com/LTplus-AG/ifc-lite/commit/4d8aabc8f9180eec8635a6e44b8a1e893416fd31) Thanks [@louistrue](https://github.com/louistrue)! - Update package READMEs with setup instructions, usage examples and links to the relevant guides. Package APIs and runtime behavior are unchanged.
+
+- [#15826](https://github.com/LTplus-AG/ifc-lite/pull/15826) [`79991d7`](https://github.com/LTplus-AG/ifc-lite/commit/79991d7bf2a3ed1cfbc382f3d24cca99c1911fce) Thanks [@louistrue](https://github.com/louistrue)! - When a STEP file repeats an express ID, the last record wins. Columnar parsing reports discarded records through `onDiagnostic` and `console.warn`. IDS applicability checks, SDK queries and relationship lookups, and MCP GlobalId lookups now use only the surviving records.
+  
+  STEP export skips raw source passthrough for repeated IDs, writes each ID once and warns about dropped records. EXPRESS validation checks the last record and still reports `duplicate-id`.
+- Updated dependencies [[`6f0990e`](https://github.com/LTplus-AG/ifc-lite/commit/6f0990e108c1ae7c56cba14e2cfcfb4b9cb852ce), [`4a23877`](https://github.com/LTplus-AG/ifc-lite/commit/4a23877a83db9c782ee6db6d748424b9320e837c)]:
+  - @ifc-lite/encoding@2.6.1
+
 ## 0.2.0
 
 ### Minor Changes

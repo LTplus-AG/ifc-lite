@@ -5,32 +5,23 @@
 import type { IfcxParseOptions } from '../parse-result.js';
 import { ATTR, type ComposedNode } from '../types.js';
 import type { EvaluatedScene, EvaluationFile, EvaluationResult, Evaluator } from './evaluator.js';
+import { BAKE_PROFILE, bakeDefinition, effectiveProfile as projectSelection, evaluationProfile, profileRequirements, projectProfile, type Profile } from './bake-profile.js';
 import { generatedUseMembers } from './generated-use.js';
 import { checkBakedNodes, hasBakedChildren, matchesStoredOutputs } from './baked-nodes.js';
 import { carrier, compareStamp, matchesProfile, ownKeys, type BakeProfile } from './carrier.js';
 import { CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
-import { checkDerivedRecord, checkPorts, type DerivedFault } from './derived-record.js';
+import { checkDerivedRecord, checkPorts, RECORD_LANGUAGE, type DerivedFault } from './derived-record.js';
 import { evaluationNodes } from './evaluation-nodes.js';
 import { applyEvaluatedMeshes, matchesRecordedOutputs, readEvaluationResult } from './evaluated-meshes.js';
 import { typeNodes } from './type-node.js';
-import { embeddedDefinitionReader, type EmbeddedDefinition, type EmbeddedDefinitionReader } from './embedded-definitions.js';
+import { embeddedDefinitionReader, type EmbeddedDefinitionReader } from './embedded-definitions.js';
 
-const PROFILE = 'ifcxparam::bakeProfile';
 const DEFAULT_PROFILE = ['Body'];
 const DIGEST = /^sha256-[0-9a-f]{64}$/;
-const LANGUAGE = 'ifcx-param/1.0';
 
 /** Codes of a check that could not finish, so nothing is known to be wrong. */
 const UNFINISHED = new Set(['unverified', 'limitMesh']);
-
-type Profile = 'Body' | 'Clearance' | 'invalid';
-const WITH_CLEARANCE = ['Body', 'Clearance'];
-function projectProfile(value: unknown): [Profile, string[]] {
-  const names = value === undefined ? DEFAULT_PROFILE : paramRecord(value)?.representations;
-  if (!Array.isArray(names) || !names.every(name => name === 'Body' || name === 'Clearance')) return ['invalid', []];
-  return [names.includes('Clearance') ? 'Clearance' : 'Body', names];
-}
 
 export function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
   const profiles = new Map<ComposedNode, Map<Profile, string[] | null>>();
@@ -39,7 +30,7 @@ export function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
     if (paramRecord(node.attributes.get(ATTR.CLASS))?.code !== 'IfcProject') continue;
     projects.push(node);
   }
-  // Keep the authored request for dispatch. When projects share a node,
+  // Keep the authored request to detect ambiguous placements. When projects share a node,
   // propagate at most one original and one merged request per profile kind.
   const roots = new Set(projects);
   const queue: [ComposedNode, Profile, string[] | null][] = [];
@@ -53,7 +44,7 @@ export function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
   }
   const requests = new Map<string, string[]>();
   for (const project of projects) {
-    const [kind, names] = projectProfile(project.attributes.get(PROFILE));
+    const [kind, names] = projectProfile(project.attributes.get(BAKE_PROFILE));
     const key = JSON.stringify(names);
     const request = requests.get(key) ?? names;
     requests.set(key, request);
@@ -65,21 +56,6 @@ export function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
     }
   }
   return profiles;
-}
-
-export function bakeDefinition(doc: EmbeddedDefinition) {
-  const envelopes = paramRecord(doc.interface)?.envelopes;
-  const named = paramRecord(envelopes) ?? {};
-  const volumes = Array.isArray(envelopes) ? envelopes : Object.values(named);
-  const requiredEnvelopes = Object.entries(named)
-    .filter(([, volume]) => paramRecord(volume)?.when === undefined)
-    .map(([id]) => 'Clearance.' + id);
-  const entries = Array.isArray(doc.representations)
-    ? doc.representations.filter(r => paramRecord(r)?.identifier === 'Clearance') : [];
-  const clearance = volumes.length > 0 || entries.length > 0;
-  const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
-  const ports = Object.hasOwn(paramRecord(doc.interface) ?? {}, 'ports');
-  return { clearance, requiresClearance, requiredEnvelopes, ports };
 }
 
 /** What the bake of one occurrence may and must hold, from the profiles of the projects that place it. */
@@ -96,15 +72,14 @@ export function effectiveProfile(
   const clearance = requested?.size === 1 && requested.has('Clearance');
   // A profile requests evaluation. Conditional geometry can emit no
   // records, so the stored child names need not cover every identifier.
-  const effective: BakeProfile = {
-    allowed: clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE,
-    required: clearance && definition.requiresClearance ? ['Clearance'] : [],
-    requiredEnvelopes: clearance ? definition.requiredEnvelopes : [],
-  };
   const authored = requested?.get(clearance ? 'Clearance' : 'Body');
+  const request = { representations: authored ?? DEFAULT_PROFILE };
+  const selected = projectSelection(definition.doc, request);
+  const effective = profileRequirements(definition, selected);
   return {
     effective,
-    profile: authored ?? DEFAULT_PROFILE,
+    bakeProfileDigest: effective.digest,
+    profile: evaluationProfile(definition.doc, request, selected),
     /** The projects ask for different profiles, or for the same outputs in different words. */
     ambiguous: requested !== undefined && (requested.size > 1 || authored === null),
   };
@@ -142,13 +117,14 @@ function* staleOccurrences(
     const invalid = (error: unknown) => {
       const code = error instanceof CarrierError ? error.code : undefined;
       onParamDiagnostic?.({ path, status: code && UNFINISHED.has(code) ? 'unverified' : 'invalid',
-        message: errorMessage(error), ...(code ? { code } : {}) });
+        message: errorMessage(error), ...(code ? { code } : {}),
+        ...(error instanceof CarrierError && error.edge !== undefined ? { node: error.key } : {}) });
     };
     const stamp = paramRecord(node.attributes.get(PARAM_DERIVED));
     const fault = ({ code, pointer }: DerivedFault, message: string) =>
       onParamDiagnostic?.({ path, status: 'invalid', code, pointer, message: `${message} at ${pointer}` });
     // The stored ports stand beside the stored geometry: a fault in them changes nothing about its status.
-    if (expressId !== undefined && stamp && (stamp.language === undefined || stamp.language === LANGUAGE)) {
+    if (expressId !== undefined && stamp && (stamp.language === undefined || stamp.language === RECORD_LANGUAGE)) {
       const ports = checkPorts(stamp);
       if (ports) fault(ports, 'The stored ports cannot be used: invalid derived record');
     }
@@ -178,7 +154,7 @@ function* staleOccurrences(
       continue;
     }
     // A record without a language is checked as far as this reader uses it.
-    const malformed = stamp?.language === LANGUAGE ? checkDerivedRecord(stamp) : undefined;
+    const malformed = stamp?.language === RECORD_LANGUAGE ? checkDerivedRecord(stamp) : undefined;
     if (malformed) {
       fault(malformed, 'Invalid derived record');
       continue;
@@ -281,6 +257,7 @@ async function evaluateStale(
 export function matchesEvaluationProfile(
   result: Extract<EvaluationResult, { status: 'ok' }>, effective: BakeProfile, profileChanged: boolean,
 ): boolean {
+  if (result.bakeProfileDigest !== undefined && result.bakeProfileDigest !== effective.digest) return false;
   // Older evaluators signal an empty result with meshes alone. Without representation
   // records a nonempty result must include Body, even when clearance is also requested.
   const emptyWithoutRecords = !profileChanged && result.meshes.length === 0
@@ -319,9 +296,11 @@ async function evaluateInto(
         occurrence: { expressId, node, scene: composed },
       }));
       // An explicit default can change inputsHash without changing sourceHash.
-      if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
+      if (result.status === 'ok' && result.bakeProfileDigest !== undefined && result.bakeProfileDigest !== effective.digest) {
+        result = { status: 'failed', code: 'profile', message: 'The evaluator used a different bake profile' };
+      } else if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
         if (matchesEvaluationProfile(result, effective, profileChanged)) {
-          applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);
+          applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes, result.records);
         } else {
           result = { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };
         }

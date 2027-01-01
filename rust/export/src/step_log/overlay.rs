@@ -83,12 +83,16 @@ pub(crate) struct Overlay {
     pub(crate) deleted_qset_records: DeletedSetRecords,
     /// The quantity-set records of the file deleted before the log gave them a new name.
     pub(crate) deleted_before_rename: HashSet<(u32, u32)>,
+    /// (Owner, set record) pairs whose pending quantity edits moved with a Name write (#15089).
+    pub(crate) migrated_qsets: HashSet<(u32, u32)>,
     /// Named attribute edits, per entity in insertion order (last value wins
     /// in place, as `Map.set` on an existing key does).
     pub(crate) attributes: HashMap<u32, Vec<(String, String)>>,
     /// Entities in the order their first attribute edit arrived.
     pub(crate) attribute_order: Vec<u32>,
     pub(crate) history: Vec<Touched>,
+    /// Non-refusable set renames leave conflicting edits under their old name (#15089).
+    pub(crate) rename_warnings: Vec<String>,
     /// Created entities, in `newEntities` (insertion) order.
     pub(crate) new_entities: Vec<super::wire::LogNewEntity>,
     /// Restored bodies whose creation rows have yet to take effect in replay.
@@ -108,7 +112,7 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
-    fn set_prop(&mut self, e: u32, set: &str, name: &str, m: PropMut) {
+    pub(crate) fn set_prop(&mut self, e: u32, set: &str, name: &str, m: PropMut) {
         ordered_insert(self.prop_keys.entry(e).or_default(), (set.to_string(), name.to_string()));
         self.props.insert((e, set.to_string(), name.to_string()), m);
     }
@@ -224,11 +228,11 @@ impl Overlay {
 
     /// Whether `set` is in `e`'s quantity base and not masked by a `deleteQuantitySet` (#14918, #15104).
     pub(crate) fn base_has_qset(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> bool {
-        base.qsets(e).iter().any(|q| q.name == set && !self.is_qset_deleted(e, &q.name, q.source) && base.still_has_qset(self, e, q))
+        base.replay_qsets(self, e).iter().any(|q| q.name == set && !self.is_qset_deleted(e, &q.name, q.source) && base.still_has_qset(self, e, q))
     }
 
     pub(crate) fn base_has_quantity(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> bool {
-        base.qsets(e).iter().any(|q| q.name == set && !self.is_qset_deleted(e, &q.name, q.source) && q.quantities.iter().any(|x| x.name == name))
+        base.replay_qsets(self, e).iter().any(|q| q.name == set && !self.is_qset_deleted(e, &q.name, q.source) && q.quantities.iter().any(|x| x.name == name))
     }
 
     /// `readPropertyValue(…) !== undefined`: whether the property is present

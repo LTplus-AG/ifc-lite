@@ -57,7 +57,7 @@ export { matchContextSubject } from './buildings-footprint.js';
 export { prepareBasemapContext } from './providers/basemap.js';
 export { fetchThreeDBagBuilding, THREE_D_BAG_AREA_ADAPTER_ID } from './providers/three-d-bag.js';
 export { readBgtContext } from './providers/bgt.js';
-export { readOsmStreetscape } from './providers/osm-streetscape.js';
+export { OSM_STREETSCAPE_CREDITS, readOsmStreetscape, readStreetMapTile, STREETSCAPE_ZOOM, type StreetMapShape } from './providers/osm-streetscape.js';
 export { ELEVATION_CATALOG, readElevationWindow } from './providers/elevation.js';
 export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
@@ -68,15 +68,21 @@ export type { MeasuredSurface } from './measured-heights.js';
 export { readElevationMosaic, splitDatelineBounds } from './providers/elevation-mosaic.js';
 export type { ElevationMosaicGap, ElevationMosaicResult } from './providers/elevation-mosaic.js';
 export type { ElevationCogSource, ElevationTransport, ElevationWindowGrid, ElevationWindowOptions, ElevationGapCode } from './providers/elevation-types.js';
+export { JAPAN_GSI_TERRAIN } from './providers/japan-gsi.js';
 export { createElevationGridSampler } from './providers/elevation-planetary.js';
 export {
   DEFAULT_MAPTERHORN_BUDGET,
+  MAPTERHORN_CREDIT,
   prepareTerrainTileSnapshot,
   readTerrainGround,
   readTerrainHeight,
+  readTerrainTile,
+  TERRAIN_GLOBAL_ZOOM,
+  TERRAIN_MAX_ZOOM,
   type DecodeTile,
   type MapterhornBudget,
   type TerrainHeight,
+  type TerrainTile,
   type TerrainTileOptions,
 } from './providers/mapterhorn.js';
 export {
@@ -141,6 +147,14 @@ export { fetchThreeDBagArea, THREE_D_BAG_AREA_INCOMPLETE, validateThreeDBagAreaB
 export { fetchBerlinLod2, berlinLod2Snapshot, type BerlinLod2Result } from './providers/berlin/lod2.js';
 export { fetchBerlinDgm1, type BerlinDgm1Result } from './providers/berlin/dgm.js';
 export type { BerlinAreaOptions } from './providers/berlin/request.js';
+export { fetchMontrealLod2, montrealLod2Snapshot, type MontrealLod2Result } from './providers/montreal/lod2.js';
+export { fetchMontrealMnt, type MontrealMntResult } from './providers/montreal/mnt.js';
+export { MONTREAL_LOD2_DATASET, MONTREAL_MNT_DATASET } from './providers/montreal/catalog.js';
+export type { MontrealAreaOptions } from './providers/montreal/request.js';
+export { fetchPragueLod2, pragueLod2Snapshot, type PragueLod2Result } from './providers/prague/lod2.js';
+export { fetchPragueDtm, type PragueDtmResult } from './providers/prague/dtm.js';
+export { PRAGUE_LOD2_DATASET, PRAGUE_DTM_DATASET } from './providers/prague/catalog.js';
+export type { PragueAreaOptions } from './providers/prague/request.js';
 
 export { HELSINKI_CONTEXT_CATALOG } from './providers/helsinki/catalog.js';
 export { loadHelsinkiTerrain, type HelsinkiBounds, type HelsinkiTerrainResult } from './providers/helsinki/terrain.js';
@@ -157,3 +171,6 @@ export { loadEnglandContext } from './providers/england-context.js';
 export { loadDutchTerrain } from './providers/dutch-ahn.js';
 export { loadAustriaTerrain } from './providers/austria-bev.js';
 export { ENGLAND_TERRAIN_DATASET_ID, loadEnglandSurface } from './providers/england-surface.js';
+export { fetchViennaBlocks, type ViennaBlocksOptions } from './providers/vienna/blocks.js';
+export { VIENNA_BLOCKS_DATASET } from './providers/vienna/catalog.js';
+export type { ViennaHeights } from './providers/vienna/heights.js';

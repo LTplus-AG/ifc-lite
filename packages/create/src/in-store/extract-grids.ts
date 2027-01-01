@@ -28,6 +28,7 @@
 import { AnchorEntityReader, type AnchorOverlayView } from './resolve-anchor.js';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { Vec2 } from './auto-space-detect.js';
+import { elementLengthUnitScale } from './element-length-unit.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 import { num, pointOf } from './host-geometry-frame.js';
 import {
@@ -278,9 +279,13 @@ export function extractGridAxesForStorey(
     if (record === undefined) records.set(id, record = readRecord(id));
     return record;
   };
-  const scale = store.source.byteLength > 0
+  // A model rebuilt from a shared room has no source bytes, but its records are in the unit of the shared file (#14903).
+  const fileScale = store.sharedFile ? store.lengthUnitScale ?? 1 : store.source.byteLength > 0
     ? safeLengthUnitScale(store.source, store.entityIndex, 'extractGridAxesForStorey') ?? 1
     : 1;
+  // The storey and its grids are in the unit of their own project (#14634).
+  const scale = elementLengthUnitScale(store, storeyId, fileScale);
+  if (scale === null) return out;
 
   const aggregated = buildRelatingChildrenIndex(store, extractor, lookup, 'IFCRELAGGREGATES', 4, 5);
   const contained = buildRelatingChildrenIndex(store, extractor, lookup, 'IFCRELCONTAINEDINSPATIALSTRUCTURE', 5, 4);

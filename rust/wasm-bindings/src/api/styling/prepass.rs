@@ -15,8 +15,8 @@ pub(crate) struct PrePassData {
     /// #5582 authored finish per styled representation item, from the same
     /// styled-item spans (`resolve_geometry_finishes`); feeds `styleFinishes`.
     pub geometry_finishes: rustc_hash::FxHashMap<u32, ifc_lite_processing::style::SpecularMaterial>,
-    /// IfcProject entity ID (for unit extraction)
-    pub project_id: Option<u32>,
+    /// All IfcProject entity IDs in file order, for unit extraction (#14634)
+    pub project_ids: Vec<u32>,
     /// IfcSite entity position (id, start, end) — for building rotation extraction
     pub site_position: Option<(u32, usize, usize)>,
     /// Simple geometry jobs (walls, slabs …) — processed first for fast first frame
@@ -36,7 +36,7 @@ pub(crate) struct PrePassData {
 }
 
 struct PrePassScan {
-    project_id: Option<u32>,
+    project_ids: Vec<u32>,
     site_position: Option<(u32, usize, usize)>,
     simple_jobs: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     complex_jobs: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
@@ -114,7 +114,7 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
         None
     };
     PrePassScan {
-        project_id: discovery.project_id,
+        project_ids: discovery.project_ids,
         site_position,
         simple_jobs,
         complex_jobs,
@@ -141,7 +141,7 @@ fn finish_pre_pass(scan: PrePassScan, decoder: &mut ifc_lite_core::EntityDecoder
     PrePassData {
         resolved,
         geometry_finishes,
-        project_id: scan.project_id,
+        project_ids: scan.project_ids,
         site_position: scan.site_position,
         simple_jobs: scan.simple_jobs,
         complex_jobs: scan.complex_jobs,

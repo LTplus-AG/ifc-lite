@@ -22,6 +22,7 @@ use super::lines::read_slots;
 use super::live_members::{current_line, current_name, set_member_ids};
 use super::overlay::{Op, Overlay, QuantMut};
 use super::pass::Pass;
+use super::quantity_values::{refused_quantity_edit, writable_quantity_sets};
 use super::readers::{element_quantity_name, has_empty_source_members, property_ids_in_set};
 use super::values::Unwritable;
 
@@ -192,6 +193,8 @@ fn members_of(
             .into_iter()
             .filter(|name| claimant(&pass.overlay, entity, base, sources, name, quantity).is_none_or(|id| id == source.id))
             .find_map(|name| pass.overlay.quants.get(&(entity, name.clone(), quantity.to_string())))
+            // A refused value must not replace the native record just because the edit named a unit.
+            .filter(|m| !refused_quantity_edit(m, set.quantities.iter().find(|q| q.name == quantity)))
     };
     let in_file_set = pass.src.line(source.id).map(|line| property_ids_in_set(&line)).unwrap_or_default();
     let ids = set_member_ids(pass, source.id)?;
@@ -292,9 +295,9 @@ pub(crate) fn collect_quantity_sets(
             missing.insert(set.as_str());
         }
     }
-    if !missing.is_empty() {
-        // Recover the replay rows for writes that lost their last link (#15532).
-        in_file.extend(base.qsets(entity).into_iter().filter(|s| missing.contains(s.name.as_str())));
+    if !missing.is_empty() { in_file.extend(base.qsets(entity).into_iter().filter(|s| missing.contains(s.name.as_str()))); }
+    for set in in_file.iter_mut().filter(|s| s.source.is_some_and(|id| pass.overlay.migrated_qsets.contains(&(entity, id)))) {
+        if let Some(name) = set.source.and_then(|id| current_name(pass, id, element_quantity_name)).filter(|n| !n.is_empty()) { set.name = name; }
     }
     let mut sets = qsets_for(&pass.overlay, &in_file, entity);
     let mut sources = source_sets(pass, entity, rels, &sets);
@@ -316,6 +319,9 @@ pub(crate) fn collect_quantity_sets(
         };
     }
     sets.retain(|s| names.contains(&s.name));
+    // Checked under the names the sets have now, so that each has its rows of the file (#14820).
+    let (sets, refusals) = writable_quantity_sets(pass, base, entity, &in_file, sets);
+    pass.warnings.extend(refusals);
     let pairs = pair(&sets, &sources);
 
     // A set of an element that is not written has nothing to refuse.
@@ -338,14 +344,8 @@ pub(crate) fn collect_quantity_sets(
             let text = if texts.len() == 1 { texts.remove(0) } else { None };
             replaced.extend(unpaired);
             copies.push(QuantityCopy {
-                name: set.name.clone(),
-                text,
-                members: rows_alone(set),
-                preserve_empty_source: false,
-                replaces: None,
-                source_units_set: None,
-                source_file_name: None,
-                anchor_rel: None,
+                name: set.name.clone(), text, members: rows_alone(set), preserve_empty_source: false,
+                replaces: None, source_units_set: None, source_file_name: None, anchor_rel: None,
             });
             copy_sources.push(None);
             continue;
@@ -369,14 +369,10 @@ pub(crate) fn collect_quantity_sets(
         let members = plan.map_or_else(|| rows_alone(set), |(members, _)| members);
         let text = text_of(source.id)?;
         copies.push(QuantityCopy {
-            name: set.name.clone(),
-            text,
-            members,
-            preserve_empty_source: false,
+            name: set.name.clone(), text, members, preserve_empty_source: false,
             replaces: Some((source.id, source.rels.clone())),
             source_units_set: (!source.deleted).then_some(source.id),
-            source_file_name: (!source.deleted && source.file_name != set.name)
-                .then(|| source.file_name.clone()),
+            source_file_name: (!source.deleted && source.file_name != set.name).then(|| source.file_name.clone()),
             anchor_rel: None,
         });
         copy_sources.push(Some(at));

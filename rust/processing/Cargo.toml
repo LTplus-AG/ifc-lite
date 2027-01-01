@@ -25,7 +25,7 @@ ifczip = ["dep:zip"]
 # (`result_cache`). Compiled only for non-wasm targets; the runtime mode is
 # off unless a caller builds a `ResultCache` with a read mode. The build
 # script derives the engine identity from it (see build.rs).
-native-result-cache = ["dep:libc"]
+native-result-cache = []
 # Test-only native planner observation for the cross-crate parity gate.
 parity-test-support = []
 # Off-by-default retained product controller (#7955).
@@ -80,8 +80,9 @@ nalgebra.workspace = true
 zip = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
-# O_NOFOLLOW / geteuid for the result cache's private-directory checks.
-libc = { version = "0.2", optional = true }
+# mmap for `MappedSource`; O_NOFOLLOW / geteuid for the result cache's
+# private-directory checks.
+libc = "0.2"
 
 [build-dependencies]
 sha2.workspace = true

@@ -6,6 +6,7 @@
 //! weld grid, and a closed cap moves the cut wall's section vertices onto
 //! that weld so wall and cap meet.
 
+use crate::math::round_to_i64;
 use crate::{Mesh, Point3, Vector3};
 
 /// A cut vertex is rounded once from f64 to f32. Bound that error by
@@ -18,6 +19,20 @@ fn lies_on_plane(p: Point3<f64>, plane_point: Point3<f64>, n: Vector3<f64>) -> b
 
 fn point(c: &[f32; 3]) -> Point3<f64> {
     Point3::new(c[0] as f64, c[1] as f64, c[2] as f64)
+}
+
+/// Whether any vertex can put a weld on the plane. Without one
+/// [`weld_clipped_section`] admits nothing, and there is no section.
+pub(super) fn reaches_plane(
+    mesh: &Mesh,
+    plane_point: Point3<f64>,
+    n: Vector3<f64>,
+    clip_eps: f64,
+) -> bool {
+    mesh.positions.as_chunks::<3>().0.iter().any(|c| {
+        let p = point(c);
+        (p - plane_point).dot(&n).abs() <= clip_eps || lies_on_plane(p, plane_point, n)
+    })
 }
 
 /// Weld the mesh's vertices on a grid of `weld_eps`, as (position, on the cut
@@ -44,13 +59,14 @@ pub(super) fn weld_clipped_section(
 ) -> (Vec<Point3<f64>>, Vec<bool>, Vec<u32>) {
     use rustc_hash::FxHashMap;
     let vcount = mesh.positions.len() / 3;
-    let quant = |c: f32| -> i64 { (c as f64 / weld_eps).round() as i64 };
-    let mut weld: FxHashMap<[i64; 3], u32> = FxHashMap::default();
-    let mut pos: Vec<Point3<f64>> = Vec::new();
-    let mut on_plane: Vec<bool> = Vec::new();
-    let mut exact: Vec<bool> = Vec::new();
+    let quant = |c: f32| round_to_i64(c as f64 / weld_eps);
+    let mut weld: FxHashMap<[i64; 3], u32> =
+        FxHashMap::with_capacity_and_hasher(vcount / 2, Default::default());
+    let mut pos: Vec<Point3<f64>> = Vec::with_capacity(vcount / 2);
+    let mut on_plane: Vec<bool> = Vec::with_capacity(vcount / 2);
+    let mut exact: Vec<bool> = Vec::with_capacity(vcount / 2);
     // Per weld, the lowest and the highest cell it has along each axis.
-    let mut cells: Vec<[[i64; 3]; 2]> = Vec::new();
+    let mut cells: Vec<[[i64; 3]; 2]> = Vec::with_capacity(vcount / 2);
     let mut welded: Vec<u32> = Vec::with_capacity(vcount);
     // The other side of a cell boundary that `c` is within a quarter cell of,
     // or 0. Two copies of a section vertex differ by an f32 step, and a cell

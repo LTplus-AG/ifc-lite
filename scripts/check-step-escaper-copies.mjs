@@ -30,7 +30,7 @@
  * guarantee that stays true — it exists so a new one can only enter this file
  * as a visible, reviewed exception, never as silent debt.
  *
- * Four rules make up the escaper; two files legitimately touch a SUBSET of
+ * Four rules make up the escaper; one file legitimately touches a SUBSET of
  * them without being a copy:
  *   - `packages/encoding/src/ifc-string.ts`'s `encodeIfcString` emits the same
  *     `\X2\`/`\X4\` directive shape, but for a DIFFERENT byte range (it also
@@ -38,21 +38,11 @@
  *     WITHOUT apostrophe/backslash doubling or control-character directives — a
  *     bare backslash there becomes `\X\5C`, not `\\`. It is a different,
  *     narrower escaper (#3300's own text says so), not a copy of this one.
- *   - `packages/cli/src/commands/mutate.ts`, `packages/parser/src/schedule-serializer.ts`,
- *     and `packages/create/src/ifc-creator-math.ts` each carry
- *     `.replace(/\\/g, '\\\\').replace(/'/g, "''")` — backslash and apostrophe
- *     doubling, the STEP quoting rule these three actually need for their own
- *     narrow inputs (short, caller-controlled identifiers/paths). None of the
- *     three encodes a control character or emits a `\X2\`/`\X4\`
- *     directive for non-ASCII text, so none of them implements the FULL
- *     four-rule escaper this gate exists to keep singular. They are two-ninths
- *     of the shape, not the shape, and PATTERNS is deliberately built to need
- *     all three signals below so it does not flag them.
  *
  * Three signals, ALL required in the SAME file, distinguish a full copy of
  * this escaper from the many STEP directive DECODERS/PARSERS in this repo
  * (which read `\X2\`/`\X4\` but never emit apostrophe+backslash doubling in
- * the same function) and from the two narrower escapers above:
+ * the same function) and from the narrower escaper above:
  *
  *   1. backslash-doubling (TS `replace(/\\/g, ...)` / Rust `'\\' => ... "\\\\"`)
  *   2. apostrophe-doubling (TS `replace(/'/g, "''")` / Rust `'\'' => ... "''"`)
@@ -111,8 +101,7 @@ export const NON_IMPLEMENTATION = [
  * rather than lingering as dead config.
  *
  * Starts empty: the grep this gate's header describes found no OTHER file
- * implementing all four of the escaper's rules together (see the three
- * two-of-four files discussed above, which PATTERNS is built not to flag).
+ * implementing all four of the escaper's rules together.
  */
 export const KNOWN_REMAINING = [];
 

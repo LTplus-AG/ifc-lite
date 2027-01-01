@@ -6,6 +6,7 @@ import type { DerivedEntities, StringTable, SpatialHierarchy, EntityTable, Prope
 import type { MeshData } from './geometry-extractor.js';
 import type { PointCloudExtraction } from './pointcloud-extractor.js';
 import type { IfcxGeoreference } from './georeference.js';
+import type { MissingMaterial } from './param/missing-materials.js';
 import type { EvaluationFile, Evaluator, ParamDiagnostic } from './param/evaluator.js';
 import type { IfcxFile } from './types.js';
 import type { ParametricScene } from './param/parametric-scene.js';
@@ -31,6 +32,8 @@ export interface IfcxParseResult {
   strings: StringTable;
   /** Parametric bake diagnostics for this composed scene, also delivered to the optional callback. */
   paramDiagnostics?: ParamDiagnostic[];
+  /** A stored material reference has no node. This warning leaves values and geometry intact. */
+  missingMaterials?: MissingMaterial[];
   /** With `retainParametric`, for a file with parametric occurrences: what it takes to evaluate one with other values. */
   parametric?: ParametricScene;
   /** Original opinions of a single parametric file, only when requested for draft editing. */

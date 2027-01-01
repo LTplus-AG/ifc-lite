@@ -5,7 +5,7 @@
 //! Recover cap boundaries lost with unrepresentable faces (#7631,
 //! the source-cap defect isolated from #6940's opening-weld defect).
 //!
-//! This is a narrow retry for an earcut TRIANGLE DEFICIT on a profile with
+//! The multi-ring path retries an earcut TRIANGLE DEFICIT on a profile with
 //! holes and an exact-positive f64 face that collapses or reverses in local
 //! f32. Representable caps retain established triangulation and hygiene,
 //! including geometrically valid collinear subdivisions. A complete cap
@@ -18,7 +18,6 @@
 
 use crate::math::geom2d::{on_segment, orientation, segments_intersect};
 use nalgebra::Point2;
-use rustc_hash::{FxHashMap, FxHashSet};
 
 type Edge = (usize, usize);
 
@@ -37,6 +36,7 @@ fn edge(a: usize, b: usize) -> Edge {
 /// Normalise only consecutive and closing coordinate duplicates, exactly as
 /// safe_earcut does. Retain collinear corners and distinct nearly equal points.
 /// `original` supplies an index remap, never a floating-point coordinate lookup.
+#[cold] #[inline(never)]
 fn normalized_ring(data: &[f64], start: usize, end: usize) -> Vec<usize> {
     let mut original = Vec::with_capacity((end - start).min(MAX_RECOVERY_VERTICES));
     for i in start..end {
@@ -47,7 +47,7 @@ fn normalized_ring(data: &[f64], start: usize, end: usize) -> Vec<usize> {
             original.push(i);
         }
     }
-    if original.len() > 1 && point(data, original[0]) == point(data, *original.last().unwrap()) {
+    if matches!(original.as_slice(), [first, .., last] if point(data, *first) == point(data, *last)) {
         original.pop();
     }
     original
@@ -66,6 +66,7 @@ fn ring_len(data: &[f64], start: usize, end: usize) -> usize {
     count - usize::from(count > 1 && point(data, start) == point(data, end - 1))
 }
 
+#[cold] #[inline(never)]
 fn contains(p: [f64; 2], ring: &[usize], data: &[f64]) -> bool {
     let mut inside = false;
     for i in 0..ring.len() {
@@ -82,11 +83,14 @@ fn contains(p: [f64; 2], ring: &[usize], data: &[f64]) -> bool {
 
 /// Decline malformed profiles rather than reinterpret safe_earcut's outside
 /// rings (separate polygons), straddlers, touching rings or nested holes.
+#[cold] #[inline(never)]
 fn simple_domain(rings: &[Vec<usize>], data: &[f64]) -> bool {
-    let edges: Vec<Edge> = rings
-        .iter()
-        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
-        .collect();
+    let mut edges = Vec::new();
+    for r in rings {
+        for i in 0..r.len() {
+            edges.push((r[i], r[(i + 1) % r.len()]));
+        }
+    }
     for (i, &(a, b)) in edges.iter().enumerate() {
         for &(c, d) in &edges[i + 1..] {
             let (pa, pb, pc, pd) = (
@@ -127,40 +131,36 @@ fn simple_domain(rings: &[Vec<usize>], data: &[f64]) -> bool {
 /// A CCW planar cap has every boundary edge once and every other edge once
 /// each way. Requiring the COMPLETE edge set also rejects extra boundaries,
 /// duplicate faces, zero-area triangles and a missing disconnected region.
+#[cold] #[inline(never)]
 fn complete_cap(indices: &[usize], rings: &[Vec<usize>], data: &[f64]) -> bool {
     if !indices.len().is_multiple_of(3) {
         return false;
     }
-    let boundary: FxHashSet<Edge> = rings
-        .iter()
-        .flat_map(|r| (0..r.len()).map(move |i| edge(r[i], r[(i + 1) % r.len()])))
-        .collect();
-    let mut uses: FxHashMap<Edge, (usize, usize)> = FxHashMap::default();
-    for t in indices.chunks_exact(3) {
-        if t.iter().any(|&i| i >= data.len() / 2)
-            || orientation(point(data, t[0]), point(data, t[1]), point(data, t[2])) <= 0
-        {
-            return false;
-        }
-        for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            let counts = uses.entry(edge(a, b)).or_default();
-            if a < b {
-                counts.0 += 1;
-            } else {
-                counts.1 += 1;
-            }
+    let n_pts = data.len() / 2;
+    let mut boundary = Vec::new();
+    for r in rings {
+        for i in 0..r.len() {
+            boundary.push(edge(r[i], r[(i + 1) % r.len()]));
         }
     }
-    boundary
-        .iter()
-        .all(|e| uses.get(e).is_some_and(|&(f, r)| f + r == 1))
-        && uses.iter().all(|(e, &(f, r))| {
-            if boundary.contains(e) {
-                f + r == 1
-            } else {
-                f == 1 && r == 1
-            }
+    boundary.sort_unstable();
+    boundary.dedup();
+    let mut dir = Vec::with_capacity(indices.len());
+    for t in indices.chunks_exact(3) {
+        if t[0] >= n_pts || t[1] >= n_pts || t[2] >= n_pts
+            || orientation(point(data, t[0]), point(data, t[1]), point(data, t[2])) <= 0
+        { return false; }
+        dir.push((t[0], t[1]));
+        dir.push((t[1], t[2]));
+        dir.push((t[2], t[0]));
+    }
+    dir.sort_unstable();
+    if dir.windows(2).any(|w| w[0] == w[1]) { return false; }
+    boundary.iter().all(|&(a, b)| dir.binary_search(&(a, b)).is_ok() ^ dir.binary_search(&(b, a)).is_ok())
+        && dir.iter().all(|&(a, b)| {
+            let on_boundary = boundary.binary_search(&edge(a, b)).is_ok();
+            let has_twin = dir.binary_search(&(b, a)).is_ok();
+            if on_boundary { !has_twin } else { has_twin }
         })
 }
 
@@ -168,6 +168,7 @@ fn complete_cap(indices: &[usize], rings: &[Vec<usize>], data: &[f64]) -> bool {
 /// is finite and positive in f64, but at least one is zero/reversed after the
 /// mesh's local f32 cast. Nonfinite casts are unsupported, not a repair trigger.
 /// This selects a bounded retry; it does not certify later placement or RTC.
+#[cold] #[inline(never)]
 fn unrepresentable_face(data: &[f64], indices: &[usize]) -> Option<bool> {
     if !indices.len().is_multiple_of(3) {
         return None;
@@ -192,14 +193,83 @@ fn unrepresentable_face(data: &[f64], indices: &[usize]) -> Option<bool> {
     Some(found)
 }
 
-pub(super) fn recover_missing_boundaries(
-    data: &[f64],
-    holes: &[usize],
-    earcut: &[usize],
-) -> Option<Vec<usize>> {
-    if holes.is_empty() {
+fn stored_point(data: &[f64], i: usize) -> [f64; 2] { [f64::from(data[2 * i] as f32), f64::from(data[2 * i + 1] as f32)] }
+
+#[inline(never)]
+fn tri_height_sq(data: &[f64], [a, b, c]: [usize; 3]) -> (f64, f64) {
+    let (a, b, c) = (stored_point(data, a), stored_point(data, b), stored_point(data, c));
+    let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let edge = |p: [f64; 2], q: [f64; 2]| { let (dx, dy) = (p[0] - q[0], p[1] - q[1]); dx * dx + dy * dy };
+    let span = edge(a, b).max(edge(b, c)).max(edge(c, a));
+    (area * area / span, span)
+}
+
+/// Try a fan from an existing corner on a straight single rim (#14671).
+#[inline(never)]
+fn recover_straight_rim(data: &[f64], indices: &[usize]) -> Option<Vec<usize>> {
+    let n = data.len() / 2;
+    if !(4..=33).contains(&n) || indices.is_empty() { return None; }
+    let count = ring_len(data, 0, n);
+    if !(4..=32).contains(&count) || indices.len() > 3 * (count - 2)
+        || !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i >= n)
+    { return None; }
+    const ASPECT: f64 = 65536.0;
+    let mut height_sq = 0.0;
+    if indices.len() == 3 * (count - 2) {
+        let mut thin = false;
+        height_sq = f64::INFINITY;
+        for &tri in indices.as_chunks::<3>().0 {
+            let (h, span) = tri_height_sq(data, tri);
+            thin |= h * ASPECT * ASPECT < span;
+            height_sq = height_sq.min(h);
+        }
+        if !thin { return None; }
+    }
+    search_straight_rim(data, n, count, height_sq)
+}
+
+#[cold] #[inline(never)]
+fn search_straight_rim(data: &[f64], n: usize, count: usize, mut height_sq: f64) -> Option<Vec<usize>> {
+    let ring = normalized_ring(data, 0, n);
+    let mut rounded = Vec::with_capacity(2 * n);
+    for i in 0..n {
+        let p = stored_point(data, i);
+        if !p[0].is_finite() || !p[1].is_finite() { return None; }
+        rounded.push(p[0]);
+        rounded.push(p[1]);
+    }
+    if !simple_domain(std::slice::from_ref(&ring), data) || !simple_domain(std::slice::from_ref(&ring), &rounded) {
         return None;
     }
+    let at = |i: usize| ring[i % count];
+    let turn = |i: usize| orientation(point(&rounded, at(i)), point(&rounded, at(i + 1)), point(&rounded, at(i + 2)));
+    if !(0..count).any(|i| turn(i) == 0) { return None; }
+    let mut best = None;
+    for root in 0..count {
+        let mut fan = Vec::with_capacity(3 * (count - 2));
+        let mut minimum = f64::INFINITY;
+        let clockwise = turn(root) < 0;
+        for k in 1..count - 1 {
+            let mut tri = [at(root), at(root + k), at(root + k + 1)];
+            if clockwise { tri.swap(1, 2); }
+            minimum = minimum.min(tri_height_sq(data, tri).0);
+            fan.extend_from_slice(&tri);
+        }
+        if minimum > height_sq && complete_cap(&fan, std::slice::from_ref(&ring), data)
+            && unrepresentable_face(data, &fan) == Some(false)
+        { height_sq = minimum; best = Some(fan); }
+    }
+    best
+}
+
+#[inline(never)]
+pub(super) fn recover_missing_boundaries(data: &[f64], holes: &[usize], earcut: &[usize]) -> Option<Vec<usize>> {
+    if holes.is_empty() { return recover_straight_rim(data, earcut); }
+    recover_holed_boundaries(data, holes, earcut)
+}
+
+#[cold] #[inline(never)]
+fn recover_holed_boundaries(data: &[f64], holes: &[usize], earcut: &[usize]) -> Option<Vec<usize>> {
     let mut count = 0usize;
     let mut start = 0;
     for end in holes.iter().copied().chain(std::iter::once(data.len() / 2)) {
@@ -230,58 +300,71 @@ pub(super) fn recover_missing_boundaries(
         return None;
     }
 
-    let normalized: Vec<Vec<Point2<f64>>> = rings
-        .iter()
-        .map(|r| {
-            r.iter()
-                .map(|&i| {
-                    let p = point(data, i);
-                    Point2::new(p[0], p[1])
-                })
-                .collect()
-        })
-        .collect();
-    let original: Vec<usize> = rings.iter().flatten().copied().collect();
+    let n_pts = data.len() / 2;
+    let mut original = Vec::with_capacity(count);
+    let mut points = Vec::with_capacity(count);
+    let mut remap = vec![0usize; n_pts];
+    for r in &rings {
+        for &i in r {
+            remap[i] = original.len();
+            original.push(i);
+            let p = point(data, i);
+            points.push(Point2::new(p[0], p[1]));
+        }
+    }
     // Preserve earcut faces outside the affected vertex stars: changing unrelated diagonals
     // changes the exact-kernel opening arrangement (#7631, Revit 13797).
     // Only the affected vertex stars may be retriangulated.
-    let points: Vec<Point2<f64>> = normalized.into_iter().flatten().collect();
-    let remap: FxHashMap<usize, usize> = original
-        .iter().enumerate().map(|(i, &source)| (source, i)).collect();
-    let mut constraints: Vec<Edge> = rings.iter().flat_map(|r| {
-        (0..r.len()).map(|i| edge(remap[&r[i]], remap[&r[(i + 1) % r.len()]]))
-    }).collect();
-    let existing_edges: FxHashSet<Edge> = earcut.chunks_exact(3)
-        .flat_map(|t| (0..3).map(move |i| edge(t[i], t[(i + 1) % 3])))
-        .collect();
-    let mut repair_vertices: FxHashSet<usize> = earcut.chunks_exact(3)
-        .filter(|t| unrepresentable_face(data, t) == Some(true))
-        .flatten().copied().collect();
+    let mut constraints = Vec::with_capacity(count + earcut.len());
+    for r in &rings {
+        for i in 0..r.len() {
+            constraints.push(edge(remap[r[i]], remap[r[(i + 1) % r.len()]]));
+        }
+    }
+    let mut existing = Vec::with_capacity(earcut.len());
+    let mut repair = vec![false; n_pts];
+    for t in earcut.chunks_exact(3) {
+        existing.push(edge(t[0], t[1]));
+        existing.push(edge(t[1], t[2]));
+        existing.push(edge(t[2], t[0]));
+        if unrepresentable_face(data, t) == Some(true) {
+            repair[t[0]] = true;
+            repair[t[1]] = true;
+            repair[t[2]] = true;
+        }
+    }
+    existing.sort_unstable();
     for ring in &rings {
         for i in 0..ring.len() {
             let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-            if !existing_edges.contains(&edge(a, b)) {
-                repair_vertices.extend([a, b]);
+            if existing.binary_search(&edge(a, b)).is_err() {
+                repair[a] = true;
+                repair[b] = true;
             }
         }
     }
     for triangle in earcut.chunks_exact(3) {
         // A collapsed face needs its incident vertex star to change diagonals;
         // locking its neighbouring faces would lock the collapsed face too.
-        if !triangle.iter().any(|i| repair_vertices.contains(i)) {
-            for i in 0..3 {
-                constraints.push(edge(remap[&triangle[i]], remap[&triangle[(i + 1) % 3]]));
-            }
+        if !repair[triangle[0]] && !repair[triangle[1]] && !repair[triangle[2]] {
+            constraints.push(edge(remap[triangle[0]], remap[triangle[1]]));
+            constraints.push(edge(remap[triangle[1]], remap[triangle[2]]));
+            constraints.push(edge(remap[triangle[2]], remap[triangle[0]]));
         }
     }
     constraints.sort_unstable();
     constraints.dedup();
     let (points, all_indices) = crate::cdt::triangulate_pslg(&points, &constraints)?;
-    let indices: Vec<usize> = all_indices.chunks_exact(3).filter(|t| {
-        let p = [(points[t[0]].x + points[t[1]].x + points[t[2]].x) / 3.0,
-                 (points[t[0]].y + points[t[1]].y + points[t[2]].y) / 3.0];
-        contains(p, &rings[0], data) && !rings[1..].iter().any(|r| contains(p, r, data))
-    }).flatten().copied().collect();
+    let mut indices = Vec::with_capacity(all_indices.len());
+    for t in all_indices.chunks_exact(3) {
+        let p = [
+            (points[t[0]].x + points[t[1]].x + points[t[2]].x) / 3.0,
+            (points[t[0]].y + points[t[1]].y + points[t[2]].y) / 3.0,
+        ];
+        if contains(p, &rings[0], data) && !rings[1..].iter().any(|r| contains(p, r, data)) {
+            indices.extend_from_slice(t);
+        }
+    }
     // No Steiner vertices and no reordered/replaced inputs: keep the generic
     // scalar coordinates, not f64 values reconstructed from a coordinate map.
     if points.len() != original.len()

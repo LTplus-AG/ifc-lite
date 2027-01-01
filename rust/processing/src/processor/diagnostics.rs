@@ -223,16 +223,13 @@ impl DiagnosticCollectors {
     }
 }
 
-/// A refused length unit (#7678, `UnitScales::length_unit_refused`): no
-/// element may be meshed against it, so every geometry job is refused and
-/// counted, never meshed at an invented metre scale. Returns how many.
-pub(super) fn refuse_jobs_for_unit(units: &crate::prepass::UnitScales, jobs: &mut Vec<super::EntityJob>) -> u64 {
-    if units.length_unit_refused.is_none() {
-        return 0;
-    }
-    let refused = jobs.len() as u64;
-    jobs.clear();
-    refused
+/// Drop jobs whose owning project has a refused length unit (#7678, #14634).
+pub(super) fn refuse_jobs_for_unit(units: &crate::project_units::ProjectUnitPlan, jobs: &mut Vec<super::EntityJob>) -> u64 {
+    if units.all_refused() { let n = jobs.len() as u64; jobs.clear(); return n; }
+    if units.is_uniform() { return 0; }
+    let before = jobs.len();
+    jobs.retain(|j| units.scales_for(j.id).length_unit_refused.is_none());
+    (before - jobs.len()) as u64
 }
 
 /// The unit fields of `ModelMetadata` (#7678): a refused length unit reports
@@ -244,20 +241,6 @@ pub(super) fn unit_metadata(units: &crate::prepass::UnitScales, unit_scale: f64)
         length_unit_refused: units.length_unit_refused,
         ..Default::default()
     }
-}
-
-/// The pass router at the geometry scale, refused with the length unit, so no
-/// site or building placement it resolves reads file units as metres (#7678).
-pub(super) fn unit_router(units: &crate::prepass::UnitScales) -> ifc_lite_geometry::GeometryRouter {
-    let mut router =
-        ifc_lite_geometry::GeometryRouter::from_config(ifc_lite_geometry::RouterConfig {
-            unit_scale: units.geometry_length_scale(),
-            ..Default::default()
-        });
-    if units.length_unit_refused.is_some() {
-        router.refuse_length_unit();
-    }
-    router
 }
 
 /// `refused_prepass_records`: the distinct records the pre-pass refused

@@ -184,6 +184,9 @@ docker run -p 3001:8080 \
   ghcr.io/ltplus-ag/ifc-lite-server
 ```
 
+Without a tag, Docker runs `latest`, the newest release. The other tags are
+listed under [Image tags](server.md#image-tags).
+
 ### Option 2: Native Binary
 
 ```bash

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::Value;
 
 use super::attrs::{attr_index, has, mask_column, named_attribute, row, schema_names};
-use super::counts::WriteAs;
+use super::counts::{negative_named_slot, negative_positional_slot, WriteAs};
 use super::values::{positional_override, Unwritable};
 use super::retype::leave_slot;
 use super::ref_lists::{list_value, named_list};
@@ -172,9 +172,8 @@ fn prepare_overlay(log: &MutationLog) -> Result<(Overlay, HashSet<u32>), Unsuppo
 
 type MovedValues = BTreeMap<(u32, String), (usize, Value)>;
 
-// The writer has one entry per spelling. Keep the last writable value
-// under the newest refusal, even when both writes used the same spelling.
-// Only Ok(None) is a refusal. Err must still reach the final writer.
+// Recover the last writable edit on Ok(None), except for negative quantities:
+// the TS overlay drops the prior scalar, leaving the source or creation value (#14820).
 struct Slot<'a> {
     class: &'a str,
     index: usize,
@@ -218,12 +217,13 @@ impl Slot<'_> {
 }
 
 fn apply_named_attribute(
-    o: &mut Overlay, base: &BaseSets<'_, '_>, m: &LogMutation,
+    o: &mut Overlay, base: &mut BaseSets<'_, '_>, m: &LogMutation,
     final_types: &HashMap<u32, String>, earlier: &mut MovedValues,
 ) {
     let e = m.entity_id;
     let Some(attr) = m.attribute_name.as_deref().filter(|a| !a.is_empty()) else { return };
     let Some(value) = m.new_value.as_ref() else { return };
+    let rename = (attr == "Name").then(|| super::set_rename::capture_before_name_write(o, base, e)).flatten();
     let text = json_to_js_string(value);
     let previous = o.attributes.get(&e).and_then(|entries| entries.iter().find(|(name, _)| name == attr)).map(|(_, text)| text.clone());
     let class = (o.positional.contains_key(&e) || previous.is_some()).then(|| base.attribute_class(o, e)).flatten();
@@ -233,6 +233,7 @@ fn apply_named_attribute(
         let target = final_types.get(&e).unwrap_or(&kind);
         let key = (e, attr.to_owned());
         let refused = attr_index(target, attr, schema)
+            .filter(|&index| negative_named_slot(target, index, &text).is_none())
             .map(|index| Slot { class: target, index, to: WriteAs::own(schema) })
             .filter(|slot| matches!(slot.named(attr, &text), Ok(None)));
         if let Some(slot) = refused {
@@ -251,19 +252,22 @@ fn apply_named_attribute(
     }
     o.set_attribute(e, attr, text);
     o.note_attachment_write(base, m);
+    if let Some(cap) = rename { super::set_rename::migrate_after_name_write(o, base, cap); }
 }
 
 fn apply_positional_attribute(
-    o: &mut Overlay, base: &BaseSets<'_, '_>, e: u32, index: usize, value: &Value,
+    o: &mut Overlay, base: &mut BaseSets<'_, '_>, e: u32, index: usize, value: &Value,
     final_types: &HashMap<u32, String>, earlier: &mut MovedValues,
 ) {
+    let rename = (index == 2).then(|| super::set_rename::capture_before_name_write(o, base, e)).flatten();
     let prior = o.positionals(e).iter().find(|(i, _)| *i == index);
     let mut kept = None;
     let class = (prior.is_some() || o.attributes.contains_key(&e) || o.retypes.get(&e).is_some_and(|(_, p)| p.is_some())).then(|| base.attribute_class(o, e)).flatten();
     if let Some((kind, schema)) = class {
         let target = final_types.get(&e).unwrap_or(&kind);
         let slot = Slot { class: target, index, to: WriteAs::own(schema) };
-        let fallback = prior.and_then(|(_, old)| {
+        let recover = negative_positional_slot(target, index, value).is_none();
+        let fallback = prior.filter(|_| recover).and_then(|(_, old)| {
             let name = *schema_names(&kind, schema).get(index)?;
             if attr_index(target, name, schema) != Some(index) || !matches!(slot.positional(value, "$"), Ok(None)) {
                 return None;
@@ -276,7 +280,7 @@ fn apply_positional_attribute(
             names.retain(|(name, text)| {
                 if attr_index(&kind, name, schema) != Some(index) { return true; }
                 earlier.remove(&(e, name.clone()));
-                attr_index(target, name, schema) == Some(index)
+                recover && attr_index(target, name, schema) == Some(index)
                     && matches!(slot.named(name, text), Ok(Some(token)) if matches!(slot.positional(value, &token), Ok(None)))
             });
             if names.is_empty() { o.attributes.remove(&e); }
@@ -285,6 +289,7 @@ fn apply_positional_attribute(
         if let Some((name, text)) = fallback { o.set_attribute(e, name, text); }
     }
     o.set_positional_after(e, index, kept, value.clone());
+    if let Some(cap) = rename { super::set_rename::migrate_after_name_write(o, base, cap); }
 }
 
 /// `applyMutationsBatch`.

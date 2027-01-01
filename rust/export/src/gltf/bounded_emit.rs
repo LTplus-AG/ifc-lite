@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Simulation pass, accessor/node construction, and document assembly for bounded single-GLB export.
 
+use std::sync::Arc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::material_key::MaterialKey;
@@ -10,10 +12,11 @@ use super::bounded_write::{BoundedGlbPlan, StreamedMeshMeta, StreamedWrite};
 use super::chunker::indices_fit_u16;
 use super::element_nodes::SceneNodes;
 use super::material::{make_material, node_extras, push_occurrence_node, Dequant, FlatKey};
-use super::matrix::occurrence_node_matrix_composed;
+use super::matrix::OccurrenceMatrixBasis;
 use super::nodes::scene_root;
 use super::options::{GltfOptions, GltfStats};
-use super::schema::{assemble_gltf_document, non_finite_part, Accessor, Attributes, Buffer, BufferView, Material, Mesh, Node, Primitive};
+use super::retention::ShapeArena;
+use super::schema::{assemble_gltf_document, gltf_json_capacity, non_finite_part, Accessor, Attributes, Buffer, BufferView, Material, Mesh, Node, Primitive};
 use super::streaming::glb_container_size;
 use super::texture::GltfTextures;
 
@@ -77,7 +80,7 @@ pub(super) fn assemble_bounded_plan(
     // Emission order = stream order, geometry emitted on a shared key's FIRST
     // occurrence only — identical to the in-memory flat pass.
     let per_meta = plan_mesh_writes(&mut pass1, &grouping, opts, &mut tables);
-    let (nodes, scene_nodes) = emit_scene_nodes(&pass1, &per_meta, opts);
+    let (nodes, scene_nodes) = emit_scene_nodes(&mut pass1, &per_meta, opts);
     tables.stats.materials = tables.materials.len();
 
     let bin_total = tables.pos_len + tables.norm_len + tables.idx_len;
@@ -93,17 +96,23 @@ pub(super) fn assemble_bounded_plan(
     // A singleton baked past the f32 range, or an occurrence matrix that
     // overflows it, would serialize as `null`; the caller refuses it.
     let non_finite = non_finite_part(&gltf);
-    let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
+    let mut json = Vec::with_capacity(gltf_json_capacity(&gltf));
+    let Ok(()) = serde_json::to_writer(&mut json, &gltf) else {
+        unreachable!("glTF JSON serializes")
+    };
 
     // Projected container size in u64 (see `glb_container_size`): this crate also
     // compiles to wasm32 (32-bit `usize`), so an oversize model must NOT truncate
     // here — the size has to stay a reliable > 4 GiB fail-fast signal.
     let total = glb_container_size(json.len() as u64, bin_total);
 
-    let retained = pass1.retention.finish(&pass1.metas);
+    let (retained, arena) = match pass1.retention.finish(&pass1.metas) {
+        Some((shapes, arena)) => (Some(shapes), arena),
+        None => (None, ShapeArena::default()),
+    };
     BoundedGlbPlan {
         metas: pass1.metas, json, pos_len: tables.pos_len, norm_len: tables.norm_len,
-        bin_total, total, stats: tables.stats, non_finite, retained,
+        bin_total, total, stats: tables.stats, non_finite, retained, arena,
     }
 }
 
@@ -192,13 +201,15 @@ fn plan_mesh_writes(
 ) -> Vec<Emitted> {
     let Pass1Data { metas, material_finishes, reps, rep_of, scene_center, space, rtc_zup, site_zup, .. } = pass1;
     let quantize = opts.quantize;
+    let basis = OccurrenceMatrixBasis::new(*space, *rtc_zup, site_zup.as_deref(), *scene_center);
     let mut per_meta: Vec<Emitted> = Vec::with_capacity(metas.len());
     for (mi, meta) in metas.iter_mut().enumerate() {
         // The bucket is the shape's identity, and it is also what the mesh
-        // cache is keyed on, so carry both rather than looking it up twice.
+        // cache is keyed on, so carry both (plus the rep slot) rather than
+        // looking `rep_of` up twice.
         let rep = grouping
             .bucket_of(mi, meta, reps, rep_of, material_finishes)
-            .and_then(|b| grouping.rep_groups.get(&b).map(|g| (b, g)));
+            .and_then(|(b, slot)| grouping.rep_groups.get(&b).map(|g| (b, g, slot)));
         let placement = [
             meta.origin[0] - scene_center[0],
             meta.origin[1] - scene_center[1],
@@ -212,7 +223,7 @@ fn plan_mesh_writes(
         // A shape's geometry goes out once, on its bucket's template. Every
         // other occurrence of it emits a node and no bytes.
         let emit = match rep {
-            Some((_, group)) => mi == group.first,
+            Some((_, group, _)) => mi == group.first,
             None => !(shared && tables.shared_cache.contains_key(&flat_key)),
         };
         // f32 path only: singletons bake world-minus-centre into the vertices.
@@ -256,34 +267,23 @@ fn plan_mesh_writes(
                 tables.norm_len += meta.nverts as u64 * 12;
                 tables.idx_len += meta.nidx as u64 * 4;
             }
-            if let Some((bucket, _)) = rep {
+            if let Some((bucket, _, _)) = rep {
                 tables.rep_cache.insert(bucket, (mesh_idx, q_center, q_half));
             } else if shared {
                 tables.shared_cache.insert(flat_key, (mesh_idx, q_center, q_half));
             }
             (mesh_idx, q_center, q_half)
-        } else if let Some((bucket, _)) = rep {
+        } else if let Some((bucket, _, _)) = rep {
             tables.rep_cache[&bucket]
         } else {
             tables.shared_cache[&flat_key]
         };
         // An occurrence differs from its template by a rotation as often as by
         // a translation, so it needs the whole placement and not an offset.
-        // `rep` is `Some` only where `bucket_of` was, which is only where
-        // `collect_pass1` recorded `pass1.rep_of[mi]`, so the placement is there
-        // by construction.
-        let matrix = rep.map(|(_, group)| {
-            // Indexed, not `?`. `emit` and `vertex_offset` above have already
-            // committed to this mesh being in a group; falling back to `None`
-            // here would place the template's geometry at this occurrence's
-            // origin with no rotation, which is silent corruption. A miss is a
-            // broken invariant and should say so.
-            let slot = rep_of[&(mi as u32)] as usize;
+        // `rep` carries the validated `slot` returned by `bucket_of`.
+        let matrix = rep.map(|(_, group, slot)| {
             let (_, m_k) = reps[slot];
-            occurrence_node_matrix_composed(
-                m_k, &group.m_ref_inv, *space, *rtc_zup,
-                site_zup.as_deref(), group.template_origin, *scene_center,
-            )
+            basis.matrix_composed(m_k, &group.m_ref_inv, group.template_origin)
         });
         let occurrence = matrix.map(|m| (m, quantize.then_some((center, half))));
         let (translation, scale) = node_placement(
@@ -295,16 +295,26 @@ fn plan_mesh_writes(
 }
 
 fn emit_scene_nodes(
-    pass1: &Pass1Data,
+    pass1: &mut Pass1Data,
     per_meta: &[Emitted],
     opts: &GltfOptions,
 ) -> (Vec<Node>, Vec<u32>) {
-    let mut nodes: Vec<Node> = Vec::new();
-    let mut scene_parts = SceneNodes::new(opts.name_by_global_id);
-    for (meta, emitted) in pass1.metas.iter().zip(per_meta) {
+    let mut nodes: Vec<Node> = Vec::with_capacity(pass1.metas.len() + 1);
+    let mut scene_parts = SceneNodes::with_capacity(opts.name_by_global_id, pass1.metas.len());
+    let model_id: Option<Arc<str>> = opts.model_id.as_deref().map(Arc::from);
+    for (meta, emitted) in pass1.metas.iter_mut().zip(per_meta) {
+        let (extras_gid, scene_gid) = match (opts.include_metadata, opts.name_by_global_id) {
+            (true, true) => {
+                let gid = meta.global_id.take();
+                (gid.clone(), gid)
+            }
+            (true, false) => (meta.global_id.take(), None),
+            (false, true) => (None, meta.global_id.take()),
+            (false, false) => (None, None),
+        };
         let extras = node_extras(
-            opts.include_metadata, meta.express_id, meta.ifc_type.as_ref(),
-            meta.global_id.as_deref(), opts.model_id.as_deref(),
+            opts.include_metadata, meta.express_id, &meta.ifc_type,
+            extras_gid, model_id.as_ref(),
         );
         let node_idx = if let Some((matrix, dequant)) = emitted.occurrence {
             push_occurrence_node(&mut nodes, emitted.mesh_idx, matrix, dequant, extras)
@@ -315,7 +325,7 @@ fn emit_scene_nodes(
             });
             nodes.len() as u32 - 1
         };
-        scene_parts.push(node_idx, meta.express_id, meta.global_id.as_deref());
+        scene_parts.push(node_idx, meta.express_id, scene_gid.as_deref());
     }
     let (root_translation, site_rotation) = scene_root(
         pass1.scene_center, pass1.space, pass1.rtc_zup, pass1.site_zup.as_deref(),

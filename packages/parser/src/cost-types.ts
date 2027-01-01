@@ -262,6 +262,18 @@ export interface CostExtraction {
   Currency?: string;
 }
 
+/** Cost items and values of a project after the first one in the file, with the units and currency they are in. */
+export interface CostLaterProject {
+  /** Express ID of the `IfcProject`. */
+  expressId: number;
+  ProjectUnits: Partial<Record<CostQuantityDimension, number>>;
+  Currency?: string;
+  /** Its unit assignment names several currencies. */
+  MixedCurrency?: boolean;
+  CostItems: number[];
+  CostValues: number[];
+}
+
 /** Complete schema-aware graph returned by {@link extractCostOnDemand}. */
 export interface CostGraphExtraction extends CostExtraction {
   SchemaVersion: CostSchemaVersion;
@@ -277,6 +289,8 @@ export interface CostGraphExtraction extends CostExtraction {
   HasCostData: boolean;
   /** Project currency, when supplied by IfcUnitAssignment. */
   Currency?: string;
+  /** Projects whose cost is not in `ProjectUnits` and `Currency`, which are those of the first one (#14634). */
+  LaterProjects?: CostLaterProject[];
 }
 
 export interface CostEvaluationResult {

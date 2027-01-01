@@ -12,15 +12,19 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { ComplexPropertyBudget, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
 import { collectDetachedSets, retainDetachedReferences } from './step-detached-sets.js';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
-import type { PropertySet, QuantitySet } from '@ifc-lite/data';
+import { writableQuantitySets } from './quantity-values.js';
+import { warnAboutRecords } from './record-warnings.js';
+import type { PropertySet, Quantity, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
 import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, remainsEmptySourcePropertySet } from './step-property-set-readers.js';
 import { SharedSetDetachments, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { overlayPropertyBase, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import { collectElementQuantitySets, retainQuantityMembers } from './step-quantity-set-sources.js'; import type { DefinedRelation } from './step-relation-splits.js';
+import { overlayPropertyBase, refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import { collectElementQuantitySets, linkStepQuantityMemberIds, retainQuantityMembers } from './step-quantity-set-sources.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { detachedRenameSources } from './step-detached-rename-sources.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
+import { attributeEdit } from './step-native-set-record.js';
+import { hasLivePropertyEditForSet, renamedPropertySourceNames } from './step-renamed-set-carry.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { separateSameNameSets } from './step-same-name-sets.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits, retainTypeQuantityMembers } from './step-type-owned-quantities.js';
@@ -40,18 +44,10 @@ export interface PropertyMutationGroups {
 }
 
 /**
- * The store the extractor THIS class installed on a view currently reads
- * (#2487). The extractor is installed once per view and closes over this box
- * rather than over a store directly, so a later export of the same view against
- * a different store re-points it instead of answering from the first file.
- *
- * A box, and not a `WeakSet` of views, because ownership has to reflect the
- * CURRENT state and not the historical fact that an export once installed
- * something. `setQuantityExtractor` is public: a caller may install its own
- * afterwards, and a marker saying "the exporter owns this view" would then keep
- * overwriting a caller-supplied base forever. With a box, the second export
- * writes to a box nothing reads any more and never calls the setter again, so
- * the caller's extractor stands. Weak, so it never keeps a session alive.
+ * The exporter installs its quantity extractor once per view (#2487). It reads
+ * this box so later exports can switch stores without calling setQuantityExtractor
+ * again. A caller's replacement extractor ignores the box and stays installed.
+ * Weak keys let the session be collected.
  */
 export const exporterQuantityBase = new WeakMap<MutablePropertyView, { store: IfcDataStore }>();
 
@@ -126,6 +122,7 @@ export function* collectPropertyAndQuantitySetMutations(
     const isType = isTypeClass(pass.effective.typeOf(entityId));
     const typeIds = isType ? pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective) : [];
     const sourceSetOffers: SetOffer[] = [];
+    const keptNamesakes = new Set<string>();
     const emptyOffers: SetOffer[] = [];
     const reattachedOffers: SetOffer[] = [];
     const keptEmptyTypeIds = new Set<number>();
@@ -142,16 +139,24 @@ export function* collectPropertyAndQuantitySetMutations(
     const reattached = groups.emptyDeletions.reattached.get(entityId);
     const entityRels = relDefinesByEntity.get(entityId) ?? [];
     const liveNamedPsets = liveNamedPropertySets(ctx, mutationView, entityId, entityRels, typeIds, reattached, groups.renamedOwners.has(entityId));
+    const renameSources = groups.renamedOwners.has(entityId) ? renamedPropertySourceNames(mutationView, entityId) : undefined;
     const collect = (setId: number, relId?: number) => {
       const name = getPropertySetName(ctx, setId);
       const reattachedSet = reattached?.get(relId)?.has(setId);
-      if (deletedAttachments?.get(relId)?.has(setId) || (!reattachedSet && mutationView.isPropertySetDeleted?.(entityId, name ?? '', setId) === true
+      const recordDeleted = !reattachedSet && mutationView.isPropertySetDeleted?.(entityId, name ?? '', setId) === true;
+      if (deletedAttachments?.get(relId)?.has(setId) || (recordDeleted
         && (!name || !mutationView.isPropertySetDeleted(entityId, name) || liveNamedPsets.has(name)))) {
         detach(setId, relId);
         if (relId === undefined) removedEmptyTypeIds.add(setId);
         return;
       }
       if (!name) return;
+      // A sibling renamed into a vacated name keeps its own record (#15089).
+      if (!reattachedSet && !recordDeleted && renameSources?.has(name) && attributeEdit(mutationView, setId, 2, 'Name') !== undefined
+        && !hasLivePropertyEditForSet(mutationView, entityId, name)) {
+        keptNamesakes.add(name);
+        return;
+      }
       if (relId !== undefined) relDefinedPsetNames.add(name);
       if (!psetNames.has(name)) return;
       if (remainsEmptySourcePropertySet(ctx, setId)) {
@@ -172,7 +177,8 @@ export function* collectPropertyAndQuantitySetMutations(
     const storeBase = storePropertyBase(ctx.dataStore, mutationView, entityId);
     if (pass.willBeEmitted(entityId)) refuseBlindSetEdits(ctx.dataStore, mutationView, entityId, storeBase);
     const sourceBase = overlayBase?.properties.length ? overlayBase.properties : storeBase;
-    const { base, live, unwritable, conflictLive } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase, complexBudget, groups.renamedOwners.has(entityId));
+    const { base, live, unwritable, conflictLive } = liveSetMembers(ctx, mutationView, entityId,
+      sourceSetOffers, sourceBase, complexBudget, groups.renamedOwners.has(entityId), keptNamesakes);
     const effectiveBase = baseWithoutKeptReattached(mutationView, entityId, base, reattachedOffers, sourceSetOffers);
     const allPsets = mutationView.getForEntity(entityId, effectiveBase ? () => effectiveBase : undefined);
     // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.
@@ -294,34 +300,11 @@ export function* collectPropertyAndQuantitySetMutations(
 
   // Collect modified quantity sets (only if quantities are included)
   if (options.includeQuantities === false) entityQuantMutations.clear();
-  // A quantity overlay with nothing under it regenerates a source quantity
-  // set from the edited quantity ALONE, and the skip loop below then
-  // withholds the source lines that held its siblings (#2487). The default
-  // really is an empty base: `setQuantityExtractor` is opt-in. The property
-  // twin is `storePropertyBase`, passed per read instead of installed.
-  //
-  // The exporter is the one place that always holds the missing half: it
-  // was handed the very store the view is an overlay ON. Supplying it here
-  // makes the loss impossible for every caller rather than for the callers
-  // we happened to find, and a view that resolves its own quantities (the
-  // viewer, MCP, the CLI headless backend) is never overwritten.
-  //
-  // The extractor closes over ONE store, and the view outlives this export.
-  // So it closes over a BOX this class owns instead: a second export of the
-  // same view against a DIFFERENT store re-points that box rather than
-  // reading the first store's quantities, which is the one way "install only
-  // when absent" could have answered from the wrong file. The setter is
-  // called at most once per view, so a caller that installs its own
-  // extractor at any point — before the first export or after it — keeps it.
-  //
-  // `hasQuantityBase` and `setQuantityExtractor` are probed, like every other
-  // optional view capability this class reaches for (`peekNextExpressId`,
-  // `getNewEntities`, `getEntityTypeMutation`): `MutablePropertyView` is
-  // published API arriving from a separately versioned package, and callers
-  // pass partial and duck-typed views. `hasQuantityBase` is newer than
-  // `setQuantityExtractor`, and without it there is no way to tell an empty
-  // base from a caller-supplied one — so an older view falls back to the
-  // pre-#2487 behaviour (no base supplied) rather than risk overwriting one.
+  // Install a boxed store-backed quantity extractor once when absent (#2487)
+  // so overlays without a base do not drop untouched sibling quantities.
+  // Re-pointing the box handles a reused view on a new store without
+  // overwriting a caller-installed extractor. Probe `hasQuantityBase` and
+  // `setQuantityExtractor` for duck-typed/older views.
   const quantityView = mutationView;
   if (
     entityQuantMutations.size > 0 &&
@@ -377,9 +360,17 @@ export function* collectPropertyAndQuantitySetMutations(
     const allQsets = typeProjection?.qsets ?? withCurrentSetNames(ctx, entityId, relDefinesByEntity.get(entityId), qsetNames,
       mutationView.getQuantitiesForEntity(entityId, overlayBase?.quantities.length ? () => overlayBase.quantities : undefined, true));
     let relevantQsets = allQsets.filter((qset: QuantitySet) => qsetNames.has(qset.name));
+    let stepMembers: Map<Quantity, number> | undefined;
+    relevantQsets = writableQuantitySets(mutationView, entityId, relevantQsets,
+      () => {
+        const source = typeProjection?.base ?? overlayBase?.quantities ?? extractQuantitiesOnDemand(ctx.dataStore, entityId);
+        stepMembers = linkStepQuantityMemberIds(pass, ctx, relevantQsets, source);
+        return source;
+      },
+      (id, _set, _name, warning) => warnAboutRecords(pass, [id], warning), 'STEP', q => stepMembers?.get(q), typeProjection?.carried);
 
     const typeCopy = typeOwned
-      ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments) : undefined;
+      ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments, typeProjection?.carried) : undefined;
     if (typeCopy) relevantQsets = typeCopy.qsets;
     if (!typeOwned) collectElementQuantitySets(pass, ctx, entityId, relevantQsets, allQsets, relDefinesByEntity.get(entityId) ?? [], detachments);
     else if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces: new Map() });

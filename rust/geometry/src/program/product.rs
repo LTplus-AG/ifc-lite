@@ -24,6 +24,7 @@ use rustc_hash::FxHashMap;
 
 mod accept;
 mod admission;
+mod precise;
 mod retained;
 mod retained_structure;
 use super::item::{ItemControl, ItemStep};
@@ -102,7 +103,7 @@ enum Action {
     /// One item through the mapping controller (the walk's `Child::Mapping`).
     Mapping { role: Role },
     /// Merge an item's meshes into the accumulators, in item order.
-    Merge(Vec<Mesh>),
+    Merge { parts: Vec<Mesh>, boolean: bool },
     /// Close the accumulators under the requested hygiene.
     Finish,
     /// Resolve the product's placement.
@@ -176,6 +177,7 @@ pub(super) struct ProductControl<'a> {
     /// `None` for the merged walk.
     styled: Option<Styled<'a>>,
     plan: Option<AdmittedProduct>,
+    direct_coordinates: Option<u32>,
     allowance: u32,
     fallback: Option<Box<crate::representation::ProductFallback>>,
     /// The next representation index the cursor examines.
@@ -208,6 +210,7 @@ impl<'a> ProductControl<'a> {
             hygiene,
             styled,
             plan: None,
+            direct_coordinates: None,
             allowance: crate::representation::MAX_WALK_LEVELS,
             fallback: None,
             next_rep: 0,
@@ -244,7 +247,7 @@ impl<'a> ProductControl<'a> {
                     Child::None => Err(ProgramError::Outstanding),
                 }
             }
-            Action::AnnotationMesh(..) | Action::Merge(_) | Action::Finish | Action::Place(_) => {
+            Action::AnnotationMesh(..) | Action::Merge { .. } | Action::Finish | Action::Place(_) => {
                 Some(ProgramStage::Numerical)
             }
             Action::Complete(_) => None,
@@ -295,14 +298,14 @@ impl<'a> ProductControl<'a> {
                 };
             }
             Action::Placement => {
-                return Ok(ProductReply::Placement(router.resolve_object_placement(element, decoder)));
+                return Ok(ProductReply::Placement(self.product_placement(router, decoder)));
             }
             _ => {}
         }
         Ok(match std::mem::replace(&mut self.action, Action::Taken) {
             Action::AnnotationMesh(id, rings) => ProductReply::AnnotationMesh(id, rings.evaluate(router.unit_scale())),
-            Action::Merge(parts) => match &mut self.body {
-                Body::Sink(Sink::Merged(merged)) => ProductReply::Merged(merged.merge(parts)),
+            Action::Merge { parts, boolean } => match &mut self.body {
+                Body::Sink(Sink::Merged(merged)) => ProductReply::Merged(merged.merge(parts, boolean)),
                 _ => return Err(ProgramError::StaleRequest),
             },
             Action::Finish if self.retained.is_some() => ProductReply::Finished(Ok(())),

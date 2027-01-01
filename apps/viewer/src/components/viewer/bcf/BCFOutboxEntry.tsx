@@ -16,6 +16,7 @@ import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { checkEntry, rejectCandidates, requeueAfterCheck, resolveWithCandidate, settleRemoteConflict } from '@/lib/bcf-publication/outbox-check';
+import { bcfTopicNumber } from '@/lib/bcf-topic-number';
 import { failureRefusal, noteRefusal } from '@/lib/bcf-publication/outbox-text';
 import { refusal, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 import { startupRefusal } from '@/lib/startup-refusals';
@@ -88,10 +89,11 @@ export function BCFOutboxEntry({ record, entry, label, connection, allowOverwrit
   const canRuleOut = checkable && record.origin === 'panel' && check?.result === 'ambiguous';
   const note = check && noteRefusal(check);
   const serverHost = serverHostOf(record.target.serverUrl);
+  const name = [(entry.receipt && bcfTopicNumber(entry.receipt)) ?? bcfTopicNumber(entry), label].filter(Boolean).join(' ');
   return (
     <li className="flex flex-col gap-0.5 border-b border-border/50 py-1 last:border-0">
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate" title={label}>{t(OPERATION_KEYS[entry.operation])} · {label}</span>
+        <span className="min-w-0 flex-1 truncate" title={name}>{t(OPERATION_KEYS[entry.operation])} · {name}</span>
         <span className={STATE_TONE[entry.state]}>{t(STATE_KEYS[entry.state])}</span>
       </div>
       {entry.receipt && <span className="text-2xs text-muted-foreground">{t(`bcfDrafts.receipt.${entry.receipt.evidence}`, { guid: entry.receipt.remoteGuid })}</span>}
@@ -142,7 +144,7 @@ export function BCFOutboxEntry({ record, entry, label, connection, allowOverwrit
             <ul className="mt-0.5 flex flex-col gap-0.5">
               {check.candidates.map(candidate => (
                 <li key={candidate.guid} className="flex items-center gap-1">
-                  <span className="min-w-0 flex-1 truncate">{[candidate.title, candidate.author, candidate.date, candidate.guid].filter(Boolean).join(' · ')}</span>
+                  <span className="min-w-0 flex-1 truncate">{[bcfTopicNumber(candidate), candidate.title, candidate.author, candidate.date, candidate.guid].filter(Boolean).join(' · ')}</span>
                   <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
                     onClick={() => void run(async () => {
                       const settled = await resolveWithCandidate(record.id, entry.id, candidate.guid);

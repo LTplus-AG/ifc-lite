@@ -241,3 +241,55 @@ fn issue_7887_later_shape_error_keeps_partial_profiles_but_fails_public_meshes()
         "shape errors propagate, not count-and-continue"
     );
 }
+
+/// #16102: a refusal belongs to the product that spent its allowance.
+/// A later product can still use exactly the same representation.
+#[test]
+fn issue_16102_only_the_first_copy_runs_out_of_work() {
+    let content = model::chain(2).replace(
+        "ENDSEC;\nEND-ISO",
+        "#101=IFCWALL('0000000000000000000101',$,'Copy',$,$,#110,#151,$,$);\nENDSEC;\nEND-ISO",
+    );
+    let mut decoder = EntityDecoder::new(&content);
+    let router = GeometryRouter::with_units(&content, &mut decoder);
+    for (id, allowance, expected) in [(100, 1, 0), (101, 2, 12)] {
+        let wall = decoder.decode_by_id(id).unwrap();
+        let parts = router
+            .process_element_parts_with_budget(&wall, &mut decoder, SourceHygiene::Watertight, allowance)
+            .unwrap();
+        assert_eq!(parts.iter().map(Mesh::triangle_count).sum::<usize>(), expected, "#{id}");
+    }
+    let (total, reports) = router.take_budget_refusal_report();
+    assert_eq!(total, 1);
+    assert_eq!(reports.iter().map(|r| r.product_id).collect::<Vec<_>>(), [Some(100)]);
+}
+
+/// #16102: unlike an empty cutter, an empty final intersection has no
+/// parent operation to report a lost operand. Use the same cache twice.
+#[test]
+fn issue_16102_final_intersection_lost_at_the_limit() {
+    use crate::kernel::budget;
+    let content = model::wall(
+        "#160",
+        "#160=IFCSHAPEREPRESENTATION(#13,'Body','CSG',(#161));\n\
+         #161=IFCBOOLEANRESULT(.INTERSECTION.,#240,#240);\n\
+         #101=IFCWALL('0000000000000000000101',$,'Copy',$,$,#110,#151,$,$);",
+    );
+    let mut decoder = EntityDecoder::new(&content);
+    let router = GeometryRouter::with_units(&content, &mut decoder);
+    let profile = budget::TestProfile::new();
+    for (id, cap) in [(100, Some(1)), (101, None)] {
+        profile.set_cap(cap);
+        budget::begin_element();
+        let wall = decoder.decode_by_id(id).unwrap();
+        let mesh = router.process_element(&wall, &mut decoder).unwrap();
+        assert_eq!(budget::tripped(), cap.is_some(), "the kernel must reach the forced trip");
+        assert_eq!(mesh.is_empty(), cap.is_some(), "A intersect A is A unless refused");
+        let failures = router.take_csg_failures();
+        if cap.is_some() {
+            eprintln!("#16102 final intersection #{id} lost, recorded failures: {failures:?}");
+        } else {
+            assert!(failures.is_empty(), "the next copy has a fresh allowance");
+        }
+    }
+}

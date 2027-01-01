@@ -6,7 +6,7 @@ import {
   canRunWorkerPool, GeometryProcessor, type GeometryProcessorOptions, type MeshData, type StreamingGeometryEvent,
 } from '@ifc-lite/geometry';
 import { GEOM_CLASS_INSTANCED_TYPE, geometryClassOf, isPlacedGeometryClass, isTypeLibraryGeometryClass } from '@ifc-lite/geometry/geometry-class';
-import { ifcToViewerAxes, totalYupOffset, viewerToIfcAxes, type RenderFrameInfo } from '@ifc-lite/geometry/world-frame';
+import { ifcToViewerAxes, renderFrameWorldOffset, totalYupOffset, viewerToIfcAxes, type RenderFrameInfo } from '@ifc-lite/geometry/world-frame';
 import type { Key } from '../core/ids.js';
 import type { RawPart, ShapeSource } from '../core/opened-file.js';
 import { IfcError } from '../errors.js';
@@ -42,7 +42,8 @@ export class Zero {
 /** Near the first shape, on whole kilometres, so a building near 0,0,0 keeps its own numbers. */
 function nearby(mesh: MeshData, frame: RenderFrameInfo): Point {
   // Far away the engine has already looked for a good middle.
-  const at = frame.wasmRtcOffset ?? viewerToIfcAxes(sum(totalYupOffset(frame), mesh.origin));
+  const middle = renderFrameWorldOffset(frame);
+  const at = middle.x || middle.y || middle.z ? middle : viewerToIfcAxes(sum(middle, mesh.origin));
   const km = (metres: number) => Math.round(metres / 1000) * 1000 + 0;
   return { x: km(at.x), y: km(at.y), height: km(at.z) };
 }

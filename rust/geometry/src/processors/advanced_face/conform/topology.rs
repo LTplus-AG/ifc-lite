@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Find the target cylinders of one shell and the faces across their edges.
 //! Read the references once, before any face is tessellated.
-use super::super::{curves::extract_vertex_coords, plan::FaceGeometry, FacePlan};
+use super::super::{curves::extract_vertex_coords, plan::FaceGeometry, shared_steps::SHORT_GAP, FacePlan};
 use super::{flat, Edge, Patch, Shell, MAX_EDGES, P};
-use crate::math::tol;
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Vector3;
 
 /// Whether a cylinder is a target, and which: `Some(true)` for only the tall,
 /// six-step synthetic strip from refine_point_rims, whose two heights are
 /// global extrema and not complete constant-height boundary arcs, and
-/// `Some(false)` for a strip between a rim without edge points, or of one step,
+/// `Some(false)` for a strip between a bare rim, or one of a single step,
 /// and a rim with them.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn target_kind(plan: &FacePlan) -> Option<bool> {
@@ -25,9 +24,9 @@ fn target_kind(plan: &FacePlan) -> Option<bool> {
     let stepped = if point_rims {
         bottom.len() == 7 && bottom == top
     } else {
-        c.awaits_edges || bottom.len() == 2 && top.len() > 2
+        c.bare || bottom.len() == 2 && top.len() > 2
     };
-    (stepped && bottom[bottom.len() - 1].0 <= tol::EDGE_SEGMENT_ANGLE).then_some(point_rims)
+    (stepped && bottom[bottom.len() - 1].0 <= SHORT_GAP).then_some(point_rims)
 }
 
 // Each hop shares one copy of the decode, its error drop and the null check.

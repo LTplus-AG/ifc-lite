@@ -61,8 +61,7 @@ pub(super) struct RimSteps {
     pub(super) first: Vec<(f64, f64)>,
     pub(super) second: Vec<(f64, f64)>,
     pub(super) full_turn: bool,
-    /// Only the ends of the first rim come from the boundary, unlike those of
-    /// the second: `conform` can replace its steps.
+    /// The boundary touches the first rim at one point only, unlike the second.
     pub(super) bare: bool,
 }
 

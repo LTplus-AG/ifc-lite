@@ -9,6 +9,8 @@ use super::angular::{angle_apart, angular_rim_steps, full_turn_angle, wrap, Pola
 use super::bounds::noting_refusal;
 use super::edge_loop::{extract_boundary_loops, BoundaryLoop};
 use super::plan::FaceGeometry;
+use super::FacePlan;
+use super::shared_steps::SHORT_GAP;
 use crate::math::tol;
 use crate::placement::Axis2Placement;
 use crate::{Error, Result, TessellationQuality};
@@ -135,8 +137,8 @@ pub(super) fn lower_cylindrical(
     });
 
     let refined = refine_point_rims(&mut rims, &loops, min_z, max_z, z_eps, quality);
-    let awaits_edges = awaits_edges(&mut rims, quality);
-    let RimSteps { first: bottom_rim, second: top_rim, full_turn, .. } = rims;
+    let RimSteps { first: bottom_rim, second: top_rim, full_turn, bare } = rims;
+    let bare = bare && bottom_rim.last().is_some_and(|&(span, _)| span <= SHORT_GAP);
 
     let (start_mid_heights, end_mid_heights) = if full_turn {
         (Vec::new(), Vec::new())
@@ -171,7 +173,7 @@ pub(super) fn lower_cylindrical(
         start_mid_heights,
         end_mid_heights,
         full_turn,
-        awaits_edges,
+        bare,
         rtc,
     };
     noting_refusal(face, plan.checked_counts())?;
@@ -198,7 +200,7 @@ fn refine_point_rims(
     };
     let segments = round_segments(span, quality);
     // A short rim without edge points already has these steps.
-    let most = segments + usize::from(span <= super::shared_steps::SHORT_GAP);
+    let most = segments + usize::from(span <= SHORT_GAP);
     if rims.first.len().max(rims.second.len()) > most {
         return false;
     }
@@ -226,7 +228,7 @@ fn refine_point_rims(
         return false;
     }
 
-    step_both(rims, (start, span, end), segments);
+    step_both(&mut rims.first, &mut rims.second, segments);
     true
 }
 
@@ -235,32 +237,32 @@ fn round_segments(span: f64, quality: TessellationQuality) -> usize {
     crate::scale_segments((span / (std::f64::consts::PI / 18.0)).ceil() as usize, 6, 32, quality)
 }
 
-/// Both rims in `segments` even steps.
+/// Both rims in `segments` even steps between the ends of the first.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn step_both(rims: &mut RimSteps, (start, span, end): (f64, f64, f64), segments: usize) {
+fn step_both(first: &mut Vec<(f64, f64)>, second: &mut Vec<(f64, f64)>, segments: usize) {
+    let (Some(&(_, start)), Some(&(span, end))) = (first.first(), first.last()) else {
+        return;
+    };
     // Preserve both endpoints exactly for the generator height lookup.
-    rims.first.truncate(1);
+    first.truncate(1);
     for k in 1..segments {
         let offset = span * k as f64 / segments as f64;
-        rims.first.push((offset, wrap(start + offset)));
+        first.push((offset, wrap(start + offset)));
     }
-    rims.first.push((span, end));
-    rims.second.clone_from(&rims.first);
+    first.push((span, end));
+    second.clone_from(first);
 }
 
-/// Whether `conform` may fit this shallow strip to its edges: one rim is known
-/// only by its ends. It can decline, and does at most densities. The strip then
-/// stays as round as before rim sampling instead of one flat step (#14983).
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn awaits_edges(rims: &mut RimSteps, quality: TessellationQuality) -> bool {
-    let (Some(&(_, start)), Some(&(span, end))) = (rims.first.first(), rims.first.last()) else {
-        return false;
-    };
-    let awaits = rims.bare && rims.second.len() > 2 && span <= tol::EDGE_SEGMENT_ANGLE;
-    if awaits {
-        step_both(rims, (start, span, end), round_segments(span, quality));
+/// The faces of a surface model before `conform` fits them to their edges. It
+/// can decline, and does at most densities. A bare strip then stays as round as
+/// it was before rim sampling (#14983). The faces of a solid keep their rims.
+pub(in crate::processors) fn step_bare_strip(plan: &mut FacePlan, quality: TessellationQuality) {
+    if let FaceGeometry::Cylinder(c) = &mut plan.geometry {
+        if c.bare {
+            let segments = round_segments(c.bottom_rim[c.bottom_rim.len() - 1].0, quality);
+            step_both(&mut c.bottom_rim, &mut c.top_rim, segments);
+        }
     }
-    awaits
 }
 
 /// Limit the height of the interior bands on tall strips. A target aspect

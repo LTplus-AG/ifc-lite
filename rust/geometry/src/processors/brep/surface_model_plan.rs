@@ -13,7 +13,7 @@
 
 use super::super::advanced_face::{bounded::is_bounded_surface, note_face_refused};
 use super::super::advanced_face::shared_steps::{self, ShellFace};
-use super::super::advanced_face::{conform, lower_face, FacePlan};
+use super::super::advanced_face::{conform, lower_face, step_bare_strip, FacePlan};
 use super::super::diagnostic_capture;
 use super::super::helpers::FaceData;
 use super::faceted::FacetedBrepProcessor;
@@ -115,6 +115,11 @@ pub(super) fn lower(
         plan.faces.extend(faces);
         if even {
             continue;
+        }
+        for entry in &mut plan.faces[first..] {
+            if let Some(SurfaceFace::Advanced { plan, .. }) = &mut entry.face {
+                step_bare_strip(plan, quality);
+            }
         }
         let mut advanced = Vec::new();
         for (index, entry) in plan.faces.iter().enumerate().skip(first) {

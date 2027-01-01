@@ -62,6 +62,7 @@ pub(crate) use bspline_budget::take_curve_capped;
 pub(crate) use bounds::take_face_refused;
 pub(crate) use profile_curve::sample_bspline_profile_curve;
 pub(super) use bounds::note_face_refused;
+pub(super) use surfaces::step_bare_strip;
 
 /// A point on a swept surface (linear extrusion or revolution) at
 /// parameters (0, 0), placed, from the same generator evaluation the

@@ -52,10 +52,10 @@ fn a_rim_without_edge_points_has_the_steps_of_the_arc_across_it_14983() {
     for quality in ALL {
         for degrees in 1..=360 {
             let gap = f64::from(degrees) / 360.0 * TAU;
-            let edge = gap_segments(gap, true, quality);
-            assert_eq!(edge, gap_segments(gap, false, quality));
+            let edge = gap_segments(gap, true, true, quality);
+            assert_eq!(edge, gap_segments(gap, false, false, quality));
             let _restore = Restore(STEPS.replace(Steps::Finer));
-            let (whole, part) = (gap_segments(gap, true, quality), gap_segments(gap, false, quality));
+            let (whole, part) = (gap_segments(gap, true, true, quality), gap_segments(gap, false, false, quality));
             assert!(part >= edge && whole >= part, "{degrees} degrees at {quality:?}: {edge}, {part}, {whole}");
             if degrees > 12 {
                 assert_eq!(whole, arc_segments(gap, quality), "{degrees} degrees at {quality:?}");
@@ -121,9 +121,11 @@ fn an_angle_on_a_limit_takes_the_same_steps_however_it_was_read_14983() {
             assert_eq!(arc_segments(read, quality), scale_segments(1, 2, 32, quality), "{read} at {quality:?}");
         }
         for read in readings(12.0) {
-            assert_eq!(gap_segments(read, false, quality), scale_segments(1, 1, 32, quality), "{read} at {quality:?}");
-            // Nothing else would divide a rim that has no edge points at all.
-            assert_eq!(gap_segments(read, true, quality), scale_segments(2, 6, 48, quality), "{read} at {quality:?}");
+            for whole in [false, true] {
+                assert_eq!(gap_segments(read, whole, false, quality), scale_segments(1, 1, 32, quality), "{read} at {quality:?}");
+            }
+            // Nothing else would divide a rim that no edge runs along.
+            assert_eq!(gap_segments(read, true, true, quality), scale_segments(2, 6, 48, quality), "{read} at {quality:?}");
         }
         // Every other limit: a whole number of ten-degree steps.
         for tens in 1..=36_u8 {
@@ -134,15 +136,15 @@ fn an_angle_on_a_limit_takes_the_same_steps_however_it_was_read_14983() {
             }
         }
     }
-    assert!(arc_segments(6.01_f64.to_radians(), MEDIUM) > 2 && gap_segments(12.01_f64.to_radians(), false, MEDIUM) > 1);
+    assert!(arc_segments(6.01_f64.to_radians(), MEDIUM) > 2 && gap_segments(12.01_f64.to_radians(), false, false, MEDIUM) > 1);
 }
 
 #[test]
 fn an_angle_that_is_no_number_keeps_the_steps_of_an_edge_14983() {
     for angle in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let edge = (arc_segments(angle, MEDIUM), gap_segments(angle, true, MEDIUM));
+        let edge = (arc_segments(angle, MEDIUM), gap_segments(angle, true, true, MEDIUM));
         let _restore = Restore(STEPS.replace(Steps::Finer));
-        assert_eq!((arc_segments(angle, MEDIUM), gap_segments(angle, true, MEDIUM)), edge, "{angle}");
+        assert_eq!((arc_segments(angle, MEDIUM), gap_segments(angle, true, true, MEDIUM)), edge, "{angle}");
         assert!(STEPS.get() == Steps::Finer, "{angle} took no finer steps");
         assert!(round_base(angle) >= 1);
     }

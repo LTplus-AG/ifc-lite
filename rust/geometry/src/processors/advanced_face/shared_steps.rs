@@ -23,7 +23,8 @@ const ROUND_FACE_ANGLE: f64 = std::f64::consts::PI / 18.0;
 /// by a hair, and not by the same one on every platform: the limit has a margin.
 const SHORT_ARC: f64 = tol::EDGE_SEGMENT_ANGLE / 2.0 + tol::ANGLE_EPS;
 
-/// The widest gap between edge points that stays undivided, with the same margin.
+/// The widest gap that stays undivided, and the widest strip `conform` fits,
+/// with the same margin.
 pub(super) const SHORT_GAP: f64 = tol::EDGE_SEGMENT_ANGLE + tol::ANGLE_EPS;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -70,14 +71,14 @@ pub(super) fn arc_segments(delta: f64, quality: TessellationQuality) -> usize {
 
 /// Segments across `gap`, a stretch of a rim that has no edge points, or the
 /// `whole` rim: a cylinder ends flat where its edge runs at a slope.
-/// A rim without edge points keeps the steps of a round face however short it is:
-/// where `conform` cannot fit the face to its edges, one step would flatten it.
+/// A gap of up to one edge step stays undivided: a straight edge may run there.
+/// Along a `bare` rim there is none, and one step would flatten the face.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn gap_segments(gap: f64, whole: bool, quality: TessellationQuality) -> usize {
+pub(super) fn gap_segments(gap: f64, whole: bool, bare: bool, quality: TessellationQuality) -> usize {
     if STEPS.get() == Steps::Edge || !gap.is_finite() {
         return scale_segments((gap / tol::EDGE_SEGMENT_ANGLE).ceil() as usize, 1, 32, quality);
     }
-    if gap <= SHORT_GAP && !whole {
+    if gap <= SHORT_GAP && !bare {
         return scale_segments(1, 1, 32, quality);
     }
     STEPS.set(Steps::Used);

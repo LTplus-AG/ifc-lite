@@ -90,7 +90,8 @@ fn order(stations: &mut Vec<(f64, f64)>) {
 }
 
 /// Never empty: a full turn has a station at its origin, a part its two ends.
-/// Also whether only those two ends come from the boundary.
+/// Also whether the boundary touches the rim at one point only, where a sloping
+/// edge ends. No edge runs along such a rim.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn build_stations(
     ctx: &SpanContext<'_>,
@@ -103,15 +104,14 @@ fn build_stations(
         .collect();
     let (origin, nodes) = span_nodes(ctx.start, ctx.span, ctx.full_turn, &place_angles);
     let curved = curved_intervals(ctx.loops, ctx.polars, ctx.on_axis, origin, rim);
+    let bare = !ctx.full_turn && nodes.len() == 2 && rim_places.len() == 1;
     let mut stations = Vec::with_capacity(nodes.len());
-    let mut bare = false;
     for pair in nodes.windows(2) {
         let ((u0, a0), (u1, _)) = (pair[0], pair[1]);
         stations.push((u0, a0));
         if !interval_contains(&curved, 0.5 * (u0 + u1)) {
             let gap = u1 - u0;
-            bare = !ctx.full_turn && nodes.len() == 2;
-            let segs = super::super::shared_steps::gap_segments(gap, nodes.len() == 2, ctx.quality)
+            let segs = super::super::shared_steps::gap_segments(gap, nodes.len() == 2, bare, ctx.quality)
                 .max(if ctx.full_turn && nodes.len() == 2 { 3 } else { 1 });
             for k in 1..segs {
                 let u = u0 + gap * (k as f64) / (segs as f64);

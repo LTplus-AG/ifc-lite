@@ -194,6 +194,79 @@ fn quarter_cylinder_caps_and_flat_sides_meet_14983() {
     assert_closed("quarter cylinder", &source, 0.25 * PI * r * r * h);
 }
 
+/// A wedge of `degrees` with r = 10 m and its top at z = 1 m. Its bottom is flat
+/// under a straight chord, or slopes up by 0.3 m per metre along y.
+fn wedge(degrees: f64, chord: bool) -> String {
+    let r = 10.0;
+    let mut b = BrepBuilder::new();
+    let low = |turn: f64| {
+        let (sin, cos) = (degrees * turn).to_radians().sin_cos();
+        (r * cos, r * sin, if chord { 0.0 } else { 0.3 * r * sin })
+    };
+    let ((ax, ay, az), (bx, by, bz)) = (low(0.0), low(1.0));
+    let (o0, a0, b0) = (b.vertex(0.0, 0.0, 0.0), b.vertex(ax, ay, az), b.vertex(bx, by, bz));
+    let (o1, a1, b1) = (b.vertex(0.0, 0.0, 1.0), b.vertex(ax, ay, 1.0), b.vertex(bx, by, 1.0));
+    let (bottom, top) = if chord {
+        (b.line_edge(a0, b0), b.line_edge(a1, b1))
+    } else {
+        let cut: Vec<u32> = (0..=4).map(|k| low(f64::from(k) / 4.0)).map(|(x, y, z)| b.point(x, y, z)).collect();
+        (b.polyline_edge(a0, b0, &cut), b.circle_edge(a1, b1, 0.0, 0.0, 1.0, r))
+    };
+    let (rad_a0, rad_b0) = (b.line_edge(o0, a0), b.line_edge(b0, o0));
+    let (rad_a1, rad_b1) = (b.line_edge(o1, a1), b.line_edge(b1, o1));
+    let (vert_o, vert_a, vert_b) = (b.line_edge(o0, o1), b.line_edge(a0, a1), b.line_edge(b0, b1));
+    let faces = [
+        b.plane_face(&[(bottom, false), (rad_a0, false), (rad_b0, false)]),
+        b.plane_face(&[(rad_a1, true), (top, true), (rad_b1, true)]),
+        b.plane_face(&[(rad_a0, true), (vert_a, true), (rad_a1, false), (vert_o, false)]),
+        b.plane_face(&[(rad_b0, true), (vert_o, true), (rad_b1, false), (vert_b, false)]),
+        b.cylinder_face(&[(bottom, true), (vert_b, true), (top, false), (vert_a, false)], 0.0, 0.0, 0.0, r),
+    ];
+    b.build_member(&faces)
+}
+
+/// Above a sloping cut, a shallow round face is stepped along its bottom rim and
+/// still follows the arc of its cap. Only a surface model is fitted later.
+#[test]
+fn a_shallow_round_face_over_a_sloping_cut_keeps_the_arc_of_its_cap_14983() {
+    let source = wedge(5.0, false);
+    for quality in QUALITIES {
+        let mesh = tessellate(&source, quality);
+        let at = |i: u32| {
+            let [x, y, z] = [0, 1, 2].map(|k| f64::from(mesh.positions[i as usize * 3 + k]) + mesh.origin[k]);
+            ((x.hypot(y) - 10.0).abs() < 1e-3).then_some([x, y, z].map(|v| (v * 1e5).round() as i64))
+        };
+        let mut uses = std::collections::HashMap::new();
+        let mut foot = std::collections::HashSet::new();
+        for t in mesh.indices.chunks_exact(3) {
+            for (from, to) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                foot.extend(at(from).filter(|p| p[2] == 0));
+                if let (Some(from), Some(to)) = (at(from), at(to)) {
+                    if from[2] == 100_000 && to[2] == 100_000 {
+                        *uses.entry((from, to)).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        assert!(!uses.is_empty());
+        for (&(from, to), &count) in &uses {
+            assert_eq!((count, uses.get(&(to, from))), (1, Some(&1)), "{from:?} to {to:?} at {quality:?}");
+        }
+        assert_eq!(foot.len(), scale_segments(1, 6, 48, quality) + 1, "steps of the lower rim at {quality:?}");
+    }
+}
+
+/// A straight edge can stand for a shallow arc: neither rim is divided then.
+/// The two finest levels divide it, as they did before.
+#[test]
+fn a_shallow_round_face_between_straight_edges_stays_closed_14983() {
+    let source = wedge(10.0, true);
+    for quality in &QUALITIES[..3] {
+        let edges = EdgeLedger::build(&tessellate(&source, *quality), VertexKey::GridMul(1e5), Degenerate::Reject);
+        assert!(!edges.rejected() && !edges.is_empty() && edges.strictly_paired(), "{quality:?}");
+    }
+}
+
 /// Cylinder in two halves, r = 0.5 m, h = 1.0 m: caps stepped at 12 degrees
 /// while each cylindrical half stepped at 10 degrees (132 open edges on base).
 #[test]

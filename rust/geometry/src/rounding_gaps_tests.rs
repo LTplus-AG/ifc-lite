@@ -6,15 +6,15 @@
 
 use super::*;
 
-struct Shape {
-    positions: Vec<f32>,
-    indices: Vec<u32>,
+pub(super) struct Shape {
+    pub positions: Vec<f32>,
+    pub indices: Vec<u32>,
 }
 
-const SIZE: [f32; 3] = [1.0, 0.1, 2.7];
+pub(super) const SIZE: [f32; 3] = [1.0, 0.1, 2.7];
 
 /// A box with three corners of its own per triangle, as a finished element has.
-fn boxed(size: [f32; 3]) -> Shape {
+pub(super) fn boxed(size: [f32; 3]) -> Shape {
     let c = |i: usize| [0, 1, 2].map(|k| if i >> k & 1 == 1 { size[k] } else { 0.0 });
     let quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
     let positions: Vec<f32> = quads.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]).flat_map(c).collect();
@@ -23,22 +23,22 @@ fn boxed(size: [f32; 3]) -> Shape {
 }
 
 impl Shape {
-    fn part(&self) -> ElementPart<'_> {
+    pub fn part(&self) -> ElementPart<'_> {
         ElementPart { positions: &self.positions, indices: &self.indices, origin: [2_600_000.0, 0.0, 0.0] }
     }
 
     /// One triangle's own copy of a corner moves by `d` along x.
-    fn split(mut self, d: f32) -> Self {
+    pub fn split(mut self, d: f32) -> Self {
         self.positions[3] += d;
         self
     }
 
-    fn joined(&self) -> Option<Vec<f32>> {
+    pub fn joined(&self) -> Option<Vec<f32>> {
         join_rounding_gaps(&[self.part()]).map(|mut parts| parts.remove(0))
     }
 }
 
-fn is_closed(parts: &[ElementPart]) -> bool {
+pub(super) fn is_closed(parts: &[ElementPart]) -> bool {
     open_hashes(parts).is_none()
 }
 
@@ -105,7 +105,7 @@ fn the_sides_of_a_thin_sheet_never_meet_14824() {
 }
 
 impl Shape {
-    fn shifted(mut self, x: f32) -> Self {
+    pub fn shifted(mut self, x: f32) -> Self {
         self.positions.iter_mut().step_by(3).for_each(|p| *p += x);
         self
     }
@@ -309,15 +309,6 @@ fn no_part_may_end_up_more_open_14824() {
     }
 }
 
-#[test]
-fn a_part_may_not_change_its_volume_14824() {
-    let base = boxed(SIZE).part().origin;
-    let kept = |a: &Shape, b: &Shape| is_as_large(&[a.part()], &[b.part()], &base);
-    assert!(kept(&boxed(SIZE).split(1e-7), &boxed(SIZE)));
-    assert!(!kept(&boxed(SIZE), &boxed([1.0, 0.100_03, 2.7])), "0.03 % more volume");
-    assert!(!kept(&boxed([50.0, 1.0, 50.0]), &boxed([50.0, 1.000_05, 50.0])), "over 100 cm3");
-}
-
 /// A row of corners each within reach of the next does not pull in the far end.
 #[test]
 fn no_corner_goes_farther_than_twice_the_reach_14824() {
@@ -354,19 +345,4 @@ fn both_ways_to_find_an_open_edge_agree_14824() {
     }
     let flipped: Vec<u32> = whole.indices.iter().rev().copied().collect();
     assert!(is_closed(&[ElementPart { indices: &flipped, ..whole.part() }]));
-}
-
-/// A floor 10 um below the walls: closing that lifts three of its corners, over 25 m2 that
-/// is 167 cm3. The volume of the open box, seen from a corner of that floor, hides it.
-#[test]
-fn what_the_faces_sweep_counts_not_where_it_is_seen_from_14824() {
-    let gap = |size: f32| {
-        let mut shape = boxed([size; 3]);
-        shape.positions[..18].chunks_exact_mut(3).for_each(|p| p[2] -= 1e-5);
-        shape
-    };
-    let small = gap(2.0);
-    let positions = small.joined().expect("27 cm3: the gap closes");
-    assert!(is_closed(&[Shape { positions, indices: small.indices }.part()]));
-    assert!(gap(5.0).joined().is_none());
 }

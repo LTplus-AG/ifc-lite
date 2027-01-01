@@ -117,7 +117,7 @@ impl Numbers {
 /// with faces that are missing or laid over one another.
 fn element(r: &mut Numbers) -> Vec<(Vec<f32>, Vec<u32>, [f64; 3])> {
     const QUADS: [[usize; 4]; 6] = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
-    const SIZES: [[f32; 3]; 5] = [[1.0, 0.1, 2.7], [0.5, 0.5, 0.5], [1e-5, 1.0, 1.0], [2.0, 0.02, 1.0], [6.0, 4.0, 5.0]];
+    const SIZES: [[f32; 3]; 5] = [[1.0, 0.1, 2.7], [0.5, 0.5, 0.5], [1e-5, 0.3, 0.3], [0.2, 0.02, 0.1], [0.3, 0.1, 0.2]];
     let far = [0.0, 0.0, 3.0, 40.0, 300.0][r.below(5)];
     let step = [1e-7, 4e-7, 9e-7, 4e-6, 1.3e-5, 2e-5][r.below(6)];
     let (odds, parts) = (1 + r.below(20) as u64, 1 + r.below(3));
@@ -145,8 +145,6 @@ fn element(r: &mut Numbers) -> Vec<(Vec<f32>, Vec<u32>, [f64; 3])> {
     (0..parts).map(&mut part).collect()
 }
 
-/// Enough that each of the rare cases comes up: a target that is a step off from another
-/// origin and meets the copy of a closed corner first does after about 7,000.
 const COUNT: usize = 12_000;
 
 #[test]
@@ -161,4 +159,24 @@ fn a_plain_search_joins_the_same_corners_14824() {
         assert_eq!(fast, bits(plainly_joined(&parts)), "element {n}");
     }
     assert!(joined > COUNT / 5, "only {joined} joined");
+}
+
+/// Seen from another origin a target can be a step off, and meet the copy of a corner that
+/// was closed. The edges there are then used twice, far from any that was open: the result
+/// does not count. Only about one of 16,000 random elements is like this one.
+#[test]
+fn a_corner_that_lands_on_a_closed_one_counts_14824() {
+    const B: [f32; 3] = [300.3, 0.0, -0.333_333_34];
+    const C: [f32; 3] = [300.3, 0.0, -0.033_333_33];
+    const D: [f32; 3] = [300.3, -0.3, -0.033_333_33];
+    let corner = |y: f32| [300.3, y, B[2]];
+    let first = [[corner(-0.3), D, C], [corner(-0.300_008), B, C], [corner(-0.3), C, D]];
+    let second = [[[300.0, 0.0, 0.0], [300.5, 0.0, 0.0], [300.5, 4e-6, 0.5]], [[300.5, 0.0, 0.0], [300.5, 0.5, 0.5], [300.5, 0.0, 0.5]]];
+    let (first, second) = (first.as_flattened().as_flattened(), second.as_flattened().as_flattened());
+    let parts = [
+        ElementPart { positions: first, indices: &[0, 1, 2, 3, 4, 5, 6, 7, 8], origin: [0.2, 0.3, 1.0 / 3.0] },
+        ElementPart { positions: second, indices: &[0, 1, 2, 3, 4, 5], origin: [0.0; 3] },
+    ];
+    assert!(join_rounding_gaps(&parts).is_none());
+    assert!(plainly_joined(&parts).is_none());
 }

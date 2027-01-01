@@ -109,8 +109,9 @@ pub(crate) const GRID_APART_M: f64 = 1.4e-5;
 /// How far joining may move a corner, wherever the element lies. Unit: metres (0.1 mm).
 pub(crate) const JOINED_MOVE_M: f64 = 1e-4;
 
-/// How far joining may change the volume. Unit: cubic metres (100 cm3).
-pub(crate) const SAME_VOLUME_M3: f64 = 1e-4;
+/// How far joining may change the volume of an element, however it is worked out. Unit:
+/// cubic metres (1 cm3).
+pub(crate) const SAME_VOLUME_M3: f64 = 1e-6;
 
 /// The same as a share of that volume; the smaller of the two counts. Unit: relative.
 pub(crate) const SAME_VOLUME_REL: f64 = 1e-4;

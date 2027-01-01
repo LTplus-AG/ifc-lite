@@ -132,19 +132,22 @@ fn is_near(a: &ElementPart, b: &ElementPart, base: &[f64; 3], reach: f64) -> boo
 fn is_as_large(a: &[ElementPart], b: &[ElementPart], base: &[f64; 3]) -> bool {
     let (va, vb) = (volume(a, base), volume(b, base));
     let most = SAME_VOLUME_M3.min(va.abs() * SAME_VOLUME_REL);
-    (va - vb).abs() <= most && swept(a, b, base).abs() <= most
+    let (swept, at_most) = swept(a, b, base);
+    (va - vb).abs() <= most && swept.abs() <= most && at_most < SAME_VOLUME_M3
 }
 
-/// The volume between the faces of `a` and the same faces of `b`.
-fn swept(a: &[ElementPart], b: &[ElementPart], base: &[f64; 3]) -> f64 {
+/// The volume between the faces of `a` and the same faces of `b`, and a limit it cannot pass
+/// wherever the element is open: the area of each face times the farthest any of its corners
+/// leaves its plane, all added up, so that nothing cancels out.
+fn swept(a: &[ElementPart], b: &[ElementPart], base: &[f64; 3]) -> (f64, f64) {
     let triangles = |parts| <[ElementPart]>::iter(parts).flat_map(|p| p.triangles(base)).map(|t| t.map(Point3::from));
-    (triangles(a).zip(triangles(b)).filter(|(a, b)| a != b))
-        .map(|(a, b)| {
-            let area = |t: [Point3<f64>; 3]| (t[1] - t[0]).cross(&(t[2] - t[0])) / 2.0;
-            let shift = (b[0] - a[0]) + (b[1] - a[1]) + (b[2] - a[2]);
-            shift.dot(&(area(a) + area(b))) / 6.0
-        })
-        .sum()
+    let moved = triangles(a).zip(triangles(b)).filter(|(a, b)| a != b);
+    moved.fold((0.0, 0.0), |(swept, at_most), (a, b)| {
+        let area = |t: [Point3<f64>; 3]| (t[1] - t[0]).cross(&(t[2] - t[0])) / 2.0;
+        let area = (area(a) + area(b)) / 2.0;
+        let by = [0, 1, 2].map(|k| (b[k] - a[k]).dot(&area));
+        (swept + (by[0] + by[1] + by[2]) / 3.0, at_most + by.iter().fold(0.0, |m: f64, by| m.max(by.abs())))
+    })
 }
 
 /// Enclosed volume, seen from the first corner. The gaps of a rounding step do not count.
@@ -337,3 +340,7 @@ mod tests;
 #[cfg(test)]
 #[path = "rounding_gaps/plain_search_tests.rs"]
 mod plain_search_tests;
+
+#[cfg(test)]
+#[path = "rounding_gaps/volume_limit_tests.rs"]
+mod volume_limit_tests;

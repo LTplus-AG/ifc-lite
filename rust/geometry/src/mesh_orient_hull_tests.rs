@@ -4,9 +4,10 @@
 
 //! A shell with a seam narrower than the cut rule's 0.1 mm grid still holds
 //! the void pieces inside it, and with one such outer shell nesting reads the
-//! same with and without the seam (#14136). Not so with a second seamed
-//! shell inside the first: every open piece is one container, so a closed
-//! void between two of them hides the inner one.
+//! same with and without the seam (#14136), except for what lies in a void
+//! flush with an edge or a corner of that shell. Not so with a second seamed
+//! shell inside the first either: every open piece is one container, so a
+//! closed void between two of them hides the inner one.
 //!
 //! A batched cut left a slab part as an outer shell with a seam of a few
 //! hundredths of a millimetre plus eight closed void pieces wound inward. The
@@ -189,9 +190,9 @@ fn voids_that_touch_inside_one_solid_stay_voids_14136() {
 
 /// A mesh authored inside out throughout reads like its mirror image. With a
 /// seam the outer shell is open and inward: it is left as authored and holds
-/// nothing, so the solid in it is turned outward, as a solid of its own, and
-/// the void in that solid stays a void. Here that gives the same volume with
-/// the other sign; a solid wound like the shell would be turned as well.
+/// nothing. The piece in it is already wound outward and stays so, with its
+/// void. Here that gives the same volume with the other sign; a piece wound
+/// inward like the shell would be turned.
 #[test]
 fn a_mesh_authored_inside_out_reads_like_its_mirror_image_14136() {
     let inner = [cube_at(1.0, 8.0, &[]), inward_cube(3.0, 4.0)];
@@ -229,12 +230,13 @@ fn rays_through_the_seam_in_both_pairs_leave_the_mesh_as_before_14136() {
     assert!((volume - (OUTER + 8.0)).abs() < 1e-2, "volume {volume}, expected 1008");
 }
 
-/// A closed piece that touches the outer shell from inside: from a point on
-/// the shell one ray leaves at once and the other crosses the solid, in both
-/// pairs, so nothing is known about that piece. It reads as without the
-/// search, and the search goes on for the others: the void beside it stays a
-/// void. Not fixed: a void flush with the outer face is turned outward, as
-/// before, and an island in it is then read as a cavity of that, as before.
+/// A closed piece flush with one face of the outer shell, from inside: from
+/// a point on that face one ray leaves at once and the other crosses the
+/// solid, in both pairs, so nothing is known about that piece. It reads as
+/// without the search, and the search goes on for the others: the void
+/// beside it stays a void. Not fixed: a void flush with the outer face is
+/// turned outward, as before, and an island in it is then read as a cavity
+/// of that, as before.
 #[test]
 fn a_piece_that_touches_the_outer_shell_does_not_stop_the_search_14136() {
     let at = [0.0, 6.0, 3.0];

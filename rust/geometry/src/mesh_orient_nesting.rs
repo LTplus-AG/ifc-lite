@@ -206,11 +206,15 @@ fn cavities(spans: &[ClosedSpan], hull: bool, tris: &[usize], tri: &dyn Fn(usize
             .min_by(|&a, &b| closed[a].vol6.abs().total_cmp(&closed[b].vol6.abs()));
         // The hull is the innermost container unless the innermost closed
         // one lies inside the hull itself, or may do: where the search does
-        // not know (that container touches the hull, or its rays met the
-        // seam), the container and what lies in it read as without a hull.
-        // Taking the hull instead would settle the contents by a container
-        // nobody placed, and a void with an island in it would come out
-        // further from its volume than without this step.
+        // not know (that container lies flush with one face of the hull, or
+        // its rays met the seam), the container and what lies in it read as
+        // without a hull. Taking the hull instead would settle the contents
+        // by a container nobody placed, and a void with an island in it
+        // would come out further from its volume than without this step.
+        // A container flush with an edge or a corner of the hull is not
+        // covered: its points there mostly read as outside, so the hull is
+        // taken, and the island is then read by the hull while its void is
+        // turned outward, as before.
         let innermost = match innermost {
             Some(o) if in_hull && held.as_ref().is_some_and(|held| held[o] == Some(false)) => Some(closed.len()),
             None if in_hull => Some(closed.len()),

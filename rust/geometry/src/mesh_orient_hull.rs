@@ -73,7 +73,9 @@ pub(super) fn open_hull(mesh: &crate::Mesh, spans: &[ClosedSpan], tris: &mut Vec
 ///
 /// Per shell: `Some(true)` inside, `Some(false)` one point is outside, `None`
 /// not known (both pairs of rays from a point differ and no point is
-/// outside: the shell touches the hull, or its rays met the seam twice).
+/// outside: a point lies on a face of the hull, or its rays met the seam
+/// twice). A point on an edge or a corner of the hull mostly reads as
+/// outside instead: both rays of a pair leave the solid at once.
 /// `None` for all of them past the work limit.
 #[cold]
 #[inline(never)]

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Validates one IFC file with the formally verified Rattle programs and binds the result to the file's SHA-256. */
+/** Validates one IFC file with the Rattle programs and binds the result to the file's SHA-256. */
 
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';

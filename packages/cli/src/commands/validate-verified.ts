@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `ifc-lite validate --verified`: runs the formally verified Rattle engine of
+ * `ifc-lite validate --verified`: runs the Rattle engine of
  * `@ifc-lite/validate/rattle` on the exact STEP bytes and reports its
  * findings, its coverage and an attestation bound to their SHA-256.
  */

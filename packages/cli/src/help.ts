@@ -93,7 +93,7 @@ export function buildHelp(version: string): string {
     rekey     <table.csv|json> --lineage F --out F  Carry a table keyed on old element keys across a revision
     validate  <file.ifc> [--express] [--json]     Structural validation checks (--express: IFC EXPRESS schema rules; exit 2 when the file was not read completely)
               [--express]                         Run @ifc-lite/validate EXPRESS checks (WHERE, UNIQUE, INVERSE, global, header, duplicate IDs; exit 0 valid / 1 invalid / 2 unsupported, not-evaluated or error)
-              [--verified] [--rattle-bin DIR]     Run the formally verified Rattle engine and attest the file's SHA-256. Exit 1: a confirmed error; 2: no confirmed error, but not fully checked (always so for IFC2X3 files without an error); 0: only a fully checked file. Its programs are a separate download for Linux x86-64 with AVX2: https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0
+              [--verified] [--rattle-bin DIR]     Run the Rattle engine, whose checking libraries are proved, and attest the file's SHA-256. Exit 1: a confirmed error; 2: no confirmed error, but not fully checked (always so for IFC2X3 files without an error); 0: only a fully checked file. Its programs are a separate download for Linux x86-64 with AVX2: https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0
               [--rattle-docker IMAGE]             Run them from your own Docker image (--network=none --read-only)
               [--rattle-verify-sums FILE]         Verify Rattle binaries and bundles against a pinned SHA256SUMS manifest before executing
               [--rattle-schema F.exp] [--fallback]  EXPRESS schema for IFC2X3 field checks; run the --express checks, not verified, when the engine is missing

@@ -22,7 +22,7 @@
  * / `assertParsedEntities`); malformed statements alongside at least one
  * parseable record are reported by `@ifc-lite/validate` as `record-syntax`.
  *
- * With `--verified`, runs the formally verified Rattle engine on the same bytes
+ * With `--verified`, runs the Rattle engine on the same bytes
  * (see `validate-verified.ts`). A confirmed error then gives `1`, also when a
  * check stayed open; without one, any check or rule without an answer gives `2`.
  * The ordinary TypeScript checker looks at the rules outside those programs. A

@@ -28,7 +28,7 @@ import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
 type Point = readonly [number, number, number]; // IFC metres, Z-up
-type Kind = 'flat' | 'instanced';
+type Kind = 'flat' | 'instanced' | 'repeated';
 const SITE: Point = [2_600_000, 1_200_000, 400];
 const NEIGHBOUR: Point = [2_600_500, 1_199_700, 410]; // the same site: 500 m east, 300 m south, 10 m up
 const LOCAL: Point = [20, 30, 0];
@@ -73,7 +73,10 @@ async function* kernel(this: GeometryProcessor, bytes: Uint8Array, options?: { s
     yield { type: 'batch', meshes: [{ expressId: 1, ...triangle, origin: [p.x, p.y, p.z], color: [1, 1, 1, 1] }], coordinateInfo, totalSoFar: 1 };
   } else {
     const shard = encodeInstancedShard([{ ...triangle, origin: [0, 0, 0] }],
-      [{ templateIndex: 0, entityId: 1, color: [1, 1, 1, 1], transform: [1, 0, 0, local[0], 0, 1, 0, local[1], 0, 0, 1, local[2], 0, 0, 0, 1] }]);
+      (model.kind === 'repeated' ? [0, 2] : [0]).map(dx => ({
+        templateIndex: 0, entityId: 1, color: [1, 1, 1, 1] as const,
+        transform: [1, 0, 0, local[0] + dx, 0, 1, 0, local[1], 0, 0, 1, local[2], 0, 0, 0, 1],
+      })));
     yield { type: 'batch', meshes: [], instancedShards: [shard], coordinateInfo, totalSoFar: 1 };
   }
   model.meshed.resolve();
@@ -489,3 +492,95 @@ it('an add to a new scene does not take the offset of one still loading into the
   const offset = state().models.get(ADDED)!.geometryResult!.coordinateInfo.wasmRtcOffset!;
   assert.deepEqual([offset.x, offset.y, offset.z], NEIGHBOUR);
 });
+
+function heldIfcx(hasMesh = true) {
+  const [x, y, z] = SITE;
+  const file = new File([JSON.stringify({
+    header: { ifcxVersion: 'ifcx_alpha' }, imports: [], schemas: {},
+    data: [{ path: 'primary', attributes: {
+      'bsi::ifc::class': { code: 'IfcWall' },
+      ...(hasMesh ? { 'usd::usdgeom::mesh': {
+        points: [SITE, [x + 1, y, z], [x, y + 1, z]], faceVertexIndices: [0, 1, 2],
+      } } : {}),
+    } }],
+  })], 'primary.ifcx');
+  const reading = deferred(), release = deferred();
+  const read = file.arrayBuffer.bind(file);
+  file.arrayBuffer = async () => { reading.resolve(); await release.promise; return read(); };
+  return { file, reading, release };
+}
+
+for (const hasMesh of [true, false]) {
+  it(`#16156 repeated STEP parts wait for a distant IFCX primary that ${hasMesh ? 'sets the frame' : 'fails to load'}`, async () => {
+    const { file, reading, release } = heldIfcx(hasMesh);
+    const added = scene('added', NEIGHBOUR, 'repeated');
+    await act(async () => {
+      const opening = toolbar.loadFile(file, { kind: 'primary', modelId: PRIMARY });
+      await ends(reading.promise);
+      const adding = addIfc();
+      try {
+        await giveTime();
+        assert.equal(added.opened.settled(), false, 'cannot mesh STEP before the IFCX frame is known');
+      } finally {
+        release.resolve();
+      }
+      await ends(Promise.all([opening, adding]));
+    });
+    assert.ok(shardAt.has(ADDED));
+    if (hasMesh) {
+      assertPlaced(SITE, NEIGHBOUR);
+      assert.deepEqual(shardAt.get(ADDED), [499.5, -300.5, 10]);
+    } else {
+      assert.equal(state().models.get(PRIMARY)?.loadState, 'error');
+      assert.deepEqual(shardAt.get(ADDED), [0, 0, 0]);
+    }
+  });
+}
+
+it('#16156 a federated IFCX reserves its frame while reading beside a repeated STEP add', async () => {
+  await openLocal('flat');
+  const { file, reading, release } = heldIfcx();
+  const added = scene('added', NEIGHBOUR, 'repeated');
+  const far = idOf('far');
+  await act(async () => {
+    const first = federation.addModel(file, { modelId: far });
+    await ends(reading.promise);
+    const second = addIfc();
+    try {
+      await giveTime();
+      assert.equal(added.opened.settled(), false, 'the earlier IFCX add still has no offset');
+    } finally {
+      release.resolve();
+    }
+    assert.deepEqual(await ends(Promise.all([first, second])), [far, ADDED]);
+  });
+  assert.deepEqual(shardAt.get(ADDED), [499.5, -300.5, 10]);
+  assertApart([far, SITE], [ADDED, NEIGHBOUR]);
+});
+
+for (const format of ['IFCX', 'STEP'] as const) {
+  it(`#16156 removing a pending ${format} primary releases STEP without its distant offset`, async () => {
+    const { file, reading, release } = heldIfcx();
+    const primary = format === 'STEP' ? scene('primary', SITE, 'instanced', { frame: release }) : null;
+    const added = scene('added', LOCAL, 'repeated');
+    await act(async () => {
+      const opening = primary ? openPrimary() : toolbar.loadFile(file, { kind: 'primary', modelId: PRIMARY });
+      await ends((primary?.opened ?? reading).promise);
+      const adding = addIfc();
+      try {
+        await giveTime();
+        assert.equal(added.opened.settled(), false);
+        assert.ok(state().models.has(PRIMARY));
+        federation.removeModel(PRIMARY);
+        // A slow read or worker can still be pending when the add starts.
+        await ends(added.meshed.promise);
+      } finally {
+        release.resolve();
+      }
+      await ends(Promise.all([opening, adding]));
+    });
+    assert.deepEqual([...state().models.keys()], [ADDED]);
+    assert.deepEqual(shardAt.get(ADDED), LOCAL);
+    assert.equal(state().models.get(ADDED)?.geometryResult?.coordinateInfo.wasmRtcOffset, undefined);
+  });
+}

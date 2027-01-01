@@ -8,7 +8,7 @@
 //! admission. The original f64 source remains alongside assembled display data.
 
 use std::collections::{HashSet, VecDeque};
-use crate::{assemble, execute, plan, ExecutedOperation, ImportError, ImportedAssembly,
+use crate::{assemble, plan, ExecutedOperation, ImportError, ImportedAssembly,
     ImportedDefinition, ImportedOutput, ImportedSource, ReadyOperation};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,10 +122,16 @@ impl ImportedGeometryProgram {
 
 /// Packet and native entry share the actual plan/execute/complete path.
 pub fn evaluate(definition: ImportedDefinition) -> Result<ImportedAssembly, ImportError> {
+    evaluate_in_frame(definition, None)
+}
+
+pub(crate) fn evaluate_in_frame(
+    definition: ImportedDefinition, origin: Option<&mut Option<[f64; 3]>>,
+) -> Result<ImportedAssembly, ImportError> {
     let mut program = ImportedGeometryProgram::single(definition);
     let ready = program.next_operation().map_err(|_| ImportError::IdentityMismatch)?
         .ok_or(ImportError::IdentityMismatch)?;
-    let result = execute(ready)?;
+    let result = crate::execute_in_frame(ready, origin)?;
     program.complete(result).map_err(|_| ImportError::IdentityMismatch)?;
     program.finish().map_err(|_| ImportError::IdentityMismatch)?
         .pop().ok_or(ImportError::IdentityMismatch)

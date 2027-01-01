@@ -108,3 +108,19 @@ fn packet_stack_refuses_oversized_transforms_like_the_graph_path() {
     assert_eq!(status(&encode(vec![vec![0.;4];5])),1);
     assert_eq!(status(&encode(vec![vec![0.;100_000]])),1);
 }
+
+#[test]
+fn nonfinite_first_point_does_not_disable_local_coordinates_16156() {
+    let x = 2_600_000.125;
+    let raw = RawMesh {
+        points: vec![vec![f64::NAN, 0., 0.], vec![x, 0., 0.], vec![x + 0.2, 0., 0.], vec![x, 1., 0.]],
+        face_vertex_indices: vec![1., 2., 3.],
+        face_vertex_counts: None,
+        normals: None,
+    };
+    let mut origin = None;
+    let mesh = math::mesh_in_frame(&raw, &[], Some(&mut origin)).unwrap();
+    assert!(mesh.positions[0].is_nan());
+    assert!((origin.unwrap()[0] + f64::from(mesh.positions[3]) - x).abs() < 1e-5);
+    assert!((mesh.positions[6] - mesh.positions[3] - 0.2).abs() < 1e-5);
+}

@@ -222,3 +222,53 @@ it('shared map-store watermark includes table-only IDs above deferred IDs (#1013
   const view = new MutablePropertyView(null, 'map');
   assert.equal(new StoreEditor(store, view).addEntity('IfcMaterial', ['Authored']).expressId, 901);
 });
+
+it('#16156 fits local IFCX geometry and inspection pieces and exports only trusted world points', async () => {
+  const { parseIfcxViewerModel } = await import('./viewerModelIngest.js');
+  const { parseIfcx } = await import('@ifc-lite/ifcx');
+  const { Ifc5Exporter } = await import('@ifc-lite/export');
+  const x = 2_600_000.125;
+  const buffer = new TextEncoder().encode(JSON.stringify({
+    header: { ifcxVersion: 'ifcx_alpha' }, imports: [], schemas: {}, data: [{
+      path: 'wall', attributes: {
+        'bsi::ifc::class': { code: 'IfcWall', uri: 'https://example.org/IfcWall' },
+        'usd::usdgeom::mesh': { points: [[x, 3, 4], [x + 0.2, 3, 4], [x, 4, 4]], faceVertexIndices: [0, 1, 2] },
+      },
+    }],
+  })).buffer;
+  const { dataStore, geometryResult } = await parseIfcxViewerModel(buffer, undefined, { paramEvaluation: false });
+  const { originalBounds } = geometryResult.coordinateInfo;
+  const { wasmRtcOffset, originShift } = geometryResult.coordinateInfo;
+  assert.equal(geometryResult.coordinateInfo.hasLargeCoordinates, false); // No second JS origin shift.
+  assert.ok(wasmRtcOffset);
+  assert.ok(Math.abs(originalBounds.min.x + 0.1) < 1e-5);
+  assert.ok(Math.abs(originalBounds.max.x - 0.1) < 1e-5);
+  assert.ok(Math.abs(wasmRtcOffset.x - (x + 0.1)) < 1e-5);
+  assert.equal(wasmRtcOffset.y, 3.5);
+  assert.equal(wasmRtcOffset.z, 4);
+  const parsed = await parseIfcx(buffer, { useMeshOrigins: true });
+  const inspection = ifcxViewerPayload({ ...parsed, meshes: [], displayOnlyMeshes: parsed.meshes }, buffer);
+  assert.deepEqual(inspection.geometryResult.coordinateInfo.originalBounds, originalBounds);
+  assert.equal(inspection.geometryResult.totalTriangles, 0);
+  geometryResult.displayOnlyMeshes = inspection.geometryResult.displayOnlyMeshes;
+  const { pointCoordinates } = await import('@/components/viewer/tools/measure-modes/coordinates');
+  const [piece] = geometryResult.meshes;
+  assert.ok(piece.origin);
+  // Move the trusted mesh 25 mm east, 20 mm north and 30 mm up in the render frame.
+  piece.origin = [piece.origin[0] + 0.025, piece.origin[1] + 0.03, piece.origin[2] - 0.02];
+  const [px, py, pz] = piece.positions;
+  const readout = pointCoordinates({ x: px + piece.origin[0], y: py + piece.origin[1], z: pz + piece.origin[2] },
+    { wasmRtcOffsetIfc: wasmRtcOffset, originShift });
+  assert.ok(Math.abs(readout.world.x - (x + 0.025)) < 1e-5);
+  assert.ok(Math.abs(readout.world.y - 3.02) < 1e-5);
+  assert.ok(Math.abs(readout.world.z - 4.03) < 1e-5);
+  const { content } = new Ifc5Exporter(dataStore, geometryResult).export({ onlyTreeEntities: false, includeGeometry: true });
+  const reloaded = await parseIfcx(new TextEncoder().encode(content).buffer, { useMeshOrigins: true });
+  assert.equal(reloaded.meshes.length, 1);
+  const [mesh] = reloaded.meshes;
+  assert.equal(mesh.indices.length, 3);
+  const expected = [x + 0.025, 4.03, -3.02, x + 0.225, 4.03, -3.02, x + 0.025, 4.03, -4.02];
+  for (const [i, coordinate] of expected.entries()) {
+    assert.ok(Math.abs(mesh.positions[i] + (mesh.origin?.[i % 3] ?? 0) - coordinate) < 1e-5);
+  }
+});

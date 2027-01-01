@@ -20,9 +20,14 @@ import type { EntityWorldAabb, GeometryResult, MeshData, Vec3 } from '@ifc-lite/
 import { rebaseOriginByRtcDelta } from '@ifc-lite/geometry/rtc-rebase';
 import { totalYupOffset } from '../geo/coordinate-frame.js';
 
-export type Geometry = Pick<GeometryResult, 'meshes' | 'coordinateInfo' | 'instancedGeometryAabbs'>;
+export type Geometry = Pick<GeometryResult, 'meshes' | 'displayOnlyMeshes' | 'coordinateInfo' | 'instancedGeometryAabbs'>;
 
-/** One mesh's pristine bytes: everything a restore can be asked to put back. */
+/** Inspection meshes turn with the model but remain outside its editable mesh list. */
+export function movingMeshes(geometry: Geometry): MeshData[] {
+  return geometry.displayOnlyMeshes?.length ? geometry.meshes.concat(geometry.displayOnlyMeshes) : geometry.meshes;
+}
+
+/** One mesh’s pristine bytes for restoring its placement. */
 export interface MeshBaseline {
   positions: Float32Array;
   normals: Float32Array | undefined;
@@ -62,7 +67,7 @@ function captureMesh(mesh: MeshData): MeshBaseline {
 
 export function captureRotationBaseline(geometry: Geometry): RotationBaseline {
   const meshes = new Map<MeshData, MeshBaseline>();
-  for (const mesh of geometry.meshes) meshes.set(mesh, captureMesh(mesh));
+  for (const mesh of movingMeshes(geometry)) meshes.set(mesh, captureMesh(mesh));
   return {
     meshes,
     instancedGeometryAabbs: geometry.instancedGeometryAabbs
@@ -101,7 +106,7 @@ export function captureAppendedMeshBaselines(geometry: Geometry, baseline: Rotat
     }
     captured = true;
   }
-  for (const mesh of geometry.meshes) {
+  for (const mesh of movingMeshes(geometry)) {
     if (baseline.meshes.has(mesh)) continue;
     baseline.meshes.set(mesh, captureMesh(mesh));
     // The pristine bounds have to grow with the model, or restoring to a zero
@@ -273,7 +278,7 @@ function remeasurePristineBounds(baseline: RotationBaseline, offset: Offset): vo
 export function remeasureLiveBounds(geometry: Geometry): void {
   if (!geometry.coordinateInfo.shiftedBounds) return;
   const offset = totalYupOffset(geometry.coordinateInfo);
-  const next = measureBounds(geometry.meshes, geometry.instancedGeometryAabbs, offset);
+  const next = measureBounds(movingMeshes(geometry), geometry.instancedGeometryAabbs, offset);
   if (!next) return;
   geometry.coordinateInfo = { ...geometry.coordinateInfo, shiftedBounds: next };
 }
@@ -323,8 +328,9 @@ export function rebaseBaselineByRtcDelta(baseline: RotationBaseline, delta: Read
  * write the vanished flat mesh's pristine bytes over instanced-only boxes
  * that were never rotated from it (#4890 review). */
 export function baselineIsForeign(geometry: Geometry, baseline: RotationBaseline): boolean {
-  if (geometry.meshes.length === 0) return baseline.meshes.size !== 0;
-  return !geometry.meshes.some((mesh) => baseline.meshes.has(mesh));
+  const meshes = movingMeshes(geometry);
+  if (meshes.length === 0) return baseline.meshes.size !== 0;
+  return !meshes.some((mesh) => baseline.meshes.has(mesh));
 }
 
 /**
@@ -343,7 +349,7 @@ export function baselineIsForeign(geometry: Geometry, baseline: RotationBaseline
  * next time the model is visited rather than only at capture time.
  */
 export function dropReleasedVertexBaselines(geometry: Geometry, baseline: RotationBaseline): void {
-  for (const mesh of geometry.meshes) {
+  for (const mesh of movingMeshes(geometry)) {
     if (mesh.positions.length !== 0) continue;
     const pristine = baseline.meshes.get(mesh);
     if (!pristine || pristine.positions.length === 0) continue;
@@ -355,7 +361,7 @@ export function dropReleasedVertexBaselines(geometry: Geometry, baseline: Rotati
 /** Put `geometry` back to the baseline. Exported for `applyModelRotation`,
  * which restores before it turns; nothing else may call it. */
 export function restore(geometry: Geometry, baseline: RotationBaseline): void {
-  for (const mesh of geometry.meshes) {
+  for (const mesh of movingMeshes(geometry)) {
     const pristine = baseline.meshes.get(mesh);
     // A mesh with no baseline has never been baked, so it already IS pristine.
     if (!pristine) continue;

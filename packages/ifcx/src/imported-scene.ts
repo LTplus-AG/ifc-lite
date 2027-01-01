@@ -11,6 +11,7 @@ export function extractImportedScene(
   pathToId: Map<string, number>,
   evaluated?: EvaluatedScene,
   invalidBakePaths?: ReadonlySet<string>,
+  useMeshOrigins = false,
 ) {
-  return executeImportedGraph(composed, pathToId, 3, evaluated, invalidBakePaths);
+  return executeImportedGraph(composed, pathToId, 3, evaluated, invalidBakePaths, useMeshOrigins);
 }

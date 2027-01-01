@@ -65,6 +65,8 @@ export interface IfcxParseResult {
 }
 
 export interface IfcxParseOptions {
+  /** Return distant meshes relative to their double-precision Y-up origin. Default false. */
+  useMeshOrigins?: boolean;
   /** Progress callback */
   onProgress?: (progress: { phase: string; percent: number }) => void;
   /** Optional evaluation of stale parametric geometry after composition. */

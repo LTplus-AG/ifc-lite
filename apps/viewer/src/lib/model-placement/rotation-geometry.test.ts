@@ -416,3 +416,17 @@ describe('modelBoundsCentre', () => {
     assert.equal(modelBoundsCentre(value), null);
   });
 });
+
+it('#16156 turns and restores inspection meshes in the same frame as trusted pieces', () => {
+  const g = { ...geometry(), displayOnlyMeshes: [mesh()] };
+  const baseline = captureRotationBaseline(g);
+  const inspection = g.displayOnlyMeshes[0];
+  applyModelRotation(g, baseline, ROTATION);
+  assert.notDeepEqual(inspection.origin, mesh().origin);
+  assert.deepEqual(inspection.origin, g.meshes[0].origin);
+  assert.deepEqual(inspection.positions, g.meshes[0].positions);
+  applyModelRotation(g, baseline, { ...ROTATION, angle: 0 });
+  assert.deepEqual(inspection.origin, mesh().origin);
+  assert.deepEqual(inspection.positions, mesh().positions);
+  assert.equal(g.meshes.length, 1);
+});

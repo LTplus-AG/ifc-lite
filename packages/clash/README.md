@@ -141,3 +141,12 @@ rationale in
 ## License
 
 MPL-2.0
+
+### Distant IFCX coordinates
+
+The standalone `elementsFromIfcx` adapter returns absolute single-precision
+positions so that separately loaded models share coordinates. Near 2,600,000 m,
+distances between elements can be wrong by up to 250 mm. The viewer subtracts
+a common site offset before checking clashes, so it avoids this rounding on
+a single compact site. One offset cannot keep widely separated sites close
+to zero at the same time.

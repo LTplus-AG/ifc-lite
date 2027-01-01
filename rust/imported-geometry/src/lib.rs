@@ -71,9 +71,14 @@ impl std::fmt::Display for ImportError {
 impl std::error::Error for ImportError {}
 pub fn plan(definition: ImportedDefinition) -> ReadyOperation { ReadyOperation { definition: Arc::new(definition), seal: Arc::new(()) } }
 pub fn execute(op: &ReadyOperation) -> Result<ExecutedOperation, ImportError> {
+    execute_in_frame(op, None)
+}
+fn execute_in_frame(
+    op: &ReadyOperation, origin: Option<&mut Option<[f64; 3]>>,
+) -> Result<ExecutedOperation, ImportError> {
     let d = &op.definition;
     let output = match &d.source {
-        ImportedSource::Mesh(mesh) => ImportedOutput::Mesh(math::mesh(mesh, &d.transform_stack)?),
+        ImportedSource::Mesh(mesh) => ImportedOutput::Mesh(math::mesh_in_frame(mesh, &d.transform_stack, origin)?),
         ImportedSource::Points(points) => ImportedOutput::Points(math::points(points, &d.transform_stack)?),
     };
     Ok(ExecutedOperation { identity: d.identity, output, seal: Arc::clone(&op.seal) })

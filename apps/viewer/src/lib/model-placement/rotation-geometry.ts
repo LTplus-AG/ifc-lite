@@ -24,7 +24,7 @@
  */
 
 import type { EntityWorldAabb, MeshData } from '@ifc-lite/geometry';
-import { restore, type Geometry, type RotationBaseline } from './rotation-baseline.js';
+import { movingMeshes, restore, type Geometry, type RotationBaseline } from './rotation-baseline.js';
 import { isZeroRotation, type ModelRotation } from './rotation.js';
 import { toRenderTranslation } from './translation.js';
 import { replacePositions } from '../held-lift.js';
@@ -182,7 +182,7 @@ function rotateMesh(mesh: MeshData, yaw: Yaw, boxYaw: Yaw, bounds: { min: number
 /** Remember how `geometry` stands, for {@link applyModelRotation} to be undone. A turn writes into new arrays only, so undoing it needs no memory for vertices (#14787). */
 export function standing(geometry: Geometry, baseline: RotationBaseline): () => void {
   const { coordinateInfo, instancedGeometryAabbs } = geometry, { bakedInstanced } = baseline;
-  const meshes = geometry.meshes.map((mesh) => {
+  const meshes = movingMeshes(geometry).map((mesh) => {
     const { positions, normals, origin, localToWorld, geometryAabb } = mesh;
     return { mesh, positions, normals, origin, localToWorld, geometryAabb };
   });
@@ -237,7 +237,7 @@ export function applyModelRotation(
   const bounds = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   const offset = totalYupOffset(geometry.coordinateInfo);
   const boxYaw = worldBoxYaw(yaw, offset);
-  for (const mesh of geometry.meshes) {
+  for (const mesh of movingMeshes(geometry)) {
     rotateMesh(mesh, yaw, boxYaw, bounds);
     // A mesh whose buffers a bounded-mode release freed has no vertices left to
     // measure, but its entity box still says where it is.

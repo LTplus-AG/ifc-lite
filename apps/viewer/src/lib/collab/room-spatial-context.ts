@@ -4,7 +4,9 @@
 
 /** #6499: immutable spatial facts belong to the model slot, not its GUID roots. */
 import { computeTransformMatrix, extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
-import type { CoordinateInfo } from '@ifc-lite/geometry';
+import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
+import { convergeGeometryOntoRtcAnchor } from '@ifc-lite/geometry/rtc-rebase';
+import { renderFrameWorldOffset } from '@ifc-lite/geometry/world-frame';
 import type { CollabSession, ModelSlot } from '@ifc-lite/collab';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { positionCompletion } from '@/lib/geo/complete-position';
@@ -316,11 +318,31 @@ export function currentSpatialFacts(doc: CollabSession['doc'], { slotId }: Model
   return { spatialContext: doc.getMap<{ spatialContext?: unknown } | undefined>('models').get(slotId)?.spatialContext };
 }
 
+/**
+ * Only freshly parsed IFCX snapshots come here. Their originShift is zero.
+ * Move their origins into the slot's frame before encoding or displaying
+ * inline geometry. Hydrated blobs already use that frame (#16156).
+ */
+export function placeRoomSnapshot(geometry: GeometryResult, saved?: CoordinateInfo): void {
+  if (!saved && !geometry.coordinateInfo.wasmRtcOffset) return;
+  convergeGeometryOntoRtcAnchor([geometry], renderFrameWorldOffset(saved));
+  if (saved) {
+    geometry.coordinateInfo = saved;
+  } else {
+    // Older rooms have absolute vertices and no anchor. Never let the
+    // snapshot parser's private centre become the offset of a stored blob.
+    delete geometry.coordinateInfo.wasmRtcOffset;
+    delete geometry.coordinateInfo.wasmRtcFrame;
+  }
+}
+
 export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: { spatialContext?: unknown }, notify: (message: string) => void): void {
   rebuiltFromRoom.add(payload.dataStore);
+  let context: RoomSpatialContext | undefined;
   try {
     const decoded = decodeRoomSpatialContext(slot.spatialContext);
-    const context = decoded ? structuredClone(decoded) : undefined;
+    context = decoded ? structuredClone(decoded) : undefined;
+    placeRoomSnapshot(payload.geometryResult, context?.coordinateInfo);
     if (!context) {
       // Neither the room nor an attached file says: an edit would be completed with 0 (#14602).
       if (payload.dataStore.georeferencing === undefined) markGeoreferenceUnstated(payload.dataStore);
@@ -328,7 +350,6 @@ export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: { spa
     }
     restoreRoomSpatialFacts(payload.dataStore, context);
     if (context.coordinateInfo) {
-      payload.geometryResult.coordinateInfo = context.coordinateInfo;
       const symbolic = roomSymbolicSource(payload.dataStore);
       if (symbolic) {
         symbolic.rtcFrame = context.coordinateInfo.wasmRtcFrame;
@@ -337,6 +358,8 @@ export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: { spa
       }
     }
   } catch (error) {
+    // Unreadable facts cannot supply a frame for absolute blobs either.
+    if (!context && payload.geometryResult.coordinateInfo?.wasmRtcOffset) placeRoomSnapshot(payload.geometryResult);
     // Also with the file attached: the owner may have changed its position since.
     markGeoreferenceUnstated(payload.dataStore);
     if (!isRoomNoticeError(error)) console.warn('[collab] room spatial context could not be applied:', error);

@@ -19,6 +19,8 @@ import { executeImportedGraph } from './imported-graph.js';
 export interface MeshData {
   expressId: number;
   ifcType?: string;
+  /** When present, add this Y-up translation in double precision to each position. */
+  origin?: [number, number, number];
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;

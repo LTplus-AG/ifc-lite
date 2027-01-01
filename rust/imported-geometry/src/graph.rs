@@ -103,6 +103,8 @@ mod placements;
 pub struct GraphProgram {
     store: u64, revision: u64, nodes: Vec<Node>, seeds: Vec<u32>, passes: Vec<bool>, pass: usize,
     queue: Vec<Frame>, current: Option<Frame>, pending: Option<Event>,
+    pub(crate) use_mesh_origins: bool,
+    pub(crate) mesh_origin: Option<[f64; 3]>,
     pending_transform: Option<[f64; 16]>,
     emitted: placements::Placements,
     sequence: u32, occurrence: u64, retained: Vec<RetainedSource>, failure: Option<ImportError>,
@@ -186,6 +188,7 @@ impl GraphProgram {
         let seeds = seeds(&nodes, candidates)?;
         let passes = match mode { 1 => vec![true], 2 => vec![false], _ => vec![true, false] };
         let mut program = Self { store, revision, nodes, seeds, passes, pass: 0, queue: Vec::new(),
+            use_mesh_origins: false, mesh_origin: None,
             current: None, pending: None, sequence: 0, occurrence: 0, pending_transform: None, emitted: placements::Placements::default(), retained: Vec::new(), failure: None, definitions: HashMap::new(), point_metadata: HashMap::new(), limits: LIMITS, queued_bytes: 0, retained_bytes: 0 };
         program.seed_pass()?;
         Ok(program)
@@ -309,7 +312,9 @@ impl GraphProgram {
         if self.definitions.get(&key).is_some_and(|known| !same_source(known, &definition.source)) {
             return Err(self.fail(ImportError::IdentityMismatch));
         }
-        match scene::evaluate(definition) {
+        self.mesh_origin = None;
+        let origin = self.use_mesh_origins.then_some(&mut self.mesh_origin);
+        match scene::evaluate_in_frame(definition, origin) {
             Ok(assembly) => Ok(assembly),
             Err(error) => Err(self.fail(error)),
         }

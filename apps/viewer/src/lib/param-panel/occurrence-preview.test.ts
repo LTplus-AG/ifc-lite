@@ -173,3 +173,22 @@ it('ifcx-param#95 disposing an older panel cannot clear a newer preview of the s
   current.dispose();
   assert.equal(shown(7), undefined);
 });
+
+it('#16156 subtracts the model offset once from a distant preview and follows its federation', async () => {
+  const x = 2_600_000.125;
+  load(info({ wasmRtcOffset: { x, y: 0, z: 0 } }));
+  const preview = createOccurrencePreview('second', 7);
+  try {
+    await preview.show([{ ...triangle(7, 3), origin: [x + 0.025, 0, 0] }]);
+    assert.ok(Math.abs(corner(1007) - 3.025) < 1e-5);
+    const { models } = useViewerStore.getState();
+    const previous = models.get('second')!;
+    const coordinateInfo = info({ wasmRtcOffset: { x: x + 1, y: 0, z: 0 } });
+    const moved = { ...previous, geometryResult: { ...previous.geometryResult!, coordinateInfo } };
+    useViewerStore.setState({ models: new Map(models).set('second', moved) });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(Math.abs(corner(1007) - 2.025) < 1e-5);
+  } finally {
+    preview.dispose();
+  }
+});

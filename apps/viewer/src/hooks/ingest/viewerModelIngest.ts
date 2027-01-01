@@ -7,18 +7,21 @@ import { sourceWatermark } from '../../utils/source-watermark.js';
 import { buildIfcxDataStore, createSyntheticDataStore, type IfcDataStore, type PointCloudExtraction } from '@ifc-lite/parser';
 import type { IfcxParseResult } from '@ifc-lite/ifcx';
 import { type GeometryResult, type MeshData, type PointCloudAsset } from '@ifc-lite/geometry';
+import { convergeGeometryOntoRtcAnchor } from '@ifc-lite/geometry/rtc-rebase';
+import { viewerToIfcAxes } from '@ifc-lite/geometry/world-frame';
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { parseGLB, parseGLBToMeshData, parseGLBImageResources } from '@ifc-lite/cache';
 import type { SchemaVersion } from '../../store/types.js';
 import type { IfcxDataStore } from './federatedIfcxComposition.js';
 import type { ContainerVisibilityPlan } from '../../lib/container-visibility.js';
-import { calculateMeshBounds, createCoordinateInfo, expandBoundsForPointClouds, normalizeColor, updateBoundsFromPositions } from '../../utils/localParsingUtils.js';
+import { calculateMeshBounds, createCoordinateInfo, expandBoundsForPointClouds, MAX_VALID_COORD, normalizeColor, updateBoundsFromPositions } from '../../utils/localParsingUtils.js';
 import { withIfcxParamEvaluation, type ParamOptions } from './ifcxParamEvaluation.js';
 import { loadPhase, type LoadPhaseKey } from '@/lib/file-opening-text';
 
 export { buildIfcxDataStore };
 
 interface RawIfcxMesh {
+  origin?: [number, number, number];
   expressId?: number;
   express_id?: number;
   id?: number;
@@ -88,6 +91,7 @@ export function convertIfcxMeshes(rawMeshes: RawIfcxMesh[]): MeshData[] {
     const normals = mesh.normals instanceof Float32Array ? mesh.normals : new Float32Array(mesh.normals || []);
 
     return {
+      ...(mesh.origin ? { origin: mesh.origin } : {}),
       expressId: mesh.expressId ?? mesh.express_id ?? mesh.id ?? 0,
       positions,
       indices,
@@ -142,7 +146,7 @@ export async function parseIfcxViewerModel(
   // (~600 KB). Importing it on demand keeps it out of the eager startup chunks.
   const { parseIfcx } = await import('@ifc-lite/ifcx');
   const parse = (param?: ParamOptions) => parseIfcx(buffer, {
-    ...param, retainDraftSource: param?.retainParametric,
+    ...param, useMeshOrigins: true, retainDraftSource: param?.retainParametric,
     knownIds: opts?.knownIds, onProgress: ifcxLoadProgress(onProgress),
   });
   const ifcxResult = opts?.paramEvaluation === false
@@ -196,7 +200,7 @@ export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuff
 
   const { bounds, stats } = calculateMeshBounds(meshes);
   // Fit every visible mesh without counting rejected bakes in model statistics.
-  for (const mesh of displayOnlyMeshes) updateBoundsFromPositions(bounds, mesh.positions);
+  for (const mesh of displayOnlyMeshes) updateBoundsFromPositions(bounds, mesh.positions, undefined, mesh.origin);
   // Empty geometry (e.g. a collab recipient reconstructing before blob hydration
   // with `allowEmptyGeometry`): calculateMeshBounds returns ±Infinity sentinels,
   // which make coordinateInfo invalid. Collapse to a zero box; real bounds arrive
@@ -212,16 +216,29 @@ export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuff
   if (import.meta.env?.DEV && buffer.byteLength <= 262144 && ifcxResult.pathToId?.size <= 16) {
     Object.assign(dataStore, { productPaths: ifcxResult.pathToId });
   }
+  const geometryResult: GeometryResult = {
+    meshes,
+    ...(displayOnlyMeshes.length ? { displayOnlyMeshes } : {}),
+    pointClouds,
+    totalVertices: stats.totalVertices,
+    totalTriangles: stats.totalTriangles,
+    coordinateInfo: createCoordinateInfo(bounds),
+  };
+  // Use the ordinary IFC render frame for all visible geometry (#16156).
+  // Do not move two widely separated sites to a midpoint where neither
+  // would pass the viewer's fit and selection coordinate filter.
+  const { min, max } = bounds;
+  const extent = Math.max(max.x - min.x, max.y - min.y, max.z - min.z);
+  const distance = Math.max(-min.x, -min.y, -min.z, max.x, max.y, max.z);
+  if (distance >= 256 && Number.isFinite(distance) && extent < 2 * MAX_VALID_COORD) {
+    const anchor = viewerToIfcAxes({
+      x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2,
+    });
+    convergeGeometryOntoRtcAnchor([geometryResult], anchor);
+  }
   return {
     dataStore,
-    geometryResult: {
-      meshes,
-      ...(displayOnlyMeshes.length ? { displayOnlyMeshes } : {}),
-      pointClouds,
-      totalVertices: stats.totalVertices,
-      totalTriangles: stats.totalTriangles,
-      coordinateInfo: createCoordinateInfo(bounds),
-    },
+    geometryResult,
     schemaVersion: 'IFC5',
     pathToId: ifcxResult.pathToId,
     idToPath: ifcxResult.idToPath,

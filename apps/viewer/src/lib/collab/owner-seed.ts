@@ -33,7 +33,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { seedGeometryToRoom, type CollabGeomApi, type SeedGeometryReport } from './geometry-sync';
 import { classifySeed, interruptedSeedMarker, markerFromReport, seedFailureMessage, writeGeometrySeedMarker } from './geometry-seed-signal';
-import { createRoomSpatialContext } from './room-spatial-context';
+import { createRoomSpatialContext, currentSpatialFacts, decodeRoomSpatialContext, placeRoomSnapshot } from './room-spatial-context';
 import { seedSlotStructure } from './owner-seed-structure';
 import { roomUnitsOf } from './room-units';
 import { collabNotice } from './collab-notices';
@@ -212,7 +212,7 @@ async function seedModel(
 
   // ── Structure: once per slot. ──
   // A slot the room has says itself how it spells the paths of its file (#14966).
-  let slot: ModelSlotRef | undefined = collab.getModelSlot(doc, ref.slotId);
+  let slot = collab.getModelSlot(doc, ref.slotId);
   if (!slot) {
     deps.onPhase('structure');
     wrote = true;
@@ -259,6 +259,10 @@ async function seedModel(
     // seeding, plan Fix 2.) The file's paths are re-homed under the slot by
     // the runtime's own rule, exactly as `seedFromIfcx` re-homed the entities.
     const parsed = await deps.parseIfcx(toArrayBuffer(store.source.materialize()));
+    // Parsing this file alone can pick a different centre from the owner's
+    // federation. Encode in the slot's saved frame, including on backfill.
+    const saved = decodeRoomSpatialContext(currentSpatialFacts(doc, slot).spatialContext);
+    placeRoomSnapshot(parsed.geometryResult, saved?.coordinateInfo);
     const meshes = parsed.geometryResult.meshes;
     if (meshes.length === 0) return { report: null, wrote };
     deps.onPhase('geometry');

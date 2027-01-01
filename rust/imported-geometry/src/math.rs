@@ -98,12 +98,50 @@ pub(crate) fn mesh_point(row: &[f64], transform: Option<&[f64; 16]>) -> Result<[
     Ok(placed(p, m, w, false))
 }
 
-pub(crate) fn mesh(source:&RawMesh,stack:&[RawMatrix])->Result<MeshOutput,ImportError> {
-    let transform=compose(stack,true);
-    let mut positions=Vec::with_capacity(source.points.len()*3);
+#[cfg(test)]
+pub(crate) fn mesh(source: &RawMesh, stack: &[RawMatrix]) -> Result<MeshOutput, ImportError> {
+    mesh_in_frame(source, stack, None)
+}
+
+// Inspect all finite placed points. Below 256 m half an f32 step is
+// under 0.01 mm. For a span too wide for one local frame, prefer the
+// distant end so an unused vertex at zero cannot spoil a distant detail.
+fn mesh_anchor(source: &RawMesh, transform: Option<&[f64; 16]>) -> Result<Option<[f64; 3]>, ImportError> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
     for row in &source.points {
-        let p = mesh_point(row, transform.as_ref())?;
+        let point = mesh_point(row, transform)?;
+        if point.iter().all(|v| v.is_finite()) {
+            for i in 0..3 {
+                lo[i] = lo[i].min(point[i]);
+                hi[i] = hi[i].max(point[i]);
+            }
+        }
+    }
+    if !lo[0].is_finite() || (0..3).all(|i| lo[i] > -256. && hi[i] < 256.) {
+        return Ok(None);
+    }
+    Ok(Some(std::array::from_fn(|i| {
+        if hi[i] - lo[i] < 512. { (lo[i] + hi[i]) * 0.5 }
+        else if hi[i].abs() >= lo[i].abs() { hi[i] } else { lo[i] }
+    })))
+}
+
+pub(crate) fn mesh_in_frame(
+    source: &RawMesh, stack: &[RawMatrix], origin: Option<&mut Option<[f64; 3]>>,
+) -> Result<MeshOutput, ImportError> {
+    let transform = compose(stack, true);
+    let anchor = if origin.is_some() { mesh_anchor(source, transform.as_ref())? } else { None };
+    let mut positions = Vec::with_capacity(source.points.len() * 3);
+    for row in &source.points {
+        let mut p = mesh_point(row, transform.as_ref())?;
+        if let Some(o) = anchor {
+            for (v, delta) in p.iter_mut().zip(o) { *v -= delta; }
+        }
         positions.extend(yup(p));
+    }
+    if let Some(slot) = origin {
+        *slot = anchor.map(|[x, y, z]| [x, z, -y]);
     }
     let mut indices=Vec::new();
     if let Some(counts)=source.face_vertex_counts.as_ref().filter(|x| !x.is_empty()) {

@@ -115,12 +115,13 @@ export function executeImportedGraph(
   mode: 1 | 2 | 3,
   evaluated?: EvaluatedScene,
   invalidBakePaths?: ReadonlySet<string>,
+  useMeshOrigins = false,
 ) {
   const { nodes, indices } = sourceGraph(composed, evaluated?.edges);
   const types = typeNodes(composed);
   assertBoundedExpansion(nodes, indices, evaluated?.edges);
   const source = new ImportedSourceDocument();
-  const open = new ImportWriter(100).u64(source.store).u64(source.revision).u32(mode).u32(composed.size).u32(nodes.length);
+  const open = new ImportWriter(useMeshOrigins ? 108 : 100).u64(source.store).u64(source.revision).u32(mode).u32(composed.size).u32(nodes.length);
   for (const node of nodes) {
     const children = evaluated?.edges.get(node) ?? node.children;
     open.identityString(node.path).u32(children.size);
@@ -202,10 +203,11 @@ export function executeImportedGraph(
           reply.f64(points.pointCount).string(points.sourcePrecision).string(points.sourceEncoding);
         }
         reply.run();
-      } else if (kind === 5) {
+      } else if (kind === 5 || kind === 7) {
         readColor(event);
         const mesh: MeshData = { expressId, ifcType, positions: event.floats(), normals: event.floats(),
           indices: event.indices(), color: resolveImportedColor(frame) ?? [0.8, 0.8, 0.8, 1] };
+        if (kind === 7) mesh.origin = event.triple();
         // A classless bake part can own a recorded mesh without having an
         // express ID. Use the reached lineage as well as the product context.
         let invalidStoredBake = false;

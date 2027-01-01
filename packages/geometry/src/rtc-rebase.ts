@@ -218,6 +218,10 @@ export function convergeGeometryOntoRtcAnchor<T extends RtcRebaseGeometry>(
       part.origin = rebaseOriginByRtcDelta(part.origin, delta);
     };
     geometry.meshes.forEach(move);
+    // GeometryResult can also carry inspection-only IFCX pieces (#16156).
+    // Keep the structural input for other geometry hosts unchanged.
+    const display = (geometry as T & { displayOnlyMeshes?: RtcRebaseGeometry['meshes'] }).displayOnlyMeshes;
+    display?.forEach(move);
     // Inline clouds share their meshes' frame and move the same way (#10029).
     cloudsOf(geometry).forEach((cloud) => { if (!isStreamedDescriptor(cloud)) move(cloud); });
     geometry.coordinateInfo = rebaseCoordinateInfoOntoRtcAnchor(geometry.coordinateInfo, anchor);

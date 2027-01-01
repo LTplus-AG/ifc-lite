@@ -5,10 +5,12 @@ point coordinates. It does not parse IFCX, STEP or USD, assign product IDs,
 or decode external assets. `graph::GraphProgram` owns iterative graph traversal,
 inheritance/visibility eligibility, the emitted-key set, ordered mesh/point passes
 and sequenced source requests. The host supplies composed graph facts, encodes the
-historical dedup key and performs the established attribute/image/point codecs. `ImportedDefinition`
+body, owner and colour key and performs the established attribute/image/point codecs. `ImportedDefinition`
 owns original f64 numeric arrays and the root-to-leaf raw matrix stack.
 `scene::ImportedGeometryProgram` admits occurrences, issues Ready operations,
 checks completion identity and kind, and retains source alongside assembled output.
+Rust compares repeated placements in f64 on the retained vertices. A second
+path is an alias only if every vertex is within one micrometre.
 The format adapter remains the authority for composition, metadata and codecs.
 
 The same `process_packet` executes natively and in the small generated artifact used by
@@ -67,3 +69,9 @@ by their host owner, including errors; no request borrow crosses a host callback
 The raw C exports allocate/free exact byte slices and execute one complete packet.
 Every host allocation is freed in a finally block after output is copied. A
 caller must never pass foreign pointers or incorrect allocation lengths.
+
+Graph open operation 108 accepts the same payload as 100 and opts into local
+mesh positions. A rebased mesh uses event 7, with the event 5 payload followed
+by three f64 values for its Y-up origin in metres. Add that origin once to
+recover world coordinates. Operation 100 and direct numeric packets always
+return absolute positions.

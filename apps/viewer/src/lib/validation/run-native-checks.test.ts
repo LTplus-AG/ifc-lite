@@ -178,3 +178,15 @@ it('IDS scopes candidate scans while preserving referenced property definitions 
   const scopedPropInside = await runIdsCheck({ ...input, document: propOnlyDoc, entityIds: [100] });
   assert.equal(scopedPropInside.report.summary.totalEntitiesChecked, 1, 'non-entity broadphase includes entities inside the subset');
 });
+
+it('keeps missing STEP references visible in a scoped IDS run (#15686)', async () => {
+  const bytes = new TextEncoder().encode(IFC.replace('(#101)', '(#994)'));
+  const dataStore = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  const { report, snapshot } = await runIdsCheck({
+    document, modelId: 'M', dataStore, locale: 'en', models, entityIds: [100],
+  });
+  const [gap] = report.specificationResults[0].notEvaluated ?? [];
+  assert.equal(gap?.expressId, 100);
+  assert.match(gap.reason, /#994/);
+  assert.equal(snapshot.summary.failed, 0);
+});

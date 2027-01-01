@@ -12,7 +12,8 @@ fn a_part_may_not_change_its_volume_14824() {
     let base = boxed(SIZE).part().origin;
     let kept = |a: &Shape, b: &Shape| is_as_large(&[a.part()], &[b.part()], &base);
     assert!(kept(&boxed(SIZE).split(1e-7), &boxed(SIZE)));
-    assert!(!kept(&boxed(SIZE), &boxed([1.0, 0.100_03, 2.7])), "0.03 % more volume");
+    let cube = |up: f32| boxed([0.1, 0.1, 0.1 + up]);
+    assert!(kept(&cube(0.0), &cube(0.9e-5)) && !kept(&cube(0.0), &cube(1.1e-5)), "0.009 and 0.011 %");
     // 10 m2 that move by 0.095 and 0.119 um, far less than 0.01 %.
     let slab = |up: u32| boxed([2.5, f32::from_bits(0.8_f32.to_bits() + up), 4.0]);
     assert!(kept(&slab(0), &slab(1)) && !kept(&slab(0), &slab(2)), "0.6 and 1.2 cm3");
@@ -45,16 +46,11 @@ fn a_gap_is_closed_only_below_one_cubic_centimetre_14824() {
     }
 }
 
-/// Over 25 m2 that is 167 cm3, which the volume of the open box, seen from a corner of that
-/// floor, hides.
+/// In a small body less than 1 cm3 counts: 0.01 % of its volume. The floor of 50 mm sweeps
+/// more than that. The volume of the open box, seen from a corner of that floor, hides it.
 #[test]
 fn what_the_faces_sweep_counts_not_where_it_is_seen_from_14824() {
-    let gap = low_floor(5.0);
-    let lifted = boxed([5.0; 3]);
-    let base = gap.part().origin;
-    let (was, is) = (volume(&[gap.part()], &base), volume(&[lifted.part()], &base));
-    assert!((swept(&[gap.part()], &[lifted.part()], &base).0 - (was - is)).abs() > 1e-4, "{was} {is}");
-    assert!(gap.joined().is_none());
+    assert!(low_floor(0.1).joined().is_some() && low_floor(0.05).joined().is_none());
 }
 
 /// The nearest corners first: where the wide step would change too much, what the first one

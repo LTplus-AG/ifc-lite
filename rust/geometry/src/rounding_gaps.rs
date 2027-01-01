@@ -130,36 +130,36 @@ fn is_near(a: &ElementPart, b: &ElementPart, base: &[f64; 3], reach: f64) -> boo
 /// sheets that face each other have no volume alone, but one between them. The volume of an
 /// open element depends on where it is seen from, what its faces sweep does not: both count.
 fn is_as_large(a: &[ElementPart], b: &[ElementPart], base: &[f64; 3]) -> bool {
-    let (va, vb) = (volume(a, base), volume(b, base));
-    let most = SAME_VOLUME_M3.min(va.abs() * SAME_VOLUME_REL);
-    let (swept, at_most) = swept(a, b, base);
-    (va - vb).abs() <= most && swept.abs() <= most && at_most < SAME_VOLUME_M3
-}
-
-/// The volume between the faces of `a` and the same faces of `b`, and a limit it cannot pass
-/// wherever the element is open: the area of each face times the farthest any of its corners
-/// leaves its plane, all added up, so that nothing cancels out.
-fn swept(a: &[ElementPart], b: &[ElementPart], base: &[f64; 3]) -> (f64, f64) {
     let triangles = |parts| <[ElementPart]>::iter(parts).flat_map(|p| p.triangles(base)).map(|t| t.map(Point3::from));
-    let moved = triangles(a).zip(triangles(b)).filter(|(a, b)| a != b);
-    moved.fold((0.0, 0.0), |(swept, at_most), (a, b)| {
-        let area = |t: [Point3<f64>; 3]| (t[1] - t[0]).cross(&(t[2] - t[0])) / 2.0;
-        let area = (area(a) + area(b)) / 2.0;
-        let by = [0, 1, 2].map(|k| (b[k] - a[k]).dot(&area));
-        (swept + (by[0] + by[1] + by[2]) / 3.0, at_most + by.iter().fold(0.0, |m: f64, by| m.max(by.abs())))
-    })
+    let mut both = triangles(a).zip(triangles(b)).peekable();
+    let Some((from_a, from_b)) = both.peek().map(|(a, b)| (a[0], b[0])) else { return true };
+    // Enclosed volume, seen from the first corner. The gaps of a rounding step do not count.
+    let volume = |t: &[Point3<f64>; 3], from: Point3<f64>| (t[0] - from).dot(&(t[1] - from).cross(&(t[2] - from))) / 6.0;
+    let (mut va, mut vb, mut sum, mut at_most) = (0.0, 0.0, 0.0, 0.0);
+    for (a, b) in both {
+        va += volume(&a, from_a);
+        vb += volume(&b, from_b);
+        if a != b {
+            let (swept, limit) = swept(&a, &b);
+            sum += swept;
+            at_most += limit;
+            if at_most >= SAME_VOLUME_M3 {
+                return false;
+            }
+        }
+    }
+    let most = SAME_VOLUME_M3.min(va.abs() * SAME_VOLUME_REL);
+    (va - vb).abs() <= most && sum.abs() <= most
 }
 
-/// Enclosed volume, seen from the first corner. The gaps of a rounding step do not count.
-fn volume(parts: &[ElementPart], base: &[f64; 3]) -> f64 {
-    let mut triangles = parts.iter().flat_map(|p| p.triangles(base)).peekable();
-    let Some(from) = triangles.peek().map(|t| Point3::from(t[0])) else { return 0.0 };
-    triangles
-        .map(|t| {
-            let [a, b, c] = t.map(|p| Point3::from(p) - from);
-            a.dot(&b.cross(&c)) / 6.0
-        })
-        .sum()
+/// The volume between a face and where it goes, and a limit that holds however the element
+/// is open: its area times the farthest any of its corners leaves its plane. Added up over
+/// all faces, nothing in the limit cancels out.
+fn swept(a: &[Point3<f64>; 3], b: &[Point3<f64>; 3]) -> (f64, f64) {
+    let area = |t: &[Point3<f64>; 3]| (t[1] - t[0]).cross(&(t[2] - t[0])) / 2.0;
+    let area = (area(a) + area(b)) / 2.0;
+    let by = [0, 1, 2].map(|k| (b[k] - a[k]).dot(&area));
+    ((by[0] + by[1] + by[2]) / 3.0, by.iter().fold(0.0, |most, by| by.abs().max(most)))
 }
 
 /// The corners of an element that may be copies of one: ends of open edges close together.

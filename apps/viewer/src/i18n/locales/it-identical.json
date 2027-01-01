@@ -1343,6 +1343,10 @@
     "value": "Rhino 8",
     "reason": "rhinoExport.version.8: Product name and version number; required for exact product recognition when choosing the archive version."
   },
+  "ribbon.analyze.lca": {
+    "value": "CO₂ / LCA",
+    "reason": "ribbon.analyze.lca: LCA is the abbreviation Italian practice and standards use for the life cycle assessment, next to the chemical formula."
+  },
   "ribbon.commandsShortcut": {
     "value": "Ctrl+K",
     "reason": "ribbon.commandsShortcut: Literal keyboard shortcut notation; modifier names and the shortcut key identify physical commands."

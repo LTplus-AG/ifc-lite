@@ -163,6 +163,8 @@ export const pack37It = {
   'ribbon.analyze.loadReportTooltip': 'Rapporto di caricamento per modello e avvisi sulla geometria',
   'ribbon.analyze.dataGroup': 'Dati',
   'ribbon.analyze.costTooltip': 'Ispettore dei costi IFC 5D',
+  'ribbon.analyze.lca': 'CO₂ / LCA',
+  'ribbon.analyze.lcaTooltip': 'Valutazione del ciclo di vita: CO₂ e altri impatti causati dai materiali',
   'ribbon.analyze.listsTooltip': 'Elenchi di entità',
   'ribbon.analyze.scheduleTooltip': 'Programma dei lavori (Gantt)',
   'ribbon.analyze.chartsTooltip': 'Grafici collegati al modello: fai clic su una barra per selezionarla in 3D',

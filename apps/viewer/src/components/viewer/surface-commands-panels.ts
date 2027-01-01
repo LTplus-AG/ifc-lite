@@ -57,9 +57,10 @@ function rightCommand<const Id extends string>(
   id: Id, panel: RightPanel, keywords: string, icon: Command['icon'],
   ribbon = false,
   enabled: (state: SurfaceCommandState) => boolean = alwaysEnabled,
+  ribbonLabelKey?: TranslationKey,
 ): SurfaceCommandDefinition & { id: Id } {
   return {
-    id, panelId: panel, panelGroup: panelGroupFor(panel),
+    id, panelId: panel, panelGroup: panelGroupFor(panel), ribbonLabelKey,
     labelKey: panelTitleKey(panel), keywords, keywordsKey: CHILD_PATH_KEYS[panel], detailKey: CHILD_PATH_KEYS[panel],
     category: 'Panels', icon, surfaces: ribbon ? paletteAndRibbon : paletteOnly, enabled,
     run: (context) => {
@@ -131,7 +132,7 @@ export const PANEL_SURFACE_COMMANDS = [
   rightCommand('panel:changeSets', 'changeSets', 'change set changeset edits group active export import share discard', GitBranch, true),
   rightCommand('panel:solarAnalysis', 'solarAnalysis', 'solar roof sun hours exposure irradiation shadow panels energy PV', Sun, true),
   rightCommand('panel:cost', 'cost', '5d cost schedule item quantity budget estimate rates currency subtotal assignments', Coins, true),
-  rightCommand('panel:lca', 'lca', 'lca life cycle assessment kbob carbon gwp co2 embodied ubp primary energy oekobilanz', Leaf),
+  rightCommand('panel:lca', 'lca', 'lca life cycle assessment kbob carbon gwp co2 embodied ubp primary energy oekobilanz', Leaf, true, alwaysEnabled, 'ribbon.analyze.lca'),
   {
     id: 'panel:chat', panelId: 'script', panelGroup: panelGroupFor('script'),
     labelKey: 'commandPalette.panel.chat.label', searchLabel: 'AI Chat',

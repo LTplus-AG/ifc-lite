@@ -162,6 +162,8 @@ export const pack35Ru = {
   "ribbon.analyze.loadReportTooltip": "Отчёт о загрузке каждой модели и предупреждения о геометрии",
   "ribbon.analyze.dataGroup": "Данные",
   "ribbon.analyze.costTooltip": "Инспектор затрат IFC 5D",
+  "ribbon.analyze.lca": "CO₂ / ОЖЦ",
+  "ribbon.analyze.lcaTooltip": "Оценка жизненного цикла: CO₂ и другие воздействия материалов",
   "ribbon.analyze.listsTooltip": "Списки сущностей",
   "ribbon.analyze.scheduleTooltip": "График строительства (Gantt)",
   "ribbon.analyze.chartsTooltip": "Диаграммы, связанные с моделью — щёлкните столбец, чтобы выбрать его в 3D",

@@ -303,6 +303,8 @@ export const pack32De = {
   'ribbon.analyze.loadReportTooltip': 'Ladebericht und Geometriewarnungen pro Modell',
   'ribbon.analyze.dataGroup': 'Daten',
   'ribbon.analyze.costTooltip': 'IFC-5D-Kosteninspektor',
+  'ribbon.analyze.lca': 'CO₂ / Ökobilanz',
+  'ribbon.analyze.lcaTooltip': 'Ökobilanz: was die Materialien an CO₂ und anderen Umweltwirkungen verursachen',
   'ribbon.analyze.listsTooltip': 'Entitätslisten',
   'ribbon.analyze.scheduleTooltip': 'Bauablaufplan (Gantt)',
   'ribbon.analyze.chartsTooltip': 'An das Modell gebundene Diagramme – ein Klick auf einen Balken wählt ihn in 3D aus',

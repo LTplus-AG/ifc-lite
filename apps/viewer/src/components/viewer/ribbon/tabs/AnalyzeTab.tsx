@@ -10,6 +10,7 @@
  */
 import type { ElementType } from 'react';
 import {
+  LifeCycle,
   SunStudy,
   Compare,
   Layer,
@@ -69,7 +70,7 @@ export function AnalyzeTab() {
     bottomAnalysisExtensions,
   } = useWorkspacePanelControls('ribbon');
 
-  // Groups come directly from `PANEL_GROUPS`. `BCF Topics` (Check) and `Lists`
+  // Groups come directly from `PANEL_GROUPS`. `Issues` (Check) and `Lists`
   // (Quantify) stay featured alongside their right-rail pins; the remaining
   // curated right-rail pins stay on the rail and in Browse panels. `Color by`
   // is on the Home tab.
@@ -88,6 +89,7 @@ export function AnalyzeTab() {
     { id: 'lists', commandId: 'panel:lists', icon: List, tooltipKey: 'ribbon.analyze.listsTooltip', emphasis: 'large' },
     { id: 'solarAnalysis', commandId: 'panel:solarAnalysis', icon: SunStudy, emphasis: 'small' },
     { id: 'cost', commandId: 'panel:cost', icon: Cost, tooltipKey: 'ribbon.analyze.costTooltip', emphasis: 'large' },
+    { id: 'lca', commandId: 'panel:lca', icon: LifeCycle, tooltipKey: 'ribbon.analyze.lcaTooltip', emphasis: 'small' },
     { id: 'gantt', commandId: 'panel:gantt', icon: Schedule, tooltipKey: 'ribbon.analyze.scheduleTooltip', emphasis: 'small' },
     { id: 'charts', commandId: 'panel:charts', icon: Chart, tooltipKey: 'ribbon.analyze.chartsTooltip', emphasis: 'small' },
     { id: 'zones', commandId: 'panel:zones', icon: Zones, tooltipKey: 'ribbon.analyze.zonesTooltip', emphasis: 'small' },

@@ -332,6 +332,8 @@ export const pack05En = {
   'ribbon.analyze.loadReportTooltip': 'Per-model load report and geometry warnings',
   'ribbon.analyze.dataGroup': 'Data',
   'ribbon.analyze.costTooltip': 'IFC 5D cost inspector',
+  'ribbon.analyze.lca': 'CO₂ / LCA',
+  'ribbon.analyze.lcaTooltip': 'Life cycle assessment: what the materials cause in CO₂ and other impacts',
   'ribbon.analyze.listsTooltip': 'Entity lists',
   'ribbon.analyze.scheduleTooltip': 'Construction schedule (Gantt)',
   'ribbon.analyze.chartsTooltip': 'Charts bound to the model — click a bar to select it in 3D',

@@ -126,6 +126,7 @@ export const propertiesEn = {
 
   // EntityHeaderActions
   'properties.entityHeaderActions.zoomTo': 'Zoom to',
+  'properties.entityHeaderActions.issue': 'Issue',
   'properties.entityHeaderActions.clearShowInContext': 'Clear "show in context"',
   'properties.entityHeaderActions.showInContext': 'Show in context (fade the rest, keep it visible)',
   'properties.entityHeaderActions.hide': 'Hide',
@@ -273,6 +274,7 @@ export const propertiesEn = {
   'properties.modelMetadata.fileInformationHeading': 'File Information',
   'properties.modelMetadata.fileSize': 'File Size',
   'properties.modelMetadata.fileSizeAsLoaded': 'File Size (as loaded)',
+  'properties.modelMetadata.technicalDetails': 'Technical details',
   'properties.modelMetadata.loadedAt': 'Loaded At',
   'properties.modelMetadata.parseTime': 'Parse Time',
   'properties.modelMetadata.parseTimeValue': '{ms} ms',

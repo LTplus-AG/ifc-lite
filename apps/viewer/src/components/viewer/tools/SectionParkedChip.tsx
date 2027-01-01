@@ -19,13 +19,14 @@
  * (`useSectionDistance`), so the chip and the bar never disagree.
  */
 
-import { Eye, EyeOff, RotateCcw, Scissors, X } from 'lucide-react';
+import { Eye, EyeOff, RotateCcw, X } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { clearSectionCut } from '@/store/section-active';
 import { useTranslation } from '@/i18n';
 import { HudChip, HudItem } from '../../viewport-ui/hud';
 import { AXIS_INFO } from './sectionConstants';
 import { useSectionDistance } from './useSectionDistance';
+import { SectionGlyph } from './section-glyph';
 import { sectionBoxSize } from '@/lib/section/section-box';
 
 export function SectionParkedChip() {
@@ -68,7 +69,7 @@ function ParkedChipBody() {
   return (
     <HudItem region="top-left" order={2}>
       <HudChip
-        icon={<Scissors aria-hidden className="h-3.5 w-3.5 text-muted-foreground" />}
+        icon={<SectionGlyph aria-hidden className="h-3.5 w-3.5 text-muted-foreground" />}
         toggle={{
           onClick: () => setSectionVisible(!visible),
           'aria-label': t(visible ? 'sectionTool.parked.hideAria' : 'sectionTool.parked.showAria'),

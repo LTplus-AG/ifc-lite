@@ -67,6 +67,7 @@ import { pack40Ru } from './ru/pack-40';
 import { pack41Ru } from './ru/pack-41';
 import { pack42Ru } from './ru/pack-42';
 import { pack43Ru } from './ru/pack-43';
+import { commandWordsRu } from './ru/command-words';
 import { storeyManagerRu } from './ru/storey-manager';
 import { pack44Ru } from './ru/pack-44';
 import { sitePlanRu } from './ru/site-plan';
@@ -126,6 +127,7 @@ export default {
   ...pack41Ru,
   ...pack42Ru,
   ...pack43Ru,
+  ...commandWordsRu,
   ...storeyManagerRu,
   ...pack44Ru,
   ...sitePlanRu,

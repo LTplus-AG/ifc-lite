@@ -166,6 +166,7 @@ export const pack26Ru = {
   "lists.resultsTable.exportAriaLabel": "Экспортировать",
   "lists.resultsTable.exportEllipsis": "Экспортировать…",
   "lists.resultsTable.exportFailed": "Экспорт не удался: {message}",
+  "lists.resultsTable.saved": "Сохранено: {file}",
   "lists.resultsTable.groupedAriaLabel": "сгруппированный",
   "lists.resultsTable.groupingLevelAriaLabel": "уровень группировки {level}",
   "lists.resultsTable.expandGroupAriaLabel": "Развернуть {name}",

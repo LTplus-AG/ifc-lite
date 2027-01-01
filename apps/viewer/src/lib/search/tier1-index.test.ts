@@ -9,9 +9,9 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import {
   buildTier1Index,
   queryTier1Indexes,
-  __internal,
   type Tier1Index,
 } from './tier1-index.js';
+import { tokenizeSearchText } from './search-tokens.js';
 
 function buildStore(rows: Array<{
   expressId: number;
@@ -62,31 +62,18 @@ const baseRows = [
 
 describe('tokenize', () => {
   it('splits on whitespace and IFC punctuation', () => {
-    assert.deepStrictEqual(__internal.tokenize('Wall-EXT-001'), ['wall', 'ext', '001']);
-    assert.deepStrictEqual(__internal.tokenize('Pset_WallCommon'), ['pset', 'wallcommon']);
-    assert.deepStrictEqual(__internal.tokenize('Level.01/Zone:A'), ['level', '01', 'zone']);
+    assert.deepStrictEqual(tokenizeSearchText('Wall-EXT-001'), ['wall', 'ext', '001']);
+    assert.deepStrictEqual(tokenizeSearchText('Pset_WallCommon'), ['pset', 'wallcommon']);
+    assert.deepStrictEqual(tokenizeSearchText('Level.01/Zone:A'), ['level', '01', 'zone']);
   });
 
   it('strips one-char non-digit tokens but keeps digits', () => {
-    assert.deepStrictEqual(__internal.tokenize('a b c 2'), ['2']);
-    assert.deepStrictEqual(__internal.tokenize('X-2-Y'), ['2']);
+    assert.deepStrictEqual(tokenizeSearchText('a b c 2'), ['2']);
+    assert.deepStrictEqual(tokenizeSearchText('X-2-Y'), ['2']);
   });
 
   it('returns empty on empty input', () => {
-    assert.deepStrictEqual(__internal.tokenize(''), []);
-  });
-});
-
-describe('prefixRange', () => {
-  const tokens = ['apple', 'apricot', 'banana', 'blueberry', 'cherry'];
-  it('returns the [lo, hi) range of tokens matching the prefix', () => {
-    assert.deepStrictEqual(__internal.prefixRange(tokens, 'ap'), [0, 2]);
-    assert.deepStrictEqual(__internal.prefixRange(tokens, 'b'), [2, 4]);
-    assert.deepStrictEqual(__internal.prefixRange(tokens, 'cherry'), [4, 5]);
-  });
-  it('returns an empty range when the prefix does not match', () => {
-    const [lo, hi] = __internal.prefixRange(tokens, 'z');
-    assert.strictEqual(lo, hi);
+    assert.deepStrictEqual(tokenizeSearchText(''), []);
   });
 });
 

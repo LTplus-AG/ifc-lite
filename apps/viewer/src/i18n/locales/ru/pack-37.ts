@@ -18,6 +18,8 @@ export const pack37Ru = {
   "schedule.toolbar.playbackPosition": "Позиция воспроизведения",
   "schedule.toolbar.allTasks": "Все задачи",
   "schedule.toolbar.simulationSpeed": "Скорость симуляции",
+  "schedule.toolbar.workSchedule": "График работ",
+  "schedule.toolbar.timeScale": "Масштаб времени",
   "schedule.toolbar.speedDaysPerSecond": "{value} д/с",
   "schedule.toolbar.speedWeeksPerSecond": "{value} нед/с",
   "schedule.toolbar.speedMonthsPerSecond": "{value} мес/с",

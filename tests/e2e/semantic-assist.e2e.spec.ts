@@ -47,7 +47,7 @@ async function sendPrompt(assistant: Locator, prompt: string) {
 
 async function openPanel(page: Page, id: string) {
   await page.getByRole('tab', { name: 'Analyze', exact: true }).click();
-  await page.getByRole('button', { name: 'Browse panels', exact: true }).click();
+  await page.locator('[data-ribbon-content="panel-browser"]').click();
   await page.getByRole('menu').locator(`[data-panel-id="${id}"]`).click();
 }
 

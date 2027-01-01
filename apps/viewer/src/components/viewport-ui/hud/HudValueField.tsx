@@ -60,6 +60,8 @@ export interface HudValueFieldProps {
   onTab?: (shift: boolean) => void;
   /** Accessible name — required, caller-supplied and translated. */
   'aria-label': string;
+  /** What a click and a drag do, on hover. */
+  title?: string;
   className?: string;
 }
 
@@ -108,6 +110,7 @@ export function HudValueField({
   accepts,
   onSubmit,
   onTab,
+  title,
   className,
   ...aria
 }: HudValueFieldProps) {
@@ -301,6 +304,7 @@ export function HudValueField({
       role="spinbutton"
       aria-disabled={disabled || undefined}
       tabIndex={disabled ? -1 : 0}
+      title={title}
       aria-label={aria['aria-label']}
       aria-valuenow={value}
       aria-valuemin={Number.isFinite(min) ? min : undefined}

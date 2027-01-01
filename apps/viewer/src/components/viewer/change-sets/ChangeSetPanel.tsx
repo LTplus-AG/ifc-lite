@@ -127,7 +127,7 @@ function ChangeSetRow({ row, open, onToggle }: { row: ChangeSetSummary; open: bo
 
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <li data-change-set-row={id} data-active={row.active || undefined} className={cn(row.active && 'bg-overlay-accent-soft/40')}>
+    <li data-change-set-row={id} data-active={row.active || undefined} className={cn(row.active && 'bg-active-surface/40')}>
       <div className="flex items-center gap-1.5 px-2 py-2">
         <IconButton
           label={t(open ? 'changeSets.row.hide' : 'changeSets.row.show', { name })}
@@ -148,7 +148,7 @@ function ChangeSetRow({ row, open, onToggle }: { row: ChangeSetSummary; open: bo
           type="button"
           size="sm"
           variant="outline"
-          className={cn('h-6 px-2 text-2xs', row.active && 'border-overlay-accent/50 bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft')}
+          className={cn('h-6 px-2 text-2xs', row.active && 'border-active-border bg-active-surface text-active hover:bg-active-surface-hover')}
           aria-pressed={row.active}
           aria-label={t(row.active ? 'changeSets.row.deactivate' : 'changeSets.row.activate', { name })}
           onClick={() => activateChangeSet(row.active ? null : id)}

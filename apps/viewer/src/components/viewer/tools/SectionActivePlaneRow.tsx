@@ -15,7 +15,7 @@
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { sectionAction } from './sectionControls';
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import { ChevronDown, Eye, EyeOff, FlipHorizontal2, Focus, Layers, Minus, PaintBucket, PencilRuler, Plus, Slice } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -35,11 +35,11 @@ import { SectionStepMenu } from './SectionStepMenu';
 import { SectionSetViewButton } from './SectionSetViewButton';
 import { SectionZoomMenu } from './SectionZoomMenu';
 import { useLiveTestId } from './SectionBarMeasure';
-import { createStoreyDisplayElevationResolver } from '@/lib/geo/storey-elevation';
 import { storeyCutElevation, type SectionStorey } from '@/lib/section/section-distance';
 import { sectionBoxFromBounds, sectionBoxSize } from '@/lib/section/section-box';
 import { AlignmentSectionControls } from './AlignmentSectionControls';
 import { useAlignmentToolState } from '@/lib/section/alignment-controller';
+import { useStoreyDisplayElevations } from './useStoreyDisplayElevations';
 
 /** One unbreakable run of controls on the bar. */
 const GROUP = 'flex items-center gap-1';
@@ -145,7 +145,7 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
       ) : (
       <>
       <span className={GROUP}>
-      <HudDivider />
+      {!compact && <HudDivider />}
       {!compact && <span className="px-0.5 text-2xs uppercase tracking-wide text-muted-foreground">{t('sectionPlanes.offset.label')}</span>}
       <IconButton size="icon-xs" className={STEPPER} onClick={() => nudge(-1)} disabled={alignmentBusy} label={t('sectionPlanes.offset.dec')}>
         <Minus aria-hidden className="h-3 w-3" />
@@ -165,12 +165,16 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
         onScrubStart={handleScrubStart}
         onScrubEnd={handleScrubEnd}
         aria-label={t(distance.kind === 'alignment' ? 'alignmentSection.distance' : isCustom ? 'sectionTool.distance.customAria' : 'sectionTool.distance.aria')}
-        className="min-w-20 justify-end"
+        title={t('sectionPlanes.offset.fieldTitle')}
+        className={cn('justify-end border border-input bg-background', compact ? 'min-w-16' : 'min-w-20')}
       />
       <IconButton size="icon-xs" className={STEPPER} onClick={() => nudge(1)} disabled={alignmentBusy} label={t('sectionPlanes.offset.inc')}>
         <Plus aria-hidden className="h-3 w-3" />
       </IconButton>
       {offset.datum !== 'percent' && <span className="whitespace-nowrap text-2xs text-muted-foreground" data-testid={datumTestId}>{t(`sectionPlanes.offset.datum.${offset.datum}`)}</span>}
+      </span>
+      {/* Its own run: in the split view of a 1280 px window the lane can be narrower than both together. */}
+      <span className={GROUP}>
       <SectionStepMenu />
       {showStoreys && <SectionStoreyMenu targets={distance.storeys} cut={distance.value} onSelect={distance.cutAtStorey} />}
       </span>
@@ -245,37 +249,13 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
   );
 }
 
-
-// Keep projected labels with the Section toolbar, which loads on first use.
-// The eager distance hook supplies physical cut positions to other consumers.
 function SectionStoreyMenu({ targets, cut, onSelect }: {
   targets: readonly SectionStorey[];
   cut: number;
   onSelect: (storey: SectionStorey) => void;
 }) {
   const { t } = useTranslation();
-  const models = useViewerStore((state) => state.models);
-  const ifcDataStore = useViewerStore((state) => state.ifcDataStore);
-  const geometryResult = useViewerStore((state) => state.geometryResult);
-  const georefMutations = useViewerStore((s) => s.georefMutations);
-  const storeys = useMemo(
-    () => {
-      const resolvers = new Map<string, ReturnType<typeof createStoreyDisplayElevationResolver>>();
-      return targets.map((storey) => {
-        const model = models.get(storey.modelId);
-        const data = model ? model.ifcDataStore : ifcDataStore;
-        let resolve = resolvers.get(storey.modelId);
-        if (!resolve) {
-          resolve = createStoreyDisplayElevationResolver(data, (model ? model.geometryResult : geometryResult)?.coordinateInfo,
-            georefMutations.get(model ? storey.modelId : '__legacy__'));
-          resolvers.set(storey.modelId, resolve);
-        }
-        const relative = data?.spatialHierarchy?.storeyElevations.get(storey.expressId) ?? 0;
-        return { ...storey, displayElevation: resolve(storey.expressId, relative, storey.sharedPlacementRise) };
-      });
-    },
-    [targets, models, ifcDataStore, geometryResult, georefMutations],
-  );
+  const storeys = useStoreyDisplayElevations(targets);
   return (
     <HudPopover>
       <HudPopoverTrigger asChild>
@@ -301,7 +281,7 @@ function SectionStoreyMenu({ targets, cut, onSelect }: {
                   onClick={() => onSelect(storey)}
                   className={cn(
                     'h-auto min-h-6 w-full justify-between gap-4 rounded-sm px-2 py-1 text-left font-normal [&_svg]:size-3',
-                    active ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground',
+                    active ? 'bg-active-surface text-active hover:bg-active-surface-hover hover:text-active' : 'hover:bg-accent hover:text-accent-foreground',
                   )}
                 >
                   <span className="flex items-center gap-1.5 truncate">

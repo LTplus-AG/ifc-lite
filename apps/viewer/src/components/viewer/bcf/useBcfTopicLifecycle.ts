@@ -90,8 +90,11 @@ export function useBcfTopicLifecycle({
   const models = useViewerStore((s) => s.models);
 
   const [showCreateForm, setShowCreateForm] = useState(false);
+  // "Issue" on a selected element asks for the form from outside the panel.
+  const formRequested = useViewerStore((s) => s.bcfTopicFormRequested);
   // Editing the active topic's fields in place (reuses the create form). (#1461)
   const [showEditForm, setShowEditForm] = useState(false);
+  if (formRequested && !showCreateForm && !showEditForm) setShowCreateForm(true);
   // Viewpoint previewed in the create form and attached to the new topic.
   const [createViewpoint, setCreateViewpoint] = useState<BCFViewpoint | null>(null);
   // C-2: each opening of the create form owns its capture and its submit; a
@@ -139,18 +142,27 @@ export function useBcfTopicLifecycle({
   // A snapshot is offered only while a viewport can capture one: with no model
   // loaded the viewport is not mounted, and a topic is created without one.
   const canCaptureSnapshot = getGlobalRenderer() !== null;
-  if (!showCreateForm && createViewpoint !== null) setCreateViewpoint(null);
+  // A request on an open form is for another element: what was captured, or is
+  // being captured, shows the wrong one, so it goes and is captured again.
+  const retargeted = formRequested && !showEditForm;
+  if ((!showCreateForm || retargeted) && createViewpoint !== null) setCreateViewpoint(null);
 
-  // Grab a viewpoint when the form opens and cancel pending work on close.
+  // Grab a viewpoint when the form opens and cancel pending work on close or
+  // for another element; the run after the request captures anew. A topic being
+  // edited keeps its form, and its unsaved text.
   useEffect(() => {
-    if (showCreateForm) {
+    if (formRequested) {
+      useViewerStore.setState({ bcfTopicFormRequested: false });
+      if (showEditForm) { toast.info(t('bcf.panel.finishEditingFirst')); return; }
+      captureFlight.reset();
+    } else if (showCreateForm) {
       void captureCreateViewpoint();
     } else {
       captureFlight.reset();
       createFlight.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCreateForm]);
+  }, [showCreateForm, formRequested]);
 
   // Close the edit form whenever the active topic changes (back, delete, or
   // selecting another topic) so it never reopens onto a different topic. (#1461)

@@ -20,6 +20,7 @@ export function useBulkTargets(
   const selectedEntityId = useViewerStore((s) => s.selectedEntityId);
   const searchQuery = useViewerStore((s) => s.searchQuery);
   const searchIndexes = useViewerStore((s) => s.searchIndexes);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const searchModalTab = useViewerStore((s) => s.searchModalTab);
   const searchFilterResult = useViewerStore((s) => s.searchFilterResult);
   const searchFieldFilter = useViewerStore((s) => s.searchFieldFilter);
@@ -36,11 +37,12 @@ export function useBulkTargets(
       ? searchFilterResult
         ? filterResultToSearchResults(searchFilterResult, models.size === 1 ? models.keys().next().value ?? null : null)
         : []
-      : collectSearchResults(models, searchIndexes, searchQuery).filter((result) =>
+      : collectSearchResults(models, searchIndexes, useViewerStore.getState().mutationViews, searchQuery).filter((result) =>
         (searchFieldFilter === 'all' || result.matchField === searchFieldFilter)
         && (!searchModelFilter || searchModelFilter.has(result.modelId)));
     return groupBulkTargets(searchedBulkTargets(results)
       .filter(({ modelId }) => models.get(modelId)?.ifcDataStore));
-  }, [open, source, models, selectedEntityIds, selectedEntityId, searchQuery, searchIndexes,
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change key of the edits behind mutationViews.
+  }, [open, source, models, selectedEntityIds, selectedEntityId, searchQuery, searchIndexes, mutationVersion,
     searchModalTab, searchFilterResult, searchFieldFilter, searchModelFilter]);
 }

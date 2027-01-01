@@ -1,5 +1,27 @@
 # @ifc-lite/site-context
 
+## 0.7.0
+
+### Minor Changes
+
+- [#15988](https://github.com/LTplus-AG/ifc-lite/pull/15988) [`c7f1704`](https://github.com/LTplus-AG/ifc-lite/commit/c7f1704a6a56fe1a9276f18aaa8d2dbec920dc87) Thanks [@louistrue](https://github.com/louistrue)! - Added `readTerrainTile` and `readStreetMapTile` for hosts that stream worldwide terrain and streets tile by tile, with `TERRAIN_GLOBAL_ZOOM`, `TERRAIN_MAX_ZOOM`, `STREETSCAPE_ZOOM`, `MAPTERHORN_CREDIT` and `OSM_STREETSCAPE_CREDITS` ([#14678](https://github.com/LTplus-AG/ifc-lite/issues/14678)).
+
+- [#16000](https://github.com/LTplus-AG/ifc-lite/pull/16000) [`5bd429e`](https://github.com/LTplus-AG/ifc-lite/commit/5bd429e0ed91cf17fe503633eece23e31d8e2dc3) Thanks [@louistrue](https://github.com/louistrue)! - Add `JAPAN_GSI_TERRAIN` for bounded browser reads of the GSI DEM10B elevation PNGs of the Geospatial Information Authority of Japan. The viewer tries them for sites in Japan when no elevation service is configured, and loads the worldwide terrain for the whole area when they are unavailable. The preview keeps source heights unconverted and records the processed-data credit, missing samples and display-only use.
+
+- [#16001](https://github.com/LTplus-AG/ifc-lite/pull/16001) [`1d17720`](https://github.com/LTplus-AG/ifc-lite/commit/1d177203b38152686b12755a6eac945e03f31a7e) Thanks [@louistrue](https://github.com/louistrue)! - Add Montréal official CityGML 2.0 LoD2 buildings (`montreal-lod2`) and 2015 bare-earth MNT terrain (`montreal-mnt`) site-context providers in NAD83(CSRS) MTM zone 8 (`EPSG:2950`) / CGVD28 (`EPSG:5713`) with bounded HTTP Range reads, explicit datum verification, honest partial-coverage reporting, and CC BY 4.0 Ville de Montréal / Données Québec attribution.
+  
+  These readers are for code that uses the package. The Site context panel in the IFClite viewer does not offer or request either source: the worldwide catalogue marks both as `degraded` until a `montreal-download-transport` exists. Only a context source file that names one makes the viewer ask `donnees.montreal.ca`.
+
+- [#16046](https://github.com/LTplus-AG/ifc-lite/pull/16046) [`ff41cbc`](https://github.com/LTplus-AG/ifc-lite/commit/ff41cbcfe006425bcdcea2b4824a1d313d550f83) Thanks [@louistrue](https://github.com/louistrue)! - Add Prague IPR Praha CityGML 2.0 LoD2/LoD3 buildings (`prague-lod2`) and bare-earth LiDAR TIN DTM (`prague-dtm`) providers in S-JTSK (`EPSG:5514`) / statutory Baltic 1957 (`Bpv`, `EPSG:8357`) with bounded streaming reads, explicit datum verification, and CC BY 4.0 attribution (`data base © IPR Praha`).
+  
+  These readers are for code that uses the package. The IFClite viewer does not offer or request either source: its worldwide catalogue marks both as `degraded` until a `prague-download-transport` exists.
+
+### Patch Changes
+
+- Updated dependencies [[`1d17720`](https://github.com/LTplus-AG/ifc-lite/commit/1d177203b38152686b12755a6eac945e03f31a7e), [`031d74d`](https://github.com/LTplus-AG/ifc-lite/commit/031d74d893a945aae34bce88ee2cb49633d906cf)]:
+  - @ifc-lite/geo@0.4.3
+  - @ifc-lite/data@7.6.1
+
 ## 0.6.0
 
 ### Minor Changes

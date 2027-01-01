@@ -66,6 +66,7 @@ use ifc_lite_processing::style::SpecularMaterial;
 mod material;
 mod nodes;
 mod options;
+mod retention;
 pub(super) use nodes::frame_parts;
 use nodes::site_restore;
 mod schema;
@@ -75,7 +76,7 @@ pub use bounded_plan::{project_glb_size, project_glb_size_with_index, GlbSizePro
 use bounded_plan::plan_bounded_glb;
 use bounded_write::write_bounded_glb;
 #[cfg(test)]
-use bounded_write::{Retention, StreamedMeshMeta};
+use {bounded_write::StreamedMeshMeta, retention::Retention};
 use material::make_material;
 #[cfg(test)]
 use material::geom_color_key;
@@ -114,7 +115,7 @@ pub fn try_export_glb(content: &[u8], opts: &GltfOptions) -> Result<Vec<u8>, Exp
 ///
 /// Inputs at or above the streaming threshold (default 64 MB, native override
 /// `IFC_LITE_GLB_STREAM_THRESHOLD_MB`, `0` disables) route to the bounded
-/// two-pass assembler ([`try_export_glb_streaming_bounded`]) so a large model
+/// assembler ([`try_export_glb_streaming_bounded`]) so a large model
 /// never materializes all of its `MeshData` at once (the wasm-OOM fix). Small
 /// models keep the in-memory instanced assembler.
 ///
@@ -175,7 +176,6 @@ fn export_glb_in_memory(
     let result = process(content, &req.features(features), &mut finishes);
     try_export_glb_from_result(result, opts, &finishes.0)
 }
-
 
 /// Build the Y-up `MeshView`s + RTC offset from a `ProcessingResult` and run `f` over
 /// them. Shared by the GLB (`try_export_glb_from_result`) and multi-buffer
@@ -305,10 +305,9 @@ fn try_export_glb_from_result(
 /// their bytes straight into the output at precomputed offsets. Peak memory = the
 /// final artifact + one batch + metadata — never the whole model's `MeshData`,
 /// never a growing three-run scratch, and never a second full copy from a final
-/// concatenation. With [`GltfOptions::single_pass_budget_bytes`] set, pass 1
-/// also keeps each distinct shape it meshes, up to that budget; if every shape
-/// fits, pass 2 writes from them instead of meshing again, and peak memory adds
-/// the kept shapes.
+/// concatenation. Pass 1 also keeps each distinct shape it meshes, up to
+/// [`GltfOptions::single_pass_budget_bytes`]; if all fit, pass 2 writes from them
+/// instead of meshing again, and peak memory adds the kept shapes.
 ///
 /// Fail-closed on both ends, decided after pass 1 so neither costs the second
 /// meshing pass or the output allocation: an empty visible set returns
@@ -324,8 +323,8 @@ fn try_export_glb_from_result(
 ///   Quantized, the dequant rides a child node under the placement node, as in
 ///   `build_gltf`.
 /// - content-hash dedup is kept (the hash is computed batch-locally on pass 1).
-/// - the model is meshed twice (the price of bounded memory), or once when its
-///   distinct shapes fit [`GltfOptions::single_pass_budget_bytes`].
+/// - the model is meshed once if its distinct shapes fit
+///   [`GltfOptions::single_pass_budget_bytes`], else twice (to bound memory).
 /// - **the #3666 reconstruction check does not run here.** The in-memory
 ///   assembler reconstructs each exact-tier occurrence from its template and
 ///   relative transform and compares it against that occurrence's own baked

@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { mergeInheritedPropertySets } from '../src/property-set-merge.js';
+import { mergeInheritedPropertySets, mergeInheritedQuantitySets } from '../src/property-set-merge.js';
 
 type Set_ = { name: string; properties: Array<{ name: string; value?: unknown }> };
 
@@ -138,4 +138,29 @@ describe('mergeInheritedPropertySets', () => {
     expect(merged[1].properties.map((p) => p.name)).toEqual(['Shared', 'TypeOnly']);
     expect(merged[1].properties.find((p) => p.name === 'Shared')?.value).toBe('type');
   });
+});
+
+// #1913: first-match readers must never encounter a shadowed type value.
+it('keeps the wall rating on its own row and inherits only missing properties', () => {
+  const name = 'Pset_WallCommon';
+  const own = [set(name, [['Reference', 'W1']]), set(name, [['FireRating', '90']])];
+  const type = [set(name, [['FireRating', '60'], ['IsExternal', true]])];
+  expect(mergeInheritedPropertySets(own, type)).toEqual([
+    set(name, [['Reference', 'W1'], ['IsExternal', true]]),
+    set(name, [['FireRating', '90'], ['IsExternal', true]]),
+  ]);
+});
+
+it('shadows type quantities across all same-named occurrence rows in either order', () => {
+  const name = 'Qto_WallBaseQuantities';
+  const length = { name: 'Length', value: 5 };
+  const net = { name: 'NetVolume', value: 0 };
+  const height = { name: 'Height', value: 3 };
+  const type = [{ name, quantities: [{ ...net, value: 12 }, height] }];
+  for (const items of [[length, net], [net, length]]) {
+    const own = items.map(item => ({ name, quantities: [item] }));
+    expect(mergeInheritedQuantitySets(own, type)).toEqual(
+      items.map(item => ({ name, quantities: [item, height] })),
+    );
+  }
 });

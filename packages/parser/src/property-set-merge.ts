@@ -59,12 +59,17 @@ function mergeInheritedNamedSets<T extends { name: string }, Item extends { name
             merged.push(inherited);
             continue;
         }
+        // A value on ANY occurrence row shadows the type across the whole
+        // group. Include earlier additions so the first type value still wins.
+        const ownNames = new Set<string>();
+        for (const index of indices) {
+            for (const item of getItems(merged[index])) ownNames.add(item.name);
+        }
+        const additions = getItems(inherited).filter((p) => !ownNames.has(p.name));
+        if (additions.length === 0) continue;
         for (const index of indices) {
             const own = merged[index];
             const ownItems = getItems(own);
-            const ownNames = new Set(ownItems.map((p) => p.name));
-            const additions = getItems(inherited).filter((p) => !ownNames.has(p.name));
-            if (additions.length === 0) continue;
             merged[index] = withItems(own, [...ownItems, ...additions]);
         }
     }
@@ -98,7 +103,7 @@ interface NamedPropertySet {
  *
  * An occurrence may carry **several** sets of one name (one per
  * `IfcRelDefinesByProperties`; nothing dedupes them, and merged/federated
- * exports produce them). Inherited properties are merged into *every* one of
+ * exports produce them). Only properties absent across the group are merged into *every* one of
  * them, not just the first: IDS requires every set matching the facet's
  * `propertySet` constraint to satisfy it, so augmenting one and leaving its
  * twin bare would reintroduce the same false "not found" this rule exists to

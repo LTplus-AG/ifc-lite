@@ -118,6 +118,12 @@ impl ProjectUnitPlan {
         Self::resolve(content, &project_ids, first_scales, decoder)
     }
 
+    /// Whether one of `later_projects` uses other units than `first`, the first project's.
+    pub fn units_differ(first: &UnitScales, later_projects: &[u32], decoder: &mut EntityDecoder) -> bool {
+        let key = scale_key(first);
+        later_projects.iter().any(|&id| scale_key(&resolve_later_project_scales(decoder, id, *first)) != key)
+    }
+
     /// True when every project shares class 0 (single-project fast path).
     #[inline]
     pub fn is_uniform(&self) -> bool { self.classes.len() <= 1 }

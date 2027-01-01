@@ -200,7 +200,7 @@ fn every_pipeline_picks_the_frame_from_one_sample_window() {
     let meta = resolve_stream_meta(
         MetaMode::SmallFileSingle,
         bytes,
-        pre_pass.project_id,
+        pre_pass.project_ids.first().copied(),
         pre_pass.site_position,
         &mut decoder,
     );
@@ -218,7 +218,7 @@ fn every_pipeline_picks_the_frame_from_one_sample_window() {
             scanned_through: bytes.len(),
         },
         bytes,
-        pre_pass.project_id,
+        pre_pass.project_ids.first().copied(),
         pre_pass.site_position,
         &mut partial,
     );

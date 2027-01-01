@@ -19,9 +19,9 @@
 //! presentation-layer resolution off.
 //!
 //! Beside it, `streamMeta` is the load-time metadata the browser pre-pass
-//! publishes for the same file (`stream_meta::resolve_stream_meta` +
-//! `resolve_site_origin`, the single homes of `lengthUnitScale`,
-//! `siteOrigin` and `buildingRotation` on that path), so the cache's
+//! publishes for the same file (`stream_meta::resolve_project_meta`, the
+//! single home of `lengthUnitScale`, `siteOrigin` and `buildingRotation` on
+//! that path), so the cache's
 //! CoordinateInfo is checked against the producer the browser reads, not
 //! against the writer's own derivation.
 //!
@@ -32,8 +32,8 @@
 
 use std::fmt::Write as _;
 
-use ifc_lite_core::{build_entity_index, find_project_id, EntityDecoder, EntityScanner};
-use ifc_lite_processing::stream_meta::{resolve_site_origin, resolve_stream_meta, MetaMode};
+use ifc_lite_core::{build_entity_index, EntityDecoder, EntityScanner};
+use ifc_lite_processing::stream_meta::{resolve_project_meta, MetaMode, ProjectMeta};
 use ifc_lite_processing::style::SpecularMaterial;
 use ifc_lite_processing::{process, MeshData, ProcessingRequest, ProcessingSink};
 
@@ -131,8 +131,9 @@ fn stream_meta_json(source: &[u8]) -> String {
         }
     }
     let mut decoder = EntityDecoder::with_index(source, build_entity_index(source));
-    let meta = resolve_stream_meta(MetaMode::SmallFileSingle, source, find_project_id(source), site, &mut decoder);
-    let site_origin = resolve_site_origin(&meta, site, &mut decoder);
+    let projects = decoder.project_ids();
+    let ProjectMeta { meta, site_origin, .. } =
+        resolve_project_meta(MetaMode::SmallFileSingle, source, &projects, site, &mut decoder);
     let (x, y, z) = meta.frame.rtc_offset();
     format!(
         "{{\"lengthUnitScale\":{},\"lengthUnitRefused\":{},\"rtcOffset\":{},\"needsShift\":{},\

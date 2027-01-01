@@ -103,13 +103,13 @@ async function bcfvXml(project: BCFProject | null): Promise<string> {
 async function newTopicXml(): Promise<string> {
   useViewerStore.setState({ bcfProject: null, activeTopicId: null });
   const ui = render(<BCFPanel onClose={() => {}} />);
-  const newTopic = ui.querySelector<HTMLButtonElement>('[aria-label="New topic"]');
+  const newTopic = ui.querySelector<HTMLButtonElement>('[aria-label="New issue"]');
   assert.ok(newTopic, 'the topic list offers "New topic"');
   await act(async () => {
     newTopic.click();
     await new Promise((r) => setTimeout(r, 0));
   });
-  const title = ui.querySelector<HTMLInputElement>('input[placeholder="Brief description of the topic"]');
+  const title = ui.querySelector<HTMLInputElement>('input[placeholder="Brief description of the issue"]');
   assert.ok(title, 'the create form is open');
   type(title, 'Pipe through beam');
   await act(async () => {

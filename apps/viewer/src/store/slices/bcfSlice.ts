@@ -42,6 +42,8 @@ export interface BCFSliceState {
   bcfAuthor: string;
   /** Whether 3D overlay markers are shown in the viewport */
   bcfOverlayVisible: boolean;
+  /** Someone outside the panel asked for the form of a new topic; the panel opens it and takes this back. */
+  bcfTopicFormRequested: boolean;
 }
 
 export interface BCFSlice extends BCFSliceState {
@@ -127,6 +129,7 @@ export const createBcfSlice: StateCreator<BCFSlice, [], [], BCFSlice> = (set, ge
     bcfError: null,
     bcfAuthor: getDefaultBcfAuthor(),
     bcfOverlayVisible: false,
+    bcfTopicFormRequested: false,
 
     // Project actions
     setBcfProject,

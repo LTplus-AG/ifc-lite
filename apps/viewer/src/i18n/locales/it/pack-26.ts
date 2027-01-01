@@ -80,7 +80,7 @@ export const pack26It = {
   "ionUpload.phase.create": "Creazione della risorsa…",
   "ionUpload.phase.upload": "Caricamento dell'IFC…",
   "ionUpload.phase.complete": "Avvio della suddivisione in tile…",
-  "keyboardShortcuts.header.title": "Informazioni",
+  "keyboardShortcuts.header.title": "Aiuto",
   "keyboardShortcuts.header.mcpAriaLabel": "Apri IFClite MCP: controlla IFClite da qualsiasi LLM",
   "keyboardShortcuts.header.mcpCta": "Controlla da qualsiasi LLM",
   "keyboardShortcuts.tabs.about": "Informazioni",

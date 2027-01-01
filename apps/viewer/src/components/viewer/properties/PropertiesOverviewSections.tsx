@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { PenLine } from 'lucide-react';
 import type { ProjectUnits } from '@ifc-lite/parser';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import type { EntityRef } from '@/store/types';
@@ -12,6 +11,7 @@ import { PersistentCollapsible } from './PersistentCollapsible';
 import { PropertySearchHighlight } from './PropertySearchHighlight';
 import { PostalAddressSection } from './PostalAddressSection';
 import type { PostalAddressPart } from './postalAddress';
+import { EditMarksButton } from './EditMarks';
 import { AttributeEditorField } from './AttributeEditorField';
 import { INSPECTOR_ROWS, INSPECTOR_SECTION, InspectorRow, InspectorSectionTrigger, isNumericDisplay } from './inspector-ui';
 import type { useInheritedTypeQuantities } from './useInheritedTypeQuantities';
@@ -54,11 +54,10 @@ export function PropertiesOverviewSections({
     <>
       {foundAttributes.length > 0 && (
         <PersistentCollapsible id="attributes" forceOpen={!!findQuery} className={INSPECTOR_SECTION}>
-          <InspectorSectionTrigger
-            title={t('properties.panel.attributesHeading')}
-            trailing={editMode ? <PenLine className="h-3 w-3 text-ink-3 shrink-0" /> : undefined}
-            count={foundAttributes.length}
-          />
+          <div className="flex items-center pr-2">
+            <InspectorSectionTrigger className="w-auto flex-1" title={t('properties.panel.attributesHeading')} count={foundAttributes.length} />
+            {editMode && selectedEntity && !findQuery && <EditMarksButton />}
+          </div>
           <CollapsibleContent>
             <div className={INSPECTOR_ROWS}>
               {foundAttributes.map((attr) => (

@@ -48,10 +48,7 @@ export function PropertiesEmptyOrModelView({
     return <ModelMetadataPanel key={legacyModel.id} model={legacyModel} />;
   }
   return (
-    <div className="h-full flex flex-col border-l-2 border-border bg-muted">
-      <div className="p-3 border-b-2 border-border bg-card">
-        <h2 className="font-bold uppercase tracking-wider text-xs text-foreground">{t('properties.panel.title')}</h2>
-      </div>
+    <div className="h-full flex flex-col bg-muted">
       <EmptyState
         className="flex-1 bg-card"
         icon={<MousePointer2 className="size-8" />}

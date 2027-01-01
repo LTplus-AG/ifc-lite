@@ -9,7 +9,7 @@ import type { ResolvedEntity } from '../runtime/schema-runtime.js';
 import { malformedStrings, type EngineReports } from './engine.js';
 import type { WhereRules } from './rules.js';
 import type { RattleCheck, RattleFinding, SourceIndex } from './source-index.js';
-import { onlyDirect, openDirect } from './strings.js';
+import { foreignByte, openControl, openDirect, showText, stringFault, stringResult } from './strings.js';
 import type { RattleAttestation } from './validate.js';
 
 /** One program answers `inverse` and `unique`, so they share a line. */
@@ -75,47 +75,78 @@ export interface Uncovered {
   text: string;
 }
 
-/** The families that no verified program answered for this file. The only source of `attestation.notCovered`. */
-export function uncoveredFamilies(checks: RattleAttestation['checks'], schemaName: string, where: WhereRules | undefined): Uncovered[] {
+/** The defined types of IFC4 and IFC4X3 whose WHERE rules no program checks. The programs check the rules of all number types. */
+export const UNCHECKED_TYPES = [
+  'IfcBoxAlignment', 'IfcFontStyle', 'IfcFontVariant', 'IfcFontWeight', 'IfcTextAlignment', 'IfcTextDecoration', 'IfcTextTransformation', 'IfcCompoundPlaneAngleMeasure',
+];
+
+/** Limits that no program checks. They have no family, because no rule holds them. The ordinary checker sees the first two, nothing sees the STEP format. */
+const LENGTH = { text: 'the limit of 255 characters for IfcLabel and IfcIdentifier' };
+const EQUAL_TEXTS = { text: 'equal texts with different spelling in a list that allows no repeats' };
+const STEP_FORMAT = { text: 'two rules of the STEP format: capital letters in keywords, enumeration items and binary values, and at most 32,769 bytes for one text' };
+
+/** What a file can break without a finding from a verified program. The only source of `attestation.notCovered`. */
+export function notCovered(checks: RattleAttestation['checks'], schemaName: string, where: WhereRules | undefined): Array<{ family?: UncoveredFamily; text: string }> {
   const why = (check: RattleCheck) => (checks[check] === 'unsupported' ? '' : ` (${check}: ${checks[check]})`);
-  const out: Uncovered[] = [];
+  const out: ReturnType<typeof notCovered> = [];
   if (checks['attribute-type'] !== 'complete') out.push({ family: 'attribute-types', text: `attribute value types and aggregate bounds${why('attribute-type')}` });
   const elsewhere = 'IfcShapeModel.WR11, single-attribute sign rules and the local placement rules';
   if (checks['entity-where'] !== 'complete' || !where) out.push({ family: 'entity-where', text: `entity WHERE rules other than ${elsewhere}${why('entity-where')}` });
-  else if (where.total > where.rules.length) {
-    out.push({ family: 'entity-where', text: `${where.total - where.rules.length} of the ${where.total} entity WHERE rules of ${schemaName}, which have no compiled program (the sign and local placement rules among them have checks of their own)` });
+  // Only a schema without compiled tables, IFC2X3, has no program for these. No file of it can pass, so its limits are not listed one by one.
+  if (checks.inverse === 'unsupported') {
+    return [...out,
+      { family: 'type-where', text: 'defined-type WHERE rules other than sign rules on direct attributes' },
+      { family: 'global', text: 'global rules other than IfcSingleProjectInstance' },
+      { family: 'header', text: 'FILE_DESCRIPTION and FILE_NAME header attributes' },
+      { family: 'wr11-inverse-unique', text: `IfcShapeModel.WR11, INVERSE cardinalities and UNIQUE rules of ${schemaName}` },
+    ];
   }
-  out.push(
-    { family: 'type-where', text: 'defined-type WHERE rules other than sign rules on direct attributes' },
-    { family: 'global', text: 'global rules other than IfcSingleProjectInstance' },
-    { family: 'header', text: 'FILE_DESCRIPTION and FILE_NAME header attributes' },
-  );
-  // Only a schema without compiled tables has no program for these.
-  if (checks.inverse === 'unsupported') out.push({ family: 'wr11-inverse-unique', text: `IfcShapeModel.WR11, INVERSE cardinalities and UNIQUE rules of ${schemaName}` });
+  const types = checks['field-ledger'] === 'complete' && checks['attribute-type'] === 'complete'
+    ? `the rules of ${UNCHECKED_TYPES.slice(0, -1).join(', ')} and ${UNCHECKED_TYPES.at(-1)}` : 'defined-type WHERE rules other than sign rules on direct attributes';
+  out.push(LENGTH, { family: 'type-where', text: types }, EQUAL_TEXTS, { family: 'global', text: 'the global rule IfcRepresentationContextSameWCS' });
+  if (checks['entity-where'] === 'complete' && where?.missing.length) {
+    out.push({ family: 'entity-where', text: `the rule${where.missing.length > 1 ? 's' : ''} ${where.missing.join(', ')}` });
+  }
+  out.push({ family: 'header', text: 'the presence and contents of FILE_DESCRIPTION and FILE_NAME' }, STEP_FORMAT);
   return out;
 }
 
-/** Reports each malformed string and returns why the strings are not known to follow ISO 10303-21, on every path a schema can take. */
-export function stringFindings(strings: EngineReports['strings'], index: SourceIndex, timeoutMs: number, explained: boolean, out: RattleFinding[]): string | undefined {
+/** The rule families among them, which the ordinary checker is asked for. */
+export function uncoveredFamilies(...args: Parameters<typeof notCovered>): Uncovered[] {
+  return notCovered(...args).filter((entry): entry is Uncovered => entry.family !== undefined);
+}
+
+/** Why the strings are open. `direct`: `ifc-certify` rejects characters in UTF-8 and control characters, which we do not count as an error. */
+export interface OpenStrings { reasons: string[]; because: 'timed-out' | 'not-installed' | 'no-schema' | 'refused' | 'direct' | 'unnamed' }
+
+/**
+ * Reports each malformed string and returns why the strings are not known to follow ISO 10303-21, on every path a schema
+ * can take.
+ */
+export function stringFindings(strings: EngineReports['strings'], index: SourceIndex, timeoutMs: number, out: RattleFinding[]): OpenStrings | undefined {
   if (!strings) return undefined;
-  if (strings === 'timed-out') return `The verified program did not finish within ${timeoutMs} ms`;
-  if (strings === 'not-installed') return 'Only ifc-certify checks the strings, and it is not installed';
-  if (strings === 'no-schema') return 'IFC2X3 needs IFC2X3_TC1.exp; pass it as the EXPRESS schema';
-  // Like any other program, ifc-certify may refuse a file for a defect that is already reported.
-  if (strings.status === 2) return explained ? undefined : 'ifc-certify refused the file, and only it checks the strings';
+  if (strings === 'timed-out') return { reasons: [`The verified program did not finish within ${timeoutMs} ms`], because: strings };
+  if (strings === 'not-installed') return { reasons: ['Only ifc-certify checks the strings, and it is not installed'], because: strings };
+  if (strings === 'no-schema') return { reasons: ['IFC2X3 needs IFC2X3_TC1.exp; pass it as the EXPRESS schema'], because: strings };
+  // Also beside a finding that explains the refusal: nothing else in the report says that the strings were not checked.
+  if (strings.status === 2) return { reasons: ['ifc-certify refused the file, and only it checks the strings'], because: 'refused' };
   const { rows, unnamed } = malformedStrings(strings);
-  let direct: string | undefined;
+  // The first text of each kind.
+  let direct: string | undefined, control: string | undefined;
   for (const { id, start, end } of rows) {
-    const text = index.text({ start, end });
-    if (onlyDirect(text.slice(1, -1))) {
-      direct ??= openDirect(text, `#${id}`);
+    const text = index.text({ start, end }), fault = stringFault(text.slice(1, -1));
+    if (fault && stringResult(fault, 'DATA') === 'open') {
+      if (fault === 'control') control ??= openControl(`#${id}`);
+      else direct ??= openDirect(text, `#${id}`);
       continue;
     }
     const entity = index.entityOf(index.record(id));
     out.push({
       category: 'schema', rule: 'string-syntax', instance: id, ...(entity ? { entity: entity.name } : {}), check: 'integrity', span: { start, end },
-      message: `The string at bytes ${start} to ${end} is malformed: ${text.slice(0, 80)}`,
+      message: fault === 'other-encoding' ? foreignByte(text, `#${id}`, start) : `The string at bytes ${start} to ${end} is malformed: ${showText(text)}`,
     });
   }
-  return direct ?? (unnamed ? 'ifc-certify reports a violation that its report does not name, such as a malformed string escape' : undefined);
+  const reasons = [direct, control].filter(reason => reason !== undefined);
+  if (reasons.length > 0) return { reasons, because: 'direct' };
+  return unnamed ? { reasons: ['ifc-certify reports a violation that its report does not name, such as a malformed string escape'], because: 'unnamed' } : undefined;
 }

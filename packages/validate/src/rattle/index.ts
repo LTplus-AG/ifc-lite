@@ -3,14 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * @ifc-lite/validate/rattle: runs the formally verified Rattle programs on an
+ * @ifc-lite/validate/rattle: runs the Rattle programs on an
  * IFC file. Runs natively on Linux x64 and cross-platform on macOS/Windows via
  * Docker (`--rattle-docker` / `IFC_LITE_RATTLE_DOCKER`). The package's other
  * entries stay free of Node built-ins and never import this one.
  *
- * The proofs cover each program from the file's bytes to its report. Starting
- * the programs, naming their numbered rules and writing messages happens here,
- * in ordinary TypeScript.
+ * The proofs cover the libraries that interpret and check the file, not the main
+ * programs around them. Starting the programs, naming their numbered rules and
+ * writing messages happens here, in ordinary TypeScript.
  */
 
 export { compareWithJsValidator, type ValidatorComparison } from './compare.js';

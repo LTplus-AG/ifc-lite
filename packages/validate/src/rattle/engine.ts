@@ -187,6 +187,6 @@ export class Engine {
     }
     if (integrity.status === 0 && this.programs['ifc-bind']) return { parse, integrity, strings: result, ...await this.single(mode, express) };
     const none: CheckResult = typeof result === 'object' ? { status: 1, stdout: Buffer.alloc(0) } : result;
-    return { parse, integrity, ledger: none, shapes: none, relations: none, project: none, placements: none };
+    return { parse, integrity, strings: result, ledger: none, shapes: none, relations: none, project: none, placements: none };
   }
 }

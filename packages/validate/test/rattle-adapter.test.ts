@@ -134,7 +134,8 @@ describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-b
     expect(alone.attestation.checks).toMatchObject({ 'field-ledger': 'refused', placement: 'refused' });
     // ifc-where does not depend on ifc-certify and still decides.
     expect(brief(alone)).toEqual(installed.binaries['ifc-where'] && installed.bundles['ifc4.wherebin'] ? ['IfcRepresentationMap.ApplicableMappedRepr #9000'] : []);
-    expect(alone.notEvaluated).toHaveLength(5);
+    // The five refused checks, and the strings that only ifc-certify reads.
+    expect(alone.notEvaluated).toHaveLength(6);
   }, 60_000);
 });
 
@@ -267,15 +268,23 @@ rules('entity WHERE rules and attribute types', () => {
     expect(report.attestation.notCovered[0]).toContain('entity-where: refused');
   });
 
-  it('counts the entity WHERE rules without a compiled program', async () => {
+  it('names what a valid file can still break, and the entity WHERE rule without a compiled program', async () => {
     const { attestation, valid } = await validateWithRattle(corpus('ifc4x3/base.ifc'));
     expect(valid).toBe(true);
     expect(attestation.whereRulesCompiled).toBe(752);
-    expect(attestation.notCovered.join('\n')).not.toContain('entity WHERE rules');
+    const everywhere = [
+      'the limit of 255 characters for IfcLabel and IfcIdentifier',
+      'the rules of IfcBoxAlignment, IfcFontStyle, IfcFontVariant, IfcFontWeight, IfcTextAlignment, IfcTextDecoration, IfcTextTransformation and IfcCompoundPlaneAngleMeasure',
+      'equal texts with different spelling in a list that allows no repeats',
+      'the global rule IfcRepresentationContextSameWCS',
+      'the presence and contents of FILE_DESCRIPTION and FILE_NAME',
+      'two rules of the STEP format: capital letters in keywords, enumeration items and binary values, and at most 32,769 bytes for one text',
+    ];
+    expect(attestation.notCovered).toEqual(everywhere);
     const ifc4 = await validateWithRattle(corpus('base-ifc4.ifc'));
     expect(ifc4.valid).toBe(true);
     expect(ifc4.attestation.whereRulesCompiled).toBe(651);
-    expect(ifc4.attestation.notCovered[0]).toContain('1 of the 652 entity WHERE rules');
+    expect(ifc4.attestation.notCovered).toEqual([...everywhere.slice(0, 4), 'the rule IfcTransformer.CorrectTypeAssigned', ...everywhere.slice(4)]);
   });
 
   it.each([
@@ -347,9 +356,10 @@ live('verified engine on IFC2X3', () => {
     expect({ onlyJs, onlyRattle }).toEqual({ onlyJs: [], onlyRattle: [] });
   }, 60_000);
 
-  it.each([['IFC2X3', IFC2X3], ['IFC4', path('../parity/corpus/base-ifc4.ifc')], ['IFC4X3', path('../parity/corpus/ifc4x3/base.ifc')]])('has an ordinary check for every family that %s lists as not covered', async (_name, file) => {
+  it.each([['IFC2X3', IFC2X3], ['IFC4', path('../parity/corpus/base-ifc4.ifc')], ['IFC4X3', path('../parity/corpus/ifc4x3/base.ifc')]])('has an ordinary check for every family that %s lists as not covered', async (schema, file) => {
     const { attestation, ordinary } = await validateWithRattle(readFileSync(file));
-    expect(ordinary?.families).toHaveLength(attestation.notCovered.length);
+    // The three limits that no rule holds have no family.
+    expect(ordinary?.families).toHaveLength(attestation.notCovered.length - (schema === 'IFC2X3' ? 0 : 3));
   }, 60_000);
 
   it('names each check that no program makes there, so that no file can pass', async () => {
@@ -442,10 +452,14 @@ describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-e
     ['IFC4X3 with its schema file', ',$,$', { expressSchema: join(schemas, 'IFC4X3.exp') }],
     ['IFC4X3', ',$,$', {}],
   ])('are named beside another finding, and a malformed number stays open, in %s', async (name, rest, options) => {
-    const check = (records: string) => validateWithRattle(Buffer.from(`ISO-10303-21;HEADER;FILE_SCHEMA(('${name.split(' ')[0]}'));ENDSEC;DATA;${records}ENDSEC;END-ISO-10303-21;`), options);
+    const check = (records: string) => validateWithRattle(Buffer.from(`ISO-10303-21;HEADER;FILE_SCHEMA(('${name.split(' ')[0]}'));ENDSEC;DATA;${records}ENDSEC;END-ISO-10303-21;`, 'latin1'), options);
     const text = await check(`#1=IFCMATERIAL($${rest});#2=IFCMATERIAL('a\\b'${rest});`);
     expect(brief(text).sort()).toEqual(['not-optional #1 IfcMaterial.Name', 'string-syntax #2']);
     expect(text.valid).toBe(false);
+    const direct = await check(`#1=IFCMATERIAL($${rest});#2=IFCMATERIAL('B\xc3\xbcro'${rest});#3=IFCMATERIAL('a\\b'${rest});#4=IFCMATERIAL('\xc3\xbc\xfc'${rest});`);
+    expect(brief(direct).sort()).toEqual(['not-optional #1 IfcMaterial.Name', 'string-syntax #3', 'string-syntax #4']);
+    expect(direct.findings.find(({ instance }) => instance === 4)?.message).toMatch(/^The text in #4 contains the byte FC \(at byte \d+ of the file\)/);
+    expect(direct.notEvaluated).toContainEqual(expect.objectContaining({ label: 'STEP strings', reason: expect.stringContaining('such as "ü" in #2. ') }));
     const number = await check('#1=IFCCARTESIANPOINT((5e-05,0.,0.));');
     expect(number).toMatchObject({ valid: false, findings: [] });
     expect(number.notEvaluated).toContainEqual(expect.objectContaining({ label: 'STEP numbers', reason: expect.stringMatching(/^1 malformed number, the first in #1 .*5e-05/) }));
@@ -538,7 +552,7 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
 
     it('has an ordinary check for every family it lists as not covered', async () => {
       const { attestation, ordinary } = await validateWithRattle(file, { binDir: standIns({ 'ifc-parse': `/bin/cat <<'END'\n${rows}\nEND`, 'ifc-certify': `/bin/cat <<'END'\n${certificate.join('\n')}\nEND\nexit 1` }) });
-      expect(attestation.notCovered).toHaveLength(5);
+      expect(attestation.notCovered).toHaveLength(8);
       expect(ordinary?.families).toHaveLength(5);
     });
 
@@ -659,9 +673,9 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
       const direct = await named('B\xc3\xbcro');
       expect(direct).toMatchObject({ valid: false, findings: [] });
       expect(strings(direct)).toMatchObject([{ reason: expect.stringMatching(/^At least one text .* such as "ü" in #1\. .* as `\\X2\\00FC\\X0\\`, and check the file again\.$/) }]);
-      for (const text of ['B\xfcro', '\xc3\xbc\\b']) {
+      for (const [text, message] of [['B\xfcro', 'neither ASCII nor UTF-8'], ['\xc3\xbc\\b', 'is malformed: ']]) {
         const report = await named(text);
-        expect(report.findings, text).toMatchObject([{ rule: 'string-syntax', instance: 1, message: expect.stringContaining('is malformed: ') }]);
+        expect(report.findings, text).toMatchObject([{ rule: 'string-syntax', instance: 1, message: expect.stringContaining(message) }]);
         expect(strings(report), text).toEqual([]);
       }
     });

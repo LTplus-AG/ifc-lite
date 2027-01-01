@@ -13,14 +13,15 @@ import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 import { toGlobalIdForRef } from '@/store/globalId';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
-import { runTier0Scan, type SearchResult, type ScanModel } from '@/lib/search/tier0-scan';
-import { queryTier1Indexes, type Tier1Index } from '@/lib/search/tier1-index';
+import type { SearchResult } from '@/lib/search/tier0-scan';
+import { collectSearchResults } from '@/lib/search/collect-results';
 import {
   loadRecentSearches,
   pushRecentSearch,
   clearRecentSearches,
 } from '@/lib/search/recent-searches';
 import { useInlineSearchFocus } from './inline-search-focus';
+import { useFunctionSearch } from './useFunctionSearch';
 
 const DEBOUNCE_MS = 80;
 const RESULT_LIMIT = 50;
@@ -48,6 +49,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     activeRuleCount,
     clearAllFilterGroups,
     models,
+    mutationVersion,
     setSelectedEntity,
     setSelectedEntityId,
     setSelectedEntityIds,
@@ -72,6 +74,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
       activeRuleCount: s.searchFilter.groups.reduce((n, g) => n + g.rules.length, 0),
       clearAllFilterGroups: s.clearAllFilterGroups,
       models: s.models,
+      mutationVersion: s.mutationVersion,
       setSelectedEntity: s.setSelectedEntity,
       setSelectedEntityId: s.setSelectedEntityId,
       setSelectedEntityIds: s.setSelectedEntityIds,
@@ -95,64 +98,19 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     }
   }, []);
 
-  // Split models into two pools: those with a ready Tier-1 index, and
-  // those still relying on the Tier-0 linear scan.
-  const { tier0Models, tier1Indexes, indexingCount } = useMemo(() => {
-    const t0: ScanModel[] = [];
-    const t1: Tier1Index[] = [];
-    let building = 0;
-    for (const m of models.values()) {
-      if (!m.ifcDataStore) continue;
-      const record = searchIndexes.get(m.id);
-      if (record?.status === 'ready' && record.index) {
-        t1.push(record.index);
-      } else {
-        t0.push({ id: m.id, ifcDataStore: m.ifcDataStore });
-        if (record?.status !== 'error' && record?.status !== 'ready') building += 1;
-      }
-    }
-    return { tier0Models: t0, tier1Indexes: t1, indexingCount: building };
-  }, [models, searchIndexes]);
+  /** Models whose parts are not all searchable yet: an empty answer must say so rather than "no such part". */
+  const indexingCount = useMemo(() => [...models.values()].filter(({ id, ifcDataStore, loadState }) => {
+    if (!ifcDataStore) return loadState !== undefined && loadState !== 'complete' && loadState !== 'error';
+    const status = searchIndexes.get(id)?.status;
+    return status !== 'ready' && status !== 'error';
+  }).length, [models, searchIndexes]);
 
-  /**
-   * Run the Tier-0/Tier-1 scan synchronously for an arbitrary query so the
-   * Enter-commit path can flush against the LIVE `searchQuery` rather than
-   * the debounced snapshot.
-   */
-  const runScan = useCallback((q: string): SearchResult[] => {
-    if (!q.trim()) return [];
-    if (tier0Models.length === 0 && tier1Indexes.length === 0) return [];
-
-    const t1Results =
-      tier1Indexes.length > 0
-        ? queryTier1Indexes(tier1Indexes, q, { limit: RESULT_LIMIT })
-        : [];
-    const t0Results =
-      tier0Models.length > 0
-        ? runTier0Scan(tier0Models, q, { limit: RESULT_LIMIT })
-        : [];
-
-    if (t1Results.length === 0) return t0Results;
-    if (t0Results.length === 0) return t1Results;
-
-    // Merge + dedupe. Scores from Tier-0 and Tier-1 share the same ladder.
-    const combined = [...t1Results, ...t0Results];
-    combined.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.modelId !== b.modelId) return a.modelId < b.modelId ? -1 : 1;
-      return a.expressId - b.expressId;
-    });
-    const seen = new Set<string>();
-    const out: SearchResult[] = [];
-    for (const r of combined) {
-      const key = `${r.modelId}:${r.expressId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(r);
-      if (out.length >= RESULT_LIMIT) break;
-    }
-    return out;
-  }, [tier0Models, tier1Indexes]);
+  /** Also run by Enter, for the LIVE `searchQuery` rather than the debounced snapshot. */
+  const runScan = useCallback(
+    (q: string) => collectSearchResults(models, searchIndexes, useViewerStore.getState().mutationViews, q, RESULT_LIMIT),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change key of the edits behind mutationViews.
+    [models, searchIndexes, mutationVersion],
+  );
 
   const results = useMemo<SearchResult[]>(
     () => runScan(debouncedQuery),
@@ -256,14 +214,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     setSearchModalOpen(true);
   }, [setSearchOpen, setSearchModalTab, setSearchModalOpen]);
 
-  useEffect(() => registerKeyboardCommand('search.openAdvancedFromField', (event) => {
-    if (event.isComposing || event.keyCode === 229) return false;
-    openAdvancedSearch();
-  }, {
-    active: () => document.activeElement === inputRef.current,
-    allowInTextEntry: true,
-    layer: 'popover',
-  }), [inputRef, openAdvancedSearch]);
+  const openFunctionSearch = useFunctionSearch(inputRef, openAdvancedSearch);
 
   /** Cycle-context n / N / Esc commands — active only while cycling. */
   useEffect(() => {
@@ -312,7 +263,10 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
         const live = searchQuery;
         const useLive = live.trim() !== debouncedQuery.trim();
         const liveResults = useLive ? runScan(live) : results;
-        if (liveResults.length === 0) return;
+        if (liveResults.length === 0) {
+          if (live.trim()) openFunctionSearch();
+          return;
+        }
         const idx = useLive
           ? Math.min(searchHighlightIndex, liveResults.length - 1)
           : searchHighlightIndex;
@@ -324,6 +278,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
       commitResult,
       debouncedQuery,
       inputRef,
+      openFunctionSearch,
       results,
       runScan,
       searchHighlightIndex,
@@ -343,7 +298,9 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
   const handleClearRecents = useCallback(() => {
     clearRecentSearches();
     setRecents([]);
-  }, []);
+    // The pressed button goes away with the list; the keyboard stays in the box.
+    inputRef.current?.focus();
+  }, [inputRef]);
 
   const handlePickRecent = useCallback((q: string) => {
     setSearchQuery(q);
@@ -351,7 +308,6 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
   }, [inputRef, setSearchQuery]);
 
   const queryTrimmedLen = searchQuery.trim().length;
-  const showPopover = searchOpen && (results.length > 0 || queryTrimmedLen > 0 || recents.length > 0);
   const showRecents = searchOpen && queryTrimmedLen === 0 && recents.length > 0;
 
   return {
@@ -365,7 +321,8 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     indexingCount,
     results,
     recents,
-    showPopover,
+    showPopover: searchOpen,
+    showResults: searchOpen && queryTrimmedLen > 0,
     showRecents,
     setSearchQuery,
     setSearchOpen,
@@ -376,6 +333,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     handleInputKeyDown,
     openAdvancedFilter,
     openAdvancedSearch,
+    openFunctionSearch,
     handleClearRecents,
     handlePickRecent,
   };

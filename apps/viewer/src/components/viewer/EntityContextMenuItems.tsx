@@ -2,14 +2,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useId, type ElementType } from 'react';
+import { Fragment, useId, type ElementType, type ReactNode } from 'react';
 import { ChevronRight, CopyPlus } from 'lucide-react';
 import type { DuplicateDirection } from '@/store/slices/mutationSlice';
 import { surfaceCommand, type SurfaceCommandId, type SurfaceCommandState } from './surface-command-registry';
 import { runSurfaceCommand } from './surface-command-run';
 import { isSurfaceCommandAvailable } from './surface-command-features';
 import { DUPLICATE_CONTEXT_DIRECTIONS } from './surface-commands-context';
+import { commandIcon } from './house-icons';
 import { useViewerStore } from '@/store';
+import { ELEMENT_OPACITY_PERCENTS, resetElementOpacityFromStore, setElementOpacityFromStore } from '@/store/elementOpacity';
+import { Opacity } from '@/icons';
 import { toast } from '@/components/ui/toast';
 import {
   ContextMenuItem, ContextMenuSeparator, ContextMenuSub,
@@ -82,7 +85,7 @@ export function CommandMenuItem({ commandId, commandState, ...props }: CommandMe
   const command = surfaceCommand(commandId, 'context');
   if (!isSurfaceCommandAvailable(command)) return null;
   return <MenuItem {...props} commandId={command.id}
-    icon={command.contextIcon ?? command.icon}
+    icon={commandIcon(command)}
     label={t(command.contextLabelKey ?? command.labelKey, command.contextLabelParams?.(commandState))}
     shortcut={command.contextShortcut ?? command.shortcut} />;
 }
@@ -174,5 +177,30 @@ export function ExtensionContextItems({
         );
       })}
     </>
+  );
+}
+
+/** Opacity presets and the way back, one level down. `item` is the menu's own registry row. */
+export function OpacitySubmenu({ entityId, close, item }: {
+  entityId: number | null;
+  close: () => void;
+  item: (id: SurfaceCommandId, action: () => void) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ContextMenuSub>
+      <ContextMenuSubTrigger data-command-disclosure="vis:opacity">
+        <Opacity className="mr-2 h-4 w-4 text-muted-foreground" />
+        <span className="flex-1">{t('entityContextMenu.opacity')}</span>
+        <ChevronRight className="h-4 w-4" />
+      </ContextMenuSubTrigger>
+      <ContextMenuSubContent>
+        {ELEMENT_OPACITY_PERCENTS.map((percent) => <Fragment key={percent}>
+          {item(`vis:opacity-${percent}`, () => { setElementOpacityFromStore(percent / 100, entityId); close(); })}
+        </Fragment>)}
+        <ContextMenuSeparator />
+        {item('vis:reset-transparency', () => { resetElementOpacityFromStore(); close(); })}
+      </ContextMenuSubContent>
+    </ContextMenuSub>
   );
 }

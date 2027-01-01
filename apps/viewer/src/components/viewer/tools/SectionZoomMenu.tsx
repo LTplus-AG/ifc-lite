@@ -93,7 +93,7 @@ export function SectionZoomMenu({ compact = false }: { compact?: boolean }) {
                 className={cn(
                   'rounded-sm px-2 py-1 text-left text-xs has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring',
                   unavailable ? 'cursor-not-allowed text-muted-foreground opacity-60' : 'cursor-pointer',
-                  target === option ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : !unavailable && 'hover:bg-accent hover:text-accent-foreground',
+                  target === option ? 'bg-active-surface text-active hover:bg-active-surface-hover hover:text-active' : !unavailable && 'hover:bg-accent hover:text-accent-foreground',
                 )}
               >
                 <Input
@@ -134,7 +134,7 @@ export function SectionZoomMenu({ compact = false }: { compact?: boolean }) {
                 type="button"
                 aria-pressed={spec.margin.kind === kind}
                 onClick={() => setKind(kind)}
-                className={cn('h-6 min-w-6 rounded-none px-1.5 font-normal', spec.margin.kind === kind ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground')}
+                className={cn('h-6 min-w-6 rounded-none px-1.5 font-normal', spec.margin.kind === kind ? 'bg-active-surface text-active hover:bg-active-surface-hover hover:text-active' : 'hover:bg-accent hover:text-accent-foreground')}
               >
                 {t(kind === 'fraction' ? 'sectionTool.distance.percentUnit' : 'sectionTool.distance.unit')}
               </Button>
@@ -147,7 +147,7 @@ export function SectionZoomMenu({ compact = false }: { compact?: boolean }) {
           type="button"
           disabled={!valid}
           onClick={() => void apply()}
-          className="h-auto min-h-6 w-full whitespace-normal rounded-sm bg-overlay-accent-soft px-2 py-1 text-overlay-accent hover:bg-accent hover:text-accent-foreground"
+          className="h-auto min-h-6 w-full whitespace-normal rounded-sm bg-active-surface px-2 py-1 text-active hover:bg-accent hover:text-accent-foreground"
         >
           {t('sectionPlanes.zoom.apply')}
         </Button>

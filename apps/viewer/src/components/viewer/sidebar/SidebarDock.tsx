@@ -25,7 +25,6 @@ import { SidebarPanelHost } from './SidebarPanelHost';
 import { sidebarPaneDrawn } from '@/lib/panels/rendered-panels';
 import { useEmptyStartFoldsSidebarPane } from '../welcome/useEmptyStartFold';
 
-const ACTIVITY_BAR_PX = 48; // w-12
 // Mirrors the clamp in sidebarSlice so the live drag matches what is persisted.
 const MIN_WIDTH_PCT = 14;
 const MAX_WIDTH_PCT = 60;
@@ -64,12 +63,14 @@ export function SidebarDock() {
       const parent = rootRef.current?.parentElement;
       if (!parent) return;
       const rect = parent.getBoundingClientRect();
+      // The rail is wider while it names its icons, so read its width.
+      const railPx = rootRef.current?.querySelector<HTMLElement>('[data-activity-bar]')?.offsetWidth ?? 0;
       let latestPct: number | null = null;
       const move = (ev: MouseEvent) => {
         // The content pane's right edge is fixed against the activity bar;
         // dragging its left edge sets the width. Clamp live to the same range
         // the store enforces so the pane doesn't rubber-band past the limits.
-        const contentPx = rect.right - ACTIVITY_BAR_PX - ev.clientX;
+        const contentPx = rect.right - railPx - ev.clientX;
         const pct = (contentPx / rect.width) * 100;
         const clamped = Math.max(MIN_WIDTH_PCT, Math.min(MAX_WIDTH_PCT, pct));
         latestPct = clamped;

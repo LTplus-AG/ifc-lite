@@ -17,7 +17,7 @@ export const pack30It = {
   "measure.panel.close": "Chiudi pannello",
   "measure.panel.startMeasuring": "Inizia a misurare",
   "measure.clearAll": "Cancella tutto",
-  "measure.clearAllConfirm": "Cancellare tutte le misure? L'operazione non può essere annullata.",
+  "measure.cleared": { one: "{count} misura cancellata", many: "{count} misure cancellate", other: "{count} misure cancellate" },
   "measure.hint.faces.first": "Fai clic sulla prima faccia",
   "measure.hint.faces.second": "Fai clic sulla seconda faccia · Esc per annullare",
   "measure.hint.edges.firstStart": "Fai clic sull'inizio del primo spigolo",

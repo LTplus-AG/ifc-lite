@@ -258,7 +258,9 @@ To use a custom worker script, pass `new WorkerParser({ workerUrl })`, or
 For large files, stream geometry progressively using `GeometryProcessor.processStreaming()`:
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { IfcParser } from '@ifc-lite/parser';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
 const parser = new IfcParser();
 const geometry = new GeometryProcessor();
@@ -266,6 +268,12 @@ await geometry.init();
 
 // Parse first (fast, metadata only)
 const store = await parser.parseColumnar(buffer);
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
 // Stream geometry progressively
 for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
@@ -275,7 +283,7 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
       break;
     case 'batch':
       // Add meshes to renderer as they arrive
-      renderer.addMeshes(event.meshes, true);  // isStreaming = true
+      renderer.addMeshes(event.meshes.filter(isBuilt), true);  // isStreaming = true
       progressBar.value = event.totalSoFar;  // cumulative mesh count (no percentage on batch events)
       break;
     case 'complete':

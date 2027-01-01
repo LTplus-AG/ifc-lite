@@ -14,7 +14,7 @@ export const pack13En = {
   'measure.panel.close': 'Close panel',
   'measure.panel.startMeasuring': 'Start measuring',
   'measure.clearAll': 'Clear all',
-  'measure.clearAllConfirm': 'Clear every measurement? This cannot be undone.',
+  'measure.cleared': { one: '{count} measurement cleared', other: '{count} measurements cleared' },
   // Angle-mode click hints (`angleHint`), one key per kind/pick-count
   // combination — see MeasurePanel.tsx's own doc comment on why a single
   // "n/3 picks" wording doesn't fit every kind.

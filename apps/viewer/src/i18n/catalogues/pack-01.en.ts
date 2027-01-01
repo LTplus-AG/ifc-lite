@@ -336,6 +336,7 @@ export const pack01En = {
   'analysisPanel.demo.failed': 'The demo data could not be loaded.',
   // The shared docked-panel header (`components/ui/panel-header.tsx`, #8802).
   'panelHeader.moreActions': 'More actions',
+  'panelHeader.options': 'Panel options',
   "common.add": "Add",
   "common.all": "All",
   "common.apply": "Apply",

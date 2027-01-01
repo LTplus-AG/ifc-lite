@@ -188,7 +188,6 @@ export const pack30Ru = {
   'modelInspector.unavailable': 'Элемент недоступен',
   'modelInspector.multiple': 'Выбрано элементов: {count}',
   "modelInspector.panel.title": "Инспектор модели",
-  "modelInspector.close": "Закрыть инспектор модели",
   "modelInspector.empty.noSession": "Войдите в рабочую область модели для редактирования",
   "modelInspector.empty.noModel": "Сначала загрузите или запустите модель",
   "modelInspector.empty.idle": "Выберите инструмент на панели инструментов или выберите элемент",

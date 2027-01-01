@@ -8,27 +8,6 @@
  * right-rail pins, while the remaining curated right-rail pins (`hierarchy`,
  * `properties`, `review`, `measurements`) stay on the rail and in All panels.
  */
-import type { ElementType } from 'react';
-import {
-  LifeCycle,
-  SunStudy,
-  Compare,
-  Layer,
-  Clash,
-  Check,
-  IdsStudio,
-  Issue,
-  Script,
-  Schedule,
-  Zones,
-  LoadReport,
-  Chart,
-  Document,
-  Cost,
-  Flow,
-  Drawing,
-  List,
-} from '@/icons';
 import { useViewerStore } from '@/store';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useWorkspacePanelControls } from '../../toolbar/useWorkspacePanelControls';
@@ -47,7 +26,6 @@ import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-b
 interface FeaturedPanel {
   id: WorkspacePanelId;
   commandId: SurfaceCommandId;
-  icon: ElementType;
   tooltipKey?: TranslationKey;
   emphasis?: 'large' | 'small';
 }
@@ -84,29 +62,29 @@ export function AnalyzeTab() {
   // is on the Home tab.
   const featuredPanels: FeaturedPanel[] = [
     // Coordinate
-    { id: 'semantic', commandId: 'panel:semantic', icon: Flow, emphasis: 'small' },
-    { id: 'layers', commandId: 'panel:layers', icon: Layer, tooltipKey: 'ribbon.analyze.layersTooltip', emphasis: 'small' },
+    { id: 'semantic', commandId: 'panel:semantic', emphasis: 'small' },
+    { id: 'layers', commandId: 'panel:layers', tooltipKey: 'ribbon.analyze.layersTooltip', emphasis: 'small' },
     // Check
-    { id: 'validation', commandId: 'panel:ids', icon: Check, tooltipKey: 'ribbon.analyze.idsTooltip', emphasis: 'large' },
-    { id: 'clash', commandId: 'panel:clash', icon: Clash, tooltipKey: 'ribbon.analyze.clashTooltip', emphasis: 'large' },
-    { id: 'compare', commandId: 'panel:compare', icon: Compare, tooltipKey: 'ribbon.analyze.compareTooltip', emphasis: 'large' },
-    { id: 'idsStudio', commandId: 'panel:idsStudio', icon: IdsStudio, tooltipKey: 'ribbon.analyze.idsStudioTooltip', emphasis: 'small' },
-    { id: 'loadReport', commandId: 'panel:loadReport', icon: LoadReport, tooltipKey: 'ribbon.analyze.loadReportTooltip', emphasis: 'small' },
-    { id: 'bcf', commandId: 'panel:bcf', icon: Issue, emphasis: 'small' },
+    { id: 'validation', commandId: 'panel:ids', tooltipKey: 'ribbon.analyze.idsTooltip', emphasis: 'large' },
+    { id: 'clash', commandId: 'panel:clash', tooltipKey: 'ribbon.analyze.clashTooltip', emphasis: 'large' },
+    { id: 'compare', commandId: 'panel:compare', tooltipKey: 'ribbon.analyze.compareTooltip', emphasis: 'large' },
+    { id: 'idsStudio', commandId: 'panel:idsStudio', tooltipKey: 'ribbon.analyze.idsStudioTooltip', emphasis: 'small' },
+    { id: 'loadReport', commandId: 'panel:loadReport', tooltipKey: 'ribbon.analyze.loadReportTooltip', emphasis: 'small' },
+    { id: 'bcf', commandId: 'panel:bcf', emphasis: 'small' },
     // Quantify
-    { id: 'lists', commandId: 'panel:lists', icon: List, tooltipKey: 'ribbon.analyze.listsTooltip', emphasis: 'large' },
-    { id: 'solarAnalysis', commandId: 'panel:solarAnalysis', icon: SunStudy, emphasis: 'small' },
-    { id: 'cost', commandId: 'panel:cost', icon: Cost, tooltipKey: 'ribbon.analyze.costTooltip', emphasis: 'large' },
-    { id: 'lca', commandId: 'panel:lca', icon: LifeCycle, tooltipKey: 'ribbon.analyze.lcaTooltip', emphasis: 'small' },
-    { id: 'gantt', commandId: 'panel:gantt', icon: Schedule, tooltipKey: 'ribbon.analyze.scheduleTooltip', emphasis: 'small' },
-    { id: 'charts', commandId: 'panel:charts', icon: Chart, tooltipKey: 'ribbon.analyze.chartsTooltip', emphasis: 'small' },
-    { id: 'zones', commandId: 'panel:zones', icon: Zones, tooltipKey: 'ribbon.analyze.zonesTooltip', emphasis: 'small' },
+    { id: 'lists', commandId: 'panel:lists', tooltipKey: 'ribbon.analyze.listsTooltip', emphasis: 'large' },
+    { id: 'solarAnalysis', commandId: 'panel:solarAnalysis', emphasis: 'small' },
+    { id: 'cost', commandId: 'panel:cost', tooltipKey: 'ribbon.analyze.costTooltip', emphasis: 'large' },
+    { id: 'lca', commandId: 'panel:lca', tooltipKey: 'ribbon.analyze.lcaTooltip', emphasis: 'small' },
+    { id: 'gantt', commandId: 'panel:gantt', tooltipKey: 'ribbon.analyze.scheduleTooltip', emphasis: 'small' },
+    { id: 'charts', commandId: 'panel:charts', tooltipKey: 'ribbon.analyze.chartsTooltip', emphasis: 'small' },
+    { id: 'zones', commandId: 'panel:zones', tooltipKey: 'ribbon.analyze.zonesTooltip', emphasis: 'small' },
     // Publish
-    { id: 'drawing', commandId: 'panel:drawing', icon: Drawing, tooltipKey: 'ribbon.analyze.drawingTooltip', emphasis: 'small' },
-    { id: 'document', commandId: 'panel:document', icon: Document, tooltipKey: 'ribbon.analyze.documentTooltip', emphasis: 'small' },
+    { id: 'drawing', commandId: 'panel:drawing', tooltipKey: 'ribbon.analyze.drawingTooltip', emphasis: 'small' },
+    { id: 'document', commandId: 'panel:document', tooltipKey: 'ribbon.analyze.documentTooltip', emphasis: 'small' },
     // Automate
-    { id: 'script', commandId: 'panel:script', icon: Script, tooltipKey: 'ribbon.analyze.scriptTooltip', emphasis: 'small' },
-    { id: 'flow', commandId: 'panel:flow', icon: Flow, tooltipKey: 'ribbon.analyze.flowTooltip', emphasis: 'small' },
+    { id: 'script', commandId: 'panel:script', tooltipKey: 'ribbon.analyze.scriptTooltip', emphasis: 'small' },
+    { id: 'flow', commandId: 'panel:flow', tooltipKey: 'ribbon.analyze.flowTooltip', emphasis: 'small' },
   ];
   const analysisExtensions = [...rightAnalysisExtensions, ...bottomAnalysisExtensions];
   const commandContext: Omit<SurfaceCommandContext, 'surface'> = {
@@ -134,7 +112,6 @@ export function AnalyzeTab() {
                 <RibbonCommandLargeButton
                   key={panel.id}
                   commandId={panel.commandId}
-                  icon={panel.icon}
                   tooltip={panel.tooltipKey ? t(panel.tooltipKey) : undefined}
                   active={activeWorkspacePanels.has(panel.id)}
                   commandContext={commandContext}
@@ -146,7 +123,6 @@ export function AnalyzeTab() {
                     <RibbonCommandSmallButton
                       key={panel.id}
                       commandId={panel.commandId}
-                      icon={panel.icon}
                       tooltip={panel.tooltipKey ? t(panel.tooltipKey) : undefined}
                       active={activeWorkspacePanels.has(panel.id)}
                       commandContext={commandContext}

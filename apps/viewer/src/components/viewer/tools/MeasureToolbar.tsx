@@ -11,7 +11,8 @@
  */
 
 import { useCallback } from 'react';
-import { Crosshair, Eye, Globe, List, Magnet, Ruler, Trash2, X } from 'lucide-react';
+import { Crosshair, Eye, Globe, List, Magnet, Trash2, X } from 'lucide-react';
+import { Measure } from '@/icons';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n/useTranslation';
@@ -83,8 +84,8 @@ export function MeasureToolbar() {
   return (
     <HudItem region="top-center" order={0}>
       <HudToolbar data-testid="measure-toolbar">
-        <span className="flex items-center gap-1 px-1 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-          <Ruler aria-hidden className="h-3.5 w-3.5 text-overlay-accent" />
+        <span className="flex items-center gap-1 px-1 text-xs font-semibold text-foreground">
+          <Measure aria-hidden className="h-4 w-4" />
           {t('measure.panelTitle')}
         </span>
         <HudDivider />

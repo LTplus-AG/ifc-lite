@@ -54,6 +54,7 @@ import {
   subscribeAnalysisExtensions,
 } from '@/services/analysis-extensions';
 import { sidebarPaneContent } from '@/lib/panels/rendered-panels';
+import { PanelIcon } from '../PanelIcon';
 
 /** Right-pane panels eligible to share the docked split (#1266). */
 const SIDE_PANELS = WORKSPACE_PANELS.filter((p) => p.region === 'side');
@@ -110,7 +111,7 @@ function SplitMenu({ primaryId }: { primaryId: WorkspacePanelId }) {
         </DropdownMenuLabel>
         {options.map((p) => (
           <DropdownMenuItem key={p.id} onSelect={() => pick(p.id)} className="gap-2">
-            <p.Icon className="h-4 w-4 text-muted-foreground" />
+            <PanelIcon id={p.id} className="h-4 w-4 text-muted-foreground" />
             <span className="flex-1">{t(p.titleKey)}</span>
             {secondary === p.id && <Check className="h-3.5 w-3.5 text-primary" />}
           </DropdownMenuItem>

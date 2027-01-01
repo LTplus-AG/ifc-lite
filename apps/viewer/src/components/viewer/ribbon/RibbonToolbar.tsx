@@ -39,7 +39,6 @@ import { RibbonBand } from './RibbonBand';
 import { RibbonSwitchNotice } from './RibbonSwitchNotice';
 import { useRibbonContextualTab } from './useRibbonContextualTab';
 import { RibbonCommandSmallButton } from './command-button';
-import { EditElement, Settings } from '@/icons';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { shownPhase } from '@/lib/file-opening-text';
@@ -169,13 +168,11 @@ export function RibbonToolbar() {
 
         <div className="ml-1 flex shrink-0 items-center gap-1 border-l border-divider pl-2">
           <RibbonCommandSmallButton commandId="tool:edit-mode"
-            icon={EditElement}
             active={inModel} aria-pressed={inModel} aria-disabled={!canEdit || undefined}
             tooltip={unboundedStreaming ? t('mutationPermission.unboundedReadOnly') : canEdit ? undefined : t('ribbon.author.editLockedTooltip')}
             className="h-7 w-auto shrink-0 whitespace-nowrap border border-divider px-2 text-xs" />
           <RibbonCommandSmallButton
             commandId="pref:settings"
-            icon={Settings}
             iconOnly
             className="h-7 w-7 shrink-0 justify-center px-0"
           />

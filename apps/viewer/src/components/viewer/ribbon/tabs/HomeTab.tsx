@@ -8,7 +8,6 @@
  * Floor plan / Annotate, and the everyday Scene controls (Home, Fit all, Show all, Color by).
  */
 
-import { Select, Walk, Annotate, Measure, Section, Home, FitAll, DisplayAll, Coloring } from '@/icons';
 import { ChevronDown } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
@@ -48,7 +47,6 @@ function ColorByButton() {
   return (
     <RibbonCommandLargeButton
       commandId="panel:lens"
-      icon={Coloring}
       tooltip={t('ribbon.home.colorByTooltip')}
       active={activeWorkspacePanels.has('lens')}
       commandContext={{ activateRightPanel: () => handleToggleRightPanel('lens') }}
@@ -78,7 +76,6 @@ export function HomeTab() {
       <RibbonGroup label={t('ribbon.home.toolsGroup')}>
         <RibbonCommandLargeButton
           commandId="tool:select"
-          icon={Select}
           active={activeTool === 'select'}
           {...tourAnchor(toolAnchor('select'))}
         />
@@ -86,7 +83,6 @@ export function HomeTab() {
           <div className="inline-flex h-11 items-center rounded-md">
             <RibbonCommandLargeButton
               commandId="tool:walk"
-              icon={Walk}
               active={activeTool === 'walk' || pickingWalkStart}
               className={walkFromPointAvailable ? 'min-w-10 rounded-r-none pr-1' : undefined}
               {...tourAnchor(toolAnchor('walk'))}
@@ -140,7 +136,6 @@ export function HomeTab() {
           <RibbonGroup label={t('ribbon.home.measureGroup')}>
             <RibbonCommandLargeButton
               commandId="tool:measure"
-              icon={Measure}
               active={activeTool === 'measure'}
               aria-disabled={measureDisabled || undefined}
               tooltip={measureDisabledTooltip}
@@ -148,14 +143,12 @@ export function HomeTab() {
             />
             <RibbonCommandLargeButton
               commandId="tool:section"
-              icon={Section}
               active={activeTool === 'section'}
               {...tourAnchor(toolAnchor('section'))}
             />
             {isSurfaceCommandAvailable(surfaceCommand('panel:drawing', 'ribbon')) && <FloorPlanButton />}
             <RibbonCommandLargeButton
               commandId="tool:annotate"
-              icon={Annotate}
               active={activeTool === 'annotate'}
               {...tourAnchor(toolAnchor('annotate'))}
             />
@@ -166,9 +159,9 @@ export function HomeTab() {
       <RibbonGroupDivider />
 
       <RibbonGroup label={t('ribbon.home.sceneGroup')}>
-        <RibbonCommandLargeButton commandId="view:home" icon={Home} />
-        <RibbonCommandLargeButton commandId="view:fit" icon={FitAll} />
-        <RibbonCommandLargeButton commandId="vis:show" icon={DisplayAll} />
+        <RibbonCommandLargeButton commandId="view:home" />
+        <RibbonCommandLargeButton commandId="view:fit" />
+        <RibbonCommandLargeButton commandId="vis:show" />
         <ColorByButton />
       </RibbonGroup>
     </>

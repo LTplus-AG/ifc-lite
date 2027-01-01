@@ -4,7 +4,6 @@
 
 /** Undo, Redo and Share: in the strip above the tabs, so every tab has them. */
 
-import { Redo, Share, Undo } from '@/icons';
 import { useTransientMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { useTranslation } from '@/i18n';
 import { isCollabEnabled } from '@/lib/collab/config';
@@ -21,7 +20,6 @@ function HistoryButton({ direction }: { direction: 'undo' | 'redo' }) {
   return (
     <RibbonCommandSmallButton
       commandId={direction === 'undo' ? 'author:undo' : 'author:redo'}
-      icon={direction === 'undo' ? Undo : Redo}
       iconOnly
       disabled={!available}
       aria-disabled={denial ? true : undefined}
@@ -40,7 +38,6 @@ export function TitleActions({ canShare, openShareDialog }: { canShare: boolean;
       {isCollabEnabled() && (
         <RibbonCommandSmallButton
           commandId="file:share"
-          icon={Share}
           disabled={!canShare}
           commandContext={{ openShareDialog }}
           className="h-7 w-auto shrink-0 whitespace-nowrap px-2 text-xs"

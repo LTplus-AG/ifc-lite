@@ -67,7 +67,7 @@ export function PlanHeader({ grid, onToggleGrid, onFit, loading, simplified, fai
         aria-label={t('modelWorkspace.plan.grid')}
         title={t('modelWorkspace.plan.grid')}
         onClick={onToggleGrid}
-        className={cn(iconButton, grid ? 'bg-overlay-accent-soft text-overlay-accent' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
+        className={cn(iconButton, grid ? 'bg-active-surface text-active' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
       >
         <Grid3x3 aria-hidden className="h-3.5 w-3.5" />
       </PlainButton>

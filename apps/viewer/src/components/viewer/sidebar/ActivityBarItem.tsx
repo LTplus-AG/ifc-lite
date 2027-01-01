@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { getPanelDef, type WorkspacePanelId } from '@/lib/panels/registry';
 import { activityAnchor, tourAnchor } from '@/lib/tours/anchors';
+import { panelIcon } from '../house-icons';
 
 type PanelLocation = 'docked' | 'floating' | 'popped' | 'closed';
 
@@ -55,7 +56,7 @@ export function ActivityBarItem({
   const def = getPanelDef(id);
   if (!def) return null;
   const title = t(def.titleKey);
-  const Icon = def.Icon;
+  const Icon = panelIcon(def.id) ?? def.Icon;
   const locked = id === 'properties';
   const showActive = active && !customizing;
   const showOpen = !showActive && location === 'docked' && !customizing;

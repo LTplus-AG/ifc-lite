@@ -39,6 +39,7 @@ import { surfaceCommand, type SurfaceCommandDefinition, type SurfaceCommandId } 
 import { runSurfaceCommand, trackCommandExecution } from './surface-command-run';
 import { isSurfaceCommandAvailable } from './surface-command-features';
 import { ActivityTrayDialog } from './activity/ActivityTray';
+import { commandIcon } from './house-icons';
 import type { MobileCommandPlacement } from '@/lib/layout/form-factor';
 import { shownPhase } from '@/lib/file-opening-text';
 
@@ -103,7 +104,7 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
   const mobileState = { canEditInSession: true, projectionMode, theme };
   const mobileCommand = (id: SurfaceCommandId) => surfaceCommand(id, 'mobile');
   const mobileLabel = (command: SurfaceCommandDefinition) => t(command.mobileLabelKey?.(mobileState) ?? command.labelKey);
-  const mobileIcon = (command: SurfaceCommandDefinition) => command.mobileIcon?.(mobileState) ?? command.icon;
+  const mobileIcon = (command: SurfaceCommandDefinition) => command.mobileIcon?.(mobileState) ?? commandIcon(command);
   const runMobile = (command: SurfaceCommandDefinition) => runSurfaceCommand(command, { surface: 'mobile' });
   const openFile = mobileCommand('file:open');
   const addModel = mobileCommand('file:add-model');

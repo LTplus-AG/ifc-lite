@@ -96,8 +96,7 @@ const FILE_AND_VIEW_SURFACE_COMMANDS = [
     searchLabel: 'Frame Selection', keywords: 'zoom focus selected', category: 'View', icon: Crosshair,
     surfaces: ['palette', 'mobile', 'context', 'ribbon'], enabled: alwaysEnabled, shortcut: 'camera.frameSelection',
     mobileLabelKey: () => 'shellChrome.mobileToolbar.frameSelection',
-    contextLabelKey: 'entityContextMenu.frameSelection',
-    contextIcon: Maximize2,
+    contextLabelKey: 'properties.entityHeaderActions.zoomTo',
     run: (context: SurfaceCommandContext) => runContextOr(context, () => {
       useViewerStore.getState().cameraCallbacks.frameSelection?.();
     }),

@@ -23,6 +23,7 @@ import { usePanelDetachDrag } from '@/hooks/usePanelDetachDrag';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PlainButton } from '@/components/ui/plain-button';
 import { IconButton } from '@/components/ui/icon-button';
+import { panelIcon } from './house-icons';
 
 const ICON_BUTTON_CLASS =
   'flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-muted hover:text-foreground';
@@ -85,7 +86,7 @@ export function BottomStripHeader({
       >
         {tabs.map((id) => {
           const def = getPanelDef(id);
-          const Icon = def?.Icon;
+          const Icon = panelIcon(id);
           const label = def ? t(def.titleKey) : id;
           return (
             <div

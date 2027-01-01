@@ -32,6 +32,7 @@ import { activeBottomPanel } from '@/lib/panels/bottom-panels';
 import { getPanelDef, type WorkspacePanelId } from '@/lib/panels/registry';
 import { MobilePanelHost } from './MobilePanelHost';
 import { mobileNavRowStyle } from './mobile-overlay-layout';
+import { PanelIcon } from './PanelIcon';
 import { mobileCommandPlacement, mobilePanelHost } from '@/lib/layout/form-factor';
 import { PlainButton } from '@/components/ui/plain-button';
 
@@ -102,7 +103,7 @@ export function MobilePanelLauncher() {
                       className="flex items-center gap-3 px-4 min-h-11 text-sm active:bg-muted touch-manipulation"
                       onClick={() => openMobilePanel(id)}
                     >
-                      <def.Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <PanelIcon id={id} className="h-4 w-4 shrink-0 text-muted-foreground" />
                       {t(def.titleKey)}
                     </PlainButton>
                   </li>

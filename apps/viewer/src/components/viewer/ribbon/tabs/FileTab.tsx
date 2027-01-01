@@ -10,7 +10,7 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import React from 'react';
-import { AddFile, CloudSources, Loading, ModelTags, OpenFederationSetup, OpenFile, SaveFederationSetup, Refresh, CollabsRoom, Reposition } from '@/icons';
+import { Loading, OpenFile } from '@/icons';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
@@ -63,7 +63,6 @@ export function FileTab({
         />
         <RibbonCommandLargeButton
           commandId="panel:sources"
-          icon={CloudSources}
           tooltip={t('ribbon.file.cloudSourcesTooltip')}
           active={activeWorkspacePanels.has('sources')}
           commandContext={{ activateRightPanel: () => handleToggleRightPanel('sources') }}
@@ -71,7 +70,6 @@ export function FileTab({
         <RibbonSmallStack>
           <RibbonCommandSmallButton
             commandId="file:add-model"
-            icon={AddFile}
             disabled={loading || !hasModelsLoaded}
             aria-disabled={unboundedStreaming || undefined}
             tooltip={unboundedStreaming ? t(UNBOUNDED_FEDERATION_REASON) : undefined}
@@ -79,7 +77,6 @@ export function FileTab({
           />
           <RibbonCommandSmallButton
             commandId="file:refresh"
-            icon={Refresh}
             tooltip={models.size > 1 ? t('ribbon.file.refreshModelsTooltip') : t('ribbon.file.refreshModelTooltip')}
             disabled={loading || !canRefresh}
             commandContext={{ refreshModels: handleRefresh }}
@@ -91,10 +88,9 @@ export function FileTab({
 
       <RibbonGroup label={t('ribbon.file.federationGroup')}>
         <RibbonSmallStack>
-          <RibbonCommandSmallButton commandId="model:reposition" icon={Reposition} />
+          <RibbonCommandSmallButton commandId="model:reposition" />
           <RibbonCommandSmallButton
             commandId={modelTags.id}
-            icon={ModelTags}
             tooltip={t(modelTags.labelKey)}
             disabled={!modelTags.enabled({ canEditInSession })}
           />
@@ -104,7 +100,6 @@ export function FileTab({
             <RibbonCommandSmallButton
               key={command.id}
               commandId={command.id}
-              icon={command.id === saveSetup.id ? SaveFederationSetup : OpenFederationSetup}
               tooltip={t(command.labelKey)}
               disabled={!command.enabled({ canEditInSession })}
             />
@@ -126,7 +121,6 @@ export function FileTab({
           <RibbonGroup label={t('ribbon.file.shareGroup')}>
             <RibbonCommandLargeButton
               commandId="panel:collab"
-              icon={CollabsRoom}
               tooltip={collabRoomId ? t('ribbon.file.roomTooltip') : t('ribbon.file.roomNotJoinedTooltip')}
               active={collabPanelVisible}
               commandContext={{ activateRightPanel: () => useViewerStore.getState().toggleWorkspacePanel('collab', 'ribbon') }}

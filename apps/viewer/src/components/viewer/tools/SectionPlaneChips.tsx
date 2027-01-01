@@ -190,7 +190,7 @@ export function SectionPlaneChips() {
                   onClick={() => activate(plane.id)}
                   onDoubleClick={() => setRenaming(plane.id)}
                   onKeyDown={(e) => onKeyDown(e, index)}
-                  className={cn(CHIP, selected ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
+                  className={cn(CHIP, selected ? 'bg-active-surface text-active hover:bg-active-surface-hover hover:text-active' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
                 >
                   <span aria-hidden className={cn('inline-block h-2 w-2 shrink-0 rounded-full border', plane.enabled ? 'border-current bg-current' : 'border-current')} />
                   <span className="truncate">{plane.name}</span>

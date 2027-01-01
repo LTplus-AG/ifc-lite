@@ -278,7 +278,7 @@ function SectionStoreyMenu({ targets, cut, onSelect }: {
                   onClick={() => onSelect(storey)}
                   className={cn(
                     'h-auto min-h-6 w-full justify-between gap-4 rounded-sm px-2 py-1 text-left font-normal [&_svg]:size-3',
-                    active ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground',
+                    active ? 'bg-active-surface text-active hover:bg-active-surface-hover hover:text-active' : 'hover:bg-accent hover:text-accent-foreground',
                   )}
                 >
                   <span className="flex items-center gap-1.5 truncate">

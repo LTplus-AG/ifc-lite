@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { getPanelDef, type WorkspacePanelId } from '@/lib/panels/registry';
+import { panelIcon } from '../house-icons';
 
 const CHECKS: readonly { panel: WorkspacePanelId; labelKey: TranslationKey }[] = [
   { panel: 'validation', labelKey: 'reviewWorkspace.start.validation' },
@@ -25,7 +26,7 @@ export function ReviewStart() {
   return (
     <div className="flex w-56 max-w-full flex-col gap-2">
       {CHECKS.map(({ panel, labelKey }) => {
-        const Icon = getPanelDef(panel)?.Icon;
+        const Icon = panelIcon(panel);
         return (
           <Button key={panel} variant="outline" size="sm" className="justify-start gap-2" onClick={() => openInHome(panel, 'context')}>
             {Icon && <Icon className="h-4 w-4" aria-hidden="true" />}

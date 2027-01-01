@@ -83,7 +83,7 @@ export function PlanWorkplaneHeight() {
           title={t('modelWorkspace.height.title')}
           className={cn(
             'inline-flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 tabular-nums hover:bg-accent hover:text-accent-foreground',
-            plane.offset !== 0 ? 'bg-overlay-accent-soft text-overlay-accent' : 'text-muted-foreground',
+            plane.offset !== 0 ? 'bg-active-surface text-active' : 'text-muted-foreground',
           )}
         >
           <ArrowUpToLine aria-hidden className="h-3.5 w-3.5 shrink-0" />

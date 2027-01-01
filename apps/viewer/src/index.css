@@ -208,7 +208,8 @@
   /* Fallback stroke guard: structural chevrons and any nested Lucide glyph inside
      ribbon chrome match the lighter 1px house icon weight rather than 2px default. */
   .shell-ribbon-band svg.lucide,
-  .shell-ribbon-strip svg.lucide {
+  .shell-ribbon-strip svg.lucide,
+  [data-activity-bar] svg.lucide {
     stroke-width: 1.25;
   }
 }

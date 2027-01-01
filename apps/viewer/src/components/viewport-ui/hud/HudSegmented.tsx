@@ -60,7 +60,7 @@ export function HudSegmented<T extends string>({
             className={cn(
               'inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs transition-colors',
               active
-                ? 'bg-overlay-accent-soft text-overlay-accent'
+                ? 'bg-foreground font-medium text-background'
                 : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
             )}
           >

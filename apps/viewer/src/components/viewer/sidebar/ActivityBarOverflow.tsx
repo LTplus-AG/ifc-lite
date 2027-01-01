@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { PanelLocation } from '@/hooks/usePanelControls';
 import { getPanelDef, panelGroupDefinition, type PanelGroup, type WorkspacePanelId } from '@/lib/panels/registry';
+import { panelIcon } from '../house-icons';
 
 type T = ReturnType<typeof useTranslation>['t'];
 
@@ -120,7 +121,7 @@ export function ActivityBarOverflow({
             {run.ids.map((id) => {
               const def = getPanelDef(id);
               if (!def) return null;
-              const Icon = def.Icon;
+              const Icon = panelIcon(def.id) ?? def.Icon;
               const location = locationOf(id);
               const title = t(def.titleKey);
               const located = locationText(t, location, title);

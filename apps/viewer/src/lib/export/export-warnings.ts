@@ -12,7 +12,7 @@ import { leftOutDetail, type ExportWarningDetail } from '@ifc-lite/export';
 import { exportWarningsEn } from '@/i18n/catalogues/export-warnings.en';
 import type { TranslationKey } from '@/i18n';
 import { registerEnglish } from '@/i18n/registry';
-import { refusal, RefusalError, type Refusal, type RefusalMessage } from '../refusal';
+import { refusal, RefusalError, type Refusal, type RefusalMessage, type ShownNumber } from '../refusal';
 import type { ExportWarning } from './shown-warning';
 import type { SectionWarningDetail } from './section-warnings';
 
@@ -40,9 +40,29 @@ function unitList(units: string): Refusal {
   }).reduce((units, next) => ({ reason: `${units.reason}, ${next.reason}`, message: { labelKey: 'exportWarning.unit.list', params: { units, next } } }));
 }
 
-/** The values of a warning. Only `mergeFederated` has words of the exporter among them; other unit types are IFC names. */
-const shownParams = ({ code, params }: ExportWarningDetail): RefusalMessage['params'] =>
-  code === 'mergeFederated' && params ? { ...params, units: unitList(String(params.units)) } : params;
+/** A unit without a symbol comes as its length in metres, such as `0.304801 m`. */
+function unitSymbol(unit: string): string | ShownNumber {
+  const metres = /^(\d+(?:\.\d+)?) m$/.exec(unit);
+  return metres ? { number: Number(metres[1]), after: ' m' } : unit;
+}
+
+/** How much too small or too large the elements are. `factor` is what their sizes are multiplied by, in the exporter's six digits. */
+function wrongSize(factor: number, total: string | number): Refusal {
+  const times = factor < 1 ? 1 / factor : factor, six = Number(times.toPrecision(6));
+  // The two feet differ in the sixth decimal, where six digits would say 1.
+  const count = six === 1 ? Number(times.toPrecision(7)) : six;
+  return refusal(factor < 1 ? 'exportWarning.deletedProjectElements.small' : 'exportWarning.deletedProjectElements.large', { count, countDisplay: { number: count }, total });
+}
+
+/** The values of a warning as the viewer says them: words and numbers of the exporter in the language of the user. Other unit types are IFC names. */
+function shownParams({ code, params }: ExportWarningDetail): RefusalMessage['params'] {
+  if (!params) return params;
+  if (code === 'mergeFederated') return { ...params, units: unitList(String(params.units)) };
+  if (code !== 'deletedProjectElements' && code !== 'deletedProjectMap') return params;
+  const { factor, total, ...rest } = params, number = Number(factor);
+  return { ...rest, unit: unitSymbol(String(params.unit)), readIn: unitSymbol(String(params.readIn)),
+    ...(code === 'deletedProjectMap' ? { factor: { number } } : { wrongSize: wrongSize(number, total) }) };
+}
 
 function fromDetail(detail: ExportWarningDetail): ExportWarning {
   const { message, code, editsLeftOut, model, also = [] } = detail;

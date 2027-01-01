@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { Button } from './button';
@@ -85,6 +85,7 @@ export function ConfirmDialogHost() {
   const inputRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const linesRef = useRef<HTMLUListElement>(null);
+  const linesLabelId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const pendingRef = useRef<DialogRequest[]>([]);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -170,7 +171,8 @@ export function ConfirmDialogHost() {
 
   const title = current?.options.title ?? t(current?.kind === 'prompt' ? 'viewerShell.dialog.promptTitle' : 'viewerShell.dialog.confirmTitle');
   const description = current?.options.description ?? '';
-  const { lines, note } = current?.kind === 'confirm' ? current.options : {};
+  const { lines: given, note } = current?.kind === 'confirm' ? current.options : {};
+  const lines = given?.length ? given : undefined;
   return (
     <PortalContainerProvider container={current?.container ?? null}>
       <Dialog key={current?.id ?? 'closed'} open={!!current} onOpenChange={(open) => { if (!open) finish(null); }}>
@@ -196,11 +198,12 @@ export function ConfirmDialogHost() {
           </DialogHeader>
           {lines && (
             <DialogDescription asChild>
-              <div className="flex min-h-0 flex-1 flex-col gap-3">
-                <p>{description}</p>
+              {/* In a low window the list alone would shrink to a line or two, so there all of the text scrolls. */}
+              <div className="flex min-h-0 flex-1 flex-col gap-3 [@media(max-height:26rem)]:overflow-y-auto">
+                <p id={linesLabelId}>{description}</p>
                 {/* The keyboard scrolls a list only once it has the focus. */}
                 {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-                <ul ref={linesRef} tabIndex={0} className="min-h-0 flex-1 list-disc space-y-2 overflow-y-auto overscroll-contain break-words pl-5 text-foreground">
+                <ul ref={linesRef} tabIndex={0} aria-labelledby={linesLabelId} className="min-h-0 flex-1 list-disc space-y-2 overflow-y-auto overscroll-contain break-words pl-5 text-foreground [@media(max-height:26rem)]:flex-none [@media(max-height:26rem)]:overflow-visible">
                   {lines.map((line, index) => <li key={index}>{line}</li>)}
                 </ul>
                 {note && <p>{note}</p>}

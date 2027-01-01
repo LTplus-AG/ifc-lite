@@ -6,24 +6,28 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import { act } from 'react';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { ExportWarningCode } from '@ifc-lite/export';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { confirmDialog, ConfirmDialogHost } from '@/components/ui/confirm-dialog';
+import { PortalContainerProvider } from '@/components/ui/portal-container';
 import { toast } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { exportWarningsEn } from '@/i18n/catalogues/export-warnings.en';
 import { registerLocale, resolve, setLocale } from '@/i18n/registry';
 import { exportWarnings, warningOfModel } from '@/lib/export/export-warnings';
-import type { ExportWarning } from '@/lib/export/shown-warning';
+import { shownWarning, type ExportWarning } from '@/lib/export/shown-warning';
 import { useViewerStore } from '@/store';
+import { markGap } from '@/store/slices/mutation-history-gap';
 import { parseStep } from '@/test/agent-tools-fixture';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { advance, cleanup, click, press, render, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
-import { confirmExport, warningsNotAsked } from './ask-before-export';
+import { askBeforeExport } from './ask-before-export';
 import { chooseMerged, exportButton, openExportDialog, shellText } from './export-dialog-scope.test-support';
 import { ExportChangesButton } from './ExportChangesButton';
 import { ExportChangesWarnings } from './ExportChangesWarnings';
@@ -33,30 +37,34 @@ const SIZES = 'Export with wrong sizes or positions?', VALUES = 'Export with wro
 const UNDO = 'To keep the right sizes, cancel and undo the deletion.';
 const ASKED: Partial<Record<ExportWarningCode, string>> = {
   deletedProjectElements: SIZES, deletedProjectMap: SIZES, deletedProjectUnknownUnit: SIZES, deletedProjectMapUnknownUnit: SIZES,
-  mergeUncoveredSchema: SIZES, mergeScaleLeft: SIZES, georefSetsSessionEdited: SIZES, georefSetsDifferentKind: SIZES, georefSetsNoUnit: SIZES,
+  georefMapUnit: SIZES, georefPartialFactors: SIZES, georefFactorsOnUnscaled: SIZES, georefScaledUndeclared: SIZES,
+  mergeUncoveredSchema: SIZES, mergeImplicitMapUnit: SIZES, mergeScaleLeft: SIZES, mergeFederated: SIZES, georefSetsSessionEdited: SIZES, georefSetsDifferentKind: SIZES, georefSetsNoUnit: SIZES,
   georefSetsNotRewritable: SIZES, georefSetsOtherCopies: SIZES, georefSetsExplicitUnit: SIZES, georefSetsDeltaOnly: SIZES,
-  unwrittenUnit: VALUES, unreadableUnit: VALUES, mergeUnitsNotConverted: VALUES,
+  unwrittenUnit: VALUES, unreadableUnit: VALUES,
 };
 
-/** Two projects, each with a wall: A in metres with #1 and #12, B in millimetres with #101 and #112. With `mass`, the prefix of its gram, only A. */
-const file = (mass?: string) => parseStep(new TextEncoder().encode(`ISO-10303-21;
+interface Fixture { /** The prefix of the metre of each project. */ projects?: readonly string[]; /** The prefix of the gram. */ mass?: string; schema?: 'IFC2X3' | 'IFC4' }
+/** Projects A, B, ... each with a wall: A has #1 and #12, B #101 and #112, and so on. */
+const file = ({ projects = ['$', '.MILLI.'], mass = '.KILO.', schema = 'IFC4' }: Fixture = {}) => parseStep(new TextEncoder().encode(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('m.ifc','',(''),(''),'','','');
-FILE_SCHEMA(('IFC4'));
+FILE_SCHEMA(('${schema}'));
 ENDSEC;
 DATA;
-${([[0, 'A', '$'], [100, 'B', '.MILLI.']] as const).slice(0, mass === undefined ? 2 : 1).map(([at, name, prefix]) => `#${at + 1}=IFCPROJECT('0Project${name}00000000000${at + 1}0',$,'${name}',$,$,$,$,(#${at + 6}),#${at + 2});
+${projects.map((prefix, index) => {
+    const at = index * 100, name = 'ABC'[index], guid = (kind: string) => `'${`0${kind}${name}`.padEnd(22, '0')}'`;
+    return `#${at + 1}=IFCPROJECT(${guid('Project')},$,'${name}',$,$,$,$,(#${at + 6}),#${at + 2});
 #${at + 2}=IFCUNITASSIGNMENT((#${at + 3}${at === 0 ? ',#4' : ''}));
 #${at + 3}=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);
 #${at + 6}=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#${at + 7},$);
 #${at + 7}=IFCAXIS2PLACEMENT3D(#${at + 8},$,$);
 #${at + 8}=IFCCARTESIANPOINT((0.,0.,0.));
-#${at + 10}=IFCSITE('0Site${name}00000000000000${at ? '' : '00'}${at + 1}',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
-#${at + 11}=IFCRELAGGREGATES('0Agg${name}000000000000000${at ? '' : '00'}${at + 1}',$,$,$,#${at + 1},(#${at + 10}));
-#${at + 12}=IFCWALL('0Wall${name}00000000000000${at ? '' : '00'}${at + 1}',$,'Wall ${name}',$,$,$,$,$,$);
-#${at + 13}=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Con${name}000000000000000${at ? '' : '00'}${at + 1}',$,$,$,(#${at + 12}),#${at + 10});`).join('\n')}
-#4=IFCSIUNIT(*,.MASSUNIT.,${mass ?? '.KILO.'},.GRAM.);
+#${at + 10}=IFCSITE(${guid('Site')},$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#${at + 11}=IFCRELAGGREGATES(${guid('Agg')},$,$,$,#${at + 1},(#${at + 10}));
+#${at + 12}=IFCWALL(${guid('Wall')},$,'Wall ${name}',$,$,$,$,$${schema === 'IFC4' ? ',$' : ''});
+#${at + 13}=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid('Con')},$,$,$,(#${at + 12}),#${at + 10});`; }).join('\n')}
+#4=IFCSIUNIT(*,.MASSUNIT.,${mass},.GRAM.);
 ENDSEC;
 END-ISO-10303-21;
 `));
@@ -66,7 +74,12 @@ const questionLines = () => [...question()?.querySelectorAll('li') ?? []].map((l
 const choose = (label: string) => click([...question()!.querySelectorAll('button')].find((button) => button.textContent === label)!);
 /** Both the question and the export are over. */
 const closed = () => waitFor(() => question() === null && [...document.querySelectorAll('button')].some((each) => !each.disabled && /^Export( modified IFC.*)?$/.test(each.textContent?.trim() ?? '')), 'the question did not close');
-const asked = () => waitFor(() => question() !== null, 'the viewer did not ask');
+/** The question is open. An export that ends without one fails here at once. */
+async function asked(before = downloadedNames().length, over = () => downloadedNames().length > before) {
+  await waitFor(() => question() !== null || over(), 'neither a question nor a file');
+  assert.ok(question(), 'the viewer did not ask');
+}
+const askedFor = (answer: Promise<unknown>) => { let over = false; void answer.then(() => { over = true; }); return asked(0, () => over); };
 
 const initial = useViewerStore.getState();
 const blobs: Blob[] = [];
@@ -81,30 +94,45 @@ afterEach(() => {
   act(() => { setLocale('en'); useViewerStore.setState(initial, true); });
 });
 
+type Opened = readonly [id: string, store?: Fixture | IfcDataStore | null];
 /** The models in the store, each `edit`ed as a user does. */
-async function open(edit: (id: string) => void, ...ids: [id: string, mass?: string][]) {
-  const models = await Promise.all(ids.map(async ([id, mass], index) => (
-    { ...fixtureModel(id, { idOffset: index * 1000 }), ifcDataStore: await file(mass), schemaVersion: 'IFC4' as const, maxExpressId: 200 })));
+async function open(edit: (id: string) => void, ...ids: Opened[]) {
+  const models = await Promise.all(ids.map(async ([id, given], index) => {
+    const ifcDataStore = given === null ? null : given && 'entities' in given ? given : await file(given);
+    return { ...fixtureModel(id, { idOffset: index * 1_000_000 }), ifcDataStore, schemaVersion: (ifcDataStore?.schemaVersion ?? 'IFC4') as 'IFC2X3' | 'IFC4', maxExpressId: 900_000 };
+  }));
   act(() => {
     useViewerStore.setState({ ...fixtureModels(...models), activeModelId: models[0].id, dirtyModels: new Set(), mutationViews: new Map(), undoStacks: new Map(),
       redoStacks: new Map(), mutationBatchTags: new Map(), removedNewEntities: new Map(), storeEditors: new Map(), georefMutations: new Map(), editEnabled: true, collabRoomId: null });
-    for (const [id] of ids) edit(id);
+    for (const { id, ifcDataStore } of models) if (ifcDataStore) edit(id);
   });
 }
-const deleteProjectA = (id: string) => assert.equal(useViewerStore.getState().removeEntity(id, 1), true, 'setup: the project is deleted');
+const remove = (id: string, entity: number) => assert.equal(useViewerStore.getState().removeEntity(id, entity), true, 'setup: it is deleted');
+const deleteProjectA = (id: string) => remove(id, 1);
+function view(id: string): MutablePropertyView {
+  const made = new MutablePropertyView(null, id);
+  useViewerStore.getState().registerMutationView(id, made);
+  return made;
+}
 const noUnit = (id: string) => {
-  const view = new MutablePropertyView(null, id);
-  useViewerStore.getState().registerMutationView(id, view);
-  view.setProperty(12, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+  view(id).setProperty(12, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
   useViewerStore.getState().bumpMutationVersion();
 };
+
+/** What a merge does with models in other units. */
+async function chooseUnits(label: string) {
+  press([...document.querySelectorAll('[role="combobox"]')].find((node) => node.textContent?.includes('Keep each unit'))!, 'ArrowDown'); await advance(10);
+  click([...document.querySelectorAll('[role="option"]')].find((node) => node.textContent?.includes(label))!); await advance(10);
+}
 
 /** The bytes of download `index`, without the time of the export. */
 const written = async (index: number) => (await blobs[index].text()).replace(/FILE_NAME\([^;]*;/, '');
 
 describe('which warnings are asked about', () => {
-  const warning = (code: string): ExportWarning => exportWarnings({
-    warnings: [code], warningDetails: [{ message: code, code: code as ExportWarningCode, params: { count: 2, project: '#1', units: 'MASSUNIT' } }],
+  const SEVERAL = [{ message: 'x', code: 'mergeSeveralProjects' as const, params: { projects: 2 } }];
+  // `mergeFederated` always comes with the sentence that says what it does to other programs.
+  const warning = (code: string, params = code === 'mergeFederated' ? { units: 'length, plane angle' } : {}, also = code === 'mergeFederated' ? SEVERAL : undefined): ExportWarning => exportWarnings({
+    warnings: [code], warningDetails: [{ message: code, code: code as ExportWarningCode, params: { count: 2, project: '#1', units: 'MASSUNIT', unit: 'm', readIn: 'mm', factor: '0.001', total: 2, ...params }, also }],
   })[0];
   const codes = Object.keys(exportWarningsEn).map((key) => key.slice('exportWarning.'.length)).filter((code) => !code.includes('.'));
 
@@ -114,24 +142,57 @@ describe('which warnings are asked about', () => {
       render(<ConfirmDialogHost />);
       // On its own, and as a merge quotes it after the name of a model.
       for (const each of [warning(code), warningOfModel('House', warning(code))]) {
-        const answer = confirmExport([{ name: 'a', modelIds: [], warnings: ['A plain line.', each] }], resolve);
-        assert.deepEqual(warningsNotAsked(['A plain line.', each]), title ? ['A plain line.'] : ['A plain line.', each]);
-        if (!title) { assert.equal(await answer, true); continue; }
-        await asked();
+        const answer = askBeforeExport([{ name: 'a', models: 'a', warnings: ['A plain line.', each] }], resolve, confirmDialog);
+        if (!title) { assert.deepEqual(await answer, [['A plain line.', each]]); continue; }
+        await askedFor(answer);
         assert.match(question()!.textContent ?? '', new RegExp(`^${title.replace('?', '\\?')}In the exported file:`));
         assert.equal(questionLines().length, 1);
         choose('Export anyway');
-        assert.equal(await answer, true);
+        assert.deepEqual(await answer, [['A plain line.']]);
       }
     });
   }
 
+  const asks = async (each: ExportWarning): Promise<boolean> => {
+    let question = false;
+    const told = await askBeforeExport([{ name: 'a', models: 'a', warnings: [each] }], resolve, async () => { question = true; return true; });
+    assert.deepEqual(told, [question ? [] : [each]], 'in the question or in the message after it');
+    return question;
+  };
+
+  it('asks about a map unit that cannot be written, not about one the user cleared', async () => {
+    for (const unit of ['', ' ']) assert.equal(await asks(warning('georefMapUnit', { unit })), false);
+    assert.equal(await asks(warning('georefMapUnit', { unit: 'CUBIT' })), true);
+  });
+
+  it('asks about factors that were not written unless all of them are 1, which no factors mean too', async () => {
+    for (const code of ['georefPartialFactors', 'georefFactorsOnUnscaled', 'georefScaledUndeclared']) {
+      for (const [mapConversion, expected] of [[{ factorX: 1, factorY: 1, factorZ: 1 }, false], [{ factorX: 1 }, false], [{ factorX: 1, factorY: 2, factorZ: 1 }, true], [{ factorX: Number.NaN }, true]] as const) {
+        act(() => useViewerStore.setState({ georefMutations: new Map([['a', { mapConversion }]]) }));
+        assert.equal(await asks(warning(code)), expected, `${code} ${JSON.stringify(mapConversion)}`);
+      }
+    }
+  });
+
+  it('asks about models kept apart only when their units really differ, and about values when only areas or volumes do', async () => {
+    const apart = (units: string) => warning('mergeFederated', { units });
+    assert.equal(await asks(apart('')), false);
+    render(<ConfirmDialogHost />);
+    for (const [units, title] of [['length', SIZES], ['plane angle', SIZES], ['area, volume', VALUES]]) {
+      const answer = askBeforeExport([{ name: 'a', models: 'a', warnings: [apart(units)] }], resolve, confirmDialog);
+      await askedFor(answer);
+      assert.ok(question()!.textContent?.startsWith(title), units);
+      choose('Cancel');
+      assert.equal(await answer, null);
+    }
+  });
+
   it('says of each of them, in every language, that something is or may be wrong', () => {
-    const WRONG = { en: /wrong|may not|times their real size/, de: /falsch|möglicherweise|-Fache/, fr: /fauss|mauvais|peut-être|multipliée/, it: /errat|sbagliato|potrebbero|moltiplicata/, ru: /неверн|не на том|могли|умножены/ };
+    const WRONG = { en: /wrong|may not|times too small/, de: /falsch|möglicherweise|-mal zu klein/, fr: /fauss|mauvais|peut-être|trop petits/, it: /errat|sbagliato|potrebbero|troppo piccoli/, ru: /неверн|не на том|могли|меньше, чем нужно/ };
     for (const [tag, wrong] of Object.entries(WRONG)) {
       setLocale(tag);
       for (const code of Object.keys(ASKED)) {
-        const line = resolve(`exportWarning.${code as ExportWarningCode}`, { count: 2, countDisplay: '2' });
+        const line = shownWarning(warning(code));
         assert.match(line, wrong, `${tag} ${code}`);
       }
     }
@@ -147,8 +208,11 @@ describe('Export IFC', () => {
     show();
     click(exportButton());
     await asked();
-    assert.match(question()!.textContent ?? '', new RegExp(`^${SIZES.replace('?', '\\?')}In the exported file:IfcProject #1 "A" was deleted.*0\\.001 times their real size.*${UNDO}CancelExport anyway$`));
+    assert.match(question()!.textContent ?? '', new RegExp(`^${SIZES.replace('?', '\\?')}In the exported file:IfcProject #1 "A" was deleted.*makes the elements 1000 times too small.*${UNDO}CancelExport anyway$`));
     assert.equal(document.activeElement?.textContent, 'Cancel');
+    const list = question()!.querySelector('ul')!;
+    assert.equal(list.tabIndex, 0, 'the keyboard reaches the list and can scroll it');
+    assert.equal(document.getElementById(list.getAttribute('aria-labelledby') ?? '')?.textContent, 'In the exported file:', 'with a name for screen readers');
     for (const stop of [() => choose('Cancel'), () => press(question()!, 'Escape')]) {
       if (!question()) { click(exportButton()); await asked(); }
       stop();
@@ -183,6 +247,52 @@ describe('Export IFC', () => {
     choose('Cancel');
   });
 
+  it('speaks of Undo also when a newer step is gone: two presses bring the project back', async () => {
+    await open(deleteProjectA, ['house.ifc']);
+    const { undoStacks, undo } = useViewerStore.getState();
+    markGap(undoStacks.get('house.ifc')!.at(-1)!, { reason: 'changed' });
+    show();
+    click(exportButton()); await asked();
+    assert.match(question()!.textContent ?? '', /undo the deletion/);
+    choose('Cancel'); await closed();
+    act(() => { undo('house.ifc'); undo('house.ifc'); });
+    click(exportButton());
+    await waitFor(() => downloadedNames().length === 1, 'no file');
+    assert.equal(question(), null);
+  });
+
+  it('speaks of Undo only for the deleted project of the line, and only in the model the line is about', async () => {
+    const drop = (id: string, project: number) => useViewerStore.setState(({ undoStacks }) => ({ undoStacks: new Map(undoStacks).set(id, undoStacks.get(id)!.filter(({ entityId }) => entityId !== project)) }));
+    // C has the unit of A, so only B leaves something behind; Undo holds only the deletion of C.
+    await open((id) => { remove(id, 101); remove(id, 201); drop(id, 101); }, ['house.ifc', { projects: ['$', '.MILLI.', '$'] }]);
+    show();
+    click(exportButton()); await asked();
+    assert.equal(questionLines().length, 1);
+    assert.match(questionLines()[0], /^IfcProject #101 "B"/);
+    assert.doesNotMatch(question()!.textContent ?? '', /undo/);
+    choose('Cancel'); await closed();
+    cleanup();
+
+    // The annex lost a project in the unit of the other one. The third model has no data, is not in the file, and is called like the first.
+    await open((id) => { remove(id, 1); }, ['house.ifc'], ['annex.ifc', { projects: ['$', '$'] }], ['ghost.ifc', null]);
+    const deletion = useViewerStore.getState().undoStacks.get('house.ifc')!;
+    act(() => useViewerStore.setState(({ models, undoStacks }) => ({
+      models: new Map(models).set('ghost.ifc', { ...models.get('ghost.ifc')!, name: models.get('house.ifc')!.name }),
+      undoStacks: new Map(undoStacks).set('ghost.ifc', deletion).set('house.ifc', []),
+    })));
+    show();
+    await chooseMerged();
+    click(exportButton()); await asked();
+    assert.match(question()!.textContent ?? '', /IfcProject #1 "A" was deleted/);
+    assert.doesNotMatch(question()!.textContent ?? '', /undo/);
+    choose('Cancel'); await closed();
+    act(() => useViewerStore.setState(({ undoStacks }) => ({ undoStacks: new Map(undoStacks).set('house.ifc', deletion) })));
+    click(exportButton()); await asked();
+    assert.match(question()!.textContent ?? '', /undo the deletion/);
+    choose('Cancel'); await closed();
+    assert.deepEqual(downloadedNames(), []);
+  });
+
   it('asks nothing when the deletion was undone, and for an edit that is written in full', async () => {
     await open((id) => {
       deleteProjectA(id); useViewerStore.getState().undo(id);
@@ -194,23 +304,21 @@ describe('Export IFC', () => {
     assert.equal(question(), null);
   });
 
-  it('asks about merged models with another mass unit, but not when the user said the units are the same', async () => {
-    await open(() => {}, ['house.ifc', '.KILO.'], ['annex.ifc', '$']);
+  it('asks about merged models that keep another length unit, but not when the user said the units are the same', async () => {
+    await open(() => {}, ['house.ifc', { projects: ['$'] }], ['annex.ifc', { projects: ['.MILLI.'] }]);
     show();
     await chooseMerged();
     click(exportButton());
     await asked();
-    assert.match(question()!.textContent ?? '', /^Export with wrong values\?.*MASSUNIT.*and may be wrong\.CancelExport anyway$/);
+    assert.match(question()!.textContent ?? '', /^Export with wrong sizes or positions\?.*other units than the first model \(length\).*sizes or values are wrong.*CancelExport anyway$/);
     choose('Cancel');
     await closed();
     assert.deepEqual(downloadedNames(), []);
     click(exportButton()); await asked(); choose('Export anyway');
     await waitFor(() => downloadedNames().length === 1, 'no file');
-    assert.doesNotMatch(shellText(), /MASSUNIT/);
+    assert.doesNotMatch(shellText(), /other units/);
 
-    const units = [...document.querySelectorAll('[role="combobox"]')].find((node) => node.textContent?.includes('Keep each unit'))!;
-    press(units, 'ArrowDown'); await advance(10);
-    click([...document.querySelectorAll('[role="option"]')].find((node) => node.textContent?.includes('Assume shared unit'))!); await advance(10);
+    await chooseUnits('Assume shared unit');
     click(exportButton());
     await waitFor(() => downloadedNames().length === 2, 'no second file');
     assert.equal(question(), null);
@@ -219,12 +327,12 @@ describe('Export IFC', () => {
 
 describe('Export modified IFC', () => {
   const button = (label: string) => [...document.querySelectorAll('button')].find((each) => each.textContent?.includes(label))!;
-  const start = async () => {
-    render(<TooltipProvider><ExportChangesButton surface="ribbon" /><ExportChangesWarnings /><ConfirmDialogHost /></TooltipProvider>);
+  const review = async (container?: HTMLElement) => {
+    render(<><TooltipProvider><PortalContainerProvider container={container ?? null}><ExportChangesButton surface="ribbon" /></PortalContainerProvider><ExportChangesWarnings /></TooltipProvider><ConfirmDialogHost /></>);
     await act(async () => { button('Export modified IFC').click(); });
-    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((each) => each.textContent?.trim().startsWith('Export'))!.click(); });
-    await asked();
   };
+  const confirmReview = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((each) => each.textContent?.trim().startsWith('Export'))!.click();
+  const start = async (container?: HTMLElement) => { await review(container); await act(async () => { confirmReview(); }); await asked(0); };
 
   it('asks once for all files and names the one each line is about', async () => {
     await open((id) => (id === 'house.ifc' ? deleteProjectA : noUnit)(id), ['house.ifc'], ['annex.ifc']);
@@ -242,10 +350,7 @@ describe('Export modified IFC', () => {
   });
 
   it('does not list the warnings of the question again, and keeps the others', async () => {
-    await open((id) => {
-      noUnit(id);
-      useViewerStore.setState({ georefMutations: new Map([[id, { projectedCRS: { name: 'EPSG:2056', mapUnit: 'VENDOR UNIT' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } }]]) });
-    }, ['annex.ifc']);
+    await open((id) => { noUnit(id); remove(id, 112); }, ['annex.ifc']);
     await start();
     assert.equal(questionLines().length, 1);
     assert.match(questionLines()[0], /^The unit "furlong"/);
@@ -254,7 +359,32 @@ describe('Export modified IFC', () => {
     assert.equal(downloadedNames().length, 1);
     const told = [...document.querySelectorAll('[role="dialog"] section li')].map((line) => line.textContent ?? '');
     assert.equal(told.length, 1);
-    assert.match(told[0], /VENDOR UNIT/);
+    assert.match(told[0], /^Relationship #113/);
+  });
+
+  it('asks when the map unit cannot be written, in the window the button is in', async () => {
+    await open((id) => useViewerStore.setState({ georefMutations: new Map([[id, { projectedCRS: { name: 'EPSG:2056', mapUnit: 'VENDOR UNIT' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } }]]) }), ['annex.ifc', { projects: ['$'] }]);
+    const popup = document.body.appendChild(document.createElement('div'));
+    await start(popup);
+    assert.ok(popup.contains(question()));
+    assert.match(question()!.textContent ?? '', /^Export with wrong sizes or positions\?.*may be in the wrong place on the map.*VENDOR UNIT/);
+    choose('Cancel');
+    await waitFor(() => question() === null, 'the question did not close');
+    assert.deepEqual(downloadedNames(), []);
+    popup.remove();
+  });
+
+  it('refuses a file with an edit that was made while it was written and reversed while the question was open', async () => {
+    await open(noUnit, ['annex.ifc']);
+    const status = (value: string) => useViewerStore.getState().setAttribute('annex.ifc', 12, 'Description', value);
+    act(() => { status('reviewed'); });
+    const error = mock.method(toast, 'error', () => {});
+    await review();
+    await act(async () => { confirmReview(); queueMicrotask(() => { status('not reviewed'); }); });
+    await waitFor(() => question() !== null || error.mock.callCount() > 0, 'neither a question nor a refusal');
+    if (question()) { act(() => { status('reviewed'); }); choose('Export anyway'); await advance(50); }
+    assert.deepEqual(downloadedNames(), []);
+    assert.equal(error.mock.calls[0]?.arguments[0], resolve('notices.export.changedMeanwhile'));
   });
 
   it('refuses a file that an edit made while the question was open is not in', async () => {
@@ -266,5 +396,62 @@ describe('Export modified IFC', () => {
     await waitFor(() => error.mock.callCount() === 1, 'no refusal');
     assert.equal(error.mock.calls[0].arguments[0], resolve('notices.export.changedMeanwhile'));
     assert.deepEqual(downloadedNames(), []);
+  });
+});
+
+describe('an ordinary save', () => {
+  const ROOT = new URL('../../../../../', import.meta.url);
+  const MODELS = {
+    wall2x3: 'rust/processing/tests/fixtures/issue_8156_wall_43810.ifc', slab2x3: 'rust/processing/tests/fixtures/issue_8190_slab_12381.ifc', walls2x3: 'rust/processing/tests/fixtures/walls_14980/issue_098.ifc',
+    post2x3: 'rust/processing/tests/fixtures/touching_opening_post_1401204.ifc',
+    wall: 'apps/viewer/public/samples/hello-wall.ifc', building: 'apps/viewer/public/samples/building-architecture.ifc', bridge: 'apps/viewer/public/samples/infra-bridge.ifc',
+  };
+  const load = async (name: keyof typeof MODELS) => parseStep(new Uint8Array(await readFile(new URL(MODELS[name], ROOT))));
+  const edit = (id: string) => {
+    const { byType } = useViewerStore.getState().models.get(id)!.ifcDataStore!.entityIndex;
+    const [element] = ['IFCWALLSTANDARDCASE', 'IFCWALL', 'IFCSLAB', 'IFCCOLUMN', 'IFCBEAM', 'IFCMEMBER', 'IFCBUILDINGELEMENTPROXY'].flatMap((type) => byType.get(type) ?? []);
+    assert.ok(element, 'setup: an element to edit');
+    view(id);
+    assert.ok(useViewerStore.getState().setProperty(id, element, 'Pset_Site', 'Checked', 'yes', PropertyValueType.Label), 'setup: the edit is made');
+  };
+  /** Every line of a question that should not be there, so that a failure says why it was asked. */
+  const saved = async (count: number) => {
+    await waitFor(() => downloadedNames().length === count || question() !== null || /Error/.test(shellText()), 'neither a file nor a question');
+    assert.deepEqual(questionLines(), []);
+    assert.equal(downloadedNames().length, count, shellText());
+  };
+
+  for (const name of Object.keys(MODELS) as (keyof typeof MODELS)[]) {
+    it(`asks nothing for one model with an edit: ${name}`, async () => {
+      await open(edit, [`${name}.ifc`, await load(name)]);
+      openExportDialog(render(<><ExportDialog surface="ribbon" /><ConfirmDialogHost /></>), 'Export IFC');
+      click(exportButton());
+      await saved(1);
+    });
+  }
+
+  for (const [title, mode, ...names] of [
+    ['two IFC2X3 models in metres', null, 'slab2x3', 'walls2x3'], ['two IFC2X3 models in millimetres', null, 'wall2x3', 'post2x3'],
+    ['an IFC4 and an IFC2X3 model in metres', null, 'wall', 'slab2x3'], ['two georeferenced models', null, 'building', 'bridge'],
+    ['two IFC2X3 models, one of them converted to metres', 'Normalize to first model', 'walls2x3', 'wall2x3'],
+  ] as [string, string | null, ...(keyof typeof MODELS)[]][]) {
+    it(`asks nothing for a merge of ${title}`, async () => {
+      await open(edit, ...await Promise.all(names.map(async (name, index) => [`${name}-${index}.ifc`, await load(name)] as const)));
+      openExportDialog(render(<><ExportDialog surface="ribbon" /><ConfirmDialogHost /></>), 'Export IFC');
+      await chooseMerged();
+      if (mode) await chooseUnits(mode);
+      click(exportButton());
+      await saved(1);
+    });
+  }
+
+  it('asks nothing for Export modified IFC with several models', async () => {
+    await open(edit, ['a.ifc', await load('wall2x3')], ['b.ifc', await load('building')], ['c.ifc', await load('wall')]);
+    render(<TooltipProvider><ExportChangesButton surface="ribbon" /><ExportChangesWarnings /><ConfirmDialogHost /></TooltipProvider>);
+    await act(async () => { [...document.querySelectorAll('button')].find((each) => each.textContent?.includes('Export modified IFC'))!.click(); });
+    const confirm = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((each) => each.textContent?.trim().startsWith('Export'));
+    await waitFor(() => confirm() !== undefined, `no review: ${document.body.textContent}`);
+    await act(async () => { confirm()!.click(); });
+    await saved(1);
   });
 });

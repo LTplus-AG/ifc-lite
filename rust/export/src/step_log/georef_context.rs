@@ -68,6 +68,23 @@ pub(super) fn refuse_unreadable_unit(
     Ok(())
 }
 
+/// The later project in another length unit the opened file's georeference
+/// belongs to, whatever this session deleted since.
+fn georeference_project(pass: &Pass<'_, '_>) -> Option<u32> {
+    (pass.src.of_type("IFCPROJECT").len() > 1)
+        .then(|| ifc_lite_processing::extract_georeferencing_with_units(pass.src.content))
+        .flatten()
+        .and_then(|(_, units)| units.project)
+}
+
+/// Whether this session deleted the project whose length unit the values of
+/// the georeference are in.
+pub(super) fn unit_project_deleted(pass: &Pass<'_, '_>) -> bool {
+    georeference_project(pass)
+        .or_else(|| pass.src.of_type("IFCPROJECT").first().copied())
+        .is_some_and(|project| !pass.of_type("IFCPROJECT").contains(&project))
+}
+
 /// `findPreferredGeometricRepresentationContextId`. In a file with several
 /// projects the edited georeference may belong to a later one in another
 /// length unit: only a context of that project can take its values. Any other
@@ -77,14 +94,10 @@ pub(super) fn refuse_unreadable_unit(
 /// repaired the unit of the project an operation set belongs to, the edit is
 /// in that unit.
 pub(super) fn preferred_context(pass: &Pass<'_, '_>, regenerated: &[(u32, &str)]) -> Option<u32> {
-    let owner = (pass.of_type("IFCPROJECT").len() > 1)
-        .then(|| ifc_lite_processing::extract_georeferencing_with_units(pass.src.content))
-        .flatten()
-        .and_then(|(_, units)| units.project)
-        .or_else(|| {
-            let first = pass.of_type("IFCPROJECT").first().copied();
-            operation_set_project(pass, regenerated).filter(|&id| Some(id) != first && file_unit_unreadable(pass, id))
-        });
+    let owner = georeference_project(pass).or_else(|| {
+        let first = pass.of_type("IFCPROJECT").first().copied();
+        operation_set_project(pass, regenerated).filter(|&id| Some(id) != first && file_unit_unreadable(pass, id))
+    });
     let ids: Vec<u32> = pass
         .of_type("IFCGEOMETRICREPRESENTATIONCONTEXT")
         .into_iter()

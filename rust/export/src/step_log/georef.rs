@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::step_text::quoted;
 
-use super::georef_context::{preferred_context, refuse_unreadable_unit};
+use super::georef_context::{preferred_context, refuse_unreadable_unit, unit_project_deleted};
 use super::jsval::{js_to_number, json_to_js_string, to_step_real};
 use super::pass::Pass;
 use super::refs::{record_refs, Slot};
@@ -24,6 +24,7 @@ use super::values::Unwritable;
 use super::wire::GeorefMutations;
 
 const WITHOUT_CONTEXT: &str = "Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.";
+const DELETED_PROJECT: &str = "Cannot create IfcMapConversion: the values are in the length unit of an IfcProject this session deleted, and no IfcGeometricRepresentationContext that is left is known to be in that unit. Save the model, open the saved file and set the georeference there. The IfcProjectedCRS is unaffected.";
 const OTHER_UNIT_CONTEXT: &str = "Cannot create IfcMapConversion: every IfcGeometricRepresentationContext belongs to an IfcProject whose length unit cannot be read or differs from that of the georeference. Give the IfcProject of the georeference a context of its own. The IfcProjectedCRS is unaffected.";
 const WITHOUT_CRS: &str = "Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.";
 pub(super) const UNPLANNED_REFUSAL: &str = "Georeferencing was not exported:";
@@ -252,8 +253,13 @@ fn create_map_conversion(
         }
         None => {
             // With several projects the file may have contexts, none of which takes the values (#14634).
-            let others = source_crs.is_empty() && pass.of_type("IFCPROJECT").len() > 1 && !pass.of_type("IFCGEOMETRICREPRESENTATIONCONTEXT").is_empty();
-            pass.warnings.push(if others { OTHER_UNIT_CONTEXT } else { WITHOUT_CONTEXT }.to_string());
+            let others = source_crs.is_empty() && !pass.of_type("IFCGEOMETRICREPRESENTATIONCONTEXT").is_empty();
+            let reason = match others {
+                true if unit_project_deleted(pass) => DELETED_PROJECT,
+                true if pass.of_type("IFCPROJECT").len() > 1 => OTHER_UNIT_CONTEXT,
+                _ => WITHOUT_CONTEXT,
+            };
+            pass.warnings.push(reason.to_string());
         }
     }
     Ok(())

@@ -162,6 +162,32 @@ fn sets_on_a_moved_site_leave_the_new_conversion_in_its_project_14634() {
 
 /// The context the project has once the session exchanged them.
 #[test]
+fn values_in_the_unit_of_a_deleted_project_stay_in_it_or_are_not_written_14634() {
+    let delete = |ids: &[u32]| ids.iter().map(|id| format!("{{\"type\":\"DELETE_ENTITY\",\"entityId\":{id}}}")).collect::<Vec<_>>().join(",");
+    let bare = |shape: &Shape<'_>| file(shape).lines().filter(|line| !line.starts_with("#154=") && !line.starts_with("#155=")).collect::<Vec<_>>().join("\n");
+    // The save also reports the relationships that named the deleted project.
+    let silent = |warnings: &[String]| !warnings.iter().any(|w| w.contains("IfcMapConversion"));
+    for (a, b) in ORDERS {
+        let (text, warnings) = save_after(&delete(&[1]), &file(&sets_only(a, b)), Some(metres(b)));
+        assert!(silent(&warnings), "{warnings:?}");
+        assert_eq!(reread(&text, metres(b)), (EDITED, EDITED), "{a} then {b}");
+        // With its contexts left behind, with them gone, and for a georeference of its own.
+        let none = bare(&sets_only(a, b));
+        for (source, unit, ids) in [(&none, a, &[1][..]), (&none, a, &[1, 10]), (&file(&sets_only(a, b)), b, &[101])] {
+            let (text, warnings) = save_after(&delete(ids), source, Some(metres(unit)));
+            assert!(!text.contains("IFCMAPCONVERSION("), "{text}");
+            assert!(warnings.iter().any(|w| w.contains("an IfcProject this session deleted")), "{warnings:?}");
+        }
+        // A project in the same unit, or in none of its own beside metres, takes them as before.
+        for other in [Some(a), None].into_iter().filter(|other| a == "m" || other.is_some()) {
+            let (text, warnings) = save_after(&delete(&[1]), &bare(&Shape { b: other, ..sets_only(a, b) }), Some(metres(a)));
+            assert!(silent(&warnings), "{warnings:?}");
+            assert!(text.contains("IFCMAPCONVERSION(#10,"), "{text}");
+        }
+    }
+}
+
+#[test]
 fn exchanged_contexts_are_taken_from_their_new_project_14634() {
     let swap = r##"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":1,"attributeName":"@7","newValue":["#110"]},{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":101,"attributeName":"@7","newValue":["#10"]}"##;
     for (a, b) in ORDERS {

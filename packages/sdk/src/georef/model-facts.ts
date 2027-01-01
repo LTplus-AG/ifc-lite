@@ -13,7 +13,7 @@
 import { declaresMapConversionScaled } from '@ifc-lite/export';
 import { contextOwnerProject, GEOREF_PSET_NAMES, georefPsetKey, hasFileLengthUnit, hasUnreadableLengthUnit, laterGeoreferenceProject, parseSourceHeader, resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { createOwningProjectResolver } from '../headless/project-units-data.js';
+import { createSessionProjectResolver } from '../headless/project-units-data.js';
 import { effectiveEntities } from './effective-entities.js';
 import { locateConventionSets, relevance, WRITTEN_PSET_KEYS } from './epset-locator.js';
 import { storageForSchema } from './read-helpers.js';
@@ -97,6 +97,8 @@ export interface GeorefModelFacts {
   sites: number[];
   /** The sites the IFC2X3 sets may be written to: as `rankedContexts`, those of one project where that matters. */
   anchorSites: number[];
+  /** The IfcProject whose length unit the values are in, when this session deleted it (#14634). */
+  deletedUnitProject: number | null;
   /**
    * The live map conversion, record or property set, of a later project whose length unit cannot be read (#14634): an
    * edit of it would be in a unit nobody stated. `null` when there is none.
@@ -155,15 +157,19 @@ export function collectGeorefModelFacts(store: IfcDataStore, view: MutableProper
   const owner = laterGeoreferenceProject(store);
   // Whose a context or a site is once the session is saved: it may have given them to another project (#14634).
   const projects = live('IFCPROJECT');
+  // @raw-entity-enumeration-ok the values are in the unit of the opened file, whatever this session deleted since
+  const unitProject = owner ?? store.entityIndex?.byType.get('IFCPROJECT')?.[0];
+  const deletedUnitProject = unitProject === undefined || projects.includes(unitProject) ? null : unitProject;
   const subContexts = new Set(live('IFCGEOMETRICREPRESENTATIONSUBCONTEXT'));
   const contextProject = (id: number | undefined): number | undefined => contextOwnerProject(store, id, {
     projects, read: (record) => ({ type: subContexts.has(record) ? 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT' : '', attributes: attributes(record) }),
   });
-  const ownerOf = createOwningProjectResolver(store, view, projects);
+  const ownerOf = createSessionProjectResolver(store, view, projects);
   const projectOf = (host: number): number | undefined => (projects.includes(host) ? host : ownerOf(host, host));
   // What is written for a project in another unit than the values are in, or in one that cannot be read, is no anchor.
   const takesValues = (project: number | undefined): boolean =>
-    (owner === undefined ? hasFileLengthUnit(store, project) : project === owner);
+    // An object of no project that is left is read in the unit of the first one that is.
+    (owner === undefined ? hasFileLengthUnit(store, project ?? projects[0], deletedUnitProject !== null) : project === owner);
   const anchors = sites.filter((id) => takesValues(projectOf(id)));
   const ranked = contexts.filter((id) => takesValues(contextProject(id))).sort((a, b) => (tier.get(a) ?? 2) - (tier.get(b) ?? 2));
   const sourceCrsOf = (id: number): number | null => {
@@ -183,6 +189,7 @@ export function collectGeorefModelFacts(store: IfcDataStore, view: MutableProper
     rankedContexts: ranked,
     sites,
     anchorSites: owner === undefined && anchors.length > 0 ? sites : anchors,
+    deletedUnitProject,
     unreadableUnitConversion: null,
     mapConversions: [
       ...live('IFCMAPCONVERSION').map((id) => ({ id, scaled: false, sourceCrs: sourceCrsOf(id) })),

@@ -20,6 +20,7 @@
 
 import type { StepExportOptions } from '@ifc-lite/export';
 import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, idList, relevantSetsOf, type EPSetLocation, type GeorefModelFacts } from './model-facts.js';
+import { requireAnchor } from './anchor.js';
 import { describeSet } from './epset-locator.js';
 import { compact, emptyGeoreferencingState, rotationOf } from './read.js';
 import { rejectUnknownKeys, requireMapUnit, requireNumber, requirePresent, requireText, resolveFactors, resolveRotation } from './validate.js';
@@ -107,41 +108,6 @@ export function requireStorage(facts: GeorefModelFacts): GeorefStorage {
     'UNSUPPORTED_SCHEMA',
     `Georeferencing can be written to IFC2X3 (ePSet_MapConversion/ePSet_ProjectedCRS), IFC4 and IFC4X3 models; this model is ${facts.schema || 'of unknown schema'}.`,
   );
-}
-
-/** The anchor an IfcMapConversion (or the IFC2X3 sets) hangs off, or a refusal. */
-export function requireAnchor(facts: GeorefModelFacts, storage: GeorefStorage): number {
-  if (storage === 'entities') {
-    if (facts.rankedContexts.length === 0) {
-      if (facts.contexts.length > 0) throw otherProjectOnly('IfcGeometricRepresentationContext');
-      throw new GeoreferencingError(
-        'NO_ANCHOR',
-        'The model has no IfcGeometricRepresentationContext, so an IfcMapConversion has no SourceCRS to convert from. Nothing was written.',
-        ['IfcGeometricRepresentationContext'],
-      );
-    }
-    return facts.rankedContexts[0];
-  }
-  if (facts.anchorSites.length === 0) {
-    if (facts.sites.length > 0) throw otherProjectOnly('IfcSite');
-    throw new GeoreferencingError(
-      'NO_ANCHOR',
-      'The model has no IfcSite to carry the IFC2X3 ePSet_MapConversion/ePSet_ProjectedCRS property sets. Nothing was written.',
-      ['IfcSite'],
-    );
-  }
-  if (facts.anchorSites.length > 1) {
-    throw new GeoreferencingError(
-      'AMBIGUOUS',
-      `The model has ${facts.anchorSites.length} IfcSites (${idList(facts.anchorSites)}); the IFC2X3 property-set convention names one. Nothing was written.`,
-    );
-  }
-  return facts.anchorSites[0];
-}
-
-/** The refusal when only an IfcProject that cannot take the georeference has a record of class `type` to write to (#14634). */
-function otherProjectOnly(type: string): GeoreferencingError {
-  return new GeoreferencingError('NO_ANCHOR', `The model's georeference belongs to an IfcProject in another length unit than the first one, or the length unit of a later IfcProject cannot be read or differs from the first one's, and the project it can be written to has no ${type} of its own. Nothing was written.`, [type]);
 }
 
 /** The georeferencing records a `set --replace` or `remove` deletes. */

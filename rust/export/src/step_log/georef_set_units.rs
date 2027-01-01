@@ -205,16 +205,23 @@ pub(super) fn unit_unreadable(pass: &Pass<'_, '_>, project: Option<u32>) -> bool
 /// Whether a number in the file's length unit means the same for `project`,
 /// as written: the first project, one that declares no readable unit of its
 /// own, or one in the same unit. A georeference that belongs to no later
-/// project in another unit is in that unit.
+/// project in another unit is in that unit, also where this session deleted
+/// the first project, which names it.
 pub(super) fn has_file_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> bool {
     if unit_unreadable(pass, project) {
         return false;
     }
-    let first = pass.of_type("IFCPROJECT").first().copied();
-    let declared = |project| declared_length_unit(pass, project).flatten().map(|unit| unit.metres);
-    let Some(own) = declared(project.filter(|_| project != first)) else { return true };
+    let projects = pass.of_type("IFCPROJECT");
+    let first = pass.src.of_type("IFCPROJECT").first().or(projects.first()).copied();
+    let deleted = project.is_some() && first.is_some_and(|first| !projects.contains(&first));
+    let own = match declared_length_unit(pass, project.filter(|_| project != first)) {
+        Some(Some(unit)) => unit.metres,
+        // Without the first project, one that declares no unit is read in metres.
+        None if deleted => 1.0,
+        declared => return declared.is_none() || !deleted,
+    };
     // The placeholder readers take where the first project's unit cannot be read or is not declared.
-    let file = declared(first).unwrap_or_else(|| {
+    let file = declared_length_unit(pass, first).flatten().map(|unit| unit.metres).unwrap_or_else(|| {
         let decoder = &mut ifc_lite_core::EntityDecoder::new(pass.src.content);
         first.map_or(1.0, |first| ifc_lite_core::ProjectUnits::resolve(decoder, first).length_unit().scale)
     });

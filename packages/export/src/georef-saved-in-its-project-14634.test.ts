@@ -163,6 +163,26 @@ describe('a georeference saved into a file with several projects (#14634)', () =
     }
   });
 
+  it.each(ORDERS)('a project this session deleted, %s then %s: the values stay in its unit or are not written', async (a, b) => {
+    const drop = (...ids: number[]) => (view: MutablePropertyView) => { for (const id of ids) view.deleteEntity(id); };
+    const second = await save(file({ a, b }), whole(METRES[b]), drop(1));
+    expect(second.warnings).toEqual([]);
+    expect(await reread(second.text, METRES[b], METRES[b])).toEqual({ conversion: EDITED, set: EDITED });
+    // The values are in the unit of the deleted project: with its contexts left behind, with them gone, and for a georeference of its own.
+    const bare = file({ a, b }).replace(/#15[45]=[^\n]*\n/g, '');
+    for (const [text, scale, edit] of [[bare, a, drop(1)], [bare, a, drop(1, 10)], [file({ a, b }), b, drop(101)]] as const) {
+      const saved = await save(text, whole(METRES[scale]), edit);
+      expect(saved.text).not.toContain('IFCMAPCONVERSION(');
+      expect(saved.warnings.join()).toContain('an IfcProject this session deleted');
+    }
+    // A project in the same unit, or in none of its own beside metres, takes them as before.
+    for (const other of a === 'm' ? [a, null] : [a]) {
+      const saved = await save(file({ a, b: other }).replace(/#15[45]=[^\n]*\n/g, ''), whole(METRES[a]), drop(1));
+      expect(saved.warnings).toEqual([]);
+      expect(saved.text).toContain('IFCMAPCONVERSION(#10,');
+    }
+  });
+
   it.each(ORDERS)('contexts this session exchanged between the projects, %s then %s: the one the second project has now', async (a, b) => {
     const swap = (view: MutablePropertyView) => { view.setPositionalAttribute(1, 7, ['#110']); view.setPositionalAttribute(101, 7, ['#10']); };
     const saved = await save(file({ a, b }), whole(METRES[b]), swap);

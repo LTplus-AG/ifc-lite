@@ -13,12 +13,12 @@
 
 import { GEOREF_PSET_NAMES, isCountedValue } from '@ifc-lite/parser';
 import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, governedByEntity, isWrittenSet, operationSetsOf, relevantSetsOf } from './model-facts.js';
+import { requireAnchor } from './anchor.js';
 import { describeSet } from './epset-locator.js';
 import {
   CRS_FIELDS,
   MC_FIELDS,
   ePSetValues,
-  requireAnchor,
   requireStorage,
   restatesUnnamedEPSet,
   siteNotes,

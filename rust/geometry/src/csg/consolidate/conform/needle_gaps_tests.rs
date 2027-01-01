@@ -618,7 +618,13 @@ fn narrow_faces_in_a_row_survive_together() {
 
 /// Known limit: every face computes its corners on its own, so two that meet can
 /// store them a rounding step apart, wide faces too. A needle between two such faces
-/// shares no edge with them and stays out (#14824). The mesh is then as without it.
+/// shares no edge with them and stays out. The mesh is then as without it.
+///
+/// #14824 asked to turn this round. Shared corners in every consolidation were tried:
+/// over the test models they left 100 of 312 changed elements farther from the file and
+/// opened two. So the consolidation stays as it is, and the corners are joined once on
+/// the finished element, where it would be open: see `crate::rounding_gaps`, and
+/// `issue_14824_shared_corners.rs` for the same bar there.
 #[test]
 fn corners_a_rounding_step_apart_keep_a_narrow_face_open() {
     for unit in [1.0, 1000.0] {

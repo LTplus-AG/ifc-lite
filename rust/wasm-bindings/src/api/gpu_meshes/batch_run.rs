@@ -72,6 +72,7 @@ impl IfcAPI {
             backstop: batch_backstop,
             refused: batch_refused,
             occurrences: all_occurrences,
+            unjoined,
             gpu_parametric,
             ..
         } = state;
@@ -99,6 +100,7 @@ impl IfcAPI {
         let shard_occurrences = super::batch_recovery::recover(
             &mut outputs,
             all_occurrences,
+            &unjoined,
             &mapped_item_cache,
             if needs_shift {
                 [rtc_x, rtc_y, rtc_z]

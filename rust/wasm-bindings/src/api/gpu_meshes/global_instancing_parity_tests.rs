@@ -479,3 +479,6 @@ fn global_plan_matches_the_flat_reference_on_listed_models() {
 
 #[path = "mirrored_batch_tests.rs"]
 mod mirrored_batch_tests;
+
+#[path = "joined_copies_batch_tests.rs"]
+mod joined_copies_batch_tests;

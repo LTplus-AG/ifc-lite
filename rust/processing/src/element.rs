@@ -109,6 +109,12 @@ mod session_canonical;
 #[cfg(test)]
 mod session_resumable;
 mod owned_session;
+mod rounding_gaps;
+pub(crate) use rounding_gaps::close_recovered;
+#[doc(hidden)] // shared with the browser batch
+pub use rounding_gaps::Unjoined;
+#[cfg(test)]
+pub(crate) use rounding_gaps::close_template;
 pub use owned_session::{produce_element_meshes_owned, produce_element_meshes_owned_styled};
 mod styled_output;
 pub use styled_output::{StyleSource, StyledElementMeshes};

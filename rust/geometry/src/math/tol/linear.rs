@@ -94,3 +94,45 @@ pub const F32_ULP_SCALE: f64 = 1.0 / 4_194_304.0;
 /// (`instancing::verify`), where drift beyond the stored precision is a few
 /// ULPs.
 pub const F32_ULP_8: f64 = F32_ULP_REL * 8.0;
+
+// Corners of a finished element that are one corner stored twice (#14824)
+
+/// Two corners this close may be one that two faces rounded differently. Unit: metres.
+/// The largest gap measured was 0.7 um.
+pub(crate) const ROUNDED_APART_M: f64 = 1e-6;
+
+/// The same where a face was laid flat through corners on the kernel's grid: half a step
+/// of it, 7.6 um, along each axis is 13.2 um. Two corners of that grid are at least a
+/// whole step apart. Unit: metres.
+pub(crate) const GRID_APART_M: f64 = 1.4e-5;
+
+/// How far joining may move a corner, wherever the element lies. Unit: metres (0.1 mm).
+pub(crate) const JOINED_MOVE_M: f64 = 1e-4;
+
+/// How far joining may change the volume of an element, however it is worked out. Unit:
+/// cubic metres (1 cm3).
+pub(crate) const SAME_VOLUME_M3: f64 = 1e-6;
+
+/// The same as a share of that volume; the smaller of the two counts. Unit: relative.
+pub(crate) const SAME_VOLUME_REL: f64 = 1e-4;
+
+/// How far from the origin the distance two copies of a corner may have stops growing with
+/// the steps of an `f32`. Unit: metres. It is 0.12 mm there: coarse coordinates must not
+/// turn real holes into gaps.
+pub(crate) const APART_GROWS_UNTIL_M: f64 = 512.0;
+
+/// How many times that distance a corner may move: one that lies between two others can
+/// join either. Unit: relative.
+pub(crate) const JOINED_MOVE_REACHES: f64 = 2.0;
+
+/// Width of a cell in the search for close corners, in widest distances two copies may
+/// have: few corners have to look into the next cell. Unit: relative.
+pub(crate) const CELL_REACHES: f64 = 32.0;
+
+/// How close to the border of its cell a corner has to look into the next one: a little
+/// more than one such distance. Unit: cells.
+pub(crate) const CELL_BORDER: f64 = 0.032;
+
+/// A little more than the square of that distance, so that rounding loses no pair: the
+/// exact distance decides later. Unit: relative.
+pub(crate) const SQUARED_REACH_MARGIN: f64 = 1.001;

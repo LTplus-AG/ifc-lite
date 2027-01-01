@@ -14,7 +14,7 @@ use std::sync::Arc;
 /// always < 2^32), so the two id spaces can never collide in `collate_instances`.
 /// Bit 127 is set on direct-solid ids and clear on mapped ids; it costs one hash
 /// bit (127 effective), still content-addressing grade.
-const DIRECT_SOLID_TAG: u128 = 1u128 << 127;
+pub(crate) const DIRECT_SOLID_TAG: u128 = 1u128 << 127;
 
 /// Publication capability retained by the cache controller while the item runs.
 pub(crate) enum CacheContext {

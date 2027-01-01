@@ -73,9 +73,9 @@ pub(super) struct PassContext<'c> {
     /// #858 don't-bake exclusion: geometry ids carrying a MULTI-COLOUR
     /// IfcIndexedColourMap, so those occurrences route to flat.
     pub(super) indexed_colour_split_ids: Option<Arc<FxHashSet<u32>>>,
-    /// The don't-bake occurrences of every chunk/thread; resolved into
-    /// `InstanceRecord`s against the retained template meshes after the pass.
+    /// Don't-bake occurrences of every chunk/thread; `finalize` makes `InstanceRecord`s of them.
     pub(super) raw_instance_collector: std::sync::Mutex<Vec<(RawInstanceOccurrence, crate::element::StyleSource)>>,
+    pub(super) unjoined: std::sync::Mutex<Vec<crate::element::Unjoined>>, // of every chunk (#14824)
     /// One slot per rayon worker, indexed by thread index (see `jobs.rs`).
     pub(super) worker_point_caches: WorkerPointCaches,
     pub(super) worker_decoder_caches: WorkerDecoderCaches<'c>,
@@ -213,6 +213,7 @@ impl<'c> PassContext<'c> {
             instancing_plan,
             indexed_colour_split_ids,
             raw_instance_collector: std::sync::Mutex::new(Vec::new()),
+            unjoined: std::sync::Mutex::new(Vec::new()),
             worker_point_caches: new_worker_point_caches(),
             worker_decoder_caches: new_worker_decoder_caches(),
             cancel: req.cancel.clone(),

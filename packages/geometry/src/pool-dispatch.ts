@@ -49,6 +49,7 @@ export function createPoolDispatch(host: DispatchHost) {
   let wasmFrameResolved = false;
   let endSentToWorkers = false;
   let streamStartSentToWorkers = false;
+  let jobsArrived = false;
   /**
    * Chunks held until BOTH `meta` (workers spawned + initialised) AND
    * `styles` (resolved colours from the pre-pass) have arrived. Workers
@@ -103,7 +104,10 @@ export function createPoolDispatch(host: DispatchHost) {
   };
 
   const sendStreamStartIfReady = (prepassMeta: PrepassMeta) => {
-    if (streamStartSentToWorkers) return;
+    // A second meta corrects the first: another IfcProject came after it (#14634).
+    // It precedes every job, so the workers just start over in the new frame.
+    const correction = streamStartSentToWorkers;
+    if (correction && jobsArrived) return;
     streamStartSentToWorkers = true;
 
     // The federation-override rule (shared offset wins, and forces needsShift)
@@ -121,7 +125,7 @@ export function createPoolDispatch(host: DispatchHost) {
     wasmFrameResolved = true;
 
     eventQueue.push({ type: 'rtcOffset', rtcOffset: { x: rtcX, y: rtcY, z: rtcZ }, hasRtc: effectiveNeedsShift });
-    if (prepassMeta.unitRefused) eventQueue.push({ type: 'unitRefused' });
+    if (prepassMeta.unitRefused && !correction) eventQueue.push({ type: 'unitRefused' });
     wake();
 
     const emptyU32 = new Uint32Array(0);
@@ -283,6 +287,7 @@ export function createPoolDispatch(host: DispatchHost) {
   }
 
   const dispatchJobsChunk = (jobs: Uint32Array, affinity: Uint32Array | null) => {
+    jobsArrived = true;
     if (!ready()) {
       // Hold until stream-start AND styles AND entity-index have all
       // been posted to workers. Without styles the meshes would render

@@ -69,7 +69,7 @@ interface CrsCatalog {
 }
 ```
 
-A check that needs a capability the caller did not inject is listed in `report.skipped` with the reason. It is never guessed. Without either capability, UTM zones and the Swiss LV03/LV95 grids still get extent checks, because those extents follow from the CRS definitions.
+A check that needs a capability the caller did not inject is listed in `report.skipped` with the reason. It is never guessed. The checks read one length unit for the whole file: when the georeference belongs to a later project in another length unit, or to one whose units cannot be read (`facts.georeferenceLengthUnitScale`), the report has no findings and says why in `report.notJudged`. Without either capability, UTM zones and the Swiss LV03/LV95 grids still get extent checks, because those extents follow from the CRS definitions.
 
 **Wiring a real reprojector.** The diagnosis is synchronous; CRS resolution (for example `@ifc-lite/geo`'s `resolveCrs`, whose transformers take projected metres, easting first) is not. `crsRequirements(facts, { crsCatalog })` lists the EPSG codes, with the CRS name and WKT, the diagnosis will reproject from, so a caller resolves them first and hands in a lookup:
 

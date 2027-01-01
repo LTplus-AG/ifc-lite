@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { CityModelSource, ContextSnapshot } from '@ifc-lite/site-context';
+import { NYC_TERRAIN } from '@/lib/site-context/nyc-terrain';
+import { readNycTerrain } from './nycTerrain';
 import type { RegionalAreaRequest } from './regionalContextClient';
 import init, { IfcAPI, initExtras } from '@ifc-lite/wasm';
 import { decodeNativeHeightGrid, decodeNativeTerrain } from './nativeTerrainContextDecode';
@@ -11,6 +13,19 @@ export async function decodeRegionalArea(request: RegionalAreaRequest): Promise<
   const { provider, layer, bounds } = request;
   const catalog = await import('@ifc-lite/site-context');
   switch (provider) {
+    case 'nyc-3dep': {
+      const { grid, provenance } = await readNycTerrain(bounds);
+      const source = terrainSource(NYC_TERRAIN, provenance);
+      source.operation = {
+        kind: 'identity', description: 'USGS bilinear export in UTM 18N. NAVD88 metres retained without vertical conversion.',
+        accuracyMetres: null,
+      };
+      const [west, north] = grid.origin;
+      return decodeNativeTerrain(grid, source, {
+        status: 'complete', requestedExtent: bounds, reasons: [],
+        receivedExtent: [west, north + (grid.height - 1) * grid.spacing[1], west + (grid.width - 1) * grid.spacing[0], north],
+      });
+    }
     case 'england-cog':
       return catalog.loadEnglandContext({ bounds });
     case 'pdok-ahn':
@@ -38,6 +53,20 @@ export async function decodeRegionalArea(request: RegionalAreaRequest): Promise<
     case 'berlin-dgm1': {
       const result = await catalog.fetchBerlinDgm1({ bounds });
       if (!result.bytes) throw new Error(result.coverage.reasons.join(' ') || 'Berlin elevation is unavailable.');
+      return decodeNativeHeightGrid(result.bytes, result.source, result.coverage);
+    }
+    case 'montreal-lod2': {
+      const [result] = await Promise.all([catalog.fetchMontrealLod2({ bounds }), init(), initExtras()]);
+      const api = new IfcAPI();
+      try {
+        return await catalog.montrealLod2Snapshot(result, bytes => JSON.parse(api.parseCityGmlBytes(bytes, '2')));
+      } finally {
+        api.free();
+      }
+    }
+    case 'montreal-mnt': {
+      const result = await catalog.fetchMontrealMnt({ bounds });
+      if (!result.bytes) throw new Error(result.coverage.reasons.join(' ') || 'Montréal elevation is unavailable.');
       return decodeNativeHeightGrid(result.bytes, result.source, result.coverage);
     }
     case 'helsinki': {

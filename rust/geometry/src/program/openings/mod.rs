@@ -64,8 +64,8 @@ const HOST_BOUNDS_MARGIN: f64 = 1.0e-3;
 
 /// A slab split into parts gives every part all of the slab's openings, most
 /// of them far from the part (#14136). An opening body that lies wholly
-/// outside the host's world bounds cannot cut it, so the classifier drops it
-/// before its bounds and item probes. `false` when either side is unknown.
+/// outside the host's world bounds cannot cut it. Returns `false` when either
+/// side is unknown.
 fn lies_outside<'m>(host: Option<HostBounds>, body: impl IntoIterator<Item = &'m Mesh>) -> bool {
     let (Some((host_min, host_max)), Some((min, max))) = (host, world_bounds(body)) else {
         return false;
@@ -75,6 +75,22 @@ fn lies_outside<'m>(host: Option<HostBounds>, body: impl IntoIterator<Item = &'m
         let margin = HOST_BOUNDS_MARGIN.max(1.0e-6 * host_min[axis].abs().max(host_max[axis].abs()));
         min[axis] > host_max[axis] + margin || max[axis] < host_min[axis] - margin
     })
+}
+
+/// Which opening bodies one classification pass drops unclassified.
+#[derive(Default)]
+struct HostReach {
+    bounds: Option<HostBounds>,
+    missed: bool,
+}
+
+impl HostReach {
+    /// Whether to drop this body. The first one outside is classified all the
+    /// same: it cuts nothing, but the host is then still reported and cut as
+    /// one with an opening that misses it (#10510, #845).
+    fn drops<'m>(&mut self, body: impl IntoIterator<Item = &'m Mesh>) -> bool {
+        lies_outside(self.bounds, body) && std::mem::replace(&mut self.missed, true)
+    }
 }
 
 /// The root of one opening control. It borrows its caller's host or element
@@ -93,10 +109,9 @@ impl<'a> OpeningControl<'a> {
         Self(Root::Host(HostOpenings::new(host, ids)))
     }
 
-    /// Skip classifying an opening whose body lies wholly outside the walked
-    /// `hosts` ([`lies_outside`]). An output it cannot measure, including a
-    /// styled placeholder whose empty mesh stands for an instance placed
-    /// elsewhere, keeps every opening.
+    /// Skip further misses after one opening body outside the walked host
+    /// has been classified. If the host cannot be measured, classify every
+    /// opening. This includes styled placeholders for instances placed elsewhere.
     pub(in crate::program) fn within(mut self, hosts: &ProductOutput) -> Self {
         let bounds = match hosts {
             ProductOutput::Parts(parts) => world_bounds(parts),

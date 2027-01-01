@@ -49,6 +49,7 @@ impl<'a> BoundaryCentroid<'a> {
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn exact_point(&self) -> Option<&[num_rational::BigRational; 3]> {
+        use crate::kernel::rational::ops::{add, over};
         if budget::tripped() { return None; }
         if self.point.get().is_none() {
             // Charge actual exact centroid construction once. An interval
@@ -57,7 +58,7 @@ impl<'a> BoundaryCentroid<'a> {
             self.point.get_or_init(|| {
                 let p = self.source.map(crate::kernel::rational::point_of);
                 let three = num_rational::BigRational::from_integer(3.into());
-                std::array::from_fn(|k| (&p[0][k] + &p[1][k] + &p[2][k]) / &three)
+                over(&std::array::from_fn(|k| add(&add(&p[0][k], &p[1][k]), &p[2][k])), &three)
             });
         }
         self.point.get()

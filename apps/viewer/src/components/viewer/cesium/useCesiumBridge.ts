@@ -50,6 +50,8 @@ export interface UseCesiumBridgeParams {
   coordinateInfo?: CoordinateInfo;
   lengthUnitScale: number;
   storeyElevations?: Map<number, number>;
+  /** Notified when the resolved model origin changes or clears. */
+  onBridgeOrigin?: (origin: { latitude: number; longitude: number } | null) => void;
 }
 
 export interface UseCesiumBridgeResult {
@@ -70,6 +72,7 @@ export function useCesiumBridge({
   coordinateInfo,
   lengthUnitScale,
   storeyElevations,
+  onBridgeOrigin,
 }: UseCesiumBridgeParams): UseCesiumBridgeResult {
   const heightsAreEllipsoidal = useViewerStore((s) => s.cesiumHeightsAreEllipsoidal);
   const setCesiumTerrainHeight = useViewerStore((s) => s.setCesiumTerrainHeight);
@@ -116,6 +119,7 @@ export function useCesiumBridge({
       cameraBridgeRef.current = null;
       prevPlacementRef.current = null;
       setGlobePlacementStatus(null);
+      onBridgeOrigin?.(null);
     }
     if (status === 'idle' || status === 'error') {
       groundReader.stop();
@@ -152,6 +156,7 @@ export function useCesiumBridge({
         bridgeRef.current = null;
         cameraBridgeRef.current = null;
         setGlobePlacementStatus(null);
+        onBridgeOrigin?.(null);
         return;
       }
 
@@ -165,6 +170,7 @@ export function useCesiumBridge({
       if (!modelTentative) {
         bridgeRef.current = null;
         setGlobePlacementStatus(null);
+        onBridgeOrigin?.(null);
         return;
       }
       // Both bridges already carry the IFC-authored altitude.
@@ -236,6 +242,7 @@ export function useCesiumBridge({
 
       bridgeRef.current = bridge;
       cameraBridgeRef.current = cameraBridge;
+      onBridgeOrigin?.(bridge.modelOrigin);
       setGlobePlacementStatus({
         mode: bridge.placement.mode,
         anchorErrorMetres: bridge.placement.estimate?.total ?? null,
@@ -264,6 +271,7 @@ export function useCesiumBridge({
     setCesiumTerrainClipY,
     globePlacement,
     setGlobePlacementStatus,
+    onBridgeOrigin,
     // Caller-owned refs: stable, so they never cause a rebuild.
     viewerRef,
     viewerLifetimeRef,

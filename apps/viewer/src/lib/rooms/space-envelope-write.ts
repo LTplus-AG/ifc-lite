@@ -9,6 +9,7 @@ import type { IfcAttributeValue } from '@ifc-lite/mutations';
 import type { AuthoringTransaction } from '@/lib/commands/modeling/types';
 import { modelEditTarget, recordModellingEdit } from '@/store/slices/mutation-modelling-records';
 import { emitClippedProfile } from '@/store/slices/mutation-split-slab';
+import { elementUnitRefusal } from '@/lib/element-unit-guard';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
 import { readSpaceEnvelope } from './space-envelope-read';
 import { ceilingAt, envelopeMeasures, type SpaceEnvelope } from './space-envelope';
@@ -20,6 +21,8 @@ export function writeSpaceEnvelope(tx: AuthoringTransaction, modelId: string, ex
   const denial = mutationDenial(tx.store, modelId);
   if (denial) throw new Error(denial);
   const target = modelEditTarget(tx.store, modelId);
+  const otherUnit = target && elementUnitRefusal(target.dataStore, target.view, expressId);
+  if (otherUnit) throw new Error(otherUnit);
   const read = target && readSpaceEnvelope(target, expressId);
   const measures = read && envelopeMeasures(read.chain.footprint, envelope);
   if (!target || !read || !measures) throw new Error('The space has no supported vertical envelope, or the ceiling crosses its floor.');

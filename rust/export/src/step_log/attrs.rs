@@ -230,6 +230,10 @@ pub(crate) fn named_attribute(
             }
         };
     }
+    *reason = super::counts::negative_named_slot(upper, index, value);
+    if reason.is_some() {
+        return Ok(None);
+    }
     if is_enum_slot(upper, index, to.schema) {
         return Ok(Some(enum_token(value)));
     }

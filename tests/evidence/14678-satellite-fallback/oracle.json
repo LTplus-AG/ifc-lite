@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "at the limit the ground stays blank instead of showing the street map",
+  "key": "apps/viewer/src/components/viewer/cesium/satellite-images.ts",
+  "mutation": "tests/evidence/14678-satellite-fallback/regression.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/cesium/satellite-images.test.ts"
+}

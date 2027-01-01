@@ -18,6 +18,8 @@ pub(super) fn encode_metadata(w: &mut Writer, m: &ModelMetadata) {
         length_unit_scale,
         length_unit_refused,
         georeferencing,
+        georeferencing_length_unit_scale,
+        georeferencing_units_refused,
         area_unit_scale,
         area_unit_status,
         volume_unit_scale,
@@ -37,6 +39,8 @@ pub(super) fn encode_metadata(w: &mut Writer, m: &ModelMetadata) {
     w.opt(*length_unit_scale, Writer::f64);
     w.opt_u32(*length_unit_refused);
     w.opt(georeferencing.as_ref(), encode_georef);
+    w.opt(*georeferencing_length_unit_scale, Writer::f64);
+    w.opt_u32(*georeferencing_units_refused);
     w.opt(*area_unit_scale, Writer::f64);
     w.opt_str(area_unit_status);
     w.opt(*volume_unit_scale, Writer::f64);
@@ -62,6 +66,8 @@ pub(super) fn decode_metadata(r: &mut Reader<'_>) -> Result<ModelMetadata, Codec
         length_unit_scale: r.opt(Reader::f64)?,
         length_unit_refused: r.opt_u32()?,
         georeferencing: r.opt(decode_georef)?,
+        georeferencing_length_unit_scale: r.opt(Reader::f64)?,
+        georeferencing_units_refused: r.opt_u32()?,
         area_unit_scale: r.opt(Reader::f64)?,
         area_unit_status: r.opt_str()?,
         volume_unit_scale: r.opt(Reader::f64)?,

@@ -5,15 +5,17 @@
 /** Strict decoder for durable outbox records. */
 
 import { isRecord, isText } from '../bcf-drafts/draft-codec.js';
+import { isBcfTopicIndex } from '../bcf-topic-number.js';
 import {
   OUTBOX_OPERATIONS, OUTBOX_STATES, type BcfPublication, type OutboxCandidate, type OutboxCheck, type OutboxEntry,
-  type OutboxFailure, type OutboxOperation, type OutboxReceipt, type OutboxState,
+  type OutboxFailure, type OutboxIssueNumber, type OutboxOperation, type OutboxReceipt, type OutboxState,
 } from './outbox-types.js';
 
 export const MAX_OUTBOX_GUID = 200;
 export const MAX_OUTBOX_FAILURE_MESSAGE = 2_000;
 export const MAX_OUTBOX_CANDIDATE_TEXT = 500;
 export const MAX_OUTBOX_DATE = 60;
+const MAX_OUTBOX_ASSIGNED_ID = 200;
 
 export const isValidOutboxGuid = (value: unknown): value is string => isText(value, MAX_OUTBOX_GUID);
 
@@ -23,6 +25,11 @@ export function clipOutboxText(text: string, max: number): string {
 
 export function boundOutboxMessage(message: string): string {
   return clipOutboxText(message, MAX_OUTBOX_FAILURE_MESSAGE);
+}
+
+/** The usable part of a topic's numbering. It is display data: an unusable value is dropped, never a reason to lose a record (#15994). */
+export function outboxIssueNumber({ index, serverAssignedId }: { index?: unknown; serverAssignedId?: unknown }): OutboxIssueNumber {
+  return { ...(isBcfTopicIndex(index) ? { index } : {}), ...(isText(serverAssignedId, MAX_OUTBOX_ASSIGNED_ID) ? { serverAssignedId } : {}) };
 }
 
 const FAILURES: ReadonlyArray<OutboxFailure['code']> = ['auth', 'permission', 'vocabulary', 'rejected', 'no-response', 'server-error',
@@ -44,7 +51,7 @@ function receipt(value: unknown): OutboxReceipt | null {
     || value.topicActions !== undefined && !strings(value.topicActions)
     || value.fields !== undefined && !isRecord(value.fields)) return null;
   return { remoteGuid: value.remoteGuid, at: value.at, evidence: value.evidence as OutboxReceipt['evidence'],
-    ...(value.topicActions ? { topicActions: [...value.topicActions as string[]] } : {}),
+    ...(value.topicActions ? { topicActions: [...value.topicActions as string[]] } : {}), ...outboxIssueNumber(value),
     ...(value.fields !== undefined ? { fields: JSON.parse(JSON.stringify(value.fields)) as Record<string, unknown> } : {}) };
 }
 
@@ -66,7 +73,7 @@ function candidate(value: unknown): OutboxCandidate | null {
   const date = clippedOptional(value.date, MAX_OUTBOX_DATE);
   if (title === null || author === null || date === null) return null;
   return { guid: value.guid, ...(title !== undefined ? { title } : {}),
-    ...(author !== undefined ? { author } : {}), ...(date !== undefined ? { date } : {}),
+    ...(author !== undefined ? { author } : {}), ...(date !== undefined ? { date } : {}), ...outboxIssueNumber(value),
     ...(value.fields !== undefined ? { fields: JSON.parse(JSON.stringify(value.fields)) as Record<string, unknown> } : {}) };
 }
 
@@ -127,6 +134,7 @@ export function decodeEntry(value: unknown): OutboxEntry | null {
     ...(value.baseline !== undefined ? { baseline: JSON.parse(JSON.stringify(value.baseline)) as Record<string, unknown> } : {}),
     ...(value.withheld !== undefined ? { withheld: JSON.parse(JSON.stringify(value.withheld)) as Record<string, unknown> } : {}),
     ...(value.topicTypeFrom !== undefined ? { topicTypeFrom: value.topicTypeFrom as string } : {}),
+    ...outboxIssueNumber(value),
   };
 }
 

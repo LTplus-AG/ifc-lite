@@ -72,6 +72,7 @@ pub(super) fn halfspace_prism(host: &LogicalRetainedValue, source_id: u32, p_e: 
 
 /// CUT-0's deterministic plane basis, shared by plane and bounded cutters.
 pub(in crate::program) fn plane_axes(r: Vector3<f64>) -> (Vector3<f64>, Vector3<f64>) {
+    // `0..3` is never empty.
     let k = (0..3).min_by(|&a, &b| r[a].abs().total_cmp(&r[b].abs())).unwrap();
     let mut axis = Vector3::zeros(); axis[k] = 1.;
     let u = r.cross(&axis).normalize();

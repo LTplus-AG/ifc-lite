@@ -7,7 +7,7 @@
  * basemap style toggling, and footprint layer synchronization for `LocationMap`.
  */
 
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type MutableRefObject } from 'react';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { useChanged } from '@/hooks/useChanged';
@@ -141,13 +141,11 @@ export function useLocationMapInstance({
   // Building footprint state (bounding box polygon in WGS84)
   const [footprint, setFootprint] = useState<[number, number][] | null>(null);
   const [styleVersion, setStyleVersion] = useState(0);
-  // Tiles follow the app theme (#8802 R4); "Toggle style" flips them. The ref feeds the async map
-  // construction and is synced in an effect (not during render) that runs before the construction and style effects.
+  // Tiles follow the app theme (#8802 R4). Read the latest committed choice when the map chunk arrives.
   const theme = useViewerStore((s) => s.theme);
   const [styleFlipped, setStyleFlipped] = useState(false);
   const darkBasemap = (theme === 'dark') !== styleFlipped;
-  const darkBasemapRef = useRef(darkBasemap);
-  useEffect(() => { darkBasemapRef.current = darkBasemap; }, [darkBasemap]);
+  const initialBasemapIsDark = useEffectEvent(() => darkBasemap);
   /** The tile style the live map was last given; null before it exists. */
   const appliedDarkRef = useRef<boolean | null>(null);
   const footprintRef = useRef<[number, number][] | null>(null);
@@ -211,7 +209,7 @@ export function useLocationMapInstance({
       // *unhandled rejection* — which is exactly how this reached error
       // tracking as an uncaught error.
       const container = containerRef.current;
-      appliedDarkRef.current = darkBasemapRef.current;
+      appliedDarkRef.current = initialBasemapIsDark();
       const built = constructMap(maplibregl, {
         container,
         style: basemapStyleUrl(appliedDarkRef.current),

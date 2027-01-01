@@ -1,0 +1,10 @@
+diff --git a/apps/viewer/src/components/viewer/cesium/google-tiles-session.ts b/apps/viewer/src/components/viewer/cesium/google-tiles-session.ts
+--- a/apps/viewer/src/components/viewer/cesium/google-tiles-session.ts
++++ b/apps/viewer/src/components/viewer/cesium/google-tiles-session.ts
+@@ -43,5 +43,5 @@
+     over = true;
+     if (!showsGoogleMaps(useViewerStore.getState())) return;
+-    if (reason !== 'limit') useViewerStore.setState({ cesiumDataSource: 'osm-buildings' });
++    useViewerStore.setState({ cesiumDataSource: 'osm-buildings' });
+     toast.persistentInfo(resolve(`cesiumGeo.google.${reason}`));
+   };

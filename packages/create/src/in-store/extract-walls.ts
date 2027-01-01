@@ -36,6 +36,7 @@ import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import type { Segment } from './auto-space-detect.js';
+import { elementLengthUnitScale } from './element-length-unit.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 import {
   storeyPlacementChain,
@@ -153,14 +154,20 @@ export function extractWallSegmentsForStorey(
   // per model). Still NOT supported: telling "unknown" from "genuinely
   // metres" here — both arrive as 1.0, and a warning is not branchable.
   // That needs null from a function with 7+ callers; not done, anywhere.
-  const lengthUnitScale = store.source
+  const fileScale = store.source
     ? safeLengthUnitScale(store.source, store.entityIndex, 'extractWallSegmentsForStorey') ?? 1.0
     : 1.0;
+  // The storey's walls are in the unit of its own project (#14634).
+  const lengthUnitScale = elementLengthUnitScale(store, storeyExpressId, fileScale);
   log(`length unit scale = ${lengthUnitScale} (raw → metres)`);
 
   if (!store.source) {
     log('no source bytes on data store — extraction cannot run');
-    return { segments, contributingWallIds: contributing, wallThicknesses, skipped, considered: 0, lengthUnitScale };
+    return { segments, contributingWallIds: contributing, wallThicknesses, skipped, considered: 0, lengthUnitScale: fileScale };
+  }
+  if (lengthUnitScale === null) {
+    log('the length unit of the storey\'s project cannot be read');
+    return { segments, contributingWallIds: contributing, wallThicknesses, skipped, considered: 0, lengthUnitScale: fileScale };
   }
 
   const dividerTypes = new Set(DEFAULT_DIVIDER_TYPES);

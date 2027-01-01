@@ -6,6 +6,7 @@ import type { QuantitySet } from '@ifc-lite/data';
 import { readLeadingGuid } from './merged-guid.js';
 import { currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
 import { entityLineText, getElementQuantityName, getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
+import { copySetIdentity, setRecordId } from './step-overlay-property-base.js';
 
 /**
  * `sets` of an element under the names the session gives them (#14842).
@@ -42,7 +43,8 @@ export function withCurrentSetNames(
   });
   for (const { setId, before, name, stale } of renamed) {
     // Such a view gives the edits under the new name to a set that has it in the file.
-    const namesakes = setIds.map(id => entityLineText(ctx, id))
+    const namesakes = setIds.filter(id => !ctx.mutationView?.isQuantitySetDeleted?.(entityId, name, id))
+      .map(id => entityLineText(ctx, id))
       .filter(text => text !== null && setNameOfLine(text, 'IFCELEMENTQUANTITY') === name).map(text => memberNames(ctx, text!));
     if (!namesakes.length && ctx.mutationView?.isQuantitySetDeleted?.(entityId, name, setId)) {
       result = result.filter(set => set !== stale);
@@ -62,8 +64,10 @@ export function withCurrentSetNames(
     for (const quantity of edits?.quantities ?? []) if (isOwner(quantity.name)) quantities.set(quantity.name, quantity);
     // A whole-set deletion also touches the old name. Its surviving sibling stays in place (#15076).
     if (edited.has(before) && !ctx.mutationView?.isQuantitySetDeleted?.(entityId, before)) edited.add(name);
+    const renamedSet = copySetIdentity(stale, { ...stale, name, quantities: [...quantities.values()] });
+    if (setRecordId(renamedSet) === undefined) Object.defineProperty(renamedSet, 'expressId', { value: setId });
     result = result.filter(set => set !== edits || rivals.at(-1)?.setId !== setId)
-      .map(set => set === stale ? { ...stale, name, quantities: [...quantities.values()] } : set);
+      .map(set => set === stale ? renamedSet : set);
   }
   return result;
 }

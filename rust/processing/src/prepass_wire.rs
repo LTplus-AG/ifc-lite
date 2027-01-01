@@ -19,6 +19,20 @@
 
 use rustc_hash::FxHashMap;
 
+/// Sort `(id, rgba)` style entries in place by ascending id.
+///
+/// Shared by the serial (`flat_styles_rgba8`) and sharded
+/// (`flat_styles_rgba8_from_geometry_columns`) style finalizers so both keep
+/// zero-allocation in-place sorting while compiling one sort monomorphization.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn sort_style_entries_by_id(entries: &mut [(u32, [f32; 4])]) {
+    entries.sort_unstable_by(cmp_style_entry_id);
+}
+
+fn cmp_style_entry_id(a: &(u32, [f32; 4]), b: &(u32, [f32; 4])) -> std::cmp::Ordering {
+    a.0.cmp(&b.0)
+}
+
 /// Flat wire encoding of the void index: `(keys, counts, values)` in the
 /// shape `processGeometryBatch` accepts.
 ///
@@ -29,12 +43,13 @@ use rustc_hash::FxHashMap;
 /// `docs/architecture/mesh-determinism.md`). Consumers rebuild a map from the
 /// flat arrays ([`voids_from_flat`]), so they are order-insensitive.
 pub fn flat_voids(void_index: &FxHashMap<u32, Vec<u32>>) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
-    let mut hosts: Vec<(&u32, &Vec<u32>)> = void_index.iter().collect();
-    hosts.sort_unstable_by_key(|&(&host_id, _)| host_id);
+    let mut hosts: Vec<u32> = void_index.keys().copied().collect();
+    hosts.sort_unstable();
     let mut keys: Vec<u32> = Vec::with_capacity(hosts.len());
     let mut counts: Vec<u32> = Vec::with_capacity(hosts.len());
     let mut values: Vec<u32> = Vec::new();
-    for (&host_id, openings) in hosts {
+    for host_id in hosts {
+        let openings = &void_index[&host_id];
         keys.push(host_id);
         counts.push(openings.len() as u32);
         values.extend(openings.iter().copied());
@@ -82,12 +97,13 @@ pub fn voids_from_flat(
 pub fn flat_material_colors(
     element_material_colors: &FxHashMap<u32, Vec<[f32; 4]>>,
 ) -> (Vec<u32>, Vec<u32>, Vec<u8>) {
-    let mut elements: Vec<(&u32, &Vec<[f32; 4]>)> = element_material_colors.iter().collect();
-    elements.sort_unstable_by_key(|&(&element_id, _)| element_id);
+    let mut elements: Vec<u32> = element_material_colors.keys().copied().collect();
+    elements.sort_unstable();
     let mut ids: Vec<u32> = Vec::with_capacity(elements.len());
     let mut counts: Vec<u32> = Vec::with_capacity(elements.len());
     let mut rgba: Vec<u8> = Vec::new();
-    for (&element_id, colors) in elements {
+    for element_id in elements {
+        let colors = &element_material_colors[&element_id];
         if colors.is_empty() {
             continue;
         }
@@ -159,3 +175,24 @@ pub fn style_colors_from_flat(
 #[cfg(test)]
 #[path = "prepass_wire_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod sort_style_entries_tests {
+    use super::sort_style_entries_by_id;
+
+    #[test]
+    fn sort_style_entries_by_id_orders_in_place_across_u32_boundaries() {
+        let mut entries = [
+            (7, [0.7, 0.0, 0.0, 1.0]),
+            (u32::MAX, [1.0, 1.0, 1.0, 1.0]),
+            (0, [0.0, 0.0, 0.0, 1.0]),
+            (3, [0.3, 0.0, 0.0, 1.0]),
+            (1, [0.1, 0.0, 0.0, 1.0]),
+        ];
+        sort_style_entries_by_id(&mut entries);
+        let ids: Vec<u32> = entries.iter().map(|&(id, _)| id).collect();
+        assert_eq!(ids, [0, 1, 3, 7, u32::MAX]);
+        assert_eq!(entries[0].1, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(entries[4].1, [1.0, 1.0, 1.0, 1.0]);
+    }
+}

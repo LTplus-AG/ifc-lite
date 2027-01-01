@@ -55,4 +55,9 @@ describe('local -> BCF API write mapping (#6896)', () => {
     const read = topicFromApi({ ...write, guid: 'server-guid' });
     expect({ ...read, guid: topic.guid, creationDate: topic.creationDate, creationAuthor: topic.creationAuthor }).toEqual(topic);
   });
+
+  it.each([0, 42])('never writes the server issue number %i (#15994)', (index) => {
+    const write = topicToApiWrite({ guid: 'g', title: 'Duct', index, serverAssignedId: 'ISSUE-00042', comments: [], viewpoints: [] });
+    expect(write).toEqual({ title: 'Duct' });
+  });
 });

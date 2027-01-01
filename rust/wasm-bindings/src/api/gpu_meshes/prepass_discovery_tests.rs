@@ -470,7 +470,7 @@ fn c4_6b_shared_discovery_preserves_browser_order() {
     );
     let mut decoder = EntityDecoder::with_index(bytes, build_entity_index(bytes));
     let once = crate::api::styling::combined_pre_pass(bytes, &mut decoder);
-    assert_eq!(once.project_id, serial.project_id);
+    assert_eq!(once.project_ids.first().copied(), serial.project_id);
     assert_eq!(once.site_position, serial.site_position);
     // The one-shot wire is historically partitioned. Removing the distinction
     // without retaining this order changes scheduling even if meshes agree.
@@ -628,4 +628,126 @@ fn sharded_sparse_facts_match_the_serial_scan_on_the_committed_fixtures() {
         }
     }
     assert!(seen >= 10, "the fixture corpus is the evidence: {seen} files");
+}
+
+#[path = "../../../../processing/tests/support/mixed_unit_projects.rs"]
+mod mixed;
+
+use ifc_lite_processing::stream_meta::{resolve_stream_meta, MetaMode};
+use ifc_lite_processing::MeshFrame;
+
+/// Every `meta` the serial scan emits: whether it came mid-scan, how many jobs
+/// were buffered, and its frame.
+fn streamed_metas(content: &[u8]) -> Vec<(bool, usize, MeshFrame)> {
+    let mut metas = Vec::new();
+    super::super::prepass_scan::scan_serial(content, &Default::default(), false, |discovery, decoder, mode| {
+        let meta = resolve_stream_meta(mode, content, discovery.project_id, discovery.site_position, decoder);
+        let early = matches!(mode, MetaMode::StreamingPartial { .. });
+        metas.push((early, discovery.buffered_jobs.len(), meta.frame));
+        Ok(ifc_lite_core::UnitScales::resolve(content, discovery.project_id, decoder))
+    })
+    .unwrap();
+    metas
+}
+
+fn native_frame(content: &[u8]) -> MeshFrame {
+    let request = ifc_lite_processing::ProcessingRequest::full_pass();
+    ifc_lite_processing::process(content, &request, &mut ()).frame
+}
+
+/// #14634: with projects in different units, both pre-passes and the grid use
+/// the native offset. The 20 + 60 file has its second project before the 50th
+/// job, so its one `meta` waits for the end of the scan.
+#[test]
+fn mixed_unit_projects_stream_once_in_the_native_frame_14634() {
+    use mixed::{model, wall_place, Shape, FAR, ORDERS};
+    for far in FAR {
+        for units in ORDERS {
+            for counts in [[1, 2], [20, 60]] {
+                let name = format!("{far:?} {}-first {counts:?}", units[0].name);
+                let source = model(&units, &counts, far, Shape::default());
+                let content = source.as_bytes();
+                let native = native_frame(content);
+                assert!(native.needs_shift(), "{name}: premise");
+
+                // Two grids are geometry jobs as well as the walls.
+                let jobs = counts.iter().sum::<usize>() + 2;
+                assert_eq!(streamed_metas(content), [(false, jobs, native)], "{name}: streaming");
+                let once = crate::api::IfcAPI::new().build_prepass_once_data(content);
+                assert_eq!(once.meta.frame, native, "{name}: one-shot");
+                let wire = once.project_units.expect("two unit classes");
+                assert_eq!(wire.job_ids.len(), counts[1] + 1, "{name}: the second project's walls and grid");
+
+                let axes = crate::api::grid_lines::extract_grid_axes(&source, None);
+                assert_eq!(axes.len(), 2, "{name}: one axis per project");
+                let (x, y, z) = native.rtc_offset();
+                for (project, axis) in axes.iter().enumerate() {
+                    let (east, north) = wall_place(far, project, 0);
+                    let want = [east - x, 0.0 - z, -(north - y)];
+                    for (got, want) in axis.points[0].into_iter().zip(want) {
+                        assert!((f64::from(got) - want).abs() < 1e-3, "{name}: axis {:?}, wall {want}", axis.points);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// #14634: a second project that the early `meta` could not know about gets a
+/// second `meta` from the complete index. No job precedes it.
+#[test]
+fn a_later_project_corrects_the_early_meta_14634() {
+    use mixed::{model, Shape, FAR, ORDERS};
+    for far in FAR {
+        for units in ORDERS {
+            // Its elements before the 50th job but its IFCPROJECT record last,
+            // then all of it after that job.
+            for (counts, late_project) in [([20, 60], true), ([60, 60], false)] {
+                let name = format!("{far:?} {}-first {counts:?} late={late_project}", units[0].name);
+                let source = model(&units, &counts, far, Shape { late_project, ..Shape::default() });
+                let content = source.as_bytes();
+                let native = native_frame(content);
+                let metas = streamed_metas(content);
+                assert_eq!(metas.len(), 2, "{name}: {metas:?}");
+                assert_eq!((metas[0].0, metas[0].1), (true, 50), "{name}: the first is still early");
+                assert_eq!((metas[1].0, metas[1].2), (false, native), "{name}: the second is right");
+                assert_eq!(metas[0].2 == native, !late_project, "{name}: only the first project was judged");
+            }
+        }
+    }
+}
+
+/// #14634: one project, in either unit, keeps its early `meta` at the 50th job.
+#[test]
+fn one_project_emits_its_only_meta_at_the_fiftieth_job_14634() {
+    use mixed::{model, Shape, FAR, METRE, MILLI};
+    for far in FAR {
+        for unit in [METRE, MILLI] {
+            let source = model(&[unit], &[60], far, Shape::default());
+            let content = source.as_bytes();
+            assert_eq!(streamed_metas(content), [(true, 50, native_frame(content))], "{} {far:?}", unit.name);
+            assert!(crate::api::IfcAPI::new().build_prepass_once_data(content).project_units.is_none());
+        }
+    }
+}
+
+/// #14634: the site origin and rotation georeferencing reads come from the units
+/// of the site's own project.
+#[test]
+fn a_later_projects_site_is_read_in_its_own_units_14634() {
+    use mixed::{model, Shape, FAR, ORDERS};
+    for far in FAR {
+        for units in ORDERS {
+            let name = format!("{far:?} {}-first", units[0].name);
+            let source = model(&units, &[1, 2], far, Shape { site: true, ..Shape::default() });
+            let once = crate::api::IfcAPI::new().build_prepass_once_data(source.as_bytes());
+            let origin = once.site_origin.unwrap_or_else(|| panic!("{name}: no site origin"));
+            assert!(
+                (origin[0] - far.0).abs().max((origin[1] - far.1).abs()).max(origin[2].abs()) < 1e-3,
+                "{name}: {origin:?}"
+            );
+            let turn = once.meta.building_rotation.unwrap_or_else(|| panic!("{name}: no rotation"));
+            assert!((turn - std::f64::consts::FRAC_PI_2).abs() < 1e-9, "{name}: {turn}");
+        }
+    }
 }

@@ -185,7 +185,7 @@ fn uncovered_fraction(
     if intervals.is_empty() {
         return 1.0;
     }
-    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+    crate::math::sort_spans_by_start(intervals);
     let mut covered = 0.0;
     let (mut cur_lo, mut cur_hi) = intervals[0];
     for &(lo, hi) in &intervals[1..] {

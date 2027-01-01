@@ -272,6 +272,9 @@ export function toStepLineWithRegistry(registry: StepSchemaRegistry, entity: Ste
  * `FILE_DESCRIPTION` / multiple authors verbatim. `schema` is a free string so
  * exact tokens like `IFC4X3_ADD2` survive (the coarse enum would flatten them).
  * All string fields are STEP-escaped.
+ *
+ * An empty list is written as `('')`: ISO 10303-21 declares all three as
+ * `LIST [1:?] OF STRING (256)`, so `()` is not a valid value for them.
  */
 export function generateHeader(options: {
   description?: string | string[];
@@ -289,7 +292,7 @@ export function generateHeader(options: {
   const toList = (v: string | string[] | undefined, fallback: string[]): string[] =>
     v === undefined ? fallback : Array.isArray(v) ? v : [v];
   const quoteList = (items: string[]): string =>
-    '(' + items.map(s => "'" + escapeStepString(s) + "'").join(',') + ')';
+    '(' + (items.length > 0 ? items : ['']).map(s => "'" + escapeStepString(s) + "'").join(',') + ')';
 
   const now = options.timeStamp ?? new Date().toISOString().replace(/\.\d{3}Z$/, ''); // ISO 8601 time_stamp: keep '-'/':', drop only ms+'Z'
   const description = toList(options.description, ['ViewDefinition [CoordinationView]']);

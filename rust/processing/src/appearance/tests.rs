@@ -225,6 +225,41 @@ fn issue_4243_planar_world_mapping_uses_canonical_metre_conversion_and_placement
     assert_eq!(m.items[0].tex_coords[0], [5., 10.]);
     assert_eq!(m.items[0].tex_coords[1], [5.5, 10.]);
 }
+/// #14634: the plan works in the first project's units, so a product of a later project with others is excluded by name.
+#[test]
+fn issue_14634_product_of_a_project_with_other_units_is_excluded() {
+    let merged = |prefix: &str| {
+        CONTROLLED_IFC.replace(
+            "#10=IFCBUILDINGELEMENTPROXY",
+            &format!(
+                "#40=IFCPROJECT('2ProjectMerged0000001',$,'Q',$,$,$,$,(#2),#41);
+#41=IFCUNITASSIGNMENT((#42));
+#42=IFCSIUNIT(*,.LENGTHUNIT.,{prefix},.METRE.);
+#43=IFCSITE('2SiteMerged0000000001',$,'S',$,$,$,$,$,$,$,$,$,$,$);
+#44=IFCRELAGGREGATES('2AggMerged00000000001',$,$,$,#40,(#43));
+#45=IFCRELCONTAINEDINSPATIALSTRUCTURE('2ContMerged0000000001',$,$,$,(#30),#43);
+#10=IFCBUILDINGELEMENTPROXY"
+            ),
+        )
+    };
+    for frame in [MappingFrame::Item, MappingFrame::World] {
+        let mut req = request(vec![10, 30]);
+        req.mapping = Mapping::Planar {
+            frame,
+            origin: [0., 0., 0.],
+            axis_u: [1., 0., 0.],
+            axis_v: [0., 1., 0.],
+            metres_per_tile: [2., 2.],
+        };
+        let same = plan_appearance(merged("$").as_bytes(), &req).unwrap();
+        assert_eq!((same.items.len(), same.exclusions.len()), (2, 0));
+        let mixed = plan_appearance(merged(".MILLI.").as_bytes(), &req).unwrap();
+        assert_eq!(mixed.items.iter().map(|item| item.product_id).collect::<Vec<_>>(), [10]);
+        assert_eq!(mixed.exclusions.len(), 1);
+        assert_eq!(mixed.exclusions[0].product_id, 30);
+        assert!(mixed.exclusions[0].reason.contains("other units"), "{}", mixed.exclusions[0].reason);
+    }
+}
 #[test]
 fn issue_4243_untextured_planar_and_box_maps_have_valid_corner_correspondence() {
     let source = CONTROLLED_IFC.replace(

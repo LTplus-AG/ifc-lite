@@ -175,6 +175,10 @@ export const pack31It = {
   'loadReportPanel.mixedUnitsFirstUnreadable':
     '«{name}» contiene progetti con unità diverse ({units}) e l’unità del primo progetto non è leggibile. La vista 3D usa una sola unità per tutto il file, quindi gli oggetti possono avere dimensioni, posizione o forma errate.',
   'loadReportPanel.unreadableUnit': 'unità illeggibile',
+  'loadReportPanel.unreadableOwnLength':
+    '«{name}» contiene progetti con unità diverse e l’unità di lunghezza di almeno un progetto non è leggibile. La vista 3D disegna quel progetto in {drawn}, quindi i suoi oggetti possono avere dimensioni e posizione errate. Tutti gli altri progetti sono disegnati nella propria unità.',
+  'loadReportPanel.unreadableOwnAngle':
+    '«{name}» contiene progetti con unità diverse e l’unità angolare di almeno un progetto non è leggibile. La vista 3D disegna quel progetto in {drawn}, quindi i suoi archi e le sue pendenze possono essere errati. Tutti gli altri progetti sono disegnati nella propria unità.',
   'geometryModeBanner.detailPinRemoved': 'Blocco del dettaglio rimosso',
   'geometryModeBanner.fastEnabled': 'Geometria rapida attivata',
   'geometryModeBanner.exactEnabled': 'Geometria esatta attivata',

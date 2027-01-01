@@ -1,5 +1,53 @@
 # @ifc-lite/viewer
 
+## 7.14.0
+
+### Minor Changes
+
+- [#15953](https://github.com/LTplus-AG/ifc-lite/pull/15953) [`1cc973e`](https://github.com/LTplus-AG/ifc-lite/commit/1cc973edee06ffb8c86aadc0dcdbe3c1bb208186) Thanks [@louistrue](https://github.com/louistrue)! - Choose Try parametric objects on the welcome screen to edit the lever length of a sample handle. Open the IFCX definition editor directly from Author or by searching for Parametric.
+
+### Patch Changes
+
+- [#15983](https://github.com/LTplus-AG/ifc-lite/pull/15983) [`f4a5451`](https://github.com/LTplus-AG/ifc-lite/commit/f4a545161cc3f9bdd5727a2f1b08485265a13b18) Thanks [@louistrue](https://github.com/louistrue)! - Translate remaining aerial imagery, tile-source validation, server-answer, and Swiss map-layer draping refusal messages across all shipped viewer locales.
+
+- [#15984](https://github.com/LTplus-AG/ifc-lite/pull/15984) [`429da88`](https://github.com/LTplus-AG/ifc-lite/commit/429da880a516033c2316f7277fc769a09aadd37a) Thanks [@louistrue](https://github.com/louistrue)! - Fix BIMcollab relay 502 failures when downloading cloud models through the connected space: follow credential-free download redirects to allowlisted Azure Blob and BIMcollab hosts, paginate DataTables index responses by `recordsFiltered` when present, map HTML index responses to 401 and empty 204 responses cleanly, and explain over-limit index errors without exposing upstream response bodies.
+
+- [#15977](https://github.com/LTplus-AG/ifc-lite/pull/15977) [`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f) Thanks [@louistrue](https://github.com/louistrue)! - Use ifcx-param 0.6.0 in the CLI, viewer, MCP and geometry runtime. Batch output and evaluated drafts record the effective bake profile. Readers check stored geometry against the project profile and report missing material nodes. Regenerate older language-1.0 bakes from their original inputs before using the product exporter.
+
+- [#15953](https://github.com/LTplus-AG/ifc-lite/pull/15953) [`1cc973e`](https://github.com/LTplus-AG/ifc-lite/commit/1cc973edee06ffb8c86aadc0dcdbe3c1bb208186) Thanks [@louistrue](https://github.com/louistrue)! - Someone who joined a shared room as an editor can now copy what was drawn in it, also after the room refreshes: with Duplicate, Paste, Array, Copy to storeys and Offset. A copy has its own shape, its doors, windows and openings, and its properties and quantities, and is in the owner's IFC export. Until now every copy was refused once the room refreshed, about a second after the last edit, and a wall with a door could not be copied at all. An element of the shared file, or one that was moved or turned in the room, is not copied, and a notice says why.
+  
+  A grid drawn in a shared room stays visible in 3D after the room refreshes, and drawing snaps to its axes at the right place in files that are not in metres.
+  
+  `@ifc-lite/create`: the copy functions read the elements that a model rebuilt from a shared room has records of, `extractGridAxesForStorey` uses the length unit of the shared file for such a model, and `addStoreyInStore` writes `Elevation` in the shared file's native length unit.
+  
+  Earlier versions could not copy records rebuilt from a shared room. For these newly supported sources, `copyProductInStore`, `copyBatchInStore` and `copyToStoreysInStore` count each non-predefined property set, quantity set and their members once per copy before deduplication. If the total exceeds 50,000, the call throws and rolls back all its copies. Split large batches into smaller calls when individual copies fit. Each call starts with a fresh limit. Ordinary file records and elements still in the editor’s local overlay do not count toward it.
+  
+  `@ifc-lite/mutations`: `StoreEditor.getSharedEntityRecord(id)` exposes one rebuilt room record for read-only relationship integrity checks.
+- Updated dependencies [[`429da88`](https://github.com/LTplus-AG/ifc-lite/commit/429da880a516033c2316f7277fc769a09aadd37a), [`bc0a223`](https://github.com/LTplus-AG/ifc-lite/commit/bc0a223f43c2de974a0263c077138306d0c47d16), [`bc0a223`](https://github.com/LTplus-AG/ifc-lite/commit/bc0a223f43c2de974a0263c077138306d0c47d16), [`bc0a223`](https://github.com/LTplus-AG/ifc-lite/commit/bc0a223f43c2de974a0263c077138306d0c47d16), [`681c1d9`](https://github.com/LTplus-AG/ifc-lite/commit/681c1d9dfee260ef6ee95ba1d4fc217bac484ded), [`bbc961c`](https://github.com/LTplus-AG/ifc-lite/commit/bbc961c9b2ae11c5c3bd26504625816a4f5dd482), [`ae521cc`](https://github.com/LTplus-AG/ifc-lite/commit/ae521cc3e6d3dccc21f8e86355d08e8a04bed4e3), [`4465a78`](https://github.com/LTplus-AG/ifc-lite/commit/4465a782a990900207e846e85e3e6fc0537034b4), [`5f329ff`](https://github.com/LTplus-AG/ifc-lite/commit/5f329ff03501563633cae95ba2b8d174260fa4aa), [`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f), [`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f), [`8ca0070`](https://github.com/LTplus-AG/ifc-lite/commit/8ca007069c8b9976ce1b06e27bb0009d3995409f), [`1d40742`](https://github.com/LTplus-AG/ifc-lite/commit/1d40742efc4a271bc77aeb7607b497ca86694b3a), [`afe1804`](https://github.com/LTplus-AG/ifc-lite/commit/afe180406a2ec804b0e760c721e2f2840253dc5a), [`1cc973e`](https://github.com/LTplus-AG/ifc-lite/commit/1cc973edee06ffb8c86aadc0dcdbe3c1bb208186), [`bbfeebe`](https://github.com/LTplus-AG/ifc-lite/commit/bbfeebe3c95715bc3974c17202410f7203d9a83f), [`7a1ab56`](https://github.com/LTplus-AG/ifc-lite/commit/7a1ab56699792dcc05fe06dcd0df5368c0a46abd), [`8248ba5`](https://github.com/LTplus-AG/ifc-lite/commit/8248ba51964bafb89c345433abae16a9fd343988)]:
+  - @ifc-lite/source-bimcollab@0.4.1
+  - @ifc-lite/wasm@20.0.0
+  - @ifc-lite/ifcx@8.0.0
+  - @ifc-lite/mcp@0.46.0
+  - @ifc-lite/param-runtime@0.6.0
+  - @ifc-lite/create@11.1.0
+  - @ifc-lite/mutations@8.0.0
+  - @ifc-lite/sdk@15.0.0
+  - @ifc-lite/export@12.0.1
+  - @ifc-lite/parser@11.9.1
+  - @ifc-lite/clash@4.0.5
+  - @ifc-lite/diff@0.13.21
+  - @ifc-lite/geometry@12.1.3
+  - @ifc-lite/semantic@0.3.4
+  - @ifc-lite/collab@0.14.1
+  - @ifc-lite/merge@0.5.7
+  - @ifc-lite/flow-nodes@0.17.3
+  - @ifc-lite/rules@0.10.2
+  - @ifc-lite/sandbox@4.5.1
+  - @ifc-lite/ids@5.1.3
+  - @ifc-lite/ids-authoring@0.4.9
+  - @ifc-lite/lists@3.6.3
+  - @ifc-lite/ids-agent@0.3.23
+
 ## 7.13.0
 
 ### Minor Changes

@@ -4,7 +4,6 @@
 
 import {
   EntityExtractor,
-  extractLengthUnitScale,
   getAttributeNamesAcrossSchemas,
   scanIfcEntities,
   getSchemaRegistryForVersion,
@@ -13,6 +12,7 @@ import { isProperSubtypeOfAny, type HierarchyRegistry } from '@ifc-lite/codegen/
 
 import type { EntityRef } from '@ifc-lite/parser';
 import { firstProjAxis, walkPlacementChain } from '@ifc-lite/data';
+import { elementLengthScales } from './element-length-scales.js';
 import type { Lod0Json, Lod0Element, LodInput, Vec3 } from './lod-geometry-types.js';
 import {
   aabbFromPoints,
@@ -124,13 +124,21 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
   const source = new Uint8Array(buffer);
   const { entityRefs } = await scanIfcEntities(buffer);
   const entityIndex = buildEntityIndex(entityRefs);
-  const unitScale = extractLengthUnitScale(source, entityIndex);
+  const lengthScaleOf = await elementLengthScales(source, entityIndex);
   const extractor = new EntityExtractor(source);
 
   const entityCache = new Map<number, ReturnType<EntityExtractor['extractEntity']>>();
-  const placementCache = new Map<number, Float64Array>();
-  const axisCache = new Map<number, Float64Array>();
-  const pointCache = new Map<number, Vec3 | null>();
+  // Points and placements are kept in metres, so projects with different length units each keep their own.
+  const cachesByScale = new Map<number, [Map<number, Float64Array>, Map<number, Float64Array>, Map<number, Vec3 | null>]>();
+  let unitScale = NaN;
+  let [placementCache, axisCache, pointCache] = [new Map<number, Float64Array>(), new Map<number, Float64Array>(), new Map<number, Vec3 | null>()];
+  const enterScale = (scale: number): void => {
+    if (scale === unitScale) return;
+    unitScale = scale;
+    const caches = cachesByScale.get(scale) ?? [new Map(), new Map(), new Map()];
+    cachesByScale.set(scale, caches);
+    [placementCache, axisCache, pointCache] = caches;
+  };
   const dirCache = new Map<number, Vec3 | null>();
 
   const getEntity = (id: number): ReturnType<EntityExtractor['extractEntity']> => {
@@ -322,6 +330,8 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
 
     const ent = getEntity(id);
     if (!ent) continue;
+
+    enterScale(lengthScaleOf(id));
 
     const attrs = ent.attributes || [];
 

@@ -15,6 +15,16 @@ export function onScreenCredit(C: CesiumModule, html: string): import('cesium').
   return new C.Credit(html, true);
 }
 
+export const creditLink = (href: string, text: string) => `<a href="${href}" target="_blank" rel="noopener">${text}</a>`;
+
+let ionLogo: import('cesium').Credit | undefined;
+
+/** The mark CesiumJS shows is Cesium ion's, which is wrong on a globe that uses nothing of ion. */
+export function setCesiumMark(C: CesiumModule, usesIon: boolean): void {
+  ionLogo ??= C.CreditDisplay.cesiumCredit;
+  C.CreditDisplay.cesiumCredit = usesIon ? ionLogo : onScreenCredit(C, creditLink('https://cesium.com/platform/cesiumjs/', 'CesiumJS'));
+}
+
 /**
  * The plain OpenStreetMap base map. `maximumLevel` 19 is OSM's deepest tile
  * zoom, so nothing 404s past it. The credit is explicit because Cesium's
@@ -25,7 +35,7 @@ export function createOsmBaseMap(C: CesiumModule): import('cesium').OpenStreetMa
     maximumLevel: 19,
     credit: onScreenCredit(
       C,
-      '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+      `© ${creditLink('https://www.openstreetmap.org/copyright', 'OpenStreetMap')} contributors`,
     ),
   });
 }

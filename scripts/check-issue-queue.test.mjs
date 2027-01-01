@@ -23,7 +23,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,15 +32,13 @@ import { normaliseLogin } from './lib/issue-queue-inputs.mjs';
 import { evaluate, normalisePullRequest } from './lib/issue-queue-verdict.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = join(HERE, '..');
 const GATE = join(HERE, 'check-issue-queue.mjs');
 const CONFIG = join(HERE, 'issue-queue.config.json');
-const WORKFLOW = join(REPO_ROOT, '.github/workflows/issue-queue.yml');
 
 const TMP = mkdtempSync(join(tmpdir(), 'issue-queue-'));
 let seq = 0;
 
-const SHIPPED = JSON.parse(readFileSync(CONFIG, 'utf8'));
+const SHIPPED = createRequire(import.meta.url)(CONFIG);
 /** The shipped config as `evaluate` wants it: Sets, and the rollout pinned. */
 const ENFORCING_CFG = {
   ...SHIPPED,
@@ -866,35 +865,5 @@ test('the SHIPPED config is the one the gate validates', () => {
   );
 });
 
-test('the workflow has NO `paths:` filter, and that is asserted rather than intended', () => {
-  // The same claim pr-review-signal.yml makes and the same reason: #3305's gate
-  // could not fire on the file it guarded, because that file was in no path
-  // filter. A steering gate is worse — the config naming who may steer lives
-  // under scripts/, so a path filter would let the PR that edits it dodge the
-  // job that runs it.
-  const text = readFileSync(WORKFLOW, 'utf8');
-  assert.doesNotMatch(text, /^\s*paths(-ignore)?:/m, 'issue-queue.yml must have no paths filter');
-  assert.doesNotMatch(text, /^\s*branches(-ignore)?:/m, 'and no branches filter, for the same reason');
-});
-
-test('the workflow re-evaluates on edit and on (un)labelling', () => {
-  // `edited` fires on a retarget AND on a body edit that adds `Closes #N`;
-  // `labeled`/`unlabeled` are the events that change this gate's answer without
-  // changing a single line of code. GitHub's DEFAULT type list is
-  // opened/synchronize/reopened and carries none of the three.
-  const text = readFileSync(WORKFLOW, 'utf8');
-  // Anchored on the `pull_request:` key: the first `types:` in the file is not
-  // necessarily the pull_request one (a `merge_group:` block once sat above it).
-  const types = /pull_request:\s*\n\s*types:\s*\[([^\]]*)\]/.exec(text);
-  assert.ok(types, 'issue-queue.yml must name its pull_request types explicitly');
-  const named = types[1].split(',').map((s) => s.trim());
-  for (const t of ['opened', 'synchronize', 'reopened', 'edited', 'labeled', 'unlabeled']) {
-    assert.ok(named.includes(t), `missing pull_request type \`${t}\` (found: ${named.join(', ')})`);
-  }
-});
-
-test('the workflow runs THIS harness, so the gate is not the only thing checked', () => {
-  const text = readFileSync(WORKFLOW, 'utf8');
-  assert.match(text, /node --test (?:--test-reporter[\w-]*=\S+ )*scripts\/check-issue-queue\.test\.mjs/);
-  assert.match(text, /node scripts\/check-issue-queue\.mjs/);
-});
+// issue-queue.yml itself is tested in scripts/issue-queue-workflow.test.mjs: that
+// needs a YAML parser, and the job running THIS file installs no packages.

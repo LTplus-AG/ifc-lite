@@ -19,6 +19,10 @@ import { parseStepNumber } from './step-slot-grammar.js';
 /** `IfcFacility` and its subtypes. Only an `IfcBuilding` is unified by name; the others only place their storeys. */
 const FACILITY_TYPES = ['IFCBUILDING', 'IFCFACILITY', 'IFCBRIDGE', 'IFCMARINEFACILITY', 'IFCRAILWAY', 'IFCROAD'];
 
+/** Whether a container of the first model takes in no later model, as {@link inOtherUnits} says. */
+type IsForeign = (id: number) => boolean;
+const NONE_FOREIGN: IsForeign = () => false;
+
 type SpatialStoreAccess = Pick<MergeStoreAccess, 'findEntitiesByType' | 'extractStepAttribute'>;
 
 /** Extract raw STEP attribute token at a 0-based index from a decoded STEP entity record. */
@@ -88,10 +92,10 @@ function extractStoreyMetres(
   return Number.isFinite(metres) ? metres : null;
 }
 
-/** Read a model's storeys as {@link matchStoreys} compares them. */
-function readStoreys(dataStore: IfcDataStore, access: SpatialStoreAccess, metresPerUnit: number): ModelStoreys {
-  const storeys = access.findEntitiesByType(dataStore, 'IFCBUILDINGSTOREY');
-  const buildings = FACILITY_TYPES.flatMap(type => access.findEntitiesByType(dataStore, type));
+/** Read a model's storeys as {@link matchStoreys} compares them, without the `foreign` ones. */
+function readStoreys(dataStore: IfcDataStore, access: SpatialStoreAccess, metresPerUnit: number, foreign: IsForeign = NONE_FOREIGN): ModelStoreys {
+  const storeys = access.findEntitiesByType(dataStore, 'IFCBUILDINGSTOREY').filter(id => !foreign(id));
+  const buildings = FACILITY_TYPES.flatMap(type => access.findEntitiesByType(dataStore, type)).filter(id => !foreign(id));
   if (storeys.length === 0) return { rows: [], buildings: buildings.length };
 
   const parentOf = new Map<number, number>();
@@ -128,8 +132,9 @@ function readStoreys(dataStore: IfcDataStore, access: SpatialStoreAccess, metres
   };
 }
 
-function readRootContainers(dataStore: IfcDataStore, access: SpatialStoreAccess, typeUpper: string): RootContainerLookup {
-  const ids = access.findEntitiesByType(dataStore, typeUpper);
+function readRootContainers(dataStore: IfcDataStore, access: SpatialStoreAccess, typeUpper: string, foreign: IsForeign): RootContainerLookup {
+  const all = access.findEntitiesByType(dataStore, typeUpper);
+  const ids = all.filter(id => !foreign(id));
   const byName = new Map<string, number[]>();
   for (const id of ids) {
     const name = extractEntityName(id, dataStore, access.extractStepAttribute)?.toLowerCase();
@@ -139,22 +144,27 @@ function readRootContainers(dataStore: IfcDataStore, access: SpatialStoreAccess,
     else byName.set(name, [id]);
   }
   const guidOf = (id: number) => globalIdOfToken(access.extractStepAttribute(id, dataStore, 0));
-  return { ids, byName, byGuid: byUniqueGuid(ids, guidOf), guids: new Set(ids.map(guidOf)) };
+  const byGuid = new Map([...byUniqueGuid(all, guidOf)].filter(([, id]) => !foreign(id)));
+  return { ids, byName, byGuid, guids: new Set(all.map(guidOf)) };
 }
 
 /**
  * Build lookup tables from the first model's spatial entities for matching
  * subsequent models. `metresPerUnit` is the length unit its elevations are in.
+ * A container that is `foreign` is in other units and matches nothing (#14634).
  */
 export function buildSpatialLookup(
   dataStore: IfcDataStore,
   access: SpatialStoreAccess,
   metresPerUnit: number,
+  foreign: IsForeign = NONE_FOREIGN,
 ): SpatialLookup {
+  const guidOf = (id: number) => globalIdOfToken(access.extractStepAttribute(id, dataStore, 0));
   return {
-    sites: readRootContainers(dataStore, access, 'IFCSITE'),
-    facilities: new Map(FACILITY_TYPES.map(type => [type, readRootContainers(dataStore, access, type)])),
-    storeys: readStoreys(dataStore, access, metresPerUnit),
+    sites: readRootContainers(dataStore, access, 'IFCSITE', foreign),
+    facilities: new Map(FACILITY_TYPES.map(type => [type, readRootContainers(dataStore, access, type, foreign)])),
+    storeys: readStoreys(dataStore, access, metresPerUnit, foreign),
+    storeyGuids: new Set(access.findEntitiesByType(dataStore, 'IFCBUILDINGSTOREY').map(guidOf)),
   };
 }
 
@@ -241,7 +251,7 @@ export function unifySpatialEntities(
     }
   };
   keepApart(access.findEntitiesByType(dataStore, 'IFCSITE'), lookup.sites.guids, id => sites.has(id));
-  keepApart(laterStoreys.rows.map(row => row.id), new Set(lookup.storeys.rows.map(row => row.guid)), id => storeys.has(id));
+  keepApart(laterStoreys.rows.map(row => row.id), lookup.storeyGuids, id => storeys.has(id));
   for (const [type, first] of lookup.facilities) {
     const matches = facilities.get(type)!;
     // A facility other than a building is left to the GlobalId pass, so only a match by GlobalId counts.

@@ -276,7 +276,7 @@ describe('whole-source STEP saves', () => {
   function source(owners: string): string {
     return [
       '\uFEFFISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('Original'),'2;1');",
-      "FILE_NAME('source.ifc','2026-12-01T00:00:00',(),(),'Authoring tool','','');",
+      "FILE_NAME('source.ifc','2026-12-01T00:00:00',(''),(''),'Authoring tool','','');",
       "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
       "#20=IFCWALL('0AAAAAAAAAAAAAAAAAAAAA',$,'First',$,$,$,$,$,.NOTDEFINED.);",
       "#21=IFCWALL('0BAAAAAAAAAAAAAAAAAAAA',$,'Second',$,$,$,$,$,.NOTDEFINED.);",
@@ -288,7 +288,7 @@ describe('whole-source STEP saves', () => {
     ].join('\r\n');
   }
 
-  async function edit(input: string, atomic = false, timeStamp?: string, useSab = false) {
+  async function edit(input: string | Uint8Array, atomic = false, timeStamp?: string, useSab = false) {
     const raw = Buffer.from(input);
     const parsed = await new IfcParser().parseColumnar(toArrayBuffer(raw), { deferPropertyAtomIndex: true });
     let store: IfcDataStore = parsed;
@@ -331,6 +331,48 @@ describe('whole-source STEP saves', () => {
     const NodeDecoder = globalThis.TextDecoder;
     globalThis.TextDecoder = class extends NodeDecoder { override decode(input?: AllowSharedBufferSource, options?: TextDecodeOptions): string { if (input && ArrayBuffer.isView(input) && input.buffer instanceof SharedArrayBuffer) throw new TypeError('SAB rejected'); return super.decode(input, options); } };
     try { expect(text(await edit(original, false, '2027-01-02T03:04:05', true))).toBe(expectedPinned); } finally { globalThis.TextDecoder = NodeDecoder; }
+  });
+
+  const stamp = '2027-01-02T03:04:05';
+  const withHeader = (description: string, author: string, organization: string, name = 'source.ifc') => source('#20')
+    .replace("(('Original'),'2;1')", () => `(${description},'2;1')`)
+    .replace("'source.ifc','2026-12-01T00:00:00',(''),('')", () => `'${name}','2026-12-01T00:00:00',${author},${organization}`);
+  const edited = (input: string) => input.replace('2026-12-01T00:00:00', stamp).replace("'Before'", "'After'");
+
+  it.each([
+    ['author', ["('a')", '()', "('o')"], ["('a')", "('')", "('o')"]],
+    ['organization', ["('a')", "('p')", '()'], ["('a')", "('p')", "('')"]],
+    ['author and organization', ["('a')", '()', '()'], ["('a')", "('')", "('')"]],
+    ['the description', ['()', "('p')", "('o')"], ["('')", "('p')", "('o')"]],
+    ['all three', ['()', '()', '()'], ["('')", "('')", "('')"]],
+    ['lists with spaces, a line break or a comment', ['( )', '(\r\n)', ' /* a ( */ (/* ) */) '], ["('' )", "(''\r\n)", " /* a ( */ (''/* ) */) "]],
+  ])('an edit fills an empty header list and nothing else: %s', async (_name, before, after) => {
+    const [from, to] = [before, after].map(([description, author, organization]) => withHeader(description, author, organization, 'Größe 日本 𝄞.ifc'));
+    const result = await edit(from, false, stamp);
+    expect(text(result)).toBe(edited(to));
+    expect(result.stats.newEntityCount).toBe(0);
+  });
+
+  it.each([
+    ['unset values', '$', '$', '$'],
+    ['texts instead of lists', "'a'", "'p'", "''"],
+    ['lists with a text', "('')", "('p','q')", "( 'o' )"],
+    ['a list in a list', '(())', '(())', "((''))"],
+  ])('an edit leaves other header values as they are: %s', async (_name, description, author, organization) => {
+    const original = withHeader(description, author, organization);
+    expect(text(await edit(original, false, stamp))).toBe(edited(original));
+  });
+
+  it('leaves an empty list behind bytes that are not UTF-8 as it is', async () => {
+    const original = withHeader("('a')", "('M\u00fcller')", '()').replace('\uFEFF', '');
+    const result = await edit(Buffer.from(original, 'latin1'), false, stamp);
+    expect(Buffer.from(result.content).toString('latin1')).toBe(edited(original));
+  });
+
+  it('copies empty header lists unchanged when nothing was edited', async () => {
+    const original = withHeader('()', '()', '( /* none */ )');
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(original)));
+    expect(text(new StepExporter(store).export({ schema: 'IFC4', preserveSource: true }))).toBe(original);
   });
 
   it('delivers a type-only write alongside a value edit in the first atomic transaction', async () => {

@@ -4,48 +4,42 @@
 
 /** Validates one IFC file with the formally verified Rattle programs and binds the result to the file's SHA-256. */
 
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { NotEvaluated, ValidationReport } from '../engine/findings.js';
 import { fileSchemaIdentifier, loadSchema, releaseFor, type SchemaRelease } from '../index.js';
-import type { SchemaRuntime } from '../runtime/schema-runtime.js';
 import { headerBoundaryReached } from '../runtime/step-reader.js';
 import {
   ledgerFindings, projectFinding, relationFindings, shapeFindings, type LedgerCounts, type RelationCounts,
 } from './findings.js';
-import {
-  createDockerRunner, RATTLE_DOCKER_BIN_DIR, resolveDockerImage, validateDockerImageRef, type DockerTransportOptions,
-} from './docker.js';
-import { Engine, type CheckResult, type RuleBundles } from './engine.js';
+import type { DockerTransportOptions } from './docker.js';
+import { Engine, type CheckResult } from './engine.js';
+import { loadPrograms, resolveExecution, sha256 } from './execution.js';
 import { refusalFindings } from './integrity.js';
-import {
-  bundleNames, locateRattleBinaries, RATTLE_BINARIES, type RattleBinaries, type RattleBinaryName, type RattleBundleName,
-} from './locate.js';
-import {
-  formatManifestFailure, parseSha256Sums, RattleIntegrityError, verifyRattleManifest,
-} from './manifest.js';
+import type { RattleBinaries, RattleBinaryName, RattleBundleName } from './locate.js';
+import { openNumbers } from './numbers.js';
+import { runOrdinaryChecks, type OrdinaryChecks } from './ordinary.js';
+import { CHECK_LABELS, openChecks, openRules, REFUSAL_HINT, stringFindings, uncoveredFamilies } from './open-checks.js';
 import { placementFindings, type PlacementCounts } from './placements.js';
 import { readParseReport } from './protocol.js';
-import { readWhereRules, typeFindings, whereFindings, type TypeCounts, type WhereCounts, type WhereRules } from './rules.js';
-import { RattleExecutionError, RattleUnavailableError, type ProgramResult, type ProgramRunner } from './run.js';
+import { typeFindings, whereFindings, type TypeCounts, type WhereCounts } from './rules.js';
+import { RattleExecutionError, RattleUnavailableError, type ProgramResult } from './run.js';
 import { SourceIndex, type RattleCheck, type RattleFinding } from './source-index.js';
 
 export interface RattleOptions {
   /** Directory with the verified programs. See `locateRattleBinaries` for the default search. */
   binDir?: string;
   /**
-   * Docker image carrying the verified Linux x64 programs (for example
-   * `ghcr.io/ltplus-ag/ifc-lite-rattle:latest`), enabling execution on macOS,
-   * Windows (Docker Desktop / WSL2), or Linux without local binaries.
+   * Docker image with the verified Linux x64 programs, built from `docker/rattle/Dockerfile`.
    * Defaults to `IFC_LITE_RATTLE_DOCKER` when neither `binDir` nor `IFC_LITE_RATTLE_BIN` is set.
    */
   dockerImage?: string;
   /** Advanced Docker CLI overrides (binary path or spawn hook for testing). */
   dockerTransport?: DockerTransportOptions;
   /**
-   * `SHA256SUMS` manifest (file path or raw bytes) to verify local binaries and
-   * bundles against before executing any program. Throws `RattleIntegrityError` on mismatch.
+   * `SHA256SUMS` manifest (file path or raw bytes). The programs and the rule tables, in a directory or
+   * in a Docker image, are compared with it before any program runs. Throws `RattleIntegrityError` on
+   * a difference or a missing entry.
    */
   verifySums?: string | Uint8Array;
   /**
@@ -55,6 +49,12 @@ export interface RattleOptions {
   expressSchema?: string | Uint8Array;
   /** Time limit for each program in milliseconds. A check that exceeds it is listed in `notEvaluated`. Default: 10 minutes. */
   timeoutMs?: number;
+  /**
+   * Also run the generated TypeScript validator on the rule families in `attestation.notCovered`.
+   * A rule that it finds broken or cannot decide is listed in `notEvaluated` and is never a finding,
+   * because no proof stands behind it. Default: true. With `false`, `valid` says nothing about these families.
+   */
+  ordinaryChecks?: boolean;
 }
 
 export type RattleTransport = 'local' | 'docker';
@@ -75,6 +75,8 @@ export interface RattleAttestation extends WhereCounts, TypeCounts {
   transport: RattleTransport;
   /** OCI image reference when `transport === 'docker'`. */
   dockerImage?: string;
+  /** Id of the image that was read and run. A tag in `dockerImage` can point to another image later. */
+  dockerImageId?: string;
   /** SHA-256 of the `SHA256SUMS` manifest when checksum pinning was requested via `verifySums`. */
   manifestSha256?: string;
   /** SHA-256 of the exact bytes the programs read. Every span is an offset into them. */
@@ -83,72 +85,32 @@ export interface RattleAttestation extends WhereCounts, TypeCounts {
   schemaFamily: SchemaRelease | null;
   /** SHA-256 of the `.exp` file, when the field ledger was compiled from one. */
   expressSchemaSha256?: string;
+  /** SHA-256 of each program that ran, computed from its bytes. Those of an image are copied out of it first. */
   binariesUsed: Array<{ name: RattleBinaryName; sha256: string }>;
   /** The compiled rule and type tables given to `ifc-where` and `ifc-type`. */
   bundlesUsed: Array<{ name: RattleBundleName; sha256: string }>;
   checks: Record<RattleCheck, RattleCheckStatus>;
-  /** Rule families outside the verified engine. A valid report makes no claim about them. */
+  /** Rule families outside the verified engine, for this file or for every file. */
   notCovered: string[];
   counts: LedgerCounts & RelationCounts & { shapes: { checked: number; violations: number }; findings: number };
   placements: PlacementCounts;
 }
 
 export interface RattleValidationReport extends ValidationReport {
+  /** True only without a finding and when every check and every rule that applies to the file gave its answer. */
+  valid: boolean;
   findings: RattleFinding[];
   attestation: RattleAttestation;
-}
-
-const NOT_COVERED = [
-  'defined-type WHERE rules other than sign rules on direct attributes',
-  'global rules other than IfcSingleProjectInstance',
-  'FILE_DESCRIPTION and FILE_NAME header attributes',
-];
-
-/** What the optional checks leave open, given how they ended. */
-function openRuleFamilies({ checks }: RattleAttestation, schemaName: string, where: WhereRules | undefined): string[] {
-  const why = (check: RattleCheck) => (checks[check] === 'unsupported' ? '' : ` (${check}: ${checks[check]})`);
-  const out: string[] = [];
-  if (checks['attribute-type'] !== 'complete') out.push(`attribute value types and aggregate bounds${why('attribute-type')}`);
-  const elsewhere = 'IfcShapeModel.WR11, single-attribute sign rules and the local placement rules';
-  if (checks['entity-where'] !== 'complete' || !where) out.push(`entity WHERE rules other than ${elsewhere}${why('entity-where')}`);
-  else if (where.total > where.rules.length) {
-    out.push(`${where.total - where.rules.length} of the ${where.total} entity WHERE rules of ${schemaName}, which have no compiled program (the sign and local placement rules among them have checks of their own)`);
-  }
-  return out;
-}
-
-interface LoadedBundles extends RuleBundles {
-  rules?: WhereRules;
-  used: RattleAttestation['bundlesUsed'];
-}
-
-/** Reads the bundles of the optional checks. A check without its program or bundle is left out. */
-async function loadBundles({ binaries, bundles }: RattleBinaries, family: SchemaRelease, schema: SchemaRuntime): Promise<LoadedBundles> {
-  const names = bundleNames(family);
-  const out: LoadedBundles = { used: [] };
-  if (!names) return out;
-  const read = async (name: RattleBundleName, path: string) => {
-    const bytes = await readFile(path);
-    out.used.push({ name, sha256: sha256(bytes) });
-    return bytes;
-  };
-  const [bin, list] = names.where;
-  const binPath = bundles[bin], listPath = bundles[list], typePath = bundles[names.type];
-  if (binaries['ifc-where'] && binPath && listPath) {
-    out.rules = readWhereRules((await read(list, listPath)).toString('utf8'), schema);
-    out.where = await read(bin, binPath);
-  }
-  if (binaries['ifc-type'] && typePath) out.types = await read(names.type, typePath);
-  return out;
+  /** What the generated TypeScript validator did for `attestation.notCovered`. No proof covers it. Absent when it was turned off. */
+  ordinary?: OrdinaryChecks;
 }
 
 const DEFAULT_TIMEOUT_MS = 600_000;
-const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-function declaredSchema(source: Buffer): string | undefined {
+function headerText(source: Buffer): string {
   for (let end = Math.min(source.length, 1 << 16); ; end = Math.min(source.length, end * 2)) {
     const text = source.toString('latin1', 0, end);
-    if (end === source.length || headerBoundaryReached(text)) return fileSchemaIdentifier(text);
+    if (end === source.length || headerBoundaryReached(text)) return text;
   }
 }
 
@@ -183,7 +145,7 @@ function emptyAttestation(
       unique: 'unsupported', 'single-project': 'unsupported', placement: 'unsupported',
       'entity-where': 'unsupported', 'attribute-type': 'unsupported',
     },
-    notCovered: [...NOT_COVERED],
+    notCovered: [],
     counts: {
       records: 0, fields: 0, abstract: 0, wrongArity: 0, failedFields: 0, signChecks: 0, findings: 0, shapes: { checked: 0, violations: 0 },
       inverse: { rules: 0, checked: 0, violations: 0 }, unique: { rules: 0, checked: 0, unset: 0, violations: 0 },
@@ -211,58 +173,10 @@ export interface RattleRun {
   source: Buffer;
   index?: SourceIndex;
   ledger?: Buffer;
+  /** A check that ran stayed undecided. A check that could not run at all is only listed in the report. */
+  undecided: boolean;
   /** Rules `ifc-where` decided, and `rule|instance` of its UNKNOWN verdicts. */
   where?: { rules: Set<string>; unknown: Set<string> };
-}
-
-interface ResolvedExecution {
-  transport: RattleTransport;
-  dockerImage?: string;
-  located: RattleBinaries;
-  runner?: ProgramRunner;
-  manifestSha256?: string;
-  pinnedHashes?: Map<string, string>;
-}
-
-async function resolveExecution(options: RattleOptions): Promise<ResolvedExecution> {
-  const configuredDocker = options.dockerImage !== undefined
-    ? resolveDockerImage(options.dockerImage)
-    : (options.binDir === undefined && !process.env.IFC_LITE_RATTLE_BIN ? resolveDockerImage(undefined) : undefined);
-
-  let sumsBytes: Uint8Array | undefined;
-  let sumsText: string | undefined;
-  let manifestSha256: string | undefined;
-  if (options.verifySums !== undefined) {
-    sumsBytes = typeof options.verifySums === 'string' ? await readFile(options.verifySums) : options.verifySums;
-    manifestSha256 = sha256(sumsBytes);
-    sumsText = new TextDecoder().decode(sumsBytes);
-  }
-
-  if (configuredDocker !== undefined) {
-    const dockerImage = validateDockerImageRef(configuredDocker);
-    const binaries: RattleBinaries['binaries'] = {};
-    for (const name of RATTLE_BINARIES) binaries[name] = `${RATTLE_DOCKER_BIN_DIR}/${name}`;
-    const pinnedHashes = sumsText !== undefined
-      ? new Map(parseSha256Sums(sumsText).map(entry => [entry.file, entry.sha256]))
-      : undefined;
-    return {
-      transport: 'docker',
-      dockerImage,
-      located: { available: true, binDir: RATTLE_DOCKER_BIN_DIR, binaries, bundles: {} },
-      runner: createDockerRunner(dockerImage, options.dockerTransport),
-      manifestSha256,
-      pinnedHashes,
-    };
-  }
-
-  const located = locateRattleBinaries(options.binDir);
-  if (!located.available) throw new RattleUnavailableError(located.reason ?? 'The verified Rattle programs are unavailable');
-  if (sumsText !== undefined) {
-    const requiredFiles = [...Object.keys(located.binaries), ...Object.keys(located.bundles)];
-    const check = await verifyRattleManifest(located.binDir!, sumsText, { requiredFiles });
-    if (!check.ok) throw new RattleIntegrityError(formatManifestFailure(check));
-  }
-  return { transport: 'local', located, manifestSha256 };
 }
 
 export async function runRattle(input: Uint8Array | string, options: RattleOptions = {}): Promise<RattleRun> {
@@ -270,9 +184,10 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   // A view, not a copy: callers must not change the bytes while the programs read them.
   const source = typeof input === 'string' ? Buffer.from(input, 'utf8') : Buffer.from(input.buffer, input.byteOffset, input.byteLength);
   const exec = await resolveExecution(options);
-  const { located, transport, dockerImage, runner, manifestSha256, pinnedHashes } = exec;
+  const { transport, dockerImage, manifestSha256 } = exec;
 
-  const declared = declaredSchema(source);
+  const header = headerText(source);
+  const declared = fileSchemaIdentifier(header);
   const family = declared === undefined ? undefined : releaseFor(declared);
   const attestation = emptyAttestation(source, family ?? null, transport, dockerImage, manifestSha256);
   const schemaIdentifiers = declared === undefined ? [] : [declared];
@@ -280,7 +195,7 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
     const message = `No verified rules for FILE_SCHEMA ${declared ?? '(missing)'}`;
     attestation.counts.findings = 1;
     return {
-      source,
+      source, undecided: false,
       report: {
         schema: 'unsupported', schemaIdentifiers, valid: false, notEvaluated: [], attestation,
         findings: [{ category: 'schema', rule: 'schema-not-supported', message, check: 'integrity' }],
@@ -290,13 +205,14 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   }
 
   const schema = await loadSchema(family);
-  const express = await expressBytes(family, options, located);
-  if (express) attestation.expressSchemaSha256 = sha256(express);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   // IFC2X3 has no compiled tables, so only its field ledger can be checked, from the .exp file.
   const mode = family === 'IFC4' ? '4' : family === 'IFC4X3' ? '3' : undefined;
+  const { located, bundles, runner, imageId, hashes } = await loadPrograms(exec, options, timeoutMs, family, schema);
+  if (imageId !== undefined) attestation.dockerImageId = imageId;
+  const express = await expressBytes(family, options, located);
+  if (express) attestation.expressSchemaSha256 = sha256(express);
   const engine = new Engine(located.binaries, source, timeoutMs, runner);
-  const bundles = await loadBundles(located, family, schema);
   const reports = await engine.collect(mode, express, bundles);
   const { parse: parsed, integrity, ledger, shapes, relations, project, placements, summary } = reports;
 
@@ -309,8 +225,12 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   refusalFindings(index, integrity.status, parse.errorOffset, findings);
   // A defect found above explains why a program refuses the file. Any other refusal leaves the check undecided.
   const explained = findings.length > 0;
-  const settle = (check: RattleCheck, label: string, result: CheckResult, excused = explained): result is ProgramResult => {
+  /** Checks whose missing answer is listed or follows from a finding. `openChecks` lists every other one that is not complete. */
+  const accounted = new Set<RattleCheck>();
+  const settle = (check: RattleCheck, result: CheckResult, excused = explained): result is ProgramResult => {
     if (!result) return false;
+    accounted.add(check);
+    const label = CHECK_LABELS[check];
     if (typeof result === 'string') {
       checks[check] = result;
       const reason = result === 'timed-out' ? `The verified program did not finish within ${timeoutMs} ms` : `The verified program is missing in ${located.binDir}`;
@@ -323,53 +243,58 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
     return false;
   };
 
-  if (settle('field-ledger', 'field ledger', ledger)) Object.assign(counts, ledgerFindings(index, ledger.stdout, findings));
+  if (settle('field-ledger', ledger)) Object.assign(counts, ledgerFindings(index, ledger.stdout, findings));
   else if (!ledger) {
+    accounted.add('field-ledger');
     notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'field ledger', reason: 'IFC2X3 needs IFC2X3_TC1.exp; pass it as the EXPRESS schema' });
   }
-  if (settle('shape-wr11', 'IfcShapeModel.WR11', shapes)) counts.shapes = shapeFindings(index, shapes.stdout, findings);
-  if (settle('inverse', 'INVERSE and UNIQUE rules', relations)) Object.assign(counts, relationFindings(index, relations.stdout, findings));
+  if (settle('shape-wr11', shapes)) counts.shapes = shapeFindings(index, shapes.stdout, findings);
+  if (settle('inverse', relations)) Object.assign(counts, relationFindings(index, relations.stdout, findings));
   checks.unique = checks.inverse;
+  if (accounted.has('inverse')) accounted.add('unique');
   // Status 3 means the project count passed but the graph check, reported above, failed.
-  if (settle('single-project', 'IfcSingleProjectInstance.WR1', project) && project.status === 2) findings.push(projectFinding(index));
-  if (settle('placement', 'local placements', placements)) attestation.placements = placementFindings(index, placements.stdout, findings, notEvaluated);
+  if (settle('single-project', project) && project.status === 2) findings.push(projectFinding(index));
+  if (settle('placement', placements)) attestation.placements = placementFindings(index, placements.stdout, findings, notEvaluated);
   if (summary) checkSummary(summary, attestation);
+  const strings = stringFindings(reports.strings, index, timeoutMs, explained, findings);
+  if (strings) notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP strings', reason: strings });
+  const numbers = openNumbers(index);
+  if (numbers) notEvaluated.push({ scope: 'schema', owner: 'rattle', label: 'STEP numbers', reason: numbers });
   // The optional checks run last, because they skip what an earlier check already reported.
   let where: RattleRun['where'];
   if (reports.where === 'not-installed') checks['entity-where'] = 'not-installed';
   // ifc-where refuses a file with a wrong attribute count, which the ledger has reported.
-  else if (settle('entity-where', 'entity WHERE rules', reports.where, explained || counts.wrongArity > 0) && bundles.rules) {
+  else if (settle('entity-where', reports.where, explained || counts.wrongArity > 0) && bundles.rules) {
     const result = whereFindings(index, bundles.rules, reports.where.stdout, findings);
     Object.assign(attestation, result.counts);
     where = { rules: new Set(bundles.rules.rules.map(rule => rule.name)), unknown: result.unknown };
   }
   if (reports.types === 'not-installed') checks['attribute-type'] = 'not-installed';
-  else if (settle('attribute-type', 'attribute value types', reports.types)) Object.assign(attestation, typeFindings(index, reports.types.stdout, findings));
-  attestation.notCovered.unshift(...openRuleFamilies(attestation, schema.name, bundles.rules));
+  else if (settle('attribute-type', reports.types)) Object.assign(attestation, typeFindings(index, reports.types.stdout, findings));
+  // Strings that no installed program checks are an open check, and no disagreement for `compareWithJsValidator`.
+  const undecided = notEvaluated.length > (reports.strings === 'not-installed' ? 1 : 0);
+  notEvaluated.push(...openChecks(checks, accounted, schema.name, located.binDir));
+  if (where && bundles.rules) notEvaluated.push(...openRules(index, bundles.rules, where.unknown));
+  const uncovered = uncoveredFamilies(checks, schema.name, bundles.rules);
+  attestation.notCovered = uncovered.map(({ text }) => text);
   attestation.bundlesUsed = bundles.used;
-  if (!mode) attestation.notCovered.push(`IfcShapeModel.WR11, INVERSE cardinalities and UNIQUE rules of ${schema.name}`);
+
+  const ordinary = options.ordinaryChecks === false ? undefined
+    : runOrdinaryChecks({ index, header, findings, checks, compiled: where?.rules, uncovered, refused: explained }, notEvaluated);
 
   for (const finding of findings) finding.schema = schema.name;
   counts.findings = findings.length;
-  attestation.binariesUsed = transport === 'docker'
-    ? [...engine.used.keys()].map(name => ({ name, sha256: pinnedHashes?.get(name) ?? `docker:${dockerImage}` }))
-    : await Promise.all([...engine.used].map(async ([name, path]) => ({ name, sha256: sha256(await readFile(path)) })));
+  attestation.binariesUsed = await Promise.all([...engine.used].map(async ([name, path]) => ({ name, sha256: hashes?.get(name) ?? sha256(await readFile(path)) })));
   const report: RattleValidationReport = {
-    schema: schema.name, schemaIdentifiers, valid: findings.length === 0 && notEvaluated.length === 0, findings, notEvaluated, attestation,
+    schema: schema.name, schemaIdentifiers, valid: findings.length === 0 && notEvaluated.length === 0, findings, notEvaluated, attestation, ...(ordinary ? { ordinary } : {}),
     stats: {
       instances: parse.rows.length, entityRuleEvaluations: (where ? attestation.whereApplications : counts.shapes.checked) + attestation.placements.total,
       typeRuleEvaluations: counts.signChecks, milliseconds: Date.now() - started,
     },
   };
   if (declared!.toUpperCase() !== schema.upperName) report.schemaNote = `FILE_SCHEMA ${declared} was validated with the ${schema.name} tables.`;
-  return { report, source, index, where, ledger: typeof ledger === 'object' && checks['field-ledger'] === 'complete' ? ledger.stdout : undefined };
+  return { report, source, undecided, index, where, ledger: typeof ledger === 'object' && checks['field-ledger'] === 'complete' ? ledger.stdout : undefined };
 }
-
-const REFUSAL_HINT: Partial<Record<RattleCheck, string>> = {
-  'field-ledger': 'The header must hold exactly one FILE_SCHEMA label that the schema tables accept.',
-  'shape-wr11': 'A representation list or map does not hold plain references.',
-  'entity-where': 'It needs a matching FILE_SCHEMA label, exact attribute counts and an intact rule bundle.',
-};
 
 /**
  * Validate an IFC-SPF file with the verified engine. Throws `RattleUnavailableError`

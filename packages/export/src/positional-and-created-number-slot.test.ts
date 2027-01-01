@@ -35,6 +35,34 @@ END-ISO-10303-21;
 `;
 
 describe.each(['alone', 'in a merge'] as const)('positional and creation numeric-slot warnings, exported %s (#15069)', (how) => {
+  it('#14820 checks created quantity values before formatting or rounding', async () => {
+    const schema = 'IFC4X3';
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file(schema, '4')).buffer);
+    const view = new MutablePropertyView(null, 'model');
+    view.setExpressIdWatermark(6);
+    const whole = view.createEntity('IfcQuantityCount', ['Whole', null, null, -1, null]).expressId;
+    const fraction = view.createEntity('IfcQuantityCount', ['Fraction', null, null, -0.25, null]).expressId;
+    const length = view.createEntity('IfcQuantityLength', ['Length', null, null, { real: -2 }, null]).expressId;
+    view.createEntity('IfcQuantityCount', ['Zero', null, null, 0, null]);
+    view.createEntity('IfcQuantityNumber', ['Signed', null, null, -0.5, null]);
+
+    const { content, stats } = how === 'alone'
+      ? new StepExporter(store, view).export({ schema })
+      : await new MergedExporter([{ id: 'a', name: 'First', dataStore: store, mutationView: view }]).exportAsync({ schema });
+    const text = new TextDecoder().decode(content);
+    expect(text).toContain("IFCQUANTITYCOUNT('Whole',$,$,$,$);");
+    expect(text).toContain("IFCQUANTITYCOUNT('Fraction',$,$,$,$);");
+    expect(text).toContain("IFCQUANTITYLENGTH('Length',$,$,$,$);");
+    expect(text).toContain("IFCQUANTITYCOUNT('Zero',$,$,0,$);");
+    expect(text).toContain("IFCQUANTITYNUMBER('Signed',$,$,-0.5,$);");
+    const warnings = stats.warnings ?? [];
+    expect(warnings.filter(w => w.includes('not written'))).toHaveLength(3);
+    expect(warnings.some(w => w.includes('was written as'))).toBe(false);
+    for (const [id, kind, value] of [[whole, 'Count', -1], [fraction, 'Count', -0.25], [length, 'Length', -2]] as const) {
+      expect(warnings.some(w => w.endsWith(`entity #${id}: attribute ${kind}Value not written - ${value} is negative, and IfcQuantity${kind} must be at least 0`))).toBe(true);
+    }
+  });
+
   it('reproduces and fixes the issue example: refuses positional text and writes $ for creation text with warnings', async () => {
     const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file('IFC4')).buffer as ArrayBuffer);
     const view = new MutablePropertyView(null, 'model');

@@ -10,8 +10,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
-import { extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, quantitySiScale, readCurrentTypeQuantities } from '@ifc-lite/parser';
+import { EntityExtractor, IfcParser, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities, quantitySiScale, readCurrentTypeQuantities } from '@ifc-lite/parser';
 import { StoreEditor, replayQuantityMutation, type Mutation } from '@ifc-lite/mutations';
+import { StepExporter } from './step-exporter.js';
 import { SET, TYPE, WALL, both, open } from './__fixtures__/type-quantity-session.js';
 
 const { Length, Area, Volume, Weight, Time, Count, Number: Plain } = QuantityType;
@@ -265,4 +266,40 @@ describe('a unit without a size in the file itself (#7353)', () => {
       status: 'unavailable', reason: 'Native quantity unit is unresolved or unsupported', value: null,
     });
   });
+});
+
+it('#14820 keeps the native millimetre unit when only a sibling edit is accepted', async () => {
+  const session = await open();
+  session.view.setQuantity(TYPE, SET, 'Stated', -2, Length, null);
+  session.view.setQuantity(TYPE, SET, 'Plain', 4, Length);
+  const { content, stats } = new StepExporter(session.store, session.view).export({ schema: 'IFC4' });
+  expect(stats.warnings).toContain("Element #21, set 'Qto_Type': Quantity 'Stated': -2 is negative, and IfcQuantityLength must be at least 0");
+  const saved = await new IfcParser().parseColumnar(content.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+  const reader = new EntityExtractor(saved.source);
+  const slots = (id: number) => reader.extractEntity(saved.entityIndex.byId.get(id)!)!.attributes;
+  const sets = slots(TYPE)[5];
+  if (!Array.isArray(sets) || typeof sets[0] !== 'number') throw new Error('Missing type quantity set');
+  expect(slots(sets[0])[5]).toContain(25);
+  expect(slots(25)[2]).toBe(30);
+  const file = extractTypeEntityOwnQuantities(saved, TYPE).flatMap(set => set.quantities);
+  expect(file.find(q => q.name === 'Stated')).toMatchObject({ value: 30, explicitUnitSiScale: 0.001 });
+  expect(file.find(q => q.name === 'Plain')).toMatchObject({ value: 4 });
+});
+
+it('#14820 keeps removing an incompatible native unit when a sibling edit is refused', async () => {
+  const session = await open();
+  session.view.setQuantity(TYPE, SET, 'Odd', 6, Length, null);
+  session.view.setQuantity(TYPE, SET, 'Plain', -2, Length);
+  const { content, stats } = new StepExporter(session.store, session.view).export({ schema: 'IFC4' });
+  expect(stats.warnings).toContain("Element #21, set 'Qto_Type': Quantity 'Plain': -2 is negative, and IfcQuantityLength must be at least 0");
+  const saved = await new IfcParser().parseColumnar(content.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+  const reader = new EntityExtractor(saved.source);
+  const slots = (id: number) => reader.extractEntity(saved.entityIndex.byId.get(id)!)!.attributes;
+  const sets = slots(TYPE)[5];
+  if (!Array.isArray(sets) || typeof sets[0] !== 'number') throw new Error('Missing type quantity set');
+  expect(slots(sets[0])[5]).toContain(24);
+  expect(slots(sets[0])[5]).not.toContain(27);
+  const file = extractTypeEntityOwnQuantities(saved, TYPE).flatMap(set => set.quantities);
+  expect(file.find(q => q.name === 'Odd')).toEqual({ name: 'Odd', type: Length, value: 6 });
+  expect(file.find(q => q.name === 'Plain')).toEqual({ name: 'Plain', type: Length, value: 3 });
 });

@@ -22,13 +22,9 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import type { RoomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import {
-  asRef,
-  attributesOf,
-  axisPlacementMatrix,
-  entityOf,
-  multiply,
-  type PlacementMutationOverlay,
+  asRef, attributesOf, axisPlacementMatrix, entityOf, multiply, type PlacementMutationOverlay,
 } from '@/lib/compare/worldPlacementAxis';
+import { entityLengthScale } from '@/lib/units/entity-owner-units';
 import {
   applyPlanTransforms,
   collectOwnersAndBounds,
@@ -136,7 +132,6 @@ export function placeMutatedSymbolic(
   if (owners.size === 0) return flat;
   const baseCache: WorldPlacementCache = new Map();
   const currCache: WorldPlacementCache = new Map();
-  const unitScale = store.lengthUnitScale ?? 1;
   const rx = rtcFrame?.needsShift ? rtcFrame.x : 0;
   const ry = rtcFrame?.needsShift ? rtcFrame.y : 0;
   const rz = rtcFrame?.needsShift ? rtcFrame.z : 0;
@@ -145,6 +140,7 @@ export function placeMutatedSymbolic(
     const base = composeWorldPlacementWithView(store, owner, null, baseCache);
     const curr = composeWorldPlacementWithView(store, owner, view, currCache);
     if (!base || !curr) continue;
+    const unitScale = entityLengthScale(store, owner);
     const baseS = shiftTranslation(base, unitScale, rx, ry, rz);
     const currS = shiftTranslation(curr, unitScale, rx, ry, rz);
     const delta = multiply(currS, invertRigid4x4(baseS));
@@ -168,7 +164,8 @@ function yawOf(placement: LocalPlacement | undefined): number {
 
 interface RoomChainContext {
   hasStep: boolean;
-  unitScale: number;
+  /** Metres per length unit of the project that owns the element (#14634). */
+  scaleOf: (expressId: number) => number;
   baseCache: WorldPlacementCache;
   activeByOwner: Map<number, CarrierDelta>;
   activeByPlacement: Map<number, { owner: number; delta: CarrierDelta }>;
@@ -200,7 +197,7 @@ function buildRoomChainContext(source: RoomSymbolicSource, explicitFrame?: RtcFr
   const store = source.dataStore;
   // @raw-entity-enumeration-ok Check only whether the immutable portable STEP source has an index for baseline placements.
   const hasStep = Boolean(store?.entityIndex?.byId);
-  const unitScale = store?.lengthUnitScale ?? 1;
+  const scaleOf = (id: number): number => (store ? entityLengthScale(store, id) : 1);
   const baseCache: WorldPlacementCache = new Map();
   const activeByPlacement = new Map<number, { owner: number; delta: CarrierDelta }>();
   if (hasStep) {
@@ -234,6 +231,7 @@ function buildRoomChainContext(source: RoomSymbolicSource, explicitFrame?: RtcFr
       if (ancestorActive) continue;
       const world = composeChainWithView(store, ownPid, null, baseCache);
       if (world) {
+        const unitScale = scaleOf(id);
         // A live remesh can leave a child point at its previous turned
         // position even after undo. Skip near-origin entries (e.g. IfcSite at 0)
         // so a far-away building/storey later in the map still supplies RTC.
@@ -256,6 +254,7 @@ function buildRoomChainContext(source: RoomSymbolicSource, explicitFrame?: RtcFr
       } else {
         const world = pid !== undefined ? composeChainWithView(store, pid, null, baseCache) : null;
         if (!world) continue;
+        const unitScale = scaleOf(owner);
         const sx = world[3]! * unitScale - rtcX, sy = -(world[7]! * unitScale - rtcY);
         if ((!knownRtc && !isNearOrigin3D(sx, world[11]! * unitScale, sy)) || Math.hypot(pt[0] - sx, pt[2] - sy) <= 1e-4) continue;
       }
@@ -265,7 +264,7 @@ function buildRoomChainContext(source: RoomSymbolicSource, explicitFrame?: RtcFr
     }
   }
   if (activeByOwner.size === 0) return null;
-  return { hasStep, unitScale, baseCache, activeByOwner, activeByPlacement, rtcX, rtcY, knownRtc };
+  return { hasStep, scaleOf, baseCache, activeByOwner, activeByPlacement, rtcX, rtcY, knownRtc };
 }
 
 function carrierChainOf(
@@ -300,11 +299,12 @@ function composeRoomOwnerTransform(
   const chain = carrierChainOf(owner, source, ctx);
   if (chain.length === 0) return null;
 
-  const stepOriginOf = (placementId: number | undefined): [number, number, number] | null => {
+  const stepOriginOf = (id: number, placementId: number | undefined): [number, number, number] | null => {
     if (!ctx.hasStep || placementId === undefined) return null;
     const world = composeChainWithView(source.dataStore, placementId, null, ctx.baseCache);
     if (!world) return null;
-    return [world[3]! * ctx.unitScale - ctx.rtcX, world[11]! * ctx.unitScale, -(world[7]! * ctx.unitScale - ctx.rtcY)];
+    const scale = ctx.scaleOf(id);
+    return [world[3]! * scale - ctx.rtcX, world[11]! * scale, -(world[7]! * scale - ctx.rtcY)];
   };
   const inPlanFrame = (p: readonly [number, number, number]): boolean => ctx.knownRtc || isNearOrigin3D(p[0], p[1], p[2]);
   const pointOf = (id: number) => roomPointInPlanFrame(source.nativePoints?.get(id), source.points?.get(id), source.originShift, ctx.rtcX, ctx.rtcY, ctx.knownRtc);
@@ -316,7 +316,7 @@ function composeRoomOwnerTransform(
     return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [0, 0];
   };
   const steps = chain.map((carrier) => {
-    const step = stepOriginOf(carrier.placementId);
+    const step = stepOriginOf(carrier.owner, carrier.placementId);
     return {
       carrierId: carrier.owner,
       dx: carrier.delta.x, dy: carrier.delta.y, worldY: carrier.delta.worldY, angle: carrier.delta.angle,
@@ -328,7 +328,7 @@ function composeRoomOwnerTransform(
     };
   });
   const ownPid = ctx.hasStep ? asRef(attributesOf(source.dataStore, owner)?.[5]) : undefined;
-  const ownStep = stepOriginOf(ownPid);
+  const ownStep = stepOriginOf(owner, ownPid);
   const ownDelta = ctx.activeByOwner.get(owner);
   return composeCarrierPlanTransform(steps, {
     planBase: ownStep && inPlanFrame(ownStep) ? [ownStep[0], ownStep[2]] as const : null,
@@ -361,7 +361,7 @@ export function placeRoomChainSymbolic(flat: FlatSymbolic, source: RoomSymbolicS
 
 const roomToSourceIds = new WeakMap<RoomSymbolicSource, Map<number, number>>();
 
-function sourceIdForRoom(source: RoomSymbolicSource, roomExpressId: number): number | undefined {
+export function sourceIdForRoom(source: RoomSymbolicSource, roomExpressId: number): number | undefined {
   let inverse = roomToSourceIds.get(source);
   if (!inverse) {
     inverse = new Map<number, number>();
@@ -396,5 +396,5 @@ export function resolveEffectiveWorldPlacement(
   const ctx = roomChainContextFor(roomSource, cache);
   const t = ctx ? composeRoomOwnerTransform(sourceId, roomSource, ctx) : null;
   if (!ctx || !t) return base;
-  return multiply(planTransformToIfcDelta(t, -ctx.rtcX, -ctx.rtcY, ctx.unitScale || 1), base);
+  return multiply(planTransformToIfcDelta(t, -ctx.rtcX, -ctx.rtcY, ctx.scaleOf(sourceId) || 1), base);
 }

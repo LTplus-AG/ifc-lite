@@ -12,6 +12,7 @@ import { stageMeshCollection } from './wasm-mesh-reader.js';
 import { commitSessionCompact, encodeSessionCompact, shiftCompactRefs, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
 import { collectSessionGpuParametric, commitSessionGpuParametric, hasSessionGpuParametric, takeSessionGpuParametric } from './worker-gpu-parametric.js';
 import type { MeshData } from './types.js';
+import type { ProjectUnitLookup } from './project-unit-batches.js';
 import {
   mergeGeometryDiagnostics,
   buildGeometryWorkerCompleteMessage,
@@ -44,6 +45,7 @@ export interface ProcessingSession {
   styleColors: Uint8Array;
   styleFinishes: Float32Array | undefined;
   planeAngleToRadians: number | undefined;
+  projectUnits: ProjectUnitLookup | undefined;
   materialElementIds: Uint32Array | undefined;
   materialColorCounts: Uint32Array | undefined;
   materialColors: Uint8Array | undefined;
@@ -75,6 +77,7 @@ export function startSession(input: GeometryWorkerStreamStartMessage, fallback: 
     styleColors: input.styleColors,
     styleFinishes: undefined,
     planeAngleToRadians: input.planeAngleToRadians,
+    projectUnits: undefined,
     materialElementIds: input.materialElementIds,
     materialColorCounts: input.materialColorCounts,
     materialColors: input.materialColors,

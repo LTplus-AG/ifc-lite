@@ -246,6 +246,10 @@ export const miscPanelsBEn = {
   'loadReportPanel.mixedUnitsFirstUnreadable':
     '"{name}" holds projects in different units ({units}), and the first project’s unit cannot be read. The 3D view uses one unit for the whole file, so objects can have the wrong size, position or shape.',
   'loadReportPanel.unreadableUnit': 'unreadable unit',
+  'loadReportPanel.unreadableOwnLength':
+    '"{name}" holds projects in different units, and the length unit of at least one of them cannot be read. The 3D view draws that project in {drawn}, so its objects can have the wrong size and position. All other projects are drawn in their own unit.',
+  'loadReportPanel.unreadableOwnAngle':
+    '"{name}" holds projects in different units, and the angle unit of at least one of them cannot be read. The 3D view draws that project in {drawn}, so its arcs and slopes can be wrong. All other projects are drawn in their own unit.',
 
   // ---- GeometryModeBanner.tsx ---------------------------------------------
   'geometryModeBanner.detailPinRemoved': 'Detail pin removed',

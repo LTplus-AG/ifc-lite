@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "the location map stays beside Google Maps",
+  "key": "apps/viewer/src/components/viewer/cesium/GoogleMapsMark.tsx",
+  "mutation": "tests/evidence/14678-google-other-maps/regression.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/cesium/google-tiles-session.test.tsx"
+}

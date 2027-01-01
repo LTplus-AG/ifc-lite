@@ -223,7 +223,7 @@ impl<'a> Capture<'a> {
                 }
                 Phase::Residual => {
                     let mut residual = Classifier::residual(self.element, std::mem::take(&mut self.residual_ids));
-                    residual.host_bounds = self.host_bounds;
+                    residual.reach.bounds = self.host_bounds;
                     self.residual = Some(residual);
                 }
                 Phase::Waiting => {

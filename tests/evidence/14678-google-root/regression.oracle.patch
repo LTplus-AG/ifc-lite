@@ -1,0 +1,8 @@
+diff --git a/apps/viewer/src/components/viewer/cesium/google-tiles.ts b/apps/viewer/src/components/viewer/cesium/google-tiles.ts
+--- a/apps/viewer/src/components/viewer/cesium/google-tiles.ts
++++ b/apps/viewer/src/components/viewer/cesium/google-tiles.ts
+@@ -44,3 +44,3 @@
+ function rootFile(key: string): Promise<object> {
+-  if (googleRootExpired() || root?.key !== `${key} `) {
++  if (googleRootExpired() || root?.key !== key) {
+     const asked = { key, at: Date.now(), file: requestRoot(key) };

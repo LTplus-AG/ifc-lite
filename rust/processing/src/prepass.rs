@@ -110,6 +110,25 @@ pub struct ResolveOptions {
     pub defer_attached_styles: bool,
 }
 
+/// Crate-internal stage gates for [`resolve_prepass_staged`]. Public callers
+/// enable every stage so every field of [`ResolvedPrepass`] stays populated;
+/// the native pipeline disables stages whose outputs have no consumer for the
+/// current model or request.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PrepassStages {
+    pub(crate) require_orphan_styles_for_materials: bool,
+    pub(crate) fills: bool,
+    pub(crate) voids: bool,
+}
+
+impl PrepassStages {
+    pub(crate) const ALL: Self = Self {
+        require_orphan_styles_for_materials: false,
+        fills: true,
+        voids: true,
+    };
+}
+
 impl Default for ResolveOptions {
     fn default() -> Self {
         Self {
@@ -172,6 +191,19 @@ pub fn resolve_prepass_with_style_seeds(
     opts: ResolveOptions,
     style_seeds: Option<StyleSeeds>,
 ) -> ResolvedPrepass {
+    resolve_prepass_staged(spans, decoder, opts, style_seeds, PrepassStages::ALL)
+}
+
+/// Shared implementation behind [`resolve_prepass_with_style_seeds`] and the
+/// native staged pre-pass ([`crate::prepass_styled::resolve_prepass_native`]).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn resolve_prepass_staged(
+    spans: &PrepassSpans,
+    decoder: &mut EntityDecoder,
+    opts: ResolveOptions,
+    style_seeds: Option<StyleSeeds>,
+    stages: PrepassStages,
+) -> ResolvedPrepass {
     let mut out = ResolvedPrepass::default();
 
     if let Some((orphan, geom)) = style_seeds {
@@ -205,65 +237,66 @@ pub fn resolve_prepass_with_style_seeds(
         }
     }
 
-    // ── Material chain inputs (#407) ──
-    for &(id, start, end) in &spans.material_def_reprs {
-        if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
-            if let Some(material_id) = entity.get_ref(
-                slot::IfcMaterialDefinitionRepresentation::REPRESENTED_MATERIAL.index(),
-            ) {
-                if let Some(reprs) =
-                    entity.get_refs(slot::IfcMaterialDefinitionRepresentation::REPRESENTATIONS.index())
-                {
-                    out.material_def_reprs
-                        .entry(material_id)
-                        .or_default()
-                        .extend(reprs);
-                }
-            }
-        }
-    }
-    for &(id, start, end) in &spans.rel_associates_material {
-        if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
-            if let Some(material_select_id) =
-                entity.get_ref(slot::IfcRelAssociatesMaterial::RELATING_MATERIAL.index())
-            {
-                if let Some(related) =
-                    entity.get_refs(slot::IfcRelAssociatesMaterial::RELATED_OBJECTS.index())
-                {
-                    for element_id in related {
-                        out.element_to_material.insert(element_id, material_select_id);
-                    }
-                }
-            }
-        }
-    }
-
-    crate::prepass_type_material::propagate_type_material(&spans.defines_by_type, decoder, &mut out.element_to_material);
-    // ── Fills + voids with aggregate propagation (#845) ──
-    for &(id, start, end) in &spans.fills_rels {
-        if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
-            if let (Some(opening_id), Some(filling_id)) = (
-                entity.get_ref(slot::IfcRelFillsElement::RELATING_OPENING_ELEMENT.index()),
-                entity.get_ref(slot::IfcRelFillsElement::RELATED_BUILDING_ELEMENT.index()),
-            ) {
-                out.filling_by_opening.insert(opening_id, filling_id);
-            }
-        }
-    }
-    // Shared geometry kernel: void fold, bare-tolerant aggregate fold and
-    // canonical opening order (#2019) live in one place.
-    out.void_index =
-        ifc_lite_geometry::resolve_void_index(&spans.void_rels, &spans.aggregate_rels, decoder);
-
-    // ── Material chain join (#407): element id → colour list ──
-    out.element_material_colors = crate::style::build_element_material_colors(
-        &out.material_def_reprs,
-        &out.orphan_styled_items,
-        &out.element_to_material,
+    // ── Material chain (#407), fills, and voids (#845) ──
+    crate::prepass_type_material::resolve_material_chain_stage(
+        spans,
         decoder,
+        stages.require_orphan_styles_for_materials,
+        &mut out,
     );
+    resolve_fills_and_voids_stage(spans, decoder, stages.fills, stages.voids, &mut out);
 
     out
+}
+
+/// Fills and voids prepass stage (#845 / #2019). When skipped by native stage
+/// gates, preserves exact refusal accounting on malformed records without
+/// decoding clean spans.
+fn resolve_fills_and_voids_stage(
+    spans: &PrepassSpans,
+    decoder: &mut EntityDecoder,
+    resolve_fills: bool,
+    resolve_voids: bool,
+    out: &mut ResolvedPrepass,
+) {
+    if resolve_fills {
+        for &(id, start, end) in &spans.fills_rels {
+            if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
+                if let (Some(opening_id), Some(filling_id)) = (
+                    entity.get_ref(slot::IfcRelFillsElement::RELATING_OPENING_ELEMENT.index()),
+                    entity.get_ref(slot::IfcRelFillsElement::RELATED_BUILDING_ELEMENT.index()),
+                ) {
+                    out.filling_by_opening.insert(opening_id, filling_id);
+                }
+            }
+        }
+    } else {
+        for &(id, start, end) in &spans.fills_rels {
+            decoder.check_span_refusal(id, start, end);
+        }
+    }
+    if resolve_voids {
+        out.void_index = ifc_lite_geometry::resolve_void_index(
+            &spans.void_rels,
+            &spans.aggregate_rels,
+            decoder,
+        );
+    } else if !spans.void_rels.is_empty()
+        && (spans
+            .void_rels
+            .iter()
+            .any(|&(_, start, end)| decoder.span_may_refuse(start, end))
+            || spans
+                .aggregate_rels
+                .iter()
+                .any(|&(_, start, end)| decoder.span_may_refuse(start, end)))
+    {
+        let _ = ifc_lite_geometry::resolve_void_index(
+            &spans.void_rels,
+            &spans.aggregate_rels,
+            decoder,
+        );
+    }
 }
 
 /// Resolve geometry-attached styled-item spans into a style index — the

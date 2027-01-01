@@ -29,12 +29,13 @@ use rustc_hash::FxHashMap;
 /// a HOST vertex are pinned to the host value exactly, so the cut cannot move a
 /// vertex it did not create; the rest are merged only with each other.
 pub(crate) fn dedup_cut_vertices(cut: &Mesh, host: &Mesh) -> Mesh {
-    dedup_cut_vertices_within(cut, host, false)
+    dedup_cut_vertices_within(cut, host, false, f64::INFINITY)
 }
 
 /// [`dedup_cut_vertices`], with the tolerance taken from the stored coordinate
-/// magnitude (`world == false`, the established weld) or from the world one.
-pub(super) fn dedup_cut_vertices_within(cut: &Mesh, host: &Mesh, world: bool) -> Mesh {
+/// magnitude (`world == false`, the established weld) or from the world one, and
+/// no longer than `reach`.
+pub(super) fn dedup_cut_vertices_within(cut: &Mesh, host: &Mesh, world: bool, reach: f64) -> Mesh {
     let cn = cut.positions.len() / 3;
     if cn == 0 {
         return cut.clone();
@@ -48,7 +49,7 @@ pub(super) fn dedup_cut_vertices_within(cut: &Mesh, host: &Mesh, world: bool) ->
             *slot = true;
         }
     }
-    let tol = weld_tolerance(cut, host, &referenced, world);
+    let tol = weld_tolerance(cut, host, &referenced, world).min(reach);
     let tol2 = tol * tol;
     let cell = (tol * 4.0).max(f64::MIN_POSITIVE);
     let key = |p: [f64; 3]| {
@@ -87,6 +88,12 @@ pub(super) fn dedup_cut_vertices_within(cut: &Mesh, host: &Mesh, world: bool) ->
             out.positions[i * 3 + 2] as f64,
         ];
         let base = key(p);
+        // Most vertices repeat one that is in the pool already, and none can be
+        // closer than that: only the others have to look around.
+        if let Some(q) = pool.get(&base).and_then(|cell| cell.iter().find(|&&q| q == p)) {
+            write_point(&mut out.positions, i, *q);
+            continue;
+        }
         let mut best: Option<(f64, [f64; 3])> = None;
         for dx in -1..=1 {
             for dy in -1..=1 {
@@ -103,15 +110,15 @@ pub(super) fn dedup_cut_vertices_within(cut: &Mesh, host: &Mesh, world: bool) ->
             }
         }
         match best {
-            Some((_, q)) => {
-                out.positions[i * 3] = q[0] as f32;
-                out.positions[i * 3 + 1] = q[1] as f32;
-                out.positions[i * 3 + 2] = q[2] as f32;
-            }
+            Some((_, q)) => write_point(&mut out.positions, i, q),
             None => pool.entry(base).or_default().push(p),
         }
     }
     out
+}
+
+fn write_point(positions: &mut [f32], i: usize, p: [f64; 3]) {
+    positions[i * 3..i * 3 + 3].copy_from_slice(&p.map(|c| c as f32));
 }
 
 /// 4 f32 ulps of the coordinate magnitude of `host` and the referenced vertices

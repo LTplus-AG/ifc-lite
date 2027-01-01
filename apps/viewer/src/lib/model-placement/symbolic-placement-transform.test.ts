@@ -29,6 +29,8 @@ import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse/index.js';
 import { roomDrawingContextKey, roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic.js';
 import { resolveCachedSymbolicLines, type DrawingSymbolicCacheEntry } from '@/hooks/drawingGenerationTypes.js';
 import { emptyPlacementState, importPlacements } from './state.js';
+import { placeMutatedSymbolic, placeRoomChainSymbolic } from './symbolic-placement-transform.js';
+import { joinProjects, LATER } from '../../../../../packages/parser/test/support/joined-projects.js';
 import {
   placeRoomSymbolic,
   registerRoomSymbolicSource,
@@ -2304,6 +2306,56 @@ describe('2D plan symbolic rotation across placement chains (#14913)', () => {
       useViewerStore.setState({ modelPlacement: emptyPlacementState() });
       state().stopCollab();
       setRemeshClientFactory(null);
+    }
+  });
+});
+
+/** The same building in metres and in millimetres, joined in both orders: the later one must land where it does alone. */
+describe('2D plan symbols of a later project (#14634)', () => {
+  const metres = makePlanFixture(), millimetres = makePlanFixture({ millimetres: true });
+  const parseText = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+  /** The wall and the window in it, as the parse draws them: in metres, at their places. */
+  const drawn = (from: number): FlatSymbolic => ({
+    ...createEmptyFlatSymbolic(),
+    typeNames: ['IfcWall'],
+    polyPoints: new Float32Array([3, -3, 7, -3, 4.5, -3, 5.5, -3]),
+    polyStart: new Uint32Array([0, 2, 4]),
+    polyOwner: new Uint32Array([from + 50, from + 70]),
+    polyWorldY: new Float32Array(2), polyFlags: new Uint8Array(2), polyType: new Uint16Array(2),
+  });
+  const assertPoints = (flat: FlatSymbolic, expected: number[], label: string) =>
+    expected.forEach((v, i) => assert.ok(Math.abs(flat.polyPoints[i]! - v) < 1e-3, `${label}: ${flat.polyPoints.join(' ')}`));
+
+  it('moves the symbols by the length unit of their own project', async () => {
+    for (const [first, later, perMetre] of [[metres, millimetres, 1000], [millimetres, metres, 1]] as const) {
+      const store = await parseText(joinProjects(first, later));
+      const view = new MutablePropertyView(null, 'm');
+      view.setPositionalAttribute(LATER + 53, 0, [4 * perMetre, 1 * perMetre, 0]);
+      assertPoints(placeMutatedSymbolic(drawn(LATER), store, view), [5, -3, 9, -3, 6.5, -3, 7.5, -3], `${perMetre} per metre`);
+    }
+  });
+
+  it('turns a wall of a shared room about its own place', async () => {
+    const roomOf = async (text: string, from: number) => {
+      const dataStore = await parseText(text);
+      const source: RoomSymbolicSource = {
+        dataStore, source: dataStore.source,
+        seededIds: new Set([from + 50, from + 70]), ownerIds: new Map([[from + 50, from + 50], [from + 70, from + 70]]),
+        placements: new Map([[from + 50, { location: [0, 0, 0], refDirection: [0, 1, 0] }]]),
+        baselines: new Map([[from + 50, { location: [0, 0, 0], refDirection: [1, 0, 0] }]]),
+        structuredPsets: new Map(), structuredQuantities: new Map(), structuredAttributes: new Map(),
+      };
+      const store = { source: new Uint8Array(0) } as unknown as IfcDataStore;
+      registerRoomSymbolicSource(store, source);
+      return { source, window: resolvePlacementLocalToWorld(store, from + 70, new Map(), null) };
+    };
+    for (const [first, later, name] of [[metres, millimetres, 'millimetres'], [millimetres, metres, 'metres']] as const) {
+      const alone = await roomOf(later, 0), both = await roomOf(joinProjects(first, later), LATER);
+      // The wall starts at (3, -3) and turns there.
+      assertPoints(placeRoomChainSymbolic(drawn(0), alone.source), [3, -3, 3, -7, 3, -4.5, 3, -5.5], `${name}, alone`);
+      assertPoints(placeRoomChainSymbolic(drawn(LATER), both.source), [3, -3, 3, -7, 3, -4.5, 3, -5.5], name);
+      assert.ok(alone.window && both.window, name);
+      alone.window.forEach((v, i) => assert.ok(Math.abs(v - both.window![i]!) < 1e-3, `${name}: window ${both.window!.join(' ')}`));
     }
   });
 });

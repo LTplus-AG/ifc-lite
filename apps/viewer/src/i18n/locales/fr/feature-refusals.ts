@@ -140,6 +140,7 @@ export const featureRefusalsFr = {
   'featureRefusal.site.groundMissing': { one: 'L’altitude du sol est indisponible : {count} emprise chargée n’a pas été placée en 3D, les couches existantes sont conservées. Réessayez plus tard ou passez à l’affichage 2D à plat.', other: 'L’altitude du sol est indisponible : {count} emprises chargées n’ont pas été placées en 3D, les couches existantes sont conservées. Réessayez plus tard ou passez à l’affichage 2D à plat.' },
   'featureRefusal.site.groundMissingEmpty': 'L’altitude du sol est indisponible. Aucune emprise de bâtiment trouvée dans cette zone.',
   'featureRefusal.site.elevationFallback': 'Les données de terrain principales sont indisponibles. Copernicus GLO-30 a été chargé via Planetary Computer.',
+  'featureRefusal.site.nycBuildingsFallback': 'Les données de bâtiments de la ville de New York n’ont pas pu être utilisées. Les emprises d’Overture Maps sont affichées pour toute la zone.',
   'featureRefusal.site.heightsMeasured': 'Hauteurs de bâtiments mesurées par lidar ({name}) : {measured}. Estimées, faute de mesure exploitable : {estimated}.',
   'featureRefusal.site.heightsSurfaceGaps': 'Le modèle de surface lidar présente ici des lacunes, davantage de hauteurs sont donc estimées : {reason}',
   'featureRefusal.site.heightsNotMeasured': 'Aucune hauteur de bâtiment n’a pu être mesurée par lidar, les hauteurs manquantes sont donc estimées : {reason}',

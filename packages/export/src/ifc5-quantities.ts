@@ -29,6 +29,8 @@ export interface Ifc5LeftOutQuantity {
   entityId: number;
   setName: string;
   quantityName: string;
+  /** A rejected edit can leave the original quantity in the file (#14820). */
+  warning?: string;
   /**
    * `no-official-name`: only names of the official IFC5 schema were asked for, and it has none for this one,
    * or the name stands for something else there, such as an area called `Length`.
@@ -67,7 +69,9 @@ export class Ifc5QuantityWriter {
 
   /** `parentOf` is the tree of the export: it says which project, and so which units, an element belongs to. */
   constructor(store: IfcDataStore, view: MutablePropertyView | null, private readonly onlyKnown: boolean, parentOf: ReadonlyMap<number, number>) {
-    this.reader = new Ifc5QuantityReader(store, view);
+    this.reader = new Ifc5QuantityReader(store, view, (entityId, setName, quantityName, warning) => {
+      this.leftOut.push({ entityId, setName, quantityName, reason: 'not-writable', warning });
+    });
     this.units = isIfcxStore(store) ? null : new Ifc5QuantityUnits(store, view, parentOf);
     this.sourcelessTabular = !store.source?.length && store.sourceKind === 'tabular';
   }

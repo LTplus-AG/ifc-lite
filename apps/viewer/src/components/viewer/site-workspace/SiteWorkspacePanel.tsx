@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
-import { getIfcLengthUnitScale, mergeProjectedCRS, supportsStandardGeoreferencing } from '@/lib/geo/effective-georef';
+import { getGeoreferenceLengthUnitScale, mergeProjectedCRS, supportsStandardGeoreferencing } from '@/lib/geo/effective-georef';
 import { isReadOnlyCoordinateOperation } from '@/components/viewer/properties/georef-notices';
 import { declareVerticalDatum, isVerticalDatumTarget } from '@/components/viewer/properties/georef-authoring';
 import { useSiteWorkspaceRequest, type SiteWorkspaceTab } from '@/lib/site-workspace/navigation';
@@ -91,7 +91,7 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
     return dataStore ? extractGeoreferencingOnDemand(dataStore) : null;
   }, [hostModel?.ifcDataStore]);
   const mergedCRS = useMemo(() => {
-    const lengthUnitScale = hostModel?.ifcDataStore ? getIfcLengthUnitScale(hostModel.ifcDataStore) : 1;
+    const lengthUnitScale = hostModel?.ifcDataStore ? getGeoreferenceLengthUnitScale(hostModel.ifcDataStore) : 1;
     return mergeProjectedCRS(hostGeoref?.projectedCRS, hostModelId ? georefMutations.get(hostModelId)?.projectedCRS : undefined, lengthUnitScale);
   }, [georefMutations, hostGeoref, hostModel?.ifcDataStore, hostModelId]);
   const georefEditable = placementAvailable && modelEditEnabled
@@ -149,6 +149,9 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
               </Select>
             ) : <span className="truncate font-medium text-foreground">{models.get(hostModelId)?.name}</span>}
           </div>
+        )}
+        {!thirdPartyEnabled && (
+          <p className="mb-2 px-1 text-xs text-muted-foreground">{t('siteContext.workspace.offline')}</p>
         )}
         <div role="tablist" aria-label={t('ribbon.view.siteGroup')} className="flex flex-wrap gap-1 pb-2">
           {TABS.map(({ id, labelKey, Icon }) => {

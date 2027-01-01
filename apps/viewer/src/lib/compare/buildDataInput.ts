@@ -67,7 +67,7 @@ export function buildDataInput(
       name: set.name,
       properties: set.properties
         .filter((property) => !isGeometricDataName(property.name))
-        .map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units) })),
+        .map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units, property, store) })),
     }))
     .filter((set) => set.properties.length > 0);
 

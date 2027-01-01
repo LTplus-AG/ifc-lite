@@ -1188,6 +1188,26 @@ matching native admission-refusal semantics. Repeated reads and batches do not a
 record twice. These counters are separate from owned-producer refusal warnings
 and CSG failure diagnostics. They do not change which geometry is emitted.
 
+An opening cut can leave a closed surface with the wrong volume. The engine
+keeps the result and reports `OpeningVolumeOutOfRange` against the host in
+`failuresByReason` if the body grows or the missing volume exceeds what the
+openings could remove. The tolerance grows with the surface area and the
+magnitude of the stored coordinates. Rust callers can drain the separate
+count of parts without a reliable volume, including open surfaces, with
+`GeometryRouter::take_unchecked_opening_volumes()`.
+
+The native warning counts these retained cuts separately from dropped cuts
+and accepted results with open surfaces.
+
+The check clips merged opening boxes to the host bounds, allows for
+intentionally lengthened windows and deducts the largest overlap with any
+of the previous eight boxes. If a cut looks excessive, it also checks the
+wall frame used for turned windows and accepts the larger allowance. For
+unextended closed cutters with other shapes, the sum of their
+volumes can tighten that bound. Overlaps farther apart in the list, several
+overlaps on one opening and gaps inside the host bounds can hide smaller
+errors.
+
 Pipeline diagnostics schema 2 counts `silentNoOps` using measured area and
 volume for clean rectangular cuts, matching geometry diagnostics schema 6.
 Both measurements must stay within 0.1% of the original. Pipeline schema 1

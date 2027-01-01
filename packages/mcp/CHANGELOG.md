@@ -1,5 +1,36 @@
 # @ifc-lite/mcp
 
+## 0.46.0
+
+### Minor Changes
+
+- [#15977](https://github.com/LTplus-AG/ifc-lite/pull/15977) [`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f) Thanks [@louistrue](https://github.com/louistrue)! - Use ifcx-param 0.6.0 in the CLI, viewer, MCP and geometry runtime. Batch output and evaluated drafts record the effective bake profile. Readers check stored geometry against the project profile and report missing material nodes. Regenerate older language-1.0 bakes from their original inputs before using the product exporter.
+
+- [#15982](https://github.com/LTplus-AG/ifc-lite/pull/15982) [`7a1ab56`](https://github.com/LTplus-AG/ifc-lite/commit/7a1ab56699792dcc05fe06dcd0df5368c0a46abd) Thanks [@louistrue](https://github.com/louistrue)! - Statically register the 46 browser bridge `tab_*` viewer tools (plus `tab_show_ui`) at server startup in `--bridge` mode so MCP clients that do not refresh their tool list after `notifications/tools/list_changed` (such as ChatGPT STDIO) still expose and dispatch them once paired. Calling an unpaired `tab_*` tool returns a `VIEWER_NOT_CONNECTED` error (`Viewer not connected`) until a browser tab connects; paired tool dispatch, permission enforcement, and `notifications/tools/list_changed` notifications are preserved.
+
+### Patch Changes
+
+- Updated dependencies [[`bc0a223`](https://github.com/LTplus-AG/ifc-lite/commit/bc0a223f43c2de974a0263c077138306d0c47d16), [`bc0a223`](https://github.com/LTplus-AG/ifc-lite/commit/bc0a223f43c2de974a0263c077138306d0c47d16), [`bc0a223`](https://github.com/LTplus-AG/ifc-lite/commit/bc0a223f43c2de974a0263c077138306d0c47d16), [`681c1d9`](https://github.com/LTplus-AG/ifc-lite/commit/681c1d9dfee260ef6ee95ba1d4fc217bac484ded), [`bbc961c`](https://github.com/LTplus-AG/ifc-lite/commit/bbc961c9b2ae11c5c3bd26504625816a4f5dd482), [`ae521cc`](https://github.com/LTplus-AG/ifc-lite/commit/ae521cc3e6d3dccc21f8e86355d08e8a04bed4e3), [`4465a78`](https://github.com/LTplus-AG/ifc-lite/commit/4465a782a990900207e846e85e3e6fc0537034b4), [`5f329ff`](https://github.com/LTplus-AG/ifc-lite/commit/5f329ff03501563633cae95ba2b8d174260fa4aa), [`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f), [`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f), [`8ca0070`](https://github.com/LTplus-AG/ifc-lite/commit/8ca007069c8b9976ce1b06e27bb0009d3995409f), [`1d40742`](https://github.com/LTplus-AG/ifc-lite/commit/1d40742efc4a271bc77aeb7607b497ca86694b3a), [`afe1804`](https://github.com/LTplus-AG/ifc-lite/commit/afe180406a2ec804b0e760c721e2f2840253dc5a), [`1cc973e`](https://github.com/LTplus-AG/ifc-lite/commit/1cc973edee06ffb8c86aadc0dcdbe3c1bb208186), [`bbfeebe`](https://github.com/LTplus-AG/ifc-lite/commit/bbfeebe3c95715bc3974c17202410f7203d9a83f), [`8248ba5`](https://github.com/LTplus-AG/ifc-lite/commit/8248ba51964bafb89c345433abae16a9fd343988)]:
+  - @ifc-lite/wasm@20.0.0
+  - @ifc-lite/ifcx@8.0.0
+  - @ifc-lite/param-runtime@0.6.0
+  - @ifc-lite/create@11.1.0
+  - @ifc-lite/mutations@8.0.0
+  - @ifc-lite/sdk@15.0.0
+  - @ifc-lite/export@12.0.1
+  - @ifc-lite/parser@11.9.1
+  - @ifc-lite/clash@4.0.5
+  - @ifc-lite/diff@0.13.21
+  - @ifc-lite/geometry@12.1.3
+  - @ifc-lite/viewer-core@0.3.8
+  - @ifc-lite/collab@0.14.1
+  - @ifc-lite/merge@0.5.7
+  - @ifc-lite/flow-nodes@0.17.3
+  - @ifc-lite/rules@0.10.2
+  - @ifc-lite/sandbox@4.5.1
+  - @ifc-lite/ids@5.1.3
+  - @ifc-lite/ids-authoring@0.4.9
+
 ## 0.45.0
 
 ### Minor Changes

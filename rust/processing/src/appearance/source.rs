@@ -131,6 +131,10 @@ impl<'a> Source<'a> {
     pub fn entity(&mut self, id: u32) -> Result<DecodedEntity, String> {
         self.decoder.decode_by_id(id).map_err(|e| e.to_string())
     }
+    /// Refuse a product written in other units than the ones this session works in (#14634).
+    pub fn check_units(&self, product: u32) -> Result<(), String> {
+        self.context.as_ref().map_or(Ok(()), |context| context.check_units(product))
+    }
     /// Check completeness before using the canonical resolver: the shared
     /// chain walk (visited set, no depth cap) under appearance authoring's
     /// policy, local links only, a 2D `RelativePlacement` accepted.
@@ -141,6 +145,7 @@ impl<'a> Source<'a> {
             planar_relative: true,
             strict_spatial: false,
         };
+        self.check_units(product.id)?;
         let id = match product.get(slot::IfcProduct::OBJECT_PLACEMENT.index()) {
             None | Some(A::Null) => return Ok(()),
             value => value.and_then(A::as_entity_ref).ok_or("Invalid ObjectPlacement")?,

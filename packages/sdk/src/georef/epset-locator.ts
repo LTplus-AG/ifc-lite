@@ -16,7 +16,7 @@
  * created, which one the reader takes is not known: that is reported in `ambiguous`, never guessed.
  */
 
-import { EntityExtractor, georefPsetKey, georefPsetsInUse, isCountedValue, isUnrepresentableNumericValue, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, georefPsetKey, georefPsetsInUse, isCountedValue, isUnrepresentableNumericValue, propertyDefinitionRefsOfValue, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities, type EffectiveEntities } from './effective-entities.js';
 import type { EPSetLocation } from './model-facts.js';
@@ -89,10 +89,11 @@ function sourceRels(store: IfcDataStore, sets: SourceSets): NonNullable<SourceSe
   for (const id of store.entityIndex?.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []) {
     const ref = sourceRef(store, id);
     const attrs = ref && extractor?.extractEntity(ref)?.attributes;
-    if (attrs && typeof attrs[5] === 'number') {
-      let bucket = sets.rels.get(attrs[5]);
-      if (!bucket) sets.rels.set(attrs[5], (bucket = []));
-      bucket.push({ id, hosts: (Array.isArray(attrs[4]) ? attrs[4] : []).filter((h): h is number => typeof h === 'number') });
+    // One set, or several in an IfcPropertySetDefinitionSet.
+    for (const set of new Set(propertyDefinitionRefsOfValue(attrs?.[5]))) {
+      let bucket = sets.rels.get(set);
+      if (!bucket) sets.rels.set(set, (bucket = []));
+      bucket.push({ id, hosts: (Array.isArray(attrs![4]) ? attrs![4] : []).filter((h): h is number => typeof h === 'number') });
     }
   }
   return sets.rels;
@@ -169,10 +170,11 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
     for (const id of new Set([...named.keys(), ...renamedOut, ...sets.named.keys()])) for (const r of bySet.get(id) ?? []) if (!view.isDeleted(r.id)) rels.push({ hosts: r.hosts, set: id });
     for (const id of created('IFCRELDEFINESBYPROPERTIES')) {
       const read = effective.attributesOf(id);
-      if ('attributes' in read && typeof read.attributes[5] === 'number') {
-        const setName = named.get(read.attributes[5]);
+      if (!('attributes' in read)) continue;
+      for (const set of new Set(propertyDefinitionRefsOfValue(read.attributes[5]))) {
+        const setName = named.get(set);
         if (setName !== undefined) createdNames.push(setName);
-        rels.push({ hosts: (Array.isArray(read.attributes[4]) ? read.attributes[4] : []).filter((h): h is number => typeof h === 'number'), set: read.attributes[5] });
+        rels.push({ hosts: (Array.isArray(read.attributes[4]) ? read.attributes[4] : []).filter((h): h is number => typeof h === 'number'), set });
       }
     }
   }

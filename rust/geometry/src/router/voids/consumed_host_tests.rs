@@ -531,3 +531,54 @@ fn param_rect_defers_flush_overhanging_door_with_f64_fuzz_14570() {
         );
     }
 }
+
+const SECOND_END: f64 = 2.0 - 4e-6;
+
+fn successive_openings_14988() -> VoidContext {
+    let lower = boxed([-3.0, -1.0, -1.0], [3.0, 1.0, 1.0]);
+    let left = boxed([-3.0, -1.0, -1.0], [SECOND_END, 1.0, 4.0]);
+    context(vec![lower, left], None)
+}
+
+// Overlapping boxes can be fused before either sequential cut. Exercise
+// both the ordinary route and the second cut on an already mutated host.
+fn second_opening_cuts(host: &Mesh, ctx: &VoidContext) -> [Mesh; 2] {
+    let bounds = world_host_bounds(host);
+    let cut = || GeometryRouter::new().cut_in_frame(host.clone(), ctx, ID, bounds, true);
+    let ordinary = cut();
+    coaxial_union::set_enabled_override(Some(false));
+    let sequential = cut();
+    coaxial_union::set_enabled_override(None);
+    [ordinary, sequential]
+}
+
+#[test]
+fn near_total_second_opening_does_not_restore_the_first_cut_14988() {
+    // First remove the bottom metre. A retry against the original wall
+    // would bring that metre back in the 4 µm strip at the right end.
+    for out in second_opening_cuts(&wall(), &successive_openings_14988()) {
+        assert!(crate::exact_topology::strict_closed_mesh(&out));
+        let (lo, hi) = out.bounds();
+        assert!((lo.z - 1.0).abs() < 1e-6 && (hi.z - 3.0).abs() < 1e-6);
+        assert!((hi.x - 2.0).abs() < 1e-6 && (hi.x - lo.x - 4e-6).abs() < 0.25e-6);
+    }
+}
+
+#[test]
+fn flush_second_opening_consumes_the_host_after_the_first_cut_14988() {
+    // The same cuts now meet the authored end exactly. The first cut snaps
+    // that end to 2 m, so the apparent strip in the remaining mesh is spurious.
+    let host = GeometryRouter::make_box_mesh(
+        Point3::new(-2.0, -0.1, 0.0),
+        Point3::new(SECOND_END, 0.1, 3.0),
+    );
+    let ctx = successive_openings_14988();
+    for out in second_opening_cuts(&host, &ctx) {
+        assert!(out.is_empty(), "the exact path left a strip outside the authored wall");
+    }
+
+    // Only the owned execution publishes the consumed flag for an empty cut.
+    let router = GeometryRouter::new();
+    assert!(router.apply_void_context(host, &ctx, ID).is_empty());
+    assert!(router.host_consumed_by_void(ID));
+}

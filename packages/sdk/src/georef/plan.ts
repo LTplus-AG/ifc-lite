@@ -20,6 +20,7 @@
 
 import type { StepExportOptions } from '@ifc-lite/export';
 import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, idList, relevantSetsOf, type EPSetLocation, type GeorefModelFacts } from './model-facts.js';
+import { requireAnchor } from './anchor.js';
 import { describeSet } from './epset-locator.js';
 import { compact, emptyGeoreferencingState, rotationOf } from './read.js';
 import { rejectUnknownKeys, requireMapUnit, requireNumber, requirePresent, requireText, resolveFactors, resolveRotation } from './validate.js';
@@ -107,34 +108,6 @@ export function requireStorage(facts: GeorefModelFacts): GeorefStorage {
     'UNSUPPORTED_SCHEMA',
     `Georeferencing can be written to IFC2X3 (ePSet_MapConversion/ePSet_ProjectedCRS), IFC4 and IFC4X3 models; this model is ${facts.schema || 'of unknown schema'}.`,
   );
-}
-
-/** The anchor an IfcMapConversion (or the IFC2X3 sets) hangs off, or a refusal. */
-export function requireAnchor(facts: GeorefModelFacts, storage: GeorefStorage): number {
-  if (storage === 'entities') {
-    if (facts.contexts.length === 0) {
-      throw new GeoreferencingError(
-        'NO_ANCHOR',
-        'The model has no IfcGeometricRepresentationContext, so an IfcMapConversion has no SourceCRS to convert from. Nothing was written.',
-        ['IfcGeometricRepresentationContext'],
-      );
-    }
-    return facts.contexts[0];
-  }
-  if (facts.sites.length === 0) {
-    throw new GeoreferencingError(
-      'NO_ANCHOR',
-      'The model has no IfcSite to carry the IFC2X3 ePSet_MapConversion/ePSet_ProjectedCRS property sets. Nothing was written.',
-      ['IfcSite'],
-    );
-  }
-  if (facts.sites.length > 1) {
-    throw new GeoreferencingError(
-      'AMBIGUOUS',
-      `The model has ${facts.sites.length} IfcSites (${idList(facts.sites)}); the IFC2X3 property-set convention names one. Nothing was written.`,
-    );
-  }
-  return facts.sites[0];
 }
 
 /** The georeferencing records a `set --replace` or `remove` deletes. */
@@ -326,6 +299,7 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
   }
   const { crs, mc, mapUnit, notes } = resolveFullInput(input, ctx);
   if (existing.length > 0) notes.push(`Replaced: ${existing.join(', ')}.`);
+  if (ctx.facts.unreadableUnitConversion !== null) notes.push(`${ctx.facts.unreadableUnitConversion} belonged to an IfcProject whose length unit cannot be read. The new georeference belongs to another IfcProject, and its values are in the unit of that one.`);
   if (storage === 'entities') notes.push(...contextNotes(ctx.facts));
   notes.push(...siteNotes(ctx.facts));
   const base = {

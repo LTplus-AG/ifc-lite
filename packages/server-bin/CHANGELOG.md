@@ -1,5 +1,19 @@
 # @ifc-lite/server-bin
 
+## 6.1.1
+
+### Patch Changes
+
+- [#15954](https://github.com/LTplus-AG/ifc-lite/pull/15954) [`4465a78`](https://github.com/LTplus-AG/ifc-lite/commit/4465a782a990900207e846e85e3e6fc0537034b4) Thanks [@louistrue](https://github.com/louistrue)! - Keep finish-layer recesses in turned walls 200 m or more from the origin from cutting through the wall core. World-scale single-precision rounding is now projected onto the opening penetration axis so flush recess mouths stay open without extending through the wall, while interior through-openings and perpendicular shifts preserve full cuts.
+
+- [#15948](https://github.com/LTplus-AG/ifc-lite/pull/15948) [`5f329ff`](https://github.com/LTplus-AG/ifc-lite/commit/5f329ff03501563633cae95ba2b8d174260fa4aa) Thanks [@louistrue](https://github.com/louistrue)! - A cut can leave a thin flap sticking out past the edge of a surface. Mesh cleanup now drops a free tip when its two sides fold back over a shorter border. This keeps the tip from extending the reported bounds.
+
+- [#15962](https://github.com/LTplus-AG/ifc-lite/pull/15962) [`8ca0070`](https://github.com/LTplus-AG/ifc-lite/commit/8ca007069c8b9976ce1b06e27bb0009d3995409f) Thanks [@louistrue](https://github.com/louistrue)! - Restore shared corners and split mismatched edges when merging faces opens a seam along a beam recess.
+
+- [#15958](https://github.com/LTplus-AG/ifc-lite/pull/15958) [`afe1804`](https://github.com/LTplus-AG/ifc-lite/commit/afe180406a2ec804b0e760c721e2f2840253dc5a) Thanks [@louistrue](https://github.com/louistrue)! - Preserve a wall's thickness when the extrusion placement brings a distant profile back near the origin. This also covers tapered extrusions and walls with openings through their whole height, and keeps a failed bounded cut at the end face from leaving a thin skin.
+
+- [#15956](https://github.com/LTplus-AG/ifc-lite/pull/15956) [`8248ba5`](https://github.com/LTplus-AG/ifc-lite/commit/8248ba51964bafb89c345433abae16a9fd343988) Thanks [@louistrue](https://github.com/louistrue)! - Cutting an opening through a stepped bar after trimming its end at an angle now keeps the narrow step and leaves the bar closed.
+
 ## 6.1.0
 
 ### Minor Changes

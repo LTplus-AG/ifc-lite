@@ -32,8 +32,9 @@ import {
   type SimplifiedElementMesh,
 } from '@ifc-lite/geometry';
 import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geometry-class';
-import { IfcParser } from '@ifc-lite/parser';
+import { IfcParser, scanIfcEntities } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { elementLengthScales } from './element-length-scales.js';
 import { StepExporter } from './step-exporter.js';
 import {
   applySimplifiedGeometry,
@@ -51,7 +52,7 @@ export interface DemeshSessionOptions {
   meshes?: MeshData[];
   /** `coordinateInfo.originShift` of the load that produced `meshes`. */
   originShift?: { x: number; y: number; z: number };
-  /** Metres per project length unit; extracted from the file when omitted. */
+  /** Metres per length unit of every element; read from the file, per project, when omitted. */
   unitScale?: number;
   /** Reuse the app's initialized GeometryProcessor instead of creating one. */
   geometryProcessor?: GeometryProcessor;
@@ -88,14 +89,13 @@ export class DemeshSession {
   private generation = 0;
   private meshes: MeshData[] | null = null;
   private originShift: { x: number; y: number; z: number };
-  private unitScale: number | null;
   // Single-flight guards: concurrent calls (rapid button presses) must share
   // ONE processor init / meshing pass / unit-scale scan. The promises are
   // sticky on rejection too — a fatal wasm init failure stays terminal for
   // the session instead of spawning a second doomed processor.
   private gpPromise: Promise<GeometryProcessor> | null = null;
   private meshesPromise: Promise<MeshData[]> | null = null;
-  private unitScalePromise: Promise<number> | null = null;
+  private unitScalePromise: Promise<(expressId: number) => number> | null = null;
   /** expressId -> state of the CURRENT simplification (from-original). */
   private readonly applied = new Map<number, SimplifiedElementMesh>();
 
@@ -104,7 +104,6 @@ export class DemeshSession {
     this.options = options;
     this.meshes = options.meshes ?? null;
     this.originShift = options.originShift ?? { x: 0, y: 0, z: 0 };
-    this.unitScale = options.unitScale ?? null;
   }
 
   /** The level currently applied to an element (0 = untouched). */
@@ -165,7 +164,7 @@ export class DemeshSession {
     const generation = this.generation;
     const meshes = await this.ensureMeshes();
     this.checkGeneration(generation);
-    const unitScale = await this.ensureUnitScale();
+    const unitScaleOf = await this.ensureUnitScale();
     this.checkGeneration(generation);
     const gp = await this.ensureProcessor();
     this.checkGeneration(generation);
@@ -174,20 +173,27 @@ export class DemeshSession {
     for (const id of expressIds) {
       levels.set(id, Math.min(5, level ?? this.levelOf(id) + 1));
     }
-    const targetIds = new Set(levels.keys());
-    // Always simplify from the ORIGINAL records of the selection.
-    const records = meshes.filter((m) => targetIds.has(m.expressId));
-
-    const out = gp.simplifyMeshes(records, levels, {
-      originShift: this.originShift,
-      unitScale,
-    });
-    if (!out) {
-      throw new Error('DemeshSession.simplify: geometry processor is not initialized');
+    // Always simplify from the ORIGINAL records of the selection, those of one length unit together: the replacements
+    // are written in the units of the element's own project (#14634).
+    const levelsByScale = new Map<number, Map<number, number>>();
+    for (const [id, elementLevel] of levels) {
+      const scale = unitScaleOf(id);
+      let group = levelsByScale.get(scale);
+      if (!group) levelsByScale.set(scale, group = new Map());
+      group.set(id, elementLevel);
     }
+    if (levelsByScale.size === 0) levelsByScale.set(1, levels);
+    const outputs = [...levelsByScale].map(([unitScale, group]) => {
+      const out = gp.simplifyMeshes(meshes.filter((m) => group.has(m.expressId)), group, {
+        originShift: this.originShift,
+        unitScale,
+      });
+      if (!out) throw new Error('DemeshSession.simplify: geometry processor is not initialized');
+      return out;
+    });
 
-    const result: DemeshSimplifyResult = { renderMeshes: [], elements: [], skipped: out.skipped };
-    for (const el of out.elements) {
+    const result: DemeshSimplifyResult = { renderMeshes: [], elements: [], skipped: outputs.flatMap((out) => out.skipped) };
+    for (const el of outputs.flatMap((out) => out.elements)) {
       this.applied.set(el.expressId, el);
       result.renderMeshes.push(el.render);
       result.elements.push({
@@ -362,10 +368,10 @@ export class DemeshSession {
     return this.meshesPromise;
   }
 
-  private ensureUnitScale(): Promise<number> {
+  private ensureUnitScale(): Promise<(expressId: number) => number> {
     this.unitScalePromise ??= (async () => {
-      if (this.unitScale !== null) return this.unitScale;
-      const { scanIfcEntities, extractLengthUnitScale } = await import('@ifc-lite/parser');
+      const stated = this.options.unitScale;
+      if (stated !== undefined) return () => stated;
       const { entityRefs } = await scanIfcEntities(toArrayBuffer(this.source));
       const byId = new Map<number, (typeof entityRefs)[number]>();
       const byType = new Map<string, number[]>();
@@ -376,8 +382,7 @@ export class DemeshSession {
         if (list) list.push(ref.expressId);
         else byType.set(type, [ref.expressId]);
       }
-      this.unitScale = extractLengthUnitScale(this.source, { byId, byType });
-      return this.unitScale;
+      return elementLengthScales(this.source, { byId, byType });
     })();
     return this.unitScalePromise;
   }

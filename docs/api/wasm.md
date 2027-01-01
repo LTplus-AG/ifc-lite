@@ -688,7 +688,7 @@ Unsupported effective types remain excluded.
 
 Within a tier, a direct body type such as `SweptSolid` excludes shapes
 typed `MappedRepresentation` in either order, before testing drawability.
-The first drawable item among the remaining shapes wins in document order.
+The first drawable item among the remaining shapes determines the map hint in document order.
 For example, a solid with both labels absent has no type that excludes
 mapped shapes. If it precedes a mapped `Body-FallBack`, its zero hint wins.
 In reverse order, the map ID wins. Giving that legacy solid the
@@ -736,10 +736,34 @@ recovers a block's byte offset. The remaining columns use the following types.
 
 | Field | Type |
 | --- | --- |
-| `prodWorldXyz` | `Float32Array` |
+| `prodWorldXyz` | `Float32Array`, 3 values per product |
+| `prodPoints` | `Float32Array`, 9 values per product |
+| `pendingPoints` | `Float64Array`, 22 values per pending face set |
 | `sharedPlaceMats`, `spatialNodeElevations` | `Float64Array` |
 | `spatialNodeKinds` | `Uint8Array` |
 | `spatialNodeNames` | `string[]` |
+
+`prodWorldXyz` is the origin of the product's placement. Some writers give all
+products one placement and put the real place into the coordinates. `prodPoints`
+then tells where a product is: its first point, and the lowest and the highest
+corner of the box around all its points, through the placement and in the length
+unit of the file. When the first drawable item is a triangulated, triangulated
+irregular or polygonal face set, it supplies the first point. The box includes
+every such face set in the selected representation. Reordering those face sets
+can change the first point while preserving the box. The scanner combines the
+local boxes before applying the complete placement once. If an item is unknown,
+a required point list is unavailable, the first drawable has no face-set points,
+or the placement is incomplete, all nine values are `NaN`.
+
+If only the placement is incomplete, `pendingPoints` retains up to 65,536
+rows per push. Each holds the product row index, the row-major 3×4 affine
+up to the missing parent and the nine local point values. Push the missing
+placement records into a fresh scanner in data mode. Replace the row index
+in each request with the corresponding `prodUnresolvedParent` ID and pass
+up to 16,384 requests to `resolveLateProducts(requests)`. Its `Float32Array`
+holds the world origin and nine world point values per request. Missing
+chains return twelve `NaN` values. For origin-only requests use `NaN` for
+the nine local values. Invalid batch lengths return an empty array.
 
 ### ClashChunkWorker
 

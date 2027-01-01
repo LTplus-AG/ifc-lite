@@ -146,7 +146,7 @@ fn sample(
         None
     };
     // Preserve the canonical NaN-last station order.
-    authored.sort_by(|a, b| crate::cmp_f64_nan_last(a.1.distance_along, b.1.distance_along));
+    crate::stable_sort_by(&mut authored, |a, b| crate::cmp_f64_nan_last(a.1.distance_along, b.1.distance_along));
 
     // Refuse out-of-range authored stations before probing or allocating (#15022).
     for (_, pos) in &authored {

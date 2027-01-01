@@ -34,10 +34,13 @@ export function receiptFinding(finding: RattleFinding): ReceiptFinding {
   };
 }
 
-/** A pass needs more than an empty list of findings: every check must have given its answer. */
+/** A pass needs more than an empty list of findings: every check and every rule must have given its answer. */
 export function verdictOf({ schema, valid, findings, notEvaluated, attestation }: RattleValidationReport): ReceiptVerdict {
   if (schema === 'unsupported') return 'unsupported';
   if (findings.length > 0) return 'fail';
+  // UNKNOWN can also mean a comparison the engine cannot decide. A receipt must
+  // not turn that ambiguity into a successful check or a schema violation.
+  if (attestation.whereUnknown > 0) return 'incomplete';
   const complete = Object.values(attestation.checks).every(status => status === 'complete');
   return valid && complete && notEvaluated.length === 0 ? 'pass' : 'incomplete';
 }
@@ -85,7 +88,8 @@ export async function certify(source: Uint8Array, options: CertifyOptions): Prom
   const { binDir, release, issuer, timeoutMs, maxFindings } = options;
   // The manifest is read once, so the bytes that were compared with the pin are the ones that check the programs.
   const manifest = await readFile(join(binDir, 'SHA256SUMS'));
-  const report = await validateWithRattle(source, { binDir, verifySums: manifest, timeoutMs });
+  // The checks of the unproved TypeScript validator would change verdicts, so they start with a rollout of their own.
+  const report = await validateWithRattle(source, { binDir, verifySums: manifest, timeoutMs, ordinaryChecks: false });
   const { attestation, schema } = report;
   if (attestation.manifestSha256 !== release.manifestSha256) throw new Error(`SHA256SUMS is not the one of release ${release.commit}`);
 
@@ -93,12 +97,6 @@ export async function certify(source: Uint8Array, options: CertifyOptions): Prom
   const rules = schemaFamily ? await ruleCoverage(binDir, schemaFamily) : { total: 0, skipped: [] };
   const findings = report.findings.map(receiptFinding);
   const notEvaluated = report.notEvaluated.map(({ label, reason }) => clean(`${label}: ${reason}`));
-  if (schema !== 'unsupported') {
-    for (const [check, status] of Object.entries(checks)) {
-      if (status === 'unsupported') notEvaluated.push(`${check}: no verified program covers this check for ${schema}`);
-      if (status === 'not-installed') notEvaluated.push(`${check}: the program or its rule table is not installed`);
-    }
-  }
   const hashes = (items: ReadonlyArray<{ name: string; sha256: string }>) => Object.fromEntries(items.map(({ name, sha256 }) => [name, sha256]));
   const body: ReceiptBody = {
     format: RECEIPT_FORMAT, issuer, issuedAt: new Date().toISOString(),

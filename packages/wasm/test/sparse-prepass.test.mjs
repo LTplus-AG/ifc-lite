@@ -341,6 +341,39 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
     }
   });
 
+  it('refuses projects in different units, which only the whole-file pre-pass can place (#14634)', async () => {
+    const other = (prefix) => SAMPLE_IFC.replace('ENDSEC;\nEND-ISO', [
+      "#70=IFCPROJECT('0000000000000000000070',$,'P2',$,$,$,$,(#40),#72);",
+      `#71=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);`, '#72=IFCUNITASSIGNMENT((#71));', 'ENDSEC;\nEND-ISO',
+    ].join('\n'));
+    for (const [prefix, refusal] of [['$', 'projects in different units'], ['.MILLI.', undefined]]) {
+      const api = await loadApi();
+      try {
+        const bytes = new TextEncoder().encode(other(prefix));
+        const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength, true);
+        api.sparseBegin(bytes.subarray(0, shard.starts[0]), 0);
+        const install = (wanted) => api.sparseInstall(
+          Uint32Array.from(Array.from(shard.ids).flatMap((id, i) => (wanted(id) ? [id, shard.starts[i], shard.lengths[i]] : []))), bytes,
+        );
+        const stage1 = () => api.sparsePrepass(1, packU32Slices(
+          // The header's tail names the projects after the first.
+          Uint32Array.of(1, 1, 1, 7, shard.ids.length, shard.ids.length, 0, 70),
+          Uint32Array.of(41), Uint32Array.of(1), Uint32Array.of(7), EMPTY_U32, EMPTY_U32,
+        ), EMPTY_F64);
+        install((id) => id < 70);
+        const missing = stage1();
+        assert.ok(missing.misses.includes(70), 'the second project is asked for like any other record');
+        assert.equal(missing.sparseFacts.unsupported, undefined, 'nothing is refused while records are missing');
+        install((id) => id >= 70);
+        const complete = stage1();
+        assert.equal(complete.misses.length, 0);
+        assert.equal(complete.sparseFacts.unsupported, refusal);
+      } finally {
+        api.free();
+      }
+    }
+  });
+
   it('reports an unknown unit prefix once, however often the units are read (#14565)', async () => {
     const api = await loadApi();
     const warn = console.warn;

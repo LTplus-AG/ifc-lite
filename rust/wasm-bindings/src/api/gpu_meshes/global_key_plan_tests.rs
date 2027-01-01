@@ -117,3 +117,18 @@ fn to_local_gives_a_mirrored_copy_the_order_of_the_shape() {
     assert!(!same_triangles(&[0, 1, 2], &mirrored.indices, false) && !same_triangles(&[0, 1, 2], &plain.indices, true));
     assert!(!same_triangles(&[0, 1, 2, 0, 2, 3], &plain.indices, false));
 }
+
+// #13918. Equal minimum ids must use the entire 128-bit content key as the tie
+// breaker across single-stage and multi-stage planning.
+#[test]
+fn build_key_plan_breaks_min_id_ties_by_full_key() {
+    let items = [Some(u128::MAX), Some(1), Some(1u128 << 64)];
+    let plan = build_key_plan(&[7, 7, 7], &items, &FxHashSet::default(), 1, usize::MAX);
+    assert_eq!(plan.keys, 3);
+    assert_eq!(plan.job_plan, vec![2, 0, 1]);
+
+    // Multi-stage: first wave plans the two keys that reach gate; later wave adds the third.
+    let staged = build_key_plan(&[7, 7, 7], &items, &FxHashSet::default(), 1, 2);
+    assert_eq!(staged.keys, 3);
+    assert_eq!(staged.job_plan, vec![1, 0, 2]);
+}

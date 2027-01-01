@@ -1,5 +1,15 @@
 # @ifc-lite/collab-server
 
+## 0.12.2
+
+### Patch Changes
+
+- Updated dependencies [[`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f), [`db10412`](https://github.com/LTplus-AG/ifc-lite/commit/db104120b628741e72de0f877b0e04147300209f)]:
+  - @ifc-lite/ifcx@8.0.0
+  - @ifc-lite/diff@0.13.21
+  - @ifc-lite/collab@0.14.1
+  - @ifc-lite/merge@0.5.7
+
 ## 0.12.1
 
 ### Patch Changes

@@ -221,17 +221,17 @@ impl Select {
             _ if is_drawing_camera_annotation(element) => SmallVec::new(),
             Self::Meshed => tiers.select(representations, element, tiers.drawn),
             Self::RtcVotable => {
-                let mut votable: SmallVec<[(BodyTier, &DecodedEntity); 2]> = reps
+                let mut votable: SmallVec<[((bool, BodyTier), &DecodedEntity); 2]> = reps
                     .zip(&tiers.slots)
                     .filter_map(|((rep, role), slot)| {
                         let ty = effective_element_rep_type(element, rep);
                         let admitted = ty.is_some_and(|ty| self.admits_non_body(element, rep, ty))
                             || (role.is_some() && self.admits_body(ty));
-                        slot.filter(|_| admitted).map(|slot| (slot.tier, rep))
+                        slot.filter(|_| admitted).map(|slot| ((slot.tier != tiers.drawn, slot.tier), rep))
                     })
                     .collect();
                 // Stable: list order within a tier, the drawn tier first.
-                votable.sort_by_key(|(tier, _)| (*tier != tiers.drawn, *tier));
+                crate::stable_sort_by(&mut votable, |a, b| a.0.cmp(&b.0));
                 votable.into_iter().map(|(_, rep)| rep).collect()
             }
             Self::Body => {

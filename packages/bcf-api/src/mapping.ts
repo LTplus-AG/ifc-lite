@@ -40,6 +40,15 @@ function isFiniteNumber(value: unknown): value is number {
 }
 
 /**
+ * A topic index is a 32-bit integer in BCF-XML (`xs:int`), and the archive
+ * writer refuses anything else. A value no archive can hold is dropped here
+ * rather than loaded and then blocking the export. Zero is a valid index.
+ */
+function indexFromDto(value: unknown): number | undefined {
+  return isFiniteNumber(value) && Number.isInteger(value) && value >= -2147483648 && value <= 2147483647 ? value : undefined;
+}
+
+/**
  * Some servers send explicit `null` for empty optional fields instead of
  * omitting them; the in-memory model uses `undefined` throughout, so nulls
  * are normalized at this boundary.
@@ -220,7 +229,7 @@ export function topicFromApi(dto: BcfTopicDto): BCFTopic {
     topicType: orUndefined(dto.topic_type),
     topicStatus: orUndefined(dto.topic_status),
     priority: orUndefined(dto.priority),
-    index: isFiniteNumber(dto.index) ? dto.index : undefined,
+    index: indexFromDto(dto.index),
     creationDate: dto.creation_date ?? '',
     creationAuthor: dto.creation_author ?? '',
     modifiedDate: orUndefined(dto.modified_date),

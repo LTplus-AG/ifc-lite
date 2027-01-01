@@ -16,9 +16,9 @@
  *
  * Method matches scripts/check-clash-degenerate-reason-parity.test.mjs:
  * mutate a copy of the REAL source in a temp tree outside the repo and run
- * the UNMODIFIED checker against it via `--root`. Every mutation anchor is
- * asserted to exist in the real input first, so a drifted anchor fails the
- * suite instead of quietly testing nothing.
+ * the UNMODIFIED checker against it via `--root`. Every edit must change the
+ * file it is applied to, so a drifted anchor fails the suite instead of quietly
+ * testing nothing.
  *
  * Run: node --test scripts/check-collab-room-model-target.test.mjs
  * (wired as a step of the CI node-test job in .github/workflows/test.yml).
@@ -26,7 +26,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -45,10 +45,10 @@ const SLICES_REL = 'apps/viewer/src/store/slices';
 const SLICE_MODULES = readdirSync(join(ROOT, SLICES_REL)).filter(
   (name) => /^mutationSlice(\..+)?\.ts$/.test(name) && !/\.test\.ts$/.test(name),
 );
-const MUTATION = 'mutationSlice.ts';
-const AUTHORING = 'mutationSlice.authoringActions.ts';
-const DATA = 'mutationSlice.dataActions.ts';
-const PLACEMENT = 'mutationSlice.placementActions.ts';
+const MUTATION_REL = `${SLICES_REL}/mutationSlice.ts`;
+const AUTHORING_REL = `${SLICES_REL}/mutationSlice.authoringActions.ts`;
+const DATA_REL = `${SLICES_REL}/mutationSlice.dataActions.ts`;
+const PLACEMENT_REL = `${SLICES_REL}/mutationSlice.placementActions.ts`;
 const WALL_RESIZE_REL = 'apps/viewer/src/store/slices/mutation-wall-resize.ts';
 const REMESH_REL = 'apps/viewer/src/lib/remesh/remesh-service.ts';
 const ROTATE_REL = 'apps/viewer/src/store/slices/mutation-rotate-entity.ts';
@@ -57,38 +57,39 @@ const PUBLISH_REL = 'apps/viewer/src/sdk/adapters/store-adapter-collab.ts';
 const RECONSTRUCT_REL = 'apps/viewer/src/lib/collab/room-reconstruct.ts';
 const ROOM_STORE_LOOKUP = '    const store = roomStoreFor(get(), modelId);';
 
-const realCollab = readFileSync(join(ROOT, COLLAB_REL), 'utf8');
-const realCollabPlacement = readFileSync(join(ROOT, COLLAB_PLACEMENT_REL), 'utf8');
-const realSlice = Object.fromEntries(
-  SLICE_MODULES.map((name) => [name, readFileSync(join(ROOT, SLICES_REL, name), 'utf8')]),
-);
-const realAuthoring = realSlice[AUTHORING];
-const realData = realSlice[DATA];
-const realPlacement = realSlice[PLACEMENT];
-const realWallResize = readFileSync(join(ROOT, WALL_RESIZE_REL), 'utf8');
-const realRemesh = readFileSync(join(ROOT, REMESH_REL), 'utf8');
-const realRotate = readFileSync(join(ROOT, ROTATE_REL), 'utf8');
-const realPublish = readFileSync(join(ROOT, PUBLISH_REL), 'utf8');
-const realReconstruct = readFileSync(join(ROOT, RECONSTRUCT_REL), 'utf8');
+/** Everything the guard reads, copied as-is unless a test edits it. */
+const INPUTS = [
+  COLLAB_REL, COLLAB_PLACEMENT_REL, ...SLICE_MODULES.map((name) => `${SLICES_REL}/${name}`),
+  WALL_RESIZE_REL, REMESH_REL, ROTATE_REL, PUBLISH_REL, RECONSTRUCT_REL,
+];
 
 /**
- * Writes the guard's (possibly mutated) inputs to a temp dir and runs the
+ * Copies the guard's inputs to a temp dir, applies `edits` there, and runs the
  * checker on it via `--root`. The checker reads these files by their fixed
  * relative path, and the slice's modules by name from their directory, so
- * nothing else needs to exist in the tree. `slice` overrides or adds slice
- * modules by file name; `null` leaves one out.
+ * nothing else needs to exist in the tree.
+ *
+ * `edits` maps a path to a function from its real text to the edited one, and
+ * an edit that changes nothing fails the test: its anchor has drifted, and the
+ * case would otherwise test nothing. `added` maps new paths to their content;
+ * `renamed` maps a path to the one it moves to.
  */
-function runOn({ collab = realCollab, collabPlacement = realCollabPlacement, slice = {}, wallResize = realWallResize, remesh = realRemesh, rotate = realRotate, publish = realPublish, reconstruct = realReconstruct }) {
+function runOn({ edits = {}, added = {}, renamed = {} }) {
   const dir = mkdtempSync(join(tmpdir(), 'collab-room-model-target-'));
-  const sliceFiles = Object.entries({ ...realSlice, ...slice })
-    .filter(([, content]) => content !== null)
-    .map(([name, content]) => [`${SLICES_REL}/${name}`, content]);
   try {
-    for (const [rel, content] of [[COLLAB_REL, collab], [COLLAB_PLACEMENT_REL, collabPlacement], ...sliceFiles, [WALL_RESIZE_REL, wallResize], [REMESH_REL, remesh], [ROTATE_REL, rotate], [PUBLISH_REL, publish], [RECONSTRUCT_REL, reconstruct]]) {
-      const abs = join(dir, rel);
+    for (const rel of INPUTS) {
+      const abs = join(dir, renamed[rel] ?? rel);
       mkdirSync(dirname(abs), { recursive: true });
-      writeFileSync(abs, content);
+      copyFileSync(join(ROOT, rel), abs);
     }
+    for (const [rel, edit] of Object.entries(edits)) {
+      const abs = join(dir, rel);
+      const before = readFileSync(abs, 'utf8');
+      const after = edit(before);
+      assert.notEqual(after, before, `mutation anchor drifted, the edit did not change ${rel}`);
+      writeFileSync(abs, after);
+    }
+    for (const [rel, content] of Object.entries(added)) writeFileSync(join(dir, rel), content);
     const r = spawnSync(process.execPath, [CHECKER, '--root', dir], { encoding: 'utf8' });
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
   } finally {
@@ -96,17 +97,18 @@ function runOn({ collab = realCollab, collabPlacement = realCollabPlacement, sli
   }
 }
 
-/** Asserts an anchor really exists before a mutation is built on it. */
-function replaceOnce(source, anchor, replacement) {
-  assert.ok(source.includes(anchor), `mutation anchor drifted, not found in source: ${anchor}`);
-  return source.replace(anchor, replacement);
-}
+/** The edit that swaps the first `anchor` for `replacement`. */
+const replaceOnce = (anchor, replacement) => (source) => source.replace(anchor, () => replacement);
 
-function mutateMirrorEntityRemove(replacement) {
-  const handler = realCollab.match(/^  mirrorEntityRemove: \(modelId, entityId\) => \{\n[\s\S]*?^  \},$/m)?.[0];
-  assert.ok(handler, 'mirrorEntityRemove handler not found in collabSlice');
-  return realCollab.replace(handler, replaceOnce(handler, ROOM_STORE_LOOKUP, replacement));
-}
+/** Runs the guard with one file edited. */
+const runWith = (rel, edit) => runOn({ edits: { [rel]: edit } });
+
+/** Swaps the room-store lookup inside `mirrorEntityRemove`, and only there. */
+const editMirrorEntityRemove = (replacement) => (source) =>
+  source.replace(
+    /^  mirrorEntityRemove: \(modelId, entityId\) => \{\n[\s\S]*?^  \},$/m,
+    (handler) => replaceOnce(ROOM_STORE_LOOKUP, replacement)(handler),
+  );
 
 test('the unmutated repo passes', () => {
   const { status, out } = runOn({});
@@ -119,7 +121,7 @@ test('a placement by someone else must reach the named model, in the picture and
     ['roomMeshesFor(get(), modelId)', 'get().geometryResult.meshes'],
     ['placementIntoFile(get, modelId, entityId,', 'placementIntoFile(get, get().activeModelId, entityId,'],
   ]) {
-    const { status, out } = runOn({ collabPlacement: replaceOnce(realCollabPlacement, anchor, replacement) });
+    const { status, out } = runWith(COLLAB_PLACEMENT_REL, replaceOnce(anchor, replacement));
     assert.equal(status, 1, out);
     assert.match(out, /collab placement (reconciler|into the file)/);
   }
@@ -127,78 +129,75 @@ test('a placement by someone else must reach the named model, in the picture and
 
 test('resolving carried placements through the active model view fails the room-model guard (#14992)', () => {
   const collabPlacement = replaceOnce(
-    realCollabPlacement,
     'const c = getEntityCenter(roomMeshesFor(get(), modelId), globalId);',
     'const c = getEntityCenter(roomMeshesFor(get(), modelId), globalId);\n'
       + '    get().mutationViews.get(get().activeModelId ?? modelId);',
   );
-  const { status, out } = runOn({ collabPlacement });
+  const { status, out } = runWith(COLLAB_PLACEMENT_REL, collabPlacement);
   assert.equal(status, 1, out);
   assert.match(out, /collab placement reconciler resolves the room's model as the ACTIVE model/);
 });
 
 test('the re-mesh geometry mirror must target the edited model (#6233, #6232)', () => {
   const remesh = replaceOnce(
-    realRemesh,
     'get().mirrorEntityGeometry(modelId, id, meshes',
     'get().mirrorEntityGeometry(get().activeModelId, id, meshes',
   );
-  const { status, out } = runOn({ remesh });
+  const { status, out } = runWith(REMESH_REL, remesh);
   assert.equal(status, 1, out);
   assert.match(out, /remesh-service\.ts:\d+: `mirrorEntityGeometry` is handed/);
 });
 
 test('removing the re-mesh geometry mirror call fails the call-site floor (#6233, #6232)', () => {
   const remesh = replaceOnce(
-    realRemesh,
     'get().mirrorEntityGeometry(',
     'void (',
   );
-  const { status, out } = runOn({ remesh });
+  const { status, out } = runWith(REMESH_REL, remesh);
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorEntityGeometry` is called 0× in \S*\/remesh-service\.ts, expected at least 1/);
 });
 
 test('the records of a new element must be published to the edited model (#14700)', () => {
-  const publish = replaceOnce(realPublish, 'getState().mirrorEntityCreate(modelId, entry.expressId,', 'getState().mirrorEntityCreate(activeModelId, entry.expressId,');
-  const { status, out } = runOn({ publish });
+  const publish = replaceOnce('getState().mirrorEntityCreate(modelId, entry.expressId,', 'getState().mirrorEntityCreate(activeModelId, entry.expressId,');
+  const { status, out } = runWith(PUBLISH_REL, publish);
   assert.equal(status, 1, out);
   assert.match(out, /store-adapter-collab\.ts:\d+: `mirrorEntityCreate` is handed `activeModelId`/);
 });
 
 test('no longer publishing the records of a new element fails its floor (#14700)', () => {
-  const publish = replaceOnce(realPublish, 'store.getState().mirrorEntityCreate(', 'void (');
-  const { status, out } = runOn({ publish });
+  const publish = replaceOnce('store.getState().mirrorEntityCreate(', 'void (');
+  const { status, out } = runWith(PUBLISH_REL, publish);
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorEntityCreate` is called 0× in \S*\/store-adapter-collab\.ts, expected at least 1/);
 });
 
 test('a property edit mirrored from the split-out data actions must target the edited model (#13379)', () => {
-  const data = replaceOnce(realData, 'get().mirrorPropertyEdit(modelId, entityId,', 'get().mirrorPropertyEdit(get().activeModelId, entityId,');
-  const { status, out } = runOn({ slice: { [DATA]: data } });
+  const data = replaceOnce('get().mirrorPropertyEdit(modelId, entityId,', 'get().mirrorPropertyEdit(get().activeModelId, entityId,');
+  const { status, out } = runWith(DATA_REL, data);
   assert.equal(status, 1, out);
   assert.match(out, /mutationSlice\.dataActions\.ts:\d+: `mirrorPropertyEdit` is handed `get\(\)\.activeModelId`/);
 });
 
 test('removing the entity-remove mirror from the authoring actions fails its floor (#13379)', () => {
-  const authoring = replaceOnce(realAuthoring, 'get().mirrorEntityRemove(modelId, expressId)', 'void expressId');
-  const { status, out } = runOn({ slice: { [AUTHORING]: authoring } });
+  const authoring = replaceOnce('get().mirrorEntityRemove(modelId, expressId)', 'void expressId');
+  const { status, out } = runWith(AUTHORING_REL, authoring);
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorEntityRemove` is called 0× in \S*\/mutationSlice\.authoringActions\.ts, expected at least 1/);
 });
 
 test('a call added in another module does not stand in for one removed from its own (#13379)', () => {
   // Floors are pinned per module: an aggregate count would let this pass.
-  const authoring = replaceOnce(realAuthoring, 'get().mirrorEntityRemove(modelId, expressId)', 'void expressId');
-  const mutation = `${realSlice[MUTATION]}\nexport function movedCall(get, modelId) {\n  get().mirrorEntityRemove(modelId, 0);\n}\n`;
-  const { status, out } = runOn({ slice: { [AUTHORING]: authoring, [MUTATION]: mutation } });
+  const authoring = replaceOnce('get().mirrorEntityRemove(modelId, expressId)', 'void expressId');
+  const mutation = (source) => `${source}\nexport function movedCall(get, modelId) {\n  get().mirrorEntityRemove(modelId, 0);\n}\n`;
+  const { status, out } = runOn({ edits: { [AUTHORING_REL]: authoring, [MUTATION_REL]: mutation } });
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorEntityRemove` is called 0× in \S*\/mutationSlice\.authoringActions\.ts, expected at least 1/);
   assert.doesNotMatch(out, /is handed/);
 });
 
 test('a module that carries floors cannot be renamed away from them (#13379)', () => {
-  const { status, out } = runOn({ slice: { [AUTHORING]: null, 'mutationSlice.authoring.ts': realAuthoring } });
+  const { status, out } = runOn({ renamed: { [AUTHORING_REL]: `${SLICES_REL}/mutationSlice.authoring.ts` } });
   assert.equal(status, 1, out);
   assert.match(out, /\S*\/mutationSlice\.authoringActions\.ts has floors in this guard but is not a file it scans/);
 });
@@ -212,7 +211,7 @@ test('a wrong-model call is caught in every mutation-slice module, call-free one
   }
   const probe = '\nexport function wrongModel(get) {\n  get().mirrorEntityRemove(get().activeModelId, 0);\n}\n';
   for (const name of SLICE_MODULES) {
-    const { status, out } = runOn({ slice: { [name]: realSlice[name] + probe } });
+    const { status, out } = runWith(`${SLICES_REL}/${name}`, (source) => source + probe);
     assert.equal(status, 1, `${name}: ${out}`);
     assert.ok(
       out.includes(`${SLICES_REL}/${name}:`) && out.includes('`mirrorEntityRemove` is handed `get().activeModelId`'),
@@ -223,36 +222,35 @@ test('a wrong-model call is caught in every mutation-slice module, call-free one
 
 test('a module split out of the slice later is scanned without editing the guard (#13379)', () => {
   const future = 'export function wrongModel(get) {\n  get().mirrorEntityCreate(get().activeModelId, 0, null);\n}\n';
-  const { status, out } = runOn({ slice: { 'mutationSlice.futureActions.ts': future } });
+  const { status, out } = runOn({ added: { [`${SLICES_REL}/mutationSlice.futureActions.ts`]: future } });
   assert.equal(status, 1, out);
   assert.match(out, /mutationSlice\.futureActions\.ts:2: `mirrorEntityCreate` is handed `get\(\)\.activeModelId`/);
 });
 
 test('a move published to the room must target the edited model (#10810)', () => {
-  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds)', 'publishMove(get(), get().activeModelId, mutation, expressId, roomDelta, 0, mutationIds)');
-  const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
+  const placement = replaceOnce('publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds)', 'publishMove(get(), get().activeModelId, mutation, expressId, roomDelta, 0, mutationIds)');
+  const { status, out } = runWith(PLACEMENT_REL, placement);
   assert.equal(status, 1, out);
   assert.match(out, /mutationSlice\.placementActions\.ts:\d+: `mirrorPlacementEdit` is handed `get\(\)\.activeModelId`/);
 });
 
 test('a move published from a state other than get() must target the edited model too (#10810)', () => {
-  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds)', 'publishMove(s, s.activeModelId, mutation, expressId, roomDelta, 0, mutationIds)');
-  const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
+  const placement = replaceOnce('publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds)', 'publishMove(s, s.activeModelId, mutation, expressId, roomDelta, 0, mutationIds)');
+  const { status, out } = runWith(PLACEMENT_REL, placement);
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorPlacementEdit` is handed `s\.activeModelId`/);
 });
 
 test('removing one published move fails the mirrorPlacementEdit floor (#10810)', () => {
-  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds)', 'void roomDelta');
-  const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
+  const placement = replaceOnce('publishMove(get(), modelId, mutation, expressId, roomDelta, 0, mutationIds)', 'void roomDelta');
+  const { status, out } = runWith(PLACEMENT_REL, placement);
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorPlacementEdit` is called 3× in \S*\/mutationSlice\.placementActions\.ts, expected at least 4/);
 });
 
 test('removing the published moves fails the mirrorPlacementEdit floor (#10810)', () => {
-  const placement = realPlacement.replaceAll('publishMove(get(), modelId,', 'void (modelId,');
-  assert.notEqual(placement, realPlacement);
-  const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
+  const placement = (source) => source.replaceAll('publishMove(get(), modelId,', 'void (modelId,');
+  const { status, out } = runWith(PLACEMENT_REL, placement);
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorPlacementEdit` is called 0× in \S*\/mutationSlice\.placementActions\.ts, expected at least 4/);
 });
@@ -264,11 +262,11 @@ test('RED: a template literal spelling the required call, with the real call del
   // `mirrorEntityRemove` check with no real call anywhere in the region.
   // Confirmed against the PRE-FIX checker (git history) that this exact
   // mutation was accepted (exit 0) before `blankNoise` blanked quasi text.
-  const collab = mutateMirrorEntityRemove(
+  const collab = editMirrorEntityRemove(
     '    const debugMsg = `would call roomStoreFor(get(), modelId) here`;\n' +
       '    const store = null;',
   );
-  const { status, out } = runOn({ collab });
+  const { status, out } = runWith(COLLAB_REL, collab);
   assert.equal(status, 1, out);
   assert.match(out, /no `roomStoreFor\(get\(\), modelId\)` in .*collabSlice\.ts/);
 });
@@ -279,11 +277,11 @@ test('a `${...}` interpolation inside a template literal is scanned as real code
   // an interpolation is a live expression, so a banned shape hidden inside
   // `${...}` must still be caught. Reproduces this in `mirrorEntityRemove`,
   // whose ban list includes bare `.activeModelId`.
-  const collab = mutateMirrorEntityRemove(
+  const collab = editMirrorEntityRemove(
     // eslint-disable-next-line no-template-curly-in-string -- mutation payload: a real template literal in the SOURCE UNDER TEST
     '    const debugMsg = `active is ${get().activeModelId}`;\n' + ROOM_STORE_LOOKUP,
   );
-  const { status, out } = runOn({ collab });
+  const { status, out } = runWith(COLLAB_REL, collab);
   assert.equal(status, 1, out);
   assert.match(out, /collab mirrorEntityRemove resolves the room's model as the ACTIVE model/);
   assert.match(out, /\.activeModelId/);
@@ -294,10 +292,10 @@ test('a real string that merely CONTAINS a backtick character is still blanked a
   // holding a literal backtick character must not be misread as opening a
   // template literal (which would desync quote/backtick tracking for the
   // rest of the file and could hide or fabricate a hit).
-  const collab = mutateMirrorEntityRemove(
+  const collab = editMirrorEntityRemove(
     "    const backtickInAString = 'a lone ` character';\n" + ROOM_STORE_LOOKUP,
   );
-  const { status, out } = runOn({ collab });
+  const { status, out } = runWith(COLLAB_REL, collab);
   assert.equal(status, 0, out);
   assert.match(out, /check-collab-room-model-target: OK/);
 });

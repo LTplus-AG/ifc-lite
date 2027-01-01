@@ -204,6 +204,7 @@ export const pack31Ru = {
   "unboundedStreaming.fallback.alreadyOpen": "Такой большой файл IFC обычно загружается в потоковом режиме, для которого нужно гораздо меньше памяти. Этот файл уже открыт в этой или другой вкладке, а потоковая загрузка возможна только в одной из них, поэтому файл загружается целиком.",
   "unboundedStreaming.frame.indexing": "Приближение к элементам заработает, когда весь файл будет проиндексирован",
   "unboundedStreaming.progress.replay": "Перестроение индекса IFC по последним определениям записей…",
+  "unboundedStreaming.progress.projectUnits": "Перестроение индекса IFC с собственными единицами каждого проекта…",
   "unboundedStreaming.frame.locating": "Поиск выбранного в файле…",
   "unboundedStreaming.frame.noGeometry": "У выбранного нет собственной геометрии, к которой можно приблизиться",
   "unboundedStreaming.frame.incomplete": "Не все выбранные элементы удалось измерить, некоторые могут находиться за пределами вида",

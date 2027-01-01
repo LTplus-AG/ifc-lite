@@ -268,9 +268,9 @@ fn emit<W: Write>(
     let unwritable = |e: super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
     let collected = collect(&mut pass, &mut base).map_err(unwritable)?;
     if let Some(georef) = &log.georef_mutations {
-        super::georef::apply(&mut pass, georef, &declared_schema(content, converting, &target)).map_err(unwritable)?;
-        let regenerated = collected.new_psets.iter().flat_map(|(_, sets, ..)| sets.iter().map(|set| set.name.as_str()));
-        super::georef_sets::update(&mut pass, georef, regenerated).map_err(unwritable)?;
+        let regenerated: Vec<(u32, &str)> = collected.new_psets.iter().flat_map(|(host, sets, ..)| sets.iter().map(|set| (*host, set.name.as_str()))).collect();
+        super::georef::apply(&mut pass, georef, &regenerated, &declared_schema(content, converting, &target)).map_err(unwritable)?;
+        super::georef_sets::update(&mut pass, georef, regenerated.iter().map(|(_, name)| *name)).map_err(unwritable)?;
     }
     retain_regenerated_sources(&mut pass, &collected);
     retain_shared_atoms(&mut pass);

@@ -80,9 +80,12 @@ async function unchangedHosts(crs: string, verticalDatum: string | undefined, si
 
 for (const { city, crs, verticalDatum, cell: [east, north], hosts } of [
   { city: 'Berlin', crs: 'EPSG:25833', verticalDatum: 'DHHN2016', cell: [391_800, 5_819_700], hosts: ['gdi.berlin.de'] },
+  // Montréal portal URLs stay degraded until a same-origin transport exists; worldwide requests still stay cell-quantized.
+  { city: 'Montréal', crs: 'EPSG:2950', verticalDatum: 'CGVD28', cell: [295_600, 5_041_600], hosts: [] },
   { city: 'Amsterdam', crs: 'EPSG:28992', verticalDatum: 'NAP', cell: [120_600, 487_100], hosts: ['archive.3dbag.nl', 'api.pdok.nl', 'service.pdok.nl'] },
   { city: 'Paris', crs: 'EPSG:2154', verticalDatum: 'IGN69', cell: [652_600, 6_861_700], hosts: ['data.geopf.fr'] },
   { city: 'Helsinki', crs: 'EPSG:3879', verticalDatum: 'N2000', cell: [25_497_000, 6_672_800], hosts: ['kartta.hel.fi'] },
+  { city: 'New York City', crs: 'EPSG:32618', verticalDatum: 'NAVD88', cell: [585_600, 4_511_300], hosts: ['elevation.nationalmap.gov'] },
   { city: 'London', crs: 'EPSG:27700', verticalDatum: 'ODN', cell: [531_200, 180_700], hosts: ['data.source.coop'] },
   { city: 'Vienna with EVRF2000 heights', crs: 'EPSG:32633', verticalDatum: 'EVRF2000 Austria', cell: [601_700, 5_340_200], hosts: ['data.bev.gv.at', 'data.wien.gv.at'] },
   { city: 'Vienna with Trieste heights', crs: 'EPSG:32633', verticalDatum: 'EPSG:5778', cell: [601_700, 5_340_200], hosts: ['data.bev.gv.at', 'data.wien.gv.at'] },

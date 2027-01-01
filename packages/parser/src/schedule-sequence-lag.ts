@@ -8,10 +8,9 @@
  * takes is a form the writer gives back.
  */
 
-import { formatStepReal } from '@ifc-lite/data';
+import { escapeStepString, formatStepReal } from '@ifc-lite/data';
 import type { CostEntityReader } from './cost-reader.js';
 import { parseIso8601Duration, secondsToIso8601Duration } from './iso8601-duration.js';
-import { escStr } from './schedule-serializer-builders.js';
 import { asEnum, asRef, durationTypeFromString, type ScheduleSequenceInfo } from './schedule-types.js';
 
 const LAG_TIME_ATTR = {
@@ -57,7 +56,7 @@ export function buildLagTime(id: number, lag: SequenceLag): string | undefined {
   const duration = lag.timeLagDuration
     ?? (lag.timeLagSeconds !== undefined ? secondsToIso8601Duration(lag.timeLagSeconds) : undefined);
   const value = duration
-    ? `IFCDURATION('${escStr(duration)}')`
+    ? `IFCDURATION('${escapeStepString(duration)}')`
     : lag.timeLagRatio !== undefined && Number.isFinite(lag.timeLagRatio)
       ? `IFCRATIOMEASURE(${formatStepReal(lag.timeLagRatio)})`
       : undefined;

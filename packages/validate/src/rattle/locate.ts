@@ -53,6 +53,10 @@ export interface RattleHost {
 
 export const RATTLE_PLATFORM_PACKAGE = '@ifc-lite/rattle-linux-x64';
 
+/** Where anyone can get the programs. The npm package is not public. */
+const RATTLE_RELEASE = 'https://github.com/LTplus-AG/ifc-rattle/releases/tag/v0.2.0';
+const RATTLE_NEEDS = 'Linux on x86-64 with AVX2';
+
 /**
  * Default local cache directory for downloaded verified Rattle binaries:
  * `$XDG_CACHE_HOME/ifc-lite/rattle-bin` or `~/.cache/ifc-lite/rattle-bin`.
@@ -109,6 +113,16 @@ export function bundleNames(family: SchemaRelease): { where: ['ifc4.wherebin' | 
   return undefined;
 }
 
+/** The compiled rule and type tables present in `dir`. */
+export function findBundles(dir: string): RattleBinaries['bundles'] {
+  const bundles: RattleBinaries['bundles'] = {};
+  for (const name of RATTLE_BUNDLES) {
+    const path = join(dir, name);
+    if (readable(path)) bundles[name] = path;
+  }
+  return bundles;
+}
+
 function inspectBinDir(dir: string, source: RattleLocationSource): RattleBinaries {
   const binDir = resolve(dir);
   const binaries: RattleBinaries['binaries'] = {};
@@ -116,11 +130,7 @@ function inspectBinDir(dir: string, source: RattleLocationSource): RattleBinarie
     const path = join(binDir, name);
     if (executable(path)) binaries[name] = path;
   }
-  const bundles: RattleBinaries['bundles'] = {};
-  for (const name of RATTLE_BUNDLES) {
-    const path = join(binDir, name);
-    if (readable(path)) bundles[name] = path;
-  }
+  const bundles = findBundles(binDir);
   const missing: string[] = BASE_BINARIES.filter(name => !binaries[name]);
   if (!binaries[UNIFIED_BINARY]) {
     const parts = SINGLE_CHECK_BINARIES.filter(name => !binaries[name]);
@@ -142,7 +152,7 @@ export function locateRattleBinaries(explicitDir?: string, host: RattleHost = {}
   if (platform !== 'linux' || arch !== 'x64') {
     return {
       available: false, binaries: {}, bundles: {},
-      reason: `The verified Rattle programs run natively on Linux x64 only (this is ${platform} ${arch}); pass --rattle-docker <image> or set IFC_LITE_RATTLE_DOCKER to run them in a container`,
+      reason: `The verified programs do not run on this computer (${platform} ${arch}). They need ${RATTLE_NEEDS}`,
     };
   }
   if (explicitDir !== undefined) return inspectBinDir(explicitDir, 'explicit');
@@ -160,6 +170,6 @@ export function locateRattleBinaries(explicitDir?: string, host: RattleHost = {}
   }
   return {
     available: false, binaries: {}, bundles: {},
-    reason: `No verified Rattle programs found: pass their directory (--rattle-bin), set IFC_LITE_RATTLE_BIN, install ${RATTLE_PLATFORM_PACKAGE}, populate ~/.cache/ifc-lite/rattle-bin, or pass --rattle-docker <image>`,
+    reason: `The verified programs are not installed, and IFC-Lite does not include them. They need ${RATTLE_NEEDS}. Download and unpack ${RATTLE_RELEASE}, then pass the folder with --rattle-bin or IFC_LITE_RATTLE_BIN`,
   };
 }

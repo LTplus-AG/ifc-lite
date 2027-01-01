@@ -57,6 +57,7 @@ fn exact_cut_keeps_edges_that_canonicalization_would_join_10511() {
             wall_max: Point3::new(5.0, 1.0, 1.0),
             original_host: &cut,
             host_mutated: false,
+            pocket_host: false,
         },
     );
     assert_eq!(result.positions, cut.positions);
@@ -153,6 +154,7 @@ fn ulp_scattered_exact_cut_closes_without_sliver_15128() {
             wall_max: Point3::new(f64::from(mx.x), f64::from(mx.y), f64::from(mx.z)),
             original_host: &host,
             host_mutated: true,
+            pocket_host: false,
         },
     );
     assert!(strict_closed_mesh(&result));
@@ -225,4 +227,166 @@ fn ulp_weld_strips_collapsed_triangle_and_stays_strict_closed_15128() {
     assert_eq!(closed.triangle_count(), 12);
     assert!(strict_closed_mesh(&closed));
     assert!(closed.plane_tags.is_none());
+}
+
+#[test]
+fn exact_cut_keeps_a_thin_plate_beside_a_cube_even_when_its_flattened_faces_pair_14988() {
+    let mut cut = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+    // Fan the top from near a corner. After the 100 µm weld this
+    // triggers a rebuild, but no diagonal is used by both sheets.
+    let z = 4e-6;
+    let mut plate = box_mesh([2.0, 0.0, 0.0], [3.0, 1.0, z]);
+    let [a, b, c] = plate[2];
+    let d = plate[3][2];
+    let centre = [2.01, 0.02, z];
+    plate.splice(2..4, [[a, b, centre], [b, c, centre], [c, d, centre], [d, a, centre]]);
+    cut.merge(&tris_to_mesh(&plate));
+    assert!(strict_closed_mesh(&cut));
+    let flat = crate::facet_weld::canonicalize_cut_vertices(&cut, None).unwrap();
+    assert!(strict_closed_mesh(&flat), "the two flat sheets still pair");
+    assert!(flat.triangle_count() < cut.triangle_count());
+
+    let execution = Execution::new(Default::default());
+    let clipper = ClippingProcessor::new();
+    let ctx = VoidContext { openings: vec![], merged_openings: vec![], param: None, bool2d: None };
+    let result = finish(
+        cut.clone(),
+        PostContext {
+            execution: &execution,
+            kernel_failures: execution.capture_failures(&clipper, 1),
+            ctx: &ctx,
+            element_id: 1,
+            tris_before: cut.triangle_count(),
+            host_bounds_capture: ((0.0, 0.0, 0.0), (3.0, 1.0, 1.0)),
+            wall_min: Point3::origin(),
+            wall_max: Point3::new(3.0, 1.0, 1.0),
+            original_host: &cut,
+            host_mutated: true,
+            pocket_host: false,
+        },
+    );
+    assert!(strict_closed_mesh(&result));
+    assert_eq!(result.triangle_count(), cut.triangle_count());
+    assert!(result.positions.chunks_exact(3).any(|p| p[0] >= 2.0 && p[2] == z as f32));
+}
+
+#[test]
+fn exact_cut_welds_short_seams_without_flattening_the_solid_14988() {
+    // Three redundant edge splits on a thick slab. Each short edge has two
+    // opposite uses, but its ends coincide at the 10 µm pitch of #14136.
+    let mut slab = box_mesh([0.0; 3], [4.0, 1.0, 0.2]);
+    // Put the intact end first so its corners are the cell representatives.
+    slab.sort_by_key(|t| !t.iter().all(|p| p[0] == 0.0));
+    let mut split = Vec::new();
+    for t in slab {
+        let edge = (0..3).find(|&i| {
+            let (a, b) = (t[i], t[(i + 1) % 3]);
+            a[0] != b[0] && a[1] == b[1] && a[2] == b[2] && (a[1] == 0.0 || a[2] == 0.0)
+        });
+        if let Some(i) = edge {
+            let (a, b, c) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+            let p = [4e-6, a[1], a[2]];
+            split.extend([[a, p, c], [p, b, c]]);
+        } else {
+            split.push(t);
+        }
+    }
+    let cut = tris_to_mesh(&split);
+    let collapsed_uses = |mesh: &Mesh| {
+        let key = |i: u32| {
+            let start = 3 * i as usize;
+            VertexKey::GridDiv(1e-5).point([0, 1, 2].map(|k| mesh.positions[start + k]))
+        };
+        mesh.indices
+            .chunks_exact(3)
+            .map(|t| (0..3).filter(|&i| key(t[i]) == key(t[(i + 1) % 3])).count())
+            .sum::<usize>()
+    };
+    assert!(strict_closed_mesh(&cut));
+    assert_eq!(collapsed_uses(&cut), 6);
+
+    let execution = Execution::new(Default::default());
+    let clipper = ClippingProcessor::new();
+    let ctx = VoidContext { openings: vec![], merged_openings: vec![], param: None, bool2d: None };
+    let result = finish(
+        cut.clone(),
+        PostContext {
+            execution: &execution,
+            kernel_failures: execution.capture_failures(&clipper, 1),
+            ctx: &ctx,
+            element_id: 1,
+            tris_before: cut.triangle_count(),
+            host_bounds_capture: ((0.0, 0.0, 0.0), (4.0, 1.0, 0.2)),
+            wall_min: Point3::origin(),
+            wall_max: Point3::new(4.0, 1.0, 0.2),
+            original_host: &cut,
+            host_mutated: false,
+            pocket_host: false,
+        },
+    );
+    assert_eq!(collapsed_uses(&result), 0);
+    assert!(strict_closed_mesh(&result));
+    assert!((crate::mesh_check::signed_volume(&result) - 0.8).abs() < 1e-7);
+}
+
+fn finish_closed_cut(cut: &Mesh) -> Mesh {
+    let execution = Execution::new(Default::default());
+    let clipper = ClippingProcessor::new();
+    let ctx = VoidContext { openings: vec![], merged_openings: vec![], param: None, bool2d: None };
+    finish(
+        cut.clone(),
+        PostContext {
+            execution: &execution,
+            kernel_failures: execution.capture_failures(&clipper, 1),
+            ctx: &ctx,
+            element_id: 1,
+            tris_before: cut.triangle_count(),
+            host_bounds_capture: ((0.0, 0.0, 0.0), (5.0, 2.0, 1.0)),
+            wall_min: Point3::origin(),
+            wall_max: Point3::new(5.0, 2.0, 1.0),
+            original_host: cut,
+            host_mutated: false,
+            pocket_host: false,
+        },
+    )
+}
+
+#[test]
+fn exact_cut_welds_a_ring_of_short_edges_on_a_thick_slab_14988() {
+    // The 4 µm band is part of one solid. Its two triangles per side
+    // collapse onto the same segment, just like the rim of a plate.
+    let x = 4e-6;
+    let mut end = box_mesh([0.0; 3], [x, 1.0, 0.2]);
+    let mut body = box_mesh([x, 0.0, 0.0], [4.0, 1.0, 0.2]);
+    end.retain(|t| !t.iter().all(|p| p[0] == x));
+    body.retain(|t| !t.iter().all(|p| p[0] == x));
+    end.sort_by_key(|t| !t.iter().all(|p| p[0] == 0.0));
+    end.extend(body);
+    let cut = tris_to_mesh(&end);
+    assert!(strict_closed_mesh(&cut));
+    assert_eq!(cut.triangle_count(), 20);
+
+    let result = finish_closed_cut(&cut);
+    assert!(strict_closed_mesh(&result));
+    assert_eq!(result.triangle_count(), 12);
+    assert!((crate::mesh_check::signed_volume(&result) - 0.8).abs() < 1e-7);
+}
+
+#[test]
+fn exact_cut_keeps_a_strip_touching_a_large_solid_at_one_corner_14988() {
+    // Interleave the faces. Neither a stream of consecutive closed runs
+    // nor grouping by shared vertices can isolate the thin solid here.
+    let slab = box_mesh([0.0; 3], [4.0, 1.0, 0.2]);
+    let strip = box_mesh([4.0, 1.0, 0.2], [5.0, 1.0 + 8e-6, 0.2 + 4e-6]);
+    let mixed: Vec<_> = slab.into_iter().zip(strip).flat_map(|(a, b)| [a, b]).collect();
+    let cut = tris_to_mesh(&mixed);
+    assert!(strict_closed_mesh(&cut));
+    let lost = crate::facet_weld::canonicalize_cut_vertices(&cut, None).unwrap();
+    assert_eq!(lost.triangle_count(), 12);
+    assert!(strict_closed_mesh(&lost));
+
+    let result = finish_closed_cut(&cut);
+    assert!(strict_closed_mesh(&result));
+    assert_eq!(result.triangle_count(), 24);
+    assert!(result.positions.chunks_exact(3).any(|p| p[0] == 5.0));
 }

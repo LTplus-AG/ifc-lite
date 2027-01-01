@@ -13,6 +13,7 @@ import { quantityTypeToIfcType } from './step-serialization.js';
 import { changedCount, quantityValueToken } from './quantity-count-value.js';
 import type { ChangedValue } from './changed-integer-values.js';
 import { generateQuantityAtom, quantityUnitReference } from './step-property-set-generators.js';
+import { acceptedQuantityEdit } from './quantity-values.js';
 import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
 import { warnAboutRecords } from './record-warnings.js';
@@ -62,11 +63,14 @@ export function retainTypeQuantityMembers(pass: ExportPass, ctx: PropertySetCont
 export function projectTypeQuantityEdits(
   pass: ExportPass, ctx: PropertySetContext, entityId: number, qsetNames: Set<string>,
   relationships: readonly { relId: number; psetId: number }[],
-): { qsets: QuantitySet[]; carried: CarriedQuantityEdits } {
+): { qsets: QuantitySet[]; base: QuantitySet[]; carried: CarriedQuantityEdits } {
   const mutationView = ctx.mutationView!;
   const ownIds = new Set(pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective));
   const ownBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, mutationView).map(set => copySetIdentity(set, {
-    name: set.name, globalId: set.globalId, quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })),
+    name: set.name, globalId: set.globalId, quantities: set.quantities.map(q => ({
+      name: q.name, type: q.type, value: q.value, unit: q.explicitUnit,
+      ...(q.explicitUnitUnresolved ? { explicitUnitUnresolved: q.explicitUnitUnresolved } : {}),
+    })),
   }));
   const sourceBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId);
   const relatedBase: QuantitySet[] = [];
@@ -117,7 +121,7 @@ export function projectTypeQuantityEdits(
   const relatedGuids = new Set(relatedBase.map(set => set.globalId));
   const ownProjected = projected.filter(set => !relatedGuids.has(set.globalId));
   const carried: CarriedQuantityEdits = new Map();
-  return { qsets: carryRenamedTypeQuantityEdits(mutationView, entityId, ownBase, sourceBase, ownProjected, qsetNames, carried), carried };
+  return { qsets: carryRenamedTypeQuantityEdits(mutationView, entityId, ownBase, sourceBase, ownProjected, qsetNames, carried), base: ownBase, carried };
 }
 
 /** Associate regenerated instances with their canonical source identity, not merely their name. */
@@ -178,7 +182,10 @@ export function collectTypeQuantitySources(
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
     // A unit that cannot be read has no symbol to compare, so removing it shows in the edit only (#14672).
     const redirected = carried?.get(qset);
-    const edit = (name: string) => redirected?.has(name) ? redirected.get(name) : editOf(qset, name);
+    const edit = (name: string) => acceptedQuantityEdit(
+      redirected?.has(name) ? redirected.get(name) : editOf(qset, name),
+      qset.quantities.find(row => row.name === name),
+    );
     const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved && edit(q.name)?.unitRemoved);
     if (source && !unreadableRemoved && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
     if (source) {

@@ -1,5 +1,11 @@
 # @ifc-lite/source-bimcollab
 
+## 0.4.1
+
+### Patch Changes
+
+- [#15984](https://github.com/LTplus-AG/ifc-lite/pull/15984) [`429da88`](https://github.com/LTplus-AG/ifc-lite/commit/429da880a516033c2316f7277fc769a09aadd37a) Thanks [@louistrue](https://github.com/louistrue)! - Fix BIMcollab relay 502 failures when downloading cloud models through the connected space: follow credential-free download redirects to allowlisted Azure Blob and BIMcollab hosts, paginate DataTables index responses by `recordsFiltered` when present, map HTML index responses to 401 and empty 204 responses cleanly, and explain over-limit index errors without exposing upstream response bodies.
+
 ## 0.4.0
 
 ### Minor Changes

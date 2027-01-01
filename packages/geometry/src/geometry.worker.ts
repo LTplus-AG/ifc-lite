@@ -4,6 +4,7 @@
 
 import { postWorkerMessage } from './worker-post.js';
 import { WorkerPrepass, materialiseSharedBytes } from './worker-prepass.js';
+import { buildProjectUnitLookup, splitJobsByProjectUnits } from './project-unit-batches.js';
 import { startSession, emitSessionEnd, collectMeshes, consumePartitioned, processSliceStreaming, type ProcessingSession, type PartitionedBatchResult } from './worker-mesh-session.js';
 import { setCompactCellSize } from './worker-compact.js';
 import { setWorkerGpuParametricFlag } from './worker-gpu-parametric.js';
@@ -12,6 +13,7 @@ import init, { initSync, IfcAPI } from '@ifc-lite/wasm';
 import * as wasmBindings from '@ifc-lite/wasm';
 import { createInCallHeartbeat, installInCallHeartbeat, postWorkerHeartbeat } from './in-call-heartbeat.js';
 import { initWasmWithRetry } from './wasm-init-retry.js';
+import { ensureOptionalBlobRasterDecoder } from './blob-raster-extras.js';
 import { largeFilePrepassError } from './huge-file-error.js';
 import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
@@ -103,19 +105,27 @@ type IfcAPIWithSourceBatch = IfcAPI & {
 };
 
 // Split failing batches recursively, abandoning a corrupted API before retrying.
-async function processBatch(session: ProcessingSession, jobs: Uint32Array): Promise<void> {
+async function processBatch(
+  session: ProcessingSession,
+  jobs: Uint32Array,
+  unitScale = session.unitScale,
+  planeAngleToRadians = session.planeAngleToRadians,
+  unitSplitDone = false,
+): Promise<void> {
+  if (!unitSplitDone && session.projectUnits) {
+    for (const sub of splitJobsByProjectUnits(jobs, unitScale, planeAngleToRadians, session.projectUnits)) {
+      await processBatch(session, sub.jobs, sub.unitScale, sub.planeAngleToRadians, true);
+    }
+    return;
+  }
   const numJobs = Math.floor(jobs.length / 3);
   if (numJobs === 0) return;
 
   try {
     const ifcApi = await ensureInit();
-
-    // Install the file once per API. Sparse sessions mesh from a range-fed arena.
     if (!sparseSession) prepass.install(ifcApi, session.localBytes);
     applyStyleFinishes(ifcApi, session.styleIds, session.styleFinishes);
 
-    // Prefer source-backed calls, then legacy byte-taking calls. Each path
-    // may partition opaque occurrences unless the host disabled instancing.
     const sourced = ifcApi as IfcAPIWithSourceBatch;
     const partitionedFromSourceFn = prepass.applied
       ? sourced.processGeometryBatchPartitionedFromSource
@@ -123,11 +133,10 @@ async function processBatch(session: ProcessingSession, jobs: Uint32Array): Prom
     const batchFromSourceFn = prepass.applied ? sourced.processGeometryBatchFromSource : undefined;
     const partitionedFn = ifcApi.processGeometryBatchPartitioned;
 
-    // What every batch variant takes after its source: one list, so the variants cannot drift apart.
     const args: BatchCallArgs = [
-      jobs, session.unitScale, session.rtcX, session.rtcY, session.rtcZ, session.needsShift,
+      jobs, unitScale, session.rtcX, session.rtcY, session.rtcZ, session.needsShift,
       session.voidKeys, session.voidCounts, session.voidValues,
-      session.styleIds, session.styleColors, session.planeAngleToRadians,
+      session.styleIds, session.styleColors, planeAngleToRadians,
       session.materialElementIds, session.materialColorCounts, session.materialColors,
     ];
     const wasmSpan = traceGeometryWorkerMessage.begin('worker.batch.wasm');
@@ -162,7 +171,7 @@ async function processBatch(session: ProcessingSession, jobs: Uint32Array): Prom
       // from the materialised copy on the retry so the *FromSource path reads the
       // exact same bytes (this replaces any partial/failed SAB-view install).
       prepass.invalidate(session.localBytes);
-      await processBatch(session, jobs);
+      await processBatch(session, jobs, unitScale, planeAngleToRadians, true);
       return;
     }
     if (numJobs === 1) {
@@ -178,8 +187,8 @@ async function processBatch(session: ProcessingSession, jobs: Uint32Array): Prom
     freeWasmInstanceQuietly(api); // see the free() rationale above
     api = null;
     const mid = Math.floor(numJobs / 2) * 3;
-    await processBatch(session, jobs.slice(0, mid));
-    await processBatch(session, jobs.slice(mid));
+    await processBatch(session, jobs.slice(0, mid), unitScale, planeAngleToRadians, true);
+    await processBatch(session, jobs.slice(mid), unitScale, planeAngleToRadians, true);
   }
 }
 
@@ -279,6 +288,12 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       await processSliceStreaming(activeSession, inCallHeartbeat, processBatch, e.data.jobsFlat, e.data.seq, e.data.maxBatchJobs);
       return;
     }
+
+    if (e.data.type === 'set-project-units') {
+      if (activeSession) activeSession.projectUnits = buildProjectUnitLookup(e.data.projectUnits);
+      return;
+    }
+    if (e.data.type === 'ensure-blob-raster') { await ensureOptionalBlobRasterDecoder(); return; }
 
     if (e.data.type === 'set-styles') {
       // Update the active session in place. The streaming pre-pass posts

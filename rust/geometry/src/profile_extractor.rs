@@ -129,6 +129,31 @@ pub(crate) fn extract_profiles_with_budget<T: AsRef<[u8]> + ?Sized>(
     if router.length_unit_refused() {
         return (Vec::new(), Vec::new()); // a refused length unit extracts nothing (#7678)
     }
+    scan_profiles(content, model_index, allowance, &mut decoder, &mut |_, _| Some(&router))
+}
+
+/// [`extract_profiles_with_diagnostics`] for a file whose projects use different
+/// units (#14634). `router_of` answers the router of the element's own project
+/// and seeds the decoder for it, or `None` when that project's length unit is
+/// refused; such an element extracts nothing. Callers come here through
+/// `extract_profiles_with_diagnostics` in `ifc_lite_processing`.
+#[doc(hidden)]
+pub fn extract_profiles_by_project<'r>(
+    content: &[u8],
+    model_index: u32,
+    decoder: &mut EntityDecoder,
+    router_of: &mut dyn FnMut(u32, &mut EntityDecoder) -> Option<&'r GeometryRouter>,
+) -> (Vec<ExtractedProfile>, Vec<SkippedProfile>) {
+    scan_profiles(content, model_index, MAX_WALK_LEVELS, decoder, router_of)
+}
+
+fn scan_profiles<'r>(
+    content: &[u8],
+    model_index: u32,
+    allowance: u32,
+    decoder: &mut EntityDecoder,
+    router_of: &mut dyn FnMut(u32, &mut EntityDecoder) -> Option<&'r GeometryRouter>,
+) -> (Vec<ExtractedProfile>, Vec<SkippedProfile>) {
     let profile_processor = ProfileProcessor::new(IfcSchema::new());
     // What the mesh path renders (`Select::Meshed`: the effective
     // RepresentationType, the #4699 mapped-duplicate exclusion), bounded the way
@@ -172,17 +197,21 @@ pub(crate) fn extract_profiles_with_budget<T: AsRef<[u8]> + ?Sized>(
             continue;
         }
 
+        let Some(router) = router_of(id, decoder) else {
+            continue;
+        };
+
         // Fallible only privately: a terminal ends the entire scan, retaining
         // already completed profiles and the original resource terminal.
         if let Err(error) = extract_product(
-            &router,
+            router,
             &profile_processor,
             &walk,
             &entity,
             resolved_type.name(),
             model_index,
             allowance,
-            &mut decoder,
+            decoder,
             &mut results,
             &mut skipped,
         ) {

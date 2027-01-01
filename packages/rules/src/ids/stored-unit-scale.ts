@@ -16,6 +16,7 @@
 
 import { evaluateFilterRules, type EvaluatorModel } from '../filter/filter-evaluate.js';
 import type { FilterRule, PropertyRule, QuantityRule } from '../filter/filter-rules.js';
+import type { OffsetUnit } from '../filter/offset-unit.js';
 import { readSubject } from '../filter/read-subject.js';
 import type { StoredUnitScale, StoredUnitScaleOf } from './rule-to-ids-facets.js';
 
@@ -37,13 +38,16 @@ export function storedUnitScaleOf(models: ReadonlyArray<EvaluatorModel>): Stored
     const key = JSON.stringify(presenceProbe(rule));
     const cached = cache.get(key);
     if (cached) return cached;
-    const scales = new Set<number | 'unitless'>();
+    const scales = new Map<string, OffsetUnit | undefined>();
     for (const model of models) {
       if (!model.store) continue;
       const carriers = evaluateFilterRules(model.id, model.store, [presenceProbe(rule)], 'AND', { limit: Number.MAX_SAFE_INTEGER });
       for (const element of carriers) {
         const subject = readSubject(rule, { store: model.store, expressId: element.expressId });
-        for (const scale of subject.valueSiScales ?? []) scales.add(scale ?? 'unitless');
+        for (const [i, scale] of (subject.valueSiScales ?? []).entries()) {
+          const unit = subject.valueOffsetUnits?.[i] ?? (scale === undefined ? undefined : { scale, offset: 0 });
+          scales.set(unit ? `${unit.scale} ${unit.offset}` : 'unitless', unit);
+        }
         if (scales.size > 1) break;
       }
       if (scales.size > 1) break;
@@ -54,9 +58,9 @@ export function storedUnitScaleOf(models: ReadonlyArray<EvaluatorModel>): Stored
     } else if (scales.size > 1) {
       result = { kind: 'unknown', reason: `${label(rule)} is recorded in different units across the loaded elements, so no single SI value matches all of them` };
     } else {
-      const [only] = scales;
-      result = Number.isNaN(only) ? { kind: 'unknown', reason: `the unit of ${label(rule)} cannot be read, so the SI value IDS needs is unknown` }
-        : only === 'unitless' ? { kind: 'unitless' } : { kind: 'scale', scale: only };
+      const [only] = scales.values();
+      result = only && Number.isNaN(only.scale) ? { kind: 'unknown', reason: `the unit of ${label(rule)} cannot be read, so the SI value IDS needs is unknown` }
+        : only ? { kind: 'scale', scale: only.scale, ...(only.offset !== 0 ? { offset: only.offset } : {}) } : { kind: 'unitless' };
     }
     cache.set(key, result);
     return result;

@@ -447,6 +447,8 @@ impl<'a> EntityDecoder<'a> {
     pub fn with_arc_columnar_index<T>(content: &'a T, index: Arc<ColumnarEntityIndex>) -> Self;
     /// Install a direct-address index for a source with u32 byte offsets
     pub fn set_dense_index(&mut self, index: Arc<DenseEntityIndex>);
+    /// Native only: install a bitmap index for ids with gaps
+    pub fn set_rank_index(&mut self, index: Arc<RankEntityIndex>);
 
     /// Decode an entity by express id (cached)
     pub fn decode_by_id(&mut self, entity_id: u32) -> Result<DecodedEntity>;
@@ -474,8 +476,16 @@ refusals in `refused_records()`.
 IDs and `u32` span columns. It returns `None` if the columns disagree or direct
 addressing would allocate more than compact columns. `lookup(id)` preserves
 missing IDs and empty spans. Install an index only on a decoder for the same
-source. Native loading selects this representation when suitable, uses compact
-sorted columns for sparse IDs, and retains the hash-index path for sources whose
+source.
+
+`RankEntityIndex::try_from_sorted_rows(&[(id, start, length)])` (native only) is
+the constant-time lookup for IDs with gaps: one bit per ID and one span per
+entity, with the spans found by counting bits. It returns `None` for unsorted or
+duplicate rows, and for IDs so sparse that the bitmap would take more memory than
+the columns do.
+
+Native loading uses the direct index for dense IDs, the bitmap index for IDs with
+gaps and compact sorted columns for the rest. It retains the hash-index path for sources whose
 offsets exceed `u32`. Caller-supplied `Arc<EntityIndex>` values remain supported.
 Compact staging has a source-based row budget; denser record streams switch to
 hash indexing during the scan, coalescing duplicate IDs as they arrive.
@@ -1011,6 +1021,8 @@ pub use georeferencing::{
 pub use processor::{BuildingStorey, ModelStructure};
 // `.ifcZIP` input (default `ifczip` feature, native only)
 pub use ifczip::{unwrap_ifczip, IfcZipError, IFCZIP_MAX_MODEL_BYTES};
+// Open from a path without a heap copy of the file (native only, `unsafe`)
+pub use mapped_source::{process_path, MappedSource};
 pub use ifc_lite_geometry::TessellationQuality;
 pub use style::{default_color_for_type, Rgba};
 pub use types::mesh::{InstanceRecord, MeshData, RawInstanceOccurrence};
@@ -1052,6 +1064,25 @@ use ifc_lite_processing::{process, Batching, ProcessingRequest, TessellationQual
 let request = ProcessingRequest::full_pass().quality(TessellationQuality::High);
 let result = process(&bytes, &request, &mut ());
 ```
+
+### Low-memory loading from a path
+
+`ProcessingRequest::streaming()` (native only) is `default()` with `retain_meshes(false)`: each
+50-job chunk goes to the sink and is dropped, and the result's `meshes` stay
+empty. Use it whenever the sink writes the meshes out itself.
+
+`MappedSource::open(path)` maps the file read-only instead of copying it onto the
+heap, and dereferences to `&[u8]` for every call that takes the source bytes.
+`process_path(path, &request, &mut sink)` is `process` over such a mapping. Pipes,
+empty files and platforms other than Unix are read into memory instead, with the
+same bytes. This removes an anonymous allocation the size of the file. The pages
+that are read still count in peak RSS, but they are clean file pages the system
+can drop without swapping.
+
+Both are `unsafe`, because no file lock enforces their contract: nobody may
+truncate or write the file from the moment it is opened until the mapping is gone. Truncation raises `SIGBUS`, which
+ends the process. For files other programs may change, use `std::fs::read` and
+`process`.
 
 ### One pass, plus a symbolic walk for grids
 

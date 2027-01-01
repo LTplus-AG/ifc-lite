@@ -97,9 +97,13 @@ fn is_conversion(unit: &DecodedEntity, kind: &str) -> Result<bool> {
 /// This is the precedence geometry meshes with; display ([`ProjectUnits`])
 /// reads the factor first (see its docs).
 pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -> Result<f64> {
-    let Some(units) = assigned_units(decoder, project_id)? else {
-        return Ok(1.0); // No units defined, default to meters
-    };
+    Ok(declared_length_scale(decoder, project_id)?.unwrap_or(1.0))
+}
+
+// None means the search exhausted the assignment without resolving a scale.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn declared_length_scale(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option<f64>> {
+    let Some(units) = assigned_units(decoder, project_id)? else { return Ok(None) };
     let mut unreadable = None;
     for unit_ref in units {
         let unit = match decoder.decode_by_id(unit_ref) {
@@ -112,25 +116,24 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
         };
         match unit.ifc_type.as_str() {
             // IFCSIUNIT: [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
-            "IFCSIUNIT" if is_unit_type(&unit, "LENGTHUNIT") => return Ok(si_prefix_scale(&unit)),
+            "IFCSIUNIT" if is_unit_type(&unit, "LENGTHUNIT") => return Ok(Some(si_prefix_scale(&unit))),
             _ if is_conversion(&unit, "LENGTHUNIT")? => {
                 if let Some(factor) = unit
                     .string_at(slot::IfcConversionBasedUnit::NAME)
                     .and_then(get_conversion_based_unit_factor)
                 {
-                    return Ok(factor);
+                    return Ok(Some(factor));
                 }
                 let Some(conversion_factor_ref) = unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR) else {
                     continue;
                 };
-                return conversion_factor_scale(decoder, conversion_factor_ref, "LENGTHUNIT");
+                return conversion_factor_scale(decoder, conversion_factor_ref, "LENGTHUNIT").map(Some);
             }
             _ => {}
         }
     }
 
-    // Only a fully readable list proves that the length unit is absent.
-    unreadable.map_or(Ok(1.0), Err)
+    unreadable.map_or(Ok(None), Err)
 }
 
 /// The SI scale (metres or radians) of the `ConversionFactor`

@@ -108,7 +108,7 @@ Open **View → Sun study** or search for **Sun study** in the command palette. 
 
 1. Check the coordinates and clock. The viewer uses the projected model anchor first. Without one, it can use the anchor model’s `IfcSite.RefLatitude`, `IfcSite.RefLongitude` and `IfcGeometricRepresentationContext.TrueNorth`. If north is missing, check the assumed model +Y direction. You can enter a study location and the clockwise angle from +Y toward +X, or pick a point on the map when external maps are enabled. These settings leave the IFC file unchanged.
 2. Set the date and time to the minute or scrub the timeline. **Today** keeps the displayed time. **Now** jumps to the current instant. The seasonal shortcuts use approximate dates (20 March, 21 June, 22 September and 21 December). Sunrise, solar noon and sunset jump to calculated events for the displayed day.
-3. Enable **Shadows**. On a projected model, turn on **OSM Buildings** to include neighbouring buildings in the Cesium world view. **Dome** draws the daily arc, hourly paths across the year, and a live sun marker. A manual study location alone cannot align surrounding geometry.
+3. Enable **Shadows**. On a projected model, turn on the 3D World with **OSM Buildings** to include the neighbouring buildings within about 500 m. **Dome** draws the daily arc, hourly paths across the year, and a live sun marker. A manual study location alone cannot align surrounding geometry.
 4. Play **Day** to sweep the selected date or **Year** to compare dates at the selected clock time. Daylight-only playback skips darkness and may move the clock to sunrise. Editing a time pauses playback. Close the panel to keep using the compact controls, or turn the study off to restore normal lighting.
 
 ### Choose a clock

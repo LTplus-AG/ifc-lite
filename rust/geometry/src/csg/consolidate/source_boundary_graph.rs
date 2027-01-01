@@ -5,7 +5,8 @@
 //! Exact source topology for the optional boundary-preserving retry.
 use super::{plane_merge::PlaneTri, supported_cells::point_key as key};
 use nalgebra::Point3;
-use std::collections::{BTreeMap, BTreeSet};
+use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 type Edge = (usize, usize);
 type Use = (usize, usize, usize);
@@ -69,8 +70,8 @@ pub(super) fn partition(tris: &[PlaneTri]) -> Option<Partition> {
 
 /// Cancel only opposed original edges, then require directed degree one.
 /// Every surviving segment is retained verbatim, including collinear corners.
-pub(super) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec<usize>>> {
-    let mut edges = BTreeSet::new();
+pub(crate) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec<usize>>> {
+    let mut edges = FxHashSet::default();
     for &face in component {
         let t = faces[face];
         for i in 0..3 {
@@ -78,19 +79,26 @@ pub(super) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec
             if !edges.remove(&(b,a)) && !edges.insert((a,b)) { return None; }
         }
     }
-    let mut next = BTreeMap::new();
-    let mut incoming = BTreeSet::new();
-    for (a,b) in edges {
-        if next.insert(a,b).is_some() || !incoming.insert(b) { return None; }
+    // Ascending by origin; the flag marks a walked segment.
+    let mut next: Vec<(usize, usize, bool)> = edges.into_iter().map(|(a,b)| (a,b,false)).collect();
+    next.sort_unstable();
+    let mut incoming: Vec<usize> = next.iter().map(|s| s.1).collect();
+    incoming.sort_unstable();
+    // Each point is left once and reached once.
+    if next.is_empty() || next.windows(2).any(|w| w[0].0 == w[1].0) || !next.iter().map(|s| s.0).eq(incoming) {
+        return None;
     }
-    if next.is_empty() || next.keys().any(|p| !incoming.contains(p)) { return None; }
     let mut result = Vec::new();
-    while let Some((&start,_)) = next.first_key_value() {
+    for first in 0..next.len() {
+        if next[first].2 { continue; }
+        let start = next[first].0;
         let mut ring = Vec::new();
         let mut p = start;
         loop {
             ring.push(p);
-            p = next.remove(&p)?;
+            let at = next.binary_search_by_key(&p, |s| s.0).ok()?;
+            if std::mem::replace(&mut next[at].2, true) { return None; }
+            p = next[at].1;
             if p == start { break; }
         }
         if ring.len() < 3 { return None; }

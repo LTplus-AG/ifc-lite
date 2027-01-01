@@ -84,3 +84,57 @@ fn issue_7949_open_edge_endpoints_skip_the_collapsed_edge_that_the_count_keeps()
     // Told apart by a finer grid, the same sliver's three edges are all located.
     assert_eq!(open_edge_endpoints_at(&with_sliver, 1.0e7).len(), 3);
 }
+
+/// One face that never went through the union, on the plane with this normal.
+fn raw_face(bid: u32, normal: nalgebra::Vector3<f64>, raw: Vec<[Point3<f64>; 3]>) -> PlanBucket {
+    let u_axis = Vector3::x();
+    PlanBucket {
+        bid,
+        normal,
+        origin: raw[0][0],
+        u_axis,
+        v_axis: normal.cross(&u_axis),
+        raw,
+        raw_conformed: None,
+        regions: Vec::new(),
+        retry: None,
+    }
+}
+
+/// Conform `plans` to each other and return the first one's triangles. No edge of them
+/// may be used twice in one direction: that is a sheet lying on another.
+fn conformed_without_doubled_faces(mut plans: Vec<PlanBucket>) -> Vec<[Point3<f64>; 3]> {
+    let seam = build_seam_map(&plans);
+    assert!(conform_plans(&mut plans, &seam));
+    let conformed = plans[0].raw_conformed.take().expect("the shared edge is split");
+    let edges: Vec<_> = conformed.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).collect();
+    for (n, edge) in edges.iter().enumerate() {
+        assert!(!edges[..n].contains(edge), "{edge:?} is used twice one way: {conformed:?}");
+    }
+    conformed
+}
+
+/// The sloped cut of ISSUE_129 #272180, flattened: two triangles side by side, one of
+/// them 36 um high. Its corner `b` is within reach of the edge the two share, so both
+/// are split there. The thin one then covered itself once each way (#14824).
+#[test]
+fn a_triangle_thinner_than_the_tolerance_does_not_fold_onto_itself() {
+    let at = |x: f64, y: f64| Point3::new(x, y, 0.0);
+    let (far, a, b, end) = (at(0.0, 0.0), at(6.71875, 0.0078125), at(6.6875, 0.0078125), at(7.125, 0.0078125));
+    let face = raw_face(0, Vector3::z(), vec![[far, a, b], [end, a, far]]);
+    let conformed = conformed_without_doubled_faces(vec![face]);
+    assert_eq!(conformed.len(), 2, "{conformed:?}");
+}
+
+/// The same with a corner of another face on either side of the thin triangle's own:
+/// its ring runs out and back through all three (#14824).
+#[test]
+fn a_thin_triangle_with_more_corners_on_its_long_edge_does_not_fold_either() {
+    let at = |x: f64, y: f64, z: f64| Point3::new(x, y, z);
+    let (a, b, far) = (at(0.0, 0.0, 0.0), at(4.0, 0.0, 0.0), at(2.0, -1.0, 0.0));
+    let thin = [a, b, at(2.0, 1.0 / 32_768.0, 0.0)];
+    let face = raw_face(0, Vector3::z(), vec![thin, [b, a, far]]);
+    let upright = [at(1.0, 0.0, 0.0), at(3.0, 0.0, 0.0), at(1.0, 0.0, 1.0)];
+    let conformed = conformed_without_doubled_faces(vec![face, raw_face(1, -Vector3::y(), vec![upright])]);
+    assert_eq!(conformed.len(), 4, "{conformed:?}");
+}

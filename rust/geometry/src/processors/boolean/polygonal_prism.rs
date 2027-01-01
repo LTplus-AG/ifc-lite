@@ -82,18 +82,28 @@ pub(crate) fn half_space_covers_host(
     let Some(normal) = plane_normal.try_normalize(1e-12) else { return false };
     let kept = if agreement { normal } else { -normal };
     mesh.indices.iter().all(|&i| {
-        let at = i as usize * 3;
-        let Some(p) = mesh.positions.get(at..at + 3) else { return false };
-        let (mut height, mut slack) = (0.0, 0.0);
-        for axis in 0..3 {
-            let (c, n) = (f64::from(p[axis]), kept[axis]);
-            let neighbour = if n > 0.0 { p[axis].next_down() } else { p[axis].next_up() };
-            height += (c - plane_point[axis]) * n;
-            // The second term is the rounding of this sum itself.
-            slack += (0.5 * (c - f64::from(neighbour)).abs() + 4.0 * f64::EPSILON * c.abs()) * n.abs();
-        }
-        height <= slack
+        let corner = mesh.positions.as_chunks::<3>().0.get(i as usize);
+        corner.is_some_and(|p| is_covered(p, &plane_point, &kept))
     })
+}
+
+/// The rule of [`half_space_covers_host`] for one corner. `kept`: the unit normal
+/// towards the kept side.
+#[inline(never)]
+pub(super) fn is_covered(p: &[f32; 3], plane_point: &Point3<f64>, kept: &Vector3<f64>) -> bool {
+    let (mut height, mut slack) = (0.0, 0.0);
+    for axis in 0..3 {
+        let (c, n) = (f64::from(p[axis]), kept[axis]);
+        let neighbour = if n > 0.0 {
+            p[axis].next_down()
+        } else {
+            p[axis].next_up()
+        };
+        height += (c - plane_point[axis]) * n;
+        // The second term is the rounding of this sum itself.
+        slack += (0.5 * (c - f64::from(neighbour)).abs() + 4.0 * f64::EPSILON * c.abs()) * n.abs();
+    }
+    height <= slack
 }
 
 #[cfg(test)]

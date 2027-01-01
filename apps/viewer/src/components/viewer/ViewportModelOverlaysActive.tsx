@@ -30,11 +30,12 @@ export interface ViewportModelOverlaysActiveProps {
   hiddenEntities: Set<number>;
   isolatedEntities: Set<number> | null;
   annotationLineVertexCountRef: MutableRefObject<number>;
+  gridLineVertexCountRef?: MutableRefObject<number>;
 }
 
 export function ViewportModelOverlaysActive({
   rendererRef, isInitialized, gpuRecoveryEpoch, coordinateInfo,
-  sectionPlane, sectionRange, hiddenEntities, isolatedEntities, annotationLineVertexCountRef,
+  sectionPlane, sectionRange, hiddenEntities, isolatedEntities, annotationLineVertexCountRef, gridLineVertexCountRef,
 }: ViewportModelOverlaysActiveProps): ReactElement | null {
   const hasSitePlan = useLatch(useViewerStore((s) => s.siteStreetscapePlan !== null));
   const ifcAnnotationsVisible = useViewerStore((s) => s.typeVisibility.ifcAnnotations);
@@ -62,7 +63,7 @@ export function ViewportModelOverlaysActive({
   useViewportSymbolicUploads({
     rendererRef, isInitialized, gpuRecoveryEpoch,
     annotation: symbolicLineChannels.annotation, alignment: alignmentVertices3D,
-    grid: symbolicLineChannels.grid, gridVisible: ifcGridVisible,
+    grid: symbolicLineChannels.grid, gridVisible: ifcGridVisible, gridCountRef: gridLineVertexCountRef,
     annotationCountRef: annotationLineVertexCountRef, fills: annotationFills3D, texts: annotationTexts3D,
   });
   useLandXmlRendererOverlay(rendererRef, isInitialized, gpuRecoveryEpoch);

@@ -638,3 +638,87 @@ END-ISO-10303-21;
     assert_eq!(meta_refused.length_unit_refused, Some(10));
     assert_eq!(meta_refused.length_unit_refused, expected_refused.length_unit_refused);
 }
+
+#[path = "../tests/support/mixed_unit_projects.rs"]
+mod mixed;
+
+/// Every whole-file reader picks the offset the native pipeline picks, whichever
+/// project is in millimetres (#14634). Read in the first project's units, the
+/// offset was 1000 times too far or missing.
+#[test]
+fn projects_in_different_units_get_the_native_offset_14634() {
+    use mixed::{expected_offset, model, Shape, FAR, ORDERS};
+    for far in FAR {
+        for units in ORDERS {
+            for counts in [[1, 2], [20, 60]] {
+                for late_project in [false, true] {
+                    let name = format!("{far:?} {}-first {counts:?} late={late_project}", units[0].name);
+                    let source = model(&units, &counts, far, Shape { late_project, ..Shape::default() });
+                    let content = source.as_bytes();
+                    let (x, y, z) = expected_offset(&counts, far);
+                    let native = crate::process(content, &crate::ProcessingRequest::full_pass(), &mut ()).frame;
+                    let got = native.rtc_offset();
+                    let off = (got.0 - x).abs().max((got.1 - y).abs()).max((got.2 - z).abs());
+                    assert!(off < 1e-3, "{name}: native offset {got:?}, expected ({x}, {y}, {z})");
+
+                    let full = || EntityDecoder::with_index(content, ifc_lite_core::build_entity_index(content));
+                    let first = Some(mixed::project_id(0));
+                    let once = resolve_stream_meta(MetaMode::SmallFileSingle, content, first, None, &mut full());
+                    assert_eq!(once.frame, native, "{name}: one-shot");
+                    assert_eq!(once.length_unit_scale, if units[0].name == "mm" { 0.001 } else { 1.0 }, "{name}");
+
+                    let mut decoder = full();
+                    let router = GeometryRouter::with_units(content, &mut decoder);
+                    assert_eq!(MeshFrame::for_overlay(&router, content, &mut decoder), native, "{name}: overlay");
+                }
+            }
+        }
+    }
+}
+
+/// A caller that knows both projects but only the start of the file still gets
+/// the offset of the whole file (#14634).
+#[test]
+fn a_partial_index_with_two_known_projects_gets_the_native_offset_14634() {
+    use mixed::{model, Shape, FAR, ORDERS};
+    for units in ORDERS {
+        let source = model(&units, &[20, 60], FAR[1], Shape::default());
+        let content = source.as_bytes();
+        let native = crate::process(content, &crate::ProcessingRequest::full_pass(), &mut ()).frame;
+        // Up to the second project's 29th wall. With the first one's 20 walls
+        // and grid that is the 50th geometry job.
+        let last = format!("#{}=IFCWALL", mixed::project_id(1) + 100 + 10 * 28);
+        let start = source.find(&last).expect("the 50th wall");
+        let scanned_through = start + source[start..].find(';').unwrap() + 1;
+        let head = &content[..scanned_through];
+        let mut decoder = EntityDecoder::with_index(content, ifc_lite_core::build_entity_index(head));
+        let mode = MetaMode::StreamingPartial { scanned_through };
+        let meta = resolve_stream_meta(mode, content, Some(mixed::project_id(0)), None, &mut decoder);
+        assert_eq!(meta.frame, native, "{}-first", units[0].name);
+    }
+}
+
+/// One project keeps the ladder it had: a partial index judges the start of
+/// the file alone, and a full one gives the whole-file offset (#14634).
+#[test]
+fn one_project_keeps_its_offset_14634() {
+    use mixed::{expected_offset, model, Shape, FAR, METRE, MILLI};
+    for far in FAR {
+        for unit in [METRE, MILLI] {
+            let source = model(&[unit], &[60], far, Shape::default());
+            let content = source.as_bytes();
+            let mut decoder = EntityDecoder::with_index(content, ifc_lite_core::build_entity_index(content));
+            let router = GeometryRouter::with_units(content, &mut decoder);
+            let verdict = router.detect_rtc_offset_for_file(content, &mut decoder);
+            let whole = MeshFrame::select(None, verdict);
+            let (x, y, _) = expected_offset(&[60], far);
+            let got = whole.rtc_offset();
+            assert!((got.0 - x).abs().max((got.1 - y).abs()) < 1e-3, "{} {far:?}: {got:?}", unit.name);
+            for mode in [MetaMode::SmallFileSingle, MetaMode::StreamingPartial { scanned_through: content.len() }] {
+                let mut decoder = EntityDecoder::with_index(content, ifc_lite_core::build_entity_index(content));
+                let meta = resolve_stream_meta(mode, content, Some(mixed::project_id(0)), None, &mut decoder);
+                assert_eq!(meta.frame, whole, "{} {far:?} {mode:?}", unit.name);
+            }
+        }
+    }
+}

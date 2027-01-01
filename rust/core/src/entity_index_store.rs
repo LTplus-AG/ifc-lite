@@ -16,6 +16,8 @@ pub(crate) enum EntityIndexStore {
     Hash(Arc<crate::EntityIndex>),
     Columnar(Arc<crate::ColumnarEntityIndex>),
     Dense(Arc<crate::DenseEntityIndex>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Rank(Arc<crate::RankEntityIndex>),
 }
 
 impl EntityIndexStore {
@@ -24,6 +26,8 @@ impl EntityIndexStore {
             (Self::Hash(a), Self::Hash(b)) => Arc::ptr_eq(a, b),
             (Self::Columnar(a), Self::Columnar(b)) => Arc::ptr_eq(a, b),
             (Self::Dense(a), Self::Dense(b)) => Arc::ptr_eq(a, b),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Self::Rank(a), Self::Rank(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -35,6 +39,8 @@ impl EntityIndexStore {
             EntityIndexStore::Hash(m) => m.get(&id).copied(),
             EntityIndexStore::Columnar(c) => c.lookup(id),
             EntityIndexStore::Dense(d) => d.lookup(id),
+            #[cfg(not(target_arch = "wasm32"))]
+            EntityIndexStore::Rank(r) => r.lookup(id),
         }
     }
 }

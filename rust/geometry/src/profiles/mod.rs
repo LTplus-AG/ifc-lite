@@ -149,7 +149,8 @@ impl ProfileProcessor {
     /// *coarser*: circular profiles via
     /// [`TessellationQuality::circle_profile_segments`], and profile arcs/fillets
     /// (rounded rectangles, steel-section root fillets, trimmed conics,
-    /// indexed-polycurve arcs) via [`TessellationQuality::profile_arc_segments`].
+    /// indexed-polycurve arcs) via [`TessellationQuality::profile_arc_segments`],
+    /// and densely sampled arbitrary outlines lose points (#16016).
     /// The quality knob drives the *curved 3D surfaces* instead — swept paths (via
     /// [`get_curve_points`](Self::get_curve_points)), cylinders, surfaces of
     /// revolution, NURBS, and brep edges — where faceting is actually visible.

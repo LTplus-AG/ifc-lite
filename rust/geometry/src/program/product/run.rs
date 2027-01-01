@@ -86,14 +86,14 @@ impl ProductControl<'_> {
                     }
                     self.mapping_next().ok_or(ProgramError::Outstanding)?
                 }
-                Action::Merge(_) => {
-                    let Action::Merge(parts) = std::mem::replace(&mut self.action, Action::Taken) else {
+                Action::Merge { .. } => {
+                    let Action::Merge { parts, boolean } = std::mem::replace(&mut self.action, Action::Taken) else {
                         return Err(ProgramError::StaleRequest);
                     };
                     let Body::Sink(Sink::Merged(merged)) = &mut self.body else {
                         return Err(ProgramError::StaleRequest);
                     };
-                    if merged.merge(parts) { self.advance() } else { Action::Finish }
+                    if merged.merge(parts, boolean) { self.advance() } else { Action::Finish }
                 }
                 Action::Finish => {
                     let Body::Sink(sink) = std::mem::replace(&mut self.body, Body::Empty) else {

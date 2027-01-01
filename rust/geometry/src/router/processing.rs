@@ -42,7 +42,7 @@ pub(crate) fn finish_item_mesh(mesh: &mut Mesh, unit_scale: f64, rebase: Option<
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceHygiene {
     /// [`Mesh::clean_degenerate_watertight`]: drops slivers without opening a
-    /// T-junction. The default for output meshes.
+    /// T-junction. Also keep wholly sub-grid closed shells (#14988).
     Watertight,
     /// [`Mesh::clean_degenerate`]: drops slivers, indices only. For meshes that
     /// are about to be boolean operands (void hosts, opening cutters): moving
@@ -52,6 +52,10 @@ pub(crate) enum SourceHygiene {
     /// Boolean inputs also split exactly collinear cap seams at an existing
     /// same-face apex index, without changing vertex arrays (#7292).
     BooleanOperand,
+    /// Void hosts: runs [`Mesh::clean_degenerate_void_host`] (#14763) on
+    /// ordinary components and [`Self::Watertight`] in the object frame on
+    /// small connected parts that operand cleanup would erase or open (#14427).
+    VoidHost,
 }
 
 impl SourceHygiene {
@@ -63,9 +67,10 @@ impl SourceHygiene {
 
     pub(crate) fn apply(self, mesh: &mut Mesh) {
         match self {
-            Self::Watertight => mesh.clean_degenerate_watertight(),
+            Self::Watertight => mesh.clean_source_watertight(),
             Self::IndexOnly => mesh.clean_degenerate(),
             Self::BooleanOperand => mesh.clean_degenerate_exact_indexed(),
+            Self::VoidHost => super::voids::small_parts::clean_host(mesh),
         }
     }
 }
@@ -97,7 +102,7 @@ impl GeometryRouter {
     }
 
     /// [`Self::process_element_parts`] with an explicit [`SourceHygiene`]; the
-    /// void path passes `IndexOnly` for hosts and cutters.
+    /// void path uses `VoidHost` for hosts and `BooleanOperand` for cutters.
     pub(crate) fn process_element_parts_with_hygiene(
         &self,
         element: &DecodedEntity,

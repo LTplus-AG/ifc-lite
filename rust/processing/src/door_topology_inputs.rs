@@ -129,21 +129,17 @@ impl DoorTopologyInputs {
         self.host_mesh_ids.extend(self.hosts.values().filter_map(unique_id));
     }
 
-    pub(crate) fn collect_finish_walls(&mut self, content: &[u8], decoder: &mut EntityDecoder<'_>) {
+    pub(crate) fn collect_finish_walls(&mut self, content: &[u8], defines_by_type: &[(u32, usize, usize)], decoder: &mut EntityDecoder<'_>) {
         let schema = ifc_lite_core::parser::header::first_declared_schema(content, SchemaVersion::from_file_schema);
         let ifc2x3 = schema == Some(SchemaVersion::Ifc2x3);
         self.finish_walls.extend(self.separators.iter().copied().filter(|&id| {
             declares_wall_finish(id, decoder, ifc2x3)
         }));
-        if self.finish_walls.is_empty() {
+        if self.finish_walls.is_empty() || defines_by_type.is_empty() {
             return;
         }
-        let mut scanner = ifc_lite_core::EntityScanner::new(content);
         use ifc_lite_core::slot::IfcRelDefinesByType;
-        while let Some((id, keyword, start, end)) = scanner.next_entity() {
-            if !keyword.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
-                continue;
-            }
+        for &(id, start, end) in defines_by_type {
             let Ok(relation) = decoder.decode_at_with_id(id, start, end) else { continue };
             let Some(objects) = relation.ref_list_at(IfcRelDefinesByType::RELATED_OBJECTS) else { continue };
             if objects.iter().any(|id| self.finish_walls.contains(id))
@@ -162,7 +158,7 @@ impl DoorTopologyInputs {
         aggregate_spans: &[(u32, usize, usize)],
         decoder: &mut EntityDecoder<'_>,
     ) {
-        if self.spaces.is_empty() {
+        if self.spaces.is_empty() || aggregate_spans.is_empty() {
             return;
         }
         let children = ifc_lite_geometry::fold_aggregate_rels(aggregate_spans, decoder);
@@ -186,9 +182,16 @@ impl DoorTopologyInputs {
     /// Scans for space boundaries in a separate pass, run only for topology
     /// requests so the shared entity scan does no topology work.
     pub(crate) fn collect_boundaries(&mut self, content: &[u8], decoder: &mut EntityDecoder<'_>) {
+        if ifc_lite_core::find_keyword(content, b"IFCRELSPACEBOUNDARY").is_none() {
+            return;
+        }
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((relationship, keyword, start, end)) = scanner.next_entity() {
             if !is_space_boundary(keyword) {
+                continue;
+            }
+            if self.doors.is_empty() {
+                decoder.check_span_refusal(relationship, start, end);
                 continue;
             }
             let Ok(boundary) = decoder.decode_at_with_id(relationship, start, end) else {
@@ -209,13 +212,7 @@ impl DoorTopologyInputs {
                         || entity.ifc_type.is_subtype_of(IfcType::IfcExternalSpatialElement)
                 })
             {
-                self.authored
-                    .entry(door)
-                    .or_default()
-                    .push(AuthoredBoundary {
-                        relationship,
-                        space,
-                    });
+                self.authored.entry(door).or_default().push(AuthoredBoundary { relationship, space });
             }
         }
         for boundaries in self.authored.values_mut() {

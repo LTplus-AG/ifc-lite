@@ -130,3 +130,32 @@ fn four_point_admission_requires_opposite_edges_to_run_back() {
         "a non-finite corner has no box"
     );
 }
+
+/// #16018: the corner limit is metres, so it is measured through the mapped
+/// item's scale. The fourth corner is `slant` off along X; the box misses it by
+/// three quarters of that. The limit is 1/65536 m.
+#[test]
+fn the_corner_limit_of_a_cut_follows_the_mapped_scale() {
+    let admits = |slant: &str, scale_x: &str, scale_y: &str| {
+        let content = quad_step([("0.0", "0.0"), ("1.0", "0.0"), ("1.0", "1.0"), (slant, "1.0")])
+            + &format!(
+                "#10=IFCEXTRUDEDAREASOLID(#6,$,#11,1.);\n\
+                 #11=IFCDIRECTION((0.,0.,1.));\n\
+                 #12=IFCCARTESIANPOINT((0.,0.,0.));\n\
+                 #13=IFCAXIS2PLACEMENT3D(#12,$,$);\n\
+                 #14=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#10));\n\
+                 #15=IFCREPRESENTATIONMAP(#13,#14);\n\
+                 #16=IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM($,$,#12,{scale_x},$,{scale_y},1.);\n\
+                 #17=IFCMAPPEDITEM(#15,#16);\n"
+            );
+        let mut decoder = EntityDecoder::new(&content);
+        let item = decoder.decode_by_id(17).unwrap();
+        GeometryRouter::new().rect_param_from_item(item, &Matrix4::identity(), &mut decoder).is_some()
+    };
+    assert!(admits("0.0", "1000.", "1000."), "an exact rectangle has no miss to enlarge");
+    assert!(admits("0.00001", "1.", "1."), "0.0075 mm is within the grid");
+    assert!(!admits("0.00001", "1000.", "1000."), "the same drawing is 7.5 mm off in the model");
+    assert!(admits("0.00001", "1.", "1000."), "the miss runs along X, so Scale2 does not enlarge it");
+    assert!(!admits("0.001", "1.", "1."), "0.75 mm is past the grid");
+    assert!(admits("0.001", "0.001", "0.001"), "drawn in millimetres, the same corner is 0.00075 mm off");
+}

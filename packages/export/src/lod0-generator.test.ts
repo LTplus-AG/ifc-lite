@@ -193,3 +193,41 @@ describe('generateLod0 - PlacementRelTo cycles (#7790)', () => {
     expect(lod0.skipped).toBeUndefined();
   });
 });
+
+// #14634: a file merged from two models keeps both projects, each with its own length unit. The same box is in both,
+// written once in metres and once in millimetres.
+describe('generateLod0 - projects with different length units (#14634)', () => {
+  const project = (o: number, unit: string, k: number) => {
+    const n = (v: number) => `${v * k}.`;
+    return `#${o + 1}=IFCPROJECT('project${o}',$,'P',$,$,$,$,$,#${o + 2});
+#${o + 2}=IFCUNITASSIGNMENT((#${o + 3}));
+#${o + 3}=IFCSIUNIT(*,.LENGTHUNIT.,${unit},.METRE.);
+#${o + 4}=IFCSITE('site${o}',$,'S',$,$,$,$,$,$,$,$,$,$,$);
+#${o + 5}=IFCRELAGGREGATES('agg${o}',$,$,$,#${o + 1},(#${o + 4}));
+#${o + 6}=IFCRELCONTAINEDINSPATIALSTRUCTURE('cont${o}',$,$,$,(#${o + 40}),#${o + 4});
+#${o + 10}=IFCLOCALPLACEMENT($,#${o + 11});
+#${o + 11}=IFCAXIS2PLACEMENT3D(#${o + 12},$,$);
+#${o + 12}=IFCCARTESIANPOINT((${n(10)},${n(20)},${n(30)}));
+#${o + 20}=IFCCARTESIANPOINT((0.,0.,0.));
+#${o + 30}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${o + 31}));
+#${o + 31}=IFCSHAPEREPRESENTATION($,'Body','BoundingBox',(#${o + 32}));
+#${o + 32}=IFCBOUNDINGBOX(#${o + 20},${n(2)},${n(3)},${n(4)});
+#${o + 40}=IFCWALL('wall${o}',$,'W',$,$,#${o + 10},#${o + 30},$,.NOTDEFINED.);`;
+  };
+  const [head, tail] = [IFC_WITH_BOUNDING_BOX.split('#1=')[0], 'ENDSEC;\nEND-ISO-10303-21;'];
+
+  it.each([
+    ['metres first', '$', 1, '.MILLI.', 1000],
+    ['millimetres first', '.MILLI.', 1000, '$', 1],
+  ])('places and sizes the element of each project in its own unit: %s', async (_name, unitA, kA, unitB, kB) => {
+    const text = `${head}${project(0, unitA, kA)}\n${project(100, unitB, kB)}\n${tail}`;
+    const lod0 = await generateLod0(new TextEncoder().encode(text));
+    const walls = lod0.elements.filter((el) => el.ifcClass === 'IFCWALL');
+    expect(walls.map((el) => el.expressID)).toEqual([40, 140]);
+    for (const wall of walls) {
+      expect(wall.bbox).toEqual({ min: [10, 20, 30], max: [12, 23, 34] });
+      expect([wall.transform[3], wall.transform[7], wall.transform[11], wall.transform[12], wall.transform[13], wall.transform[14]]
+        .filter((v) => v !== 0)).toEqual([10, 20, 30]);
+    }
+  });
+});

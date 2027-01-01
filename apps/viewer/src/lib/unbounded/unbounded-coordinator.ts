@@ -11,6 +11,7 @@ import { loadPhase } from '../file-opening-text.js';
 import { RefusalError } from '../refusal.js';
 import { browserStorageRefusal, browserStorageRefusalError } from '../storage/storage-refusals.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { unitsOfElement } from './project-unit-classes.js';
 import { refreshReplayPreview } from './replay-preview.js';
 import { admitStorage } from './storage-admission.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
@@ -19,7 +20,7 @@ import { driveFullBackgroundScan, runHeadTailScout } from './unbounded-scan-driv
 import type { ScanCompletePayload } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
 import { addPlacementElevations } from './storey-placement-elevation.js';
-import { buildSpatialHierarchyFacade, projectIdsOf } from './unbounded-spatial-tree.js';
+import { buildSpatialHierarchyFacade } from './unbounded-spatial-tree.js';
 import {
   bindTileLayerIndex, buildTileFrame, captureCameraPose, meshPreviewTile, restoreCameraPose,
   UnboundedPreAdmissionError, uploadPreviewTile,
@@ -203,9 +204,9 @@ export class UnboundedSessionCoordinator {
         },
       });
       this.track(scan.then(async result => {
-        const finalFrame = result.replayUnits ? { ...frame, ...result.replayUnits } : frame;
+        const finalFrame: TileFrame = { ...frame, projectUnits: undefined, ...result.replayUnits };
         await addPlacementElevations(file, result, signal);
-        if (result.shadowedRecords) await refreshReplayPreview({ file, scout, frame: finalFrame, result, session,
+        if (result.replayUnits || scout.projectUnits) await refreshReplayPreview({ file, scout, frame: finalFrame, result, session,
           opfs, signal, liveLayer: () => this.layer, onWarning: callbacks.onWarning });
         signal.throwIfAborted();
         this.installIndex(finalFrame, result, store, opfs, callbacks, started);
@@ -350,7 +351,7 @@ export class UnboundedSessionCoordinator {
     const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup, shadowedRecords,
       totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates } = result;
     const scanMs = performance.now() - started;
-    store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, frame.lengthScale));
+    store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, id => unitsOfElement(frame, id).lengthScale));
     const meshers = this.meshers = new RecyclingMesherPool({
       file: this.file, blocks, shadowedRecords, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
     }, ids => opfs.lookupTileSideData(ids));
@@ -369,7 +370,7 @@ export class UnboundedSessionCoordinator {
       throw new Error('The active WebGPU tile layer was detached before indexing finished');
     }
     cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates,
-      boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs, projectIds: projectIdsOf(spatialTree), frame });
+      boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs, projectIds: result.projectIds ?? [], frame });
   }
 
   private detach(): void {

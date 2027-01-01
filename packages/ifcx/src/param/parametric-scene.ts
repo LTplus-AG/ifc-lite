@@ -15,8 +15,8 @@ import { extractImportedScene } from '../imported-scene.js';
 import { IFCX_APPEARANCE, IFCX_IMAGE } from '../appearance-wire.js';
 import { nodeName } from '../names.js';
 import type { EvaluatedScene, EvaluationFile, Evaluator } from './evaluator.js';
-import { carrier, matchesProfile, ownKeys, ownNullMasks, rememberOwn, retainedSource } from './carrier.js';
-import { CarrierError, definitionKeyOf, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord } from './inputs-hash.js';
+import { carrier, matchesProfile, ownKeys, ownNullMasks, rememberOwn, renderMasksOf, retainedSource, transferOwn } from './carrier.js';
+import { CarrierError, definitionKeyOf, hashInputs, PARAM_BAKED, PARAM_DERIVED, PARAM_REF, paramRecord } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 import { bakeDefinition } from './bake-profile.js';
 import { effectiveProfile, matchesEvaluationProfile, projectContext } from './evaluate-occurrences.js';
@@ -150,6 +150,30 @@ export function retainParametricScene(
   // Nodes the values are read from, and nodes an authored part of an occurrence needs to be drawn.
   const sources = new Map<string, ComposedNode>();
   const materials = new Map<string, string>();
+  const materialNodes = new Map<string, ComposedNode>();
+  const retainAppearanceNode = (path: string, target: ComposedNode | undefined, requireMaterial: boolean) => {
+    if (!target || materialNodes.has(path)) return;
+    if (requireMaterial && !target.attributes.has(ATTR.MATERIAL)) return;
+    const attributes = new Map<string, unknown>();
+    for (const key of [ATTR.MATERIAL, ATTR.DIFFUSE_COLOR, ATTR.OPACITY] as const) {
+      if (target.attributes.has(key)) attributes.set(key, target.attributes.get(key));
+    }
+    const copy: ComposedNode = { path, attributes, children: new Map() };
+    const masks = renderMasksOf(target);
+    if (masks?.size) transferOwn(target, copy, new Set(masks));
+    materialNodes.set(path, copy);
+  };
+  for (const [path, node] of composed) {
+    if (node.attributes.has(ATTR.MATERIAL)) retainAppearanceNode(path, node, true);
+  }
+  for (const occ of occurrences.values()) {
+    for (const child of occ.children.values()) {
+      if (!child.attributes.has(PARAM_BAKED) || !child.inherits) continue;
+      for (const [edge, parentPath] of Object.entries(child.inherits)) {
+        if (edge !== 'material') retainAppearanceNode(parentPath, composed.get(parentPath), false);
+      }
+    }
+  }
   const inherited = [...occurrences.values()];
   for (const node of inherited) {
     for (const path of Object.values(node.inherits ?? {})) {
@@ -160,8 +184,12 @@ export function retainParametricScene(
     }
     for (const value of node.attributes.values()) {
       const ref = paramRecord(value)?.ref;
-      const code = typeof ref === 'string' ? paramRecord(composed.get(ref)?.attributes.get(ATTR.MATERIAL))?.code : undefined;
-      if (typeof ref === 'string' && typeof code === 'string') materials.set(ref, code);
+      const target = typeof ref === 'string' ? composed.get(ref) : undefined;
+      if (typeof ref === 'string' && target) {
+        retainAppearanceNode(ref, target, true);
+        const code = paramRecord(target.attributes.get(ATTR.MATERIAL))?.code;
+        if (typeof code === 'string') materials.set(ref, code);
+      }
     }
   }
   const images = new Map<string, ComposedNode>();
@@ -343,7 +371,7 @@ export function retainParametricScene(
           return { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };
         }
         const evaluated: EvaluatedScene = { edges: new Map(), meshes: new Map() };
-        applyEvaluatedMeshes(evaluated, drawn, node, outputDigest, result.meshes);
+        applyEvaluatedMeshes(evaluated, drawn, node, outputDigest, result.meshes, result.records, materialNodes);
         const { meshes } = extractImportedScene(drawn, expressIdOf, evaluated);
         return { status: 'ok', meshes: meshes.filter(mesh => mesh.expressId === expressId), records: result.records };
       } catch (error) {

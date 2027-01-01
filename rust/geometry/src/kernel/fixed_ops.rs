@@ -30,7 +30,8 @@ fn gi<const K: usize>(x: f64, scale: f64) -> Option<FixedInt<K>> {
     FixedInt::<K>::from_i64(gi_i64(x, scale)?)
 }
 
-#[inline]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 fn vec<const K: usize>(p: [f64; 3], scale: f64) -> Option<V3<K>> {
     Some([gi(p[0], scale)?, gi(p[1], scale)?, gi(p[2], scale)?])
 }
@@ -74,6 +75,30 @@ fn dot<const K: usize>(u: &V3<K>, v: &V3<K>) -> Option<FixedInt<K>> {
     add(add(mul(u[0], v[0])?, mul(u[1], v[1])?)?, mul(u[2], v[2])?)
 }
 
+/// `a·b − c·d`. One body per width on wasm32, where a copy at every formula
+/// below is mostly limb copies around the shared checked slice kernels.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+pub(super) fn minor<const K: usize>(
+    a: &FixedInt<K>,
+    b: &FixedInt<K>,
+    c: &FixedInt<K>,
+    d: &FixedInt<K>,
+) -> Option<FixedInt<K>> {
+    sub(mul(*a, *b)?, mul(*c, *d)?)
+}
+
+/// `a − b·c`, out of line on wasm32 like [`minor`].
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+fn less<const K: usize>(
+    a: &FixedInt<K>,
+    b: &FixedInt<K>,
+    c: &FixedInt<K>,
+) -> Option<FixedInt<K>> {
+    sub(*a, mul(*b, *c)?)
+}
+
 #[inline]
 fn sign_of<const K: usize>(x: &FixedInt<K>) -> Sign {
     // Avoid `I::cmp` (vectorised to a v16i8 setcc wasm-SIMD128 can't select).
@@ -111,9 +136,9 @@ fn lpi_lambda<const K: usize>(l: &Lpi, scale: f64) -> Option<(V3<K>, FixedInt<K>
     let normal = cross(&sr, &tr)?;
     let d = dot(&qp, &normal)?;
     let n = dot(&pr, &normal)?;
-    let lx = sub(mul(d, p[0])?, mul(n, qp[0])?)?;
-    let ly = sub(mul(d, p[1])?, mul(n, qp[1])?)?;
-    let lz = sub(mul(d, p[2])?, mul(n, qp[2])?)?;
+    let lx = minor(&d, &p[0], &n, &qp[0])?;
+    let ly = minor(&d, &p[1], &n, &qp[1])?;
+    let lz = minor(&d, &p[2], &n, &qp[2])?;
     Some(([lx, ly, lz], d))
 }
 
@@ -167,11 +192,11 @@ pub(super) fn orient2d_2i<const K: usize>(
     let (lam1, d1) = lambda_of::<K>(a, scale)?;
     let (lam2, d2) = lambda_of::<K>(b, scale)?;
     let cr = vec::<K>(c, scale)?;
-    let a_i = sub(lam1[i], mul(d1, cr[i])?)?;
-    let a_j = sub(lam1[j], mul(d1, cr[j])?)?;
-    let b_i = sub(lam2[i], mul(d2, cr[i])?)?;
-    let b_j = sub(lam2[j], mul(d2, cr[j])?)?;
-    let det = sub(mul(a_i, b_j)?, mul(a_j, b_i)?)?;
+    let a_i = less(&lam1[i], &d1, &cr[i])?;
+    let a_j = less(&lam1[j], &d1, &cr[j])?;
+    let b_i = less(&lam2[i], &d2, &cr[i])?;
+    let b_j = less(&lam2[j], &d2, &cr[j])?;
+    let det = minor(&a_i, &b_j, &a_j, &b_i)?;
     Some(assemble_sign(sign_of(&det), &[sign_of(&d1), sign_of(&d2)]))
 }
 
@@ -187,11 +212,11 @@ pub(super) fn orient2d_3i<const K: usize>(
     let (lam1, d1) = lambda_of::<K>(a, scale)?;
     let (lam2, d2) = lambda_of::<K>(b, scale)?;
     let (lam3, d3) = lambda_of::<K>(c, scale)?;
-    let u_i = sub(mul(d1, lam2[i])?, mul(d2, lam1[i])?)?;
-    let u_j = sub(mul(d1, lam2[j])?, mul(d2, lam1[j])?)?;
-    let v_i = sub(mul(d1, lam3[i])?, mul(d3, lam1[i])?)?;
-    let v_j = sub(mul(d1, lam3[j])?, mul(d3, lam1[j])?)?;
-    let det = sub(mul(u_i, v_j)?, mul(u_j, v_i)?)?;
+    let u_i = minor(&d1, &lam2[i], &d2, &lam1[i])?;
+    let u_j = minor(&d1, &lam2[j], &d2, &lam1[j])?;
+    let v_i = minor(&d1, &lam3[i], &d3, &lam1[i])?;
+    let v_j = minor(&d1, &lam3[j], &d3, &lam1[j])?;
+    let det = minor(&u_i, &v_j, &u_j, &v_i)?;
     Some(assemble_sign(sign_of(&det), &[sign_of(&d2), sign_of(&d3)]))
 }
 
@@ -207,52 +232,57 @@ pub(super) fn indirect_orient2d<const K: usize>(
     let (lambda, d) = lambda_of::<K>(p, scale)?;
     let br = vec::<K>(b, scale)?;
     let cr = vec::<K>(c, scale)?;
-    let li = sub(lambda[i], mul(d, cr[i])?)?;
-    let lj = sub(lambda[j], mul(d, cr[j])?)?;
-    let det = sub(mul(li, sub(br[j], cr[j])?)?, mul(lj, sub(br[i], cr[i])?)?)?;
+    let li = less(&lambda[i], &d, &cr[i])?;
+    let lj = less(&lambda[j], &d, &cr[j])?;
+    let det = minor(&li, &sub(br[j], cr[j])?, &lj, &sub(br[i], cr[i])?)?;
     Some(assemble_sign(sign_of(&det), &[sign_of(&d)]))
 }
 
-fn cmp_axis<const K: usize>(
-    a: &ImplicitPoint,
-    b: &ImplicitPoint,
+/// Coordinate `k` of a point over its denominator: the homogeneous λ, or the
+/// grid value itself for an explicit point (whose denominator is one).
+#[inline]
+fn homogeneous<const K: usize>(
+    p: &ImplicitPoint,
+    lambda: &Option<(V3<K>, FixedInt<K>)>,
     k: usize,
     scale: f64,
-) -> Option<Sign> {
-    use ImplicitPoint::Explicit;
-    match (a, b) {
-        (Explicit(ae), Explicit(be)) => {
-            Some(sign_of(&sub(gi::<K>(ae[k], scale)?, gi::<K>(be[k], scale)?)?))
-        }
-        (_, Explicit(be)) => {
-            let (lam, d) = lambda_of::<K>(a, scale)?;
-            let bk = gi::<K>(be[k], scale)?;
-            Some(assemble_sign(sign_of(&sub(lam[k], mul(d, bk)?)?), &[sign_of(&d)]))
-        }
-        (Explicit(ae), _) => {
-            let (lam, d) = lambda_of::<K>(b, scale)?;
-            let ak = gi::<K>(ae[k], scale)?;
-            Some(assemble_sign(sign_of(&sub(mul(ak, d)?, lam[k])?), &[sign_of(&d)]))
-        }
-        (_, _) => {
-            let (la, da) = lambda_of::<K>(a, scale)?;
-            let (lb, db) = lambda_of::<K>(b, scale)?;
-            Some(assemble_sign(
-                sign_of(&sub(mul(la[k], db)?, mul(lb[k], da)?)?),
-                &[sign_of(&da), sign_of(&db)],
-            ))
-        }
+) -> Option<FixedInt<K>> {
+    match (p, lambda) {
+        (_, Some((lam, _))) => Some(lam[k]),
+        (ImplicitPoint::Explicit(e), None) => gi(e[k], scale),
+        _ => None,
     }
 }
 
+/// Lexicographic compare. Each lambda is computed once for the three axes. An
+/// explicit coordinate is read axis by axis, so a value off the grid only
+/// declines the predicate when an earlier axis has not decided it.
 #[inline(never)]
 pub(super) fn cmp_lex<const K: usize>(
     a: &ImplicitPoint,
     b: &ImplicitPoint,
     scale: f64,
 ) -> Option<Sign> {
+    let of = |p: &ImplicitPoint| match p {
+        ImplicitPoint::Explicit(_) => Some(None),
+        _ => lambda_of::<K>(p, scale).map(Some),
+    };
+    let (la, lb) = (of(a)?, of(b)?);
+    let sign_of_d = |l: &Option<(V3<K>, FixedInt<K>)>| {
+        l.as_ref().map_or(Sign::Positive, |(_, d)| sign_of(d))
+    };
+    let dens = [sign_of_d(&la), sign_of_d(&lb)];
     for k in 0..3 {
-        let s = cmp_axis::<K>(a, b, k, scale)?;
+        let mut x = homogeneous(a, &la, k, scale)?;
+        let mut y = homogeneous(b, &lb, k, scale)?;
+        // Cross-multiply by the other point's denominator where it has one.
+        if let Some((_, db)) = &lb {
+            x = mul(x, *db)?;
+        }
+        if let Some((_, da)) = &la {
+            y = mul(y, *da)?;
+        }
+        let s = assemble_sign(sign_of(&sub(x, y)?), &dens);
         if s != Sign::Zero {
             return Some(s);
         }
@@ -270,9 +300,7 @@ pub(super) fn cmp_along<const K: usize>(
     let (la, da) = lambda_of::<K>(a, scale)?;
     let (lb, db) = lambda_of::<K>(b, scale)?;
     let ur = vec::<K>(u, scale)?;
-    let dot_a = add(add(mul(la[0], ur[0])?, mul(la[1], ur[1])?)?, mul(la[2], ur[2])?)?;
-    let dot_b = add(add(mul(lb[0], ur[0])?, mul(lb[1], ur[1])?)?, mul(lb[2], ur[2])?)?;
-    let num = sub(mul(dot_a, db)?, mul(dot_b, da)?)?;
+    let num = minor(&dot(&la, &ur)?, &db, &dot(&lb, &ur)?, &da)?;
     Some(assemble_sign(sign_of(&num), &[sign_of(&da), sign_of(&db)]))
 }
 
@@ -299,9 +327,9 @@ pub(super) fn indirect_orient3d_with_lam<const K: usize>(
 ) -> Option<Sign> {
     let p4r = vec::<K>(p4, scale)?;
     let row1 = [
-        sub(lambda[0], mul(d, p4r[0])?)?,
-        sub(lambda[1], mul(d, p4r[1])?)?,
-        sub(lambda[2], mul(d, p4r[2])?)?,
+        less(&lambda[0], &d, &p4r[0])?,
+        less(&lambda[1], &d, &p4r[1])?,
+        less(&lambda[2], &d, &p4r[2])?,
     ];
     let row2 = sub3(&vec::<K>(p2, scale)?, &p4r)?;
     let row3 = sub3(&vec::<K>(p3, scale)?, &p4r)?;

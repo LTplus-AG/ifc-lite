@@ -140,6 +140,7 @@ export const featureRefusalsDe = {
   'featureRefusal.site.groundMissing': { one: 'Die Bodenhöhe ist nicht verfügbar. {count} geladener Gebäudeumriss wurde deshalb nicht in 3D platziert, vorhandene Ebenen bleiben erhalten. Später erneut versuchen oder zur flachen 2D-Darstellung wechseln.', other: 'Die Bodenhöhe ist nicht verfügbar. {count} geladene Gebäudeumrisse wurden deshalb nicht in 3D platziert, vorhandene Ebenen bleiben erhalten. Später erneut versuchen oder zur flachen 2D-Darstellung wechseln.' },
   'featureRefusal.site.groundMissingEmpty': 'Die Bodenhöhe ist nicht verfügbar. In diesem Gebiet wurden keine Gebäudeumrisse gefunden.',
   'featureRefusal.site.elevationFallback': 'Die bevorzugten Geländedaten sind nicht erreichbar. Geladen wurde Copernicus GLO-30 über Planetary Computer.',
+  'featureRefusal.site.nycBuildingsFallback': 'Die Gebäudedaten der Stadt New York konnten nicht verwendet werden. Für das ganze Gebiet werden Grundrisse von Overture Maps gezeigt.',
   'featureRefusal.site.heightsMeasured': 'Gebäudehöhen per Lidar gemessen ({name}): {measured}. Geschätzt, weil keine brauchbare Messung vorliegt: {estimated}.',
   'featureRefusal.site.heightsSurfaceGaps': 'Das Lidar-Oberflächenmodell hat hier Lücken, darum sind mehr Gebäudehöhen geschätzt: {reason}',
   'featureRefusal.site.heightsNotMeasured': 'Keine Gebäudehöhe konnte per Lidar gemessen werden, darum sind fehlende Höhen geschätzt: {reason}',

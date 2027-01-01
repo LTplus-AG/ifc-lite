@@ -139,6 +139,11 @@ if (georef?.hasGeoreference) {
 }
 ```
 
+In a file with several projects, the georeference can belong to a later project in another length unit than the
+file's (the first project's). Read the map conversion with `georeferenceLengthUnitScale(georef, store.lengthUnitScale ?? 1)`:
+it returns that project's unit (`georef.projectLengthUnitScale`) when there is one, else the file's. When the units of
+that project cannot be read, `projectLengthUnitScale` is `null` and only the CRS is returned.
+
 The exported, immutable `SI_PREFIX_MULTIPLIERS` table maps the exact `IfcSIPrefix`
 enumeration names to their numeric prefix factors. IFC readers and STEP compatibility writers
 share this table; an unknown prefix must be refused rather than treated as 1.

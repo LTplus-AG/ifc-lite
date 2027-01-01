@@ -4,6 +4,7 @@
 
 import { firstProjAxis, walkPlacementChain } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { elementLengthUnitScale } from '../element-length-unit';
 import { getIfcLengthUnitScale } from './effective-georef';
 
 interface Point3 {
@@ -154,7 +155,9 @@ export function resolveProductPlacementMeters(
     if (id === placementId) local = point;
   }
 
-  const scale = getIfcLengthUnitScale(store);
+  // The unit of the product's own project, as it is drawn (#14634). Without a readable one there is no origin in metres.
+  const scale = elementLengthUnitScale(store, productId, getIfcLengthUnitScale(store));
+  if (scale === null) return null;
   return {
     origin: { x: point.x * scale, y: point.y * scale, z: point.z * scale },
     local: { x: local.x * scale, y: local.y * scale, z: local.z * scale },

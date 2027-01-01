@@ -326,7 +326,7 @@ impl UnitWriter {
             qset.source_file_name
                 .as_deref()
                 .and_then(|old| pass.overlay.quants.get(&(host, old.to_string(), q.name.clone())))
-        });
+        }).filter(|m| !super::quantity_values::refused_quantity_edit(m, Some(q)));
         if edit.is_some_and(|e| e.unit_removed || e.unit.as_deref().is_some_and(|u| q.explicit_unit.as_deref() != Some(u))) {
             return None;
         }

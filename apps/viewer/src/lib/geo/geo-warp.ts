@@ -122,8 +122,8 @@ function projectedMapping(input: GeoMappingInput): GeoMapping | null {
   const { origin, projDef, coordinateInfo } = input;
   const lengthUnitScale = input.lengthUnitScale ?? 1;
   const mapScale = resolveMapUnitToMetreScale(input.projectedCRS.mapUnitScale, lengthUnitScale);
-  const mapAbsolute = isMapAbsoluteGeometry(input.mapConversion, mapScale, coordinateInfo);
-  const conversion = effectiveMapConversionForGeometry(input.mapConversion, mapScale, coordinateInfo);
+  const mapAbsolute = isMapAbsoluteGeometry(input.mapConversion, mapScale, coordinateInfo, input.lengthUnitScale);
+  const conversion = effectiveMapConversionForGeometry(input.mapConversion, mapScale, coordinateInfo, input.lengthUnitScale);
   const axis = resolveMapAxisDirection(conversion.xAxisAbscissa, conversion.xAxisOrdinate);
   if (!axis) {
     console.warn('[geo-warp] the conversion has no usable XAxis direction; no per-point mapping.');

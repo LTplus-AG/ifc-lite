@@ -194,8 +194,8 @@ pub(super) fn build_gltf_with(
     let mut material_map: FxHashMap<MaterialKey, u32> = FxHashMap::default();
     let mut accessors: Vec<Accessor> = Vec::new();
     let mut meshes: Vec<Mesh> = Vec::new();
-    let mut nodes: Vec<Node> = Vec::new();
-    let mut scene_parts = SceneNodes::new(name_by_global_id);
+    let mut nodes: Vec<Node> = Vec::with_capacity(visible.len() + 1);
+    let mut scene_parts = SceneNodes::with_capacity(name_by_global_id, visible.len());
     let mut stats = GltfStats::default();
 
     let collated = collate_gltf_views(&visible, space, rtc_zup, site_zup);

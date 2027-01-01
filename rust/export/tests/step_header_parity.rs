@@ -107,3 +107,21 @@ fn rust_step_header_matches_shared_vectors() {
         assert_eq!(got, want, "case `{name}`");
     }
 }
+
+/// `time_stamp` is a mandatory date and time. A source that has none, or an
+/// empty one, must not leave the field empty in the new file.
+#[test]
+fn a_missing_or_empty_source_time_stamp_is_not_written_empty() {
+    let data = "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n";
+    for (record, stamp) in [
+        ("", "1970-01-01T00:00:00"),
+        ("FILE_NAME('a.ifc','',('A'),('O'),'p','s','');\n", "1970-01-01T00:00:00"),
+        ("FILE_NAME('a.ifc',$,('A'),('O'),'p','s','');\n", "1970-01-01T00:00:00"),
+        ("FILE_NAME('a.ifc','2024-03-01T09:15:00',('A'),('O'),'p','s','');\n", "2024-03-01T09:15:00"),
+    ] {
+        let source = format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('v'),'2;1');\n{record}{data}");
+        let exported = export_step(source.as_bytes(), &StepOptions::default()).unwrap();
+        let name = header_lines(&exported).into_iter().find(|l| l.starts_with("FILE_NAME(")).expect("FILE_NAME");
+        assert!(name.starts_with(&format!("FILE_NAME('export.ifc','{stamp}',")), "{record:?} gave {name}");
+    }
+}

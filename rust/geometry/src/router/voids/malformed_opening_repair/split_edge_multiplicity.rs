@@ -30,6 +30,7 @@ mod components;
 use std::cmp::Ordering;
 
 use super::WELD_TOL;
+use crate::math::sort_indices;
 use crate::math::tol::DIRECTION_MIN_LEN;
 use crate::math::v3::{dot, norm, normalize, scale, sub, V3};
 use crate::mesh_check::EdgeLedger;
@@ -59,64 +60,13 @@ struct EdgeSeg {
     paired: bool,
 }
 
-fn sift_down(arr: &mut [usize], mut root: usize, end: usize, cmp: &dyn Fn(usize, usize) -> Ordering) {
-    loop {
-        let mut child = root * 2 + 1;
-        if child >= end {
-            break;
-        }
-        if child + 1 < end && cmp(arr[child], arr[child + 1]).is_lt() {
-            child += 1;
-        }
-        if !cmp(arr[root], arr[child]).is_lt() {
-            break;
-        }
-        arr.swap(root, child);
-        root = child;
-    }
-}
-
-/// Compact non-generic heapsort over indices (`O(n log n)` worst-case, zero
-/// extra allocation, avoids per-type `core::slice::sort*` WASM bloat).
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn sort_indices(order: &mut [usize], cmp: &dyn Fn(usize, usize) -> Ordering) {
-    let n = order.len();
-    if n < 2 {
-        return;
-    }
-    for start in (0..n / 2).rev() {
-        sift_down(order, start, n, cmp);
-    }
-    for end in (1..n).rev() {
-        order.swap(0, end);
-        sift_down(order, 0, end, cmp);
-    }
-}
-
-/// Reuse the index heap across WASM geometry sorts. Break ties by input
-/// position so the first candidate at a seam is the same as after a stable
-/// sort. Empty, singleton and already ordered inputs need no scratch space.
+/// [`crate::math::stable_sort_by`] with one copy per item type on wasm32: the
+/// comparator is a plain function pointer. Already ordered inputs need no
+/// scratch space.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn compact_sort_by<T>(items: &mut [T], cmp: fn(&T, &T) -> Ordering) {
-    if items.is_sorted_by(|a, b| cmp(a, b).is_le()) {
-        return;
-    }
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    sort_indices(&mut order, &|i, j| {
-        cmp(&items[i], &items[j]).then(i.cmp(&j))
-    });
-
-    // order[dst] is the original source slot. Each swap puts the correct
-    // item in dst and carries the cycle's first item into the next slot.
-    for start in 0..order.len() {
-        let mut dst = start;
-        while order[dst] != start {
-            let src = order[dst];
-            items.swap(dst, src);
-            order[dst] = dst;
-            dst = src;
-        }
-        order[dst] = dst;
+    if !items.is_sorted_by(|a, b| cmp(a, b).is_le()) {
+        crate::math::stable_sort_by(items, cmp);
     }
 }
 

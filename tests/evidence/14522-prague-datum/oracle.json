@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Accepting unanchored or foreign srsName values must fail the Prague datum verification tests.",
+  "key": "packages/site-context/src/providers/prague/request.ts",
+  "mutation": "tests/evidence/14522-prague-datum/regression.oracle.patch",
+  "test": "packages/site-context/test/prague.test.ts"
+}

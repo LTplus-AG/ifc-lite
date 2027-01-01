@@ -56,7 +56,8 @@ export type RefusalCode =
   | 'outside-provider-extent'
   | 'no-candidates'
   | 'ambiguous-building'
-  | 'world-coordinate-system';
+  | 'world-coordinate-system'
+  | 'mixed-length-units';
 
 /** The model and the data sources do not fit together; the check refuses instead of guessing. */
 export class FloodCheckRefusal extends FloodCheckError {

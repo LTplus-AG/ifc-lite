@@ -192,7 +192,7 @@ jobs:
         run: |
           report="$RUNNER_TEMP/report.txt"
           # The same arguments as `ifc-lite validate --rattle-docker`.
-          program() { docker run --rm -i --network=none --read-only --platform=linux/amd64 rattle:test "/usr/local/bin/$1"; }
+          program() { docker run --rm -i --network=none --read-only --platform=linux/amd64 --entrypoint= rattle:test "/usr/local/bin/$1"; }
           # The request is the compiled schema (F4 = IFC4), a line feed, and the file.
           { printf 'F4\n'; cat "$FIXTURE"; } | program ifc-certify > "$report"
           sed -n '1,2p' "$report"

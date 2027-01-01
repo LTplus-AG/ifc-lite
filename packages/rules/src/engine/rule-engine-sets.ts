@@ -314,13 +314,14 @@ export async function checkAggregate(
                 : undefined;
           const scalarUnit = subject.valueUnits?.[0] ?? subject.unit;
           const scalarScale = subject.valueSiScales?.[0];
+          const offsetUnit = subject.valueOffsetUnits?.[0];
           const scalarDim = subject.valueDimensions?.[0];
           for (const gk of groupKeys) {
             const acc = accFor(gk.key, gk.label);
             acc.members.push({ modelId: el.modelId, expressId: el.expressId });
             if (ambiguous) acc.ambiguous = true;
             if (reason) { acc.skipped++; continue; }
-            recordAggregateSample(acc, { value: scalar, unit: scalarUnit, siScale: scalarScale, dimension: scalarDim });
+            recordAggregateSample(acc, { value: scalar, unit: scalarUnit, siScale: scalarScale, offsetUnit, dimension: scalarDim });
           }
           // One entity row per excluded ELEMENT (not per group it belongs to).
           if (reason) {

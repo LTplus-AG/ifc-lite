@@ -1,6 +1,6 @@
 # certify-service
 
-HTTP service that checks an IFC file with the verified [rattle-ifc](../../docker/rattle/) programs and signs the result. It keeps files in memory only, and nothing after the answer. The receipt format is in [certify-receipt](../../packages/certify-receipt/README.md).
+HTTP service that checks an IFC file with the verified [rattle-ifc](../../docker/rattle/) programs and signs the result. It reads files in memory and saves neither the file nor the result. The system it runs on may put parts of that memory on its disk. Only the optional comparison writes the file to a temporary folder, and deletes it afterwards. The receipt format is in [certify-receipt](../../packages/certify-receipt/README.md).
 
 | Request | Answer |
 |---|---|

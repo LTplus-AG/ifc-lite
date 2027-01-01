@@ -16,7 +16,7 @@
  * measures are not SI quantities and never move.
  */
 
-import { measureUnit, type ProjectUnits } from '@ifc-lite/parser';
+import { measureUnit, unitSiOffset, type ProjectUnits } from '@ifc-lite/parser';
 
 /** `si = raw * scale + offset`. The offset is non-zero only for a temperature
  *  in Celsius or in a unit with an offset (Fahrenheit). */
@@ -24,9 +24,6 @@ export interface SiConversion {
   scale: number;
   offset: number;
 }
-
-/** 0 °C in kelvin. */
-const CELSIUS_OFFSET_K = 273.15;
 
 /** The measures `units.ts` resolves from the project's length unit. */
 export type LengthFamilyKind = 'length' | 'area' | 'volume';
@@ -66,8 +63,8 @@ export function unitConversion(
   if (siOffset !== undefined) return Number.isFinite(siOffset) ? { scale: siScale, offset: siOffset } : undefined;
   if (!isTemperature(dataType)) return { scale: siScale, offset: 0 };
   if (symbol === 'K') return { scale: siScale, offset: 0 };
-  if (symbol === '°C') return { scale: siScale, offset: CELSIUS_OFFSET_K };
-  return undefined;
+  const offset = unitSiOffset({ symbol: symbol ?? '' }, 'THERMODYNAMICTEMPERATUREUNIT');
+  return offset !== 0 ? { scale: siScale, offset } : undefined;
 }
 
 /**

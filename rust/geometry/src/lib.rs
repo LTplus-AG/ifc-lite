@@ -80,6 +80,7 @@ pub(crate) mod alignment_axis;
 mod alignment_sampling;
 mod alignment_sampling_curve;
 mod alignment_sampling_placement;
+mod alignment_units;
 pub mod analytic;
 mod axis_projection;
 mod curve_source;
@@ -159,6 +160,8 @@ pub(crate) mod mesh_check;
 /// Cooperative heartbeat from long geometry work to a host that must tell a
 /// slow call from a hung one (see the module docs).
 pub mod progress;
+#[doc(hidden)]
+pub mod raster_decoder;
 pub mod representation;
 pub(crate) mod mesh_orient;
 pub(crate) mod scratch_map;
@@ -189,6 +192,7 @@ pub(crate) mod profile_generic;
 #[cfg(test)]
 #[path = "scalar_adjoint_tests.rs"]
 mod scalar_adjoint;
+mod shared_sort;
 mod telemetry_transaction;
 pub use rect_fast::RectFastStats;
 pub(crate) mod router;
@@ -213,6 +217,7 @@ pub mod space_index;
 pub mod space_portal;
 pub mod space_volume;
 pub(crate) mod triangulation;
+mod trial_counts;
 mod twisted_quad;
 mod union_find;
 pub(crate) mod void_index;
@@ -243,6 +248,8 @@ pub use csg::{calculate_normals, ClippingProcessor, GroupCut, GroupReject, Plane
 pub use diagnostics::{BoolFailure, BoolFailureReason, BoolOp, PendingDiagnosticState};
 pub use error::{Error, Result};
 pub use float_order::cmp_f64_nan_last;
+#[doc(hidden)] // shared with `ifc-lite-wasm`
+pub use shared_sort::stable_sort_by;
 #[allow(deprecated)]
 pub use grid_axis::grid_axis_endpoints;
 pub use grid_axis::GridAxisReader;
@@ -276,6 +283,10 @@ pub use processors::{
 pub use alignment::{AlignmentCurve, AlignmentFrame};
 pub use alignment_axis::locate_axis_curve;
 pub use curve_segment::budget::with_alignment_sampling_budget;
+#[doc(hidden)]
+pub use alignment_sampling::sample_alignment_axes_by_project;
+#[doc(hidden)]
+pub use alignment_units::AlignmentUnitsOf;
 pub use alignment_sampling::{
     sample_alignment_axes, AlignmentAxis, AlignmentSample, AlignmentSamplingDiagnostic,
     AlignmentSamplingDiagnosticCode, AlignmentSamplingOptions, AlignmentSamplingReport,
@@ -287,6 +298,8 @@ pub use analytic::{
     AnalyticStatus, AnalyticSweptDisk, ProfileLoopKind,
 };
 pub use profile::{Profile2D, Profile2DWithVoids, ProfileType, VoidInfo};
+#[doc(hidden)]
+pub use profile_extractor::extract_profiles_by_project;
 pub use profile_extractor::{extract_profiles, extract_profiles_with_diagnostics, ExtractedProfile};
 pub use profile_skip::SkippedProfile;
 pub use profiles::ProfileProcessor;

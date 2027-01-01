@@ -44,7 +44,7 @@ import { inferMapUnitScaleFromLabel } from './map-unit-label.js';
  * `getNumber`/`getString` don't see through; raw scalars (used by the
  * entity-map callers) pass through untouched.
  */
-function unwrapNominalValue(value: unknown): unknown {
+export function unwrapNominalValue(value: unknown): unknown {
   if (Array.isArray(value) && value.length >= 2 && typeof value[0] === 'string') {
     return value[1];
   }

@@ -14,7 +14,7 @@
 //!
 //! The half-space section cap (`processors/boolean/halfspace_cap.rs`) looks
 //! for the cut with the epsilon this clip used, passed on by
-//! `ClippingProcessor::clip_mesh_with_eps`: the clip keeps a vertex up to that
+//! `ClippingProcessor::clip_mesh_at`: the clip keeps a vertex up to that
 //! far behind the plane, and a cap that looks less far leaves the cut open
 //! (#14118). Its weld spacing is a separate, diagonal-relative length.
 //!

@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 import { toGlobalIdForRef } from '@/store/globalId';
@@ -83,11 +84,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
   const [recents, setRecents] = useState<string[]>(() => loadRecentSearches());
 
   // Debounce the query so each keystroke doesn't trigger a 4M-entity scan.
-  const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
-  useEffect(() => {
-    const handle = window.setTimeout(() => setDebouncedQuery(searchQuery), DEBOUNCE_MS);
-    return () => window.clearTimeout(handle);
-  }, [searchQuery]);
+  const debouncedQuery = useDebouncedValue(searchQuery, DEBOUNCE_MS);
 
   // Clear any pending frame timer on unmount so a fire-and-forget
   // callback can't outlive the component.

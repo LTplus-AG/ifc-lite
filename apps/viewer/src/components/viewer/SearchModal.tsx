@@ -21,7 +21,8 @@
  *   • ⌘⇧F / Ctrl+⇧F — toggle modal closed (symmetric with open)
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -69,11 +70,7 @@ export function SearchModal() {
 
   // Debounce the query the same way the inline does, so fast typing
   // inside the modal doesn't re-scan per keystroke.
-  const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
-  useEffect(() => {
-    const handle = window.setTimeout(() => setDebouncedQuery(searchQuery), DEBOUNCE_MS);
-    return () => window.clearTimeout(handle);
-  }, [searchQuery]);
+  const debouncedQuery = useDebouncedValue(searchQuery, DEBOUNCE_MS);
 
   const availableModelIds = useMemo(() =>
     [...models.values()].filter((model) => model.ifcDataStore).map((model) => model.id), [models]);

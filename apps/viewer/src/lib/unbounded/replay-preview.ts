@@ -27,7 +27,7 @@ export async function refreshReplayPreview(options: ReplayPreviewOptions): Promi
   const { file, scout, frame, result, session, opfs, signal, liveLayer, onWarning } = options;
   const { shadowedRecords, blocks, knownRepMapIds } = result;
   const preview = session.previewBuffer;
-  if (!shadowedRecords || !preview || !scout.firstProductIds.length) return;
+  if (!preview || !scout.firstProductIds.length) return;
   function clearPreview() {
     session.previewBuffer = null;
     liveLayer()?.evictTile(0);

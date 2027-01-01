@@ -14,6 +14,7 @@ type TextureCoordinates<'a> = (&'a [[f32; 2]], &'a [[u32; 3]]);
 pub(super) struct Atlas {
     pub width: u32,
     pub height: u32,
+    #[cfg_attr(all(target_arch = "wasm32", not(feature = "appearance-png")), allow(dead_code))]
     pub rgba: Vec<u8>,
     pub uv: Vec<[f64; 2]>,
 }

@@ -85,6 +85,16 @@ test('the credit of the Austrian terrain links to its official page and to its l
     [attribution[0].termsUrl, 'https://creativecommons.org/licenses/by/4.0/', attribution[1].termsUrl, 'https://creativecommons.org/licenses/by/4.0/']);
 });
 
+test('the credit of the New York City buildings links to the public policies of NYC Open Data', () => {
+  const text = 'City of New York, Office of Technology and Innovation · Building Footprints (NYC Open Data) · 5zhs-2jue · 2026-12-30';
+  const id = showImagery({ ...IMAGE_CREDIT, text });
+  const root = render(<><ViewportHud /><SiteContextAttribution /></>);
+  const credit = root.querySelector('[data-testid="site-context-attribution"]');
+  assert.equal(credit?.textContent, text);
+  assert.deepEqual([...credit?.querySelectorAll('a') ?? []].map(link => link.getAttribute('href')), ['https://cityofnewyork.github.io/opendatatsm/publicpolicies.html']);
+  hideImagery(id);
+});
+
 test('buildings measured by lidar credit the Environment Agency, its official record and its licence', () => {
   const licence = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';
   const text = '© Environment Agency copyright and/or database right 2022. All rights reserved. Lidar surface model (first return), surveyed 2016 to 2022';
@@ -153,4 +163,17 @@ test('messages in the viewport stay above the credits, at any height of theirs, 
     globalThis.ResizeObserver = original;
     window.innerHeight = innerHeight;
   }
+});
+
+test('processed GSI terrain links the visible credit to the official tile list', async () => {
+  const { JAPAN_GSI_TERRAIN } = await import('@ifc-lite/site-context');
+  const terrain = { ...fixtureModel('terrain'), visible: true };
+  useViewerStore.setState({ models: new Map([[terrain.id, terrain]]) });
+  useViewerStore.getState().registerSiteContextModel(terrain.id, {
+    kind: 'terrain', attribution: [JAPAN_GSI_TERRAIN.credit], issues: [], complete: true, origin: [0, 0, 0],
+  });
+  const root = render(<><ViewportHud /><SiteContextAttribution /></>);
+  const link = root.querySelector('[data-testid="site-context-attribution"] a');
+  assert.equal(link?.getAttribute('href'), 'https://maps.gsi.go.jp/development/ichiran.html');
+  assert.match(link?.textContent ?? '', /国土地理院.*加工/);
 });

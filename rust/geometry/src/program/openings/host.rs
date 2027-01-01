@@ -49,7 +49,7 @@ impl<'a> HostOpenings<'a> {
     pub(super) fn within(&mut self, bounds: Option<HostBounds>) {
         self.host_bounds = bounds;
         if let Stage::Classify(classifier) = &mut self.stage {
-            classifier.host_bounds = bounds;
+            classifier.reach.bounds = bounds;
         }
     }
 

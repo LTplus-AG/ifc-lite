@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::Value;
 
 use super::attrs::{attr_index, has, mask_column, named_attribute, row, schema_names};
-use super::counts::WriteAs;
+use super::counts::{negative_named_slot, negative_positional_slot, WriteAs};
 use super::values::{positional_override, Unwritable};
 use super::retype::leave_slot;
 use super::ref_lists::{list_value, named_list};
@@ -172,9 +172,8 @@ fn prepare_overlay(log: &MutationLog) -> Result<(Overlay, HashSet<u32>), Unsuppo
 
 type MovedValues = BTreeMap<(u32, String), (usize, Value)>;
 
-// The writer has one entry per spelling. Keep the last writable value
-// under the newest refusal, even when both writes used the same spelling.
-// Only Ok(None) is a refusal. Err must still reach the final writer.
+// Recover the last writable edit on Ok(None), except for negative quantities:
+// the TS overlay drops the prior scalar, leaving the source or creation value (#14820).
 struct Slot<'a> {
     class: &'a str,
     index: usize,
@@ -234,6 +233,7 @@ fn apply_named_attribute(
         let target = final_types.get(&e).unwrap_or(&kind);
         let key = (e, attr.to_owned());
         let refused = attr_index(target, attr, schema)
+            .filter(|&index| negative_named_slot(target, index, &text).is_none())
             .map(|index| Slot { class: target, index, to: WriteAs::own(schema) })
             .filter(|slot| matches!(slot.named(attr, &text), Ok(None)));
         if let Some(slot) = refused {
@@ -266,7 +266,8 @@ fn apply_positional_attribute(
     if let Some((kind, schema)) = class {
         let target = final_types.get(&e).unwrap_or(&kind);
         let slot = Slot { class: target, index, to: WriteAs::own(schema) };
-        let fallback = prior.and_then(|(_, old)| {
+        let recover = negative_positional_slot(target, index, value).is_none();
+        let fallback = prior.filter(|_| recover).and_then(|(_, old)| {
             let name = *schema_names(&kind, schema).get(index)?;
             if attr_index(target, name, schema) != Some(index) || !matches!(slot.positional(value, "$"), Ok(None)) {
                 return None;
@@ -279,7 +280,7 @@ fn apply_positional_attribute(
             names.retain(|(name, text)| {
                 if attr_index(&kind, name, schema) != Some(index) { return true; }
                 earlier.remove(&(e, name.clone()));
-                attr_index(target, name, schema) == Some(index)
+                recover && attr_index(target, name, schema) == Some(index)
                     && matches!(slot.named(name, text), Ok(Some(token)) if matches!(slot.positional(value, &token), Ok(None)))
             });
             if names.is_empty() { o.attributes.remove(&e); }

@@ -16,6 +16,7 @@ import { usePersistentToolHosts } from './PersistentToolHosts';
  *  halves (#4918 slice 3) — this file is search/keyboard/rendering only. */
 
 import { useContext, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useMountedRef } from '@/hooks/useMountedRef';
 import { useChanged } from '@/hooks/useChanged';
 import { Dialog, DialogClose, DialogContent } from '@/components/ui/dialog';
 import { PaletteLauncherContext } from './command-palette-launcher';
@@ -100,8 +101,7 @@ interface CommandPaletteProps {
 export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuery = '' }: CommandPaletteProps) {
   const agentActive = useAgentBridgeState().status.kind === 'connected';
   const hostLauncher = useContext(PaletteLauncherContext);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const mounted = useMountedRef();
   const [query, setQuery] = useState(initialQuery);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const listId = useId();
@@ -265,7 +265,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     // File picker activation stays in the trusted event stack.
     if (cmd.immediate) activate();
     else requestAnimationFrame(activate);
-  }, [onOpenChange, t]);
+  }, [mounted, onOpenChange, t]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Enter confirms an IME candidate, not a command (#8946). keyCode 229

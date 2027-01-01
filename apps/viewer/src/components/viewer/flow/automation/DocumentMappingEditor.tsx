@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { automationInput, automationButton } from './editor-styles';
 import { FLOW_FILE_INPUT } from '../flow-button';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useMountedRef } from '@/hooks/useMountedRef';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
@@ -20,8 +21,7 @@ export function DocumentMappingEditor({ value, onChange, jobIds, scopeKey }: {
   const [error, setError] = useState<Refusal | null>(null);
   const config = value && typeof value === 'object' ? value as { name?: string; template?: DocumentSpec; mappings?: DocumentResultMapping[] } : {};
   const mappings = Array.isArray(config.mappings) ? config.mappings : [];
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const mounted = useMountedRef();
   const latest = useRef({ config, value, onChange, scopeKey }); latest.current = { config, value, onChange, scopeKey };
   const importTemplate = async (file: File) => {
     const importingScope = scopeKey, importingValue = value;

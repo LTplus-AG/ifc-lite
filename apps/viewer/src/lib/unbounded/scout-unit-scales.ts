@@ -96,17 +96,24 @@ class RecordSource {
 
 /**
  * The size of the length or angle unit of the project `project`, as the parser reads it from `records`, which hold all
- * that the file has of it. `undefined` when it cannot be read, or only by a guess.
+ * that the file has of it. `undefined` when it cannot be read. `guessed` when it has an SI prefix that IFC does not
+ * define: the geometry leaves that out.
  */
-export function declaredUnitScale(records: ReadonlyMap<number, UnitRecord>, project: number, kind: 'length' | 'angle'): number | undefined {
+export function declaredUnitScale(
+  records: ReadonlyMap<number, UnitRecord>, project: number, kind: 'length' | 'angle',
+): { scale: number; guessed: boolean } | undefined {
   const source = new RecordSource(records);
   if (kind === 'length') {
     const length = resolveLengthUnit(source.bytes, source.index(false), project);
-    return length.source === 'declared' ? length.scale : undefined;
+    if (length.source === 'declared') return { scale: length.scale, guessed: false };
+    // A conversion unit says what was assumed. An SI unit that was not taken as declared has such a prefix.
+    const guessed = !length.unusableFactor && (length.assumption !== undefined
+      || [...records.values()].some(({ upperType, body }) => upperType === 'IFCSIUNIT' && /^\.LENGTHUNIT\.$/i.test(splitStepArgs(body)[1] ?? '')));
+    return guessed ? { scale: length.scale, guessed } : undefined;
   }
   let guessed = false;
   const angle = declaredPlaneAngleToRadians(source.bytes, source.index(false), project, () => { guessed = true; });
-  return guessed ? undefined : angle;
+  return angle === undefined ? undefined : { scale: angle, guessed };
 }
 
 /** Indexed replay has checked every project ID, but without a project it only follows units seeded by the scout. */

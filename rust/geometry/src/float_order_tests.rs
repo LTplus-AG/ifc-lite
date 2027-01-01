@@ -5,7 +5,7 @@
 //! Tests for [`super::cmp_f64_nan_last`]. A sibling file so the gate's
 //! production count for `float_order.rs` is the helper's one `partial_cmp`.
 
-use super::cmp_f64_nan_last;
+use super::{cmp_f64_nan_last, sort_nan_last, sort_pairs_nan_last};
 use std::cmp::Ordering;
 
 const VALUES: [f64; 9] =
@@ -46,4 +46,17 @@ fn sorts_a_long_slice_with_interleaved_nans() {
     let mut ys = xs.clone();
     ys.sort_unstable_by(|a, b| cmp_f64_nan_last(*a, *b));
     assert_eq!(ys.iter().filter(|x| x.is_nan()).count(), 67);
+}
+
+#[test]
+fn shared_sorts_put_nan_last_and_keep_the_order_of_ties() {
+    let mut xs = [f64::NAN, 2.0, 0.0, -0.0, f64::NEG_INFINITY];
+    sort_nan_last(&mut xs);
+    assert_eq!(xs[0], f64::NEG_INFINITY);
+    assert_eq!(xs[1..3].iter().map(|x| x.is_sign_negative()).collect::<Vec<_>>(), [false, true]);
+    assert!(xs[3] == 2.0 && xs[4].is_nan());
+
+    let mut pairs = [(f64::NAN, 0.0), (1.0, 9.0), (0.0, 1.0), (1.0, 3.0), (-0.0, 2.0)];
+    sort_pairs_nan_last(&mut pairs);
+    assert_eq!(pairs.map(|p| p.1), [1.0, 2.0, 9.0, 3.0, 0.0]);
 }

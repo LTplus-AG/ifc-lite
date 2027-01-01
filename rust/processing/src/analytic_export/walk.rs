@@ -4,12 +4,15 @@
 
 //! One bounded body-representation walk for flattened and reusable analytics.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use ifc_lite_core::{
     build_entity_index, has_geometry_by_name, DecodedEntity, EntityDecoder, EntityScanner, IfcType,
 };
 use ifc_lite_geometry::analytic::{AnalyticExtrusion, AnalyticSweptDisk};
 use ifc_lite_geometry::GeometryRouter;
+use crate::prepass::resolve_unit_scales;
+use crate::project_units::ProjectUnitPlan;
+use crate::unit_routers::UnitRouters;
 use nalgebra::Matrix4;
 
 use super::definitions::{
@@ -51,20 +54,24 @@ struct ProductWalk {
 struct WalkState<'a> {
     unit_scale: f64,
     collect_descriptions: bool,
+    /// Whether the projects of the file differ in their plane-angle unit.
+    mixed_angles: bool,
     decoder: EntityDecoder<'a>,
-    router: GeometryRouter,
+    /// Router and `unit_scale` of the project that owns the current product.
+    router: &'a GeometryRouter,
     mapped_sources: &'a mut MappedSourceCache,
     result: SweptDiskDescriptions,
     definitions: Option<SweptDiskDefinitions>,
     extrusions: Option<ExtrusionDefinitions>,
     cache: HashMap<u32, AnalyticSweptDisk>,
     cached_segments: usize,
-    known_sources: BTreeSet<SweptDiskSourceKey>,
+    /// Published sources by their place in `definitions`, and in `extrusions` below.
+    known_sources: BTreeMap<SweptDiskSourceKey, usize>,
     total_instances: usize,
     total_source_segments: usize,
     extrusion_cache: HashMap<u32, AnalyticExtrusion>,
     cached_profile_segments: usize,
-    known_extrusions: BTreeSet<SweptDiskSourceKey>,
+    known_extrusions: BTreeMap<SweptDiskSourceKey, usize>,
     total_extrusion_instances: usize,
     total_profile_segments: usize,
 }
@@ -120,6 +127,8 @@ fn extract_with_source_cache(
     let index = build_entity_index(content);
     let mut decoder = EntityDecoder::with_index(content, index);
     let unit_scale = decoder.length_unit_scale();
+    let first_scales = resolve_unit_scales(content, None, &mut decoder);
+    let units = ProjectUnitPlan::from_decoder(content, &first_scales, &mut decoder);
     let definitions = collect_definitions.then(|| SweptDiskDefinitions::new(content, unit_scale));
     let extrusions = collect_extrusions.then(|| ExtrusionDefinitions::new(content, unit_scale));
     if ids.is_some_and(HashSet::is_empty) {
@@ -129,23 +138,31 @@ fn extract_with_source_cache(
             extrusions,
         };
     }
+    let mut first = GeometryRouter::with_scale(unit_scale);
+    // Projects differ: an unreadable length unit of the first one says nothing
+    // about its products, as for a later project (#7678).
+    if !units.is_uniform() && first_scales.length_unit_refused.is_some() {
+        first.refuse_length_unit();
+    }
+    let routers = UnitRouters::new(&units, &first);
     let mut state = WalkState {
         unit_scale,
         collect_descriptions,
+        mixed_angles: units.mixed_plane_angles(),
         decoder,
-        router: GeometryRouter::with_scale(unit_scale),
+        router: &first,
         mapped_sources,
         result,
         definitions,
         extrusions,
         cache: HashMap::new(),
         cached_segments: 0,
-        known_sources: BTreeSet::new(),
+        known_sources: BTreeMap::new(),
         total_instances: 0,
         total_source_segments: 0,
         extrusion_cache: HashMap::new(),
         cached_profile_segments: 0,
-        known_extrusions: BTreeSet::new(),
+        known_extrusions: BTreeMap::new(),
         total_extrusion_instances: 0,
         total_profile_segments: 0,
     };
@@ -165,7 +182,10 @@ fn extract_with_source_cache(
                 continue;
             }
         };
-        let stack = match seed_product(&element, &mut state.decoder, &state.router) {
+        if !units.is_uniform() && !state.enter_project(id, &routers) {
+            continue;
+        }
+        let stack = match seed_product(&element, &mut state.decoder, state.router) {
             Ok(Some(stack)) => stack,
             Ok(None) => continue,
             Err(message) => {
@@ -190,6 +210,27 @@ fn extract_with_source_cache(
 }
 
 impl<'a> WalkState<'a> {
+    /// Read product `id` in the units of its own project (#14634). `false`,
+    /// with a diagnostic, when that project's length unit cannot be read.
+    fn enter_project(&mut self, id: u32, routers: &'a UnitRouters<'a>) -> bool {
+        let Some(router) = routers.of(id, &mut self.decoder) else {
+            self.result.diagnostics.push(format!(
+                "product #{id}: the length unit of its project cannot be read"
+            ));
+            return false;
+        };
+        if !std::ptr::eq(router, self.router) {
+            self.router = router;
+            self.unit_scale = routers.units().scales_for(id).length_unit_scale;
+            // A record shared with another project was read in its units.
+            self.cache.clear();
+            self.extrusion_cache.clear();
+            (self.cached_segments, self.cached_profile_segments) = (0, 0);
+            self.mapped_sources.clear();
+        }
+        true
+    }
+
     fn walk_product(&mut self, id: u32, stack: Vec<WalkItem>) -> ProductWalk {
         let mut product = ProductWalk {
             id,
@@ -243,7 +284,7 @@ impl<'a> WalkState<'a> {
                 let new_segments: usize = product
                     .pending_sources
                     .iter()
-                    .filter(|(key, _)| !self.known_sources.contains(*key))
+                    .filter(|(key, _)| !self.known_sources.contains_key(*key))
                     .map(|(_, source)| source.directrix.len())
                     .sum();
                 if product.pending_instances.len()
@@ -258,7 +299,7 @@ impl<'a> WalkState<'a> {
                         .push(format!("product #{id}: source segments exceed total output budget"));
                 } else {
                     for (key, source) in product.pending_sources {
-                        if self.known_sources.insert(key) {
+                        if self.known_sources.insert(key, view.sources.len()).is_none() {
                             view.sources.push(source);
                         }
                     }
@@ -279,7 +320,7 @@ impl<'a> WalkState<'a> {
             let new_segments: usize = product
                 .pending_extrusion_sources
                 .iter()
-                .filter(|(key, _)| !self.known_extrusions.contains(*key))
+                .filter(|(key, _)| !self.known_extrusions.contains_key(*key))
                 .map(|(_, source)| profile_segment_count(&source.source))
                 .sum();
             if product.pending_extrusion_instances.len()
@@ -296,7 +337,7 @@ impl<'a> WalkState<'a> {
                 ));
             } else {
                 for (key, source) in product.pending_extrusion_sources {
-                    if self.known_extrusions.insert(key) {
+                    if self.known_extrusions.insert(key, view.sources.len()).is_none() {
                         view.sources.push(source);
                     }
                 }

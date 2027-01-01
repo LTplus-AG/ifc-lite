@@ -255,14 +255,22 @@ fn interior_point_2d(ring: &[Point2<f64>]) -> Point2<f64> {
     ring[0]
 }
 
-/// The regions of a face written as `rings`, all outer bounds, in file order.
+/// The regions of a face written as `rings`, all outer bounds, in file order ([`nest`]).
+fn outer_bound_regions(rings: &[&Vec<Point3<f64>>]) -> Option<Vec<FaceBounds>> {
+    let ring = |i: usize| rings[i].clone();
+    let region = |(outer, holes): (usize, Vec<usize>)| FaceBounds { outer: Some(ring(outer)), holes: holes.into_iter().map(ring).collect() };
+    Some(nest(rings)?.into_iter().map(region).collect())
+}
+
+/// Each of the `rings` that bounds a region, in their order, with the openings in it.
 /// A ring with no area (judged against its own extent) bounds nothing and is dropped. A ring inside another
 /// ring is that ring's opening (a writer tagging an opening as an outer bound),
 /// a ring inside an opening is a region again; inside means an interior point of
 /// the ring lies in the other and none of its vertices lie outside it. `None`
 /// when the rings do not share a plane, so the caller keeps the single-ring
 /// reading. Mirrors `faceRegionsOfOuterBounds` in `structural-face-regions.ts`.
-fn outer_bound_regions(rings: &[&Vec<Point3<f64>>]) -> Option<Vec<FaceBounds>> {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn nest(rings: &[&Vec<Point3<f64>>]) -> Option<Vec<(usize, Vec<usize>)>> {
     // A ring with no area (collinear points) bounds nothing; judged against its own extent, so a tiny ring is still a ring.
     let has_area = |ring: &Vec<Point3<f64>>, area: f64| {
         let Some(first) = ring.first() else { return false };
@@ -274,50 +282,47 @@ fn outer_bound_regions(rings: &[&Vec<Point3<f64>>]) -> Option<Vec<FaceBounds>> {
         area > 1e-9 * (hi - lo).norm_squared()
     };
     // Each ring's area, measured once.
-    let (live, areas): (Vec<&Vec<Point3<f64>>>, Vec<f64>) =
-        rings.iter().map(|ring| (*ring, projected_area(ring))).filter(|(ring, area)| has_area(ring, *area)).unzip();
+    let areas: Vec<f64> = rings.iter().map(|ring| projected_area(ring)).collect();
+    let live: Vec<usize> = (0..rings.len()).filter(|&i| has_area(rings[i], areas[i])).collect();
     if live.len() == 1 {
-        return Some(vec![FaceBounds { outer: Some(live[0].clone()), holes: Vec::new() }]);
+        return Some(vec![(live[0], Vec::new())]);
     }
-    let reference = live[(0..live.len()).max_by(|&a, &b| areas[a].total_cmp(&areas[b]))?];
+    let reference = rings[live.iter().copied().max_by(|&a, &b| areas[a].total_cmp(&areas[b]))?];
     let normal = calculate_polygon_normal(reference);
     let extent = reference.iter().map(|p| (p - reference[0]).norm()).fold(1e-9, f64::max);
-    if live.iter().any(|ring| ring.iter().any(|p| (p - reference[0]).dot(&normal).abs() > 1e-6 * extent + 1e-9)) {
+    if live.iter().any(|&i| rings[i].iter().any(|p| (p - reference[0]).dot(&normal).abs() > 1e-6 * extent + 1e-9)) {
         return None;
     }
     let (_, u, v, origin) = project_to_2d(reference, &normal);
-    let flat: Vec<Vec<Point2<f64>>> = live.iter().map(|ring| project_to_2d_with_basis(ring, &u, &v, &origin)).collect();
+    let flat: Vec<Vec<Point2<f64>>> = rings.iter().map(|ring| project_to_2d_with_basis(ring, &u, &v, &origin)).collect();
     let tolerance = 1e-9 * extent.max(1.0);
-    let containers: Vec<Vec<usize>> = (0..flat.len())
-        .map(|i| {
-            let middle = interior_point_2d(&flat[i]);
-            (0..flat.len())
-                .filter(|&j| {
-                    j != i
-                        && areas[j] > areas[i]
-                        && inside_2d(&middle, &flat[j])
-                        && flat[i].iter().all(|p| inside_2d(p, &flat[j]) || edge_distance_2d(p, &flat[j]) <= tolerance)
-                        && ring_stays_in(&flat[i], &flat[j], tolerance)
-                })
-                .collect()
-        })
-        .collect();
-    let mut regions: Vec<(usize, FaceBounds)> = Vec::new();
-    for i in 0..live.len() {
-        if containers[i].len().is_multiple_of(2) {
-            regions.push((i, FaceBounds { outer: Some(live[i].clone()), holes: Vec::new() }));
-        }
-    }
-    for i in 0..live.len() {
-        if containers[i].len() % 2 == 1 {
+    let around = |i: usize| -> Vec<usize> {
+        let middle = interior_point_2d(&flat[i]);
+        let holds = |&j: &usize| {
+            j != i
+                && areas[j] > areas[i]
+                && inside_2d(&middle, &flat[j])
+                && flat[i].iter().all(|p| inside_2d(p, &flat[j]) || edge_distance_2d(p, &flat[j]) <= tolerance)
+                && ring_stays_in(&flat[i], &flat[j], tolerance)
+        };
+        live.iter().copied().filter(holds).collect()
+    };
+    let (mut regions, mut openings): (Vec<(usize, Vec<usize>)>, Vec<_>) = (Vec::new(), Vec::new());
+    for &i in &live {
+        let containers = around(i);
+        if containers.len().is_multiple_of(2) {
+            regions.push((i, Vec::new()));
+        } else {
             // An opening belongs to the smallest loop around it.
-            let owner = containers[i].iter().min_by(|&&a, &&b| areas[a].total_cmp(&areas[b]));
-            if let Some((_, region)) = regions.iter_mut().find(|(index, _)| Some(index) == owner) {
-                region.holes.push(live[i].clone());
-            }
+            openings.push((i, containers.into_iter().min_by(|&a, &b| areas[a].total_cmp(&areas[b]))));
         }
     }
-    Some(regions.into_iter().map(|(_, region)| region).collect())
+    for (i, owner) in openings {
+        if let Some((_, holes)) = regions.iter_mut().find(|(index, _)| Some(*index) == owner) {
+            holes.push(i);
+        }
+    }
+    Some(regions)
 }
 
 /// Every bound of `face` with at least three points, oriented, in order, with

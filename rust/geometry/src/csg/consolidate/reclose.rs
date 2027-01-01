@@ -153,7 +153,7 @@ fn reclose(kernel: &Mesh, merged: &Mesh, length_unit_scale: f64) -> Option<Mesh>
     }
     let mut closed = restore_corners(merged, kernel, reach)?;
     if !strict_closed_mesh(&closed) {
-        closed = close_t_junctions(&closed, reach, VertexKey::BitsZeroFolded, None, MAX_WORK)?;
+        closed = close_t_junctions(&closed, reach, VertexKey::BitsZeroFolded, None, MAX_WORK, false)?;
         if !strict_closed_mesh(&closed) {
             return None;
         }

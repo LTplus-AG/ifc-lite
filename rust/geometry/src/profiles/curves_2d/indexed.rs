@@ -34,16 +34,19 @@ impl ProfileProcessor {
             .as_list()
             .ok_or_else(|| Error::geometry("Expected coordinate list".to_string()))?;
 
-        // Parse all 2D points from the coordinate list
+        // `Segments` name rows by position: a row without two numbers refuses
+        // the curve, never shifts later indices (#13373). Values past the
+        // second are ignored.
         let all_points: Vec<Point2<f64>> = coord_list
             .iter()
-            .filter_map(|coord| {
+            .map(|coord| {
                 let [x, y, ..] = coord.as_list()? else {
                     return None;
                 };
                 Some(Point2::new(x.as_float()?, y.as_float()?))
             })
-            .collect();
+            .collect::<Option<_>>()
+            .ok_or_else(|| Error::geometry("CartesianPointList row does not start with two numbers"))?;
         crate::curve_source::admit_f32_range(all_points.iter().flat_map(|p| [p.x, p.y]))?;
 
         let Some(segments) = curve

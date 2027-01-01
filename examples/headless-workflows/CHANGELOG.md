@@ -1,5 +1,15 @@
 # ifc-lite-headless-workflows
 
+## 0.1.16
+
+### Patch Changes
+
+- Updated dependencies [[`bbfeebe`](https://github.com/LTplus-AG/ifc-lite/commit/bbfeebe3c95715bc3974c17202410f7203d9a83f)]:
+  - @ifc-lite/sdk@15.0.0
+  - @ifc-lite/geometry@12.1.3
+  - @ifc-lite/flow-nodes@0.17.3
+  - @ifc-lite/ids@5.1.3
+
 ## 0.1.15
 
 ### Patch Changes

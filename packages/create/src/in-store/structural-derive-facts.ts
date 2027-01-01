@@ -16,6 +16,7 @@ import {
 import { effectiveSpatialContext } from './edit/effective-storey.js';
 import { listStoreys } from './generate-spaces-all.js';
 import { placementInAncestor, refId, transformBounds } from './host-geometry-frame.js';
+import { elementLengthUnitScale } from './element-length-unit.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 import { localBodyExtent } from './resolve-host.js';
 import { createStyleEntityReader, type StyleEntity } from './style-entity-reader.js';
@@ -59,25 +60,26 @@ function readLoadBearing(store: IfcDataStore, view: MutablePropertyView, id: num
 }
 
 /**
- * A live entity reader for shape facts, and the file's length-unit scale.
+ * A live entity reader for shape facts, and the metres per length unit of an
+ * element's own project: null when that unit cannot be read (#14634).
  * Nothing is written while shapes are read, so one parse per record is enough:
  * placements, profiles and storeys are shared by many elements.
  */
-export function shapeReader(store: IfcDataStore, editor: StoreEditor, label: string): { reader: { entity(id: number): StyleEntity | null }; metres: number } {
+export function shapeReader(store: IfcDataStore, editor: StoreEditor, label: string): { reader: { entity(id: number): StyleEntity | null }; metresOf(id: number): number | null } {
   const live = createStyleEntityReader(store, editor);
   const cache = new Map<number, StyleEntity | null>();
   const entity = (id: number) => {
     if (!cache.has(id)) cache.set(id, live(id));
     return cache.get(id)!;
   };
-  const metres = store.source.byteLength > 0 ? safeLengthUnitScale(store.source, store.entityIndex, label) ?? 1 : 1;
-  return { reader: { entity }, metres };
+  const file = store.source.byteLength > 0 ? safeLengthUnitScale(store.source, store.entityIndex, label) ?? 1 : 1;
+  return { reader: { entity }, metresOf: (id) => elementLengthUnitScale(store, id, file) };
 }
 
 export function readStructuralDerivationFacts(store: IfcDataStore, editor: StoreEditor): StructuralDerivationFacts {
   if (store.schemaVersion === 'IFC5') throw new Error('Structural derivation: IFC5 is not supported; use IFC2X3, IFC4 or IFC4X3');
   const view = editor.getMutationView();
-  const { reader, metres } = shapeReader(store, editor, 'readStructuralDerivationFacts');
+  const { reader, metresOf } = shapeReader(store, editor, 'readStructuralDerivationFacts');
   const read = reader.entity;
   const structural = liveStructuralExtraction(store, view);
   // Containment as the session has it (created, moved and deleted elements), resolved for every element at once.
@@ -104,7 +106,11 @@ export function readStructuralDerivationFacts(store: IfcDataStore, editor: Store
       loadBearing: null,
       idealised: false,
     };
-    if (FOOTINGS.has(type)) {
+    const metres = metresOf(expressId);
+    if (metres === null) {
+      if (!FOOTINGS.has(type)) fact.loadBearing = readLoadBearing(store, view, expressId);
+      fact.shapeIssue = 'the length unit of its project cannot be read';
+    } else if (FOOTINGS.has(type)) {
       const placementId = refId(entity?.attributes[5]);
       const local = localBodyExtent(store, expressId, view);
       const frame = placementId === null ? null : placementInAncestor(reader, placementId, null);

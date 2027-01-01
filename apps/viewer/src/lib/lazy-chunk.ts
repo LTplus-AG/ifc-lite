@@ -13,7 +13,7 @@
  * whose rejection arrives without a preload event.
  */
 
-import { createContext, lazy, useContext, useEffect, type ComponentType, type LazyExoticComponent } from 'react';
+import { createContext, lazy, useContext, useEffect, type ComponentProps, type ComponentType, type LazyExoticComponent } from 'react';
 import { isChunkLoadError } from './chunk-load-error.js';
 import { afterChunkReloadWindow, recoverChunkLoad } from './chunk-version-skew.js';
 import { posthog } from './analytics.js';
@@ -83,10 +83,11 @@ export function handleChunkImportError(error: unknown, chunk: string): void {
 
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
 
-function unavailable(err: unknown, chunk: () => unknown, dialog: boolean): (props: Partial<DialogProps>) => null {
+/** Stands in for a component with props `P`. It reads none of them but a lazyDialog's own. */
+function unavailable<P>(err: unknown, chunk: () => unknown, dialog: boolean): (props: P & Partial<DialogProps>) => null {
   let reported = false;
   let mounted = false;
-  return function ChunkUnavailable(props: Partial<DialogProps>) {
+  return function ChunkUnavailable(props: P & Partial<DialogProps>) {
     const hasBoundary = useContext(ChunkBoundaryContext) && !dialog;
     const onOpenChange = dialog ? props.onOpenChange : undefined;
     const nearest = useContext(ChunkHostContext);
@@ -111,8 +112,8 @@ function unavailable(err: unknown, chunk: () => unknown, dialog: boolean): (prop
   };
 }
 
-// Same constraint as React.lazy.
-export function lazyChunk<T extends ComponentType<any>>(
+// React.lazy's constraint, with T's own props where React writes `any`.
+export function lazyChunk<T extends ComponentType<ComponentProps<T>>>(
   load: () => Promise<{ default: T }>,
   dialog = false,
 ): LazyExoticComponent<T> {
@@ -121,8 +122,7 @@ export function lazyChunk<T extends ComponentType<any>>(
       if (!isChunkLoadError(err)) throw err;
       recoverChunkLoad(err);
       console.warn('[lazy-chunk] chunk unavailable; rendering nothing until reload', err);
-      // The placeholder reads no props but a lazyDialog's own, so it can stand in for any component type T.
-      return { default: unavailable(err, () => chunk, dialog) as T };
+      return { default: unavailable<ComponentProps<T>>(err, () => chunk, dialog) as T };
     }),
   );
   return chunk;

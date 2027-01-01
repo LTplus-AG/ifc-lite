@@ -7,7 +7,7 @@ import { browserStorageRefusalError } from '../storage/storage-refusals.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import { DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles, type DemandLens } from './unbounded-demand-scheduler.js';
-import { DemandProxies, type DemandLayer } from './unbounded-demand-proxies.js';
+import { DemandProxies, hasTileGeometry, type DemandLayer } from './unbounded-demand-proxies.js';
 import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounded-bounds-probe.js';
 import type { FramedTiles } from './unbounded-framed-tiles.js';
 import { MissingTiles, type DemandView } from './unbounded-missing-tiles.js';
@@ -73,7 +73,7 @@ export class TileDemand {
     this.proxies = new DemandProxies(tiles, options);
     this.missing = new MissingTiles(options.onPartsMissing);
     this.bounds = new BoundsProbe(options.meshers, options.signal, () => this.pump());
-    options.signal.addEventListener('abort', () => { clearTimeout(this.pending); this.stability.notifyRoomWaiters(); }, { once: true });
+    options.signal.addEventListener('abort', () => { clearTimeout(this.pending); this.stability.stop(); }, { once: true });
   }
 
   update(eye: Point, height: number, now = performance.now(), forward?: Point, lens?: DemandLens): void {
@@ -98,8 +98,7 @@ export class TileDemand {
     if (this.framed?.isOver(eye, height, now)) this.framed = undefined;
     this.placedInVain = 0;
     this.missing.viewChanged();
-    this.cameraTargets = this.rankCameraTargets(this.last);
-    this.refreshTargets();
+    this.stability.follow(() => this.cameraTargets, () => this.cameraTargets = this.rankCameraTargets(next), () => this.refreshTargets());
   }
 
   private rankCameraTargets(view: DemandView): UnboundedTileMeta[] {
@@ -112,10 +111,11 @@ export class TileDemand {
       isInFlight: () => false,
       isLoaded: this.stability.stickyCheck(view, this.resident, this.parts, this.places.known),
     });
-    this.stability.updateOutside(view, ranked, this.parts);
+    this.stability.updateOutside(view, ranked, this.parts, this.places.leaves);
     if (!this.parts.size) return ranked;
     const parts = ranked.map(tile => this.places.rankParts(this.partsOf(tile), view));
-    return [...parts.flatMap(some => some.slice(0, MAX_PARTS)), ...parts.flatMap(some => some.slice(MAX_PARTS))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
+    const order = [...parts.flatMap(some => some.slice(0, MAX_PARTS)), ...parts.flatMap(some => some.slice(MAX_PARTS))], beside = ({ tileId }: UnboundedTileMeta) => this.split.has(tileId) && this.stability.isOutside(tileId);
+    return [...order.filter(part => !beside(part)), ...order.filter(beside)].slice(0, DEFAULT_MAX_RESIDENT_TILES);
   }
 
   /** No mesh can be displayed for this tile or part, even after another request. */
@@ -292,10 +292,10 @@ export class TileDemand {
         }
         this.syncLost(); // A tile lost during the read or wait was never a spare for this upload.
         const offscreen = this.cannotEvictWanted(id);
-        const spare = this.stability.spareFor(id, this.targets, this.resident, layer.hasTile(0), offscreen);
-        done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
+        const spare = this.stability.spareFor(id, this.targets, this.resident, layer.hasTile(0) && (!!layer.isTileReady || hasTileGeometry(payload)), offscreen);
+        done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES, retireOnReady: 0 });
         if (done) { this.resident.add(id); if (!this.priorityIds.has(id)) this.stability.markLoaded(id, this.last); }
-        if (done && layer.hasTile(0)) layer.evictTile(0);
+        if (done && !layer.isTileReady && layer.hasTile(0) && hasTileGeometry(payload)) layer.evictTile(0);
         const { evicted, stickyLost } = this.stability.syncEvicted(spare, key => layer.hasTile(key), this.resident);
         if (evicted) left = true;
         if (done || evicted) this.sizes.memoryChanged();
@@ -383,7 +383,7 @@ export class TileDemand {
         if (empty) return;
       }
     }
-    // During discovery even a placed tile can have only fallback bounds. Keep the preview until a mesh draws.
+    // Discovery skips empty tiles. In a fully placed index, residency alone never retires a preview.
     if (!payload.flatTriangles && !payload.instanceCount && this.places.hasUnplacedInIndex) {
       this.proxies.completeEmpty(tile, this.parts.get(id));
       this.exclude(id);

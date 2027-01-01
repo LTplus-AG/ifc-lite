@@ -8,6 +8,7 @@ import { placementFor } from '@/lib/model-placement/state';
 import { useViewerStore, type ViewerState } from '@/store';
 import type { WorldwideAnchor } from '@/store/slices/siteContextSlice';
 import { requestCovers, type RequestArea } from './request-boxes';
+import type { StreetscapeOwner } from './streetscape-plan';
 import { modelPlacement, modelProjectedCentre } from './site-context-anchor';
 
 /** A provider request belongs to the project's georeference, independent of renderer RTC rebasing. */
@@ -70,20 +71,26 @@ export function watchModelPlace(modelId: string) {
   };
 }
 
+/** Swiss terrain is tied to both the project and the reference the federation used for placement. */
+export function currentPlanOwner(owner: StreetscapeOwner): boolean {
+  const declaration = owner.swissArea ? declaredPlacement(owner.modelId) : worldwideAnchorDeclaration(owner.modelId);
+  return declaration === owner.declaration;
+}
+
 let watching = false;
 export function watchWorldwideContextPlacement(): void {
   if (watching) return;
   watching = true;
   let scheduled = false;
   useViewerStore.subscribe((state, previous) => {
-    if (scheduled || (state.models === previous.models && state.georefMutations === previous.georefMutations)) return;
+    if (scheduled || (state.models === previous.models && state.georefMutations === previous.georefMutations
+      && state.anchorModelIdOverride === previous.anchorModelIdOverride)) return;
     if (!state.siteStreetscapePlan && !state.siteStreetscapeError && ![...state.siteContextModels.values()].some(record => record.worldwideAnchor)) return;
     scheduled = true;
     queueMicrotask(() => {
       scheduled = false;
       const current = useViewerStore.getState();
-      const moved = (owner: { modelId: string; declaration: string } | null) =>
-        owner !== null && worldwideAnchorDeclaration(owner.modelId) !== owner.declaration;
+      const moved = (owner: StreetscapeOwner | null) => owner !== null && !currentPlanOwner(owner);
       if (moved(current.siteStreetscapePlan)) useViewerStore.setState({ siteStreetscapePlan: null });
       if (moved(current.siteStreetscapeError)) useViewerStore.setState({ siteStreetscapeError: null });
       const declarations = new Map<string, ReturnType<typeof worldwideAnchorDeclaration>>();

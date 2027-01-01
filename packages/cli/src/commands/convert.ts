@@ -266,7 +266,7 @@ export async function convertCommand(rawArgs: string[]): Promise<void> {
       ...result.stats.unrepresentedPropertySets.map((u) => `Property set "${u.psetName}" on #${u.entityId} has no native IFC5 properties (preserved in STEP provenance).`),
       ...result.stats.propertyCollisions.map((c) => `Property "${c.propertyName}" on #${c.entityId} collided across ${c.psetNames.join(', ')}${c.valueLost ? ' (value overwritten)' : ''}.`),
       ...result.stats.roundedIntegers.map((r) => `Integer "${r.propertyName}" of ${r.psetName} on #${r.entityId} is beyond 2^53${r.valueLost ? ' and was written rounded' : ': the file has every digit, but a reader that parses JSON numbers as doubles rounds it'}.`),
-      ...result.stats.quantitiesLeftOut.map((q) => `Quantity "${q.quantityName}" of "${q.setName}" on #${q.entityId} is not among the IFC5 attributes: ${QUANTITY_REASONS[q.reason]} (preserved in STEP provenance).`),
+      ...result.stats.quantitiesLeftOut.map((q) => q.warning ?? `Quantity "${q.quantityName}" of "${q.setName}" on #${q.entityId} is not among the IFC5 attributes: ${QUANTITY_REASONS[q.reason]} (preserved in STEP provenance).`),
       ...result.stats.propertiesLeftOut.map((p) => `Property "${p.propertyName}" of "${p.setName}" on #${p.entityId} is not among the IFC5 attributes: ${PROPERTY_REASONS[p.reason]} (preserved in STEP provenance).`),
     ];
     const content = Buffer.from(result.content, 'utf-8');

@@ -3,9 +3,9 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Run `mesh_census` over every .ifc fixture in tests/models/manifest.json up to
-# a size cap, one process per model, and concatenate the rows in manifest
-# order (#8190).
+# Run `mesh_census` over every IFC model (.ifc in any casing) in
+# tests/models/manifest.json up to a size cap, one process per model, and
+# concatenate the rows in manifest order (#8190).
 #
 # Usage: scripts/mesh-census-corpus.sh <mesh_census binary> <models dir> <out.jsonl> [max MiB=200] [jobs=4]
 # CENSUS_ARGS (e.g. --no-voids) is passed to every mesh_census run.
@@ -35,18 +35,19 @@ mkdir -p "$work"
 node -e '
   const m = require(process.argv[1]);
   const max = Number(process.argv[2]) * 1024 * 1024;
-  m.files.filter((e) => e.path.endsWith(".ifc") && e.size <= max)
+  m.files.filter((e) => /\.ifc$/i.test(e.path) && e.size <= max)
    .forEach((e, i) => console.log(`${String(i).padStart(4, "0")}\t${e.path}`));
 ' "$here/tests/models/manifest.json" "$max_mib" > "$work/list"
 
 echo "$(wc -l < "$work/list") models, $jobs at a time" >&2
 
 export bin models work out CENSUS_ARGS
+# NUL-separated: BSD xargs (macOS) turns the tab of a plain line into a space.
 # shellcheck disable=SC2016
-xargs -P "$jobs" -I{} bash -c '
+tr '\n' '\0' < "$work/list" | xargs -0 -P "$jobs" -I{} bash -c '
   n=${1%%$'"'"'\t'"'"'*}; path=${1#*$'"'"'\t'"'"'}
   "$bin" ${CENSUS_ARGS:-} "$models/$path" > "$work/$n.jsonl" 2> "$work/$n.err" || echo "$path" >> "$out.failed"
-' _ {} < "$work/list"
+' _ {}
 
 [ -s "$work/list" ] || { echo "no models selected from the manifest" >&2; exit 1; }
 cat "$work"/*.jsonl > "$out"
@@ -58,7 +59,8 @@ while IFS=$'\t' read -r n path; do
 done < "$work/list"
 # Model paths relative to the models dir, so base and branch runs from
 # different checkouts key the same mesh identically.
-sed -i "s#\"model\":\"$models/#\"model\":\"#" "$out"
+sed -i.bak "s#\"model\":\"$models/#\"model\":\"#" "$out"
+rm "$out.bak"
 echo "$(wc -l < "$out") meshes, $(wc -l < "$out.failed") failed models" >&2
 if [ -s "$out.failed" ]; then
   echo "failed models (see $work/*.err):" >&2

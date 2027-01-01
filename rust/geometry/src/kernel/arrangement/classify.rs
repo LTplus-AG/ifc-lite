@@ -16,7 +16,7 @@ use super::{Arrangement, BoolOp, Tri};
 use num_traits::ToPrimitive;
 #[path = "closed_source.rs"]
 mod closed_source;
-use closed_source::strict_closed;
+pub(super) use closed_source::strict_closed;
 mod components;
 pub(super) use components::BComponents;
 #[path = "finite_patch.rs"]
@@ -65,6 +65,7 @@ pub(super) fn to_f64_pt(arr: &Arrangement, v: Vid) -> [f64; 3] {
         .or_else(|| super::super::fixed::point_to_f64(pt))
         .unwrap_or_else(|| {
             let q = point_of(pt);
+            // `point_of` never divides by zero, and a finite ratio always converts.
             [q[0].to_f64().unwrap(), q[1].to_f64().unwrap(), q[2].to_f64().unwrap()]
         });
     if let Some(slot) = arr.f64_cache.borrow_mut().get_mut(idx) {
@@ -279,6 +280,7 @@ pub(super) fn boolean_vids_components(
 
 #[inline]
 pub(super) fn rotate_min_first(t: [Vid; 3]) -> [Vid; 3] {
+    // `0..3` is never empty.
     let i = (0..3).min_by_key(|&k| t[k]).unwrap();
     [t[i], t[(i + 1) % 3], t[(i + 2) % 3]]
 }

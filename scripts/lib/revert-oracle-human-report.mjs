@@ -11,9 +11,10 @@ export function printHumanReport(result, observer, narrowed, log = console.log) 
     'BASELINE-BROKEN': '  ! BASELINE-BROKEN  <-- ORACLE COULD NOT MEASURE',
     'REVERT-BROKE-BUILD': '  ! REVERT-BROKE-BUILD  <-- NO ASSERTION RAN; DECLARE A --mutation',
   }[result.verdict];
+  const failsUnreverted = result.failingTests?.length > 0;
 
   log('\n' + '='.repeat(78));
-  log(banner);
+  log(failsUnreverted ? '  ! BASELINE-BROKEN  <-- CHANGED TESTS FAIL ON THIS BRANCH' : banner);
   log('='.repeat(78));
   log(`  observer:  ${observer}`);
   log(`  reverted:  ${result.prodPaths.join('\n             ')}`);

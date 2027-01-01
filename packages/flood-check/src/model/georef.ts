@@ -20,6 +20,8 @@
 import {
   computeTransformMatrix,
   extractGeoreferencingOnDemand,
+  extractProjectUnits,
+  resolveEntityLengthUnitScale,
   transformToWorld,
   type GeoreferenceInfo,
   type IfcDataStore,
@@ -66,6 +68,25 @@ export interface ModelGeoreference {
 
 const EPS = 1e-9;
 
+/**
+ * A file merged from several models can keep one IfcProject per model, each with its own length unit (#14634). Positions
+ * are read with one unit and one map conversion here, so an element of another project would be placed wrongly.
+ */
+function refuseMixedLengthUnits(store: IfcDataStore): void {
+  // @raw-entity-enumeration-ok the check reads the parsed file, which has no session edits
+  const projects = store.entityIndex.byType.get('IFCPROJECT') ?? [];
+  if (projects.length <= 1) return;
+  // A unit that is stated but cannot be read is no metre: it differs from every other one.
+  const scales = new Set(projects.map((id, index) => (extractProjectUnits(store.source, store.entityIndex, id).isUnreadable('LENGTHUNIT')
+    ? `unreadable ${index}` : resolveEntityLengthUnitScale(store.source, store.entityIndex, store.relationships, id))));
+  if (scales.size > 1) {
+    throw new FloodCheckRefusal(
+      'mixed-length-units',
+      `the file contains ${projects.length} IfcProject entities with different length units; export each project to its own file and check them one by one`,
+    );
+  }
+}
+
 export function resolveModelGeoreference(store: IfcDataStore, options: GeoreferenceOptions = {}): ModelGeoreference {
   const info = extractGeoreferencingOnDemand(store);
   if (!info?.hasGeoreference || !info.mapConversion || info.source === 'siteLocation') {
@@ -99,6 +120,7 @@ export function resolveModelGeoreference(store: IfcDataStore, options: Georefere
     throw new FloodCheckRefusal('crs-mismatch', `the model is georeferenced in ${crs}; ${options.expectedCrs} is required`);
   }
 
+  refuseMixedLengthUnits(store);
   const conversion: MapConversion = info.mapConversion;
   const lus = store.lengthUnitScale && store.lengthUnitScale > 0 ? store.lengthUnitScale : 1;
   // IFC: an absent MapUnit means the project length unit applies.

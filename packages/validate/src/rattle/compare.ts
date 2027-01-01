@@ -13,7 +13,7 @@ import type { RattleFinding, SourceIndex } from './source-index.js';
 import { runRattle, type RattleOptions, type RattleRun, type RattleValidationReport } from './validate.js';
 
 export interface ValidatorComparison {
-  /** No disagreement, and every compared check gave a verdict. */
+  /** No disagreement, and every compared check gave a verdict. Checks that could not run are not compared; see `rattle.notEvaluated`. */
   agrees: boolean;
   /** Findings both validators report. */
   matched: number;
@@ -123,7 +123,7 @@ export async function compareWithJsValidator(source: Uint8Array | string, option
   const untyped = new Set(js.findings.filter(f => f.rule === 'invalid-type').map(f => f.instance));
   const onlyRattle = [...pending.values()].flat().filter(f => !(f.rule === 'reference-integrity' && untyped.has(f.instance)));
   return {
-    agrees: onlyJs.length === 0 && onlyRattle.length === 0 && run.report.notEvaluated.length === 0,
+    agrees: onlyJs.length === 0 && onlyRattle.length === 0 && !run.undecided,
     matched, onlyRattle, onlyJs, outOfScope, rattle: run.report, js,
   };
 }

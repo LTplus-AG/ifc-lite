@@ -33,7 +33,7 @@
  * same.
  */
 
-import { extractGeoreferencingOnDemand, mapAxisPair, type IfcDataStore } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, georeferenceLengthUnitScale, mapAxisPair, type IfcDataStore } from '@ifc-lite/parser';
 import { viewerAxisScales } from './viewer-georef-scale.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { COORDINATE_OPERATION_STEP_TYPES } from './georef-closure.js';
@@ -173,12 +173,12 @@ interface GeorefSignature { placement: string; unitScale: number | null }
 function resolveModelContextGeorefSignature(dataStore: IfcDataStore, lengthUnitScale: number): GeorefSignature | null {
   const contextId = firstContextId(dataStore);
   if (contextId === undefined || contextOperation(dataStore, contextId) === null) return null;
-  const { mapConversion: op, projectedCRS: crs } = extractGeoreferencingOnDemand(dataStore) ?? {};
+  const georef = extractGeoreferencingOnDemand(dataStore), op = georef?.mapConversion, crs = georef?.projectedCRS;
   if (!op || op.sourceCRS !== contextId) return { placement: 'unread', unitScale: null };
   return {
     placement: JSON.stringify([op.operation ?? 'mapConversion', crs?.kind, crs?.name, crs?.geodeticDatum, crs?.verticalDatum,
       crs?.mapProjection, crs?.mapZone, crs?.wellKnownText, op.eastings, op.northings, op.orthogonalHeight,
-      ...mapAxisPair(op.xAxisAbscissa, op.xAxisOrdinate), ...viewerAxisScales(op, crs?.mapUnitScale, lengthUnitScale)]),
+      ...mapAxisPair(op.xAxisAbscissa, op.xAxisOrdinate), ...viewerAxisScales(op, crs?.mapUnitScale, georeferenceLengthUnitScale(georef, lengthUnitScale))]),
     unitScale: crs?.mapUnitResolved === false || crs?.kind === 'geographic' ? null : crs?.mapUnitScale ?? 1,
   };
 }

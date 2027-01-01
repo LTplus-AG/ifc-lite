@@ -14,6 +14,7 @@ use super::kit::V2;
 /// Even-odd point-in-polygon (half-open crossing rule — deterministic on
 /// boundary-adjacent points, and identical for every caller testing the same
 /// point, which is what the neighbour-consistency argument needs).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn pip(pt: V2, poly: &[V2]) -> bool {
     let (x, y) = (pt[0], pt[1]);
     let n = poly.len();
@@ -35,6 +36,7 @@ pub(super) fn pip(pt: V2, poly: &[V2]) -> bool {
 
 /// Parameter `t ∈ [0, 1]` on segment `p→q` where it crosses segment `a→b`
 /// (proper or endpoint-touching crossing), or `None` when parallel / disjoint.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn seg_cross_param(p: V2, q: V2, a: V2, b: V2) -> Option<f64> {
     let r = [q[0] - p[0], q[1] - p[1]];
     let s = [b[0] - a[0], b[1] - a[1]];

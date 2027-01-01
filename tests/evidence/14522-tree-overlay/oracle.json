@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Placing mapped trees without giving them to the renderer must fail the overlay tests.",
+  "key": "apps/viewer/src/lib/site-context/terrain-trees.ts",
+  "mutation": "tests/evidence/14522-tree-overlay/regression.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/TerrainRoads.test.tsx"
+}

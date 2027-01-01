@@ -4,8 +4,17 @@
 
 import type { siteRoadsEn } from './catalogues/site-roads.en';
 
-/** Startup validation metadata for the lazy catalogue of the roads on the terrain; checked against it in tests. */
+/** Startup validation metadata for the lazy catalogue for terrain roads and trees, checked against it in tests. */
 export const siteRoadsShape = {
+  'siteContext.trees.title': [],
+  'siteContext.trees.symbols': ['count'],
+  'siteContext.trees.assumed': ['count'],
+  'siteContext.trees.offGround': ['count'],
+  'siteContext.trees.gaps': ['count'],
+  'siteContext.trees.excluded': ['count'],
+  'siteContext.trees.limited': ['count'],
+  'siteContext.trees.none': [],
+  'siteContext.trees.failed': [],
   'siteContext.roads.title': [],
   'siteContext.roads.limit': ['radius'],
   'siteContext.roads.gaps': ['length'],

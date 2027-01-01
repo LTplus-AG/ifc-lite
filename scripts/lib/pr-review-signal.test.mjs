@@ -914,7 +914,7 @@ test('the budget the WORKFLOW ships is the budget this file tested', () => {
   // `timeout-minutes: 20` back passed the whole suite, because the only budget
   // any test named was a literal inside itself. Third instance that day of the
   // same shape: a value tested in one place and shipped from another. See the
-  // WIRING test in check-pr-review-signal.test.mjs. (The budget has since gone
+  // wiring test in pr-review-signal-workflow.test.mjs. (The budget has since gone
   // back to 900 s deliberately -- see BUDGET_SECONDS -- and this pin is what
   // makes that a one-line, reviewable change rather than a silent one.)
   const wf = readFileSync(join(REPO_ROOT, '.github/workflows/pr-review-signal.yml'), 'utf8');

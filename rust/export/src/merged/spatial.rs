@@ -79,13 +79,14 @@ pub fn storey_elevation(line: &str) -> Option<f64> {
 
 /// Read a model's storeys as [`match_storeys`] compares them, those `visible`
 /// only. The aggregations above them count whether visible or not: they say
-/// which building a storey is in, not what is written.
-fn read_storeys(index: &ModelIndex, visible: impl Fn(u32) -> bool, metres_per_unit: f64) -> ModelStoreys {
+/// which building a storey is in, not what is written. What is `foreign` does
+/// not count at all.
+fn read_storeys(index: &ModelIndex, visible: impl Fn(u32) -> bool, foreign: impl Fn(u32) -> bool, metres_per_unit: f64) -> ModelStoreys {
     let (mut storeys, mut buildings, mut parent_of) = (Vec::new(), Vec::new(), HashMap::new());
     for &id in &index.order {
         match index.type_of.get(&id).map_or("", String::as_str) {
-            "IFCBUILDINGSTOREY" if visible(id) => storeys.push(id),
-            ty if FACILITY_TYPES.contains(&ty) => buildings.push(id),
+            "IFCBUILDINGSTOREY" if visible(id) && !foreign(id) => storeys.push(id),
+            ty if FACILITY_TYPES.contains(&ty) && !foreign(id) => buildings.push(id),
             "IFCRELAGGREGATES" => {
                 let Some(record) = index.line_bytes(id).and_then(StepRecord::parse) else { continue };
                 let Some(parent) = record.ref_at(slot::IfcRelAggregates::RELATING_OBJECT.index()) else { continue };
@@ -132,24 +133,28 @@ struct RootContainers {
     by_name: HashMap<String, Vec<u32>>,
     /// Those whose GlobalId no other of these has.
     by_guid: HashMap<String, u32>,
-    /// Every GlobalId, also a repeated one.
+    /// Every GlobalId, also a repeated or a foreign one.
     guids: HashSet<String>,
 }
 
 impl RootContainers {
-    fn read(index: &ModelIndex, visible: impl Fn(u32) -> bool, ty: &str) -> Self {
+    fn read(index: &ModelIndex, visible: impl Fn(u32) -> bool, foreign: impl Fn(u32) -> bool, ty: &str) -> Self {
         let mut found = Self::default();
         let mut guids = Vec::new();
         for id in ids_of(index, ty).filter(|&id| visible(id)) {
-            found.ids.push(id);
+            let own = !foreign(id);
+            if own {
+                found.ids.push(id);
+            }
             let Some(line) = index.line_str(id) else { continue };
-            if let Some(name) = entity_name(&line).filter(|name| !name.is_empty()) {
+            if let Some(name) = entity_name(&line).filter(|name| own && !name.is_empty()) {
                 found.by_name.entry(name).or_default().push(id);
             }
             guids.push((extract_global_id_fast(ty, line.as_bytes()), id));
         }
         found.guids = guids.iter().filter_map(|(guid, _)| guid.clone()).collect();
         found.by_guid = by_unique_guid(guids.into_iter());
+        found.by_guid.retain(|_, id| !foreign(*id));
         found
     }
 
@@ -209,17 +214,31 @@ pub(super) struct SpatialLookup {
     /// By type, as in [`FACILITY_TYPES`].
     facilities: Vec<RootContainers>,
     storeys: ModelStoreys,
+    /// Every GlobalId of a storey, as in [`RootContainers::guids`].
+    storey_guids: HashSet<String>,
     metres_per_unit: f64,
 }
 
 impl SpatialLookup {
     /// Index the first model's `visible` containers. `metres_per_unit` is its
     /// length unit, which every model that unifies with it shares.
+    #[cfg(test)]
     pub(super) fn build(index: &ModelIndex, visible: impl Fn(u32) -> bool, metres_per_unit: f64) -> Self {
+        Self::build_without(index, visible, |_| false, metres_per_unit)
+    }
+
+    /// Index the first model's `visible` containers. Those of a `foreign`
+    /// project, one in other units, take in no later model: what joined them
+    /// would be read in those units (#14634).
+    pub(super) fn build_without(
+        index: &ModelIndex, visible: impl Fn(u32) -> bool, foreign: impl Fn(u32) -> bool, metres_per_unit: f64,
+    ) -> Self {
+        let storey_guid = |id| extract_global_id_fast("IFCBUILDINGSTOREY", index.line_bytes(id)?);
         Self {
-            sites: RootContainers::read(index, &visible, "IFCSITE"),
-            facilities: FACILITY_TYPES.iter().map(|ty| RootContainers::read(index, &visible, ty)).collect(),
-            storeys: read_storeys(index, &visible, metres_per_unit),
+            sites: RootContainers::read(index, &visible, &foreign, "IFCSITE"),
+            facilities: FACILITY_TYPES.iter().map(|ty| RootContainers::read(index, &visible, &foreign, ty)).collect(),
+            storeys: read_storeys(index, &visible, &foreign, metres_per_unit),
+            storey_guids: ids_of(index, "IFCBUILDINGSTOREY").filter(|&id| visible(id)).filter_map(storey_guid).collect(),
             metres_per_unit,
         }
     }
@@ -260,10 +279,9 @@ impl SpatialLookup {
                 buildings = matches;
             }
         }
-        let rows = read_storeys(later, |_| true, self.metres_per_unit);
+        let rows = read_storeys(later, |_| true, |_| false, self.metres_per_unit);
         let storeys = match_storeys(&self.storeys, &rows, storey_strategy, |id| facility_of.get(&id).copied());
-        let guids: HashSet<String> = self.storeys.rows.iter().filter_map(|row| row.guid.clone()).collect();
-        keep_apart("IFCBUILDINGSTOREY", &guids, &|id, _| storeys.pairs.iter().any(|&(joined, _)| joined == id));
+        keep_apart("IFCBUILDINGSTOREY", &self.storey_guids, &|id, _| storeys.pairs.iter().any(|&(joined, _)| joined == id));
         for (id, first) in sites.into_iter().chain(storeys.pairs).chain(buildings) {
             shared_remap.insert(id, first);
             skip.insert(id);

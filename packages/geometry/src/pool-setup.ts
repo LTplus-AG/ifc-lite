@@ -30,6 +30,12 @@ export function createPoolSetup(host: SetupHost) {
   const broadcastSetup = (setup: (w: Worker) => void) => setupLog.broadcast(setup); // held until the pre-pass ends on large 1-worker loads (#10264)
   let heldPlanReport: boolean | null = null;
   let prepassColumnsFailed = false;
+  let blobRasterNoted = false;
+  const noteBlobTexture = () => {
+    if (blobRasterNoted) return;
+    blobRasterNoted = true;
+    broadcastSetup((w) => w.postMessage({ type: 'ensure-blob-raster' as const }));
+  };
   /**
    * Deliver a built entity index to every geometry worker (via a shared SAB
    * triple) + the parser worker (`onEntityIndex`), then open the entity-index
@@ -238,7 +244,7 @@ export function createPoolSetup(host: SetupHost) {
     dispatch.finish(shardActive);
   }
 
-  return { deliverEntityIndex, styles, columns, finish, get globalPlanSkipped() { return globalPlanSkipped; } };
+  return { deliverEntityIndex, styles, columns, finish, noteBlobTexture, get globalPlanSkipped() { return globalPlanSkipped; } };
 }
 
 /**

@@ -8,7 +8,7 @@ use crate::csg::consolidate::conform::{
 };
 use crate::csg::consolidate::tests::{needle_step_prism, REPAIR_GATE_VISITS};
 use crate::csg::ClippingProcessor;
-use nalgebra::{Point3, Vector3};
+use nalgebra::{Point2, Point3, Vector3};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{

@@ -27,6 +27,8 @@ export interface SpatialLookup {
   /** By type: `IFCBUILDING` and the IFC4X3 facilities. */
   facilities: ReadonlyMap<string, RootContainerLookup>;
   storeys: ModelStoreys;
+  /** Every GlobalId of a storey, as in {@link RootContainerLookup.guids}. */
+  storeyGuids: ReadonlySet<string | null>;
 }
 
 /** The first model's containers of one type. */
@@ -36,7 +38,7 @@ export interface RootContainerLookup {
   byName: Map<string, number[]>;
   /** Those whose GlobalId no other of these has. */
   byGuid: Map<string, number>;
-  /** Every GlobalId, also a repeated one. */
+  /** Every GlobalId, also a repeated one or that of a container in other units. */
   guids: ReadonlySet<string | null>;
 }
 

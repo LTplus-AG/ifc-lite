@@ -39,7 +39,13 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
         );
         return Some(Cut::Whole { mesh, residual: None });
     }
-    match execution.try_prism_cut_guarded(host, ctx)? {
+    // Round through openings first, all at once: one at a time they cost the
+    // prism cut quadratic time, or are too fine for it (#16016).
+    let floor = super::super::admission::min_opening_volume(execution.tessellation_quality);
+    let cut = prism_cut::tunnel::try_cut(host, ctx, floor)
+        .map(|(mesh, residual)| PrismCut::Direct(mesh, residual))
+        .or_else(|| execution.try_prism_cut_guarded(host, ctx))?;
+    match cut {
         PrismCut::Direct(mut mesh, residual) => {
             if residual.is_none() {
                 if super::super::flat_contact::split_recess(host, ctx) {
@@ -97,7 +103,7 @@ fn finish_guarded_partial(
     };
     let before = execution.mark();
     let (ext_final, ext_rest_tel) =
-        capture(|| execution.apply_void_context(ext_mesh, &ext_rest, element_id));
+        capture(|| execution.run_stages(&super::RESIDUAL_STAGES, ext_mesh, &ext_rest, element_id));
     let ext_gave_up = execution.gave_up_since(before);
     let host_open = open_edge_count(host);
     let ext_open = open_edge_count(&ext_final);
@@ -134,7 +140,7 @@ fn finish_guarded_partial(
                     commit_telemetry(&base);
                     match residual_pass {
                         Some((base_mesh, base_rest)) => {
-                            trial.apply_void_context(base_mesh, &base_rest, element_id)
+                            trial.run_stages(&super::RESIDUAL_STAGES, base_mesh, &base_rest, element_id)
                         }
                         None => trial.cut_in_host_frame(host.clone(), ctx, element_id),
                     }

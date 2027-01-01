@@ -13,30 +13,67 @@ use opening_rest::opening_leaves_part;
 
 /// Whether `opening`, with these bounds, contains the whole host.
 ///
-/// `host` is what the cut works on. Snapping moved its faces up to half a kernel
-/// cell off faces of the opening that they coincide with. In `authored`, the host
-/// before that, they still coincide (#14594). A wider tolerance for `host` instead
-/// would swallow a real strip of one cell.
+/// The facet weld can move a face half a grid cell either way. Check the
+/// planes before that move: it can hide a flush face (#14594) or swallow a
+/// real strip (#14988). After an earlier cut this check uses the remaining
+/// mesh. A box can also prove coverage independently on the original host.
 ///
 /// The corners of the host prove nothing about a notch between them, so an opening that
 /// has them all inside is searched for one (#15296).
-pub(super) fn opening_covers_host(host: &Mesh, authored: &Mesh, opening: &Mesh, bounds: (Point3<f32>, Point3<f32>)) -> bool {
+///
+/// `lost` is `HostPose::coverage_rounding`: after centring or turning into the
+/// wall frame, two flush faces stored at world coordinates far from the origin
+/// can sit that far apart (#14988).
+pub(super) fn opening_covers_rounded_host(
+    host: &Mesh, authored: &Mesh, opening: &Mesh, bounds: (Point3<f32>, Point3<f32>), lost: [f64; 3],
+) -> bool {
     let ([ax, ay, az], [bx, by, bz]) = (bounds.0.into(), bounds.1.into());
-    (opening_engulfs_host_solid(host, opening) && !opening_leaves_part(host, opening))
-        || box_covers(authored, opening, [ax, ay, az, bx, by, bz])
+    let planes = [ax, ay, az, bx, by, bz];
+    mesh_within_planes(authored, planes, lost)
+        && ((opening_engulfs_host_solid(host, opening) && !opening_leaves_part(host, opening))
+            || fills_its_bounds(opening, planes))
 }
 
-/// Whether `opening` is a box on the axes that contains `authored`, and with it
-/// whatever earlier cuts left of it. Another shape can have a notch between the
-/// corners of the host, so its corners do not prove that it is covered.
-fn box_covers(authored: &Mesh, opening: &Mesh, planes: [f32; 6]) -> bool {
-    let beyond = |p: &[f32], k: usize| {
-        let out = f64::from(p[k % 3]) - f64::from(planes[k]);
-        if k < 3 { -out } else { out }
-    };
-    !authored.is_empty()
-        && authored.positions.chunks_exact(3).all(|p| (0..6).all(|k| beyond(p, k) < SNAP_GRID * 0.5))
-        && fills_its_bounds(opening, planes)
+#[cfg(test)]
+pub(super) fn opening_covers_host(host: &Mesh, authored: &Mesh, opening: &Mesh, bounds: (Point3<f32>, Point3<f32>)) -> bool {
+    opening_covers_rounded_host(host, authored, opening, bounds, [0.0; 3])
+}
+
+/// A previous cut can snap a flush face outside the cutter (#14988).
+/// A closed box containing the original host also contains every remainder.
+/// This proof cannot extend to a notched cutter or justify recutting the original.
+pub(super) fn box_covers_original(original: &Mesh, opening: &Mesh, bounds: (Point3<f32>, Point3<f32>), lost: [f64; 3]) -> bool {
+    let (min, max) = bounds;
+    let planes = [min.x, min.y, min.z, max.x, max.y, max.z];
+    mesh_within_planes(original, planes, lost) && fills_its_bounds(opening, planes)
+}
+
+/// Use only referenced vertices, as the kernel does. Index triples directly
+/// so a malformed index cannot wrap on wasm32.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn mesh_within_planes(mesh: &Mesh, planes: [f32; 6], lost: [f64; 3]) -> bool {
+    let points = mesh.positions.as_chunks::<3>().0;
+    !mesh.indices.is_empty()
+        && mesh.indices.len().is_multiple_of(3)
+        && mesh.indices.iter().all(|&i| {
+            points.get(i as usize).is_some_and(|p| point_within_planes(p, planes, lost))
+        })
+}
+
+/// Whether `p` stays inside `planes` up to the coordinates' f32 rounding,
+/// capped at half a kernel grid cell (#14594, #14988), or up to what was `lost`
+/// on each axis before the mesh got its cut frame. A host vertex farther
+/// outside the opening's bounding box cannot be covered by the opening.
+fn point_within_planes(p: &[f32; 3], planes: [f32; 6], lost: [f64; 3]) -> bool {
+    (0..6).all(|k| {
+        let coord = f64::from(p[k % 3]);
+        let plane = f64::from(planes[k]);
+        let out = if k < 3 { plane - coord } else { coord - plane };
+        let tol = (2.0 * f64::from(f32::EPSILON) * coord.abs().max(plane.abs()))
+            .min(SNAP_GRID * 0.5)
+            .max(lost[k % 3]);
+        out <= tol
+    })
 }
 
 /// Whether `mesh` is exactly the box between these `planes`, its bounds: closed, with

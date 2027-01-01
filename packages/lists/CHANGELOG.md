@@ -1,5 +1,12 @@
 # @ifc-lite/lists
 
+## 3.6.3
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.10.2
+
 ## 3.6.2
 
 ### Patch Changes

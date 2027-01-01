@@ -185,7 +185,10 @@ async function withFallback(layers: StreetscapeLayer[], { bounds, limitedRadius 
       const layer = await planLayer({
         kind, status, attribution: streetscapeCredits('osm', bounds),
         // OpenStreetMap marks what is not on the ground, so an unmarked road is.
-        features: result.features.filter(feature => feature.kind === kind).map(feature => ({ ...feature, onGround: feature.grade === 'unknown' })),
+        // A tree POI with no level gives us a location only.
+        features: result.features.filter(feature => feature.kind === kind).map(feature => ({
+          ...feature, onGround: kind === 'tree' ? isGround(feature.grade, ['at-grade']) : feature.grade === 'unknown',
+        })),
         reasons: [...before?.reasons ?? [], ...result.gaps.map(gap => gap.message)],
       });
       if (kind === 'road' && lacksGround) groundRoads = layer.features.length ? withQueryLimit(layer, limitedRadius) : undefined;

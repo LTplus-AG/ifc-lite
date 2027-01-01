@@ -64,6 +64,69 @@ export function patchTileVisibilityGpu(
   tile.appliedVisVersion = version;
 }
 
+/** Match the flat and instanced draw paths. Cached summary counts alone cannot prove a draw. */
+export function hasDrawableGeometry(tile: ResidentUnboundedTile, protos: UnboundedPrototypeRegistry): boolean {
+  return (!!tile.productBuffer && (tile.opaquePages.some(p => p.indexCount >= 3)
+    || tile.transparentPages.some(p => p.indexCount >= 3)))
+    || tile.instancedGroups.some(g => g.instanceCount > 0 && (protos.map.get(g.protoKey)?.indexCount ?? 0) >= 3);
+}
+
+// Keep generation identity private to residency. The live map owns the preview for as long as it can retire.
+const previewFor = new WeakMap<ResidentUnboundedTile, WeakRef<ResidentUnboundedTile>>();
+
+/** Bind only to the live generation. A pending preview with a product buffer is still a preview. */
+export function bindPreview(
+  tile: ResidentUnboundedTile, preview: ResidentUnboundedTile | undefined,
+  protos: UnboundedPrototypeRegistry, releaseUnused: () => void,
+): void {
+  if (!preview) return;
+  if (hasDrawableGeometry(preview, protos)) previewFor.set(tile, new WeakRef(preview));
+  else if (tile.opaquePages.some(p => p.indexCount >= 3) || tile.transparentPages.some(p => p.indexCount >= 3)) {
+    // A pool reservation without any drawable resources will never display a preview.
+    releaseUnused();
+  }
+}
+
+export function canRetirePreview(
+  tiles: ReadonlyMap<number, ResidentUnboundedTile>, ready: (id: number) => boolean,
+): boolean {
+  const generation = tiles.get(0);
+  if (!generation) return false;
+  for (const tile of tiles.values()) {
+    if (previewFor.get(tile)?.deref() === generation && ready(tile.tileId)) return true;
+  }
+  return false;
+}
+
+/** Patch GPU visibility for live tiles, retire replaced previews once ready, and collect drawable tiles. */
+export function collectReadyTiles(
+  device: GPUDevice,
+  tilePool: UnboundedGpuPagePool,
+  tiles: ReadonlyMap<number, ResidentUnboundedTile>,
+  vis: VisibilityFilterState,
+  visVersion: number,
+  isUploadComplete: (tile: ResidentUnboundedTile) => boolean,
+  retirePreview: () => void,
+  protos: UnboundedPrototypeRegistry,
+): { readyTiles: ResidentUnboundedTile[]; readyIds: Set<number> } {
+  for (const tile of tiles.values()) patchTileVisibilityGpu(device, tilePool, tile, vis, visVersion);
+  retirePreview();
+  const readyTiles: ResidentUnboundedTile[] = [];
+  const readyIds = new Set<number>();
+  for (const tile of tiles.values()) {
+    if (tile.appliedVisVersion === visVersion && isUploadComplete(tile)) {
+      readyTiles.push(tile);
+      readyIds.add(tile.tileId);
+    }
+  }
+  // A pick override or a newer preview may coexist with a drawable demand tile. Submit only one.
+  if (readyIds.has(0) && readyTiles.some(t => previewFor.has(t) && hasDrawableGeometry(t, protos))) {
+    readyIds.delete(0);
+    readyTiles.splice(readyTiles.findIndex(t => t.tileId === 0), 1);
+  }
+  return { readyTiles, readyIds };
+}
+
 /** Release all tile-pool slices and prototype refs owned by `tile` (excluding `productBuffer`). */
 export function releaseTilePoolAndProtoRefs(
   tile: ResidentUnboundedTile,

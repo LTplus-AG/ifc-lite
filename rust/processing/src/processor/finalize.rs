@@ -11,6 +11,7 @@ use super::pass::{cancelled, PassContext, Passed};
 use super::phase_marks::{mark, Clock, Mark};
 use super::resolve::Times;
 use super::{instancing, ProcessingRequest, ProcessingResult, ProcessingSink};
+use crate::georeferencing::{Georeferencing, GeoreferencingUnits};
 use crate::style::ModelFinishes;
 use crate::types::mesh::MeshData;
 use crate::types::response::{CoordinateInfo, ModelMetadata, ProcessingStats};
@@ -79,6 +80,17 @@ fn record_pipeline_timing(
     pipeline_span.record("element_count", total_jobs as u64);
     pipeline_span.record("total_ms", total_time.as_millis() as u64);
     total_time
+}
+
+/// `metadata` with the georeference, and the units of the later project it may
+/// belong to (#14634).
+fn with_georeferencing(mut metadata: ModelMetadata, read: Option<(Georeferencing, GeoreferencingUnits)>) -> ModelMetadata {
+    let (georeferencing, units) = read.unzip();
+    let units = units.unwrap_or_default();
+    metadata.georeferencing = georeferencing;
+    metadata.georeferencing_length_unit_scale = units.length_unit_scale;
+    metadata.georeferencing_units_refused = units.refused;
+    metadata
 }
 
 pub(super) fn finish(
@@ -172,7 +184,12 @@ pub(super) fn finish(
     );
 
     let mut unit_meta = diagnostics::unit_metadata(&facts.unit_scales, unit_scale);
-    super::unit_meta::fill_declared_units(&mut unit_meta, &mut decoder);
+    super::unit_meta::fill_declared_units(
+        &mut unit_meta,
+        &mut decoder,
+        &facts.georeferencing_candidates,
+        req.is_cancelled(),
+    );
     let bag = DisposeBag {
         decoder, item_dedup_cache, mapped_item_cache, brep_signature_cache,
         worker_point_caches, worker_decoder_caches, spent: _spent,
@@ -182,6 +199,7 @@ pub(super) fn finish(
         schema_version, total_entities, geometry_entity_count, refused_unit_jobs,
         site_transform, building_transform, frame, times, georeferencing,
     } = extract_and_dispose(content, facts, entity_index, bag);
+    let unit_meta = with_georeferencing(unit_meta, georeferencing);
 
     ProcessingResult {
         meshes,
@@ -198,7 +216,6 @@ pub(super) fn finish(
                 origin_shift: [rtc_offset.0, rtc_offset.1, rtc_offset.2],
                 is_geo_referenced: frame.needs_shift(),
             },
-            georeferencing,
             ..unit_meta
         },
         stats: ProcessingStats {

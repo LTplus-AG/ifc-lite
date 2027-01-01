@@ -141,6 +141,7 @@ const shape = {
   'site.groundMissing': ['count'],
   'site.groundMissingEmpty': [],
   'site.elevationFallback': [],
+  'site.nycBuildingsFallback': [],
   'site.heightsMeasured': ['estimated', 'measured', 'name'],
   'site.heightsSurfaceGaps': ['reason'],
   'site.heightsNotMeasured': ['reason'],

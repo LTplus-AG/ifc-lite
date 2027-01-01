@@ -18,6 +18,7 @@ pub(crate) mod brep_void_plan;
 mod brep_voids;
 pub(crate) mod cut_heuristics;
 mod failures;
+mod half_space_own_face;
 mod half_space_plan;
 mod polygonal_group_execution;
 pub(crate) mod solid_execution;

@@ -191,19 +191,26 @@ fn an_opening_standard_case_takes_both_opening_fast_paths() {
 }
 
 /// A slab split into parts gives every part all of the slab's openings
-/// (#14136). An opening whose body lies wholly outside the walked host is
-/// dropped after its body: no bounds or item probe, no classification, and
-/// the host is left as walked.
+/// (#14136). Of those whose body lies wholly outside the walked host, only the
+/// first is classified, so the host is still reported (#10510); each further
+/// one is dropped after its body: no bounds or item probe, no classification.
+/// The host comes out as with the first one alone.
 #[test]
-fn an_opening_outside_the_host_is_not_classified_14136() {
-    let far = SOURCE.replace("#30=IFCCARTESIANPOINT((3.,-0.2,-1.));", "#30=IFCCARTESIANPOINT((50.,-0.2,-1.));");
-    let (router, calls) = router(usize::MAX);
-    let mut decoder = EntityDecoder::new(&far);
-    let host = decoder.decode_by_id(10).unwrap();
-    let walked = router.process_element_with_voids(&host, &mut decoder, &FxHashMap::default()).unwrap();
-    let voids: FxHashMap<u32, Vec<u32>> = [(10, vec![21])].into_iter().collect();
-    let cut = router.process_element_with_voids(&host, &mut decoder, &voids).unwrap();
-    assert_eq!(calls.get(), 1, "only the block's body");
-    assert_eq!(classified(&router), 0);
-    assert_eq!((cut.positions, cut.indices), (walked.positions, walked.indices));
+fn only_the_first_opening_outside_the_host_is_classified_14136() {
+    let far = SOURCE.replace("#30=IFCCARTESIANPOINT((3.,-0.2,-1.));", "#30=IFCCARTESIANPOINT((50.,-0.2,-1.));")
+        + "\n#22=IFCOPENINGELEMENT('block 2',$,$,$,$,$,#34,$);\n#23=IFCOPENINGELEMENT('block 3',$,$,$,$,$,#34,$);";
+    let (mut cost, mut cuts) = (Vec::new(), Vec::new());
+    for ids in [vec![21], vec![21, 22], vec![21, 22, 23]] {
+        let (router, calls) = router(usize::MAX);
+        let mut decoder = EntityDecoder::new(&far);
+        let host = decoder.decode_by_id(10).unwrap();
+        let voids: FxHashMap<u32, Vec<u32>> = [(10, ids)].into_iter().collect();
+        let cut = router.process_element_with_voids(&host, &mut decoder, &voids).unwrap();
+        cost.push(calls.get());
+        assert_eq!(classified(&router), 1);
+        assert_eq!(cut.triangle_count(), 12, "nothing is cut from the box");
+        cuts.push((cut.positions, cut.indices));
+    }
+    assert_eq!((cost[1] - cost[0], cost[2] - cost[1]), (1, 1), "only the body of each further one: {cost:?}");
+    assert!(cuts[1] == cuts[0] && cuts[2] == cuts[0]);
 }

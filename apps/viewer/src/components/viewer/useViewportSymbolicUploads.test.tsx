@@ -87,7 +87,8 @@ type Data = Pick<Parameters<typeof useViewportSymbolicUploads>[0], 'annotation' 
 function mount(native: ReturnType<typeof fixture>, initial: Data) {
   let update: (data: Data, epoch: number, visible?: boolean) => void = () => { throw new Error('unmounted fixture'); };
   let boundaryErrors = 0;
-  const count = { current: 0 };
+  const count = { current: 0 }, gridCount = { current: 0 };
+  const counts = { annotationCountRef: count, gridCountRef: gridCount };
   class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
     state = { failed: false };
     static getDerivedStateFromError() { return { failed: true }; }
@@ -99,11 +100,11 @@ function mount(native: ReturnType<typeof fixture>, initial: Data) {
     update = (data, epoch, visible = true) => set({ data, epoch, visible });
     const rendererRef = useRef<typeof native.target | null>(native.target);
     useViewportSymbolicUploads({ rendererRef, isInitialized: true, gpuRecoveryEpoch: state.epoch,
-      ...state.data, gridVisible: state.visible, annotationCountRef: count });
+      ...state.data, gridVisible: state.visible, ...counts });
     return <canvas data-testid="surviving-viewport" />;
   }
   const ui = render(<Boundary><Viewport /></Boundary>);
-  return { update, count, ui, errors: () => boundaryErrors };
+  return { update, count, gridCount, ui, errors: () => boundaryErrors };
 }
 const data = (): Data => ({ annotation: empty, alignment: empty, grid: empty, fills: [], texts: [] });
 afterEach(() => { cleanup(); for (const dispose of disposals.splice(0)) dispose(); resetGpuUploadGuardForTests(); });
@@ -134,6 +135,29 @@ for (const channel of ['annotation', 'alignment', 'grid'] as const) {
     assert.equal(ui.errors(), 0);
   });
 }
+
+it('counts the grid line vertices the renderer holds, apart from the annotation lines (#14634)', async () => {
+  const native = fixture(); const initial = { ...data(), grid: twoLines };
+  const ui = mount(native, initial);
+  assert.equal(native.lines.grid.vertexCount, 4);
+  assert.equal(ui.gridCount.current, 4, 'the uploaded grid lines are counted');
+  assert.equal(ui.count.current, 0, 'grid lines are not annotation lines');
+
+  await act(async () => ui.update(initial, 0, false));
+  assert.equal(native.lines.grid.vertexCount, 0);
+  assert.equal(ui.gridCount.current, 0, 'a hidden grid has no line on the view');
+  await act(async () => ui.update(initial, 0));
+  assert.equal(ui.gridCount.current, 4);
+  await act(async () => ui.update(data(), 0));
+  assert.equal(ui.gridCount.current, 0, 'a model without a grid has nothing to count');
+  await act(async () => ui.update(initial, 0));
+  assert.equal(ui.gridCount.current, 4);
+
+  native.faultAfter(2);
+  await act(async () => ui.update({ ...initial, grid: structuredClone(twoLines) }, 0));
+  assert.equal(native.failures.length, 1, 'the GPU boundary refused the replacement');
+  assert.equal(ui.gridCount.current, 0, 'a refused upload leaves nothing to count');
+});
 
 for (const kind of ['fills', 'texts'] as const) {
   it(`contains ${kind} allocation, clears partial GPU ownership and retries identical input (#6993/#7484)`, async () => {

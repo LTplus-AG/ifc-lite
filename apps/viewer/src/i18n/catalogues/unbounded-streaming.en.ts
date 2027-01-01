@@ -32,6 +32,7 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.fallback.alreadyOpen': 'The viewer normally streams an IFC file this large, which needs far less memory. This file is already open in this tab or in another one, and only one of them can stream it, so the whole file is loaded.',
   'unboundedStreaming.frame.indexing': 'Zooming to elements works once the whole file has been indexed',
   'unboundedStreaming.progress.replay': 'Rebuilding the IFC index with the final record definitions…',
+  'unboundedStreaming.progress.projectUnits': 'Rebuilding the IFC index with each project in its own units…',
   'unboundedStreaming.frame.locating': 'Looking for the selection in the file…',
   'unboundedStreaming.frame.noGeometry': 'The selection has no geometry of its own, so there is nothing to zoom to',
   'unboundedStreaming.frame.incomplete': 'Not every selected element could be measured, so some may be outside the view',

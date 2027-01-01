@@ -31,7 +31,7 @@ pub(super) fn can_adopt_refinement(boundary: ConsolidationBoundary, refined: &Me
     let by_index = cleaned(Mesh::clean_degenerate);
     super::directed_closed(&by_index)
         || (super::closed_enough_to_emit(&by_index)
-            && super::directed_closed(&cleaned(Mesh::clean_degenerate_by_splits)))
+            && super::directed_closed(&cleaned(Mesh::clean_degenerate_by_splits_deep)))
 }
 
 /// A seam repair may replace the audited mesh only if it retains its certificate.
@@ -154,7 +154,7 @@ fn repaired_finish(candidate: &Mesh, host: &Mesh, boundary: ConsolidationBoundar
     // valid before it.
     for _ in 0..REPAIR_ROUNDS {
         crate::progress::tick();
-        repaired.clean_degenerate_by_splits();
+        repaired.clean_degenerate_by_splits_deep();
         repaired = dedup_cut_vertices(&repaired, host);
         if !repaired.needs_degenerate_cleanup() {
             break;

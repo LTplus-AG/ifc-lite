@@ -33,6 +33,40 @@ fn run_export(content: &str, schema: &str, log_json: Value, merge: bool) -> (Str
 }
 
 #[test]
+fn created_quantity_values_are_checked_before_formatting_or_rounding_14820() {
+    let content = file("IFC4X3", "4");
+    let created = json!([
+        {"expressId":7, "type":"IfcQuantityCount", "attributes":["Whole",null,null,-1,null]},
+        {"expressId":8, "type":"IfcQuantityCount", "attributes":["Fraction",null,null,-0.25,null]},
+        {"expressId":9, "type":"IfcQuantityLength", "attributes":["Length",null,null,{"real":-2},null]},
+        {"expressId":10, "type":"IfcQuantityCount", "attributes":["Zero",null,null,0,null]},
+        {"expressId":11, "type":"IfcQuantityNumber", "attributes":["Signed",null,null,-0.5,null]}
+    ]);
+    let edits: Vec<_> = created.as_array().unwrap().iter().map(|row| json!({
+        "type":"CREATE_ENTITY", "entityId":row["expressId"], "attributeName":row["type"]
+    })).collect();
+    for merge in [false, true] {
+        let log = json!({"mutations":edits, "newEntities":created});
+        let (text, warnings) = run_export(&content, "IFC4X3", log, merge);
+        for expected in [
+            "IFCQUANTITYCOUNT('Whole',$,$,$,$);",
+            "IFCQUANTITYCOUNT('Fraction',$,$,$,$);",
+            "IFCQUANTITYLENGTH('Length',$,$,$,$);",
+            "IFCQUANTITYCOUNT('Zero',$,$,0,$);",
+            "IFCQUANTITYNUMBER('Signed',$,$,-0.5,$);",
+        ] {
+            assert!(text.contains(expected), "merge={merge}: {text}");
+        }
+        assert_eq!(warnings.iter().filter(|w| w.contains("not written")).count(), 3, "{warnings:?}");
+        assert!(!warnings.iter().any(|w| w.contains("was written as")), "{warnings:?}");
+        for (id, kind, value) in [(7, "Count", "-1"), (8, "Count", "-0.25"), (9, "Length", "-2")] {
+            let reason = format!("entity #{id}: attribute {kind}Value not written - {value} is negative, and IfcQuantity{kind} must be at least 0");
+            assert!(warnings.iter().any(|w| w.ends_with(&reason)), "{warnings:?}");
+        }
+    }
+}
+
+#[test]
 fn issue_example_refuses_positional_and_creation_text_alone_and_merged_15069() {
     let content = file("IFC4", "4.");
     let log = json!({

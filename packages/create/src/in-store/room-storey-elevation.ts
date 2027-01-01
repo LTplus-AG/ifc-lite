@@ -5,6 +5,7 @@
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { elementLengthUnitScale, hasSeveralProjects } from './element-length-unit.js';
 
 /** Match `resolveEffectiveEntityRecord`'s `literalReadValues` unwrapping for `{ literal: string }`. */
 function unwrapLiteral(value: unknown): unknown {
@@ -13,7 +14,8 @@ function unwrapLiteral(value: unknown): unknown {
     : value;
 }
 
-/** Renderer-frame floor height for a live storey, including authored Elevation. */
+/** Renderer-frame floor height for a live storey, including authored Elevation. 0 where the file states none, or
+ *  states it in a unit that cannot be read. */
 export function effectiveStoreyElevation(
   store: IfcDataStore,
   view: MutablePropertyView | null | undefined,
@@ -27,7 +29,9 @@ export function effectiveStoreyElevation(
   // already in metres, so avoid extracting an unchanged source record.
   if (!created && !retype && !positional?.has(9)
     && !named.some(({ name }) => name === 'Elevation')) {
-    return store.spatialHierarchy?.storeyElevations.get(storeyId) ?? 0;
+    const parsed = store.spatialHierarchy?.storeyElevations.get(storeyId);
+    // The hierarchy holds the storeys of the file's first project (#14634).
+    if (parsed !== undefined || !hasSeveralProjects(store)) return parsed ?? 0;
   }
   // @raw-entity-enumeration-ok point lookup for the already-selected effective storey's source record
   const ref = created ? undefined : store.entityIndex.byId.get(storeyId)
@@ -67,7 +71,11 @@ export function effectiveStoreyElevation(
       : typeof tupleValue === 'number' ? tupleValue
       : typeof tupleValue === 'string' && tupleValue.trim() ? Number(tupleValue)
       : undefined;
-    if (raw !== undefined && Number.isFinite(raw)) return raw * (store.lengthUnitScale ?? 1);
+    if (raw !== undefined && Number.isFinite(raw)) {
+      const scale = elementLengthUnitScale(store, storeyId, store.lengthUnitScale ?? 1);
+      // A height in a unit that cannot be read is no height (#14634): never take it for metres.
+      if (scale !== null) return raw * scale;
+    }
   }
   // The parsed hierarchy also includes ObjectPlacement-Z when Elevation is null.
   return store.spatialHierarchy?.storeyElevations.get(storeyId) ?? 0;

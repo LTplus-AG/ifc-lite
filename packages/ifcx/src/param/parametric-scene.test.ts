@@ -328,3 +328,185 @@ it('ifcx-param#95 previews with Body by default and refuses a mismatched evaluat
   assert.deepEqual(asked.requests[0].profile, ['Body']);
   assert.deepEqual([result.status, 'code' in result && result.code], ['failed', 'profile']);
 });
+
+it('applies material node colour and opacity to newly-appearing parts during live preview', async () => {
+  const { scene, id } = await open(nodes => {
+    nodes.set('glass', {
+      path: 'glass',
+      attributes: { [ATTR.MATERIAL]: { code: 'Glass' }, [ATTR.DIFFUSE_COLOR]: [0.7, 0.85, 0.9], [ATTR.OPACITY]: 0.25 },
+    });
+  });
+  const asked = recorder({
+    status: 'ok',
+    sourceHash: digest('with-glass'),
+    records: {
+      representations: {
+        Body: [
+          { part: 'frame', material: { ref: 'oak' } },
+          { part: 'glass', material: { ref: 'glass' } },
+        ],
+      },
+    },
+    meshes: [
+      { name: 'Body.frame', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+      { name: 'Body.glass', positions: new Float64Array([0, 0, 0, 4, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+    ],
+  });
+  const result = await scene.evaluate(id('first'), { width: 2 }, asked.evaluator);
+  assert.equal(result.status, 'ok');
+  const glassMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 104);
+  assert.ok(glassMesh);
+  assert.deepEqual(glassMesh.color, [0.7, 0.85, 0.9, 0.25]);
+});
+
+it('clears stale translucent material when live preview switches to an unstyled code-only material', async () => {
+  const { scene, id } = await open(nodes => {
+    nodes.set('mat-red', {
+      path: 'mat-red',
+      attributes: { [ATTR.MATERIAL]: { code: 'Red' }, [ATTR.DIFFUSE_COLOR]: [1, 0, 0], [ATTR.OPACITY]: 0.3 },
+    });
+    const first = nodes.get('first')!;
+    const bodyPath = first.children!.Body;
+    assert.equal(typeof bodyPath, 'string');
+    const bodyNode = nodes.get(bodyPath as string)!;
+    const meshAttrs = { [ATTR.MESH]: bodyNode.attributes![ATTR.MESH] };
+    const redInherits = { material: 'mat-red' };
+    const redOutput = digest(jcsCanonicalString({ attributes: meshAttrs, inherits: redInherits }));
+    const redPath = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', `baked/${redOutput}`);
+    nodes.set(redPath, {
+      path: redPath,
+      inherits: redInherits,
+      attributes: { ...meshAttrs, 'ifcxparam::baked': { outputDigest: redOutput } },
+    });
+    first.children = { ...first.children, Body: redPath };
+    first.attributes = {
+      ...first.attributes,
+      'ifcxparam::derived': {
+        ...(first.attributes!['ifcxparam::derived'] as Record<string, unknown>),
+        outputDigest: { Body: redOutput },
+      },
+    };
+  });
+  // Switch to `oak`, which has `bsi::ifc::material` (`Oak`) and no diffuseColor/opacity.
+  const asked = recorder({
+    status: 'ok',
+    sourceHash: digest('switched-to-plain-oak'),
+    records: { representations: { Body: [{ material: { ref: 'oak' } }] } },
+    meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+  });
+  const result = await scene.evaluate(id('first'), { width: 2, finish: { ref: 'oak' } }, asked.evaluator);
+  assert.equal(result.status, 'ok');
+  const bodyMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
+  assert.ok(bodyMesh);
+  assert.deepEqual(bodyMesh.color, [0.8, 0.8, 0.8, 1]);
+
+  // Legacy evaluator omitting representation records preserves stored translucent red in live preview too.
+  const legacyAsked = recorder({
+    status: 'ok',
+    sourceHash: digest('legacy-width-only'),
+    records: {},
+    meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+  });
+  const legacyResult = await scene.evaluate(id('first'), { width: 2 }, legacyAsked.evaluator);
+  assert.equal(legacyResult.status, 'ok');
+  const legacyBody = legacyResult.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
+  assert.ok(legacyBody);
+  assert.deepEqual(legacyBody.color, [1, 0, 0, 0.3]);
+});
+
+it('preserves composed appearance including inherited template null masks across unchanged and switched material refs', async () => {
+  const { scene, id } = await open(nodes => {
+    nodes.set('mat-tint', {
+      path: 'mat-tint',
+      attributes: { [ATTR.MATERIAL]: { code: 'Tint' }, [ATTR.DIFFUSE_COLOR]: [0.2, 0.6, 0.9], [ATTR.OPACITY]: 0.7 },
+    });
+    nodes.set('mat-bronze', {
+      path: 'mat-bronze',
+      attributes: { [ATTR.MATERIAL]: { code: 'Bronze' }, [ATTR.DIFFUSE_COLOR]: [0.4, 0.3, 0.2], [ATTR.OPACITY]: 0.5 },
+    });
+    nodes.set('mask-opacity', {
+      path: 'mask-opacity',
+      attributes: { [ATTR.OPACITY]: null },
+    });
+    const first = nodes.get('first')!;
+    const bodyPath = first.children!.Body;
+    assert.equal(typeof bodyPath, 'string');
+    const bodyNode = nodes.get(bodyPath as string)!;
+    const meshAttrs = { [ATTR.MESH]: bodyNode.attributes![ATTR.MESH] };
+    const inherits = { material: 'mat-tint', zMask: 'mask-opacity' };
+    const out = digest(jcsCanonicalString({ attributes: meshAttrs, inherits }));
+    const path = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', `baked/${out}`);
+    nodes.set(path, { path, inherits, attributes: { ...meshAttrs, 'ifcxparam::baked': { outputDigest: out } } });
+    first.children = { ...first.children, Body: path };
+    first.attributes = {
+      ...first.attributes,
+      'ifcxparam::derived': { ...(first.attributes!['ifcxparam::derived'] as Record<string, unknown>), outputDigest: { Body: out } },
+    };
+  });
+  const evalMat = async (ref: string) => {
+    const asked = recorder({
+      status: 'ok',
+      sourceHash: digest(`eval-${ref}`),
+      records: { representations: { Body: [{ material: { ref } }] } },
+      meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+    });
+    const result = await scene.evaluate(id('first'), { width: 2 }, asked.evaluator);
+    assert.equal(result.status, 'ok');
+    const bodyMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
+    assert.ok(bodyMesh);
+    return bodyMesh.color;
+  };
+  // Unchanged ref keeps alpha 1; switched ref takes new RGB [0.4, 0.3, 0.2] while zMask still masks opacity to 1.
+  assert.deepEqual(await evalMat('mat-tint'), [0.2, 0.6, 0.9, 1]);
+  assert.deepEqual(await evalMat('mat-bronze'), [0.4, 0.3, 0.2, 1]);
+});
+
+it('matches inheritance precedence for later template overrides and earlier null masks across material switches', async () => {
+  const setupWith = (inherits: Record<string, string>) => open(nodes => {
+    nodes.set('mat-tint', {
+      path: 'mat-tint',
+      attributes: { [ATTR.MATERIAL]: { code: 'Tint' }, [ATTR.DIFFUSE_COLOR]: [0.2, 0.6, 0.9], [ATTR.OPACITY]: 0.7 },
+    });
+    nodes.set('mat-bronze', {
+      path: 'mat-bronze',
+      attributes: { [ATTR.MATERIAL]: { code: 'Bronze' }, [ATTR.DIFFUSE_COLOR]: [0.4, 0.3, 0.2], [ATTR.OPACITY]: 0.5 },
+    });
+    nodes.set('mask-opacity', { path: 'mask-opacity', attributes: { [ATTR.OPACITY]: null } });
+    nodes.set('style-085', { path: 'style-085', attributes: { [ATTR.OPACITY]: 0.85 } });
+    nodes.set('empty-template', { path: 'empty-template', attributes: {} });
+    const first = nodes.get('first')!;
+    const bodyPath = first.children!.Body;
+    assert.equal(typeof bodyPath, 'string');
+    const bodyNode = nodes.get(bodyPath as string)!;
+    const meshAttrs = { [ATTR.MESH]: bodyNode.attributes![ATTR.MESH] };
+    const out = digest(jcsCanonicalString({ attributes: meshAttrs, inherits }));
+    const path = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', `baked/${out}`);
+    nodes.set(path, { path, inherits, attributes: { ...meshAttrs, 'ifcxparam::baked': { outputDigest: out } } });
+    first.children = { ...first.children, Body: path };
+    first.attributes = {
+      ...first.attributes,
+      'ifcxparam::derived': { ...(first.attributes!['ifcxparam::derived'] as Record<string, unknown>), outputDigest: { Body: out } },
+    };
+  });
+  const switchToBronze = async (inherits: Record<string, string>) => {
+    const { scene, id } = await setupWith(inherits);
+    const asked = recorder({
+      status: 'ok',
+      sourceHash: digest('switch-bronze'),
+      records: { representations: { Body: [{ material: { ref: 'mat-bronze' } }] } },
+      meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) }],
+    });
+    const result = await scene.evaluate(id('first'), { width: 2 }, asked.evaluator);
+    assert.equal(result.status, 'ok');
+    const bodyMesh = result.meshes.find(mesh => Math.max(...mesh.positions.filter((_, i) => i % 3 === 0)) === 102);
+    assert.ok(bodyMesh);
+    return bodyMesh.color;
+  };
+  // 1. Later template explicit opacity override (0.85) wins over replacement material opacity (0.5).
+  assert.deepEqual(await switchToBronze({ material: 'mat-tint', zStyle: 'style-085' }), [0.4, 0.3, 0.2, 0.85]);
+  // 2. Earlier null mask is overridden by replacement material opacity (0.5), even with an unrelated later template.
+  assert.deepEqual(
+    await switchToBronze({ aMask: 'mask-opacity', material: 'mat-tint', zOther: 'empty-template' }),
+    [0.4, 0.3, 0.2, 0.5],
+  );
+});

@@ -1072,15 +1072,40 @@ const WALL_098: [[f64; 2]; 10] = [
     [0., 0.274999999999993], [0., -0.275000000000013],
 ];
 
+// #14671: a complete fan now preserves the original 244 µm subdivision.
+// The CPU and GPU should agree even though only the GPU removes the vertex.
 #[test]
-fn an_incomplete_cpu_cap_on_a_sanitized_ring_stays_on_cpu() {
-    // Source hygiene runs in metres, so a millimetre file must reach the same verdict.
+fn repaired_wall_098_has_a_closed_cpu_cap_and_is_admitted() {
     for per_metre in [1., 1000.] {
         let (accepted, cpu) = wall_admission(&WALL_098, false, per_metre);
+        assert!(crate::exact_topology::strict_closed_mesh(&cpu), "{per_metre} units per metre");
+        assert!(accepted, "{per_metre} units per metre");
+    }
+}
+
+#[test]
+fn an_incomplete_cpu_cap_on_a_sanitized_ring_stays_on_cpu() {
+    // Add a reflex hook on the bottom so no single-corner fan covers the ring:
+    // straight-rim fan recovery declines it, earcut clips the collinear 244 µm
+    // top-edge triangle into a zero-area f32 face, and GPU sanitizing drops it.
+    let mut hooked = WALL_098.to_vec();
+    hooked.extend_from_slice(&[
+        [0., -1.2],
+        [1.2, -1.2],
+        [1.2, -0.8],
+        [0.4, -0.8],
+        [0.4, -0.45],
+        [2.6, -0.45],
+        [2.6, -1.2],
+        [3.13138904793335, -1.2],
+    ]);
+    for per_metre in [1., 1000.] {
+        let (accepted, cpu) = wall_admission(&hooked, false, per_metre);
         assert!(!crate::exact_topology::strict_closed_mesh(&cpu), "the test must reproduce the open CPU cap");
         assert!(!accepted, "{per_metre} units per metre");
         // Without the vertex the CPU cap skips, both paths close and the GPU keeps it.
-        let kept: Vec<[f64; 2]> = WALL_098.iter().copied().filter(|p| p[0] != 2.70024359697616).collect();
+        let mut kept = hooked.clone();
+        kept.remove(4);
         let (accepted, cpu) = wall_admission(&kept, false, per_metre);
         assert!(crate::exact_topology::strict_closed_mesh(&cpu));
         assert!(accepted, "{per_metre} units per metre");

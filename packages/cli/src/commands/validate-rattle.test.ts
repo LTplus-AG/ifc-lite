@@ -8,7 +8,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,7 @@ const IFC2X3_EXP = path('../../../codegen/schemas/IFC2X3_TC1.exp');
 
 interface Output {
   valid: boolean;
+  status?: string;
   schema: string | null;
   issues: Array<{ rule: string; severity: string; source?: string; entityId?: number; attribute?: string; span?: { start: number; end: number } }>;
   express?: { status: string };
@@ -73,7 +74,8 @@ describe.skipIf(!binaries['ifc-where'] || !binaries['ifc-type'] || Object.keys(b
       required: count('not-optional'), ratio: count('IfcPositiveRatioMeasure.WR1'), wr11: count('IfcShapeModel.WR11'), wr22: count('IfcQuantityLength.WR22'),
       boundary: count('IfcRelSpaceBoundary.CorrectPhysOrVirt'), typeName: count('IfcTypeObject.NameRequired'), change: count('IfcOwnerHistory.CorrectChangeAction'),
     }).toEqual({ required: 5, ratio: 8, wr11: 140, wr22: 9, boundary: 5, typeName: 2, change: 1 });
-    expect(verified!.attestation).toMatchObject({ whereRulesCompiled: 651, whereApplications: 39799, whereFailures: 157, typeSlotsChecked: 90166, typeFailures: 0 });
+    // The type check also counts the 8 ratios that are not positive. The field ledger reports them, so they stay one finding each.
+    expect(verified!.attestation).toMatchObject({ whereRulesCompiled: 651, whereApplications: 39799, whereFailures: 157, typeSlotsChecked: 90166, typeFailures: 8 });
     expect(issues.filter(i => i.source === 'rattle')).toHaveLength(51);
   }, 60_000);
 
@@ -126,9 +128,16 @@ describe.skipIf(!available)('validate --verified with the verified programs', ()
 
   it('needs the EXPRESS schema for IFC2X3 field checks', async () => {
     expect((await run([IFC2X3, '--verified', '--json', '--rattle-schema', IFC2X3_EXP])).exitCode).toBe(1);
-    const missing = await run([IFC2X3, '--verified', '--json']);
-    expect(missing.exitCode).toBe(2);
-    expect(missing.json().verified?.status).toBe('not-evaluated');
+    // No release holds the schema, but someone can put it beside the programs, so use a folder without it.
+    const programs = mkdtempSync(join(tmpdir(), 'rattle-cli-'));
+    for (const [name, file] of Object.entries({ ...binaries, ...bundles })) symlinkSync(file, join(programs, name));
+    const missing = await run([IFC2X3, '--verified', '--json', '--rattle-bin', programs]);
+    rmSync(programs, { recursive: true, force: true });
+    // The field checks stay open, but the file also has no IfcBuilding. That is a confirmed error, and it comes first.
+    expect(missing.exitCode).toBe(1);
+    expect(missing.json()).toMatchObject({ valid: false, status: 'invalid', verified: { status: 'not-evaluated' } });
+    expect(missing.json().issues).toContainEqual(expect.objectContaining({ rule: 'required-entity', severity: 'error' }));
+    expect(missing.stdout).toContain('field ledger was not evaluated');
   }, 60_000);
 });
 
@@ -154,7 +163,11 @@ describe('validate --verified without the verified programs', () => {
     expect(valid.json()).toMatchObject({ express: { status: 'valid' }, verified: { status: 'unavailable', valid: false, fallback: 'express', error: 'no programs here' } });
     expect(valid.json().verified?.attestation).toBeUndefined();
     expect(valid.json().issues).toContainEqual(expect.objectContaining({ severity: 'warning', rule: 'verified-engine-unavailable' }));
+    expect(valid.json()).not.toHaveProperty('status');
     expect((await run([BROKEN, '--verified', '--fallback', '--json'], unavailable)).exitCode).toBe(1);
+    const text = await run([VALID, '--verified', '--fallback'], unavailable);
+    expect(text).toMatchObject({ exitCode: 0, stdout: expect.stringContaining('VALID (not verified): ') });
+    expect(text.stdout).toContain('Verified: no, the verified programs did not run (no programs here)');
   }, 60_000);
 
   it('does not let --fallback hide a crashed engine or integrity error', async () => {
@@ -184,6 +197,7 @@ describe('validate --verified without the verified programs', () => {
         engine: 'rattle',
         transport: 'docker',
         dockerImage: 'ghcr.io/ltplus-ag/ifc-lite-rattle:latest',
+        dockerImageId: `sha256:${'c'.repeat(64)}`,
         manifestSha256: 'a'.repeat(64),
         sourceSha256: 'b'.repeat(64),
         sourceBytes: 100,
@@ -192,7 +206,7 @@ describe('validate --verified without the verified programs', () => {
         bundlesUsed: [],
         checks: {
           integrity: 'complete', 'field-ledger': 'complete', 'shape-wr11': 'complete', inverse: 'complete',
-          unique: 'complete', 'single-project': 'complete', placement: 'complete', 'entity-where': 'not-installed', 'attribute-type': 'not-installed',
+          unique: 'complete', 'single-project': 'complete', placement: 'complete', 'entity-where': 'complete', 'attribute-type': 'complete',
         },
         notCovered: [],
         counts: {
@@ -213,6 +227,7 @@ describe('validate --verified without the verified programs', () => {
       verifySums: '/tmp/SHA256SUMS',
     });
     expect(result.stdout).toContain('Transport: docker (ghcr.io/ltplus-ag/ifc-lite-rattle:latest)');
+    expect(result.stdout).toContain(`Image id: sha256:${'c'.repeat(64)}`);
     expect(result.stdout).toContain(`Manifest SHA-256: ${'a'.repeat(64)}`);
   });
 

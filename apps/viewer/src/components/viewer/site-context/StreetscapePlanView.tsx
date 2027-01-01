@@ -101,8 +101,10 @@ export function StreetscapePlanView({ plan }: { plan: OwnedStreetscapePlan }) {
             label={<span className="flex items-center gap-1.5">
               <LegendSwatch kind={layer.kind} />
               <span className="min-w-0">
-                {t(layer.status === 'partial' ? 'siteContext.plan.partial' : layer.status === 'unknown' ? 'siteContext.plan.unavailable' : 'siteContext.plan.label',
-                  { layer: t(`siteContext.plan.${layer.kind}`), count: layer.features.length })}
+                {plan.swissArea && layer.kind === 'tree' && !layer.features.length
+                  ? t('siteContext.plan.treeCoverageUnknown')
+                  : t(layer.status === 'partial' ? 'siteContext.plan.partial' : layer.status === 'unknown' ? 'siteContext.plan.unavailable' : 'siteContext.plan.label',
+                    { layer: t(`siteContext.plan.${layer.kind}`), count: layer.features.length })}
                 {layer.limitedRadius !== undefined && <>{' '}<StreetscapeReach radius={layer.limitedRadius} /></>}
               </span>
             </span>}

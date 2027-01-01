@@ -98,4 +98,28 @@ describe('resolveOwningIfcProjectId (#3554, #3555)', () => {
     };
     expect(resolve(edges, 800)).toBe(101);
   });
+
+  it('reaches the project of a structural member through its analysis model, and of a system through the building it serves (#14634)', () => {
+    const edges: Partial<Record<EdgeKey, number[]>> = {
+      // An action on a member of a model that the second project declares.
+      [`900:${RelationshipType.ConnectsStructuralActivity}:inverse`]: [910],
+      [`910:${RelationshipType.AssignsToGroup}:inverse`]: [920],
+      [`920:${RelationshipType.Declares}:inverse`]: [101],
+      // A duct in a system without a storey of its own.
+      [`930:${RelationshipType.AssignsToGroup}:inverse`]: [940],
+      [`940:${RelationshipType.ServicesBuildings}:forward`]: [950],
+      [`950:${RelationshipType.Aggregates}:inverse`]: [101],
+    };
+    for (const id of [900, 910, 920, 930, 940]) expect(resolve(edges, id), `#${id}`).toBe(101);
+  });
+
+  it('asks a group only where nothing else leads to a project (#14634)', () => {
+    const edges: Partial<Record<EdgeKey, number[]>> = {
+      [`960:${RelationshipType.AssignsToGroup}:inverse`]: [970],
+      [`970:${RelationshipType.Declares}:inverse`]: [1],
+      [`960:${RelationshipType.ContainsElements}:inverse`]: [980],
+      [`980:${RelationshipType.Aggregates}:inverse`]: [101],
+    };
+    expect(resolve(edges, 960)).toBe(101);
+  });
 });

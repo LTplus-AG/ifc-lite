@@ -136,6 +136,11 @@ export interface GeorefFacts {
   lengthUnitScale: number;
   /** False when the file declares no length unit and metre is assumed. */
   lengthUnitDeclared: boolean;
+  /**
+   * Metres per length unit of the later IfcProject the georeference belongs to, when that is not the file's unit;
+   * `null` when the units of that project cannot be read (#14634). The diagnosis then cannot judge the file.
+   */
+  georeferenceLengthUnitScale?: number | null;
   /** IfcMapConversion(Scaled) / IfcRigidOperation and its target CRS. */
   entities?: GeoreferenceSourceFact;
   /** `ePSet_MapConversion` / `ePSet_ProjectedCRS`. */
@@ -324,6 +329,8 @@ export interface GeorefReport {
   /** Checks that could not run, and why (a capability was not injected, say). */
   skipped: SkippedCheck[];
   indicators: GeorefIndicators;
+  /** Why the georeferencing cannot be judged at all; then there are no findings and nothing is skipped (#14634). */
+  notJudged?: string;
 }
 
 export type GeorefFindingCode =

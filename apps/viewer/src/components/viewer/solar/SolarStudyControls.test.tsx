@@ -116,15 +116,14 @@ test('the scrubber visits the skipped-hour transition on a short site day', () =
   assert.ok(button(root, 'Play sweep'));
 });
 
-test('#14678 offers OSM Buildings for solar studies only while an ion token is available', () => {
-  useViewerStore.setState({ solarEnabled: true, cesiumAvailable: true, cesiumIonToken: '' });
+test('#14678 offers OSM Buildings for solar studies on the open globe without an ion token', () => {
+  useViewerStore.setState({ solarEnabled: true, cesiumAvailable: true, cesiumEnabled: false, cesiumIonToken: '' });
   const root = render(<EnvironmentPanel />);
-  const hasBuildings = () => [...root.querySelectorAll('button')].some(b => b.textContent?.trim() === 'OSM Buildings');
-  assert.equal(hasBuildings(), false);
-  act(() => useViewerStore.setState({ cesiumIonToken: 'test-token' }));
-  assert.equal(hasBuildings(), true);
-  act(() => useViewerStore.setState({ cesiumIonToken: '' }));
-  assert.equal(hasBuildings(), false);
+  const osm = button(root, 'OSM Buildings');
+  assert.equal(osm.disabled, false);
+  click(osm);
+  assert.equal(useViewerStore.getState().cesiumEnabled, true);
+  assert.equal(useViewerStore.getState().cesiumDataSource, 'osm-buildings');
 });
 
 test('#13846 hides OSM Buildings and blocks a previously rendered action when third-party access is disabled', () => {

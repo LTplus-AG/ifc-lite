@@ -13,7 +13,7 @@ import { BufferBuilder } from './buffer-builder.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import { DEFAULT_GEOM_HASH_TOLERANCE } from './geometry-processor-events.js';
 import type { GeometryProcessorOptions } from './geometry-processor-options.js';
-import { collectMeshesViaPrePass } from './geometry-wasm-streaming.js';
+import { collectMeshesViaPrePass, collectMeshesViaPrePassAsync } from './geometry-wasm-streaming.js';
 import type { GeometryWorkerOptions } from './geometry-worker-options.js';
 import { IfcLiteBridge } from './ifc-lite-bridge.js';
 import type { GeometryMeshingSettings } from './meshing-settings.js';
@@ -223,6 +223,18 @@ export abstract class GeometryProcessorCore {
     return collectMeshesViaPrePass(this.bridge, coordinates, buffer, sharedRtcOffset);
   }
 
+  protected async collectMeshesViaPrePassAsync(
+    buffer: Uint8Array,
+    coordinates: CoordinateHandler,
+    sharedRtcOffset?: { x: number; y: number; z: number },
+  ): Promise<{ meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number }> {
+    if (this.collectMeshesViaPrePass !== GeometryProcessorCore.prototype.collectMeshesViaPrePass) {
+      return this.collectMeshesViaPrePass(buffer, coordinates, sharedRtcOffset);
+    }
+    assertNoWasmStreamOn(this.bridge, 'synchronous load');
+    return collectMeshesViaPrePassAsync(this.bridge, coordinates, buffer, sharedRtcOffset);
+  }
+
   /**
    * Collect meshes on main thread using IFC-Lite WASM.
    */
@@ -230,7 +242,7 @@ export abstract class GeometryProcessorCore {
     buffer: Uint8Array,
     coordinates: CoordinateHandler,
   ): Promise<{ meshes: MeshData[]; buildingRotation?: number }> {
-    return this.collectMeshesViaPrePass(buffer, coordinates);
+    return this.collectMeshesViaPrePassAsync(buffer, coordinates);
   }
 
   /** The settings this processor meshes with; see meshing-settings.ts. */

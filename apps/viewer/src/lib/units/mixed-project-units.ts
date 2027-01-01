@@ -5,11 +5,10 @@
 /**
  * Tells the user when one file holds projects in different units (#14566).
  *
- * The geometry engine has one length and one angle scale per file and takes
- * both from the first `IfcProject`; read-only streaming takes them from the
- * first one it finds near the start or the end of the file. IFC allows only one
- * project, but a merge keeps models in different units apart as several, so the
- * projects in another unit are drawn at the wrong size or with the wrong arcs.
+ * IFC allows only one project, but a merge keeps models in different units apart
+ * as several. Both ways to open a file draw each project in its own units
+ * (#14634). What is left to tell is a project whose unit cannot be read, and a
+ * streamed file whose projects could not be told apart.
  */
 
 import { extractProjectUnits, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
@@ -28,6 +27,8 @@ export interface MixedProjectUnits {
   units: (string | null)[];
   /** The unit the whole file is drawn in; `null` when it cannot be named. */
   drawn: string | null;
+  /** Each project is drawn in its own unit. Only those whose unit cannot be read are in `drawn` (#14634). */
+  separate?: true;
 }
 
 const KINDS = {
@@ -39,6 +40,10 @@ const KINDS = {
 
 const sameUnit = (a: ProjectUnit, b: ProjectUnit, tolerance: number): boolean =>
   a && b ? Math.abs(a.siScale - b.siScale) <= tolerance * Math.max(a.siScale, b.siScale) : a === b;
+
+/** Whether two sizes of a unit are the same one, rounded differently by the programs that wrote them. */
+export const sameSize = (kind: DrawnUnitKind, a: number, b: number): boolean =>
+  sameUnit({ symbol: '', siScale: a }, { symbol: '', siScale: b }, KINDS[kind].tolerance);
 
 /**
  * The kinds of unit in which the projects, given in file order, differ from
@@ -99,7 +104,10 @@ export function mixedProjectUnitMessages(
   name: string,
   mixed: readonly MixedProjectUnits[] | undefined,
 ): string[] {
-  return (mixed ?? []).map(({ kind, units, drawn }) => {
+  return (mixed ?? []).map(({ kind, units, drawn, separate }) => {
+    if (separate) {
+      return t(kind === 'length' ? 'loadReportPanel.unreadableOwnLength' : 'loadReportPanel.unreadableOwnAngle', { name, drawn: drawn ?? '' });
+    }
     const labels = units.map((unit) => unit ?? t('loadReportPanel.unreadableUnit'));
     const params = { name, units: labels.join(', ') };
     // The engine falls back to a unit of its own then, so no unit is named as the drawn one.

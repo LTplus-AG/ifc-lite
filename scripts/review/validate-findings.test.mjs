@@ -8,6 +8,11 @@
  * helpers are also imported directly, but only where the process view cannot see
  * the boundary being pinned (range edges, fence shapes, the length cap).
  *
+ * Two inventories compare published lists with text that has no runtime form (the
+ * raise sites of REASONS, the classes rubric.md asks for). They live in
+ * validate-findings-contract.test.mjs. That the workflow retries on exactly
+ * RETRYABLE_VALIDATION_REASONS is tested in claude-review-lane.test.mjs.
+ *
  * BOTH DIRECTIONS FOR EVERY CHECK. A validator that has only been seen to refuse
  * has not been seen to accept, and one that has only been seen to accept has not
  * been seen to work at all. Every fatal class below has a sibling test proving the
@@ -25,7 +30,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,10 +58,11 @@ import { addedLineRanges } from './lib/patch-lines.mjs';
 // #3652: the retry prompt this file's own tests exercise below.
 import { buildPrompt } from './review-prompt.mjs';
 import { RETRYABLE_VALIDATION_REASONS } from './retry-prompt.mjs'; // #3777
-import { DEFECT_CLASSES, CLASS_VERDICTS } from './lib/defect-classes.mjs'; // #3831
+import { DEFECT_CLASSES } from './lib/defect-classes.mjs'; // #3831
 import { APPLIES, applicableClasses } from './lib/class-applicability.mjs'; // #3831 round 2
 import { checkClassPass, notApplicableClasses } from './lib/defect-classes.mjs';
 import { mergeClassPass } from './lib/merge-class-pass.mjs'; // #13758
+import { readArtifact, readJsonArtifact } from './test-fixtures/shipped-inputs.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, 'validate-findings.mjs');
@@ -201,7 +207,7 @@ function run(raw, { input = INPUT, args = null, out = null } = {}) {
     out: `${r.stdout}${r.stderr}`,
     outPath,
     wrote,
-    doc: wrote ? JSON.parse(readFileSync(outPath, 'utf8')) : null,
+    doc: wrote ? readJsonArtifact(outPath) : null,
   };
 }
 
@@ -739,7 +745,7 @@ test('A FORGED MARKER IN A FINDING BODY IS NEUTRALISED IN findings.json', () => 
   assert.doesNotMatch(body, /ifc-lite-review/, 'the literal token must not survive');
   // And the whole written document, not only the one field -- a marker anywhere
   // in the file could be picked up by a poster that renders more than `body`.
-  assert.doesNotMatch(readFileSync(r.outPath, 'utf8'), SPEC_MARKER_RE);
+  assert.doesNotMatch(readArtifact(r.outPath), SPEC_MARKER_RE);
 });
 
 test('A FORGED MARKER IN A QUOTE IS NEUTRALISED -- the contributor-supplied vector', () => {
@@ -767,7 +773,7 @@ test('A FORGED MARKER IN A QUOTE IS NEUTRALISED -- the contributor-supplied vect
   );
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.doc.findings[0].quote, gateMarkerRe());
-  assert.doesNotMatch(readFileSync(r.outPath, 'utf8'), SPEC_MARKER_RE);
+  assert.doesNotMatch(readArtifact(r.outPath), SPEC_MARKER_RE);
 });
 
 test('THE LITERAL TOKEN IS BROKEN EVEN WHEN IT IS NOT IN AN HTML COMMENT', () => {
@@ -805,7 +811,7 @@ test('THE LITERAL TOKEN IS BROKEN EVEN WHEN IT IS NOT IN AN HTML COMMENT', () =>
   );
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(
-    readFileSync(r.outPath, 'utf8'),
+    readArtifact(r.outPath),
     /ifc-lite-review/,
     'the literal token must not survive in ANY field of the written document',
   );
@@ -815,7 +821,7 @@ test('THE LITERAL TOKEN IS BROKEN EVEN WHEN IT IS NOT IN AN HTML COMMENT', () =>
 test('a forged marker in `class` is neutralised too', () => {
   const r = run(response({ verdict: 'findings', findings: [finding({ class: FORGED })] }));
   assert.equal(r.code, 0, r.out);
-  assert.doesNotMatch(readFileSync(r.outPath, 'utf8'), SPEC_MARKER_RE);
+  assert.doesNotMatch(readArtifact(r.outPath), SPEC_MARKER_RE);
 });
 
 test('HTML comments are removed entirely, including hidden instructions', () => {
@@ -1040,104 +1046,6 @@ test('stripFence removes one fence and refuses to guess at anything else', () =>
   assert.equal(stripFence('```json {"a":1} ```'), '```json {"a":1} ```', 'a one-line fence is not stripped');
 });
 
-test('REASONS covers EVERY raise site in this file, and names nothing that is not one', () => {
-  // `REASONS` is published for rubric-eval, which decides per reason whether a
-  // refusal means the reviewer answered badly or the harness broke. A reason
-  // added below and not added to the set would be classified as neither and stop
-  // the eval blaming the harness -- so the guard lives here, next to the raise
-  // sites, where the same commit that adds a reason has to walk past it.
-  //
-  // The first argument is read with a paren-balanced scan, not a regex: the
-  // earlier version of this lived in rubric-eval and used `[^,)]+`, which
-  // silently returns nothing when that argument contains a call.
-  //
-  // EVERY screaming-snake token in the argument must be known, and the site must
-  // name at least one. Requiring only one hit let a ternary carry a second,
-  // unclassified reason with every test green. Lowercase tokens are skipped,
-  // which is what lets a condition like `kind === 'raw' ? ...` through without
-  // a special case.
-  //
-  // SCANS FOUR FILES, NOT ONE, as of #3795: `checkSchema`/`checkProofOfWork`/
-  // `validate`/`readText`/`stripFence`/`parseRaw`/`readInput` -- the raise
-  // sites this guard exists to inventory -- moved to ./lib/finding-schema.mjs,
-  // ./lib/finding-proof-of-work.mjs and ./lib/review-input-reader.mjs for the
-  // module-size budget. Concatenated so "every raise site" still means every
-  // raise site of THIS MODULE, not just of this one physical file.
-  const src = [
-    './validate-findings.mjs',
-    './lib/finding-schema.mjs',
-    './lib/finding-proof-of-work.mjs',
-    './lib/review-input-reader.mjs',
-    './lib/defect-classes.mjs',
-  ]
-    .map((p) => readFileSync(new URL(p, import.meta.url), 'utf8'))
-    .join('\n');
-  const NEEDLE = 'ValidateFindingsError(';
-  const seen = new Set();
-  const barren = [];
-  const computed = [];
-  let sites = 0;
-  // An INVENTORY check, not a behaviour check: it asks whether a published
-  // constant lists every reason this file can raise. There is no behavioural
-  // form of that question -- driving all fifteen would mean constructing fifteen
-  // failure inputs, several unreachable on purpose (OUT_UNWRITABLE). What it
-  // guards is a data structure, not a call.
-  // The ratchet scans this file as of #3639, so this marker is enforced, not
-  // decorative: strip its reason text and CI fails on "markers that excuse
-  // nothing".
-  // @source-text-assertion-ok inventory of raise sites against the REASONS export
-  for (let i = src.indexOf(NEEDLE); i !== -1; i = src.indexOf(NEEDLE, i + 1)) {
-    sites += 1;
-    let depth = 1;
-    let j = i + NEEDLE.length;
-    const start = j;
-    for (; j < src.length && depth > 0; j += 1) {
-      if (src[j] === '(') depth += 1;
-      else if (src[j] === ')') depth -= 1;
-      else if (src[j] === ',' && depth === 1) break;
-    }
-    // EVERY screaming-snake token in the argument must be a known reason, not
-    // just one of them. Accepting a site because it named one left a second,
-    // unclassified reason live in the code with all 59 tests green -- verified
-    // by mutating the ternary's else branch to a new name. A lowercase token is
-    // not reason-shaped, which is what lets the `kind === 'raw' ? ...` condition
-    // through without a special case.
-    const arg = src.slice(start, j);
-    const tokens = [...arg.matchAll(/['"]([A-Z][A-Z0-9_]{2,})['"]/g)].map((m) => m[1]);
-    const unknown = tokens.filter((r) => !REASONS.has(r));
-    if (unknown.length) barren.push(`${arg.trim().slice(0, 50)} -> ${unknown.join(', ')}`);
-    // A site whose first argument is a variable rather than a literal cannot be
-    // read this way. That is NOT a failure -- hoisting a reason to a const is
-    // behaviour-preserving and reddening it would train people to weaken this --
-    // but it is counted, so the blind spot stays visible instead of growing.
-    if (tokens.length === 0) computed.push(arg.trim().slice(0, 50));
-    for (const r of tokens) seen.add(r);
-  }
-  assert.ok(sites > 0, 'the scan found no raise sites at all, which means it is broken');
-  assert.deepEqual(barren, [], 'these raise sites name a reason that is not in REASONS');
-  assert.equal(
-    computed.length,
-    0,
-    `these raise sites build their reason from a variable, so this check cannot read them; ` +
-      `add any new reason to REASONS by hand and raise this count: ${JSON.stringify(computed)}`,
-  );
-
-  // The alphabet is a THIRD copy of the same convention: `validatorReason` in
-  // rubric-eval parses `[A-Z0-9_]+` off the printed line. A reason outside that
-  // shape would be in REASONS, be classified, be raised, and still parse as null
-  // at run time -- green everywhere, and the eval aborts calling it unknown.
-  for (const r of REASONS) {
-    // `r` comes from the imported REASONS constant, not from the file read
-    // above; this pins a naming convention on that constant.
-    // Enforced by the ratchet as of #3639, not decorative.
-    // @source-text-assertion-ok naming convention on an imported constant
-    assert.match(r, /^[A-Z][A-Z0-9_]*$/, `${r} is outside the alphabet validatorReason parses`);
-  }
-
-  const phantom = [...REASONS].filter((r) => !seen.has(r));
-  assert.deepEqual(phantom, [], 'these are in REASONS but are never raised');
-});
-
 test('RETRYABLE_VALIDATION_REASONS is EXACTLY {PROOF_OF_WORK_FAILED, RESPONSE_TRUNCATED, VALIDATION_EMPTY, CLASS_PASS_INCOMPLETE, FINDINGS_INVALID, RAW_UNPARSEABLE} (#3777, #3775, #3831, #3919)', () => {
   // Mutation-tested shape: this must fail if the set grows to include a fourth
   // reason (e.g. a genuine VERDICT_CONTRADICTS_FINDINGS "papers over a real
@@ -1205,53 +1113,6 @@ test('RETRYABLE_VALIDATION_REASONS is EXACTLY {PROOF_OF_WORK_FAILED, RESPONSE_TR
   assert.ok(!RETRYABLE_VALIDATION_REASONS.has('SCHEMA_INVALID'), 'malformed output is a prompt/harness problem, never retried');
   assert.ok(RETRYABLE_VALIDATION_REASONS.has('FINDINGS_INVALID'), 'a missing findings array is a retryable model-output shape (#3919)');
   assert.ok(RETRYABLE_VALIDATION_REASONS.has('VALIDATION_EMPTY'), 'every finding dropped is transient and IS retried (#3775)');
-});
-
-test('THE WIRING: claude-review.yml retries on EXACTLY the reasons RETRYABLE_VALIDATION_REASONS names', () => {
-  // The dispatch itself is bash in the workflow (validate-findings.mjs stays
-  // pure/offline by design, so it cannot invoke run-reviewer.mjs itself), so
-  // this cannot behaviourally exercise the retry -- only pin the workflow's
-  // grep pattern against the same source of truth the prompt-building side
-  // uses, so the two cannot silently drift apart.
-  const wf = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '.github/workflows/claude-review.yml'), 'utf8');
-  // THE STEP, BOUNDED BY THE NEXT STEP. An earlier spelling took everything
-  // after the step's name and then sliced up to `exit "$rc"` -- a string that
-  // occurs BEFORE this step, so the slice ran to the end of the file and the
-  // loop-keyword assertion below read every later step and job as if it were
-  // the retry branch. It passed only while nothing downstream said "for";
-  // the `Review posted` job moving into this workflow (CI redesign, step 3)
-  // brought a step named "... for this head" and turned it red for a reason
-  // that had nothing to do with the retry.
-  const after = wf.split('- name: Validate the findings')[1];
-  assert.ok(after, 'the validate step must exist');
-  const nextStep = after.search(/\n {6}- [a-zA-Z_-]+:/);
-  const step = nextStep === -1 ? after : after.slice(0, nextStep);
-  const m = step.match(/grep -oE '\^❌ \(([A-Z_|]+)\):'/); // @source-text-assertion-ok the retry trigger is bash in YAML; there is no runtime signal for which reasons it matches
-  assert.ok(m, 'the retry-reason grep must be present');
-  const wired = new Set(m[1].split('|'));
-  assert.deepEqual(wired, RETRYABLE_VALIDATION_REASONS, 'the workflow grep must match exactly the retryable set, no more and no fewer');
-
-  // Bounded to ONE retry: an `if`, never a loop construct, around the retry
-  // block -- guards against someone turning this into an unbounded/`while`
-  // retry that could hammer the model on a truly permanent failure.
-  // From the retry decision to the end of the step: `retry_reason=` opens the
-  // branch and nothing after it in this step is outside the retry's reach.
-  const retryStart = step.indexOf('retry_reason=');
-  assert.notEqual(retryStart, -1, 'the retry branch must start with retry_reason=');
-  const retryBlock = step.slice(retryStart);
-  // COMMENTS STRIPPED FIRST. The guard is about shell CONSTRUCTS, and the prose
-  // around this block is English: "for it", "waited out", "the reasons for" all
-  // contain a loop keyword and none of them is a loop. Leaving them in made the
-  // assertion fire on documentation (#3775's downgrade block), which is a false
-  // positive that invites someone to delete the comment rather than the loop.
-  // Stripping `#` lines keeps every real `while`/`for`/`until` in scope.
-  const retryShell = retryBlock.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
-  assert.doesNotMatch(retryShell, /\bwhile\b|\buntil\b|\bfor\b/, 'the retry must be a single bounded attempt, never a loop');
-  // Exactly one nested reviewer invocation and one nested validator
-  // invocation inside the retry branch -- two of either would mean it retries
-  // more than once.
-  assert.equal((retryShell.match(/run-reviewer\.mjs/g) || []).length, 1, 'exactly one retried reviewer call');
-  assert.equal((retryShell.match(/validate-findings\.mjs/g) || []).length, 1, 'exactly one retried validator call');
 });
 
 test('PROOF_OF_WORK_FAILED names a remedy the model can actually carry out', () => {
@@ -2119,9 +1980,7 @@ test('#3848 round 4: an unresolvable citation is a NOTE on stdout, not a refusal
     const r = run(response({ class_pass: rows }));
     assert.equal(r.code, 0, `${cite} was refused rather than noted:\n${r.out}`);
     assert.equal(r.doc.verdict, 'clean');
-    // @source-text-assertion-ok asserts on the validator's own stdout, which is runtime output
     assert.match(r.out, /one-ended-numeric-bound/, r.out);
-    // @source-text-assertion-ok asserts on the validator's own stdout, which is runtime output
     assert.ok(r.out.includes(cite), `the note must quote what was offered:\n${r.out}`);
     assert.ok(
       r.out.split('\n').some((l) => l.startsWith('::warning::class-pass:')),
@@ -2173,9 +2032,7 @@ test('#3848 round 4: the WAVE-OFF is still fatal, which is the half that was nev
       : row));
   const r = run(response({ class_pass: rows }));
   assert.equal(r.code, 1, r.out);
-  // @source-text-assertion-ok asserts on the validator's own stdout, which is runtime output
   assert.match(r.out, /CLASS_PASS_INCOMPLETE/);
-  // @source-text-assertion-ok asserts on the validator's own stdout, which is runtime output
   assert.match(r.out, /was declared not-applicable/);
 });
 
@@ -2316,36 +2173,6 @@ test('#3831 PASS: a FINDINGS verdict needs no per-class pass', () => {
   const r = run(noPass);
   assert.equal(r.code, 0, r.out);
   assert.equal(r.doc.findings.length, 1);
-});
-
-test('#3831: the rubric names EVERY class the validator enforces, and no others', () => {
-  // TWO COPIES HELD TOGETHER BY NOTHING BUT PROSE is this repository's own named
-  // failure. `rubric.md` is what the model is asked for; `DEFECT_CLASSES` is what
-  // the validator refuses it over. A class present in one and absent from the
-  // other is a permanent CLASS_PASS_INCOMPLETE on every clean review, or a class
-  // nothing ever asks about.
-  const rubric = readFileSync(join(HERE, 'rubric.md'), 'utf8');
-  for (const c of DEFECT_CLASSES) {
-    // @source-text-assertion-ok rubric.md is the model's PROMPT, not this test's subject's source; its text is the artefact
-    assert.ok(rubric.includes(`\`${c}\``), `rubric.md never names the class \`${c}\` the validator requires`);
-  }
-  for (const v of CLASS_VERDICTS) {
-    // @source-text-assertion-ok as above: the prompt must offer the vocabulary the validator accepts
-    assert.ok(rubric.includes(`\`${v}\``), `rubric.md never offers the verdict \`${v}\``);
-  }
-
-  // AND THE REVERSE. The loop above only catches a class the rubric FORGOT; a
-  // class the rubric INVENTS is the other half, and it is the worse one: the
-  // model would dutifully emit a row for it, `checkClassPass` would refuse the
-  // row as not one of the rubric's classes, and every clean review on the lane
-  // would fail with a message blaming the model for following the prompt.
-  // Scoped to the required list, which is the enumeration the model is told to
-  // reproduce, so ordinary backticked prose elsewhere in the file is not a
-  // claim about the contract.
-  const required = rubric.split('`class_pass` is required when `verdict` is `clean`')[1] ?? '';
-  const listed = [...required.split('\n\n')[1].matchAll(/`([a-z-]+)`/g)].map((m) => m[1]);
-  assert.ok(listed.length > 0, 'the required-class enumeration must be findable in rubric.md');
-  assert.deepEqual([...listed].sort(), [...DEFECT_CLASSES].sort(), 'the rubric asks for a different set than the validator enforces');
 });
 
 // ── ONE MESSAGE, EVERY WAVE-OFF (#review-lane-disclosure) ──

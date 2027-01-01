@@ -1,6 +1,6 @@
 ---
-"@ifc-lite/wasm": patch
-"@ifc-lite/server-bin": patch
+'@ifc-lite/wasm': patch
+'@ifc-lite/server-bin': patch
 ---
 
-IFC4X3 horizontal alignments now follow Helmert, Bloss, Viennese bend, cosine, sine and cubic parabola transitions. Previously the viewer, sweeps and linear placements used a straight chord. Geometry diagnostics identify unreadable transition curves.
+Horizontal alignments in IFC4X3 now follow Helmert, Bloss, Viennese bend, cosine, sine and cubic parabola transition curves instead of a straight chord, for the alignment itself, for swept solids along it and for linear placements. Transition segments that cannot be read are reported.

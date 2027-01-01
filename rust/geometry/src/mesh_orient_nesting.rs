@@ -12,9 +12,11 @@
 //! `outer + bore`. Nesting alone is NOT a cavity signal: an element body is
 //! many items merged, and window frames inside a window's envelope box are
 //! nested, same-wound, separate solids (FM_ARC_DigitalHub). So a cavity is a
-//! shell nested an odd number of levels deep whose authored winding is
-//! opposite to its innermost container's. `*BrepWithVoids` void shells are
-//! not rendered at all (#7688), so no producer emits an outward-wound cavity.
+//! shell whose authored winding is opposite to its innermost container's,
+//! when that container is itself solid: an island inside a cavity is solid
+//! again, and a void inside a solid that sits in another solid stays a void
+//! (#14136). `*BrepWithVoids` void shells are not rendered at all (#7688), so
+//! no producer emits an outward-wound cavity.
 //!
 //! Containment is the winding number of the container at a point of the
 //! candidate: the sum of the solid angles its triangles subtend, over 4π. It
@@ -45,6 +47,9 @@ pub(crate) fn affords_cavities(count: usize, shells: usize, triangles: usize) ->
 
 type Tri = [[f64; 3]; 3];
 
+#[path = "mesh_orient_hull.rs"]
+mod hull;
+
 /// One closed orientable component: its triangles are `tris[start..end]`,
 /// `vol6` is its signed volume * 6 as currently propagated, and `authored` is
 /// the sign of its AS-AUTHORED volume when the input already wound it
@@ -67,66 +72,32 @@ impl ClosedSpan {
     }
 }
 
-/// The triangles outside every closed shell, as one more shell for the
-/// nesting test, when the whole mesh is closed by the rule a cut is accepted
-/// under ([`crate::mesh_check::closed_enough_to_emit`]: the 0.1 mm grid, or
-/// hairlines only).
-///
-/// A cut may leave a seam narrower than that grid. The weld of this pass is
-/// ten times finer, so the shell with the seam reads as open here, and the
-/// void pieces a cut leaves wholly inside it had no container: each was
-/// turned outward and the element gained twice its volume. The rest is
-/// appended to `tris` and its span returned; it is a container only and is
-/// never turned itself. Only an outward rest is taken, so this keeps an
-/// inward shell inward and can never turn one. `tri(t)` is `t` as authored.
-/// The caller asks only for a mesh that has triangles outside closed shells.
-#[cold]
-#[inline(never)]
-pub(super) fn open_hull(
-    mesh: &crate::Mesh,
-    spans: &[ClosedSpan],
-    tris: &mut Vec<usize>,
-    ntri: usize,
-    tri: &dyn Fn(usize) -> Tri,
-) -> Option<ClosedSpan> {
-    if !spans.iter().any(|span| span.authored == -1) || !crate::mesh_check::closed_enough_to_emit(mesh) {
-        return None;
-    }
-    let start = tris.len();
-    let mut shelled = vec![false; ntri];
-    for &t in tris.iter() {
-        shelled[t] = true;
-    }
-    tris.extend((0..ntri).filter(|&t| !shelled[t]));
-    let rest: Vec<Tri> = tris[start..].iter().map(|&t| tri(t)).collect();
-    let vol6 = crate::kernel::signed_volume::signed_volume6(&rest);
-    if vol6 > 0.0 {
-        Some(ClosedSpan { start, end: tris.len(), vol6, authored: 1 })
-    } else {
-        tris.truncate(start);
-        None
-    }
-}
-
 /// Wind every closed component so its signed volume is positive, except a
 /// CAVITY, which stays wound into itself (negative).
 ///
 /// A cavity needs an explicit signal, not just nesting: the producer must have
 /// authored it consistently and OPPOSITE to its innermost container (a full
-/// revolution of a holed profile writes the bore that way, #7747). A shell that
+/// revolution of a holed profile writes the bore that way, #7747), and that
+/// container must be solid, not a cavity itself. A shell that
 /// merely sits inside another with the same authored winding (window frames
 /// and panes inside a window's envelope box, a pipe inside a sleeve, an
 /// embedded duplicate) is a separate solid and is made positive as before.
 /// `flip` is each triangle's current flip; `corners(t, flipped)` its corners.
-/// With `hull`, the last span is the [`open_hull`]: a container, never turned.
+///
+/// Triangles of `mesh` outside every closed shell may join `spans` and `tris`
+/// as one last span, the [`hull::open_hull`]: a container, never turned.
 pub(super) fn face_closed_components(
-    spans: &[ClosedSpan],
-    hull: bool,
-    tris: &[usize],
+    mesh: &crate::Mesh,
+    spans: &mut Vec<ClosedSpan>,
+    tris: &mut Vec<usize>,
     flip: &mut [bool],
     corners: &dyn Fn(usize, bool) -> Tri,
 ) {
-    let cavity = cavities(spans, tris, &|t| corners(t, flip[t]));
+    let ntri = flip.len();
+    let hull = if tris.len() < ntri { hull::open_hull(mesh, spans, tris, ntri) } else { None };
+    spans.extend(hull);
+    let (hull, spans, tris) = (hull.is_some(), &spans[..], &tris[..]);
+    let cavity = cavities(spans, hull, tris, &|t| corners(t, flip[t]));
     let closed = spans.len() - usize::from(hull);
     for (i, span) in spans[..closed].iter().enumerate() {
         let is_cavity = cavity.as_ref().is_some_and(|c| c[i]);
@@ -138,18 +109,24 @@ pub(super) fn face_closed_components(
     }
 }
 
-/// Which components are cavities, or `None` when none can be (one component,
-/// or no two components with opposite authored windings) or the work budget
-/// ran out.
-fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) -> Option<Vec<bool>> {
-    let has = |s: i8| spans.iter().any(|c| c.authored == s);
-    if spans.len() < 2 || !has(1) || !has(-1) {
+/// Point `k` of the [`SAMPLES`] spread over the shell `own`.
+fn sample(own: &[usize], tri: &dyn Fn(usize) -> Tri, k: usize) -> [f64; 3] {
+    tri(own[k * own.len() / SAMPLES])[k % 3]
+}
+
+/// Which closed components are cavities, or `None` when none can be (no two
+/// shells with opposite authored windings) or the work budget ran out. With
+/// `hull`, the last span is the [`hull::open_hull`] and the answer covers the rest.
+fn cavities(spans: &[ClosedSpan], hull: bool, tris: &[usize], tri: &dyn Fn(usize) -> Tri) -> Option<Vec<bool>> {
+    let (closed, rest) = spans.split_at(spans.len() - usize::from(hull));
+    let has = |s: i8| closed.iter().any(|c| c.authored == s);
+    if !has(-1) || !(hull || has(1)) {
         return None;
     }
     // Charge all box rows before walking any. Even an exact fit leaves no
     // room for the winding sum needed to identify a single cavity (#14136).
-    let rows = spans.iter().filter(|s| s.authored != 0 && s.start < s.end).count();
-    let mut work = rows.saturating_mul(spans.len());
+    let rows = closed.iter().filter(|s| s.authored != 0 && s.start < s.end).count();
+    let mut work = rows.saturating_mul(closed.len());
     if work >= NESTING_WORK_BUDGET {
         return None;
     }
@@ -169,12 +146,19 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             (lo, hi)
         })
         .collect();
-    let mut out = vec![false; spans.len()];
+    // The hull has its own work limit, so it never uses up this one: past
+    // it, the closed shells read as they do without a hull.
+    let held = rest.first().and_then(|h| hull::holds(closed, &boxes, members(h), tris, tri));
+    if held.is_none() && !has(1) {
+        return None;
+    }
+    // Each candidate's innermost container, when that is wound the other way.
+    let mut within = vec![usize::MAX; closed.len()];
     // Refilled per candidate, allocated once per mesh.
     let mut in_box: Vec<usize> = Vec::new();
     let mut samples: Vec<[f64; 3]> = Vec::with_capacity(SAMPLES);
     let mut containers: Vec<usize> = Vec::new();
-    for (c, span) in spans.iter().enumerate() {
+    for (c, span) in closed.iter().enumerate() {
         let own = members(span);
         if span.authored == 0 || own.is_empty() {
             continue;
@@ -182,21 +166,23 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
         // Containers by bounding box first (cheap); the candidate must have
         // one authored the other way round before any winding is summed.
         in_box.clear();
-        in_box.extend((0..spans.len()).filter(|&o| o != c).filter(|&o| {
+        in_box.extend((0..closed.len()).filter(|&o| o != c).filter(|&o| {
             let (lo, hi) = boxes[o];
             (0..3).all(|k| boxes[c].0[k] >= lo[k] && boxes[c].1[k] <= hi[k])
         }));
-        if !in_box.iter().any(|&o| spans[o].authored == -span.authored) {
+        let in_hull = held.as_ref().is_some_and(|held| held[c]);
+        let opposed = (in_hull && span.authored == -1) || in_box.iter().any(|&o| closed[o].authored == -span.authored);
+        if !opposed {
             continue;
         }
         // Spread points of `c`: a shell is nested only when ALL of them are
         // inside, so one that merely overlaps another (a frame partly
         // embedded in a wall) is not taken for a cavity.
         samples.clear();
-        samples.extend((0..SAMPLES).map(|k| tri(own[k * own.len() / SAMPLES])[k % 3]));
+        samples.extend((0..SAMPLES).map(|k| sample(own, tri, k)));
         containers.clear();
         for &o in &in_box {
-            let theirs = members(&spans[o]);
+            let theirs = members(&closed[o]);
             work = work.saturating_add(SAMPLES.saturating_mul(theirs.len()));
             if work > NESTING_WORK_BUDGET {
                 return None;
@@ -208,9 +194,25 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
         let innermost = containers
             .iter()
             .copied()
-            .min_by(|&a, &b| spans[a].vol6.abs().total_cmp(&spans[b].vol6.abs()));
-        out[c] = containers.len() % 2 == 1
-            && innermost.is_some_and(|o| spans[o].authored == -span.authored);
+            .min_by(|&a, &b| closed[a].vol6.abs().total_cmp(&closed[b].vol6.abs()));
+        // The hull is the innermost container unless the innermost closed
+        // one lies inside the hull itself.
+        let innermost = match (&held, innermost) {
+            (Some(held), Some(o)) if held[c] && !held[o] => Some(closed.len()),
+            (Some(held), None) if held[c] => Some(closed.len()),
+            _ => innermost,
+        };
+        if let Some(o) = innermost.filter(|&o| spans[o].authored == -span.authored) {
+            within[c] = o;
+        }
+    }
+    // Outermost first: a cavity is wound against its innermost container,
+    // and that container is solid. The hull, past the end, is always solid.
+    let mut order: Vec<usize> = (0..closed.len()).filter(|&c| within[c] != usize::MAX).collect();
+    order.sort_by(|&a, &b| closed[b].vol6.abs().total_cmp(&closed[a].vol6.abs()));
+    let mut out = vec![false; closed.len()];
+    for c in order {
+        out[c] = !out.get(within[c]).copied().unwrap_or(false);
     }
     Some(out)
 }

@@ -18,7 +18,7 @@
 //! so exact duplicates share an ID and boundary gaps are checked by distance),
 //! propagates a consistent orientation
 //! across shared edges per connected component, then flips each CLOSED component
-//! so its signed volume is positive (outward); a closed component nested an odd number of closed shells deep AND authored opposite to its innermost container (a revolved bore) is kept wound into its cavity, so its volume is negative (#7755); a same-wound nested solid is a separate solid and is made positive. An OPEN component (a TIN /
+//! so its signed volume is positive (outward); a closed component authored opposite to its innermost container, where that container is solid (a revolved bore), is kept wound into its cavity, so its volume is negative (#7755); a same-wound nested solid is a separate solid and is made positive. An OPEN component (a TIN /
 //! `SurfaceModel` sheet with boundary edges — no meaningful enclosed volume) or a
 //! non-manifold / non-orientable one is left untouched: re-orienting it is
 //! ambiguous and would reverse authored normals. The winding-invariant geometry
@@ -373,13 +373,7 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, pass: Pass) -> Or
     }
 
     // Face every closed component outward; a nested cavity faces inward (#7755).
-    let hull = if closed_tris.len() < ntri {
-        nesting::open_hull(mesh, closed_spans, closed_tris, ntri, &|t| corners(t, false))
-    } else {
-        None
-    };
-    closed_spans.extend(hull);
-    nesting::face_closed_components(closed_spans, hull.is_some(), closed_tris, flip, &corners);
+    nesting::face_closed_components(mesh, closed_spans, closed_tris, flip, &corners);
 
     verdict
 }

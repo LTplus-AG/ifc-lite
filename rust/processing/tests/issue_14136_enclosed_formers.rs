@@ -5,8 +5,9 @@
 //! Issue #14136: void formers enclosed in a slab part are taken out of its
 //! volume, also when the cut leaves a hairline on the part's outer shell.
 //!
-//! Both fixtures are synthetic. One `IfcSlab` without a body has rows of
-//! void formers (500 x 500 x 212 mm boxes, 88 mm below the top face) and one
+//! Both fixtures are synthetic: the dimensions are those of the issue's
+//! public file, the layout is our own. One `IfcSlab` without a body has rows
+//! of void formers (500 x 500 x 212 mm boxes, 88 mm below the top face) and one
 //! `IfcBuildingElementPart` of 2300 x 3000 x 400 mm, so the part takes every
 //! row. The rows are turned a few degrees against the part: eight formers lie
 //! wholly inside it and the ones at its rim cross a side face at that angle.

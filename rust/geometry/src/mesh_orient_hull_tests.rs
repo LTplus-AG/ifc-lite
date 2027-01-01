@@ -3,12 +3,14 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! A shell with a seam narrower than the cut rule's 0.1 mm grid still holds
-//! the void pieces inside it (#14136).
+//! the void pieces inside it, and nesting reads the same with and without
+//! such a seam (#14136).
 //!
-//! A batched cut left a slab part as an outer shell with a seam of 0.014 to
-//! 0.066 mm plus eight closed void pieces wound inward. The cut counts that
-//! as closed. This pass welds ten times finer, found the outer shell open,
-//! and turned the eight pieces outward: 2.9344 m3 instead of 2.0865 m3.
+//! A batched cut left a slab part as an outer shell with a seam of a few
+//! hundredths of a millimetre plus eight closed void pieces wound inward. The
+//! cut counts that as closed. This pass welds ten times finer, found the
+//! outer shell open, and turned the eight pieces outward: 2.8798 m3 instead
+//! of 2.0319 m3 (`issue_14136_enclosed_formers_a.ifc`).
 
 use super::*;
 
@@ -17,30 +19,48 @@ const OUTER: f64 = 1000.0;
 /// The seam on the outer 10 m cube.
 #[derive(Clone, Copy, Debug)]
 enum Seam {
+    /// None: the cube is closed for this pass too.
+    No,
     /// One corner of one triangle sits 40 um off: apart for this pass's
     /// 10 um weld and its 5 um join, one point on the 0.1 mm grid.
     Offset,
     /// One triangle is split at the middle of an edge its neighbour keeps
     /// whole: a T-junction, which the cut rule passes as a hairline.
     TJunction,
+    /// [`Seam::Offset`] on the face `x = 0`, which the counting rays cross:
+    /// a gap of up to 40 um along the diagonal from the origin.
+    OnRayFace,
+    /// The same on that face's edge along z: a gap of up to 40 um beside it.
+    BesideRayFaceEdge,
     /// One triangle is missing: open by every rule.
     Hole,
 }
 
+const SEAMS: [Seam; 5] = [Seam::No, Seam::Offset, Seam::TJunction, Seam::OnRayFace, Seam::BesideRayFaceEdge];
+
 /// The 10 m cube at the origin with `seam`, wound outward, or inward if `inward`.
 fn seamed_cube(seam: Seam, inward: bool) -> Mesh {
-    let cube = cube_at(0.0, 10.0, &[]);
+    seamed_cube_at(0.0, 10.0, seam, inward)
+}
+
+/// [`seamed_cube`] with side `s` and its min corner at `(o, o, o)`.
+fn seamed_cube_at(o: f32, s: f32, seam: Seam, inward: bool) -> Mesh {
+    let cube = cube_at(f64::from(o), f64::from(s), &[]);
     let corner = |i: usize| [cube.positions[3 * i], cube.positions[3 * i + 1], cube.positions[3 * i + 2]];
     let mut tris: Vec<[[f32; 3]; 3]> = (0..12).map(|t| [corner(3 * t), corner(3 * t + 1), corner(3 * t + 2)]).collect();
     match seam {
+        Seam::No => {}
         Seam::Offset => tris[0][0][0] += 4.0e-5,
         Seam::TJunction => {
             // Triangle 4 is (0,0,0) (10,0,0) (10,0,10); the bottom shares its first edge.
             let [a, b, c] = tris[4];
-            let mid = [5.0, 0.0, 0.0];
+            let mid = [o + s / 2.0, o, o];
             tris[4] = [a, mid, c];
             tris.push([mid, b, c]);
         }
+        // Triangle 10 is (0,0,0) (0,0,10) (0,10,10); its neighbour keeps the diagonal.
+        Seam::OnRayFace => tris[10][0][1] += 4.0e-5,
+        Seam::BesideRayFaceEdge => tris[10][1][1] += 4.0e-5,
         Seam::Hole => {
             tris.remove(0);
         }
@@ -64,61 +84,164 @@ fn inward_cube(o: f64, s: f64) -> Mesh {
     cube_at(o, s, &(0..12).collect::<Vec<_>>())
 }
 
-/// Oriented volume of `outer` with `inner` shells, and whether the outer
-/// shell's triangles were left exactly as given.
-fn oriented(outer: Mesh, inner: &[Mesh]) -> (f64, bool) {
+fn moved(mut mesh: Mesh, by: [f32; 3]) -> Mesh {
+    for p in mesh.positions.chunks_exact_mut(3) {
+        for k in 0..3 {
+            p[k] += by[k];
+        }
+    }
+    mesh
+}
+
+/// Oriented volume of the cube with `seam` and the `inner` shells, and
+/// whether the cube's triangles were left exactly as given.
+fn oriented(seam: Seam, inward: bool, inner: &[Mesh]) -> (f64, bool) {
+    let outer = seamed_cube(seam, inward);
     let outer_corners = outer.indices.len();
     let mut shells = vec![outer];
     shells.extend_from_slice(inner);
     let mut mesh = merged(&shells);
     let before = directed_positions(&mesh);
     let verdict = orient_mesh_outward_verdict(&mut mesh);
-    assert!(!verdict.all_closed, "the seam is still reported: {verdict:?}");
+    assert!(matches!(seam, Seam::No) || !verdict.all_closed, "{seam:?}: a seam is still reported: {verdict:?}");
     let after = directed_positions(&mesh);
     (mesh_volume(&mesh), before[..outer_corners * 3] == after[..outer_corners * 3])
+}
+
+/// The volume with `inner` inside the outward cube, for every seam and none.
+fn each_seam(inner: &[Mesh], expected: f64, what: &str) {
+    let wrong: Vec<String> = SEAMS
+        .into_iter()
+        .filter_map(|seam| {
+            let (volume, untouched) = oriented(seam, false, inner);
+            let right = untouched && (volume - expected).abs() < 1e-2;
+            (!right).then(|| format!("{seam:?}: volume {volume}, outer shell untouched: {untouched}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{what}, expected {expected}: {wrong:?}");
 }
 
 /// The slab part: void pieces wound inward stay inward, and the shell with
 /// the seam is left as it is.
 #[test]
 fn inward_shells_inside_a_shell_with_a_hairline_stay_inward_14136() {
-    for seam in [Seam::Offset, Seam::TJunction] {
-        let (volume, untouched) = oriented(seamed_cube(seam, false), &[inward_cube(1.0, 2.0), inward_cube(5.0, 3.0)]);
-        assert!(untouched, "{seam:?}");
-        assert!((volume - (OUTER - 8.0 - 27.0)).abs() < 1e-2, "{seam:?}: volume {volume}, expected 965");
+    each_seam(&[inward_cube(1.0, 2.0), inward_cube(5.0, 3.0)], OUTER - 8.0 - 27.0, "two voids");
+}
+
+/// An island inside the void piece is solid again, a void in the island a
+/// void again, and a shell beside the cube is not inside it.
+#[test]
+fn solid_void_solid_void_alternate_with_and_without_a_seam_14136() {
+    let beside = inward_cube(100.0, 2.0);
+    each_seam(&[inward_cube(1.0, 8.0), cube_at(3.0, 4.0, &[]), beside], OUTER - 512.0 + 64.0 + 8.0, "island");
+    let deep = [inward_cube(1.0, 8.0), cube_at(2.0, 6.0, &[]), inward_cube(3.0, 4.0)];
+    each_seam(&deep, OUTER - 512.0 + 216.0 - 64.0, "void in the island");
+}
+
+/// A void keeps to the solid it is authored against, however many solids of
+/// the same winding lie around that one: the cube, a solid in it, and the
+/// void in that solid. Counting containers read the void as solid whenever
+/// their number was even.
+#[test]
+fn a_void_in_a_solid_in_a_solid_stays_a_void_14136() {
+    each_seam(&[cube_at(1.0, 8.0, &[]), inward_cube(4.0, 2.0)], OUTER + 512.0 - 8.0, "void in a nested solid");
+    let island = [cube_at(1.0, 8.0, &[]), inward_cube(2.0, 5.0), cube_at(3.0, 2.0, &[])];
+    each_seam(&island, OUTER + 512.0 - 125.0 + 8.0, "island in that void");
+}
+
+/// The case of the review: a closed solid with its own cavity inside the cube.
+/// With the hull counted as one more container the cavity had two, an even
+/// number, and was turned outward.
+#[test]
+fn the_cavity_of_a_closed_solid_inside_the_shell_stays_a_cavity_14136() {
+    each_seam(&[cube_at(2.0, 6.0, &[]), inward_cube(4.0, 2.0)], OUTER + 216.0 - 8.0, "cavity of a closed solid");
+}
+
+/// The shell with the seam is every open piece of the mesh at once, so a
+/// piece holds a shell only where that piece winds outward around it. An
+/// inward piece holds nothing, also when a larger outward piece 100 m away
+/// makes the pieces' volumes sum to more than zero; and an outward piece
+/// holds its void, also when a larger inward piece makes them sum to less.
+#[test]
+fn another_open_body_far_away_does_not_decide_what_a_shell_holds_14136() {
+    for seam in [Seam::Offset, Seam::TJunction, Seam::OnRayFace] {
+        let mut mesh = merged(&[seamed_cube(seam, true), inward_cube(1.0, 2.0), seamed_cube_at(100.0, 20.0, seam, false)]);
+        orient_mesh_outward_verdict(&mut mesh);
+        let volume = mesh_volume(&mesh);
+        assert!((volume - (8.0 - OUTER + 8000.0)).abs() < 1e-1, "{seam:?}, inward piece: volume {volume}, expected 7008");
+
+        let mut mesh = merged(&[seamed_cube(seam, false), inward_cube(1.0, 2.0), seamed_cube_at(100.0, 20.0, seam, true)]);
+        orient_mesh_outward_verdict(&mut mesh);
+        let volume = mesh_volume(&mesh);
+        assert!((volume - (OUTER - 8.0 - 8000.0)).abs() < 1e-1, "{seam:?}, outward piece: volume {volume}, expected -7008");
     }
 }
 
-/// Depth counts as between closed shells: an island inside the void piece is
-/// solid again, and a shell beside the cube is not inside it.
+/// Two voids that share a face, an edge or a corner are two voids.
 #[test]
-fn nesting_depth_counts_the_shell_with_a_hairline_14136() {
-    for seam in [Seam::Offset, Seam::TJunction] {
-        let island = cube_at(3.0, 4.0, &[]);
-        let beside = inward_cube(100.0, 2.0);
-        let (volume, untouched) = oriented(seamed_cube(seam, false), &[inward_cube(1.0, 8.0), island, beside]);
-        assert!(untouched, "{seam:?}");
-        assert!((volume - (OUTER - 512.0 + 64.0 + 8.0)).abs() < 1e-2, "{seam:?}: volume {volume}, expected 560");
+fn voids_that_touch_inside_one_solid_stay_voids_14136() {
+    for (by, what) in [([2.0, 0.0, 0.0], "face"), ([2.0, 2.0, 0.0], "edge"), ([2.0, 2.0, 2.0], "corner")] {
+        each_seam(&[inward_cube(1.0, 2.0), moved(inward_cube(1.0, 2.0), by)], OUTER - 16.0, what);
     }
+}
+
+/// A mesh authored inside out throughout reads like its mirror image. With a
+/// seam the outer shell is open and inward, so it is left as authored, and
+/// so is everything it holds: the same volume with the other sign.
+#[test]
+fn a_mesh_authored_inside_out_reads_like_its_mirror_image_14136() {
+    let inner = [cube_at(1.0, 8.0, &[]), inward_cube(3.0, 4.0)];
+    for seam in SEAMS {
+        let (volume, untouched) = oriented(seam, true, &inner);
+        let expected = if matches!(seam, Seam::No) { OUTER - 512.0 + 64.0 } else { -(OUTER - 512.0 + 64.0) };
+        assert_eq!(untouched, !matches!(seam, Seam::No), "{seam:?}");
+        assert!((volume - expected).abs() < 1e-2, "{seam:?}: volume {volume}, expected {expected}");
+    }
+}
+
+/// The counting rays run along x, leaning 0.0137 in y and 0.0089 in z. From
+/// the first corner of this void the ray down meets `x = 0` inside the gap
+/// beside the edge and counts no crossing, the ray up counts one. The second
+/// pair leans the other way, lands 45 mm from the gap and counts one each.
+#[test]
+fn a_ray_through_the_seam_is_settled_by_a_second_pair_of_rays_14136() {
+    let at = [2.0, 1.0e-5 + 2.0 * 0.0137, 5.0 + 2.0 * 0.0089];
+    let void = moved(inward_cube(0.0, 2.0), at);
+    let (volume, untouched) = oriented(Seam::BesideRayFaceEdge, false, &[void]);
+    assert!(untouched);
+    assert!((volume - (OUTER - 8.0)).abs() < 1e-2, "volume {volume}, expected 992");
+}
+
+/// Here the gap runs along the diagonal of `x = 0`, and so does the step from
+/// the first pair's landing point to the second's: both rays down pass
+/// through the seam. Nothing is then known about that point, and the mesh
+/// reads as it does without the search: the void is turned outward.
+#[test]
+fn rays_through_the_seam_in_both_pairs_leave_the_mesh_as_before_14136() {
+    let at = [2.0, 5.0 + 2.0 * 0.0137, 5.0 - 1.0e-5 + 2.0 * 0.0089];
+    let void = moved(inward_cube(0.0, 2.0), at);
+    let (volume, untouched) = oriented(Seam::OnRayFace, false, &[void]);
+    assert!(untouched);
+    assert!((volume - (OUTER + 8.0)).abs() < 1e-2, "volume {volume}, expected 1008");
 }
 
 /// Nothing else changes. A shell with a real hole is no container, a solid
 /// wound like the shell around it is a separate solid, and an inward shell
-/// with a hairline is never turned, nor is what it holds.
+/// with a hairline is never turned and holds nothing: a shell inside it is
+/// made solid whichever way it was authored.
 #[test]
 fn only_a_hairline_shell_wound_outward_holds_inward_shells_14136() {
-    let (volume, untouched) = oriented(seamed_cube(Seam::Hole, false), &[inward_cube(1.0, 2.0)]);
+    let (volume, untouched) = oriented(Seam::Hole, false, &[inward_cube(1.0, 2.0)]);
     assert!(untouched);
     // The cube lost half a face (its origin corner, so that tetrahedron is 0).
     assert!((volume - (OUTER + 8.0)).abs() < 1e-2, "hole: volume {volume}, expected 1008");
 
-    for seam in [Seam::Offset, Seam::TJunction] {
-        let (volume, untouched) = oriented(seamed_cube(seam, false), &[cube_at(1.0, 2.0, &[])]);
-        assert!(untouched, "{seam:?}");
-        assert!((volume - (OUTER + 8.0)).abs() < 1e-2, "{seam:?} same winding: volume {volume}, expected 1008");
-
-        let (volume, untouched) = oriented(seamed_cube(seam, true), &[cube_at(1.0, 2.0, &[])]);
-        assert!(untouched, "{seam:?}");
-        assert!((volume - (8.0 - OUTER)).abs() < 1e-2, "{seam:?} inward shell: volume {volume}, expected -992");
+    each_seam(&[cube_at(1.0, 2.0, &[])], OUTER + 8.0, "same winding");
+    for seam in [Seam::Offset, Seam::TJunction, Seam::OnRayFace] {
+        for inner in [cube_at(1.0, 2.0, &[]), inward_cube(1.0, 2.0)] {
+            let (volume, untouched) = oriented(seam, true, &[inner]);
+            assert!(untouched, "{seam:?}");
+            assert!((volume - (8.0 - OUTER)).abs() < 1e-2, "{seam:?} inward shell: volume {volume}, expected -992");
+        }
     }
 }

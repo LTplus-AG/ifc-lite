@@ -165,7 +165,8 @@ configured footprint service still takes precedence.
 #### Prague
 
 The `@ifc-lite/site-context` package includes bounded library-only adapters for IPR Praha
-(`ipr-praha`): `prague-lod2` (128 SM5 CityGML 2.0 building sheets with photogrammetric
+(`ipr-praha`). The viewer does not offer or request them; a Prague site gets the worldwide
+sources. The adapters are `prague-lod2` (128 SM5 CityGML 2.0 building sheets with photogrammetric
 `lod3MultiSurface` pitched roofs) and `prague-dtm` (132 SM5 single-GML ZIP bare-earth LiDAR
 `TINRelief` sheets). Both use S-JTSK / Krovak East North (`EPSG:5514`) and preserve statutory
 Czech Baltic 1957 (`Bpv`, `EPSG:8357`) heights unchanged. Credit is `data base © IPR Praha`
@@ -709,8 +710,10 @@ not certify neighborhood coverage.
 `fetchViennaBlocks`, `loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
-has the frames and limits of these readers. Montréal reads Ville de Montréal's 2020 CityGML 2.0
-LoD2 buildings (Outremont, Ville-Marie and Côte-des-Neiges–Notre-Dame-de-Grâce) and 2015
+has the frames and limits of these readers. The viewer does not offer or request the two
+Montréal sources; a Montréal site gets the worldwide ones. The package readers take Ville de
+Montréal's 2020 CityGML 2.0 LoD2 buildings (Outremont, Ville-Marie and
+Côte-des-Neiges–Notre-Dame-de-Grâce) and 2015
 bare-earth MNT TIN archives from Données Québec (`donnees.montreal.ca`, CC BY 4.0) in
 NAD83(CSRS) MTM zone 8 (`EPSG:2950`) with CGVD28 heights (`EPSG:5713`); other datums such as
 CGVD2013 (`EPSG:6647`) are refused without conversion and uncovered boroughs report partial

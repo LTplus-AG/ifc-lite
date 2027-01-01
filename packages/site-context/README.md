@@ -625,6 +625,8 @@ horizontal CRS alone does not establish the IFC's vertical reference. See
 
 ### Montréal official buildings and terrain
 
+For code that uses this package. The IFClite viewer does not offer or request these sources.
+
 The worldwide catalogue lists both Montréal datasets under provider ID `montreal`.
 Dataset and adapter IDs are `montreal-lod2` for 2020 CityGML 2.0 LoD2 buildings
 (Outremont, Ville-Marie, Côte-des-Neiges–Notre-Dame-de-Grâce) and `montreal-mnt`
@@ -650,6 +652,8 @@ coverage. Any foreign CRS or non-CGVD28 datum (including CGVD2013 `EPSG:6647`) i
 refused explicitly.
 
 ### Prague official buildings and terrain
+
+For code that uses this package. The IFClite viewer does not offer or request these sources.
 
 The worldwide catalogue lists both Prague datasets under provider ID `ipr-praha`.
 Dataset and adapter IDs are `prague-lod2` for IPR Praha photogrammetric 3D

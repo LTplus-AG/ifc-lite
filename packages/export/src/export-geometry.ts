@@ -16,14 +16,19 @@ export class ExportGeometryError extends Error {}
 export async function collectExportMeshes(
   gp: GeometryProcessor,
   bytes: Uint8Array,
-  checkGeneration?: () => void,
+  session?: { shared: boolean; checkGeneration: () => void },
 ) {
   const meshes: MeshData[] = [];
   let coordinateInfo: CoordinateInfo | undefined;
   let unitRefused = false;
   try {
-    for await (const event of gp.processAdaptive(bytes, { sizeThreshold: 0 })) {
-      checkGeneration?.();
+    // Only the worker pool packs repeated parts. Use the same processor's
+    // main-thread stream for this export without changing other loads.
+    const stream = session?.shared && gp.meshingSettings().enableInstancing
+      ? gp.processStreaming(bytes)
+      : gp.processAdaptive(bytes, { sizeThreshold: 0 });
+    for await (const event of stream) {
+      session?.checkGeneration();
       if (event.type === 'batch') {
         // Workers can send an empty IFNS shard even for a flat-only batch.
         if (event.instancedShards?.some(shard => decodeInstancedShard(shard).instances.length > 0)
@@ -45,6 +50,8 @@ export async function collectExportMeshes(
     // LOD1 must not substitute boxes for a project whose scale is unknown,
     // even if the stream fails before we can return the refusal flag.
     if (!unitRefused || cause instanceof ExportGeometryError) throw cause;
+    // Destruction invalidates this operation even if a unit was also refused.
+    session?.checkGeneration();
     throw new ExportGeometryError('Meshing failed after an IFC length unit was refused.', { cause });
   }
   if (unitRefused && !meshes.some(m => m.indices.length >= 3)) {

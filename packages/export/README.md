@@ -197,6 +197,7 @@ const lod1 = await generateLod1(bytes);
 - `StepExporter` - the class behind `exportToStep`; takes an optional `MutablePropertyView`, and `exportAsync` for map-geometry normalization
 - `parseStep` / `buildSubset` / `serializeSubset` / `selectSubsetSeeds` - raw STEP subset extraction: copy a few products and their reference closure into a small standalone file
 - `DemeshSession` / `applySimplifiedGeometry` - selective mesh simplification with a deferred IFC export
+  If you pass an initialized processor with instancing enabled, the session meshes on the main thread so repeated parts stay in the export. Other loads keep their settings. To keep browser workers available, omit the processor or pass `new GeometryProcessor({ enableInstancing: false, gpuParametric: false })` after initialization.
 - `analyzeConversionLoss` / `describeConversion` - report what a schema conversion drops or changes
 - `columnsToParquet` - write plain columns as one Parquet table
 - `MergedExporter` - merge several parsed models into one STEP export (also on its own entry, `@ifc-lite/export/merged-exporter`)

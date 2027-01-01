@@ -82,12 +82,12 @@ function checkWalls(meshes: MeshData[]) {
 
 // Node has no geometry workers. Reproduce their shard-only delivery when
 // enabled, and run the real main-thread stream and both writers otherwise.
-function workerDelivery() {
+function workerDelivery(forcePacked = false) {
   const original = GeometryProcessor.prototype.processAdaptive;
   vi.spyOn(GeometryProcessor.prototype, 'processAdaptive').mockImplementation(async function* (
     this: GeometryProcessor, bytes, options,
   ): AsyncGenerator<StreamingGeometryEvent> {
-    if (!this.meshingSettings().enableInstancing) {
+    if (!forcePacked && !this.meshingSettings().enableInstancing) {
       yield* original.call(this, bytes, options);
       return;
     }
@@ -127,8 +127,30 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     }
   });
 
-  it('accepts empty shards but refuses packed parts from a shared processor', async () => {
+  it('keeps shared instancing enabled after exporting flat meshes from a valid project', async () => {
+    workerDelivery();
     const gp = new GeometryProcessor({ enableInstancing: true });
+    const session = new DemeshSession(twoProjects(), { geometryProcessor: gp });
+    const refused = new DemeshSession(fixture(walls, true), { geometryProcessor: gp });
+    try {
+      await gp.init();
+      const ranked = await session.heaviest(20);
+      expect(ranked.map(m => m.expressId).sort((a, b) => a - b)).toEqual(ids);
+      await session.simplify(ids, 1);
+      const { bytes, report } = await session.exportIfc();
+      expect(report.replaced.sort((a, b) => a - b)).toEqual(ids);
+      checkWalls((await gp.process(bytes)).meshes);
+      await expect(refused.heaviest(8)).rejects.toThrow(/length unit/i);
+      expect(gp.meshingSettings().enableInstancing).toBe(true);
+    } finally {
+      refused.destroy();
+      session.destroy();
+      gp.dispose();
+    }
+  });
+
+  it('accepts empty shards but refuses unexpected packed parts from a shared processor', async () => {
+    const gp = new GeometryProcessor({ enableInstancing: false });
     const session = new DemeshSession(fixture(), { geometryProcessor: gp });
     try {
       await gp.init();
@@ -142,8 +164,8 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
       gp.dispose();
     }
 
-    workerDelivery();
-    const packed = new GeometryProcessor({ enableInstancing: true });
+    workerDelivery(true);
+    const packed = new GeometryProcessor({ enableInstancing: false });
     const other = new DemeshSession(fixture(), { geometryProcessor: packed });
     try {
       await packed.init();
@@ -211,6 +233,25 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     });
   });
 
+  it('preserves session destruction after a partial unit refusal', async () => {
+    const gp = new GeometryProcessor({ enableInstancing: false });
+    const session = new DemeshSession(twoProjects(), { geometryProcessor: gp });
+    try {
+      await gp.init();
+      const stream = gp.processAdaptive.bind(gp);
+      vi.spyOn(gp, 'processAdaptive').mockImplementation(async function* (bytes, options) {
+        for await (const event of stream(bytes, options)) {
+          yield event;
+          if (event.type === 'unitRefused') session.destroy();
+        }
+      });
+      await expect(session.heaviest(20)).rejects.toThrow('DemeshSession was destroyed');
+    } finally {
+      session.destroy();
+      gp.dispose();
+    }
+  });
+
   it('does not report missing meshes when the refused project has no products', async () => {
     const { meta, glb } = await generateLod1(twoProjects(false));
     expect(meta.status).toBe('degraded');
@@ -250,7 +291,7 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
   });
 
   it('refuses GPU parametric parts alongside flat meshes from a shared processor', async () => {
-    const gp = new GeometryProcessor({ gpuParametric: true });
+    const gp = new GeometryProcessor({ enableInstancing: false, gpuParametric: true });
     const session = new DemeshSession(fixture(), { geometryProcessor: gp });
     try {
       await gp.init();

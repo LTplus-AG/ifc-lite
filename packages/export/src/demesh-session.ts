@@ -55,7 +55,11 @@ export interface DemeshSessionOptions {
   originShift?: { x: number; y: number; z: number };
   /** Metres per length unit of every element; read from the file, per project, when omitted. */
   unitScale?: number;
-  /** Reuse an initialized processor. Self-meshing requires flat batches (enableInstancing: false). */
+  /**
+   * Reuse an initialized processor. With instancing enabled, this session
+   * meshes on the main thread. Set enableInstancing: false to keep workers
+   * available and gpuParametric: false to supply ordinary meshes.
+   */
   geometryProcessor?: GeometryProcessor;
 }
 
@@ -352,9 +356,10 @@ export class DemeshSession {
       const generation = this.generation;
       const gp = await this.ensureProcessor();
       this.checkGeneration(generation);
-      const { meshes, coordinateInfo, unitRefused } = await collectExportMeshes(
-        gp, this.source, () => this.checkGeneration(generation),
-      );
+      const { meshes, coordinateInfo, unitRefused } = await collectExportMeshes(gp, this.source, {
+        shared: this.options.geometryProcessor !== undefined,
+        checkGeneration: () => this.checkGeneration(generation),
+      });
       this.checkGeneration(generation);
       if (unitRefused) console.warn('DemeshSession leaves out elements of a project whose length unit is unusable.');
       if (coordinateInfo) this.originShift = coordinateInfo.originShift;

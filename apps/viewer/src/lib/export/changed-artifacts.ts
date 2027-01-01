@@ -87,13 +87,14 @@ export const collectExportableModels = (state: ChangesExportState): ExportableMo
 /**
  * What others moved and turned in `modelIds`. A shared model that was joined has it in its shapes, not among its edits.
  * What hangs on an element can stand elsewhere than the element itself: as far as the file of the one who shared it went.
+ * Without a note of that it stands where the element does, as in `reconcilePlacement`.
  */
 function movedByOthers({ models, mutationViews }: ChangesExportState, modelIds: readonly string[]): string[] {
   const attempt = liveCollabAttempt();
   if (!attempt) return [];
   const exported = (id: number) => modelIds.includes(fromGlobalIdFromModels(models, id, (modelId) => mutationViews.get(modelId))?.modelId ?? '');
   return [
-    ...[...attempt.placementAppliedLoc].map(([id, move]) => [id, ...move, ...guestCarries.get(move)?.translated ?? [0, 0, 0]])
+    ...[...attempt.placementAppliedLoc].map(([id, move]) => [id, ...move, ...guestCarries.get(move)?.translated ?? move])
       .filter(([id, ...moves]) => moves.some((value) => value !== 0) && exported(id)).map(String).sort(),
     ...[...attempt.placementAppliedYaw].filter(([id, yaw]) => yaw !== 0 && exported(id)).map(String).sort(),
   ];

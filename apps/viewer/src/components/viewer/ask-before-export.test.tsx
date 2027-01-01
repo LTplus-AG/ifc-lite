@@ -584,12 +584,14 @@ describe('Export modified IFC', () => {
 #50=IFCBUILDINGELEMENTPROXY('0Handle000000000000000',$,'Handle',$,$,#43,$,$,$);\n#51=IFCRELCONTAINEDINSPATIALSTRUCTURE('0ConHandle000000000000',$,$,$,(#50),#10);` };
   type Vec3 = [number, number, number];
   /** Where the room has the wall, and how far the handle goes with it: the one who shared the model may not take all of a move. */
-  interface Placed { move?: Vec3; yaw?: number; handle?: Vec3 }
+  interface Placed { move?: Vec3; yaw?: number; handle?: Vec3; /** Both stood there when the wall was brought back: only its own move is noted. */ restored?: true }
   const movedBy: [string, from: Placed, to: Placed, edited: boolean, refused: boolean][] = [
     ['refuses a file when someone else moved a wall', {}, { move: [1, 0, 0] }, true, true],
     ['refuses a file when someone else turned a wall', {}, { yaw: 1 }, true, true],
     ['refuses a file when the handle of a moved wall followed it', { move: [3, 0, 0], handle: [1, 0, 0] }, { move: [3, 0, 0], handle: [2, 0, 0] }, true, true],
     ['refuses a file when the handle of a wall moved without it', { handle: [1, 0, 0] }, { handle: [2, 0, 0] }, true, true],
+    ['refuses a file when the handle of a wall that was brought back moved', { move: [3, 0, 0], restored: true }, { move: [3, 0, 0], handle: [0, 0, 0] }, true, true],
+    ['saves a file when the handle of a wall that was brought back stayed', { move: [3, 0, 0], restored: true }, { move: [3, 0, 0], handle: [3, 0, 0] }, true, false],
     ['saves a file when nobody moved a wall', { move: [3, 0, 0], handle: [1, 0, 0] }, { move: [3, 0, 0], handle: [1, 0, 0] }, true, false],
     ['saves a file without the model when someone else moved a wall', {}, { move: [1, 0, 0] }, false, false],
   ];
@@ -599,7 +601,8 @@ describe('Export modified IFC', () => {
       const attempt = beginCollabAttempt('joined');
       attempt.apis = collabAttemptApis(collab);
       collab.setPlacementBaseline(doc, path, { location: [0, 0, 0] }); // as for every shape that is shared
-      const place = ({ move = [0, 0, 0], yaw = 0, handle: carried }: Placed) => {
+      const place = ({ move = [0, 0, 0], yaw = 0, handle: carried, restored }: Placed) => {
+        if (restored) { attempt.placementAppliedLoc.set(1_000_000 + wall, move); return; } // as `mirrorEntityRestore` does
         if (carried) rememberCarry(doc, path, move, yaw, { move: carried, yaw }); // what the one who shared it sends
         reconcilePlacement(attempt, store, useViewerStore.setState, 'room', room, doc, wall, { location: move, refDirection: [Math.cos(yaw), Math.sin(yaw), 0] });
       };
@@ -614,7 +617,8 @@ describe('Export modified IFC', () => {
         assert.ok(store().setProperty('room', wall, 'Pset_New', 'A', 'x', PropertyValueType.Label), 'setup: the edit is made');
       };
       const result = await late(edit, () => place(to), ['annex.ifc'], ['room', room]);
-      assert.deepEqual([shift(wall), shift(handle)], [to.move ?? [0, 0, 0], to.handle ?? to.move ?? [0, 0, 0]], 'setup: both stand where the room has them');
+      const before = from.restored ? from.move! : [0, 0, 0], since = (at: Vec3 = [0, 0, 0]) => at.map((value, axis) => value - before[axis]);
+      assert.deepEqual([shift(wall), shift(handle)], [since(to.move), since(to.handle ?? to.move)], 'setup: both stand where the room has them');
       assert.deepEqual(result, [refused ? [resolve('notices.export.changedMeanwhile')] : [], refused ? 0 : 1]);
     });
   }

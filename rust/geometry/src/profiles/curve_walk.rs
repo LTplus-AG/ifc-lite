@@ -192,12 +192,12 @@ impl ProfileProcessor {
 
         for segment in segments {
             // IFC4x3 IfcCurveSegment differs from IfcCompositeCurveSegment:
-            // line/circle/clothoid parents sample densely (`curve_segment.rs`, #5327);
-            // others fall back to Placement.Location (#859).
+            // every parent a horizontal alignment uses samples densely
+            // (`curve_segment.rs`, #5327); others fall back to
+            // Placement.Location (#859) and are reported.
             if segment.ifc_type == IfcType::IfcCurveSegment {
-                if let Some(points) =
-                    crate::curve_segment::try_sample_curve_segment(&segment, decoder).transpose()?
-                {
+                let sampled = crate::curve_segment::try_sample_curve_segment(&segment, decoder);
+                if let Some(Ok(points)) = sampled {
                     for p in points {
                         if result.last().is_none_or(|last: &Point3<f64>| {
                             (last - p).norm() > tol::POINT_COINCIDENT_EPS
@@ -207,6 +207,10 @@ impl ProfileProcessor {
                     }
                     last_curve_segment_terminal = None;
                     continue;
+                }
+                let segment_length = crate::curve_segment::report_unsampled(&segment, decoder);
+                if let Some(Err(error)) = sampled {
+                    return Err(error);
                 }
                 if let Some(placement_attr) = segment.attr(slot::IfcCurveSegment::PLACEMENT) {
                     if !placement_attr.is_null() {
@@ -218,10 +222,6 @@ impl ProfileProcessor {
                             }) {
                                 result.push(origin);
                             }
-                            let segment_length = segment
-                                .attr(slot::IfcCurveSegment::SEGMENT_LENGTH)
-                                .and_then(|value| value.as_float())
-                                .unwrap_or(0.0);
                             last_curve_segment_terminal = (segment_length > tol::LENGTH_ZERO_EPS)
                                 .then(|| origin + x_axis * segment_length);
                             continue;

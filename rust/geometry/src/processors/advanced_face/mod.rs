@@ -63,7 +63,7 @@ pub(super) use plan::{lower_bounded_item, lower_face, lower_planar_regions, Face
 pub(crate) use bspline_budget::take_curve_capped;
 pub(crate) use bounds::take_face_refused;
 pub(crate) use profile_curve::sample_bspline_profile_curve;
-pub(super) use bounds::note_face_refused;
+pub(crate) use bounds::note_face_refused;
 pub(super) use surfaces::step_bare_strip;
 
 /// A point on a swept surface (linear extrusion or revolution) at

@@ -58,7 +58,16 @@ impl AlignmentCurve {
     /// uses its horizontal base and a separate vertical profile.
     /// `Ok(None)` means the caller must resolve the directrix separately.
     pub fn parse(directrix: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Option<Self>> {
-        Ok(StationCurve::parse(directrix, decoder)?.map(|parsed| parsed.curve))
+        // Standalone readers (including the viewer overlay) have no item
+        // router to drain the report. Count the affected directrix on the
+        // decoder, keeping the chord visible and the next item isolated.
+        let (parsed, reports) = crate::processors::diagnostic_capture::capture(|| {
+            StationCurve::parse(directrix, decoder)
+        });
+        if !reports.face_refused.is_empty() {
+            let _counted = decoder.refuse_malformed(directrix.id);
+        }
+        Ok(parsed?.map(|parsed| parsed.curve))
     }
 
     pub(crate) fn parse_for_sampling(
@@ -142,6 +151,11 @@ impl AlignmentCurve {
             .last()
             .map(|s| h_cum_start(s) + h_length(s))
             .unwrap_or(0.0)
+    }
+
+    /// Chord starts and lengths in the same distance domain as `evaluate`.
+    pub(crate) fn horizontal_chords(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.horizontal.iter().map(|seg| (h_cum_start(seg), h_length(seg)))
     }
 
     /// Stations where the elevation derivative may change abruptly. Arc

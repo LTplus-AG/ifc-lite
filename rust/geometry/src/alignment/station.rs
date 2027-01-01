@@ -81,7 +81,66 @@ impl From<AlignmentCurve> for StationCurve {
     }
 }
 
+/// Only new plan transitions need join correction. A vertical polynomial
+/// must not change the stations or frame of the horizontal base.
+pub(crate) fn has_plan_transition(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
+    let base;
+    let plan = if curve.ifc_type == IfcType::IfcGradientCurve {
+        let Some(id) = curve.ref_at(slot::IfcGradientCurve::BASE_CURVE) else { return false };
+        let Ok(horizontal) = decoder.decode_by_id(id) else { return false };
+        base = horizontal;
+        &base
+    } else {
+        curve
+    };
+    if plan.ifc_type != IfcType::IfcCompositeCurve {
+        return false;
+    }
+    let Some(refs) = plan.attr(slot::IfcCompositeCurve::SEGMENTS).and_then(|a| a.as_list())
+    else { return false };
+    refs.iter().filter_map(|a| a.as_entity_ref()).any(|id| {
+        let Ok(segment) = decoder.decode_by_id(id) else { return false };
+        if segment.ifc_type != IfcType::IfcCurveSegment {
+            return false;
+        }
+        let Some(id) = segment.ref_at(slot::IfcCurveSegment::PARENT_CURVE) else { return false };
+        decoder.decode_by_id(id).is_ok_and(|parent| matches!(parent.ifc_type,
+            IfcType::IfcSecondOrderPolynomialSpiral | IfcType::IfcThirdOrderPolynomialSpiral
+            | IfcType::IfcSeventhOrderPolynomialSpiral | IfcType::IfcSineSpiral
+            | IfcType::IfcCosineSpiral | IfcType::IfcPolynomialCurve))
+    })
+}
+
 impl AlignmentCurve {
+    /// Rounded placements can create a short, even backwards, chord at a
+    /// join. Keep every point and grade, but take the next usable heading
+    /// (previous at the tail). Dense arcs can have genuine sub-5 cm chords.
+    pub(crate) fn section_frames(
+        &self,
+        stations: Vec<f64>,
+        transition_scale: Option<f64>,
+    ) -> impl Iterator<Item = (f64, AlignmentFrame)> + '_ {
+        let length = move |i: usize| self.horizontal.get(i).map_or(0.0, h_length);
+        let mut chords = self.horizontal_chords().enumerate().filter_map(move |(i, (a, len))| {
+            let longer = length(i.wrapping_sub(1)).max(length(i + 1));
+            (len * transition_scale? >= 0.05 || 2.0 * len >= longer).then_some((a, len))
+        }).peekable();
+        let mut chord = transition_scale.and_then(|_| chords.next());
+        stations.into_iter().map(move |s| {
+            let mut frame = self.evaluate(s);
+            while chord.is_some_and(|(a, len)| s > a + len) && chords.peek().is_some() {
+                chord = chords.next();
+            }
+            if let Some((a, len)) = chord.filter(|&(a, len)| s <= a || s > a + len) {
+                frame.right = self.evaluate(a + len * 0.5).right;
+                let norm = frame.tangent.x.hypot(frame.tangent.y);
+                frame.tangent.x = -frame.right.y * norm;
+                frame.tangent.y = frame.right.x * norm;
+            }
+            (s, frame)
+        })
+    }
+
     /// Stations in `[0, end]` where heading or grade may change abruptly.
     /// `vertices` are the authored stations of a sampled chain, which replace
     /// the chord distances of its edges.

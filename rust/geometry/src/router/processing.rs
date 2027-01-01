@@ -239,7 +239,18 @@ impl GeometryRouter {
         let processor = Rc::clone(self.processor_for(&IfcType::IfcAlignment)?);
         // Missing Axis or unparseable curve isn't fatal — fall back so the
         // walk can still read a normal representation if present.
-        let mut mesh = processor.process(element, decoder, self.schema, self.tessellation_quality()).ok()?;
+        // The merged alignment route bypasses ItemControl::accept. Drain
+        // just this ribbon's reports, including a refused last segment.
+        let (result, reports) = crate::processors::diagnostic_capture::capture(|| {
+            processor.process(element, decoder, self.schema, self.tessellation_quality())
+        });
+        for kind in reports.face_refused {
+            self.record_unsupported_item(kind);
+        }
+        if reports.curve_capped {
+            self.record_unsupported_item(IfcType::IfcBSplineCurveWithKnots);
+        }
+        let mut mesh = result.ok()?;
         if mesh.positions.is_empty() {
             return None;
         }

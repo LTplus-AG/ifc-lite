@@ -55,10 +55,8 @@ impl Default for IfcAlignmentProcessor {
 /// constant would generate too many — robust against any unit choice
 /// without needing a routing/unit-scale plumbing change.
 const SAMPLE_STEP_FILE_UNITS: f64 = 1.0;
-/// Hard cap on samples per alignment — prevents pathological
-/// unit/length combinations from exploding the mesh. A 5 km alignment
-/// at 1 m steps is well under this; mm-unit files trigger the
-/// length-proportional fallback step below.
+/// Maximum grid intervals per alignment. Transition ribbons have the
+/// same allowance again for extra knots between the grid stations.
 const MAX_SAMPLES: usize = 5_000;
 /// Width of the rendered ribbon (along the alignment's right-of-travel),
 /// also in file length units. 0.5 m at the alignment's authored scale —

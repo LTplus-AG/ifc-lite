@@ -294,7 +294,12 @@ pub fn sample_alignment_axes_by_project(
             continue;
         }
         let result = (|| -> Result<(SampledAlignmentAxis, bool, bool, bool)> {
-            let axis = AlignmentAxis::from_decoder(id, &mut decoder, unit_scale)?;
+            // This report names the axis itself; nothing is left for the next
+            // item meshed on this thread.
+            let axis = crate::processors::diagnostic_capture::capture(|| {
+                AlignmentAxis::from_decoder(id, &mut decoder, unit_scale)
+            })
+            .0?;
             let approximate = axis.approximate;
             let length = axis.length_m();
             // Compare in f64 before casting so even a subnormal spacing cannot

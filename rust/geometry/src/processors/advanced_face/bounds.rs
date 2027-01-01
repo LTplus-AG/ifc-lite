@@ -38,7 +38,9 @@ thread_local! {
 
 /// Record that a face of type `face_type` was refused (#7687). Once per type
 /// per drain, so the count stays one per item and type.
-pub(in crate::processors) fn note_face_refused(face_type: &IfcType) {
+/// [`crate::profiles`] reports the parent of a curve segment it cannot sample
+/// the same way.
+pub(crate) fn note_face_refused(face_type: &IfcType) {
     FACE_REFUSED.with(|c| {
         let mut types = c.borrow_mut();
         if !types.contains(face_type) {

@@ -9,6 +9,8 @@ use crate::alignment::station::{
     admit_station, ellipse_arc_length, ellipse_local_sample, AuthoredDomain, StationCurve,
 };
 use crate::math::tol;
+use crate::processors::diagnostic_capture::{capture, restore};
+use crate::construction::ConstructionReports;
 use crate::profiles::ProfileProcessor;
 use crate::{Point3, TessellationQuality, Vector3};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
@@ -141,21 +143,26 @@ pub(crate) fn sample_basis(
 ) -> PlacementResult<BasisSample> {
     if let Some(cached) = decoder
         .get_linear_basis_cached(basis_curve.id)
-        .and_then(|any| any.downcast::<CachedLinearBasis>().ok())
+        .and_then(|any| any.downcast::<(CachedLinearBasis, ConstructionReports)>().ok())
     {
         crate::resource::check_current().map_err(PlacementError::ProgramStopped)?;
-        return Ok(cached.sample(distance_along, projected));
+        restore(&cached.1);
+        return Ok(cached.0.sample(distance_along, projected));
     }
     // Cache a failed basis too. Otherwise each placement repeats the
     // entire valid prefix of a refused curve (#15107). Stops and decode
     // errors still escape via sampled(...)?, before we can cache anything.
     let fresh = crate::curve_segment::budget::has_full_allowance();
-    let built = build_basis(basis_curve, decoder)?.unwrap_or(CachedLinearBasis::Unavailable);
+    // Every placement on a curve with a coarse segment reports it, not only
+    // the one that builds the basis.
+    let (built, reports) = capture(|| build_basis(basis_curve, decoder));
+    restore(&reports);
+    let built = built?.unwrap_or(CachedLinearBasis::Unavailable);
     if !fresh && matches!(built, CachedLinearBasis::Unavailable) {
         return Ok(BasisSample::Unresolvable);
     }
     let result = built.sample(distance_along, projected);
-    decoder.cache_linear_basis(basis_curve.id, std::sync::Arc::new(built));
+    decoder.cache_linear_basis(basis_curve.id, std::sync::Arc::new((built, reports)));
     Ok(result)
 }
 

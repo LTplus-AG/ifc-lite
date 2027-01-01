@@ -156,6 +156,12 @@ fn extract_lines(content: &str, frame: Option<MeshFrame>) -> Vec<f32> {
             "Omitted {omitted} alignment(s) with parse errors. First failure at #{id}: {error}"
         ));
     }
+    let refused = decoder.refused_records();
+    if refused != 0 {
+        super::gpu_meshes::batch_host::warn(&format!(
+            "Alignment overlay encountered {refused} unreadable records. Curves may be incomplete or drawn as chords."
+        ));
+    }
     out
 }
 

@@ -63,12 +63,26 @@ pub fn resolve_chain(placement: &DecodedEntity, decoder: &mut EntityDecoder) -> 
         return Err(unsupported(decoder, at, found));
     }
     let mut acc = climbed.base;
+    let mut cacheable = true;
     for frame in climbed.frames.iter().rev() {
-        if let Some(axis_id) = frame.alias {
+        if let Some(axis_id) = frame.alias.filter(|_| cacheable) {
             decoder.cache_placement_transform(axis_id, mat4::col_major_array(&acc));
         }
-        acc *= frame_matrix(frame, decoder)?;
-        decoder.cache_placement_transform(frame.entity.id, mat4::col_major_array(&acc));
+        // The transform memo stores no reports. On a coarse linear basis,
+        // leave this link and its descendants out of it. The basis memo
+        // retains both the sampled curve and its reports for the next use.
+        if frame.kind == LinkKind::Linear {
+            use crate::processors::diagnostic_capture::{capture, restore};
+            let (matrix, reports) = capture(|| frame_matrix(frame, decoder));
+            cacheable &= reports.face_refused.is_empty() && !reports.curve_capped;
+            restore(&reports);
+            acc *= matrix?;
+        } else {
+            acc *= frame_matrix(frame, decoder)?;
+        }
+        if cacheable {
+            decoder.cache_placement_transform(frame.entity.id, mat4::col_major_array(&acc));
+        }
     }
     Ok(acc)
 }

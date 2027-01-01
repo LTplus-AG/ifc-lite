@@ -31,8 +31,8 @@ export interface WorldBox { min: Point; max: Point }
 /** Several workers in one thread: what they post goes to the page's handler of the worker that is running. */
 const running = new AsyncLocalStorage<{ onmessage: ((event: MessageEvent) => void) | null }>();
 
-async function startWorker(name: 'scanner' | 'mesher') {
-  const scope = globalThis as typeof globalThis & { onmessage: ((event: MessageEvent) => void) | null };
+async function startWorker(name: 'scanner' | 'mesher'): Promise<(event: MessageEvent) => void> {
+  const scope = globalThis as unknown as { onmessage: ((event: MessageEvent) => void) | null };
   const query = `?run=${crypto.randomUUID()}`;
   if (name === 'scanner') await import(`../lib/unbounded/unbounded-scanner.worker.js${query}`);
   else await import(`../lib/unbounded/unbounded-mesher.worker.js${query}`);
@@ -147,10 +147,10 @@ export async function withStreamed<T>(file: File, opfs: MemoryOpfs, use: (sessio
   const setLayer = renderer.setExternalTileLayer.bind(renderer);
   renderer.setExternalTileLayer = next => {
     if (next) {
-      const upload = next.uploadTile.bind(next);
-      next.uploadTile = payload => {
+      const tiles = next as UnboundedTileLayer, upload = tiles.uploadTile.bind(tiles);
+      tiles.uploadTile = (payload, room) => {
         loaded.set(payload.tileId, { productIds: [...payload.productIds], min: [...payload.boundsMin], max: [...payload.boundsMax] });
-        return upload(payload);
+        return upload(payload, room);
       };
     }
     setLayer(next);

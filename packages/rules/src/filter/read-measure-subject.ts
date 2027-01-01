@@ -43,6 +43,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { nameMatches, propertyCandidates, stringifyValue } from './filter-match.js';
 import { measureDimension, ownUnitSiScale, projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
+import { offsetUnitOf, type OffsetUnit } from './offset-unit.js';
 import { isTypeObjectClass, ownPropertySetsFor, ownTypeObjectPropertySetsFor, ownTypeObjectQuantitySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
 import { cachedGet, cachedPsets, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 
@@ -55,6 +56,8 @@ export interface MeasureValue {
   valueUnits: ReadonlyArray<string | undefined>;
   /** `NaN` for a value whose unit cannot be read. */
   valueSiScales: ReadonlyArray<number | undefined>;
+  /** Properties only: scale and offset of a value whose unit has its own zero point (°C, °F). */
+  valueOffsetUnits?: ReadonlyArray<OffsetUnit | undefined>;
   /** Physical dimension token aligned with `values`, when known. */
   valueDimensions?: ReadonlyArray<string | undefined>;
   /** Properties only: one display value per matched property, a list or table as its joined text. */
@@ -63,6 +66,8 @@ export interface MeasureValue {
   displayValueUnits?: ReadonlyArray<string | undefined>;
   /** Properties only: SI factor aligned with `displayValues` (`NaN` when unreadable). */
   displayValueSiScales?: ReadonlyArray<number | undefined>;
+  /** Properties only: as `valueOffsetUnits`, aligned with `displayValues`. */
+  displayValueOffsetUnits?: ReadonlyArray<OffsetUnit | undefined>;
   /** Properties only: physical dimension token aligned with `displayValues`. */
   displayValueDimensions?: ReadonlyArray<string | undefined>;
 }
@@ -149,6 +154,8 @@ function readProperty(
   const valueUnits: Array<string | undefined> = [];
   const valueSiScales: Array<number | undefined> = [];
   const valueDimensions: Array<string | undefined> = [];
+  const valueOffsetUnits: Array<OffsetUnit | undefined> = [];
+  const displayValueOffsetUnits: Array<OffsetUnit | undefined> = [];
   const displayValues: string[] = [];
   const displayValueUnits: Array<string | undefined> = [];
   const displayValueSiScales: Array<number | undefined> = [];
@@ -160,17 +167,20 @@ function readProperty(
       // Every candidate of a list, enumerated or table value (#5475); they
       // share the property's unit.
       const unit = p.unit ?? projectUnitSymbol(store, p.dataType, expressId);
-      // A unit with an offset (°F) has no SI factor alone: the value stays as written.
-      const siScale = p.unit !== undefined ? ownUnitSiScale(store, { ...p, unit: p.unit }) : projectSiScale(store, p.dataType, expressId);
+      // A unit with its own zero point (°C, °F) has no SI factor alone.
+      const offsetUnit = offsetUnitOf(store, p, expressId);
+      const siScale = offsetUnit ? undefined : p.unit !== undefined ? ownUnitSiScale(store, { ...p, unit: p.unit }) : projectSiScale(store, p.dataType, expressId);
       const dim = measureDimension(p.dataType);
       displayValues.push(stringifyValue(p.value));
       displayValueUnits.push(unit);
       displayValueSiScales.push(siScale);
+      displayValueOffsetUnits.push(offsetUnit);
       displayValueDimensions.push(dim);
       for (const value of propertyCandidates(p)) {
         values.push(value);
         valueUnits.push(unit);
         valueSiScales.push(siScale);
+        valueOffsetUnits.push(offsetUnit);
         valueDimensions.push(dim);
       }
     }
@@ -180,10 +190,12 @@ function readProperty(
     values,
     valueUnits,
     valueSiScales,
+    valueOffsetUnits,
     valueDimensions,
     displayValues,
     displayValueUnits,
     displayValueSiScales,
+    displayValueOffsetUnits,
     displayValueDimensions,
   };
 }

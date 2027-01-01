@@ -10,12 +10,15 @@ The `@ifc-lite/diff` package compares two revisions of a model and classifies ev
 For local STEP files, the CLI’s `diff --by-content` and MCP’s `model_diff` compare
 numeric properties in SI using the property's explicit `Unit` when present.
 For example, 2 m and 2000 mm compare equal even within a metre project,
-while 2 m² differs from either. For fingerprints, use
+while 2 m² differs from either, and 20 °C equals 293.15 K. For fingerprints, use
 `scaledPropertyValue(value, dataType, projectUnits, property, store)` from
 `@ifc-lite/parser`. The property argument keeps the unit dimension alongside
 the scaled number. The source store identifies the unit of a generic
 `IfcReal` even when the file uses a custom unit name. An unreadable explicit
-unit stays unknown. The three-argument form still returns a scalar.
+unit stays unknown. The three-argument form still returns a scalar. IFC has no measure
+type for a temperature difference, so an `IfcThermodynamicTemperatureMeasure` is
+always read as a temperature: 5 °C counts as 278.15 K even when a file means a
+difference of 5 K.
 
 ## Compare two revisions in the viewer
 

@@ -38,6 +38,7 @@ import {
 } from './base-quantities-measure.js';
 import { polygonArea } from './polygon-2d.js';
 import { asExpressIdRef, readAttributes, resolvePlacementChain } from './edit/placement-core.js';
+import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { readLinearBodyMeasures } from './edit/linear-element-edit.js';
 import { interpolateProfileSection, startProfileSectionOf } from './edit/tapered-linear-edit.js';
@@ -318,6 +319,8 @@ function linearSet(reading: Reading, id: number, type: string): QuantitySet | nu
 /** One element's set off its live geometry, or null when its body is not one the readers understand. */
 function deriveSet(dataStore: IfcDataStore, view: MutablePropertyView, expressId: number, type: string,
   revision: Revision, openingsOf: (reading: { editor: StoreEditor }, hostId: number) => readonly number[] | null): { set: QuantitySet; reading: Reading } | null {
+  // Read and written with the unit of the file's first project.
+  if (elementUnitRefusal(dataStore, view, expressId)) return null;
   try {
     const { editor } = revision;
     const reading: Reading = { dataStore, view, editor, scale: getModelLengthUnitScale(dataStore), openingsOf: (hostId) => openingsOf({ editor }, hostId) };

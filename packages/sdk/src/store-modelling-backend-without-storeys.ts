@@ -33,6 +33,7 @@ import {
   addMaterialToStore,
   assignMaterialInStore,
   assertElementUnit,
+  assertLayerSetUnit,
   assignTypeInStore,
   joinWallsInStore,
   resolveWallJoinAnchor,
@@ -43,6 +44,7 @@ import {
   resolveBodyContextId,
   applyLayerThicknessInStore,
   followTypeLayersOnRetypeInStore,
+  typeLayerSetInStore,
   typeOccurrencesInStore,
   type ElementTypeInStoreParams,
   type MaterialInStoreParams,
@@ -217,6 +219,9 @@ export function createModellingStoreBackendWithoutStoreys(resolve: ModellingStor
     assignType(modelId: string, typeExpressId: number, objectExpressIds: number[]): EntityRef {
       const { model, anchor } = authoring(modelId);
       requireKinds(model, 'assignType', [[[typeExpressId], ['IfcTypeObject']], [objectExpressIds, ['IfcObject']]]);
+      // The layers a type brings along must be in the unit of what takes them (#14634).
+      const typeLayers = typeLayerSetInStore(editTarget(model), typeExpressId);
+      if (typeLayers !== null) assertLayerSetUnit(model.store, model.mutationView, typeLayers, objectExpressIds);
       // An occurrence drawn with its old type follows the new type's layers, not the old type's (#9296).
       followTypeLayersOnRetypeInStore(editTarget(model), typeExpressId, objectExpressIds);
       const existing = readRelatedLists(model.store, 'IfcRelDefinesByType', model.mutationView);
@@ -237,6 +242,7 @@ export function createModellingStoreBackendWithoutStoreys(resolve: ModellingStor
     addMaterialLayerSetUsage(modelId: string, params: MaterialLayerSetUsageInStoreParams): EntityRef {
       const { model, anchor } = authoring(modelId);
       requireKinds(model, 'addMaterialLayerSetUsage', [[[params.ForLayerSet], ['IfcMaterialLayerSet']]]);
+      assertLayerSetUnit(model.store, model.mutationView, params.ForLayerSet);
       return ref(model.modelId, addMaterialLayerSetUsageToStore(model.editor, anchor, params).usageId);
     },
     assignMaterial(modelId: string, materialExpressId: number, objectExpressIds: number[]): EntityRef {
@@ -245,6 +251,7 @@ export function createModellingStoreBackendWithoutStoreys(resolve: ModellingStor
       // A layer set sizes what it is given to, so its lengths need the unit of the file (#14634); a plain material has none.
       if (['IfcMaterialLayerSet', 'IfcMaterialLayerSetUsage'].some(kind => liveEntityConforms(model.store, materialExpressId, kind, model.mutationView))) {
         assertElementUnit(model.store, model.mutationView, objectExpressIds);
+        assertLayerSetUnit(model.store, model.mutationView, materialExpressId);
       }
       const existing = readRelatedLists(model.store, 'IfcRelAssociatesMaterial', model.mutationView);
       const rel = assignMaterialInStore(model.editor, anchor, materialExpressId, objectExpressIds, existing).relId;

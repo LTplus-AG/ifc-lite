@@ -12,7 +12,8 @@
 
 use super::entity_index::ProcessingIndex;
 use crate::data_model::{extract_materials_from_spans, MaterialAssociation};
-use crate::prepass::UnitScales;
+use crate::project_units::ProjectUnitPlan;
+use crate::unit_routers::UnitRouters;
 use ifc_lite_core::slot::IfcBuildingStorey as Slots;
 use ifc_lite_core::parser::StepRecord;
 use ifc_lite_core::{optional_text, DecodedEntity, EntityDecoder};
@@ -29,9 +30,9 @@ pub struct ModelStructure {
     /// layer, constituent or profile: the rows of
     /// [`DataModel::materials`](crate::data_model::DataModel::materials).
     /// Material layer sets are the rows whose `kind` is `"IfcMaterialLayerSet"`.
-    /// Layer thickness is in metres at the pass's one length unit; a federated
-    /// file whose projects declare different length units differs from the
-    /// data model, which resolves a unit per project.
+    /// Layer thickness is in metres, read in the length unit of the element's
+    /// own project. Only a type shared by projects with different length units
+    /// differs from the data model, which leaves it out.
     pub materials: Vec<MaterialAssociation>,
     /// Set for an unreadable project unit or when material rows passed their size budget (elements x
     /// layers, see `DataModel::refused`); `materials` is then empty.
@@ -75,7 +76,7 @@ pub(super) fn collect(
     material_spans: &[(u32, usize, usize)],
     decoder: &mut EntityDecoder<'_>,
     router: &GeometryRouter,
-    units: &UnitScales,
+    units: &ProjectUnitPlan,
 ) -> ModelStructure {
     let mut storey_spans = Vec::new();
     index.for_each_span(|(start, end)| {
@@ -87,8 +88,8 @@ pub(super) fn collect(
     });
     storey_spans.sort_unstable(); // file order; ids need not follow it
     let mut data = index.decoder(content);
-    let unreadable = units.unreadable_length_project();
-    let scale = unreadable.is_none().then_some(units.length_unit_scale);
+    let unreadable = units.scales_for_class(0).unreadable_length_project();
+    let routers = UnitRouters::new(units, router);
     let storeys = storey_spans
         .into_iter()
         .filter_map(|(start, end)| {
@@ -99,11 +100,14 @@ pub(super) fn collect(
             // is no placement, not one at Z = 0. Column-major: Z is element 14.
             let placement_z = entity
                 .get_ref(Slots::OBJECT_PLACEMENT.index())
-                .and_then(|_| router.resolve_scaled_placement(&entity, decoder).ok())
+                .and_then(|_| routers.of(entity.id, decoder)?.resolve_scaled_placement(&entity, decoder).ok())
                 .map(|matrix| matrix[14]);
+            let own = units.scales_for(entity.id);
+            let scale = own.unreadable_length_project().is_none().then_some(own.length_unit_scale);
             Some(storey(&entity, scale, placement_z))
         })
         .collect();
+    routers.finish(decoder);
     if let Some(id) = unreadable {
         return ModelStructure {
             storeys,
@@ -112,7 +116,7 @@ pub(super) fn collect(
         };
     }
     let (materials, materials_refused) =
-        match extract_materials_from_spans(material_spans, content.len(), &mut data, units.length_unit_scale) {
+        match extract_materials_from_spans(material_spans, content.len(), &mut data, units) {
             Ok(rows) => (rows, None),
             Err(reason) => (Vec::new(), Some(reason)),
         };

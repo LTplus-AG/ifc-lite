@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 
 use ifc_lite_core::{keyword_eq, slot, EntityDecoder, EntityScanner};
 use ifc_lite_geometry::{ExtractedProfile, LayerBuildup, MaterialLayerIndex};
+use ifc_lite_processing::prepass::resolve_unit_scales;
+use ifc_lite_processing::project_units::ProjectUnitPlan;
 
 use crate::hbjson::{EnergyMaterial, ModelEnergy, OpaqueConstruction};
 use crate::ident::ladybug_identifier_with_suffix;
@@ -135,12 +137,14 @@ pub fn build_constructions(content: &[u8], profiles: &[ExtractedProfile]) -> Con
     // Parallel on native (byte-identical to `build_entity_index`), serial on wasm.
     let entity_index = ifc_lite_processing::build_entity_index_parallel(content);
     let mut decoder = EntityDecoder::with_index(content, entity_index);
-    let scale = decoder.length_unit_scale();
     let layers = MaterialLayerIndex::from_content(content, &mut decoder);
     if layers.sliceable_count() == 0 {
         return Constructions::none();
     }
     let names = material_names(content, &mut decoder);
+    // A layer thickness is in the length unit of the element's own project (#14634).
+    let first = resolve_unit_scales(content, None, &mut decoder);
+    let units = ProjectUnitPlan::from_decoder(content, &first, &mut decoder);
 
     // Vote for the most common build-up per category (signature = material ids + mm thickness).
     let mut wall: Buckets = HashMap::new();
@@ -156,6 +160,7 @@ pub fn build_constructions(content: &[u8], profiles: &[ExtractedProfile]) -> Con
             if ls.is_empty() {
                 continue;
             }
+            let scale = units.scales_for(p.express_id).length_unit_scale;
             let sig: Vec<(u32, i64)> = ls.iter().map(|l| (l.material_id, (l.thickness * scale * 1000.0).round() as i64)).collect();
             let vals: Vec<(u32, f64)> = ls.iter().map(|l| (l.material_id, l.thickness * scale)).collect();
             let bucket = if is_wall { &mut wall } else { &mut slab };

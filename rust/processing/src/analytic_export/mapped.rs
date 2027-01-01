@@ -53,6 +53,11 @@ impl MappedSourceCache {
         }
     }
 
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.cached_items = 0;
+    }
+
     #[inline]
     fn cache_enabled(&self) -> bool {
         #[cfg(test)]

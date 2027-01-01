@@ -14,6 +14,7 @@ export type {
   CostExtraction,
   CostGraphExtraction,
   CostItemInfo,
+  CostLaterProject,
   CostMeasureWithUnitInfo,
   CostQuantityDimension,
   CostQuantityInfo,

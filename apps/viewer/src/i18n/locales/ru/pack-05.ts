@@ -187,6 +187,7 @@ export const pack05Ru = {
   "bcf.panel.setAuthorHeading": "Указать электронную почту автора",
   "bcf.panel.authorEmailLabel": "Электронная почта автора",
   "bcf.panel.untitledTopic": "Без названия",
+  "bcf.panel.finishEditingFirst": "Сначала сохраните или отмените редактируемую задачу.",
   "bcf.panel.importError": "Не удалось импортировать файл BCF",
   "bcf.panel.exportError": "Не удалось экспортировать файл BCF",
   "bcf.panel.createTopicFailed": "Не удалось создать проблему. {message}",

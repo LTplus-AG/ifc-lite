@@ -78,6 +78,20 @@ describe('BCFPanel — topic and project lifecycle', () => {
     assert.equal(again.querySelector('#title'), null, 'the next opening shows the list');
   });
 
+  it('keeps an issue that is being edited when another one is asked for', async () => {
+    const project = createBCFProject({ name: 'Tower_Topics' });
+    const topic = createBCFTopic({ title: 'Initial issue', author: 'alice@example.test' });
+    project.topics.set(topic.guid, topic);
+    useViewerStore.setState({ bcfProject: project, activeTopicId: topic.guid });
+    const ui = render(<BCFPanel onClose={() => {}} />);
+    click(ui.querySelector(`button[aria-label="${resolve('bcf.topicDetail.editTopic')}"]`)!);
+    type(ui.querySelector<HTMLTextAreaElement>('#description')!, 'not saved yet');
+    act(() => useViewerStore.setState({ bcfTopicFormRequested: true }));
+    await settle();
+    assert.equal(ui.querySelector<HTMLTextAreaElement>('#description')?.value, 'not saved yet');
+    assert.equal(useViewerStore.getState().bcfTopicFormRequested, false, 'the request is taken back');
+  });
+
   it('creates a topic and derives the project name from the first loaded model stem', async () => {
     clearGlobalRefs();
     useViewerStore.setState({

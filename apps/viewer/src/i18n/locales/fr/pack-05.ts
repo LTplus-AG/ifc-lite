@@ -155,6 +155,7 @@ export const pack05Fr = {
   "bcf.panel.setAuthorHeading": "Définir l’adresse e-mail de l’auteur",
   "bcf.panel.authorEmailLabel": "Adresse e-mail de l’auteur",
   "bcf.panel.untitledTopic": "Sans titre",
+  "bcf.panel.finishEditingFirst": "Enregistrez ou annulez d’abord l’issue en cours de modification.",
   "bcf.panel.importError": "Échec de l’import du fichier BCF",
   "bcf.panel.exportError": "Échec de l’export du fichier BCF",
   "bcf.panel.createTopicFailed": "Impossible de créer le signalement. {message}",

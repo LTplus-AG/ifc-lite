@@ -92,9 +92,9 @@ export function useBcfTopicLifecycle({
   const [showCreateForm, setShowCreateForm] = useState(false);
   // "Issue" on a selected element asks for the form from outside the panel.
   const formRequested = useViewerStore((s) => s.bcfTopicFormRequested);
-  if (formRequested && !showCreateForm) setShowCreateForm(true);
   // Editing the active topic's fields in place (reuses the create form). (#1461)
   const [showEditForm, setShowEditForm] = useState(false);
+  if (formRequested && !showCreateForm && !showEditForm) setShowCreateForm(true);
   // Viewpoint previewed in the create form and attached to the new topic.
   const [createViewpoint, setCreateViewpoint] = useState<BCFViewpoint | null>(null);
   // C-2: each opening of the create form owns its capture and its submit; a
@@ -145,10 +145,15 @@ export function useBcfTopicLifecycle({
   if (!showCreateForm && createViewpoint !== null) setCreateViewpoint(null);
 
   // Grab a viewpoint when the form opens and cancel pending work on close. A
-  // request on an open form is for another element, so it captures again.
+  // request on an open form is for another element: what was captured, or is
+  // being captured, shows the wrong one, so it goes and the next run captures
+  // again. A topic being edited keeps its form, and its unsaved text.
   useEffect(() => {
     if (formRequested) {
       useViewerStore.setState({ bcfTopicFormRequested: false });
+      if (showEditForm) { toast.info(t('bcf.panel.finishEditingFirst')); return; }
+      captureFlight.reset();
+      setCreateViewpoint(null);
     } else if (showCreateForm) {
       void captureCreateViewpoint();
     } else {

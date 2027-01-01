@@ -225,6 +225,7 @@ export const pack33En = {
   'bcf.panel.setAuthorHeading': 'Set Author Email',
   'bcf.panel.authorEmailLabel': 'Author email',
   'bcf.panel.untitledTopic': 'Untitled',
+  'bcf.panel.finishEditingFirst': 'Save or cancel the issue you are editing first.',
   'bcf.panel.importError': 'Failed to import BCF file',
   'bcf.panel.exportError': 'Failed to export BCF file',
   'bcf.panel.createTopicFailed': 'Could not create the issue. {message}',

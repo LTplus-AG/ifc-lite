@@ -176,6 +176,7 @@ export const pack05De = {
   "bcf.panel.setAuthorHeading": "E-Mail des Autors festlegen",
   "bcf.panel.authorEmailLabel": "E-Mail des Autors",
   "bcf.panel.untitledTopic": "Ohne Titel",
+  "bcf.panel.finishEditingFirst": "Zuerst das Issue speichern oder abbrechen, das gerade bearbeitet wird.",
   "bcf.panel.importError": "BCF-Datei konnte nicht importiert werden",
   "bcf.panel.exportError": "BCF-Datei konnte nicht exportiert werden",
   "bcf.panel.createTopicFailed": "Das Issue konnte nicht erstellt werden. {message}",

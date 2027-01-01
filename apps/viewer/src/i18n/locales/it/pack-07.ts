@@ -181,6 +181,7 @@ export const pack07It = {
   "bcf.panel.setAuthorHeading": "Imposta email dell'autore",
   "bcf.panel.authorEmailLabel": "Email dell'autore",
   "bcf.panel.untitledTopic": "Senza titolo",
+  "bcf.panel.finishEditingFirst": "Salva o annulla prima la issue che stai modificando.",
   "bcf.panel.importError": "Importazione del file BCF non riuscita",
   "bcf.panel.exportError": "Esportazione del file BCF non riuscita",
   "bcf.panel.createTopicFailed": "Impossibile creare il problema. {message}",

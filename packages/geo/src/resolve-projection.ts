@@ -13,7 +13,7 @@
  */
 
 import { lookupEpsgByCode } from '@ifc-lite/data';
-import { UNCERTAIN_DATUM } from './datum-coverage.generated.js';
+import { UNCERTAIN_DATUM, ZERO_TRANSLATION } from './datum-coverage.generated.js';
 import { reportCrsDiagnostic } from './diagnostics.js';
 import { defaultEngineState, type EngineState, type ResolvedDefinition } from './engine-state.js';
 import { PRECISION_GRIDS, resolvePrecisionDef } from './precision-grids.js';
@@ -194,6 +194,9 @@ export async function resolveDefinition(crs: CrsDescriptor, state: EngineState):
   // permit a map preview. None certifies a position for an automatic write.
   const offline = (resolved: ResolvedDefinition, unverified = false): ResolvedDefinition => {
     if (resolved.datumShift !== 'as-defined') return resolved;
+    if (!unverified && ZERO_TRANSLATION.has(Number(code))) {
+      return { definition: resolved.definition, datumShift: 'helmert-approximation' };
+    }
     if (!unverified && !gridRequired && (!code || !UNCERTAIN_DATUM.has(Number(code)))) return resolved;
     const helmert = /\+towgs84=([^\s]+)/.exec(resolved.definition)?.[1];
     return {

@@ -94,3 +94,19 @@ it('compound inheritance leaves PROJ4_OVERRIDES codes pinned', () => {
   expect(compound.code).toBe(code);
   expect(compound.proj4).toBe(pinned);
 });
+
+it('restores the Finnish shift after a fetch without touching Web Mercator (#16114)', async () => {
+  const finnish = (await lookupEpsgByCode('2392'))?.proj4;
+  const mercator = (await lookupEpsgByCode('3857'))?.proj4;
+  expect(finnish).toBeTruthy();
+  expect(mercator).toContain('+nadgrids=@null');
+  const entries = [
+    { code: '2392', proj4: finnish!.replace(/\+towgs84=\S+/, '') },
+    { code: '3857', proj4: mercator },
+  ];
+  applyProj4Overrides(entries);
+  const [lon, lat] = proj4(entries[0].proj4!, 'WGS84', [2_500_000, 7_136_261.94646822]);
+  expect(lon).toBeCloseTo(23.996270664553556, 7);
+  expect(lat).toBeCloseTo(64.32531863031436, 7);
+  expect(entries[1].proj4).toBe(mercator);
+});

@@ -19,9 +19,18 @@ for (const control of CONTROLS.controls) {
     const resolved = await resolveTransformOperation({
       source: frame(control.source), target: frame(4326), requestedToleranceMetres: control.sampleToleranceMetres,
       accuracyPolicy: 'allow-unestablished',
+      // NAD83 uses the documented zero translation without the local grid (#16114).
+      allowApproximate: control.source === 2263,
     });
     assert.equal(resolved.kind, 'supported');
     if (resolved.kind !== 'supported') return;
+    if (control.source === 2263) {
+      assert.equal(resolved.operation.provenance.datumShifts[0], 'helmert-approximation');
+      assert.deepEqual(await resolveTransformOperation({
+        source: frame(2263), target: frame(4326), requestedToleranceMetres: control.sampleToleranceMetres,
+        accuracyPolicy: 'allow-unestablished',
+      }), { kind: 'refused', reason: 'required-grid-unavailable' });
+    }
     const [a, b, z] = control.coordinate;
     const result = resolved.transform([a, b, z]);
     assert.ok(result);

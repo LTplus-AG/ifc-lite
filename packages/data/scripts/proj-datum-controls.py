@@ -104,15 +104,24 @@ def collect():
             print(code, error, file=sys.stderr)
             continue
         points = []
-        for i, j in ((.5, .5), (.2, .2), (.8, .2), (.2, .8), (.8, .8)):
-            lon = area.west + (east - area.west) * i
-            lat = area.south + (area.north - area.south) * j
+        # Preserve the evaluation order of the original samples. Controls for
+        # local meridians and non-degree units were sampled separately.
+        local = origin != 0 or abs(degrees - 1) > 1e-10
+
+        def sample(low, high, side):
+            if local:
+                return low + (high-low) * {0: .5, -1: .2, 1: .8}[side]
+            return (low+high)/2 + side * ((high-low)*.3)
+
+        for i, j in ((0, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+            lon = sample(area.west, east, i)
+            lat = sample(area.south, area.north, j)
             if lon > 180:
                 lon -= 360
             group = TransformerGroup(crs.geodetic_crs, 4326, always_xy=True,
                                      area_of_interest=AreaOfInterest(lon-.02, lat-.02, lon+.02, lat+.02))
             transform = group.transformers[0]
-            source = ((lon-origin)/degrees, lat/degrees)
+            source = ((lon-origin)/degrees, lat/degrees) if local else (lon, lat)
             x, y = project.transform(*source, errcheck=True)
             u, v = transform.transform(*source, errcheck=True)
             key = (transform.description, transform.definition)

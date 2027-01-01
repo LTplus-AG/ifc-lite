@@ -4,24 +4,19 @@
 
 import { detectFormat, IfcInputError, parseModel } from '@ifc-lite/parser';
 import { cancelled, whileOpen } from '../core/ending.js';
-import { openedFile, type FileData, type ShapeSource } from '../core/opened-file.js';
+import { openedFile, type FileData } from '../core/opened-file.js';
 import { IfcError, notBuilt } from '../errors.js';
 import { makeModel } from '../model.js';
 import type { Model, OpenOptions, Source } from '../types/model.js';
+import { engineShapes, Zero } from '../shapes/engine-shapes.js';
 import { readSource } from './source.js';
-
-/** Until the engine is connected: asking for shapes is an error, never an empty answer. */
-const noShapesYet: ShapeSource = {
-  parts: () => notBuilt('shapes'),
-  missing: async () => undefined,
-};
 
 export async function prepareEngine(options?: { engine?: URL | ArrayBuffer }): Promise<void> {
   void options;
   notBuilt('prepare');
 }
 
-/** For now: one IFC or IFCZIP file, its data only, and it comes back when everything is read. */
+/** For now: one IFC or IFCZIP file, and it comes back when its data is read. Shapes are computed when somebody asks for them. */
 export async function openModel(source: Source | readonly Source[], options: OpenOptions = {}): Promise<Model> {
   if (isList(source)) return notBuilt('open with several sources');
   if (options.alignTo) return notBuilt('open with alignTo');
@@ -36,9 +31,11 @@ export async function openModel(source: Source | readonly Source[], options: Ope
       stop.signal.throwIfAborted();
       const data = await readData(bytes, name);
       const { store } = data;
+      const zero = new Zero();
+      const shapesOf = (now: FileData) => engineShapes(async () => now.store.source.materialize(), zero);
       return makeModel(openedFile({
         name, schema: store.sourceHeader?.schemaIdentifiers[0] ?? store.schemaVersion, prepared: options.shapes ?? 'full',
-        data: Promise.resolve(data), firstShapes: noShapesYet, shapesOf: () => noShapesYet, signal: options.signal,
+        data: Promise.resolve(data), firstShapes: shapesOf(data), shapesOf, zero: zero.known, signal: options.signal,
       }));
     });
   } finally {

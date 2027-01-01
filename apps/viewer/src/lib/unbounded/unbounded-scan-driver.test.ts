@@ -914,6 +914,40 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
     await rejected;
   });
 
+  it('gives a second scan its time, also while the storage gets ready for it, and still notices a silent one (#14634)', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const almost = () => { for (let tick = 1; tick < STEP_LIMIT_MS / 5_000; tick++) t.mock.timers.tick(5_000); };
+    const replay = async () => {
+      const h = await startScan();
+      h.batch();
+      h.writes[0]!.ack();
+      h.send({ kind: 'scanAlive', limitMs: STEP_LIMIT_MS });
+      h.send({ kind: 'scanReplay', projectUnits: true });
+      almost();
+      almost();
+      assert.equal(typeof h.worker.onmessage, 'function', 'the worker is not silent: it waits for the storage');
+      h.writes[1]!.ack();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      assert.ok(h.calls.includes('replayReady'));
+      return h;
+    };
+    const h = await replay();
+    almost();
+    h.batch(2);
+    almost();
+    h.batch(4);
+    almost();
+    for (const write of h.writes.slice(2)) write.ack();
+    h.complete({ replayUnits: { lengthScale: 1, planeAngleToRadians: 1 } });
+    assert.equal((await h.promise).totalEntities, 7);
+
+    const silent = await replay();
+    const rejected = assert.rejects(silent.promise, (error: unknown) => storageFailure(error)?.code === 'unbounded_storage_lost');
+    almost();
+    t.mock.timers.tick(5_000);
+    await rejected;
+  });
+
   it('opens with unresolvedDuplicates warning when duplicate check hits >8 MiB block or saturated byte span (#14979)', async t => {
     const file = new File([header, "#10=IFCWALL('10',$,'W',$,$,$,$,$,$);\nENDSEC;END-ISO-10303-21;"], 'oversized-dup.ifc');
     const over8MiB = new EntityBlockIndex();

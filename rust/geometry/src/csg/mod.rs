@@ -39,7 +39,7 @@ pub(crate) use work_refusal::FailureBatch;
 pub use group_cut::{GroupCut, GroupReject};
 pub use normals::calculate_normals;
 pub use primitives::{ClipResult, Plane, Triangle, TriangleVec};
-pub(crate) use consolidate::{tri_is_needle, ConsolidationBoundary, ConsolidationOutcome};
+pub(crate) use consolidate::{boundary_rings, tri_is_needle, ConsolidationBoundary, ConsolidationOutcome};
 
 /// CSG Clipping Processor
 pub struct ClippingProcessor {

@@ -35,10 +35,10 @@ pub(in super::super) struct BComponents<'a> {
     pub(super) exts: Vec<f64>,
     closed: std::cell::OnceCell<bool>,
     adjacency: Vec<std::cell::OnceCell<AdjacentFaces>>,
-    /// Per-component ray BVH for [`Self::inside`], built on first use, with the
-    /// largest coordinate magnitude its pad covers (see [`Self::inside`]).
+    /// Per-component BVH for [`Self::inside`] and [`Self::surface_normal`],
+    /// built on first use, with the largest coordinate magnitude its pad covers.
     pub(super) ray_bvhs: Vec<std::cell::OnceCell<(Bvh, f64)>>,
-    /// Idle candidate buffer for [`Self::component_inside`], reused across rays
+    /// Idle candidate buffer for the lookups in those trees, reused across them
     /// so a host face's probe allocates no list of its own (#14048).
     pub(super) ray_scratch: std::cell::Cell<Vec<u32>>,
 }
@@ -150,14 +150,17 @@ impl<'a> BComponents<'a> {
     pub(super) fn surface_normal(&self, c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], bands: &[NearBand]) -> Option<[f64; 3]> {
         let (mut exact, mut near) = (None, None);
         for (k, comp) in self.comps.iter().enumerate() {
-            let hit = if self.point_in_aabb(k, c) { on_surface_normal(c, n_own, comp) } else { None };
+            if !self.point_in_surface_aabb(k, c, &bands[k]) {
+                continue;
+            }
+            let faces = self.faces_near(k, comp, c, &bands[k]);
+            let hit = if self.point_in_aabb(k, c) { on_surface_normal(c, n_own, comp, &faces) } else { None };
             let (first, hit) = if hit.is_some() {
                 (&mut exact, hit)
-            } else if self.point_in_surface_aabb(k, c, &bands[k]) {
-                (&mut near, near_on_surface_normal(c, n_own, own, own_exact, comp, &bands[k], &self.adjacency[k]))
             } else {
-                continue;
+                (&mut near, near_on_surface_normal(c, n_own, own, own_exact, comp, &faces, &bands[k], &self.adjacency[k]))
             };
+            self.done_with(faces);
             if hit.is_some_and(|n| dot3(n_own, n) > 0.0) {
                 return hit;
             }
@@ -174,8 +177,15 @@ impl<'a> BComponents<'a> {
     }
 
     pub(super) fn only_opposed(&self, c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], bands: &[NearBand]) -> bool {
-        self.comps.iter().enumerate().all(|(k, comp)| !self.point_in_surface_aabb(k, c, &bands[k])
-            || !surface::has_nonopposed_surface(c, n_own, own, own_exact, comp, &bands[k], &self.adjacency[k]))
+        self.comps.iter().enumerate().all(|(k, comp)| {
+            if !self.point_in_surface_aabb(k, c, &bands[k]) {
+                return true;
+            }
+            let faces = self.faces_near(k, comp, c, &bands[k]);
+            let nonopposed = surface::has_nonopposed_surface(c, n_own, own, own_exact, comp, &faces, &bands[k], &self.adjacency[k]);
+            self.done_with(faces);
+            !nonopposed
+        })
     }
 
     /// Surface lookup alone needs the paired context's finite-projection pad.

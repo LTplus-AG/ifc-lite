@@ -54,7 +54,17 @@ function newRepo(t) {
 function commitVersion(repo, rel, version, message, extra = {}) {
   const abs = join(repo, rel);
   mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, `${JSON.stringify({ name: 'pkg', version, ...extra }, null, 2)}\n`);
+  if (rel.endsWith('.toml')) {
+    const extraLines = Object.entries(extra)
+      .map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
+      .join('\n');
+    writeFileSync(
+      abs,
+      `[package]\nname = "ifc-lite-python"\nversion = "${version}"\nrust-version = "1.80"\n${extraLines ? `${extraLines}\n` : ''}\n[dependencies]\npyo3 = { version = "0.29" }\n`,
+    );
+  } else {
+    writeFileSync(abs, `${JSON.stringify({ name: 'pkg', version, ...extra }, null, 2)}\n`);
+  }
   git(repo, ['add', '-A']);
   git(repo, ['commit', '-qm', message]);
   return git(repo, ['rev-parse', 'HEAD']);
@@ -240,9 +250,10 @@ function seamRepo(t, { stepName, manifest, versionVar }) {
   return { repo, origin, bump, head, runStep, tags, ghLog };
 }
 
-for (const [label, stepName, manifest, versionVar, tag] of [
-  ['root', 'Create GitHub Release', 'package.json', 'VERSION', 'v6.0.1'],
-  ['server-bin', 'Create server-bin binary release', 'packages/server-bin/package.json', 'SB_VERSION', 'server-v6.0.1'],
+for (const [label, stepName, manifest, versionVar, tag, expectsGh] of [
+  ['root', 'Create GitHub Release', 'package.json', 'VERSION', 'v6.0.1', true],
+  ['server-bin', 'Create server-bin binary release', 'packages/server-bin/package.json', 'SB_VERSION', 'server-v6.0.1', true],
+  ['ifclite-geom', 'Tag ifclite-geom PyPI release', 'rust/python/Cargo.toml', 'PY_VERSION', 'ifclite-geom-v6.0.1', false],
 ]) {
   test(`release.yml's ${label} step tags and pushes the version commit, not the checkout HEAD`, (t) => {
     const { repo, origin, bump, runStep, tags, ghLog } = seamRepo(t, { stepName, manifest, versionVar });
@@ -250,7 +261,9 @@ for (const [label, stepName, manifest, versionVar, tag] of [
     // Every tag the step made, so a second, objectless one cannot ride along.
     assert.deepEqual(tags(repo), [[tag, bump]], `the ${label} tag must name the commit the version was published from`);
     assert.deepEqual(tags(origin), [[tag, bump]], 'the pushed tag must be the same one');
-    assert.equal(readFileSync(ghLog, 'utf8'), `release view ${tag} \nrelease create ${tag} --verify-tag\n`);
+    if (expectsGh) {
+      assert.equal(readFileSync(ghLog, 'utf8'), `release view ${tag} \nrelease create ${tag} --verify-tag\n`);
+    }
   });
 
   test(`release.yml's ${label} step fails loudly when the tag already names a different commit`, (t) => {
@@ -264,6 +277,18 @@ for (const [label, stepName, manifest, versionVar, tag] of [
     assert.deepEqual(tags(origin), [], 'and it is never pushed');
   });
 }
+
+test('release.yml ifclite-geom step skips idempotently when the tag already exists on origin', (t) => {
+  const { repo, origin, bump, runStep, tags } = seamRepo(t, {
+    stepName: 'Tag ifclite-geom PyPI release',
+    manifest: 'rust/python/Cargo.toml',
+    versionVar: 'PY_VERSION',
+  });
+  git(repo, ['tag', 'ifclite-geom-v6.0.1', bump]);
+  git(repo, ['push', '-q', 'origin', 'ifclite-geom-v6.0.1']);
+  runStep();
+  assert.deepEqual(tags(origin), [['ifclite-geom-v6.0.1', bump]]);
+});
 
 test('neither `git tag` in release.yml is objectless', () => {
   // The ratchet for #3209 itself. `git tag <name>` with no commit-ish tags the

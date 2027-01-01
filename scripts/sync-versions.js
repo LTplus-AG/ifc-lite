@@ -30,6 +30,7 @@ import { dirname, join } from 'path';
 import {
   computeReleaseVersions,
   OFFSET_FILE_NAME,
+  parseSemver,
   WORKSPACE_VERSION_PATTERN,
 } from './lib/rust-major-offset.mjs';
 import { rewriteInternalDeps, RUST_MEMBER_DIRS } from './lib/rust-internal-deps.mjs';
@@ -130,6 +131,85 @@ function syncCargoLock(version, relativePath) {
   console.log(`✅ Updated ${relativePath} member versions to ${version} (${updated.join(', ')})`);
 }
 
+const PYTHON_PACKAGE_VERSION_PATTERN =
+  /(\[package\][^\n]*\n(?:(?![ \t]*\[)[^\n]*\n)*?[ \t]*version\s*=\s*")([^"]+)(")/;
+
+/**
+ * Advance `rust/python/Cargo.toml` (`ifclite-geom`) by one patch whenever the
+ * Rust workspace version advances, and keep `rust/python/Cargo.lock`'s own
+ * `ifc-lite-python` entry aligned with the manifest.
+ *
+ * Pure function of the checked-out manifests (no git/network): the release PR
+ * lean-lane replay (`scripts/ci-release-lane.mjs`) runs this script over a
+ * non-git temp directory carrying `HEAD~1`'s Cargo files and `HEAD`'s
+ * `package.json` files, so the output must be deterministic and idempotent.
+ * Running this script a second time on an already-synced tree sees
+ * `crateVersionChanged === false` and leaves the Python version untouched.
+ */
+function syncPythonPackage(crateVersionChanged) {
+  const pyTomlPath = join(rootDir, 'rust', 'python', 'Cargo.toml');
+  let pyToml;
+  try {
+    pyToml = readFileSync(pyTomlPath, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      console.log('ℹ️  No rust/python/Cargo.toml to sync');
+      return;
+    }
+    throw error;
+  }
+
+  const match = PYTHON_PACKAGE_VERSION_PATTERN.exec(pyToml);
+  if (!match) {
+    throw new Error(
+      `NO_PYTHON_VERSION: ${pyTomlPath} has no [package] version literal to rewrite.`
+    );
+  }
+  const currentVersion = match[2];
+  const parsed = parseSemver(currentVersion);
+  if (!parsed) {
+    throw new Error(
+      `BAD_PYTHON_VERSION: ${pyTomlPath} version ${JSON.stringify(currentVersion)} is not a \`major.minor.patch\` version.`
+    );
+  }
+
+  const nextVersion = crateVersionChanged
+    ? `${parsed.major}.${parsed.minor}.${parsed.patch + 1}`
+    : currentVersion;
+
+  if (nextVersion !== currentVersion) {
+    writeFileSync(pyTomlPath, pyToml.replace(PYTHON_PACKAGE_VERSION_PATTERN, `$1${nextVersion}$3`));
+    console.log(`✅ Updated rust/python/Cargo.toml version to ${nextVersion}`);
+  }
+
+  const pyLockPath = join(rootDir, 'rust', 'python', 'Cargo.lock');
+  let pyLock;
+  try {
+    pyLock = readFileSync(pyLockPath, 'utf8');
+  } catch {
+    console.log('ℹ️  No rust/python/Cargo.lock to sync for ifc-lite-python');
+    return;
+  }
+
+  const parts = pyLock.split('[[package]]');
+  let lockUpdated = false;
+  for (let i = 1; i < parts.length; i++) {
+    const block = parts[i];
+    if (/^\s*source\s*=/m.test(block)) continue;
+    const name = block.match(/^\s*name\s*=\s*"([^"]+)"/m);
+    if (!name || name[1] !== 'ifc-lite-python') continue;
+    const rewritten = block.replace(/^(\s*version\s*=\s*")[^"]+(")/m, `$1${nextVersion}$2`);
+    if (rewritten !== block) {
+      parts[i] = rewritten;
+      lockUpdated = true;
+    }
+  }
+  if (lockUpdated) {
+    writeFileSync(pyLockPath, parts.join('[[package]]'));
+    console.log(`✅ Updated rust/python/Cargo.lock ifc-lite-python version to ${nextVersion}`);
+  }
+}
+
 function syncVersions() {
   // The npm version (highest workspace package, root package.json included)
   // and the crate version it maps to under the declared major offset. This
@@ -158,11 +238,13 @@ function syncVersions() {
   // pair already refuses with NO_WORKSPACE_VERSION (see
   // scripts/check-rust-major-offset.mjs); the writer has to refuse on the same
   // condition or the two halves disagree about the same manifest.
-  if (!WORKSPACE_VERSION_PATTERN.test(cargoToml)) {
+  const workspaceMatch = WORKSPACE_VERSION_PATTERN.exec(cargoToml);
+  if (!workspaceMatch) {
     throw new Error(
       `NO_WORKSPACE_VERSION: ${cargoTomlPath} has no [workspace.package] version literal to rewrite. That literal is what every crate publishes at, so reporting a successful sync here would publish the crates at the stale version.`
     );
   }
+  const crateVersionChanged = workspaceMatch[2] !== crateVersion;
 
   cargoToml = cargoToml.replace(WORKSPACE_VERSION_PATTERN, `$1${crateVersion}$3`);
 
@@ -209,6 +291,7 @@ function syncVersions() {
   // Keep those no-source entries synchronized too; otherwise the wheel lane's
   // `cargo metadata --locked` fails immediately after every release bump.
   syncCargoLock(crateVersion, 'rust/python/Cargo.lock');
+  syncPythonPackage(crateVersionChanged);
 
   // Update root package.json. This is the npm/tag side, so it takes the npm
   // version: the major offset moves the crates, never the packages.

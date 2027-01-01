@@ -104,8 +104,8 @@ export const pack35De = {
   "searchModal.inline.exitCycleAriaLabel": "Durchgehen beenden",
   "searchModal.inline.recentSearches": "Letzte Suchanfragen",
   "searchModal.inline.indexingHint": {
-    "one": "{count} Modell wird indiziert… Ergebnisse erscheinen, sobald Zeilen durchsuchbar sind.",
-    "other": "{count} Modelle werden indiziert… Ergebnisse erscheinen, sobald Zeilen durchsuchbar sind."
+    one: "Noch nichts gefunden. {count} Modell wird noch gelesen.",
+    other: "Noch nichts gefunden. {count} Modelle werden noch gelesen.",
   },
   "searchModal.inline.selectorSyntaxHint": "Das sieht nach Selektorsyntax aus. Dieses Feld sucht Namen, IFC-Typen und GlobalIds — Selektoren im Filter-Tab ausführen (unten unter Erweitert).",
   "searchModal.inline.noResultsHint": "Kein Bauteil mit diesem Namen, Typ oder dieser GlobalId.",

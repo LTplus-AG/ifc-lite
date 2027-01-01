@@ -126,8 +126,8 @@ export const searchModalEn = {
   'searchModal.inline.exitCycleAriaLabel': 'Exit cycle',
   'searchModal.inline.recentSearches': 'Recent searches',
   'searchModal.inline.indexingHint': {
-    one: 'Indexing {count} model… results appear as rows become searchable.',
-    other: 'Indexing {count} models… results appear as rows become searchable.',
+    one: 'Nothing found yet. {count} model is still being read.',
+    other: 'Nothing found yet. {count} models are still being read.',
   },
   'searchModal.inline.selectorSyntaxHint':
     'That reads as selector syntax. This box searches names, IFC types and GlobalIds — run a selector from the Filter tab (Advanced, below).',

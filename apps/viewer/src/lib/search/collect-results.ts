@@ -5,6 +5,7 @@
 import type { Tier1IndexRecord } from '@/store/slices/searchSlice.js';
 import type { FederatedModel } from '@/store/types.js';
 import { runTier0Scan, type SearchResult, type ScanModel } from './tier0-scan.js';
+import { orderSearchResults } from './search-match.js';
 import { queryTier1Indexes, type Tier1Index } from './tier1-index.js';
 
 /** The advanced search list and its Bulk target use the same capped, ordered result set. */
@@ -26,21 +27,5 @@ export function collectSearchResults(
   }
   const indexed = tier1.length ? queryTier1Indexes(tier1, query, { limit: SEARCH_RESULT_LIMIT }) : [];
   const scanned = tier0.length ? runTier0Scan(tier0, query, { limit: SEARCH_RESULT_LIMIT }) : [];
-  if (!indexed.length) return scanned;
-  if (!scanned.length) return indexed;
-  const combined = [...indexed, ...scanned].sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.modelId !== b.modelId) return a.modelId < b.modelId ? -1 : 1;
-    return a.expressId - b.expressId;
-  });
-  const seen = new Set<string>();
-  const result: SearchResult[] = [];
-  for (const row of combined) {
-    const key = `${row.modelId}:${row.expressId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(row);
-    if (result.length === SEARCH_RESULT_LIMIT) break;
-  }
-  return result;
+  return orderSearchResults([...indexed, ...scanned], SEARCH_RESULT_LIMIT);
 }

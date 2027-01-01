@@ -223,7 +223,11 @@ export const pack32Fr = {
   "searchModal.inline.cyclePrevKey": "N",
   "searchModal.inline.exitCycleAriaLabel": "Quitter le parcours",
   "searchModal.inline.recentSearches": "Recherches récentes",
-  "searchModal.inline.indexingHint": {"one":"Indexation de {count} modèle… les résultats apparaissent à mesure que les lignes deviennent recherchables.","other":"Indexation de {count} modèles… les résultats apparaissent à mesure que les lignes deviennent recherchables.","many":"Indexation de {count} modèles… les résultats apparaissent à mesure que les lignes deviennent recherchables."},
+  "searchModal.inline.indexingHint": {
+    one: "Rien trouvé pour l’instant. {count} modèle est encore en cours de lecture.",
+    other: "Rien trouvé pour l’instant. {count} modèles sont encore en cours de lecture.",
+    many: "Rien trouvé pour l’instant. {count} modèles sont encore en cours de lecture.",
+  },
   "searchModal.inline.selectorSyntaxHint": "Cela ressemble à une syntaxe de sélecteur. Ce champ recherche les noms, types IFC et GlobalIds — exécutez un sélecteur dans l’onglet Filtre (Avancé, ci-dessous).",
   "searchModal.inline.noResultsHint": "Aucun élément avec ce nom, ce type ou ce GlobalId.",
   "searchModal.inline.unnamed": "sans nom",

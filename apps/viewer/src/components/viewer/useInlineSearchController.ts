@@ -14,6 +14,7 @@ import { useViewerStore } from '@/store';
 import { toGlobalIdForRef } from '@/store/globalId';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { runTier0Scan, type SearchResult, type ScanModel } from '@/lib/search/tier0-scan';
+import { orderSearchResults } from '@/lib/search/search-match';
 import { queryTier1Indexes, type Tier1Index } from '@/lib/search/tier1-index';
 import {
   loadRecentSearches,
@@ -103,7 +104,11 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     const t1: Tier1Index[] = [];
     let building = 0;
     for (const m of models.values()) {
-      if (!m.ifcDataStore) continue;
+      if (!m.ifcDataStore) {
+        // Its parts are not read yet: an empty answer must say so rather than "no such part".
+        if (m.loadState !== undefined && m.loadState !== 'complete' && m.loadState !== 'error') building += 1;
+        continue;
+      }
       const record = searchIndexes.get(m.id);
       if (record?.status === 'ready' && record.index) {
         t1.push(record.index);
@@ -133,26 +138,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
         ? runTier0Scan(tier0Models, q, { limit: RESULT_LIMIT })
         : [];
 
-    if (t1Results.length === 0) return t0Results;
-    if (t0Results.length === 0) return t1Results;
-
-    // Merge + dedupe. Scores from Tier-0 and Tier-1 share the same ladder.
-    const combined = [...t1Results, ...t0Results];
-    combined.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.modelId !== b.modelId) return a.modelId < b.modelId ? -1 : 1;
-      return a.expressId - b.expressId;
-    });
-    const seen = new Set<string>();
-    const out: SearchResult[] = [];
-    for (const r of combined) {
-      const key = `${r.modelId}:${r.expressId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(r);
-      if (out.length >= RESULT_LIMIT) break;
-    }
-    return out;
+    return orderSearchResults([...t1Results, ...t0Results], RESULT_LIMIT);
   }, [tier0Models, tier1Indexes]);
 
   const results = useMemo<SearchResult[]>(

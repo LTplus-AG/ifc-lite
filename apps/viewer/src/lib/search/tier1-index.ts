@@ -27,7 +27,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { yieldToEventLoop } from '@ifc-lite/data';
 import type { SearchResult, MatchField } from './tier0-scan.js';
 import { tokenizeSearchText } from './search-tokens.js';
-import { SCORE, prepareSearchQuery, resolveModelMatches, substringMatches, type SearchQuery } from './search-match.js';
+import { SCORE, orderSearchResults, prepareSearchQuery, resolveModelMatches, substringMatches, type SearchQuery } from './search-match.js';
 
 export interface Tier1IndexEntry {
   /** Row index in the original EntityTable. */
@@ -52,8 +52,6 @@ export interface Tier1Index {
   entries: Tier1IndexEntry[];
   /** token → indexes into `entries`; values are Uint32Arrays to avoid GC churn. */
   tokenIndex: Map<string, Uint32Array>;
-  /** Sorted unique token list for prefix range queries (binary search). */
-  sortedTokens: string[];
   /** GlobalId exact lookup → index into `entries`. Case-sensitive (IFC GUIDs are). */
   globalIdMap: Map<string, number>;
   /** Total entity count in the source store (for diagnostics, not query). */
@@ -185,46 +183,15 @@ export async function buildTier1Index(
   for (const [token, list] of pending) {
     tokenIndex.set(token, Uint32Array.from(list));
   }
-  const sortedTokens = Array.from(tokenIndex.keys()).sort();
 
   return {
     modelId,
     entries,
     tokenIndex,
-    sortedTokens,
     globalIdMap,
     sourceEntityCount: count,
     buildTimeMs: performance.now() - start,
   };
-}
-
-/** Binary-search the sorted-tokens array for all tokens starting with `prefix`.
- *  Returns the half-open range [lo, hi) in `sortedTokens`. */
-function prefixRange(sortedTokens: readonly string[], prefix: string): [number, number] {
-  if (!prefix) return [0, 0];
-  let lo = 0;
-  let hi = sortedTokens.length;
-  // Lower bound — first index with sortedTokens[i] >= prefix.
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (sortedTokens[mid] < prefix) lo = mid + 1;
-    else hi = mid;
-  }
-  const start = lo;
-  // Upper bound — first index with sortedTokens[i] NOT starting with prefix.
-  hi = sortedTokens.length;
-  let end = start;
-  // Bump the last char of `prefix` by one to find the first token past the
-  // prefix range. Works for any code point short of U+FFFF.
-  const bump = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
-  let l = start;
-  while (l < hi) {
-    const mid = (l + hi) >>> 1;
-    if (sortedTokens[mid] < bump) l = mid + 1;
-    else hi = mid;
-  }
-  end = l;
-  return [start, end];
 }
 
 interface ScoredCandidate {
@@ -270,22 +237,7 @@ export function queryTier1Indexes(
     }
   }
 
-  results.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.modelId !== b.modelId) return a.modelId < b.modelId ? -1 : 1;
-    return a.expressId - b.expressId;
-  });
-
-  const seen = new Set<string>();
-  const out: SearchResult[] = [];
-  for (const r of results) {
-    const key = `${r.modelId}:${r.expressId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(r);
-    if (out.length >= limit) break;
-  }
-  return out;
+  return orderSearchResults(results, limit);
 }
 
 function scoreOneIndex(
@@ -306,25 +258,24 @@ function scoreOneIndex(
     if (hit !== undefined) bump(hit, SCORE.GUID_EXACT, 'globalId');
   }
 
-  // Candidates from the token postings: an entry whose tokens have a query
-  // token as prefix (exact postings plus the sortedTokens prefix range), with
-  // how many query tokens it matched. The rest of the rule is shared with Tier-0.
+  // Candidates from the token postings: an entry with a token that contains a
+  // query token, or whose class that query token stands for, and how many query
+  // tokens it matched. Distinct tokens are few next to the entries, so walking
+  // them all stays cheap. The rest of the rule is shared with Tier-0.
   const hits = new Map<number, number>();
-  for (const qt of query.tokens) {
+  for (const [q, qt] of query.tokens.entries()) {
     const matchedEntries = new Set<number>();
-    const [plo, phi] = prefixRange(index.sortedTokens, qt);
-    for (let ti = plo; ti < phi; ti++) {
-      const list = index.tokenIndex.get(index.sortedTokens[ti]);
-      if (!list) continue;
-      for (let i = 0; i < list.length; i++) matchedEntries.add(list[i]);
+    for (const [token, list] of index.tokenIndex) {
+      if (!token.includes(qt) && !query.tokenClasses[q].has(token)) continue;
+      for (const entryIndex of list) {
+        // A name may spell a class ("ifcdoor"); only the type itself counts for an everyday word.
+        if (token.includes(qt) || index.entries[entryIndex].typeNameLower === token) matchedEntries.add(entryIndex);
+      }
     }
     for (const entryIndex of matchedEntries) hits.set(entryIndex, (hits.get(entryIndex) ?? 0) + 1);
   }
   const text = (i: number) => index.entries[i];
-  const matches = resolveModelMatches(hits, () => substringMatches(index.entries.keys(), text, query.needle), text, query);
+  const matches = resolveModelMatches(hits, () => substringMatches(index.entries.keys(), text, query), text, query);
   for (const [entryIndex, m] of matches) bump(entryIndex, m.score, m.matchField);
   return Array.from(scored.values());
 }
-
-/** Exposed for tests only. */
-export const __internal = { tokenize, prefixRange };

@@ -179,9 +179,9 @@ export const pack40It = {
   "searchModal.inline.exitCycleAriaLabel": "Esci dalla navigazione ciclica",
   "searchModal.inline.recentSearches": "Ricerche recenti",
   "searchModal.inline.indexingHint": {
-    "one": "Indicizzazione di {count} modello… i risultati appaiono man mano che le righe diventano ricercabili.",
-    "other": "Indicizzazione di {count} modelli… i risultati appaiono man mano che le righe diventano ricercabili.",
-    "many": "Indicizzazione di {count} modelli… i risultati appaiono man mano che le righe diventano ricercabili."
+    one: "Ancora nessun risultato. {count} modello è ancora in lettura.",
+    other: "Ancora nessun risultato. {count} modelli sono ancora in lettura.",
+    many: "Ancora nessun risultato. {count} modelli sono ancora in lettura.",
   },
   "searchModal.inline.selectorSyntaxHint": "Sembra una sintassi di selettore. Questo campo cerca nomi, tipi IFC e GlobalId: esegui un selettore dalla scheda Filtro (Avanzate, sotto).",
   "searchModal.inline.noResultsHint": "Nessun elemento con questo nome, tipo o GlobalId.",

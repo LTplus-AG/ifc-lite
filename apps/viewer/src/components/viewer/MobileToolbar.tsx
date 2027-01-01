@@ -99,7 +99,9 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
   // rows and through the same handlers and dialogs (#5842). The dialog is
   // hosted outside the menu so it outlives the menu closing.
   const { runExport, dialog: exportDialog, extensionExporters } = useExportRunner('mobile');
-  const exportRows = useMemo(() => buildExportCommands(runExport, extensionExporters, 'mobile'), [runExport, extensionExporters]);
+  // The picture comes first: on a phone it is the usual one, and the list is longer than the screen.
+  const exportRows = useMemo(() => buildExportCommands(runExport, extensionExporters, 'mobile')
+    .sort((a, b) => Number(b.id === 'export:screenshot') - Number(a.id === 'export:screenshot')), [runExport, extensionExporters]);
 
   const mobileState = { canEditInSession: true, projectionMode, theme };
   const mobileCommand = (id: SurfaceCommandId) => surfaceCommand(id, 'mobile');

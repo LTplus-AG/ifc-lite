@@ -36,6 +36,9 @@ import { PanelIcon } from './PanelIcon';
 import { mobileCommandPlacement, mobilePanelHost } from '@/lib/layout/form-factor';
 import { PlainButton } from '@/components/ui/plain-button';
 
+/** 44px tall: a phone target. */
+const NAV_BUTTON = 'inline-flex h-11 items-center gap-2 rounded-md border border-border bg-background/90 pl-3 pr-4 text-sm font-medium text-foreground shadow-sm backdrop-blur-sm touch-manipulation active:bg-muted';
+
 export function MobilePanelLauncher() {
   const { t } = useTranslation();
   const placement = useViewerStore((s) => mobileCommandPlacement(s.formFactor));
@@ -47,6 +50,7 @@ export function MobilePanelLauncher() {
   const railIds = useRailPanelIds();
   const [listOpen, setListOpen] = useState(false);
   const inline = host === 'segment';
+  const hasSelection = useViewerStore((s) => s.selectedEntityId !== null || s.selectedEntityIds.size > 0);
 
   const openMobilePanel = (id: WorkspacePanelId) => {
     setListOpen(false);
@@ -67,18 +71,26 @@ export function MobilePanelLauncher() {
   return (
     <>
       {/* Named by its visible label, so what a sighted user reads is what a
-          screen reader announces (WCAG 2.5.3). 44px tall: a phone target. */}
+          screen reader announces (WCAG 2.5.3). */}
       {!inline && (
-        <PlainButton
-          aria-expanded={listOpen}
-          data-mobile-panels-launcher
-          className="absolute z-20 inline-flex h-11 items-center gap-2 rounded-md border border-border bg-background/90 pl-3 pr-4 text-sm font-medium text-foreground shadow-sm backdrop-blur-sm touch-manipulation active:bg-muted"
-          style={mobileNavRowStyle(placement, 'right')}
-          onClick={() => setListOpen((open) => !open)}
-        >
-          <LayoutGrid className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          {t('shellChrome.layout.panelsLabel')}
-        </PlainButton>
+        <div className="absolute z-20 flex gap-2" style={mobileNavRowStyle(placement, 'right')}>
+          {/* A tap on a part only tints it; this says where its data is. */}
+          {hasSelection && (
+            <PlainButton data-mobile-selection-properties className={NAV_BUTTON} onClick={() => openMobilePanel('properties')}>
+              <PanelIcon id="properties" className="h-4 w-4 text-muted-foreground" />
+              {t('properties.panel.title')}
+            </PlainButton>
+          )}
+          <PlainButton
+            aria-expanded={listOpen}
+            data-mobile-panels-launcher
+            className={NAV_BUTTON}
+            onClick={() => setListOpen((open) => !open)}
+          >
+            <LayoutGrid className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            {t('shellChrome.layout.panelsLabel')}
+          </PlainButton>
+        </div>
       )}
       {(listOpen || inline) && (
         <>

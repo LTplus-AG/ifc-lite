@@ -104,12 +104,14 @@ fn two_bodies_with_a_narrow_joint_stay_two_14824() {
 }
 
 /// Two layers with a real gap of 0.3 mm between them, stored near their origin and far out,
-/// where the reach is at its longest: also when both are open towards each other.
+/// where the reach is at its longest: also when both are open towards each other. They are
+/// 50 m long, so the change in volume alone would not stop it.
 #[test]
 fn two_layers_with_a_real_gap_stay_two_at_any_distance_14824() {
     for out in [0.0, 50.0, 200.0, 900.0] {
         for hollow in [false, true] {
-            let (mut a, mut b) = (boxed(SIZE).shifted(out), boxed(SIZE).shifted(out + 1.0003));
+            let layer = |x| boxed([50.0, 0.1, 0.1]).shifted(x);
+            let (mut a, mut b) = (layer(out), layer(out + 50.0003));
             if hollow {
                 a.indices.drain(30..36);
                 b.indices.drain(24..30);

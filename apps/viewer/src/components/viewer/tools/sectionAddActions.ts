@@ -14,18 +14,26 @@ import { useSectionDistance } from './useSectionDistance';
 // Shared by the command palette and the lazy toolbar. Keep menu markup in the toolbar.
 export type AddKind = SectionPlaneAxis | 'face' | 'box' | 'alignment';
 
-/** How many doors a storey holds, from its own model's spatial tree. */
-function storeyDoorCount(storey: SectionStorey): number {
+/** How many doors each storey holds, from its own model's spatial tree; every model is read once. */
+function storeyDoorCounter(): (storey: SectionStorey) => number {
   const { models, ifcDataStore } = useViewerStore.getState();
-  const data = models.get(storey.modelId)?.ifcDataStore ?? ifcDataStore;
-  // @raw-entity-enumeration-ok the file's own doors only suggest which storey a new cut starts on
-  const storeyOf = data?.spatialHierarchy?.elementToStorey;
-  if (!data || !storeyOf) return 0;
-  // @raw-entity-enumeration-ok the file's own doors only suggest which storey a new cut starts on
-  const { byType } = data.entityIndex;
-  return ['IFCDOOR', 'IFCDOORSTANDARDCASE']
-    .flatMap((type) => byType.get(type) ?? [])
-    .filter((id) => storeyOf.get(id) === storey.expressId).length;
+  const byModel = new Map<string, Map<number, number>>();
+  return ({ modelId, expressId }) => {
+    let counts = byModel.get(modelId);
+    if (!counts) {
+      byModel.set(modelId, (counts = new Map()));
+      const data = models.get(modelId)?.ifcDataStore ?? ifcDataStore;
+      for (const type of ['IFCDOOR', 'IFCDOORSTANDARDCASE']) {
+        // @raw-entity-enumeration-ok the file's own doors only suggest which storey a new cut starts on
+        for (const door of data?.entityIndex.byType.get(type) ?? []) {
+          // @raw-entity-enumeration-ok the file's own doors only suggest which storey a new cut starts on
+          const storey = data?.spatialHierarchy?.elementToStorey?.get(door);
+          if (storey !== undefined) counts.set(storey, (counts.get(storey) ?? 0) + 1);
+        }
+      }
+    }
+    return counts.get(expressId) ?? 0;
+  };
 }
 
 /** Add a plane of `kind`; false when the set is full. One place, so the menu and the empty state cannot differ. */
@@ -38,7 +46,7 @@ export function useAddSectionPlane(): (kind: AddKind) => boolean {
       if (store.addSectionPlane(kind) === null) return false;
       const range = kind === 'down' ? sectionAxisRange(distance.bounds, 'down') : null;
       const storey = range && startStorey(distance.storeys, range,
-        (s) => store.selectedStoreys.has(toGlobalIdFromModels(store.models, s.modelId, s.expressId)), storeyDoorCount);
+        (s) => store.selectedStoreys.has(toGlobalIdFromModels(store.models, s.modelId, s.expressId)), storeyDoorCounter());
       if (storey) distance.cutAtStorey(storey);
       return true;
     }

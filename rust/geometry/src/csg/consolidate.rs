@@ -21,6 +21,7 @@ mod preservation;
 mod supported_cells;
 mod source_boundary;
 mod source_boundary_graph;
+pub(crate) use source_boundary_graph::rings as boundary_rings;
 mod source_corners;
 mod sub_results;
 

@@ -15,6 +15,7 @@ import { toGlobalIdForRef } from '@/store/globalId';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { runTier0Scan, type SearchResult, type ScanModel } from '@/lib/search/tier0-scan';
 import { orderSearchResults } from '@/lib/search/search-match';
+import { withSessionEdits } from '@/lib/search/session-edits';
 import { queryTier1Indexes, type Tier1Index } from '@/lib/search/tier1-index';
 import {
   loadRecentSearches,
@@ -50,6 +51,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     activeRuleCount,
     clearAllFilterGroups,
     models,
+    mutationVersion,
     setSelectedEntity,
     setSelectedEntityId,
     setSelectedEntityIds,
@@ -74,6 +76,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
       activeRuleCount: s.searchFilter.groups.reduce((n, g) => n + g.rules.length, 0),
       clearAllFilterGroups: s.clearAllFilterGroups,
       models: s.models,
+      mutationVersion: s.mutationVersion,
       setSelectedEntity: s.setSelectedEntity,
       setSelectedEntityId: s.setSelectedEntityId,
       setSelectedEntityIds: s.setSelectedEntityIds,
@@ -138,8 +141,11 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
         ? runTier0Scan(tier0Models, q, { limit: RESULT_LIMIT })
         : [];
 
-    return orderSearchResults([...t1Results, ...t0Results], RESULT_LIMIT);
-  }, [tier0Models, tier1Indexes]);
+    const views = useViewerStore.getState().mutationViews;
+    return withSessionEdits(orderSearchResults([...t1Results, ...t0Results], RESULT_LIMIT),
+      [...models.values()].map(({ id, ifcDataStore }) => ({ id, store: ifcDataStore, view: views.get(id) })), q, RESULT_LIMIT);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change key of the edits behind mutationViews.
+  }, [tier0Models, tier1Indexes, models, mutationVersion]);
 
   const results = useMemo<SearchResult[]>(
     () => runScan(debouncedQuery),

@@ -151,7 +151,13 @@ const DEFINITION = /^ifc(rel|property)|(type|style|properties|quantity)$/i;
  * property sets named after one); each by score, then model and id.
  */
 export function orderSearchResults(results: readonly SearchResult[], limit: number): SearchResult[] {
-  const rank = (r: SearchResult) => (r.score >= SCORE.GUID_EXACT ? 2 : DEFINITION.test(r.typeName) ? 0 : 1);
+  const ofType = new Map<string, number>(); // a broad word matches a million rows of a few classes
+  const rank = (r: SearchResult) => {
+    if (r.score >= SCORE.GUID_EXACT) return 2;
+    let known = ofType.get(r.typeName);
+    if (known === undefined) ofType.set(r.typeName, (known = DEFINITION.test(r.typeName) ? 0 : 1));
+    return known;
+  };
   const sorted = [...results].sort((a, b) => rank(b) - rank(a) || b.score - a.score
     || (a.modelId === b.modelId ? a.expressId - b.expressId : a.modelId < b.modelId ? -1 : 1));
   const seen = new Set<string>();

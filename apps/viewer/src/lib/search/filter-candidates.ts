@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { resolveCapturedEntityScope, type CapturedEntityScope, type EvaluatorModel } from '@ifc-lite/rules';
 import { runTier0Scan, type ScanModel } from './tier0-scan';
+import { withSessionEdits } from './session-edits';
 import { queryTier1Indexes, type Tier1Index } from './tier1-index';
 
 const TEXT_HIT_LIMIT = 50_000;
@@ -25,10 +26,10 @@ export function filterCandidates(
     if (rec?.status === 'ready' && rec.index) t1Indexes.push(rec.index);
     else if (model.store) t0Models.push({ id: model.id, ifcDataStore: model.store });
   }
-  const hits = [
+  const hits = withSessionEdits([
     ...(t1Indexes.length ? queryTier1Indexes(t1Indexes, trimmedQuery, { limit: TEXT_HIT_LIMIT }) : []),
     ...(t0Models.length ? runTier0Scan(t0Models, trimmedQuery, { limit: TEXT_HIT_LIMIT }) : []),
-  ];
+  ], models.map(({ id, store, mutationView }) => ({ id, store, view: mutationView })), trimmedQuery, Infinity);
   const candidates = new Map<string, Set<number>>(models.map(model => [model.id, new Set<number>()]));
   for (const hit of hits) {
     if (!captured || captured.get(hit.modelId)?.has(hit.expressId)) candidates.get(hit.modelId)?.add(hit.expressId);

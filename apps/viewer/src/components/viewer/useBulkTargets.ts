@@ -36,7 +36,7 @@ export function useBulkTargets(
       ? searchFilterResult
         ? filterResultToSearchResults(searchFilterResult, models.size === 1 ? models.keys().next().value ?? null : null)
         : []
-      : collectSearchResults(models, searchIndexes, searchQuery).filter((result) =>
+      : collectSearchResults(models, searchIndexes, useViewerStore.getState().mutationViews, searchQuery).filter((result) =>
         (searchFieldFilter === 'all' || result.matchField === searchFieldFilter)
         && (!searchModelFilter || searchModelFilter.has(result.modelId)));
     return groupBulkTargets(searchedBulkTargets(results)

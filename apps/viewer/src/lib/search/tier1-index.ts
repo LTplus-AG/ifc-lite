@@ -52,6 +52,8 @@ export interface Tier1Index {
   entries: Tier1IndexEntry[];
   /** token → indexes into `entries`; values are Uint32Arrays to avoid GC churn. */
   tokenIndex: Map<string, Uint32Array>;
+  /** Every distinct token, one per line (the first line is empty): one native text search finds a word's middle among millions. */
+  tokenText: string;
   /** GlobalId exact lookup → index into `entries`. Case-sensitive (IFC GUIDs are). */
   globalIdMap: Map<string, number>;
   /** Total entity count in the source store (for diagnostics, not query). */
@@ -188,6 +190,7 @@ export async function buildTier1Index(
     modelId,
     entries,
     tokenIndex,
+    tokenText: `\n${Array.from(tokenIndex.keys()).join('\n')}\n`,
     globalIdMap,
     sourceEntityCount: count,
     buildTimeMs: performance.now() - start,
@@ -240,6 +243,15 @@ export function queryTier1Indexes(
   return orderSearchResults(results, limit);
 }
 
+/** The lines of `text` that contain `part`; a token never contains a line break. */
+function* tokensContaining(text: string, part: string): Iterable<string> {
+  for (let at = text.indexOf(part); at >= 0;) {
+    const end = text.indexOf('\n', at);
+    yield text.slice(text.lastIndexOf('\n', at) + 1, end);
+    at = text.indexOf(part, end);
+  }
+}
+
 function scoreOneIndex(
   index: Tier1Index,
   rawQuery: string,
@@ -260,16 +272,17 @@ function scoreOneIndex(
 
   // Candidates from the token postings: an entry with a token that contains a
   // query token, or whose class that query token stands for, and how many query
-  // tokens it matched. Distinct tokens are few next to the entries, so walking
-  // them all stays cheap. The rest of the rule is shared with Tier-0.
+  // tokens it matched. The rest of the rule is shared with Tier-0.
   const hits = new Map<number, number>();
   for (const [q, qt] of query.tokens.entries()) {
     const matchedEntries = new Set<number>();
-    for (const [token, list] of index.tokenIndex) {
-      if (!token.includes(qt) && !query.tokenClasses[q].has(token)) continue;
-      for (const entryIndex of list) {
-        // A name may spell a class ("ifcdoor"); only the type itself counts for an everyday word.
-        if (token.includes(qt) || index.entries[entryIndex].typeNameLower === token) matchedEntries.add(entryIndex);
+    for (const token of tokensContaining(index.tokenText, qt)) {
+      for (const entryIndex of index.tokenIndex.get(token) ?? []) matchedEntries.add(entryIndex);
+    }
+    for (const type of query.tokenClasses[q].keys()) {
+      // A name may spell a class ("ifcdoor"); only the type itself counts for an everyday word.
+      for (const entryIndex of index.tokenIndex.get(type) ?? []) {
+        if (index.entries[entryIndex].typeNameLower === type) matchedEntries.add(entryIndex);
       }
     }
     for (const entryIndex of matchedEntries) hits.set(entryIndex, (hits.get(entryIndex) ?? 0) + 1);

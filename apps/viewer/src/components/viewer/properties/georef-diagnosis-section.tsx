@@ -223,8 +223,12 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   const listed = diagnosis?.items.filter((item) => item !== outside) ?? [];
   const counts: Record<Severity, number> = { error: 0, warning: 0, info: 0 };
   for (const item of diagnosis?.items ?? []) counts[item.finding.severity]++;
+  // A georeference of a later project in another unit is not judged (#14634).
+  const notJudged: TranslationKey | undefined = !diagnosis?.report.notJudged ? undefined
+    : diagnosis.report.facts.georeferenceLengthUnitScale === null ? 'properties.georef.check.notJudgedUnreadable' : 'properties.georef.check.notJudgedOtherUnit';
   const summary = state.status === 'running' ? t('properties.georef.check.running')
     : state.status === 'failed' ? t('properties.georef.check.failed')
+    : notJudged ? t('properties.georef.check.notJudged')
     : diagnosis?.items.length === 0 ? t('properties.georef.check.clean')
     : [
         counts.error && t('properties.georef.check.errors', { count: counts.error }),
@@ -265,6 +269,7 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
           </ul>
         </CollapsibleContent>
       </Collapsible>
+      {notJudged && <p className="px-3 pb-2 text-xs text-muted-foreground" data-testid="georef-check-not-judged">{t(notJudged)}</p>}
     </div>
   );
 }

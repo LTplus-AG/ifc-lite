@@ -72,8 +72,33 @@ pub(super) fn length_unit(pass: &Pass<'_, '_>, id: u32) -> Option<LengthUnit> {
     Some(LengthUnit { label, metres })
 }
 
-pub(super) fn project_length_unit(pass: &Pass<'_, '_>) -> Option<LengthUnit> {
-    let project = pass.of_type("IFCPROJECT").first().copied()?;
+/// The project whose `RepresentationContexts` lists context `source_crs`, or
+/// the context it is a sub-context of: the project a map conversion belongs
+/// to (#14634). The first project when there is one, or none lists it.
+fn context_project(pass: &Pass<'_, '_>, source_crs: Option<u32>) -> Option<u32> {
+    let projects = pass.of_type("IFCPROJECT");
+    let first = projects.first().copied();
+    let (true, Some(context)) = (projects.len() > 1, source_crs) else { return first };
+    // A visited set bounds the ParentContext walk, cycles included.
+    let mut chain = rustc_hash::FxHashSet::default();
+    let mut next = Some(context);
+    while let Some(id) = next.filter(|id| chain.insert(*id)) {
+        next = record(pass, id)
+            .filter(|(ty, _)| ty == "IFCGEOMETRICREPRESENTATIONSUBCONTEXT")
+            .and_then(|(_, attrs)| attrs.get(slot::IfcGeometricRepresentationSubContext::PARENT_CONTEXT.index())?.as_num())
+            .map(|id| id as u32);
+    }
+    let lists = |project: u32| {
+        record(pass, project)
+            .and_then(|(_, attrs)| attrs.get(slot::IfcProject::REPRESENTATION_CONTEXTS.index())?.as_arr().map(<[JsVal]>::to_vec))
+            .is_some_and(|contexts| contexts.iter().filter_map(JsVal::as_num).any(|id| chain.contains(&(id as u32))))
+    };
+    projects.iter().copied().find(|&project| lists(project)).or(first)
+}
+
+/// The length unit of the project the map conversion on context `source_crs` belongs to.
+pub(super) fn project_length_unit(pass: &Pass<'_, '_>, source_crs: Option<u32>) -> Option<LengthUnit> {
+    let project = context_project(pass, source_crs)?;
     let (_, attrs) = record(pass, project)?;
     let assignment = attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()? as u32;
     let (ty, units) = record(pass, assignment)?;

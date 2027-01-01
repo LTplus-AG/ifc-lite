@@ -32,6 +32,9 @@ pub use georef_details::{CoordinateOperationKind, GeoReferenceDetails};
 #[path = "georef_candidates.rs"]
 mod georef_candidates;
 
+#[path = "georef_owner.rs"]
+mod georef_owner;
+
 #[path = "georef_site.rs"]
 mod georef_site;
 pub use georef_site::{model_true_north, site_ref_location, unit_xy, SiteRefLocation};

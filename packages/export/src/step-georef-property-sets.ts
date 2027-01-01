@@ -125,7 +125,7 @@ export function updateGeoreferencingPropertySets(
   // The CRS set names the unit; without one the offsets have to be in the project's.
   let factor = 1;
   if (used.crs ? unitRef !== null && !unit?.label : unitRef !== null) {
-    const project = used.crs ? null : projectLengthUnit(pass, ctx);
+    const project = used.crs ? null : projectLengthUnit(pass, ctx, slotRef(conversion[0]));
     if (!unit || !project) return leave(present, 'georefSetsNoUnit');
     factor = unit.metres / project.metres;
   }

@@ -43,7 +43,7 @@ export function rotatePlacementAboutPivot(
 ): Pick<PlacementTransform, 'eastings' | 'northings' | 'xAxisAbscissa' | 'xAxisOrdinate'> | null {
   if (!Number.isFinite(angleDegrees)) return null;
   const mapScale = getMapUnitScale(crs, lengthUnitScale);
-  if (effectiveMapConversionForGeometry(start, mapScale, info) !== start) return null;
+  if (effectiveMapConversionForGeometry(start, mapScale, info, lengthUnitScale) !== start) return null;
   const degrees = angleDegrees % 360;
   const radians = degrees * Math.PI / 180;
   const axis = {
@@ -56,6 +56,6 @@ export function rotatePlacementAboutPivot(
   const northings = start.northings + (before.northings - after.northings);
   const next = { ...start, ...axis, eastings, northings };
   if (!Number.isFinite(eastings) || !Number.isFinite(northings)
-    || effectiveMapConversionForGeometry(next, mapScale, info) !== next) return null;
+    || effectiveMapConversionForGeometry(next, mapScale, info, lengthUnitScale) !== next) return null;
   return { ...axis, eastings, northings };
 }

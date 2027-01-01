@@ -1,0 +1,147 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! #14634: the server answer names the length unit of a later project its
+//! georeference belongs to, and guesses nothing when that project's units
+//! cannot be read. The TS twin is `georef-later-project-14634.test.ts`.
+
+use super::*;
+
+const LATER: u32 = 1_000_000;
+
+/// One project in `unit` (`m`, `mm`, `none`, `unreadable`) with plane-angle
+/// unit `angle` (`degree`, `radian`, `none`, `unreadable`), georeferenced by
+/// `georef` (`conversion`, `epset`, `site`, `rigid`, `none`).
+fn project(index: u32, unit: &str, georef: &str, angle: &str) -> String {
+    let id = |n: u32| format!("#{}", n + index * LATER);
+    let mut units = Vec::new();
+    match unit {
+        "m" => units.push(format!("{}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", id(3))),
+        "mm" => units.push(format!("{}=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", id(3))),
+        "unreadable" => units.push(format!("{}=IFCCONVERSIONBASEDUNIT({},.LENGTHUNIT.,'ROD',{});", id(3), id(9), id(999))),
+        _ => {}
+    }
+    match angle {
+        "degree" => units.push(format!(
+            "{}=IFCCONVERSIONBASEDUNIT({},.PLANEANGLEUNIT.,'DEGREE',{});\n{}=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),{});\n{}=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);",
+            id(4), id(9), id(8), id(8), id(7), id(7)
+        )),
+        "radian" => units.push(format!("{}=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", id(4))),
+        "unreadable" => units.push(format!("{}=IFCCONVERSIONBASEDUNIT({},.PLANEANGLEUNIT.,'GRADIAN',{});", id(4), id(9), id(998))),
+        _ => {}
+    }
+    let listed: Vec<String> = [(unit != "none").then(|| id(3)), (angle != "none").then(|| id(4))].into_iter().flatten().collect();
+    let in_unit = |m: f64| format!("{}.", if unit == "mm" { m * 1000.0 } else { m });
+    let scale = if unit == "mm" { "0.001" } else { "1." };
+    let site = if georef == "site" { format!("(47,30,0,0),(8,15,0,0),{}", in_unit(400.0)) } else { "$,$,$".into() };
+    let mut lines = vec![
+        // A project that declares no unit at all saves `$`: an empty assignment is not one.
+        format!("{}=IFCPROJECT('{index}project0000000000000',$,'P',$,$,$,$,({}),{});", id(1), id(10), if listed.is_empty() { "$".to_string() } else { id(2) }),
+        if listed.is_empty() { String::new() } else { format!("{}=IFCUNITASSIGNMENT(({}));", id(2), listed.join(",")) },
+        units.join("\n"),
+        format!("{}=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", id(9)),
+        format!("{}=IFCCARTESIANPOINT((0.,0.,0.));\n{}=IFCAXIS2PLACEMENT3D({},$,$);", id(5), id(6), id(5)),
+        format!("{}=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,{},$);", id(10), id(6)),
+        format!("{}=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,{},$,.MODEL_VIEW.,$);", id(11), id(10)),
+        format!("{}=IFCSITE('{index}site0000000000000000',$,'S',$,$,$,$,$,.ELEMENT.,{site},$,$);", id(20)),
+        format!("{}=IFCRELAGGREGATES('{index}aggregates00000000000',$,$,$,{},({}));", id(21), id(1), id(20)),
+    ];
+    match georef {
+        "conversion" => lines.push(format!(
+            "{}=IFCPROJECTEDCRS('EPSG:2056',$,'CH1903+',$,$,$,{});\n{}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n{}=IFCMAPCONVERSION({},{},2600000.,1200000.,400.,$,$,{scale});",
+            id(30), id(31), id(31), id(32), id(11), id(30)
+        )),
+        "epset" => lines.push(format!(
+            "{}=IFCPROPERTYSET('{index}mapconversion00000000',$,'ePSet_MapConversion',$,({},{}));\n{}=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE({}),$);\n{}=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE({}),$);\n{}=IFCPROPERTYSET('{index}projectedcrs000000000',$,'ePSet_ProjectedCRS',$,({}));\n{}=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n{}=IFCRELDEFINESBYPROPERTIES('{index}defines0000000000000',$,$,$,({}),{});",
+            id(40), id(41), id(42), id(41), in_unit(2_600_000.0), id(42), in_unit(1_200_000.0), id(45), id(46), id(46), id(47), id(20), id(40)
+        )),
+        "rigid" => {
+            let (lon, lat) = if angle == "radian" { (0.15, 0.8) } else { (8.594366926962348, 45.83662361046586) };
+            lines.push(format!(
+                "{}=IFCGEOGRAPHICCRS('EPSG:4326',$,'WGS84',$,$,$);\n{}=IFCRIGIDOPERATION({},{},IFCPLANEANGLEMEASURE({lon}),IFCPLANEANGLEMEASURE({lat}),0.);",
+                id(50), id(51), id(10), id(50)
+            ));
+        }
+        _ => {}
+    }
+    lines.join("\n")
+}
+
+fn file(projects: &[String]) -> String {
+    format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('g','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n", projects.join("\n"))
+}
+
+fn answer(projects: &[String]) -> (Georeferencing, GeoreferencingUnits) {
+    let text = file(projects);
+    let (geo, units) = extract_georeferencing_with_units(&text).expect("georeferencing");
+    assert_eq!(extract_georeferencing(&text).as_ref(), Some(&geo));
+    (geo, units)
+}
+
+#[test]
+fn a_later_projects_georeference_names_its_length_unit_14634() {
+    for georef in ["conversion", "epset"] {
+        let (_, alone) = answer(&[project(0, "mm", georef, "none")]);
+        assert_eq!(alone.length_unit_scale, None, "{georef}");
+        for (first, later, scale) in [("m", "mm", 0.001), ("mm", "m", 1.0)] {
+            let (joined, units) = answer(&[project(0, first, "none", "none"), project(1, later, georef, "none")]);
+            assert_eq!(units.length_unit_scale, Some(scale), "{georef}: {first} then {later}");
+            assert_eq!(units.refused, None);
+            let (own, _) = answer(&[project(0, later, georef, "none")]);
+            assert_eq!((joined.eastings, joined.scale), (own.eastings, own.scale), "{georef}");
+        }
+    }
+    let (site, units) = answer(&[project(0, "m", "none", "none"), project(1, "mm", "site", "none")]);
+    assert_eq!((site.source.as_deref(), units.length_unit_scale), (Some("siteLocation"), Some(0.001)));
+}
+
+#[test]
+fn the_same_unit_or_one_project_adds_nothing_14634() {
+    for projects in [
+        vec![project(0, "mm", "conversion", "none")],
+        vec![project(0, "mm", "none", "none"), project(1, "mm", "conversion", "none")],
+        vec![project(0, "m", "none", "none"), project(1, "none", "conversion", "none")],
+    ] {
+        let (geo, units) = answer(&projects);
+        assert_eq!(units, GeoreferencingUnits::default());
+        assert_eq!(geo.source.as_deref(), Some("mapConversion"));
+    }
+}
+
+#[test]
+fn an_unreadable_owner_unit_places_nothing_and_keeps_the_crs_14634() {
+    for georef in ["conversion", "epset"] {
+        let (geo, units) = answer(&[project(0, "m", "site", "none"), project(1, "unreadable", georef, "none")]);
+        assert_eq!(units.refused, Some(LATER + 1), "{georef}");
+        assert_eq!((geo.source.as_deref(), geo.eastings, geo.northings), (None, 0.0, 0.0), "{georef}");
+        assert_eq!(geo.crs_name.as_deref(), Some("EPSG:2056"), "{georef}");
+    }
+    let (site, units) = answer(&[project(0, "m", "none", "none"), project(1, "unreadable", "site", "none")]);
+    assert_eq!((site.source.as_deref(), site.orthogonal_height, units.refused), (Some("siteLocation"), 0.0, Some(LATER + 1)));
+}
+
+#[test]
+fn a_later_rigid_operation_reads_the_plane_angle_unit_of_its_project_14634() {
+    let place = |(geo, _): (Georeferencing, GeoreferencingUnits)| [(geo.eastings * 1e9).round(), (geo.northings * 1e9).round()];
+    let expected = [8_594_366_927.0, 45_836_623_610.0];
+    // Its own unit.
+    assert_eq!(place(answer(&[project(0, "m", "none", "degree"), project(1, "m", "rigid", "radian")])), expected);
+    assert_eq!(place(answer(&[project(0, "m", "none", "radian"), project(1, "m", "rigid", "degree")])), expected);
+    // None declared: the first project's, as for its objects.
+    assert_eq!(place(answer(&[project(0, "m", "none", "degree"), project(1, "m", "rigid", "none")])), expected);
+    // One that cannot be read: nothing placed, the CRS kept, the first project's site not taken instead.
+    let (geo, units) = answer(&[project(0, "m", "site", "degree"), project(1, "m", "rigid", "unreadable")]);
+    assert_eq!((geo.source.as_deref(), units.refused), (None, Some(LATER + 1)));
+    assert_eq!(geo.crs_name.as_deref(), Some("EPSG:4326"));
+}
+
+#[test]
+fn the_processing_answer_carries_the_owner_units_14634() {
+    for (later, scale, refused) in [("mm", Some(0.001), None), ("m", None, None), ("unreadable", None, Some(LATER + 1))] {
+        let text = file(&[project(0, "m", "none", "none"), project(1, later, "conversion", "none")]);
+        let metadata = crate::processor::process(text.as_bytes(), &crate::processor::ProcessingRequest::default(), &mut ()).metadata;
+        assert_eq!((metadata.georeferencing_length_unit_scale, metadata.georeferencing_units_refused), (scale, refused), "{later}");
+        assert_eq!(metadata.georeferencing, extract_georeferencing(&text), "{later}");
+    }
+}

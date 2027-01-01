@@ -187,6 +187,8 @@ pub(super) fn finish(
         schema_version, total_entities, geometry_entity_count, refused_unit_jobs,
         site_transform, building_transform, frame, times, georeferencing,
     } = extract_and_dispose(content, facts, entity_index, bag);
+    let (georeferencing, georef_units) = georeferencing.unzip();
+    let georef_units = georef_units.unwrap_or_default();
 
     ProcessingResult {
         meshes,
@@ -204,6 +206,8 @@ pub(super) fn finish(
                 is_geo_referenced: frame.needs_shift(),
             },
             georeferencing,
+            georeferencing_length_unit_scale: georef_units.length_unit_scale,
+            georeferencing_units_refused: georef_units.refused,
             ..unit_meta
         },
         stats: ProcessingStats {

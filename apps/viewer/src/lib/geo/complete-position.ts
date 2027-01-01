@@ -12,7 +12,7 @@ import {
   extractGeoreferencingOnDemand, inferMapUnitScaleFromLabel, SI_PREFIX_MULTIPLIERS,
   type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS,
 } from '@ifc-lite/parser';
-import { getIfcLengthUnitScale } from './effective-georef';
+import { getGeoreferenceLengthUnitScale } from './effective-georef';
 import { factorsBridgeUnits } from './geo-scale';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
 import type { ViewerState } from '@/store';
@@ -98,7 +98,7 @@ export function georefCompletion(
   if (!edited || !dataStore) return position;
   const file = extractGeoreferencingOnDemand(dataStore);
   const crs: Partial<ProjectedCRS> = pending?.projectedCRS ?? {};
-  const metres = getIfcLengthUnitScale(dataStore);
+  const metres = getGeoreferenceLengthUnitScale(dataStore);
   const carried = (source: Partial<ProjectedCRS>) => CRS_FIELDS.flatMap((field): GeorefCompletion[] => {
     const value = source[field];
     return crs[field] === undefined && value !== undefined ? [{ entity: 'projectedCRS', field, value }] : [];

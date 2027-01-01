@@ -481,7 +481,8 @@ fn native_scan_candidates_preserve_georeferencing_with_properties_disabled() {
 #[test]
 fn supplied_georeferencing_candidates_preserve_order() {
     let index = Arc::new(ifc_lite_core::build_entity_index(TWO_CONVERSIONS_IFC));
-    let geo = extract_georeferencing_from_candidates(
+    let (geo, _) = extract_georeferencing_from_candidates(
+        TWO_CONVERSIONS_IFC.as_bytes(),
         &mut EntityDecoder::with_arc_index(TWO_CONVERSIONS_IFC, index),
         &[(10, IfcType::IfcProjectedCRS), (12, IfcType::IfcMapConversion), (11, IfcType::IfcMapConversion)],
     ).unwrap();

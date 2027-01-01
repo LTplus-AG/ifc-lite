@@ -61,8 +61,30 @@ export function lengthUnit(pass: ExportPass, ctx: PropertySetContext, id: number
   return { label: named !== undefined && Math.abs(named - metres) <= 1e-9 * named ? name : null, metres };
 }
 
-export function projectLengthUnit(pass: ExportPass, ctx: PropertySetContext): LengthUnit | null {
-  const project = finalRecord(pass, ctx, pass.effective.byType.get('IFCPROJECT')?.[0]);
+/**
+ * The project whose `RepresentationContexts` lists context `sourceCrs`, or the one it is a sub-context of: the project
+ * a map conversion belongs to (#14634). The first project when there is one, or none lists it.
+ */
+function contextProject(pass: ExportPass, ctx: PropertySetContext, sourceCrs: number | null): number | undefined {
+  const projects = pass.effective.byType.get('IFCPROJECT') ?? [];
+  if (projects.length <= 1 || sourceCrs === null) return projects[0];
+  // A visited set bounds the ParentContext walk, cycles included.
+  const chain = new Set<number>();
+  for (let id: IfcAttributeValue | undefined = sourceCrs; typeof id === 'number' && !chain.has(id);) {
+    chain.add(id);
+    const context = finalRecord(pass, ctx, id);
+    id = context?.type.toUpperCase() === 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT' ? context.attributes[6] : undefined;
+  }
+  const owner = projects.find((id) => {
+    const contexts = finalRecord(pass, ctx, id)?.attributes[7];
+    return Array.isArray(contexts) && contexts.some((ref) => typeof ref === 'number' && chain.has(ref));
+  });
+  return owner ?? projects[0];
+}
+
+/** The length unit of the project the map conversion on context `sourceCrs` belongs to. */
+export function projectLengthUnit(pass: ExportPass, ctx: PropertySetContext, sourceCrs: number | null): LengthUnit | null {
+  const project = finalRecord(pass, ctx, contextProject(pass, ctx, sourceCrs));
   const assignment = finalRecord(pass, ctx, project?.attributes[8]);
   if (assignment?.type.toUpperCase() !== 'IFCUNITASSIGNMENT') return null;
   const list = assignment.attributes[0];

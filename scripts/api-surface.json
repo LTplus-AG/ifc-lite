@@ -10517,6 +10517,7 @@
     "generateStepFile: function",
     "georefPsetKey: function",
     "georefPsetsInUse: function",
+    "georeferenceLengthUnitScale: function",
     "getAllAttributesForEntity: function",
     "getAttributeNameAt: function",
     "getAttributeNames: function",

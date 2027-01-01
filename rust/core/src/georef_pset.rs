@@ -20,7 +20,8 @@ use super::georef_operation::{
     apply_rigid_translation, plane_angle_label_to_degrees, project_plane_angle_unit_to_degrees, typed_measure,
     RigidTarget,
 };
-use super::{GeoRefExtractor, GeoRefSource, GeoReference};
+use super::georef_owner::{plane_angle_project, property_set_project};
+use super::{GeoRefExtractor, GeoRefSource, GeoReference, GeoReferenceDetails};
 use crate::decoder::EntityDecoder;
 use crate::error::Result;
 use crate::generated::IfcType;
@@ -104,11 +105,15 @@ struct GeorefPsets {
 impl GeoRefExtractor {
     /// Extract from georeferencing property sets (fallback). Returns the
     /// placement and whether an `ePSet_ProjectedCRS.MapUnit` label resolved
-    /// (`None` when none is authored).
+    /// (`None` when none is authored). Names in `details` the project the
+    /// operation set is attached to, when it is a later one of `projects`
+    /// (#14634).
     pub(super) fn extract_from_pset(
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],
-        well_known_text: &mut Option<String>,
+        details: &mut GeoReferenceDetails,
+        projects: &[u32],
+        owner_of: &dyn Fn(u32) -> Option<u32>,
     ) -> Result<Option<(GeoReference, Option<bool>)>> {
         // The match is case-insensitive: the buildingSMART geo-referencing
         // guide spells these `ePSet_…` (capital S), but real authoring tools
@@ -160,6 +165,9 @@ impl GeoRefExtractor {
             (conversion, scaled, _) => (scaled.into_iter().chain(conversion).collect(), false),
         };
         let (props, placement_refused) = Self::read_operation_psets(decoder, &operation_psets)?;
+        let owner = operation_psets.first().and_then(|&set| property_set_project(decoder, projects, set, owner_of));
+        details.owner_project = owner.filter(|owner| Some(*owner) != found.project);
+        let mut angle_refused = false;
 
         let mut georef = GeoReference::new();
         // `ePSet_ProjectedCRS`, else `ePSet_GeographicCRS` for a rigid operation only: a geographic set is
@@ -182,7 +190,12 @@ impl GeoRefExtractor {
                     angle_unit_to_degrees: match (geographic, crs.angle_unit) {
                         (false, _) => None,
                         (true, Some(label)) => plane_angle_label_to_degrees(&label),
-                        (true, None) => project_plane_angle_unit_to_degrees(decoder, found.project),
+                        (true, None) => {
+                            let project = plane_angle_project(decoder, found.project, owner);
+                            let degrees = project_plane_angle_unit_to_degrees(decoder, project);
+                            angle_refused = project != found.project && degrees.is_none();
+                            degrees
+                        }
                     },
                 };
                 let measure = |name: &str| props.get(name).and_then(|prop| typed_measure(prop.attr(nominal)));
@@ -227,7 +240,7 @@ impl GeoRefExtractor {
         match georef.crs_name.as_deref().map(str::trim) {
             Some("WKT") if !geographic => {
                 if let Some(text) = georef.crs_description.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-                    *well_known_text = Some(text.to_owned());
+                    details.well_known_text = Some(text.to_owned());
                 }
             }
             None | Some("") => {
@@ -237,8 +250,10 @@ impl GeoRefExtractor {
             _ => {}
         }
 
+        // A later project's plane-angle unit that cannot be read places nothing, and nothing else is taken (#14634).
+        details.owner_angle_unit_refused = !placed && angle_refused;
         georef.sanitize_transform();
-        Ok(georef.has_georef().then_some((georef, crs.map_unit_resolved)))
+        Ok((georef.has_georef() || details.owner_angle_unit_refused).then_some((georef, crs.map_unit_resolved)))
     }
 
     /// The operation sets' members by name, a later copy winning (the TS twin's `scalarValues`), and whether the

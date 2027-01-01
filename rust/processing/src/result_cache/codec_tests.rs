@@ -101,6 +101,8 @@ pub(super) fn full_result() -> ProcessingResult {
         length_unit_scale: Some(0.001),
         length_unit_refused: Some(7),
         georeferencing: Some(Georeferencing { crs_name: Some("EPSG:2056".into()), eastings: 2.6e6, transform_matrix: [1.0; 16], map_unit_scale: Some(1.0), ..Default::default() }),
+        georeferencing_length_unit_scale: Some(0.001),
+        georeferencing_units_refused: Some(9),
         ..Default::default()
     };
     ProcessingResult {

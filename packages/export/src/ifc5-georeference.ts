@@ -12,7 +12,7 @@
 import { checkIfcxGeoreference, type IfcxGeoreference } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
-  extractGeoreferencingOnDemand, extractLengthUnitScale, inferMapUnitScaleFromLabel, mapAxisPair,
+  extractGeoreferencingOnDemand, extractLengthUnitScale, georeferenceLengthUnitScale, inferMapUnitScaleFromLabel, mapAxisPair,
   type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS,
 } from '@ifc-lite/parser';
 import { editsGeoreferenceRecords } from './ifc5-georeference-records.js';
@@ -128,7 +128,8 @@ function convert(
     const old = COORDINATES.filter((field) => mapEdits[field] === undefined && (field !== 'orthogonalHeight' || map[field] !== 0));
     if (old.length) refuse('geographic', old.map(inIfc));
   }
-  const projectScale = lengthUnitScale(dataStore);
+  // The unit of the project the georeference belongs to (#14634).
+  const projectScale = georeferenceLengthUnitScale(source, lengthUnitScale(dataStore));
   const unit = mapUnitScale(source, crsEdits.mapUnit, projectScale);
   if (unit === undefined) refuse('mapUnit', ['MapUnit'], crsEdits.mapUnit);
   if (leftOut.length || !crs || !map || !code || unit === undefined) return { leftOut };

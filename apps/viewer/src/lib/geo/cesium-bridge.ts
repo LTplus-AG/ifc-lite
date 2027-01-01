@@ -106,7 +106,7 @@ export async function createCesiumBridge(
   mapConversion: MapConversion,
   projectedCRS: ProjectedCRS,
   coordinateInfo?: CoordinateInfo,
-  lengthUnitScale = 1,
+  statedLengthUnitScale?: number,
   /**
    * If provided, replaces the IFC-derived origin altitude (mapConversion's
    * OrthogonalHeight + viewer-space Z) for the enuToEcef origin used by both
@@ -124,6 +124,8 @@ export async function createCesiumBridge(
   /** Globe placement setting (`globe-placement.ts`); Anchor when omitted. */
   placementMode: GlobePlacementMode = 'anchor',
 ): Promise<CesiumBridge | null> {
+  // An unstated unit stays unstated for the #9480 anchor check, which then reads the geometry's (#14634).
+  const lengthUnitScale = statedLengthUnitScale ?? 1;
   const projDef = await resolveProjection(projectedCRS);
   if (!projDef) return null;
 
@@ -139,6 +141,7 @@ export async function createCesiumBridge(
     mapConversion,
     resolveMapUnitToMetreScale(projectedCRS.mapUnitScale, lengthUnitScale),
     coordinateInfo,
+    statedLengthUnitScale,
   );
   const axis = resolveMapAxisDirection(mapConversion.xAxisAbscissa, mapConversion.xAxisOrdinate);
   if (!axis) return null;
@@ -151,7 +154,7 @@ export async function createCesiumBridge(
     authoredConversion,
     projectedCRS,
     coordinateInfo,
-    lengthUnitScale,
+    statedLengthUnitScale,
     placementHeightOverride,
     heightsAreEllipsoidal,
   );

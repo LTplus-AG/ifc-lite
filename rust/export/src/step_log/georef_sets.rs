@@ -211,7 +211,8 @@ pub(crate) fn update<'a>(
     let unit_ref = crs.get(slot::IfcProjectedCRS::MAP_UNIT.index()).and_then(|s| slot_ref(s));
     let requested_unit = g.projected_crs.as_ref().and_then(|c| c.get("mapUnit"));
     let unit = unit_ref.and_then(|id| length_unit(pass, id));
-    let Some(factor) = resolve_unit_factor(pass, projected, unit_ref, requested_unit.is_some(), unit.as_ref()) else {
+    let source_crs = conversion.get(slot::IfcCoordinateOperation::SOURCE_CRS.index()).and_then(|s| slot_ref(s));
+    let Some(factor) = resolve_unit_factor(pass, projected, (unit_ref, source_crs), requested_unit.is_some(), unit.as_ref()) else {
         leave(pass, &present, NO_UNIT);
         return Ok(());
     };
@@ -294,7 +295,7 @@ pub(crate) fn update<'a>(
 fn resolve_unit_factor(
     pass: &Pass<'_, '_>,
     projected: bool,
-    unit_ref: Option<u32>,
+    (unit_ref, source_crs): (Option<u32>, Option<u32>),
     requested_unit: bool,
     unit: Option<&LengthUnit>,
 ) -> Option<f64> {
@@ -304,7 +305,7 @@ fn resolve_unit_factor(
     if projected {
         return unit.filter(|u| u.label.is_some()).map(|_| 1.0);
     }
-    Some(unit?.metres / project_length_unit(pass)?.metres)
+    Some(unit?.metres / project_length_unit(pass, source_crs)?.metres)
 }
 
 fn edited_crs_details(pass: &Pass<'_, '_>, g: &GeorefMutations, crs_id: u32) -> Vec<&'static str> {

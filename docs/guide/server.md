@@ -155,6 +155,14 @@ rotation, and a local→map 4×4 matrix) — matching `@ifc-lite/parser`. For th
 JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
 `X-IFC-Metadata` header.
 
+In a file with several projects, the georeference may belong to a later project
+with another length unit than `length_unit_scale`, the first project's. Then
+`metadata.georeferencing_length_unit_scale` states that project's unit: read the
+map conversion with it. When that project's units cannot be read,
+`metadata.georeferencing_units_refused` names it, and the coordinate operation is
+left out with only the CRS kept (for the `IfcSite` fallback, the elevation is
+left at 0).
+
 If the server cannot read the first `IfcProject` record or its unit assignment,
 it reports the project ID in `length_unit_refused`, omits the length scale
 and produces no geometry. The data model remains available. Affected

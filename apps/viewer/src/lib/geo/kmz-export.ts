@@ -8,7 +8,7 @@
  * both go through one georef → WGS84 → COLLADA KMZ path (#1427).
  */
 
-import { extractGeoreferencingOnDemand, extractLengthUnitScale, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, extractLengthUnitScale, georeferenceLengthUnitScale, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import { getMapUnitScale } from './cesium-placement';
@@ -39,7 +39,7 @@ export function modelHasGeoreference(dataStore: IfcDataStore | null | undefined,
 function resolveKmzGeoreference(dataStore: IfcDataStore | null | undefined, mutations?: GeorefMutationData) {
   if (!dataStore) return null;
   const info = extractGeoreferencingOnDemand(dataStore);
-  const scale = extractLengthUnitScale(dataStore.source, dataStore.entityIndex) ?? 1;
+  const scale = georeferenceLengthUnitScale(info, extractLengthUnitScale(dataStore.source, dataStore.entityIndex) ?? 1);
   // Presence is decided AFTER merging: unsaved additions can be the only georeference (#1427).
   const conversion = mergeMapConversion(info?.mapConversion, mutations?.mapConversion);
   const crs = mergeProjectedCRS(info?.projectedCRS, mutations?.projectedCRS, scale);
@@ -104,7 +104,7 @@ export function kmzSuggestsAbsoluteAltitude(
   input: Pick<BuildKmzInput, 'geometryResult' | 'dataStore' | 'mutations'>,
 ): boolean {
   const info = extractGeoreferencingOnDemand(input.dataStore);
-  const scale = extractLengthUnitScale(input.dataStore.source, input.dataStore.entityIndex) ?? 1;
+  const scale = georeferenceLengthUnitScale(info, extractLengthUnitScale(input.dataStore.source, input.dataStore.entityIndex) ?? 1);
   const conversion = mergeMapConversion(info?.mapConversion, input.mutations?.mapConversion);
   const crs = mergeProjectedCRS(info?.projectedCRS, input.mutations?.projectedCRS, scale);
   // `mergeProjectedCRS` alone doesn't know the georeference's `source`, so an
@@ -140,7 +140,7 @@ export function resolveKmzHeading(
   coordinateInfo: CoordinateInfo | undefined,
 ): { xAxisAbscissa?: number; xAxisOrdinate?: number } {
   const mapScale = resolveMapUnitToMetreScale(crs?.mapUnitScale, lengthUnitScale);
-  const effective = effectiveMapConversionForGeometry(conversion, mapScale, coordinateInfo);
+  const effective = effectiveMapConversionForGeometry(conversion, mapScale, coordinateInfo, lengthUnitScale);
   return { xAxisAbscissa: effective.xAxisAbscissa, xAxisOrdinate: effective.xAxisOrdinate };
 }
 
@@ -156,7 +156,7 @@ export function resolveKmzAltitude(
   coordinateInfo: CoordinateInfo | undefined,
 ): number {
   const mapScale = resolveMapUnitToMetreScale(crs?.mapUnitScale, lengthUnitScale);
-  const effective = effectiveMapConversionForGeometry(conversion, mapScale, coordinateInfo);
+  const effective = effectiveMapConversionForGeometry(conversion, mapScale, coordinateInfo, lengthUnitScale);
   return computeKmzAltitude(effective.orthogonalHeight, crs, lengthUnitScale, coordinateInfo);
 }
 

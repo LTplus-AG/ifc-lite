@@ -34,6 +34,10 @@ pub(crate) const SURFACE_CREASE_EPS: f64 = 1e-9;
 /// or the separation between revolved profile ends. This absorbs projection error.
 /// Unit: relative.
 pub(crate) const ANALYTIC_RIM_REL: f64 = 1e-6;
+/// How far rounding moves a corner of a plane face, as a part of its largest
+/// coordinate: eight steps, for a placement and a point on a curve.
+/// Unit: relative.
+pub(crate) const PLANE_CORNER_REL: f64 = 8.0 * f64::EPSILON;
 
 /// Below this fraction of the cylinder radius, an axial point has no reliable angle.
 /// Unit: relative.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned advanced-shell faces and standalone spline surface construction.
 use super::advanced_face::{
-    lower_bspline, lower_face, note_face_refused, parse_rational_weights, shared_steps, BSplinePlan, FacePlan,
+    lower_bspline, lower_face, note_face_refused, openings, parse_rational_weights, shared_steps, BSplinePlan, FacePlan,
 };
 use crate::{Error, Mesh, Result, TessellationQuality};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
@@ -60,7 +60,14 @@ pub(crate) fn lower_brep(
     let (plans, _) = shared_steps::lower_shell(
         round,
         quality,
-        || lower_faces(faces, decoder, quality, rtc_file_units),
+        || {
+            let mut entries = lower_faces(faces, decoder, quality, rtc_file_units);
+            let shell: Option<Vec<_>> = entries.iter_mut().map(|entry| Some((entry.id, entry.plan.as_mut()?))).collect();
+            if let Some(mut shell) = shell {
+                openings::cut_openings(&mut shell, decoder, quality);
+            }
+            entries
+        },
         |entry| entry.plan.as_mut().map(shared_steps::ShellFace::Planned),
     );
     Ok(AdvancedBrepPlan {

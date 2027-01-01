@@ -34,13 +34,7 @@ use nalgebra::Matrix4;
 /// triangulated once.
 pub(super) fn lower_planar(face: &DecodedEntity, decoder: &mut EntityDecoder,
     quality: TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>) -> Result<FaceGeometry> {
-    let mut plans = planar_plans(face, decoder, quality, rtc_file_units)?;
-    // One region is the face as before; several are the disjoint outer bounds of one face (#9945).
-    Ok(match plans.len() {
-        0 => FaceGeometry::Empty,
-        1 => FaceGeometry::Planar(plans.remove(0)),
-        _ => FaceGeometry::PlanarRegions(plans),
-    })
+    Ok(FaceGeometry::of_plane(planar_plans(face, decoder, quality, rtc_file_units)?))
 }
 
 /// A planar face as one plan per region ([`super::bounds::face_regions`]); regions with no outer ring are dropped.

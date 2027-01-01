@@ -1,0 +1,136 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A plate and a drum as an `IfcAdvancedBrep`, and what to measure on them.
+
+use super::solid::{reversed, Round, Solid};
+use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
+use ifc_lite_geometry::Mesh;
+
+/// West, south, east and north side.
+pub type Place = [f64; 4];
+pub type Corners = Vec<[f64; 3]>;
+
+pub fn rect([x0, y0, x1, y1]: Place, z: f64) -> Corners {
+    vec![[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]
+}
+
+pub fn back(mut corners: Corners) -> Corners {
+    corners.reverse();
+    corners
+}
+
+/// A plate 4 m by 3 m and 1 m thick, and beside it a drum: a shell without a
+/// round face is left alone.
+pub struct Plate {
+    pub solid: Solid,
+    pub top: usize,
+}
+
+pub const PLATE: Place = [0., 0., 4., 3.];
+pub const DEEP: f64 = 0.5;
+
+impl Plate {
+    /// With `corners` on the rim of its top, and all its walls but those in `open`.
+    pub fn new(corners: &Corners, open: &[usize]) -> Self {
+        Self::at(0., corners, open)
+    }
+
+    /// The same, `far` from the origin.
+    pub fn at(far: f64, corners: &Corners, open: &[usize]) -> Self {
+        let mut solid = Solid::new();
+        solid.far = far;
+        let (low, high) = (solid.circle(0., 10., 0.5, 2), solid.circle(1., 10., 0.5, 2));
+        solid.walls(&low, &high, false, Round::Cylinder);
+        let (down, up) = (solid.level(0., false), solid.level(1., true));
+        solid.filled(down, &reversed(&low.edges), true);
+        solid.filled(up, &high.edges, true);
+        let (down, top) = (solid.level(0., false), solid.level(1., true));
+        let mut plate = Self { solid, top };
+        plate.face(down, &back(corners.iter().map(|&[x, y, _]| [x, y, 0.]).collect()));
+        plate.walls(corners, 0., 1., open);
+        plate
+    }
+
+    /// A filled face.
+    pub fn face(&mut self, plane: usize, corners: &Corners) {
+        let edges = self.solid.polygon(corners);
+        self.solid.filled(plane, &edges, true);
+    }
+
+    pub fn holed(&mut self, plane: usize, corners: &Corners, hole: &Corners) {
+        let (outer, inner) = (self.solid.polygon(corners), self.solid.polygon(hole));
+        self.solid.holed(plane, &outer, &inner);
+    }
+
+    /// Walls under each side of `corners`, which run round what they enclose
+    /// counter-clockwise, or clockwise round a recess.
+    pub fn walls(&mut self, corners: &Corners, from: f64, to: f64, open: &[usize]) {
+        for i in (0..corners.len()).filter(|i| !open.contains(i)) {
+            let ([x0, y0, _], [x1, y1, _]) = (corners[i], corners[(i + 1) % corners.len()]);
+            let plane = self.solid.plane([x0, y0, from], [y1 - y0, x0 - x1, 0.]);
+            self.face(plane, &vec![[x0, y0, from], [x1, y1, from], [x1, y1, to], [x0, y0, to]]);
+        }
+    }
+
+    /// The walls and the floor of a recess, and a filled face over it.
+    pub fn recess(&mut self, place: Place, open: &[usize]) {
+        self.walls(&back(rect(place, 1.)), DEEP, 1., open);
+        let floor = self.solid.level(DEEP, true);
+        self.face(floor, &rect(place, DEEP));
+        self.face(self.top, &back(rect(place, 1.)));
+    }
+}
+
+pub fn parts(mesh: &Mesh) -> impl Iterator<Item = [[f64; 3]; 3]> + '_ {
+    let at = |i: &u32| [0, 1, 2].map(|axis| f64::from(mesh.positions[3 * *i as usize + axis]) + mesh.origin[axis]);
+    mesh.indices.chunks_exact(3).map(move |t| [at(&t[0]), at(&t[1]), at(&t[2])])
+}
+
+/// Upward and downward area in the top of the plate.
+pub fn top(mesh: &Mesh) -> (f64, f64) {
+    let (mut up, mut down) = (0., 0.);
+    for [a, b, c] in parts(mesh).filter(|t| t.iter().all(|p| p[0] < 5. && (p[2] - 1.).abs() < 1e-6)) {
+        let area = 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+        if area > 0. {
+            up += area;
+        } else {
+            down -= area;
+        }
+    }
+    (up, down)
+}
+
+/// The edges without a partner and the volume without the drum.
+pub fn open_and_volume(mesh: &Mesh) -> (usize, f64) {
+    let edges = EdgeLedger::build(mesh, VertexKey::GridMul(1e6), Degenerate::Reject);
+    assert!(!edges.rejected() && !edges.is_empty());
+    let step = std::f64::consts::TAU / 37.;
+    (edges.unbalanced().count(), signed_volume(mesh) - 0.25 * 18.5 * step.sin())
+}
+
+pub fn assert_cut(what: &str, plate: Plate, area: f64, volume: f64) {
+    let mesh = plate.solid.mesh();
+    let ((open, got), (up, down)) = (open_and_volume(&mesh), top(&mesh));
+    assert_eq!(open, 0, "{what}: edges without a partner");
+    assert!((got - volume).abs() < 1e-3, "{what}: {got} m3, not {volume}");
+    assert!((up - area).abs() < 1e-5 && down < 1e-9, "{what}: {up} m2 up and {down} m2 down, not {area}");
+}
+
+/// Nothing is cut: the top and the lid lie on each other as the file gives them.
+pub fn assert_uncut(what: &str, plate: Plate, area: f64) {
+    let (up, down) = top(&plate.solid.mesh());
+    assert!((up + down - area).abs() < 1e-5, "{what}: {up} m2 up and {down} m2 down, not {area} together");
+}
+
+pub const LID: Place = [1., 1., 3., 2.];
+
+/// A recess under a lid that proves itself an opening.
+pub fn one_recess() -> Plate {
+    let whole = rect(PLATE, 1.);
+    let mut plate = Plate::new(&whole, &[]);
+    plate.face(plate.top, &whole);
+    plate.recess(LID, &[]);
+    plate
+}

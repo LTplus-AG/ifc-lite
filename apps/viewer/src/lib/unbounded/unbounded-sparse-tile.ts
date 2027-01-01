@@ -6,6 +6,7 @@ import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { IfcAPI } from '@ifc-lite/wasm';
 import { installTileClosure, isRecoverableClosureLimitError, TileBlockCache, type TileSource } from './sparse-tile-closure.js';
 import type { UnboundedPrototypePayload, UnboundedTilePagePayload, UnboundedTilePayload } from './tile-codec.js';
+import { groupByUnits, type ProjectUnitClasses, type UnitScales } from './project-unit-classes.js';
 import type { ScanFrame } from './unbounded-scan-protocol.js';
 import {
   appendRebasedPages, mergeInstancedBuckets, packFlatPages, protoHashKey, type InstancedBucket,
@@ -16,6 +17,8 @@ export interface TileFrame extends ScanFrame {
   preamble: Uint8Array;
   planeAngleToRadians: number;
   repMapIds: Uint32Array;
+  /** Without it, every element is in the units of the frame. */
+  projectUnits?: ProjectUnitClasses;
 }
 
 export interface TileTask {
@@ -108,14 +111,14 @@ async function meshAtOrigin(source: TileSource, frame: TileFrame, task: TileTask
     instanceCount += out.instanceCount;
   }
 
-  async function processBatch(batch: Uint32Array): Promise<void> {
+  async function processBatch(batch: Uint32Array, units: UnitScales): Promise<void> {
     if (batch.length === 0) return;
     try {
       const { voids, missingCount } = await installTileClosure(api, source, batch, blockCache);
       missingDependencies += missingCount;
       collect(api.meshUnboundedTileSparse(
-        batch, frame.lengthScale, ...frame.rtcZup, frame.needsShift, ...originYup,
-        voids.keys, voids.counts, voids.values, [], [], frame.planeAngleToRadians, frame.repMapIds, hashes,
+        batch, units.lengthScale, ...frame.rtcZup, frame.needsShift, ...originYup,
+        voids.keys, voids.counts, voids.values, [], [], units.planeAngleToRadians, frame.repMapIds, hashes,
       ));
     } catch (err) {
       if (!isRecoverableClosureLimitError(err)) throw err;
@@ -125,8 +128,8 @@ async function meshAtOrigin(source: TileSource, frame: TileFrame, task: TileTask
       }
       api.sparseEndTile();
       const mid = batch.length >>> 1;
-      await processBatch(batch.subarray(0, mid));
-      await processBatch(batch.subarray(mid));
+      await processBatch(batch.subarray(0, mid), units);
+      await processBatch(batch.subarray(mid), units);
     } finally {
       api.sparseEndTile();
     }
@@ -137,8 +140,10 @@ async function meshAtOrigin(source: TileSource, frame: TileFrame, task: TileTask
   try {
     api.sparseBegin(frame.preamble, 4 * 1024 * 1024);
     try {
-      for (let start = 0; start < productIds.length; start += BATCH_SIZE) {
-        await processBatch(productIds.subarray(start, start + BATCH_SIZE));
+      for (const group of groupByUnits(productIds, frame)) {
+        for (let start = 0; start < group.productIds.length; start += BATCH_SIZE) {
+          await processBatch(group.productIds.subarray(start, start + BATCH_SIZE), group);
+        }
       }
     } finally {
       api.sparseEnd();

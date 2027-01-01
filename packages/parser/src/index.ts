@@ -74,8 +74,10 @@ export {
   resolveLengthUnit,
   resolveOwningIfcProjectId,
   type LengthUnitSource,
+  type RelatedLookup,
   type ResolvedLengthUnit,
 } from './unit-extractor.js';
+export { extractRelFast } from './columnar-parser-relationships.js';
 export { declareProjectUnits, declaredProjectUnits } from './project-unit-set.js';
 export { measureUnitTypes, unitSiOffset } from './project-units-symbols.js';
 export { declaredPlaneAngleToRadians } from './plane-angle-unit.js';

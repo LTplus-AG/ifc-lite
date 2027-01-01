@@ -151,10 +151,12 @@ fn closed_loop_self_intersects(loop_: &[Point2<f64>]) -> bool {
 /// curve. Closed-loop aware (last == first is preserved). Returns the
 /// original polyline unchanged when it doesn't look over-tessellated or
 /// when simplification would drop it below `SIMPLIFIED_MIN_VERTICES`.
+/// Only the preview quality levels call it (#16016).
 ///
 /// See [`eligibility::smooth_curve_diagonal`] for the detection criteria.
 /// `length_unit_scale` converts profile units to metres (the decoder's
 /// `length_unit_scale()`); pass `1.0` for metre-authored / unit-less input.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 pub(super) fn simplify_smooth_curve_polyline(
     points: &[Point2<f64>],
     length_unit_scale: f64,

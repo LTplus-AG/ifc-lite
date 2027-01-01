@@ -60,7 +60,7 @@ pub(super) fn close_split_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
 }
 
 fn close_welded_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
-    let welded = dedup_cut_vertices_within(cut, host, true);
+    let welded = dedup_cut_vertices_within(cut, host, true, f64::INFINITY);
     let tol = weld_tolerance(&welded, host, &vec![true; welded.positions.len() / 3], true);
     let closed = close_t_junctions(&welded, tol, LATTICE, None, usize::MAX, false)?;
     if !closed_and_consistently_wound(&closed) { return None; }

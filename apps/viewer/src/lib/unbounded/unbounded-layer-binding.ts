@@ -41,7 +41,7 @@ export interface SessionCallbacks {
   /** Which objects can't be shown, whenever that changes. Nothing is reported while there are none. */
   onUnshown?: (counts: UnshownCounts) => void;
   onIndexComplete: (info: Summary & Bounds & {
-    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
+    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians' | 'projectUnits' | 'rtcZup' | 'needsShift'>;
   }) => void;
   /** The scan found no position for any object. This is the box of the first tile that tells where it is. */
   onFirstPlace?: (bounds: Bounds) => void;
@@ -52,11 +52,11 @@ export interface SessionCallbacks {
 }
 
 export function buildTileFrame(scout: ScoutResult): TileFrame {
-  const { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds } = scout;
+  const { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds, projectUnits } = scout;
   if (![...rtcZup, ...scout.window0BoundsMin, ...scout.window0BoundsMax].every(Number.isFinite)) {
     throw new RangeError('IFC world coordinates exceed the supported range');
   }
-  return { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds };
+  return { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds, ...(projectUnits && { projectUnits }) };
 }
 
 export async function meshPreviewTile(

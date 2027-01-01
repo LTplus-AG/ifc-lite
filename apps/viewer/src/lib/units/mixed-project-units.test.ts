@@ -238,6 +238,37 @@ describe('projects in different units (#14566)', () => {
     assert.deepEqual(await mixedProjectUnitsOf(null), []);
   });
 
+  it('streamed: names only units that cannot be read when each project is drawn in its own (#14634)', async () => {
+    const { readMixedProjectUnits: read } = await streamedComparison();
+    const first = { lengthScale: 0.001, planeAngleToRadians: 1 };
+    const projectUnits = { scales: [first, { lengthScale: 1, planeAngleToRadians: 1 }], starts: Uint32Array.of(2), classes: Uint16Array.of(1) };
+    const of = (...projects: string[][]) => read(streamed(step(projects)), projects.map((_, i) => i + 1), { ...first, projectUnits });
+    assert.deepEqual(await of([MM, RAD], [M, degree()]), []);
+    const mixed = await of([MM, RAD], [M, RAD], [CONTEXT_UNIT, RAD]);
+    assert.deepEqual(await messages(mixed), [
+      '"merged.ifc" holds projects in different units, and the length unit of at least one of them cannot be read. The 3D view draws that project in mm, so its objects can have the wrong size and position. All other projects are drawn in their own unit.',
+    ]);
+    const PACED_ANGLE = "IFCCONTEXTDEPENDENTUNIT(#9,.PLANEANGLEUNIT.,'PACES')";
+    assert.match((await messages(await of([MM, RAD], [M, PACED_ANGLE]))).join(), /the angle unit of at least one of them cannot be read.* in rad,/);
+    // As the normal loader: it knows a foot by its name, but refuses these two whatever their names say.
+    const unread = async (...units: string[]) => (await of([MM, RAD], units)).map(({ kind }) => kind);
+    for (const factor of ['$', '0.', '-1.']) {
+      assert.deepEqual(await unread(foot('FOOT', factor), RAD), [], factor);
+      assert.deepEqual(await unread(foot('US SURVEY FOOT', factor), RAD), ['length'], factor);
+      assert.deepEqual(await unread(M, degree(factor)), ['angle'], factor);
+    }
+    // It leaves out a prefix that IFC does not define, and says so on the console only.
+    assert.deepEqual(await unread('IFCSIUNIT(*,.LENGTHUNIT.,.BANANA.,.METRE.)', RAD), []);
+    // A unit, or all units, that the file does not hold.
+    const without = async (record: RegExp) => {
+      const text = step([[MM, RAD], [M, RAD]]);
+      assert.match(text, record);
+      return (await read(streamed(text.replace(record, '')), [1, 2], { ...first, projectUnits })).map(({ kind }) => kind);
+    };
+    assert.deepEqual(await without(/#201=.*\n/), ['length']);
+    assert.deepEqual(await without(/#200=.*\n/), ['length']);
+  });
+
   it('names every unit and the one that is drawn', async () => {
     assert.deepEqual(await messages([length('mm', 'm', null), angle('°', 'rad')]), [
       '"merged.ifc" holds projects in different length units (mm, m, unreadable unit). The 3D view draws everything in one unit (mm), so objects of projects in another unit can have the wrong size and position. To see them correctly, open the source files instead.',

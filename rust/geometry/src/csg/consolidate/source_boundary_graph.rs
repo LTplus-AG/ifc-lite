@@ -5,7 +5,8 @@
 //! Exact source topology for the optional boundary-preserving retry.
 use super::{plane_merge::PlaneTri, supported_cells::point_key as key};
 use nalgebra::Point3;
-use std::collections::{BTreeMap, BTreeSet};
+use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 type Edge = (usize, usize);
 type Use = (usize, usize, usize);
@@ -69,8 +70,8 @@ pub(super) fn partition(tris: &[PlaneTri]) -> Option<Partition> {
 
 /// Cancel only opposed original edges, then require directed degree one.
 /// Every surviving segment is retained verbatim, including collinear corners.
-pub(super) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec<usize>>> {
-    let mut edges = BTreeSet::new();
+pub(crate) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec<usize>>> {
+    let mut edges = FxHashSet::default();
     for &face in component {
         let t = faces[face];
         for i in 0..3 {
@@ -78,14 +79,15 @@ pub(super) fn rings(faces: &[[usize; 3]], component: &[usize]) -> Option<Vec<Vec
             if !edges.remove(&(b,a)) && !edges.insert((a,b)) { return None; }
         }
     }
-    // Ascending by origin, because `edges` is; the flag marks a walked segment.
-    let mut next: Vec<(usize, usize, bool)> = Vec::with_capacity(edges.len());
-    let mut incoming = BTreeSet::new();
-    for (a,b) in edges {
-        if next.last().is_some_and(|last| last.0 == a) || !incoming.insert(b) { return None; }
-        next.push((a,b,false));
+    // Ascending by origin; the flag marks a walked segment.
+    let mut next: Vec<(usize, usize, bool)> = edges.into_iter().map(|(a,b)| (a,b,false)).collect();
+    next.sort_unstable();
+    let mut incoming: Vec<usize> = next.iter().map(|s| s.1).collect();
+    incoming.sort_unstable();
+    // Each point is left once and reached once.
+    if next.is_empty() || next.windows(2).any(|w| w[0].0 == w[1].0) || !next.iter().map(|s| s.0).eq(incoming) {
+        return None;
     }
-    if next.is_empty() || next.iter().any(|(p,..)| !incoming.contains(p)) { return None; }
     let mut result = Vec::new();
     for first in 0..next.len() {
         if next[first].2 { continue; }

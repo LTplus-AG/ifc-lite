@@ -98,6 +98,13 @@ function displayEnumValue(value: unknown, companion: string | undefined): string
   return `${display} (${companion})`;
 }
 
+/** A property or quantity as its row shows it: a number that 4 decimals cut to 0 or -0 reads 0 only if it is compared as 0. */
+function displayField({ value, zero }: ComparedField, companion: string | undefined): string {
+  const display = displayEnumValue(value, companion);
+  if (typeof value !== 'number' || Number(display) !== 0) return display;
+  return zero ? '0' : String(value);
+}
+
 /** The user-defined qualifier for one revision: `ObjectType` on occurrences or
  *  `ElementType` on type objects. Both already sit in the extracted attribute
  *  map (via {@link extractAllEntityAttributes} / `getObjectType`), so a
@@ -217,18 +224,18 @@ function diffFieldMap(
     const name = (af ?? bf)!.name;
     if (af && bf) {
       if (sameValue(af.compared, bf.compared)) continue;
-      let before = displayEnumValue(af.value, aCompanion) + unitBeside(af, bf);
-      let after = displayEnumValue(bf.value, bCompanion) + unitBeside(bf, af);
-      // 0.00001 km against 0.00002 km is a change in SI, and both read 0 with 4 decimals: show all digits then.
+      let before = displayField(af, aCompanion) + unitBeside(af, bf);
+      let after = displayField(bf, bCompanion) + unitBeside(bf, af);
+      // 1.00001 km against 1.00002 km is a change in SI, and both read 1 with 4 decimals: show all digits then.
       if (before === after && typeof af.value === 'number' && typeof bf.value === 'number') {
         before = String(af.value) + unitBeside(af, bf);
         after = String(bf.value) + unitBeside(bf, af);
       }
       out.push({ category, group, name, before, after, kind: 'changed' });
     } else if (bf) {
-      out.push({ category, group, name, after: displayEnumValue(bf.value, bCompanion), kind: 'added' });
+      out.push({ category, group, name, after: displayField(bf, bCompanion), kind: 'added' });
     } else if (af) {
-      out.push({ category, group, name, before: displayEnumValue(af.value, aCompanion), kind: 'removed' });
+      out.push({ category, group, name, before: displayField(af, aCompanion), kind: 'removed' });
     }
   }
 }

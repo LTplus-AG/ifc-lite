@@ -18,6 +18,8 @@ export interface ComparedField {
   value: unknown;
   /** The value in SI with its dimension: decides whether the field changed. */
   compared: unknown;
+  /** Whether it is compared as 0, as 1e-17 is. */
+  zero: boolean;
   /** The unit of `value`, its own or that of the project. */
   unit?: string;
 }
@@ -27,15 +29,18 @@ export interface ComparedField {
 const shownNumber = (value: unknown, compared: unknown): unknown =>
   typeof value === 'number' && typeof compared === 'string' ? compared : value;
 
+/** A number with a unit is compared as an object with its dimension. */
+const inText = (compared: unknown): unknown => (typeof compared === 'object' && compared !== null ? JSON.stringify(compared) : compared);
+
 export function propertyField(
   group: string, property: ExtractedPropertySets[number]['properties'][number], units: ProjectUnits, store: IfcDataStore,
 ): ComparedField {
   const { name, value, dataType, unit } = property;
-  const compared = scaledPropertyValue(value, dataType, units, property, store);
+  const scaled = (number: unknown): unknown => scaledPropertyValue(number, dataType, units, property, store);
+  const compared = scaled(value);
   return {
     group, name, value: shownNumber(value, compared),
-    // A number with a unit is compared as an object with its dimension.
-    compared: typeof compared === 'object' && compared !== null ? JSON.stringify(compared) : compared,
+    compared: inText(compared), zero: inText(compared) === inText(scaled(0)),
     unit: unit ?? (dataType ? units.unitForMeasure(dataType)?.symbol : undefined),
   };
 }
@@ -44,6 +49,7 @@ export function quantityField(group: string, quantity: ReturnType<typeof compare
   const compared = scaledQuantityValue(quantity, units);
   return {
     group, name: quantity.name, value: shownNumber(quantity.value, compared), compared,
+    zero: compared === scaledQuantityValue({ ...quantity, value: 0 }, units),
     unit: quantity.explicitUnit ?? formatQuantityUnit(quantity.type, units) ?? undefined,
   };
 }

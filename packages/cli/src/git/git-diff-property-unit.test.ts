@@ -59,6 +59,8 @@ it('shows the unit when a plain number becomes a length, and the other way round
 
 it('shows small values that differ with all their digits', async () => {
   expect(await changes([length('0.00001'), '#35'], [length('0.00002'), '#35'])).toEqual([{ kind: 'changed', before: '0.00001', after: '0.00002' }]);
+  expect(await changes([length('-0.00001'), '#35'], [length('0.'), '#35'])).toEqual([{ kind: 'changed', before: '-0.00001', after: '0' }]);
+  expect(await changes([length('-0.'), '$'], [length('5.'), '$'])).toEqual([{ kind: 'changed', before: '0', after: '5' }]);
   expect(await changes([length('3.5'), '$'], [length('3.5000001'), '$'])).toEqual([]);
 });
 

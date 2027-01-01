@@ -87,12 +87,34 @@ describe('the details of a change', () => {
     const km = (quantity: string) => ({ projectUnits: KM, quantity: `IFCQUANTITYLENGTH('Length',$,$,${quantity},$)` });
     assert.deepEqual(await compare(load(length('0.00001'), '$', km('3.')), load(length('0.00002'), '$', km('3.'))), { changed: true, rows: ['Size: 0.00001 -> 0.00002'] });
     assert.deepEqual(await compare(load(length('3.'), '$', km('0.00001')), load(length('3.'), '$', km('0.00002'))), { changed: true, rows: ['Length: 0.00001 -> 0.00002'] });
+    assert.deepEqual(await compare(load(length('1.00001'), KM), load(length('1.00002'), KM)), { changed: true, rows: ['Size: 1.00001 -> 1.00002'] });
   });
 
   it('do not list float noise, and keep 4 decimals where they tell the values apart', async () => {
     const noise = { quantity: "IFCQUANTITYLENGTH('Length',$,$,3.0000001,$)" };
     assert.deepEqual(await compare(load(length('3.5')), load(length('3.5000001'), '$', noise)), SAME);
     assert.deepEqual(await compare(load(length('3.5000001')), load(length('4.123456'))), { changed: true, rows: ['Size: 3.5 -> 4.1235'] });
+  });
+
+  it('never show a value as 0 that the comparison does not take as 0, and never show -0', async () => {
+    const size = async (a: [string, string?], b: [string, string?]) => (await compare(load(length(a[0]), a[1]), load(length(b[0]), b[1]))).rows;
+    assert.deepEqual(await size(['-0.00001', KM], ['0.', KM]), ['Size: -0.00001 -> 0']);
+    assert.deepEqual(await size(['-0.00001', KM], ['0.00001', KM]), ['Size: -0.00001 -> 0.00001']);
+    assert.deepEqual(await size(['0.00001', KM], ['20.', MM]), ['Size: 0.00001 km -> 20 mm']);
+    assert.deepEqual(await size(['0.00001', KM], ['0.', M]), ['Size: 0.00001 km -> 0 m']);
+    assert.deepEqual(await size(['0.00001', KM], ['0.00011', KM]), ['Size: 0.00001 -> 0.0001']);
+    const quantity = (value: string) => load(length('3.'), '$', { quantity: `IFCQUANTITYLENGTH('Length',$,${KM},${value},$)` });
+    assert.deepEqual((await compare(quantity('-0.00001'), quantity('0.'))).rows, ['Length: -0.00001 -> 0']);
+    assert.deepEqual((await compare(quantity('0.00001'), quantity('0.00011'))).rows, ['Length: 0.00001 -> 0.0001']);
+  });
+
+  it('show a value as 0 that the comparison takes as 0', async () => {
+    assert.deepEqual((await compare(load(length('1.E-17')), load(length('5.')))).rows, ['Size: 0 -> 5']);
+    assert.deepEqual((await compare(load(length('-1.E-17')), load(length('5.')))).rows, ['Size: 0 -> 5']);
+    assert.deepEqual((await compare(load(temperature('-1.E-17'), C), load(temperature('5.'), C))).rows, ['Size: 0 -> 5']);
+    assert.deepEqual((await compare(load(length('0.01'), MM), load(length('5.'), MM))).rows, ['Size: 0.01 -> 5'], 'other rows keep their digits');
+    assert.deepEqual(await compare(load(length('-1.E-17')), load(length('0.'))), SAME);
+    assert.deepEqual(await compare(load('IFCREAL(-1.E-17)'), load('IFCREAL(0.)')), SAME);
   });
 
   it('list the same number of a quantity in another unit', async () => {

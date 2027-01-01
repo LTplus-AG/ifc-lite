@@ -779,18 +779,38 @@ meshes that were never moved, pass
 | You pass with `meshes` | Result |
 |---|---|
 | `coordinateInfo` from a load, or with both shifts stated | taken as it is |
-| `coordinateInfo` with a shift left out, `originShift` alone, or neither | the session loads the file once and compares. It throws an error if most meshes, moved back by what you stated, are not where the file puts them |
+| `coordinateInfo` with a shift left out, `originShift` alone, or neither | the session compares your meshes with the file. It throws an error if most of them, moved back by what you stated, are not where the file puts them |
+| `originShift` alone that fits about as well in both axis systems | error |
 | `originShift` and `coordinateInfo` with different shifts, zero included | error |
 
-The session cannot notice a complete `coordinateInfo` that is wrong, such as one
-from another load or without a move you made yourself.
+A complete `coordinateInfo` is trusted. If it is wrong, for example from another
+load or without a move you made yourself, the elements are written to the wrong place.
+The same applies to a single mesh you moved, unless the session loads the file for the next check.
 
-`session.simplify()` also leaves an element as it is when its mesh does not show
-that its openings are cut out, for example after a load with `skipVoids`. Its
-openings then stay as they are too. If your `meshes` leave openings out, the
-session loads the file once to look at them. Both are in `skipped` as `invalid-geometry`, and a console warning names
-the uncut elements. Level 5 is a bounding box without holes, so this check does not
-apply there. Leftovers thinner than 5 mm are not noticed.
+The simplified shape of an element replaces its openings, so the session checks
+that they are cut out of its mesh. For `meshes` of yours it compares volume and
+surface with its own load of the file, which cuts every opening. Meshes
+from a load with `skipVoids` do not match. The comparison allows for rounding
+only: one micrometre over the whole surface, or 0.1 litres per 100 m², and up to ten
+times that for meshes with stored coordinates beyond 8 m.
+Pass the `geometryProcessor` that made the meshes, because
+another `tessellationQuality` gives curved shapes another volume.
+
+Both checks share one load of the file. It happens in the first `simplify()`
+that needs it and takes as long as `process()`. None is needed with a complete
+`coordinateInfo` while you simplify only elements without openings, or at level 5,
+a bounding box without holes. Once the file is loaded, the session also compares
+where each selected element is. One that lies elsewhere or has another size keeps its original shape.
+
+Elements that do not pass are in `skipped` as `invalid-geometry`, and a console
+warning names them. The same happens if the engine failed to cut an opening. The
+session finds that by looking for material inside the opening, where it does not
+notice leftovers thinner than 5 mm.
+
+An opening keeps its original shape as long as an element it cuts does. This is
+decided when you export, so the order of your `simplify()` calls does not matter.
+`exportIfc()` lists such openings in `report.skipped` and `report.warnings`.
+`getSimplifiedGeometry()` leaves them out with a console warning.
 
 After `session.simplify(expressIds)`, call `session.getSimplifiedGeometry()` to take a
 read-only snapshot of the current replacements. It copies the positions,
@@ -830,8 +850,8 @@ longer be read from the file. An opening nothing refers to is removed.
 without a shape, two for a removed one, the opening and its relationship.
 
 An opening keeps its cut if you moved it to another wall or edited the opening,
-its placement or its geometry. If you had simplified the edited opening as well,
-your edit is written and its simplified shape is left out. The simplified wall
+its placement or its geometry. If you had simplified an opening whose shape you edited,
+your edit is written and the simplified shape is left out. The simplified wall
 can still contain the original cut. Check `report.warnings` before using the exported shape.
 
 Resetting the session does not undo edits already applied to a view.

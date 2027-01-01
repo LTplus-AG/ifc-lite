@@ -9,7 +9,7 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { EntityExtractor, IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
-import { effectiveSingleRef } from './effective-index-refs.js';
+import { authoredEntityRefs, effectiveSingleRef } from './effective-index-refs.js';
 import type { DemeshApplyReport, DemeshEditorLike } from './demesh-writer.js';
 import { collectReferencedEntityIds } from './reference-collector.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
@@ -76,6 +76,28 @@ export interface OpeningSource {
   schema: string | undefined;
   /** What the caller had edited before the writer touched the view: its own changes to openings are not edits. */
   edited: ReadonlySet<number>;
+}
+
+/**
+ * Everything an `IfcRelVoidsElement` names as its opening, in the file or
+ * through a pending edit. The type does not matter: `IfcOpeningStandardCase`
+ * and `IfcVoidingFeature` cut too.
+ */
+export function openingIds(
+  byId: IfcDataStore['entityIndex']['byId'], extractor: EntityExtractor, view: MutablePropertyView | null, schema: string | undefined,
+): Set<number> {
+  const refs: number[] = [];
+  // @raw-entity-enumeration-ok the source relationships name the source openings; edited and new ones are added to them
+  for (const [id, ref] of byId) {
+    if (ref.type.toUpperCase() !== VOIDS.toUpperCase()) continue;
+    const opening = sourceRef(extractor.extractAttribute(ref, 5));
+    const effective = view ? effectiveSingleRef(view, id, VOIDS, 'RelatedOpeningElement', opening, undefined, schema) : opening;
+    for (const found of [opening, effective]) if (found !== undefined) refs.push(found);
+  }
+  for (const { type, attributes } of view?.getNewEntities() ?? []) {
+    if (type.toUpperCase() === VOIDS.toUpperCase()) refs.push(...authoredEntityRefs(attributes[5]));
+  }
+  return new Set(refs);
 }
 
 /** IfcProduct.Representation. */
@@ -172,9 +194,9 @@ export function voidsToStrip(
  * replace it. Placements are not part of the shape.
  */
 export function openingShapeEdited(
-  id: number, bytes: Uint8Array | IfcSourceBytes, source: OpeningSource,
+  id: number, bytes: Uint8Array | IfcSourceBytes, source: OpeningSource, openings: ReadonlySet<number>,
 ): boolean {
-  if (!source.edited.size || source.byId.get(id)?.type.toUpperCase() !== 'IFCOPENINGELEMENT') return false;
+  if (!openings.has(id)) return false;
   if (source.edited.has(id)) return true;
   const shape = sourceShape(source, id);
   if (shape === undefined) return false;

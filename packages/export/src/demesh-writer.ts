@@ -27,7 +27,7 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
-import { openingShapeEdited } from './demesh-openings.js';
+import { openingIds, openingShapeEdited } from './demesh-openings.js';
 import { PROTECTED_TYPES, pruneReplacedSubgraphs } from './demesh-prune.js';
 import { stepReal } from './step-serialization.js';
 
@@ -81,7 +81,7 @@ export interface DemeshApplyReport {
   /** Original-geometry entities tombstoned by the prune. */
   prunedEntityCount: number;
   /**
-   * How many records stopped cutting: each removed `IfcRelVoidsElement`, each removed `IfcOpeningElement`, and each
+   * How many records stopped cutting: each removed `IfcRelVoidsElement`, each removed opening, and each
    * opening that stayed without a shape. A removed opening therefore counts twice with its relationship, a kept one once.
    */
   strippedOpeningCount: number;
@@ -162,7 +162,10 @@ export function applySimplifiedGeometry(
     return style.expressId;
   };
 
-  const edited: ReadonlySet<number> = editor.getMutationView?.().getEditedEntityIds() ?? new Set();
+  const view = editor.getMutationView?.() ?? null;
+  const edited: ReadonlySet<number> = view?.getEditedEntityIds() ?? new Set();
+  const openings = edited.size ? openingIds(byId, extractor, view, store.schemaVersion) : new Set<number>();
+  const openingSource = { byId, extractor, protectedTypes: PROTECTED_TYPES, schema: store.schemaVersion, edited };
   /** productId -> the entities authored for it. */
   const authored = new Map<number, number[]>();
   /** productId -> the old Representation ref it was detached from (if any). */
@@ -185,9 +188,11 @@ export function applySimplifiedGeometry(
       report.skipped.push({ expressId: el.expressId, reason: 'no-representation-attribute' });
       continue;
     }
-    if (openingShapeEdited(el.expressId, source, { byId, extractor, protectedTypes: PROTECTED_TYPES, schema: store.schemaVersion, edited })) {
+    if (openingShapeEdited(el.expressId, source, openingSource, openings)) {
       report.skipped.push({ expressId: el.expressId, reason: 'invalid-geometry' });
-      report.warnings.push(`Kept the edited shape of opening #${el.expressId}; its simplified shape is from before the edit.`);
+      report.warnings.push(view?.isDeleted(el.expressId)
+        ? `Opening #${el.expressId} stays deleted; its simplified shape is not used.`
+        : `Kept the edited shape of opening #${el.expressId}; its simplified shape is from before the edit.`);
       continue;
     }
     // Malformed geometry is rejected, never repaired: a trailing coordinate

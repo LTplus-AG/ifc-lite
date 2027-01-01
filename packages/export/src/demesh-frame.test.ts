@@ -12,7 +12,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { GeometryProcessor, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { farModel, isReplaced, largestGap, stepVertices, wallId, type FarProject, type Point } from './__fixtures__/far-model.js';
 import { DemeshSession, type DemeshSessionOptions } from './demesh-session.js';
 
@@ -208,7 +208,46 @@ describe.skipIf(!available)('#16107 DemeshSession far from the origin', () => {
     });
   });
 
+  it.each<[string, (from: { coordinateInfo: CoordinateInfo }) => DemeshSessionOptions]>([
+    ['no frame', () => ({})],
+    ['part of the frame', ({ coordinateInfo }) => ({ coordinateInfo: { originShift: coordinateInfo.originShift } })],
+  ])('leaves one moved element of three out and names it: %s', async (_name, stated) => {
+    const near: FarProject[] = [{ site: [5, 7, 1], walls: WALLS }];
+    const { meshes, coordinateInfo } = await load(near);
+    const one = meshes.flatMap((m) => (m.expressId === B ? moved([m], [94, 0, 0]) : [m]));
+    const source = farModel(near);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const session = new DemeshSession(source, { geometryProcessor: gp, meshes: one, ...stated({ coordinateInfo }) });
+    expect((await session.simplify([A, B], 1)).skipped).toEqual([{ expressId: B, reason: 'invalid-geometry' }]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`not where the file.*#${B}$`)));
+    warn.mockRestore();
+    const { bytes, report } = await session.exportIfc();
+    expect(report.replaced).toEqual([A]);
+    for (const id of [A, B]) expect(largestGap(stepVertices(bytes, id), stepVertices(source, id))).toBeLessThan(TOLERANCE_M);
+  });
+
   describe('originShift alone', () => {
+    // Y = 0 and Z = -1.4992 m leave a JS shift of 0.8 mm, so both readings are within a millimetre of the file.
+    const CLOSE: FarProject[] = [{ site: [0, 0, 0], walls: [-20_000, 0, 10, 20, 30].map((x): Point => [x, 0, -1.4992]) }];
+
+    it('takes the reading that fits better when both are within a millimetre', async () => {
+      const { meshes, coordinateInfo } = await load(CLOSE);
+      const { x, y, z } = coordinateInfo.originShift;
+      expect([Math.abs(y) > 5e-4, Math.abs(y) < 1e-3]).toEqual([true, true]);
+      const source = farModel(CLOSE);
+      for (const originShift of [{ x, y: 0 - z, z: y }, { x, y, z }]) {
+        const session = new DemeshSession(source, { geometryProcessor: gp, meshes, originShift });
+        await session.simplify([A], 1);
+        expect(largestGap(stepVertices((await session.exportIfc()).bytes, A), stepVertices(source, A))).toBeLessThan(TOLERANCE_M);
+      }
+    });
+
+    it('refuses when the meshes lie halfway between both readings', async () => {
+      const projects: FarProject[] = [{ site: [0, 0, 0], walls: WALLS }];
+      const meshes = moved((await load(projects)).meshes, [-300, -0.0004, 0]);
+      await expect(simplify(projects, { meshes, originShift: { x: 300, y: 0, z: 0.0008 } })).rejects.toThrow(/about as well in Y-up as in Z-up/);
+    });
+
     it('accepts a shift along x, which reads the same in both axis systems', async () => {
       const projects: FarProject[] = [{ site: [0, 0, 0], walls: WALLS }];
       const { meshes } = await load(projects);

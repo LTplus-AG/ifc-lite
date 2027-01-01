@@ -178,9 +178,9 @@ export function pruneReplacedSubgraphs(
 
   // -- Apply tombstones.
   let openingCount = emptyRemainingOpenings(baked, deleted, editor, authored, report);
+  const openings = new Set(candidates.values());
   for (const id of deleted) {
-    const type = byId.get(id)?.type.toUpperCase();
-    if (type === 'IFCRELVOIDSELEMENT' || type === 'IFCOPENINGELEMENT') openingCount++;
+    if (candidates.has(id) || openings.has(id)) openingCount++;
     if (editor.removeEntity(id)) report.prunedEntityCount++;
   }
   for (const id of deadOverlayStyledItems) {

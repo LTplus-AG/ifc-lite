@@ -3,14 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Whether the openings of an element are really cut out of its meshes (#16107).
- * The simplified element replaces its openings, so a mesh that still fills one
- * (loaded with `skipVoids`, or after a failed cut) would lose the hole for
- * good. Doubt counts as not cut.
+ * The openings of a model, and whether the engine cut them out (#16107). The
+ * simplified element replaces its openings, so after a failed cut it would
+ * lose the hole for good. Doubt counts as not cut.
  */
 
-import type { GeometryProcessor, MeshData, Vec3 } from '@ifc-lite/geometry';
-import { ifcToViewerAxes, totalYupOffset } from '@ifc-lite/geometry/world-frame';
+import type { MeshData } from '@ifc-lite/geometry';
 import { EntityExtractor, scanIfcEntities, type EntityRef } from '@ifc-lite/parser';
 
 export interface SourceIndex {
@@ -116,10 +114,10 @@ function near(t: Triangles, box: { min: Vec; max: Vec }, along: readonly number[
   return Float64Array.from(kept);
 }
 
-/** Where the line through `at` along `axis` meets the surface, in order. */
-function crossings(t: Triangles, axis: number, at: Vec): number[] {
+/** Where the line through `at` along `axis` meets the surface, in order, and whether it goes in (1) or out (-1). */
+function crossings(t: Triangles, axis: number, at: Vec): Array<[number, number]> {
   const [a, b] = [(axis + 1) % 3, (axis + 2) % 3];
-  const hits: number[] = [];
+  const hits: Array<[number, number]> = [];
   for (let i = 0; i < t.length; i += 9) {
     let inside = false;
     for (let m = 0, n = 6; m < 9; n = m, m += 3) {
@@ -129,9 +127,22 @@ function crossings(t: Triangles, axis: number, at: Vec): number[] {
     if (!inside) continue;
     const p = corner(t, i);
     const normal = cross(sub(corner(t, i + 3), p), sub(corner(t, i + 6), p));
-    hits.push(p[axis] - ((at[a] - p[a]) * normal[a] + (at[b] - p[b]) * normal[b]) / normal[axis]);
+    hits.push([p[axis] - ((at[a] - p[a]) * normal[a] + (at[b] - p[b]) * normal[b]) / normal[axis], -Math.sign(normal[axis])]);
   }
-  return hits.sort((m, n) => m - n);
+  return hits.sort((m, n) => m[0] - n[0]);
+}
+
+/** The stretches between `hits` that are inside. Bodies that overlap count once. Null when the surface is open there. */
+function stretches(hits: ReadonlyArray<[number, number]>): Array<[number, number]> | null {
+  const inside: Array<[number, number]> = [];
+  let depth = 0;
+  let from = 0;
+  for (const [at, step] of hits) {
+    if (depth === 0) from = at;
+    depth += step;
+    if (depth === 0) inside.push([from, at]);
+  }
+  return depth === 0 ? inside : null;
 }
 
 /** Distance from `p` to the surface. */
@@ -181,7 +192,7 @@ const UP = [0.06, 0.27, 0.51, 0.72, 0.95];
  * opening in three directions, and the host faces that reach into it, look for
  * material inside. False when they find some, or when the opening is no closed body.
  */
-function isCut(host: readonly MeshData[], opening: readonly MeshData[]): boolean {
+export function isCut(host: readonly MeshData[], opening: readonly MeshData[]): boolean {
   const first = opening.find((m) => m.indices.length > 0);
   if (!first) return false;
   const [x, y, z] = first.positions.subarray(first.indices[0] * 3);
@@ -204,17 +215,19 @@ function isCut(host: readonly MeshData[], opening: readonly MeshData[]): boolean
       const at: Vec = [0, 0, 0];
       at[a] = box.min[a] + size[a] * s;
       at[b] = box.min[b] + size[b] * r;
-      const empty = crossings(hole, axis, at);
-      if (empty.length === 0 || empty.length % 2) continue;
+      const empty = stretches(crossings(hole, axis, at));
+      if (!empty?.length) continue;
       probed = true;
       const inside = (along: number): boolean => { const p: Vec = [...at]; p[axis] = along; return within(p); };
       for (const t of reached) {
         const hits = crossings(t, axis, at);
-        for (let i = 0; i < empty.length; i += 2) {
-          if (hits.some((h) => h > empty[i] && h < empty[i + 1] && inside(h))) return false;
-          for (let k = 0; hits.length % 2 === 0 && k < hits.length; k += 2) {
-            const [from, to] = [Math.max(empty[i], hits[k]), Math.min(empty[i + 1], hits[k + 1])];
-            if (to > from && inside((from + to) / 2)) return false;
+        const filled = stretches(hits) ?? [];
+        for (const [start, end] of empty) {
+          if (hits.some(([h]) => h > start && h < end && inside(h))) return false;
+          for (const stretch of filled) {
+            const [from, to] = [Math.max(start, stretch[0]), Math.min(end, stretch[1])];
+            // Three points, as one may lie on a face inside the opening where two of its bodies overlap.
+            if (to > from && [0.3, 0.5, 0.8].some((s) => inside(from + (to - from) * s))) return false;
           }
         }
       }
@@ -224,49 +237,8 @@ function isCut(host: readonly MeshData[], opening: readonly MeshData[]): boolean
     for (let i = 0; i < t.length; i += 9) {
       const p = clippedCentre([corner(t, i), corner(t, i + 3), corner(t, i + 6)], box);
       if (!p || !within(p)) continue;
-      const line = crossings(hole, 0, p);
-      if (line.length % 2 === 0 && line.filter((h) => h < p[0]).length % 2) return false;
+      if (stretches(crossings(hole, 0, p))?.some(([start, end]) => start < p[0] && p[0] < end)) return false;
     }
   }
   return probed;
-}
-
-/** The meshes of `ids` from a load of the source, moved into the frame of meshes that were moved by `offset` (Z-up). */
-async function loadMeshes(
-  gp: GeometryProcessor, source: Uint8Array, ids: ReadonlySet<number>, offset: Readonly<Vec3>,
-): Promise<MeshData[]> {
-  const { meshes, coordinateInfo } = await gp.process(source);
-  const from = totalYupOffset(coordinateInfo);
-  const to = ifcToViewerAxes(offset);
-  return meshes.filter((m) => ids.has(m.expressId)).map((m) => {
-    const o = m.origin ?? [0, 0, 0];
-    return { ...m, origin: [o[0] + from.x - to.x, o[1] + from.y - to.y, o[2] + from.z - to.z] as Vec };
-  });
-}
-
-/**
- * Take the elements whose openings are not cut out of their mesh from `levels`.
- * A bounding box (level 5) has no holes anyway. `cut` keeps the answers of a
- * session. Openings the caller left out of `meshes` come from a load of the source.
- */
-export async function refuseUncut(
-  gp: GeometryProcessor, source: Uint8Array, meshes: readonly MeshData[], offset: Readonly<Vec3>,
-  levels: Map<number, number>, openings: ReadonlyMap<number, number[]>, cut: Map<number, boolean>,
-): Promise<Array<{ expressId: number; reason: string }>> {
-  const hosts = [...levels].filter(([id, level]) => level < 5 && openings.has(id)).map(([id]) => id);
-  const unknown = hosts.filter((id) => !cut.has(id));
-  const records = new Map<number, MeshData[]>(unknown.flatMap((id) => [id, ...openings.get(id)!]).map((id) => [id, []]));
-  for (const mesh of meshes) records.get(mesh.expressId)?.push(mesh);
-  const shown = unknown.filter((id) => records.get(id)!.length > 0);
-  const missing = new Set(shown.flatMap((id) => openings.get(id)!).filter((id) => records.get(id)!.length === 0));
-  if (missing.size) for (const mesh of await loadMeshes(gp, source, missing, offset)) records.get(mesh.expressId)!.push(mesh);
-  for (const id of shown) cut.set(id, openings.get(id)!.every((opening) => isCut(records.get(id)!, records.get(opening)!)));
-
-  const uncut = hosts.filter((id) => cut.get(id) === false);
-  for (const id of uncut) levels.delete(id);
-  if (uncut.length) {
-    console.warn(`DemeshSession: left ${uncut.length} element(s) as they are, because their meshes do not show that their `
-      + `openings are cut out: ${uncut.slice(0, 20).map((id) => `#${id}`).join(', ')}${uncut.length > 20 ? ', ...' : ''}`);
-  }
-  return uncut.map((expressId) => ({ expressId, reason: 'invalid-geometry' }));
 }

@@ -134,7 +134,7 @@ impl Execution {
         mesh: &Mesh,
         ctx: &VoidContext,
     ) -> Option<(Mesh, Option<VoidContext>)> {
-        match self.try_prism_cut_guarded(mesh, ctx)? {
+        match self.try_prism_cut_guarded(mesh, ctx, false)? {
             PrismCut::Direct(out, residual) => Some((out, residual)),
             PrismCut::GuardedPartial { ext, .. } => {
                 commit_telemetry(&ext);
@@ -145,10 +145,13 @@ impl Execution {
 
     /// Try the analytic prism subtraction on `mesh`, deferring telemetry when
     /// extended handling leaves residual openings for downstream stages.
+    /// With `complete_only`, `None` as soon as the plan leaves an opening out:
+    /// no pass then cuts them all (#13918).
     pub(in crate::router::voids) fn try_prism_cut_guarded(
         &self,
         mesh: &Mesh,
         ctx: &VoidContext,
+        complete_only: bool,
     ) -> Option<PrismCut> {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.prism_attempts = c.prism_attempts.saturating_add(1));
@@ -167,6 +170,10 @@ impl Execution {
         }
         let min_vol = min_opening_volume(self.tessellation_quality);
         let plan = plan_cuts(mesh, ctx);
+        let plans_all = plan.residual_idx.is_empty() && !plan.vetoed.contains(&true);
+        if complete_only && !plans_all {
+            return None;
+        }
         let ext = Self::run_prism_pass(mesh, ctx, tris, &plan, min_vol, true);
         if !ext.used_ext {
             commit_telemetry(&ext);

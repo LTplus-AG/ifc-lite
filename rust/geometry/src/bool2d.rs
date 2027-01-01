@@ -16,7 +16,10 @@ use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
 use nalgebra::Point2;
 
+mod crossing;
 mod staged_grid;
+
+pub(crate) use crossing::merge_crossing_footprints;
 
 /// Epsilon for floating point comparisons in 2D operations
 #[cfg(test)]

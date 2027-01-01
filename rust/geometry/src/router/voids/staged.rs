@@ -24,7 +24,20 @@ impl Execution {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.staged_mixed_attempts = c.staged_mixed_attempts.saturating_add(1));
         let (candidate, telemetry) = crate::telemetry_transaction::capture(|| {
-            let Some((holed, corrections)) = self.try_bool2d_cut(mesh, cut) else {
+            let planar = self.try_bool2d_cut(mesh, cut).map(|planar| (planar, false));
+            // The retry follows every refusal of the planar cut, whatever its
+            // reason, and passes the same gates on the merged outlines.
+            // Without the prism route the retry's residual cuts would all be
+            // exact, which is the work it is there to save.
+            let merged = || {
+                if !prism_cut::enabled() {
+                    return None;
+                }
+                self.try_merged_bool2d_cut(mesh, cut)
+            };
+            let Some(((holed, corrections), merged)) =
+                planar.or_else(|| merged().map(|planar| (planar, true)))
+            else {
                 #[cfg(feature = "opening-perf-trace")]
                 crate::opening_perf_trace::record(|c| c.staged_planar_refusals = c.staged_planar_refusals.saturating_add(1));
                 return None;
@@ -41,15 +54,36 @@ impl Execution {
             let provisional = Execution::new(self.tessellation_quality);
             #[cfg(feature = "opening-perf-trace")]
             crate::opening_perf_trace::record(|c| c.staged_residual_calls = c.staged_residual_calls.saturating_add(1));
-            let candidate = provisional.apply_void_context(holed, residual, element_id);
+            let candidate = if merged {
+                // Not at the price of a kernel cut: without the retry, this
+                // host's openings often need none (#13918).
+                let Some(recessed) = provisional.cut_all_as_prisms(&holed, residual, element_id)
+                else {
+                    #[cfg(feature = "opening-perf-trace")]
+                    crate::opening_perf_trace::record(|c| {
+                        c.staged_residual_refusals = c.staged_residual_refusals.saturating_add(1)
+                    });
+                    return None;
+                };
+                recessed
+            } else {
+                provisional.apply_void_context(holed, residual, element_id)
+            };
             let Some(candidate) = prism_cut::correct_planar_overlap(&candidate, &corrections) else {
                 #[cfg(feature = "opening-perf-trace")]
                 crate::opening_perf_trace::record(|c| c.staged_correction_refusals = c.staged_correction_refusals.saturating_add(1));
                 return None;
             };
-            let limit = topology_defect_count(mesh)
-                .saturating_mul(MIXED_ROUTE_DEFECT_GROWTH)
-                .max(MIXED_ROUTE_DEFECT_FLOOR);
+            // The established route keeps its established tolerance (#4610).
+            // The retry replaces an exact cut, so it may not add one defect.
+            let host_defects = topology_defect_count(mesh);
+            let limit = if merged {
+                host_defects
+            } else {
+                host_defects
+                    .saturating_mul(MIXED_ROUTE_DEFECT_GROWTH)
+                    .max(MIXED_ROUTE_DEFECT_FLOOR)
+            };
             if topology_defect_count(&candidate) > limit {
                 #[cfg(feature = "opening-perf-trace")]
                 crate::opening_perf_trace::record(|c| c.staged_topology_refusals = c.staged_topology_refusals.saturating_add(1));

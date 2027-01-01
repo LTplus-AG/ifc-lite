@@ -232,6 +232,7 @@ export const propertiesIt = {
   "properties.modelMetadata.unknownModel": "Modello",
   "properties.modelMetadata.fileInformationHeading": "Informazioni sul file",
   "properties.modelMetadata.fileSize": "Dimensione del file",
+  "properties.modelMetadata.technicalDetails": "Dettagli tecnici",
   "properties.modelMetadata.loadedAt": "Caricato il",
   "properties.modelMetadata.parseTime": "Tempo di analisi",
   "properties.modelMetadata.parseTimeValue": "{ms} ms",

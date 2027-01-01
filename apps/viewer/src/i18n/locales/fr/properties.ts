@@ -215,6 +215,7 @@ export const propertiesFr = {
   "properties.modelMetadata.unknownModel": "Modèle",
   "properties.modelMetadata.fileInformationHeading": "Informations du fichier",
   "properties.modelMetadata.fileSize": "Taille du fichier",
+  "properties.modelMetadata.technicalDetails": "Détails techniques",
   "properties.modelMetadata.loadedAt": "Chargé le",
   "properties.modelMetadata.parseTime": "Temps d’analyse",
   "properties.modelMetadata.parseTimeValue": "{ms} ms",

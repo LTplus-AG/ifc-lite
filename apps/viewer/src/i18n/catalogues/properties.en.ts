@@ -274,6 +274,7 @@ export const propertiesEn = {
   'properties.modelMetadata.fileInformationHeading': 'File Information',
   'properties.modelMetadata.fileSize': 'File Size',
   'properties.modelMetadata.fileSizeAsLoaded': 'File Size (as loaded)',
+  'properties.modelMetadata.technicalDetails': 'Technical details',
   'properties.modelMetadata.loadedAt': 'Loaded At',
   'properties.modelMetadata.parseTime': 'Parse Time',
   'properties.modelMetadata.parseTimeValue': '{ms} ms',

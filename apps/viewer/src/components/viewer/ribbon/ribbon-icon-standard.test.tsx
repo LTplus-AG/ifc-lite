@@ -97,8 +97,6 @@ describe('ribbon button icon standard', () => {
     for (const selector of [
       'button[data-command-id="file:model-tags"]',
       'button[data-command-id="file:open-federation-setup"]',
-      'button[data-command-id="learn:hub"]',
-      'button[data-ribbon-content-id="help:shortcuts"]',
     ]) {
       const btn = file.querySelector<HTMLButtonElement>(selector);
       assert.ok(btn, `expected FileTab button ${selector}`);

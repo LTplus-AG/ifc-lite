@@ -4,13 +4,13 @@
 
 /**
  * Ribbon · File tab — everything that moves model bytes in or out:
- * Model sources, Federation setup & alignment (Reposition), structured Export,
- * link-based Share, and Help (Shortcuts & About, Guided Tours).
+ * Model sources, Federation setup & alignment (Reposition), structured Export
+ * and link-based Share.
  */
 
 import { isFeatureEnabled } from '@/lib/features';
 import React from 'react';
-import { AddFile, CloudSources, Help, Learn, Loading, ModelTags, OpenFederationSetup, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom, Reposition } from '@/icons';
+import { AddFile, CloudSources, Loading, ModelTags, OpenFederationSetup, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom, Reposition } from '@/icons';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
@@ -25,17 +25,14 @@ import {
   RibbonGroup,
   RibbonGroupDivider,
   RibbonSmallStack,
-  RibbonContentSmallButton,
 } from '../primitives';
 import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-button';
 
-/** Renders model input/output, federation alignment, export, share, and help commands. */
+/** Renders model input/output, federation alignment, export and share commands. */
 export function FileTab({
   fileCommands,
-  onShowShortcuts,
 }: {
   fileCommands: FileCommands;
-  onShowShortcuts?: () => void;
 }) {
   const { t } = useTranslation();
   const { handleOpenClick, handleAddModelClick, handleRefresh, canRefresh, hasModelsLoaded, openShareDialog } = fileCommands;
@@ -154,23 +151,6 @@ export function FileTab({
           </RibbonGroup>
         </>
       )}
-
-      <RibbonGroupDivider />
-
-      <RibbonGroup label={t('ribbon.file.helpGroup')}>
-        <RibbonSmallStack>
-          <RibbonContentSmallButton
-            icon={Help}
-            contentLabel={t('ribbon.file.shortcutsAbout')}
-            contentSource="registered"
-            contentId="help:shortcuts"
-            aria-label={t('ribbon.file.shortcutsAbout')}
-            tooltip={t('ribbon.infoTooltip')}
-            onClick={() => onShowShortcuts?.()}
-          />
-          <RibbonCommandSmallButton commandId="learn:hub" icon={Learn} />
-        </RibbonSmallStack>
-      </RibbonGroup>
     </>
   );
 }

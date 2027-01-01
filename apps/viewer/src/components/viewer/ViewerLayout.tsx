@@ -272,7 +272,7 @@ export function ViewerLayout() {
         )}
         {isMobile
           ? <Suspense fallback={null}><MobileSearchInline /></Suspense>
-          : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
+          : <RibbonToolbar />}
         <WorkspaceMigrationNotice />
         <MissingLocationNotice />
         </header>

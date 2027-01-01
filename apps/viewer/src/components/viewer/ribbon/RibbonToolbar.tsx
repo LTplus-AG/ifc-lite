@@ -35,6 +35,7 @@ import { ExportChangesButtonHost } from '../ExportChangesButtonHost';
 import { DeferredExtensionToolbarSlot } from '@/components/extensions/DeferredExtensionSlots';
 import { useFileCommands } from '../toolbar/useFileCommands';
 import { HomeTab } from './tabs/HomeTab';
+import { HelpMenu } from './HelpMenu';
 import { RibbonBand } from './RibbonBand';
 import { RibbonSwitchNotice } from './RibbonSwitchNotice';
 import { useRibbonContextualTab } from './useRibbonContextualTab';
@@ -51,11 +52,7 @@ const ElementsTab = lazyChunk(() => import('./tabs/ElementsTab').then(({ Element
 const AnalyzeTab = lazyChunk(() => import('./tabs/AnalyzeTab').then(({ AnalyzeTab }) => ({ default: AnalyzeTab })));
 const AuthorTab = lazyChunk(() => import('./tabs/AuthorTab').then(({ AuthorTab }) => ({ default: AuthorTab })));
 
-interface RibbonToolbarProps {
-  onShowShortcuts?: () => void;
-}
-
-export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as RibbonToolbarProps) {
+export function RibbonToolbar() {
   // The active tab lives in the store so the contextual driver and the
   // walkthrough can open one; it starts on Home and is never persisted.
   const { t } = useTranslation();
@@ -197,6 +194,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
             iconOnly
             className="h-7 w-7 shrink-0 justify-center px-0"
           />
+          <HelpMenu />
           <IconButton
             size="icon-xs"
             label={ribbonCollapsed ? t('ribbon.expand') : t('ribbon.collapse')}
@@ -216,7 +214,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
           {activeTab === 'file' && (
             <ChunkErrorBoundary label="File tab" layout="inline">
               <Suspense fallback={<Spinner className="ml-3 self-center" />}>
-                <FileTab fileCommands={fileCommands} onShowShortcuts={onShowShortcuts} />
+                <FileTab fileCommands={fileCommands} />
               </Suspense>
             </ChunkErrorBoundary>
           )}

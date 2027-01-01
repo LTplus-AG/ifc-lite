@@ -1519,10 +1519,6 @@
     "value": "Export",
     "reason": "Same-spelling German label or established UI term (Export); placeholders retain runtime content."
   },
-  "ribbon.infoTooltip": {
-    "value": "Info (?)",
-    "reason": "Same-spelling German label or established UI term (Info); placeholders retain runtime content."
-  },
   "ribbon.view.spaceMouse": {
     "value": "SpaceMouse",
     "reason": "Preserved technical syntax/identifier or proper name: SpaceMouse. Required for exact control, schema, format, shortcut or product recognition."

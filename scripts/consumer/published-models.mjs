@@ -47,12 +47,18 @@ DATA;
 #13=IFCDOORTYPE('0000000000000000000013',$,'Catalogue',$,$,$,(#12),$,$,.DOOR.,.SINGLE_SWING_LEFT.,.F.,$);`);
     if (!repeated) expected.push(box(13, 0, 0, 0, true));
   }
-  // Spaces and openings have geometry, but a solid viewer should not fill
-  // rooms and voids. The geometry streaming example deliberately keeps them.
+  // Each non-built class has its own placed solid. Streaming must deliver
+  // all five, so a missing shape cannot pass the viewer exclusion check.
   const volumes = [];
   if (repeated) {
-    for (const [id, kind, x] of [[20, 'IFCSPACE', 500103.125], [24, 'IFCOPENINGELEMENT', 500107.125]]) {
-      const tail = kind === 'IFCSPACE' ? '$,.ELEMENT.,.INTERNAL.,$' : '$,.OPENING.';
+    for (const [id, kind, tail] of [
+      [20, 'IFCSPACE', '$,.ELEMENT.,.NOTDEFINED.,$'],
+      [24, 'IFCOPENINGELEMENT', '$,.OPENING.'],
+      [28, 'IFCOPENINGSTANDARDCASE', '$,.OPENING.'],
+      [32, 'IFCSPATIALZONE', '$,.NOTDEFINED.'],
+      [36, 'IFCVIRTUALELEMENT', '$'],
+    ]) {
+      const x = 500083.125 + id;
       rows.push(`#${id + 1}=IFCCARTESIANPOINT((${x},200000.25,64.5));
 #${id + 2}=IFCAXIS2PLACEMENT3D(#${id + 1},$,$);
 #${id + 3}=IFCLOCALPLACEMENT($,#${id + 2});

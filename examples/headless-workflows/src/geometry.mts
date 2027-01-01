@@ -12,13 +12,18 @@ const bytes = await readFile(process.argv[2] ?? 'model.ifc');
 // Finish and close the data preflight before initializing the geometry runtime.
 const report = await withModelBytes(bytes, model => model.report);
 const { GeometryProcessor } = await import('@ifc-lite/geometry');
+const { selectModelMeshes } = await import('@ifc-lite/geometry/geometry-class');
 const processor = new GeometryProcessor({ enableInstancing: false });
 try {
   await processor.init();
   const result = await processor.process(bytes);
-  const glb = processor.exportGlbFromMeshes(result.meshes);
+  // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+  const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+  const meshes = selectModelMeshes(result.meshes) // without type geometry
+    .filter(mesh => !notBuilt.includes(mesh.ifcType ?? ''));
+  const glb = processor.exportGlbFromMeshes(meshes);
   if (!glb) throw new Error('The geometry runtime did not produce a GLB');
   const output = process.argv[3] ?? 'model.glb';
   await writeFile(output, glb);
-  process.stdout.write(`${JSON.stringify({ output, meshes: result.meshes.length, report, coordinateInfo: result.coordinateInfo })}\n`);
+  process.stdout.write(`${JSON.stringify({ output, meshes: meshes.length, report, coordinateInfo: result.coordinateInfo })}\n`);
 } finally { processor.dispose(); }

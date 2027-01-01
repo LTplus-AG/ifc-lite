@@ -1,0 +1,91 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Compare what a program put into its 3D scene with where every element belongs. */
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import type { Box } from './hall.js';
+
+export type { Box } from './hall.js';
+
+/** Grows one box per element while the scene is read. */
+export class ElementBoxes {
+  readonly boxes = new Map<number, Box>();
+
+  add(id: number, x: number, y: number, z: number): void {
+    let box = this.boxes.get(id);
+    if (!box) {
+      box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+      this.boxes.set(id, box);
+    }
+    [x, y, z].forEach((value, axis) => {
+      if (value < box.min[axis]) box.min[axis] = value;
+      if (value > box.max[axis]) box.max[axis] = value;
+    });
+  }
+}
+
+export interface Differences {
+  missing: number[];
+  misplaced: number[];
+  extra: number[];
+}
+
+/** Nothing wrong: every element is there, in its place, and nothing else. */
+export const ALL_IN_PLACE: Differences = { missing: [], misplaced: [], extra: [] };
+
+/** Element by element, within a millimetre. */
+export function compareWithPlaces(drawn: ReadonlyMap<number, Box>, places: ReadonlyMap<number, Box>): Differences {
+  const result: Differences = { missing: [], misplaced: [], extra: [] };
+  for (const [id, right] of places) {
+    const box = drawn.get(id);
+    if (!box) result.missing.push(id);
+    else if (![...box.min, ...box.max].every((v, i) => Math.abs(v - [...right.min, ...right.max][i]) < 0.001)) {
+      result.misplaced.push(id);
+    }
+  }
+  for (const id of drawn.keys()) if (!places.has(id)) result.extra.push(id);
+  return result;
+}
+
+interface PlacedMesh {
+  expressId: number;
+  ifcType?: string;
+  geometryClass?: number;
+  origin?: [number, number, number];
+  positions: Float32Array;
+}
+
+/**
+ * The FZK house from `tests/models`, and the right box of each element a viewer
+ * shows, from the engine's complete result. `null` if the file isn't there.
+ */
+export async function loadHouse(
+  process: (bytes: Uint8Array) => Promise<{ meshes: PlacedMesh[] }>,
+): Promise<{ bytes: Uint8Array; places: Map<number, Box> } | null> {
+  if (!housePath) return null;
+  const bytes = new Uint8Array(await readFile(housePath));
+  const boxes = new ElementBoxes();
+  for (const mesh of (await process(bytes)).meshes) {
+    if (mesh.geometryClass === 1 || mesh.geometryClass === 2) continue; // shapes of types
+    if (/^Ifc(Opening|Spa|Virtual)/.test(mesh.ifcType ?? '')) continue;
+    const [ox, oy, oz] = mesh.origin ?? [0, 0, 0];
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      boxes.add(mesh.expressId, mesh.positions[i] + ox, mesh.positions[i + 1] + oy, mesh.positions[i + 2] + oz);
+    }
+  }
+  return { bytes, places: boxes.boxes };
+}
+
+const file = fileURLToPath(new URL('../../models/ara3d/AC20-FZK-Haus.ifc', import.meta.url));
+const housePath = existsSync(file) ? file : null;
+if (!housePath && globalThis.process.env.IFC_LITE_REQUIRE_FIXTURES === '1') {
+  throw new Error(`${file} is missing and IFC_LITE_REQUIRE_FIXTURES=1`);
+}
+
+/** Reason to skip the test with the house, or `false`. */
+export const skipHouse: string | false = housePath
+  ? false
+  : 'fetch the file first: node scripts/fixtures/fetch-fixtures.mjs ara3d/AC20-FZK-Haus.ifc';

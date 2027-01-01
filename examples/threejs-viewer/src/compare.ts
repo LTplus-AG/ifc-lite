@@ -4,10 +4,11 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import type { MeshData } from '@ifc-lite/geometry';
 import { RelationshipType } from '@ifc-lite/data';
 import { extractAllEntityAttributes, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { batchWithVertexColors, findEntityByFace, type TriangleMaps } from './ifc-to-threejs.js';
+import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
 import { buildDataStore, getEntityData, type IfcDataStore } from './ifc-data.js';
 import { buildDataFingerprint } from './data-fingerprint.js';
 import { federationRegistry } from './federation-registry.js';
@@ -103,7 +104,7 @@ const grid = new THREE.GridHelper(200, 40, 0x294660, 0x203449);
 grid.position.y = -0.01;
 scene.add(grid);
 
-const geometry = new GeometryProcessor();
+const geometry = createGeometryProcessor();
 let triangleMaps: TriangleMaps = new Map();
 let modelRoot: THREE.Group | null = null;
 let selectionHighlight: THREE.Group | null = null;
@@ -218,16 +219,17 @@ async function runComparison(): Promise<void> {
 async function loadModel(file: File, modelId: ModelId): Promise<LoadedModel> {
   const buffer = await file.arrayBuffer();
   const store = await buildDataStore(buffer);
-  const geometryResult = await geometry.process(new Uint8Array(buffer));
 
   const meshesByExpressId = new Map<number, MeshData[]>();
   let maxExpressId = 1;
 
-  for (const mesh of geometryResult.meshes) {
-    maxExpressId = Math.max(maxExpressId, mesh.expressId);
-    const existing = meshesByExpressId.get(mesh.expressId);
-    if (existing) existing.push(mesh);
-    else meshesByExpressId.set(mesh.expressId, [mesh]);
+  for await (const meshes of streamModelMeshes(geometry, new Uint8Array(buffer))) {
+    for (const mesh of meshes) {
+      maxExpressId = Math.max(maxExpressId, mesh.expressId);
+      const existing = meshesByExpressId.get(mesh.expressId);
+      if (existing) existing.push(mesh);
+      else meshesByExpressId.set(mesh.expressId, [mesh]);
+    }
   }
 
   federationRegistry.registerModel(modelId, maxExpressId);
@@ -433,7 +435,9 @@ function applyHighlight(meshSegments: MeshData[]): void {
     geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
     geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-    group.add(new THREE.Mesh(geometry, material.clone()));
+    const highlight = new THREE.Mesh(geometry, material.clone());
+    if (mesh.origin) highlight.position.fromArray(mesh.origin);
+    group.add(highlight);
   }
 
   selectionHighlight = group;
@@ -609,6 +613,9 @@ function buildGeometryFingerprint(meshes: MeshData[]): string {
   for (const mesh of meshes) {
     hash = fnvUpdate(hash, mesh.positions.length);
     hash = fnvUpdate(hash, mesh.indices.length);
+    // Positions are relative to the origin: without it, an element that only
+    // moved would count as unchanged.
+    hash = sampleArrayHash(hash, mesh.origin ?? [0, 0, 0]);
     hash = sampleArrayHash(hash, mesh.positions);
     hash = sampleArrayHash(hash, mesh.indices);
   }

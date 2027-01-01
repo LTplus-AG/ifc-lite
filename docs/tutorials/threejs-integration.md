@@ -127,44 +127,68 @@ function meshDataToThree(mesh: MeshData): THREE.Mesh {
 ### Load and Display
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
-const processor = new GeometryProcessor();
+const processor = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
 await processor.init();
 
 const buffer = new Uint8Array(await file.arrayBuffer());
-const result = await processor.process(buffer);
+const meshes: MeshData[] = [];
+for await (const event of processor.processAdaptive(buffer)) {
+  if (event.type === 'batch') meshes.push(...event.meshes);
+}
 
-for (const mesh of result.meshes) {
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+
+for (const mesh of model) {
   scene.add(meshDataToThree(mesh));
 }
 ```
 
+Four details decide what you see:
+
+- **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `selectModelMeshes()` leaves these shapes out. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
+- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the example leaves them out by `ifcType`.
+- **Origin:** `meshDataToThree()` moves every mesh by its `origin`. Without it, every element ends up around the zero point.
+
 ## Streaming (Progressive Display)
 
-For large files, use streaming to show geometry as it loads:
+To show geometry while it loads, draw each batch as it arrives:
 
 ```typescript
-for await (const event of processor.processStreaming(new Uint8Array(buffer))) {
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry. Uses the same processor as above.
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
+
+for await (const event of processor.processAdaptive(new Uint8Array(buffer))) {
   switch (event.type) {
     case 'batch':
       for (const mesh of event.meshes) {
-        scene.add(meshDataToThree(mesh));
+        if (isBuilt(mesh)) scene.add(meshDataToThree(mesh));
       }
       // Re-render your Three.js scene here (e.g. webglRenderer.render(scene, camera))
       break;
 
     case 'complete':
-      console.log(`Loaded ${event.totalMeshes} meshes`);
+      console.log('Geometry complete');
       break;
   }
 }
 ```
 
-`processAdaptive(buffer)` yields the same events and picks the strategy for
-you: small files (under 2 MB by default) arrive as a single `batch` event,
-large files go through the streaming or parallel worker path (see the
-instancing note under Performance Tips before consuming the parallel path).
+`processAdaptive()` picks the way to load for you. Files under 2 MB arrive as a
+single `batch` event from the main thread. Larger files go through a worker
+pool, so that the page stays responsive. `processStreaming()` yields the same
+events, but always works on the main thread.
 
 ## Batching for Performance
 
@@ -252,6 +276,10 @@ import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
 function IfcMesh({ mesh }: { mesh: MeshData }) {
   const geometry = useMemo(() => {
@@ -286,11 +314,17 @@ function IfcModel({ url }: { url: string }) {
       const res = await fetch(url);
       const buffer = new Uint8Array(await res.arrayBuffer());
 
-      const processor = new GeometryProcessor();
+      const processor = new GeometryProcessor({ enableInstancing: false });
       await processor.init();
-      const result = await processor.process(buffer);
+      const received: MeshData[] = [];
+      for await (const event of processor.processAdaptive(buffer)) {
+        if (cancelled) return;
+        if (event.type === 'batch') received.push(...event.meshes);
+      }
 
-      if (!cancelled) setMeshes(result.meshes);
+      const model = selectModelMeshes(received) // without type geometry
+        .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+      if (!cancelled) setMeshes(model);
     }
 
     load();
@@ -418,17 +452,11 @@ function toWorldCoords(renderFramePoint: THREE.Vector3) {
 | **LOD** | Large models | Reduce triangle count at distance |
 | **Frustum culling** | Large scenes | Only render visible geometry |
 
-> **Note on instancing:** on the single-threaded streaming path, mapped and
-> repeated representations arrive as regular per-element `MeshData`. On the
-> parallel worker path (what `processAdaptive` uses for large files when
-> `SharedArrayBuffer` is available), heavily repeated opaque elements are
-> instead packed into per-batch `instancedShards` buffers on the `batch`
-> event and do NOT appear in `event.meshes`. If you consume only
-> `event.meshes`, construct the processor with
-> `new GeometryProcessor({ enableInstancing: false })` so every element stays
-> on the flat path. Alternatively, decode the shards with the exported
-> `decodeInstancedShard()` and build `THREE.InstancedMesh` from the templates
-> and per-instance transforms yourself.
+> **Note on instancing:** `enableInstancing: false` gives you every part as an
+> ordinary mesh. To draw repeated parts with fewer draw calls, leave the option
+> out, decode `event.instancedShards` with the exported `decodeInstancedShard()`,
+> and build `THREE.InstancedMesh` from the templates and per-instance transforms
+> yourself. Those parts are then not in `event.meshes`.
 
 ## Extracting IFC Object Data
 
@@ -587,7 +615,7 @@ sequenceDiagram
     User->>App: Drop IFC file
 
     par Geometry Pipeline
-        App->>Geometry: processStreaming(buffer)
+        App->>Geometry: processAdaptive(buffer)
         Geometry->>Scene: Stream batch meshes
     and Data Pipeline
         App->>Parser: new IfcParser().parseColumnar(buffer)
@@ -631,10 +659,11 @@ export default defineConfig({
     The `server.headers` block above only applies to Vite's dev server. In
     production or preview builds these responses come from your hosting layer or
     CDN, so serve the same `Cross-Origin-Opener-Policy: same-origin` and
-    `Cross-Origin-Embedder-Policy: require-corp` headers there too — otherwise
-    `SharedArrayBuffer` is unavailable, the geometry worker pool does not
-    run, and `processAdaptive` falls back to single-threaded streaming. (Vite's `preview` server also honours a matching
-    `preview.headers` block.)
+    `Cross-Origin-Embedder-Policy: require-corp` headers there too. Without them
+    `SharedArrayBuffer` is unavailable. The geometry worker pool still runs, but
+    every worker needs its own copy of the file. For large files it then starts
+    fewer workers, or loads on the main thread. (Vite's `preview` server also
+    honours a matching `preview.headers` block.)
 
 ## Full Example
 

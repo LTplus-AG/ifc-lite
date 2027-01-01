@@ -33,6 +33,23 @@ export type TriangleRange = { expressId: number; start: number; count: number };
 export type TriangleMaps = Map<THREE.Mesh, TriangleRange[]>;
 
 /**
+ * Copy the positions of `mesh` into a merged buffer, as world coordinates.
+ *
+ * `positions` are relative to `mesh.origin`. A merged buffer has one transform
+ * for all of its elements, so the origin has to go into the vertices. Without
+ * it every element ends up around the zero point of the scene.
+ */
+function copyWorldPositions(mesh: MeshData, target: Float32Array, offset: number): void {
+  const [ox, oy, oz] = mesh.origin ?? [0, 0, 0];
+  const source = mesh.positions;
+  for (let i = 0; i < source.length; i += 3) {
+    target[offset + i] = source[i] + ox;
+    target[offset + i + 1] = source[i + 1] + oy;
+    target[offset + i + 2] = source[i + 2] + oz;
+  }
+}
+
+/**
  * Convert a single MeshData into a Three.js Mesh.
  */
 export function meshDataToThree(mesh: MeshData): THREE.Mesh {
@@ -64,6 +81,8 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
   });
 
   const threeMesh = new THREE.Mesh(geometry, material);
+  // `positions` are relative to `origin`: world position = origin + position.
+  if (mesh.origin) threeMesh.position.fromArray(mesh.origin);
   threeMesh.userData.expressId = mesh.expressId;
   threeMesh.userData.ifcType = mesh.ifcType;
 
@@ -133,7 +152,7 @@ export function geometryResultToBatched(result: GeometryResult): {
     let vertexOffset = 0;
 
     for (const m of meshes) {
-      positions.set(m.positions, posOffset);
+      copyWorldPositions(m, positions, posOffset);
       normals.set(m.normals, posOffset);
 
       for (let i = 0; i < m.indices.length; i++) {
@@ -277,7 +296,7 @@ function mergeWithVertexColors(
     const vertCount = m.positions.length / 3;
     const triCount = m.indices.length / 3;
 
-    positions.set(m.positions, vOffset * 3);
+    copyWorldPositions(m, positions, vOffset * 3);
     normals.set(m.normals, vOffset * 3);
 
     const [r, g, b] = m.color;
@@ -320,7 +339,7 @@ function mergeWithVertexColors(
 /**
  * Process streaming geometry events into Three.js.
  *
- * Call this inside a `for await` loop over GeometryProcessor.processStreaming().
+ * Call this inside a `for await` loop over GeometryProcessor.processAdaptive().
  * Each batch of MeshData is converted and added to the scene incrementally.
  */
 export function addStreamingBatchToScene(

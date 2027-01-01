@@ -4,6 +4,7 @@
 
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { writeModelMeshesSource } from './model-meshes.js';
 import { writeReactAppSource } from './react-app.js';
 import { getPinnedPackageVersion, MODULE_WORKER_CONFIG } from '../utils/config-fixers.js';
 import { writeGitignore } from '../utils/gitignore.js';
@@ -111,6 +112,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 `);
 
   writeReactAppSource(targetDir, projectName);
+  writeModelMeshesSource(targetDir);
 
   writeFileSync(join(targetDir, 'src/styles.css'), `:root {
   color-scheme: dark;
@@ -288,6 +290,10 @@ Open the app in your browser and drop an IFC file onto the viewport.
 - WebGPU rendering via \`@ifc-lite/renderer\`
 - Drag-and-drop or file picker loading
 - Orbit, pan, and zoom camera controls
+
+## Hosting
+
+\`npm run dev\` and \`npm run preview\` send the headers \`Cross-Origin-Opener-Policy: same-origin\` and \`Cross-Origin-Embedder-Policy: require-corp\`. Send them from your own server too, so that the geometry workers can share one copy of the file. Without them the viewer still works, but every worker needs its own copy. For large files it then starts fewer workers, or loads on the main thread.
 
 ## Learn More
 

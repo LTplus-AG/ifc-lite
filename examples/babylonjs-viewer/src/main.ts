@@ -23,7 +23,6 @@
 
 import {
   Engine,
-  Scene,
   ArcRotateCamera,
   HemisphericLight,
   DirectionalLight,
@@ -35,9 +34,11 @@ import {
   StandardMaterial,
   TransformNode,
 } from '@babylonjs/core';
-import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import type { MeshData } from '@ifc-lite/geometry';
+import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
 import {
   batchWithVertexColors,
+  createIfcScene,
   findEntityByFace,
   disposeNode,
   computeBounds,
@@ -75,7 +76,7 @@ if (!canvas || !fileInput || !status || !selectionPanel || !panelBody || !panelC
 // preserveDrawingBuffer: false  — no GPU→CPU readback every frame (major perf win)
 // stencil: false                — stencil buffer unused, saves memory bandwidth
 const engine = new Engine(canvas, true, { preserveDrawingBuffer: false, stencil: false });
-const scene  = new Scene(engine);
+const scene  = createIfcScene(engine);
 scene.clearColor = new Color4(0.051, 0.106, 0.165, 1); // #0d1b2a
 // Skip Babylon's own pointer-move picking — we do our own rAF-throttled hover
 scene.skipPointerMovePicking = true;
@@ -111,7 +112,7 @@ dirLight.intensity = 0.9;
 dirLight.position = new Vector3(50, 80, 50);
 
 // ── State ─────────────────────────────────────────────────────────────
-const geometryProc           = new GeometryProcessor();
+const geometryProc           = createGeometryProcessor();
 const expressIdMap: ExpressIdMap = new Map();
 const meshDataByExpressId = new Map<number, MeshData>();
 let triangleMaps: TriangleMaps  = new Map();
@@ -285,10 +286,11 @@ async function loadFile(file: File): Promise<void> {
     const expandStreamBoundsFromMeshes = (meshes: MeshData[]) => {
       for (const m of meshes) {
         const p = m.positions;
+        const [ox, oy, oz] = m.origin ?? [0, 0, 0]; // world = origin + position
         for (let i = 0; i < p.length; i += 3) {
-          const x = p[i];
-          const y = p[i + 1];
-          const z = p[i + 2];
+          const x = p[i] + ox;
+          const y = p[i + 1] + oy;
+          const z = p[i + 2] + oz;
           if (x < streamMinX) streamMinX = x;
           if (y < streamMinY) streamMinY = y;
           if (z < streamMinZ) streamMinZ = z;
@@ -323,119 +325,110 @@ async function loadFile(file: File): Promise<void> {
 
     streamRoot = new TransformNode('stream-root', scene);
 
-    // `processStreaming` yields batches as microtasks, so the entire
+    // Batches can arrive as microtasks, so the entire
     // for-await can drain before requestAnimationFrame fires between
     // batches. We fix this by explicitly yielding to the next animation frame
-    // inside each batch case. The main render loop then fires once per frame,
+    // after each batch. The main render loop then fires once per frame,
     // painting accumulated geometry before we process the next batch.
-    for await (const event of geometryProc.processStreaming(buffer)) {
-      switch (event.type) {
-        case 'batch': {
-          allMeshes.push(...event.meshes);
-          expandStreamBoundsFromMeshes(event.meshes);
-          const { root } = batchWithVertexColors(event.meshes, scene);
-          root.parent = streamRoot;
-          batchRoots.push(root);
+    for await (const meshes of streamModelMeshes(geometryProc, buffer)) {
+      for (const m of meshes) allMeshes.push(m);
+      expandStreamBoundsFromMeshes(meshes);
+      const { root } = batchWithVertexColors(meshes, scene);
+      root.parent = streamRoot;
+      batchRoots.push(root);
 
-          batchCount++;
-          if (batchCount === 1) {
-            firstBatchMs = performance.now() - totalStartTime;
-            console.log(`[BabylonJS] Batch #1: ${event.meshes.length} meshes, wait: ${firstBatchMs.toFixed(0)} ms`);
-          }
-
-          status.textContent = `Streaming… ${allMeshes.length} meshes`;
-          if (batchCount === 1 || batchCount % STREAM_FIT_BATCH_INTERVAL === 0) {
-            fitIfDue();
-          }
-
-          // Yield to the next animation frame — breaks the microtask chain so
-          // the render loop above can fire and paint this batch before we
-          // continue processing more geometry.
-          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-          break;
-        }
-
-        case 'complete': {
-          geometryMs     = performance.now() - totalStartTime;
-          finalMeshCount = event.totalMeshes;
-
-          const totalVertices = allMeshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
-          console.log(
-            `[BabylonJS] Geometry streaming complete: ${batchCount} batches, ` +
-            `${finalMeshCount} meshes, ${(totalVertices / 1000).toFixed(0)}k vertices in ${geometryMs.toFixed(0)} ms`
-          );
-
-          const { root: finalRoot, expressIdMap: newMap, triangleMaps: newMaps } =
-            batchWithVertexColors(allMeshes, scene);
-
-          modelRoot = finalRoot;
-          for (const [id, mesh] of newMap) expressIdMap.set(id, mesh);
-          triangleMaps = newMaps;
-
-          meshDataByExpressId.clear();
-          for (const m of allMeshes) meshDataByExpressId.set(m.expressId, m);
-
-          fitCameraToScene();
-
-          // Dispose batch groups one frame later so there's no visual pop,
-          // then freeze world matrices and materials for orbit performance.
-          requestAnimationFrame(() => {
-            for (const root of batchRoots) disposeNode(root);
-            batchRoots.length = 0;
-            if (streamRoot) {
-              streamRoot.dispose();
-              streamRoot = null;
-            }
-
-            // Model is static — skip world matrix recalculation every frame
-            for (const mesh of scene.meshes) {
-              mesh.freezeWorldMatrix();
-            }
-            // Static materials — skip shader dirty checks every frame
-            for (const mat of scene.materials) {
-              mat.freeze();
-            }
-
-            const activeMeshes = scene.meshes.filter((m) => m.isEnabled());
-            status.textContent = `${file.name} — ${finalMeshCount} meshes · ${activeMeshes.length} draw calls`;
-          });
-
-          // Build property + spatial data store (last async phase — defines TOTAL end time)
-          dataStore   = null;
-          spatialRoot = null;
-          buildDataStore(rawBuffer)
-            .then((store) => {
-              const totalMs     = performance.now() - totalStartTime;
-              const parserMs    = totalMs - geometryMs;
-              const totalVerts  = allMeshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
-
-              dataStore   = store;
-              spatialRoot = buildSpatialTreeFromStore(store);
-              renderSpatialPanel(spatialRoot, store);
-
-              // Refresh panel if something is already selected
-              if (selectedExpressId !== null) {
-                const md = meshDataByExpressId.get(selectedExpressId);
-                if (md) renderPanel(getEntityData(store, selectedExpressId, md.ifcType ?? 'IfcProduct'));
-              }
-
-              // ── Final summary — matches main viewer style ──────────────
-              console.log(
-                `[BabylonJS] Done ${file.name} (${fileSizeMB.toFixed(1)} MB) -> ` +
-                `${finalMeshCount} meshes, ${(totalVerts / 1000).toFixed(0)}k vertices | ` +
-                `file: ${fileReadMs.toFixed(0)} ms, ` +
-                `first batch: ${firstBatchMs.toFixed(0)} ms, ` +
-                `geometry: ${geometryMs.toFixed(0)} ms, ` +
-                `parser: ${parserMs.toFixed(0)} ms`
-              );
-              console.log(`[BabylonJS] TOTAL LOAD TIME: ${totalMs.toFixed(0)} ms (${(totalMs / 1000).toFixed(1)} s)`);
-            })
-            .catch((err) => console.warn('[BabylonJS] buildDataStore failed:', err));
-
-          break;
-        }
+      batchCount++;
+      if (batchCount === 1) {
+        firstBatchMs = performance.now() - totalStartTime;
+        console.log(`[BabylonJS] Batch #1: ${meshes.length} meshes, wait: ${firstBatchMs.toFixed(0)} ms`);
       }
+
+      status.textContent = `Streaming… ${allMeshes.length} meshes`;
+      if (batchCount === 1 || batchCount % STREAM_FIT_BATCH_INTERVAL === 0) {
+        fitIfDue();
+      }
+
+      // Yield to the next animation frame — breaks the microtask chain so
+      // the render loop above can fire and paint this batch before we
+      // continue processing more geometry.
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     }
+
+    geometryMs     = performance.now() - totalStartTime;
+    finalMeshCount = allMeshes.length;
+
+    const totalVertices = allMeshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
+    console.log(
+      `[BabylonJS] Geometry streaming complete: ${batchCount} batches, ` +
+      `${finalMeshCount} meshes, ${(totalVertices / 1000).toFixed(0)}k vertices in ${geometryMs.toFixed(0)} ms`
+    );
+
+    const { root: finalRoot, expressIdMap: newMap, triangleMaps: newMaps } =
+      batchWithVertexColors(allMeshes, scene);
+
+    modelRoot = finalRoot;
+    for (const [id, mesh] of newMap) expressIdMap.set(id, mesh);
+    triangleMaps = newMaps;
+
+    meshDataByExpressId.clear();
+    for (const m of allMeshes) meshDataByExpressId.set(m.expressId, m);
+
+    fitCameraToScene();
+
+    // Dispose batch groups one frame later so there's no visual pop,
+    // then freeze world matrices and materials for orbit performance.
+    requestAnimationFrame(() => {
+      for (const root of batchRoots) disposeNode(root);
+      batchRoots.length = 0;
+      if (streamRoot) {
+        streamRoot.dispose();
+        streamRoot = null;
+      }
+
+      // Model is static — skip world matrix recalculation every frame
+      for (const mesh of scene.meshes) {
+        mesh.freezeWorldMatrix();
+      }
+      // Static materials — skip shader dirty checks every frame
+      for (const mat of scene.materials) {
+        mat.freeze();
+      }
+
+      const activeMeshes = scene.meshes.filter((m) => m.isEnabled());
+      status.textContent = `${file.name} — ${finalMeshCount} meshes · ${activeMeshes.length} draw calls`;
+    });
+
+    // Build property + spatial data store (last async phase — defines TOTAL end time)
+    dataStore   = null;
+    spatialRoot = null;
+    buildDataStore(rawBuffer)
+      .then((store) => {
+        const totalMs     = performance.now() - totalStartTime;
+        const parserMs    = totalMs - geometryMs;
+        const totalVerts  = allMeshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
+
+        dataStore   = store;
+        spatialRoot = buildSpatialTreeFromStore(store);
+        renderSpatialPanel(spatialRoot, store);
+
+        // Refresh panel if something is already selected
+        if (selectedExpressId !== null) {
+          const md = meshDataByExpressId.get(selectedExpressId);
+          if (md) renderPanel(getEntityData(store, selectedExpressId, md.ifcType ?? 'IfcProduct'));
+        }
+
+        // ── Final summary — matches main viewer style ──────────────
+        console.log(
+          `[BabylonJS] Done ${file.name} (${fileSizeMB.toFixed(1)} MB) -> ` +
+          `${finalMeshCount} meshes, ${(totalVerts / 1000).toFixed(0)}k vertices | ` +
+          `file: ${fileReadMs.toFixed(0)} ms, ` +
+          `first batch: ${firstBatchMs.toFixed(0)} ms, ` +
+          `geometry: ${geometryMs.toFixed(0)} ms, ` +
+          `parser: ${parserMs.toFixed(0)} ms`
+        );
+        console.log(`[BabylonJS] TOTAL LOAD TIME: ${totalMs.toFixed(0)} ms (${(totalMs / 1000).toFixed(1)} s)`);
+      })
+      .catch((err) => console.warn('[BabylonJS] buildDataStore failed:', err));
   } catch (err) {
     console.error(err);
     status.textContent = `Error: ${(err as Error).message}`;
@@ -446,12 +439,12 @@ async function loadFile(file: File): Promise<void> {
 function selectEntity(expressId: number) {
   selectedExpressId = expressId;
 
+  // Rooms are in the tree but not drawn: they have properties and no mesh.
   const md = meshDataByExpressId.get(expressId);
-  if (!md) return;
-
-  const ifcType = md.ifcType ?? 'IfcProduct';
+  const ifcType = md?.ifcType ?? dataStore?.entities.getTypeName(expressId) ?? 'IfcProduct';
   openPanel(ifcType, expressId);
-  applyHighlight(md);
+  if (md) applyHighlight(md);
+  else removeHighlight();
 
   if (dataStore) {
     renderPanel(getEntityData(dataStore, expressId, ifcType));
@@ -481,6 +474,7 @@ function applyHighlight(md: MeshData) {
   vertexData.normals   = md.normals;
   vertexData.indices   = md.indices;
   vertexData.applyToMesh(highlightMesh);
+  if (md.origin) highlightMesh.position.fromArray(md.origin);
 
   const mat = new StandardMaterial('highlight-mat', scene);
   mat.diffuseColor  = new Color3(0.31, 0.27, 0.90);  // #4f46e5

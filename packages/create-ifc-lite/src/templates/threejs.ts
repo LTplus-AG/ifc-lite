@@ -4,6 +4,7 @@
 
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { writeModelMeshesSource } from './model-meshes.js';
 import { getPinnedPackageVersion, MODULE_WORKER_CONFIG } from '../utils/config-fixers.js';
 import { writeGitignore } from '../utils/gitignore.js';
 
@@ -54,15 +55,20 @@ export function createThreejsTemplate(targetDir: string, projectName: string) {
   // vite.config.ts
   writeFileSync(join(targetDir, 'vite.config.ts'), `import { defineConfig } from 'vite';
 
+const isolationHeaders = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+};
+
 export default defineConfig({
 ${MODULE_WORKER_CONFIG}  optimizeDeps: {
     exclude: ['@ifc-lite/wasm'],
   },
   server: {
-    headers: {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-    },
+    headers: isolationHeaders,
+  },
+  preview: {
+    headers: isolationHeaders,
   },
 });
 `);
@@ -141,10 +147,13 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
 }
 `);
 
+  // src/model-meshes.ts
+  writeModelMeshesSource(targetDir);
+
   // src/main.ts
   writeFileSync(join(targetDir, 'src', 'main.ts'), `import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
 import { meshDataToThree } from './ifc-to-threejs.js';
 
 const canvas = document.getElementById('viewer') as HTMLCanvasElement;
@@ -178,7 +187,7 @@ dirLight.position.set(50, 80, 50);
 scene.add(dirLight);
 
 // IFC-Lite geometry processor
-const geometry = new GeometryProcessor();
+const geometry = createGeometryProcessor();
 
 // Resize
 function resize() {
@@ -228,30 +237,27 @@ fileInput.addEventListener('change', async () => {
 
     // Stream geometry
     let count = 0;
-    for await (const event of geometry.processStreaming(buffer)) {
-      if (event.type === 'batch') {
-        for (const mesh of event.meshes) {
-          scene.add(meshDataToThree(mesh));
-        }
-        count += event.meshes.length;
-        status.textContent = 'Loaded ' + count + ' meshes...';
+    for await (const meshes of streamModelMeshes(geometry, buffer)) {
+      for (const mesh of meshes) {
+        scene.add(meshDataToThree(mesh));
       }
-      if (event.type === 'complete') {
-        // Fit camera
-        const box = new THREE.Box3().setFromObject(scene);
-        const center = box.getCenter(new THREE.Vector3());
-        const size = box.getSize(new THREE.Vector3());
-        const d = Math.max(size.x, size.y, size.z) * 1.5;
-        camera.position.set(center.x + d * 0.5, center.y + d * 0.5, center.z + d * 0.5);
-        controls.target.copy(center);
-        controls.update();
-        camera.near = Math.max(size.x, size.y, size.z) * 0.001;
-        camera.far = Math.max(size.x, size.y, size.z) * 100;
-        camera.updateProjectionMatrix();
-
-        status.textContent = file.name + ' — ' + event.totalMeshes + ' meshes';
-      }
+      count += meshes.length;
+      status.textContent = 'Loaded ' + count + ' meshes...';
     }
+
+    // Fit camera
+    const box = new THREE.Box3().setFromObject(scene);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const d = Math.max(size.x, size.y, size.z) * 1.5;
+    camera.position.set(center.x + d * 0.5, center.y + d * 0.5, center.z + d * 0.5);
+    controls.target.copy(center);
+    controls.update();
+    camera.near = Math.max(size.x, size.y, size.z) * 0.001;
+    camera.far = Math.max(size.x, size.y, size.z) * 100;
+    camera.updateProjectionMatrix();
+
+    status.textContent = file.name + ' — ' + count + ' meshes';
   } catch (err) {
     status.textContent = 'Error: ' + (err instanceof Error ? err.message : String(err));
     console.error(err);
@@ -276,6 +282,10 @@ npm run dev
 Open the URL Vite prints (http://localhost:5173 by default) and pick an IFC file.
 
 No IFC file handy? [AC20-FZK-Haus.ifc](https://github.com/LTplus-AG/ifc-lite/releases/download/fixtures-v1/d42ab0dee01173106c16cd823b4614efe188fa15dd65195d95b9879bec59acc5) is a small public test model.
+
+## Hosting
+
+\`npm run dev\` and \`npm run preview\` send the headers \`Cross-Origin-Opener-Policy: same-origin\` and \`Cross-Origin-Embedder-Policy: require-corp\`. Send them from your own server too, so that the geometry workers can share one copy of the file. Without them the viewer still works, but every worker needs its own copy. For large files it then starts fewer workers, or loads on the main thread.
 
 ## Learn More
 

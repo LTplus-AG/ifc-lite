@@ -56,7 +56,7 @@ interface MeshData {
 }
 ```
 
-Two contracts to respect when consuming `MeshData`:
+Three contracts to respect when consuming `MeshData`:
 
 - **`origin`**: when present, `positions` are relative to a per-element local
   frame and the world position of vertex `i` is `origin + positions[3i..3i+3]`
@@ -128,46 +128,67 @@ function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
 ### Load and Display
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
-const processor = new GeometryProcessor();
+const processor = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
 await processor.init();
 
 const buffer = new Uint8Array(await file.arrayBuffer());
-const result = await processor.process(buffer);
+const meshes: MeshData[] = [];
+for await (const event of processor.processAdaptive(buffer)) {
+  if (event.type === 'batch') meshes.push(...event.meshes);
+}
 
-for (const mesh of result.meshes) {
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+
+for (const mesh of model) {
   meshDataToBabylon(mesh, scene);
 }
 ```
 
+Five details decide what you see:
+
+- **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `selectModelMeshes()` leaves these shapes out. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
+- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the example leaves them out by `ifcType`.
+- **Origin:** `meshDataToBabylon()` moves every mesh by its `origin`. Without it, every element ends up around the zero point.
+- **Handedness:** the scene needs `useRightHandedSystem = true` (see [Scene Setup](#scene-setup)). Without it, the building is mirrored.
 ## Streaming (Progressive Display)
 
-For large files, use streaming to show geometry as it loads:
+To show geometry while it loads, draw each batch as it arrives:
 
 ```typescript
-for await (const event of processor.processStreaming(new Uint8Array(buffer))) {
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+// Leaves these out, and type geometry. Uses the same processor as above.
+const isBuilt = (mesh: MeshData) =>
+  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
+
+for await (const event of processor.processAdaptive(new Uint8Array(buffer))) {
   switch (event.type) {
     case 'batch':
       for (const mesh of event.meshes) {
-        meshDataToBabylon(mesh, scene);
+        if (isBuilt(mesh)) meshDataToBabylon(mesh, scene);
       }
       break;
 
     case 'complete':
-      console.log(`Loaded ${event.totalMeshes} meshes`);
+      console.log('Geometry complete');
       break;
   }
 }
 ```
 
-`processAdaptive(buffer)` yields the same events and picks the strategy for
-you: small files (under 2 MB by default) arrive as a single `batch` event,
-large files go through the streaming or parallel worker path. On the parallel
-path, heavily repeated opaque elements are packed into `instancedShards`
-buffers instead of `event.meshes`; if you consume only `event.meshes`,
-construct the processor with `new GeometryProcessor({ enableInstancing: false })`
-so every element stays on the flat path.
+`processAdaptive()` picks the way to load for you. Files under 2 MB arrive as a
+single `batch` event from the main thread. Larger files go through a worker
+pool, so that the page stays responsive. `processStreaming()` yields the same
+events, but always works on the main thread.
 
 ## Batching for Performance
 
@@ -504,10 +525,11 @@ export default defineConfig({
     The `server.headers` block above only applies to Vite's dev server. In
     production or preview builds these responses come from your hosting layer or
     CDN, so serve the same `Cross-Origin-Opener-Policy: same-origin` and
-    `Cross-Origin-Embedder-Policy: require-corp` headers there too — otherwise
-    `SharedArrayBuffer` is unavailable, the geometry worker pool does not
-    run, and `processAdaptive` falls back to single-threaded streaming. (Vite's `preview` server also honours a matching
-    `preview.headers` block.)
+    `Cross-Origin-Embedder-Policy: require-corp` headers there too. Without them
+    `SharedArrayBuffer` is unavailable. The geometry worker pool still runs, but
+    every worker needs its own copy of the file. For large files it then starts
+    fewer workers, or loads on the main thread. (Vite's `preview` server also
+    honours a matching `preview.headers` block.)
 
 ## Full Example
 

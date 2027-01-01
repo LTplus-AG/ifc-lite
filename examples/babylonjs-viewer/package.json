@@ -9,7 +9,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "node ../../scripts/tsc7.mjs --noEmit"
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit && node ../../scripts/typecheck-tests.mjs",
+    "test": "node ../../scripts/run-node-test.mjs tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@babylonjs/core": "^9.36.0",

@@ -23,7 +23,8 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import type { MeshData } from '@ifc-lite/geometry';
+import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
 import {
   batchWithVertexColors,
   findEntityByFace,
@@ -87,7 +88,7 @@ fillLight.position.set(-30, 10, -20);
 scene.add(fillLight);
 
 // ── State ─────────────────────────────────────────────────────────────
-const geometry           = new GeometryProcessor();
+const geometry           = createGeometryProcessor();
 const expressIdMap: ExpressIdMap = new Map();
 const meshDataByExpressId = new Map<number, MeshData>();
 let triangleMaps: TriangleMaps  = new Map();
@@ -274,10 +275,11 @@ async function loadFile(file: File): Promise<void> {
     const expandStreamBoundsFromMeshes = (meshes: MeshData[]) => {
       for (const m of meshes) {
         const p = m.positions;
+        const [ox, oy, oz] = m.origin ?? [0, 0, 0]; // world = origin + position
         for (let i = 0; i < p.length; i += 3) {
-          const x = p[i];
-          const y = p[i + 1];
-          const z = p[i + 2];
+          const x = p[i] + ox;
+          const y = p[i + 1] + oy;
+          const z = p[i + 2] + oz;
           if (x < streamMinX) streamMinX = x;
           if (y < streamMinY) streamMinY = y;
           if (z < streamMinZ) streamMinZ = z;
@@ -310,99 +312,90 @@ async function loadFile(file: File): Promise<void> {
       applyCameraFit(bounds.center, bounds.maxDim, false);
     }
 
-    for await (const event of geometry.processStreaming(buffer)) {
-      switch (event.type) {
-        case 'batch': {
-          allMeshes.push(...event.meshes);
-          expandStreamBoundsFromMeshes(event.meshes);
-          const { group } = batchWithVertexColors(event.meshes);
-          streamRoot.add(group);
-          batchGroups.push(group);
+    for await (const meshes of streamModelMeshes(geometry, buffer)) {
+      for (const m of meshes) allMeshes.push(m);
+      expandStreamBoundsFromMeshes(meshes);
+      const { group } = batchWithVertexColors(meshes);
+      streamRoot.add(group);
+      batchGroups.push(group);
 
-          batchCount++;
-          if (batchCount === 1) {
-            firstBatchMs = performance.now() - totalStartTime;
-            console.log(`[ThreeJS] Batch #1: ${event.meshes.length} meshes, wait: ${firstBatchMs.toFixed(0)} ms`);
-          }
+      batchCount++;
+      if (batchCount === 1) {
+        firstBatchMs = performance.now() - totalStartTime;
+        console.log(`[ThreeJS] Batch #1: ${meshes.length} meshes, wait: ${firstBatchMs.toFixed(0)} ms`);
+      }
 
-          status.textContent = `Streaming… ${allMeshes.length} meshes`;
-          if (batchCount === 1 || batchCount % STREAM_FIT_BATCH_INTERVAL === 0) {
-            fitIfDue();
-          }
-          break;
-        }
-
-        case 'complete': {
-          geometryMs     = performance.now() - totalStartTime;
-          finalMeshCount = event.totalMeshes;
-
-          const totalVertices = allMeshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
-          console.log(
-            `[ThreeJS] Geometry streaming complete: ${batchCount} batches, ` +
-            `${finalMeshCount} meshes, ${(totalVertices / 1000).toFixed(0)}k vertices in ${geometryMs.toFixed(0)} ms`
-          );
-
-          const { group: finalGroup, expressIdMap: newMap, triangleMaps: newMaps } =
-            batchWithVertexColors(allMeshes);
-
-          modelRoot = finalGroup;
-          scene.add(modelRoot);
-          for (const [id, mesh] of newMap) expressIdMap.set(id, mesh);
-          triangleMaps = newMaps;
-
-          meshDataByExpressId.clear();
-          for (const m of allMeshes) meshDataByExpressId.set(m.expressId, m);
-
-          fitCameraToScene();
-
-          requestAnimationFrame(() => {
-            for (const g of batchGroups) { scene.remove(g); disposeGroup(g); }
-            batchGroups.length = 0;
-            if (streamRoot) {
-              scene.remove(streamRoot);
-              streamRoot = null;
-            }
-            renderer.render(scene, camera);
-            const calls = renderer.info.render.calls;
-            status.textContent = `${file.name} — ${finalMeshCount} meshes · ${calls} draw calls`;
-          });
-
-          // Build property + spatial data store (last async phase — defines TOTAL end time)
-          dataStore   = null;
-          spatialRoot = null;
-          buildDataStore(rawBuffer)
-            .then((store) => {
-              const totalMs     = performance.now() - totalStartTime;
-              const parserMs    = totalMs - geometryMs;
-              const totalVerts  = allMeshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
-
-              dataStore   = store;
-              spatialRoot = buildSpatialTreeFromStore(store);
-              renderSpatialPanel(spatialRoot, store);
-
-              // Refresh panel if something is already selected
-              if (selectedExpressId !== null) {
-                const md = meshDataByExpressId.get(selectedExpressId);
-                if (md) renderPanel(getEntityData(store, selectedExpressId, md.ifcType ?? 'IfcProduct'));
-              }
-
-              // ── Final summary — matches main viewer style ──────────────
-              console.log(
-                `[ThreeJS] ✓ ${file.name} (${fileSizeMB.toFixed(1)} MB) → ` +
-                `${finalMeshCount} meshes, ${(totalVerts / 1000).toFixed(0)}k vertices | ` +
-                `file: ${fileReadMs.toFixed(0)} ms, ` +
-                `first batch: ${firstBatchMs.toFixed(0)} ms, ` +
-                `geometry: ${geometryMs.toFixed(0)} ms, ` +
-                `parser: ${parserMs.toFixed(0)} ms`
-              );
-              console.log(`[ThreeJS] TOTAL LOAD TIME: ${totalMs.toFixed(0)} ms (${(totalMs / 1000).toFixed(1)} s)`);
-            })
-            .catch((err) => console.warn('[ThreeJS] buildDataStore failed:', err));
-
-          break;
-        }
+      status.textContent = `Streaming… ${allMeshes.length} meshes`;
+      if (batchCount === 1 || batchCount % STREAM_FIT_BATCH_INTERVAL === 0) {
+        fitIfDue();
       }
     }
+
+    geometryMs     = performance.now() - totalStartTime;
+    finalMeshCount = allMeshes.length;
+
+    const totalVertices = allMeshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
+    console.log(
+      `[ThreeJS] Geometry streaming complete: ${batchCount} batches, ` +
+      `${finalMeshCount} meshes, ${(totalVertices / 1000).toFixed(0)}k vertices in ${geometryMs.toFixed(0)} ms`
+    );
+
+    const { group: finalGroup, expressIdMap: newMap, triangleMaps: newMaps } =
+      batchWithVertexColors(allMeshes);
+
+    modelRoot = finalGroup;
+    scene.add(modelRoot);
+    for (const [id, mesh] of newMap) expressIdMap.set(id, mesh);
+    triangleMaps = newMaps;
+
+    meshDataByExpressId.clear();
+    for (const m of allMeshes) meshDataByExpressId.set(m.expressId, m);
+
+    fitCameraToScene();
+
+    requestAnimationFrame(() => {
+      for (const g of batchGroups) { scene.remove(g); disposeGroup(g); }
+      batchGroups.length = 0;
+      if (streamRoot) {
+        scene.remove(streamRoot);
+        streamRoot = null;
+      }
+      renderer.render(scene, camera);
+      const calls = renderer.info.render.calls;
+      status.textContent = `${file.name} — ${finalMeshCount} meshes · ${calls} draw calls`;
+    });
+
+    // Build property + spatial data store (last async phase — defines TOTAL end time)
+    dataStore   = null;
+    spatialRoot = null;
+    buildDataStore(rawBuffer)
+      .then((store) => {
+        const totalMs     = performance.now() - totalStartTime;
+        const parserMs    = totalMs - geometryMs;
+        const totalVerts  = allMeshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
+
+        dataStore   = store;
+        spatialRoot = buildSpatialTreeFromStore(store);
+        renderSpatialPanel(spatialRoot, store);
+
+        // Refresh panel if something is already selected
+        if (selectedExpressId !== null) {
+          const md = meshDataByExpressId.get(selectedExpressId);
+          if (md) renderPanel(getEntityData(store, selectedExpressId, md.ifcType ?? 'IfcProduct'));
+        }
+
+        // ── Final summary — matches main viewer style ──────────────
+        console.log(
+          `[ThreeJS] ✓ ${file.name} (${fileSizeMB.toFixed(1)} MB) → ` +
+          `${finalMeshCount} meshes, ${(totalVerts / 1000).toFixed(0)}k vertices | ` +
+          `file: ${fileReadMs.toFixed(0)} ms, ` +
+          `first batch: ${firstBatchMs.toFixed(0)} ms, ` +
+          `geometry: ${geometryMs.toFixed(0)} ms, ` +
+          `parser: ${parserMs.toFixed(0)} ms`
+        );
+        console.log(`[ThreeJS] TOTAL LOAD TIME: ${totalMs.toFixed(0)} ms (${(totalMs / 1000).toFixed(1)} s)`);
+      })
+      .catch((err) => console.warn('[ThreeJS] buildDataStore failed:', err));
   } catch (err) {
     console.error(err);
     status.textContent = `Error: ${(err as Error).message}`;
@@ -413,12 +406,12 @@ async function loadFile(file: File): Promise<void> {
 function selectEntity(expressId: number) {
   selectedExpressId = expressId;
 
+  // Rooms are in the tree but not drawn: they have properties and no mesh.
   const md = meshDataByExpressId.get(expressId);
-  if (!md) return;
-
-  const ifcType = md.ifcType ?? 'IfcProduct';
+  const ifcType = md?.ifcType ?? dataStore?.entities.getTypeName(expressId) ?? 'IfcProduct';
   openPanel(ifcType, expressId);
-  applyHighlight(md);
+  if (md) applyHighlight(md);
+  else removeHighlight();
 
   if (dataStore) {
     renderPanel(getEntityData(dataStore, expressId, ifcType));
@@ -459,6 +452,7 @@ function applyHighlight(md: MeshData) {
   });
 
   selectionHighlight = new THREE.Mesh(geo, mat);
+  if (md.origin) selectionHighlight.position.fromArray(md.origin);
   selectionHighlight.renderOrder = 1;
   scene.add(selectionHighlight);
 }

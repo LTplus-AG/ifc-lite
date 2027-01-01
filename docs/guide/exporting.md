@@ -814,9 +814,19 @@ function exportWithSimplifications(session: DemeshSession) {
 
 This adds the replacements to the view alongside pending edits. Apply them
 once per export view and inspect `report.skipped` and `report.warnings`.
-An opening is kept if you moved it to another wall or edited the opening,
+
+The simplified wall already contains its cuts, so its openings must not cut it
+again. An opening that a window, a door or a property set refers to stays in
+the wall with its properties but without a shape. Its own size can then no
+longer be read from the file. An opening nothing refers to is removed.
+`report.strippedOpeningCount` counts the openings without a shape and the
+removed `IfcOpeningElement` and `IfcRelVoidsElement` entities. An opening you
+had simplified as well is in `report.skipped` as `opening-already-cut`.
+
+An opening keeps its cut if you moved it to another wall or edited the opening,
 its placement or its geometry. The simplified mesh can still contain the
 original cut. Check `report.warnings` before using the exported shape.
+
 Resetting the session does not undo edits already applied to a view.
 
 #### Negative quantities

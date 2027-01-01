@@ -10,6 +10,7 @@
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { EntityExtractor, IfcDataStore } from '@ifc-lite/parser';
 import { effectiveSingleRef } from './effective-index-refs.js';
+import type { DemeshApplyReport, DemeshEditorLike } from './demesh-writer.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 
 const VOIDS = 'IfcRelVoidsElement';
@@ -72,6 +73,16 @@ interface OpeningSource {
   extractor: EntityExtractor;
   protectedTypes: ReadonlySet<string>;
   schema: string | undefined;
+  /** What the caller had edited before the writer touched the view: its own changes to openings are not edits. */
+  edited: ReadonlySet<number>;
+}
+
+/** IfcProduct.Representation. */
+const REPRESENTATION = 6;
+
+function sourceShape(source: OpeningSource, product: number): number | undefined {
+  const ref = source.byId.get(product);
+  return ref ? sourceRef(source.extractor.extractAttribute(ref, REPRESENTATION)) : undefined;
 }
 
 const PLACEMENTS = new Set(['IFCLOCALPLACEMENT', 'IFCGRIDPLACEMENT', 'IFCLINEARPLACEMENT']);
@@ -135,14 +146,16 @@ export function voidsToStrip(
     if (PLACEMENTS.has(type)) placements.add(id);
     else affected.add(id);
   }
-  for (const id of view.getEditedEntityIds()) mark(id);
+  for (const id of source.edited) mark(id);
   // Set iteration visits newly added ancestors until no new id is found.
   for (const id of affected) {
     for (const parent of referrers.get(id) ?? []) mark(parent);
   }
   for (const [relId, opening] of candidates) {
     if (opening === null || view.isDeleted(relId) || view.isDeleted(opening)) continue;
-    if (!affected.has(opening)) {
+    // The writer detached a replaced opening from its source shape: look there too.
+    const shape = sourceShape(source, opening);
+    if (!affected.has(opening) && (shape === undefined || !affected.has(shape))) {
       if (!placements.size || !relativePlacementEdited(source, relId, opening, placements)) continue;
     }
     strip.delete(relId);
@@ -152,4 +165,58 @@ export function voidsToStrip(
     );
   }
   return strip;
+}
+
+/**
+ * The openings in `strip` that cut nothing else, each with its relationships.
+ * Their own shape is released to the sweep: the cut is in the simplified mesh.
+ */
+export function releaseBakedOpenings(
+  candidates: ReadonlyMap<number, number | null>,
+  strip: ReadonlySet<number>,
+  referrers: ReadonlyMap<number, Set<number>>,
+  typeOf: (id: number) => string | undefined,
+  source: OpeningSource,
+  view: MutablePropertyView | null,
+): Map<number, number[]> {
+  const baked = new Map<number, number[]>();
+  for (const [relId, opening] of candidates) {
+    if (opening === null || view?.isDeleted(opening) || !source.byId.has(opening) || !strip.has(relId)) continue;
+    const cuts = [...referrers.get(opening) ?? []]
+      .filter((id) => typeOf(id)?.toUpperCase() === VOIDS.toUpperCase() && !view?.isDeleted(id));
+    if (cuts.some((id) => !strip.has(id))) continue;
+    baked.set(opening, [...baked.get(opening) ?? [], relId]);
+    const shape = sourceShape(source, opening);
+    if (shape !== undefined) referrers.get(shape)?.delete(opening);
+  }
+  return baked;
+}
+
+/**
+ * Settle the released openings after the sweep. One that something else still
+ * refers to (a window, a property set) stays with its relationship, so the
+ * window keeps its wall, but without a shape, so nothing is cut twice. What
+ * the writer authored for an opening goes either way, and the opening is
+ * reported as skipped. Returns how many stayed.
+ */
+export function emptyRemainingOpenings(
+  baked: ReadonlyMap<number, readonly number[]>,
+  deleted: Set<number>,
+  editor: DemeshEditorLike,
+  authored: ReadonlyMap<number, readonly number[]>,
+  report: DemeshApplyReport,
+): number {
+  let stayed = 0;
+  for (const [opening, relationships] of baked) {
+    for (const id of authored.get(opening) ?? []) editor.removeEntity(id);
+    if (deleted.has(opening)) continue;
+    for (const id of relationships) deleted.delete(id);
+    editor.setPositionalAttribute(opening, REPRESENTATION, null);
+    stayed++;
+  }
+  report.replaced = report.replaced.filter((id) => {
+    if (baked.has(id)) report.skipped.push({ expressId: id, reason: 'opening-already-cut' });
+    return !baked.has(id);
+  });
+  return stayed;
 }

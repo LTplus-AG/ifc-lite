@@ -21,7 +21,7 @@
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import { appendAuthoredEntityRefs, retypeSlots, writtenAttributeEdits } from './effective-index-refs.js';
-import { openingCandidate, voidsToStrip } from './demesh-openings.js';
+import { emptyRemainingOpenings, openingCandidate, releaseBakedOpenings, voidsToStrip } from './demesh-openings.js';
 import { collectReferencedEntityIds, collectRefsInByteRange } from './reference-collector.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { DemeshApplyReport, DemeshEditorLike } from './demesh-writer.js';
@@ -45,6 +45,8 @@ const PROTECTED_TYPES = new Set([
   'IFCAPPLICATION',
 ]);
 
+interface WriterTrace { edited: ReadonlySet<number>; authored: ReadonlyMap<number, readonly number[]> }
+
 /**
  * Global reverse-reference mark-and-sweep over the replaced products' old
  * geometry subgraphs (see the module doc). Also strips void relationships
@@ -57,6 +59,7 @@ export function pruneReplacedSubgraphs(
   replacedOldRep: Map<number, number | null>,
   stripOpenings: boolean,
   report: DemeshApplyReport,
+  { edited, authored }: WriterTrace = { edited: new Set(), authored: new Map() },
 ): void {
   const source = store.source!;
   // @raw-entity-enumeration-ok reverse-reference prune indexes original source bytes; live overlay referrers are folded in below and shared infrastructure is protected
@@ -133,9 +136,10 @@ export function pruneReplacedSubgraphs(
   }
 
   // -- Stage 1 sweep: tombstone replaced geometry whose referrers all fell.
-  const deleted = voidsToStrip(candidates, view, referrers, report.warnings, {
-    byId, extractor, protectedTypes: PROTECTED_TYPES, schema: store.schemaVersion,
-  });
+  const openingSource = { byId, extractor, protectedTypes: PROTECTED_TYPES, schema: store.schemaVersion, edited };
+  const deleted = voidsToStrip(candidates, view, referrers, report.warnings, openingSource);
+  const typeOf = (id: number) => byId.get(id)?.type ?? createdEffective.find((row) => row.expressId === id)?.effectiveType;
+  const baked = releaseBakedOpenings(candidates, deleted, referrers, typeOf, openingSource, view);
   sweepClosure(closure, byId, referrers, deleted);
 
   // -- Stage 2 sweep: prune unreferenced IfcStyledItem annotations whose Item
@@ -173,7 +177,7 @@ export function pruneReplacedSubgraphs(
   }
 
   // -- Apply tombstones.
-  let openingCount = 0;
+  let openingCount = emptyRemainingOpenings(baked, deleted, editor, authored, report);
   for (const id of deleted) {
     const type = byId.get(id)?.type.toUpperCase();
     if (type === 'IFCRELVOIDSELEMENT' || type === 'IFCOPENINGELEMENT') openingCount++;

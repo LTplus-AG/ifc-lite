@@ -59,10 +59,11 @@ export interface SimplifiedElementGeometry {
 
 export interface ApplySimplifiedGeometryOptions {
   /**
-   * Tombstone `IfcRelVoidsElement` / `IfcOpeningElement` attached to replaced
-   * products (default true): opening cuts are already baked into the
-   * simplified mesh, and a stale void relationship would re-cut it. One that
-   * a pending edit moved to another host or opening is kept, with a warning.
+   * Stop the openings of replaced products from cutting (default true): the
+   * cuts are already baked into the simplified mesh. An opening that nothing
+   * else refers to is removed with its `IfcRelVoidsElement`. One that a window,
+   * a door or a property set still refers to stays in its host without a shape.
+   * One that a pending edit moved to another host or opening is kept, with a warning.
    * The same applies to edits on the opening, its placement or its geometry.
    */
   stripOpenings?: boolean;
@@ -77,7 +78,7 @@ export interface DemeshApplyReport {
   skipped: Array<{ expressId: number; reason: string }>;
   /** Original-geometry entities tombstoned by the prune. */
   prunedEntityCount: number;
-  /** IfcRelVoidsElement + IfcOpeningElement entities stripped. */
+  /** IfcRelVoidsElement + IfcOpeningElement entities removed, plus openings that stayed without a shape. */
   strippedOpeningCount: number;
   warnings: string[];
 }
@@ -132,6 +133,7 @@ export function applySimplifiedGeometry(
 
   // One IfcSurfaceStyle chain per distinct RGBA across all elements.
   const styleCache = new Map<string, number>();
+  const styles = new Map<number, { entities: number[]; users: number[] }>();
   const surfaceStyleFor = (color: ArrayLike<number>): number => {
     const r = clamp01(color[0]);
     const g = clamp01(color[1]);
@@ -151,9 +153,13 @@ export function applySimplifiedGeometry(
       [`#${shading.expressId}`],
     ]);
     styleCache.set(key, style.expressId);
+    styles.set(style.expressId, { entities: [style.expressId, shading.expressId, rgb.expressId], users: [] });
     return style.expressId;
   };
 
+  const edited: ReadonlySet<number> = editor.getMutationView?.().getEditedEntityIds() ?? new Set();
+  /** productId -> the entities authored for it. */
+  const authored = new Map<number, number[]>();
   /** productId -> the old Representation ref it was detached from (if any). */
   const replacedOldRep = new Map<number, number | null>();
 
@@ -238,10 +244,13 @@ export function applySimplifiedGeometry(
       [`#${shapeRep.expressId}`],
     ]);
     editor.setPositionalAttribute(el.expressId, repAttrIndex, `#${pds.expressId}`);
+    const own = [pointList, faceSet, shapeRep, pds].map((entity) => entity.expressId);
+    authored.set(el.expressId, own);
 
     if (el.color && el.color.length >= 3) {
       const styleId = surfaceStyleFor(el.color);
-      editor.addEntity('IfcStyledItem', [`#${faceSet.expressId}`, [`#${styleId}`], null]);
+      styles.get(styleId)?.users.push(el.expressId);
+      own.push(editor.addEntity('IfcStyledItem', [`#${faceSet.expressId}`, [`#${styleId}`], null]).expressId);
     }
 
     replacedOldRep.set(el.expressId, oldRep);
@@ -252,7 +261,12 @@ export function applySimplifiedGeometry(
     return report;
   }
 
-  pruneReplacedSubgraphs(store, editor, replacedOldRep, options.stripOpenings !== false, report);
+  pruneReplacedSubgraphs(store, editor, replacedOldRep, options.stripOpenings !== false, report, { edited, authored });
+  // A colour only dropped openings used goes with them.
+  const replaced = new Set(report.replaced);
+  for (const { entities, users } of styles.values()) {
+    if (!users.some((id) => replaced.has(id))) for (const id of entities) editor.removeEntity(id);
+  }
   return report;
 }
 

@@ -13,12 +13,16 @@ import { prepareDrawingAnnotations } from './drawing-annotations';
 /** The model the drawing on screen belongs to. */
 const drawingOwner = (state: ViewerState) => state.activeModelId ?? (state.models.size === 0 ? '__legacy__' : null);
 
-/** What `viewerDrawingAnnotations` writes into the files of `modelIds`, as it is now. Another drawing gives another list (#16106). */
+/**
+ * What `viewerDrawingAnnotations` writes into the files of `modelIds`, and which annotations of them it replaces, as it is
+ * now. Another drawing gives another list (#16106).
+ */
 export function drawingEdits(state: ViewerState, modelIds: readonly string[]): readonly unknown[] {
   const owner = drawingOwner(state), { drawing2DPlane, activeStorey, measure2DResults, dimensions2D, tagAnnotations2D } = state;
-  const marks = [measure2DResults, dimensions2D, tagAnnotations2D];
-  return owner !== null && modelIds.includes(owner) && drawing2DPlane && marks.some(({ length }) => length > 0)
-    ? [...marks, JSON.stringify([owner, drawing2DPlane, activeStorey, dimensionPaperScale(state)])] : [];
+  if (owner === null || !drawing2DPlane || !modelIds.includes(owner)) return [];
+  const marks = [measure2DResults, dimensions2D, tagAnnotations2D], replaced = [...absorbedEmbeddedMarkupFor(owner)];
+  const drawn = marks.some(({ length }) => length > 0) ? [...marks, JSON.stringify([drawing2DPlane, activeStorey, dimensionPaperScale(state)])] : [];
+  return drawn.length > 0 || replaced.length > 0 ? [...drawn, JSON.stringify([owner, replaced])] : [];
 }
 
 /** Only the active drawing owns the flat markup arrays. Never copy it to a federation peer. */

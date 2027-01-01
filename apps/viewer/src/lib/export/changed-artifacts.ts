@@ -19,6 +19,8 @@ import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import type { ExportWarning } from './shown-warning';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
+import { liveCollabAttempt } from '@/lib/collab/session-attempt';
+import { fromGlobalIdFromModels } from '@/store/globalId';
 import { sanitizeFilename, stripExtension } from './download.js';
 import { mapStepSchema, uniqueArtifactBase } from './artifact-naming.js';
 import { collectChangedModels, ifcxLeftOutSchedule, LEGACY_MODEL_ID, scheduleChangeCount, type ChangedModelEntry, type ChangedModelsResult, type ChangesExportState } from './model-changes.js';
@@ -81,6 +83,17 @@ export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExpo
 
 export const collectExportableModels = (state: ChangesExportState): ExportableModelsResult => withGeorefNotes(collectChangedModels(state), state);
 
+/** What others moved and turned in `modelIds`. A shared model that was joined has it in its shapes, not among its edits. */
+function movedByOthers({ models, mutationViews }: ChangesExportState, modelIds: readonly string[]): string[] {
+  const attempt = liveCollabAttempt();
+  if (!attempt) return [];
+  const exported = (id: number) => modelIds.includes(fromGlobalIdFromModels(models, id, (modelId) => mutationViews.get(modelId))?.modelId ?? '');
+  return [
+    ...[...attempt.placementAppliedLoc].filter(([id, move]) => move.some((value) => value !== 0) && exported(id)).map(String).sort(),
+    ...[...attempt.placementAppliedYaw].filter(([id, yaw]) => yaw !== 0 && exported(id)).map(String).sort(),
+  ];
+}
+
 /**
  * The edits that the files of `modelIds` are made from, as they are now; any edit of them gives another list. The review
  * cannot tell that: it does not show coordinates, values in a new property set or a schedule (#16106).
@@ -88,8 +101,13 @@ export const collectExportableModels = (state: ChangesExportState): ExportableMo
 export function exportedEdits(state: ChangesExportState, modelIds: readonly string[]): readonly unknown[] {
   const { scheduleData, scheduleIsEdited, scheduleSourceModelId } = state;
   return [
-    ...modelIds.flatMap((id) => [state.mutationViews.get(id), state.mutationViews.get(id)?.getMutationRevision(), state.georefMutations.get(id)]),
+    ...modelIds.flatMap((id) => {
+      const view = state.mutationViews.get(id), revision = view?.getMutationRevision() ?? 0;
+      // Selecting an element makes a view too. Without an edit in it, it is the same as none.
+      return [revision > 0 ? view : undefined, revision, state.georefMutations.get(id)];
+    }),
     ...(hasScheduleChanges(scheduleData, scheduleIsEdited) ? [scheduleData, scheduleIsEdited, scheduleSourceModelId] : []),
+    ...movedByOthers(state, modelIds),
   ];
 }
 

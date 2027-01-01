@@ -19,10 +19,17 @@ import { toast } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { exportWarningsEn } from '@/i18n/catalogues/export-warnings.en';
 import { registerLocale, resolve, setLocale } from '@/i18n/registry';
+import { pathForEntity } from '@/lib/collab/entity-paths';
+import { buildGeometryResultFromMeshes } from '@/lib/collab/geometry-sync';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
+import { beginCollabAttempt, collabAttemptApis, liveCollabAttempt } from '@/lib/collab/session-attempt';
+import { __resetAbsorbedEmbeddedMarkupForTests, absorbEmbeddedMarkup } from '@/lib/drawing2d-markup/drawing-markup-absorbed';
 import { exportWarnings, warningOfModel } from '@/lib/export/export-warnings';
 import { shownWarning, type ExportWarning } from '@/lib/export/shown-warning';
+import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from '@/store';
+import { reconcilePlacement } from '@/store/slices/collabSlice.placement';
 import { markGap } from '@/store/slices/mutation-history-gap';
 import { fileBytes, parseStep } from '@/test/agent-tools-fixture';
 import { joiner, ownerShare } from '@/test/collab-room-harness';
@@ -95,7 +102,7 @@ beforeEach(() => {
   URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return createObjectURL(blob); };
 });
 afterEach(() => {
-  cleanup(); mock.restoreAll(); URL.createObjectURL = createObjectURL;
+  cleanup(); mock.restoreAll(); liveCollabAttempt()?.retire(); __resetAbsorbedEmbeddedMarkupForTests(); URL.createObjectURL = createObjectURL;
   act(() => { setLocale('en'); useViewerStore.setState(initial, true); });
 });
 
@@ -118,6 +125,16 @@ function view(id: string): MutablePropertyView {
   const made = new MutablePropertyView(null, id);
   useViewerStore.getState().registerMutationView(id, made);
   return made;
+}
+/** The model of `step` as someone gets it who joined the room it is shared in, and the number there of each record of the file. */
+async function joined() {
+  const bytes = step(), doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+  await ownerShare(doc, blobs, [{ modelId: 'owner', name: 'shared.ifc', fileName: 'shared.ifc', store: await parseStep(bytes), isIfcx: false, meshes: [], idOffset: 0, schemaVersion: 'IFC4', portableStepSource: bytes }],
+    new Map([['owner', collab.modelSlotRef('m0')]]));
+  const guest = joiner(doc, blobs, 'joined');
+  await guest.reconstructor.reconstruct();
+  const room = [...guest.store.state().models.values()][0].ifcDataStore!;
+  return { doc, room, inRoom: (id: number) => roomSymbolicSource(room)!.ownerIds.get(id)! };
 }
 const noUnit = (id: string) => {
   view(id).setProperty(12, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
@@ -277,18 +294,21 @@ describe('Export IFC', () => {
     assert.equal(question(), null);
   });
 
-  it('needs no other numbers for Undo in a shared model that was joined: no project of it can be deleted', async () => {
-    const bytes = step(), doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
-    await ownerShare(doc, blobs, [{ modelId: 'owner', name: 'shared.ifc', fileName: 'shared.ifc', store: await parseStep(bytes), isIfcx: false, meshes: [], idOffset: 0, schemaVersion: 'IFC4', portableStepSource: bytes }],
-      new Map([['owner', collab.modelSlotRef('m0')]]));
-    const guest = joiner(doc, blobs, 'left the room');
-    await guest.reconstructor.reconstruct();
-    const room = [...guest.store.state().models.values()][0].ifcDataStore!;
-    const inRoom = roomSymbolicSource(room)!.ownerIds.get(101)!;
-    assert.ok(inRoom && inRoom !== 101, `setup: project B has another number: ${inRoom}`);
+  it('speaks of Undo in a shared model that was joined, where the project has another number than in the file', async () => {
+    const { room, inRoom } = await joined();
+    assert.notEqual(inRoom(101), 101, 'setup: project B has another number');
     await open(() => {}, ['room', room]);
-    // If this changes, `canUndo` has to translate the number in the warning into that of the room.
-    for (const mirror of [true, false]) assert.equal(useViewerStore.getState().removeEntity('room', inRoom, { mirror }), false);
+    act(() => { assert.equal(createStoreAdapter(useViewerStore).removeEntity({ modelId: 'room', expressId: inRoom(101) }), true, 'setup: it is deleted'); });
+    show();
+    click(exportButton()); await asked();
+    assert.match(questionLines()[0], /^IfcProject #101 "B" was deleted/);
+    assert.ok(question()!.textContent?.includes(UNDO));
+    choose('Cancel'); await closed();
+    // The deletion of something that has in the room the number that the project has in the file is another one.
+    act(() => useViewerStore.setState(({ undoStacks }) => ({ undoStacks: new Map(undoStacks).set('room', undoStacks.get('room')!.map((step) => ({ ...step, entityId: 101 }))) })));
+    click(exportButton()); await asked();
+    assert.doesNotMatch(question()!.textContent ?? '', /undo/);
+    choose('Cancel'); await closed();
   });
 
   it('speaks of Undo only for the deleted project of the line, and only in the model the line is about', async () => {
@@ -499,7 +519,7 @@ describe('Export modified IFC', () => {
   });
 
   // The review does not show all of an edit, such as a coordinate or the values in a new property set.
-  const MAP = { more: "#20=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#3);\n#21=IFCMAPCONVERSION(#6,#20,1.,2.,3.,$,$,$);" };
+  const MAP = { more: "#20=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#3);\n#21=IFCMAPCONVERSION(#6,#20,1.,2.,3.,$,$,$);\n#30=IFCANNOTATION('0Note00000000000000000',$,'1.00 m',$,'IfcLite:Markup:Measure',$,$);\n#31=IFCBUILDINGSTOREY('0Storey000000000000000',$,'Level',$,$,$,$,$,.ELEMENT.,0.);" };
   const task = { expressId: 0, globalId: 'task', name: 'Cast', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
   const schedule = () => useViewerStore.setState({ scheduleData: { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] }, scheduleSourceModelId: 'annex.ifc' });
   const store = () => useViewerStore.getState();
@@ -508,6 +528,9 @@ describe('Export modified IFC', () => {
   const type = (predefined: string) => assert.ok(store().setEntityType('annex.ifc', 12, 'IfcWall', predefined), 'setup: the type is changed');
   const measure = () => useViewerStore.setState({ measure2DResults: [{ id: 'late', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, distance: 1 }] });
   const plane = (position = 1) => useViewerStore.setState({ drawing2DPlane: { axis: 'down', position, flipped: false } });
+  const unplaned = () => useViewerStore.setState({ drawing2DPlane: null });
+  /** The measure in the file was read into the drawing and then deleted there. */
+  const deleted = () => { plane(); absorbEmbeddedMarkup('annex.ifc', ['0Note00000000000000000']); };
   const nothing = () => {};
   const unseen: [string, edit: () => void, change: () => void, saved: RegExp][] = [
     ['a coordinate of the map conversion', () => eastings(5), () => eastings(9), /IFCMAPCONVERSION\(#6,#20,5\./],
@@ -517,6 +540,7 @@ describe('Export modified IFC', () => {
     ['the predefined type of a wall', () => type('SHEAR'), () => type('PARTITIONING'), /#12=IFCWALL\([^;]*\.SHEAR\./],
     ['a dimension in the drawing', plane, measure, /IFCWALL/],
     ['the place of the drawing with a dimension', () => { plane(); measure(); }, () => plane(2), /IFCWALL/],
+    ['a drawing whose measure in the file was deleted', deleted, unplaned, /^(?![^]*IFCANNOTATION)/],
   ];
   const late = async (edit: () => void, change: () => void, ...models: Opened[]) => {
     await open((id) => { if (id === 'annex.ifc') noUnit(id); }, ...models);
@@ -540,6 +564,41 @@ describe('Export modified IFC', () => {
   it('saves a file when only a drawing without dimensions was changed while the question was open', async () => {
     assert.deepEqual(await late(plane, () => plane(2), ['annex.ifc', MAP]), [[], 1]);
   });
+  it('saves a file when a drawing without dimensions was changed whose measure in the file was deleted', async () => {
+    assert.deepEqual(await late(deleted, () => plane(2), ['annex.ifc', MAP]), [[], 1]);
+  });
+  it('saves a file when an element was only selected while the question was open', async () => {
+    const unit = () => assert.equal(store().setGeorefField('annex.ifc', 'projectedCRS', 'mapUnit', 'VENDOR UNIT'), null, 'setup: the edit is made');
+    await open(unit, ['annex.ifc', MAP]);
+    assert.equal(store().mutationViews.get('annex.ifc'), undefined, 'setup: no other edit');
+    const error = mock.method(toast, 'error', nothing);
+    await start();
+    act(() => { assert.ok(getOrCreateMutationView(useViewerStore, 'annex.ifc')); }); // as the Properties panel does
+    choose('Export anyway');
+    await waitFor(() => error.mock.callCount() + downloadedNames().length > 0, 'neither a refusal nor a file');
+    assert.deepEqual([error.mock.calls.map((call) => call.arguments[0]), downloadedNames().length], [[], 1]);
+  });
+  for (const [what, edited, by, refused] of [
+    ['refuses a file when someone else moved', true, { move: [1, 0, 0], yaw: 0 }, true], ['refuses a file when someone else turned', true, { move: [0, 0, 0], yaw: 1 }, true],
+    ['saves a file when nobody moved', true, { move: [0, 0, 0], yaw: 0 }, false], ['saves a file without the shared model when someone else moved', false, { move: [1, 0, 0], yaw: 0 }, false],
+  ] as [string, boolean, { move: [number, number, number]; yaw: number }, boolean][]) {
+    it(`${what} an element of a shared model while the question was open`, async () => {
+      const { doc, room, inRoom } = await joined(), wall = inRoom(12);
+      const attempt = beginCollabAttempt('joined');
+      attempt.apis = collabAttemptApis(collab);
+      collab.setPlacementBaseline(doc, pathForEntity(room, wall)!, { location: [0, 0, 0] }); // as for every shape that is shared
+      const place = ({ move, yaw }: typeof by) => reconcilePlacement(attempt, store, useViewerStore.setState, 'room', room, doc, wall, { location: move, refDirection: [Math.cos(yaw), Math.sin(yaw), 0] });
+      const edit = () => {
+        const mesh = { expressId: 1_000_000 + wall, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] as [number, number, number, number] };
+        store().updateModel('room', { geometryResult: buildGeometryResultFromMeshes([mesh]) });
+        useViewerStore.setState({ collabRoomId: 'joined', collabRoomModels: new Map([['room', collab.modelSlotRef('m0')]]) });
+        if (!edited) return;
+        assert.ok(getOrCreateMutationView(useViewerStore, 'room'));
+        assert.ok(store().setProperty('room', wall, 'Pset_New', 'A', 'x', PropertyValueType.Label), 'setup: the edit is made');
+      };
+      assert.deepEqual(await late(edit, () => place(by), ['annex.ifc'], ['room', room]), [refused ? [resolve('notices.export.changedMeanwhile')] : [], refused ? 0 : 1]);
+    });
+  }
   it('saves a file when the drawing of another model was changed while the question was open', async () => {
     assert.deepEqual(await late(plane, measure, ['house.ifc'], ['annex.ifc']), [[], 1]);
   });

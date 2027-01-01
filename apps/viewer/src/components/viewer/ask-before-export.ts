@@ -14,6 +14,7 @@ import type { ConfirmOptions } from '@/components/ui/confirm-dialog';
 import type { UseTranslationResult } from '@/i18n';
 import type { RefusalMessage } from '@/lib/refusal';
 import { shownWarning, type ExportWarning } from '@/lib/export/shown-warning';
+import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { normalizeMutationModelId } from '@/sdk/adapters/model-compat';
 import { useViewerStore } from '@/store';
 
@@ -87,9 +88,12 @@ function canUndo(warning: ExportWarning, models: FileToExport['models']): boolea
   return [...statements(warning, models)].some(({ labelKey, params = {}, modelId }) => {
     const project = /^exportWarning\.deletedProject/.test(labelKey) ? /^#(\d+)/.exec(String(params.project)) : null;
     if (!project || modelId === undefined) return false;
+    // The warning has the number in the file. In a shared model that was joined, the project has another one.
+    const store = state.models.get(modelId)?.ifcDataStore, joined = store && roomSymbolicSource(store);
+    const deleted = joined ? joined.ownerIds.get(Number(project[1])) : Number(project[1]);
     // A step that a shared model took out of the history is not in this list; one that is can be undone.
     return (state.undoStacks.get(normalizeMutationModelId(state, modelId)) ?? [])
-      .some(({ type, entityId }) => type === 'DELETE_ENTITY' && entityId === Number(project[1]));
+      .some(({ type, entityId }) => type === 'DELETE_ENTITY' && entityId === deleted);
   });
 }
 

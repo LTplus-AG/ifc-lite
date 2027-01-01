@@ -132,8 +132,10 @@ flowchart TD
       if (event.type === 'batch') meshes.push(...event.meshes);
     }
 
+    // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+    const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
     const model = selectModelMeshes(meshes) // without type geometry
-      .filter((m) => m.ifcType !== 'IfcSpace' && m.ifcType !== 'IfcOpeningElement'); // without rooms and openings
+      .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
     renderer.loadGeometry(model);
     renderer.fitToView();
     renderer.render();

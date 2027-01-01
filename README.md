@@ -113,8 +113,10 @@ for await (const event of geometry.processAdaptive(new Uint8Array(arrayBuffer)))
   if (event.type === 'batch') meshes.push(...event.meshes);
 }
 
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 const model = selectModelMeshes(meshes) // without type geometry
-  .filter((m) => m.ifcType !== 'IfcSpace' && m.ifcType !== 'IfcOpeningElement'); // without rooms and openings
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
 renderer.loadGeometry(model);
 renderer.fitToView();
 renderer.render(); // draws one frame; call it again (e.g. per requestAnimationFrame) after camera changes
@@ -128,7 +130,7 @@ Three details in this example decide what you see:
 
 - **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
 - **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `selectModelMeshes()` leaves these shapes out. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
-- **Rooms and openings:** `IfcSpace` and `IfcOpeningElement` arrive as meshes too. Drawn like other parts, they cover walls, doors and windows, so the example leaves them out.
+- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the example leaves them out by `ifcType`.
 
 On Vite 7, this needs the [worker and WASM config from the Quick Start](https://ifclite.dev/docs/guide/quickstart/#2-or-add-to-existing-project).
 

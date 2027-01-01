@@ -24,6 +24,8 @@ export const siteLayersRu = {
   "siteContext.worldwide.heightsRaised": "Высоты пересчитаны из Wiener Null в EPSG:5778: прибавлены установленные 156,68 м.",
   "siteContext.worldwide.blocksOnly": "Блоки с плоским верхом на высоте карниза. Настоящие формы крыш не показаны.",
   "siteContext.source.buildingsBlocks": "Здания этого региона в виде блоков, без форм крыш",
+  "siteContext.source.terrainOfficial": "Официальный рельеф этого региона, приблизительные высоты",
+  "siteContext.source.buildingsOfficial": "Официальные контуры зданий этого города, упрощённые формы",
   "siteContext.worldwide.hideContextBuilding": "Скрыть здание окружения",
   "siteContext.worldwide.hideContextBuildingHint": "Выберите в 3D здание окружения, пересекающееся с проектом, и скройте его в панели свойств.",
   "siteContext.worldwide.restoreContextBuildings": "Показать скрытые здания окружения ({count})",

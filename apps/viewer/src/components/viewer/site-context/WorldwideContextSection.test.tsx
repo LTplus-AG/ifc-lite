@@ -1244,6 +1244,21 @@ test('measured layers carry no such caveat, and come from the national source', 
   assert.deepEqual(loader.calls, [{ kind: 'terrain', provider: 'ign-france' }, { kind: 'buildings', provider: 'ign-france' }]);
 });
 
+for (const [datasetId, text] of [['gsi-dem10b', 'GSI Japan'], ['5zhs-2jue', 'City of New York']]) {
+  test(`a layer loaded from ${text} is not labelled as worldwide data`, async () => {
+    const { root, loader } = await openReady(await projectAt(BERLIN));
+    await choose(root, 500);
+    assert.ok(says(root, 'siteContext.source.terrainWorldwide'), 'the plan names the worldwide source');
+    assert.ok(says(root, 'siteContext.source.buildingsWorldwide'));
+    loader.credit = { datasetId, text };
+    await loadAll(root);
+    assert.ok(says(root, 'siteContext.source.terrainOfficial'));
+    assert.ok(says(root, 'siteContext.source.buildingsOfficial'));
+    assert.equal(says(root, 'siteContext.source.terrainWorldwide'), false);
+    assert.equal(says(root, 'siteContext.source.buildingsWorldwide'), false);
+  });
+}
+
 test('beyond the reach of the detailed sources the panel names the radius that brings them', async () => {
   const { root, loader } = await openReady(await projectAt(BERLIN));
   const lines = () => (['terrain', 'buildings'] as const).map(kind => root.querySelector(`[data-testid="worldwide-detailed-within-${kind}"]`)?.textContent);

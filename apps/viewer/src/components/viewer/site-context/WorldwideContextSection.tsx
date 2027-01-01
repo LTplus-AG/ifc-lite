@@ -25,6 +25,7 @@ import {
   getWorldwideContextPlanSnapshot,
   getWorldwideContextPlanStatus,
   isBlocks,
+  isOfficialFirst,
   retryWorldwideContextPlan,
   subscribeWorldwideContextPlan,
   worldwideContextPlanKey,
@@ -73,11 +74,14 @@ const HEIGHT_NOTICES = { 'england-terrain-2m': 'text-muted-foreground', 'buildin
 const isHeightNotice = (code: string): code is keyof typeof HEIGHT_NOTICES => code in HEIGHT_NOTICES;
 const KINDS = ['terrain', 'buildings'] as const;
 const SOURCE_KEY = {
-  terrain: { measured: 'siteContext.source.terrainMeasured', approximate: 'siteContext.source.terrainWorldwide' },
-  buildings: { measured: 'siteContext.source.buildingsMeasured', approximate: 'siteContext.source.buildingsWorldwide' },
+  terrain: { measured: 'siteContext.source.terrainMeasured', approximate: 'siteContext.source.terrainWorldwide', official: 'siteContext.source.terrainOfficial' },
+  buildings: { measured: 'siteContext.source.buildingsMeasured', approximate: 'siteContext.source.buildingsWorldwide', official: 'siteContext.source.buildingsOfficial' },
 } as const;
 const sourceKey = (kind: typeof KINDS[number], approximate: boolean | undefined, attribution: Parameters<typeof isBlocks>[0]) =>
   isBlocks(attribution) ? 'siteContext.source.buildingsBlocks' : SOURCE_KEY[kind][approximate ? 'approximate' : 'measured'];
+/** Until a layer is loaded its plan names the worldwide source, which may still have to stand in. */
+const loadedSourceKey = (kind: typeof KINDS[number], approximate: boolean | undefined, attribution: Parameters<typeof isBlocks>[0]) =>
+  approximate && isOfficialFirst(attribution) ? SOURCE_KEY[kind].official : sourceKey(kind, approximate, attribution);
 
 export function WorldwideContextSection({ modelId, addModel, removeModel, onConfirmVerticalDatum }: {
   modelId: string;
@@ -212,7 +216,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                   />
                   {choice || source ? (
                     <p className="text-2xs text-muted-foreground break-words">
-                      {t(source ? sourceKey(kind, source.approximate, inScene(kind)?.attribution) : sourceKey(kind, choice?.approximatePreview, choice?.dataset.attribution))}{!source && unconfirmed}
+                      {t(source ? loadedSourceKey(kind, source.approximate, inScene(kind)?.attribution) : sourceKey(kind, choice?.approximatePreview, choice?.dataset.attribution))}{!source && unconfirmed}
                     </p>
                   ) : !unavailable && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.noCompatibleSource')}</p>}
                   {source && planned && (

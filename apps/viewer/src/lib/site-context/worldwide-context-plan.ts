@@ -102,6 +102,10 @@ const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATI
 export const isBlocks = (attribution: readonly { datasetId: string }[] | undefined): boolean =>
   attribution !== undefined && attribution.some(credit => credit.datasetId === VIENNA_BLOCKS_DATASET.datasetId);
 
+/** Whether a loaded layer came from an official source that the worldwide loader asks first. Its credits tell. */
+export const isOfficialFirst = (attribution: readonly { datasetId: string }[] | undefined): boolean =>
+  attribution !== undefined && attribution.some(({ datasetId }) => datasetId === JAPAN_GSI_TERRAIN.credit.datasetId || datasetId === NYC_CREDIT.datasetId);
+
 /** Resolve WGS84 site coordinates and run declarative worldwide provider planning. */
 export async function resolveWorldwideContextPlan(
   modelId: string,

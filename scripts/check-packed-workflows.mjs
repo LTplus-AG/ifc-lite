@@ -22,7 +22,8 @@ const fixtures = [
   process.stderr.write(`SKIP ${path}: run pnpm fixtures\n`);
   return false;
 });
-const scratch = mkdtempSync(join(tmpdir(), 'ifclite-packed-consumer-'));
+// Keep the Vite root and resolved imports on the same real path on macOS.
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'ifclite-packed-consumer-')));
 try {
   const tarballs = join(scratch, 'tarballs');
   const consumer = join(scratch, 'consumer');

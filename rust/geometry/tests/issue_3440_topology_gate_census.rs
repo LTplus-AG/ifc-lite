@@ -29,37 +29,14 @@ use ifc_lite_geometry::{propagate_voids_to_parts, BoolFailureReason, GeometryRou
 use rustc_hash::FxHashMap;
 use std::path::PathBuf;
 
-fn crate_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// Every `.ifc` fixture in the manifest, INCLUDING ones over
+/// Every IFC model in the manifest (`.ifc` in any casing), INCLUDING ones over
 /// `MAX_FIXTURE_BYTES` (unlike `triangulation_invariance.rs`'s
 /// `discover_models`) — the issue's own cited host, `IFCWALLSTANDARDCASE
 /// #43810` in `ISSUE_068_ARK_NUS_skolebygg.ifc`, lives in a fixture over that
 /// filter, and excluding it would silently drop the one host the issue names.
 fn discover_all_models() -> Vec<(String, PathBuf)> {
-    let models = crate_dir().join("..").join("..").join("tests/models");
-    let Ok(raw) = std::fs::read_to_string(models.join("manifest.json")) else {
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, PathBuf)> = json["files"]
-        .as_array()
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|f| f["path"].as_str())
-                .filter(|p| p.ends_with(".ifc"))
-                .map(|rel| (rel.to_string(), models.join(rel)))
-                .filter(|(_, p)| std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false))
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort();
-    out
+    let models = ifc_lite_testkit::catalogued_ifc_models().into_iter();
+    models.filter(|m| m.path.is_file()).map(|m| (m.rel, m.path)).collect()
 }
 
 /// `IfcRelVoidsElement` host -> opening ids, plus part propagation. Same

@@ -6,9 +6,10 @@
 //! edge-multiplicity gate (`manifold_gate_reject`) actually REJECT?
 //!
 //! This is the flip-set measurement the issue demands before a gate changes
-//! behaviour. It says the gate is cheap to ship - 110 of 2071 hosts reject and
-//! all 110 are still cut by a downstream fallback - and that reading is what
-//! made the gate look safe to turn on by default. It is not sufficient:
+//! behaviour. It says the gate is cheap to ship - 4 of 4713 hosts reject and
+//! all 4 are still cut by a downstream fallback (110 of 2071 when the gate was
+//! added) - and that reading is what made the gate look safe to turn on by
+//! default. It is not sufficient:
 //! "still cut" is not "cut as well", and this repo's pinned quality fixtures
 //! say the fallback is worse than the tear. See `csg_manifold_gate` in
 //! `Cargo.toml` for the numbers. Keep that in mind before reading the count
@@ -31,37 +32,14 @@ use ifc_lite_geometry::{propagate_voids_to_parts, BoolFailureReason, GeometryRou
 use rustc_hash::FxHashMap;
 use std::path::PathBuf;
 
-fn crate_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// Every `.ifc` fixture in the manifest, INCLUDING ones over
+/// Every IFC model in the manifest (`.ifc` in any casing), INCLUDING ones over
 /// `MAX_FIXTURE_BYTES` (unlike `triangulation_invariance.rs`'s
 /// `discover_models`) — the issue's own cited host, `IFCWALLSTANDARDCASE
 /// #43810` in `ISSUE_068_ARK_NUS_skolebygg.ifc`, lives in a fixture over that
 /// filter, and excluding it would silently drop the one host the issue names.
 fn discover_all_models() -> Vec<(String, PathBuf)> {
-    let models = crate_dir().join("..").join("..").join("tests/models");
-    let Ok(raw) = std::fs::read_to_string(models.join("manifest.json")) else {
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, PathBuf)> = json["files"]
-        .as_array()
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|f| f["path"].as_str())
-                .filter(|p| p.ends_with(".ifc"))
-                .map(|rel| (rel.to_string(), models.join(rel)))
-                .filter(|(_, p)| std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false))
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort();
-    out
+    let models = ifc_lite_testkit::catalogued_ifc_models().into_iter();
+    models.filter(|m| m.path.is_file()).map(|m| (m.rel, m.path)).collect()
 }
 
 /// `IfcRelVoidsElement` host -> opening ids, plus part propagation. Same
@@ -237,10 +215,11 @@ fn manifold_gate_census_over_the_fixture_corpus() {
     }
 
     // The corpus this was measured against: `tests/models/manifest.json` at
-    // blob 5f99633144 (last changed by bf3349d9f, 2026-08-20), fetched with
-    // `node scripts/fixtures/fetch-fixtures.mjs`. Pin the numbers, do not just
-    // print them - a census that only prints is a number nobody re-reads, and
-    // the whole argument for keeping this gate opt-in rests on the 110.
+    // blob 8ea11e6f22, fetched with `node scripts/fixtures/fetch-fixtures.mjs`.
+    // Pin the numbers, do not just print them - a census that only prints is a
+    // number nobody re-reads. CI does not run this test, so a PR that adds
+    // models has to run it: these pins sat at 115 models / 110 rejections while
+    // the corpus and the kernel moved on.
     //
     // Every figure below is EXACT on purpose. The sweep is deterministic (the
     // exact kernel is, and the gate's keys are bit-exact), so a range would
@@ -254,15 +233,15 @@ fn manifold_gate_census_over_the_fixture_corpus() {
     );
     assert_eq!(
         (models.len(), t.hosts_swept),
-        (115, 2071),
-        "the corpus itself moved; every number below was measured over 115 \
-         fixtures / 2071 void hosts and means nothing over a different set \
+        (147, 4713),
+        "the corpus itself moved; every number below was measured over 147 \
+         fixtures / 4713 void hosts and means nothing over a different set \
          ({} of those fixtures carry voids)",
         t.models_with_voids
     );
     assert_eq!(
-        t.hosts_rejected, 110,
-        "the gate's host-level reach moved from the measured 110"
+        t.hosts_rejected, 4,
+        "the gate's host-level reach moved from the measured 4"
     );
     assert_eq!(
         (
@@ -271,7 +250,7 @@ fn manifold_gate_census_over_the_fixture_corpus() {
             t.rejections_with_same_direction,
             t.same_direction_edges
         ),
-        (288, 3436, 120, 917),
+        (9, 184, 1, 2),
         "the flip set's split by defect class moved from what was measured"
     );
     // The half that decided the default. Every rejected host must still be cut
@@ -285,7 +264,7 @@ fn manifold_gate_census_over_the_fixture_corpus() {
             t.rejected_and_left_un_cut,
             t.rejected_and_errored
         ),
-        (110, 0, 0),
+        (4, 0, 0),
         "a rejected host stopped being cut by a downstream fallback"
     );
 }

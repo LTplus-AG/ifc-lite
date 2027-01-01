@@ -106,6 +106,9 @@ pub(crate) const ROUNDED_APART_M: f64 = 1e-6;
 /// whole step apart. Unit: metres.
 pub(crate) const GRID_APART_M: f64 = 1.4e-5;
 
+/// How far joining may move a corner, wherever the element lies. Unit: metres (0.1 mm).
+pub(crate) const JOINED_MOVE_M: f64 = 1e-4;
+
 /// How far joining may change the volume. Unit: cubic metres (100 cm3).
 pub(crate) const SAME_VOLUME_M3: f64 = 1e-4;
 

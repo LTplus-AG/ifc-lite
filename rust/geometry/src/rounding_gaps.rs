@@ -19,7 +19,7 @@
 //! neighbour drops a corner it keeps, 25 to 70 um from the next one: see
 //! `csg::consolidate::conform::needle_gaps` for when its thin triangle stays out.
 
-use crate::math::tol::{F32_ULP_SCALE, GRID_APART_M, ROUNDED_APART_M, SAME_VOLUME_M3, SAME_VOLUME_REL};
+use crate::math::tol::{F32_ULP_SCALE, GRID_APART_M, JOINED_MOVE_M, ROUNDED_APART_M, SAME_VOLUME_M3, SAME_VOLUME_REL};
 use crate::{Point3, UnionFind};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -42,6 +42,11 @@ type Key = [u64; 3];
 /// coarse coordinates must not turn real holes into gaps.
 fn reach_at(p: &[f64; 3], reach: f64) -> f64 {
     reach.max(p.iter().fold(0.0_f64, |m, x| m.max(x.abs())).min(512.0) * F32_ULP_SCALE)
+}
+
+/// How far a corner at `p` may go: see [`JOINED_MOVE_M`].
+fn farthest(p: &[f64; 3], reach: f64) -> f64 {
+    (2.0 * reach_at(p, reach)).min(JOINED_MOVE_M)
 }
 
 fn apart(a: &[f64; 3], b: &[f64; 3]) -> f64 {
@@ -129,9 +134,9 @@ fn is_kept(a: &ElementPart, b: &ElementPart, base: &[f64; 3], reach: f64) -> boo
         && is_as_large(&[*a], &[*b], base)
 }
 
-/// Whether no corner of `b` is farther from where `a` has it than twice its reach.
+/// Whether no corner of `b` is farther from where `a` has it than it may go.
 fn is_near(a: &ElementPart, b: &ElementPart, base: &[f64; 3], reach: f64) -> bool {
-    a.indices.iter().map(|&i| (a.at(i, base), b.at(i, base))).all(|(a, b)| key(a) == key(b) || apart(&a, &b) <= 2.0 * reach_at(&a, reach))
+    a.indices.iter().map(|&i| (a.at(i, base), b.at(i, base))).all(|(a, b)| key(a) == key(b) || apart(&a, &b) <= farthest(&a, reach))
 }
 
 /// See [`SAME_VOLUME_M3`] and [`SAME_VOLUME_REL`]. Asked of all parts together as well: two
@@ -233,8 +238,8 @@ impl Edges {
     }
 
     /// Where the ends of open edges go so that those within `reach` of each other are one:
-    /// to the one most triangles use, of equals to the first. None goes farther than twice
-    /// `reach`, however long a row of them is. Two ends of one edge are two corners, however
+    /// to the one most triangles use, of equals to the first. None goes farther than
+    /// [`farthest`], however long a row of them is. Two ends of one edge are two corners, however
     /// short it is: a small part that was never cut can be finer than the kernel's grid.
     fn targets(&self, reach: f64) -> FxHashMap<Key, [f64; 3]> {
         let mut ends: Vec<u32> = self.open.iter().flat_map(|&(a, b)| [a, b]).collect();
@@ -284,7 +289,7 @@ impl Edges {
         for &id in &ends {
             let root = one.find(id);
             let target = most[&root];
-            if target != id && !real.contains(&root) && apart(at(id), at(target)) <= 2.0 * reach_at(at(id), reach) {
+            if target != id && !real.contains(&root) && apart(at(id), at(target)) <= farthest(at(id), reach) {
                 to.insert(key(self.corners[id as usize]), self.corners[target as usize]);
             }
         }

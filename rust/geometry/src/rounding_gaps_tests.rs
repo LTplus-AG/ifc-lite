@@ -286,6 +286,20 @@ fn no_corner_goes_farther_than_twice_the_reach_14824() {
     }
 }
 
+/// 500 m out the reach is 0.12 mm, and a corner still goes no farther than 0.1 mm.
+#[test]
+fn far_out_no_corner_goes_farther_than_a_tenth_of_a_millimetre_14824() {
+    for (apart, joins) in [(0.9e-4, true), (1.03e-4, false)] {
+        let corners = vec![[500.0, 0.0, 0.0], [500.0 + apart, 0.0, 0.0], [505.0, 0.0, 0.0]];
+        let open = vec![(0, 2), (1, 2)];
+        let edges = Edges { corners, uses: vec![2; 3], all: open.clone(), open, doubled: 0 };
+        assert_eq!(edges.targets(1e-6).len(), usize::from(joins), "{apart}");
+    }
+    let base = boxed(SIZE).part().origin;
+    let kept = |d: f32| is_near(&boxed(SIZE).shifted(500.0).part(), &boxed(SIZE).shifted(500.0 + d).part(), &base, 1e-6);
+    assert!(kept(6.2e-5) && !kept(1.22e-4), "one and two steps of f32");
+}
+
 #[test]
 fn both_ways_to_find_an_open_edge_agree_14824() {
     let whole = boxed(SIZE);

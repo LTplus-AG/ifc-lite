@@ -106,6 +106,58 @@ fn issue_6349_mapped_far_item_and_near_item_keep_1e_5_m() {
 }
 
 #[test]
+fn issue_14671_only_the_mapped_boolean_frame_repairs_in_either_order() {
+    use crate::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
+
+    // Two cubes 1/4096 m apart have coincident facing rings on the mm grid.
+    // Give the near frame the same solids individually, without a Boolean.
+    let coarse = |mesh: &Mesh| {
+        EdgeLedger::build(mesh, VertexKey::GridMul(1e3), Degenerate::SkipTriangle)
+    };
+    for (body, far) in [("#11,#62,#66", 1usize), ("#66,#11,#62", 0)] {
+        let mut source = fixture(body, "#33");
+        source.push_str(
+            "
+#60=IFCCARTESIANPOINT((0.,0.,1.000244140625));
+#61=IFCAXIS2PLACEMENT3D(#60,$,$);
+#62=IFCEXTRUDEDAREASOLID(#10,#61,#4,1.);
+#63=IFCBOOLEANRESULT(.UNION.,#11,#62);
+#64=IFCSHAPEREPRESENTATION(#5,'Body','CSG',(#63));
+#65=IFCREPRESENTATIONMAP(#2,#64);
+#66=IFCMAPPEDITEM(#65,#15);",
+        );
+        let mut decoder = EntityDecoder::new(&source);
+        let element = decoder.decode_by_id(20).unwrap();
+        let router = GeometryRouter::with_scale_and_local_frame(1.0, true);
+        router.set_preserve_triangle_order(true);
+        let original = router.process_element_parts(&element, &mut decoder).unwrap();
+        assert_eq!(original.len(), 2, "{body}");
+        for mesh in &original {
+            assert!(coarse(mesh).multiplicity_defects().over_used >= 4, "{body}");
+        }
+
+        router.set_preserve_triangle_order(false);
+        let parts = router.process_element_parts(&element, &mut decoder).unwrap();
+        assert_eq!(parts.len(), 2, "{body}");
+        let near = 1 - far;
+        assert!(parts[near].origin[0].abs() < 1e-5, "{body}");
+        assert!((parts[far].origin[0] - FAR_X).abs() < 1e-5, "{body}");
+        assert_eq!(parts[near].indices, original[near].indices, "{body}");
+        assert!(coarse(&parts[near]).multiplicity_defects().over_used >= 4, "{body}");
+        assert!(parts[far].triangle_count() > original[far].triangle_count(), "{body}");
+        assert!((signed_volume(&parts[far]) - 2.0).abs() < 1e-5, "{body}");
+        for (key, policy) in [
+            (VertexKey::BitsZeroFolded, Degenerate::Reject),
+            (VertexKey::GridMul(1e4), Degenerate::SkipTriangle),
+            (VertexKey::GridMul(1e3), Degenerate::SkipTriangle),
+        ] {
+            let ledger = EdgeLedger::build(&parts[far], key, policy);
+            assert!(!ledger.is_empty() && ledger.strictly_paired(), "{body}, {key:?}");
+        }
+    }
+}
+
+#[test]
 fn issue_6349_raw_world_item_placed_apart_keeps_1e_5_m() {
     // The RTC-frame (raw-world) bucket meets the placed parts only after
     // placement; 5,000 km from the near box it stays its own part.

@@ -38,7 +38,7 @@ impl ProductControl<'_> {
                     primary,
                     hygiene: SourceHygiene::Watertight,
                     ..
-                } => primary,
+                } => &primary.mesh,
                 Prepared::Styled(parts, SourceHygiene::Watertight) if parts.len() == 1 => {
                     &parts.parts[0].sub.mesh
                 }

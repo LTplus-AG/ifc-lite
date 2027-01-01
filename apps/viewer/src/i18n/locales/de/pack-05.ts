@@ -197,7 +197,7 @@ export const pack05De = {
   "bcf.autosave.importConflict": "Ein BCF-Projekt ist bereits geöffnet. Es exportieren und schließen und dann die Sicherung erneut importieren, um das BCF-Projekt daraus wiederherzustellen.",
   "bcf.autosave.importUnsaved": "Das BCF-Projekt aus der Sicherung ist in diesem Tab geöffnet. Die automatische Speicherung ist fehlgeschlagen.",
   'bulkPropertyEditor.stagePreset': 'Vorgabe für Bauphase',
-  'bulkPropertyEditor.stageDescription': 'Weist der Auswahl CESIUM.Stage als IFC-Ganzzahl zu. Diese herstellerspezifische Eigenschaft ist unabhängig von IFC-Vorgängen und Terminplänen. Zum Anzeigen der Zuweisungen die Linse „Nach Bauphase“ verwenden.',
+  'bulkPropertyEditor.stageDescription': 'Weist der Auswahl CESIUM.Stage als IFC-Ganzzahl zu. Diese herstellerspezifische Eigenschaft ist unabhängig von IFC-Vorgängen und Terminplänen. Zum Anzeigen der Zuweisungen die Einfärbung „Nach Bauphase“ verwenden.',
   'bulkPropertyEditor.trigger': 'Massenbearbeitung',
   'bulkPropertyEditor.title': 'Eigenschaften-Massenbearbeitung',
   'bulkPropertyEditor.description': 'Eine Zielquelle wählen und dann Änderungen auf die passenden Bauteile anwenden',

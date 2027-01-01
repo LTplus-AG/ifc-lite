@@ -120,7 +120,7 @@ export async function measureInteractionCommits(page: Page, now: () => number = 
     now,
   };
   const result: InteractionCommits = { commits: { select: null, hover: null, panelOpen: null }, hoverHit: null, panelOpenVia: null, errors: {} };
-  const lensOnRail = () => page.getByRole('button', { name: 'Lens', exact: true }).first();
+  const lensOnRail = () => page.getByRole('button', { name: 'Color by', exact: true }).first();
   // Unmeasured set-up: it runs before the step's quiet wait, so its commits
   // settle there and are not charged to the step.
   const prepare: Partial<Record<Interaction, () => Promise<void>>> = {

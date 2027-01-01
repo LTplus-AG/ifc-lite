@@ -84,7 +84,7 @@ export const pack10De = {
   "commandPalette.paths.sectionAdd": "Schnittwerkzeug → Hinzufügen Unten Vorne Seite Fläche Box Achse; Fläche wählen Achsauswahl",
   "commandPalette.paths.search.filter": "Erweiterte Suche → Filter → Regeln Gruppen Eigenschaften Operatoren auswählen isolieren ausblenden",
   "commandPalette.paths.search.filterHint": "Erweiterte Suche → Filter · Regeln und Gruppen",
-  "commandPalette.paths.search.libraries": "Erweiterte Suche → Bibliotheken → native Bibliotheken gespeicherte Filter Linsen IDS BCF Berichte Profile",
+  "commandPalette.paths.search.libraries": "Erweiterte Suche → Bibliotheken → native Bibliotheken gespeicherte Filter Einfärbungen IDS BCF Berichte Profile",
   "commandPalette.paths.basepoints": "Modellbasispunkte anzeigen Ursprung Koordinaten IFC Null",
   "commandPalette.availability.sectionLimit": "Eine Schnittebene entfernen, um Platz zu schaffen.",
   "commandPalette.availability.sectionBounds": "Geometrie mit Begrenzungen für die Schnittbox laden oder wählen.",

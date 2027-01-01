@@ -23,7 +23,7 @@ import type { TranslationValue } from '../types';
  */
 export const searchModalEn = {
   'searchModal.library.title': 'Libraries',
-  'searchModal.library.hint': 'Find native library artifacts and loaded BCF topics. Opening never runs a check, applies a lens or activates a profile.',
+  'searchModal.library.hint': 'Find native library artifacts and loaded BCF topics. Opening never runs a check, applies a coloring or activates a profile.',
   'searchModal.library.query': 'Search saved artifact names and types',
   'searchModal.library.types': 'Artifact type',
   'searchModal.library.all': 'All types',
@@ -38,7 +38,7 @@ export const searchModalEn = {
   'searchModal.library.family.flows': 'Flows',
   'searchModal.library.family.scripts': 'Scripts',
   'searchModal.library.family.lists': 'Lists',
-  'searchModal.library.family.lenses': 'Lenses',
+  'searchModal.library.family.lenses': 'Colorings',
   'searchModal.library.family.profiles': 'Profiles',
   'searchModal.library.phase.ready': '{count} available',
   'searchModal.library.phase.loading': 'Loading · {count} currently available',

@@ -8,7 +8,7 @@ export const pack03En = {
   'panelNoModel.title': 'Start with a model',
   /** Fallback for a gated panel without its own line. */
   'panelNoModel.description': 'This panel works on a model. Load the demo project, or open your own file.',
-  'panelNoModel.line.lens': 'Color the model by class, material, classification or any property. Load a model to apply a lens.',
+  'panelNoModel.line.lens': 'Color the model by class, material, classification or any property. Load a model to apply a coloring.',
   'panelNoModel.line.charts': 'Count and sum elements by type, storey or property. Load a model to chart it.',
   'panelNoModel.line.environment': 'Sky, sun position, exposure and shadows. Load a model to light it.',
   'panelNoModel.line.presentation': 'Save camera and visibility states as a sequence of views. Load a model to capture them.',
@@ -233,7 +233,7 @@ export const pack03En = {
   'exportDialog.landXml.imageryAssumedUnit': 'The imagery\'s texture mapping inherits the assumed linear unit ({unit}), like every other coordinate in the file.',
   'exportDialog.landXml.imageryTiles': 'The draped map tiles are shown in the viewer only and are not exported: their bytes are the provider\'s and their coverage depends on the zoom.',
   'bulkPropertyEditor.stagePreset': 'Construction stage preset',
-  'bulkPropertyEditor.stageDescription': 'Assigns CESIUM.Stage to the selection as an IFC integer. This vendor property is separate from IFC tasks and schedules. Use the By Stage Lens to view assignments.',
+  'bulkPropertyEditor.stageDescription': 'Assigns CESIUM.Stage to the selection as an IFC integer. This vendor property is separate from IFC tasks and schedules. Use the By Stage coloring to view assignments.',
   'bulkPropertyEditor.trigger': 'Bulk Edit',
   'bulkPropertyEditor.title': 'Bulk Property Editor',
   'bulkPropertyEditor.description': 'Choose a target source, then apply changes to its matching elements',

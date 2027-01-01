@@ -62,7 +62,7 @@ export const pack12Ru = {
   "commandPalette.paths.sectionAdd": "Панель сечений → добавить снизу спереди сбоку грань коробка трасса; выбор грани выбор трассы",
   "commandPalette.paths.search.filter": "Расширенный поиск → Фильтр → правила группы свойства операторы выбрать изолировать скрыть",
   "commandPalette.paths.search.filterHint": "Расширенный поиск → Фильтр · правила и группы",
-  "commandPalette.paths.search.libraries": "Расширенный поиск → Библиотеки → встроенные библиотеки сохранённые фильтры линзы IDS BCF отчёты профили",
+  "commandPalette.paths.search.libraries": "Расширенный поиск → Библиотеки → встроенные библиотеки сохранённые фильтры раскраски IDS BCF отчёты профили",
   "commandPalette.paths.basepoints": "Показать базовые точки моделей начало координат IFC ноль",
   "commandPalette.availability.sectionLimit": "Удалите секущую плоскость, чтобы добавить новую.",
   "commandPalette.availability.sectionBounds": "Загрузите или выберите геометрию с границами для коробки сечения.",

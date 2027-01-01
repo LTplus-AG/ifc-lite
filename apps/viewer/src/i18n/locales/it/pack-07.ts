@@ -204,7 +204,7 @@ export const pack07It = {
   "bcf.autosave.importConflict": "È già aperto un progetto BCF. Esportalo, chiudilo e importa di nuovo il backup per ripristinarne il progetto BCF.",
   "bcf.autosave.importUnsaved": "Il progetto BCF del backup è aperto in questa scheda. Il salvataggio automatico non è riuscito.",
   'bulkPropertyEditor.stagePreset': 'Preimpostazione della fase di costruzione',
-  'bulkPropertyEditor.stageDescription': 'Assegna CESIUM.Stage alla selezione come intero IFC. Questa proprietà del fornitore è distinta dalle attività e dai programmi IFC. Usa la lente By Stage per visualizzare le assegnazioni.',
+  'bulkPropertyEditor.stageDescription': 'Assegna CESIUM.Stage alla selezione come intero IFC. Questa proprietà del fornitore è distinta dalle attività e dai programmi IFC. Usa la colorazione By Stage per visualizzare le assegnazioni.',
   'bulkPropertyEditor.trigger': 'Modifica in blocco',
   'bulkPropertyEditor.title': 'Editor di proprietà in blocco',
   'bulkPropertyEditor.description': 'Scegli un’origine di destinazione, poi applica le modifiche agli elementi corrispondenti',

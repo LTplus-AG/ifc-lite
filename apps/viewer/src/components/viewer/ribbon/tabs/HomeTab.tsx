@@ -5,10 +5,10 @@
 /**
  * Ribbon · Home tab — the everyday 80% BIM loop:
  * Select & Walk (with Walk-from-point in its split menu), Measure / Section /
- * Annotate, and everyday Scene framing (Home, Fit all, Show all).
+ * Annotate, and the everyday Scene controls (Home, Fit all, Show all, Color by).
  */
 
-import { Select, Walk, Annotate, Measure, Section, Home, FitAll, DisplayAll } from '@/icons';
+import { Select, Walk, Annotate, Measure, Section, Home, FitAll, DisplayAll, Coloring } from '@/icons';
 import { ChevronDown } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
@@ -35,9 +35,25 @@ import {
   RibbonGroupDivider,
 } from '../primitives';
 import { RibbonCommandLargeButton } from '../command-button';
+import { useWorkspacePanelControls } from '../../toolbar/useWorkspacePanelControls';
 
 /** The Measure & Mark group's commands; the group goes when a host switched all of them off. */
 const MEASURE_GROUP = ['tool:measure', 'tool:section', 'tool:annotate'] as const;
+
+/** Its own component, so the panel flags it reads do not re-render the whole tab. */
+function ColorByButton() {
+  const { t } = useTranslation();
+  const { activeWorkspacePanels, handleToggleRightPanel } = useWorkspacePanelControls('ribbon');
+  return (
+    <RibbonCommandLargeButton
+      commandId="panel:lens"
+      icon={Coloring}
+      tooltip={t('ribbon.home.colorByTooltip')}
+      active={activeWorkspacePanels.has('lens')}
+      commandContext={{ activateRightPanel: () => handleToggleRightPanel('lens') }}
+    />
+  );
+}
 
 export function HomeTab() {
   const { t } = useTranslation();
@@ -151,6 +167,7 @@ export function HomeTab() {
         <RibbonCommandLargeButton commandId="view:home" icon={Home} />
         <RibbonCommandLargeButton commandId="view:fit" icon={FitAll} />
         <RibbonCommandLargeButton commandId="vis:show" icon={DisplayAll} />
+        <ColorByButton />
       </RibbonGroup>
     </>
   );

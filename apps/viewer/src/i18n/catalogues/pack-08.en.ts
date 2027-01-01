@@ -7,7 +7,7 @@ import type { TranslationValue } from '../types';
 export const pack08En = {
   'customGrouping.pickGroupingAriaLabel': 'Pick a custom grouping',
   'customGrouping.pickGroupingPlaceholder': 'Pick grouping…',
-  'customGrouping.noGroupingsYet': 'No custom groupings yet. Create a Lens with named rules first.',
+  'customGrouping.noGroupingsYet': 'No custom groupings yet. Create a coloring with named rules first.',
   'customGrouping.unresolvedGrouping': 'The grouping "{name}" does not exist here. The rule matches nothing until you pick another or import it.',
   'customGrouping.unresolvedGroups': {
     one: 'The group {names} is not in this grouping. The rule matches nothing until it is fixed.',

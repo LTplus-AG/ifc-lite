@@ -144,7 +144,7 @@ export const PANEL_SURFACE_COMMANDS = [
       useViewerStore.getState().setChatPanelVisible(true);
     },
   },
-  rightCommand('panel:lens', 'lens', 'lens rules color filter highlight', Palette, true),
+  rightCommand('panel:lens', 'lens', 'lens lenses color colour by coloring colouring rules class material property filter highlight legend', Palette, true),
   rightCommand('panel:layers', 'layers', 'ifcx layers federation draft publish merge review provenance registry version overlay', Layers, true),
   rightCommand('panel:sources', 'sources', 'cde common data environment connect provider bim360 acc trimble dalux integration remote', Cloud, true),
   {

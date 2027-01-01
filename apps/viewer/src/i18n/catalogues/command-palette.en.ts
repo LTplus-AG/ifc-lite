@@ -84,7 +84,7 @@ export const commandPaletteEn = {
   "commandPalette.paths.sectionAdd": "Section toolbar → Add Down Front Side Face Box Alignment; face pick; alignment chooser",
   "commandPalette.paths.search.filter": "Advanced search → Filter → rules groups properties operators select isolate hide results",
   "commandPalette.paths.search.filterHint": "Advanced search → Filter · rules and groups",
-  "commandPalette.paths.search.libraries": "Advanced search → Libraries → native libraries saved filters lenses IDS BCF reports profiles",
+  "commandPalette.paths.search.libraries": "Advanced search → Libraries → native libraries saved filters colorings IDS BCF reports profiles",
   "commandPalette.paths.basepoints": "Show model basepoints origin coordinates IFC zero",
   "commandPalette.availability.sectionLimit": "Remove a cutting plane to make room for another.",
   "commandPalette.availability.sectionBounds": "Load geometry with bounds, or select geometry with bounds, to fit a section box.",

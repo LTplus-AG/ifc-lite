@@ -242,7 +242,7 @@ export const pack43It = {
   "shellChrome.panelGroups.publish": "Pubblica",
   "shellChrome.panelGroups.publishDescription": "Prepara disegni 2D, documenti PDF, presentazioni, render e stili di superficie.",
   "shellChrome.panelGroups.coordinateSummary": "Struttura del modello, proprietà, triage, livelli e fonti condivise.",
-  "shellChrome.panelGroups.checkSummary": "Interferenze, validazione, creazione IDS, segnalazioni, confronto modelli e lenti.",
+  "shellChrome.panelGroups.checkSummary": "Interferenze, validazione, creazione IDS, segnalazioni, confronto modelli e colorazioni.",
   "shellChrome.panelGroups.siteSummary": "Ambiente sole e cielo, nuvole di punti, posizionamento e telemetria sensori.",
   "shellChrome.panelGroups.browse": "Sfoglia i pannelli",
   "shellChrome.panelGroups.noPointCloud": "Carica una nuvola di punti per usarne i controlli di visualizzazione e di scostamento.",

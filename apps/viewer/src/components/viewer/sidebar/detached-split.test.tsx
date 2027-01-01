@@ -51,7 +51,7 @@ afterEach(() => {
 
 const popOut = async (id: 'properties' | 'lens') => { await act(async () => { await openPanelWindow(id); }); };
 const lensIcon = (root: Element) => {
-  const icon = root.querySelector('button[aria-label^="Lens"]');
+  const icon = root.querySelector('button[aria-label^="Color by"]');
   assert.ok(icon, 'the rail shows the Lens icon');
   return icon;
 };

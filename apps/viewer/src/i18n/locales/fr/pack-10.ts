@@ -175,7 +175,7 @@ export const pack10Fr = {
   "commandPalette.paths.measurePanel": "Panneau Mesures → Liste Point Quantités Axe ; Liste → confirmation de suppression de toutes les mesures ; Point → coordonnées référence décalage ; Quantités → quantités de la sélection surface volume poids",
   "commandPalette.paths.sectionAdd": "Barre d’outils Coupe → Ajouter Bas Avant Côté Face Boîte Alignement ; sélectionner une face ; choisir un alignement",
   "commandPalette.paths.search.filter": "Recherche avancée → Filtre → règles groupes propriétés opérateurs sélectionner isoler masquer les résultats",
-  "commandPalette.paths.search.libraries": "Recherche avancée → Bibliothèques → bibliothèques natives filtres enregistrés lentilles IDS BCF rapports profils",
+  "commandPalette.paths.search.libraries": "Recherche avancée → Bibliothèques → bibliothèques natives filtres enregistrés colorations IDS BCF rapports profils",
   "commandPalette.paths.basepoints": "Afficher les points de base des modèles origine coordonnées zéro IFC",
   "commandPalette.availability.sectionLimit": "Supprimez un plan de coupe pour pouvoir en ajouter un autre.",
   "commandPalette.availability.sectionBounds": "Chargez ou sélectionnez une géométrie dont les limites sont définies pour ajuster une boîte de coupe.",

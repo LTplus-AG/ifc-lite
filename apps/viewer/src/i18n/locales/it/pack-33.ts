@@ -151,7 +151,7 @@ export const pack33It = {
   "newIfc.suggest": "Prepara un nuovo progetto IFC nativo con piani usando schema, unità e quote che fornisco; chiedi gli input mancanti.",
   "panelNoModel.title": "Inizia con un modello",
   "panelNoModel.description": "Questo pannello lavora su un modello. Carica il progetto demo oppure apri un tuo file.",
-  "panelNoModel.line.lens": "Colora il modello per classe, materiale, classificazione o qualsiasi proprietà. Carica un modello per applicare una lente.",
+  "panelNoModel.line.lens": "Colora il modello per classe, materiale, classificazione o qualsiasi proprietà. Carica un modello per applicare una colorazione.",
   "panelNoModel.line.charts": "Conta e somma gli elementi per tipo, piano o proprietà. Carica un modello per crearne un grafico.",
   "panelNoModel.line.environment": "Cielo, posizione del sole, esposizione e ombre. Carica un modello per illuminarlo.",
   "panelNoModel.line.presentation": "Salva stati della camera e della visibilità come sequenza di viste. Carica un modello per acquisirli.",

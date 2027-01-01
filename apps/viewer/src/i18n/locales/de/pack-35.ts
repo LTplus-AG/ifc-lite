@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const pack35De = {
   "searchModal.library.title": "Bibliotheken",
-  "searchModal.library.hint": "Native Bibliotheksartefakte und geladene BCF-Themen finden. Das Öffnen führt keine Prüfung aus, wendet keine Linse an und aktiviert kein Profil.",
+  "searchModal.library.hint": "Native Bibliotheksartefakte und geladene BCF-Themen finden. Das Öffnen führt keine Prüfung aus, wendet keine Einfärbung an und aktiviert kein Profil.",
   "searchModal.library.query": "Gespeicherte Artefaktnamen und -typen suchen",
   "searchModal.library.types": "Artefakttyp",
   "searchModal.library.all": "Alle Typen",
@@ -21,7 +21,7 @@ export const pack35De = {
   "searchModal.library.family.flows": "Flows",
   "searchModal.library.family.scripts": "Skripte",
   "searchModal.library.family.lists": "Listen",
-  "searchModal.library.family.lenses": "Linsen",
+  "searchModal.library.family.lenses": "Einfärbungen",
   "searchModal.library.family.profiles": "Profile",
   "searchModal.library.phase.ready": "{count} verfügbar",
   "searchModal.library.phase.loading": "Wird geladen · derzeit {count} verfügbar",

@@ -47,7 +47,7 @@ async function offeredSets(root: HTMLElement): Promise<string[]> {
 async function openPropertyEditor(): Promise<HTMLElement> {
   act(() => useViewerStore.setState({ ...fixtureModels(model('A', 0)), discoveredLensData: null }));
   const root = render(<LensPanel />);
-  click(button(root, 'New Auto-Color Lens'));
+  click(button(root, 'New automatic coloring'));
   const source = root.querySelector('select');
   assert.ok(source);
   act(() => { source.value = 'property'; source.dispatchEvent(new window.Event('change', { bubbles: true })); });

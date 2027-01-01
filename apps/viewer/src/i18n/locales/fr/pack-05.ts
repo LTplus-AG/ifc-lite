@@ -178,7 +178,7 @@ export const pack05Fr = {
   "bcf.autosave.importConflict": "Un projet BCF est déjà ouvert. Exportez-le, fermez-le et importez à nouveau la sauvegarde pour en restaurer le projet BCF.",
   "bcf.autosave.importUnsaved": "Le projet BCF de la sauvegarde est ouvert dans cet onglet. L’enregistrement automatique a échoué.",
   'bulkPropertyEditor.stagePreset': 'Préréglage de phase de construction',
-  'bulkPropertyEditor.stageDescription': 'Attribue CESIUM.Stage à la sélection sous forme d’entier IFC. Cette propriété propre à l’éditeur est distincte des tâches et plannings IFC. Utilisez la lentille By Stage pour afficher les attributions.',
+  'bulkPropertyEditor.stageDescription': 'Attribue CESIUM.Stage à la sélection sous forme d’entier IFC. Cette propriété propre à l’éditeur est distincte des tâches et plannings IFC. Utilisez la coloration By Stage pour afficher les attributions.',
   'bulkPropertyEditor.trigger': 'Modification groupée',
   'bulkPropertyEditor.title': 'Éditeur de propriétés groupé',
   'bulkPropertyEditor.description': 'Choisissez une source cible, puis appliquez les modifications aux éléments correspondants',

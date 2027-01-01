@@ -15,7 +15,7 @@ export const pack42De = {
   'visibilityReasons.storey': 'Geschossfilter oder Solo-Ansicht',
   'visibilityReasons.exploded': 'Explodierte Geschosse',
   'visibilityReasons.modelHidden': 'Ausgeblendete Modelle',
-  'visibilityReasons.lens': 'Aktive Linse',
+  'visibilityReasons.lens': 'Aktive Einfärbung',
   'visibilityReasons.typeVisibility': 'Ausgeblendete IFC-Klassen',
   'visibilityReasons.structuralViewMode': 'Tragwerksmodellansicht',
   'visibilityReasons.typeViewMode': 'Typenansicht',

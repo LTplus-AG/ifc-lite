@@ -15,7 +15,7 @@ export const pack47It = {
   'visibilityReasons.storey': 'Filtro per piano o vista Solo',
   'visibilityReasons.exploded': 'Livelli esplosi',
   'visibilityReasons.modelHidden': 'Modelli nascosti',
-  'visibilityReasons.lens': 'Lente attiva',
+  'visibilityReasons.lens': 'Colorazione attiva',
   'visibilityReasons.typeVisibility': 'Classi IFC nascoste',
   'visibilityReasons.structuralViewMode': 'Vista del modello strutturale',
   'visibilityReasons.typeViewMode': 'Vista per tipi',

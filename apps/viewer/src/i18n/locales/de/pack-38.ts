@@ -241,7 +241,7 @@ export const pack38De = {
   "shellChrome.panelGroups.publish": "Veröffentlichen",
   "shellChrome.panelGroups.publishDescription": "2D-Zeichnungen, PDF-Dokumente, Präsentationen, Renderings und Oberflächenstile erstellen.",
   "shellChrome.panelGroups.coordinateSummary": "Modellstruktur, Eigenschaften, Triage, Ebenen und geteilte Quellen.",
-  "shellChrome.panelGroups.checkSummary": "Kollisionen, Validierung, IDS-Erstellung, Aufgaben, Modellvergleich und Linsen.",
+  "shellChrome.panelGroups.checkSummary": "Kollisionen, Validierung, IDS-Erstellung, Aufgaben, Modellvergleich und Einfärbungen.",
   "shellChrome.panelGroups.siteSummary": "Sonnen- und Himmelsumgebung, Punktwolken, Platzierung und Sensordaten.",
   "shellChrome.panelGroups.browse": "Bereiche durchsuchen",
   "shellChrome.panelGroups.noPointCloud": "Eine Punktwolke laden, um deren Anzeige- und Abweichungssteuerelemente zu verwenden.",

@@ -324,7 +324,7 @@ export const pack11Fr = {
   "grid.summary": "{uAxes} × {vAxes} axes",
   "customGrouping.pickGroupingAriaLabel": "Choisir un regroupement personnalisé",
   "customGrouping.pickGroupingPlaceholder": "Choisir un regroupement…",
-  "customGrouping.noGroupingsYet": "Aucun regroupement personnalisé pour le moment. Créez d’abord une lentille à règles avec des règles nommées.",
+  "customGrouping.noGroupingsYet": "Aucun regroupement personnalisé pour le moment. Créez d’abord une coloration avec des règles nommées.",
   "customGrouping.unresolvedGrouping": "Le regroupement « {name} » n’existe pas ici. La règle ne correspond à rien tant que vous n’en choisissez pas un autre ou ne l’importez pas.",
   "customGrouping.unresolvedGroups": {"one":"Le groupe {names} ne fait pas partie de ce regroupement. La règle ne correspond à rien tant que le problème n’est pas corrigé.","other":"Les groupes {names} ne font pas partie de ce regroupement. La règle ne correspond à rien tant que le problème n’est pas corrigé.","many":"Les groupes {names} ne font pas partie de ce regroupement. La règle ne correspond à rien tant que le problème n’est pas corrigé."},
 } satisfies Catalogue;

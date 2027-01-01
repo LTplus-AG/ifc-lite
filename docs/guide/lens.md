@@ -1,5 +1,7 @@
 # Lenses
 
+> In the viewer this function is called **Color by**: a button on the Home tab and a panel on the right edge. A saved lens is called a coloring there.
+
 Lenses are rule-based 3D filters: they colorize, hide, or ghost entities based on what the model data says about them. The `@ifc-lite/lens` package evaluates a lens against model data and produces a color map you can apply to any renderer, plus counts and legends for UI.
 
 ## How It Works
@@ -199,7 +201,7 @@ sets contain the same numeric global IDs the provider iterates.
 
 Color overrides are shaded from a per-entity color table during opaque model draws, so the base model is never modified or copied. An eligible opaque mesh that streams in after the call is painted too; `hiddenIds` is applied separately through your visibility mechanism. Ghosted (unmatched) entries carry a shared ghost color you can detect with `isGhostColor` if you want to filter them out of legends.
 
-This is exactly how the viewer wires it: the Lens panel evaluates the active lens, pushes `colorMap` into the store, and the geometry streaming hook calls `scene.setColorOverrides` on the next frame. See [Rendering](rendering.md) for the renderer setup.
+This is exactly how the viewer wires it: the Color by panel evaluates the active lens, pushes `colorMap` into the store, and the geometry streaming hook calls `scene.setColorOverrides` on the next frame. See [Rendering](rendering.md) for the renderer setup.
 
 ## Key Exports
 

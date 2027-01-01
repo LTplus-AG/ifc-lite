@@ -16,7 +16,7 @@ export const visibilityReasonsEn = {
   'visibilityReasons.storey': 'Storey filter or Solo view',
   'visibilityReasons.exploded': 'Exploded levels',
   'visibilityReasons.modelHidden': 'Hidden models',
-  'visibilityReasons.lens': 'Active lens',
+  'visibilityReasons.lens': 'Active coloring',
   'visibilityReasons.typeVisibility': 'Hidden IFC classes',
   'visibilityReasons.structuralViewMode': 'Structural model view',
   'visibilityReasons.typeViewMode': 'Types view',

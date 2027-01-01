@@ -242,7 +242,7 @@ export const pack35Fr = {
   "shellChrome.panelGroups.publish": "Publier",
   "shellChrome.panelGroups.publishDescription": "Préparer des dessins 2D, documents PDF, présentations, rendus et styles de surface.",
   "shellChrome.panelGroups.coordinateSummary": "Structure du modèle, propriétés, triage, calques et sources partagées.",
-  "shellChrome.panelGroups.checkSummary": "Conflits, validation, création IDS, sujets, comparaison de modèles et filtres Lens.",
+  "shellChrome.panelGroups.checkSummary": "Conflits, validation, création IDS, sujets, comparaison de modèles et colorations.",
   "shellChrome.panelGroups.siteSummary": "Environnement solaire, nuages de points, placement et télémétrie capteurs.",
   "shellChrome.panelGroups.browse": "Parcourir les panneaux",
   "shellChrome.panelGroups.noPointCloud": "Chargez un nuage de points pour utiliser ses commandes d'affichage et d'écart.",

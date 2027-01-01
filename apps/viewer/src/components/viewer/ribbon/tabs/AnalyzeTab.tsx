@@ -19,7 +19,6 @@ import {
   Issue,
   Script,
   Schedule,
-  Coloring,
   Zones,
   LoadReport,
   Chart,
@@ -72,7 +71,8 @@ export function AnalyzeTab() {
 
   // Groups come directly from `PANEL_GROUPS`. `BCF Topics` (Check) and `Lists`
   // (Quantify) stay featured alongside their right-rail pins; the remaining
-  // curated right-rail pins stay on the rail and in Browse panels.
+  // curated right-rail pins stay on the rail and in Browse panels. `Color by`
+  // is on the Home tab.
   const featuredPanels: FeaturedPanel[] = [
     // Coordinate
     { id: 'semantic', commandId: 'panel:semantic', icon: Flow, emphasis: 'small' },
@@ -81,7 +81,6 @@ export function AnalyzeTab() {
     { id: 'validation', commandId: 'panel:ids', icon: Check, tooltipKey: 'ribbon.analyze.idsTooltip', emphasis: 'large' },
     { id: 'clash', commandId: 'panel:clash', icon: Clash, tooltipKey: 'ribbon.analyze.clashTooltip', emphasis: 'large' },
     { id: 'compare', commandId: 'panel:compare', icon: Compare, tooltipKey: 'ribbon.analyze.compareTooltip', emphasis: 'large' },
-    { id: 'lens', commandId: 'panel:lens', icon: Coloring, tooltipKey: 'ribbon.analyze.lensTooltip', emphasis: 'small' },
     { id: 'idsStudio', commandId: 'panel:idsStudio', icon: IdsStudio, tooltipKey: 'ribbon.analyze.idsStudioTooltip', emphasis: 'small' },
     { id: 'loadReport', commandId: 'panel:loadReport', icon: LoadReport, tooltipKey: 'ribbon.analyze.loadReportTooltip', emphasis: 'small' },
     { id: 'bcf', commandId: 'panel:bcf', icon: Issue, emphasis: 'small' },
@@ -102,7 +101,7 @@ export function AnalyzeTab() {
   const analysisExtensions = [...rightAnalysisExtensions, ...bottomAnalysisExtensions];
   const commandContext: Omit<SurfaceCommandContext, 'surface'> = {
     activateRightPanel: (panel) => {
-      if (panel === 'bcf' || panel === 'validation' || panel === 'clash' || panel === 'compare' || panel === 'lens') {
+      if (panel === 'bcf' || panel === 'validation' || panel === 'clash' || panel === 'compare') {
         handleToggleRightPanel(panel);
       } else {
         useViewerStore.getState().toggleWorkspacePanel(panel, 'ribbon');

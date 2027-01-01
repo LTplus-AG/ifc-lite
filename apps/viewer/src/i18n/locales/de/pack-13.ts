@@ -7,7 +7,7 @@ import type { Catalogue } from '../../registry';
 export const pack13De = {
   "customGrouping.pickGroupingAriaLabel": "Benutzerdefinierte Gruppierung wählen",
   "customGrouping.pickGroupingPlaceholder": "Gruppierung wählen…",
-  "customGrouping.noGroupingsYet": "Noch keine benutzerdefinierten Gruppierungen. Zuerst eine Linse mit benannten Regeln erstellen.",
+  "customGrouping.noGroupingsYet": "Noch keine benutzerdefinierten Gruppierungen. Zuerst eine Einfärbung mit benannten Regeln erstellen.",
   "customGrouping.unresolvedGrouping": "Die Gruppierung „{name}“ ist hier nicht vorhanden. Die Regel findet keine Treffer, bis eine andere gewählt oder sie importiert wird.",
   "customGrouping.unresolvedGroups": {
     "one": "Die Gruppe {names} ist nicht in dieser Gruppierung enthalten. Die Regel findet bis zur Korrektur keine Treffer.",

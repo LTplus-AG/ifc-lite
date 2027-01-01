@@ -7,7 +7,7 @@ import type { Catalogue } from '../../registry';
 export const pack16It = {
   "customGrouping.pickGroupingAriaLabel": "Scegli un raggruppamento personalizzato",
   "customGrouping.pickGroupingPlaceholder": "Scegli raggruppamento…",
-  "customGrouping.noGroupingsYet": "Nessun raggruppamento personalizzato finora. Crea prima una Lens con regole denominate.",
+  "customGrouping.noGroupingsYet": "Nessun raggruppamento personalizzato finora. Crea prima una colorazione con regole denominate.",
   "customGrouping.unresolvedGrouping": "Il raggruppamento \"{name}\" non esiste qui. La regola non corrisponde a nulla finché non ne scegli un altro o lo importi.",
   "customGrouping.unresolvedGroups": {
     "one": "Il gruppo {names} non è in questo raggruppamento. La regola non corrisponde a nulla finché il problema non viene corretto.",

@@ -164,7 +164,7 @@ export const pack12It = {
   "commandPalette.paths.measurePanel": "Pannello Misure → Elenco Punto Quantità Allineamento; Elenco → conferma eliminazione di tutte le misure; Punto → coordinate riferimento offset; Quantità → quantità della selezione area volume peso",
   "commandPalette.paths.sectionAdd": "Barra Sezione → Aggiungi Inferiore Frontale Laterale Faccia Riquadro Allineamento; seleziona una faccia; scegli un allineamento",
   "commandPalette.paths.search.filter": "Ricerca avanzata → Filtro → regole gruppi proprietà operatori seleziona isola nascondi risultati",
-  "commandPalette.paths.search.libraries": "Ricerca avanzata → Librerie → librerie native filtri salvati lenti IDS BCF rapporti profili",
+  "commandPalette.paths.search.libraries": "Ricerca avanzata → Librerie → librerie native filtri salvati colorazioni IDS BCF rapporti profili",
   "commandPalette.paths.basepoints": "Mostra i punti base dei modelli origine coordinate zero IFC",
   "commandPalette.availability.sectionLimit": "Elimina un piano di sezione per poterne aggiungere un altro.",
   "commandPalette.availability.sectionBounds": "Carica o seleziona geometria con limiti definiti per adattare un riquadro di sezione.",

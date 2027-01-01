@@ -23,7 +23,7 @@ export const pack42Ru = {
   "shellChrome.panelGroups.publish": "Публикация",
   "shellChrome.panelGroups.publishDescription": "Подготовка 2D-чертежей, документов PDF, презентаций, рендеров и стилей поверхностей.",
   "shellChrome.panelGroups.coordinateSummary": "Структура модели, свойства, разбор, слои и общие источники.",
-  "shellChrome.panelGroups.checkSummary": "Коллизии, проверка, создание IDS, замечания, сравнение моделей и линзы.",
+  "shellChrome.panelGroups.checkSummary": "Коллизии, проверка, создание IDS, замечания, сравнение моделей и раскраски.",
   "shellChrome.panelGroups.siteSummary": "Солнце и небо, облака точек, размещение и телеметрия датчиков.",
   "shellChrome.panelGroups.browse": "Просмотреть панели",
   "shellChrome.panelGroups.noPointCloud": "Загрузите облако точек, чтобы использовать элементы управления отображением и отклонением.",

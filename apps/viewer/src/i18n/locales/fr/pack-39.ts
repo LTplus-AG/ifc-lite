@@ -15,7 +15,7 @@ export const pack39Fr = {
   'visibilityReasons.storey': 'Filtre d’étages ou vue solo',
   'visibilityReasons.exploded': 'Étages éclatés',
   'visibilityReasons.modelHidden': 'Modèles masqués',
-  'visibilityReasons.lens': 'Lentille active',
+  'visibilityReasons.lens': 'Coloration active',
   'visibilityReasons.typeVisibility': 'Classes IFC masquées',
   'visibilityReasons.structuralViewMode': 'Vue du modèle structurel',
   'visibilityReasons.typeViewMode': 'Vue des types',

@@ -7,7 +7,7 @@ import type { TranslationValue } from '../types';
 export const pack23En = {
   // ── FlavorListView ──
   'extensionsFlavors.flavorListView.intro':
-    'Profiles bundle your extensions, lenses, queries, clash rules, and layout. Switch to isolate experiments; export to share or back up.',
+    'Profiles bundle your extensions, colorings, queries, clash rules, and layout. Switch to isolate experiments; export to share or back up.',
   'extensionsFlavors.flavorListView.saveCurrentAriaLabel': 'Save current setup as a new profile',
   'extensionsFlavors.flavorListView.createNewAriaLabel': 'Create a new empty profile',
   'extensionsFlavors.flavorListView.saveCurrentLabel': 'Save current as profile',
@@ -15,8 +15,8 @@ export const pack23En = {
   'extensionsFlavors.flavorListView.importButton': 'Import',
   'extensionsFlavors.flavorListView.resetTitle': 'Recreate the Default baseline profile',
   'extensionsFlavors.flavorListView.nameSnapshotLabel': {
-    one: 'Name this profile (will snapshot {countDisplay} lens)',
-    other: 'Name this profile (will snapshot {countDisplay} lenses)',
+    one: 'Name this profile (will snapshot {countDisplay} coloring)',
+    other: 'Name this profile (will snapshot {countDisplay} colorings)',
   },
   'extensionsFlavors.flavorListView.nameEmptyLabel': 'Name this new empty profile',
   'extensionsFlavors.flavorListView.placeholderSnapshot': 'Cost estimating',
@@ -33,12 +33,12 @@ export const pack23En = {
   'extensionsFlavors.flavorListView.clickToRenameTitle': 'Click to rename',
   'extensionsFlavors.flavorListView.activeBadge': 'Active',
   'extensionsFlavors.flavorListView.uncapturedTitle': {
-    one: '{countDisplay} lens in viewer not yet captured',
-    other: '{countDisplay} lenses in viewer not yet captured',
+    one: '{countDisplay} coloring in viewer not yet captured',
+    other: '{countDisplay} colorings in viewer not yet captured',
   },
   'extensionsFlavors.flavorListView.uncapturedBadge': '{count} uncaptured',
   'extensionsFlavors.flavorListView.statsLine':
-    '{ext} ext · {lens} lens · {qry} qry · {clash} clash · updated {date}',
+    '{ext} ext · {lens} coloring · {qry} qry · {clash} clash · updated {date}',
   'extensionsFlavors.flavorListView.activateButton': 'Activate',
   'extensionsFlavors.flavorListView.captureAriaLabel': 'Capture current viewer state into {name}',
   'extensionsFlavors.flavorListView.captureTitleUncaptured':
@@ -54,7 +54,7 @@ export const pack23En = {
   'extensionsFlavors.extensionsPanel.activeFlavorAriaLabel':
     'Active profile: {name}. Click to open the profile dialog.',
   'extensionsFlavors.extensionsPanel.helpHint.intro':
-    'Extensions are sandboxed bundles of JavaScript that add buttons, panels, lenses, or exporters to the viewer.',
+    'Extensions are sandboxed bundles of JavaScript that add buttons, panels, colorings, or exporters to the viewer.',
   'extensionsFlavors.extensionsPanel.helpHint.tabStripInfo':
     'The tab strip below jumps to: Ideas (mined patterns + starter suggestions), Repair (SDK-update compatibility check), Audit (lifecycle ledger), Privacy (action-log controls + prompt overlay).',
   'extensionsFlavors.extensionsPanel.helpHint.gettingStarted':
@@ -69,7 +69,7 @@ export const pack23En = {
   'extensionsFlavors.extensionsPanel.tab.audit': 'Audit',
   'extensionsFlavors.extensionsPanel.emptyState.title': 'No extensions installed',
   'extensionsFlavors.extensionsPanel.emptyState.description':
-    'Extensions are sandboxed bundles that add commands, lenses, panels, or exporters. You can install one three ways:',
+    'Extensions are sandboxed bundles that add commands, colorings, panels, or exporters. You can install one three ways:',
   'extensionsFlavors.extensionsPanel.emptyState.describeInChat': 'Describe one in chat (AI authors it)',
   'extensionsFlavors.extensionsPanel.emptyState.authoringPrompt':
     'Author an extension for me. Help me describe it: what should it do?',
@@ -122,11 +122,11 @@ export const pack23En = {
   // ── FlavorDialog ──
   'extensionsFlavors.flavorDialog.title': 'Profiles',
   'extensionsFlavors.flavorDialog.helpHint.p1':
-    'A profile bundles your installed extensions, lenses, saved queries, layout, settings, and prompt overlay into a switchable profile.',
+    'A profile bundles your installed extensions, colorings, saved queries, layout, settings, and prompt overlay into a switchable profile.',
   'extensionsFlavors.flavorDialog.helpHint.p2':
     'New profile / Save current as profile creates one (empty or snapshotted from your current viewer state).',
   'extensionsFlavors.flavorDialog.helpHint.p3':
-    'Per-row: Activate switches to it (lenses restore). Camera captures the current viewer state into THAT profile (not just the active one). Click the name to rename. Copy duplicates, Download exports a .iflv.',
+    'Per-row: Activate switches to it (colorings restore). Camera captures the current viewer state into THAT profile (not just the active one). Click the name to rename. Copy duplicates, Download exports a .iflv.',
   'extensionsFlavors.flavorDialog.helpHint.p4':
     'Import previews a .iflv then offers replace / save-as-new / three-way merge. Reset restores the empty baseline.',
   'extensionsFlavors.flavorDialog.confirmDelete': 'Delete profile {id}?',
@@ -145,7 +145,7 @@ export const pack23En = {
   'extensionsFlavors.flavorDialog.toast.failure': '{operation} failed — {cause}',
   'extensionsFlavors.flavorDialog.toast.exported': 'Exported {filename}',
   'extensionsFlavors.flavorDialog.toast.switched': 'Switched to {id}',
-  'extensionsFlavors.flavorDialog.part.lenses': 'saved lenses',
+  'extensionsFlavors.flavorDialog.part.lenses': 'saved colorings',
   'extensionsFlavors.flavorDialog.part.clash': 'clash settings',
   'extensionsFlavors.flavorDialog.part.layout': 'panel layout',
   'extensionsFlavors.flavorDialog.reason.storageQuota': 'Browser storage is full.',
@@ -160,12 +160,12 @@ export const pack23En = {
   'extensionsFlavors.flavorDialog.toast.deleted': 'Deleted {id}',
   'extensionsFlavors.flavorDialog.toast.notFound': 'Profile "{id}" not found.',
   'extensionsFlavors.flavorDialog.toast.captured': {
-    one: 'Captured {countDisplay} lens + clash rules + sidebar layout into {name}',
-    other: 'Captured {countDisplay} lenses + clash rules + sidebar layout into {name}',
+    one: 'Captured {countDisplay} coloring + clash rules + sidebar layout into {name}',
+    other: 'Captured {countDisplay} colorings + clash rules + sidebar layout into {name}',
   },
   'extensionsFlavors.flavorDialog.toast.createdSnapshot': {
-    one: 'Created "{name}" with {countDisplay} lens.',
-    other: 'Created "{name}" with {countDisplay} lenses.',
+    one: 'Created "{name}" with {countDisplay} coloring.',
+    other: 'Created "{name}" with {countDisplay} colorings.',
   },
   'extensionsFlavors.flavorDialog.toast.createdEmpty': 'Created "{name}".',
   'extensionsFlavors.flavorDialog.toast.renamed': 'Renamed to "{name}".',
@@ -191,7 +191,7 @@ export const pack23En = {
   'extensionsFlavors.flavorMergeDialog.conflictKind.extensionVersion': 'Extension version',
   'extensionsFlavors.flavorMergeDialog.conflictKind.extensionCapabilities':
     'Extension capabilities',
-  'extensionsFlavors.flavorMergeDialog.conflictKind.lens': 'Lens',
+  'extensionsFlavors.flavorMergeDialog.conflictKind.lens': 'Coloring',
   'extensionsFlavors.flavorMergeDialog.conflictKind.savedQuery': 'Saved query',
   'extensionsFlavors.flavorMergeDialog.conflictKind.keybinding': 'Keybinding',
   'extensionsFlavors.flavorMergeDialog.conflictKind.setting': 'Setting',
@@ -205,7 +205,7 @@ export const pack23En = {
   'extensionsFlavors.flavorImportPreview.title': 'Import preview',
   'extensionsFlavors.flavorImportPreview.nameLabel': 'Name:',
   'extensionsFlavors.flavorImportPreview.idLabel': 'ID:',
-  'extensionsFlavors.flavorImportPreview.statsLine': '{extensions} extensions · {lenses} lenses · {queries} queries',
+  'extensionsFlavors.flavorImportPreview.statsLine': '{extensions} extensions · {lenses} colorings · {queries} queries',
   'extensionsFlavors.flavorImportPreview.mergeButton': 'Merge…',
   'extensionsFlavors.flavorImportPreview.saveAsNewButton': 'Save as new',
   'extensionsFlavors.flavorImportPreview.replaceButton': 'Replace existing',
@@ -213,11 +213,11 @@ export const pack23En = {
   'extensionsFlavors.flavorIndicator.activeAriaLabel': 'Active profile: {name}. Click to manage profiles.',
   'extensionsFlavors.flavorIndicator.inactiveAriaLabel': 'No active profile. Click to manage profiles.',
   'extensionsFlavors.flavorIndicator.activeTitle':
-    'Profiles bundle your extensions, lenses, queries, and overlay.\nActive: {name}\nClick to switch / export / import / merge.',
+    'Profiles bundle your extensions, colorings, queries, and overlay.\nActive: {name}\nClick to switch / export / import / merge.',
   'extensionsFlavors.flavorIndicator.activeTitleWithDescription':
-    'Profiles bundle your extensions, lenses, queries, and overlay.\nActive: {name}\n{description}\nClick to switch / export / import / merge.',
+    'Profiles bundle your extensions, colorings, queries, and overlay.\nActive: {name}\n{description}\nClick to switch / export / import / merge.',
   'extensionsFlavors.flavorIndicator.inactiveTitle':
-    'Profiles bundle your extensions, lenses, and settings.\nClick to manage.',
+    'Profiles bundle your extensions, colorings, and settings.\nClick to manage.',
   'extensionsFlavors.flavorIndicator.defaultDescription':
     'Baseline profile — no extensions, no overrides.',
   // ── HelpHint ──

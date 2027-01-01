@@ -28,16 +28,16 @@ export const pack04It = {
     "many": "{count} voci"
   },
   "assistantSources.manualChecklist.pickNone": "Nessuna lista di controllo aperta",
-  "assistantSources.lens.description": "Quanti elementi soddisfano ogni regola della Lens attiva, con esempi.",
-  "assistantSources.lens.rows": "Ogni riga è una regola Lens o un valore di colorazione, con il relativo conteggio nativo delle corrispondenze.",
-  "assistantSources.lens.unavailable": "Nessuna Lens valutata era attiva all'acquisizione. Attiva una Lens e aggiorna le evidenze.",
-  "assistantSources.lens.suggestSummary": "Spiega cosa mostra la Lens attiva e quali regole corrispondono al maggior numero di elementi",
+  "assistantSources.lens.description": "Quanti elementi soddisfano ogni regola della colorazione attiva, con esempi.",
+  "assistantSources.lens.rows": "Ogni riga è una regola di colorazione o un valore di colorazione, con il relativo conteggio nativo delle corrispondenze.",
+  "assistantSources.lens.unavailable": "Nessuna colorazione valutata era attiva all'acquisizione. Attiva una colorazione e aggiorna le evidenze.",
+  "assistantSources.lens.suggestSummary": "Spiega cosa mostra la colorazione attiva e quali regole corrispondono al maggior numero di elementi",
   "assistantSources.lens.pickRules": {
     "one": "{name} · {count} regola",
     "other": "{name} · {count} regole",
     "many": "{name} · {count} regole"
   },
-  "assistantSources.lens.pickNone": "Nessuna Lens attiva",
+  "assistantSources.lens.pickNone": "Nessuna colorazione attiva",
   "assistantSources.lens.pickPending": "Valutazione…",
   "assistantSources.bcf.description": "Argomenti del progetto BCF caricato: stato, priorità, assegnazione ed elementi referenziati.",
   "assistantSources.bcf.rows": "Ogni riga è un argomento BCF. Il testo dei commenti e le istantanee non sono inclusi.",

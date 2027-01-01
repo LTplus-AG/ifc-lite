@@ -153,7 +153,7 @@ export const pack27Fr = {
   "newIfc.suggest": "Prépare un nouveau projet IFC natif et ses étages avec le schéma, les unités et les altitudes que je fournis ; demande toute information manquante.",
   "panelNoModel.title": "Commencez avec un modèle",
   "panelNoModel.description": "Ce panneau fonctionne sur un modèle. Chargez le projet de démonstration ou ouvrez votre propre fichier.",
-  "panelNoModel.line.lens": "Colorez le modèle par classe, matériau, classification ou toute propriété. Chargez un modèle pour appliquer une lentille.",
+  "panelNoModel.line.lens": "Colorez le modèle par classe, matériau, classification ou toute propriété. Chargez un modèle pour appliquer une coloration.",
   "panelNoModel.line.charts": "Comptez et additionnez les éléments par type, étage ou propriété. Chargez un modèle pour en faire un graphique.",
   "panelNoModel.line.environment": "Ciel, position du soleil, exposition et ombres. Chargez un modèle pour l'éclairer.",
   "panelNoModel.line.presentation": "Enregistrez des états de caméra et de visibilité sous forme de séquence de vues. Chargez un modèle pour les capturer.",

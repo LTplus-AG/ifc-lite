@@ -282,7 +282,7 @@ export const pack11En = {
   "tours.title.clash": "Find clashes",
   "tours.title.compare": "Compare two revisions",
   "tours.title.layers": "Layers: version a model like code",
-  "tours.title.lens": "Color the model with lens rules",
+  "tours.title.lens": "Color the model by rules",
   "tours.title.scripting": "Automate with scripts",
   "tours.title.bcf": "Raise topics with BCF",
   "tours.learnTab.startNamed": "Start {title}",

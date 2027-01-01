@@ -13,24 +13,40 @@
 export interface Box {
   min: [number, number, number];
   max: [number, number, number];
+  /** How many triangles it has. Drawn twice, a part fills the same box with twice as many. */
+  triangles: number;
 }
 
 export interface Hall {
   bytes: Uint8Array;
   /** Right box of every element a viewer shows, by express id, in viewer axes (Y up, metres). */
   places: Map<number, Box>;
+  /** Express id of every element a viewer shows, by its name. */
+  ids: Map<string, number>;
 }
 
-/** Where the hall stands in the file: away from zero, in another direction on each axis. */
-const AT = { x: 30, y: -12 };
+export interface HallOptions {
+  posts?: number;
+  beams?: number;
+  /** Where the hall stands in the file, in metres: x is east, y is north. */
+  at?: { x: number; y: number };
+  /** Posts 500 m further east, first in the file. Far from zero, they give the model another shift. */
+  annexPosts?: number;
+}
+
+/** Away from zero, in another direction on each axis, but too near for a shift. */
+const NEAR = { x: 30, y: -12 };
+/** Like a hall in national map coordinates: so far that the engine moves the model towards zero. */
+export const FAR = { x: 2_600_030, y: 1_199_988 };
 /** How many attributes follow the shape in IFC4, where it isn't two. */
 const LAST_ATTRIBUTES: Record<string, number> = { IFCSPACE: 4, IFCVIRTUALELEMENT: 1 };
 /** `processAdaptive()` uses its worker pool from 2 MiB. */
 const POOL_SIZE = 2.1 * 1024 * 1024;
 
-export function makeHall({ posts = 200, beams = 12 } = {}): Hall {
+export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0 }: HallOptions = {}): Hall {
   const lines: string[] = [];
   const places = new Map<number, Box>();
+  const ids = new Map<string, number>();
   const elements: string[] = [];
   const columns: string[] = [];
   let guids = 0;
@@ -65,17 +81,26 @@ export function makeHall({ posts = 200, beams = 12 } = {}): Hall {
     [x, y, z]: [number, number, number], [w, d, h]: [number, number, number],
   ): string => {
     const product = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${shape}))`);
-    const at = add(`IFCLOCALPLACEMENT(${ground},${axes(x + AT.x, y + AT.y, z)})`);
-    const id = add(`${entity}(${guid()},$,'${name}',$,$,${at},${product}${',$'.repeat(LAST_ATTRIBUTES[entity] ?? 2)})`);
+    const placement = add(`IFCLOCALPLACEMENT(${ground},${axes(x + at.x, y + at.y, z)})`);
+    const id = add(`${entity}(${guid()},$,'${name}',$,$,${placement},${product}${',$'.repeat(LAST_ATTRIBUTES[entity] ?? 2)})`);
     elements.push(id);
     // IFC is Z up, the viewer is Y up: (x, y, z) becomes (x, z, -y).
     places.set(Number(id.slice(1)), {
-      min: [x + AT.x - w / 2, z, -(y + AT.y) - d / 2],
-      max: [x + AT.x + w / 2, z + h, -(y + AT.y) + d / 2],
+      min: [x + at.x - w / 2, z, -(y + at.y) - d / 2],
+      max: [x + at.x + w / 2, z + h, -(y + at.y) + d / 2],
+      triangles: 12, // every part is a block
     });
+    ids.set(name, Number(id.slice(1)));
     return id;
   };
 
+  // New GlobalIds for the new posts: the hall's own elements keep theirs.
+  const hallGuids = guids;
+  guids += 10_000;
+  for (let i = 0; i < annexPosts; i++) {
+    place('IFCCOLUMN', `Annex post ${i + 1}`, block(0.3, 0.3, 3), [500 + i, 0, 0], [0.3, 0.3, 3]);
+  }
+  guids = hallGuids;
   place('IFCSLAB', 'Floor', block(42, 32, 0.3), [20, 15, -0.3], [42, 32, 0.3]);
   for (let i = 0; i < beams; i++) {
     const length = 20 + i * 1.5;
@@ -85,8 +110,8 @@ export function makeHall({ posts = 200, beams = 12 } = {}): Hall {
   const same = add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${point(0, 0, 0)},$,$)`);
   for (let i = 0; i < posts; i++) {
     const shape = body(add(`IFCMAPPEDITEM(${postShape},${same})`), 'MappedRepresentation');
-    const at: [number, number, number] = [1 + (i % 20) * 2, 1 + Math.floor(i / 20) * 3, 0];
-    columns.push(place('IFCCOLUMN', `Post ${i + 1}`, shape, at, [0.3, 0.3, 3]));
+    const spot: [number, number, number] = [1 + (i % 20) * 2, 1 + Math.floor(i / 20) * 3, 0];
+    columns.push(place('IFCCOLUMN', `Post ${i + 1}`, shape, spot, [0.3, 0.3, 3]));
   }
   const typeShape = add(`IFCREPRESENTATIONMAP(${zero},${block(0.3, 0.3, 3)})`);
   const type = add(`IFCCOLUMNTYPE(${guid()},$,'Post',$,$,$,(${typeShape}),$,$,.COLUMN.)`);
@@ -96,6 +121,7 @@ export function makeHall({ posts = 200, beams = 12 } = {}): Hall {
   for (const entity of notBuilt) {
     const id = place(entity, entity, block(38, 26, 2.9), [20, 15, 0], [38, 26, 2.9]);
     places.delete(Number(id.slice(1)));
+    ids.delete(entity);
     elements.pop();
   }
   add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},$,$,$,(${elements}),${storey})`);
@@ -113,5 +139,5 @@ export function makeHall({ posts = 200, beams = 12 } = {}): Hall {
     "FILE_NAME('hall.ifc','2027-01-01T00:00:00',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
     ...lines, 'ENDSEC;', 'END-ISO-10303-21;', '',
   ].join('\n');
-  return { bytes: new TextEncoder().encode(text), places };
+  return { bytes: new TextEncoder().encode(text), places, ids };
 }

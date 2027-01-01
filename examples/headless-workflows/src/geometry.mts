@@ -13,6 +13,7 @@ const bytes = await readFile(process.argv[2] ?? 'model.ifc');
 const report = await withModelBytes(bytes, model => model.report);
 const { GeometryProcessor } = await import('@ifc-lite/geometry');
 const { selectModelMeshes } = await import('@ifc-lite/geometry/geometry-class');
+const { renderFrameWorldMatrix } = await import('@ifc-lite/geometry/world-frame');
 const processor = new GeometryProcessor({ enableInstancing: false });
 try {
   await processor.init();
@@ -21,7 +22,8 @@ try {
   const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
   const meshes = selectModelMeshes(result.meshes) // without type geometry
     .filter(mesh => !notBuilt.includes(mesh.ifcType ?? ''));
-  const glb = processor.exportGlbFromMeshes(meshes);
+  // Meshes of a model far from zero arrive moved close to it. The matrix puts the GLB back in its place.
+  const glb = processor.exportGlbFromMeshes(meshes, false, true, false, renderFrameWorldMatrix(result.coordinateInfo));
   if (!glb) throw new Error('The geometry runtime did not produce a GLB');
   const output = process.argv[3] ?? 'model.glb';
   await writeFile(output, glb);

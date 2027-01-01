@@ -43,8 +43,39 @@ declare module 'three' {
   export type Vector2 = any;
   export const Vector3: any;
   export type Vector3 = any;
+  export const AmbientLight: any;
+  export type AmbientLight = any;
+  export const Box3: any;
+  export type Box3 = any;
+  export const DirectionalLight: any;
+  export type DirectionalLight = any;
+  export const Group: any;
+  export type Group = any;
+  export type Material = any;
+  export const Object3D: any;
+  export type Object3D = any;
+  export const PerspectiveCamera: any;
+  export type PerspectiveCamera = any;
+  export const Scene: any;
+  export type Scene = any;
+  export const WebGLRenderer: any;
+  export type WebGLRenderer = any;
+}
+declare module 'three/addons/controls/OrbitControls.js' {
+  export const OrbitControls: any;
 }
 declare module '@babylonjs/core';
+// Files the tutorials have the reader create next to `src/main.ts`.
+declare module '*/ifc-to-threejs.js' {
+  export function meshDataToThree(...args: any[]): any;
+}
+declare module '*/ifc-to-babylon.js' {
+  export function meshDataToBabylon(...args: any[]): any;
+}
+declare module '*/ifc-data.js' {
+  export function buildDataStore(buffer: ArrayBuffer): Promise<import('@ifc-lite/parser').IfcDataStore>;
+  export function showEntityData(...args: any[]): void;
+}
 declare module 'vite';
 declare module 'yjs';
 // Reader-project JSON imports (e.g. `import pkg from './package.json'`
@@ -79,6 +110,11 @@ declare namespace THREE {
   type Vector2 = any;
   const Vector3: any;
   type Vector3 = any;
+  const Group: any;
+  type Group = any;
+  type Material = any;
+  const Object3D: any;
+  type Object3D = any;
 }
 
 // three / babylon symbols carried into a continuation snippet.
@@ -100,8 +136,16 @@ declare const ArcRotateCamera: any;
 type ArcRotateCamera = any;
 declare const scene: any;
 declare const camera: any;
-declare const raycaster: any;
-declare const pointer: any;
+declare const building: any;
+declare const fileInput: HTMLInputElement;
+declare const notBuilt: string[];
+declare function fitCamera(...args: any[]): void;
+declare function fitCameraToScene(): void;
+declare function partAt(event: MouseEvent): any;
+declare function findEntityByFace(...args: any[]): number | null;
+// Helpers a server example defines in the block before.
+declare function isBuilt(mesh: import('@ifc-lite/server-client').MeshData): boolean;
+declare function toRendererMesh(mesh: import('@ifc-lite/server-client').MeshData): import('@ifc-lite/geometry').MeshData;
 declare const viewer: any;
 declare const geometry: any;
 declare const triangleMaps: any;
@@ -131,7 +175,6 @@ declare const progressBar: any;
 declare function showFallbackUI(...args: any[]): any;
 declare function initializeViewer(...args: any[]): any;
 declare function drawSnapIndicator(...args: any[]): any;
-declare function showSnapIndicator(...args: any[]): any;
 declare function upload(...args: any[]): any;
 declare const slider: any;
 declare const axisButtons: any[];

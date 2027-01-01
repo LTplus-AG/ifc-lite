@@ -193,8 +193,13 @@ flowchart TD
       isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
 
     renderer.addMeshes(result.meshes.filter(isBuilt).map(toRendererMesh));
+    ```
 
-    // Or stream geometry for large files
+    For large files, draw the parts while the server works. This replaces the
+    `parseParquet()` call and the last line above. Both together would draw the
+    building twice.
+
+    ```typescript
     for await (const event of client.parseStream(file)) {
       if (event.type === 'batch') {
         renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));

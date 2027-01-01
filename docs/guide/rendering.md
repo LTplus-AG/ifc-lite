@@ -1496,7 +1496,8 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
 const isBuilt = (m: ServerMeshData) =>
   isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
 
-async function createViewer() {
+// `file` comes from an <input type="file"> or a drop.
+export async function createViewer(file: File) {
   const canvas = document.getElementById('viewer') as HTMLCanvasElement;
   const renderer = new Renderer(canvas);
   await renderer.init();
@@ -1554,7 +1555,8 @@ async function createViewer() {
     }
 
     if (result.snapTarget) {
-      showSnapIndicator(result.snapTarget);
+      const { type, position } = result.snapTarget;
+      console.log(`Snap to ${type}:`, position); // draw your marker here
     }
   });
 

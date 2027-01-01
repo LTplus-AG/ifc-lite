@@ -8,6 +8,8 @@ TypeScript SDK for the IFClite server. Handles content-addressable caching (skip
 npm install @ifc-lite/server-client
 # Parquet/Arrow decoding (parseParquet, parseParquetStream, decodeParquetGeometry)
 npm install parquet-wasm apache-arrow
+# To draw the parts in a browser (the streaming example below)
+npm install @ifc-lite/geometry @ifc-lite/renderer
 ```
 
 `parquet-wasm` and `apache-arrow` are optional peer dependencies, loaded with a
@@ -37,6 +39,9 @@ and cache requests; `health()` sends no token. Pass it when the server sets `IFC
 parse and cache routes reject unauthenticated calls.
 
 ## Stream a large file
+
+`client` is the one from above, and `renderer` a `Renderer` from
+`@ifc-lite/renderer` after `init()`.
 
 ```typescript
 import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';

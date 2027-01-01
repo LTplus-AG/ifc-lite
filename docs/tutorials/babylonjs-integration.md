@@ -88,16 +88,20 @@ npm run dev
 npm install @ifc-lite/geometry @babylonjs/core
 ```
 
+The blocks below build one small program. The first line of each block names its file.
+`continued` means: put the block at the end of that file.
+
 ### Convert MeshData to Babylon.js
 
 ```typescript
+// src/ifc-to-babylon.ts
 import {
   Mesh, VertexData, StandardMaterial, Color3,
 } from '@babylonjs/core';
 import type { Scene } from '@babylonjs/core';
 import type { MeshData } from '@ifc-lite/geometry';
 
-function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
+export function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
   const mesh = new Mesh('entity-' + meshData.expressId, scene);
 
   const vertexData = new VertexData();
@@ -125,28 +129,124 @@ function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
 }
 ```
 
+### Scene Setup
+
+```typescript
+// src/main.ts
+import {
+  Engine, Scene, ArcRotateCamera,
+  HemisphericLight, DirectionalLight,
+  Vector3, Color4,
+} from '@babylonjs/core';
+
+const fileInput = document.getElementById('file-input') as HTMLInputElement; // <input type="file" id="file-input" accept=".ifc">
+const canvas = document.getElementById('viewer') as HTMLCanvasElement; // <canvas id="viewer"></canvas>
+
+const engine = new Engine(canvas, true);
+const scene = new Scene(engine);
+// IFC-Lite meshes are right-handed; without this the model is mirrored
+scene.useRightHandedSystem = true;
+scene.clearColor = new Color4(0.1, 0.1, 0.18, 1);
+
+// ArcRotateCamera handles orbit/pan/zoom with no extra library
+const camera = new ArcRotateCamera(
+  'camera',
+  -Math.PI / 4,   // horizontal angle
+  Math.PI / 3,    // vertical angle (~60 deg)
+  50,             // distance from target
+  Vector3.Zero(), // target
+  scene,
+);
+camera.attachControl(canvas, true);
+camera.minZ = 0.1;
+camera.maxZ = 10000;
+
+// Lighting
+const hemiLight = new HemisphericLight('hemi', new Vector3(0, 1, 0), scene);
+hemiLight.intensity = 0.6;
+
+const dirLight = new DirectionalLight(
+  'dir', new Vector3(-1, -2, -1).normalize(), scene,
+);
+dirLight.intensity = 0.8;
+dirLight.position = new Vector3(50, 80, 50);
+
+// Resize
+window.addEventListener('resize', () => engine.resize());
+
+// Render loop
+engine.runRenderLoop(() => scene.render());
+```
+
+### Fit Camera to Model
+
+```typescript
+// src/main.ts, continued
+function fitCameraToScene(): void {
+  if (scene.meshes.length === 0) return;
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+
+  for (const mesh of scene.meshes) {
+    mesh.computeWorldMatrix(true);
+    const bounds = mesh.getBoundingInfo().boundingBox;
+    const bMin = bounds.minimumWorld;
+    const bMax = bounds.maximumWorld;
+    if (bMin.x < minX) minX = bMin.x;
+    if (bMin.y < minY) minY = bMin.y;
+    if (bMin.z < minZ) minZ = bMin.z;
+    if (bMax.x > maxX) maxX = bMax.x;
+    if (bMax.y > maxY) maxY = bMax.y;
+    if (bMax.z > maxZ) maxZ = bMax.z;
+  }
+
+  const center = new Vector3(
+    (minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2,
+  );
+  const maxDim = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
+
+  camera.target = center;
+  camera.radius = maxDim * 1.5;
+  camera.minZ = maxDim * 0.001;
+  camera.maxZ = maxDim * 100;
+}
+```
+
 ### Load and Display
 
 ```typescript
+// src/main.ts, continued
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { meshDataToBabylon } from './ifc-to-babylon.js';
 
 const processor = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
-await processor.init();
-
-const buffer = new Uint8Array(await file.arrayBuffer());
-const meshes: MeshData[] = [];
-for await (const event of processor.processAdaptive(buffer)) {
-  if (event.type === 'batch') meshes.push(...event.meshes);
-}
-
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-const model = selectModelMeshes(meshes) // without type geometry
-  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
 
-for (const mesh of model) {
-  meshDataToBabylon(mesh, scene);
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files?.[0];
+  if (!file) return;
+  fileInput.disabled = true; // one model at a time, or the parts of two files end up in one scene
+  try {
+    for (const old of scene.meshes.slice()) old.dispose(false, true); // with its material
+    await showModel(new Uint8Array(await file.arrayBuffer()));
+    fitCameraToScene();
+  } finally {
+    fileInput.disabled = false;
+  }
+});
+
+async function showModel(buffer: Uint8Array): Promise<void> {
+  await processor.init();
+  const meshes: MeshData[] = [];
+  for await (const event of processor.processAdaptive(buffer)) {
+    if (event.type === 'batch') meshes.push(...event.meshes);
+  }
+
+  const model = selectModelMeshes(meshes) // without type geometry
+    .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+  for (const mesh of model) meshDataToBabylon(mesh, scene);
 }
 ```
 
@@ -160,28 +260,31 @@ Five details decide what you see:
 
 ## Streaming (Progressive Display)
 
-To show geometry while it loads, draw each batch as it arrives:
+To show geometry while it loads, draw each batch as it arrives. This `showModel()`
+**replaces** the one above, and the import of `selectModelMeshes` is no longer needed:
 
 ```typescript
+// src/main.ts, instead of showModel() above
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
-// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
-const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-// Leaves these out, and type geometry. Uses the same processor as above.
+// Leaves out what is not built, and type geometry.
 const isBuilt = (mesh: MeshData) =>
   isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
-for await (const event of processor.processAdaptive(new Uint8Array(buffer))) {
-  switch (event.type) {
-    case 'batch':
-      for (const mesh of event.meshes) {
-        if (isBuilt(mesh)) meshDataToBabylon(mesh, scene);
-      }
-      break;
+async function showModel(buffer: Uint8Array): Promise<void> {
+  await processor.init();
+  for await (const event of processor.processAdaptive(buffer)) {
+    switch (event.type) {
+      case 'batch':
+        for (const mesh of event.meshes) {
+          if (isBuilt(mesh)) meshDataToBabylon(mesh, scene);
+        }
+        break;
 
-    case 'complete':
-      console.log('Geometry complete');
-      break;
+      case 'complete':
+        console.log('Geometry complete');
+        break;
+    }
   }
 }
 ```
@@ -193,11 +296,12 @@ events, but always works on the main thread.
 
 ## Batching for Performance
 
-Individual meshes per entity give you picking granularity but many draw calls. For large models, merge geometry with vertex colors:
+Individual meshes per entity give you picking granularity but many draw calls. For large models, merge geometry with vertex colors. `showModel()` can then call this once for the whole model instead of `meshDataToBabylon()` for each part:
 
 ```typescript
+// src/ifc-to-babylon.ts, continued
 // Glass gets a mesh of its own: Babylon.js draws a whole mesh either opaque or see-through.
-function batchWithVertexColors(meshes: MeshData[], scene: Scene): Mesh[] {
+export function batchWithVertexColors(meshes: MeshData[], scene: Scene): Mesh[] {
   const opaque = meshes.filter((m) => m.color[3] >= 1);
   const seeThrough = meshes.filter((m) => m.color[3] < 1);
   return [opaque, seeThrough]
@@ -270,87 +374,6 @@ function mergeMeshes(meshes: MeshData[], scene: Scene): Mesh {
 }
 ```
 
-## Scene Setup
-
-### Engine and Scene
-
-```typescript
-import {
-  Engine, Scene, ArcRotateCamera,
-  HemisphericLight, DirectionalLight,
-  Vector3, Color4,
-} from '@babylonjs/core';
-
-const canvas = document.getElementById('viewer') as HTMLCanvasElement;
-
-const engine = new Engine(canvas, true);
-const scene = new Scene(engine);
-// IFC-Lite meshes are right-handed; without this the model is mirrored
-scene.useRightHandedSystem = true;
-scene.clearColor = new Color4(0.1, 0.1, 0.18, 1);
-
-// ArcRotateCamera handles orbit/pan/zoom with no extra library
-const camera = new ArcRotateCamera(
-  'camera',
-  -Math.PI / 4,   // horizontal angle
-  Math.PI / 3,    // vertical angle (~60 deg)
-  50,             // distance from target
-  Vector3.Zero(), // target
-  scene,
-);
-camera.attachControl(canvas, true);
-camera.minZ = 0.1;
-camera.maxZ = 10000;
-
-// Lighting
-const hemiLight = new HemisphericLight('hemi', new Vector3(0, 1, 0), scene);
-hemiLight.intensity = 0.6;
-
-const dirLight = new DirectionalLight(
-  'dir', new Vector3(-1, -2, -1).normalize(), scene,
-);
-dirLight.intensity = 0.8;
-dirLight.position = new Vector3(50, 80, 50);
-
-// Resize
-window.addEventListener('resize', () => engine.resize());
-
-// Render loop
-engine.runRenderLoop(() => scene.render());
-```
-
-### Fit Camera to Model
-
-```typescript
-function fitCameraToScene(camera: ArcRotateCamera, scene: Scene) {
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-
-  for (const mesh of scene.meshes) {
-    mesh.computeWorldMatrix(true);
-    const bounds = mesh.getBoundingInfo().boundingBox;
-    const bMin = bounds.minimumWorld;
-    const bMax = bounds.maximumWorld;
-    if (bMin.x < minX) minX = bMin.x;
-    if (bMin.y < minY) minY = bMin.y;
-    if (bMin.z < minZ) minZ = bMin.z;
-    if (bMax.x > maxX) maxX = bMax.x;
-    if (bMax.y > maxY) maxY = bMax.y;
-    if (bMax.z > maxZ) maxZ = bMax.z;
-  }
-
-  const center = new Vector3(
-    (minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2,
-  );
-  const maxDim = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
-
-  camera.target = center;
-  camera.radius = maxDim * 1.5;
-  camera.minZ = maxDim * 0.001;
-  camera.maxZ = maxDim * 100;
-}
-```
-
 ## Entity Picking
 
 ### Click to Select
@@ -358,6 +381,7 @@ function fitCameraToScene(camera: ArcRotateCamera, scene: Scene) {
 Babylon.js provides built-in `scene.pick()` — no separate raycaster needed:
 
 ```typescript
+// src/main.ts, continued
 canvas.addEventListener('click', (event) => {
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
@@ -375,6 +399,9 @@ canvas.addEventListener('click', (event) => {
 ### Highlight on Hover
 
 ```typescript
+// src/main.ts, continued
+import { Color3, type Mesh, type StandardMaterial } from '@babylonjs/core';
+
 let hoveredMesh: Mesh | null = null;
 const highlightColor = new Color3(0.31, 0.27, 0.90); // #4f46e5
 
@@ -406,9 +433,10 @@ canvas.addEventListener('pointermove', (event) => {
 When geometry is merged into a single mesh, use `faceId` and a triangle range map to identify the original entity:
 
 ```typescript
-type TriangleRange = { expressId: number; start: number; count: number };
+// src/ifc-to-babylon.ts, continued
+export type TriangleRange = { expressId: number; start: number; count: number };
 
-function findEntityByFace(
+export function findEntityByFace(
   ranges: TriangleRange[],
   faceId: number,
 ): number | null {
@@ -423,10 +451,13 @@ function findEntityByFace(
   }
   return null;
 }
+```
 
-// Usage with scene.pick(). `triangleMaps` is a Map<Mesh, TriangleRange[]> you
-// fill while batching: for each source mesh, push
-// { expressId, start: iOffset / 3, count: m.indices.length / 3 }.
+Then use it in the click handler. This is a sketch: `triangleMaps` is a
+`Map<Mesh, TriangleRange[]>` that you fill in `mergeMeshes()`, with
+`{ expressId, start: iOffset / 3, count: m.indices.length / 3 }` for each part.
+
+```typescript
 const pickResult = scene.pick(x, y);
 if (pickResult.hit && pickResult.faceId >= 0) {
   const ranges = triangleMaps.get(pickResult.pickedMesh as Mesh);
@@ -442,24 +473,26 @@ if (pickResult.hit && pickResult.faceId >= 0) {
 IFC files may use large georeferenced coordinates. The geometry processor handles this automatically:
 
 ```typescript
+// src/world-coordinates.ts
+import type { Vector3 } from '@babylonjs/core';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { renderFrameWorldOffset, viewerToIfcAxes } from '@ifc-lite/geometry/world-frame';
 
-const result = await processor.process(new Uint8Array(buffer));
+/** IFC world coordinates (Z-up, metres) of a point read off a mesh. `event.coordinateInfo` comes with `complete`. */
+export function toWorldCoords(renderFramePoint: Vector3, coordinateInfo: CoordinateInfo) {
+  // Render-frame -> IFC world translation, in IFC Z-up metres. `world-frame` is
+  // the one place that folds in BOTH offsets: `wasmRtcOffset` (Z-up, what the
+  // WASM mesh pass removes for a georeferenced model) and `originShift` (Y-up,
+  // a further shift by JavaScript), and performs the axis swap.
+  //
+  // Do NOT gate this on `hasLargeCoordinates` and add back `originShift` alone:
+  // that flag tracks only the JS path and is `false` whenever WASM already
+  // re-based the model, which is the usual case. See
+  // [Geometry -> Auto Origin Shift](../guide/geometry.md#auto-origin-shift).
+  const offset = renderFrameWorldOffset(coordinateInfo);
 
-// Render-frame -> IFC world translation, in IFC Z-up metres. `world-frame` is
-// the one place that folds in BOTH offsets: `wasmRtcOffset` (Z-up, what the
-// WASM mesh pass removes for a georeferenced model) and `originShift` (Y-up,
-// a further shift by JavaScript), and performs the axis swap.
-//
-// Do NOT gate this on `hasLargeCoordinates` and add back `originShift` alone:
-// that flag tracks only the JS path and is `false` whenever WASM already
-// re-based the model, which is the usual case. See
-// [Geometry -> Auto Origin Shift](../guide/geometry.md#auto-origin-shift).
-const offset = renderFrameWorldOffset(result.coordinateInfo);
-
-// A point read off a mesh is in the Y-up render frame: convert to IFC Z-up,
-// then add the offset, to get IFC world coordinates.
-function toWorldCoords(renderFramePoint: Vector3) {
+  // A point read off a mesh is in the Y-up render frame: convert to IFC Z-up,
+  // then add the offset.
   const zUp = viewerToIfcAxes({
     x: renderFramePoint.x,
     y: renderFramePoint.y,
@@ -482,21 +515,30 @@ function toWorldCoords(renderFramePoint: Vector3) {
 
 ### Babylon.js-specific optimisations
 
+Call this once a model is complete, for example after `fitCameraToScene()`:
+
 ```typescript
-// After loading is complete, freeze everything that won't move
-for (const mesh of scene.meshes) {
-  mesh.freezeWorldMatrix();
-}
-// A frozen material ignores later changes such as the hover highlight's
-// `emissiveColor`, so skip this loop for materials you still restyle
-for (const mat of scene.materials) {
-  mat.freeze();
-}
+// src/main.ts, continued
+function freezeModel(): void {
+  // After loading is complete, freeze everything that won't move
+  for (const mesh of scene.meshes) {
+    mesh.freezeWorldMatrix();
+  }
+  // A frozen material ignores later changes such as the hover highlight's
+  // `emissiveColor`, so skip this loop for materials you still restyle
+  for (const mat of scene.materials) {
+    mat.freeze();
+  }
 
-// Disable Babylon's per-frame pointer-move picking when you handle hover yourself
-scene.skipPointerMovePicking = true;
+  // Disable Babylon's per-frame pointer-move picking when you handle hover yourself
+  scene.skipPointerMovePicking = true;
+}
+```
 
-// Use preserveDrawingBuffer: false to avoid GPU→CPU readback each frame
+Scene Setup creates the engine. With these options there, the GPU does not have
+to copy every frame back:
+
+```typescript
 const engine = new Engine(canvas, true, {
   preserveDrawingBuffer: false,
   stencil: false,

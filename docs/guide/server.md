@@ -409,8 +409,12 @@ const streamResult = await client.parseParquetStream(file, (batch) => {
   // Called for each geometry batch
   renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh));
 });
+```
 
-// Or use async iterator
+Or use `parseStream()` **instead** of that last call, with the same helpers. Both
+together would draw the building twice.
+
+```typescript
 for await (const event of client.parseStream(file)) {
   switch (event.type) {
     case 'start':
@@ -1310,13 +1314,16 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
 const isBuilt = (m: ServerMeshData) =>
   isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
 
-// Using callback
 await client.parseParquetStream(file, (batch) => {
   // batch.meshes are already decoded server MeshData
   renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh));
 });
+```
 
-// Using async iterator
+Or use the async iterator **instead** of the callback, with the same helpers. Both
+together would draw the building twice.
+
+```typescript
 for await (const event of client.parseStream(file)) {
   if (event.type === 'batch') {
     renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));

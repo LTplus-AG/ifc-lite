@@ -86,13 +86,17 @@ npm install @ifc-lite/geometry three
 npm install -D @types/three
 ```
 
+The blocks below build one small program. The first line of each block names its file.
+`continued` means: put the block at the end of that file.
+
 ### Convert MeshData to Three.js
 
 ```typescript
+// src/ifc-to-threejs.ts
 import * as THREE from 'three';
 import type { MeshData } from '@ifc-lite/geometry';
 
-function meshDataToThree(mesh: MeshData): THREE.Mesh {
+export function meshDataToThree(mesh: MeshData): THREE.Mesh {
   const geometry = new THREE.BufferGeometry();
 
   geometry.setAttribute(
@@ -124,28 +128,83 @@ function meshDataToThree(mesh: MeshData): THREE.Mesh {
 }
 ```
 
+### Scene Setup
+
+```typescript
+// src/main.ts
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const fileInput = document.getElementById('file-input') as HTMLInputElement; // <input type="file" id="file-input" accept=".ifc">
+const canvas = document.getElementById('viewer') as HTMLCanvasElement; // <canvas id="viewer"></canvas>
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf5f5f5);
+scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+sun.position.set(50, 80, 50);
+scene.add(sun);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 10000);
+const controls = new OrbitControls(camera, canvas);
+
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+
+function fitCamera(object: THREE.Object3D): void {
+  const box = new THREE.Box3().setFromObject(object);
+  if (box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3()).length();
+  box.getCenter(controls.target);
+  camera.position.copy(controls.target).add(new THREE.Vector3(0.6, 0.5, 0.6).multiplyScalar(size));
+  controls.update();
+}
+```
+
 ### Load and Display
 
 ```typescript
+// src/main.ts, continued
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { meshDataToThree } from './ifc-to-threejs.js';
 
 const processor = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
-await processor.init();
-
-const buffer = new Uint8Array(await file.arrayBuffer());
-const meshes: MeshData[] = [];
-for await (const event of processor.processAdaptive(buffer)) {
-  if (event.type === 'batch') meshes.push(...event.meshes);
-}
-
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-const model = selectModelMeshes(meshes) // without type geometry
-  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
 
-for (const mesh of model) {
-  scene.add(meshDataToThree(mesh));
+const building = new THREE.Group();
+scene.add(building);
+
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files?.[0];
+  if (!file) return;
+  fileInput.disabled = true; // one model at a time, or the parts of two files end up in one scene
+  try {
+    for (const old of building.children as THREE.Mesh[]) {
+      old.geometry.dispose();
+      (old.material as THREE.Material).dispose();
+    }
+    building.clear();
+    await showModel(new Uint8Array(await file.arrayBuffer()));
+    fitCamera(building);
+  } finally {
+    fileInput.disabled = false;
+  }
+});
+
+async function showModel(buffer: Uint8Array): Promise<void> {
+  await processor.init();
+  const meshes: MeshData[] = [];
+  for await (const event of processor.processAdaptive(buffer)) {
+    if (event.type === 'batch') meshes.push(...event.meshes);
+  }
+
+  const model = selectModelMeshes(meshes) // without type geometry
+    .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+  for (const mesh of model) building.add(meshDataToThree(mesh));
 }
 ```
 
@@ -158,29 +217,31 @@ Four details decide what you see:
 
 ## Streaming (Progressive Display)
 
-To show geometry while it loads, draw each batch as it arrives:
+To show geometry while it loads, draw each batch as it arrives. This `showModel()`
+**replaces** the one above, and the import of `selectModelMeshes` is no longer needed:
 
 ```typescript
+// src/main.ts, instead of showModel() above
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
-// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
-const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-// Leaves these out, and type geometry. Uses the same processor as above.
+// Leaves out what is not built, and type geometry.
 const isBuilt = (mesh: MeshData) =>
   isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
-for await (const event of processor.processAdaptive(new Uint8Array(buffer))) {
-  switch (event.type) {
-    case 'batch':
-      for (const mesh of event.meshes) {
-        if (isBuilt(mesh)) scene.add(meshDataToThree(mesh));
-      }
-      // Re-render your Three.js scene here (e.g. webglRenderer.render(scene, camera))
-      break;
+async function showModel(buffer: Uint8Array): Promise<void> {
+  await processor.init();
+  for await (const event of processor.processAdaptive(buffer)) {
+    switch (event.type) {
+      case 'batch':
+        for (const mesh of event.meshes) {
+          if (isBuilt(mesh)) building.add(meshDataToThree(mesh));
+        }
+        break;
 
-    case 'complete':
-      console.log('Geometry complete');
-      break;
+      case 'complete':
+        console.log('Geometry complete');
+        break;
+    }
   }
 }
 ```
@@ -192,10 +253,11 @@ events, but always works on the main thread.
 
 ## Batching for Performance
 
-Individual meshes per entity give you picking granularity but many draw calls. For large models, batch by color:
+Individual meshes per entity give you picking granularity but many draw calls. For large models, batch by color. `showModel()` can then add the result for the whole model instead of one mesh per part:
 
 ```typescript
-function batchMeshesByColor(
+// src/ifc-to-threejs.ts, continued
+export function batchMeshesByColor(
   meshes: MeshData[],
 ): THREE.Mesh[] {
   // Group by color
@@ -270,7 +332,10 @@ npm install @ifc-lite/geometry three @react-three/fiber @react-three/drei
 
 ### IFC Component
 
+This file stands on its own:
+
 ```tsx
+// src/App.tsx
 import { useEffect, useState, useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
@@ -359,55 +424,36 @@ export default function App() {
 ### Raycasting
 
 ```typescript
+// src/main.ts, continued
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 
-canvas.addEventListener('click', (event) => {
+/** The part under the mouse. */
+function partAt(event: MouseEvent): THREE.Mesh | null {
   const rect = canvas.getBoundingClientRect();
   pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
   raycaster.setFromCamera(pointer, camera);
-  const intersects = raycaster.intersectObjects(scene.children, true);
+  return (raycaster.intersectObject(building)[0]?.object as THREE.Mesh | undefined) ?? null;
+}
 
-  if (intersects.length > 0) {
-    const hit = intersects[0].object;
-    const expressId = hit.userData.expressId;
-    console.log('Selected entity:', expressId);
-  }
+canvas.addEventListener('click', (event) => {
+  const part = partAt(event);
+  if (part) console.log('Selected entity:', part.userData.expressId);
 });
 ```
 
 ### Highlight on Hover
 
 ```typescript
+// src/main.ts, continued
 let hoveredMesh: THREE.Mesh | null = null;
-const highlightColor = new THREE.Color(0x4f46e5);
 
 canvas.addEventListener('pointermove', (event) => {
-  const rect = canvas.getBoundingClientRect();
-  pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-  pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-  // Reset previous
-  if (hoveredMesh) {
-    const orig = hoveredMesh.userData.originalColor;
-    (hoveredMesh.material as THREE.MeshStandardMaterial).emissive.copy(orig);
-  }
-
-  raycaster.setFromCamera(pointer, camera);
-  const intersects = raycaster.intersectObjects(scene.children, true);
-
-  if (intersects.length > 0) {
-    hoveredMesh = intersects[0].object as THREE.Mesh;
-    const mat = hoveredMesh.material as THREE.MeshStandardMaterial;
-    if (!hoveredMesh.userData.originalColor) {
-      hoveredMesh.userData.originalColor = mat.emissive.clone();
-    }
-    mat.emissive.copy(highlightColor);
-  } else {
-    hoveredMesh = null;
-  }
+  // Every part has a material of its own, so this colours no other part.
+  (hoveredMesh?.material as THREE.MeshStandardMaterial | undefined)?.emissive.set(0x000000);
+  hoveredMesh = partAt(event);
+  (hoveredMesh?.material as THREE.MeshStandardMaterial | undefined)?.emissive.set(0x4f46e5);
 });
 ```
 
@@ -416,24 +462,26 @@ canvas.addEventListener('pointermove', (event) => {
 IFC files may use large georeferenced coordinates. The geometry processor handles this automatically:
 
 ```typescript
+// src/world-coordinates.ts
+import type * as THREE from 'three';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { renderFrameWorldOffset, viewerToIfcAxes } from '@ifc-lite/geometry/world-frame';
 
-const result = await processor.process(new Uint8Array(buffer));
+/** IFC world coordinates (Z-up, metres) of a point read off a mesh. `event.coordinateInfo` comes with `complete`. */
+export function toWorldCoords(renderFramePoint: THREE.Vector3, coordinateInfo: CoordinateInfo) {
+  // Render-frame -> IFC world translation, in IFC Z-up metres. `world-frame` is
+  // the one place that folds in BOTH offsets: `wasmRtcOffset` (Z-up, what the
+  // WASM mesh pass removes for a georeferenced model) and `originShift` (Y-up,
+  // a further shift by JavaScript), and performs the axis swap.
+  //
+  // Do NOT gate this on `hasLargeCoordinates` and add back `originShift` alone:
+  // that flag tracks only the JS path and is `false` whenever WASM already
+  // re-based the model, which is the usual case. See
+  // [Geometry -> Auto Origin Shift](../guide/geometry.md#auto-origin-shift).
+  const offset = renderFrameWorldOffset(coordinateInfo);
 
-// Render-frame -> IFC world translation, in IFC Z-up metres. `world-frame` is
-// the one place that folds in BOTH offsets: `wasmRtcOffset` (Z-up, what the
-// WASM mesh pass removes for a georeferenced model) and `originShift` (Y-up,
-// a further shift by JavaScript), and performs the axis swap.
-//
-// Do NOT gate this on `hasLargeCoordinates` and add back `originShift` alone:
-// that flag tracks only the JS path and is `false` whenever WASM already
-// re-based the model, which is the usual case. See
-// [Geometry -> Auto Origin Shift](../guide/geometry.md#auto-origin-shift).
-const offset = renderFrameWorldOffset(result.coordinateInfo);
-
-// A point read off a mesh is in the Y-up render frame: convert to IFC Z-up,
-// then add the offset, to get IFC world coordinates.
-function toWorldCoords(renderFramePoint: THREE.Vector3) {
+  // A point read off a mesh is in the Y-up render frame: convert to IFC Z-up,
+  // then add the offset.
   const zUp = viewerToIfcAxes({
     x: renderFramePoint.x,
     y: renderFramePoint.y,
@@ -489,6 +537,7 @@ flowchart LR
 The data store scans the raw IFC STEP text once and creates a columnar index for fast lookups. It is pure JavaScript — no WASM required.
 
 ```typescript
+// src/ifc-data.ts
 import {
   IfcParser,
   type IfcDataStore,
@@ -497,7 +546,7 @@ import {
   extractQuantitiesOnDemand,
 } from '@ifc-lite/parser';
 
-async function buildDataStore(buffer: ArrayBuffer): Promise<IfcDataStore> {
+export async function buildDataStore(buffer: ArrayBuffer): Promise<IfcDataStore> {
   return new IfcParser().parseColumnar(buffer);
 }
 ```
@@ -507,24 +556,27 @@ async function buildDataStore(buffer: ArrayBuffer): Promise<IfcDataStore> {
 Once the store is built, extract attributes, property sets, and quantity sets for any entity:
 
 ```typescript
-// Attributes (GlobalId, Name, Description, ObjectType, Tag)
-const attrs = extractEntityAttributesOnDemand(store, expressId);
-console.log(attrs.name);       // "Basic Wall:Generic - 200mm"
-console.log(attrs.globalId);   // "2O2Fr$t4X7Zf8NOew3FLOH"
+// src/ifc-data.ts, continued
+export function showEntityData(store: IfcDataStore, expressId: number): void {
+  // Attributes (GlobalId, Name, Description, ObjectType, Tag)
+  const attrs = extractEntityAttributesOnDemand(store, expressId);
+  console.log(attrs.name);       // "Basic Wall:Generic - 200mm"
+  console.log(attrs.globalId);   // "2O2Fr$t4X7Zf8NOew3FLOH"
 
-// Property sets (e.g. Pset_WallCommon → IsExternal, FireRating, …)
-const psets = extractPropertiesOnDemand(store, expressId);
-for (const pset of psets) {
-  for (const prop of pset.properties) {
-    console.log(`${pset.name}: ${prop.name} = ${prop.value}`);
+  // Property sets (e.g. Pset_WallCommon → IsExternal, FireRating, …)
+  const psets = extractPropertiesOnDemand(store, expressId);
+  for (const pset of psets) {
+    for (const prop of pset.properties) {
+      console.log(`${pset.name}: ${prop.name} = ${prop.value}`);
+    }
   }
-}
 
-// Quantity sets (e.g. Qto_WallBaseQuantities → NetSideArea, GrossVolume, …)
-const qsets = extractQuantitiesOnDemand(store, expressId);
-for (const qset of qsets) {
-  for (const q of qset.quantities) {
-    console.log(`${qset.name}: ${q.name} = ${q.value}`);
+  // Quantity sets (e.g. Qto_WallBaseQuantities → NetSideArea, GrossVolume, …)
+  const qsets = extractQuantitiesOnDemand(store, expressId);
+  for (const qset of qsets) {
+    for (const q of qset.quantities) {
+      console.log(`${qset.name}: ${q.name} = ${q.value}`);
+    }
   }
 }
 ```
@@ -534,17 +586,26 @@ for (const qset of qsets) {
 
 ### Click → Properties Panel
 
-Combine picking with data extraction:
+Combine picking with data extraction. `showEntityData()` writes to the console; put your own panel there:
 
 ```typescript
-canvas.addEventListener('click', (event) => {
-  const expressId = pickAt(event.clientX, event.clientY);
-  if (expressId == null || !dataStore) return;
+// src/main.ts, continued
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { buildDataStore, showEntityData } from './ifc-data.js';
 
-  const attrs = extractEntityAttributesOnDemand(dataStore, expressId);
-  const psets = extractPropertiesOnDemand(dataStore, expressId);
-  const qsets = extractQuantitiesOnDemand(dataStore, expressId);
-  // Render attrs, psets, qsets into your UI panel
+let dataStore: IfcDataStore | null = null;
+
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files?.[0];
+  if (!file) return;
+  dataStore = null;
+  const store = await buildDataStore(await file.arrayBuffer());
+  if (file === fileInput.files?.[0]) dataStore = store; // no other file was chosen in the meantime
+});
+
+canvas.addEventListener('click', (event) => {
+  const part = partAt(event);
+  if (part && dataStore) showEntityData(dataStore, part.userData.expressId);
 });
 ```
 
@@ -553,14 +614,13 @@ canvas.addEventListener('click', (event) => {
 The data store includes a pre-parsed **spatial hierarchy** — the Project → Site → Building → Storey → Elements tree shown in the model tree panel of BIM viewers.
 
 ```typescript
-import { type SpatialNode } from '@ifc-lite/data';
-
-const hierarchy = store.spatialHierarchy;
-if (hierarchy) {
-  const project = hierarchy.project; // SpatialNode (root)
+// src/ifc-data.ts, continued
+export function showStoreys(store: IfcDataStore): void {
+  const hierarchy = store.spatialHierarchy;
+  if (!hierarchy) return;
 
   // Walk: project.children -> sites -> buildings -> storeys
-  for (const site of project.children) {
+  for (const site of hierarchy.project.children) {
     for (const building of site.children) {
       for (const storey of building.children) {
         console.log(`${storey.name} (${storey.elevation}m) - ${storey.elements.length} elements`);
@@ -579,12 +639,9 @@ Each `SpatialNode` has:
 
 ### Storey Lookup and Selection Sync
 
-The hierarchy provides a reverse map from any element to its containing storey, enabling two-way sync between the 3D view and a spatial tree UI:
+The hierarchy provides a reverse map from any element to its containing storey, enabling two-way sync between the 3D view and a spatial tree UI. This is a sketch, not a part of the program above: `applyHighlight()`, `expandTreeNode()`, `highlightTreeRow()`, `showPropertiesPanel()` and `meshDataByExpressId` belong to your own user interface.
 
 ```typescript
-// Find which storey contains an element
-const storeyId = hierarchy?.elementToStorey.get(expressId);
-
 // 3D click → reveal in tree
 function onEntityClicked(expressId: number) {
   applyHighlight(meshDataByExpressId.get(expressId));

@@ -159,6 +159,7 @@ Export IFC to GLB directly in the browser with zero setup:
     <script type="module">
         import { GeometryProcessor } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry/+esm";
         import { selectModelMeshes } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry/geometry-class/+esm";
+        import { renderFrameWorldMatrix } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry/world-frame/+esm";
         import initWasm from "https://cdn.jsdelivr.net/npm/@ifc-lite/wasm/+esm";
 
         // Initialize WASM with explicit path for CDN
@@ -185,7 +186,10 @@ Export IFC to GLB directly in the browser with zero setup:
                 // processor already produced — no re-meshing. Load the lazy extras
                 // WASM module once before calling Rust exporters in the browser.
                 await processor.ensureExtras();
-                const glb = processor.exportGlbFromMeshes(model);
+                // Meshes of a model far from zero arrive moved close to it. The matrix puts the GLB back in its place.
+                const toWorld = renderFrameWorldMatrix(result.coordinateInfo);
+                // The three switches: metadata, lit materials, self-illumination.
+                const glb = processor.exportGlbFromMeshes(model, false, true, false, toWorld);
 
                 // Download the GLB file
                 const blob = new Blob([glb], { type: "model/gltf-binary" });

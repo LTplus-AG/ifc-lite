@@ -15,7 +15,10 @@ use ifc_lite_geometry::local_frame_set_enabled_override;
 use ifc_lite_processing::{process, ProcessingRequest};
 use ifc_lite_testkit::mesh::{open_edges, Key};
 
-const FIXTURE: &str = include_str!("fixtures/issue_098_walls.ifc");
+/// In a folder of its own: `result_cache.rs` takes every file beside it and also
+/// compares the hits of the point cache. Each worker has one, so with two walls
+/// sharing points the count depends on who cuts which.
+const FIXTURE: &str = include_str!("fixtures/walls_14980/issue_098.ifc");
 /// The direction each wall runs in.
 const AUTHORED: [&str; 2] = [
     "#617434=IFCDIRECTION((0.84121956496144,-0.540693668842244,0.));",

@@ -71,9 +71,14 @@ fn file(shape: &Shape<'_>) -> String {
 
 /// The saved file, and the warnings about its georeference.
 fn save(text: &str, scale: Option<f64>) -> (String, Vec<String>) {
+    save_after("", text, scale)
+}
+
+/// [`save`] in a session that also made the edits `mutations`.
+fn save_after(mutations: &str, text: &str, scale: Option<f64>) -> (String, Vec<String>) {
     let scale = scale.map_or(String::new(), |scale| format!(",\"scale\":{scale}"));
     let crs = if scale.is_empty() { "" } else { "\"projectedCRS\":{\"name\":\"EPSG:2056\",\"mapUnit\":\"METRE\"}," };
-    let log = format!("{{\"mutations\":[],\"georefMutations\":{{{crs}\"mapConversion\":{{\"eastings\":2600010,\"northings\":1200020,\"orthogonalHeight\":430{scale}}}}}}}");
+    let log = format!("{{\"mutations\":[{mutations}],\"georefMutations\":{{{crs}\"mapConversion\":{{\"eastings\":2600010,\"northings\":1200020,\"orthogonalHeight\":430{scale}}}}}}}");
     let (text, stats) = export_step_with_log(text.as_bytes(), &StepOptions::default(), &MutationLog::from_json(&log).expect("edits")).expect("export");
     (text, stats.warnings)
 }
@@ -117,6 +122,22 @@ fn a_conversion_of_the_first_project_and_a_set_of_the_second_say_the_same_place_
     for (a, b) in ORDERS {
         for crs_set in [false, true] {
             let (text, warnings) = save(&file(&Shape { conversion_on: Some("#10"), crs_set, ..sets_only(a, b) }), None);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(reread(&text, metres(a)), (EDITED, EDITED), "{a} then {b}, {crs_set}\n{text}");
+        }
+    }
+}
+
+/// The site, and so its set, moved to the first project in this session.
+#[test]
+fn a_set_on_a_moved_site_is_saved_in_the_unit_of_its_new_project_14634() {
+    let move_site = [
+        r##"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":141,"attributeName":"@4","newValue":"#1"}"##,
+        r##"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":41,"attributeName":"@5","newValue":["#40","#140"]},{"type":"DELETE_ENTITY","entityId":141}"##,
+    ];
+    for (a, b) in ORDERS {
+        for (mutations, crs_set) in [(move_site[0], false), (move_site[0], true), (move_site[1], false), (move_site[1], true)] {
+            let (text, warnings) = save_after(mutations, &file(&Shape { conversion_on: Some("#10"), crs_set, ..sets_only(a, b) }), Some(metres(a)));
             assert!(warnings.is_empty(), "{warnings:?}");
             assert_eq!(reread(&text, metres(a)), (EDITED, EDITED), "{a} then {b}, {crs_set}\n{text}");
         }

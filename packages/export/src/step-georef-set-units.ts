@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RelationshipType } from '@ifc-lite/data';
 import { hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { ExportPass } from './step-exporter.js';
@@ -83,6 +84,56 @@ export function contextProject(pass: ExportPass, ctx: PropertySetContext, source
   return owner ?? projects[0];
 }
 
+/** Whether this session created or changed source record `id`. */
+function isEdited(pass: ExportPass, ctx: PropertySetContext, id: number): boolean {
+  return pass.isOverlayCreated(id) || pass.modifiedAttributes.has(id) || (ctx.mutationView?.getPositionalMutationsForEntity?.(id)?.size ?? 0) > 0;
+}
+
+/** The relationships `resolveOwningIfcProjectId` follows: the edge, and the slots of the relating and the related end. */
+const OWNERSHIP: ReadonlyArray<readonly [type: string, edge: RelationshipType, relating: number, related: number]> = [
+  ['IFCRELCONTAINEDINSPATIALSTRUCTURE', RelationshipType.ContainsElements, 5, 4],
+  ['IFCRELAGGREGATES', RelationshipType.Aggregates, 4, 5],
+  ['IFCRELNESTS', RelationshipType.Aggregates, 4, 5],
+  ['IFCRELVOIDSELEMENT', RelationshipType.VoidsElement, 4, 5],
+  ['IFCRELFILLSELEMENT', RelationshipType.FillsElement, 4, 5],
+  ['IFCRELDECLARES', RelationshipType.Declares, 4, 5],
+  ['IFCRELDEFINESBYTYPE', RelationshipType.DefinesByType, 5, 4],
+  ['IFCRELASSIGNSTOGROUP', RelationshipType.AssignsToGroup, 6, 4],
+  ['IFCRELASSIGNSTOGROUPBYFACTOR', RelationshipType.AssignsToGroup, 6, 4],
+  ['IFCRELCONNECTSSTRUCTURALACTIVITY', RelationshipType.ConnectsStructuralActivity, 4, 5],
+  ['IFCRELSERVICESBUILDINGS', RelationshipType.ServicesBuildings, 4, 5],
+];
+
+type Ownership = NonNullable<Parameters<typeof resolveOwningIfcProjectId>[1]>;
+
+/** What places an object in a project, as written: the parsed graph, unless this session changed one of its relationships. */
+function ownershipAsWritten(pass: ExportPass, ctx: PropertySetContext): Ownership {
+  const idsOf = (type: string): readonly number[] => pass.effective.byType.get(type) ?? [];
+  const changed = OWNERSHIP.some(([type]) => {
+    // @raw-entity-enumeration-ok compared with the live ids to see whether the session removed or retyped one
+    const inFile = ctx.dataStore.entityIndex.byType.get(type)?.length ?? 0;
+    return idsOf(type).length !== inFile || idsOf(type).some((id) => isEdited(pass, ctx, id));
+  });
+  if (!changed) return ctx.dataStore.relationships;
+  const edges = new Map<string, number[]>();
+  const add = (key: string, id: number): void => {
+    const ids = edges.get(key);
+    if (ids) ids.push(id);
+    else edges.set(key, [id]);
+  };
+  for (const [type, edge, relatingSlot, relatedSlot] of OWNERSHIP) for (const relId of idsOf(type)) {
+    const attributes = finalRecord(pass, ctx, relId)?.attributes;
+    const relating = attributes?.[relatingSlot];
+    if (typeof relating !== 'number') continue;
+    for (const related of [attributes?.[relatedSlot]].flat()) {
+      if (typeof related !== 'number') continue;
+      add(`${relating} ${edge} forward`, related);
+      add(`${related} ${edge} inverse`, relating);
+    }
+  }
+  return { getRelated: (id, edge, direction) => edges.get(`${id} ${edge} ${direction}`) ?? [] };
+}
+
 /**
  * The project property set `setId` belongs to (#14634): the object `IfcRelDefinesByProperties` attaches it to, or that
  * object's project. An object in no project is passed over. The first project when there is one, or none is found.
@@ -92,16 +143,16 @@ export function propertySetProject(pass: ExportPass, ctx: PropertySetContext, se
   const projects = pass.effective.byType.get('IFCPROJECT') ?? [];
   if (projects.length <= 1) return projects[0];
   const names = new RegExp(`#0*${setId}(?!\\d)`);
+  let ownership: Ownership | undefined;
   for (const relId of pass.effective.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []) {
     // The source text rules out a relationship only where the session did not edit it: an edit can attach the set.
-    const edited = pass.isOverlayCreated(relId) || pass.modifiedAttributes.has(relId) || (ctx.mutationView?.getPositionalMutationsForEntity?.(relId)?.size ?? 0) > 0;
-    if (!edited && !names.test(entityLineText(ctx, relId) ?? '')) continue;
+    if (!isEdited(pass, ctx, relId) && !names.test(entityLineText(ctx, relId) ?? '')) continue;
     const rel = finalRecord(pass, ctx, relId);
     if (rel?.attributes[5] !== setId) continue;
     for (const object of Array.isArray(rel.attributes[4]) ? rel.attributes[4] : []) {
       if (typeof object !== 'number') continue;
       if (projects.includes(object)) return object;
-      const owner = resolveOwningIfcProjectId(ctx.dataStore.entityIndex, ctx.dataStore.relationships, object);
+      const owner = resolveOwningIfcProjectId({ ...ctx.dataStore.entityIndex, byType: pass.effective.byType }, ownership ??= ownershipAsWritten(pass, ctx), object);
       if (owner !== undefined) return owner;
     }
   }
@@ -114,12 +165,14 @@ function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, project: 
   if (typeof units !== 'number') return undefined;
   const assignment = finalRecord(pass, ctx, units);
   if (assignment?.type.toUpperCase() !== 'IFCUNITASSIGNMENT') return null;
-  let declared = false;
-  for (const id of Array.isArray(assignment.attributes[0]) ? assignment.attributes[0] : []) {
-    if (typeof id !== 'number') continue;
-    const unit = lengthUnit(pass, ctx, id);
+  const members = Array.isArray(assignment.attributes[0]) ? assignment.attributes[0] : [];
+  // As the readers take it: an empty list, and a member that does not say its kind, may be a length unit.
+  let declared = members.length === 0;
+  for (const id of members) {
+    const unit = typeof id === 'number' ? lengthUnit(pass, ctx, id) : null;
     if (unit) return unit;
-    declared ||= token(finalRecord(pass, ctx, id)?.attributes[1]) === 'LENGTHUNIT';
+    const member = finalRecord(pass, ctx, id);
+    declared ||= member?.type.toUpperCase() !== 'IFCMONETARYUNIT' && ['', 'LENGTHUNIT'].includes(token(member?.attributes[1]));
   }
   return declared ? null : undefined;
 }

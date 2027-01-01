@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { extractGeoreferencingOnDemand, IfcParser, type GeoreferenceInfo, type IfcDataStore } from '../src/index.js';
+import { extractGeoreferenceCandidatesOnDemand, extractGeoreferencingOnDemand, IfcParser, type GeoreferenceInfo, type IfcDataStore } from '../src/index.js';
 import { file, LATER, METRES, project, type Georef } from './support/georef-projects.js';
 
 const parse = (text: string): Promise<IfcDataStore> =>
@@ -220,5 +220,47 @@ describe('the plane-angle unit of a later rigid operation (#14634)', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  /** `text` of the later project with its second unit, the plane angle, named by a reference to no record. */
+  const dangling = (text: string) => {
+    const out = text.replace(`(#${LATER + 3},#${LATER + 4})`, `(#${LATER + 3},#${LATER + 999})`);
+    expect(out).not.toBe(text);
+    return out;
+  };
+
+  it('places nothing when a unit reference of the owning project names no record: it may be the plane-angle unit', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const first = project(0, 'm', 'site', 'degree');
+      const refused = [
+        await read(first, dangling(project(1, 'm', 'rigid', 'radian'))),
+        await read(first, dangling(project(1, 'm', 'none', 'radian')), sets('')),
+      ];
+      for (const { info, store } of refused) {
+        expect(info?.mapConversion).toBeUndefined();
+        expect(info?.source).toBeUndefined();
+        expect(info?.projectedCRS?.name).toBe('EPSG:4326');
+        expect(info?.projectLengthUnitScale).toBeNull();
+        // The diagnosis does not show the guess either.
+        const candidates = extractGeoreferenceCandidatesOnDemand(store)!;
+        expect([candidates.winner, candidates.entities.mapConversion, candidates.ePSetMapConversion?.mapConversion]).toEqual([undefined, undefined, undefined]);
+      }
+      // A unit stated for the coordinates themselves, and a map conversion beside the operation, need no project unit.
+      expect(lonLat((await read(first, dangling(project(1, 'm', 'none', 'degree')), sets("IFCLABEL('RADIAN')"))).info)).toEqual(PLACE);
+      const both = dangling(project(1, 'm', 'rigid', 'radian')).concat('\n', `#${LATER + 32}=IFCMAPCONVERSION(#${LATER + 11},#${LATER + 50},2600000.,1200000.,400.,$,$,1.);`);
+      expect((await read(first, both)).info).toMatchObject({ source: 'mapConversion', mapConversion: { eastings: 2600000 } });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('is its own for the entities and for the property sets of a diagnosis', async () => {
+    // The entities of the first project in degrees, the property sets of the second one in radians: the same place.
+    const store = await parse(file(project(0, 'm', 'rigid', 'degree'), project(1, 'm', 'none', 'radian'), sets('')));
+    const candidates = extractGeoreferenceCandidatesOnDemand(store)!;
+    expect(lonLat(candidates.entities)).toEqual(PLACE);
+    expect(lonLat(candidates.ePSetMapConversion)).toEqual(PLACE);
+    expect(candidates.winner).toBe('rigidOperation');
   });
 });

@@ -71,7 +71,8 @@ describe('bim.georef and a later project with an unreadable length unit (#14634)
   it('set with replace puts a new one on the first project, and update then edits that one', async () => {
     for (const text of [file(project(0, 'm'), project(1, 'unreadable', 'conversion')), file(project(0, 'm'), project(1, 'unreadable', 'epset'))]) {
       const written = await session(text, (model, exported) => {
-        model.bim.georef.set({ ...WHOLE, replace: true });
+        const { notes } = model.bim.georef.set({ ...WHOLE, replace: true });
+        expect(notes.join('\n')).toMatch(/(IfcMapConversion #\d+|ePSet_MapConversion on #\d+) belonged to an IfcProject whose length unit cannot be read/);
         model.bim.georef.update({ MapConversion: { Eastings: 2600020 } });
         return exported();
       });

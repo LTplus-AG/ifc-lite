@@ -101,6 +101,36 @@ pub(super) fn context_project(pass: &Pass<'_, '_>, source_crs: Option<u32>) -> O
     projects.iter().copied().find(|&project| lists(project)).or(first)
 }
 
+/// What `ProjectOwners` reads.
+const OWNERSHIP: [&str; 12] = [
+    "IFCPROJECT",
+    "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+    "IFCRELNESTS",
+    "IFCRELDECLARES",
+    "IFCRELAGGREGATES",
+    "IFCRELVOIDSELEMENT",
+    "IFCRELFILLSELEMENT",
+    "IFCRELDEFINESBYTYPE",
+    "IFCRELASSIGNSTOGROUP",
+    "IFCRELASSIGNSTOGROUPBYFACTOR",
+    "IFCRELCONNECTSSTRUCTURALACTIVITY",
+    "IFCRELSERVICESBUILDINGS",
+];
+
+/// The projects and the relationships that place an object in one, as they
+/// will be written: this session may have moved the object.
+fn ownership_as_written(pass: &Pass<'_, '_>) -> String {
+    let created = pass.overlay.new_entities.iter().map(|entity| entity.express_id);
+    let mut written = String::new();
+    for id in pass.src.order.iter().copied().chain(created) {
+        if pass.type_of(id).is_some_and(|ty| OWNERSHIP.contains(&ty.as_str())) {
+            written.extend(final_line(pass, id).ok().flatten());
+            written.push('\n');
+        }
+    }
+    written
+}
+
 /// The project property set `set` belongs to (#14634): the object
 /// `IfcRelDefinesByProperties` attaches it to, or that object's project. An
 /// object in no project is passed over. The first project when there is one,
@@ -124,8 +154,8 @@ fn property_set_project(pass: &Pass<'_, '_>, set: u32) -> Option<u32> {
                 return Some(object);
             }
             let owners = owners.get_or_insert_with(|| {
-                let content = pass.src.content;
-                ProjectOwners::resolve(content, &mut ifc_lite_core::EntityDecoder::new(content))
+                let written = ownership_as_written(pass);
+                ProjectOwners::resolve(written.as_bytes(), &mut ifc_lite_core::EntityDecoder::new(written.as_bytes()))
             });
             if let Some(owner) = owners.placed_in(object) {
                 return Some(owner);
@@ -146,8 +176,9 @@ fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Opt
         if let Some(unit) = length_unit(pass, id as u32) {
             return Some(Some(unit));
         }
+        // A member that names no record may be a length unit, as the reader takes it.
         declared |= record(pass, id as u32)
-            .is_some_and(|(_, attrs)| token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())) == "LENGTHUNIT");
+            .is_none_or(|(_, attrs)| token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())) == "LENGTHUNIT");
     }
     declared.then_some(None)
 }

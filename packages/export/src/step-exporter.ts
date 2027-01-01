@@ -332,8 +332,7 @@ export class StepExporter {
       mutationView: this.mutationView,
       entityExtractor: this.entityExtractor,
       allocateExpressId: () => allocatedExpressId(this.nextExpressId++),
-      deltaOnly,
-      propertySets: this.propertySetContext(),
+      deltaOnly, propertySets: this.propertySetContext(),
     };
   }
 

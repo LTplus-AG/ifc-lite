@@ -136,6 +136,36 @@ fn a_later_rigid_operation_reads_the_plane_angle_unit_of_its_project_14634() {
     assert_eq!(geo.crs_name.as_deref(), Some("EPSG:4326"));
 }
 
+/// A unit reference to no record may be the plane-angle unit: radians would
+/// be a guess. For the entities and for the property sets.
+#[test]
+fn a_rigid_operation_beside_a_dangling_unit_places_nothing_14634() {
+    let id = |n: u32| n + LATER;
+    let dangling = |text: String| {
+        let out = text.replace(&format!("(#{},#{})", id(3), id(4)), &format!("(#{},#{})", id(3), id(999)));
+        assert_ne!(out, text);
+        out
+    };
+    let sets = |angle_unit: &str| {
+        let (unit, member) = if angle_unit.is_empty() { (String::new(), String::new()) } else {
+            (format!("\n#{}=IFCPROPERTYSINGLEVALUE('AngleUnit',$,{angle_unit},$);", id(65)), format!(",#{}", id(65)))
+        };
+        format!(
+            "#{}=IFCPROPERTYSET('1rigidset0000000000000',$,'ePSet_RigidOperation',$,(#{},#{}));\n#{}=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCPLANEANGLEMEASURE(0.15),$);\n#{}=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCPLANEANGLEMEASURE(0.8),$);\n#{}=IFCPROPERTYSET('1geographicset000000000',$,'ePSet_GeographicCRS',$,(#{}{member}));\n#{}=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);{unit}\n#{}=IFCRELDEFINESBYPROPERTIES('1rigidrel0000000000000',$,$,$,(#{}),#{});",
+            id(60), id(61), id(62), id(61), id(62), id(63), id(64), id(64), id(66), id(20), id(60)
+        )
+    };
+    let first = || project(0, "m", "site", "degree");
+    for later in [vec![dangling(project(1, "m", "rigid", "radian"))], vec![dangling(project(1, "m", "none", "radian")), sets("")]] {
+        let (geo, units) = answer(&[vec![first()], later].concat());
+        assert_eq!((geo.source.as_deref(), geo.eastings, units.refused), (None, 0.0, Some(LATER + 1)));
+        assert_eq!(geo.crs_name.as_deref(), Some("EPSG:4326"));
+    }
+    // A unit stated for the coordinates themselves needs none of the project.
+    let (geo, units) = answer(&[first(), dangling(project(1, "m", "none", "degree")), sets("IFCLABEL('RADIAN')")]);
+    assert_eq!(((geo.eastings * 1e9).round(), units.refused), (8_594_366_927.0, None));
+}
+
 #[test]
 fn the_processing_answer_carries_the_owner_units_14634() {
     for (later, scale, refused) in [("mm", Some(0.001), None), ("m", None, None), ("unreadable", None, Some(LATER + 1))] {

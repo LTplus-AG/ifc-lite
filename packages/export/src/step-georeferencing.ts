@@ -337,6 +337,7 @@ function findPreferredGeometricRepresentationContextId(pass: ExportPass, ctx: Ge
   // @raw-entity-enumeration-ok effective.byType chooses live contexts; source byId only restricts to records this source-byte reader can decode
   const contextIds = (pass.effective.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [])
     .filter((id) => {
+      // @raw-entity-enumeration-ok the same restriction to source records
       if (!ctx.dataStore.entityIndex.byId.has(id)) return false;
       const project = contextOwnerProject(ctx.dataStore, id);
       return owner === undefined ? !isUnitUnreadable(pass, ctx.propertySets, project) : project === owner;

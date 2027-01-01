@@ -17,10 +17,10 @@
 use rustc_hash::FxHashMap;
 
 use super::georef_operation::{
-    apply_rigid_translation, plane_angle_label_to_degrees, project_plane_angle_unit_to_degrees, typed_measure,
+    apply_rigid_translation, plane_angle_label_to_degrees, typed_measure,
     RigidTarget,
 };
-use super::georef_owner::{plane_angle_project, property_set_project, sets_share_length_unit};
+use super::georef_owner::{owner_plane_angle_to_degrees, property_set_project, sets_share_length_unit};
 use super::{GeoRefExtractor, GeoRefSource, GeoReference, GeoReferenceDetails};
 use crate::decoder::EntityDecoder;
 use crate::error::Result;
@@ -213,9 +213,8 @@ impl GeoRefExtractor {
                         (false, _) => None,
                         (true, Some(label)) => plane_angle_label_to_degrees(&label),
                         (true, None) => {
-                            let project = plane_angle_project(decoder, found.project, owner);
-                            let degrees = project_plane_angle_unit_to_degrees(decoder, project);
-                            angle_refused = project != found.project && degrees.is_none();
+                            let (degrees, refused) = owner_plane_angle_to_degrees(decoder, found.project, owner);
+                            angle_refused = refused;
                             degrees
                         }
                     },

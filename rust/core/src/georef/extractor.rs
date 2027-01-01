@@ -9,9 +9,9 @@
 
 use super::georef_operation::{
     parse_geographic_crs, parse_rigid_operation, plane_angle_unit_to_degrees,
-    project_plane_angle_unit_to_degrees, typed_measure, well_known_text_for, RigidTarget,
+    typed_measure, well_known_text_for, RigidTarget,
 };
-use super::georef_owner::{context_project, plane_angle_project};
+use super::georef_owner::{context_project, owner_plane_angle_to_degrees};
 use super::georef_site::site_ref_location;
 use super::projected_crs::parse_projected_crs;
 use super::{CoordinateOperationKind, GeoRefExtractor, GeoRefSource, GeoReference, GeoReferenceDetails};
@@ -177,13 +177,12 @@ impl GeoRefExtractor {
         });
         details.owner_project = owner.filter(|owner| Some(*owner) != candidates.project);
         if let Some(rigid) = &rigid {
-            let project = plane_angle_project(decoder, candidates.project, owner);
-            let target = Self::rigid_target(decoder, crs.as_ref(), project);
+            let (project_degrees, refused) = owner_plane_angle_to_degrees(decoder, candidates.project, owner);
+            let target = Self::rigid_target(decoder, crs.as_ref(), project_degrees);
             if parse_rigid_operation(rigid, &target, &mut georef) {
                 details.operation = Some(CoordinateOperationKind::RigidOperation);
-            } else if project != candidates.project
+            } else if refused
                 && target.geographic
-                && target.angle_unit_to_degrees.is_none()
                 && crs.as_ref().is_some_and(|crs| crs.ref_at(slot::IfcGeographicCRS::ANGLE_UNIT).is_none())
                 && typed_measure(rigid.attr(slot::IfcRigidOperation::FIRST_COORDINATE)).is_some_and(|(ty, _)| ty.eq_ignore_ascii_case("IFCPLANEANGLEMEASURE"))
             {
@@ -245,19 +244,19 @@ impl GeoRefExtractor {
     }
 
     /// What a rigid operation is read against: a geographic target and its
-    /// angle unit (`AngleUnit`, else the project's plane-angle unit when no
-    /// AngleUnit is authored, else radians).
+    /// angle unit (`AngleUnit`, else `project_degrees`, the plane-angle unit
+    /// of its project, when no AngleUnit is authored).
     fn rigid_target(
         decoder: &mut EntityDecoder,
         crs: Option<&DecodedEntity>,
-        project: Option<u32>,
+        project_degrees: Option<f64>,
     ) -> RigidTarget {
         let Some(crs) = crs.filter(|crs| crs.ifc_type == IfcType::IfcGeographicCRS) else {
             return RigidTarget { geographic: false, angle_unit_to_degrees: None };
         };
         let angle_unit_to_degrees = match crs.ref_at(slot::IfcGeographicCRS::ANGLE_UNIT) {
             Some(unit) => plane_angle_unit_to_degrees(decoder, unit),
-            None => project_plane_angle_unit_to_degrees(decoder, project),
+            None => project_degrees,
         };
         RigidTarget { geographic: true, angle_unit_to_degrees }
     }

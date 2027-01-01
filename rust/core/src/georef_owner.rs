@@ -12,7 +12,7 @@ use super::georef_operation::project_plane_angle_unit_to_degrees;
 use crate::decoder::EntityDecoder;
 use crate::generated::IfcType;
 use crate::parser::{keyword_eq, EntityScanner};
-use crate::project_units::ProjectUnits;
+use crate::project_units::{project_unit_declaration, ProjectUnits, UnitWire};
 use crate::slot;
 
 /// The project whose `RepresentationContexts` lists `context`, or the context
@@ -102,12 +102,17 @@ pub(super) fn sets_share_length_unit(
     a.unusable_factor.is_none() && b.unusable_factor.is_none() && (a.scale - b.scale).abs() <= 1e-9 * a.scale.max(b.scale)
 }
 
-/// The project whose plane-angle unit a rigid operation of `owner` is read
-/// in: the owner's own when it declares one (readable or not), else the first
-/// project's, the rule the owner's objects follow.
-pub(super) fn plane_angle_project(decoder: &mut EntityDecoder, first: Option<u32>, owner: Option<u32>) -> Option<u32> {
-    let Some(owner) = owner.filter(|owner| Some(*owner) != first) else { return first };
-    let declares = ProjectUnits::resolve(decoder, owner).resolved_for_unit_type("PLANEANGLEUNIT").is_some()
-        || project_plane_angle_unit_to_degrees(decoder, Some(owner)).is_none();
-    if declares { Some(owner) } else { first }
+/// Degrees per plane-angle unit for a rigid operation of `owner`: in the
+/// owner's own unit when it declares one, else in the first project's, the
+/// rule the owner's objects follow. The flag says that a later owner's unit
+/// cannot be read, so nothing may be placed: a reference to no record in its
+/// assignment may be that unit, and radians would be a guess.
+pub(super) fn owner_plane_angle_to_degrees(decoder: &mut EntityDecoder, first: Option<u32>, owner: Option<u32>) -> (Option<f64>, bool) {
+    let owner = owner.filter(|owner| Some(*owner) != first);
+    let declared = owner.and_then(|owner| project_unit_declaration(decoder, owner, "PLANEANGLEUNIT"));
+    if declared.is_none() {
+        return (project_plane_angle_unit_to_degrees(decoder, first), false);
+    }
+    let degrees = project_plane_angle_unit_to_degrees(decoder, owner).filter(|_| !matches!(declared, Some(UnitWire::Unreadable { .. })));
+    (degrees, degrees.is_none())
 }

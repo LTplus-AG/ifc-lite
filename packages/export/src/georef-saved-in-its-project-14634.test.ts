@@ -74,10 +74,11 @@ const parse = (text: string): Promise<IfcDataStore> => new IfcParser().parseColu
 
 type Edits = NonNullable<Parameters<StepExporter['export']>[0]['georefMutations']>;
 
-async function save(text: string, georefMutations: Edits): Promise<{ text: string; warnings: readonly string[] }> {
+async function save(text: string, georefMutations: Edits, edit: (view: MutablePropertyView) => void = () => {}): Promise<{ text: string; warnings: readonly string[] }> {
   const store = await parse(text);
   const view = new MutablePropertyView(null, 'model');
   view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
+  edit(view);
   const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, georefMutations });
   return { text: new TextDecoder().decode(content), warnings: stats.georeferencingWarnings ?? [] };
 }
@@ -136,6 +137,18 @@ describe('a georeference saved into a file with several projects (#14634)', () =
     const values = (id: number) => Object.fromEntries([...new RegExp(`#${id}=IFCPROPERTYSET\\([^;]*\\(([^)]*)\\)\\);`).exec(saved.text)![1].split(',')]
       .map((ref) => new RegExp(`${ref}=IFCPROPERTYSINGLEVALUE\\('(\\w+)',\\$,IFC\\w+\\(([^)]*)\\)`).exec(saved.text)!).map(([, name, value]) => [name, Number(value)]));
     expect(values(54)).toEqual({ Eastings: 2600010 / METRES[a], OrthogonalHeight: 430 / METRES[a] });
+  });
+
+  it.each(ORDERS)('a set on a site this session moved to the first project, %s then %s: the set is in the unit of that one', async (a, b) => {
+    const moves: Array<(view: MutablePropertyView) => void> = [
+      (view) => view.setPositionalAttribute(141, 4, '#1'),
+      (view) => { view.setPositionalAttribute(41, 5, ['#40', '#140']); view.deleteEntity(141); },
+    ];
+    for (const move of moves) for (const crsSet of [false, true]) {
+      const saved = await save(file({ a, b, conversionOn: '#10', crsSet }), { mapConversion: { eastings: 2600010, northings: 1200020, orthogonalHeight: 430, scale: METRES[a] } }, move);
+      expect(saved.warnings).toEqual([]);
+      expect(await reread(saved.text, METRES[a], METRES[a])).toEqual({ conversion: EDITED, set: EDITED });
+    }
   });
 
   it('a set whose relationship names it with leading zeros is still the set of its project', async () => {

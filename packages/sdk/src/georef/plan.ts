@@ -333,6 +333,7 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
   }
   const { crs, mc, mapUnit, notes } = resolveFullInput(input, ctx);
   if (existing.length > 0) notes.push(`Replaced: ${existing.join(', ')}.`);
+  if (ctx.facts.unreadableUnitConversion !== null) notes.push(`${ctx.facts.unreadableUnitConversion} belonged to an IfcProject whose length unit cannot be read. The new georeference belongs to another IfcProject, and its values are in the unit of that one.`);
   if (storage === 'entities') notes.push(...contextNotes(ctx.facts));
   notes.push(...siteNotes(ctx.facts));
   const base = {

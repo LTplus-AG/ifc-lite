@@ -455,16 +455,19 @@ describe('Vite asset diagnostics', () => {
   const deployed = 'https://app.test/assets/index-abc.js';
   const worker = new Error('Geometry worker failed: worker script failed to load (possibly a stale deployment)');
   const raw = (url: string) => new URL('../../wasm/pkg/ifc-lite_bg.wasm', url);
-  // Before #16104 the original errors went straight to the caller.
   function diagnose(error: Error, asset: 'wasm' | 'worker', url = optimized, resolved = raw(url)) {
-    return sharedModules.viteAssetError?.(error, asset, url, resolved) ?? error;
+    return sharedModules.viteAssetError(error, asset, url, resolved);
   }
 
   it('explains an HTML response and a missing optimized worker, preserving the cause', async () => {
-    const html = await WebAssembly.compile(new TextEncoder().encode('<!doctype html>')).catch((error: unknown) => error);
+    const html = await WebAssembly.compile(new TextEncoder().encode('<!-- index.html -->')).catch((error: unknown) => error);
     expect(html).toBeInstanceOf(WebAssembly.CompileError);
     if (!(html instanceof Error)) throw new Error('Expected an invalid WASM module');
-    for (const [cause, asset] of [[html, 'wasm'], [worker, 'worker']] as const) {
+    // Mozilla js/src/wasm/WasmValidate.cpp and WebKit WasmStreamingParser.cpp.
+    const firefox = new WebAssembly.CompileError('at offset 0: failed to match magic number');
+    const safari = new WebAssembly.CompileError("WebAssembly.Module doesn't parse at byte 0: module doesn't start with '\\0asm'");
+    const tag = new WebAssembly.CompileError('expected magic word 00 61 73 6d, found 3c 68 74 6d');
+    for (const [cause, asset] of [[html, 'wasm'], [tag, 'wasm'], [firefox, 'wasm'], [safari, 'wasm'], [worker, 'worker']] as const) {
       const result = diagnose(cause, asset);
       expect(result).toBeInstanceOf(Error);
       if (!(result instanceof Error)) throw new Error('Expected an asset error');

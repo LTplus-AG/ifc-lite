@@ -73,13 +73,14 @@ export function viteAssetError(
   error: unknown, asset: 'wasm' | 'worker', moduleUrl = import.meta.url, resolvedUrl?: URL,
 ): unknown {
   if (!(error instanceof Error)) return error;
-  // Chrome reports the first four bytes of the HTML fallback (<!do or <!DO).
+  // Chromium prints the leading '<' byte of the HTML fallback. SpiderMonkey
+  // and JavaScriptCore report a header mismatch without showing the bytes.
   const matches = asset === 'wasm'
-    ? error.name === 'CompileError' && /magic word .*found 3c 21 (?:64 6f|44 4f)\b/i.test(error.message)
+    ? error.name === 'CompileError' && /found 3c\b|failed to match magic number|module doesn't start with/i.test(error.message)
     : isWorkerScriptSkewMessage(error);
   if (!matches || !hasUnrewrittenViteAssets(moduleUrl, resolvedUrl)) return error;
   const detail = asset === 'wasm'
-    ? 'The browser received HTML instead of ifc-lite_bg.wasm.'
+    ? 'Vite’s dependency cache did not serve a valid ifc-lite_bg.wasm file.'
     : 'The geometry worker script failed to load from Vite’s dependency cache.';
   return new Error(
     `${detail} Add these settings to defineConfig in vite.config.ts and restart Vite:\n` +

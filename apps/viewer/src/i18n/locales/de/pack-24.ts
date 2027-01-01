@@ -255,5 +255,6 @@ export const pack24De = {
   'lensPanel.card.deleteTooltip': 'Einfärbung löschen',
   'lensPanel.card.ruleCount': { one: '{count} Regel', other: '{count} Regeln' },
   'lensPanel.card.legendValuesCount': { one: '{count} Wert', other: '{count} Werte' },
+  'lensPanel.card.legendWithoutShape': 'Ohne eigenen Körper ({count})',
   'lensPanel.card.sortLegendTooltip': 'Legendeneinträge sortieren',
 } satisfies Catalogue;

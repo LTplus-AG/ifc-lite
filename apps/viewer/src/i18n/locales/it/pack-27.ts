@@ -277,5 +277,6 @@ export const pack27It = {
   'lensPanel.card.deleteTooltip': 'Elimina la colorazione',
   'lensPanel.card.ruleCount': { one: '{count} regola', many: '{count} regole', other: '{count} regole' },
   'lensPanel.card.legendValuesCount': { one: '{count} valore', many: '{count} valori', other: '{count} valori' },
+  'lensPanel.card.legendWithoutShape': 'Senza forma propria ({count})',
   'lensPanel.card.sortLegendTooltip': 'Ordina le voci della legenda',
 } satisfies Catalogue;

@@ -271,5 +271,6 @@ export const pack34En = {
   'lensPanel.card.deleteTooltip': 'Delete coloring',
   'lensPanel.card.ruleCount': { one: '{count} rule', other: '{count} rules' },
   'lensPanel.card.legendValuesCount': { one: '{count} value', other: '{count} values' },
+  'lensPanel.card.legendWithoutShape': 'Without a shape of their own ({count})',
   'lensPanel.card.sortLegendTooltip': 'Sort legend entries',
 } as const satisfies Record<string, TranslationValue>;

@@ -302,5 +302,6 @@ export const pack25Ru = {
     many: "{count} значений",
     other: "{count} значения",
   },
+  "lensPanel.card.legendWithoutShape": "Без собственной формы ({count})",
   "lensPanel.card.sortLegendTooltip": "Сортировать записи легенды",
 } satisfies Catalogue;

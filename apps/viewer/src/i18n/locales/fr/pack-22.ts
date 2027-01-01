@@ -280,5 +280,6 @@ export const pack22Fr = {
   'lensPanel.card.deleteTooltip': 'Supprimer la coloration',
   'lensPanel.card.ruleCount': { one: '{count} règle', many: '{count} de règles', other: '{count} règles' },
   'lensPanel.card.legendValuesCount': { one: '{count} valeur', many: '{count} de valeurs', other: '{count} valeurs' },
+  'lensPanel.card.legendWithoutShape': 'Sans forme propre ({count})',
   'lensPanel.card.sortLegendTooltip': 'Trier les entrées de la légende',
 } satisfies Catalogue;

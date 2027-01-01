@@ -20,7 +20,9 @@
 //!
 //! Split out of `consolidate.rs` to keep both files under the module-size ratchet.
 
+mod candidates;
 mod emit;
+mod insert;
 mod needle_gaps;
 mod open_edges;
 mod raw;
@@ -28,6 +30,8 @@ mod restore;
 mod retry;
 mod snap;
 
+use candidates::Candidates;
+use insert::{conform_ring, insert_on_edges, insert_on_edges_with_tol};
 #[cfg(test)]
 pub(super) use emit::emit_plans;
 pub(super) use emit::emit_plans_tracked;
@@ -109,20 +113,6 @@ pub(super) fn record_seam_vert(map: &mut SeamMap, bid: u32, p: Point3<f64>) {
     }
 }
 
-/// Insert every candidate that lies STRICTLY INTERIOR to one of `ring`'s edges
-/// (within `CONFORM_TOL` perpendicular) into that edge, ordered along it. Returns
-/// whether anything moved.
-///
-/// Conforming by ADDITION is the point: it cannot defeat the phantom merge
-/// `simplify_2d_collinear` exists to perform (blanket retention did), it only puts
-/// back the boundary vertices an abutting bucket still has.
-pub(super) fn conform_ring(
-    ring: &mut Vec<nalgebra::Point2<f64>>,
-    cands: &[nalgebra::Point2<f64>],
-) -> bool {
-    retry::conform_ring_with_tol(ring, cands, CONFORM_TOL)
-}
-
 /// One union region of one plane bucket: simplified rings plus phase-B copies.
 pub(super) struct PlanRegion {
     pub(super) outer: Vec<nalgebra::Point2<f64>>,
@@ -143,6 +133,13 @@ pub(super) struct PlanRegion {
     /// rings stay unchanged (cleared whenever `conform_region` mutates them
     /// or `reset_for_retry` restores the original rings).
     pub(super) cached_conformed: Option<std::rc::Rc<(Vec<nalgebra::Point2<f64>>, Vec<usize>)>>,
+}
+
+impl PlanRegion {
+    fn vertex_count(&self, ulp_mode: bool) -> usize {
+        let (o, h) = if ulp_mode { (&self.outer_conformed, &self.holes_conformed) } else { (&self.outer, &self.holes) };
+        o.len() + h.iter().map(Vec::len).sum::<usize>()
+    }
 }
 
 /// One plane bucket after phase A: basis, fallback raw tris, and regions.
@@ -262,6 +259,10 @@ pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_mode: bool) -> bool {
     let mut changed = false;
+    // One allocation for all buckets.
+    let mut cands: Vec<nalgebra::Point2<f64>> = Vec::new();
+    let mut raw_cands: Vec<nalgebra::Point2<f64>> = Vec::new();
+    let mut carried: Vec<bool> = Vec::new();
     for plan in plans.iter_mut() {
         crate::progress::tick();
         if ulp_mode {
@@ -288,8 +289,8 @@ pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_
         } else {
             CONFORM_TOL
         };
-        let mut cands: Vec<nalgebra::Point2<f64>> = Vec::new();
-        let mut raw_cands: Vec<nalgebra::Point2<f64>> = Vec::new();
+        cands.clear();
+        raw_cands.clear();
         let (klo, khi) = seam_bounds(lo, hi, if ulp_mode { perp_tol + SEAM_PLANE_TOL } else { 0.0 });
         let mut scanned = 0u32;
         for sv in seam.range(klo..=khi).map(|(_, v)| v) {
@@ -325,8 +326,11 @@ pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_
         if cands.is_empty() {
             continue;
         }
+        let vertices = plan.regions.iter().map(|r| r.vertex_count(ulp_mode)).sum();
+        let indexed = Candidates::new(&cands, vertices);
+        let basis = (plan.origin, plan.u_axis, plan.v_axis);
         for region in plan.regions.iter_mut() {
-            changed |= conform_region(region, plan.origin, plan.u_axis, plan.v_axis, &cands, perp_tol, ulp_mode);
+            changed |= conform_region(region, &indexed, basis, &mut carried, perp_tol, ulp_mode);
         }
     }
     changed
@@ -335,19 +339,18 @@ pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn conform_region(
     region: &mut PlanRegion,
-    origin: Point3<f64>,
-    u_axis: Vector3<f64>,
-    v_axis: Vector3<f64>,
-    cands: &[nalgebra::Point2<f64>],
+    cands: &Candidates<'_>,
+    (origin, u_axis, v_axis): (Point3<f64>, Vector3<f64>, Vector3<f64>),
+    carried: &mut Vec<bool>,
     perp_tol: f64,
     ulp_mode: bool,
 ) -> bool {
     let mut this = false;
     if !ulp_mode {
         // Phase B0, in this order: see `snap`'s module doc.
-        this = restore_welded(&mut region.outer_conformed, &region.outer_welded, cands);
+        this = restore_welded(&mut region.outer_conformed, &region.outer_welded, cands.points());
         for (hole, welded) in region.holes_conformed.iter_mut().zip(&region.holes_welded) {
-            this |= restore_welded(hole, welded, cands);
+            this |= restore_welded(hole, welded, cands.points());
         }
         this |= snap_near_duplicates(&mut region.outer_conformed, cands, origin, u_axis, v_axis);
         for hole in region.holes_conformed.iter_mut() {
@@ -363,22 +366,17 @@ fn conform_region(
     // Never re-insert a corner this region ALREADY carries: a duplicate ring vertex
     // fails the CDT and drops the region. Many-hole faces take seconds, hence the tick.
     let mut scanned = 0u32;
-    let local: Vec<nalgebra::Point2<f64>> = cands
-        .iter()
-        .copied()
-        .inspect(|_| crate::progress::tick_strided(&mut scanned, 0x3F))
-        .filter(|q| {
-            !check_outer
-                .iter()
-                .chain(check_holes.iter().flatten())
-                .any(|p| (p.x - q.x).abs() <= CONFORM_TOL && (p.y - q.y).abs() <= CONFORM_TOL)
-        })
-        .collect();
-    if !local.is_empty() {
-        this |= retry::conform_ring_with_tol(&mut region.outer_conformed, &local, perp_tol);
+    carried.clear();
+    carried.resize(cands.points().len(), false);
+    for &p in check_outer.iter().chain(check_holes.iter().flatten()) {
+        crate::progress::tick_strided(&mut scanned, 0x3F);
+        cands.mark_carried(p, carried);
+    }
+    if carried.contains(&false) {
+        this |= insert_on_edges_with_tol(&mut region.outer_conformed, cands, carried, perp_tol);
         for hole in region.holes_conformed.iter_mut() {
             crate::progress::tick();
-            this |= retry::conform_ring_with_tol(hole, &local, perp_tol);
+            this |= insert_on_edges_with_tol(hole, cands, carried, perp_tol);
         }
     }
     if ulp_mode {

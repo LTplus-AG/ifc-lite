@@ -4,7 +4,7 @@
 
 //! Seam conforming for plane buckets that bypass the planar union round-trip.
 
-use super::{conform_ring, snap_near_duplicates, PlanBucket};
+use super::{insert_on_edges, snap_near_duplicates, Candidates, PlanBucket};
 use nalgebra::{Point2, Point3};
 
 /// Split singleton/fallback triangles at peer seam vertices.
@@ -18,6 +18,7 @@ pub(super) fn conform_raw_triangles(plan: &mut PlanBucket, candidates: &[Point2<
         return false;
     }
 
+    let candidates = Candidates::new(candidates, 3 * plan.raw.len());
     let mut changed = false;
     let mut conformed = Vec::with_capacity(plan.raw.len());
     for tri in &plan.raw {
@@ -29,8 +30,8 @@ pub(super) fn conform_raw_triangles(plan: &mut PlanBucket, candidates: &[Point2<
             })
             .collect();
         let mut triangle_changed =
-            snap_near_duplicates(&mut ring, candidates, plan.origin, plan.u_axis, plan.v_axis);
-        triangle_changed |= conform_ring(&mut ring, candidates);
+            snap_near_duplicates(&mut ring, &candidates, plan.origin, plan.u_axis, plan.v_axis);
+        triangle_changed |= insert_on_edges(&mut ring, &candidates, &[]);
         if !triangle_changed {
             conformed.push(*tri);
             continue;

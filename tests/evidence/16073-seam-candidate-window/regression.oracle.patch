@@ -1,0 +1,11 @@
+diff --git a/rust/geometry/src/csg/consolidate/conform/candidates.rs b/rust/geometry/src/csg/consolidate/conform/candidates.rs
+--- a/rust/geometry/src/csg/consolidate/conform/candidates.rs
++++ b/rust/geometry/src/csg/consolidate/conform/candidates.rs
+@@ -137,6 +137,6 @@
+     fn shorter(&self, lo: [f64; 2], hi: [f64; 2]) -> &[Keyed] {
+         let x = window(&self.by_x, lo[0], hi[0]);
+         let y = window(&self.by_y, lo[1], hi[1]);
+-        if y.len() < x.len() { &self.by_y } else { &self.by_x }
++        if y.len() < x.len() { y } else { x }
+     }
+ }

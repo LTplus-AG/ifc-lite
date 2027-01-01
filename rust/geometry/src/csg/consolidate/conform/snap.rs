@@ -30,7 +30,7 @@
 //! f32 ULP scales with magnitude and a georeferenced `origin` (~1e6-scale)
 //! can make the two frames disagree on visibility.
 
-use super::CONFORM_TOL;
+use super::{Candidates, CONFORM_TOL};
 use nalgebra::{Point2, Point3, Vector3};
 
 /// Snap every vertex of `ring` within `CONFORM_TOL` of some `cands` entry —
@@ -53,13 +53,13 @@ use nalgebra::{Point2, Point3, Vector3};
 /// order-independence trivial, since refusing both is symmetric.
 pub(super) fn snap_near_duplicates(
     ring: &mut [Point2<f64>],
-    cands: &[Point2<f64>],
+    cands: &Candidates<'_>,
     origin: Point3<f64>,
     u_axis: Vector3<f64>,
     v_axis: Vector3<f64>,
 ) -> bool {
     let n = ring.len();
-    if n < 3 || cands.is_empty() {
+    if n < 3 || cands.points().is_empty() {
         return false;
     }
     let lift = |p: Point2<f64>| -> Point3<f64> { origin + u_axis * p.x + v_axis * p.y };
@@ -72,10 +72,11 @@ pub(super) fn snap_near_duplicates(
     // independent of every other vertex's decision.
     let mut chosen: Vec<Option<Point2<f64>>> = vec![None; n];
     for (i, &v) in orig.iter().enumerate() {
-        let mut best: Option<(f64, Point2<f64>)> = None;
-        for &q in cands {
-            let dx = q.x - v.x;
-            let dy = q.y - v.y;
+        // Of two equally near, the first in the list, in whatever order they come.
+        let mut best: Option<(f64, usize, Point2<f64>)> = None;
+        for &(_, at) in cands.near_point(v) {
+            let q = cands.points()[at];
+            let (dx, dy) = (q.x - v.x, q.y - v.y);
             if dx == 0.0 && dy == 0.0 {
                 continue; // already bit-identical — nothing to snap
             }
@@ -84,14 +85,14 @@ pub(super) fn snap_near_duplicates(
             }
             let d2 = dx * dx + dy * dy;
             let closer = match best {
-                Some((bd, _)) => d2 < bd,
+                Some((bd, first, _)) => d2 < bd || (d2 == bd && at < first),
                 None => true,
             };
             if closer {
-                best = Some((d2, q));
+                best = Some((d2, at, q));
             }
         }
-        let Some((_, q)) = best else { continue };
+        let Some((_, _, q)) = best else { continue };
         // Below the mesh's f32 output precision (see module doc), compared
         // in the SAME frame `Mesh::add_vertex` quantizes.
         let v_abs = lift(v);
@@ -146,7 +147,7 @@ mod tests {
 
     /// Identity-basis wrapper for every test but the georeferenced one.
     fn snap(ring: &mut [Point2<f64>], cands: &[Point2<f64>]) -> bool {
-        snap_near_duplicates(ring, cands, ORIGIN(), U_AXIS(), V_AXIS())
+        snap_near_duplicates(ring, &Candidates::linear(cands), ORIGIN(), U_AXIS(), V_AXIS())
     }
 
     #[test]
@@ -261,7 +262,7 @@ mod tests {
         ];
         assert!(!snap_near_duplicates(
             &mut ring,
-            &[q_local],
+            &Candidates::linear(&[q_local]),
             origin,
             U_AXIS(),
             V_AXIS()
@@ -284,7 +285,7 @@ mod tests {
 
         for cands in [[ring0], [Point2::new(9.0e-5, 0.0)]] {
             let mut ring = pentagon();
-            let moved = snap_near_duplicates(&mut ring, &cands, ORIGIN(), U_AXIS(), V_AXIS());
+            let moved = snap(&mut ring, &cands);
             assert!(!moved, "must not snap ring[3] near ring[0]: {cands:?}");
             assert_eq!(ring[3], ring3, "non-adjacent vertex must not move");
             assert_ne!(ring[3], ring[0], "ring must not end up bit-identical");

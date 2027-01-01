@@ -35,9 +35,8 @@ export type {
   ElementDiffDetail,
   ElementSummary,
   GeometryDiffDetail,
-  PropertyChange,
-  QuantityChange,
 } from './element-details.js';
+export type { PropertyChange, QuantityChange } from './element-values.js';
 
 export { formatGitMergeConflicts, runGitMerge } from './git-merge-engine.js';
 export type {

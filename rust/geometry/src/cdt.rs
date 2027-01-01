@@ -22,18 +22,13 @@ mod locate;
 mod predicates;
 mod refinement;
 
-static RECOVERY_STUCK: AtomicU64 = AtomicU64::new(0);
-static RECOVERY_EXHAUSTED: AtomicU64 = AtomicU64::new(0);
-
 /// Read + reset `(stuck, exhausted)`: constraint segments
 /// that could not be recovered since the last call.
 pub fn take_cdt_recovery_fallbacks() -> (u64, u64) {
-    (
-        RECOVERY_STUCK.swap(0, Ordering::Relaxed),
-        RECOVERY_EXHAUSTED.swap(0, Ordering::Relaxed),
-    )
+    (trial_counts::take(Fallback::Stuck), trial_counts::take(Fallback::Exhausted))
 }
 
+use crate::trial_counts::{self, Fallback};
 use crate::Point2;
 use enc_grid::EncGrid;
 use predicates::rings_to_pslg;
@@ -41,7 +36,6 @@ use refinement::refine_to_fixpoint;
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Target minimum angle for refinement, expressed as compile-time `cos(22°)` so
 /// no platform-variant transcendental enters the decision path.

@@ -20,13 +20,15 @@ import { RelationshipType } from '@ifc-lite/data';
 import {
   extractAllEntityAttributes,
   extractAllMaterialsOnDemand,
+  extractClassificationsOnDemand,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { lensMaterialNames } from '@ifc-lite/rules';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import type { FederatedModel } from '../../store/types.js';
 import type { CompareRef } from './buildFingerprints.js';
-import { propertyField, quantityField, unitBeside, type ComparedField } from './comparedField.js';
+import { changedTexts, displayValue, propertyField, quantityField, sameCompared, type ComparedField } from './comparedField.js';
+import { classificationLabel } from '../lens-classification-labels.js';
 import { projectUnitsByEntity } from '../units/entity-owner-units.js';
 import { isGeometricDataName } from './geometricData.js';
 import { compareProperties, compareQuantities } from './comparePropertySets.js';
@@ -67,16 +69,6 @@ export interface ChangeDetail {
   dataOnlyGeometric: boolean;
 }
 
-function displayValue(value: unknown): string {
-  if (value == null) return '∅';
-  if (typeof value === 'number') {
-    // Trim float noise so "3.5000001" vs "3.5" doesn't read as different.
-    return Number.isInteger(value) ? String(value) : value.toFixed(4).replace(/\.?0+$/, '');
-  }
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  return String(value);
-}
-
 /** The bare enum token IFC emits when a `PredefinedType` (or other enum) is set
  *  to a custom value. On its own it is meaningless; the real label lives in a
  *  companion attribute. */
@@ -88,8 +80,8 @@ const USER_DEFINED_TOKEN = 'USERDEFINED';
  * instead of a meaningless `USERDEFINED` (#1401). `companion` is the resolved
  * user-defined label for the *same* revision (ObjectType on occurrences,
  * ElementType on type objects); a missing or self-referential companion leaves
- * the token unqualified. The raw {@link displayValue} (and the equality check
- * that drives change detection in {@link sameValue}) is untouched; only the
+ * the token unqualified. The raw {@link displayValue} (and the equality checks
+ * {@link sameValue} and {@link sameCompared}) are untouched; only the
  * presentation string gains the qualifier.
  */
 function displayEnumValue(value: unknown, companion: string | undefined): string {
@@ -98,11 +90,9 @@ function displayEnumValue(value: unknown, companion: string | undefined): string
   return `${display} (${companion})`;
 }
 
-/** A property or quantity as its row shows it: a number that 4 decimals cut to 0 or -0 reads 0 only if it is compared as 0. */
+/** A property or quantity as its row shows it: one that is compared as 0, such as -1e-17, reads 0 and not with its digits. */
 function displayField({ value, zero }: ComparedField, companion: string | undefined): string {
-  const display = displayEnumValue(value, companion);
-  if (typeof value !== 'number' || Number(display) !== 0) return display;
-  return zero ? '0' : String(value);
+  return zero && typeof value === 'number' && Number(value.toFixed(4)) === 0 ? '0' : displayEnumValue(value, companion);
 }
 
 /** The user-defined qualifier for one revision: `ObjectType` on occurrences or
@@ -117,17 +107,25 @@ function userDefinedCompanion(data: ExtractedData): string | undefined {
   return label && label !== '∅' ? label : undefined;
 }
 
-/** Are two extracted values equal for display purposes (stable, type-loose). */
+/** Are two attribute values equal for display purposes (stable, type-loose). */
 function sameValue(a: unknown, b: unknown): boolean {
   return displayValue(a) === displayValue(b);
 }
 
 interface ExtractedData {
   attributes: Map<string, unknown>;
-  /** `${psetName} ${propName}` → value */
-  properties: Map<string, ComparedField>;
-  /** `${qtoName} ${qtyName}` -> value */
-  quantities: Map<string, ComparedField>;
+  properties: FieldMap;
+  quantities: FieldMap;
+}
+
+/** Set and member name -> its values: a set can hold one name twice, and an element two sets of one name. */
+type FieldMap = Map<string, ComparedField[]>;
+
+function addField(map: FieldMap, field: ComparedField): void {
+  const key = JSON.stringify([field.group, field.name]);
+  const fields = map.get(key);
+  if (fields) fields.push(field);
+  else map.set(key, [field]);
 }
 
 function extractData(store: IfcDataStore, localId: number): ExtractedData {
@@ -141,25 +139,26 @@ function extractData(store: IfcDataStore, localId: number): ExtractedData {
     if (attr.name === 'GlobalId') continue;
     if (isGeometricDataName(attr.name)) continue;
     if (attr.value == null || attr.value === '') continue;
-    attributes.set(attr.name, attr.value);
+    // A number to 4 decimals, as noise is no change. `|| 0` turns -0 into 0.
+    attributes.set(attr.name, typeof attr.value === 'number' ? Number(attr.value.toFixed(4)) || 0 : attr.value);
   }
 
-  const properties = new Map<string, ComparedField>();
+  const properties: FieldMap = new Map();
   for (const set of compareProperties(store, localId)) {
     for (const prop of set.properties) {
       if (isGeometricDataName(prop.name) || isGeometricDataName(set.name)) continue;
-      properties.set(`${set.name} ${prop.name}`, propertyField(set.name, prop, units, store));
+      addField(properties, propertyField(set.name, prop, units, store));
     }
   }
 
   // Quantities mirror the data fingerprint (buildFingerprints.ts) so an added /
   // removed / edited quantity surfaces here as a concrete field delta (#1198).
-  const quantities = new Map<string, ComparedField>();
+  const quantities: FieldMap = new Map();
   for (const set of compareQuantities(store, localId)) {
     if (isGeometricDataName(set.name)) continue;
     for (const qty of set.quantities) {
       if (isGeometricDataName(qty.name)) continue;
-      quantities.set(`${set.name} ${qty.name}`, quantityField(set.name, qty, units));
+      addField(quantities, quantityField(set.name, qty, units));
     }
   }
   return { attributes, properties, quantities };
@@ -209,8 +208,8 @@ function diffData(a: ExtractedData, b: ExtractedData): FieldDelta[] {
  *  user-defined label for display only (#1401); they never fire for quantities
  *  (numeric) and never change the comparison key. */
 function diffFieldMap(
-  a: Map<string, ComparedField>,
-  b: Map<string, ComparedField>,
+  a: FieldMap,
+  b: FieldMap,
   category: 'property' | 'quantity',
   out: FieldDelta[],
   aCompanion?: string,
@@ -218,53 +217,72 @@ function diffFieldMap(
 ): void {
   const keys = new Set([...a.keys(), ...b.keys()]);
   for (const key of keys) {
-    const af = a.get(key);
-    const bf = b.get(key);
-    const group = (af ?? bf)!.group;
-    const name = (af ?? bf)!.name;
-    if (af && bf) {
-      if (sameValue(af.compared, bf.compared)) continue;
-      let before = displayField(af, aCompanion) + unitBeside(af, bf);
-      let after = displayField(bf, bCompanion) + unitBeside(bf, af);
-      // 1.00001 km against 1.00002 km is a change in SI, and both read 1 with 4 decimals: show all digits then.
-      if (before === after && typeof af.value === 'number' && typeof bf.value === 'number') {
-        before = String(af.value) + unitBeside(af, bf);
-        after = String(bf.value) + unitBeside(bf, af);
+    // Of several values with one name, the equal ones belong together, whatever their order. The rest are paired in order.
+    const right = [...(b.get(key) ?? [])];
+    const left = (a.get(key) ?? []).filter((field) => {
+      const same = right.findIndex((other) => sameCompared(field, other));
+      if (same >= 0) right.splice(same, 1);
+      return same < 0;
+    });
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      const af = left[i];
+      const bf = right[i];
+      const { group, name } = (af ?? bf)!;
+      if (af && bf) {
+        const [before, after] = changedTexts(af, bf, (field) => displayField(field, field === af ? aCompanion : bCompanion));
+        out.push({ category, group, name, before, after, kind: 'changed' });
+      } else if (bf) {
+        out.push({ category, group, name, after: displayField(bf, bCompanion), kind: 'added' });
+      } else if (af) {
+        out.push({ category, group, name, before: displayField(af, aCompanion), kind: 'removed' });
       }
-      out.push({ category, group, name, before, after, kind: 'changed' });
-    } else if (bf) {
-      out.push({ category, group, name, after: displayField(bf, bCompanion), kind: 'added' });
-    } else if (af) {
-      out.push({ category, group, name, before: displayField(af, aCompanion), kind: 'removed' });
     }
   }
 }
 
-/** The assigned type's stable label (DefinesByType), or '' when untyped.
- *  Mirrors the typeAssignments that go into the data fingerprint. */
-function typeAssignmentLabel(store: IfcDataStore, localId: number): string {
-  const ids = store.relationships.getRelated(localId, RelationshipType.DefinesByType, 'inverse');
-  return ids
-    .map((typeId) => store.entities.getName(typeId) || store.entities.getGlobalId(typeId) || '')
-    .filter(Boolean)
-    .sort()
-    .join(', ');
+/** The assigned types (DefinesByType) by name and class, as the data fingerprint has them. It ignores their GlobalIds. */
+function assignedTypes(store: IfcDataStore, localId: number): Array<{ name: string; type: string }> {
+  return store.relationships.getRelated(localId, RelationshipType.DefinesByType, 'inverse')
+    .map((typeId) => ({ name: store.entities.getName(typeId), type: store.entities.getTypeName(typeId) }));
+}
+
+/** A row for the assigned types: by name, and with the class where the names are the same. Without a name, the class stands alone. */
+function addTypeRow(out: FieldDelta[], a: ReturnType<typeof assignedTypes>, b: ReturnType<typeof assignedTypes>): void {
+  const names = (types: typeof a) => types.map(({ name, type }) => name || type);
+  const full = (types: typeof a) => types.map(({ name, type }) => (name ? `${name} (${type})` : type));
+  if (!addLabelRow(out, 'Type assignment', names(a), names(b))) addLabelRow(out, 'Type assignment', full(a), full(b));
 }
 
 /**
- * The element's resolved material names as one display label, or `''` when it
- * names none.
+ * The element's resolved material names.
  *
  * Mirrors the `materials` slice of the data fingerprint
  * (`buildFingerprints.ts`) so the panel explains exactly the thing that moved
- * the hash. Sorted, because the fingerprint sorts: a label that reordered
- * between revisions would read as a change the diff did not make.
+ * the hash.
  */
-function materialLabel(store: IfcDataStore, localId: number): string {
-  return extractAllMaterialsOnDemand(store, localId)
-    .flatMap(lensMaterialNames)
-    .sort()
-    .join(', ');
+function materialLabels(store: IfcDataStore, localId: number): string[] {
+  return extractAllMaterialsOnDemand(store, localId).flatMap(lensMaterialNames);
+}
+
+/** The element's classifications, without blank ones like in the data fingerprint. */
+function classificationLabels(store: IfcDataStore, localId: number): string[] {
+  return extractClassificationsOnDemand(store, localId).map(classificationLabel).filter(Boolean);
+}
+
+/**
+ * A row for labels that differ, whatever their order, as the fingerprint sorts them too. They are compared one by one: a
+ * label can hold a comma, so 'A' and 'B' can read like the single label 'A, B'. Then each one stands in quotes.
+ * Returns whether they differ.
+ */
+function addLabelRow(out: FieldDelta[], name: string, a: readonly string[], b: readonly string[]): boolean {
+  const quoted = (labels: readonly string[]) => labels.map((label) => JSON.stringify(label)).join(', ');
+  const before = [...a].sort(), after = [...b].sort();
+  if (quoted(before) === quoted(after)) return false;
+  const plain = (labels: readonly string[]) => labels.join(', ');
+  const text = plain(before) === plain(after) ? quoted : plain;
+  const kind = a.length && b.length ? 'changed' : b.length ? 'added' : 'removed';
+  out.push({ category: 'attribute', name, before: a.length ? text(before) : undefined, after: b.length ? text(after) : undefined, kind });
+  return true;
 }
 
 /** An element's absolute box: from its meshes, or from the stored copy a reopened model left them in (#14770). */
@@ -332,32 +350,11 @@ export function describeChange(
     }
     if (aStore && bStore) {
       data.push(...diffData(extractData(aStore, aRef.localId), extractData(bStore, bRef.localId)));
-      // Type assignment (DefinesByType) — in the data fingerprint, so surface it.
-      const aType = typeAssignmentLabel(aStore, aRef.localId);
-      const bType = typeAssignmentLabel(bStore, bRef.localId);
-      if (aType !== bType && (aType || bType)) {
-        data.push({
-          category: 'attribute',
-          name: 'Type assignment',
-          before: aType || undefined,
-          after: bType || undefined,
-          kind: aType && bType ? 'changed' : bType ? 'added' : 'removed',
-        });
-      }
-      // Material, on the same rule and for the same reason: it is in the data
-      // fingerprint, so it has to be explainable. Compared as resolved NAMES,
-      // so a re-save that only renumbered the `IfcMaterial` produces no row.
-      const aMaterial = materialLabel(aStore, aRef.localId);
-      const bMaterial = materialLabel(bStore, bRef.localId);
-      if (aMaterial !== bMaterial) {
-        data.push({
-          category: 'attribute',
-          name: 'Material',
-          before: aMaterial || undefined,
-          after: bMaterial || undefined,
-          kind: aMaterial && bMaterial ? 'changed' : bMaterial ? 'added' : 'removed',
-        });
-      }
+      // These three are in the data fingerprint, so a change of one has to be explained.
+      addTypeRow(data, assignedTypes(aStore, aRef.localId), assignedTypes(bStore, bRef.localId));
+      // Compared as resolved NAMES, so a re-save that only renumbered the `IfcMaterial` produces no row.
+      addLabelRow(data, 'Material', materialLabels(aStore, aRef.localId), materialLabels(bStore, bRef.localId));
+      addLabelRow(data, 'Classification', classificationLabels(aStore, aRef.localId), classificationLabels(bStore, bRef.localId));
     }
   }
 

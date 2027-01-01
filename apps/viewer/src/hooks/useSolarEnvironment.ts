@@ -66,7 +66,9 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
   const mapConversion = georef?.mapConversion;
   const projectedCRS = georef?.projectedCRS;
   const coordinateInfo = georef?.coordinateInfo;
-  const lengthUnitScale = georef?.lengthUnitScale ?? 1;
+  // Unstated stays unstated for the #9480 anchor check, which then reads the geometry's unit (#14634).
+  const statedLengthUnitScale = georef?.lengthUnitScale;
+  const lengthUnitScale = statedLengthUnitScale ?? 1;
   const georefKey = mapConversion && projectedCRS
     ? JSON.stringify([mapConversion, projectedCRS, coordinateInfo ?? null, lengthUnitScale])
     : null;
@@ -98,8 +100,9 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
       mapConversion,
       resolveMapUnitToMetreScale(projectedCRS?.mapUnitScale, lengthUnitScale),
       coordinateInfo,
+      statedLengthUnitScale,
     );
-  }, [mapConversion, projectedCRS?.mapUnitScale, coordinateInfo, lengthUnitScale]);
+  }, [mapConversion, projectedCRS?.mapUnitScale, coordinateInfo, lengthUnitScale, statedLengthUnitScale]);
 
   // Resolve the site's lat/lon once per georeference (proj4 lookup is async).
   useEffect(() => {
@@ -113,7 +116,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
           mapConversion,
           projectedCRS,
           coordinateInfo,
-          lengthUnitScale,
+          statedLengthUnitScale,
         );
         if (!cancelled) {
           setOriginState({
@@ -131,7 +134,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
       }
     })();
     return () => { cancelled = true; };
-  }, [resolveSite, georefKey, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale]);
+  }, [resolveSite, georefKey, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, statedLengthUnitScale]);
 
   const events = useRef<{ key: string; times: ReturnType<typeof solarEvents> } | null>(null);
 

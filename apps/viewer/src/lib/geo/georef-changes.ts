@@ -12,7 +12,7 @@
  */
 
 import {
-  computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas,
+  computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, georeferenceLengthUnitScale, getAttributeNamesAcrossSchemas,
   type IfcDataStore, type MapConversion,
 } from '@ifc-lite/parser';
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
@@ -77,7 +77,7 @@ export function changesGeoreferencing(
   if (!edits) return false;
   const file = dataStore ? extractGeoreferencingOnDemand(asInFile(dataStore)) : null;
   const conversion = mergeMapConversion(file?.mapConversion, undefined);
-  const lengthUnitScale = getIfcLengthUnitScale(dataStore);
+  const lengthUnitScale = georeferenceLengthUnitScale(file, getIfcLengthUnitScale(dataStore));
   const shownCrs = mergeProjectedCRS(file?.projectedCRS, undefined, lengthUnitScale);
   // In IFCX, an absent MapUnit resolves to metres unless an IFC2X3 ePSet uses a non-metre project length unit;
   // clearing MapUnit on a file whose unit is already metres changes nothing in the exported IFCX file.

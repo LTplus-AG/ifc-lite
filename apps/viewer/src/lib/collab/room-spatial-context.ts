@@ -4,13 +4,14 @@
 
 /** #6499: immutable spatial facts belong to the model slot, not its GUID roots. */
 import { computeTransformMatrix, extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
-import type { AABB, CoordinateInfo, RtcFrame, Vec3 } from '@ifc-lite/geometry';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { CollabSession, ModelSlot } from '@ifc-lite/collab';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { positionCompletion } from '@/lib/geo/complete-position';
 import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, inferMapUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 import { markGeoreferenceStated, markGeoreferenceUnstated } from '@/lib/geo/georef-edit-refusal';
 import { collabNotice, isRoomNoticeError, roomNoticeError } from './collab-notices';
+import { finite, parseCoordinateInfo, parseOptionalFinite, record } from './room-spatial-frame';
 import { roomSymbolicSource } from './room-symbolic-source';
 
 // Older snapshots omit the marker. Never infer authorship from a numeric unit ratio.
@@ -30,29 +31,8 @@ const SUPPORTED_SOURCES: Readonly<Record<SupportedGeorefSource, true>> = {
   siteLocation: true,
 };
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-function finite(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
 function isSupportedSource(value: unknown): value is SupportedGeorefSource {
   return typeof value === 'string' && Object.hasOwn(SUPPORTED_SOURCES, value);
-}
-function parseVec3(value: unknown): Vec3 | null {
-  if (!record(value) || !finite(value.x) || !finite(value.y) || !finite(value.z)) return null;
-  return { x: value.x, y: value.y, z: value.z };
-}
-function parseBounds(value: unknown): AABB | null {
-  if (!record(value)) return null;
-  const min = parseVec3(value.min);
-  const max = parseVec3(value.max);
-  if (!min || !max) return null;
-  return min.x <= max.x && min.y <= max.y && min.z <= max.z ? { min, max } : null;
-}
-function parseOptionalFinite(value: unknown): { ok: true; value: number | undefined } | { ok: false } {
-  if (value === undefined) return { ok: true, value: undefined };
-  return finite(value) ? { ok: true, value } : { ok: false };
 }
 function parseOptionalString(value: unknown): { ok: true; value: string | undefined } | { ok: false } {
   if (value === undefined) return { ok: true, value: undefined };
@@ -155,6 +135,10 @@ function parseGeoreference(value: unknown): { ok: true; value: RoomGeoreference 
     }
     transformMatrix = [...value.transformMatrix];
   }
+  // The unit of a later project the georeference belongs to (#14634); null when it cannot be read.
+  const projectLengthUnitScale = value.projectLengthUnitScale;
+  if (projectLengthUnitScale !== undefined && projectLengthUnitScale !== null
+    && !(finite(projectLengthUnitScale) && projectLengthUnitScale > 0)) return { ok: false };
   return {
     ok: true,
     value: {
@@ -164,48 +148,8 @@ function parseGeoreference(value: unknown): { ok: true; value: RoomGeoreference 
       ...(mapConversion !== undefined ? { mapConversion } : {}),
       ...(projectedCRS !== undefined ? { projectedCRS } : {}),
       ...(transformMatrix !== undefined ? { transformMatrix } : {}),
+      ...(projectLengthUnitScale !== undefined ? { projectLengthUnitScale } : {}),
     },
-  };
-}
-function parseCoordinateInfo(value: unknown): CoordinateInfo | null {
-  if (!record(value) || typeof value.hasLargeCoordinates !== 'boolean') return null;
-  const originShift = parseVec3(value.originShift);
-  const originalBounds = parseBounds(value.originalBounds);
-  const shiftedBounds = parseBounds(value.shiftedBounds);
-  if (!originShift || !originalBounds || !shiftedBounds) return null;
-  const buildingRotation = parseOptionalFinite(value.buildingRotation);
-  const lengthUnitScale = parseOptionalFinite(value.lengthUnitScale);
-  const boundsRecoveryFallbackCount = parseOptionalFinite(value.boundsRecoveryFallbackCount);
-  if (!buildingRotation.ok || !lengthUnitScale.ok || !boundsRecoveryFallbackCount.ok) return null;
-  if (lengthUnitScale.value !== undefined && lengthUnitScale.value <= 0) return null;
-  let wasmRtcOffset: Vec3 | undefined;
-  if (value.wasmRtcOffset !== undefined) {
-    wasmRtcOffset = parseVec3(value.wasmRtcOffset) ?? undefined;
-    if (!wasmRtcOffset) return null;
-  }
-  let wasmRtcFrame: RtcFrame | undefined;
-  if (value.wasmRtcFrame !== undefined) {
-    const frameVec = parseVec3(value.wasmRtcFrame);
-    if (!frameVec || !record(value.wasmRtcFrame) || typeof value.wasmRtcFrame.needsShift !== 'boolean') return null;
-    wasmRtcFrame = { ...frameVec, needsShift: value.wasmRtcFrame.needsShift };
-  }
-  let siteOrigin: Vec3 | undefined;
-  if (value.siteOrigin !== undefined) {
-    const parsed = parseVec3(value.siteOrigin);
-    if (!parsed) return null;
-    siteOrigin = parsed;
-  }
-  return {
-    originShift,
-    originalBounds,
-    shiftedBounds,
-    hasLargeCoordinates: value.hasLargeCoordinates,
-    ...(boundsRecoveryFallbackCount.value !== undefined ? { boundsRecoveryFallbackCount: boundsRecoveryFallbackCount.value } : {}),
-    ...(wasmRtcOffset !== undefined ? { wasmRtcOffset } : {}),
-    ...(wasmRtcFrame !== undefined ? { wasmRtcFrame } : {}),
-    ...(buildingRotation.value !== undefined ? { buildingRotation: buildingRotation.value } : {}),
-    ...(siteOrigin !== undefined ? { siteOrigin } : {}),
-    ...(lengthUnitScale.value !== undefined ? { lengthUnitScale: lengthUnitScale.value } : {}),
   };
 }
 
@@ -250,6 +194,7 @@ export function createRoomSpatialContext(
     projectedCRS: effective.projectedCRS,
     source: effective.source,
     transformMatrix: effective.mapConversion ? computeTransformMatrix(effective.mapConversion) : effective.transformMatrix,
+    ...(effective.projectLengthUnitScale !== undefined ? { projectLengthUnitScale: effective.projectLengthUnitScale } : {}),
   } : original;
   const value: RoomSpatialContext = { version: 1, georeferencing, coordinateInfo: frame, lengthUnitScale: getIfcLengthUnitScale(store) };
   // Validate before stringify, which otherwise converts non-finite numbers into null.

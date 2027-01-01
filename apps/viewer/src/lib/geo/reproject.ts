@@ -57,10 +57,12 @@ function computeProjectedCenter(
   coordinateInfo: CoordinateInfo | undefined,
   mapUnitScale: number,
   lengthUnitScale: number,
+  /** The georeference unit as the caller stated it, for the #9480 anchor check; `undefined` reads the geometry's. */
+  statedLengthUnitScale: number | undefined,
 ): { easting: number; northing: number } | null {
   // Map-absolute geometry (#2526): neutralise a conversion the geometry
   // already carries, or the offsets/rotation get applied twice.
-  const conversion = effectiveMapConversionForGeometry(rawConversion, mapUnitScale, coordinateInfo);
+  const conversion = effectiveMapConversionForGeometry(rawConversion, mapUnitScale, coordinateInfo, statedLengthUnitScale);
   const { ifcX, ifcY } = computeModelCenterInIfcMeters(coordinateInfo);
 
   // Geometry coordinates (ifcX, ifcY) are already in metres — the geometry engine
@@ -95,8 +97,9 @@ export async function reprojectToLatLon(
   conversion: MapConversion,
   crs: ProjectedCRS,
   coordinateInfo?: CoordinateInfo,
-  lengthUnitScale = 1,
+  statedLengthUnitScale?: number,
 ): Promise<LatLon | null> {
+  const lengthUnitScale = statedLengthUnitScale ?? 1;
   const projDef = await resolveProjection(crs);
   if (!projDef) return null;
 
@@ -109,7 +112,7 @@ export async function reprojectToLatLon(
   // MapConversion values use the unit from IfcProjectedCRS.MapUnit. If MapUnit
   // is not specified, the IFC spec defaults to the project's length unit.
   const mapScale = resolveMapUnitToMetreScale(crs.mapUnitScale, lengthUnitScale);
-  const center = computeProjectedCenter(conversion, coordinateInfo, mapScale, lengthUnitScale);
+  const center = computeProjectedCenter(conversion, coordinateInfo, mapScale, lengthUnitScale, statedLengthUnitScale);
   if (!center) return null;
   const { easting, northing } = center;
 
@@ -132,8 +135,9 @@ export async function computeFootprintGeoJSON(
   rawConversion: MapConversion,
   crs: ProjectedCRS,
   coordinateInfo: CoordinateInfo,
-  lengthUnitScale = 1,
+  statedLengthUnitScale?: number,
 ): Promise<[number, number][] | null> {
+  const lengthUnitScale = statedLengthUnitScale ?? 1;
   const projDef = await resolveProjection(crs);
   if (!projDef) {
     console.warn('[footprint] failed to resolve projection for CRS:', crs.name);
@@ -150,7 +154,7 @@ export async function computeFootprintGeoJSON(
   // Effective horizontal scale for metre-converted geometry — see issue #595.
   const mapScale = resolveMapUnitToMetreScale(crs.mapUnitScale, lengthUnitScale);
   // Map-absolute geometry (#2526): same neutralisation as the centre pin.
-  const conversion = effectiveMapConversionForGeometry(rawConversion, mapScale, coordinateInfo);
+  const conversion = effectiveMapConversionForGeometry(rawConversion, mapScale, coordinateInfo, statedLengthUnitScale);
   const { x: scaleX, y: scaleY } = getEffectiveAxisScales(conversion, mapScale, lengthUnitScale);
   const axis = resolveMapAxisDirection(conversion.xAxisAbscissa, conversion.xAxisOrdinate);
   if (!axis) {

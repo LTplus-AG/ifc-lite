@@ -67,12 +67,13 @@ export interface GeoreferenceCandidates {
  * Read every georeferencing source in `entities`. Same input shape as
  * {@link extractGeoreferencing}; the caller decides how much of the file to
  * load (`extractGeoreferenceCandidatesOnDemand` loads exactly what this reads).
+ * `ifc4` is the entity reading when the caller already has it.
  */
 export function extractGeoreferenceCandidates(
   entities: Map<number, IfcEntity>,
   entitiesByType: Map<string, number[]>,
+  ifc4: GeoreferenceInfo = extractIfc4Georeferencing(entities, entitiesByType),
 ): GeoreferenceCandidates {
-  const ifc4 = extractIfc4Georeferencing(entities, entitiesByType);
   const ePSet = extractEPSetMapConversion(entities, entitiesByType);
   const site = extractLegacySiteGeoreference(entities, entitiesByType);
 

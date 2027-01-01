@@ -9,7 +9,7 @@
 //! * [`step`]: an in-memory STEP file builder.
 //! * [`mesh`]: mesh oracles over raw `positions` / `indices` slices.
 //!
-//! This crate is `publish = false` and std-only. Depend on it as a
+//! This crate is `publish = false`. Depend on it as a
 //! path-only `[dev-dependencies]` entry (`ifc-lite-testkit = { path =
 //! "../testkit" }`, no `version`) so cargo strips it when packaging and the
 //! publish order is unaffected.
@@ -19,6 +19,7 @@ pub mod mesh;
 pub mod step;
 
 pub use fixtures::{
-    fixture_bytes, fixture_path, fixture_present, fixture_text, local_fixture_text, repo_root, require_fixtures, FixtureError,
+    catalogued_ifc_models, fixture_bytes, fixture_path, fixture_present, fixture_text, is_ifc_path, local_fixture_text, repo_root,
+    require_fixtures, CataloguedModel, FixtureError,
 };
 pub use step::step_file;

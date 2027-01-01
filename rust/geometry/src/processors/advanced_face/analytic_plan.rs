@@ -4,6 +4,30 @@ use super::super::helpers::push_rebased;
 use crate::triangulation::triangulate_planar_face;
 use crate::{Error, Point3, Result};
 use nalgebra::{Matrix4, Vector3};
+
+#[path = "cylinder_grid.rs"]
+mod grid;
+#[path = "analytic_strip.rs"]
+pub(super) mod strip;
+
+/// Hard per-face ceilings for cylindrical and revolved patches so hostile
+/// boundary or profile lists cannot allocate quadratic or overflowing
+/// vertex/index buffers (including on 32-bit wasm).
+const MAX_ANALYTIC_VERTICES: usize = 262_144;
+const MAX_ANALYTIC_TRIANGLES: usize = 524_288;
+
+/// Buffer lengths for a mesh within the ceilings. Callers count with saturating
+/// products, so a face too large to count is refused here like any other.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn checked_mesh_capacities(verts: usize, tris: usize) -> Result<(usize, usize)> {
+    if verts > MAX_ANALYTIC_VERTICES || tris > MAX_ANALYTIC_TRIANGLES {
+        return Err(Error::geometry(format!(
+            "analytic face exceeds mesh budget ({verts} vertices, {tris} triangles)"
+        )));
+    }
+    Ok((verts * 3, tris * 3))
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct PlanarPlan {
     pub(super) outer: Vec<Point3<f64>>,
@@ -32,71 +56,94 @@ impl PlanarPlan {
         Ok((positions, indices))
     }
 }
+
 #[derive(Debug, Clone)]
 pub(super) struct CylinderPlan {
     pub(super) radius: f64,
     pub(super) axis_transform: Matrix4<f64>,
-    pub(super) min_angle: f64,
-    pub(super) angle_span: f64,
     pub(super) min_z: f64,
-    pub(super) height: f64,
-    pub(super) angle_segments: usize,
-    pub(super) height_segments: usize,
+    pub(super) max_z: f64,
+    pub(super) bottom_rim: Vec<(f64, f64)>,
+    pub(super) top_rim: Vec<(f64, f64)>,
+    pub(super) interior_heights: Vec<f64>,
+    pub(super) start_mid_heights: Vec<f64>,
+    pub(super) end_mid_heights: Vec<f64>,
+    pub(super) full_turn: bool,
+    /// A shallow strip with no edge along its bottom rim.
+    pub(super) bare: bool,
     pub(super) rtc: (f64, f64, f64),
 }
 impl CylinderPlan {
-    pub(super) fn evaluate(self) -> (Vec<f32>, Vec<u32>) {
-        let Self {
-            radius,
-            axis_transform,
-            min_angle,
-            angle_span,
-            min_z,
-            height,
-            angle_segments,
-            height_segments,
-            rtc,
-        } = self;
-        let mut positions = Vec::with_capacity((height_segments + 1) * (angle_segments + 1) * 3);
-        let mut indices = Vec::with_capacity(height_segments * angle_segments * 6);
+    pub(super) fn checked_counts(&self) -> Result<(usize, usize)> {
+        let nb = self.bottom_rim.len();
+        let nt = self.top_rim.len();
+        if nb < 2 || nt < 2 {
+            return Ok((0, 0));
+        }
+        let mids = if self.full_turn {
+            0
+        } else {
+            self.start_mid_heights.len() + self.end_mid_heights.len()
+        };
+        // The interior grid adds two triangles per extra vertex while
+        // keeping the entire boundary intact (triangulated disk).
+        let inner = (nb - 1).saturating_mul(self.interior_heights.len());
+        let tris = if self.full_turn {
+            nb + nt
+        } else {
+            (nb + nt - 2 + mids).saturating_add(inner.saturating_mul(2))
+        };
+        checked_mesh_capacities((nb + nt + mids).saturating_add(inner), tris)
+    }
 
-        // Generate cylinder patch vertices
-        for h in 0..=height_segments {
-            let z = min_z + (height * h as f64 / height_segments as f64);
-            for a in 0..=angle_segments {
-                let angle = min_angle + (angle_span * a as f64 / angle_segments as f64);
-                let x = radius * angle.cos();
-                let y = radius * angle.sin();
+    /// Append the world position at `angle` and height `z`, less the RTC offset.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn push(&self, positions: &mut Vec<f32>, angle: f64, z: f64) {
+        let local = Point3::new(self.radius * angle.cos(), self.radius * angle.sin(), z);
+        let world = self.axis_transform.transform_point(&local);
+        positions.extend_from_slice(&[
+            (world.x - self.rtc.0) as f32,
+            (world.y - self.rtc.1) as f32,
+            (world.z - self.rtc.2) as f32,
+        ]);
+    }
 
-                // Transform back to world coordinates
-                let local_point = Point3::new(x, y, z);
-                let world_point = axis_transform.transform_point(&local_point);
-
-                positions.push((world_point.x - rtc.0) as f32);
-                positions.push((world_point.y - rtc.1) as f32);
-                positions.push((world_point.z - rtc.2) as f32);
+    pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
+        let (pos_cap, idx_cap) = self.checked_counts()?;
+        if pos_cap == 0 || idx_cap == 0 {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let mut positions = Vec::with_capacity(pos_cap);
+        let mut indices = Vec::with_capacity(idx_cap);
+        for (rim, z) in [(&self.bottom_rim, self.min_z), (&self.top_rim, self.max_z)] {
+            for &(_, angle) in rim {
+                self.push(&mut positions, angle, z);
             }
         }
-
-        // Generate indices for quad strip
-        let cols = angle_segments + 1;
-        for h in 0..height_segments {
-            for a in 0..angle_segments {
-                let base = (h * cols + a) as u32;
-                let next_row = base + cols as u32;
-
-                // Two triangles per quad
-                indices.push(base);
-                indices.push(base + 1);
-                indices.push(next_row + 1);
-
-                indices.push(base);
-                indices.push(next_row + 1);
-                indices.push(next_row);
+        let nb = self.bottom_rim.len();
+        let bottom = (0, self.bottom_rim.as_slice());
+        let top = (nb as u32, self.top_rim.as_slice());
+        if self.full_turn {
+            strip::stitch_cyclic_strip(bottom, top, &mut indices);
+            return Ok((positions, indices));
+        }
+        let ends = [
+            (self.bottom_rim[0].1, &self.start_mid_heights),
+            (self.bottom_rim[nb - 1].1, &self.end_mid_heights),
+        ];
+        for (angle, heights) in ends {
+            for &z in heights {
+                self.push(&mut positions, angle, z);
             }
         }
-
-        (positions, indices)
+        if self.interior_heights.is_empty() {
+            let start_mid = (top.0 + self.top_rim.len() as u32, self.start_mid_heights.len());
+            let end_mid = (start_mid.0 + start_mid.1 as u32, self.end_mid_heights.len());
+            strip::stitch_open_strip(bottom, top, start_mid, end_mid, &mut indices);
+        } else {
+            grid::stitch(&self, &mut positions, &mut indices);
+        }
+        Ok((positions, indices))
     }
 }
 
@@ -107,59 +154,86 @@ pub(super) struct RevolutionPlan {
     pub(super) axis_y: Vector3<f64>,
     pub(super) axis_dir: Vector3<f64>,
     pub(super) local_profile: Vec<(f64, f64, f64)>,
-    pub(super) n_angle: usize,
-    pub(super) a_min: f64,
-    pub(super) span: f64,
+    pub(super) first_rim: Vec<(f64, f64)>,
+    pub(super) second_rim: Vec<(f64, f64)>,
+    pub(super) full_turn: bool,
     pub(super) natural_angle: f64,
     pub(super) rtc: (f64, f64, f64),
 }
 impl RevolutionPlan {
-    pub(super) fn evaluate(self) -> (Vec<f32>, Vec<u32>) {
+    pub(super) fn checked_counts(&self) -> Result<(usize, usize)> {
+        let n_v = self.local_profile.len();
+        let n0 = self.first_rim.len();
+        let n1 = self.second_rim.len();
+        if n_v < 2 || n0 < 2 || n1 < 2 {
+            return Ok((0, 0));
+        }
+        let lo_rows = n_v / 2;
+        let hi_rows = n_v - lo_rows;
+        let verts = lo_rows.saturating_mul(n0).saturating_add(hi_rows.saturating_mul(n1));
+        // Two triangles per cell between equal rows, and one per step of
+        // either rim across the middle band. A full turn also closes the ring.
+        let open = usize::from(!self.full_turn);
+        let tris = (2 * lo_rows - 1)
+            .saturating_mul(n0 - open)
+            .saturating_add((2 * hi_rows - 1).saturating_mul(n1 - open));
+        checked_mesh_capacities(verts, tris)
+    }
+
+    pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
+        let (pos_cap, idx_cap) = self.checked_counts()?;
+        if pos_cap == 0 || idx_cap == 0 {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let Self {
             axis_origin,
             axis_x,
             axis_y,
             axis_dir,
             local_profile,
-            n_angle,
-            a_min,
-            span,
+            first_rim,
+            second_rim,
+            full_turn,
             natural_angle,
             rtc,
         } = self;
         let n_v = local_profile.len();
-        let mut positions = Vec::with_capacity((n_angle + 1) * n_v * 3);
-        for i in 0..=n_angle {
-            let boundary_angle = a_min + span * (i as f64) / (n_angle as f64);
-            let v = boundary_angle - natural_angle;
-            let cos_v = v.cos();
-            let sin_v = v.sin();
-            for &(rx, ry, z) in &local_profile {
+        let split = n_v / 2;
+        let n0 = first_rim.len();
+        let n1 = second_rim.len();
+        let mut positions = Vec::with_capacity(pos_cap);
+        for (j, &(rx, ry, z)) in local_profile.iter().enumerate() {
+            let rim = if j < split { &first_rim } else { &second_rim };
+            for &(_, boundary_angle) in rim {
+                let v = boundary_angle - natural_angle;
+                let (sin_v, cos_v) = v.sin_cos();
                 let nrx = rx * cos_v - ry * sin_v;
                 let nry = rx * sin_v + ry * cos_v;
                 let world = axis_origin + axis_x * nrx + axis_y * nry + axis_dir * z;
-                positions.push((world.x - rtc.0) as f32);
-                positions.push((world.y - rtc.1) as f32);
-                positions.push((world.z - rtc.2) as f32);
+                positions.extend_from_slice(&[
+                    (world.x - rtc.0) as f32,
+                    (world.y - rtc.1) as f32,
+                    (world.z - rtc.2) as f32,
+                ]);
             }
         }
 
-        let mut indices = Vec::with_capacity(n_angle * (n_v - 1) * 6);
-        for i in 0..n_angle {
-            for j in 0..(n_v - 1) {
-                let a = (i * n_v + j) as u32;
-                let b = a + n_v as u32;
-                let c = b + 1;
-                let d = a + 1;
-                indices.push(a);
-                indices.push(b);
-                indices.push(c);
-                indices.push(a);
-                indices.push(c);
-                indices.push(d);
+        let row_slice = |j: usize| -> (u32, &[(f64, f64)]) {
+            if j < split {
+                ((j * n0) as u32, first_rim.as_slice())
+            } else {
+                ((split * n0 + (j - split) * n1) as u32, second_rim.as_slice())
+            }
+        };
+        let mut indices = Vec::with_capacity(idx_cap);
+        for j in 0..(n_v - 1) {
+            if full_turn {
+                strip::stitch_cyclic_strip(row_slice(j), row_slice(j + 1), &mut indices);
+            } else {
+                strip::stitch_open_strip(row_slice(j), row_slice(j + 1), (0, 0), (0, 0), &mut indices);
             }
         }
 
-        (positions, indices)
+        Ok((positions, indices))
     }
 }

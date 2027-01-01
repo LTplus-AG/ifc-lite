@@ -33,7 +33,7 @@ export function createBridgeGlobe(args: {
   projDef: string;
   mapConversion: MapConversion;
   projectedCRS: Pick<ProjectedCRS, 'mapUnitScale'>;
-  lengthUnitScale: number;
+  lengthUnitScale?: number;
   origin: CesiumModelOriginInfo;
   coordinateInfo: CoordinateInfo | undefined;
   heightsAreEllipsoidal: boolean | undefined;

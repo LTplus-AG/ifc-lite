@@ -50,7 +50,7 @@ export interface ToolErrorOptions {
 export function describeThrown(err: unknown): string {
   let message: string;
   try {
-    message = err instanceof Error ? err.message
+    message = err instanceof Error ? String(err.message)
       : typeof err === 'string' ? err
         // A cross-realm error or a plain `{ message }` rejection still has a cause worth keeping.
         : typeof err === 'object' && err !== null && typeof (err as { message?: unknown }).message === 'string' ? (err as { message: string }).message

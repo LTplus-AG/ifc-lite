@@ -68,7 +68,9 @@ export const idsValidate = {
 
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
       const audit = await auditIDSStructure(idsDoc, { xsdValidation: false, coherenceChecks: false });
-      const warnings = audit.issues.filter(issue => issue.code === 'E_IFC_ENTITY_UNKNOWN').map(issue => issue.message);
+      const warnings = audit.issues.filter(issue =>
+        issue.code === 'E_IFC_ENTITY_UNKNOWN' || issue.code === 'E_IFC_PROP_NOT_IN_PSET' || issue.code === 'W_IFC_PSET_RESERVED_PREFIX'
+      ).map(issue => issue.message);
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
       read.keep(retainedReport(ctx, capture, report));
       const summary = summarizeIdsReport(report);

@@ -16,8 +16,12 @@ import { ownUnitOf } from './project-property.js';
 interface PropertyGap {
   set?: string;
   name?: string;
+  unitOnly?: boolean;
   reason: string;
 }
+
+// Same edge budget as the parser's complex quantity reader.
+const MAX_MEMBER_REFERENCES = 4096;
 
 function dimensioned(type?: string): boolean {
   return !!type && measureUnit(type)?.kind === 'typed';
@@ -34,11 +38,15 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
   const related = (id: number, type: RelationshipType) =>
     store.relationships?.getRelated?.(id, type, 'inverse') ?? [];
   const missing = (id: number) => !ref(id);
-  const brokenRef = (id: number, index: number) => {
+  const reference = (id: number, index: number) => {
     const row = ref(id);
     if (!row || !reader.isReference(row, index)) return undefined;
     const target = reader.extractAttribute(row, index);
-    return typeof target === 'number' && missing(target) ? target : undefined;
+    return typeof target === 'number' ? target : undefined;
+  };
+  const brokenRef = (id: number, index: number) => {
+    const target = reference(id, index);
+    return target !== undefined && missing(target) ? target : undefined;
   };
 
   // @raw-entity-enumeration-ok project units are source metadata, not the candidate population
@@ -56,6 +64,82 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
     return units.get(project);
   }
 
+  // Complex children contribute to the named top-level member. Search each
+  // reachable record once per root, without using the JS call stack. Charge
+  // edges too, including repeated references in a wide list.
+  function readMember(set: string, member: number, quantities: boolean): PropertyGap | undefined {
+    const root = ref(member);
+    if (!root) return { set, reason: `${set} refers to missing member #${member}.` };
+    const gap = (detail: string): PropertyGap => {
+      // Avoid decoding every property name on the ordinary, readable path.
+      const label = reader.extractAttribute(root, 0);
+      const name = typeof label === 'string' ? label : undefined;
+      return { set, name, reason: `${set}.${name ?? '#' + member} ${detail}` };
+    };
+    const pending = [member];
+    const seen = new Set<number>();
+    let remaining = MAX_MEMBER_REFERENCES;
+    let unit: number | undefined;
+    while (pending.length) {
+      const id = pending.pop()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const item = ref(id);
+      if (!item) return gap(`refers to missing member #${id}.`);
+
+      if (item.type === 'IFCCOMPLEXPROPERTY' || item.type === 'IFCPHYSICALCOMPLEXQUANTITY') {
+        const children = reader.referencesInList(item, item.type === 'IFCCOMPLEXPROPERTY' ? 3 : 2);
+        remaining -= children.length;
+        if (remaining < 0) return gap('exceeds the complex member lookup limit.');
+        for (const child of children) pending.push(child);
+        continue;
+      }
+
+      // Only STEP reference tokens count. In particular a numerical measure
+      // must never be interpreted as an express ID.
+      const valueRef = (slot: number) =>
+        brokenRef(id, slot) ?? reader.referencesInList(item, slot).find(missing);
+      let value: number | undefined;
+      switch (item.type) {
+        case 'IFCPROPERTYSINGLEVALUE':
+        case 'IFCPROPERTYLISTVALUE':
+          value = valueRef(2);
+          unit ??= brokenRef(id, 3);
+          break;
+        case 'IFCPROPERTYENUMERATEDVALUE': {
+          value = valueRef(2);
+          const enumeration = reference(id, 3);
+          if (enumeration !== undefined) {
+            const row = ref(enumeration);
+            if (!row) value ??= enumeration;
+            else if (row.type === 'IFCPROPERTYENUMERATION') unit ??= brokenRef(enumeration, 2);
+          }
+          break;
+        }
+        case 'IFCPROPERTYBOUNDEDVALUE':
+          value = valueRef(2) ?? valueRef(3) ?? valueRef(5);
+          unit ??= brokenRef(id, 4);
+          break;
+        case 'IFCPROPERTYREFERENCEVALUE':
+          value = valueRef(3);
+          break;
+        case 'IFCPROPERTYTABLEVALUE':
+          value = valueRef(2) ?? valueRef(3);
+          unit ??= brokenRef(id, 5) ?? brokenRef(id, 6);
+          break;
+        default:
+          if (quantities && item.type.startsWith('IFCQUANTITY')) {
+            value = valueRef(3);
+            unit ??= brokenRef(id, 2);
+          }
+      }
+      // A missing value outweighs an unresolved unit anywhere in the group.
+      if (value !== undefined) return gap(`refers to missing value #${value}.`);
+    }
+    if (unit !== undefined) return { ...gap(`refers to missing unit #${unit}.`), unitOnly: true };
+    return undefined;
+  }
+
   const sets = new Map<number, PropertyGap[]>();
   function readSet(id: number): PropertyGap[] {
     const known = sets.get(id);
@@ -67,23 +151,24 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
       const quantities = row.type === 'IFCELEMENTQUANTITY';
       const set = reader.extractAttribute(row, 2);
       if (typeof set === 'string') {
-        for (const member of reader.referencesInList(row, quantities ? 5 : 4)) {
-          const item = ref(member);
-          if (!item) {
-            gaps.push({ set, reason: `${set} refers to missing member #${member}.` });
-            continue;
-          }
-          const unit = quantities ? brokenRef(member, 2)
-            : item.type === 'IFCPROPERTYSINGLEVALUE' ? brokenRef(member, 3) : undefined;
-          if (unit === undefined) continue;
-          const name = reader.extractAttribute(item, 0);
-          if (typeof name === 'string') {
-            gaps.push({ set, name, reason: `${set}.${name} refers to missing unit #${unit}.` });
-          }
+        for (const member of new Set(reader.referencesInList(row, quantities ? 5 : 4))) {
+          const gap = readMember(set, member, quantities);
+          if (gap) gaps.push(gap);
         }
       }
     }
     sets.set(id, gaps);
+    return gaps;
+  }
+
+  const inherited = new Map<number, PropertyGap[]>();
+  function readType(id: number): PropertyGap[] {
+    const known = inherited.get(id);
+    if (known) return known;
+    const row = ref(id);
+    // IfcTypeObject.HasPropertySets includes both property and quantity sets.
+    const gaps = row ? [...new Set(reader.referencesInList(row, 5))].flatMap(readSet) : [];
+    inherited.set(id, gaps);
     return gaps;
   }
 
@@ -93,6 +178,9 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
     if (!gaps) {
       const definitions = related(id, RelationshipType.DefinesByProperties);
       gaps = definitions.flatMap(readSet);
+      for (const type of related(id, RelationshipType.DefinesByType)) {
+        for (const gap of readType(type)) gaps.push(gap);
+      }
       risks.set(id, gaps);
     }
     return gaps;
@@ -107,7 +195,8 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
       .flatMap(s => s.properties.filter(p => matchConstraint(facet.baseName, p.name)));
     for (const gap of gaps) {
       if (gap.set && !matchConstraint(facet.propertySet, gap.set)) continue;
-      if (gap.name ? !facet.value || !matchConstraint(facet.baseName, gap.name) : matches.length > 0) continue;
+      if (gap.unitOnly && !facet.value) continue;
+      if (gap.name ? !matchConstraint(facet.baseName, gap.name) : matches.length > 0) continue;
       return { expressId: id, reason: gap.reason };
     }
     if (reason && matches.some(p => p.value != null && dimensioned(p.dataType) && !ownUnitOf(p))) {

@@ -84,7 +84,8 @@ export function IDSPanelResults({
   const isRules = report.source.kind === 'rules';
 
   const unmatchedSpecifications = isRules ? 0
-    : report.specificationResults.filter((result) => isUnmatchedSpecification(result.applicableCount, result.error)).length;
+    : report.specificationResults.filter((result) =>
+      !result.notEvaluated?.length && isUnmatchedSpecification(result.applicableCount, result.error)).length;
 
   const specScope = isolationScope === 'spec';
   const noActiveSpec = specScope && !activeSpecificationId;

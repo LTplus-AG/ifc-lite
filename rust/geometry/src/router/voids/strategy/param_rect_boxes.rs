@@ -296,3 +296,19 @@ fn stacked_recess_footprints_are_order_independent() {
         }
     }
 }
+
+/// #14980: a blind box keeps its authored floor from either face. The rule itself came with #14843.
+#[test]
+fn blind_boxes_keep_the_inner_cap_on_either_side_14980() {
+    let half = [1.25, 1.25, 0.2];
+    let opening = |a, b| ([-0.25, -0.25, a], [0.25, 0.25, b], 2);
+    let top = padded_boxes(vec![opening(0.05, 0.2)], half).unwrap();
+    let bottom = padded_boxes(vec![opening(-0.2, -0.05)], half).unwrap();
+    assert!(top[0].0[2] == 0.05 && top[0].1[2] > half[2]);
+    assert!(bottom[0].0[2] < -half[2] && bottom[0].1[2] == -0.05);
+
+    // #14697: joining two flush halves still clears both exits.
+    let joined = padded_boxes(vec![opening(-0.2, 0.0), opening(0.0, 0.2)], half).unwrap();
+    assert_eq!(joined.len(), 1);
+    assert!(joined[0].0[2] < -half[2] && joined[0].1[2] > half[2]);
+}

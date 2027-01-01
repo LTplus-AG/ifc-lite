@@ -30,6 +30,29 @@ fn remote_floor_does_not_shorten_a_new_blind_recess() {
     }
 }
 
+/// #14980: a neighbouring floor lies in the frame box at 45 degrees,
+/// but there is still a 200 mm web between the pockets.
+#[test]
+fn turned_pocket_only_pulls_in_at_its_own_jamb_14980() {
+    let turned = |x: f64, width: f64, z: f64, top: f64| {
+        let mut mesh = GeometryRouter::make_box_mesh(
+            Point3::new(x - width, -width, z),
+            Point3::new(x + width, width, top),
+        );
+        let angle = std::f64::consts::FRAC_PI_4;
+        let turn = nalgebra::Rotation3::from_axis_angle(&Vector3::z_axis(), angle);
+        crate::extrusion::apply_transform(&mut mesh, &turn.to_homogeneous());
+        mesh
+    };
+    let tool = turned(0.7, 0.25, -0.15, 0.05);
+    for (level, expected) in [(0.0, -0.15), (-0.15, -0.149)] {
+        let mut host = turned(0.7, 0.35, -0.4, level);
+        host.merge(&turned(0.0, 0.25, -0.4, -0.15));
+        let cut = GeometryRouter::extend_opening_mesh_through_host(&tool, &host, Vector3::z());
+        assert!((cut.bounds().0.z - expected).abs() < 1.0e-6, "{level}");
+    }
+}
+
 #[test]
 fn finite_contact_includes_crossing_triangles_without_inside_vertices() {
     let cutter =

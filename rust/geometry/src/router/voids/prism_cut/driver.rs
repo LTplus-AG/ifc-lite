@@ -361,12 +361,7 @@ pub(super) fn finish_prism(
     final_cut: bool,
 ) -> Result<(Mesh, bool), usize> {
     let mut out = mesh_from_ptris(tris, mesh);
-    // Merge the per-triangle CDT fragments and cap scaffolding with the
-    // same coplanar consolidation the exact kernel and rect/param fast
-    // paths apply (i_overlay union per plane bucket + CDT re-triangulation,
-    // watertight-preserving), collapsing each planar face back to a few
-    // large triangles — 2-3x fewer output triangles on the advanced_model
-    // walls, matching the exact kernel's tessellation density.
+    // Consolidate plane buckets as on the exact and rectangular paths.
     let (consolidated, consolidated_closure) =
         reconsolidate::consolidate(out, mesh, final_cut, || mesh_from_ptris(tris, mesh));
     let boundary = consolidated.boundary;
@@ -394,6 +389,9 @@ pub(super) fn finish_prism(
         unresolved = closed.is_none();
         out = finish::adopt_seam_closure(out, closed, boundary);
         (out, unresolved) = reconsolidate::recover_local_raw(out, unresolved, mesh, || mesh_from_ptris(tris, mesh), refine_boxes, final_cut)?;
+    }
+    if let Some(closed) = super::pocket_seams::repair_prism(mesh, &out, refine_boxes, tris, boundary) {
+        return Ok((closed, false));
     }
     Ok((out, unresolved))
 }

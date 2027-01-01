@@ -24,6 +24,9 @@ pub use batch_subtract::BatchSubtract;
 mod capped_host;
 pub(crate) use capped_host::subtract_from_capped;
 
+mod fine_grid;
+pub(crate) use fine_grid::{folds_on_grid, subtract_on_fine_grid};
+
 mod solid_boolean;
 pub use solid_boolean::{subtract_solids, union_solids, SolidBooleanFailure};
 

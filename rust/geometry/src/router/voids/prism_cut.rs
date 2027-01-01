@@ -94,6 +94,7 @@ mod stored_seam;
 pub(in crate::router::voids) mod tjunction_close;
 pub(crate) use tjunction_close::close_t_junctions;
 mod planar_correction;
+pub(super) mod pocket_seams;
 pub(super) mod paired_cap;
 pub(super) mod idle;
 pub(super) mod sealed;

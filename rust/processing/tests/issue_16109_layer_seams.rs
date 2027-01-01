@@ -133,7 +133,9 @@ fn what_is_too_thin_for_a_layer_stays_with_the_one_beside_it() {
 fn the_back_of_every_recess_of_a_real_wall_shows_the_layer_behind_it() {
     const BRICK: u32 = 575;
     const AIR: u32 = 48107;
-    let drawn = draw(include_bytes!("fixtures/issue_16112_wall_73349.ifc"), true);
+    let mut drawn = draw(include_bytes!("fixtures/issue_16112_wall_73349.ifc"), true);
+    // Its four openings are drawn as elements of their own.
+    drawn.retain(|mesh| mesh.express_id == 73349);
     assert_eq!(drawn.len(), 3);
     assert_eq!(open_edges(&drawn), 0);
 

@@ -314,3 +314,18 @@ fn both_ways_to_find_an_open_edge_agree_14824() {
     let flipped: Vec<u32> = whole.indices.iter().rev().copied().collect();
     assert!(closed(&[ElementPart { indices: &flipped, ..whole.part() }]));
 }
+
+/// A floor 10 um below the walls: closing that lifts three of its corners, over 25 m2 that
+/// is 167 cm3. The volume of the open box, seen from a corner of that floor, hides it.
+#[test]
+fn what_the_faces_sweep_counts_not_where_it_is_seen_from_14824() {
+    let gap = |size: f32| {
+        let mut shape = boxed([size; 3]);
+        shape.positions[..18].chunks_exact_mut(3).for_each(|p| p[2] -= 1e-5);
+        shape
+    };
+    let small = gap(2.0);
+    let positions = small.joined().expect("27 cm3: the gap closes");
+    assert!(closed(&[Shape { positions, indices: small.indices }.part()]));
+    assert!(gap(5.0).joined().is_none());
+}

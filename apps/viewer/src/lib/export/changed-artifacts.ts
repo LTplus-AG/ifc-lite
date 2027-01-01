@@ -19,6 +19,7 @@ import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import type { ExportWarning } from './shown-warning';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
+import { guestCarries } from '@/lib/collab/placement-carry';
 import { liveCollabAttempt } from '@/lib/collab/session-attempt';
 import { fromGlobalIdFromModels } from '@/store/globalId';
 import { sanitizeFilename, stripExtension } from './download.js';
@@ -83,13 +84,17 @@ export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExpo
 
 export const collectExportableModels = (state: ChangesExportState): ExportableModelsResult => withGeorefNotes(collectChangedModels(state), state);
 
-/** What others moved and turned in `modelIds`. A shared model that was joined has it in its shapes, not among its edits. */
+/**
+ * What others moved and turned in `modelIds`. A shared model that was joined has it in its shapes, not among its edits.
+ * What hangs on an element can stand elsewhere than the element itself: as far as the file of the one who shared it went.
+ */
 function movedByOthers({ models, mutationViews }: ChangesExportState, modelIds: readonly string[]): string[] {
   const attempt = liveCollabAttempt();
   if (!attempt) return [];
   const exported = (id: number) => modelIds.includes(fromGlobalIdFromModels(models, id, (modelId) => mutationViews.get(modelId))?.modelId ?? '');
   return [
-    ...[...attempt.placementAppliedLoc].filter(([id, move]) => move.some((value) => value !== 0) && exported(id)).map(String).sort(),
+    ...[...attempt.placementAppliedLoc].map(([id, move]) => [id, ...move, ...guestCarries.get(move)?.translated ?? [0, 0, 0]])
+      .filter(([id, ...moves]) => moves.some((value) => value !== 0) && exported(id)).map(String).sort(),
     ...[...attempt.placementAppliedYaw].filter(([id, yaw]) => yaw !== 0 && exported(id)).map(String).sort(),
   ];
 }

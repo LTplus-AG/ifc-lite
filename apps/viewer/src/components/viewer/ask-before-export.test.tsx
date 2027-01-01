@@ -21,6 +21,7 @@ import { exportWarningsEn } from '@/i18n/catalogues/export-warnings.en';
 import { registerLocale, resolve, setLocale } from '@/i18n/registry';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import { buildGeometryResultFromMeshes } from '@/lib/collab/geometry-sync';
+import { rememberCarry } from '@/lib/collab/placement-carry';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { beginCollabAttempt, collabAttemptApis, liveCollabAttempt } from '@/lib/collab/session-attempt';
 import { __resetAbsorbedEmbeddedMarkupForTests, absorbEmbeddedMarkup } from '@/lib/drawing2d-markup/drawing-markup-absorbed';
@@ -53,9 +54,9 @@ const ASKED: Partial<Record<ExportWarningCode, string>> = {
 };
 
 type MapConversion = NonNullable<NonNullable<ReturnType<ReturnType<typeof useViewerStore.getState>['georefMutations']['get']>>['mapConversion']>;
-interface Fixture { /** The prefix of the metre of each project. */ projects?: readonly string[]; /** The prefix of the gram. */ mass?: string; schema?: 'IFC2X3' | 'IFC4'; /** More units of the first project. */ units?: readonly number[]; /** More records. */ more?: string }
+interface Fixture { /** The prefix of the metre of each project. */ projects?: readonly string[]; /** The prefix of the gram. */ mass?: string; schema?: 'IFC2X3' | 'IFC4'; /** More units of the first project. */ units?: readonly number[]; /** More records. */ more?: string; /** The placement of the wall of A. */ at?: string }
 /** Projects A, B, ... each with a wall: A has #1 and #12, B #101 and #112, and so on. */
-const step = ({ projects = ['$', '.MILLI.'], mass = '.KILO.', schema = 'IFC4', units = [], more = '' }: Fixture = {}) => new TextEncoder().encode(`ISO-10303-21;
+const step = ({ projects = ['$', '.MILLI.'], mass = '.KILO.', schema = 'IFC4', units = [], more = '', at: placement = '$' }: Fixture = {}) => new TextEncoder().encode(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('m.ifc','',(''),(''),'','','');
@@ -72,7 +73,7 @@ ${projects.map((prefix, index) => {
 #${at + 8}=IFCCARTESIANPOINT((0.,0.,0.));
 #${at + 10}=IFCSITE(${guid('Site')},$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
 #${at + 11}=IFCRELAGGREGATES(${guid('Agg')},$,$,$,#${at + 1},(#${at + 10}));
-#${at + 12}=IFCWALL(${guid('Wall')},$,'Wall ${name}',$,$,$,$,$${schema === 'IFC4' ? ',$' : ''});
+#${at + 12}=IFCWALL(${guid('Wall')},$,'Wall ${name}',$,$,${at === 0 ? placement : '$'},$,$${schema === 'IFC4' ? ',$' : ''});
 #${at + 13}=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid('Con')},$,$,$,(#${at + 12}),#${at + 10});`; }).join('\n')}
 #4=IFCSIUNIT(*,.MASSUNIT.,${mass},.GRAM.);
 ${more}
@@ -127,8 +128,8 @@ function view(id: string): MutablePropertyView {
   return made;
 }
 /** The model of `step` as someone gets it who joined the room it is shared in, and the number there of each record of the file. */
-async function joined() {
-  const bytes = step(), doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+async function joined(fixture?: Fixture) {
+  const bytes = step(fixture), doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
   await ownerShare(doc, blobs, [{ modelId: 'owner', name: 'shared.ifc', fileName: 'shared.ifc', store: await parseStep(bytes), isIfcx: false, meshes: [], idOffset: 0, schemaVersion: 'IFC4', portableStepSource: bytes }],
     new Map([['owner', collab.modelSlotRef('m0')]]));
   const guest = joiner(doc, blobs, 'joined');
@@ -578,25 +579,43 @@ describe('Export modified IFC', () => {
     await waitFor(() => error.mock.callCount() + downloadedNames().length > 0, 'neither a refusal nor a file');
     assert.deepEqual([error.mock.calls.map((call) => call.arguments[0]), downloadedNames().length], [[], 1]);
   });
-  for (const [what, edited, by, refused] of [
-    ['refuses a file when someone else moved', true, { move: [1, 0, 0], yaw: 0 }, true], ['refuses a file when someone else turned', true, { move: [0, 0, 0], yaw: 1 }, true],
-    ['saves a file when nobody moved', true, { move: [0, 0, 0], yaw: 0 }, false], ['saves a file without the shared model when someone else moved', false, { move: [1, 0, 0], yaw: 0 }, false],
-  ] as [string, boolean, { move: [number, number, number]; yaw: number }, boolean][]) {
-    it(`${what} an element of a shared model while the question was open`, async () => {
-      const { doc, room, inRoom } = await joined(), wall = inRoom(12);
+  // A wall, and a handle that is placed relative to it.
+  const HANDLE: Fixture = { at: '#42', more: `#40=IFCCARTESIANPOINT((0.,0.,0.));\n#41=IFCAXIS2PLACEMENT3D(#40,$,$);\n#42=IFCLOCALPLACEMENT($,#41);\n#43=IFCLOCALPLACEMENT(#42,#45);\n#44=IFCCARTESIANPOINT((0.,0.,1.));\n#45=IFCAXIS2PLACEMENT3D(#44,$,$);
+#50=IFCBUILDINGELEMENTPROXY('0Handle000000000000000',$,'Handle',$,$,#43,$,$,$);\n#51=IFCRELCONTAINEDINSPATIALSTRUCTURE('0ConHandle000000000000',$,$,$,(#50),#10);` };
+  type Vec3 = [number, number, number];
+  /** Where the room has the wall, and how far the handle goes with it: the one who shared the model may not take all of a move. */
+  interface Placed { move?: Vec3; yaw?: number; handle?: Vec3 }
+  const movedBy: [string, from: Placed, to: Placed, edited: boolean, refused: boolean][] = [
+    ['refuses a file when someone else moved a wall', {}, { move: [1, 0, 0] }, true, true],
+    ['refuses a file when someone else turned a wall', {}, { yaw: 1 }, true, true],
+    ['refuses a file when the handle of a moved wall followed it', { move: [3, 0, 0], handle: [1, 0, 0] }, { move: [3, 0, 0], handle: [2, 0, 0] }, true, true],
+    ['refuses a file when the handle of a wall moved without it', { handle: [1, 0, 0] }, { handle: [2, 0, 0] }, true, true],
+    ['saves a file when nobody moved a wall', { move: [3, 0, 0], handle: [1, 0, 0] }, { move: [3, 0, 0], handle: [1, 0, 0] }, true, false],
+    ['saves a file without the model when someone else moved a wall', {}, { move: [1, 0, 0] }, false, false],
+  ];
+  for (const [what, from, to, edited, refused] of movedBy) {
+    it(`${what} in a shared model while the question was open`, async () => {
+      const { doc, room, inRoom } = await joined(HANDLE), wall = inRoom(12), handle = inRoom(50), path = pathForEntity(room, wall)!;
       const attempt = beginCollabAttempt('joined');
       attempt.apis = collabAttemptApis(collab);
-      collab.setPlacementBaseline(doc, pathForEntity(room, wall)!, { location: [0, 0, 0] }); // as for every shape that is shared
-      const place = ({ move, yaw }: typeof by) => reconcilePlacement(attempt, store, useViewerStore.setState, 'room', room, doc, wall, { location: move, refDirection: [Math.cos(yaw), Math.sin(yaw), 0] });
+      collab.setPlacementBaseline(doc, path, { location: [0, 0, 0] }); // as for every shape that is shared
+      const place = ({ move = [0, 0, 0], yaw = 0, handle: carried }: Placed) => {
+        if (carried) rememberCarry(doc, path, move, yaw, { move: carried, yaw }); // what the one who shared it sends
+        reconcilePlacement(attempt, store, useViewerStore.setState, 'room', room, doc, wall, { location: move, refDirection: [Math.cos(yaw), Math.sin(yaw), 0] });
+      };
+      const shift = (id: number) => store().pendingElementMoves?.get(1_000_000 + id)?.delta.map((value) => value + 0) ?? [0, 0, 0];
       const edit = () => {
-        const mesh = { expressId: 1_000_000 + wall, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] as [number, number, number, number] };
-        store().updateModel('room', { geometryResult: buildGeometryResultFromMeshes([mesh]) });
+        const mesh = (id: number) => ({ expressId: 1_000_000 + id, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] as [number, number, number, number] });
+        store().updateModel('room', { geometryResult: buildGeometryResultFromMeshes([mesh(wall), mesh(handle)]) });
         useViewerStore.setState({ collabRoomId: 'joined', collabRoomModels: new Map([['room', collab.modelSlotRef('m0')]]) });
+        place(from);
         if (!edited) return;
         assert.ok(getOrCreateMutationView(useViewerStore, 'room'));
         assert.ok(store().setProperty('room', wall, 'Pset_New', 'A', 'x', PropertyValueType.Label), 'setup: the edit is made');
       };
-      assert.deepEqual(await late(edit, () => place(by), ['annex.ifc'], ['room', room]), [refused ? [resolve('notices.export.changedMeanwhile')] : [], refused ? 0 : 1]);
+      const result = await late(edit, () => place(to), ['annex.ifc'], ['room', room]);
+      assert.deepEqual([shift(wall), shift(handle)], [to.move ?? [0, 0, 0], to.handle ?? to.move ?? [0, 0, 0]], 'setup: both stand where the room has them');
+      assert.deepEqual(result, [refused ? [resolve('notices.export.changedMeanwhile')] : [], refused ? 0 : 1]);
     });
   }
   it('saves a file when the drawing of another model was changed while the question was open', async () => {

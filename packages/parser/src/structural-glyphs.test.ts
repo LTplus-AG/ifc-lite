@@ -963,7 +963,9 @@ describe('glyphs in a file with several projects (#14634)', () => {
 `;
     const millimetres = SYNTHETIC.replace('ENDSEC;END-ISO', `${model}ENDSEC;END-ISO`);
     const metres = inMetres(millimetres);
-    const read = async (text: string) => (await glyphsOf(new TextEncoder().encode(text))).glyphs;
+    // The joined file gives the later project other GlobalIds.
+    const read = async (text: string) => (await glyphsOf(new TextEncoder().encode(text))).glyphs
+      .map((glyph) => ({ ...glyph, source: { ...glyph.source, globalId: '' } }));
     for (const [first, later] of [[millimetres, metres], [metres, millimetres]]) {
       const alone = await read(later);
       const both = await read(joinProjects(first, later));

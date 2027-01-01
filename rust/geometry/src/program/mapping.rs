@@ -347,6 +347,12 @@ impl<'a> MappingControl<'a> {
         })
     }
 
+    /// The root source was classified before cache lookup, including nested
+    /// maps. Mixed sources keep their original triangulation (#14671).
+    pub(super) fn boolean_source(&self) -> bool {
+        self.folding == Folding::Source
+    }
+
     pub(super) fn take_result(&mut self) -> Option<Result<MappingOutput>> {
         match std::mem::replace(&mut self.action, Action::Taken) {
             Action::Complete(result) => Some(result),

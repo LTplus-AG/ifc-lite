@@ -317,7 +317,7 @@ describe('drawing-markup-read: a file with several projects (#14634)', () => {
 #${base + 9}=IFCANNOTATION('n${base}',$,'N',$,$,#${base + 8},$);
 #${base + 10}=IFCRELCONTAINEDINSPATIALSTRUCTURE('c${base}',$,$,$,(#${base + 9}),#${base + 4});`;
     for (const [first, second] of [[['$', 1], ['.MILLI.', 1000]], [['.MILLI.', 1000], ['$', 1]]] as const) {
-      const text = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${PROJECT(0, ...first)}\n${PROJECT(100, ...second)}\nENDSEC;\nEND-ISO-10303-21;\n`;
+      const text = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${PROJECT(0, first[0], first[1])}\n${PROJECT(100, second[0], second[1])}\nENDSEC;\nEND-ISO-10303-21;\n`;
       const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
       for (const [annotation, perMetre] of [[9, first[1]], [109, second[1]]]) {
         const { view, editor, contextId } = newEditor();

@@ -112,6 +112,7 @@ impl EdgeLedger {
     }
 
     /// [`build`](Self::build) over raw `positions` (xyz triples) and `indices`.
+    #[cfg(not(target_arch = "wasm32"))] // one shared walk there: `ledger_wasm.rs`
     pub fn build_raw(positions: &[f32], indices: &[u32], key: VertexKey, degenerate: Degenerate) -> Self {
         // One monomorphised walk per key spelling: the key is a closure, not a
         // branch in the loop.
@@ -145,7 +146,7 @@ impl EdgeLedger {
 
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn edge_slot(&mut self, from: Key3, to: Key3) -> (&mut (u32, u32), bool) {
+    pub(crate) fn edge_slot(&mut self, from: Key3, to: Key3) -> (&mut (u32, u32), bool) {
         let (lo, hi, forward) = if from < to { (from, to, true) } else { (to, from, false) };
         (self.uses.entry((lo, hi)).or_default(), forward)
     }
@@ -216,9 +217,7 @@ impl EdgeLedger {
             });
             let [Some(a), Some(b), Some(c)] = keys else { return None };
             for (from, to) in [(a, b), (b, c), (c, a)] {
-                if from == to {
-                    return None;
-                }
+                if from == to { return None; }
                 match ledger.record_edge(from, to) {
                     (1, 0) | (0, 1) => pending += 1,
                     (1, 1) => pending -= 1,
@@ -254,9 +253,7 @@ impl EdgeLedger {
             let c = *welded.get(k as usize)?;
             // #5314: the two directions of a collapsed sliver would mask
             // the real section edge that runs along its surviving side.
-            if a == b || b == c || c == a {
-                continue;
-            }
+            if a == b || b == c || c == a { continue; }
             for (from, to) in [(a, b), (b, c), (c, a)] {
                 if !*on_plane.get(from as usize)? || !*on_plane.get(to as usize)? {
                     continue;
@@ -290,12 +287,14 @@ impl EdgeLedger {
 
     /// Every edge is used as often forward as backward. Vacuously true on an
     /// empty ledger; false on a rejected one.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn directed_closed(&self) -> bool {
         !self.rejected && self.uses.values().all(|&(f, r)| f == r)
     }
 
     /// Every edge is used exactly once each way. Vacuously true on an empty
     /// ledger; false on a rejected one.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn strictly_paired(&self) -> bool {
         !self.rejected && self.uses.values().all(|&u| u == (1, 1))
     }
@@ -371,6 +370,7 @@ impl EdgeLedger {
     /// and exactly two uses running the same way. An edge used once is an open
     /// boundary, not a multiplicity defect. Both counts are `usize::MAX` on a
     /// rejected ledger, whose prefix walk proves nothing clean.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn multiplicity_defects(&self) -> EdgeMultiplicityDefects {
         if self.rejected {
             return EdgeMultiplicityDefects { over_used: usize::MAX, same_direction: usize::MAX };
@@ -390,6 +390,8 @@ impl EdgeLedger {
 
 #[path = "ledger_numbered.rs"]
 mod numbered;
+#[cfg(target_arch = "wasm32")] #[path = "ledger_wasm.rs"]
+mod wasm;
 pub(crate) use numbered::NumberedEdgeLedger;
 
 #[cfg(test)]

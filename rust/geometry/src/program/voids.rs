@@ -13,7 +13,7 @@
 //! every opening's product pipeline per layer.
 use super::inner::{ProgramError, ProgramStage};
 use super::product::{ProductControl, ProductOutput, ProductReply};
-use crate::program::openings::execute::{execute, NumericalOutcome};
+use crate::program::openings::execute::{cut, NumericalOutcome};
 use crate::program::openings::requests::OpeningReply;
 use crate::program::openings::{protocol, OpeningControl, OpeningOutput, OpeningPoll};
 use crate::router::processing::SourceHygiene;
@@ -138,18 +138,14 @@ impl<'a> VoidControl<'a> {
         let styled = self.styled;
         match &mut self.phase {
             Phase::Host(product, _) => product.execute(router, decoder).map(VoidReply::Host),
-            Phase::Openings { control, poll, .. } => Ok(VoidReply::Opening(match poll.take() {
-                Some(OpeningPoll::Source(source)) => control.source(source, router, decoder),
-                Some(OpeningPoll::Ready(ready)) => ready.execute(),
-                Some(OpeningPoll::Geometry) => {
-                    OpeningReply::Parts(control.child(router).and_then(|child| child.run(router, decoder)))
-                }
-                _ => return Err(ProgramError::StaleRequest),
-            })),
+            Phase::Openings { control, poll, .. } => {
+                step_opening(control, poll.take(), router, decoder).map(VoidReply::Opening)
+            }
             Phase::Cuts { context, step, .. } => match std::mem::replace(step, Cutting::Taken) {
                 Cutting::Cut(mesh) => {
                     self.part_bounds = self.frame.outer_bounds(&mesh);
-                    Ok(VoidReply::Cut(execute(mesh, context, id, router.tessellation_quality())))
+                    let quality = router.tessellation_quality();
+                    Ok(VoidReply::Cut(cut(mesh, context, id, quality, styled)))
                 }
                 Cutting::Clean(mut mesh) => {
                     clean_cut(&mut mesh, styled);
@@ -248,14 +244,7 @@ impl<'a> VoidControl<'a> {
             };
             let owner = decoder.execution_identity();
             self.phase = loop {
-                let reply = match poll.take() {
-                    Some(OpeningPoll::Source(source)) => control.source(source, router, decoder),
-                    Some(OpeningPoll::Ready(ready)) => ready.execute(),
-                    Some(OpeningPoll::Geometry) => {
-                        OpeningReply::Parts(control.child(router).and_then(|child| child.run(router, decoder)))
-                    }
-                    _ => return Err(ProgramError::StaleRequest),
-                };
+                let reply = step_opening(&mut control, poll.take(), router, decoder)?;
                 // As the stepped `execute`: a replaced decoder refuses before the reply publishes.
                 if !owner.same_instance(&decoder.execution_identity()) { return Err(ProgramError::WrongOwner); }
                 control.resume(reply, router);
@@ -279,7 +268,7 @@ impl<'a> VoidControl<'a> {
                 // Accept the geometry and publish its diagnostics once; a stop
                 // keeps only the reached kernel failures, an unwind resumes.
                 let restate = self.frame.outer_bounds(&mesh).map(|b| (b, router.recorded_host_bounds(id)));
-                let outcome = execute(mesh, &context, id, router.tessellation_quality());
+                let outcome = cut(mesh, &context, id, router.tessellation_quality(), styled);
                 let mut cut = match outcome.accept(router, self.host) {
                     Ok(cut) => cut,
                     Err(error) => break Phase::Complete(Err(error)),
@@ -307,10 +296,7 @@ impl<'a> VoidControl<'a> {
     pub(super) fn take_result(&mut self) -> Option<Result<ProductOutput>> {
         match std::mem::replace(&mut self.phase, Phase::Taken) {
             Phase::Complete(result) => Some(result),
-            other => {
-                self.phase = other;
-                None
-            }
+            other => { self.phase = other; None }
         }
     }
     /// The host geometry is complete: capture its void context, unless there is
@@ -385,15 +371,28 @@ impl<'a> VoidControl<'a> {
     }
 }
 
+#[inline(never)]
+fn step_opening(
+    control: &mut OpeningControl<'_>, poll: Option<OpeningPoll>,
+    router: &GeometryRouter, decoder: &mut EntityDecoder,
+) -> std::result::Result<OpeningReply, ProgramError> {
+    Ok(match poll {
+        Some(OpeningPoll::Source(source)) => control.source(source, router, decoder),
+        Some(OpeningPoll::Ready(ready)) => ready.execute(),
+        Some(OpeningPoll::Geometry) => {
+            OpeningReply::Parts(control.child(router).and_then(|child| child.run(router, decoder)))
+        }
+        _ => return Err(ProgramError::StaleRequest),
+    })
+}
+
 /// Clean the slivers the cut can introduce at opening seams.
+#[inline(never)]
 fn clean_cut(mesh: &mut Mesh, styled: bool) {
-    // Same closure-preserving hygiene as the untextured source chokepoints
-    // (#7292).
+    // Keep closure-preserving hygiene (#7292) and drop pre-cut instance metadata.
     clean_void_output(mesh);
-    // Instancing: a void-cut mesh no longer reproduces its representation's
-    // canonical geometry, so it can never be shared. Drop any metadata that
-    // rode along from the (pre-cut) mapped item.
     if !styled {
         mesh.instance_meta = None;
+        crate::csg::ClippingProcessor::separate_skin_edges(mesh);
     }
 }

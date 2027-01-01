@@ -72,11 +72,15 @@ async function secondWall(base: ProjectSide, head: ProjectSide, first = FIRST) {
 
 describe('diff reads the units of the owning project (#14634)', () => {
   it('does not report a width that was only written in another unit', async () => {
-    expect(await secondWall({ unit: MILLIMETRE, width: '2500.' }, { unit: METRE, width: '2.5' })).toBe('unchanged');
+    for (const first of [FIRST, FIRST_MM]) {
+      expect(await secondWall({ unit: MILLIMETRE, width: '2500.' }, { unit: METRE, width: '2.5' }, first), first.unit).toBe('unchanged');
+    }
   });
 
   it('reports the same number in another unit', async () => {
-    expect(await secondWall({ unit: MILLIMETRE, width: '2500.' }, { unit: METRE, width: '2500.' })).toBe('modified');
+    for (const first of [FIRST, FIRST_MM]) {
+      expect(await secondWall({ unit: MILLIMETRE, width: '2500.' }, { unit: METRE, width: '2500.' }, first), first.unit).toBe('modified');
+    }
   });
 
   it('reads a second project without a length unit in the unit of the file (#15690)', async () => {

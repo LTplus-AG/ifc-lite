@@ -21,11 +21,11 @@ import { ensureStoreyPlacement } from './storeyPlacement';
 const store = () => useViewerStore.getState();
 const [METRE, MILLIMETRE] = WALL_UNITS;
 
-/** Puts the storey of the wall under a second project (#2, unit `own`), next to a first one in metres. */
-const underSecondProject = (own: string) => (step: string) => {
+/** Puts the storey of the wall under a second project (#2, unit `own`), next to a first one in `first`. */
+const underSecondProject = (own: string, first: string = METRE.unit) => (step: string) => {
   const rewritten = step
     .replace('#1,(#40)', '#2,(#40)')
-    .replace(/^#31=.*$/m, () => `#31=${METRE.unit};
+    .replace(/^#31=.*$/m, () => `#31=${first};
 #2=IFCPROJECT('1YvctVUKr0kugbFTf53O9L',$,'Q',$,$,$,$,(#20),#32);
 #32=IFCUNITASSIGNMENT((#33));
 #33=${own};`);
@@ -42,12 +42,14 @@ const EDITS = [
 describe('placement edits in a file with two projects (#14634)', () => {
   for (const [name, edit] of EDITS) {
     it(`${name} refuses a wall of a project in another length unit and writes nothing`, async () => {
-      await seedRectangleWall(MILLIMETRE.unit, MILLIMETRE.scale, underSecondProject(MILLIMETRE.unit));
-      const result = edit();
-      assert.equal(result.ok, false, JSON.stringify(result));
-      assert.match(result.ok ? '' : result.reason, /length unit/);
-      assert.equal(store().mutationViews.get(WALL_MODEL)!.hasPendingChanges(), false);
-      assert.equal(store().undoStacks.get(WALL_MODEL)?.length ?? 0, 0);
+      for (const [own, first] of [[MILLIMETRE, METRE], [METRE, MILLIMETRE]]) {
+        await seedRectangleWall(own.unit, own.scale, underSecondProject(own.unit, first.unit));
+        const result = edit();
+        assert.equal(result.ok, false, `${first.unit} first: ${JSON.stringify(result)}`);
+        assert.match(result.ok ? '' : result.reason, /length unit/);
+        assert.equal(store().mutationViews.get(WALL_MODEL)!.hasPendingChanges(), false);
+        assert.equal(store().undoStacks.get(WALL_MODEL)?.length ?? 0, 0);
+      }
     });
 
     it(`${name} works on a wall of a second project in the same length unit`, async () => {

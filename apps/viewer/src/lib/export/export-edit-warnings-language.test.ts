@@ -75,3 +75,25 @@ test('#14777 an anonymized export says in the language of the user which positio
     'Die oberste Platzierung #30 (IFCGRIDPLACEMENT) wurde nicht auf den Ursprung gesetzt, weil das nur mit IfcLocalPlacement geht. Die absolute Position steht weiterhin in der Datei.',
   ]);
 });
+
+test('#16082 what a deleted project leaves in another length unit is reported in the language of the user', async () => {
+  const left = async (unit: string) => {
+    const dataStore = await store([
+      `#30=IFCPROJECT('${guid('annex')}',$,'Annex',$,$,$,$,(#40),#31);`, '#31=IFCUNITASSIGNMENT((#32));', `#32=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,${unit});`,
+      `#33=IFCSITE('${guid('site')}',$,'S',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`, `#34=IFCRELAGGREGATES('${guid('rel')}',$,$,$,#30,(#33));`,
+      "#40=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#41,$);", '#41=IFCAXIS2PLACEMENT3D(#42,$,$);', '#42=IFCCARTESIANPOINT((0.,0.,0.));',
+      "#43=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);", '#44=IFCMAPCONVERSION(#40,#43,2600000.,1200000.,400.,$,$,1.);',
+    ]);
+    const view = new MutablePropertyView(null, 'm');
+    view.deleteEntity(30);
+    return germanLines(new StepExporter(dataStore, view).export({ schema: 'IFC4' }).stats).filter((line) => line.startsWith('IfcProject '));
+  };
+  assert.deepEqual(await left('.METRE.'), [
+    'IfcProject #30 "Annex" wurde gelöscht, aber seine Bauteile bleiben in der Datei. Die Zahlen sind in mm und werden jetzt in m gelesen. Dadurch haben die Bauteile das 1000-Fache der wirklichen Größe (betroffene Bauteile: 1).',
+    'IfcProject #30 "Annex" wurde gelöscht, aber seine IfcMapConversion bleibt in der Datei. Die Werte gelten für Längen in mm und werden jetzt auf Längen in m angewendet. Lage und Größe auf der Karte sind dadurch falsch (Faktor 1000).',
+  ]);
+  assert.deepEqual(await left('.CUBIT.'), [
+    'IfcProject #30 "Annex" wurde gelöscht, aber seine Bauteile bleiben in der Datei. Die Längeneinheit ihrer Zahlen oder die, in der sie jetzt gelesen werden, ist nicht lesbar. Die Größen können also falsch sein (betroffene Bauteile: 1).',
+    'IfcProject #30 "Annex" wurde gelöscht, aber seine IfcMapConversion bleibt in der Datei. Die Längeneinheit, für die sie gilt, oder die, auf die sie jetzt angewendet wird, ist nicht lesbar. Lage und Größe auf der Karte können also falsch sein.',
+  ]);
+});

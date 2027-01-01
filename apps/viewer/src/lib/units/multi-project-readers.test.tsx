@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { elementFieldColumnId, type ElementFieldBinding } from '@ifc-lite/charts';
 import { IfcTypeEnum, QuantityType } from '@ifc-lite/data';
+import { StepExporter } from '@ifc-lite/export';
 import { executeList, type ListDataProvider, type ListDefinition } from '@ifc-lite/lists';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractQuantitiesOnDemand, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
@@ -126,6 +127,17 @@ describe('lists over a file with a metre and a millimetre project (#14634)', () 
     }
   });
 
+  it('do so after an edit is saved and the file is opened again, whichever project is first', async () => {
+    for (const open of [metreFirst, millimetreFirst]) {
+      const store = await open(), view = new MutablePropertyView(null, 'm');
+      view.setProperty(SECOND + WALL, 'Pset_Edit', 'Mark', 'edited');
+      const saved = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+      assert.ok(saved.includes("'edited'"));
+      const reopened = await new IfcParser().parseColumnar(new TextEncoder().encode(saved).buffer as ArrayBuffer, { disableWorkerScan: true });
+      assert.deepEqual(cells(createProjectUnitListDataProvider(reopened)), cells(createProjectUnitListDataProvider(store)));
+    }
+  });
+
   it('do so in the reads of a set by its name, and for an opening, which only its wall places', async () => {
     const store = await metreFirst();
     const provider = createProjectUnitListDataProvider(store);
@@ -191,6 +203,20 @@ describe('the other readers of one element (#14634)', () => {
     assert.equal(summary(store, SECOND + WALL, edited).get('Width'), '300 mm');
   });
 
+  it('do so with the millimetre project first, in the summary, the Properties panel and on a room tag', async () => {
+    const store = await millimetreFirst();
+    assert.deepEqual([summary(store, WALL).get('Width'), summary(store, SECOND + WALL).get('Width')], ['300 mm', '0.3 m']);
+    seedModel('m', 0, store, SECOND + WALL);
+    const container = render(<PropertiesPanel />);
+    await advance(0);
+    const reach = container.querySelector(`[data-prop-key="${SECOND + WALL}:Pset_Dims:Reach"]`);
+    assert.ok(reach?.querySelector('[title="0.3 m"]'), reach?.outerHTML);
+    const label = (entityId: number) => resolveElementTagLabel({
+      id: 't', modelId: 'm', entityId, anchor: { x: 0, y: 0 }, offset: { x: 0, y: 0 }, template: 'auto',
+    });
+    assert.deepEqual([label(SPACE), label(SECOND + SPACE)], ['R · ≈ 5000000 mm²', 'R · ≈ 5 m²']);
+  });
+
   it('do so in the Properties panel, on a room tag, for a zone and in the agent tools', async () => {
     const store = await metreFirst();
     seedModel('m', 0, store, SECOND + WALL);
@@ -238,15 +264,21 @@ describe('the other readers of one element (#14634)', () => {
       { kind: 'property', valueKind: 'number', psetName: 'Pset_Dims', propertyName: 'Reach', dataType: 'IFCLENGTHMEASURE' },
       { kind: 'property', valueKind: 'category', psetName: 'Pset_Dims', propertyName: 'Reach', dataType: 'IFCLENGTHMEASURE' },
     ];
-    seedModel('m', 0, await metreFirst(), WALL);
-    const dataset = buildElementsDataset({ kind: 'all' }, fields, useViewerStore.getState());
-    const column = (field: ElementFieldBinding) => dataset.columns.findIndex((entry) => entry.id === elementFieldColumnId(field));
-    const walls = [WALL, SECOND + WALL].map((id) => dataset.rows.find((row) => row.ids[0] === id)?.values);
-    for (const wall of walls) {
-      near(wall?.[column(fields[0])], 2, 'volume');
-      near(wall?.[column(fields[1])], 0.3, 'length');
+    for (const [open, length, unit, shown] of [
+      [metreFirst, 0.3, 'm', ['0.3 m', '300 mm']],
+      [millimetreFirst, 300, 'mm', ['300 mm', '0.3 m']],
+    ] as const) {
+      seedModel('m', 0, await open(), WALL);
+      const dataset = buildElementsDataset({ kind: 'all' }, fields, useViewerStore.getState());
+      const column = (field: ElementFieldBinding) => dataset.columns.findIndex((entry) => entry.id === elementFieldColumnId(field));
+      const walls = [WALL, SECOND + WALL].map((id) => dataset.rows.find((row) => row.ids[0] === id)?.values);
+      for (const wall of walls) {
+        near(wall?.[column(fields[0])], 2, 'volume');
+        near(wall?.[column(fields[1])], length, 'length');
+      }
+      assert.deepEqual([0, 1].map((index) => dataset.columns[column(fields[index])].unit), ['m³', unit]);
+      assert.deepEqual(walls.map((wall) => wall?.[column(fields[2])]), shown);
     }
-    assert.deepEqual(walls.map((wall) => wall?.[column(fields[2])]), ['0.3 m', '300 mm']);
   });
 });
 

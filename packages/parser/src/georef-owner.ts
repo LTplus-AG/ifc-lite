@@ -131,7 +131,7 @@ export function georeferenceOwnerProject(store: IfcDataStore, info: Georeference
  * Metres per length unit of `projectId`; `null` when its length unit cannot be read, `undefined` when it declares
  * none (the file's unit then holds). The rule of `elementLengthUnitScale` in `@ifc-lite/create`.
  */
-function ownLengthUnitScale(store: IfcDataStore, projectId: number): number | null | undefined {
+export function projectLengthUnitScale(store: IfcDataStore, projectId: number): number | null | undefined {
   const units = extractProjectUnits(store.source, store.entityIndex, projectId);
   if (units.isUnreadable('LENGTHUNIT')) return null;
   if (units.resolvedForUnitType('LENGTHUNIT') === undefined) return undefined;
@@ -146,7 +146,7 @@ function ownLengthUnitScale(store: IfcDataStore, projectId: number): number | nu
  */
 export function hasUnreadableLengthUnit(store: IfcDataStore, projectId: number | undefined): boolean {
   const projects = projectIds(store);
-  return projectId !== undefined && projects.indexOf(projectId) > 0 && ownLengthUnitScale(store, projectId) === null;
+  return projectId !== undefined && projects.indexOf(projectId) > 0 && projectLengthUnitScale(store, projectId) === null;
 }
 
 /**
@@ -156,7 +156,7 @@ export function hasUnreadableLengthUnit(store: IfcDataStore, projectId: number |
  */
 export function hasFileLengthUnit(store: IfcDataStore, projectId: number | undefined, firstDeleted = false): boolean {
   if (projectId === undefined || projectIds(store).indexOf(projectId) <= 0) return true;
-  const declared = ownLengthUnitScale(store, projectId);
+  const declared = projectLengthUnitScale(store, projectId);
   const own = declared === undefined && firstDeleted ? 1 : declared;
   if (own === undefined) return true;
   const file = fileLengthUnitScale(store);
@@ -180,7 +180,7 @@ export function propertySetsShareLengthUnit(store: IfcDataStore, a: number, b: n
   // `null` is a declared unit that cannot be read: it equals no other, and the file's placeholder does not stand in for it.
   const inherit = (own: number | null | undefined, from: () => number | null | undefined) => (own === undefined ? from() : own);
   const [left, right] = [one, other].map((id) =>
-    inherit(ownLengthUnitScale(store, id), () => inherit(ownLengthUnitScale(store, projects[0]), () => fileLengthUnitScale(store))) ?? null);
+    inherit(projectLengthUnitScale(store, id), () => inherit(projectLengthUnitScale(store, projects[0]), () => fileLengthUnitScale(store))) ?? null);
   return left !== null && right !== null && Math.abs(left - right) <= 1e-9 * Math.max(left, right);
 }
 
@@ -239,12 +239,12 @@ export function withOwnerLengthUnit(store: IfcDataStore, info: GeoreferenceInfo)
   const projects = projectIds(store);
   const owner = georeferenceOwnerProject(store, info);
   if (owner === undefined || owner === projects[0]) return info;
-  const scale = ownLengthUnitScale(store, owner);
+  const scale = projectLengthUnitScale(store, owner);
   if (scale === undefined) return info;
   if (scale === null) return refusedForOwnerUnits(info, owner, 'length');
   const file = fileLengthUnitScale(store);
   // The file's unit is a placeholder when the first project's cannot be read: this project's own is then named, equal or not.
-  if (ownLengthUnitScale(store, projects[0]) === null) return { ...info, projectLengthUnitScale: scale };
+  if (projectLengthUnitScale(store, projects[0]) === null) return { ...info, projectLengthUnitScale: scale };
   return Math.abs(scale - file) <= 1e-9 * Math.max(scale, file) ? info : { ...info, projectLengthUnitScale: scale };
 }
 

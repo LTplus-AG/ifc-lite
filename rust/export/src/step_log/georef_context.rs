@@ -15,7 +15,7 @@ const UNREADABLE_UNIT: &str = "Cannot edit the file's georeference: it belongs t
 
 /// The operation sets that state a map conversion: the plain one before the
 /// scaled one, as readers take them.
-const OPERATION_SETS: [&str; 2] = ["ePSet_MapConversion", "ePSet_MapConversionScaled"];
+pub(super) const OPERATION_SETS: [&str; 2] = ["ePSet_MapConversion", "ePSet_MapConversionScaled"];
 
 /// The project of the operation property set that places a file without a map
 /// conversion record, as written. A set this session edited (`regenerated`)

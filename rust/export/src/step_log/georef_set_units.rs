@@ -169,9 +169,18 @@ pub(super) fn object_projects<'p>(pass: &'p Pass<'_, '_>, projects: &'p [u32]) -
     }
 }
 
+/// Whether list member `id` is, or may be, a length unit: one that is no
+/// reference, names no record or does not say its kind may be one, as the
+/// reader takes it.
+pub(super) fn may_be_length_unit(pass: &Pass<'_, '_>, id: Option<u32>) -> bool {
+    id.and_then(|id| record(pass, id)).is_none_or(|(ty, attrs)| {
+        ty != "IFCMONETARYUNIT" && matches!(token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())).as_str(), "" | "LENGTHUNIT")
+    })
+}
+
 /// The length unit `project` declares: `None` when it declares none,
 /// `Some(None)` when that cannot be read.
-fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Option<LengthUnit>> {
+pub(super) fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Option<LengthUnit>> {
     let (_, attrs) = record(pass, project?)?;
     let assignment = attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()? as u32;
     let Some((_, units)) = record(pass, assignment).filter(|(ty, _)| ty == "IFCUNITASSIGNMENT") else { return Some(None) };
@@ -182,10 +191,7 @@ fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Opt
         if let Some(unit) = id.and_then(|id| length_unit(pass, id)) {
             return Some(Some(unit));
         }
-        // A member that is no reference, names no record or does not say its kind may be a length unit, as the reader takes it.
-        declared |= id.and_then(|id| record(pass, id)).is_none_or(|(ty, attrs)| {
-            ty != "IFCMONETARYUNIT" && matches!(token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())).as_str(), "" | "LENGTHUNIT")
-        });
+        declared |= may_be_length_unit(pass, id);
     }
     declared.then_some(None)
 }

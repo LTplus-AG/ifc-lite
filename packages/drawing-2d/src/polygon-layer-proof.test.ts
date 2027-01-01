@@ -15,10 +15,11 @@ const box = (x0: number, x1: number, y0: number, y1: number): XY[] => [[x0, y0],
 /** Each layer: its cut lines, joined end to end, and its fills, outline first and then the holes. */
 interface Layer { lines: XY[][]; fills: XY[][][] }
 
-function fits(layers: Layer[], { at: [dx, dy] = [0, 0], joined = true }: { at?: XY; joined?: boolean } = {}): boolean {
+function fits(layers: Layer[], { at: [dx, dy] = [0, 0], joined = true, empty = false }: { at?: XY; joined?: boolean; empty?: boolean } = {}): boolean {
   const at = (points: XY[]): Point2D[] => points.map(([x, y]) => ({ x: x + dx, y: y + dy }));
-  return new LayerProof(layers.map(({ lines }) => lines.map(at)), 1e-4).fits(layers.map(({ fills }) => fills.map(([outer, ...holes]): DrawingPolygon =>
-    ({ polygon: { outer: at(outer), holes: holes.map(at) }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, isCut: true }))), joined);
+  const proof = new LayerProof(layers.map(({ lines }) => lines.map(at)), 1e-4), all = layers.map(({ fills }) => fills.map(([outer, ...holes]): DrawingPolygon =>
+    ({ polygon: { outer: at(outer), holes: holes.map(at) }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, isCut: true })));
+  return joined ? proof.fits(all, empty ? [] : all) : proof.mayStay(all);
 }
 
 /** A wall of two layers, 4 m long: the cut of each is open where they meet, at y = 0.1. */
@@ -74,18 +75,54 @@ describe('LayerProof', () => {
     expect(fits([{ lines: LOWER, fills: [[box(0, 4, 0, 0.1)]] }, { lines: niche, fills: [[box(0, 4, 0.1, 0.2)]] }])).toBe(false);
   });
 
+  it('beside the back of a niche nothing is filled that was empty before', () => {
+    const layers = [{ lines: LOWER, fills: [[box(0, 4, 0, 0.1)]] }, { lines: niche, fills: beside }];
+    expect(fits(layers)).toBe(true);
+    expect(fits(layers, { empty: true })).toBe(false);
+  });
+
   it('a line of one layer with only another one at it does not fit where the two do not meet beside it', () => {
     const own = box(0, 1, 0, 0.1);
     expect(fits([{ lines: [[...own, own[0]]], fills: [] }, { lines: [], fills: [[own]] }])).toBe(false);
   });
 
+  it.each<[string, boolean, XY[][][], XY[][][]]>([
+    ['whose closing edges meet', true, [[box(0, 4, 0, 0.1)]], [[box(0, 4, 0.1, 0.2)]]],
+    ['with a closing edge through air', false, [[box(0, 4, 0, 0.1)]], [[[[0, 0.1], [0, 0.2], [4, 0.2]]]]],
+    ['with a layer missing', false, [[box(0, 4, 0, 0.1)]], []],
+  ])('fills %s: may stay %s', (_, may, lower, upper) => {
+    expect(fits(wall(lower, upper), { joined: false })).toBe(may);
+  });
+
+  it('a closing edge may lie on a line of any layer', () => {
+    const own: XY[][] = [[[0, 0.1], [0, 0], [4, 0], [4, 0.1]]], face = { lines: [[[0, 0.1], [4, 0.1]]] as XY[][], fills: [] };
+    expect(fits([{ lines: own, fills: [[box(0, 4, 0, 0.1)]] }, face], { joined: false })).toBe(true);
+    expect(fits([{ lines: own, fills: [[box(0, 4, 0, 0.1)]] }], { joined: false })).toBe(false);
+  });
+
+  it('proves nothing beside a piece of 0.25 mm', () => {
+    // A third layer fills a joint in the lower one. All three are open at y = 0.1.
+    const open = (x0: number, x1: number): XY[] => [[x0, 0.1], [x0, 0], [x1, 0], [x1, 0.1]];
+    const wide = (joint: number): boolean => fits([
+      { lines: [open(0, 1), open(1 + joint, 4)], fills: [[box(0, 1, 0, 0.1)], [box(1 + joint, 4, 0, 0.1)]] },
+      { lines: [open(1, 1 + joint)], fills: [[box(1, 1 + joint, 0, 0.1)]] }, { lines: UPPER, fills: [[box(0, 4, 0.1, 0.2)]] }]);
+    expect(wide(0.0005)).toBe(true);
+    expect(wide(0.00025)).toBe(false);
+  });
+
+  it('thousands of closed shapes are not compared with each other', () => {
+    const proof = new LayerProof([LOWER.map((line) => line.map(([x, y]) => ({ x, y })))], 1e-4);
+    expect(proof.affords([new Array(1000)])).toBe(true);
+    expect(proof.affords([new Array(20_000)])).toBe(false);
+  });
+
   it('gives up on two thousand lines on top of each other', () => {
-    // Each begins where the others do and ends 0.3 mm farther on, so that no piece is long enough to be refused.
-    const lines = (count: number): Point2D[][][] => Array.from({ length: count }, (_, i) => [[{ x: 0, y: 0 }, { x: 0.0003 * (i + 1), y: 0 }]]);
+    // Each begins where the others do and ends 0.05 mm farther on, so that no piece is long enough to be refused.
+    const lines = (count: number): Point2D[][][] => Array.from({ length: count }, (_, i) => [[{ x: 0, y: 0 }, { x: 0.00005 * (i + 1), y: 0 }]]);
     const few = new LayerProof(lines(20), 1e-4), many = new LayerProof(lines(1999), 1e-4);
-    expect(few.fits(lines(20).map(() => []), false)).toBe(true);
+    expect(few.fits(lines(20).map(() => []), [])).toBe(true);
     expect(few.exhausted).toBe(false);
-    expect(many.fits(lines(1999).map(() => []), false)).toBe(false);
+    expect(many.fits(lines(1999).map(() => []), [])).toBe(false);
     expect(many.exhausted).toBe(true);
   });
 });

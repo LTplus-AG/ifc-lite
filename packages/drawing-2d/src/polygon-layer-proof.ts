@@ -11,6 +11,7 @@
 
 import type { DrawingPolygon, Point2D } from './types.js';
 import { polygonLocalArea } from './math.js';
+import { pointInPolygon } from './polygon-loop-assembly.js';
 
 /** Pieces of a line shorter than this many weld tolerances are not looked at: corners may be off by that much. */
 const LEAST = 4;
@@ -40,6 +41,8 @@ export class LayerProof {
   private readonly rest: number[] = [];
   private readonly o: Point2D;
   private work = MOST_WORK;
+  /** The fills that each layer closes alone. */
+  private alone: readonly (readonly DrawingPolygon[])[] = [];
 
   constructor(lines: readonly (readonly (readonly Point2D[])[])[], private readonly tolerance: number) {
     let most = 0;
@@ -63,12 +66,29 @@ export class LayerProof {
    *   lines, as where two bodies touch, that goes for each;
    * - where it has none, one layer has to end and another one begin. Air there would need a line.
    *
-   * Fills that are `joined` anew also have to cover each place once or not at all, every layer for itself. An
+   * Every layer also has to cover each place once or not at all, for itself. An
    * outline that crosses itself covers a place once less than none, and there its left can't be told from its right.
    *
-   * `fills`: every layer's fills.
+   * `fills`: every layer's fills. `alone`: those it closes alone.
    */
-  fits(fills: readonly (readonly DrawingPolygon[])[], joined: boolean): boolean {
+  fits(fills: readonly (readonly DrawingPolygon[])[], alone: readonly (readonly DrawingPolygon[])[]): boolean {
+    this.alone = alone;
+    this.draw(fills);
+    return this.linesCoveredOnce() && this.allFit(true) && !this.exhausted;
+  }
+
+  /**
+   * Whether the fills that each layer closes alone may stay. They may unless they are wrong for certain: where an
+   * edge that closes one of them has neither a line of the cut, of whatever layer, nor the closing edge of another
+   * layer that runs the other way. Bodies closed by their own lines play no part in this.
+   */
+  mayStay(fills: readonly (readonly DrawingPolygon[])[]): boolean {
+    this.draw(fills);
+    return this.allFit(false) && !this.exhausted;
+  }
+
+  /** Puts these fills into the table, in place of the last ones. */
+  private draw(fills: readonly (readonly DrawingPolygon[])[]): void {
     this.size = this.lines[this.lines.length - 1];
     this.rest.length = 0;
     this.rest.push(this.size);
@@ -80,7 +100,12 @@ export class LayerProof {
       }
       this.rest.push(this.size);
     });
-    return (!joined || this.linesCoveredOnce()) && this.allFit(joined) && !this.exhausted;
+  }
+
+  /** Whether there is work left to sort these closed shapes into outlines and holes, each compared with every other one. */
+  affords(loops: readonly (readonly unknown[])[]): boolean {
+    for (const { length } of loops) this.work -= length * (length - 1) / 2;
+    return !this.exhausted;
   }
 
   private add(ax: number, ay: number, bx: number, by: number, layer: number, side: number): void {
@@ -135,7 +160,7 @@ export class LayerProof {
     const { table, size, tolerance } = this, apart = tolerance * 2, least = tolerance * LEAST, rows = size / ROW, layers = this.lines.length - 1;
     const here: Here = { cut: new Array(layers).fill(0), drawn: new Array(layers).fill(0), net: new Array(layers).fill(0) };
     const at: number[] = [], what: number[] = [], within: number[] = [], seen = new Uint8Array(rows);
-    for (let i = 0; i < size; i += ROW) {
+    for (let i = joined ? 0 : this.rest[0]; i < size; i += ROW) {
       const l = table[i + LENGTH];
       // Where nothing else lies along a line with its own fill, that fits. Anything else there is looked at itself.
       if (l <= least || seen[i / ROW] !== 0 || (table[i + CUT] !== 0 && table[i + SIDE] !== 0)) continue;
@@ -173,11 +198,19 @@ export class LayerProof {
           here.cut[layer] += one * table[j + CUT];
           if (side !== 0) { here.drawn[layer] += one; here.net[layer] += what[e] & 2 ? -one * side : one * side; }
         }
-        if (e + 1 === events || at[e + 1] - at[e] <= least) continue;
+        if (e + 1 === events) continue;
+        const wide = at[e + 1] - at[e];
+        // A piece too short to look beside it: nothing is proved there.
+        if (joined && wide > tolerance && wide <= least) return false;
+        if (wide <= least) continue;
         if ((this.work -= layers) < 0) return false;
         const found = look(here);
+        if (!joined) {
+          if (found === FITS || here.cut.some((lines) => lines > 0)) continue;
+          return false;
+        }
         if (found === WRONG) return false;
-        if (joined && !this.coveredOnce(i, (at[e] + at[e + 1]) / 2, 0, layers)) return false;
+        if (!this.coveredOnce(i, (at[e] + at[e + 1]) / 2, 0, layers)) return false;
         if (found === FITS) {
           before = boundary(here, own);
           if (waiting >= 0 && waiting !== before) return false;
@@ -185,7 +218,11 @@ export class LayerProof {
         } else {
           niche = true;
           // Every edge there sees this, only the next layer's own can tell.
-          if (table[i + SIDE] === 0 || here.net[own] === 0 || before === found) continue;
+          if (table[i + SIDE] === 0 || here.net[own] === 0) continue;
+          // Either layer could claim the place beside it. Empty so far, it stays empty: that shows, a wrong material doesn't.
+          const along = (at[e] + at[e + 1]) / 2, off = 3 * tolerance * here.net[own];
+          if (!this.filledAlone(ax + along * ux - off * uy, ay + along * uy + off * ux)) return false;
+          if (before === found) continue;
           if (waiting >= 0 && waiting !== found) return false;
           waiting = found;
         }
@@ -195,6 +232,14 @@ export class LayerProof {
       if (!niche) for (let k = 0; k < inside; k++) seen[within[k]] = 1;
     }
     return true;
+  }
+
+  private filledAlone(x: number, y: number): boolean {
+    const p = { x: x + this.o.x, y: y + this.o.y };
+    return this.alone.some((polygons) => polygons.some(({ polygon: { outer, holes } }) => {
+      this.work -= outer.length;
+      return pointInPolygon(p, outer) && !holes.some((hole) => pointInPolygon(p, hole));
+    }));
   }
 
   /** Whether each of these layers covers both sides of a row, so far along it, once or not at all. */

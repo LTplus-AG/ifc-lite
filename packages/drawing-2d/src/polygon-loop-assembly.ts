@@ -375,7 +375,7 @@ export function classifyLoops(loops: PolygonLoop[]): Array<{ outer: Point2D[]; h
 /**
  * Ray casting point-in-polygon test
  */
-function pointInPolygon(point: Point2D, polygon: Point2D[]): boolean {
+export function pointInPolygon(point: Point2D, polygon: Point2D[]): boolean {
   let inside = false;
   const n = polygon.length;
   const px = point.x;

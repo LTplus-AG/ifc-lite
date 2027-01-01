@@ -205,9 +205,9 @@ export class PolygonBuilder {
    * share a colour. A single-material entity yields exactly one group and is built
    * as before, with no fill colour stamped (renderers keep their per-`ifcType` / per-entity fill).
    *
-   * Each layer is first closed on its own. Only when {@link LayerProof} finds a place where that can't be
-   * right are they all closed along one direction (#16118), and that is only taken when every layer closes
-   * that way and the result passes the same check.
+   * Each layer is first closed on its own. Only when {@link LayerProof} finds an edge that can't be right
+   * are they all closed along one direction (#16118), and that is only taken when every layer closes
+   * that way and the result is proved at every place.
    */
   private buildEntityPolygons(segments: CutSegment[]): DrawingPolygon[] {
     if (segments.length === 0) return [];
@@ -235,7 +235,7 @@ export class PolygonBuilder {
     if (!multiMaterial || groups.every((group) => this.isClosed(group))) return separate.flat();
     const lines = groups.map((group) => this.chainsOf(group).map((chain) => straight(chain, this.tolerance)));
     const proof = new LayerProof(lines, this.tolerance);
-    if (proof.fits(separate, false) || proof.exhausted) return separate.flat();
+    if (proof.mayStay(separate) || proof.exhausted) return separate.flat();
     for (const closing of layerClosings(segments, this.tolerance)) {
       const loops: PolygonLoop[][] = [];
       for (const group of groups) {
@@ -244,8 +244,9 @@ export class PolygonBuilder {
         loops.push(closed);
       }
       if (loops.length < groups.length) continue;
+      if (!proof.affords(loops)) break;
       const joined = fills(loops);
-      if (proof.fits(joined, true)) return joined.flat();
+      if (proof.fits(joined, separate)) return joined.flat();
     }
     return separate.flat();
   }

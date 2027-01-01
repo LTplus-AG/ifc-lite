@@ -23,7 +23,7 @@ export const lcaPanelFr = {
   'lcaPanel.total': 'Total',
   'lcaPanel.partial': { one: "{count} part n'a pas été calculée, le total est donc partiel.", other: "{count} parts n'ont pas été calculées, le total est donc partiel." },
   'lcaPanel.gaps.title': 'Non calculé',
-  'lcaPanel.gap.unresolved': 'Matériau non résolu',
+  'lcaPanel.gap.unresolved': 'Les affectations de matériaux sont contradictoires ou illisibles',
   'lcaPanel.gap.incomplete': 'Aucun volume de matériau',
   'lcaPanel.gap.noQuantity': 'Aucun volume',
   'lcaPanel.gap.unassigned': 'Aucune entrée KBOB',

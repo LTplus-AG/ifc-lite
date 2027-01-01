@@ -5,6 +5,7 @@
 import type { Catalogue } from '../../registry';
 
 export const noticesRu = {
+  'lcaPanel.gap.unresolved': 'Назначения материалов противоречат друг другу или не читаются',
   // Cloud sources
   'notices.sources.synced': 'Файл {file} синхронизирован из {provider}',
   'notices.sources.syncedModels': { one: 'Синхронизирована {count} модель из {provider}', few: 'Синхронизировано {count} модели из {provider}', many: 'Синхронизировано {count} моделей из {provider}', other: 'Синхронизировано {count} модели из {provider}' },

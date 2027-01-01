@@ -46,7 +46,7 @@ const LCA_INDICATOR_UNITS = {
 } as const satisfies Record<IndicatorKey, string>;
 
 const LCA_ISSUE_LABELS: Readonly<Record<RowIssue, string>> = {
-  unresolved: 'Material not resolved',
+  unresolved: 'Material assignments conflict or cannot be read',
   incomplete: 'No material volumes',
   'no-quantity': 'No volume',
   unassigned: 'No KBOB match',

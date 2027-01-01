@@ -26,7 +26,7 @@ export const lcaPanelEn = {
   'lcaPanel.total': 'Total',
   'lcaPanel.partial': { one: '{count} share was not calculated, so the total is partial.', other: '{count} shares were not calculated, so the total is partial.' },
   'lcaPanel.gaps.title': 'Not calculated',
-  'lcaPanel.gap.unresolved': 'Material not resolved',
+  'lcaPanel.gap.unresolved': 'Material assignments conflict or cannot be read',
   'lcaPanel.gap.incomplete': 'No material volumes',
   'lcaPanel.gap.noQuantity': 'No volume',
   'lcaPanel.gap.unassigned': 'No KBOB match',

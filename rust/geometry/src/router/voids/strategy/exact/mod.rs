@@ -11,7 +11,7 @@ use crate::program::openings::execute::Execution;
 use crate::router::voids::admission::{aabb_engulfs, ENGULF_TOLERANCE};
 use crate::router::voids::covered_host::box_covers_original;
 use crate::router::voids::strategy::inner::HostPose;
-use crate::router::voids::CutterKind;
+use crate::router::voids::{volume, CutterKind, VoidContext};
 use crate::{Mesh, Point3};
 use rustc_hash::FxHashMap;
 
@@ -28,6 +28,9 @@ pub(in crate::router::voids) struct ExactState {
     /// Openings already cut (by the coaxial union or a batched group); the
     /// later passes skip them.
     consumed: Vec<bool>,
+    /// Indexed like the prepared cutters. Allocate only for a retained
+    /// retessellation, which changes the mesh but removes no solid (#6516).
+    missed: Vec<bool>,
     /// Disjoint groups of opening indices (len >= 2 only); each is cut INLINE
     /// at its first member's position in the sequential loop, so the relative
     /// order of batched vs sequential cutters matches the pure sequential
@@ -46,11 +49,19 @@ impl ExactState {
     fn new(opening_count: usize, unsplit_triangles: usize) -> Self {
         Self {
             consumed: vec![false; opening_count],
+            missed: Vec::new(),
             groups: Vec::new(),
             group_of: FxHashMap::default(),
             host_mutated: false,
             unsplit_triangles,
         }
+    }
+
+    fn retained_miss(&mut self, index: usize) {
+        if self.missed.is_empty() {
+            self.missed.resize(self.consumed.len(), false);
+        }
+        self.missed[index] = true;
     }
 
     /// The triangles a cut of `host` is judged by (`cut_retains_triangles`).
@@ -138,7 +149,11 @@ impl<'a> ExactTail<'a> {
     /// then per opening its batch (cut at the group's first member), its
     /// sequential cut and, on a kernel miss, its #635 fallback. Changing it
     /// is a geometry and diagnostics change (`mesh-determinism.md`).
-    pub(in crate::router::voids) fn run(mut self, context: CutContext<'_>) -> (Mesh, bool) {
+    pub(in crate::router::voids) fn run(
+        mut self,
+        context: CutContext<'_>,
+        ctx: &VoidContext,
+    ) -> (Mesh, bool) {
         let CutContext { execution, clipper, wall_min, wall_max, .. } = context;
         let (host, all_openings, state) = (&mut self.host, &self.all_openings, &mut self.state);
         // COAXIAL FOOTPRINT-UNION for OVERLAPPING clusters (issue #129, flag
@@ -160,7 +175,7 @@ impl<'a> ExactTail<'a> {
             if state.cut_group(host, all_openings, clipper, opening_idx) {
                 continue; // this opening was handled with its group
             }
-            match state.cut_one(host, opening, context) {
+            match state.cut_one(host, opening_idx, opening, context) {
                 Flow::Next => {}
                 Flow::Stop => break,
                 Flow::Fallback(attempt) => {
@@ -189,6 +204,11 @@ impl<'a> ExactTail<'a> {
                     state.fallback_635(host, context, attempt);
                 }
             }
+        }
+        if !state.missed.is_empty() {
+            volume::record_retained_misses(
+                execution, ctx, &state.missed, (wall_min, wall_max), context.pose,
+            );
         }
         (self.host, self.state.host_mutated)
     }

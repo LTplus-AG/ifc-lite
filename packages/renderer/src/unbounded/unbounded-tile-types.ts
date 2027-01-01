@@ -50,6 +50,11 @@ export interface UnboundedTilePayload {
   instanceCount: number;
 }
 
+export interface UnboundedBounds {
+  min: readonly [number, number, number];
+  max: readonly [number, number, number];
+}
+
 export interface UnboundedHlodBoxRecord {
   tileId: number;
   /** Owning model index for federated picking (defaults to the layer's `modelIndex`, `0`). `sampleProductId` must be globally unique across distinct models. */

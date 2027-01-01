@@ -15,10 +15,11 @@ use super::wire::*;
 const MAX_NON_DRAWABLE: usize = 16_384;
 const MAX_DRAWABLE: usize = 16_384;
 const NON_DRAWABLE_TABLES: [usize; 4] = [M_NON_DRAWABLE, M_NON_DRAWABLE_OLD, M_SKIPPED_ITEMS, M_SKIPPED_ITEMS_OLD];
-const ITEM_CLASS_TABLES: [usize; 6] = [
+const ITEM_CLASS_TABLES: [usize; 8] = [
     M_DRAWABLE_ITEMS, M_DRAWABLE_ITEMS_OLD,
     M_NON_DRAWABLE, M_NON_DRAWABLE_OLD,
     M_SKIPPED_ITEMS, M_SKIPPED_ITEMS_OLD,
+    M_FACE_SETS, M_FACE_SETS_OLD,
 ];
 
 impl UnboundedStreamScannerCore {
@@ -52,7 +53,7 @@ impl UnboundedStreamScannerCore {
         self.m_put(live, id, kind);
     }
 
-    /// A redefinition replaces every earlier representation-item classification of `id`.
+    /// A redefinition replaces every earlier representation-item classification of `id`, also as a face set.
     pub(super) fn forget_item_class(&mut self, id: u32) {
         for map in ITEM_CLASS_TABLES { self.maps[map].remove(&id); }
     }

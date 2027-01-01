@@ -1491,9 +1491,9 @@ issues/841_house_stack_overflow.ifc	4374	Clipping	0	58	0	0	0	-	0	3266357
 issues/841_house_stack_overflow.ifc	4897	Clipping	0	84	0	0	0	-	0	986931
 issues/841_house_stack_overflow.ifc	5904	Clipping	0	120	0	0	0	-	0	13960888
 issues/841_house_stack_overflow.ifc	13928	SweptSolid	0	28	0	0	0	-	0	18323477
-issues/845_wall_elemented_case.ifc	130	SweptSolid	0	96	0	0	0	-	0	30972
-issues/845_wall_elemented_case.ifc	133	SweptSolid	0	264	0	0	0	-	27	122855
-issues/845_wall_elemented_case.ifc	145	SweptSolid	0	96	0	0	0	-	27	106539
+issues/845_wall_elemented_case.ifc	130	SweptSolid	0	144	0	0	0	-	30	30972
+issues/845_wall_elemented_case.ifc	133	SweptSolid	0	240	0	0	0	-	6	122855
+issues/845_wall_elemented_case.ifc	145	SweptSolid	0	72	0	0	0	-	6	106539
 issues/845_wall_elemented_case.ifc	146	SweptSolid	0	72	0	0	0	-	6	106412
 issues/845_wall_elemented_case.ifc	148	unknown	0	0	0	0	0	-	0	0
 issues/853_slab_pocket.ifc	303	SweptSolid	0	216	0	0	0	-	0	1185753
@@ -1667,4 +1667,4 @@ various/rvt01.ifc	37455	Tessellation	0	92	1	0	7	-	1	97937
 various/rvt01.ifc	37570	SweptSolid	0	20	0	0	0	-	2	40322
 various/rvt01.ifc	38680	Tessellation	0	84	0	0	0	-	10	411093
 various/rvt01.ifc	38745	SweptSolid	0	20	0	0	0	-	2	121756
-various/rvt01.ifc	38800	SweptSolid	0	136	0	0	0	-	27	369686
+various/rvt01.ifc	38800	SweptSolid	0	136	0	0	0	-	27	369703

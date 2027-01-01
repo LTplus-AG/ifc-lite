@@ -22,12 +22,15 @@ const placement = (id: number, xyz: string, parent = '$') =>
 
 /** One read window for each text, the header in front of the first. Other records fill each window up. */
 function fileOf(...windows: string[]): File {
-  const line = (id: number, length: number) => `#${id}=IFCLABEL('${'x'.repeat(length - 22)}');\n`;
+  const suffix = "');\n";
+  const line = (id: number, length: number) => `#${id}=IFCLABEL('`.padEnd(length - suffix.length, 'x') + suffix;
   const parts = windows.map((text, i) => {
     const all = (i ? '' : header) + text;
     if (i === windows.length - 1) return all + end;
     const rest = WINDOW - all.length, n = Math.floor(rest / 1000), first = 1_000_000 + 10_000 * i;
-    return all + Array.from({ length: n }, (_, k) => line(first + k, k ? 1000 : rest - 1000 * (n - 1))).join('');
+    const part = all + Array.from({ length: n }, (_, k) => line(first + k, k ? 1000 : rest - 1000 * (n - 1))).join('');
+    assert.equal(part.length, WINDOW, 'each padded ASCII section must fill exactly one scan window');
+    return part;
   });
   return new File(parts, 'late.ifc');
 }
@@ -46,7 +49,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
   }
 
   /** `batches` holds the products of each batch, `at` the middle of the tile of a product, IFC axes, `lost` those without a position. */
-  async function scan(file: Pick<File, 'size' | 'slice'>, maxBlocks?: number) {
+  async function scan(file: Pick<File, 'size' | 'slice'>, maxBlocks?: number, scanFrame = frame) {
     const { scanFile } = await load();
     const { SpatialTileBinner } = await import('./unbounded-tile-binning.js');
     const original = SpatialTileBinner.prototype.assignBatch;
@@ -55,7 +58,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
       return original.call(this, args);
     });
     const batches: number[][] = [], tileOf = new Map<number, number>();
-    const steps = scanFile(file, frame, maxBlocks);
+    const steps = scanFile(file, scanFrame, maxBlocks);
     let step = await steps.next();
     for (; !step.done; step = await steps.next()) {
       const { tileKeys, tileProductIds } = step.value.batch;
@@ -119,6 +122,109 @@ describe('placements the scanner cannot follow', { skip }, () => {
       '#103=IFCDIRECTION((0.,0.,1.));\n#104=IFCDIRECTION((0.,1.,0.));\n';
     const { at } = await scan(fileOf(placement(110, '7.,0.5,2.', '#100') + wall(10, 110), '', parent));
     assert.deepEqual(at(10), [99.5, 27, 32]);
+  });
+
+  // The rotations cancel. Reboxing after the first rotation would enlarge the
+  // extents, and replaying only the child translation would turn the triangle.
+  const childPlacement = '#1=IFCCARTESIANPOINT((5.,0.,2.));#2=IFCAXIS2PLACEMENT3D(#1,#4,#5);#3=IFCLOCALPLACEMENT(#100,#2);'
+    + '#4=IFCDIRECTION((0.,0.,1.));#5=IFCDIRECTION((3.,4.,0.));#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);';
+  const face = '#10=IFCCARTESIANPOINTLIST3D(((107.,18.,3.),(120.,12.,7.),(100.,10.,1.)));#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);'
+    + "#12=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#11));#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));"
+    + '#14=IFCWALL($,$,$,$,$,#3,#13,$);';
+  const child = childPlacement + face;
+  const lateParent = '#100=IFCLOCALPLACEMENT($,#101);#101=IFCAXIS2PLACEMENT3D(#102,#103,#104);'
+    + '#102=IFCCARTESIANPOINT((100.,20.,30.));#103=IFCDIRECTION((0.,0.,1.));';
+  const direction = '#104=IFCDIRECTION((3.,-4.,0.));';
+  const expected = [[203, 33, -34], [223, 39, -26]];
+
+  it('frames a displaced face set on opening and Home even when its rotated parent arrives late (#14545)', async () => {
+    const { scoutFile } = await load();
+    const parent = lateParent + direction;
+    // Evict #104 before the second push. take() must recover it with the
+    // product window, whereas a later parent requires rest() after the scan.
+    const directions = Array.from({ length: 8_200 }, (_, i) => '#' + (200 + i) + '=IFCDIRECTION((1.,0.,0.));').join('');
+    for (const [file, batch] of [
+      [fileOf(child + parent), 0],
+      [fileOf(child, parent), 2],
+      [fileOf(direction + directions, child + lateParent), 1],
+    ] as const) {
+      const scout = await scoutFile(file);
+      assert.deepEqual([scout.window0BoundsMin, scout.window0BoundsMax], expected);
+      assert.deepEqual([...scout.firstProductIds], [14]);
+      const { metered, reads } = meter(file);
+      const { batches, tile, result } = await scan(metered);
+      // It is drawn far from its placement, so it is assigned once, after the scan, with its neighbours.
+      assert.deepEqual(batches.flat(), [14]);
+      if (batch === 1) assert.ok(reads.length > 2, 'the earlier direction was recovered by a lookup');
+      assert.deepEqual([result.boundsMinYup, result.boundsMaxYup], expected);
+      assert.deepEqual([tile(14).min, tile(14).max], expected);
+      assert.equal(tile(14).suppressHlod, true);
+    }
+  });
+
+  it('frames both distant face sets of one Body on open and Home in either order (#14545)', async () => {
+    const { scoutFile } = await load();
+    const sets = '#10=IFCCARTESIANPOINTLIST3D(((2000.,1.,2.),(2010.,9.,1.),(2003.,3.,8.)));'
+      + '#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);'
+      + '#30=IFCCARTESIANPOINTLIST3D(((5000.,-4.,0.),(5007.,6.,10.),(4997.,2.,-2.)));'
+      + '#31=IFCTRIANGULATEDFACESET(#30,$,.F.,((1,2,3)),$);';
+    // The two rotations cancel, leaving a translation of (103, 16, 32) in IFC axes.
+    const bounds = [[2103, 30, -25], [5110, 42, -12]];
+    const parent = lateParent + direction;
+    for (const items of ['#11,#31', '#31,#11']) {
+      const product = childPlacement + sets
+        + `#12=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(${items}));`
+        + '#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));#14=IFCWALL($,$,$,$,$,#3,#13,$);';
+      for (const file of [fileOf(product + parent), fileOf(product, parent)]) {
+        const scout = await scoutFile(file);
+        assert.deepEqual([scout.window0BoundsMin, scout.window0BoundsMax], bounds, items);
+        const { batches, result, tile } = await scan(file);
+        assert.deepEqual(batches.flat(), [14]);
+        assert.deepEqual([result.boundsMinYup, result.boundsMaxYup], bounds, items);
+        assert.deepEqual([tile(14).min, tile(14).max], bounds, items);
+      }
+    }
+  });
+
+  it('preserves face bounds when both placement levels follow the product in separate windows (#14545)', async () => {
+    // Neither placement is present when the face is scanned. The scout sees
+    // the child, but only the full scan can compose both rotations.
+    const { scoutFile } = await load();
+    const file = fileOf(face, childPlacement, lateParent + direction);
+    const scout = await scoutFile(file);
+    assert.deepEqual([...scout.firstProductIds], [14]);
+    assert.deepEqual([scout.window0BoundsMin, scout.window0BoundsMax], [[-50, -50, -50], [50, 50, 50]]);
+
+    const { batches, lost, result, tile } = await scan(file, undefined, scout);
+    assert.deepEqual(batches.slice(0, 2).flat(), [], 'the product waits for the complete placement chain');
+    assert.deepEqual(batches.flat(), [14]);
+    assert.equal(lost.has(14), false);
+    assert.deepEqual([tile(14).min, tile(14).max], expected);
+    assert.deepEqual([result.boundsMinYup, result.boundsMaxYup], expected);
+    assert.equal(tile(14).suppressHlod, true);
+  });
+
+  it('keeps sparse face bounds with their product when late parents are looked up out of order (#14545)', async () => {
+    // The first product has no list and lies inside the triangle bounds.
+    // Parent #100 sorts before #300 but its product must still be emitted second.
+    const file = fileOf(wall(200, 300), child, lateParent + direction + placement(300, '210.,30.,35.'));
+    const { batches, result, tile } = await scan(file);
+    assert.deepEqual(batches.flat(), [200, 14]);
+    assert.equal(tile(14).suppressHlod, true);
+    assert.deepEqual(result.boundsMinYup, [203, 33, -34]);
+    assert.deepEqual(result.boundsMaxYup, [223, 39, -26]);
+  });
+
+  it('never frames local coordinates when the rotated parent stays unknown (#14545)', async () => {
+    const { scoutFile } = await load();
+    const file = fileOf(child, lateParent);
+    const scout = await scoutFile(file);
+    const { lost, tile, result } = await scan(file);
+    const fallback = [[-50, -50, -50], [50, 50, 50]];
+    assert.deepEqual([...lost], [14]);
+    assert.equal(tile(14).unplaced, true);
+    assert.deepEqual([scout.window0BoundsMin, scout.window0BoundsMax], fallback);
+    assert.deepEqual([result.boundsMinYup, result.boundsMaxYup], fallback);
   });
 
   const broken = {

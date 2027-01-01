@@ -47,6 +47,8 @@
 //! the shared test oracles can delegate to it.
 
 mod area;
+mod shell_contact;
+mod shell_winding;
 mod closure;
 mod connected;
 mod hairline;
@@ -79,3 +81,7 @@ pub use shape::triangle_shape;
 #[cfg(feature = "test-support")]
 pub use shape::TriangleShape;
 pub use volume::{signed_volume, signed_volume_about, volume_reference};
+// The opening-volume check (#14997).
+pub(crate) use area::{cut_measures, triangle_balance, CutMeasures};
+pub(crate) use shell_winding::{has_conflicting_shell_winding, winding};
+pub(crate) use volume::referenced_bounds;

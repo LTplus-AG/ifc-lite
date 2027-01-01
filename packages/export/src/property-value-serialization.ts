@@ -153,13 +153,22 @@ export function serializePropertyList(
   onLabels?: () => void,
 ): string {
   if (!Array.isArray(value)) return '$';
+  // IfcLabel is STRING(255). Count characters before STEP escaping, including
+  // a supplementary character only once. WR31 applies to the fallback too.
+  const stringType = () => value.some(item => {
+    if (typeof item !== 'string' || item.length <= 255) return false;
+    let count = 0;
+    for (const _character of item) if (++count > 255) return true;
+    return false;
+  }) ? PropertyValueType.Text : PropertyValueType.String;
   const labels = () => {
     onLabels?.();
-    return `(${value.map(item => serializePropertyValue(item, PropertyValueType.String)).join(',')})`;
+    const fallback = stringType();
+    return `(${value.map(item => serializePropertyValue(item, fallback)).join(',')})`;
   };
   const family = typeof value[0];
   const type = family === 'number' ? PropertyValueType.Real
-    : family === 'boolean' ? PropertyValueType.Boolean : PropertyValueType.String;
+    : family === 'boolean' ? PropertyValueType.Boolean : stringType();
   const tokens: string[] = [];
   for (const item of value) {
     if (typeof item !== family || !(typeof item === 'string' || typeof item === 'boolean'

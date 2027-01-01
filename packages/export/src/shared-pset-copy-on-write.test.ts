@@ -447,14 +447,46 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
     expect(result.stats.warnings).toContainEqual(expect.stringContaining('Custom_B.Mixed'));
   });
 
+  it('uses one unbounded text type for long labels, mixed lists and undeclared strings', async () => {
+    const long = 'x'.repeat(256);
+    const { store } = await exportEdited(view => {
+      view.setProperty(WALL_A, 'Custom_B', 'Declared', [long], PropertyValueType.List, undefined, false, 'IFCLABEL');
+      view.setProperty(WALL_A, 'Custom_B', 'Mixed', [1, long], PropertyValueType.List);
+      view.setProperty(WALL_A, 'Custom_B', 'Strings', ['short', long], PropertyValueType.List);
+    });
+    const props = extractPropertiesOnDemand(store, WALL_A).find(p => p.name === 'Custom_B')!.properties;
+    expect(props.find(p => p.name === 'Declared')).toMatchObject({ dataType: 'IFCTEXT', values: [long] });
+    expect(props.find(p => p.name === 'Mixed')).toMatchObject({ dataType: 'IFCTEXT', values: ['1', long] });
+    expect(props.find(p => p.name === 'Strings')).toMatchObject({ dataType: 'IFCTEXT', values: ['short', long] });
+  });
+
+  it('groups repeated list warnings while linking every generated property', async () => {
+    const store = await parse(SHARED_PSET_IFC);
+    const view = liveView(store);
+    for (const id of [WALL_A, WALL_B, WALL_C]) {
+      view.setProperty(id, 'Custom_B', 'Flags', [id, true], PropertyValueType.List);
+    }
+    const result = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const warnings = result.stats.warnings.filter(line => line.includes('Custom_B.Flags'));
+    expect(warnings).toHaveLength(1);
+    const ids = result.stats.recordWarnings?.filter(entry => entry.message === warnings[0]).map(entry => entry.recordId);
+    const text = new TextDecoder().decode(result.content);
+    const records = [...text.matchAll(/#(\d+)\s*=\s*IFCPROPERTYLISTVALUE\('Flags'/g)].map(match => Number(match[1]));
+    expect(records).toHaveLength(3);
+    expect(ids?.sort()).toEqual(records.sort());
+  });
+
   it('uses the destination schema when converting an edited file', async () => {
     const store = await parse(SHARED_PSET_IFC);
     const view = liveView(store);
     view.setProperty(WALL_A, 'Custom_B', 'Dates', ['2027-01-01'], PropertyValueType.List, undefined, false, 'IFCDATE');
+    view.setProperty(WALL_A, 'Custom_B', 'Counts', [3, 4], PropertyValueType.List, undefined, false, 'IFCINTEGER');
     const result = new StepExporter(store, view).export({ schema: 'IFC2X3', applyMutations: true });
     const saved = await parse(new TextDecoder().decode(result.content));
-    expect(extractPropertiesOnDemand(saved, WALL_A).find((p) => p.name === 'Custom_B')?.properties)
-      .toContainEqual(expect.objectContaining({ name: 'Dates', dataType: 'IFCLABEL', values: ['2027-01-01'] }));
+    const props = extractPropertiesOnDemand(saved, WALL_A).find(p => p.name === 'Custom_B')!.properties;
+    expect(props.find(p => p.name === 'Dates')).toMatchObject({ dataType: 'IFCLABEL', values: ['2027-01-01'] });
+    expect(result.stats.warnings).toContainEqual(expect.stringContaining('Custom_B.Dates'));
+    expect(props.find(p => p.name === 'Counts')).toMatchObject({ dataType: 'IFCINTEGER', values: ['3', '4'] });
   });
 
   it('drops the length unit when a numeric list is replaced with labels', async () => {

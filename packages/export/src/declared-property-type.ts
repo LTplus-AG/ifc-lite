@@ -102,7 +102,7 @@
  *    a schema bump adds one this table has not heard of. That test used to ask
  *    the question by NAME (`/Positive|NonNegative|Normalised/`), which is how
  *    `IfcPHMeasure` and `IfcHeatingValueMeasure` sat outside the table for as
- *    long as they did (#3268). String widths, which the
+ *    long as they did (#3268). For scalar regeneration, string widths, which the
  *    registry DOES carry (`IfcLabel: 'STRING(255)'`), are deliberately not
  *    gated: every fallback for a string shape is itself `IFCLABEL` /
  *    `IFCIDENTIFIER`, so rejecting an over-long label would emit the identical
@@ -370,7 +370,7 @@ export function validatePropertyDataType(value: string | number | boolean | null
 }
 
 /** A declaration may exist only in the source schema. Resolve it once in
- * the destination, and keep the old labels for the entire list on a miss. */
+ * the destination, and use one string type for the entire list on a miss. */
 function listValue(value: unknown, dataType: string | undefined, target: IfcSchemaVersion, onLabels?: () => void): string {
   const member = dataType?.trim();
   if (!member) return serializePropertyList(value, undefined, onLabels);

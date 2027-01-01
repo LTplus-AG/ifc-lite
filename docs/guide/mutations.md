@@ -207,9 +207,11 @@ The TypeScript STEP exporter now keeps numbers and booleans typed in an
 `IfcBoolean`. To request whole numbers, pass `'IFCINTEGER'` as the eighth
 argument. A length list keeps its compatible measure and unit.
 
-Mixed lists still write as labels. If the declared member type is missing
-from the target schema or cannot hold every value, the whole list also
-writes as labels. The export continues and `stats.warnings` names the property.
+Mixed lists and lists whose declared type is missing or incompatible in the
+target schema use strings. String lists without a usable declaration use
+`IfcLabel` up to 255 characters and `IfcText` for the whole list if any member
+is longer. For mixed or incompatible lists, `stats.warnings` names each affected
+property once and `stats.recordWarnings` links the message to each record.
 
 ### Mutation History
 

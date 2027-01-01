@@ -411,6 +411,20 @@ test('stitcher hides internal blob-raster symbols, wires finalize init, and hand
       assert.equal(warnings.length, 1);
       assert.match(warnings[0], /IfcBlobTexture decoder is not initialized/);
       bApi.free();
+
+      // 3) A decode while initExtras() is in flight says so, also exactly once; afterwards it decodes.
+      warnings.length = 0;
+      const loadingMod = await import(`${pathToFileURL(join(pkgDir, 'ifc-lite.js')).href}?blobloading=${Date.now()}`);
+      await loadingMod.default();
+      const lApi = new loadingMod.IfcAPI();
+      const loading = loadingMod.initExtras(new Uint8Array());
+      assert.equal(lApi.decode(Uint8Array.of(1, 2, 3, 4)), undefined);
+      assert.equal(lApi.decode(Uint8Array.of(5, 6, 7, 8)), undefined);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /still loading.*Await initExtras\(\)/);
+      await loading;
+      assert.deepEqual([...lApi.decode(Uint8Array.of(9, 8, 7, 6))], [1, 0, 0, 0, 1, 0, 0, 0, 9, 8, 7, 6]);
+      lApi.free();
     } finally {
       process.getBuiltinModule = savedGetBuiltin;
       console.warn = savedWarn;

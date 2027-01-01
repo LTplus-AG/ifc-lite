@@ -162,6 +162,25 @@ function withPrepassCache<T>(api: RemeshApi, operation: () => T): T {
  * buffer and would otherwise leak into the next request).
  */
 export function remeshOnApi(api: RemeshApi, req: RemeshRequest, now: () => number = () => performance.now()): RemeshResult {
+  return remeshPass(api, req, now, false)!;
+}
+
+/**
+ * `remeshOnApi`, or `null` when the targets would be drawn from a buffer that
+ * holds an `IfcBlobTexture`. The caller then loads the raster decoder and calls
+ * `remeshOnApi`: a wasm call is synchronous and cannot wait for it. Comparison
+ * requests draw nothing, so they never ask for the decoder.
+ */
+export function remeshUnlessBlobTextured(api: RemeshApi, req: RemeshRequest): RemeshResult | null {
+  return remeshPass(api, req, () => performance.now(), !isComparison(req));
+}
+
+/** A request that only measures geometry. `with-meshes` is not one: its meshes are drawn. */
+function isComparison(req: RemeshRequest): boolean {
+  return req.geometryEvidence === 'only' || req.geometryEvidence === 'source-meshes';
+}
+
+function remeshPass(api: RemeshApi, req: RemeshRequest, now: () => number, stopAtBlobTexture: boolean): RemeshResult | null {
   const start = now();
   return withPrepassCache(api, () => {
     // Inside the scope: a pre-pass that throws part-way may already have
@@ -172,8 +191,9 @@ export function remeshOnApi(api: RemeshApi, req: RemeshRequest, now: () => numbe
     if (jobs.length === 0) {
       return { meshes: [], csgFailures: 0, ms: { prepass: prepassDone - start, produce: 0 } };
     }
+    if (stopAtBlobTexture && prePass.hasBlobTexture) return null;
     const { frame, geometryEvidence } = req;
-    const usePrepassStyles = geometryEvidence === 'only' || geometryEvidence === 'source-meshes';
+    const usePrepassStyles = isComparison(req);
     const unitBatches = splitJobsByProjectUnits(
       jobs, prePass.unitScale, prePass.planeAngleToRadians, prePass.projectUnits,
     );

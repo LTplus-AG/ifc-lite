@@ -14,8 +14,16 @@ The package splits cold-load IFC parsing/meshing (`pkg/ifc-lite_bg.wasm`) from
 on-demand secondary features (`pkg-extras/ifc-lite-extras_bg.wasm`: exporters,
 LandXML, clash, scan, PDF vector, appearance, and 2D/topology/room tools). In a
 browser, call `await initExtras()` (re-exported from `@ifc-lite/wasm`) before
-invoking any extras-backed export or tool; cold IFC loads never fetch or compile
-`ifc-lite-extras_bg.wasm`.
+invoking any extras-backed export or tool; cold IFC loads do not fetch or compile
+`ifc-lite-extras_bg.wasm`, with one exception: embedded `IfcBlobTexture` pictures.
+
+The PNG and JPEG decoder for `IfcBlobTexture` is in the extras bundle. Deploy
+`pkg-extras/ifc-lite-extras_bg.wasm` next to the core bundle to show these
+pictures in a browser. `@ifc-lite/geometry` loads it when a model needs it. If
+you call `IfcAPI` directly, check `hasBlobTexture` on the pre-pass result and
+`await initExtras()` before `processGeometryBatch`: a synchronous call cannot
+wait for the decoder. Without it, the geometry is the same, the picture is
+missing, and the console shows a warning.
 
 The package includes generated private JavaScript helpers under `pkg/snippets/`
 when the WASM bindings import them. Keep these files beside the generated glue;

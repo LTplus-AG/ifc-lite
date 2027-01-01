@@ -3,8 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! A shell with a seam narrower than the cut rule's 0.1 mm grid still holds
-//! the void pieces inside it, and nesting reads the same with and without
-//! such a seam (#14136).
+//! the void pieces inside it, and with one such outer shell nesting reads the
+//! same with and without the seam (#14136). Not so with a second seamed
+//! shell inside the first: every open piece is one container, so a closed
+//! void between two of them hides the inner one.
 //!
 //! A batched cut left a slab part as an outer shell with a seam of a few
 //! hundredths of a millimetre plus eight closed void pieces wound inward. The
@@ -186,8 +188,10 @@ fn voids_that_touch_inside_one_solid_stay_voids_14136() {
 }
 
 /// A mesh authored inside out throughout reads like its mirror image. With a
-/// seam the outer shell is open and inward, so it is left as authored, and
-/// so is everything it holds: the same volume with the other sign.
+/// seam the outer shell is open and inward: it is left as authored and holds
+/// nothing, so the solid in it is turned outward, as a solid of its own, and
+/// the void in that solid stays a void. Here that gives the same volume with
+/// the other sign; a solid wound like the shell would be turned as well.
 #[test]
 fn a_mesh_authored_inside_out_reads_like_its_mirror_image_14136() {
     let inner = [cube_at(1.0, 8.0, &[]), inward_cube(3.0, 4.0)];
@@ -223,6 +227,50 @@ fn rays_through_the_seam_in_both_pairs_leave_the_mesh_as_before_14136() {
     let (volume, untouched) = oriented(Seam::OnRayFace, false, &[void]);
     assert!(untouched);
     assert!((volume - (OUTER + 8.0)).abs() < 1e-2, "volume {volume}, expected 1008");
+}
+
+/// A closed piece that touches the outer shell from inside: from a point on
+/// the shell one ray leaves at once and the other crosses the solid, in both
+/// pairs, so nothing is known about that piece. It reads as without the
+/// search, and the search goes on for the others: the void beside it stays a
+/// void. Not fixed: a void flush with the outer face is turned outward, as
+/// before, and an island in it is then read as a cavity of that, as before.
+#[test]
+fn a_piece_that_touches_the_outer_shell_does_not_stop_the_search_14136() {
+    let at = [0.0, 6.0, 3.0];
+    each_seam(&[inward_cube(1.0, 2.0), moved(inward_cube(0.0, 2.0), at)], OUTER - 8.0 + 8.0, "a void flush with the outer face");
+    each_seam(&[inward_cube(1.0, 2.0), moved(cube_at(0.0, 2.0, &[]), at)], OUTER - 8.0 + 8.0, "a block standing on the outer face from inside");
+    let island = moved(cube_at(0.0, 1.0, &[]), [0.5, 6.5, 3.5]);
+    each_seam(&[inward_cube(1.0, 2.0), moved(inward_cube(0.0, 2.0), at), island], OUTER - 8.0 + 8.0 - 1.0, "an island in a void flush with the outer face");
+}
+
+/// One triangle collapsed to a line in a face of the outer shell. Its two
+/// half-edges pair with each other, so it passes as a closed piece of one
+/// triangle, with its corners on the shell. It encloses nothing and is no
+/// piece to search for: the void stays a void.
+#[test]
+fn a_collapsed_triangle_in_the_outer_shell_is_no_closed_piece_14136() {
+    let mut line = Mesh::new();
+    for p in [[0.0f32, 2.0, 7.0], [0.0, 2.0, 7.0], [0.0, 3.0, 7.0]] {
+        line.positions.extend_from_slice(&p);
+        line.normals.extend_from_slice(&[0.0; 3]);
+    }
+    line.indices.extend_from_slice(&[0, 1, 2]);
+    each_seam(&[inward_cube(1.0, 2.0), line], OUTER - 8.0, "a collapsed triangle on the outer face");
+}
+
+/// A solid block that stands on the outer shell from outside, inside the box
+/// of all open pieces: its corners on the shell say nothing, its other
+/// corners are outside. It is no void's business, and the void stays a void.
+#[test]
+fn a_block_standing_on_the_outer_shell_does_not_stop_the_search_14136() {
+    for seam in [Seam::Offset, Seam::TJunction, Seam::OnRayFace, Seam::BesideRayFaceEdge] {
+        let block = moved(cube_at(0.0, 2.0, &[]), [10.0, 4.0, 4.0]);
+        let mut mesh = merged(&[seamed_cube(seam, false), inward_cube(1.0, 2.0), block, seamed_cube_at(100.0, 20.0, seam, false)]);
+        orient_mesh_outward_verdict(&mut mesh);
+        let volume = mesh_volume(&mesh);
+        assert!((volume - (OUTER - 8.0 + 8.0 + 8000.0)).abs() < 1e-1, "{seam:?}: volume {volume}, expected 9000");
+    }
 }
 
 /// Nothing else changes. A shell with a real hole is no container, a solid

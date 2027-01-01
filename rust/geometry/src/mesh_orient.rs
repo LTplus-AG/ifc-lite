@@ -145,7 +145,7 @@ impl OrientVerdict {
     ///
     /// Why not the weaker "all components closed". Two disjoint solids sum
     /// correctly, and a solid whose cavity is a second, inner shell now does
-    /// too (the orienter faces a shell nested an odd number of levels deep INTO
+    /// too (the orienter faces a shell authored against its solid container INTO
     /// its cavity, #7755), but a volume consumer still has to know which
     /// arrangement it has, and the containment is not part of this verdict.
     /// One component has no such ambiguity.

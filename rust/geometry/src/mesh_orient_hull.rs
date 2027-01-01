@@ -16,10 +16,11 @@
 //! of the shell, through the kernel's triangle index and by exact signs
 //! ([`exact_ray_hits_tri`] settles a ray through an edge the same way on
 //! every platform). On a closed surface both rays count the winding number.
-//! Where they differ (a ray runs through the seam), a second pair with
-//! another lean is counted. Where that differs too, nothing is known about
-//! the point: the mesh then has no such shell and reads as it did before
-//! this step. No rounded sum decides anything here.
+//! Where they differ (a ray runs through the seam, or the point lies on the
+//! shell), a second pair with another lean is counted. Where that differs
+//! too, nothing is known about the point, and so nothing about its shell:
+//! that shell, and what lies in it, reads as it did before this step. No
+//! rounded sum decides anything here.
 
 use super::{ClosedSpan, Tri, NESTING_WORK_BUDGET, SAMPLES};
 use crate::kernel::arrangement::exact_ray_hits_tri;
@@ -51,7 +52,7 @@ const RAY_WORK: usize = 16;
 #[cold]
 #[inline(never)]
 pub(super) fn open_hull(mesh: &crate::Mesh, spans: &[ClosedSpan], tris: &mut Vec<usize>, ntri: usize) -> Option<ClosedSpan> {
-    if !spans.iter().any(|span| span.authored == -1) || !crate::mesh_check::closed_enough_to_emit(mesh) {
+    if !spans.iter().any(|span| span.authored == -1 && span.encloses()) || !crate::mesh_check::closed_enough_to_emit(mesh) {
         return None;
     }
     let start = tris.len();
@@ -68,8 +69,12 @@ pub(super) fn open_hull(mesh: &crate::Mesh, spans: &[ClosedSpan], tris: &mut Vec
 /// winds OUTWARD around the point. The sign matters because the hull is
 /// every open piece of the mesh at once: inside a piece that is wound inward
 /// a shell has no container, whatever the other pieces are. `boxes` holds
-/// the boxes of `closed`, then the hull's. `None` past the work limit, and
-/// where both pairs of rays from one point differ.
+/// the boxes of `closed`, then the hull's.
+///
+/// Per shell: `Some(true)` inside, `Some(false)` one point is outside, `None`
+/// not known (both pairs of rays from a point differ and no point is
+/// outside: the shell touches the hull, or its rays met the seam twice).
+/// `None` for all of them past the work limit.
 #[cold]
 #[inline(never)]
 pub(super) fn holds(
@@ -78,7 +83,7 @@ pub(super) fn holds(
     theirs: &[usize],
     tris: &[usize],
     tri: &dyn Fn(usize) -> Tri,
-) -> Option<Vec<bool>> {
+) -> Option<Vec<Option<bool>>> {
     let (lo, hi) = boxes[closed.len()];
     // Count along the hull's thinnest axis: the shortest rays.
     let c = (0..3).min_by(|&i, &j| (hi[i] - lo[i]).total_cmp(&(hi[j] - lo[j])))?;
@@ -100,14 +105,14 @@ pub(super) fn holds(
     let index = Bvh::build(&hull);
     let mut work = hull.len();
     let mut near: Vec<u32> = Vec::new();
-    let mut held = vec![false; closed.len()];
+    let mut held = vec![Some(false); closed.len()];
     for (shell, span) in closed.iter().enumerate() {
         let own = &tris[span.start..span.end];
         let boxed = (0..3).all(|k| boxes[shell].0[k] >= lo[k] && boxes[shell].1[k] <= hi[k]);
-        if own.is_empty() || !boxed {
+        if !span.encloses() || !boxed {
             continue;
         }
-        held[shell] = true;
+        held[shell] = Some(true);
         for k in 0..SAMPLES {
             let at = super::sample(own, tri, k);
             let mut within = None;
@@ -128,9 +133,14 @@ pub(super) fn holds(
                     break;
                 }
             }
-            if !within? {
-                held[shell] = false;
-                break;
+            match within {
+                Some(true) => {}
+                // One point outside settles it, whatever the others are.
+                Some(false) => {
+                    held[shell] = Some(false);
+                    break;
+                }
+                None => held[shell] = None,
             }
         }
     }

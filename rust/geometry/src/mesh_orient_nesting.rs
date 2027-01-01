@@ -70,6 +70,14 @@ impl ClosedSpan {
         let authored = if !consistent || vol6 == 0.0 { 0 } else if vol6 < 0.0 { -1 } else { 1 };
         Self { start, end: start + comp.len(), vol6, authored }
     }
+
+    /// Whether the piece can enclose anything. Fewer than four triangles
+    /// cannot: two back to back, or one collapsed to a line, which pairs its
+    /// own two half-edges and so passes as closed. Such a piece is neither a
+    /// cavity nor a container, and no nesting work is charged for it.
+    fn encloses(&self) -> bool {
+        self.end - self.start >= 4
+    }
 }
 
 /// Wind every closed component so its signed volume is positive, except a
@@ -119,14 +127,15 @@ fn sample(own: &[usize], tri: &dyn Fn(usize) -> Tri, k: usize) -> [f64; 3] {
 /// `hull`, the last span is the [`hull::open_hull`] and the answer covers the rest.
 fn cavities(spans: &[ClosedSpan], hull: bool, tris: &[usize], tri: &dyn Fn(usize) -> Tri) -> Option<Vec<bool>> {
     let (closed, rest) = spans.split_at(spans.len() - usize::from(hull));
-    let has = |s: i8| closed.iter().any(|c| c.authored == s);
+    let has = |s: i8| closed.iter().any(|c| c.authored == s && c.encloses());
     if !has(-1) || !(hull || has(1)) {
         return None;
     }
     // Charge all box rows before walking any. Even an exact fit leaves no
     // room for the winding sum needed to identify a single cavity (#14136).
-    let rows = closed.iter().filter(|s| s.authored != 0 && s.start < s.end).count();
-    let mut work = rows.saturating_mul(closed.len());
+    let shells: Vec<usize> = (0..closed.len()).filter(|&o| closed[o].encloses()).collect();
+    let rows = shells.iter().filter(|&&o| closed[o].authored != 0).count();
+    let mut work = rows.saturating_mul(shells.len());
     if work >= NESTING_WORK_BUDGET {
         return None;
     }
@@ -160,17 +169,17 @@ fn cavities(spans: &[ClosedSpan], hull: bool, tris: &[usize], tri: &dyn Fn(usize
     let mut containers: Vec<usize> = Vec::new();
     for (c, span) in closed.iter().enumerate() {
         let own = members(span);
-        if span.authored == 0 || own.is_empty() {
+        if span.authored == 0 || !span.encloses() {
             continue;
         }
         // Containers by bounding box first (cheap); the candidate must have
         // one authored the other way round before any winding is summed.
         in_box.clear();
-        in_box.extend((0..closed.len()).filter(|&o| o != c).filter(|&o| {
+        in_box.extend(shells.iter().copied().filter(|&o| o != c).filter(|&o| {
             let (lo, hi) = boxes[o];
             (0..3).all(|k| boxes[c].0[k] >= lo[k] && boxes[c].1[k] <= hi[k])
         }));
-        let in_hull = held.as_ref().is_some_and(|held| held[c]);
+        let in_hull = held.as_ref().is_some_and(|held| held[c] == Some(true));
         let opposed = (in_hull && span.authored == -1) || in_box.iter().any(|&o| closed[o].authored == -span.authored);
         if !opposed {
             continue;
@@ -196,10 +205,15 @@ fn cavities(spans: &[ClosedSpan], hull: bool, tris: &[usize], tri: &dyn Fn(usize
             .copied()
             .min_by(|&a, &b| closed[a].vol6.abs().total_cmp(&closed[b].vol6.abs()));
         // The hull is the innermost container unless the innermost closed
-        // one lies inside the hull itself.
-        let innermost = match (&held, innermost) {
-            (Some(held), Some(o)) if held[c] && !held[o] => Some(closed.len()),
-            (Some(held), None) if held[c] => Some(closed.len()),
+        // one lies inside the hull itself, or may do: where the search does
+        // not know (that container touches the hull, or its rays met the
+        // seam), the container and what lies in it read as without a hull.
+        // Taking the hull instead would settle the contents by a container
+        // nobody placed, and a void with an island in it would come out
+        // further from its volume than without this step.
+        let innermost = match innermost {
+            Some(o) if in_hull && held.as_ref().is_some_and(|held| held[o] == Some(false)) => Some(closed.len()),
+            None if in_hull => Some(closed.len()),
             _ => innermost,
         };
         if let Some(o) = innermost.filter(|&o| spans[o].authored == -span.authored) {

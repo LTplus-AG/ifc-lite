@@ -12,9 +12,9 @@
 //! need not. Either way the same place is covered twice, once facing each way, and is
 //! no border of the solid: a file without this fault gives one face with a hole.
 //!
-//! A solid is cut as a whole or not at all. One plane without proof, faces that still
-//! cover the same place afterwards or a round shell whose faces all come out flat: each
-//! leaves every face as it is given. A shell of plane faces only is cut as well (#16094).
+//! A solid is cut whole or not at all. One plane without proof, faces that still cover the
+//! same place afterwards or cylindrical and revolved faces that all come out flat leave every
+//! face as it is given. A shell without a face of those two kinds is cut as well (#16094).
 //!
 //! A piece that shares no edge with the rest can be turned round as a whole, and every
 //! edge still runs once each way. Where the file can be read both ways and the readings
@@ -22,6 +22,7 @@
 use super::super::diagnostic_capture;
 use super::analytic_plan::PlanarPlan;
 use super::bounds::{nest, read_bounds};
+use super::facing::{facing, Facing};
 use super::overlap::plane_faces_overlap;
 use super::plan::{FaceGeometry, FacePlan};
 use super::refs::{flag, follow};
@@ -34,7 +35,7 @@ use ifc_lite_core::{slot, EntityDecoder};
 use nalgebra::Vector3;
 use rustc_hash::FxHashMap;
 
-type Ring = Vec<Point3<f64>>;
+pub(super) type Ring = Vec<Point3<f64>>;
 /// A face of the shell and its id in the file.
 pub(in crate::processors) type Named<'a> = (u32, &'a mut FacePlan);
 
@@ -45,9 +46,12 @@ const MAX_CORNERS: usize = 1 << 12;
 /// Most faces of a shell that are compared in pairs, which takes no memory.
 const FEW_FACES: usize = 64;
 
+/// A loop of the shell: the place of its face and the id of its bound.
+pub(super) type Loop = (u32, u32);
+
 /// Which way round the loops of a shell run.
 #[derive(Clone, Copy, PartialEq)]
-enum Reading {
+pub(super) enum Reading {
     /// As the senses of their bounds say.
     Senses,
     /// As they are written. Exporters that write openings as faces get the senses wrong.
@@ -55,13 +59,14 @@ enum Reading {
     Either,
 }
 
-/// The readings in which the shell uses every edge once in each direction.
+/// The readings in which the shell uses every edge once in each direction, and the two loops
+/// at each edge.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn reading(shell: &[Named<'_>], decoder: &mut EntityDecoder) -> Option<Reading> {
+fn reading(shell: &[Named<'_>], decoder: &mut EntityDecoder) -> Option<(Reading, Vec<[Loop; 2]>)> {
     // By edge, one bit per direction: with the senses, then without them.
-    let mut uses: FxHashMap<u32, u32> = FxHashMap::default();
+    let mut uses: FxHashMap<u32, (u32, [Loop; 2])> = FxHashMap::default();
     let mut twice = 0;
-    for (face, _) in shell {
+    for (place, (face, _)) in shell.iter().enumerate() {
         for bound in decoder.get_entity_ref_list_fast(*face)? {
             let sense = flag(bound, slot::IfcFaceBound::ORIENTATION.index(), decoder)?;
             let edges = follow(bound, slot::IfcFaceBound::BOUND.index(), decoder)?;
@@ -69,23 +74,26 @@ fn reading(shell: &[Named<'_>], decoder: &mut EntityDecoder) -> Option<Reading> 
                 let forward = flag(edge, slot::IfcOrientedEdge::ORIENTATION.index(), decoder)?;
                 let curve = follow(edge, slot::IfcOrientedEdge::EDGE_ELEMENT.index(), decoder)?;
                 let bits = 1 << u32::from(forward == sense) | 4 << u32::from(forward);
-                let seen = uses.entry(curve).or_default();
+                let at = (place as u32, bound);
+                let (seen, loops) = uses.entry(curve).or_insert((0, [at; 2]));
                 twice |= *seen & bits;
                 *seen |= bits;
+                loops[1] = at;
             }
         }
     }
-    let all = uses.values().fold(15, |all, seen| all & seen) & !twice;
-    match (all & 3 == 3, all >> 2 == 3) {
-        (true, true) => Some(Reading::Either),
-        (true, false) => Some(Reading::Senses),
-        (false, true) => Some(Reading::Written),
-        (false, false) => None,
-    }
+    let all = uses.values().fold(15, |all, (seen, _)| all & seen) & !twice;
+    let reading = match (all & 3 == 3, all >> 2 == 3) {
+        (true, true) => Reading::Either,
+        (true, false) => Reading::Senses,
+        (false, true) => Reading::Written,
+        (false, false) => return None,
+    };
+    Some((reading, uses.into_values().map(|(_, loops)| loops).collect()))
 }
 
 /// A normal of the ring, as long as twice its area.
-fn spread(ring: &Ring) -> Vector3<f64> {
+pub(super) fn spread(ring: &Ring) -> Vector3<f64> {
     ring.windows(2).map(|w| (w[0] - ring[0]).cross(&(w[1] - ring[0]))).sum()
 }
 
@@ -146,7 +154,7 @@ fn fills(plan: &PlanarPlan) -> bool {
 /// its openings, and the largest loop. `None` if an opening runs like the loop around it
 /// or a region like an opening.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn regions(rings: &[Ring]) -> Option<(Vec<(usize, Vec<usize>)>, usize)> {
+pub(super) fn regions(rings: &[Ring]) -> Option<(Vec<(usize, Vec<usize>)>, usize)> {
     if rings.iter().map(Vec::len).sum::<usize>() > MAX_CORNERS {
         return None;
     }
@@ -164,24 +172,23 @@ type Side = (u32, bool);
 /// A face of the shell, by its place, with its openings cut.
 type Cut = (u32, FaceGeometry);
 
-/// The faces on one side of one plane with the openings among them cut, if their
-/// loops prove them.
+/// The loops of some faces in this reading.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn cut_side(
+pub(super) fn loops_of(
     faces: &[u32],
     reading: Reading,
     shell: &[Named<'_>],
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-    cuts: &mut Vec<Cut>,
-) -> Option<()> {
+) -> Option<(Vec<Loop>, Vec<Ring>)> {
     let (mut owners, mut rings, mut first) = (Vec::new(), Vec::new(), None);
     for &k in faces {
-        let id = shell[k as usize].0;
+        let (id, plan) = &shell[k as usize];
+        let (id, on_plane) = (*id, plan.plane.is_some());
         let bounds = decoder.get_entity_ref_list_fast(id)?;
-        let read: Vec<Ring> = match &shell[k as usize].1.geometry {
-            // A face of one loop has its points already.
-            FaceGeometry::Planar(plan) if bounds.len() == 1 => vec![plan.outer.clone()],
+        let read: Vec<Ring> = match &plan.geometry {
+            // A face of one loop on an `IfcPlane` has its points already.
+            FaceGeometry::Planar(plan) if on_plane && bounds.len() == 1 => vec![plan.outer.clone()],
             _ => {
                 let face = decoder.decode_by_id(id).ok()?;
                 read_bounds(&face, decoder, quality).ok()?.into_iter().map(|(_, ring)| ring).collect()
@@ -193,38 +200,67 @@ fn cut_side(
         }
         for (mut ring, bound) in read.into_iter().zip(bounds) {
             let sense = flag(bound, slot::IfcFaceBound::ORIENTATION.index(), decoder)?;
-            // With one sense on the whole plane the two readings nest its loops alike.
+            // With one sense on all of them the two readings nest the loops alike.
             if reading == Reading::Either && sense != *first.get_or_insert(sense) {
                 return None;
             }
             if reading == Reading::Written && !sense {
                 ring.reverse();
             }
-            owners.push(k);
+            owners.push((k, bound));
             rings.push(ring);
         }
     }
+    Some((owners, rings))
+}
+
+/// What the cut finds out about the shell.
+pub(super) struct Found {
+    /// The loops that another face takes as an opening, and that face.
+    pub(super) moved: FxHashMap<Loop, u32>,
+    /// As in `Facing`.
+    pub(super) normals: Vec<Option<Vector3<f64>>>,
+    /// A loop without area is neither a region nor an opening.
+    pub(super) left_out: bool,
+}
+
+/// The faces on one side of one plane with the openings among them cut, if their
+/// loops prove them.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn cut_side(
+    faces: &[u32],
+    reading: Reading,
+    shell: &[Named<'_>],
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+    cuts: &mut Vec<Cut>,
+    found: &mut Found,
+) -> Option<()> {
+    let (owners, mut rings) = loops_of(faces, reading, shell, decoder, quality)?;
     let (regions, largest) = regions(&rings)?;
+    // All regions run like the largest loop.
+    let normal = spread(&rings[largest]);
     // The face with the largest loop keeps the way it was drawn.
-    let was = match &shell[owners[largest] as usize].1.geometry {
+    let was = match &shell[owners[largest].0 as usize].1.geometry {
         FaceGeometry::Planar(plan) => plan,
         FaceGeometry::PlanarRegions(plans) => plans.first()?,
         _ => return None,
     };
     let rtc = was.rtc;
-    if spread(&was.outer).dot(&spread(&rings[largest])) < 0.0 {
+    if spread(&was.outer).dot(&normal) < 0.0 {
         rings.iter_mut().for_each(|ring| ring.reverse());
     }
     for &face in faces {
         let (mut plans, mut changes) = (Vec::new(), false);
         for (outer, holes) in &regions {
-            let own = owners[*outer] == face;
-            changes |= holes.iter().any(|&hole| own != (owners[hole] == face));
+            let own = owners[*outer].0 == face;
+            changes |= holes.iter().any(|&hole| own != (owners[hole].0 == face));
             if own {
                 let hole_points = holes.iter().map(|&hole| rings[hole].clone()).collect();
                 plans.push(PlanarPlan { outer: rings[*outer].clone(), hole_points, rtc, triangles: None });
             }
         }
+        found.normals[face as usize] = (!plans.is_empty()).then_some(normal);
         if changes {
             // An opening that crosses itself would add area in one of its parts.
             let alone = |hole: &Ring| PlanarPlan { outer: hole.clone(), hole_points: Vec::new(), rtc, triangles: None };
@@ -236,6 +272,10 @@ fn cut_side(
             }
             cuts.push((face, FaceGeometry::of_plane(plans)));
         }
+    }
+    found.left_out |= regions.iter().map(|(_, holes)| 1 + holes.len()).sum::<usize>() != rings.len();
+    for (outer, holes) in &regions {
+        found.moved.extend(holes.iter().map(|&hole| (owners[hole], owners[*outer].0)));
     }
     Some(())
 }
@@ -249,22 +289,21 @@ fn may_share_a_plane(shell: &[Named<'_>]) -> bool {
 
 /// Give the plane faces of a shell that lie on top of each other their openings: in a
 /// `round` shell while it takes the finer steps, in any other at once. Without proof
-/// every face stays as it is.
+/// every face stays as it is. Returns what the loops say of each face if any was cut.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::processors) fn cut_openings(
     shell: &mut [Named<'_>],
     round: bool,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-) {
-    if (!round || takes_finer()) && may_share_a_plane(shell) {
-        // The edges that are read again have left their reports already.
-        diagnostic_capture::capture(|| cut(shell, round, decoder, quality));
-    }
+) -> Option<Facing> {
+    // The edges that are read again have left their reports already.
+    let tried = (!round || takes_finer()) && may_share_a_plane(shell);
+    tried.then(|| diagnostic_capture::capture(|| cut(shell, round, decoder, quality)).0).flatten()
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn cut(shell: &mut [Named<'_>], round: bool, decoder: &mut EntityDecoder, quality: TessellationQuality) -> Option<()> {
+fn cut(shell: &mut [Named<'_>], round: bool, decoder: &mut EntityDecoder, quality: TessellationQuality) -> Option<Facing> {
     let mut sides: FxHashMap<Side, Vec<u32>> = FxHashMap::default();
     let mut shared = Vec::new();
     for (k, (_, plan)) in shell.iter().enumerate() {
@@ -281,11 +320,11 @@ fn cut(shell: &mut [Named<'_>], round: bool, decoder: &mut EntityDecoder, qualit
     if shared.is_empty() {
         return None;
     }
-    let reading = reading(shell, decoder)?;
+    let read = reading(shell, decoder)?;
     // All of them or none: a solid is not cut in part.
-    let mut cuts = Vec::new();
+    let (mut cuts, mut found) = (Vec::new(), Found { moved: FxHashMap::default(), normals: vec![None; shell.len()], left_out: false });
     for side in shared {
-        cut_side(&sides[&side], reading, shell, decoder, quality, &mut cuts)?;
+        cut_side(&sides[&side], read.0, shell, decoder, quality, &mut cuts, &mut found)?;
     }
     if cuts.is_empty() {
         return None;
@@ -297,8 +336,9 @@ fn cut(shell: &mut [Named<'_>], round: bool, decoder: &mut EntityDecoder, qualit
         take_finer();
     } else if plane_faces_overlap(&shell.iter_mut().map(|(_, plan)| ShellFace::Planned(plan)).collect::<Vec<_>>()) {
         put(shell, &mut cuts);
+        return None;
     }
-    Some(())
+    facing(shell, read, found, decoder, quality)
 }
 
 /// Exchange faces of the shell with those in `cuts`; a second time puts them back.

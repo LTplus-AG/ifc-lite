@@ -57,9 +57,9 @@ fn issue_14983_one_plane_that_proves_nothing_keeps_every_lid() {
     assert_uncut("a plane with a wrong sense", plate, 14.);
 }
 
-/// A shell whose only round face comes out flat takes no part in any of this.
+/// A round shell is cut only if a round face of it follows its edges, and here none does.
 #[test]
-fn issue_14983_a_shell_without_a_round_face_keeps_every_lid() {
+fn issue_14983_a_shell_whose_round_face_comes_out_flat_keeps_every_lid() {
     let whole = rect(PLATE, 1.);
     let mut plate = Plate { solid: Solid::new(), top: 0, drum: 0 };
     plate.top = plate.solid.level(1., true);

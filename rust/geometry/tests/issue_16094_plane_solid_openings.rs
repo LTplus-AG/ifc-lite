@@ -106,15 +106,44 @@ fn issue_16094_a_window_frame_opens() {
     assert!((below + 7.).abs() < 1e-5, "{below} m2 under the frame, not -7");
 }
 
+/// A plate with two recesses. The lid of the second lies on a plane of its own, that of
+/// the first on the plane of the top or on its own as well.
+fn two_lids(first_on_the_top: bool) -> Plate {
+    let whole = rect(PLATE, 1.);
+    let mut plate = Plate::new(&whole, &[]);
+    plate.face(plate.top, &whole);
+    let other = plate.solid.level(1., true);
+    if !first_on_the_top {
+        plate.top = other;
+    }
+    plate.recess([0.5, 1., 1.5, 2.], &[]);
+    plate.top = plate.solid.level(1., true);
+    plate.recess([2., 1., 3., 2.], &[]);
+    plate
+}
+
 /// One recess proves itself, the lid of the other lies on a plane of its own. Faces
 /// would still cover each other after the cut, so no face changes.
 #[test]
 fn issue_16094_faces_that_still_cover_each_other_undo_the_cut() {
-    let whole = rect(PLATE, 1.);
-    let mut plate = Plate::new(&whole, &[]);
-    plate.face(plate.top, &whole);
-    plate.recess([0.5, 1., 1.5, 2.], &[]);
-    plate.top = plate.solid.level(1., true);
-    plate.recess([2., 1., 3., 2.], &[]);
-    assert_uncut("one lid of two", plate, 14.);
+    assert_uncut("one lid of two", two_lids(true), 14.);
+    // Where no two faces name one plane, nothing is tried. Each triangle has to be the same.
+    let [undone, untried] = [true, false].map(|on_the_top| two_lids(on_the_top).bare().solid.drawn());
+    assert_eq!((undone.positions, undone.indices), (untried.positions, untried.indices));
+}
+
+/// Eleven blocks beside the plate, so that its shell has too many faces to compare in pairs.
+#[test]
+fn issue_16094_a_shell_of_many_faces_gets_its_opening() {
+    let mut plate = one_recess();
+    for x in (0..11).map(|k| 20. + 2. * f64::from(k)) {
+        let place = [x, 0., x + 1., 1.];
+        plate.walls(&rect(place, 1.), 0., 1., &[]);
+        for (z, up) in [(0., false), (1., true)] {
+            let (plane, ring) = (plate.solid.level(z, up), rect(place, z));
+            plate.face(plane, &if up { ring } else { back(ring) });
+        }
+    }
+    assert!(plate.clone().bare().solid.faces.len() > 64);
+    assert_cut("a plate and eleven blocks", plate, 10., 22.);
 }

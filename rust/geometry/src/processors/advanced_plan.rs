@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned advanced-shell faces and standalone spline surface construction.
 use super::advanced_face::{
-    lower_bspline, lower_face, note_face_refused, openings, parse_rational_weights, shared_steps, BSplinePlan, FacePlan,
+    facing, lower_bspline, lower_face, note_face_refused, openings, parse_rational_weights, shared_steps, turned, BSplinePlan, FacePlan,
 };
 use crate::{Error, Mesh, Result, TessellationQuality};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
@@ -26,6 +26,9 @@ fn trace_capped_advanced_brep_face(face_id: u32, error: &Error) {
 #[derive(Debug, Clone)]
 pub(crate) struct AdvancedBrepPlan {
     faces: Vec<FaceEntry>,
+    /// Openings were cut, and every other face has something to draw: what the loops say of
+    /// each of `faces` (`turned`).
+    facing: Option<facing::Facing>,
     rtc_applied: bool,
     #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     entity_id: u32,
@@ -57,21 +60,24 @@ pub(crate) fn lower_brep(
         .as_list()
         .ok_or_else(|| Error::geometry("Expected face list".to_string()))?;
     let round = faces.iter().filter_map(AttributeValue::as_entity_ref).any(|id| shared_steps::is_on_round_surface(id, decoder));
+    let mut facing = None;
     let (plans, _) = shared_steps::lower_shell(
         round,
         quality,
         || {
             let mut entries = lower_faces(faces, decoder, quality, rtc_file_units);
             let shell: Option<Vec<_>> = entries.iter_mut().map(|entry| Some((entry.id, entry.plan.as_mut()?))).collect();
-            if let Some(mut shell) = shell {
-                openings::cut_openings(&mut shell, round, decoder, quality);
-            }
+            facing = shell.and_then(|mut shell| {
+                let whole = shell.len() == faces.len() && shell.iter().all(|(_, plan)| !plan.is_empty());
+                openings::cut_openings(&mut shell, round, decoder, quality).filter(|_| whole)
+            });
             entries
         },
         |entry| entry.plan.as_mut().map(shared_steps::ShellFace::Planned),
     );
     Ok(AdvancedBrepPlan {
         faces: plans,
+        facing,
         rtc_applied: rtc_file_units.is_some(),
         #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         entity_id: entity.id,
@@ -132,9 +138,11 @@ impl AdvancedBrepPlan {
     pub(crate) fn evaluate(self) -> Result<Mesh> {
         let mut mesh = Mesh::new();
         mesh.rtc_applied = self.rtc_applied;
+        let (mut facing, mut drawn) = (self.facing, Vec::new());
         #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         let mut empty_faces = Vec::new();
         for entry in self.faces {
+            let empty = entry.plan.as_ref().is_some_and(FacePlan::is_empty);
             let result = entry.plan.map(FacePlan::evaluate);
             let geometry = match result {
                 Some(Ok((positions, indices))) if !positions.is_empty() => {
@@ -146,6 +154,7 @@ impl AdvancedBrepPlan {
                 }
                 _ => None,
             };
+            let first = mesh.indices.len();
             if let Some((positions, indices)) = geometry {
                 let base_idx = (mesh.positions.len() / 3) as u32;
                 mesh.positions.extend(positions);
@@ -155,6 +164,14 @@ impl AdvancedBrepPlan {
                 #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
                 empty_faces.push((entry.id, entry.surface_kind));
             }
+            if facing.is_some() {
+                // The cut leaves the faces over openings empty. Any other has to come out.
+                facing = facing.filter(|_| empty || first < mesh.indices.len());
+                drawn.push(first..mesh.indices.len());
+            }
+        }
+        if let Some(facing) = facing {
+            turned::turn_back(&mesh.positions, &mut mesh.indices, &drawn, &facing);
         }
         #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         if !empty_faces.is_empty() {

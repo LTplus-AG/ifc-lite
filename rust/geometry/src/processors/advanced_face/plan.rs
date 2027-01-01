@@ -72,6 +72,9 @@ impl FaceGeometry {
     }
 }
 impl FacePlan {
+    pub(in crate::processors) fn is_empty(&self) -> bool {
+        matches!(self.geometry, FaceGeometry::Empty)
+    }
     #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     pub(crate) fn surface_kind(&self) -> &str {
         &self.surface_type

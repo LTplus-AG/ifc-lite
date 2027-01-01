@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Schema-specific dimensions shared by outline generation and GPU admission.
 
+use super::flange::flange_slope;
 use crate::{Error, Result};
 use ifc_lite_core::{
     slot::IfcAsymmetricIShapeProfileDef as Shape, AttributeValue, DecodedEntity, EntityDecoder,
@@ -15,6 +16,11 @@ pub(crate) struct AsymmetricI {
     pub top_flange_thickness: f64,
     pub bottom_radius: f64,
     pub top_radius: f64,
+    /// Radii of the flange edges, and the slopes of the inner faces as tangents.
+    pub bottom_edge: f64,
+    pub top_edge: f64,
+    pub bottom_slope: Option<f64>,
+    pub top_slope: Option<f64>,
 }
 
 impl AsymmetricI {
@@ -27,8 +33,10 @@ impl AsymmetricI {
         // present on IFC4/IFC4X1/IFC4X2/IFC4X3 (and undeclared schemas, which
         // default to IFC4X3) without pulling the five full schema registries
         // into the core WASM bundle.
+        // That IFC2X3 slot holds CentreOfGravityInY, so it is no radius there.
+        let edge = decoder.slot(Shape::BOTTOM_FLANGE_EDGE_RADIUS);
         let (width, thickness, radius, width_name, thickness_name, radius_name) =
-            if decoder.slot(Shape::BOTTOM_FLANGE_EDGE_RADIUS).is_some() {
+            if edge.is_some() {
                 (
                     decoder.slot(Shape::BOTTOM_FLANGE_WIDTH),
                     decoder.slot(Shape::BOTTOM_FLANGE_THICKNESS),
@@ -85,6 +93,10 @@ impl AsymmetricI {
                 "AsymmetricI OverallDepth must exceed {thickness_name} + TopFlangeThickness"
             )));
         }
+        let bottom_radius = optional(radius.and_then(|s| profile.attr(s)), radius_name, 0.0)?;
+        // IFC2X3 passes FilletRadius on to a top flange without its own. From
+        // IFC4 on, an omitted radius is unknown and drawn sharp.
+        let inherited = if edge.is_some() { 0.0 } else { bottom_radius };
         Ok(Self {
             bottom_width,
             top_width,
@@ -92,12 +104,20 @@ impl AsymmetricI {
             web_thickness,
             bottom_flange_thickness,
             top_flange_thickness,
-            bottom_radius: optional(radius.and_then(|s| profile.attr(s)), radius_name, 0.0)?,
+            bottom_radius,
             top_radius: optional(
                 profile.attr(Shape::TOP_FLANGE_FILLET_RADIUS),
                 "TopFlangeFilletRadius",
+                inherited,
+            )?,
+            bottom_edge: optional(
+                edge.and_then(|s| profile.attr(s)),
+                "BottomFlangeEdgeRadius",
                 0.0,
             )?,
+            top_edge: optional(profile.attr(Shape::TOP_FLANGE_EDGE_RADIUS), "TopFlangeEdgeRadius", 0.0)?,
+            bottom_slope: flange_slope(profile, Shape::BOTTOM_FLANGE_SLOPE, decoder),
+            top_slope: flange_slope(profile, Shape::TOP_FLANGE_SLOPE, decoder),
         })
     }
 }

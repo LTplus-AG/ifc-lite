@@ -4,7 +4,7 @@
 
 use crate::math::tol;
 use crate::tessellation::TessellationQuality;
-use crate::{Point2, Point3, Vector3};
+use crate::{Point2, Point3, Vector2, Vector3};
 use std::f64::consts::PI;
 
 /// Trim a sampled polyline (>=2 points) to its local parameter range
@@ -279,81 +279,95 @@ pub(super) fn push_arc(
     }
 }
 
-/// Round a (right-angle) corner with a tangent fillet of radius `r`, replacing
-/// the sharp `corner` with an arc tangent to the incoming edge `prev->corner`
-/// and the outgoing edge `corner->next`. Returns the arc points from the
-/// incoming tangent point to the outgoing one (so the caller drops the sharp
-/// corner). The fillet centre is placed on the side the edges turn toward, so
-/// the same call rounds a concave (re-entrant, material-adding) corner and a
-/// convex (toe, material-removing) corner correctly. When `r` is below 1 µm or
-/// the edges are degenerate, the sharp `corner` is returned unchanged.
-///
-/// Used for the steel-section web/flange fillets and toe edge radii
-/// (IfcL/U/T/I-ShapeProfileDef). For a 90° corner the tangent points sit `r`
-/// from the corner along each edge and the centre at `corner - e_in*r + e_out*r`.
+/// `tan(turn / 2)` of the corner between two unit edge directions: how far, per
+/// unit of radius, a tangent arc reaches back along each edge. Exactly 1 at an
+/// axis-aligned right angle.
+fn arc_reach(ein: Vector2<f64>, eout: Vector2<f64>) -> f64 {
+    ein.perp(&eout).abs() / (1.0 + ein.dot(&eout))
+}
+
+/// Round a corner with an arc of radius `r` tangent to the incoming edge
+/// `prev->corner` and the outgoing edge `corner->next`, meeting at any angle.
+/// Appends the arc points from the incoming tangent point to the outgoing one
+/// in place of the sharp `corner`. The centre lies on the side the edges turn
+/// toward, so the same call rounds a concave (re-entrant, material-adding)
+/// corner and a convex (toe, material-removing) one. A zero radius or a
+/// degenerate edge keeps the sharp `corner`.
 fn round_corner(
-    prev: Point2<f64>,
-    corner: Point2<f64>,
-    next: Point2<f64>,
+    out: &mut Vec<Point2<f64>>,
+    [prev, corner, next]: [Point2<f64>; 3],
     r: f64,
     segments: usize,
-) -> Vec<Point2<f64>> {
+) {
     if r <= tol::LENGTH_ZERO_EPS {
-        return vec![corner];
+        return push_dedup(out, corner);
     }
-    let ein = corner - prev;
-    let eout = next - corner;
-    let (ein_n, eout_n) = (ein.norm(), eout.norm());
-    // Need both edges at least `r` long to fit the tangent points, else the
-    // fillet would overrun the edge — fall back to a sharp corner.
-    if ein_n < r || eout_n < r {
-        return vec![corner];
+    let (ein, eout) = ((corner - prev).normalize(), (next - corner).normalize());
+    let reach = r * arc_reach(ein, eout);
+    if !reach.is_finite() {
+        return push_dedup(out, corner);
     }
-    let ein = ein / ein_n;
-    let eout = eout / eout_n;
-    let t_in = corner - ein * r; // tangent point on the incoming edge
-    let t_out = corner + eout * r; // tangent point on the outgoing edge
-    let center = corner - ein * r + eout * r;
+    let t_in = corner - ein * reach; // tangent point on the incoming edge
+    let t_out = corner + eout * reach; // tangent point on the outgoing edge
+    let side = ein.perp(&eout).signum();
+    let center = t_in + Vector2::new(-ein.y * side, ein.x * side) * r;
     let a0 = (t_in.y - center.y).atan2(t_in.x - center.x);
     let mut a1 = (t_out.y - center.y).atan2(t_out.x - center.x);
     // Sweep the short way (a 90° corner gives a quarter arc).
-    while a1 - a0 > std::f64::consts::PI {
-        a1 -= 2.0 * std::f64::consts::PI;
+    while a1 - a0 > PI {
+        a1 -= 2.0 * PI;
     }
-    while a0 - a1 > std::f64::consts::PI {
-        a1 += 2.0 * std::f64::consts::PI;
+    while a0 - a1 > PI {
+        a1 += 2.0 * PI;
     }
-    let mut out = Vec::with_capacity(segments + 1);
-    push_arc(&mut out, center.x, center.y, r, a0, a1, segments);
-    out
+    push_arc(out, center.x, center.y, r, a0, a1, segments);
 }
 
 /// Build a closed outline from `sharp` corners, rounding the corners named in
 /// `radii` (index → radius) with tangent fillets via [`round_corner`]. Corners
 /// not listed (or with radius ≤ 0) stay sharp. Indices wrap, so a corner at the
-/// seam still sees its true neighbours. Used by the L/U/T/I parametric steel
-/// sections; the radius's concave/convex sense is handled by `round_corner`.
+/// seam still sees its true neighbours. Radii whose arcs would overrun an edge
+/// shrink until they share its length. Used by the parametric steel sections.
 pub(super) fn fillet_outline(
     sharp: &[Point2<f64>],
     radii: &[(usize, f64)],
     segments: usize,
 ) -> Vec<Point2<f64>> {
     let n = sharp.len();
+    let around = |i: usize| [sharp[(i + n - 1) % n], sharp[i], sharp[(i + 1) % n]];
+    let radius = |i: usize| radii.iter().find(|(at, _)| *at == i).map_or(0.0, |(_, r)| *r);
+    // First fit each arc to its own two edges. Otherwise a huge requested
+    // toe radius can squeeze the root even when the short toe limits the arc.
+    let fitted = |i: usize| {
+        let r = radius(i);
+        if !r.is_finite() || r <= tol::LENGTH_ZERO_EPS {
+            return (0.0, 0.0);
+        }
+        let [prev, corner, next] = around(i);
+        let (a, b) = (corner - prev, next - corner);
+        let (incoming, outgoing) = (a.norm(), b.norm());
+        if incoming == 0.0 || outgoing == 0.0 {
+            return (0.0, 0.0);
+        }
+        let reach = arc_reach(a / incoming, b / outgoing);
+        if !reach.is_finite() || reach <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let r = r.min(incoming.min(outgoing) / reach);
+        (r, r * reach)
+    };
     let mut out: Vec<Point2<f64>> = Vec::with_capacity(n + radii.len() * segments);
     for i in 0..n {
-        let r = radii
-            .iter()
-            .find(|(idx, _)| *idx == i)
-            .map(|(_, r)| *r)
-            .unwrap_or(0.0);
-        if r > tol::LENGTH_ZERO_EPS {
-            for pt in round_corner(sharp[(i + n - 1) % n], sharp[i], sharp[(i + 1) % n], r, segments)
-            {
-                push_dedup(&mut out, pt);
-            }
-        } else {
-            push_dedup(&mut out, sharp[i]);
+        let [prev, corner, next] = around(i);
+        let (mut r, own) = fitted(i);
+        if own > 0.0 {
+            let share = |edge: f64, other: f64| {
+                if own + other > edge + tol::POINT_COINCIDENT_EPS { edge / (own + other) } else { 1.0 }
+            };
+            r *= share((corner - prev).norm(), fitted((i + n - 1) % n).1)
+                .min(share((next - corner).norm(), fitted((i + 1) % n).1));
         }
+        round_corner(&mut out, [prev, corner, next], r, segments);
     }
     // Drop a closing-seam duplicate (first ≈ last) so the closed contour carries
     // no zero-length edge across the wrap.

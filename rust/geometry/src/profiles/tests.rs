@@ -1334,8 +1334,11 @@ fn asymmetric_roots_and_invalid_dimensions_13783() {
         let rounded = process_content(&content, 2);
         assert!(rounded.outer.len() > 12);
         assert_eq!(rounded.outer, process_content(&content, 1).outer);
+        // An omitted TopFlangeFilletRadius. IFC2X3: "If not given, the value of
+        // the inherited FilletRadius attribute applies to both, the top and
+        // bottom fillet." IFC4: "0 if sharp-edged, omitted if unknown" (#16108).
         let bottom = process_content(&content, 3);
-        assert!(bottom.outer.contains(&Point2::new(5., 135.)));
+        assert_eq!(bottom.outer.contains(&Point2::new(5., 135.)), schema == "IFC4");
         assert!(!bottom.outer.contains(&Point2::new(5., -135.)));
         let top = process_content(&content, 12);
         assert!(!top.outer.contains(&Point2::new(5., 135.)));

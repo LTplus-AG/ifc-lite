@@ -58,3 +58,33 @@ test('a part changed in class, created or deleted in this session is found as wh
   view.deleteEntity(11);
   assert.deepEqual(ids('south'), []);
 });
+
+test('edited parts do not use up the list, in any tier and next to another model', async () => {
+  const rows = Array.from({ length: 51 }, (_, i) => `#${i + 10}=IFCWALL('${guid(i + 10)}',$,'Panel ${i}',$,$,$,$,$,$);`).join('\n');
+  const parse = () => new IfcParser().parseColumnar(new TextEncoder().encode(FILE.replace(/#10=.*\n#11=.*\n#12=.*/, rows)).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const [a, b] = [await parse(), await parse()];
+  const view = new MutablePropertyView(null, 'a');
+  for (let id = 10; id < 35; id++) view.setAttribute(id, 'Name', 'Other');
+  for (let id = 35; id < 60; id++) view.deleteEntity(id);
+  const models = new Map([['a', { id: 'a', ifcDataStore: a }], ['b', { id: 'b', ifcDataStore: b }]] as unknown as [string, FederatedModel][]);
+  const indexA = { status: 'ready', index: await buildTier1Index('a', a) } as unknown as Tier1IndexRecord;
+  const indexB = { status: 'ready', index: await buildTier1Index('b', b) } as unknown as Tier1IndexRecord;
+  const indexSets: [string, Tier1IndexRecord][][] = [[], [['a', indexA]], [['a', indexA], ['b', indexB]]];
+  for (const indexes of indexSets) {
+    const found = (only: string[], limit: number) => collectSearchResults(new Map([...models].filter(([id]) => only.includes(id))), new Map(indexes), new Map([['a', view]]), 'panel', limit)
+      .map((r) => `${r.modelId}${r.expressId}`);
+    assert.deepEqual(found(['a'], 50), ['a60'], 'the one panel left');
+    assert.deepEqual(found(['a', 'b'], 3), ['a60', 'b10', 'b11']);
+  }
+});
+
+test('the edits are read once, not for every letter typed', async () => {
+  const { view, ids } = await session();
+  view.setAttribute(10, 'Name', 'Gable end', 'North wall');
+  ids('gable');
+  const read = test.mock.method(view, 'getAttributeMutationsForEntity');
+  ids('gab');
+  assert.equal(read.mock.callCount(), 0);
+  view.setAttribute(11, 'Name', 'Gable two', 'South wall');
+  assert.deepEqual(ids('gable'), ['10 IfcWall Gable end', '11 IfcWall Gable two'], 'read again after an edit');
+});

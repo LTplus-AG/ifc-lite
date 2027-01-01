@@ -25,7 +25,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { yieldToEventLoop } from '@ifc-lite/data';
-import type { SearchResult, MatchField } from './tier0-scan.js';
+import type { MatchField, ScanOptions, SearchResult } from './tier0-scan.js';
 import { tokenizeSearchText } from './search-tokens.js';
 import { SCORE, orderSearchResults, prepareSearchQuery, resolveModelMatches, substringMatches, type SearchQuery } from './search-match.js';
 
@@ -212,7 +212,7 @@ interface ScoredCandidate {
 export function queryTier1Indexes(
   indexes: Iterable<Tier1Index>,
   query: string,
-  options: { limit?: number } = {},
+  options: Pick<ScanOptions, 'limit' | 'skip'> = {},
 ): SearchResult[] {
   const trimmed = query.trim();
   if (trimmed.length < 1) return [];
@@ -223,7 +223,7 @@ export function queryTier1Indexes(
   const results: SearchResult[] = [];
 
   for (const index of indexes) {
-    const scored = scoreOneIndex(index, trimmed, prepared, looksLikeGuid);
+    const scored = scoreOneIndex(index, trimmed, prepared, looksLikeGuid, options.skip);
     for (const c of scored) {
       const e = index.entries[c.entryIndex];
       results.push({
@@ -257,8 +257,10 @@ function scoreOneIndex(
   rawQuery: string,
   query: SearchQuery,
   looksLikeGuid: boolean,
+  skip: ScanOptions['skip'],
 ): ScoredCandidate[] {
   const scored = new Map<number, ScoredCandidate>();
+  const counts = (entryIndex: number) => !skip?.(index.modelId, index.entries[entryIndex].expressId);
   const bump = (entryIndex: number, score: number, matchField: MatchField) => {
     const prev = scored.get(entryIndex);
     if (!prev || prev.score < score) scored.set(entryIndex, { entryIndex, score, matchField });
@@ -267,7 +269,7 @@ function scoreOneIndex(
   // GUID exact — O(1) and highest-ranked.
   if (looksLikeGuid) {
     const hit = index.globalIdMap.get(rawQuery);
-    if (hit !== undefined) bump(hit, SCORE.GUID_EXACT, 'globalId');
+    if (hit !== undefined && counts(hit)) bump(hit, SCORE.GUID_EXACT, 'globalId');
   }
 
   // Candidates from the token postings: an entry with a token that contains a
@@ -285,10 +287,10 @@ function scoreOneIndex(
         if (index.entries[entryIndex].typeNameLower === type) matchedEntries.add(entryIndex);
       }
     }
-    for (const entryIndex of matchedEntries) hits.set(entryIndex, (hits.get(entryIndex) ?? 0) + 1);
+    for (const entryIndex of matchedEntries) if (counts(entryIndex)) hits.set(entryIndex, (hits.get(entryIndex) ?? 0) + 1);
   }
   const text = (i: number) => index.entries[i];
   const matches = resolveModelMatches(hits, () => substringMatches(index.entries.keys(), text, query), text, query);
-  for (const [entryIndex, m] of matches) bump(entryIndex, m.score, m.matchField);
+  for (const [entryIndex, m] of matches) if (counts(entryIndex)) bump(entryIndex, m.score, m.matchField);
   return Array.from(scored.values());
 }

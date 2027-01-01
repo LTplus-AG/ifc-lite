@@ -13,10 +13,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 import { toGlobalIdForRef } from '@/store/globalId';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
-import { runTier0Scan, type SearchResult, type ScanModel } from '@/lib/search/tier0-scan';
-import { orderSearchResults } from '@/lib/search/search-match';
-import { withSessionEdits } from '@/lib/search/session-edits';
-import { queryTier1Indexes, type Tier1Index } from '@/lib/search/tier1-index';
+import type { SearchResult } from '@/lib/search/tier0-scan';
+import { collectSearchResults } from '@/lib/search/collect-results';
 import {
   loadRecentSearches,
   pushRecentSearch,
@@ -100,52 +98,19 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     }
   }, []);
 
-  // Split models into two pools: those with a ready Tier-1 index, and
-  // those still relying on the Tier-0 linear scan.
-  const { tier0Models, tier1Indexes, indexingCount } = useMemo(() => {
-    const t0: ScanModel[] = [];
-    const t1: Tier1Index[] = [];
-    let building = 0;
-    for (const m of models.values()) {
-      if (!m.ifcDataStore) {
-        // Its parts are not read yet: an empty answer must say so rather than "no such part".
-        if (m.loadState !== undefined && m.loadState !== 'complete' && m.loadState !== 'error') building += 1;
-        continue;
-      }
-      const record = searchIndexes.get(m.id);
-      if (record?.status === 'ready' && record.index) {
-        t1.push(record.index);
-      } else {
-        t0.push({ id: m.id, ifcDataStore: m.ifcDataStore });
-        if (record?.status !== 'error' && record?.status !== 'ready') building += 1;
-      }
-    }
-    return { tier0Models: t0, tier1Indexes: t1, indexingCount: building };
-  }, [models, searchIndexes]);
+  /** Models whose parts are not all searchable yet: an empty answer must say so rather than "no such part". */
+  const indexingCount = useMemo(() => [...models.values()].filter(({ id, ifcDataStore, loadState }) => {
+    if (!ifcDataStore) return loadState !== undefined && loadState !== 'complete' && loadState !== 'error';
+    const status = searchIndexes.get(id)?.status;
+    return status !== 'ready' && status !== 'error';
+  }).length, [models, searchIndexes]);
 
-  /**
-   * Run the Tier-0/Tier-1 scan synchronously for an arbitrary query so the
-   * Enter-commit path can flush against the LIVE `searchQuery` rather than
-   * the debounced snapshot.
-   */
-  const runScan = useCallback((q: string): SearchResult[] => {
-    if (!q.trim()) return [];
-    if (tier0Models.length === 0 && tier1Indexes.length === 0) return [];
-
-    const t1Results =
-      tier1Indexes.length > 0
-        ? queryTier1Indexes(tier1Indexes, q, { limit: RESULT_LIMIT })
-        : [];
-    const t0Results =
-      tier0Models.length > 0
-        ? runTier0Scan(tier0Models, q, { limit: RESULT_LIMIT })
-        : [];
-
-    const views = useViewerStore.getState().mutationViews;
-    return withSessionEdits(orderSearchResults([...t1Results, ...t0Results], RESULT_LIMIT),
-      [...models.values()].map(({ id, ifcDataStore }) => ({ id, store: ifcDataStore, view: views.get(id) })), q, RESULT_LIMIT);
+  /** Also run by Enter, for the LIVE `searchQuery` rather than the debounced snapshot. */
+  const runScan = useCallback(
+    (q: string) => collectSearchResults(models, searchIndexes, useViewerStore.getState().mutationViews, q, RESULT_LIMIT),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change key of the edits behind mutationViews.
-  }, [tier0Models, tier1Indexes, models, mutationVersion]);
+    [models, searchIndexes, mutationVersion],
+  );
 
   const results = useMemo<SearchResult[]>(
     () => runScan(debouncedQuery),

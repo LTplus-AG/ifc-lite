@@ -45,6 +45,8 @@ export interface SearchResult {
 export interface ScanOptions {
   /** Maximum results returned (sorted by descending score). Default 50. */
   limit?: number;
+  /** Rows that do not count: what was edited in this session is matched elsewhere (session-edits.ts). */
+  skip?: (modelId: string, expressId: number) => boolean;
   /** If set, abort after this many entities scanned per model (perf safety). */
   maxScanPerModel?: number;
 }
@@ -89,7 +91,7 @@ export function runTier0Scan(
     // this particular GUID).
     if (looksLikeGuid) {
       const exactExpressId = table.getExpressIdByGlobalId(trimmed);
-      if (exactExpressId > 0) {
+      if (exactExpressId > 0 && !options.skip?.(model.id, exactExpressId)) {
         collected.push({
           modelId: model.id,
           expressId: exactExpressId,
@@ -104,7 +106,7 @@ export function runTier0Scan(
       }
     }
 
-    scanModel(model.id, store, prepared, options.maxScanPerModel, collected);
+    scanModel(model.id, store, prepared, options, collected);
   }
 
   // The GUID fast path may have added a row the linear pass also matched; ordering drops the repeat.
@@ -115,7 +117,7 @@ function scanModel(
   modelId: string,
   store: IfcDataStore,
   query: SearchQuery,
-  maxScan: number | undefined,
+  { maxScanPerModel: maxScan, skip }: ScanOptions,
   out: SearchResult[],
 ): void {
   const table = store.entities;
@@ -145,6 +147,7 @@ function scanModel(
   for (let i = 0; i < cap; i++) {
     // The rows tier-1 indexes: those with any searchable string slot.
     if (nameIdx[i] === 0 && globalIdIdx[i] === 0 && descriptionIdx[i] === 0 && objectTypeIdx[i] === 0) continue;
+    if (skip?.(modelId, expressId[i])) continue;
     const row = text(i);
     const hits = query.tokens.length > 0 ? rowTokenHits(row, query) : 0;
     if (hits > 0) candidates.set(i, hits);

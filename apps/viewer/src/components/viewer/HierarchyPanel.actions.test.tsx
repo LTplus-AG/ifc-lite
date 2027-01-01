@@ -10,6 +10,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { act } from 'react';
 import { IfcParser } from '@ifc-lite/parser';
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import { setLocale } from '@/i18n';
@@ -130,6 +131,7 @@ for (const federated of [false, true]) {
     };
     const a = await model('A', '0.', '4.');
     const others = federated ? [await model('B', '1.', '4.1')] : [];
+    const third = federated ? await model('C', '2.', '4.2') : null;
     useViewerStore.setState({ ...fixtureModels(a, ...others), hierarchyMode: 'spatial' });
     await settle();
     const container = render(<SourceHostProvider><HierarchyPanel /></SourceHostProvider>);
@@ -196,6 +198,14 @@ for (const federated of [false, true]) {
     await press('model-A-1-2-3-8', 'Remove from Solo');
     assert.equal(visible(), null);
     assert.equal(state().levelDisplayMode, 'stacked');
+
+    act(() => useViewerStore.setState({ ...fixtureModels(a, ...others, third!), hierarchyMode: 'spatial' }));
+    await settle();
+    await press('model-A-1-2-3-8', 'Solo storey');
+    await press('model-B-1-2-3-8', 'Add to Solo');
+    click(row('unified-0.00'));
+    await settle();
+    assert.deepEqual(visible(), new Set([wall('A', 13), wall('B', 13)]), 'two of the three models of one floor were put together by hand');
   });
 }
 

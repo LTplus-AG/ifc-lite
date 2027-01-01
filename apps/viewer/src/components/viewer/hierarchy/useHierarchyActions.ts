@@ -64,7 +64,8 @@ function followSolo(node: TreeNode, unifiedStoreys: readonly UnifiedStorey[]): v
   // One floor of several models is one row, and several ids.
   if (selectedStoreys.size > 1 && !unifiedStoreys.some(({ storeys }) => {
     const floor = new Set(storeys.map(({ modelId, storeyId }) => toGlobalIdFromModels(models, modelId, storeyId)));
-    return [...selectedStoreys].every((id) => floor.has(id));
+    // Some of its models only is a choice made by hand too.
+    return floor.size === selectedStoreys.size && [...selectedStoreys].every((id) => floor.has(id));
   })) return;
   applyLevelDisplayMode('solo', storeyRefsOf(node));
 }

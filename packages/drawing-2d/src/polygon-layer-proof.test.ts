@@ -189,6 +189,18 @@ describe('LayerProof', () => {
     return [0.5 + r * Math.cos(a), 0.15 + r * Math.sin(a)];
   });
   const square = box(0.45, 0.55, 0.1, 0.2);
+  /** 24 bent teeth. Two of these, one turned by half a tooth, share a disc of 1 mm, but there each outline is within 0.1 mm of the other. */
+  const teeth = (phase: number, scale: number): XY[] => {
+    const half = Math.PI / 24, ring: XY[] = [];
+    const put = (a: number, r: number, reach = 0, turn = 0): void => {
+      ring.push([(r * Math.cos(a) + reach * Math.cos(a + turn)) * scale / 1000, (r * Math.sin(a) + reach * Math.sin(a + turn)) * scale / 1000]);
+    };
+    for (let k = 0; k < 24; k++) {
+      const a = phase + 2 * k * half;
+      put(a, 0.5); put(a, 0.5, 0.14, half / 4); put(a + half, 2); put(a + 2 * half, 0.5, 0.14, -half / 4);
+    }
+    return ring;
+  };
 
   /** `before`: the fills when each layer is closed alone. None means that all of them are new. */
   it.each<[string, Layer[], XY[][][][]]>([
@@ -199,6 +211,8 @@ describe('LayerProof', () => {
     ['a wedge of which only the tip is inside', [body(box(0, 1, 0, 1)), body([[-9, 0.4], [0.2, 0.5], [-9, 0.6]])], []],
     ['a star with narrow teeth inside another body', [body(square), body(star(0.004))], [[], [[star(0.004)]]]],
     ['a star with wider teeth', [body(square), body(star(0.008))], [[], [[star(0.008)]]]],
+    ['two toothed bodies half a tooth apart', [body(teeth(0, 1)), body(teeth(Math.PI / 24, 1))], []],
+    ['the same twice as large', [body(teeth(0, 2)), body(teeth(Math.PI / 24, 2))], []],
     ['a body whose edges are all shorter than the weld tolerance', [body(square), body(Array.from({ length: 400 }, (_, k): XY => [0.5 + 0.004 * Math.cos(k * Math.PI / 200), 0.15 + 0.004 * Math.sin(k * Math.PI / 200)]))], []],
     ['the same star twice', [body(star(0.004)), body([...star(0.004)].reverse())], []],
     // The hole was closed by wrong edges, so nothing asks for it. Its outline and the body in it are as before.

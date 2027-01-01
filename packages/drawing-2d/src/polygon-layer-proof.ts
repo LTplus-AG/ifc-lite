@@ -178,11 +178,8 @@ export class LayerProof {
 
   /**
    * Whether an edge of one fill runs through another one. Every edge is cut where the other outline crosses it,
-   * comes near it or leaves it again. So a piece is inside or outside as a whole, and its middle tells.
-   *
-   * Where the other outline runs along a piece, within the weld tolerance, both have to be filled on the same
-   * side as well. Or else they only touch. Right on that outline, inside and outside can't be told apart, and
-   * the same side is enough. If they are a little apart, one of the two edges is inside the other fill.
+   * comes near it or leaves it again. So a piece is inside or outside as a whole, and its middle tells. Where
+   * both outlines run along one line, the fills lie over each other if they are on the same side of it.
    */
   private runsInto(one: Fill, other: Fill): boolean {
     const near = this.tolerance, exact = near * SAME, { min, max } = other.box;
@@ -223,7 +220,7 @@ export class LayerProof {
             a = b;
           }
         }
-        if (together && (nearest <= exact || this.fills(other.turned, { x: p.x + middle * ux, y: p.y + middle * uy }))) return true;
+        if (nearest <= exact ? together : this.fills(other.turned, { x: p.x + middle * ux, y: p.y + middle * uy })) return true;
       }
     }
     return this.exhausted;

@@ -12,19 +12,9 @@
 
 use super::voids::point_mesh_distance_exceeds;
 use super::GeometryRouter;
+use crate::math::tol::{F32_ULP_SCALE, ROUNDED_APART_M, SAME_SHAPE_M, SAME_VOLUME_M3, SAME_VOLUME_REL};
 use crate::{Mesh, Point3};
 use rustc_hash::{FxHashMap, FxHashSet};
-
-/// Corners closer than this may be one corner (1 um), or four `f32` steps where the
-/// coordinates are so large that a step is longer.
-const ROUNDING: f64 = 1e-6;
-const ROUNDING_REL: f64 = 1.0 / 4_194_304.0;
-
-/// How far the second result may differ from the first: corners 0.1 mm, and a volume
-/// of 100 cm3 or 0.01 %, whichever is less.
-const MAX_MOVE: f64 = 1e-4;
-const MAX_VOLUME: f64 = 1e-4;
-const MAX_VOLUME_REL: f64 = 1e-4;
 
 /// Corner and triangle pairs that may be compared, as for the shard sweep.
 const MAX_PAIRS: usize = 2_000_000;
@@ -94,11 +84,11 @@ pub fn has_rounding_gaps(parts: &[ElementPart]) -> bool {
         return false;
     }
     let largest = parts.iter().flat_map(|p| p.positions).fold(0.0_f32, |m, x| m.max(x.abs()));
-    open_edges(parts, Some(ROUNDING.max(f64::from(largest) * ROUNDING_REL))) < open_edges(parts, None)
+    open_edges(parts, Some(ROUNDED_APART_M.max(f64::from(largest) * F32_ULP_SCALE))) < open_edges(parts, None)
 }
 
 /// Whether `second` has fewer open edges than `first`, in no part more, and is the same
-/// shape within the limits above.
+/// shape: see [`SAME_SHAPE_M`], [`SAME_VOLUME_M3`] and [`SAME_VOLUME_REL`].
 #[cold]
 #[inline(never)]
 pub fn closes_gaps(first: &[ElementPart], second: &[ElementPart]) -> bool {
@@ -108,7 +98,7 @@ pub fn closes_gaps(first: &[ElementPart], second: &[ElementPart]) -> bool {
         && first.iter().zip(second).all(|(a, b)| {
             let (va, vb) = (a.volume(&base), b.volume(&base));
             open_edges(&[*b], None) <= open_edges(&[*a], None)
-                && (va - vb).abs() <= MAX_VOLUME.min(va.abs() * MAX_VOLUME_REL)
+                && (va - vb).abs() <= SAME_VOLUME_M3.min(va.abs() * SAME_VOLUME_REL)
                 && lies_on(a, b, &base)
                 && lies_on(b, a, &base)
         })
@@ -156,11 +146,11 @@ fn open_edges(parts: &[ElementPart], grid: Option<f64>) -> usize {
     edges.values().filter(|&&n| n != 0).count()
 }
 
-/// Whether every corner of `part` is within [`MAX_MOVE`] of `other`. Nearly all have a
+/// Whether every corner of `part` is within [`SAME_SHAPE_M`] of `other`. Nearly all have a
 /// corner there; only the rest is measured against the triangles.
 fn lies_on(part: &ElementPart, other: &ElementPart, base: &[f64; 3]) -> bool {
     // Two points in one cell are less than sqrt(3) / 2 of the limit apart.
-    let cell = |p: [f64; 3]| p.map(|x| (x / (0.5 * MAX_MOVE)).round() as i64);
+    let cell = |p: [f64; 3]| p.map(|x| (x / (0.5 * SAME_SHAPE_M)).round() as i64);
     let there: FxHashSet<_> = other.triangles(base).flatten().map(cell).collect();
     let mut rest: FxHashMap<_, _> = FxHashMap::default();
     for p in part.triangles(base).flatten() {
@@ -176,7 +166,7 @@ fn lies_on(part: &ElementPart, other: &ElementPart, base: &[f64; 3]) -> bool {
     }
     let shift = [0, 1, 2].map(|k| other.origin[k] - base[k]);
     let mesh = Mesh { positions: other.positions.to_vec(), indices: other.indices.to_vec(), ..Mesh::new() };
-    rest.values().all(|p| !point_mesh_distance_exceeds(&mesh, &(p - nalgebra::Vector3::from(shift)), MAX_MOVE))
+    rest.values().all(|p| !point_mesh_distance_exceeds(&mesh, &(p - nalgebra::Vector3::from(shift)), SAME_SHAPE_M))
 }
 
 #[cfg(test)]

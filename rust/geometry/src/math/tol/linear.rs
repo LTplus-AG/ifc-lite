@@ -94,3 +94,18 @@ pub const F32_ULP_SCALE: f64 = 1.0 / 4_194_304.0;
 /// (`instancing::verify`), where drift beyond the stored precision is a few
 /// ULPs.
 pub const F32_ULP_8: f64 = F32_ULP_REL * 8.0;
+
+// A finished element produced a second time (#14824)
+
+/// Two corners this close may be one corner that two faces rounded differently. Unit:
+/// metres. The largest gap measured was 0.7 um.
+pub(crate) const ROUNDED_APART_M: f64 = 1e-6;
+
+/// How far a corner may lie from the surface of the first result. Unit: metres.
+pub(crate) const SAME_SHAPE_M: f64 = 1e-4;
+
+/// How far the volume may be from that of the first result. Unit: cubic metres (100 cm3).
+pub(crate) const SAME_VOLUME_M3: f64 = 1e-4;
+
+/// The same as a share of that volume; the smaller of the two counts. Unit: relative.
+pub(crate) const SAME_VOLUME_REL: f64 = 1e-4;

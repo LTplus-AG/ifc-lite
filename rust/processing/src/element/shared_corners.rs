@@ -13,23 +13,24 @@ pub(super) fn closing_gaps(
     produce: impl Fn(&mut EntityDecoder, &GeometryRouter) -> Result<StyledProduction, WorkError>,
 ) -> Result<StyledProduction, WorkError> {
     let first = produce(decoder, router)?;
-    // An occurrence takes its shape from another element. A failed cut leaves an element
-    // open for another reason, and may have used up its work already.
-    if !first.occurrences.is_empty() || failures(&first) || !has_rounding_gaps(&parts(&first)) {
+    // An occurrence takes its shape from another element.
+    if !first.occurrences.is_empty() || !has_rounding_gaps(&parts(&first)) {
         return Ok(first);
     }
     let Some(sharing) = router.sharing_corners() else { return Ok(first) };
     let second = produce(decoder, &sharing)?;
     let better = !ifc_lite_geometry::resource::is_stopped()
         && second.occurrences.is_empty()
-        && !failures(&second)
+        && failures(&second) <= failures(&first)
         && same_parts(&first, &second)
         && closes_gaps(&parts(&first), &parts(&second));
     Ok(if better { second } else { first })
 }
 
-fn failures(output: &StyledProduction) -> bool {
-    !output.failed_items.items.is_empty() || output.rest.csg_failures.values().any(|records| !records.is_empty())
+/// How many cuts failed.
+fn failures(output: &StyledProduction) -> u64 {
+    let of_items = output.failed_items.items.iter().map(ifc_lite_geometry::ItemFailures::total);
+    of_items.chain(output.rest.csg_failures.values().map(|records| records.len() as u64)).sum()
 }
 
 fn parts(output: &StyledProduction) -> Vec<ElementPart<'_>> {

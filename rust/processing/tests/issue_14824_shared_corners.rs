@@ -17,12 +17,13 @@ const CUT: f64 = 4.1;
 
 /// A bar of 100 x 50 mm and 4.5 m with a step of `rise` metres along the middle of its
 /// upper side, less a block that takes its end. `milli`: a file in millimetres.
-fn model(rise: f64, milli: bool) -> String {
+fn model(rise: f64, milli: bool) -> String { model_of(rise, milli, [1.0, 0.0], 0.0) }
+fn model_of(rise: f64, milli: bool, [cos, sin]: [f64; 2], slope: f64) -> String {
     let unit = if milli { 1000.0 } else { 1.0 };
     let l = |metres: f64| format!("{:?}", (metres * unit * 1e9).round() / 1e9);
     let ring = [[0.0, 0.0], [0.1, 0.0], [0.1, 0.05], [0.05, 0.05], [0.05, 0.05 + rise], [0.0, 0.05 + rise]];
     let points: String =
-        ring.iter().enumerate().map(|(i, [x, y])| format!("#{}=IFCCARTESIANPOINT(({},{}));\n", 100 + i, l(*x), l(*y))).collect();
+        ring.iter().enumerate().map(|(i, [x, y])| format!("#{}=IFCCARTESIANPOINT(({},{}));\n", 100 + i, l(cos * x - sin * y), l(sin * x + cos * y))).collect();
     format!(
         "ISO-10303-21;
 HEADER;
@@ -46,7 +47,8 @@ DATA;
 #121=IFCAXIS2PLACEMENT2D(#120,$);
 #122=IFCRECTANGLEPROFILEDEF(.AREA.,$,#121,{one},{one});
 #123=IFCCARTESIANPOINT((0.,0.,{cut}));
-#124=IFCAXIS2PLACEMENT3D(#123,$,$);
+#126=IFCDIRECTION(({slope:?},0.,1.));
+#124=IFCAXIS2PLACEMENT3D(#123,#126,$);
 #125=IFCEXTRUDEDAREASOLID(#122,#124,#3,{one});
 #130=IFCBOOLEANRESULT(.DIFFERENCE.,#112,#125);
 #21=IFCSHAPEREPRESENTATION(#8,'Body','CSG',(#130));
@@ -105,6 +107,31 @@ fn the_bar_of_the_issue_is_closed_bit_for_bit_14824() {
             let got = volume(&bar.positions, &bar.indices).abs();
             assert!((got - expected).abs() < 2.0e-5, "{what}: {got} m3, not {expected}");
             assert_eq!(result.stats.total_csg_failures, 0, "{what}");
+        }
+    }
+}
+
+#[test]
+fn zz_explore() {
+    for milli in [false, true] {
+        for rise in [600.0e-6, 449.0e-6] {
+            let (mut n, mut left, mut more) = (0, 0, 0);
+            let mut shown = 0;
+            for turn in [[1.0, 0.0], [0.8, 0.6], [0.28, 0.96]] {
+                for k in 0..60 {
+                    let slope = k as f64 / 100.0;
+                    let content = model_of(rise, milli, turn, slope);
+                    let mut decoder = EntityDecoder::new(&content);
+                    let router = GeometryRouter::with_units(&content, &mut decoder);
+                    let beam = decoder.decode_by_id(BEAM).expect("the bar");
+                    let once = router.process_element(&beam, &mut decoder).expect("the bar is meshed");
+                    let bar = &process_geometry(content.as_bytes()).meshes[0];
+                    let (a, b) = (open_edges(&once.positions, &once.indices), open_edges(&bar.positions, &bar.indices));
+                    n += (a > 0) as i32; left += (b > 0) as i32; more += (b > a) as i32;
+                    if a > 0 && shown < 6 { shown += 1; eprintln!("ZZ   turn {turn:?} slope {slope}: {a} -> {b}"); }
+                }
+            }
+            eprintln!("ZZ mm {milli} rise {rise}: open once {n} of 180, finally {left}, more {more}");
         }
     }
 }

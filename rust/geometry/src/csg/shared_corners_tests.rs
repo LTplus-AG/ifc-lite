@@ -13,7 +13,8 @@ use std::collections::BTreeSet;
 
 /// The issue's bar: 4.5 m long, 100 x 50 mm.
 const LENGTH: f64 = 4.5;
-const [WIDTH, HEIGHT]: [f64; 2] = [0.1, 0.05];
+const WIDTH: f64 = 0.1;
+const HEIGHT: f64 = 0.05;
 
 #[test]
 fn the_setting_ends_with_the_work_14824() {

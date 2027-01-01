@@ -25,6 +25,7 @@
 //! | [`directed_closed`] | `GridDiv(1e-4)` | skip triangle | every edge nets to zero |
 //! | [`closed_or_hairline`] | `GridDiv(1e-4)` | skip triangle | zero net, or a bounded T-junction chain |
 //! | [`edge_multiplicity_defects`] | `BitsZeroFolded` | skip triangle | uses per undirected edge |
+//! | `unpaired_edges` | `BitsZeroFolded` | skip triangle | undirected edges without exactly two uses |
 //! | `directed_closed_exact` | `Bits` | reject | every edge nets to zero |
 //! | `undirected_defect_count` | `GridDiv(1e-4)` | skip triangle | uses per undirected edge |
 //! | `strictly_paired_at(k)` | `GridMul(k)` | skip triangle | exactly one use each way |
@@ -69,9 +70,8 @@ pub use closure::{
 // Named only by tests and the shared test oracles.
 #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_imports))]
 pub use closure::{closed_or_hairline, EdgeMultiplicityDefects};
-// Called there and by the opt-in manifold gate.
-#[cfg_attr(not(any(test, feature = "csg_manifold_gate", feature = "test-support")), allow(unused_imports))]
 pub use closure::edge_multiplicity_defects;
+pub(crate) use closure::unpaired_edges;
 pub(crate) use area::surface_area;
 pub(crate) use connected::edge_connected;
 pub(crate) use hairline::MAX_UNMATCHED;

@@ -27,7 +27,14 @@ pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(
     cutter: &mut [Tri],
     host: &[Tri],
 ) -> usize {
-    promote_inner(cutter, host, KEEP_INCIDENCE, FINITE_INCIDENCE)
+    promote_inner(cutter, host, KEEP_INCIDENCE, FINITE_INCIDENCE, &Default::default())
+}
+
+/// The plain corner rules, for every corner that is not `protected`.
+pub(super) fn promote_except(
+    cutter: &mut [Tri], host: &[Tri], protected: &rustc_hash::FxHashSet<separate_incidence::Key>,
+) -> usize {
+    promote_inner(cutter, host, false, false, protected)
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -36,6 +43,7 @@ fn promote_inner(
     host: &[Tri],
     keep_incidence: bool,
     finite_incidence: bool,
+    protected: &rustc_hash::FxHashSet<separate_incidence::Key>,
 ) -> usize {
     if cutter.is_empty() || host.is_empty() { return 0; }
     let (mut welded, mut band) = (0usize, NearBand::default());
@@ -49,6 +57,7 @@ fn promote_inner(
     let mut proposals = Vec::new();
     for (ti, t) in cutter.iter().enumerate() {
         for (vi, v) in t.iter().enumerate() {
+            if !protected.is_empty() && protected.contains(&separate_incidence::key(v)) { continue; }
             let vbits = crate::kernel::near_band::vertex_bits(v);
             if host_verts.contains(&vbits) { continue; } // #3353
             // Begin with the nearest noisy plane; covering-face preference revises an admitted lift.

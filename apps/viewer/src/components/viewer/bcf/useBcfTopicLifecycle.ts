@@ -142,18 +142,19 @@ export function useBcfTopicLifecycle({
   // A snapshot is offered only while a viewport can capture one: with no model
   // loaded the viewport is not mounted, and a topic is created without one.
   const canCaptureSnapshot = getGlobalRenderer() !== null;
-  if (!showCreateForm && createViewpoint !== null) setCreateViewpoint(null);
+  // A request on an open form is for another element: what was captured, or is
+  // being captured, shows the wrong one, so it goes and is captured again.
+  const retargeted = formRequested && !showEditForm;
+  if ((!showCreateForm || retargeted) && createViewpoint !== null) setCreateViewpoint(null);
 
-  // Grab a viewpoint when the form opens and cancel pending work on close. A
-  // request on an open form is for another element: what was captured, or is
-  // being captured, shows the wrong one, so it goes and the next run captures
-  // again. A topic being edited keeps its form, and its unsaved text.
+  // Grab a viewpoint when the form opens and cancel pending work on close or
+  // for another element; the run after the request captures anew. A topic being
+  // edited keeps its form, and its unsaved text.
   useEffect(() => {
     if (formRequested) {
       useViewerStore.setState({ bcfTopicFormRequested: false });
       if (showEditForm) { toast.info(t('bcf.panel.finishEditingFirst')); return; }
       captureFlight.reset();
-      setCreateViewpoint(null);
     } else if (showCreateForm) {
       void captureCreateViewpoint();
     } else {

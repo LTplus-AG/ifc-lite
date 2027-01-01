@@ -31,6 +31,8 @@ pub(super) struct PostContext<'a> {
     pub(super) original_host: &'a Mesh,
     /// Whether any exact pass changed the host; gates the shard sweep.
     pub(super) host_mutated: bool,
+    /// Whether an opening can end on a floor inside the host (#14980).
+    pub(super) pocket_host: bool,
 }
 
 /// Failure drain, cut vertex canonicalization, malformed recut, flap clip, conditional
@@ -47,6 +49,7 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
         wall_max,
         original_host,
         host_mutated,
+        pocket_host,
     } = context;
     // Drain whatever fallbacks the kernel logged during this element's
     // void / clip pass, attributed to the host product, so the caller can
@@ -129,11 +132,12 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
         finish_mesh(result)
     };
 
-    let result = if (host_mutated || !malformed_openings.is_empty())
-        && has_sloped_face(original_host)
-        && has_unbalanced_exact_edge(&result)
-    {
+    let sloped = (host_mutated || !malformed_openings.is_empty()) && has_sloped_face(original_host);
+    let result = if sloped && has_unbalanced_exact_edge(&result) {
         close_ulp_seams(result, original_host, wall_min, wall_max)
+    } else if host_mutated && pocket_host && !sloped {
+        super::prism_cut::pocket_seams::repair_exact(original_host, &result, ctx)
+            .unwrap_or(result)
     } else {
         result
     };
@@ -155,9 +159,8 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
 
 /// Whether `mesh` carries any face that is neither horizontal nor vertical
 /// (sloped by more than `ORTHO_EPS` rad, ~0.006°, off both horizontal and
-/// vertical). Level slabs, straight walls, and vertical curved/plan-rotated
-/// walls skip ULP seam recovery entirely; non-level slabs, pitched roofs, and
-/// ramps enter the zero-allocation exact-edge balance check (#15128).
+/// vertical). Non-level slabs, pitched roofs and ramps enter the exact-edge
+/// balance check (#15128). Level pockets have their own bounded check.
 fn has_sloped_face(mesh: &Mesh) -> bool {
     let eps = ORTHO_EPS as f32;
     let is_sloped = |nx: f32, ny: f32, nz: f32| {
@@ -204,7 +207,7 @@ fn has_sloped_face(mesh: &Mesh) -> bool {
 /// `f(u, v) == -f(v, u)` and `f(a, a) == 0`, opposite edges cancel identically
 /// AND degenerate triangles (`a == b || b == c || c == a`) contribute `0` with
 /// zero branches in the inner loop.
-fn has_unbalanced_exact_edge(mesh: &Mesh) -> bool {
+pub(super) fn has_unbalanced_exact_edge(mesh: &Mesh) -> bool {
     if mesh.positions.is_empty()
         || !mesh.positions.len().is_multiple_of(3)
         || !mesh.indices.len().is_multiple_of(3)
@@ -288,11 +291,11 @@ fn has_ulp_near_pair(before: &EdgeLedger, wall_min: Point3<f64>, wall_max: Point
 /// well-shaped tilted cuts with ulp-scale corner mismatches across adjacent
 /// consolidation plane buckets.
 ///
-/// Reached only after `has_sloped_face(original_host)` and the zero-allocation
-/// `has_unbalanced_exact_edge(&result)` pass. Adopts the welded mesh only when
+/// Sloped hosts and bounded pocket candidates both pass the zero-allocation
+/// `has_unbalanced_exact_edge` check first. Adopts the welded mesh only when
 /// exact-bit unbalanced edges strictly decrease without increasing multiplicity
 /// defects.
-fn close_ulp_seams(
+pub(super) fn close_ulp_seams(
     result: Mesh,
     original_host: &Mesh,
     wall_min: Point3<f64>,

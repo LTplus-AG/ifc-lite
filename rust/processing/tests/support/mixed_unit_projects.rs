@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Files with one `IfcProject` or several in different units, far from the
-//! origin (#14634). Shared by the browser pre-pass tests of two crates.
+//! origin (#14634). Shared by the tests of several crates.
 #![allow(dead_code)]
 
 use std::fmt::Write;
@@ -11,8 +11,8 @@ use std::fmt::Write;
 #[derive(Clone, Copy, Debug)]
 pub struct Unit {
     pub name: &'static str,
-    prefix: &'static str,
-    per_metre: f64,
+    pub prefix: &'static str,
+    pub per_metre: f64,
 }
 pub const METRE: Unit = Unit { name: "m", prefix: "$", per_metre: 1.0 };
 pub const MILLI: Unit = Unit { name: "mm", prefix: ".MILLI.", per_metre: 1000.0 };
@@ -149,4 +149,50 @@ fn write_project(out: &mut String, index: usize, unit: &Unit, count: usize, far:
     if shape.late_project {
         out.push_str(&project);
     }
+}
+
+/// Small enough that an f32 keeps a tenth of a millimetre.
+pub const NEAR: (f64, f64) = (20.0, 40.0);
+
+pub fn wall(project: usize) -> u32 {
+    project_id(project) + 100
+}
+
+pub fn close(actual: f64, expected: f64) -> bool {
+    (actual - expected).abs() < 1e-3
+}
+
+/// Two projects with one wall each, plus `records(index, first id, metres)` of each project.
+pub fn two_projects(units: [Unit; 2], records: impl Fn(usize, u32, &dyn Fn(f64) -> String) -> String) -> String {
+    let extra: String = units
+        .iter()
+        .enumerate()
+        .map(|(index, unit)| records(index, project_id(index), &|metres| format!("{:?}", metres * unit.per_metre)))
+        .collect();
+    model(&units, &[1, 1], NEAR, Shape::default())
+        .replace("ENDSEC;\nEND-ISO", &format!("{extra}ENDSEC;\nEND-ISO"))
+}
+
+pub fn plain(units: [Unit; 2]) -> String {
+    two_projects(units, |_, _, _| String::new())
+}
+
+/// `ifc` with another record for the one unit of project `project`, written as [`MILLI`].
+pub fn with_unit(ifc: &str, project: usize, record: &str) -> String {
+    let own = format!("#{}=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", project_id(project) + 1);
+    assert!(ifc.contains(&own));
+    ifc.replace(&own, record)
+}
+
+/// A conversion based unit `id` and its records from `id + 90` on.
+pub fn conversion(id: u32, kind: &str, name: &str, exponents: &str, factor: &str, si: &str) -> String {
+    format!(
+        "#{id}=IFCCONVERSIONBASEDUNIT(#{0},.{kind}.,'{name}',#{1});\n#{0}=IFCDIMENSIONALEXPONENTS{exponents};\n\
+         #{1}=IFCMEASUREWITHUNIT({factor},#{2});\n#{2}=IFCSIUNIT(*,.{kind}.,$,{si});",
+        id + 90, id + 91, id + 92,
+    )
+}
+
+pub fn degrees(id: u32) -> String {
+    conversion(id, "PLANEANGLEUNIT", "DEGREE", "(0,0,0,0,0,0,0)", "IFCPLANEANGLEMEASURE(0.0174532925199433)", ".RADIAN.")
 }

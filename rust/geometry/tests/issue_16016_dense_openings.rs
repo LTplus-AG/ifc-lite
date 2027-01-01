@@ -11,6 +11,7 @@
 //! Every wall here is swept upwards, so its openings run across the sweep.
 
 use ifc_lite_core::{build_entity_index, EntityDecoder};
+use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{GeometryRouter, Mesh};
 use rustc_hash::FxHashMap;
 use std::f64::consts::TAU;
@@ -200,26 +201,9 @@ fn triangles(mesh: &Mesh) -> Vec<[[f64; 3]; 3]> {
     mesh.indices.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect()
 }
 
-fn volume(tris: &[[[f64; 3]; 3]]) -> f64 {
-    let six = |[a, b, c]: &[[f64; 3]; 3]| {
-        a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])
-    };
-    tris.iter().map(six).sum::<f64>() / 6.0
-}
-
 /// Edges whose directed uses do not cancel, on a grid of 0.01 mm.
-fn open_edges(tris: &[[[f64; 3]; 3]]) -> usize {
-    let key = |p: [f64; 3]| p.map(|c| (c * 1e5).round() as i64);
-    let mut uses: FxHashMap<_, i32> = FxHashMap::default();
-    for t in tris {
-        for k in 0..3 {
-            let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
-            if a != b {
-                *uses.entry(if a < b { (a, b) } else { (b, a) }).or_default() += if a < b { 1 } else { -1 };
-            }
-        }
-    }
-    uses.values().filter(|&&n| n != 0).count()
+fn open_edges(mesh: &Mesh) -> usize {
+    EdgeLedger::build(mesh, VertexKey::GridMul(1e5), Degenerate::SkipEdge).unbalanced().count()
 }
 
 /// The corners of the wall's face at `y`, without those on its rectangle.
@@ -251,8 +235,8 @@ fn check(what: &str, mesh: &Mesh, removed: f64, ys: &[f64], outlines: &[Vec<P2>]
 #[track_caller]
 fn check_within(limit: f64, what: &str, mesh: &Mesh, removed: f64, ys: &[f64], outlines: &[Vec<P2>]) {
     let tris = triangles(mesh);
-    assert_eq!(open_edges(&tris), 0, "{what}: open edges");
-    let (got, expected) = (volume(&tris), LENGTH * HEIGHT * THICKNESS - removed);
+    assert_eq!(open_edges(mesh), 0, "{what}: open edges");
+    let (got, expected) = (signed_volume(mesh), LENGTH * HEIGHT * THICKNESS - removed);
     // An outline that moves by GRID changes the volume by its length times
     // GRID times the thickness. Leave room for the wall's own six faces.
     let room = GRID * (THICKNESS * outlines.len() as f64 * TAU * RADIUS + 2.0 * LENGTH * HEIGHT);
@@ -407,11 +391,13 @@ END-ISO-10303-21;
 "
     )
     .unwrap();
-    let tris = triangles(&mesh_of(&ifc, vec![24]));
-    assert_eq!(open_edges(&tris), 0);
+    let mesh = mesh_of(&ifc, vec![24]);
+    assert_eq!(open_edges(&mesh), 0);
     let expected = THICKNESS * (1.2 * LENGTH - disc());
     let room = GRID * (THICKNESS * TAU * RADIUS + 2.4 * LENGTH);
-    assert!((volume(&tris) - expected).abs() <= room, "{} m3, the file says {expected} m3", volume(&tris));
+    let got = signed_volume(&mesh);
+    assert!((got - expected).abs() <= room, "{got} m3, the file says {expected} m3");
+    let tris = triangles(&mesh);
     for c in circle(centre) {
         for z in [0.0, THICKNESS] {
             let near = |v: &[f64; 3]| (v[0] - c[0]).hypot(v[1] - c[1]) <= GRID && (v[2] - z).abs() <= GRID;
@@ -433,9 +419,9 @@ fn a_round_opening_in_a_curved_wall_removes_what_the_file_says() {
     let plan: Vec<P2> = arc(5.0).chain(arc(5.0 - THICKNESS).rev().collect::<Vec<_>>()).collect();
     let centre = [2.4, 0.5];
     let opening = Opening { centre, from: 0.6, depth: 0.8, lean: 0.0 };
-    let whole = volume(&triangles(&cut_plans(std::slice::from_ref(&plan), None, &[])));
-    let tris = triangles(&cut_plans(std::slice::from_ref(&plan), None, &[(opening, circle(centre))]));
-    assert_eq!(open_edges(&tris), 0);
+    let whole = signed_volume(&cut_plans(std::slice::from_ref(&plan), None, &[]));
+    let mesh = cut_plans(std::slice::from_ref(&plan), None, &[(opening, circle(centre))]);
+    assert_eq!(open_edges(&mesh), 0);
     // The length of a line inside a polygon, for lines along y or z.
     let inside = |ring: &[P2], x: f64| {
         let hit = |(a, b): (P2, P2)| ((a[0] > x) != (b[0] > x)).then(|| a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]));
@@ -451,7 +437,27 @@ fn a_round_opening_in_a_curved_wall_removes_what_the_file_says() {
     // A grid step on the walls of the opening, and on both sides of the three
     // facets it runs through: their new corners lie on the grid too.
     let facets = 2.0 * 3.0 * (5.0 * TAU / 6.0 / 24.0) * HEIGHT;
-    let (got, room) = (whole - volume(&tris), GRID * (THICKNESS * TAU * RADIUS + facets));
+    let (got, room) = (whole - signed_volume(&mesh), GRID * (THICKNESS * TAU * RADIUS + facets));
     assert!(room < 1e-3 * removed, "thinned to 16 corners, the opening is 2 % too small");
     assert!((got - removed).abs() <= room, "{got} m3 are gone, the file says {removed} m3");
+}
+
+/// Far from the origin the steps between coordinates are as wide as a small gap
+/// between two layers. Joining the seams of the wall must not close the gap.
+#[test]
+fn a_gap_between_layers_stays_open_far_from_the_origin() {
+    let (near, far) = (0.1, 0.1003);
+    for x in [0.0, 900.0] {
+        let layer = |y0, y1| rect([x, y0], [x + LENGTH, y1]);
+        let centre = [x + 2.0, 0.5];
+        let mesh = cut_plans(&[layer(0.0, near), layer(far, THICKNESS)], None, &[(through(0.0, 0.0), circle(centre))]);
+        let tris = triangles(&mesh);
+        for y in [0.0, near, far, THICKNESS] {
+            for corner in [[x, 0.0], [x + LENGTH, 0.0], [x + LENGTH, HEIGHT], [x, HEIGHT]] {
+                let same = |v: &[f64; 3]| (v[0] - corner[0]).hypot(v[2] - corner[1]) < 1e-3 && (v[1] - y).abs() < 1e-6;
+                assert!(tris.iter().flatten().any(same), "the layer's corner {corner:?} has left y = {y}");
+            }
+        }
+        assert!(mesh.triangle_count() > 2 * 4 * CORNERS, "the opening is not cut at x = {x}");
+    }
 }

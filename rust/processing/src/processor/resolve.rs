@@ -149,10 +149,9 @@ pub(super) fn resolve<'c>(
         lookup_time, skipped_entity_ids, filtered_void_index, schema_version, unit_scales, project_units,
     } = cancellation::prepare(content, req, &mut scanned);
     if let Some(quick) = scanned.quick.take().filter(|_| !req.is_cancelled()) {
-        let length_unit_scale = unit_scales.length_unit_refused.is_none().then_some(unit_scales.length_unit_scale);
         sink.on_bootstrap(&quick.finish(
             content, &scanned.entity_index,
-            length_unit_scale,
+            &|id| Some(project_units.scales_for(id)).filter(|s| s.length_unit_refused.is_none()).map(|s| s.length_unit_scale),
             &schema_version,
             scanned.total_entities,
         ));
@@ -202,7 +201,7 @@ pub(super) fn resolve<'c>(
     if req.features.model_structure && !req.is_cancelled() {
         let s = &mut scanned;
         let materials = &s.spans.rel_associates_material;
-        let structure = super::model_structure::collect(content, &s.entity_index, materials, &mut s.decoder, &router, &unit_scales);
+        let structure = super::model_structure::collect(content, &s.entity_index, materials, &mut s.decoder, &router, &project_units);
         sink.on_model_structure(structure);
     }
     let preprocess_time = mark(Mark::PreprocessEnd, preprocess_start.elapsed());

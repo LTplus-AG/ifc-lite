@@ -54,11 +54,11 @@ fn main() {
 
     // Force the in-memory assembler so the derived assemble+serialize metric
     // subtracts exactly ONE index+mesh pass. Over the streaming threshold the
-    // bounded exporter meshes twice by design, which would misattribute the
-    // second pass as assembly cost - the exact misread this harness exists to
-    // prevent. Profile the bounded path explicitly via
-    // IFC_LITE_GLB_STREAM_THRESHOLD_MB in the environment if that is the goal
-    // (the env set here wins only when the caller did not set one).
+    // bounded exporter meshes a model twice when its shapes pass the single-pass
+    // budget, which would misattribute the second pass as assembly cost - the
+    // exact misread this harness exists to prevent. Profile the bounded path
+    // explicitly via IFC_LITE_GLB_STREAM_THRESHOLD_MB in the environment if that
+    // is the goal (the env set here wins only when the caller did not set one).
     if std::env::var("IFC_LITE_GLB_STREAM_THRESHOLD_MB").is_err() {
         std::env::set_var("IFC_LITE_GLB_STREAM_THRESHOLD_MB", "0");
         println!("(in-memory assembler forced for a clean phase split)");
@@ -152,7 +152,8 @@ fn main() {
     println!("assemble+serialize: {assemble}");
     println!(
         "note: set IFC_LITE_GLB_STREAM_THRESHOLD_MB explicitly to profile the \
-         bounded two-pass assembler instead (it meshes twice by design, so the \
-         derived assemble+serialize figure does not apply there)."
+         bounded assembler instead (it meshes twice when the shapes pass the \
+         single-pass budget; the derived assemble+serialize figure does not \
+         apply then)."
     );
 }

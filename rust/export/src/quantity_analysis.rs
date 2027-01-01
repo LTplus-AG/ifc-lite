@@ -9,6 +9,7 @@ use ifc_lite_core::{slot, AttributeValue, EntityDecoder, EntityIndex, EntityScan
 use serde::Serialize;
 
 use ifc_lite_processing::data_model::quantity::{decode_quantity_records, QuantityDecodeMode};
+use ifc_lite_processing::project_units::ProjectOwners;
 
 #[path = "quantity_analysis_units.rs"]
 mod units;
@@ -301,15 +302,23 @@ fn analyze_with_limits(
         &mut diagnostics);
     let direct = relations.direct;
     let typed = relations.typed;
-    let project_units = scanned.project_id.map(|id| ProjectUnits::resolve(&mut decoder, id)).unwrap_or_default();
+    let first_units = scanned.project_id.map(|id| ProjectUnits::resolve(&mut decoder, id)).unwrap_or_default();
+    // The numbers of a later project's products are in its own units (#14634).
+    let owners = ProjectOwners::resolve(content, &mut decoder);
+    let mut later_units = HashMap::<u32, ProjectUnits>::new();
     let mut type_defs = HashMap::<u32, Vec<u32>>::new();
     let mut budget = ExpansionBudget { rows: limits.rows, sets: limits.sets,
         leaves: limits.leaves, set_bytes: limits.set_bytes, leaf_bytes: limits.leaf_bytes,
         leaf_counts: HashMap::new() };
     let mut remaining_comparisons = limits.comparisons;
     for (id, product) in &mut products {
+        let project_units = match owners.of(*id).filter(|&owner| Some(owner) != scanned.project_id) {
+            Some(owner) => &*later_units.entry(owner)
+                .or_insert_with(|| ProjectUnits::resolve(&mut decoder, owner).with_file_units(&first_units)),
+            None => &first_units,
+        };
         if let Some(defs) = direct.get(id) {
-            add_sets(&mut decoder, &project_units, &index, product,
+            add_sets(&mut decoder, project_units, &index, product,
                 SourceSets { ids: defs, origin: QuantityOrigin::Occurrence }, &mut budget,
                 &mut diagnostics);
         }
@@ -354,7 +363,7 @@ fn analyze_with_limits(
                 refs.retain(|&id| unique.insert(id) && set_kinds.may_be_quantity_set(id));
                 refs
             });
-            add_sets(&mut decoder, &project_units, &index, product,
+            add_sets(&mut decoder, project_units, &index, product,
                 SourceSets { ids: defs, origin: QuantityOrigin::Type(type_id) }, &mut budget,
                 &mut diagnostics);
         }

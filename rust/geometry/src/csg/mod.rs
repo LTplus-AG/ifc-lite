@@ -16,12 +16,17 @@ mod census;
 pub use census::{reset_csg_census, take_csg_census, CsgCensus, CsgCensusContext, CsgOpRecord};
 use census::record_csg_op;
 mod consolidate;
+mod cut_loss;
 mod degenerate_check;
 mod finer_cut;
+mod folded_cut;
 mod group_cut;
 mod half;
+mod level_plate;
+pub(crate) use level_plate::is_level_plate;
 mod normals;
 mod open_host;
+mod opening_pairing;
 mod single_cut;
 pub(crate) mod plane_eps;
 mod primitives;
@@ -46,6 +51,8 @@ pub struct ClippingProcessor {
     pub epsilon: f64,
     /// Metres per caller unit (consolidation, closure audit, and open-host recut).
     length_unit_scale: f64,
+    /// Whether an opening can end on a floor inside this host ([`is_level_plate`]).
+    pocket_host: bool,
     /// Boolean / CSG failures recorded since the last `take_failures()`.
     /// Interior-mutable so the existing `&self` API stays unchanged.
     failures: RefCell<Vec<BoolFailure>>,
@@ -53,11 +60,17 @@ pub struct ClippingProcessor {
 }
 
 impl ClippingProcessor {
+    /// For the openings of one host.
+    pub(crate) fn for_openings(pocket_host: bool) -> Self {
+        Self { pocket_host, ..Self::new() }
+    }
+
     /// Create a new clipping processor
     pub fn new() -> Self {
         Self {
             epsilon: 1e-6,
             length_unit_scale: 1.0,
+            pocket_host: false,
             failures: RefCell::new(Vec::new()),
             work_refusals: RefCell::default(),
         }

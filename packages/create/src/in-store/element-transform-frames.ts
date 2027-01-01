@@ -36,6 +36,8 @@ export const IDENTITY_FRAME: PlanFrame = { origin: [0, 0], axis: [1, 0] };
 export interface PlacementReader {
   readonly dataStore: IfcDataStore;
   readonly view: MutablePropertyView;
+  /** Metres per length unit of what is read; that of the file unless the element is in another project of it (#14634). */
+  readonly lengthUnitScale?: number;
 }
 
 function attrs(r: PlacementReader, id: number): unknown[] | null {
@@ -67,7 +69,7 @@ export function placementOrigin(r: PlacementReader, placementId: number): Vec2 |
   const locationId = axisAttrs ? asExpressIdRef(axisAttrs[0]) : null;
   const location = locationId === null ? null : asCoordinateTriple(attrs(r, locationId)?.[0]);
   if (!location) return null;
-  const scale = getModelLengthUnitScale(r.dataStore);
+  const scale = r.lengthUnitScale ?? getModelLengthUnitScale(r.dataStore);
   return [location[0] * scale, location[1] * scale];
 }
 

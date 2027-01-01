@@ -17,6 +17,7 @@ import { editSectionRefusal, hostSection, SECTION_REFUSAL } from './wall-section
 import { scaleHostedShape } from './hosted-shape-edit.js';
 import { moveHostedOpeningPlacement } from './hosted-placement-edit.js';
 import { placementInAncestor, refId, transformBounds, type Frame3, type Vec3 } from './host-geometry-frame.js';
+import { assertElementUnit, elementUnitRefusal } from './edit/element-unit-guard.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 
 export interface HostedElementSize {
@@ -82,8 +83,10 @@ function geometry(store: IfcDataStore, reader: AnchorEntityReader, id: number, v
 }
 
 /** Read through the effective overlay, including imported mapped geometry.
- * A missing or unsupported physical shape is unreadable, never a rectangle. */
+ * A missing or unsupported physical shape is unreadable, never a rectangle,
+ * and so is an element whose lengths cannot be edited (`elementUnitRefusal`). */
 export function readHostedElementSize(store: IfcDataStore, id: number, view?: MutablePropertyView | null): HostedElementSize | null {
+  if (elementUnitRefusal(store, view, id)) return null;
   return geometry(store, new AnchorEntityReader(store, view), id, view)?.size ?? null;
 }
 
@@ -105,6 +108,7 @@ export function editHostedElementInStore(store: IfcDataStore, editor: StoreEdito
   }
   return editor.runAtomic(draft => {
     const view = draft.getMutationView(), reader = new AnchorEntityReader(store, view);
+    assertElementUnit(store, view, id);
     const sizing = patch.OverallWidth !== undefined || patch.OverallHeight !== undefined;
     const current = geometry(store, reader, id, view, sizing);
     if (!current) throw new Error(`The hosted geometry of #${id} cannot be read, so the edit is refused`);

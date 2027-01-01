@@ -5,6 +5,8 @@
 //! Reads each placement that can decide the mesh frame in the units of its
 //! own `IfcProject` (#14634, #13918). One home for the native pipeline, the
 //! browser pre-passes and the overlays, so all three pick the same offset.
+//! [`with_project_routers`] gives the same routers to the readers that place
+//! elements without meshing them: drawing profiles, data rows and exports.
 
 use crate::project_units::ProjectUnitPlan;
 use ifc_lite_core::{EntityDecoder, RtcVerdict, UnitScales};
@@ -42,9 +44,28 @@ pub(crate) fn detect_rtc_offset_for_file(
     detected
 }
 
+/// Run `read` with the routers of the projects in `content`. A file with one
+/// set of units gets one router and no ownership scan. `decoder` is given back
+/// with the scales of the first project.
+#[doc(hidden)]
+pub fn with_project_routers<'c, R>(
+    content: &[u8],
+    decoder: &mut EntityDecoder<'c>,
+    read: impl FnOnce(&UnitRouters<'_>, &mut EntityDecoder<'c>) -> R,
+) -> R {
+    let first_scales = crate::prepass::resolve_unit_scales(content, None, decoder);
+    let units = ProjectUnitPlan::from_decoder(content, &first_scales, decoder);
+    let first = unit_router(&first_scales);
+    let routers = UnitRouters::new(&units, &first);
+    let result = read(&routers, decoder);
+    routers.finish(decoder);
+    result
+}
+
 /// One auxiliary router per unit class. A uniform plan builds none beyond the
 /// caller's own and never re-seeds the decoder.
-pub(crate) struct UnitRouters<'a> {
+#[doc(hidden)]
+pub struct UnitRouters<'a> {
     units: &'a ProjectUnitPlan,
     first: &'a GeometryRouter,
     /// Routers of classes `1..`, in class order.
@@ -68,7 +89,7 @@ impl<'a> UnitRouters<'a> {
         }
     }
 
-    pub(crate) fn units(&self) -> &ProjectUnitPlan {
+    pub fn units(&self) -> &ProjectUnitPlan {
         self.units
     }
 
@@ -80,7 +101,7 @@ impl<'a> UnitRouters<'a> {
     /// The router of the project that owns `entity_id`, with `decoder` seeded
     /// to match. `None` when that project's length unit is refused: its
     /// numbers are no evidence of a position in metres.
-    pub(crate) fn of(
+    pub fn of(
         &self,
         entity_id: u32,
         decoder: &mut EntityDecoder<'_>,

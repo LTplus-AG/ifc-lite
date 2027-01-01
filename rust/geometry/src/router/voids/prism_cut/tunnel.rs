@@ -33,12 +33,14 @@ use super::super::{geom::opening_mesh_thinnest_axis_dir, CutterKind, VoidContext
 use super::kit::{cross, norm, normalize, sub, V2, V3};
 use super::plane2::pip;
 use super::ptri::{mesh_from_ptris, ptris_from_mesh, PTri};
-use super::{dedup_cut_vertices, finish, record_cut};
+use super::{finish, record_cut, vertex_dedup::dedup_cut_vertices_within};
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::aabb::Aabb3;
 use crate::math::tol::MIN_SIN_THETA;
 use crate::mesh::Mesh;
+use crate::mesh_check::{Degenerate, EdgeLedger, Key3, VertexKey};
 use crate::router::GeometryRouter;
+use rustc_hash::FxHashSet;
 
 mod build;
 mod joined;
@@ -56,6 +58,10 @@ const MAX_DIRECTIONS: usize = 3;
 /// to other openings, in metres: the margin of the prism cut's overlap veto.
 /// Closer openings are cut along their common outline.
 const GAP: f64 = 0.001;
+/// How far a corner of the host may move to close a seam, in metres. Farther out
+/// than 200 m, four float steps are more than this, and soon as wide as a real
+/// gap between two layers.
+const SEAM: f64 = 0.0001;
 
 /// Cut the round openings of `ctx` that qualify, and the other openings that
 /// run along with them. `None` leaves the host to the prism cut.
@@ -79,11 +85,11 @@ pub(in crate::router::voids) fn try_cut(
             continue;
         }
         if tried.is_empty() {
-            // A clipped host arrives with seams a few float steps apart. Its
-            // own triangles stay, so they have to be joined first, which only
-            // finite points can be.
+            // Only whole triangles of finite points can be joined.
             ptris_from_mesh(&host)?;
-            host = std::borrow::Cow::Owned(dedup_cut_vertices(&host, &Mesh::new()));
+            if let Some(joined) = join_seams(&host) {
+                host = std::borrow::Cow::Owned(joined);
+            }
         } else if tried.len() == MAX_DIRECTIONS {
             break;
         }
@@ -95,6 +101,26 @@ pub(in crate::router::voids) fn try_cut(
         }
     }
     None
+}
+
+/// A clipped host arrives with seams a few float steps apart. Its own triangles
+/// stay, so they have to be joined first. Only the corners of open edges move,
+/// and by no more than [`SEAM`]. `None` if the host has no such edge.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn join_seams(host: &Mesh) -> Option<Mesh> {
+    let ledger = EdgeLedger::build(host, VertexKey::Bits, Degenerate::SkipTriangle);
+    let open: FxHashSet<Key3> = ledger.unbalanced().flat_map(|(a, b, _)| [a, b]).collect();
+    if open.is_empty() {
+        return None;
+    }
+    let mut fixed = Mesh::new();
+    for &i in &host.indices {
+        let p = [0, 1, 2].map(|k| host.positions[3 * i as usize + k]);
+        if VertexKey::Bits.point(p).is_some_and(|key| !open.contains(&key)) {
+            fixed.positions.extend(p);
+        }
+    }
+    Some(dedup_cut_vertices_within(host, &fixed, false, SEAM))
 }
 
 /// Cut along one direction, and keep in `left` the openings this did not cut.

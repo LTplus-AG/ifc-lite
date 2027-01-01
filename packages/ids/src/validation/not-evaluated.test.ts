@@ -132,3 +132,81 @@ describe('unreadable inputs survive applicability, requirements and aggregation'
     });
   });
 });
+
+// #16153: a reference to an unavailable value cannot prove absence or presence.
+describe('dangling property and quantity references', () => {
+  const existence = property('FireRating');
+  const typed = existence.replace('<property>', '<property dataType="IFCLABEL">');
+  const withRating = (entry: string) => readable.replace(
+    "IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('F90'),$)", () => entry);
+  const missingValue = {
+    status: 'fail', notEvaluated: [{ expressId: 40, reason: expect.stringContaining('#9999') }],
+  };
+
+  it.each([
+    "IFCPROPERTYSINGLEVALUE('FireRating',$,#9999,$)",
+    "IFCPROPERTYLISTVALUE('FireRating',$,(IFCLABEL('F90'),#9999),$)",
+    "IFCPROPERTYLISTVALUE('FireRating',$,#9999,$)",
+    "IFCPROPERTYENUMERATEDVALUE('FireRating',$,(#9999),$)",
+    "IFCPROPERTYENUMERATEDVALUE('FireRating',$,(IFCLABEL('F90')),#9999)",
+    "IFCPROPERTYBOUNDEDVALUE('FireRating',$,#9999,$,$,$)",
+    "IFCPROPERTYBOUNDEDVALUE('FireRating',$,$,#9999,$,$)",
+    "IFCPROPERTYBOUNDEDVALUE('FireRating',$,$,$,$,#9999)",
+    "IFCPROPERTYREFERENCEVALUE('FireRating',$,$,#9999)",
+    "IFCPROPERTYTABLEVALUE('FireRating',$,(#9999),(IFCLABEL('F90')),$,$,$,$)",
+    "IFCPROPERTYTABLEVALUE('FireRating',$,(IFCINTEGER(1)),(#9999),$,$,$,$)",
+    "IFCCOMPLEXPROPERTY('FireRating',$,'Group',(#9999))",
+    "IFCCOMPLEXPROPERTY('FireRating',$,'Group',(#81));\n#81=IFCPROPERTYSINGLEVALUE('Layer',$,#9999,$)",
+  ])('retains value evidence for %s', async entry => {
+    const report = await run(withRating(entry), spec(fire), spec('', fire), spec('', existence),
+      spec('', typed), spec('', property('IsExternal')));
+    expect(report.summary).toMatchObject({ notEvaluatedSpecifications: 4, passedSpecifications: 1 });
+    for (const result of report.specificationResults.slice(0, 4)) expect(result).toMatchObject(missingValue);
+    expect(report.specificationResults[4].notEvaluated).toBeUndefined();
+  });
+
+  it.each([
+    "IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('F90'),#9999)",
+    "IFCPROPERTYLISTVALUE('FireRating',$,(IFCLABEL('F90')),#9999)",
+    "IFCPROPERTYENUMERATEDVALUE('FireRating',$,(IFCLABEL('F90')),#81);\n#81=IFCPROPERTYENUMERATION('Rating',(IFCLABEL('F90')),#9999)",
+    "IFCPROPERTYBOUNDEDVALUE('FireRating',$,IFCINTEGER(5),$,#9999,$)",
+    "IFCPROPERTYTABLEVALUE('FireRating',$,(IFCINTEGER(1)),(IFCINTEGER(5)),$,#9999,$,$)",
+    "IFCPROPERTYTABLEVALUE('FireRating',$,(IFCINTEGER(1)),(IFCINTEGER(5)),$,$,#9999,$)",
+  ])('only comparisons need the unit of %s', async entry => {
+    const report = await run(withRating(entry), spec('', fire), spec('', existence), spec('', typed));
+    expect(report.specificationResults[0]).toMatchObject(missingValue);
+    for (const result of report.specificationResults.slice(1)) expect(result.notEvaluated).toBeUndefined();
+  });
+
+  it.each([
+    ...['LENGTH', 'AREA', 'VOLUME', 'COUNT', 'WEIGHT', 'TIME'].map(kind =>
+      `IFCQUANTITY${kind}('Length',$,$,#9999,$)`),
+    "IFCPHYSICALCOMPLEXQUANTITY('Length',$,(#9999),'Layer',$,$)",
+    "IFCPHYSICALCOMPLEXQUANTITY('Length',$,(#81),'Layer',$,$);\n#81=IFCQUANTITYLENGTH('Child',$,$,#9999,$)",
+  ])('distinguishes missing quantity values from units in %s', async entry => {
+    const ifc = readable.replace("IFCQUANTITYLENGTH('Length',$,$,5.,$)", () => entry);
+    const report = await run(ifc, spec(quantity('Length')), spec('', property('Length', 'Qto_WallBaseQuantities')));
+    for (const result of report.specificationResults) expect(result).toMatchObject(missingValue);
+  });
+
+  it('follows the wall type to both inherited property and quantity sets', async () => {
+    const ifc = withRating("IFCPROPERTYSINGLEVALUE('FireRating',$,#9999,$)")
+      .replace("'Length',$,$,5.", "'Length',$,$,#9999")
+      .replace(/^#53=.*$/m, "#81=IFCWALLTYPE('0000000000000000000081',$,'T',$,$,(#50,#60),$,$,$,.STANDARD.);")
+      .replace(/^#63=.*$/m, "#82=IFCRELDEFINESBYTYPE('0000000000000000000082',$,$,$,(#40),#81);");
+    const report = await run(ifc, spec(fire), spec('', existence), spec('', quantity('Length')));
+    for (const result of report.specificationResults) expect(result).toMatchObject(missingValue);
+  });
+
+  it('terminates a cyclic complex member walk and still checks its siblings', async () => {
+    const ifc = withRating("IFCCOMPLEXPROPERTY('FireRating',$,'Group',(#52,#9999))");
+    expect((await run(ifc, spec('', existence))).specificationResults[0]).toMatchObject(missingValue);
+  });
+
+  it('distinguishes a number or label resembling a reference from a missing reference', async () => {
+    const ifc = withRating("IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('#9999'),$)")
+      .replace("'Length',$,$,5.", "'Length',$,$,9999.");
+    const report = await run(ifc, spec('', existence), spec('', quantity('Length')));
+    for (const result of report.specificationResults) expect(result.notEvaluated).toBeUndefined();
+  });
+});

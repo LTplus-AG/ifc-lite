@@ -357,6 +357,18 @@ describe('ids_validate incomplete checks (#15686)', () => {
     expect(out.structuredContent).toMatchObject({ summary: { passedSpecifications: 1 } });
   });
 
+  it('warns about misspelled properties and unknown reserved sets as the CLI does', async () => {
+    const xml = IDS_MATCHING_WALLS.replace(/<attribute>.*<\/attribute>/, `
+      <property><propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet>
+        <baseName><simpleValue>IsExternall</simpleValue></baseName></property>
+      <property><propertySet><simpleValue>Pset_NotPublishedByBSI</simpleValue></propertySet>
+        <baseName><simpleValue>SomeProperty</simpleValue></baseName></property>`);
+    const out = await run('warning-only.ifc', 'ids_validate', { ids_xml: xml });
+    expect(out.structuredContent).toMatchObject({ warnings: expect.arrayContaining([
+      expect.stringContaining('IsExternall'), expect.stringContaining('Pset_NotPublishedByBSI'),
+    ]) });
+  });
+
   it('stops at the next progress boundary when the caller cancels', async () => {
     const controller = new AbortController();
     let calls = 0;

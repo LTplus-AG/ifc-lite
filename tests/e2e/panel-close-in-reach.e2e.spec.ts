@@ -74,7 +74,8 @@ const splitWords = (elements: Element[]) => elements.flatMap((el) => {
   const words: string[] = [];
   const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   for (let node = texts.nextNode(); node; node = texts.nextNode()) {
-    for (const match of (node.textContent ?? '').matchAll(/\S+/g)) {
+    // A line may end at a hyphen ("IFC-Klasse"), not between letters.
+    for (const match of (node.textContent ?? '').matchAll(/[^\s-]+-?/g)) {
       const range = document.createRange();
       range.setStart(node, match.index);
       range.setEnd(node, match.index + match[0].length);

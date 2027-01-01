@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /** The shared panel header (#8802) that holds the heading `title`. */
 export function panelHeader(page: Page, title: string): Locator {
@@ -25,6 +25,10 @@ export async function clickPanelAction(page: Page, header: Locator, name: string
 
 /** A window command of the (upper) docked side panel, from the end of its "…" menu. */
 export async function clickPanelWindowCommand(page: Page, name: string): Promise<void> {
-  await page.locator('[data-panel-title-row] [data-panel-overflow]').first().click();
-  await page.getByRole('menuitem', { name, exact: true }).click();
+  // While a panel loads, a stand-in title row is shown. The panel's own row replaces it and closes an open menu.
+  const item = page.getByRole('menuitem', { name, exact: true });
+  await expect(async () => {
+    if (!await item.isVisible()) await page.locator('[data-panel-title-row] [data-panel-overflow]').first().click({ timeout: 2_000 });
+    await item.click({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
 }

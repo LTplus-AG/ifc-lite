@@ -115,7 +115,7 @@ test('the sidebar menu and the rail follow the lower panel while it is alone (#1
 
   // Its icon brings it back from that window, and it stays in the sidebar.
   const closed = window2.waitForEvent('close');
-  await railIcon(page, 'Lens (popped out)').click();
+  await railIcon(page, 'Color by (popped out)').click();
   await closed;
   await expect(lensPanel(page)).toBeVisible();
   await expect(railIcon(page, 'Color by')).toHaveAttribute('aria-current', 'page');

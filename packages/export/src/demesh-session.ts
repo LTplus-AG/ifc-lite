@@ -191,7 +191,8 @@ export class DemeshSession {
     const gp = await this.ensureProcessor();
     this.checkGeneration(generation);
 
-    const levels = new Map<number, number>(expressIds.map((id) => [id, Math.min(5, level ?? this.levelOf(id) + 1)]));
+    const fixed = level === undefined ? undefined : Number.isFinite(level) ? Math.min(5, Math.max(1, Math.round(level))) : 1;
+    const levels = new Map(expressIds.map((id) => [id, fixed ?? Math.min(5, this.levelOf(id) + 1)]));
     const originShift = meshes.some((m) => levels.has(m.expressId)) ? await this.proof.worldOffset(gp, meshes, this.frame) : undefined;
     this.checkGeneration(generation);
     const { records, cutMeshes, skipped } = originShift

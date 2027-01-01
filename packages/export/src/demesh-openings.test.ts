@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
-import { cutFailure } from './demesh-cuts.js';
+import { cutFailure as checkOpenings } from './demesh-cuts.js';
 import { placesOf } from './demesh-frame.js';
 import { DemeshSession, type DemeshSessionOptions } from './demesh-session.js';
 import { applySimplifiedGeometry, type ApplySimplifiedGeometryOptions } from './demesh-writer.js';
@@ -235,6 +235,8 @@ describe('#16107 openings of simplified walls', () => {
   });
 });
 
+const available = existsSync(fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url)));
+const cutFailure = (host: MeshData[], opening: MeshData[]) => checkOpenings(host, [opening]);
 const isCut = (host: MeshData[], opening: MeshData[]) => cutFailure(host, opening) === null;
 
 describe('convex opening solids (#16107)', () => {
@@ -369,6 +371,104 @@ describe('convex opening solids (#16107)', () => {
     expect(cutFailure([away], [mesh(roundHole(900))])).toBe('complexity limit');
   });
 
+  it('prepares the host once, even when only the last opening is blocked', () => {
+    const original = mesh(brick(-1, -1, 2, 2, 2));
+    let reads = 0;
+    const host = { ...original, get positions() { reads++; return original.positions; } };
+    const clear = [mesh(brick(3, 3, 1, 1, 1))];
+    const blocked = [mesh(brick(-0.2, -0.2, 0.4, 0.4, 0.4))];
+    expect(checkOpenings([host], [clear, clear, blocked])).toBe('filled');
+    expect(reads).toBe(1);
+    expect(checkOpenings([], [])).toBeNull(); // no cutter has a shape
+  });
+
+  it('charges the whole host for large openings, even in separate records', () => {
+    const host = [mesh(brick(8, 0, 1, 1, 1))];
+    const round = mesh(roundHole(800));
+    expect(cutFailure(host, [round])).toBeNull();
+    const other = { ...round, origin: [1, 0, 0] as [number, number, number] };
+    expect(checkOpenings(host, [[round], [other]])).toBe('complexity limit');
+    expect(cutFailure(host, [round, other])).toBe('complexity limit');
+  });
+
+  it('tells a 1 mm sheet from a 1.1 mm cutter with either winding', () => {
+    const away = [mesh(brick(8, 0, 1, 1, 1))];
+    const host = mesh(brick(-1, -1, 3, 3, 3));
+    const thin = mesh(brick(0, 0, 0.001, 1, 1)), solid = mesh(brick(0, 0, 0.0011, 1, 1));
+    for (let pass = 0; pass < 2; pass++) {
+      expect(cutFailure(away, [thin])).toBe('too thin');
+      expect(cutFailure(away, [solid])).toBeNull();
+      expect(cutFailure([host], [solid])).toBe('filled');
+      for (const part of [host, thin, solid]) part.indices.reverse();
+    }
+  });
+
+  it('rejects missing faces, nonmatching seams and repeated or face-sharing bodies', () => {
+    const box = brick(0, 0, 1, 1, 1), whole = mesh(box), host = [mesh(brick(4, 4, 1, 1, 1))];
+    const drift = mesh(box);
+    drift.positions[0] += 1e-6;
+    const broken = mesh(box);
+    broken.positions[0] = NaN;
+    for (const parts of [[], [mesh([])], [drift], [whole, whole], [whole, mesh(brick(1, 0, 1, 1, 1))]]) {
+      expect(cutFailure(host, parts)).toBe('open');
+    }
+    // Split only one side of an edge. The opposite face has no matching midpoint.
+    const a = box.slice(0, 3), b = box.slice(3, 6), c = box.slice(6, 9);
+    const mid = a.map((v, i) => (v + b[i]) / 2);
+    const junction = mesh([...a, ...mid, ...c, ...mid, ...b, ...c, ...box.slice(9)]);
+    expect(cutFailure(host, [junction])).toBe('open');
+    for (const parts of [[], [broken], [drift], [junction]]) expect(cutFailure(parts, [whole])).toBe('host open');
+  });
+
+  it('detects a 4.9 mm recess lost over 3.9 by 2.9 metres', () => {
+    const recess = mesh(brick(-1.95, 0.1201, 3.9, 0.2, 2.9));
+    expect(cutFailure([mesh(brick(-2, -0.125, 4, 0.25, 3))], [recess])).toBe('face inside');
+  });
+
+  it('keeps a valid cone even with hundreds of vertices on the base', () => {
+    const cone: number[] = [];
+    const p = (i: number) => [Math.cos(i % 256 * Math.PI / 128), Math.sin(i % 256 * Math.PI / 128), 0];
+    for (let i = 0; i < 256; i++) cone.push(...p(i), ...p(i + 1), 0, 0, 0.15, ...p(i + 1), ...p(i), 0, 0, 0);
+    expect(cutFailure([mesh(brick(4, 4, 1, 1, 1))], [mesh(cone)])).toBeNull();
+  });
+
+  it.skipIf(!available)('reports every reason before simplification and lists only the first 20 IDs', async () => {
+    // Feed actual triangle data through the session. No simplification should be attempted.
+    const ids = Array.from({ length: 21 }, (_, i) => 1000 + i);
+    const rows = ids.map((id) => [
+      `#${id}=IFCWALL('w${id}',$,$,$,$,#11,#14,$,$);`,
+      `#${id + 100}=IFCOPENINGELEMENT('o${id}',$,$,$,$,#21,#24,$,$);`,
+      `#${id + 200}=IFCRELVOIDSELEMENT('v${id}',$,$,$,#${id},#${id + 100});`,
+    ].join('\n')).join('\n');
+    const source = onSite(100, model().replace('ENDSEC;\nEND-ISO', () => rows + '\nENDSEC;\nEND-ISO'));
+    const outer = brick(-1, -1, 3, 3, 3), inside = brick(0, 0, 1, 1, 1);
+    const shapes = [stepped(), brick(0, 0, 0.0005, 1, 1), inside, brick(1.5, 0, 1, 1, 1), inside, roundHole(900)];
+    const meshes = ids.flatMap((id, i) => [
+      { ...mesh(i === 4 ? outer.slice(9) : outer), expressId: id },
+      { ...mesh(shapes[i] ?? inside.slice(9)), expressId: id + 100 },
+    ]);
+    using processor = new GeometryProcessor();
+    await processor.init();
+    vi.spyOn(processor, 'processAdaptive').mockImplementation(async function* () {
+      yield { type: 'batch' as const, meshes, totalSoFar: meshes.length };
+    });
+    const session = new DemeshSession(source, { geometryProcessor: processor });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = await session.simplify(ids, NaN);
+      expect(result.skipped).toEqual(ids.map((expressId) => ({ expressId, reason: 'invalid-geometry' })));
+      expect(result.elements).toEqual([]);
+      const reasons = 'not convex 1, too thin 1, filled 1, face inside 1, host open 1, complexity limit 1, open 15';
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(
+        `before simplification (${reasons}): ${ids.slice(0, 20).map((id) => '#' + id).join(', ')}, ...`,
+      ));
+    } finally {
+      warn.mockRestore();
+      session.destroy();
+    }
+  });
+
+
   it('keeps the host for an open, invalid or too thin cutter', () => {
     const host = [mesh(brick(4, 4, 1, 1, 1))];
     const box = brick(0, 0, 1, 1, 1);
@@ -379,7 +479,6 @@ describe('convex opening solids (#16107)', () => {
   });
 });
 
-const available = existsSync(fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url)));
 if (!available) console.warn('the engine case of demesh-openings tests needs the engine: pnpm build:wasm');
 
 /** The model below a site, which has to be moved: otherwise the engine gives no placement for a wall cut right through. */
@@ -457,6 +556,27 @@ describe.skipIf(!available)('#16107 openings and the engine', () => {
 
   const PROFILE = '#27=IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.4);';
   const AT = '#23=IFCCARTESIANPOINT((0.5,0.,1.));';
+  it('retains the host and its L-shaped cutter before simplification', async () => {
+    const profile = `#27=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#270);
+#270=IFCPOLYLINE((#271,#272,#273,#274,#275,#276,#271));
+#271=IFCCARTESIANPOINT((-0.5,-0.3));
+#272=IFCCARTESIANPOINT((0.5,-0.3));
+#273=IFCCARTESIANPOINT((0.5,0.3));
+#274=IFCCARTESIANPOINT((0.,0.3));
+#275=IFCCARTESIANPOINT((0.,0.2));
+#276=IFCCARTESIANPOINT((-0.5,0.2));`;
+    const source = onSite(100, model().replace(PROFILE, () => profile));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = await run(source, 1, {}, [WALL, WINDOW]);
+      expect(result.skipped).toEqual(asIs(WALL));
+      expect(result.report.strippedOpeningCount).toBe(0);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('before simplification (not convex 1): #10'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   // The volume of the wall with and without its opening differs by this much.
   it.each<[string, Array<[string, string]>, number]>([
     ['two bodies that overlap in one opening: 450 litres', [
@@ -480,6 +600,18 @@ describe.skipIf(!available)('#16107 openings and the engine', () => {
     expect(own).toBeCloseTo(cut, 3);
     // The processor that made the meshes may skip every cut, so it is not asked. The last one meshes the file itself.
     const uncut = await gross.process(source);
+    if (lost === 0.055419) {
+      expect(cutFailure(uncut.meshes.filter((m) => m.expressId === WALL),
+        uncut.meshes.filter((m) => m.expressId === OPENING))).toBe('face inside');
+      const fourth = await run(source, 4, {}, [WALL, WINDOW]);
+      if (fourth.skipped.some((entry) => entry.expressId === WALL)) {
+        expect(fourth.report.strippedOpeningCount).toBe(0);
+        expect(await volume(fourth.bytes, WALL)).toBeCloseTo(cut, 5);
+      } else {
+        expect(fourth.report.replaced).toContain(WALL);
+        expect(await volume(fourth.bytes, WALL)).toBeLessThan(SOLID - 0.04);
+      }
+    }
     for (const options of [{ ...uncut, geometryProcessor: gross }, { ...uncut, geometryProcessor: gp }, { geometryProcessor: gross }]) {
       const { skipped, bytes, report } = await run(source, 1, options, [WALL, OPENING, WINDOW]);
       expect(skipped).toEqual([]);
@@ -583,6 +715,17 @@ ENDSEC;\nEND-ISO`);
 #271=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.1,0.5);
 #272=IFCAXIS2PLACEMENT3D(#273,$,$);
 #273=IFCCARTESIANPOINT((-1.85,0.,-0.55));`);
+
+  it('accepts both disconnected holes before simplification and rounds 4.6 to box level', async () => {
+    const source = onSite(100, DISCONNECTED);
+    const { meshes } = await gp.process(source);
+    expect(isCut(meshes.filter((m) => m.expressId === WALL), meshes.filter((m) => m.expressId === OPENING))).toBe(true);
+    const session = new DemeshSession(source, { geometryProcessor: gp });
+    const result = await session.simplify([WALL], 4.6);
+    expect(result.skipped).toEqual([]);
+    expect(session.levelOf(WALL)).toBe(5);
+    session.destroy();
+  });
 
   // Look through wall #10 perpendicular to its broad face. Measure from the
   // bottom left in the Y-up mesh, independently of the session's cut tests.

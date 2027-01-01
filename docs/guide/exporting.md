@@ -814,12 +814,9 @@ original one, or that of the last level that worked. `session.levelOf(id)` tells
 Another level may work, so pass one to `simplify()` to try it.
 
 For levels 1 to 4 the session checks the original and simplified meshes.
-It separates the closed convex solids of each opening, including solids that
-touch along an edge. It clips the host faces against each solid’s interior
-and uses the combined winding of all host colours to detect a solid that
-the host completely encloses. The check allows 0.1 mm of plane error and
-disregards material within the smaller of 5 mm and one tenth of the solid’s
-minimum face-to-opposite-support distance.
+It can miss material within 1 mm of the opening boundary. The check assumes
+consistent face directions. Overlapping bodies with opposite face directions
+can look like a cavity, so check the exported shape if the model contains them.
 
 If a cut cannot be verified, the element keeps its current shape. This includes
 open meshes, non-convex solids such as an L-shaped opening, very thin solids,

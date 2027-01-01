@@ -33,11 +33,7 @@ function refusalSummary(failures: ReadonlyMap<number, CutFailure>): string {
 function firstFailure(
   host: readonly MeshData[], ids: readonly number[], shapes: ReadonlyMap<number, MeshData[]>,
 ): CutFailure | null {
-  for (const id of ids) {
-    const failure = cutFailure(host, shapes.get(id) ?? []);
-    if (failure) return failure;
-  }
-  return null;
+  return cutFailure(host, ids.map((id) => shapes.get(id) ?? []));
 }
 
 export class DemeshProof {

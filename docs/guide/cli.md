@@ -1926,8 +1926,10 @@ explicit tessellation replaces compact swept solids. Check the reported
 
 At levels 1–4, an element keeps its original shape if an opening would be
 filled or the cut cannot be verified. The check requires closed meshes and
-convex opening solids. A warning counts skipped elements by reason and lists
-up to 20 IDs. Level 5 makes a box without holes.
+convex opening solids. Open meshes, L-shaped openings and very thin cuts can
+be skipped. A warning counts skipped elements by reason and lists up to
+20 IDs. Try a different level or keep the original. Overlapping bodies with
+opposite face directions can look like a cavity. Level 5 makes a box without holes.
 
 ### `param` - Catalogues for parametric definitions
 

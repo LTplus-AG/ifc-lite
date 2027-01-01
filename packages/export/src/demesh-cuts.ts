@@ -77,8 +77,8 @@ function triangles(meshes: readonly MeshData[], centre: Vec): Triangle[] | null 
     if (!indices.length || indices.length % 3 || positions.length % 3) return null;
     const vertex = (i: number): Vec => {
       const start = indices[i] * 3;
-      return [positions[start] + origin[0] - centre[0], positions[start + 1] + origin[1] - centre[1],
-        positions[start + 2] + origin[2] - centre[2]];
+      return [positions[start] + (origin[0] - centre[0]), positions[start + 1] + (origin[1] - centre[1]),
+        positions[start + 2] + (origin[2] - centre[2])];
     };
     for (let i = 0; i < indices.length; i += 3) {
       const a = vertex(i), b = vertex(i + 1), c = vertex(i + 2);
@@ -144,22 +144,30 @@ function closedSolids(faces: Triangle[]): Triangle[][] | null {
 }
 
 const PLANE_TOLERANCE = 0.0001; // 0.1 mm
-const MAX_DEPTH = 0.005; // 5 mm
+const MAX_DEPTH = 0.001; // 1 mm
 
 /** The intersection of the inward-shifted face half spaces must contain
  * the centre strictly. Allow either winding, but never flip individual faces. */
 function convexInterior(faces: Triangle[]): { planes: Plane[]; centre: Vec } | CutFailure {
   const vertices = new Map<string, Vec>();
   for (const face of faces) for (const v of face) vertices.set(v.join(','), v);
-  const centre: Vec = [0, 0, 0];
-  for (const v of vertices.values()) for (let k = 0; k < 3; k++) centre[k] += v[k] / vertices.size;
+  // Volume centroid of signed tetrahedra. A dense ring of vertices on
+  // one face must not pull the test point up to that face.
+  const anchor = faces[0][0], centre: Vec = [0, 0, 0];
+  let volume6 = 0;
+  for (const [a, b, c] of faces) {
+    const u = sub(a, anchor), v = sub(b, anchor), w = sub(c, anchor);
+    const weight = dot(u, cross(v, w));
+    volume6 += weight;
+    for (let k = 0; k < 3; k++) centre[k] += (u[k] + v[k] + w[k]) * weight;
+  }
+  if (!Number.isFinite(volume6) || volume6 === 0) return 'too thin';
+  for (let k = 0; k < 3; k++) centre[k] = anchor[k] + centre[k] / (4 * volume6);
   const planes: Plane[] = [];
   let thickness = Infinity;
-  let orientation = 0;
+  const orientation = Math.sign(volume6);
   for (const [a, b, c] of faces) {
     const perpendicular = cross(sub(b, a), sub(c, a));
-    orientation ||= Math.sign(dot(perpendicular, sub(a, centre)));
-    if (!orientation) return 'too thin';
     const normal = scaled(perpendicular, orientation / Math.hypot(...perpendicular));
     const limit = dot(normal, a);
     let width = 0;
@@ -172,7 +180,7 @@ function convexInterior(faces: Triangle[]): { planes: Plane[]; centre: Vec } | C
     planes.push({ normal, limit });
   }
   const depth = Math.min(MAX_DEPTH, thickness / 10);
-  if (!(depth > PLANE_TOLERANCE)) return 'too thin';
+  if (!(thickness > Math.fround(10 * PLANE_TOLERANCE))) return 'too thin';
   for (const plane of planes) {
     plane.limit -= depth;
     if (!(dot(plane.normal, centre) < plane.limit)) return 'too thin';
@@ -204,44 +212,85 @@ function reachesInterior(triangle: Triangle, planes: Plane[]): boolean {
   return true;
 }
 
-/** Signed solid angle, divided by two. Sum across colours, including the
- * opposite winding of an enclosed cavity, before deciding containment. */
+/** Signed solid angle divided by two. Avoid temporary vectors in this
+ * sum over all the host faces for every opening. Opposite cavity faces
+ * subtract. Overlapping bodies of opposite winding can also cancel. */
 function halfAngle([p, q, r]: Triangle, centre: Vec): number {
-  const a = sub(p, centre), b = sub(q, centre), c = sub(r, centre);
-  const x = Math.hypot(...a), y = Math.hypot(...b), z = Math.hypot(...c);
-  return Math.atan2(dot(a, cross(b, c)), x * y * z + dot(a, b) * z + dot(b, c) * x + dot(c, a) * y);
+  const ax = p[0] - centre[0], ay = p[1] - centre[1], az = p[2] - centre[2];
+  const bx = q[0] - centre[0], by = q[1] - centre[1], bz = q[2] - centre[2];
+  const cx = r[0] - centre[0], cy = r[1] - centre[1], cz = r[2] - centre[2];
+  const a = Math.sqrt(ax * ax + ay * ay + az * az);
+  const b = Math.sqrt(bx * bx + by * by + bz * bz);
+  const c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+  const triple = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+  return Math.atan2(triple, a * b * c + (ax * bx + ay * by + az * bz) * c
+    + (bx * cx + by * cy + bz * cz) * a + (cx * ax + cy * ay + cz * az) * b);
+}
+
+type Box = { low: Vec; high: Vec };
+function bounds(points: readonly Vec[]): Box {
+  const low: Vec = [Infinity, Infinity, Infinity], high: Vec = [-Infinity, -Infinity, -Infinity];
+  for (const p of points) {
+    for (let k = 0; k < 3; k++) {
+      low[k] = Math.min(low[k], p[k]);
+      high[k] = Math.max(high[k], p[k]);
+    }
+  }
+  return { low, high };
+}
+
+function disjoint(a: Box, b: Box): boolean {
+  for (let k = 0; k < 3; k++) if (a.high[k] < b.low[k] || a.low[k] > b.high[k]) return true;
+  return false;
 }
 
 /** Null only when the interior of every convex opening solid is empty.
  * A closed oriented host has constant winding throughout a connected region
  * disjoint from its faces. Only after proving disjointness can one point
- * classify the whole interior. Check every host face before summing angles. */
-export function cutFailure(host: readonly MeshData[], opening: readonly MeshData[]): CutFailure | null {
-  const first = opening[0];
+ * classify the whole interior. Share host preparation and the work limit
+ * across every opening, including openings made of several solids. */
+export function cutFailure(host: readonly MeshData[], openings: readonly (readonly MeshData[])[]): CutFailure | null {
+  if (!openings.length) return null;
+  const first = openings[0][0];
   if (!first?.indices.length) return 'open';
   const i = first.indices[0] * 3;
   const p = first.positions, o = first.origin ?? [0, 0, 0];
   const centre: Vec = [p[i] + o[0], p[i + 1] + o[1], p[i + 2] + o[2]];
-  const cutters = triangles(opening, centre);
-  if (!cutters) return 'open';
-  const solids = closedSolids(cutters);
-  if (!solids) return 'open';
   const faces = triangles(host, centre);
   if (!faces) return 'host open';
   for (const uses of edgesOf(faces).values()) {
     if (uses.reduce((sum, use) => sum + use.direction, 0) !== 0) return 'host open';
   }
-  // Bound the quadratic work for highly subdivided input. No partial proof.
+  const boxes = faces.map(bounds);
+  const hostBox = bounds(boxes.flatMap(({ low, high }) => [low, high]));
   let remaining = 32_000_000;
-  for (const solid of solids) {
-    remaining -= solid.length * (3 * solid.length + faces.length);
-    if (remaining < 0) return 'complexity limit';
-    const interior = convexInterior(solid);
-    if (typeof interior === 'string') return interior;
-    if (faces.some((face) => reachesInterior(face, interior.planes))) return 'face inside';
-    const winding = faces.reduce((sum, face) => sum + halfAngle(face, interior.centre), 0) / (2 * Math.PI);
-    if (!Number.isFinite(winding) || Math.abs(winding - Math.round(winding)) > 1e-6) return 'host open';
-    if (Math.round(winding) !== 0) return 'filled';
+  for (const opening of openings) {
+    const cutters = triangles(opening, centre);
+    if (!cutters) return 'open';
+    const solids = closedSolids(cutters);
+    if (!solids) return 'open';
+    for (const solid of solids) {
+      // Charge all corner/plane pairs, one host scan, and clipping only
+      // for possible intersections. Never accept a partial proof.
+      remaining -= 3 * solid.length * solid.length + faces.length;
+      if (remaining < 0) return 'complexity limit';
+      const interior = convexInterior(solid);
+      if (typeof interior === 'string') return interior;
+      const box = bounds(solid.flat());
+      if (disjoint(box, hostBox)) continue;
+      for (let j = 0; j < faces.length; j++) {
+        if (disjoint(boxes[j], box)) continue;
+        remaining -= interior.planes.length;
+        if (remaining < 0) return 'complexity limit';
+        if (reachesInterior(faces[j], interior.planes)) return 'face inside';
+      }
+      if (disjoint({ low: interior.centre, high: interior.centre }, hostBox)) continue;
+      let angle = 0;
+      for (const face of faces) angle += halfAngle(face, interior.centre);
+      const winding = angle / (2 * Math.PI);
+      if (!Number.isFinite(winding) || Math.abs(winding - Math.round(winding)) > 1e-6) return 'host open';
+      if (Math.round(winding) !== 0) return 'filled';
+    }
   }
   return null;
 }

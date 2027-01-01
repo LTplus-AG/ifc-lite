@@ -79,7 +79,7 @@ export async function loadHouse(
   return { bytes, places: boxes.boxes };
 }
 
-const file = fileURLToPath(new URL('../../models/ara3d/AC20-FZK-Haus.ifc', import.meta.url));
+const file = fileURLToPath(new URL('../../../../tests/models/ara3d/AC20-FZK-Haus.ifc', import.meta.url));
 const housePath = existsSync(file) ? file : null;
 if (!housePath && globalThis.process.env.IFC_LITE_REQUIRE_FIXTURES === '1') {
   throw new Error(`${file} is missing and IFC_LITE_REQUIRE_FIXTURES=1`);

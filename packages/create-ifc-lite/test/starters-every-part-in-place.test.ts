@@ -14,9 +14,9 @@ import { FreeCamera, Matrix, NullEngine, Vector3, type AbstractEngine, type Abst
 import type { GeometryProcessor, MeshData } from '@ifc-lite/geometry';
 import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { makeHall } from '../../../tests/support/first-examples/hall.js';
-import { installNodeWorkers } from '../../../tests/support/first-examples/node-worker.js';
-import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces } from '../../../tests/support/first-examples/places.js';
+import { makeHall } from './support/hall.js';
+import { installNodeWorkers } from './support/node-worker.js';
+import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces } from './support/places.js';
 
 vi.mock('../src/utils/config-fixers.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/utils/config-fixers.js')>();

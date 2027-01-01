@@ -13,9 +13,9 @@ import {
   FreeCamera, Matrix, Mesh, NullEngine, StandardMaterial, Vector3, VertexBuffer, type AbstractMesh, type TransformNode,
 } from '@babylonjs/core';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
-import { makeHall } from '../../../tests/support/first-examples/hall.js';
-import { installNodeWorkers } from '../../../tests/support/first-examples/node-worker.js';
-import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces, loadHouse, skipHouse } from '../../../tests/support/first-examples/places.js';
+import { makeHall } from '../../../packages/create-ifc-lite/test/support/hall.js';
+import { installNodeWorkers } from '../../../packages/create-ifc-lite/test/support/node-worker.js';
+import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces, loadHouse, skipHouse } from '../../../packages/create-ifc-lite/test/support/places.js';
 import {
   batchWithVertexColors, computeBounds, createIfcScene, geometryResultToBatched, meshDataToBabylon, type TriangleMaps,
 } from '../src/ifc-to-babylon.js';

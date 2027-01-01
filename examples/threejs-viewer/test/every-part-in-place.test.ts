@@ -11,9 +11,9 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import * as THREE from 'three';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
-import { makeHall } from '../../../tests/support/first-examples/hall.js';
-import { installNodeWorkers } from '../../../tests/support/first-examples/node-worker.js';
-import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces, loadHouse, skipHouse } from '../../../tests/support/first-examples/places.js';
+import { makeHall } from '../../../packages/create-ifc-lite/test/support/hall.js';
+import { installNodeWorkers } from '../../../packages/create-ifc-lite/test/support/node-worker.js';
+import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces, loadHouse, skipHouse } from '../../../packages/create-ifc-lite/test/support/places.js';
 import {
   addStreamingBatchToScene, batchWithVertexColors, geometryResultToBatched, geometryResultToThree, type TriangleMaps,
 } from '../src/ifc-to-threejs.js';

@@ -89,6 +89,16 @@ fn issue_16073_a_stored_image_has_the_bits_of_a_fresh_one() {
     let mut it = Interner::new();
     canonicalize(&input, &mut it);
     let bits = |p: Option<[f64; 3]>| p.map(|p| p.map(f64::to_bits));
+    // A line from above crosses with a negative denominator, so its zeros are
+    // negative. The stored lambda, always over a positive one, would lose that.
+    let from_above = it.intern(ImplicitPoint::Lpi(Lpi {
+        p: [0.0, 3.0, 1.0],
+        q: [0.0, 3.0, -1.0],
+        r: [0.0, 0.0, 0.0],
+        s: [1.0, 0.0, 0.0],
+        t: [0.0, 1.0, 0.0],
+    }));
+    assert_eq!(bits(it.f64_image(from_above)), bits(Some([-0.0, 3.0, -0.0])));
     for v in 0..it.len() as Vid {
         let fresh = bits(fixed::point_to_f64(it.get(v)));
         assert_eq!(bits(it.f64_image(v)), fresh);

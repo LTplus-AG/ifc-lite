@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { expect } from 'vitest';
+import { expect, it } from 'vitest';
 import { open } from '../../src/index.js';
 import { houseFile, ID } from '../house.js';
 import { openGap } from '../open-gap.js';
@@ -29,7 +29,7 @@ openGap('4: a list says which type an element has, with the id of the type', 'li
   });
 });
 
-openGap('8a: two storeys at the same lowest height are named, so nobody takes the first one blindly', 'storeys', async () => {
+it('8a: two storeys at the same lowest height are named, so nobody takes the first one blindly', async () => {
   const tied = await (await open(houseFile({ twoLowest: true }), { shapes: 'none' })).storeys();
   expect(Object.fromEntries(tied.map((storey) => [storey.id, storey.height]))).toEqual({ [ID.ground]: 0, [ID.besideGround]: 0, [ID.upper]: 3 });
   expect(tied[2].id).toBe(ID.upper);

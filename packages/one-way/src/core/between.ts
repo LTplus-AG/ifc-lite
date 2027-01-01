@@ -7,6 +7,9 @@ import type { MapPosition, Problem } from '../types/model.js';
 import type { Alignment } from './alignment.js';
 import type { OpenedFile } from './opened-file.js';
 
+/** A map position with the two names that decide whether two of them can be put together. null = the file doesn't name one. */
+export interface KnownPosition extends MapPosition { geodeticDatum: string | null; verticalDatum: string | null }
+
 /** `alignment` turns the coordinates named first into the ones named second. */
 export interface Placed { alignment: Alignment; problems: readonly Problem[] }
 
@@ -15,7 +18,7 @@ export interface Placed { alignment: Alignment; problems: readonly Problem[] }
  * open({ alignTo }), where the model isn't put together yet: so it takes the position, not the model. null = the file doesn't say.
  * If it isn't possible, its own coordinates count as the shared ones and `problems` says `not-aligned`.
  */
-export async function placeOwn(position: MapPosition | null, base: OpenedFile): Promise<Placed> {
+export async function placeOwn(position: KnownPosition | null, base: OpenedFile): Promise<Placed> {
   void position; void base;
   return notBuilt('placeOwn');
 }

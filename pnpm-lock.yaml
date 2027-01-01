@@ -2674,6 +2674,15 @@ importers:
       '@ifc-lite/validate':
         specifier: workspace:^
         version: link:../validate
+      apache-arrow:
+        specifier: ^21.2.0
+        version: 21.2.0
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.4
+      parquet-wasm:
+        specifier: ^0.9.0
+        version: 0.9.0
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8
@@ -2681,9 +2690,6 @@ importers:
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.12
-      fflate:
-        specifier: ^0.8.3
-        version: 0.8.4
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

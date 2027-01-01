@@ -68,8 +68,8 @@ export function readIds(store: Store): { ids: Ids; notes: Problem[] } {
     else owners.set(own, [before, key]);
   }
 
-  // @raw-entity-enumeration-ok the order of the records in the file decides who keeps an id that is there twice
-  const place = (key: Key) => entityIndex.byId.get(key)?.byteOffset ?? key;
+  // @raw-entity-enumeration-ok where a record stands in the file itself; an added element has no place there
+  const place = (key: Key) => entityIndex.byId.get(key)?.byteOffset;
   const free = (start: string, from: number) => {
     let n = from;
     while (keys.has(`${start}~${n}`)) n++;
@@ -78,7 +78,7 @@ export function readIds(store: Store): { ids: Ids; notes: Problem[] } {
   const give = (id: string, key: Key) => { keys.set(id, key); names.set(key, id); };
   const twice: string[] = [];
   for (const [own, all] of owners) {
-    const [first, ...others] = all.sort((a, b) => place(a) - place(b));
+    const [first, ...others] = all.sort((a, b) => (place(a) ?? a) - (place(b) ?? b));
     give(own, first);
     for (const key of others) {
       const id = free(own, 2);
@@ -105,8 +105,7 @@ export function readIds(store: Store): { ids: Ids; notes: Problem[] } {
     ids: {
       key: (id) => keys.get(id),
       id: (key) => names.get(key),
-      // @raw-entity-enumeration-ok only a record of the file itself has a number in it; added elements have none
-      record: (key) => (records && entityIndex.byId.get(key) !== undefined ? key : null),
+      record: (key) => (records && place(key) !== undefined ? key : null),
     },
     notes,
   };

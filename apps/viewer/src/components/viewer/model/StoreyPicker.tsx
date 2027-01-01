@@ -59,7 +59,7 @@ export function StoreyPicker({ groups, current, onPick }: StoreyPickerProps) {
                     onClick={() => onPick(storey)}
                     className={cn(
                       'flex items-center justify-between gap-4 rounded-sm px-2 py-1 text-xs',
-                      active ? 'bg-overlay-accent-soft text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground',
+                      active ? 'bg-active-surface text-active' : 'hover:bg-accent hover:text-accent-foreground',
                     )}
                   >
                     <span className="flex min-w-0 items-center gap-1.5">

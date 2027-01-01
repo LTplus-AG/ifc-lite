@@ -8,7 +8,7 @@ import type { SavedClashReport } from '@/lib/clash/saved-report-schema';
 import { useTranslation } from '@/i18n/useTranslation';
 
 export const SOURCE_LABELS: Record<ChartSource, string> = {
-  elements: 'Elements', clash: 'Clash results', bcf: 'BCF topics',
+  elements: 'Elements', clash: 'Clash results', bcf: 'Issues',
   schedule: 'Schedule tasks', ids: 'IDS results', compare: 'Model compare',
 };
 

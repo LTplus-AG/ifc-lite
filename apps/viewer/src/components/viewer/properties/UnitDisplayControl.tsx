@@ -58,13 +58,13 @@ const FILE_DEFAULT = '__file__';
  *  alternative (a kind with a single option has nothing to switch to). */
 const KINDS = Object.keys(UNIT_ALTERNATIVES).filter((k) => UNIT_ALTERNATIVES[k].length > 1);
 
+export function useHasUnitOverrides(): boolean {
+  return useViewerStore((s) => Object.keys(s.unitDisplayOverrides).length > 0);
+}
+
 export function UnitDisplayControl() {
   const { t } = useTranslation();
-  const unitDisplayOverrides = useViewerStore((s) => s.unitDisplayOverrides);
-  const setUnitDisplayOverride = useViewerStore((s) => s.setUnitDisplayOverride);
-  const resetUnitDisplayOverrides = useViewerStore((s) => s.resetUnitDisplayOverrides);
-
-  const hasOverrides = Object.keys(unitDisplayOverrides).length > 0;
+  const hasOverrides = useHasUnitOverrides();
 
   return (
     <DropdownMenu>
@@ -82,49 +82,79 @@ export function UnitDisplayControl() {
           {t('properties.unitDisplay.trigger')}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {KINDS.map((unitType) => {
-          const options = alternativesForUnitType(unitType);
-          const overrideId = unitDisplayOverrides[unitType];
-          const current = overrideId ? options.find((o) => o.id === overrideId) : undefined;
-          return (
-            <DropdownMenuSub key={unitType}>
-              <DropdownMenuSubTrigger className="text-xs gap-2">
-                <span className="flex-1 truncate">
-                  {UNIT_KIND_LABEL_KEYS[unitType] ? t(UNIT_KIND_LABEL_KEYS[unitType]) : unitType}
-                </span>
-                <span className="text-2xs font-mono text-muted-foreground">
-                  {current ? current.symbol : options[0].symbol}
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuRadioGroup
-                  value={overrideId ?? FILE_DEFAULT}
-                  onValueChange={(v) => setUnitDisplayOverride(unitType, v === FILE_DEFAULT ? null : v)}
-                >
-                  <DropdownMenuRadioItem value={FILE_DEFAULT} className="text-xs">
-                    {t('properties.unitDisplay.fileUnit')}
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuSeparator />
-                  {options.map((opt) => (
-                    <DropdownMenuRadioItem key={opt.id} value={opt.id} className="text-xs">
-                      {opt.symbol}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          );
-        })}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={() => resetUnitDisplayOverrides()}
-          disabled={!hasOverrides}
-          className="text-xs gap-2"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          {t('properties.unitDisplay.resetToFileUnits')}
-        </DropdownMenuItem>
+        <UnitDisplayItems />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** The same choice as a row of another menu. */
+export function UnitDisplaySubmenu() {
+  const { t } = useTranslation();
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <Ruler className="mr-2 h-4 w-4" />
+        {t('properties.unitDisplay.trigger')}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-56">
+        <UnitDisplayItems />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+function UnitDisplayItems() {
+  const { t } = useTranslation();
+  const unitDisplayOverrides = useViewerStore((s) => s.unitDisplayOverrides);
+  const setUnitDisplayOverride = useViewerStore((s) => s.setUnitDisplayOverride);
+  const resetUnitDisplayOverrides = useViewerStore((s) => s.resetUnitDisplayOverrides);
+  const hasOverrides = useHasUnitOverrides();
+
+  return (
+    <>
+      {KINDS.map((unitType) => {
+        const options = alternativesForUnitType(unitType);
+        const overrideId = unitDisplayOverrides[unitType];
+        const current = overrideId ? options.find((o) => o.id === overrideId) : undefined;
+        return (
+          <DropdownMenuSub key={unitType}>
+            <DropdownMenuSubTrigger className="text-xs gap-2">
+              <span className="flex-1 truncate">
+                {UNIT_KIND_LABEL_KEYS[unitType] ? t(UNIT_KIND_LABEL_KEYS[unitType]) : unitType}
+              </span>
+              <span className="text-2xs font-mono text-muted-foreground">
+                {current ? current.symbol : options[0].symbol}
+              </span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuRadioGroup
+                value={overrideId ?? FILE_DEFAULT}
+                onValueChange={(v) => setUnitDisplayOverride(unitType, v === FILE_DEFAULT ? null : v)}
+              >
+                <DropdownMenuRadioItem value={FILE_DEFAULT} className="text-xs">
+                  {t('properties.unitDisplay.fileUnit')}
+                </DropdownMenuRadioItem>
+                <DropdownMenuSeparator />
+                {options.map((opt) => (
+                  <DropdownMenuRadioItem key={opt.id} value={opt.id} className="text-xs">
+                    {opt.symbol}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        );
+      })}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        onClick={() => resetUnitDisplayOverrides()}
+        disabled={!hasOverrides}
+        className="text-xs gap-2"
+      >
+        <RotateCcw className="h-3.5 w-3.5" />
+        {t('properties.unitDisplay.resetToFileUnits')}
+      </DropdownMenuItem>
+    </>
   );
 }

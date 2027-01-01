@@ -15,6 +15,7 @@ import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-lay
 
 type PaletteLoad = { module: typeof import('./CommandPalette') } | { error: unknown };
 
+/** `initialQuery`: what was typed in the search box that opened the palette. */
 type CommandPaletteHostProps = ComponentProps<typeof import('./CommandPalette')['CommandPalette']>;
 
 export function CommandPaletteHost(props: CommandPaletteHostProps) {
@@ -31,7 +32,7 @@ export function CommandPaletteHost(props: CommandPaletteHostProps) {
   }, [props.open]);
   if ((props.open || agentActive) && !opened) setOpened(true);
   // Closing clears transient input even while the bridge retains the owner.
-  if (useChanged([props.open]) && !props.open) { setPendingQuery(''); setComposing(false); }
+  if (useChanged([props.open])) { setPendingQuery(props.open ? props.initialQuery ?? '' : ''); setComposing(false); }
   useEffect(() => {
     if (!opened) return;
     let current = true;

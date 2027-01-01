@@ -9,7 +9,7 @@ The viewer labels flavors **profiles**. This guide covers managing them through 
 A flavor stores:
 
 - **Extension list** — which `.iflx` bundles are part of the flavor (with their granted capabilities)
-- **Lenses** — saved visualisation states (color by type, isolate by storey, etc.)
+- **Lenses** (colorings in the viewer) — saved visualisation states (color by type, isolate by storey, etc.)
 - **Saved queries** — named filter expressions
 - **Keybindings** — keyboard shortcut overrides
 - **Layout state** — panel sizes, dock arrangement

@@ -10,7 +10,7 @@ export type HierarchyRowSection = 'filtered' | 'storeys' | 'models';
 type ActivationEvent = React.MouseEvent | React.KeyboardEvent;
 
 type NodeHandlers = Pick<HierarchyNodeProps, 'onToggleExpand' | 'onVisibilityToggle' | 'onModelVisibilityToggle'
-  | 'onRemoveModel' | 'onModelHeaderClick'> & Required<Pick<HierarchyNodeProps, 'onAction' | 'onSyncSourceModel'>>;
+  | 'onRemoveModel' | 'onModelHeaderClick'> & Required<Pick<HierarchyNodeProps, 'onAction' | 'onSyncSourceModel' | 'showOnlyChoices' | 'onShowOnly'>>;
 
 /** The panel's current row callbacks, read at call time. */
 export interface HierarchyRowCallbacks extends NodeHandlers {
@@ -32,6 +32,8 @@ function forwardToLatest(latest: { readonly current: HierarchyRowCallbacks }): H
     onModelHeaderClick: (modelId, nodeId, hasChildren) => latest.current.onModelHeaderClick(modelId, nodeId, hasChildren),
     onAction: (node, action) => latest.current.onAction(node, action),
     onSyncSourceModel: (modelId, e) => latest.current.onSyncSourceModel(modelId, e),
+    showOnlyChoices: (node) => latest.current.showOnlyChoices(node),
+    onShowOnly: (node, family, label) => latest.current.onShowOnly(node, family, label),
   };
 }
 

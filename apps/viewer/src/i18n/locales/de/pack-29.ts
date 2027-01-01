@@ -151,7 +151,7 @@ export const pack29De = {
   "newIfc.suggest": "Ein neues natives IFC-Projekt mit Geschossen anhand meines Schemas, meiner Einheiten und Höhen vorbereiten; fehlende Eingaben erfragen.",
   "panelNoModel.title": "Mit einem Modell beginnen",
   "panelNoModel.description": "Dieser Bereich arbeitet mit einem Modell. Demoprojekt laden oder eigene Datei öffnen.",
-  "panelNoModel.line.lens": "Modell nach Klasse, Material, Klassifikation oder beliebiger Eigenschaft einfärben. Ein Modell laden, um eine Linse anzuwenden.",
+  "panelNoModel.line.lens": "Modell nach Klasse, Material, Klassifikation oder beliebiger Eigenschaft einfärben. Ein Modell laden, um eine Einfärbung anzuwenden.",
   "panelNoModel.line.charts": "Bauteile nach Typ, Geschoss oder Eigenschaft zählen und summieren. Ein Modell laden, um Diagramme zu erstellen.",
   "panelNoModel.line.environment": "Himmel, Sonnenstand, Belichtung und Schatten. Ein Modell laden, um es zu beleuchten.",
   "panelNoModel.line.presentation": "Kamera- und Sichtbarkeitszustände als Ansichtsfolge speichern. Ein Modell laden, um diese zu erfassen.",

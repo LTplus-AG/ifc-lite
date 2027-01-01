@@ -6,10 +6,10 @@ import '@/test/setup-dom.js';
 import { act } from 'react';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanup, press, render, type } from '@/test/render.js';
+import { cleanup, click, press, render, type } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { useViewerStore } from '@/store';
-import { clearRecentSearches, loadRecentSearches } from '@/lib/search/recent-searches';
+import { clearRecentSearches, loadRecentSearches, pushRecentSearch } from '@/lib/search/recent-searches';
 import { SearchInline } from './SearchInline.js';
 
 const originalState = useViewerStore.getState();
@@ -179,6 +179,19 @@ describe('SearchInline controller behavior', () => {
     assert.strictEqual(state.searchModalTab, 'search');
     assert.strictEqual(state.searchOpen, false);
     assert.strictEqual(state.selectedEntity, null);
+  });
+
+  it('keeps the keyboard in the box after the recent searches are cleared', () => {
+    seedModels();
+    pushRecentSearch('Beam');
+    const container = render(<SearchInline />);
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    act(() => input.focus());
+    const clear = [...document.querySelectorAll('#search-inline-popover button')].find((button) => button.textContent === 'Clear') as HTMLElement;
+    act(() => clear.focus());
+    click(clear);
+    assert.deepStrictEqual(loadRecentSearches(), []);
+    assert.strictEqual(document.activeElement, input);
   });
 
   it('ignores Enter, Escape, and Ctrl+Enter during IME composition (isComposing or keyCode 229)', () => {

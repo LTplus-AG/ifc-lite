@@ -46,7 +46,7 @@ function button(label: string) {
 }
 
 async function openSetup(files: File[], ui = welcome()) {
-  const open = button('Reopen federation setup');
+  const open = button('Reopen project setup');
   const setup = ui.querySelector<HTMLInputElement>('input[accept=".json,application/json"]');
   assert.ok(open && setup);
   let picked = false;
@@ -76,12 +76,12 @@ it('keeps the saved setup available after cancelling or choosing the wrong sourc
   click(choose);
   assert.equal(opens, 2);
   selectFiles(sources, [new File(['abc'], 'Unrelated.ifc')]);
-  await waitFor(() => !!button('Restore federation')?.disabled, 'no matches cannot restore');
+  await waitFor(() => !!button('Restore project')?.disabled, 'no matches cannot restore');
   const retry = button('Choose source files');
   assert.ok(retry);
   click(retry);
   selectFiles(sources, files);
-  await waitFor(() => button('Restore federation')?.disabled === false, 'same setup can be matched again');
+  await waitFor(() => button('Restore project')?.disabled === false, 'same setup can be matched again');
   assert.doesNotMatch(dialog.textContent ?? '', /Missing/);
   const cancel = button('Cancel');
   assert.ok(cancel);
@@ -101,9 +101,9 @@ it('starts federation loads only after Restore, in saved slot order (#13464)', a
   const { sources, choose } = await openSetup(files);
   click(choose);
   selectFiles(sources, [...files].reverse());
-  await waitFor(() => button('Restore federation')?.disabled === false, 'both sources are ready for review');
+  await waitFor(() => button('Restore project')?.disabled === false, 'both sources are ready for review');
   assert.deepEqual(started, [], 'matching sources must not start a federation load');
-  const restore = button('Restore federation');
+  const restore = button('Restore project');
   assert.ok(restore);
   click(restore);
   await waitFor(() => !document.querySelector('[role="dialog"]'), 'restore finishes');
@@ -118,8 +118,8 @@ it('releases the dialog after a rejected restore and keeps completed models (#13
   const { sources, choose } = await openSetup(files, ui);
   click(choose);
   selectFiles(sources, files);
-  await waitFor(() => button('Restore federation')?.disabled === false, 'review is ready');
-  const restore = button('Restore federation');
+  await waitFor(() => button('Restore project')?.disabled === false, 'review is ready');
+  const restore = button('Restore project');
   assert.ok(restore);
   // Take the workflow lease between sequential adds so the second add rejects.
   let workflow: ReturnType<typeof startWorkflowRun> | undefined;
@@ -148,5 +148,5 @@ it('releases the dialog after a rejected restore and keeps completed models (#13
 it('hides the setup picker when the host switches federation setup off', () => {
   resetFeaturesForTest({ default: 'all', disable: ['files.federation-setup'] });
   welcome();
-  assert.equal(button('Reopen federation setup'), undefined);
+  assert.equal(button('Reopen project setup'), undefined);
 });

@@ -32,6 +32,7 @@ import { pack12En } from './catalogues/pack-12.en';
 import { pack13En } from './catalogues/pack-13.en';
 import { pack14En } from './catalogues/pack-14.en';
 import { pack15En } from './catalogues/pack-15.en';
+import { commandWordsEn } from './catalogues/command-words.en';
 import { storeyManagerEn } from './catalogues/storey-manager.en';
 import { lcaPanelEn } from './catalogues/lca-panel.en';
 import { pack16En } from './catalogues/pack-16.en';
@@ -102,6 +103,7 @@ export const en = {
   ...pack13En,
   ...pack14En,
   ...pack15En,
+  ...commandWordsEn,
   ...storeyManagerEn,
   ...lcaPanelEn,
   ...pack16En,

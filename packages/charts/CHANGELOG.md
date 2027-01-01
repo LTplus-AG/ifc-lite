@@ -1,5 +1,14 @@
 # @ifc-lite/charts
 
+## 0.10.4
+
+### Patch Changes
+
+- Updated dependencies [[`fdc6fa8`](https://github.com/LTplus-AG/ifc-lite/commit/fdc6fa859a7f44808203b6037f50f0db4b37ddb8), [`ed0a93f`](https://github.com/LTplus-AG/ifc-lite/commit/ed0a93f3c66a5a07df3071337a1adbeb5db3ec09), [`031d74d`](https://github.com/LTplus-AG/ifc-lite/commit/031d74d893a945aae34bce88ee2cb49633d906cf)]:
+  - @ifc-lite/rules@0.11.0
+  - @ifc-lite/data@7.6.1
+  - @ifc-lite/lens@2.2.6
+
 ## 0.10.3
 
 ### Patch Changes

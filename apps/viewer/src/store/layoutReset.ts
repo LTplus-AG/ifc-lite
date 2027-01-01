@@ -20,11 +20,12 @@ import { BOTTOM_STRIP_DEFAULT_HEIGHT, persistBottomStripDrawingHeight, persistBo
 import { forgetLayoutPreset } from './layout-preset-reset.js';
 
 /** The hierarchy pane's initial size in percent (`ViewerLayout`), and what a
- *  reset returns it to. The #5873 rail grew by 16px; the extra half point
- *  restores room for authored storey names in the default desktop split.
+ *  reset returns it to. The share makes up for the width of the named rail
+ *  (`ActivityBar`), so authored storey names keep their room in the default
+ *  desktop split.
  *  The imperative `resize()` reads a bare number as pixels, so the reset
  *  passes it as a `%` string. */
-export const LEFT_PANEL_DEFAULT_SIZE = 22.5;
+export const LEFT_PANEL_DEFAULT_SIZE = 23.25;
 
 export function resetLayout(store = getViewerStoreApi()): void {
   // Retire displaced panels before sidebar subscriptions observe the reset.

@@ -25,9 +25,9 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { yieldToEventLoop } from '@ifc-lite/data';
-import type { SearchResult, MatchField } from './tier0-scan.js';
+import type { MatchField, ScanOptions, SearchResult } from './tier0-scan.js';
 import { tokenizeSearchText } from './search-tokens.js';
-import { SCORE, prepareSearchQuery, resolveModelMatches, substringMatches, type SearchQuery } from './search-match.js';
+import { SCORE, orderSearchResults, prepareSearchQuery, resolveModelMatches, substringMatches, type SearchQuery } from './search-match.js';
 
 export interface Tier1IndexEntry {
   /** Row index in the original EntityTable. */
@@ -52,8 +52,8 @@ export interface Tier1Index {
   entries: Tier1IndexEntry[];
   /** token → indexes into `entries`; values are Uint32Arrays to avoid GC churn. */
   tokenIndex: Map<string, Uint32Array>;
-  /** Sorted unique token list for prefix range queries (binary search). */
-  sortedTokens: string[];
+  /** Every distinct token, one per line (the first line is empty): one native text search finds a word's middle among millions. */
+  tokenText: string;
   /** GlobalId exact lookup → index into `entries`. Case-sensitive (IFC GUIDs are). */
   globalIdMap: Map<string, number>;
   /** Total entity count in the source store (for diagnostics, not query). */
@@ -185,46 +185,16 @@ export async function buildTier1Index(
   for (const [token, list] of pending) {
     tokenIndex.set(token, Uint32Array.from(list));
   }
-  const sortedTokens = Array.from(tokenIndex.keys()).sort();
 
   return {
     modelId,
     entries,
     tokenIndex,
-    sortedTokens,
+    tokenText: `\n${Array.from(tokenIndex.keys()).join('\n')}\n`,
     globalIdMap,
     sourceEntityCount: count,
     buildTimeMs: performance.now() - start,
   };
-}
-
-/** Binary-search the sorted-tokens array for all tokens starting with `prefix`.
- *  Returns the half-open range [lo, hi) in `sortedTokens`. */
-function prefixRange(sortedTokens: readonly string[], prefix: string): [number, number] {
-  if (!prefix) return [0, 0];
-  let lo = 0;
-  let hi = sortedTokens.length;
-  // Lower bound — first index with sortedTokens[i] >= prefix.
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (sortedTokens[mid] < prefix) lo = mid + 1;
-    else hi = mid;
-  }
-  const start = lo;
-  // Upper bound — first index with sortedTokens[i] NOT starting with prefix.
-  hi = sortedTokens.length;
-  let end = start;
-  // Bump the last char of `prefix` by one to find the first token past the
-  // prefix range. Works for any code point short of U+FFFF.
-  const bump = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
-  let l = start;
-  while (l < hi) {
-    const mid = (l + hi) >>> 1;
-    if (sortedTokens[mid] < bump) l = mid + 1;
-    else hi = mid;
-  }
-  end = l;
-  return [start, end];
 }
 
 interface ScoredCandidate {
@@ -242,7 +212,7 @@ interface ScoredCandidate {
 export function queryTier1Indexes(
   indexes: Iterable<Tier1Index>,
   query: string,
-  options: { limit?: number } = {},
+  options: Pick<ScanOptions, 'limit' | 'skip'> = {},
 ): SearchResult[] {
   const trimmed = query.trim();
   if (trimmed.length < 1) return [];
@@ -253,7 +223,7 @@ export function queryTier1Indexes(
   const results: SearchResult[] = [];
 
   for (const index of indexes) {
-    const scored = scoreOneIndex(index, trimmed, prepared, looksLikeGuid);
+    const scored = scoreOneIndex(index, trimmed, prepared, looksLikeGuid, options.skip);
     for (const c of scored) {
       const e = index.entries[c.entryIndex];
       results.push({
@@ -270,22 +240,16 @@ export function queryTier1Indexes(
     }
   }
 
-  results.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.modelId !== b.modelId) return a.modelId < b.modelId ? -1 : 1;
-    return a.expressId - b.expressId;
-  });
+  return orderSearchResults(results, limit);
+}
 
-  const seen = new Set<string>();
-  const out: SearchResult[] = [];
-  for (const r of results) {
-    const key = `${r.modelId}:${r.expressId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(r);
-    if (out.length >= limit) break;
+/** The lines of `text` that contain `part`; a token never contains a line break. */
+function* tokensContaining(text: string, part: string): Iterable<string> {
+  for (let at = text.indexOf(part); at >= 0;) {
+    const end = text.indexOf('\n', at);
+    yield text.slice(text.lastIndexOf('\n', at) + 1, end);
+    at = text.indexOf(part, end);
   }
-  return out;
 }
 
 function scoreOneIndex(
@@ -293,8 +257,10 @@ function scoreOneIndex(
   rawQuery: string,
   query: SearchQuery,
   looksLikeGuid: boolean,
+  skip: ScanOptions['skip'],
 ): ScoredCandidate[] {
   const scored = new Map<number, ScoredCandidate>();
+  const counts = (entryIndex: number) => !skip?.(index.modelId, index.entries[entryIndex].expressId);
   const bump = (entryIndex: number, score: number, matchField: MatchField) => {
     const prev = scored.get(entryIndex);
     if (!prev || prev.score < score) scored.set(entryIndex, { entryIndex, score, matchField });
@@ -303,28 +269,28 @@ function scoreOneIndex(
   // GUID exact — O(1) and highest-ranked.
   if (looksLikeGuid) {
     const hit = index.globalIdMap.get(rawQuery);
-    if (hit !== undefined) bump(hit, SCORE.GUID_EXACT, 'globalId');
+    if (hit !== undefined && counts(hit)) bump(hit, SCORE.GUID_EXACT, 'globalId');
   }
 
-  // Candidates from the token postings: an entry whose tokens have a query
-  // token as prefix (exact postings plus the sortedTokens prefix range), with
-  // how many query tokens it matched. The rest of the rule is shared with Tier-0.
+  // Candidates from the token postings: an entry with a token that contains a
+  // query token, or whose class that query token stands for, and how many query
+  // tokens it matched. The rest of the rule is shared with Tier-0.
   const hits = new Map<number, number>();
-  for (const qt of query.tokens) {
+  for (const [q, qt] of query.tokens.entries()) {
     const matchedEntries = new Set<number>();
-    const [plo, phi] = prefixRange(index.sortedTokens, qt);
-    for (let ti = plo; ti < phi; ti++) {
-      const list = index.tokenIndex.get(index.sortedTokens[ti]);
-      if (!list) continue;
-      for (let i = 0; i < list.length; i++) matchedEntries.add(list[i]);
+    for (const token of tokensContaining(index.tokenText, qt)) {
+      for (const entryIndex of index.tokenIndex.get(token) ?? []) matchedEntries.add(entryIndex);
     }
-    for (const entryIndex of matchedEntries) hits.set(entryIndex, (hits.get(entryIndex) ?? 0) + 1);
+    for (const type of query.tokenClasses[q].keys()) {
+      // A name may spell a class ("ifcdoor"); only the type itself counts for an everyday word.
+      for (const entryIndex of index.tokenIndex.get(type) ?? []) {
+        if (index.entries[entryIndex].typeNameLower === type) matchedEntries.add(entryIndex);
+      }
+    }
+    for (const entryIndex of matchedEntries) if (counts(entryIndex)) hits.set(entryIndex, (hits.get(entryIndex) ?? 0) + 1);
   }
   const text = (i: number) => index.entries[i];
-  const matches = resolveModelMatches(hits, () => substringMatches(index.entries.keys(), text, query.needle), text, query);
-  for (const [entryIndex, m] of matches) bump(entryIndex, m.score, m.matchField);
+  const matches = resolveModelMatches(hits, () => substringMatches(index.entries.keys(), text, query), text, query);
+  for (const [entryIndex, m] of matches) if (counts(entryIndex)) bump(entryIndex, m.score, m.matchField);
   return Array.from(scored.values());
 }
-
-/** Exposed for tests only. */
-export const __internal = { tokenize, prefixRange };

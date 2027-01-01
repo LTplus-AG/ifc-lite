@@ -76,8 +76,11 @@ export function SearchModal() {
     [...models.values()].filter((model) => model.ifcDataStore).map((model) => model.id), [models]);
 
   // Full result pool (pre-filter). Filtering happens inside the tab.
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const results = useMemo<SearchResult[]>(() =>
-    collectSearchResults(models, searchIndexes, debouncedQuery), [models, searchIndexes, debouncedQuery]);
+    collectSearchResults(models, searchIndexes, useViewerStore.getState().mutationViews, debouncedQuery),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change key of the edits behind mutationViews.
+  [models, searchIndexes, debouncedQuery, mutationVersion]);
 
   /** Global ⌘⇧F / Ctrl+⇧F toggle — opens from anywhere, also closes when open.
    *  This is a text-search entry point, so opening always lands on the Search

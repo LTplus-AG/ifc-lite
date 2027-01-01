@@ -229,7 +229,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, genera
       <div className="flex items-center gap-1">
         <Calendar className="h-4 w-4 text-muted-foreground" />
         <Select value={selectedScheduleValue} onValueChange={handleScheduleChange}>
-          <SelectTrigger className="h-8 w-45 text-xs">
+          <SelectTrigger className="h-8 w-45 text-xs" aria-label={t('schedule.toolbar.workSchedule')}>
             <SelectValue placeholder={t('schedule.toolbar.allTasks')} />
           </SelectTrigger>
           <SelectContent>
@@ -254,7 +254,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, genera
           value={String(playbackSpeed)}
           onValueChange={(v) => setSpeed(parseFloat(v))}
         >
-          <SelectTrigger className="h-8 w-27.5 text-xs">
+          <SelectTrigger className="h-8 w-27.5 text-xs" aria-label={t('schedule.toolbar.simulationSpeed')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -269,7 +269,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, genera
 
       {/* Scale */}
       <Select value={scale} onValueChange={(v) => setScale(v as GanttTimeScale)}>
-        <SelectTrigger className="h-8 w-22.5 text-xs">
+        <SelectTrigger className="h-8 w-22.5 text-xs" aria-label={t('schedule.toolbar.timeScale')}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

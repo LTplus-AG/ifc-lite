@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
-import { Globe, Layers3, Map as MapIcon, Move3d, Sun, X } from 'lucide-react';
+import { Globe, Layers3, Map as MapIcon, Move3d, Sun } from 'lucide-react';
+import { PanelHeader } from '@/components/ui/panel-header';
 import type { TranslationKey } from '@/i18n';
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
-import { IconButton } from '@/components/ui/icon-button';
 import { PlainButton } from '@/components/ui/plain-button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
@@ -127,13 +127,7 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={t('ribbon.view.siteGroup')}>
-      <header className="flex items-center gap-2 border-b px-3 py-2">
-        <Globe className="h-4 w-4 text-muted-foreground" />
-        <span className="flex-1 text-sm font-medium">{t('ribbon.view.siteGroup')}</span>
-        <IconButton label={t('siteContext.workspace.close')} className="h-6 w-6" onClick={onClose}>
-          <X className="h-3.5 w-3.5" />
-        </IconButton>
-      </header>
+      <PanelHeader icon={<Globe />} title={t('ribbon.view.siteGroup')} onClose={onClose} />
 
       <div className="border-b px-2 @max-3xs/panel:px-1 pt-2">
         {hostModelId && (

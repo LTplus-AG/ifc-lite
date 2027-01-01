@@ -19,11 +19,11 @@ import { consumeMeasurementDestination, useMeasurementDestination } from '@/lib/
 import { useEffect, useState } from 'react';
 import { Boxes, Crosshair, List, Ruler, Trash2 } from 'lucide-react';
 import { PanelHeader } from '@/components/ui/panel-header';
-import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { TranslationKey } from '@/i18n/en';
+import { useClearMeasurements } from './tools/useClearMeasurements';
 import { MeasurementList } from './tools/MeasurementList';
 import { MeasurePointReadout } from './tools/MeasurePointReadout';
 import { MeasureQuantities } from './tools/MeasureQuantities';
@@ -42,7 +42,6 @@ const TABS: ReadonlyArray<{ id: PanelTab; labelKey: TranslationKey; titleKey: Tr
 export function MeasurementsPanel({ onClose }: { onClose?: () => void }) {
   const assistantAction = useAssistantAction();
   const { t } = useTranslation();
-  const { confirmDialog } = useDialogs();
   const pointMode = useViewerStore((s) => s.activeTool === 'measure' && s.measureMode === 'point');
   const destination = useMeasurementDestination();
   // Touch sequences expose Finish in List; explicit palette destinations win.
@@ -76,7 +75,6 @@ export function MeasurementsPanel({ onClose }: { onClose?: () => void }) {
       consumeMeasurementDestination(destination.revision);
     }
   }, [destination.revision, destination.tab]);
-  const clearMeasurements = useViewerStore((s) => s.clearMeasurements);
   const count = useViewerStore(
     (s) =>
       s.measurements.length +
@@ -85,9 +83,7 @@ export function MeasurementsPanel({ onClose }: { onClose?: () => void }) {
       s.radiusMeasurements.length,
   );
 
-  const clearAll = async () => {
-    if (await confirmDialog({ description: t('measure.clearAllConfirm'), destructive: true })) clearMeasurements();
-  };
+  const clearAll = useClearMeasurements();
 
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(value as PanelTab)} className="flex h-full flex-col">

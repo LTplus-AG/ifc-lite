@@ -100,7 +100,7 @@ describe('BCF panel title', () => {
   it('says "BCF Topics", not "BCF issues" (#4096)', () => {
     const bcf = WORKSPACE_PANELS.find((p) => p.id === 'bcf');
     assert.ok(bcf, 'expected a bcf panel entry in the registry');
-    assert.strictEqual(resolveEnglish(bcf.titleKey), 'BCF Topics');
+    assert.strictEqual(resolveEnglish(bcf.titleKey), 'Issues');
   });
 });
 

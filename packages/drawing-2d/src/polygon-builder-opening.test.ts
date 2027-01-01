@@ -141,6 +141,121 @@ describe('PolygonBuilder — opening-cut multilayer walls', () => {
     const oc = { x: 5 * cos - 0.4 * sin, y: 5 * sin + 0.4 * cos };
     expect(coversPoint(polys, oc)).toBe(false);
   });
+
+  it('an end strip with a split point a rounding step off its line is still joined, not taken for a finished shape', () => {
+    // The plane crosses a triangle edge of the jamb: one extra vertex, 3 µm off the straight strip.
+    const bent = (segments: CutSegment[]): CutSegment[] => {
+      const jamb = segments.findIndex((s) => s.p0_2d.x === 4 && s.p1_2d.x === 4);
+      const s = segments[jamb];
+      const mid = { x: 4 + 3e-6, y: (s.p0_2d.y + s.p1_2d.y) / 2 };
+      return [...segments.slice(0, jamb), { ...s, p1_2d: mid }, { ...s, p0_2d: mid }, ...segments.slice(jamb + 1)];
+    };
+    const segments = [
+      ...layerBand([LEFT, RIGHT], 0.0, 0.2, true, false, 4, RED),
+      ...bent(layerBand([LEFT, RIGHT], 0.2, 0.6, false, false, 4, GREEN)),
+      ...layerBand([LEFT, RIGHT], 0.6, 0.8, false, true, 4, BLUE),
+    ];
+    const core = byColor(new PolygonBuilder().buildPolygons(segments), GREEN);
+
+    expect(core).toHaveLength(2);
+    expect(areaOf(core)).toBeCloseTo(3.2, 4);
+    expect(coversPoint(core, inOpening)).toBe(false);
+    expect(coversPoint(core, { x: 2, y: 0.4 })).toBe(true);
+  });
+
+  it.each([0, 30, 90])('a material used on both sides of the core fills both layers and nothing between them (wall turned %i°)', (degrees) => {
+    // Finish, insulation, core, insulation, finish: GREEN has four interface lines, not two.
+    const t = (degrees * Math.PI) / 180;
+    const turn = (p: Point2D): Point2D => ({ x: p.x * Math.cos(t) - p.y * Math.sin(t), y: p.x * Math.sin(t) + p.y * Math.cos(t) });
+    const segments = [
+      ...layerBand([LEFT, RIGHT], 0.0, 0.1, true, false, 5, RED),
+      ...layerBand([LEFT, RIGHT], 0.1, 0.3, false, false, 5, GREEN),
+      ...layerBand([LEFT, RIGHT], 0.3, 0.5, false, false, 5, BLUE),
+      ...layerBand([LEFT, RIGHT], 0.5, 0.7, false, false, 5, GREEN),
+      ...layerBand([LEFT, RIGHT], 0.7, 0.8, false, true, 5, RED),
+    ].map((s) => ({ ...s, p0_2d: turn(s.p0_2d), p1_2d: turn(s.p1_2d) }));
+    const polys = new PolygonBuilder().buildPolygons(segments);
+
+    const green = byColor(polys, GREEN);
+    expect(green).toHaveLength(4); // two layers, two chunks each
+    expect(areaOf(green)).toBeCloseTo(3.2, 4);
+    expect(coversPoint(green, turn({ x: 2, y: 0.4 }))).toBe(false); // the core between them
+    expect(areaOf(byColor(polys, RED))).toBeCloseTo(1.6, 4);
+    expect(areaOf(byColor(polys, BLUE))).toBeCloseTo(1.6, 4);
+    for (const y of [0.05, 0.2, 0.4, 0.6, 0.75]) expect(coversPoint(polys, turn({ x: 5, y }))).toBe(false);
+  });
+
+  it('two stubs beside a wide door, each shorter than the wall is thick, close along the wall', () => {
+    const stubs: Array<[number, number]> = [[0, 0.3], [6, 6.3]];
+    const segments = [
+      ...layerBand(stubs, 0.0, 0.2, true, false, 6, RED),
+      ...layerBand(stubs, 0.2, 0.6, false, false, 6, GREEN),
+      ...layerBand(stubs, 0.6, 0.8, false, true, 6, BLUE),
+    ];
+    const core = byColor(new PolygonBuilder().buildPolygons(segments), GREEN);
+
+    expect(core).toHaveLength(2);
+    expect(areaOf(core)).toBeCloseTo(0.24, 5);
+    expect(coversPoint(core, { x: 3, y: 0.4 })).toBe(false);
+  });
+
+  it('a piece of wall shorter than the wall is thick, one material on both faces, keeps its layers apart', () => {
+    // As FM_ARC_DigitalHub #188424, where 7.5 mm are left of a 150 mm wall.
+    const stub: Array<[number, number]> = [[0, 0.015]];
+    const segments = [
+      ...layerBand(stub, 0.0, 0.0125, true, false, 7, RED),
+      ...layerBand(stub, 0.0125, 0.0525, false, false, 7, GREEN),
+      ...layerBand(stub, 0.0525, 0.0625, false, false, 7, BLUE),
+      ...layerBand(stub, 0.0625, 0.075, false, true, 7, RED),
+    ];
+    const polys = new PolygonBuilder().buildPolygons(segments);
+
+    expect(byColor(polys, RED)).toHaveLength(2);
+    expect(areaOf(byColor(polys, RED))).toBeCloseTo(0.000375, 8);
+    expect(areaOf(polys)).toBeCloseTo(0.001125, 8);
+  });
+
+  it('a strip broken into pieces shorter than the weld tolerance still reaches across its layer', () => {
+    // ISSUE_068 #558537: two 0.0995 mm pieces near the end of a jamb. Walked by the wrong end, they close into
+    // a ring of no size and cut the strip in two.
+    const d = 9.95e-5;
+    const broken = (segments: CutSegment[]): CutSegment[] => segments.flatMap((s) => {
+      if (s.p0_2d.x !== 10 || s.p1_2d.x !== 10) return [s];
+      const at = (y: number): Point2D => ({ x: 10, y });
+      const piece = (a: number, b: number): CutSegment => ({ ...s, p0_2d: at(a), p1_2d: at(b) });
+      return [piece(0.2, 0.2 + d), piece(0.2 + 2 * d, 0.2 + d), piece(0.2 + 2 * d, 0.6)];
+    });
+    const segments = [
+      ...layerBand([LEFT, RIGHT], 0.0, 0.2, true, false, 8, RED),
+      ...broken(layerBand([LEFT, RIGHT], 0.2, 0.6, false, false, 8, GREEN)),
+      ...layerBand([LEFT, RIGHT], 0.6, 0.8, false, true, 8, BLUE),
+    ];
+    const core = byColor(new PolygonBuilder().buildPolygons(segments), GREEN);
+
+    expect(core).toHaveLength(2);
+    expect(areaOf(core)).toBeCloseTo(3.2, 5);
+    expect(coversPoint(core, inOpening)).toBe(false);
+  });
+
+  it('a sliver of wall between two touching openings leaves the layers beside it alone', () => {
+    // ISSUE_068 #144568: 0.06 mm of wall, its end face split into two pieces.
+    const a = 5, b = 5 + 6e-5, mid = (a + b) / 2;
+    const at = (x: number, y: number): Point2D => ({ x, y });
+    const sliver = (yFace: number, yIn: number, color: [number, number, number, number]): CutSegment[] =>
+      [[at(mid, yFace), at(a, yFace)], [at(mid, yFace), at(b, yFace)], [at(a, yFace), at(a, yIn)], [at(b, yFace), at(b, yIn)]]
+        .map(([p, q]) => ({ ...layerBand([LEFT], 0, 1, false, false, 9, color)[0], p0_2d: p, p1_2d: q }));
+    const segments = [
+      ...sliver(0, 0.2, RED),
+      ...layerBand([LEFT, RIGHT], 0.0, 0.2, true, false, 9, RED),
+      ...layerBand([LEFT, RIGHT], 0.2, 0.6, false, false, 9, GREEN),
+      ...layerBand([LEFT, RIGHT], 0.6, 0.8, false, true, 9, BLUE),
+    ];
+    const outer = byColor(new PolygonBuilder().buildPolygons(segments), RED);
+
+    expect(areaOf(outer)).toBeCloseTo(1.6, 4);
+    expect(coversPoint(outer, { x: 4.5, y: 0.1 })).toBe(false);
+    expect(coversPoint(outer, { x: 2, y: 0.1 })).toBe(true);
+  });
 });
 
 describe('PolygonBuilder.buildBasePolygons — opaque section backstop', () => {

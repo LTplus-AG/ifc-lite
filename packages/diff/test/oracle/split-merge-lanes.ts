@@ -25,6 +25,7 @@
  * single entity as `wholes`, and both directions always run.
  */
 
+import { volumesFit } from './split-box-volume.js';
 import { positiveOr } from './geometry-compare.js';
 import {
   anyCoincident,
@@ -174,6 +175,7 @@ function judgeContainmentSet<TRef>(
   );
 
   if (verdict.kind === 'confirmed') {
+    if (!volumesFit(contained, settings.volumeTolerance)) return undefined;
     return claimOf(kind, 'verified', whole, contained, {
       wholeVolume: verdict.wholeVolume!,
       piecesVolume: verdict.piecesVolume!,
@@ -200,7 +202,7 @@ function judgeContainmentSet<TRef>(
       kept.map((piece) => piece.fingerprint.volume),
       settings.volumeTolerance,
     );
-    if (keptVerdict.kind !== 'confirmed') return undefined;
+    if (keptVerdict.kind !== 'confirmed' || !volumesFit(kept, settings.volumeTolerance)) return undefined;
     return claimOf(
       kind,
       'verified',
@@ -288,7 +290,7 @@ export function displacedClaims<TRef>(
       }
       volume += own;
     }
-    if (!complete) continue;
+    if (!complete || !volumesFit(members, settings.volumeTolerance)) continue;
     const box = boxUnion(members.map((member) => member.aabb));
     clusters.push({ members, volume, box, extents: sortedExtents(box) });
   }

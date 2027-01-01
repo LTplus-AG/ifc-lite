@@ -291,7 +291,7 @@ export function clusterByProximity(
 }
 
 /** A fingerprint's box, or `undefined` when it has none the engine can use. */
-function boxVolume(box: EntityAabb): number {
+export function boxVolume(box: EntityAabb): number {
   return (
     Math.max(0, box.max[0] - box.min[0]) *
     Math.max(0, box.max[1] - box.min[1]) *
@@ -299,8 +299,7 @@ function boxVolume(box: EntityAabb): number {
   );
 }
 
-/** Intersection over union of two boxes, `0..1`; `0` for a degenerate pair. */
-export function boxIoU(a: EntityAabb, b: EntityAabb): number {
+export function boxIntersection(a: EntityAabb, b: EntityAabb): number {
   let intersection = 1;
   for (let axis = 0; axis < 3; axis++) {
     const lo = Math.max(a.min[axis], b.min[axis]);
@@ -308,6 +307,12 @@ export function boxIoU(a: EntityAabb, b: EntityAabb): number {
     if (hi <= lo) return 0;
     intersection *= hi - lo;
   }
+  return intersection;
+}
+
+/** Intersection over union of two boxes, `0..1`; `0` for a degenerate pair. */
+export function boxIoU(a: EntityAabb, b: EntityAabb): number {
+  const intersection = boxIntersection(a, b);
   const union = boxVolume(a) + boxVolume(b) - intersection;
   return union > 0 ? intersection / union : 0;
 }

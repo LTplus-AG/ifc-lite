@@ -86,6 +86,11 @@ function capped(thick: [number, number, number], cap: number, piece: XY[]): Part
   }
   return part;
 }
+/** 64 teeth so narrow that there is nothing of them left 0.3 mm beside the middle of an edge. */
+const star: XY[] = Array.from({ length: 128 }, (_, k) => {
+  const a = k * Math.PI / 64, r = k % 2 ? 0.004 : 0.04;
+  return [0.5 + r * Math.cos(a), 0.15 + r * Math.sin(a)];
+});
 /** From `out` beyond the left end to a tip in the core. */
 const wedge = (out: number): XY[] => [[-out, 0.11], [0.2, 0.125], [-out, 0.14]];
 
@@ -150,6 +155,7 @@ describe('a layered wall with whole bodies over it', () => {
 
   it.each<[string, Part, Point2D]>([
     ['the joined caps are not drawn over a wedge that goes through one', capped([0.1, 0.1, 0.1], 0.02, wedge(0.4)), { x: 0.1, y: 0.125 }],
+    ['nor over a star with narrow teeth', capped([0.1, 0.1, 0.1], 0.02, star), { x: 0.5, y: 0.15 }],
     ['nor over a short wedge', capped([0.1, 0.1, 0.1], 0.02, wedge(0.1)), { x: 0.1, y: 0.125 }],
     ['a body in the core does not become a hole of it', wall([[0.05, 1], [0.1, 4], [0.1, 3]], [[0, 1.7]], 0, [[4, box(0.003, 1.697, 0.053, 0.147)]]), { x: 0.8, y: 0.1 }],
     ['nor does one as thick as the core', wall([[0.1, 1], [0.1, 4], [0.2, 3]], [[0, 1.7]], 0, [[4, box(0.1, 0.3, 0.1, 0.2)]]), { x: 0.2, y: 0.15 }],

@@ -17,6 +17,8 @@ import { pointInPolygon } from './polygon-loop-assembly.js';
 
 /** Pieces of a line shorter than this many weld tolerances are not looked at: corners may be off by that much. */
 const LEAST = 4;
+/** Two edges no further apart than this part of the weld tolerance are one: the coordinates are no more exact than that. */
+const SAME = 1e-3;
 /** How often an edge may be looked at for one cut, in all its tries. To sort one counts as many. A cut that needs more stays as its layers close alone. */
 const MOST_WORK = 4e6;
 
@@ -39,8 +41,8 @@ interface Gone { ring: number; layer: number; inside?: Polygon2D }
 /** The row and the ring of an edge that is wrong, a place on it, and how far off it to look on both sides. */
 interface WrongEdge { row: number; ring: number; layer: number; x: number; y: number; offX: number; offY: number }
 
-/** A fill, and how it lies along the part, in a box. `kept`: whether it is there when each layer closes alone, once that was asked. */
-interface Fill { polygon: Polygon2D; turned: Polygon2D; layer: number; box: Bounds2D; kept?: boolean }
+/** A fill, and how it lies along the part, in a box. `left`: whether a ring has the fill on its left. `kept`: whether it is there when each layer closes alone, once that was asked. */
+interface Fill { polygon: Polygon2D; turned: Polygon2D; rings: Array<{ ring: Point2D[]; left: boolean }>; layer: number; box: Bounds2D; kept?: boolean }
 
 /** One cut of a part. `lines`: every layer's cut lines, joined end to end. */
 export class LayerProof {
@@ -145,14 +147,16 @@ export class LayerProof {
     const all: Fill[] = this.filled.flatMap((layer) => fills[layer].map(({ polygon }) => {
       const outer = turned(polygon.outer);
       this.work -= outer.length + polygon.holes.reduce((sum, hole) => sum + hole.length, 0);
-      return { polygon, turned: { outer, holes: polygon.holes.map(turned) }, layer, box: polygonBounds(outer) };
+      const holes = polygon.holes.map(turned);
+      const rings = [{ ring: outer, left: polygonLocalArea(outer) > 0 }, ...holes.map((ring) => ({ ring, left: polygonLocalArea(ring) < 0 }))];
+      return { polygon, turned: { outer, holes }, rings, layer, box: polygonBounds(outer) };
     }));
     return all.every((one, k) => {
       for (let j = 0; j < k; j++) {
         const other = all[j];
         if (--this.work < 0) return false;
-        // Layers side by side only touch. Thinner than this, two fills over each other are not looked for.
-        if (one.layer === other.layer || !over(one.box, other.box, this.tolerance * 3) || (this.kept(one) && this.kept(other))) continue;
+        // Layers side by side only touch. Two fills that share less than this in width are not asked.
+        if (one.layer === other.layer || !over(one.box, other.box, this.tolerance) || (this.kept(one) && this.kept(other))) continue;
         if (this.runsInto(one, other) || this.runsInto(other, one)) return false;
       }
       return true;
@@ -162,45 +166,64 @@ export class LayerProof {
   /** Whether a fill is the same, holes and all, when its layer closes alone. */
   private kept(fill: Fill): boolean {
     const { polygon: { outer, holes }, layer } = fill;
-    return fill.kept ??= (this.alone[layer] ?? []).some(({ polygon }) => --this.work >= 0 && holes.length === polygon.holes.length && this.alike(outer, polygon.outer)
-      && holes.every((hole) => polygon.holes.some((other) => this.alike(hole, other))));
+    return fill.kept ??= (this.alone[layer] ?? []).some(({ polygon }) => {
+      if (--this.work < 0 || holes.length !== polygon.holes.length || !this.alike(outer, polygon.outer)) return false;
+      const left = [...polygon.holes]; // each of them stands for one hole
+      return holes.every((hole) => {
+        const k = left.findIndex((other) => this.alike(hole, other));
+        return k >= 0 && left.splice(k, 1).length > 0;
+      });
+    });
   }
 
   /**
-   * Whether an edge of one fill runs through another one, or along it with both on the same side. Every edge is cut
-   * where the other one's outline meets it, corners too. A piece in between lies inside, outside or along that
-   * outline as a whole, so one look to each side of it tells.
+   * Whether an edge of one fill runs through another one. Every edge is cut where the other outline crosses it,
+   * comes near it or leaves it again. So a piece is inside or outside as a whole, and its middle tells.
+   *
+   * Where the other outline runs along a piece, within the weld tolerance, both have to be filled on the same
+   * side as well. Or else they only touch. Right on that outline, inside and outside can't be told apart, and
+   * the same side is enough. If they are a little apart, one of the two edges is inside the other fill.
    */
   private runsInto(one: Fill, other: Fill): boolean {
-    const { tolerance } = this, { min, max } = other.box, least = tolerance * LEAST;
-    for (const ring of [one.turned.outer, ...one.turned.holes]) for (let k = 0; k < ring.length; k++) {
+    const near = this.tolerance, exact = near * SAME, { min, max } = other.box;
+    for (const { ring, left } of one.rings) for (let k = 0; k < ring.length; k++) {
       if (--this.work < 0) return true;
       const p = ring[k], q = ring[(k + 1) % ring.length];
       if ((p.x < min.x && q.x < min.x) || (p.x > max.x && q.x > max.x) || (p.y < min.y && q.y < min.y) || (p.y > max.y && q.y > max.y)) continue;
       const length = point2DDistance(p, q);
-      if (length <= least) continue;
+      if (length <= exact) continue;
       const ux = (q.x - p.x) / length, uy = (q.y - p.y) / length, at = [0, length];
+      const along = ({ x, y }: Point2D): number => ux * (x - p.x) + uy * (y - p.y), off = ({ x, y }: Point2D): number => ux * (y - p.y) - uy * (x - p.x);
       const put = (place: number): void => { if (place > 0 && place < length) at.push(place); };
-      for (const points of [other.turned.outer, ...other.turned.holes]) {
+      for (const { ring: points } of other.rings) {
         if ((this.work -= points.length) < 0) return true;
-        const last = points[points.length - 1];
-        let from = ux * (last.y - p.y) - uy * (last.x - p.x), start = ux * (last.x - p.x) + uy * (last.y - p.y);
-        for (const { x, y } of points) {
-          const to = ux * (y - p.y) - uy * (x - p.x), end = ux * (x - p.x) + uy * (y - p.y);
-          if (Math.abs(to) <= tolerance * 2) put(end);
-          if (from > 0 !== to > 0) put(start + (end - start) * from / (from - to));
-          from = to; start = end;
+        let a = points[points.length - 1];
+        for (const b of points) {
+          const from = off(a), to = off(b);
+          for (const edge of [-near, 0, near]) if (from > edge !== to > edge) put(along(a) + (along(b) - along(a)) * (edge - from) / (to - from));
+          if (Math.abs(to) <= near) put(along(b));
+          a = b;
         }
       }
-      this.work -= at.length * 16;
+      if ((this.work -= at.length * 16) < 0) return true;
       at.sort((a, b) => a - b);
       for (let e = 1; e < at.length; e++) {
-        if (at[e] - at[e - 1] <= least) continue;
-        const middle = (at[e] + at[e - 1]) / 2, x = p.x + middle * ux, y = p.y + middle * uy;
-        for (const off of [-3 * tolerance, 3 * tolerance]) {
-          const beside = { x: x - off * uy, y: y + off * ux };
-          if (this.fills(other.turned, beside) && this.fills(one.turned, beside)) return true;
+        if (at[e] - at[e - 1] <= exact) continue;
+        const middle = (at[e] + at[e - 1]) / 2;
+        let nearest = Infinity, together = true;
+        for (const { ring: points, left: its } of other.rings) {
+          if ((this.work -= points.length) < 0) return true;
+          let a = points[points.length - 1];
+          for (const b of points) {
+            const start = along(a), end = along(b);
+            if (start > middle !== end > middle) {
+              const far = Math.abs(off(a) + (off(b) - off(a)) * (middle - start) / (end - start)), same = (end > start ? its : !its) === left;
+              if (far <= near && (far < nearest || (same && far === nearest))) { nearest = far; together = same; }
+            }
+            a = b;
+          }
         }
+        if (together && (nearest <= exact || this.fills(other.turned, { x: p.x + middle * ux, y: p.y + middle * uy }))) return true;
       }
     }
     return this.exhausted;

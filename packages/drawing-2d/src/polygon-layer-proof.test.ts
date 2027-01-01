@@ -183,6 +183,13 @@ describe('LayerProof', () => {
     expect(many.exhausted).toBe(true);
   });
 
+  /** 64 long narrow teeth: beside the middle of an edge, 0.3 mm off, the star is over already. */
+  const star = (root: number): XY[] => Array.from({ length: 128 }, (_, k): XY => {
+    const a = k * Math.PI / 64, r = k % 2 ? root : 0.04;
+    return [0.5 + r * Math.cos(a), 0.15 + r * Math.sin(a)];
+  });
+  const square = box(0.45, 0.55, 0.1, 0.2);
+
   /** `before`: the fills when each layer is closed alone. None means that all of them are new. */
   it.each<[string, Layer[], XY[][][][]]>([
     // No edge crosses another one there: each of the four crossings is a corner. And no edge has its middle in the other bar.
@@ -190,6 +197,10 @@ describe('LayerProof', () => {
     ['the same outline twice', [body(box(0, 4, 0, 1)), body(box(0, 4, 0, 1))], []],
     ['a body inside another one', [body(box(0, 4, 0, 1)), body(box(1, 2, 0.3, 0.6))], []],
     ['a wedge of which only the tip is inside', [body(box(0, 1, 0, 1)), body([[-9, 0.4], [0.2, 0.5], [-9, 0.6]])], []],
+    ['a star with narrow teeth inside another body', [body(square), body(star(0.004))], [[], [[star(0.004)]]]],
+    ['a star with wider teeth', [body(square), body(star(0.008))], [[], [[star(0.008)]]]],
+    ['a body whose edges are all shorter than the weld tolerance', [body(square), body(Array.from({ length: 400 }, (_, k): XY => [0.5 + 0.004 * Math.cos(k * Math.PI / 200), 0.15 + 0.004 * Math.sin(k * Math.PI / 200)]))], []],
+    ['the same star twice', [body(star(0.004)), body([...star(0.004)].reverse())], []],
     // The hole was closed by wrong edges, so nothing asks for it. Its outline and the body in it are as before.
     ['a body in a hole that is gone', [body(box(0, 4, 0, 1)), body(box(1, 2, 0.3, 0.6))], [[[box(0, 4, 0, 1), box(0.9, 2.1, 0.2, 0.7)]], [[box(1, 2, 0.3, 0.6)]]]],
   ])('no new fill lies over another layer: %s', (_, layers, before) => {

@@ -22,6 +22,8 @@ use i_overlay::float::single::SingleFloatOverlay;
 use ifc_lite_geometry::projection_outline::{mesh_outline_2d, NoOutline, ProjectionAxis};
 use ifc_lite_processing::MeshData;
 
+use super::ring_check::coordinates_valid;
+
 /// One polygon of a footprint: the exterior ring (counter-clockwise seen
 /// from above) followed by its holes (clockwise), in IFC world XY metres.
 pub(crate) type Shape = Vec<Vec<[f64; 2]>>;
@@ -35,7 +37,8 @@ pub(crate) struct Footprint {
     pub approximated: usize,
 }
 
-/// The footprint of `meshes`, or `None` when none of them projects to an area.
+/// The footprint of `meshes`, or `None` when none of them projects to an area
+/// or an outline has an invalid coordinate.
 /// `world` maps a baked mesh point (`origin + position`) to IFC world metres;
 /// `tolerance` is the collinearity tolerance in metres.
 pub(crate) fn footprint(meshes: &[&MeshData], world: impl Fn([f64; 3]) -> [f64; 3], tolerance: f64) -> Option<Footprint> {
@@ -74,6 +77,9 @@ pub(crate) fn footprint(meshes: &[&MeshData], world: impl Fn([f64; 3]) -> [f64; 
         // i_overlay needs a clip to union; a shape unioned with itself is
         // the shape, regrouped into exterior rings and their holes.
         clip = subject.clone();
+    }
+    if !coordinates_valid(&subject) || !coordinates_valid(&clip) {
+        return None;
     }
     let unioned = subject.overlay(&clip, OverlayRule::Union, FillRule::NonZero);
     let shapes: Vec<Shape> = unioned

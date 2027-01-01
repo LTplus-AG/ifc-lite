@@ -26,6 +26,7 @@ mod containers;
 pub(crate) mod footprint;
 mod geometry;
 pub(crate) mod georef;
+pub(crate) mod ring_check;
 mod structure;
 mod vertices;
 

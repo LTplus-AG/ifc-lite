@@ -31,6 +31,8 @@ pub(super) struct PostContext<'a> {
     pub(super) original_host: &'a Mesh,
     /// Whether any exact pass changed the host; gates the shard sweep.
     pub(super) host_mutated: bool,
+    /// Whether an opening can end on a floor inside the host (#14980).
+    pub(super) pocket_host: bool,
 }
 
 /// Failure drain, cut vertex canonicalization, malformed recut, flap clip, conditional
@@ -47,6 +49,7 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
         wall_max,
         original_host,
         host_mutated,
+        pocket_host,
     } = context;
     // Drain whatever fallbacks the kernel logged during this element's
     // void / clip pass, attributed to the host product, so the caller can
@@ -132,7 +135,7 @@ pub(super) fn finish(result: Mesh, context: PostContext<'_>) -> Mesh {
     let sloped = (host_mutated || !malformed_openings.is_empty()) && has_sloped_face(original_host);
     let result = if sloped && has_unbalanced_exact_edge(&result) {
         close_ulp_seams(result, original_host, wall_min, wall_max)
-    } else if host_mutated && !sloped {
+    } else if host_mutated && pocket_host && !sloped {
         super::prism_cut::pocket_seams::repair_exact(original_host, &result, ctx)
             .unwrap_or(result)
     } else {

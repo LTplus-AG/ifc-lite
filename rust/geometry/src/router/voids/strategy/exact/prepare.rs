@@ -19,7 +19,7 @@ use crate::router::voids::{CutterKind, VoidContext};
 use crate::{GeometryRouter, Mesh, Point3, Vector3};
 
 /// Subdivide an opening-dense host before the exact passes.
-pub(in crate::router::voids) fn refine_dense_host(mut result: Mesh, ctx: &VoidContext) -> Mesh {
+pub(in crate::router::voids) fn refine_dense_host(mut result: Mesh, ctx: &VoidContext, pocket_host: bool) -> Mesh {
     // OPENING-DENSE HOST REFINEMENT: when many openings target the same host
     // (a window wall is usually 2 big face-triangles per side), every cut's
     // intersection segments pile onto those few triangles — the exact
@@ -32,7 +32,7 @@ pub(in crate::router::voids) fn refine_dense_host(mut result: Mesh, ctx: &VoidCo
     // bloat the final mesh. Levels are scaled to opening count and capped.
     let n_openings = ctx.merged_openings.len();
     if n_openings >= 8 {
-        if let Some(closed) = pocket_seams::repair_host(&result, ctx) {
+        if let Some(closed) = pocket_host.then(|| pocket_seams::repair_host(&result, ctx)).flatten() {
             result = closed;
         }
         // Just enough subdivision that each host triangle carries only a few

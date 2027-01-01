@@ -51,6 +51,8 @@ pub struct ClippingProcessor {
     pub epsilon: f64,
     /// Metres per caller unit (consolidation, closure audit, and open-host recut).
     length_unit_scale: f64,
+    /// Whether an opening can end on a floor inside this host ([`is_level_plate`]).
+    pocket_host: bool,
     /// Boolean / CSG failures recorded since the last `take_failures()`.
     /// Interior-mutable so the existing `&self` API stays unchanged.
     failures: RefCell<Vec<BoolFailure>>,
@@ -58,11 +60,17 @@ pub struct ClippingProcessor {
 }
 
 impl ClippingProcessor {
+    /// For the openings of one host.
+    pub(crate) fn for_openings(pocket_host: bool) -> Self {
+        Self { pocket_host, ..Self::new() }
+    }
+
     /// Create a new clipping processor
     pub fn new() -> Self {
         Self {
             epsilon: 1e-6,
             length_unit_scale: 1.0,
+            pocket_host: false,
             failures: RefCell::new(Vec::new()),
             work_refusals: RefCell::default(),
         }

@@ -74,7 +74,7 @@ fn a_cut_through_folded_triangles_is_never_worse_and_mostly_closed_14980() {
         ("across the corner", [0.4, 0.6], [-0.3, 0.3]),
         ("from the corner on", [0.5, 1.5], [-0.3, 0.3]),
     ];
-    let clipper = ClippingProcessor::new();
+    let clipper = ClippingProcessor::for_openings(true);
     let mut closed_by_the_second = 0;
     for at in [[0.0; 3], [3.7, -5.2, 1.3]] {
         for (name, x, y) in cuts {
@@ -104,7 +104,7 @@ fn a_cut_through_folded_triangles_is_never_worse_and_mostly_closed_14980() {
 /// A closed first cut stands, whatever folded.
 #[test]
 fn a_closed_first_cut_is_not_made_again_14980() {
-    let clipper = ClippingProcessor::new();
+    let clipper = ClippingProcessor::for_openings(true);
     let host = slab(2f64.powi(-26), false, [0.0; 3]);
     let cutter = recess([0.3, 1.5], [-0.3, 0.3], false, [0.0; 3]);
     assert!(folds_on_grid(&host));
@@ -150,7 +150,7 @@ fn a_closed_cut_of_the_wrong_volume_is_refused_14980() {
 /// cutter's volume, which would panic on it, so the first cut stands.
 #[test]
 fn a_cutter_with_a_broken_triangle_is_cut_once_14980() {
-    let clipper = ClippingProcessor::new();
+    let clipper = ClippingProcessor::for_openings(true);
     let host = slab(2f64.powi(-26), false, [0.0; 3]);
     let sound = recess([0.3, 1.5], [-0.3, 0.0], false, [0.0; 3]);
     let first = first_cut(&clipper, &host, &sound);

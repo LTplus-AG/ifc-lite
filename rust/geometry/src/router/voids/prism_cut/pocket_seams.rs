@@ -20,17 +20,14 @@ fn bounded(mesh: &Mesh) -> bool {
     mesh.indices.len() <= 3 * MAX_FACES && mesh.positions.len() <= 9 * MAX_FACES
 }
 
-/// The exact tail operates in the host frame. Walls are left out: their door
-/// openings end inside the height as a pocket does (see [`is_level_plate`]).
+/// The exact tail operates in the host frame. Only for a host that has pockets
+/// ([`is_level_plate`]), which the caller asks before the first cut.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn repair_exact(
     host: &Mesh,
     cut: &Mesh,
     ctx: &VoidContext,
 ) -> Option<Mesh> {
-    if !is_level_plate(host) {
-        return None;
-    }
     repair(host, cut, &mut pocket_spans(ctx), None)
 }
 
@@ -95,7 +92,6 @@ fn has_pocket(
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn repair_host(host: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
     if !bounded(host)
-        || !is_level_plate(host)
         || !has_unbalanced_exact_edge(host)
         || !host.positions.iter().all(|p| p.is_finite())
     {
@@ -135,6 +131,7 @@ pub(in crate::router::voids) fn repair_host(host: &Mesh, ctx: &VoidContext) -> O
 }
 
 /// As [`repair_exact`], for an analytic cut and the triangles it was merged from.
+/// That one is made before any wall is turned into its own frame.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn repair_prism(
     host: &Mesh, cut: &Mesh, boxes: &[(V3, V3)], tris: &[PTri], boundary: ConsolidationBoundary,

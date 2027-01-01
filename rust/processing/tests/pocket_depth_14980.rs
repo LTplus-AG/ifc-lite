@@ -350,11 +350,12 @@ fn an_opening_across_a_step_opens_only_the_thin_part() {
     }));
 }
 
-/// A skylight whose two ends lie on the faces of a turned, pitched roof.
+/// A skylight whose two ends lie on the faces of a turned roof, level or pitched.
+/// Its corners stay in the cut as those of a pocket do.
 #[test]
-fn a_skylight_in_a_turned_pitched_roof_is_cut_through() {
+fn a_skylight_in_a_turned_roof_is_cut_through() {
     check([0.0, 33.0, 45.0].into_iter().flat_map(|turn| {
-        [10.0, 30.0].into_iter().flat_map(move |pitch| {
+        [0.0, 10.0, 30.0].into_iter().flat_map(move |pitch| {
             let skylight = |at| Opening { plan: square(at, 500.0), floor: -400.0, top: 0.0 };
             let roof = |holes: &[[f64; 2]], openings| Slab { pitch, ..slab(holes, openings, turn) };
             [

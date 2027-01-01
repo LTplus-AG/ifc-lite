@@ -80,9 +80,9 @@ fn paired_cap_seams_close_before_pocket_subtraction_14980() {
     let mut different = host.clone();
     let top_split = different.positions.chunks_exact_mut(3).next_back().unwrap();
     top_split[..2].copy_from_slice(&[3., 3.]);
-    assert!(!edges(&refine_dense_host(different, &ctx)).strictly_paired());
+    assert!(!edges(&refine_dense_host(different, &ctx, true)).strictly_paired());
 
-    let prepared = refine_dense_host(host.clone(), &ctx);
+    let prepared = refine_dense_host(host.clone(), &ctx, true);
     assert!(edges(&prepared).strictly_paired());
     assert!(prepared.positions.starts_with(&host.positions));
     assert!((signed_volume(&prepared) - 16.).abs() < 1e-12);

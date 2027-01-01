@@ -12,11 +12,20 @@ use crate::mesh::Mesh;
 /// opening in a wall ends inside the height too, but goes through the wall. Its
 /// seams are closed further on, and keeping them here moved whole wall faces by
 /// a step of the snap grid.
+///
+/// The host must stand upright in its frame. In the frame of a wall turned in
+/// plan, Z is the wall's thickness and every wall would pass. Ask before the
+/// first cut: each pocket adds upright faces. `HostPose::lies_flat` is stricter:
+/// it takes no slope above 3 degrees, and pitched slabs have pockets too.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn is_level_plate(host: &Mesh) -> bool {
-    let (points, _) = host.positions.as_chunks::<3>();
+    let (points, loose) = host.positions.as_chunks::<3>();
+    let (triangles, rest) = host.indices.as_chunks::<3>();
+    if !loose.is_empty() || !rest.is_empty() {
+        return false;
+    }
     let (mut level, mut upright) = (0.0, 0.0);
-    for t in host.indices.as_chunks::<3>().0 {
+    for t in triangles {
         let corner = |i: u32| points.get(i as usize).map(|p| p.map(f64::from));
         let (Some(a), Some(b), Some(c)) = (corner(t[0]), corner(t[1]), corner(t[2])) else {
             return false;
@@ -24,9 +33,9 @@ pub(crate) fn is_level_plate(host: &Mesh) -> bool {
         let (u, v) = (crate::math::v3::sub(b, a), crate::math::v3::sub(c, a));
         let n = crate::math::v3::cross(u, v);
         level += n[2].abs();
-        upright += n[0].hypot(n[1]);
+        upright += (n[0] * n[0] + n[1] * n[1]).sqrt();
     }
-    level > upright
+    level.is_finite() && level > upright
 }
 
 #[cfg(test)]
@@ -42,8 +51,16 @@ mod tests {
         assert!(!plate([20.3, 0.55, 3.3]), "a thick wall, also where its footprint is large");
         assert!(!plate([1.0, 1.0, 1.0]), "a cube");
         assert!(!is_level_plate(&Mesh::new()));
-        let mut bad = tris_to_mesh(&box_mesh([0.0; 3], [2.5, 2.5, 0.4]));
-        bad.indices[0] = u32::MAX;
-        assert!(!is_level_plate(&bad), "no evidence from a damaged mesh");
+        let damage: [fn(&mut Mesh); 4] = [
+            |m| m.indices[0] = u32::MAX,
+            |m| m.positions[0] = f32::NAN,
+            |m| m.positions[0] = f32::INFINITY,
+            |m| m.indices.truncate(35),
+        ];
+        for (k, break_it) in damage.into_iter().enumerate() {
+            let mut bad = tris_to_mesh(&box_mesh([0.0; 3], [2.5, 2.5, 0.4]));
+            break_it(&mut bad);
+            assert!(!is_level_plate(&bad), "damage {k}: no evidence from a damaged mesh");
+        }
     }
 }

@@ -39,7 +39,13 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
         );
         return Some(Cut::Whole { mesh, residual: None });
     }
-    match execution.try_prism_cut_guarded(host, ctx)? {
+    // Round through openings first, all at once: one at a time they cost the
+    // prism cut quadratic time, or are too fine for it (#16016).
+    let floor = super::super::admission::min_opening_volume(execution.tessellation_quality);
+    let cut = prism_cut::tunnel::try_cut(host, ctx, floor)
+        .map(|(mesh, residual)| PrismCut::Direct(mesh, residual))
+        .or_else(|| execution.try_prism_cut_guarded(host, ctx))?;
+    match cut {
         PrismCut::Direct(mut mesh, residual) => {
             if residual.is_none() {
                 if super::super::flat_contact::split_recess(host, ctx) {

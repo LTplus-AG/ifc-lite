@@ -551,6 +551,10 @@ Tessellation detail is controlled by a single `TessellationQuality` enum (`rust/
 | `high` | 2.0x | Detailed viewing |
 | `highest` | 4.0x | Minimal faceting on curved models |
 
+The outline of an `IfcArbitraryClosedProfileDef` or `IfcArbitraryProfileDefWithVoids` keeps every point of its curve from `medium` on. `lowest` and `low` thin a densely sampled outline by up to 10 mm, which makes round openings cheaper to cut.
+
+The Prism stage cuts all clean round openings across flat faces in one step, then the analytic stepped-prism subtract takes each of the others.
+
 ## Mapped Representations
 
 IFC reuses geometry via `IfcMappedItem`: `MappingSource` references an

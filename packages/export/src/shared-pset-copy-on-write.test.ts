@@ -637,6 +637,23 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
     }
   });
 
+  it('keeps literal "null" and "undefined" strings across save, reopen and a second edit', async () => {
+    const first = await exportEdited((view) => {
+      view.setProperty(WALL_A, 'Custom_B', 'Tags', ['東京', 'null', 'undefined'], PropertyValueType.List);
+    });
+    const extracted = extractPropertiesOnDemand(first.store, WALL_A)
+      .find((p) => p.name === 'Custom_B')!.properties.find((p) => p.name === 'Tags');
+    expect(extracted).toMatchObject({ dataType: 'IFCLABEL', values: ['東京', 'null', 'undefined'] });
+
+    const view2 = liveView(first.store);
+    view2.setProperty(WALL_A, 'Custom_B', 'Tags', [...extracted!.values!, 'Z'], PropertyValueType.List);
+    const secondText = new TextDecoder().decode(new StepExporter(first.store, view2).export({ schema: 'IFC4', applyMutations: true }).content);
+    const secondStore = await parse(secondText);
+    const saved = extractPropertiesOnDemand(secondStore, WALL_A)
+      .find((p) => p.name === 'Custom_B')!.properties.find((p) => p.name === 'Tags');
+    expect(saved).toMatchObject({ dataType: 'IFCLABEL', values: ['東京', 'null', 'undefined', 'Z'] });
+  });
+
   it('a deleted member is dropped from the copy and kept in the shared original', async () => {
     const { text } = await exportEdited((view) => {
       view.deleteProperty(WALL_A, 'Custom_B', 'Layers');

@@ -27,7 +27,7 @@ The two capability lists apply only to free models; models used with your own AP
 
 `VITE_SOURCEMAP` and `VITE_BUNDLE_ANALYSIS` are read from the shell environment of the build, not from a `.env` file.
 
-`<PRESET>` is one of `ACONEX_AMERICAS`, `ACONEX_ASIA`, `ACONEX_AUNZ`, `ACONEX_EUROPE`, `ACONEX_HONGKONG`, `ACONEX_CHINA`, `ACONEX_SAUDI`, `ACONEX_UK`, `BIMCOLLAB`, `BIMDATA`, `BIMTRACK`, `CATENDA`, `DALUX`, `OPENPROJECT` or `STREAMBIM`. The buildagil preset uses `VITE_BUILDAGIL_CLIENT_ID` instead. [BCF Collaboration](./bcf.md#viewer-integration) describes the BIMcollab case and its token relay.
+`<PRESET>` is one of `ACONEX_AMERICAS`, `ACONEX_ASIA`, `ACONEX_AUNZ`, `ACONEX_EUROPE`, `ACONEX_HONGKONG`, `ACONEX_CHINA`, `ACONEX_SAUDI`, `ACONEX_UK`, `BIMCOLLAB`, `BIMDATA`, `BIMTRACK`, `CATENDA`, `DALUX`, `OPENPROJECT` or `STREAMBIM`. The buildagil preset uses `VITE_BUILDAGIL_CLIENT_ID` instead. See [BCF OAuth token relay](#bcf-oauth-token-relay) below for confidential BIMcollab clients.
 
 ### Google Maps in the 3D World
 
@@ -150,7 +150,62 @@ with the list, including scheme and port. Omit paths and trailing slashes.
 Unset the override to restore the defaults. An empty string leaves the list
 empty.
 
-See the [buildagil package README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-buildagil/README.md) for `BUILDAGIL_*` and [BCF Collaboration](./bcf.md) for the BCF token relay.
+### BCF OAuth token relay
+
+IFClite’s production BIMcollab client (`4e5649c2-6ea1-4736-8abc-8a91bbefcde3`)
+is confidential. BIMcollab rejects code exchange and refresh without its secret.
+Set the public and server variables below on the Vercel project and redeploy
+for both sets to take effect. The popup uses PKCE. The same-origin relay at
+`/api/bcf/oauth/token` (`api/bcf/oauth/token.ts`, handled by
+`server/bcf/oauth-token-relay.ts`) adds the server-held client ID and secret.
+The session records the relay so later refreshes use it too.
+
+Send `grantType` set to either `authorization_code` (`tokenUrl`, `code`,
+`redirectUri`, `codeVerifier`) or `refresh_token` (`tokenUrl`, `refreshToken`)
+as same-origin `application/json` POSTs from an allowlisted `Origin`.
+`tokenUrl` must match `https://<space>.bimcollab.com/identity/connect/token`
+(one DNS label, no userinfo, port or query), and `redirectUri` must be on the
+server's allowlist. The relay caps the request body, never follows redirects,
+times out the upstream call, answers with `Cache-Control: no-store`, and trims
+vendor errors to `error` / `error_description`.
+
+A caller with a refresh token, or a code and its verifier, can redeem them
+through the relay. Set a Vercel WAF rate limit on `/api/bcf/oauth/token`.
+
+| Variable | Kind | Value |
+|---|---|---|
+| `VITE_BCF_APP_BIMCOLLAB_CLIENT_ID` | public (compiled into bundle) | the client id |
+| `VITE_BCF_APP_BIMCOLLAB_TOKEN_RELAY` | public (compiled into bundle) | `/api/bcf/oauth/token` |
+| `BCF_BIMCOLLAB_CLIENT_ID` | server-only | the same client id |
+| `BCF_BIMCOLLAB_CLIENT_SECRET` | server-only (mark *Sensitive*) | the client secret |
+| `BCF_BIMCOLLAB_REDIRECT_URIS` | server-only, optional | comma-separated; defaults to the registered callbacks (`https://www.ifclite.com/oauth/bcf/callback`, `http://localhost:5000/oauth/bcf/callback`) |
+| `BCF_TOKEN_RELAY_ALLOWED_ORIGINS` | server-only, optional | comma-separated; defaults to the redirect URIs' origins |
+
+Never give the secret a `VITE_` prefix; only `VITE_*` values reach browser code
+(the bundle test fails if a secret leaks). If the server-only pair is missing,
+the relay answers `503 relay_not_configured` before contacting BIMcollab and
+the viewer falls back to a public-client exchange, which fails with
+`invalid_client` for a confidential client.
+
+For local testing, use a confidential BIMcollab client registered for
+`http://localhost:5000/oauth/bcf/callback`. Put both pairs in
+`apps/viewer/.env.local` (gitignored) or your shell environment:
+
+```ini
+VITE_BCF_APP_BIMCOLLAB_CLIENT_ID=<issued client id>
+VITE_BCF_APP_BIMCOLLAB_TOKEN_RELAY=/api/bcf/oauth/token
+BCF_BIMCOLLAB_CLIENT_ID=<issued client id>
+BCF_BIMCOLLAB_CLIENT_SECRET=<the secret; never commit it>
+```
+
+Build once (`pnpm build`) and run `pnpm exec vite --port 5000 --strictPort` in
+`apps/viewer`, then open `http://localhost:5000` (not `127.0.0.1`, so the
+origin matches the default allowlist). The dev server serves
+`/api/bcf/oauth/token` with the same handler and reads `BCF_*` in Node.
+
+For the sign-in steps, see [Viewer Integration](bcf.md#viewer-integration).
+
+See the [buildagil package README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-buildagil/README.md) for `BUILDAGIL_*`.
 
 ## CLI and MCP server
 
@@ -235,7 +290,6 @@ Each `0` switch turns off one fast path, and its cases go to the general path in
 | Collaboration (`COLLAB_*`, `VITE_COLLAB_*`) | [Collaboration Server](./collab-server.md) |
 | Cloud storage (`VITE_CLOUD_HOSTED`, `VITE_AUTODESK_HOSTED`) | [Cloud storage](./cloud-sources.md) |
 | Analytics (`VITE_POSTHOG_*`) | [Privacy](./privacy.md) |
-| BCF token relay (`BCF_*`) | [BCF Collaboration](./bcf.md) |
 | Local registry demo (`IFC_REGISTRY_TARGET`; the build derives `VITE_REGISTRY_ADDRESS` from it) | [Model Registry](./local-registry.md) |
 | BCF outbox (`IFCLITE_BCF_OUTBOX_DIR`) | [MCP for AI Agents](./mcp.md), [CLI Toolkit](./cli.md) |
 | Retained engine (`IFCLITE_RETAINED_ENGINE`) | [CLI Toolkit](./cli.md) |

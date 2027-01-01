@@ -373,7 +373,13 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, pass: Pass) -> Or
     }
 
     // Face every closed component outward; a nested cavity faces inward (#7755).
-    nesting::face_closed_components(closed_spans, closed_tris, flip, &corners);
+    let hull = if closed_tris.len() < ntri {
+        nesting::open_hull(mesh, closed_spans, closed_tris, ntri, &|t| corners(t, false))
+    } else {
+        None
+    };
+    closed_spans.extend(hull);
+    nesting::face_closed_components(closed_spans, hull.is_some(), closed_tris, flip, &corners);
 
     verdict
 }

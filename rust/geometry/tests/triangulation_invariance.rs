@@ -134,7 +134,7 @@ use census_rtc::ModelFrame;
 use ifc_lite_core::{EntityDecoder, EntityScanner};
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
 use ifc_lite_geometry::take_plane_weld_stats;
-use ifc_lite_geometry::{propagate_voids_to_parts, Mesh};
+use ifc_lite_geometry::{orient_mesh_outward, orient_mesh_outward_verdict, propagate_voids_to_parts, Mesh};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -271,6 +271,42 @@ fn process(frame: &ModelFrame, host_id: u32, voids: &FxHashMap<u32, Vec<u32>>) -
     let entity = decoder.decode_by_id(host_id).ok()?;
     let router = frame.router(&mut decoder);
     router.process_element_with_voids(&entity, &mut decoder, voids).ok()
+}
+
+/// A cut only takes material away (#14136). `(uncut, cut)` in m3, both
+/// wound as the pipeline winds every element, for a host whose uncut body is
+/// closed; no other host has a volume to compare.
+///
+/// The winding pass comes first because that is where the volume went wrong:
+/// a slab part came out of a right cut, the pass turned the eight void pieces
+/// inside it outward, and the part read 2.9344 m3 against 2.7388 m3 uncut,
+/// with no failed cut and a right volume straight after the cut.
+fn uncut_and_cut_volume(frame: &ModelFrame, id: u32, cut: &Mesh) -> Option<(f64, f64)> {
+    let mut uncut = process_no_voids(frame, id)?;
+    if !orient_mesh_outward_verdict(&mut uncut).all_closed {
+        return None;
+    }
+    let mut cut = cut.clone();
+    orient_mesh_outward(&mut cut);
+    Some((mesh_volume(&uncut), mesh_volume(&cut)))
+}
+
+/// Whether `cut` m3 is more than `uncut` m3 beyond rounding: 0.1 % of the
+/// uncut volume, at least 100 cm3.
+fn grown_by_cut(uncut: f64, cut: f64) -> bool {
+    cut > uncut + (uncut.abs() * 1.0e-3).max(1.0e-4)
+}
+
+/// The slab part of #14136 is caught; what rounding alone adds is not.
+/// Through the whole pipeline, rounding added at most 0.01 % of an element's
+/// volume on the fixture models, and at most 9,305 cm3 (on one of 391 m3).
+#[test]
+fn a_cut_that_adds_material_is_told_from_rounding() {
+    assert!(grown_by_cut(2.738753, 2.934434));
+    assert!(grown_by_cut(0.001, 0.0012));
+    assert!(!grown_by_cut(391.178025, 391.187330));
+    assert!(!grown_by_cut(0.001, 0.00105));
+    assert!(!grown_by_cut(2.738753, 2.086409));
 }
 
 /// Two readings of watertightness plus the degenerate-triangle count, all from
@@ -828,6 +864,7 @@ fn sweep(models: &[(String, PathBuf)]) -> (Vec<HostRow>, BTreeSet<String>) {
     // concurrently, so per-model attribution is indicative, not exact.
     let mut weld_totals: Vec<(String, [(u64, u64, u64); 2])> = Vec::new();
     let _ = take_plane_weld_stats(); // discard anything earlier tests accrued
+    let (mut compared, mut grown) = (0usize, Vec::<String>::new());
 
     for (rel, _path) in models {
         // Discovered on disk, so present; gate-aware read via the testkit.
@@ -858,6 +895,12 @@ fn sweep(models: &[(String, PathBuf)]) -> (Vec<HostRow>, BTreeSet<String>) {
             let alt = process(&frame, id, &voids);
             set_alt(false);
 
+            if let Some((uncut, cut)) = uncut_and_cut_volume(&frame, id, &base) {
+                compared += 1;
+                if grown_by_cut(uncut, cut) {
+                    grown.push(format!("{rel} #{id}: {uncut:.6} m3 uncut, {cut:.6} m3 cut"));
+                }
+            }
             let stats = edge_stats(&base);
             let open = stats.open;
             // Only taken for torn hosts: it is a full second processing pass,
@@ -887,6 +930,16 @@ fn sweep(models: &[(String, PathBuf)]) -> (Vec<HostRow>, BTreeSet<String>) {
         }
         weld_totals.push((rel.clone(), take_plane_weld_stats()));
     }
+
+    println!("\n=== cut against uncut (#14136): {compared} of {} hosts have a closed uncut body ===", rows.len());
+    assert!(
+        grown.is_empty(),
+        "{} host(s) hold more material after their openings than before them (#14136):\n  {}",
+        grown.len(),
+        grown.join("\n  ")
+    );
+    // A sweep that stopped comparing would pass with nothing checked.
+    assert!(compared > 0 || rows.is_empty(), "no host was compared with its uncut body");
 
     // #3422: the wiring rule, asserted on every row this walk produces so both
     // lanes inherit it. A sweep that stopped taking the reading would diff
@@ -1536,6 +1589,26 @@ fn issue_129_mixed_bool2d_residual_preserves_established_topology() {
 /// #10834: quantizing the mixed subtraction and overlap correction on
 /// separate grids produced fourteen one-step slivers on slab #333923.
 /// The prism guard correctly refused them, discarding the staged result.
+/// The reading [`uncut_and_cut_volume`] takes has to see what went wrong in
+/// #14136, or the sweep's check proves nothing. This part has eight void
+/// formers wholly inside it and a hairline on its outer shell; with the
+/// formers turned outward it reads 2.8798 m3, more than its 2.76 m3 uncut.
+#[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
+#[test]
+fn issue_14136_cut_against_uncut_reads_the_part_as_the_pipeline_winds_it() {
+    let _serial = CENSUS_SWEEP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _reset = AltTriangulatorReset;
+    set_alt(false);
+    let path = crate_dir().join("../processing/tests/fixtures/issue_14136_enclosed_formers_a.ifc");
+    let content = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let frame = ModelFrame::new(&content);
+    let cut = process(&frame, 124, &void_index(&content)).expect("part #124 must mesh");
+    let (uncut, cut) = uncut_and_cut_volume(&frame, 124, &cut).expect("the uncut part is closed");
+    assert!((uncut - 2.76).abs() < 1.0e-4, "uncut {uncut} m3");
+    assert!((cut - 2.031886).abs() < 2.1e-4, "cut {cut} m3, the file gives 2.031886");
+    assert!(!grown_by_cut(uncut, cut));
+}
+
 #[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
 #[test]
 fn issue_10834_shared_grid_preserves_the_mixed_slab() {

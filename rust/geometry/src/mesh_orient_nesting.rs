@@ -67,6 +67,47 @@ impl ClosedSpan {
     }
 }
 
+/// The triangles outside every closed shell, as one more shell for the
+/// nesting test, when the whole mesh is closed by the rule a cut is accepted
+/// under ([`crate::mesh_check::closed_enough_to_emit`]: the 0.1 mm grid, or
+/// hairlines only).
+///
+/// A cut may leave a seam narrower than that grid. The weld of this pass is
+/// ten times finer, so the shell with the seam reads as open here, and the
+/// void pieces a cut leaves wholly inside it had no container: each was
+/// turned outward and the element gained twice its volume. The rest is
+/// appended to `tris` and its span returned; it is a container only and is
+/// never turned itself. Only an outward rest is taken, so this keeps an
+/// inward shell inward and can never turn one. `tri(t)` is `t` as authored.
+/// The caller asks only for a mesh that has triangles outside closed shells.
+#[cold]
+#[inline(never)]
+pub(super) fn open_hull(
+    mesh: &crate::Mesh,
+    spans: &[ClosedSpan],
+    tris: &mut Vec<usize>,
+    ntri: usize,
+    tri: &dyn Fn(usize) -> Tri,
+) -> Option<ClosedSpan> {
+    if !spans.iter().any(|span| span.authored == -1) || !crate::mesh_check::closed_enough_to_emit(mesh) {
+        return None;
+    }
+    let start = tris.len();
+    let mut shelled = vec![false; ntri];
+    for &t in tris.iter() {
+        shelled[t] = true;
+    }
+    tris.extend((0..ntri).filter(|&t| !shelled[t]));
+    let rest: Vec<Tri> = tris[start..].iter().map(|&t| tri(t)).collect();
+    let vol6 = crate::kernel::signed_volume::signed_volume6(&rest);
+    if vol6 > 0.0 {
+        Some(ClosedSpan { start, end: tris.len(), vol6, authored: 1 })
+    } else {
+        tris.truncate(start);
+        None
+    }
+}
+
 /// Wind every closed component so its signed volume is positive, except a
 /// CAVITY, which stays wound into itself (negative).
 ///
@@ -77,14 +118,17 @@ impl ClosedSpan {
 /// and panes inside a window's envelope box, a pipe inside a sleeve, an
 /// embedded duplicate) is a separate solid and is made positive as before.
 /// `flip` is each triangle's current flip; `corners(t, flipped)` its corners.
+/// With `hull`, the last span is the [`open_hull`]: a container, never turned.
 pub(super) fn face_closed_components(
     spans: &[ClosedSpan],
+    hull: bool,
     tris: &[usize],
     flip: &mut [bool],
     corners: &dyn Fn(usize, bool) -> Tri,
 ) {
     let cavity = cavities(spans, tris, &|t| corners(t, flip[t]));
-    for (i, span) in spans.iter().enumerate() {
+    let closed = spans.len() - usize::from(hull);
+    for (i, span) in spans[..closed].iter().enumerate() {
         let is_cavity = cavity.as_ref().is_some_and(|c| c[i]);
         if (span.vol6 < 0.0 && !is_cavity) || (span.vol6 > 0.0 && is_cavity) {
             for &t in &tris[span.start..span.end] {

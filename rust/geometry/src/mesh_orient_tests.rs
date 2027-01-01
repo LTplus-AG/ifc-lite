@@ -9,6 +9,9 @@
 use super::*;
 use std::cell::Cell;
 
+#[path = "mesh_orient_hull_tests.rs"]
+mod hull;
+
 thread_local! {
     /// Test-only probe: coordinates the range check quantised with the
     /// inline rounding (bumped from the key closure under `cfg(test)` only).

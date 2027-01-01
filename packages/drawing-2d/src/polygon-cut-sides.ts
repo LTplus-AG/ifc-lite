@@ -27,11 +27,12 @@ export interface Work { left: number }
 const SWEEP = { x: 0.8137, y: 0.5813 };
 
 /**
- * The area the cut lines enclose once ends within `tolerance` are one point, or `null` when they don't agree:
- * at every point as many lines must arrive as leave, and the free side of a line is never the inside of a
- * piece that runs the other way round. `null` too when `work` runs out.
+ * How far the signed area summed over the lines, seen from the first one's `p0_2d`, can be off because ends within
+ * `tolerance` don't meet exactly. 0 for closed outlines; a line too short to have a side counts when it is turned round.
+ * `null` when the lines don't agree: at every point as many must arrive as leave, and the free side of a line is never
+ * the inside of a piece that runs the other way round. `null` too when `work` runs out.
  */
-export function agreedArea(segments: readonly SidedCutSegment[], tolerance: number, work: Work): number | null {
+export function looseArea(segments: readonly SidedCutSegment[], tolerance: number, work: Work): number | null {
   const n = segments.length, o = segments[0].p0_2d;
   // Line i runs from point 2i to point 2i + 1, the part on its left (or all of them: on its right).
   const x = new Float64Array(n * 2), y = new Float64Array(n * 2);
@@ -45,9 +46,13 @@ export function agreedArea(segments: readonly SidedCutSegment[], tolerance: numb
   if (!at) return null;
 
   const leaving = new Int32Array(n * 2), balance = new Int32Array(n * 2), into = new Int32Array(n * 2);
+  // What arrives at a point less what leaves it, of all lines.
+  const restX = new Float64Array(n * 2), restY = new Float64Array(n * 2);
   let twice = 0;
   for (let i = 0; i < n; i++) {
     const a = at[i * 2], b = at[i * 2 + 1];
+    restX[a] -= x[i * 2]; restY[a] -= y[i * 2];
+    restX[b] += x[i * 2 + 1]; restY[b] += y[i * 2 + 1];
     if (a === b) continue;
     leaving[a]++; balance[a]++; balance[b]--;
     into[b] = i;
@@ -75,7 +80,9 @@ export function agreedArea(segments: readonly SidedCutSegment[], tolerance: numb
     const off = side * tolerance / length[i];
     if (side * winding(x, y, at, (x[a] + x[b]) / 2 + (y[b] - y[a]) * off, (y[a] + y[b]) / 2 - (x[b] - x[a]) * off) < 0) return null;
   }
-  return Math.abs(twice) / 2;
+  let loose = 0;
+  for (let i = 0; i < n * 2; i++) loose += Math.abs(restX[i] * y[i] - restY[i] * x[i]);
+  return loose / 2;
 }
 
 /** How often the lines run round a point, counted to the left. */

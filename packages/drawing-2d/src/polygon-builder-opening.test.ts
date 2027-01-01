@@ -239,6 +239,28 @@ describe('PolygonBuilder — opening-cut multilayer walls', () => {
     expect(coversPoint(core, inOpening)).toBe(false);
   });
 
+  it('a step of 0.15 mm in the face of a long wall does not keep its layers open', () => {
+    // As in ISSUE_068 #1499337: the two ends of the step count as one point, which moves the face, but not the wall's area.
+    const long: Array<[number, number]> = [[0, 40], [41, 42]], step = 1.5e-4;
+    const at = (x: number, y: number): Point2D => ({ x, y });
+    const [end, jamb, face, ...rest] = layerBand(long, 0, 0.1, true, false, 8, RED);
+    const segments = [
+      end, { ...jamb, p0_2d: at(40, step) }, ...rest,
+      { ...face, p1_2d: at(1, 0) }, { ...face, p0_2d: at(1, 0), p1_2d: at(1, step) }, { ...face, p0_2d: at(1, step), p1_2d: at(40, step) },
+      ...layerBand(long, 0.1, 0.3, false, false, 8, GREEN),
+      ...layerBand(long, 0.3, 0.5, false, false, 8, BLUE),
+      ...layerBand(long, 0.5, 0.7, false, false, 8, GREEN),
+      ...layerBand(long, 0.7, 0.8, false, true, 8, RED),
+    ];
+    const polys = new PolygonBuilder().buildPolygons(segments), green = byColor(polys, GREEN);
+
+    expect(green).toHaveLength(4);
+    expect(areaOf(green)).toBeCloseTo(16.4, 5);
+    expect(coversPoint(green, { x: 20, y: 0.4 })).toBe(false);
+    expect(areaOf(byColor(polys, BLUE))).toBeCloseTo(8.2, 5);
+    expect(coversPoint(polys, { x: 40.5, y: 0.2 })).toBe(false);
+  });
+
   it('a sliver of wall between two touching openings leaves the layers beside it alone', () => {
     // ISSUE_068 #144568: 0.06 mm of wall, its end face split into two pieces.
     const a = 5, b = 5 + 6e-5, mid = (a + b) / 2;

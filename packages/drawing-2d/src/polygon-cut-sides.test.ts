@@ -5,7 +5,7 @@
 /** When the cut lines of a part agree on which side of them it is (#16118). */
 
 import { describe, it, expect } from 'vitest';
-import { agreedArea, type SidedCutSegment } from './polygon-cut-sides.js';
+import { looseArea, type SidedCutSegment } from './polygon-cut-sides.js';
 
 type XY = [number, number];
 
@@ -23,9 +23,9 @@ const body = (x0: number, x1: number, y0: number, y1: number): SidedCutSegment[]
 /** The same with its faces turned round: a hole, or a mirrored body. */
 const turned = (...at: [number, number, number, number]): SidedCutSegment[] => body(...at).map((s) => ({ ...s, reversed: !s.reversed }));
 
-const agree = (segments: SidedCutSegment[], most = 100_000): boolean => agreedArea(segments, TOLERANCE, { left: most }) !== null;
+const agree = (segments: SidedCutSegment[], most = 100_000): boolean => looseArea(segments, TOLERANCE, { left: most }) !== null;
 
-describe('agreedArea', () => {
+describe('looseArea', () => {
   it.each<[string, SidedCutSegment[]]>([
     ['one body', body(0, 1, 0, 1)],
     ['one mirrored as a whole', turned(0, 1, 0, 1)],
@@ -68,10 +68,17 @@ describe('agreedArea', () => {
     expect(agree(bodies.flat())).toBe(false);
   });
 
+  it('tells how much a line too short to have a side adds when it is turned round', () => {
+    // 0.05 mm of the right side, 2 m from the first point.
+    const split = (turn: boolean): SidedCutSegment[] => [line([0, 0], [2, 0]), line([2, 0], [2, 0.5]), { ...line([2, 0.5], [2, 0.50005]), reversed: turn }, line([2, 0.50005], [2, 1]), line([2, 1], [0, 1]), line([0, 1], [0, 0])];
+    expect(looseArea(split(false), TOLERANCE, { left: 1000 })).toBeCloseTo(0, 12);
+    expect(looseArea(split(true), TOLERANCE, { left: 1000 })).toBeCloseTo(1e-4, 9);
+  });
+
   it('gives up when the work runs out', () => {
     const many = Array.from({ length: 50 }, (_, i) => body(i * 2, i * 2 + 1, 0, 1)).flat();
     const work = { left: 100_000 };
-    expect(agreedArea(many, TOLERANCE, work)).toBeCloseTo(50, 9);
+    expect(looseArea(many, TOLERANCE, work)).toBe(0);
     const used = 100_000 - work.left;
     expect(agree(many, used)).toBe(true);
     expect(agree(many, used - 1)).toBe(false);

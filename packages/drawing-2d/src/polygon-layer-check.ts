@@ -9,7 +9,7 @@
 
 import type { DrawingPolygon, Point2D } from './types.js';
 import { polygonLocalArea } from './math.js';
-import { agreedArea, type SidedCutSegment, type Work } from './polygon-cut-sides.js';
+import { looseArea, type SidedCutSegment, type Work } from './polygon-cut-sides.js';
 
 /**
  * How far the fills' area may be off, as a share of the weld tolerance, over the whole length of the cut.
@@ -58,13 +58,13 @@ export class LayerCheck {
   }
 
   /**
-   * Whether the lines agree on where the part is, and on its area: a line too short to have a side is not
-   * asked, but can still add to the sum. Asked before anything but the layers' own closure is taken.
+   * Whether the lines agree on where the part is, and their ends meet well enough for its area.
+   * Asked before anything but the layers' own closure is taken.
    */
   trusted(): boolean {
     // Ends may be a little farther apart than the weld tolerance: 0.12 mm in a wall of ISSUE_068 that is right apart from that.
-    const area = agreedArea(this.segments, this.tolerance * 2, this.work);
-    return area !== null && Math.abs(area - this.area) <= this.areaTolerance;
+    const loose = looseArea(this.segments, this.tolerance * 2, this.work);
+    return loose !== null && loose <= this.areaTolerance;
   }
 
   /** The layers together are as large as the part, and every line they draw divides two things. `false` too when that takes too much work. */

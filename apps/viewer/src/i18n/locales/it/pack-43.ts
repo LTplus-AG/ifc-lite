@@ -244,7 +244,7 @@ export const pack43It = {
   "shellChrome.panelGroups.coordinateSummary": "Struttura del modello, proprietà, triage, livelli e fonti condivise.",
   "shellChrome.panelGroups.checkSummary": "Interferenze, validazione, creazione IDS, problemi, confronto modelli e colorazioni.",
   "shellChrome.panelGroups.siteSummary": "Ambiente sole e cielo, nuvole di punti, posizionamento e telemetria sensori.",
-  "shellChrome.panelGroups.browse": "Sfoglia i pannelli",
+  "shellChrome.panelGroups.browse": "Tutti i pannelli",
   "shellChrome.panelGroups.noPointCloud": "Carica una nuvola di punti per usarne i controlli di visualizzazione e di scostamento.",
   "shellChrome.activityBar.iconAriaLabelHide": "{title}, attiva per nasconderlo dalla barra laterale",
   "shellChrome.activityBar.iconAriaLabelUnpin": "{title}, attiva per rimuovere dalla barra",

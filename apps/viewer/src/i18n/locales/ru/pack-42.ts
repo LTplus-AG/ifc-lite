@@ -25,7 +25,7 @@ export const pack42Ru = {
   "shellChrome.panelGroups.coordinateSummary": "Структура модели, свойства, разбор, слои и общие источники.",
   "shellChrome.panelGroups.checkSummary": "Коллизии, проверка, создание IDS, проблемы, сравнение моделей и раскраски.",
   "shellChrome.panelGroups.siteSummary": "Солнце и небо, облака точек, размещение и телеметрия датчиков.",
-  "shellChrome.panelGroups.browse": "Просмотреть панели",
+  "shellChrome.panelGroups.browse": "Все панели",
   "shellChrome.panelGroups.noPointCloud": "Загрузите облако точек, чтобы использовать элементы управления отображением и отклонением.",
   "shellChrome.activityBar.iconAriaLabelHide": "{title}, активируйте, чтобы скрыть из боковой панели",
   "shellChrome.activityBar.iconAriaLabelUnpin": "{title}, активируйте, чтобы открепить от панели",

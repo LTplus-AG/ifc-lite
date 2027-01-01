@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Ribbon Analyze tab. Panel groups match `PANEL_GROUPS` 1:1. `BCF Topics`
- * (Check) and `Lists` (Quantify) stay featured alongside their right-rail
- * pins, while the remaining curated right-rail pins (`hierarchy`, `properties`,
- * `review`, `measurements`) stay on the rail and in Browse panels.
+ * Ribbon Analyze tab. Panel groups match `PANEL_GROUPS` 1:1, the checks first.
+ * `BCF Topics` (Check) and `Lists` (Quantify) stay featured alongside their
+ * right-rail pins, while the remaining curated right-rail pins (`hierarchy`,
+ * `properties`, `review`, `measurements`) stay on the rail and in All panels.
  */
 import type { ElementType } from 'react';
 import {
@@ -32,7 +32,7 @@ import {
 import { useViewerStore } from '@/store';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useWorkspacePanelControls } from '../../toolbar/useWorkspacePanelControls';
-import { PANEL_GROUPS, panelGroupFor, type WorkspacePanelId } from '@/lib/panels/registry';
+import { panelGroupDefinition, panelGroupFor, type PanelGroup, type WorkspacePanelId } from '@/lib/panels/registry';
 import { PanelGroupBrowser } from '../PanelGroupBrowser';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import type { SurfaceCommandContext, SurfaceCommandId } from '../../surface-commands';
@@ -51,6 +51,14 @@ interface FeaturedPanel {
   tooltipKey?: TranslationKey;
   emphasis?: 'large' | 'small';
 }
+
+/** What people open this tab for comes first; a group missing here fails to compile. */
+const GROUP_RANK: Record<PanelGroup, number> = {
+  check: 0, quantify: 1, publish: 2, site: 3, author: 4, automate: 5, coordinate: 6,
+};
+const GROUP_ORDER = (Object.keys(GROUP_RANK) as PanelGroup[])
+  .sort((a, b) => GROUP_RANK[a] - GROUP_RANK[b])
+  .map(panelGroupDefinition);
 
 /** Chunk dynamic extension entries into ribbon-height stacks of three. */
 function chunk<T>(items: T[], size: number): T[][] {
@@ -72,7 +80,7 @@ export function AnalyzeTab() {
 
   // Groups come directly from `PANEL_GROUPS`. `Issues` (Check) and `Lists`
   // (Quantify) stay featured alongside their right-rail pins; the remaining
-  // curated right-rail pins stay on the rail and in Browse panels. `Color by`
+  // curated right-rail pins stay on the rail and in All panels. `Color by`
   // is on the Home tab.
   const featuredPanels: FeaturedPanel[] = [
     // Coordinate
@@ -114,15 +122,13 @@ export function AnalyzeTab() {
 
   return (
     <>
-      <PanelGroupBrowser />
-      {PANEL_GROUPS.map((group) => {
+      {GROUP_ORDER.map((group) => {
         const panels = featuredPanels.filter((panel) => panelGroupFor(panel.id) === group.id && isPanelAvailable(panel.id));
         if (panels.length === 0) return null;
         const largePanels = panels.filter((panel) => panel.emphasis === 'large');
         const smallPanels = panels.filter((panel) => panel.emphasis !== 'large');
         return (
           <div key={group.id} className="contents">
-            <RibbonGroupDivider />
             <RibbonGroup label={t(group.labelKey)}>
               {largePanels.map((panel) => (
                 <RibbonCommandLargeButton
@@ -149,6 +155,7 @@ export function AnalyzeTab() {
                 </RibbonSmallStack>
               )}
             </RibbonGroup>
+            <RibbonGroupDivider />
           </div>
         );
       })}
@@ -156,7 +163,6 @@ export function AnalyzeTab() {
       {/* Installed analysis extensions have no workspace-panel registry id. */}
       {analysisExtensions.length > 0 && (
         <>
-          <RibbonGroupDivider />
           <RibbonGroup label={t('ribbon.analyze.appsGroup')}>
             {chunk(analysisExtensions, 3).map((column, i) => (
               <RibbonSmallStack key={i}>
@@ -175,8 +181,10 @@ export function AnalyzeTab() {
               </RibbonSmallStack>
             ))}
           </RibbonGroup>
+          <RibbonGroupDivider />
         </>
       )}
+      <PanelGroupBrowser />
     </>
   );
 }

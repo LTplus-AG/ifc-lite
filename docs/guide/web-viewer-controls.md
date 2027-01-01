@@ -163,9 +163,9 @@ this check uses an original authoring-tool model, not a fabricated screenshot.
 
 ## Finding a panel
 
-The right-hand activity rail and **Analyze → Browse panels** in the ribbon use
+The right-hand activity rail and **Analyze → All panels** in the ribbon use
 the same task groups. A panel can be opened from either place. Customize mode
-can hide or reorder rail icons; Browse panels still lists every available panel.
+can hide or reorder rail icons; All panels still lists every available panel.
 
 | Group | Use it for |
 | --- | --- |

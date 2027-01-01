@@ -79,7 +79,7 @@ export const pack12En = {
   'shellChrome.panelGroups.coordinateSummary': 'Model structure, properties, triage, layers, and shared sources.',
   'shellChrome.panelGroups.checkSummary': 'Clashes, validation, IDS authoring, issues, model comparison, and colorings.',
   'shellChrome.panelGroups.siteSummary': 'Sun and sky environment, point clouds, placement, and sensor telemetry.',
-  'shellChrome.panelGroups.browse': 'Browse panels',
+  'shellChrome.panelGroups.browse': 'All panels',
   'shellChrome.panelGroups.noPointCloud': 'Load a point cloud to use its display and deviation controls.',
   // ActivityBar.tsx
   'shellChrome.activityBar.iconAriaLabelHide': '{title}, activate to hide from the sidebar',

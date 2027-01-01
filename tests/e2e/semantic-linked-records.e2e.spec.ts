@@ -15,7 +15,7 @@ test('linked records pilot selects revision-scoped geometry and projects with pr
   const viewer = new ViewerBenchmarkPage(page); await viewer.setup({ until: 'file-input' });
   await page.waitForFunction(key => !!(globalThis as unknown as Record<string, { getState(): ViewerState }>)[key], STORE);
   await page.getByRole('tab', { name: 'Analyze', exact: true }).click();
-  await page.getByRole('button', { name: 'Browse panels', exact: true }).click();
+  await page.getByRole('button', { name: 'All panels', exact: true }).click();
   await page.getByRole('menu').locator('[data-panel-id="semantic"]').click();
   const panel = page.getByRole('region', { name: 'Linked records', exact: true });
   await panel.getByRole('button', { name: 'Load pilot models and records', exact: true }).click();
@@ -82,7 +82,7 @@ test('linked records pilot selects revision-scoped geometry and projects with pr
   await page.getByRole('tab', { name: 'Author', exact: true }).click();
   await page.locator('[data-command-id="tool:edit-mode"]').click();
   await page.getByRole('tab', { name: 'Analyze', exact: true }).click();
-  await page.getByRole('button', { name: 'Browse panels', exact: true }).click();
+  await page.getByRole('button', { name: 'All panels', exact: true }).click();
   await page.getByRole('menu').locator('[data-panel-id="semantic"]').click();
   await panel.getByRole('button', { name: 'Select Installed door 1', exact: true }).click();
   await panel.getByRole('button', { name: 'Preview projection', exact: true }).click();

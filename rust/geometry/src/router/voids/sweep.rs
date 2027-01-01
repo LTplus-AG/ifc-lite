@@ -52,7 +52,7 @@ const SWEEP_COST_BUDGET: usize = 2_000_000;
 /// `true` iff `p` is farther than `tol` from EVERY triangle of `mesh`
 /// (point-to-triangle distance, plain f64). Early-outs on the first triangle
 /// within `tol`.
-pub(in crate::router) fn point_mesh_distance_exceeds(mesh: &Mesh, p: &Point3<f64>, tol: f64) -> bool {
+pub(super) fn point_mesh_distance_exceeds(mesh: &Mesh, p: &Point3<f64>, tol: f64) -> bool {
     let tol2 = tol * tol;
     for tri in mesh.indices.chunks_exact(3) {
         let (Some(a), Some(b), Some(c)) = (

@@ -62,15 +62,14 @@ pub(super) fn run_epoch(
     let mut scopes = ActiveScopes::new(Scopes::new());
     let outcome = router.with_product_csg_scope(|| {
         owner.work(decoder, router, |decoder, router| {
-            let run = || scopes.with_scope(|| {
+            scopes.with_scope(|| {
                 // A stopped product runs no hook; any other starts from a
                 // clean opaque-log boundary on its router.
                 if live.preplanning_stop.is_none() {
                     router.settle_opaque_csg_failures();
                 }
                 body(decoder, router, live)
-            });
-            ifc_lite_geometry::with_shared_corners(router.shares_corners(), run)
+            })
         })
     });
     // Reports the product's router did not drain reach the caller's thread,

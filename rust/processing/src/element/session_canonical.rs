@@ -165,10 +165,7 @@ pub(crate) fn produce_styled(
         // Borrowed APIs stay infallible: a product whose owner cannot be
         // admitted or kept (another live product holds it, or a callback
         // replaced it) publishes nothing rather than unowned output.
-        shared_corners::closing_gaps(decoder, router, |decoder, router| {
-            drive(job, element_style, ctx, opts, decoder, router)
-        })
-        .unwrap_or_else(|_| stopped())
+        drive(job, element_style, ctx, opts, decoder, router).map_or_else(|_| stopped(), rounding_gaps::close)
     })
 }
 

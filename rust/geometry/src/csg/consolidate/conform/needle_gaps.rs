@@ -33,9 +33,8 @@
 //! Not covered: a needle that never went through a region (`emit_triangle` drops
 //! it: one alone on its plane, which is what removes the #1007 flap, or any on a
 //! plane whose 2D union came back empty), one a later cleanup may drop, a
-//! neighbour that splits one of the long edges or keeps a corner on a plane it is
-//! farther from than rounding explains (see `corners`), and rim vertices the ring weld
-//! already merged.
+//! neighbour that splits one of the long edges or has a corner a rounding step away
+//! (#14824), and rim vertices the ring weld already merged.
 
 use crate::csg::consolidate::supported_cells;
 use crate::mesh::Mesh;

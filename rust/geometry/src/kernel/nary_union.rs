@@ -4,50 +4,27 @@
 
 //! Shared N-ary arrangement and an explicit coordinate-preserving candidate.
 
-use super::{mesh_to_tris, orient_outward, tris_to_mesh, SNAP_GRID};
+use super::{mesh_to_tris, orient_outward, tris_to_mesh};
 use crate::csg::ClippingProcessor;
 use crate::kernel::{
     arrangement::{union_all, Tri},
     budget,
     plane_weld::promote_operands_mutually,
 };
-use crate::math::tol::F32_ULP_REL;
 use crate::mesh_check::directed_closed;
 use crate::Mesh;
 
 /// Retain the existing mutually reconciled N-ary union. Cutter consumers
 /// validate this result before deciding whether another candidate is needed.
 pub fn union_many(meshes: &[&Mesh]) -> Mesh {
-    arrange(meshes, true, false).unwrap_or_default()
-}
-
-/// [`union_many`], or `None` if its reconciliation moves a corner too far
-/// ([`moved_too_far`]) in every order it tries. It puts a corner on any near plane of
-/// another operand, up to eight grid steps away, so a real corner beside such a plane
-/// can end up in the wrong place (#14824).
-pub(crate) fn union_many_unshifted(meshes: &[&Mesh]) -> Option<Mesh> {
-    arrange(meshes, true, true)
-}
-
-/// Whether a corner moved farther than twice what rounding can put between two faces
-/// authored flush. Per axis that is one grid step and one f32 step at the corner's
-/// distance from the origin, half of each from either operand; here it is taken along
-/// the direction of the move, as `NearBand` does.
-fn moved_too_far(from: &[f64; 3], to: &[f64; 3]) -> bool {
-    let (mut squared, mut rounding) = (0.0, 0.0);
-    for (a, b) in from.iter().zip(to) {
-        let d = (b - a).abs();
-        squared += d * d;
-        rounding += d * (SNAP_GRID + a.abs() * F32_ULP_REL);
-    }
-    squared > 2.0 * rounding
+    arrange(meshes, true)
 }
 
 /// Omit cross-operand promotion, preserving the supplied coordinates apart
 /// from the kernel's existing snap and f32 emission. Used only by consumers
 /// that validate the union through their actual subtraction (#3925).
 pub(crate) fn union_many_preserving_coordinates(meshes: &[&Mesh]) -> Mesh {
-    arrange(meshes, false, false).unwrap_or_default()
+    arrange(meshes, false)
 }
 
 /// #3917: only a 3-operand union has a measured order-dependence (the
@@ -120,7 +97,7 @@ fn survives_consolidation_closed(mesh: &Mesh) -> bool {
     closed
 }
 
-fn arrange(meshes: &[&Mesh], reconcile: bool, unshifted: bool) -> Option<Mesh> {
+fn arrange(meshes: &[&Mesh], reconcile: bool) -> Mesh {
     #[cfg(feature = "opening-perf-trace")]
     crate::opening_perf_trace::record(|c| {
         if reconcile { c.union_calls_by_arity[meshes.len().min(4)] = c.union_calls_by_arity[meshes.len().min(4)].saturating_add(1); }
@@ -130,9 +107,9 @@ fn arrange(meshes: &[&Mesh], reconcile: bool, unshifted: bool) -> Option<Mesh> {
     // candidates for that same operation, so they must share its counter.
     budget::begin();
     if budget::tripped() {
-        return Some(Mesh::new());
+        return Mesh::new();
     }
-    let out = attempt(meshes, reconcile, unshifted);
+    let out = arrange_once(meshes, reconcile);
     if budget::tripped() {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.union_initial_budget_trips = c.union_initial_budget_trips.saturating_add(1));
@@ -171,15 +148,15 @@ fn arrange(meshes: &[&Mesh], reconcile: bool, unshifted: bool) -> Option<Mesh> {
     // 746 of 882 configurations included), so it carries none of the
     // triangulation-invariance / golden-fixture risk a change that always
     // re-picks among candidates would.
-    if out.as_ref().is_some_and(survives_consolidation_closed) {
+    if survives_consolidation_closed(&out) {
         return out;
     }
     for order in REORDER_POSITIONS.into_iter().skip(1) {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.union_retries = c.union_retries.saturating_add(1));
         let permuted = [meshes[order[0]], meshes[order[1]], meshes[order[2]]];
-        let candidate = attempt(&permuted, reconcile, unshifted);
-        if candidate.as_ref().is_some_and(survives_consolidation_closed) {
+        let candidate = arrange_once(&permuted, reconcile);
+        if survives_consolidation_closed(&candidate) {
             #[cfg(feature = "opening-perf-trace")]
             crate::opening_perf_trace::record(|c| c.union_retry_successes = c.union_retry_successes.saturating_add(1));
             return candidate;
@@ -196,41 +173,29 @@ fn arrange(meshes: &[&Mesh], reconcile: bool, unshifted: bool) -> Option<Mesh> {
     out
 }
 
-#[cfg(test)]
 fn arrange_once(meshes: &[&Mesh], reconcile: bool) -> Mesh {
-    attempt(meshes, reconcile, false).unwrap_or_default()
-}
-
-/// One order of the operands. `None` only if `unshifted` and a corner moved too far.
-fn attempt(meshes: &[&Mesh], reconcile: bool, unshifted: bool) -> Option<Mesh> {
     #[cfg(feature = "opening-perf-trace")]
     crate::opening_perf_trace::record(|c| {
         c.union_arrangements = c.union_arrangements.saturating_add(1);
         c.union_operand_triangles = c.union_operand_triangles.saturating_add(meshes.iter().fold(0u64, |n, m| n.saturating_add(m.triangle_count() as u64)));
     });
     if budget::tripped() {
-        return Some(Mesh::new());
+        return Mesh::new();
     }
     let mut operands: Vec<Vec<Tri>> = meshes.iter().map(|m| mesh_to_tris(m)).collect();
     if reconcile {
-        let before = unshifted.then(|| operands.clone());
         promote_operands_mutually(&mut operands);
-        if let Some(before) = before {
-            if before.iter().flatten().flatten().zip(operands.iter().flatten().flatten()).any(|(a, b)| moved_too_far(a, b)) {
-                return None;
-            }
-        }
     }
     let operands: Vec<Vec<Tri>> = operands.into_iter().map(orient_outward).collect();
     let refs: Vec<&[Tri]> = operands.iter().map(Vec::as_slice).collect();
     let (out, _) = union_all(&refs);
-    Some(if budget::tripped() { Mesh::new() } else { tris_to_mesh(&out) })
+    if budget::tripped() {
+        Mesh::new()
+    } else {
+        tris_to_mesh(&out)
+    }
 }
 
 #[cfg(test)]
 #[path = "nary_union_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "nary_union_shift_tests.rs"]
-mod shift_tests;

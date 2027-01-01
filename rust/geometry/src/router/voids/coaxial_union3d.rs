@@ -50,33 +50,24 @@ fn subtract_union(
     let refs: Vec<&Mesh> = extended.iter().collect();
     // Preserve the existing accepted union: choosing an unpromoted candidate
     // first changes valid large-model cuts. Only an unusable union gets a retry.
-    // One is also unusable if its reconciliation moved a corner too far (#14824).
-    // If the retry fails too, the exact cuts take the openings one by one.
-    let usable = |union: Mesh| {
-        let union = ClippingProcessor::consolidate_coplanar(union);
-        (!union.is_empty() && mesh_is_closed_exact(&union)).then_some(union)
-    };
-    // Off unless corners are shared: until then a moved corner is not looked at.
-    let promoted = if crate::csg::shared_corners::enabled() {
-        crate::kernel::mesh_bridge::union_many_unshifted(&refs)
-    } else {
-        Some(crate::kernel::mesh_bridge::union_many(&refs))
-    };
-    let mut union = promoted.and_then(usable);
-    if union.is_none() {
+    let mut union =
+        ClippingProcessor::consolidate_coplanar(crate::kernel::mesh_bridge::union_many(&refs));
+    if union.is_empty() || !mesh_is_closed_exact(&union) {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.coaxial_promoted_refusals = c.coaxial_promoted_refusals.saturating_add(1));
         // Never conceal an exhausted operation behind another candidate.
         if crate::kernel::budget::tripped() {
             return false;
         }
-        union = usable(crate::kernel::mesh_bridge::union_many_preserving_coordinates(&refs));
+        union = ClippingProcessor::consolidate_coplanar(
+            crate::kernel::mesh_bridge::union_many_preserving_coordinates(&refs),
+        );
+        if union.is_empty() || !mesh_is_closed_exact(&union) {
+            #[cfg(feature = "opening-perf-trace")]
+            crate::opening_perf_trace::record(|c| c.coaxial_preserving_refusals = c.coaxial_preserving_refusals.saturating_add(1));
+            return false;
+        }
     }
-    let Some(union) = union else {
-        #[cfg(feature = "opening-perf-trace")]
-        crate::opening_perf_trace::record(|c| c.coaxial_preserving_refusals = c.coaxial_preserving_refusals.saturating_add(1));
-        return false;
-    };
     let Some(cut) = mesh_to_keep(clipper.subtract_mesh(result, &union), result) else {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.coaxial_subtract_refusals = c.coaxial_subtract_refusals.saturating_add(1));

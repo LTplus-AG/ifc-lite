@@ -344,7 +344,7 @@ pub fn union_with_conformity(a: &Mesh, b: &Mesh) -> (Mesh, bool) {
 #[path = "nary_union.rs"]
 mod nary_union;
 pub use nary_union::union_many;
-pub(crate) use nary_union::{union_many_preserving_coordinates, union_many_unshifted};
+pub(crate) use nary_union::union_many_preserving_coordinates;
 
 /// `a ∩ b` as the kernel's own exact f64 triangles, WITHOUT the `Mesh` round-trip.
 ///

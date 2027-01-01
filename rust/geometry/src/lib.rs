@@ -189,6 +189,7 @@ pub(crate) mod profile_generic;
 #[cfg(test)]
 #[path = "scalar_adjoint_tests.rs"]
 mod scalar_adjoint;
+mod rounding_gaps;
 mod shared_sort;
 mod telemetry_transaction;
 pub use rect_fast::RectFastStats;
@@ -241,9 +242,7 @@ pub use contour_bool2d::{
 pub use clash_solid::{intersection_solid, DegenerateReason, IntersectionSolid};
 pub use union_find::UnionFind;
 #[doc(hidden)] // shared with `ifc-lite-processing`
-pub use csg::shared_corners::with_shared_corners;
-#[doc(hidden)]
-pub use router::{closes_gaps, has_rounding_gaps, ElementPart};
+pub use rounding_gaps::{join_rounding_gaps, ElementPart, JoinedPart};
 pub use csg::{calculate_normals, ClippingProcessor, GroupCut, GroupReject, Plane, Triangle};
 pub use diagnostics::{BoolFailure, BoolFailureReason, BoolOp, PendingDiagnosticState};
 pub use error::{Error, Result};

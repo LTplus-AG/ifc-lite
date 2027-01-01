@@ -4,7 +4,7 @@
 
 //! Seam conforming for plane buckets that bypass the planar union round-trip.
 
-use super::{conform_ring, corners::Source, project, snap_near_duplicates, PlanBucket};
+use super::{conform_ring, snap_near_duplicates, PlanBucket};
 use nalgebra::{Point2, Point3};
 
 /// Split singleton/fallback triangles at peer seam vertices.
@@ -12,19 +12,15 @@ use nalgebra::{Point2, Point3};
 /// Raw triangles are insertion sources in the seam map, but historically were
 /// not insertion targets. A long raw edge opposite two shorter edges therefore
 /// survived phase B as a T-junction. Work on a copy so a rejected conformed
-/// candidate cannot alter the baseline output. `seam` holds the stored positions
-/// behind `candidates`: a split corner is stored where its peer stores it. Without
-/// them, corners are not shared and every split corner stays on the plane.
-pub(super) fn conform_raw_triangles(
-    plan: &mut PlanBucket,
-    candidates: &[Point2<f64>],
-    seam: &[Point3<f64>],
-) -> bool {
+/// candidate cannot alter the baseline output.
+pub(super) fn conform_raw_triangles(plan: &mut PlanBucket, candidates: &[Point2<f64>]) -> bool {
     if plan.raw.is_empty() || candidates.is_empty() {
         return false;
     }
 
-    let split = |tri: &[Point3<f64>; 3]| {
+    let mut changed = false;
+    let mut conformed = Vec::with_capacity(plan.raw.len());
+    for tri in &plan.raw {
         let mut ring: Vec<Point2<f64>> = tri
             .iter()
             .map(|p| {
@@ -35,31 +31,18 @@ pub(super) fn conform_raw_triangles(
         let mut triangle_changed =
             snap_near_duplicates(&mut ring, candidates, plan.origin, plan.u_axis, plan.v_axis);
         triangle_changed |= conform_ring(&mut ring, candidates);
-        triangle_changed.then_some(ring)
-    };
-    let rings: Vec<Option<Vec<Point2<f64>>>> = plan.raw.iter().map(split).collect();
-    let vertices: Vec<Point2<f64>> = rings.iter().flatten().flatten().copied().collect();
-    if vertices.is_empty() {
-        return false;
-    }
-    let frame = plan.frame();
-    let own = match seam {
-        [] => Vec::new(),
-        _ => plan.raw.iter().flatten().map(|p| (*p, project(frame, p))).collect(),
-    };
-    let stored = Source::new(frame, own).store(seam, &vertices);
-    let mut rest = stored.as_slice();
-
-    let mut conformed = Vec::with_capacity(plan.raw.len());
-    for (tri, ring) in plan.raw.iter().zip(&rings) {
-        let Some(ring) = ring else {
+        if !triangle_changed {
             conformed.push(*tri);
             continue;
-        };
-        let (lifted, after) = rest.split_at(ring.len());
-        rest = after;
+        }
+
+        changed = true;
+        let lifted: Vec<Point3<f64>> = ring
+            .iter()
+            .map(|p| plan.origin + plan.u_axis * p.x + plan.v_axis * p.y)
+            .collect();
         let mut loops = Vec::with_capacity(1);
-        cut_folds(lifted, &mut loops);
+        cut_folds(&lifted, &mut loops);
         let folded = loops.len() != 1 || loops[0].len() != lifted.len();
         for lifted in &loops {
             // Pick the boundary apex whose fan has the strongest weakest triangle.
@@ -97,8 +80,10 @@ pub(super) fn conform_raw_triangles(
         }
     }
 
-    plan.raw_conformed = Some(conformed);
-    true
+    if changed {
+        plan.raw_conformed = Some(conformed);
+    }
+    changed
 }
 
 /// Cut a ring that comes back to a point it already has into the loops between.

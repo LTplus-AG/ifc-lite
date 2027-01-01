@@ -91,7 +91,7 @@ fn volume(positions: &[f32], indices: &[u32]) -> f64 {
 fn the_bar_of_the_issue_is_closed_bit_for_bit_14824() {
     let mut open_once = 0;
     for (milli, rise) in [(false, 600.0e-6), (false, 449.0e-6), (true, 600.0e-6), (true, 449.0e-6)] {
-        for slope in [0.0, 0.04, 0.06, 0.07, 0.1, 0.11, 0.3] {
+        for slope in [0.0, 0.01, 0.04, 0.06, 0.07, 0.1, 0.11, 0.3] {
             let what = format!("step of {rise} m, millimetres: {milli}, slope {slope}");
             let content = model(rise, milli, slope);
 
@@ -109,7 +109,8 @@ fn the_bar_of_the_issue_is_closed_bit_for_bit_14824() {
             let (low, high) = (0.1 * 0.05, 0.05 * rise);
             let expected = CUT * (low + high) - slope * (low * 0.05 + high * 0.025);
             let got = volume(&bar.positions, &bar.indices).abs();
-            assert!((got - expected).abs() < 2.0e-5 * expected, "{what}: {got} m3, not {expected}");
+            // The kernel's 15.3 um grid may move each face by half a step.
+            assert!((got - expected).abs() < 7.7e-6 * CUT * 0.31, "{what}: {got} m3, not {expected}");
             assert_eq!(result.stats.total_csg_failures, 0, "{what}");
         }
     }

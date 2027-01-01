@@ -173,8 +173,6 @@ fn issue_14833_cached_conformed_reuses_until_mutated_or_reset() {
             changed: false,
             cached: None,
             cached_conformed: None,
-            // The rest as for a region that knows no source corners (#14824).
-            ..PlanRegion::from_shapes(&[vec![vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]]], 0.5, 1.0).remove(0)
         }],
     }];
     let mut seam = SeamMap::new();

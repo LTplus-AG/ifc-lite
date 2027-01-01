@@ -102,10 +102,7 @@ fn produce_owned(
         if ifc_lite_geometry::resource::check_current().is_err() {
             return Ok(StyledProduction::unstyled(session_canonical::stopped_output()));
         }
-        shared_corners::closing_gaps(decoder, router, |decoder, router| {
-            drive(job, element_style, context, opts, decoder, router)
-        })
-        .map_err(public_error)
+        drive(job, element_style, context, opts, decoder, router).map(rounding_gaps::close).map_err(public_error)
     })
 }
 

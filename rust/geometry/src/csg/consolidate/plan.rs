@@ -19,9 +19,10 @@
 //! Interlocking disjoint regions whose intervals overlap remain unchanged: this
 //! is a narrow recovery, not a general partition into connected components.
 
-use super::conform::{project, Corner, PlanBucket, PlanRegion};
+use super::conform::{PlanBucket, PlanRegion};
 use super::plane_merge::PlaneTri;
 use super::ConsolidationUse;
+use crate::triangulation::project_to_2d_with_basis;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
@@ -167,21 +168,18 @@ fn plan_one_with_usage(
     }
     let mut subject: Vec<Vec<[f64; 2]>> = Vec::with_capacity(1);
     let mut clip: Vec<Vec<[f64; 2]>> = Vec::with_capacity(tris.len() - 1);
-    let share_corners = crate::csg::shared_corners::enabled();
-    let mut corners: Vec<Corner> = Vec::new();
     let mut plane_area = 0.0_f64;
     for (idx, tri) in tris.iter().enumerate() {
-        let at = tri.v.map(|p| (p, project((origin, u_axis, v_axis), &p)));
-        if share_corners {
-            corners.extend_from_slice(&at);
-        }
-        let pts_2d = at.map(|(_, p)| p);
+        let pts_2d = project_to_2d_with_basis(&tri.v, &u_axis, &v_axis, &origin);
         // Preserve the established NonZero union: all projected triangles CCW.
         let signed_area = (pts_2d[1].x - pts_2d[0].x) * (pts_2d[2].y - pts_2d[0].y)
             - (pts_2d[1].y - pts_2d[0].y) * (pts_2d[2].x - pts_2d[0].x);
         plane_area += 0.5 * signed_area.abs();
-        let [a, b, c] = pts_2d.map(|p| [p.x, p.y]);
-        let path = if signed_area >= 0.0 { vec![a, b, c] } else { vec![c, b, a] };
+        let path = if signed_area >= 0.0 {
+            pts_2d.iter().map(|p| [p.x, p.y]).collect()
+        } else {
+            pts_2d.iter().rev().map(|p| [p.x, p.y]).collect()
+        };
         if idx == 0 {
             subject.push(path);
         } else {
@@ -198,9 +196,6 @@ fn plan_one_with_usage(
     let plane_area = original_noise_area.unwrap_or(plane_area);
     // Preserve main's context-aware contour topology guard for every ordinary/retry plan.
     plan.regions = PlanRegion::from_shapes(&shapes, plane_area, length_unit_scale);
-    if share_corners {
-        plan.keep_corners(corners);
-    }
     if original_noise_area.is_none() && retry_possible {
         plan.retry = Some(RetryGeometry {
             subject,

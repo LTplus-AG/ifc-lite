@@ -20,31 +20,23 @@
 //!
 //! Split out of `consolidate.rs` to keep both files under the module-size ratchet.
 
-mod corners;
 mod emit;
 mod needle_gaps;
 mod open_edges;
 mod raw;
 mod restore;
 mod retry;
-mod seam;
 mod snap;
 
-pub(super) use corners::{project, Corner};
-use corners::Stored;
-pub(super) use emit::dropped_needles;
 #[cfg(test)]
 pub(super) use emit::emit_plans;
 pub(super) use emit::emit_plans_tracked;
+pub(super) use emit::dropped_needles;
 pub(super) use needle_gaps::{close_needle_gaps, Needle};
 pub(super) use open_edges::{count_open_boundary_edges_at, open_edge_endpoints_at};
 use raw::conform_raw_triangles;
 use restore::restore_welded;
 pub(super) use retry::retry_conformed;
-pub(super) use seam::build_seam_map;
-#[cfg(test)]
-pub(super) use seam::record_seam_vert;
-use seam::{quantize, seam_bounds, SeamMap};
 use snap::snap_near_duplicates;
 
 use crate::math::tol::SEAM_PLANE_TOL;
@@ -54,6 +46,68 @@ use nalgebra::{Point3, Vector3};
 /// same 0.1 mm as the seam-vertex quantisation, and two orders below the smallest
 /// real facet width we ever conform against.
 pub(super) const CONFORM_TOL: f64 = 1.0e-4;
+
+/// A ring vertex that survived `weld_near_coincident_2d` + `simplify_2d_collinear`
+/// in at least one plane bucket, keyed by its 0.1 mm-quantised position.
+///
+/// `buckets`/`first` answer the only question that separates the two cases the
+/// simplify conflates: did some bucket OTHER than this one keep this position as a
+/// hard corner? A genuine seam vertex is a corner in the abutting bucket (on
+/// dental_clinic #217 the four peers keep it at sin = 1.00), so it is recorded; an
+/// i_overlay phantom is near-collinear in EVERY bucket that touches it, so it is
+/// dropped everywhere and never becomes an insertion source.
+pub(super) struct SeamVert {
+    /// First 3D position seen at this key — inserted verbatim, so the lift lands
+    /// exactly on the peer bucket's vertex rather than on a dequantised cell centre.
+    pos: Point3<f64>,
+    buckets: u32,
+    first: u32,
+    last: u32,
+}
+
+pub(super) type SeamMap = std::collections::BTreeMap<(i64, i64, i64), SeamVert>;
+
+/// Quantise one coordinate onto the 0.1 mm seam lattice.
+pub(super) fn quantize(v: f64) -> i64 {
+    (v * 1.0e4).round() as i64
+}
+
+/// Inclusive range bounds on the 0.1 mm lattice `SeamMap` is keyed by. Widened by
+/// `pad` plus one cell on each side so the range is a strict SUPERSET of the box —
+/// the plane and AABB tests inside `conform_plans` still reject everything spurious,
+/// this only stops each bucket walking the whole map.
+fn seam_bounds(lo: [f64; 3], hi: [f64; 3], pad: f64) -> ((i64, i64, i64), (i64, i64, i64)) {
+    (
+        (quantize(lo[0] - pad).saturating_sub(1), i64::MIN, i64::MIN),
+        (quantize(hi[0] + pad).saturating_add(1), i64::MAX, i64::MAX),
+    )
+}
+
+/// Record `p` as kept by bucket `bid`. Buckets are visited in order, so `last`
+/// dedupes repeats inside one bucket without a per-position set. BTreeMap keeps the
+/// whole pass target-independent (native == wasm), like the bucket map itself.
+pub(super) fn record_seam_vert(map: &mut SeamMap, bid: u32, p: Point3<f64>) {
+    let key = (quantize(p.x), quantize(p.y), quantize(p.z));
+    match map.get_mut(&key) {
+        Some(e) => {
+            if e.last != bid {
+                e.buckets += 1;
+                e.last = bid;
+            }
+        }
+        None => {
+            map.insert(
+                key,
+                SeamVert {
+                    pos: p,
+                    buckets: 1,
+                    first: bid,
+                    last: bid,
+                },
+            );
+        }
+    }
+}
 
 /// Insert every candidate that lies STRICTLY INTERIOR to one of `ring`'s edges
 /// (within `CONFORM_TOL` perpendicular) into that edge, ordered along it. Returns
@@ -89,10 +143,6 @@ pub(super) struct PlanRegion {
     /// rings stay unchanged (cleared whenever `conform_region` mutates them
     /// or `reset_for_retry` restores the original rings).
     pub(super) cached_conformed: Option<std::rc::Rc<(Vec<nalgebra::Point2<f64>>, Vec<usize>)>>,
-    /// Where this region's ring vertices are stored, once `plan` has set it.
-    pub(super) corners: Option<Stored>,
-    /// The same for the conformed rings, if phase B changed a region of this bucket.
-    pub(super) corners_conformed: Option<Stored>,
 }
 
 /// One plane bucket after phase A: basis, fallback raw tris, and regions.
@@ -121,9 +171,34 @@ impl PlanBucket {
             region.holes_conformed.clone_from(&region.holes);
             region.changed = false;
             region.cached_conformed = None;
-            region.corners_conformed = None;
         }
     }
+}
+
+/// Build the seam map from finished plans: every kept corner of every bucket, in
+/// bucket order, keyed at 0.1 mm.
+///
+/// Deferred rather than recorded inline during phase A because ~85% of hosts are
+/// already watertight and never consult it, and paying a BTreeMap insert per ring
+/// vertex on all of them cost +61% geometry time on the ISSUE_129 fixture.
+/// Bucket-ordered iteration keeps it target-independent, exactly as the inline
+/// version was.
+pub(super) fn build_seam_map(plans: &[PlanBucket]) -> SeamMap {
+    let mut seam = SeamMap::new();
+    for plan in plans {
+        for tri in &plan.raw {
+            for p in tri {
+                record_seam_vert(&mut seam, plan.bid, *p);
+            }
+        }
+        for region in &plan.regions {
+            for p in region.outer.iter().chain(region.holes.iter().flatten()) {
+                let lifted = plan.origin + plan.u_axis * p.x + plan.v_axis * p.y;
+                record_seam_vert(&mut seam, plan.bid, lifted);
+            }
+        }
+    }
+    seam
 }
 
 /// 2D bounds and 3D AABB of one bucket's rings. The AABB keeps the seam query to
@@ -187,7 +262,6 @@ pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_mode: bool) -> bool {
     let mut changed = false;
-    let share_corners = crate::csg::shared_corners::enabled();
     for plan in plans.iter_mut() {
         crate::progress::tick();
         if ulp_mode {
@@ -216,7 +290,6 @@ pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_
         };
         let mut cands: Vec<nalgebra::Point2<f64>> = Vec::new();
         let mut raw_cands: Vec<nalgebra::Point2<f64>> = Vec::new();
-        let mut seam_corners: Vec<Point3<f64>> = Vec::new();
         let (klo, khi) = seam_bounds(lo, hi, if ulp_mode { perp_tol + SEAM_PLANE_TOL } else { 0.0 });
         let mut scanned = 0u32;
         for sv in seam.range(klo..=khi).map(|(_, v)| v) {
@@ -236,9 +309,6 @@ pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_
                 continue;
             }
             let candidate = nalgebra::Point2::new(x, y);
-            if share_corners {
-                seam_corners.push(sv.pos);
-            }
             if !ulp_mode && !plan.raw.is_empty() {
                 // A fallback bucket can hold several raw triangles: its own corners must
                 // split sibling edges, with no neighbour to give the asymmetry signal.
@@ -249,19 +319,14 @@ pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_
                 cands.push(candidate);
             }
         }
-        if !ulp_mode && conform_raw_triangles(plan, &raw_cands, &seam_corners) {
+        if !ulp_mode && conform_raw_triangles(plan, &raw_cands) {
             changed = true;
         }
         if cands.is_empty() {
             continue;
         }
-        let mut plan_changed = false;
         for region in plan.regions.iter_mut() {
-            plan_changed |= conform_region(region, plan.origin, plan.u_axis, plan.v_axis, &cands, perp_tol, ulp_mode);
-        }
-        changed |= plan_changed;
-        if !ulp_mode || plan_changed {
-            plan.keep_conformed_corners(&seam_corners);
+            changed |= conform_region(region, plan.origin, plan.u_axis, plan.v_axis, &cands, perp_tol, ulp_mode);
         }
     }
     changed

@@ -360,6 +360,7 @@ export const pack38De = {
   "shellChrome.activityBar.morePanelsWaitingHint": "Bereiche, die ein Modell brauchen, und alle, die nicht in die Seitenleiste passen",
   "shellChrome.activityBar.moreCaption": "Mehr",
   "shellChrome.activityBar.panelsCaption": "Bereiche",
+  "shellChrome.activityBar.allPanelsCaption": "Alle Bereiche",
   "shellChrome.activityBar.panelsDirectoryHint": "Weitere Bereiche nach Kategorie durchsuchen",
   "shellChrome.activityBar.panelsDirectoryWaitingHint": "Weitere Bereiche durchsuchen; modellabhängige warten auf eine geladene Datei",
 } satisfies Catalogue;

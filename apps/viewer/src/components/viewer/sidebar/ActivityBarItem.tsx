@@ -28,6 +28,8 @@ type PanelLocation = 'docked' | 'floating' | 'popped' | 'closed';
 export interface ActivityBarItemProps {
   id: WorkspacePanelId;
   location: PanelLocation;
+  /** Show the panel's name below its icon. */
+  named: boolean;
   open: boolean;
   /** The right pane's displayed panel: the rail's single active item. */
   active: boolean;
@@ -46,7 +48,7 @@ export interface ActivityBarItemProps {
 }
 
 export function ActivityBarItem({
-  id, location, open, active, quiet, customizing, altKey, badge, dragging, dropTarget,
+  id, location, named, open, active, quiet, customizing, altKey, badge, dragging, dropTarget,
   onActivate, onDragStart, onDragEnd, onDragOver, onDrop, customizeAction = 'hide',
 }: ActivityBarItemProps) {
   const { t } = useTranslation();
@@ -100,7 +102,8 @@ export function ActivityBarItem({
             // `shrink-0`: the rail is a `flex flex-col` with more icons than
             // fit some viewports. Without it flexbox squeezed every icon's
             // height well under its own `h-9`, to ~16px (#5826).
-            'relative h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-md transition-colors',
+            'relative shrink-0 inline-flex items-center justify-center rounded-md transition-colors',
+            named ? 'h-12 w-19 flex-col gap-0.5' : 'h-9 w-9',
             showActive
               ? 'bg-primary/15 text-primary'
               : showOpen
@@ -115,9 +118,10 @@ export function ActivityBarItem({
         >
           {/* Active accent bar on the rail's leading edge (VS Code idiom). */}
           {showActive && (
-            <span className="absolute -left-1.5 top-1.5 bottom-1.5 w-0.5 rounded-r bg-primary" aria-hidden />
+            <span className={cn('absolute top-1.5 bottom-1.5 w-0.5 rounded-r bg-primary', named ? '-left-0.5' : '-left-1.5')} aria-hidden />
           )}
-          <Icon className="h-4 w-4" />
+          <Icon className="h-4 w-4 shrink-0" />
+          {named && <span data-rail-name="" className="max-w-full text-center text-2xs font-medium leading-none break-words hyphens-auto line-clamp-2">{title}</span>}
           {!customizing && badge !== undefined && badge > 0 && (
             <span
               className="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-warn-solid px-1 text-2xs font-medium text-solid-foreground ring-1 ring-background"

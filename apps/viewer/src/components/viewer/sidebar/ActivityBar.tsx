@@ -35,7 +35,7 @@ import { resolveTourAnchor, useTourStore } from '@/lib/tours/tour-store';
 import { ActivityBarItem } from './ActivityBarItem';
 import { ActivityBarOverflow } from './ActivityBarOverflow';
 import { ActivityBarFooter } from './ActivityBarFooter';
-import { layoutRail } from './rail-overflow';
+import { layoutRail, RAIL_ITEM_PX, RAIL_NAMED_ITEM_PX } from './rail-overflow';
 import { useEmptyStartFoldsSidebarPane } from '../welcome/useEmptyStartFold';
 const CustomizeSidebar = lazyChunk(() => import('./CustomizeSidebar').then(module => ({ default: module.CustomizeSidebar })));
 
@@ -137,13 +137,22 @@ export function ActivityBar() {
   // presets keep their chosen order.
   const rendered = useRenderedPanelIds();
   const isPinnedMode = pinnedIds !== null;
-  const fit = useMemo(
-    () => layoutRail(entries, customizing ? Number.POSITIVE_INFINITY : listHeight, {
-      anchors: customizing ? [tourRailAnchor] : [tourRailAnchor, primaryId && rendered.has(primaryId) ? primaryId : null],
-      rendered: customizing ? undefined : rendered,
-      waits: customizing || !viewerEmpty ? null : needsModel,
-      curated: pinnedIds,
-    }),
+  // The everyday rail names its icons. The full legacy rail has no room for
+  // names, and a window too low for them keeps its icons rather than lose one.
+  const { fit, named } = useMemo(
+    () => {
+      const layout = (itemPx: number) => layoutRail(entries, customizing ? Number.POSITIVE_INFINITY : listHeight, {
+        anchors: customizing ? [tourRailAnchor] : [tourRailAnchor, primaryId && rendered.has(primaryId) ? primaryId : null],
+        rendered: customizing ? undefined : rendered,
+        waits: customizing || !viewerEmpty ? null : needsModel,
+        curated: pinnedIds,
+        itemPx,
+      });
+      const plain = layout(RAIL_ITEM_PX);
+      if (pinnedIds === null) return { fit: plain, named: false };
+      const withNames = layout(RAIL_NAMED_ITEM_PX);
+      return withNames.visible.length < plain.visible.length ? { fit: plain, named: false } : { fit: withNames, named: true };
+    },
     [customizing, entries, listHeight, pinnedIds, primaryId, rendered, tourRailAnchor, viewerEmpty],
   );
 
@@ -188,6 +197,7 @@ export function ActivityBar() {
         key={id}
         id={id}
         location={loc}
+        named={named}
         open={isOpen(id)}
         active={id === primaryId}
         quiet={viewerEmpty && needsModel(id) && loc !== 'docked'}
@@ -234,7 +244,7 @@ export function ActivityBar() {
   };
 
   return (
-    <div data-activity-bar className="relative flex flex-col items-center w-12 shrink-0 h-full border-l border-divider bg-panel">
+    <div data-activity-bar className={cn('relative flex flex-col items-center shrink-0 h-full border-l border-divider bg-panel', named ? 'w-20' : 'w-12')}>
       {/* Panels */}
       <div
         ref={listRef}
@@ -253,7 +263,7 @@ export function ActivityBar() {
             <div key={id} className="contents">
               {startsGroup && (
                 // The group name is the divider's accessible text and tooltip:
-                // a visible caption never fit the 48px rail (#8802 R1).
+                // the rail has room for the panels' names, not for captions too.
                 <h3
                   data-panel-group={def.group}
                   title={`${t(group.labelKey)} · ${t(group.descriptionKey)}`}
@@ -275,6 +285,7 @@ export function ActivityBar() {
         {fit.overflow.length > 0 && (
           <ActivityBarOverflow
             ids={fit.overflow}
+            named={named}
             locationOf={panelLocation}
             onSelect={onIconClick}
             waiting={fit.waiting}

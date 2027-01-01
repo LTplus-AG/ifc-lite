@@ -70,6 +70,7 @@ function splitIntoColumns(runs: readonly GroupRun[]): [GroupRun[], GroupRun[]] {
 
 export function ActivityBarOverflow({
   ids,
+  named,
   locationOf,
   onSelect,
   waiting = [],
@@ -77,6 +78,8 @@ export function ActivityBarOverflow({
   onCustomize,
 }: {
   ids: readonly WorkspacePanelId[];
+  /** The rail shows names, so its items are taller and wider. */
+  named: boolean;
   locationOf: (id: WorkspacePanelId) => PanelLocation;
   onSelect: (id: WorkspacePanelId) => void;
   /** Panels here because no model is loaded yet (`foldModelPanels`), marked as such. */
@@ -166,16 +169,14 @@ export function ActivityBarOverflow({
               // aria-description is a global WAI-ARIA 1.3 property.
               aria-description={label}
               className={cn(
-                'relative h-9 w-11 shrink-0 inline-flex flex-col items-center justify-center gap-0.5 rounded-md transition-colors',
+                named ? 'h-12 w-19' : 'h-9 w-11',
+                'relative shrink-0 inline-flex flex-col items-center justify-center gap-0.5 rounded-md transition-colors',
                 'text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
-              <span className="flex items-center gap-0.5 text-2xs leading-none tabular-nums">
-                <LayoutGrid className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                {ids.length}
-              </span>
-              <span data-rail-overflow-caption="" className="max-w-full truncate px-0.5 text-2xs font-medium leading-none">
-                {t('shellChrome.activityBar.panelsCaption')}
+              <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden />
+              <span data-rail-overflow-caption="" className={cn('max-w-full text-2xs font-medium leading-none', named ? 'text-center line-clamp-2' : 'truncate px-0.5')}>
+                {t(named ? 'shellChrome.activityBar.allPanelsCaption' : 'shellChrome.activityBar.panelsCaption')}
               </span>
               {anyOpen && (
                 <span className="absolute left-0 top-0 h-1.5 w-1.5 rounded-full bg-primary ring-1 ring-background" aria-hidden />

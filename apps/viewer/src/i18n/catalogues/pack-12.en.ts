@@ -100,6 +100,7 @@ export const pack12En = {
   'shellChrome.activityBar.morePanelsWaitingHint': 'Panels that need a model, and any that do not fit the rail',
   'shellChrome.activityBar.moreCaption': 'More',
   'shellChrome.activityBar.panelsCaption': 'Panels',
+  'shellChrome.activityBar.allPanelsCaption': 'All panels',
   'shellChrome.activityBar.panelsDirectoryHint': 'Browse more panels by category',
   'shellChrome.activityBar.panelsDirectoryWaitingHint': 'Browse more panels; model-dependent ones wait until a file is loaded',
   'shellChrome.activityBar.expandSidebar': 'Expand sidebar',

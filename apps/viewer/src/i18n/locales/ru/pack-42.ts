@@ -33,6 +33,7 @@ export const pack42Ru = {
   "shellChrome.activityBar.iconAriaLabelPopped": "{title} (в отдельном окне)",
   "shellChrome.activityBar.morePanelsWaitingHint": "Панели, которым нужна модель, и те, что не помещаются на боковой панели",
   "shellChrome.activityBar.panelsCaption": "Панели",
+  "shellChrome.activityBar.allPanelsCaption": "Все панели",
   "shellChrome.activityBar.panelsDirectoryHint": "Просмотр остальных панелей по категориям",
   "shellChrome.activityBar.panelsDirectoryWaitingHint": "Просмотр остальных панелей; зависящие от модели станут доступны после загрузки файла",
   "shellChrome.activityBar.clickToHideHint": "нажмите, чтобы скрыть",

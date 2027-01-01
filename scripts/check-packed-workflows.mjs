@@ -35,7 +35,7 @@ try {
   writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module', dependencies,
     overrides: dependencies, devDependencies: { typescript: rootManifest.devDependencies.typescript,
       'typescript-5': 'npm:typescript@^5.9.0',
-      '@types/node': rootManifest.devDependencies['@types/node'], vite: rootManifest.pnpm.overrides.vite } }, null, 2));
+      '@types/node': rootManifest.devDependencies['@types/node'], vite: rootManifest.pnpm.overrides.vite, vite7: 'npm:vite@7.3.8' } }, null, 2));
   run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], consumer);
   for (const [name, version] of Object.entries(versions)) {
     const installed = join(consumer, 'node_modules', name);
@@ -62,6 +62,7 @@ try {
   const driver = new URL('./consumer/run-examples.mjs', import.meta.url).href;
   const browser = JSON.parse(run(process.execPath, ['packed-browser.mjs', driver], consumer, { timeout: 300000, killSignal: 'SIGKILL' }));
   verifyBrowserReceipt(browser);
+  run(process.execPath, [join(root, 'scripts/bundlers/check.mjs'), consumer], root, { timeout: 300000, killSignal: 'SIGKILL' });
   const receipts = [];
   for (const { path, type, count } of fixtures) {
     const fixture = join(root, path);

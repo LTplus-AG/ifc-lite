@@ -3,6 +3,7 @@
 use super::bound::Bound;
 use super::lost::Operand;
 use super::chain::Chain;
+use super::held::Held;
 use crate::processors::boolean::solid_execution::SolidBooleanPlan;
 use crate::processors::boolean::{BoundedPrismPlan, HalfSpacePlan};
 use crate::processors::BooleanClippingProcessor;
@@ -155,6 +156,9 @@ pub(super) enum Frame {
     AfterStep { steps: Steps, operator: BoolOp, host: Mesh, mark: usize },
     /// The solid/solid boolean over the meshed host and operand.
     Solid { steps: Steps, plan: SolidBooleanPlan, host: Mesh, second: Value, exact: u8 },
+    /// The small cuts of a spine, until the others are made (`held.rs`): right below it, or at
+    /// the bottom of the stack for an item that may leave some of them out.
+    Held(Box<Held>),
     /// A DIFFERENCE by a plane half-space: the clip.
     HalfSpace { cut: Cut, plan: HalfSpacePlan },
     /// A polygonal-bounded cutter: does the host reach the removed side?
@@ -187,7 +191,7 @@ impl Frame {
     pub(super) fn is_numerical(&self) -> bool {
         matches!(
             self,
-            Self::RetainedReady { .. } | Self::Solid { .. } | Self::HalfSpace { .. } | Self::Polygonal { .. } | Self::PolygonalCut { .. }
+            Self::RetainedReady { .. } | Self::Solid { .. } | Self::Held(_) | Self::HalfSpace { .. } | Self::Polygonal { .. } | Self::PolygonalCut { .. }
                 | Self::BatchBuild(..) | Self::BatchGroup(_)
         )
     }

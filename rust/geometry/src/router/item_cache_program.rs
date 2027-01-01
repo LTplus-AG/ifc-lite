@@ -113,21 +113,33 @@ impl GeometryRouter {
         self.execution_owner.try_lease()
     }
 
+    /// Whether small cuts of items of this type are treated apart: a preview tier asks for
+    /// it, or the processor that is registered for them (#1286).
+    pub(crate) fn treats_small_cuts_apart(&self, ifc_type: &IfcType) -> bool {
+        crate::processors::boolean::cut_heuristics::quality_skips_small_cuts(self.tessellation_quality())
+            || self.processor_for(ifc_type).and_then(|processor| processor.boolean_recorder())
+                .is_some_and(|recorder| recorder.skip_small_cuts())
+    }
+
     /// Look the item up in the content-dedup cache. A hit clones the cached
     /// item mesh and stamps its STORED rep_identity (no per-occurrence re-hash);
     /// meshing is skipped entirely. For a mapped leaf outside structural
     /// dedup (e.g. swept disks), try the bounded model-local cache instead.
+    /// `may_leave_out`: see `product::small_cuts`. An item of equal
+    /// content that may not has another mesh.
     pub(crate) fn admit_item_cache(
         &self,
         item: &DecodedEntity,
         decoder: &mut EntityDecoder,
         offset_meters: (f64, f64, f64),
         mapped_leaf: bool,
+        may_leave_out: bool,
     ) -> crate::Result<CacheAdmission> {
         // The shared content-dedup cache has no admission owner: bounded
         // execution refuses it before any lookup.
         self.check_item_dedup_coverage()?;
-        let dedup_key = self.item_dedup_key_in_frame(item, decoder, offset_meters);
+        let dedup_key = self.item_dedup_key_in_frame(item, decoder, offset_meters)
+            .map(|key| if may_leave_out { super::content_hash::fold(key, 1) } else { key });
         if let (Some(key), Some(cache)) = (dedup_key, self.item_dedup_cache.as_ref()) {
             let hit = cache
                 .meshes
@@ -219,7 +231,7 @@ impl GeometryRouter {
         let (key, failure_mark) = match context {
             CacheContext::Structural { key, failure_mark } => (key, failure_mark),
             CacheContext::Mapped { key, source: Some(source) } => {
-                if !source.is_empty() && !crate::kernel::budget::tripped() {
+                if !source.is_empty() && !crate::kernel::budget::cut_refused() {
                     cache.mapped.insert(key, source, rep);
                 }
                 return stamp_direct_instance(mesh, rep);
@@ -248,7 +260,7 @@ impl GeometryRouter {
         //    wrong (uncut) mesh to later identical booleans in a fresh-budget
         //    element (`budget::begin_element()` resets per element). Correctness of
         //    the cut wins over deduping a degraded result. (#1257 review P1.)
-        let cacheable = !mesh.positions.is_empty() && !crate::kernel::budget::tripped();
+        let cacheable = !mesh.positions.is_empty() && !crate::kernel::budget::cut_refused();
         if let Some(reports) = reports.filter(|_| cacheable) {
             // Clone into the Arc BEFORE locking: a mesh deep-copy inside the
             // single-Mutex critical section serializes the pool on every miss.

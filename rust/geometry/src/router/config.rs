@@ -38,7 +38,7 @@ pub struct RouterConfig {
     /// are frame-dependent, so it is fixed before any geometry is produced.
     pub local_frame: Option<bool>,
     /// Per-build small-cut skip (#1286): a solid-solid DIFFERENCE with a tiny
-    /// cutter is dropped without forcing a preview tessellation tier. Scoped to
+    /// cutter may be left out without forcing a preview tessellation tier. Scoped to
     /// the router, so concurrent native builds never bleed the flag into one
     /// another. `false` keeps every cut.
     pub skip_small_cuts: bool,

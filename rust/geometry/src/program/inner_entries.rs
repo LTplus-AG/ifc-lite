@@ -68,16 +68,17 @@ impl<'a> GeometryProgram<'a> {
 
     /// One product's material-layer slices, or else its walk as placed
     /// per-item sub-meshes; `allow_instancing` gates the #1623 don't-bake
-    /// decision, `textures` keeps UVs (#1781).
+    /// decision, `textures` keeps UVs (#1781). `no_openings`: see
+    /// [`ProductControl::without_openings`].
     pub(crate) fn styled_product(element: &'a DecodedEntity, allow_instancing: bool,
         textures: Option<&'a rustc_hash::FxHashMap<u32, crate::ResolvedTextureMap>>,
-        hygiene: crate::router::processing::SourceHygiene) -> Self {
-        Self::with_control(Control::Styled(StyledControl::product(element, allow_instancing, textures, hygiene)))
+        hygiene: crate::router::processing::SourceHygiene, no_openings: bool) -> Self {
+        Self::with_control(Control::Styled(StyledControl::product(element, allow_instancing, textures, hygiene, no_openings)))
     }
 
     /// A host's frame parts, each cut by the openings `ids` (none: uncut).
     pub(crate) fn voided(host: &'a DecodedEntity, ids: &'a [u32]) -> Self {
-        Self::with_control(Control::Voids(VoidControl::merged(host, ids)))
+        Self::with_control(Control::Voids(VoidControl::merged(host, ids, ids.is_empty())))
     }
 
     /// A voided host's material-layer slices or cut sub-meshes; `ids` are

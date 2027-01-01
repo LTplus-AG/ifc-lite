@@ -235,21 +235,133 @@ fn a_chain_inside_a_second_operand_is_not_cut_again() {
     assert_eq!(refused(&records), 2, "{records:?}");
 }
 
-/// The viewer leaves out small cuts by default. The second pass leaves out the same ones.
-#[test]
-fn a_small_cut_the_viewer_leaves_out_stays_out() {
-    let data = with_step(&(block("3500.,2500.,590.", "100.,100.,40.") + "#301=IFCBOOLEANRESULT(.DIFFERENCE.,#101,#201);\n"));
-    let (alone, _, _) = mesh(&plate(&[OWN]), 101);
-    let in_the_viewer = || {
-        let _element = enter_element();
-        mesh_by(&BooleanClippingProcessor::with_skip_small_cuts(true), &data, 303)
-    };
-    let (_, records, work) = in_the_viewer();
-    assert_eq!(records, vec![]);
+/// The plate minus [`BELOW`], [`ABOVE`], [`OWN`] and [`BELOW`] once more as `#504`, or
+/// `#505` with a hole of 100 x 100 mm, the block `#201`, after the first `place` of them.
+fn with_a_small_hole(place: Option<usize>) -> String {
+    let mut data = plate(&[BELOW, ABOVE, OWN, BELOW]) + &block("3500.,2500.,590.", "100.,100.,40.");
+    let mut cutters = vec![1005, 2005, 3005, 4005];
+    if let Some(place) = place {
+        cutters.insert(place, 201);
+    }
+    let mut before = 100;
+    for (id, cutter) in (501..).zip(cutters) {
+        writeln!(data, "#{id}=IFCBOOLEANRESULT(.DIFFERENCE.,#{before},#{cutter});").unwrap();
+        before = id;
+    }
+    data
+}
+
+/// The limit at which [`OWN`] is refused, and so is everything after it.
+fn just_too_little() -> TestProfile {
+    let (_, _, work) = mesh(&plate(&[BELOW, ABOVE, OWN]), 103);
     let profile = TestProfile::new();
     profile.set_element_cap(Some(work - 1));
-    let (cut, records, _) = in_the_viewer();
-    assert_eq!(records, vec![], "the chain was cut again");
+    profile
+}
+
+/// A small hole costs no large one, wherever it is written: it is made after the chain is cut
+/// again, whether the item may leave small cuts out or not (#16101).
+#[test]
+fn a_small_hole_does_not_keep_a_refused_recess_from_being_made_good() {
+    let (alone, _, _) = mesh(&plate(&[OWN]), 101);
+    let _profile = just_too_little();
+    for place in 0..=4 {
+        let data = with_a_small_hole(Some(place));
+        for may_leave_out in [false, true] {
+            let recorder = BooleanClippingProcessor::with_skip_small_cuts(true);
+            let mut decoder = EntityDecoder::new(&data);
+            let item = decoder.decode_by_id(505).unwrap();
+            let _element = enter_element();
+            let mut machine = BooleanMachine::new(&item, Default::default());
+            if may_leave_out {
+                machine.may_leave_small_cuts_out();
+            }
+            let (cut, _) = machine.drain(&recorder, &mut decoder).unwrap();
+            let name = format!("the hole after {place} cuts, may leave out {may_leave_out}");
+            assert_eq!(recorder.take_failures(), vec![], "{name}");
+            let left = signed_volume(&alone) - 100.0 * 100.0 * 20.0;
+            assert!((signed_volume(&cut) - left).abs() < 1.0, "{name}: {} is not {left}", signed_volume(&cut));
+        }
+    }
+}
+
+/// The same in an element with an opening, next to the same element without the small hole.
+#[test]
+fn a_small_hole_costs_an_element_with_an_opening_nothing_else() {
+    let (alone, _, _) = mesh(&plate(&[OWN]), 101);
+    let _profile = just_too_little();
+    let volume = |place: Option<usize>| {
+        let item = if place.is_some() { 505 } else { 504 };
+        let data = with_a_small_hole(place) + &format!(
+            "#600=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,0.00001,#601,$);\n#601=IFCAXIS2PLACEMENT3D(#602,$,$);\n\
+             #602=IFCCARTESIANPOINT((0.,0.,0.));\n#603=IFCLOCALPLACEMENT($,#601);\n\
+             #610=IFCSHAPEREPRESENTATION(#600,'Body','CSG',(#{item}));\n#611=IFCPRODUCTDEFINITIONSHAPE($,$,(#610));\n\
+             #612=IFCSLAB('0000000000000000000612',$,'part',$,$,#603,#611,$,$);\n\
+             #620=IFCCARTESIANPOINT((300.,300.));\n#621=IFCAXIS2PLACEMENT2D(#620,$);\n\
+             #622=IFCRECTANGLEPROFILEDEF(.AREA.,$,#621,400.,400.);\n#623=IFCCARTESIANPOINT((0.,0.,500.));\n\
+             #624=IFCAXIS2PLACEMENT3D(#623,$,$);\n#625=IFCEXTRUDEDAREASOLID(#622,#624,#3,200.);\n\
+             #626=IFCSHAPEREPRESENTATION(#600,'Body','SweptSolid',(#625));\n#627=IFCPRODUCTDEFINITIONSHAPE($,$,(#626));\n\
+             #628=IFCOPENINGELEMENT('0000000000000000000628',$,$,$,$,#603,#627,$,$);\n",
+        );
+        let mut decoder = EntityDecoder::new(&data);
+        let mut router = crate::GeometryRouter::new();
+        router.set_skip_small_cuts(true);
+        let element = decoder.decode_by_id(612).unwrap();
+        let openings = [(612, vec![628])].into_iter().collect();
+        let _element = enter_element();
+        signed_volume(&router.process_element_with_voids(&element, &mut decoder, &openings).unwrap())
+    };
+    let without = volume(None);
+    // The plate with its own recess, which is made good, and the opening through its 20 mm.
+    let expected = signed_volume(&alone) - 400.0 * 400.0 * 20.0;
+    assert!((without - expected).abs() < 1.0, "{without} is not {expected}");
+    for place in 0..=4 {
+        let with = volume(Some(place));
+        assert!((without - with - 100.0 * 100.0 * 20.0).abs() < 1.0, "the hole after {place} cuts: {with}, without it {without}");
+    }
+}
+
+/// A hole that fast loading used to leave out takes none of the work that the cut of the
+/// next item needs (#16101).
+#[test]
+fn a_small_cut_leaves_the_work_to_the_other_items() {
+    let (small, large) = (plate(&[[90.0, 590.0, 630.0]]), plate(&[OWN]));
+    let ((hole, _, of_the_small), (alone, _, of_the_large)) = (mesh(&small, 101), mesh(&large, 101));
+    assert!(of_the_small > 0, "the hole has to cost work, or this says nothing");
+    let profile = TestProfile::new();
+    profile.set_element_cap(Some(of_the_large.max(of_the_small) + 1));
+    for order in [[&small, &large], [&large, &small]] {
+        let _element = enter_element();
+        for data in order {
+            let recorder = BooleanClippingProcessor::with_skip_small_cuts(true);
+            let (cut, records, charged) = mesh_by(&recorder, data, 101);
+            assert_eq!(records, vec![]);
+            assert_eq!(corners(&cut), corners(if data == &small { &hole } else { &alone }));
+            assert!(charged <= of_the_large, "the hole was charged to the element");
+        }
+        assert!(!crate::kernel::budget::cut_refused());
+    }
+}
+
+/// Once the allowance for small cuts is used up, a small cut is refused. Nothing of it is
+/// charged to the element, whose large cut is still made (#16101).
+#[test]
+fn a_small_cut_beyond_the_allowance_is_refused_and_takes_no_work() {
+    let (small, large) = (plate(&[[90.0, 590.0, 630.0]]), plate(&[OWN]));
+    let ((_, _, of_the_small), (alone, _, of_the_large)) = (mesh(&small, 101), mesh(&large, 101));
+    assert!(of_the_small > 0, "the hole has to cost work, or this says nothing");
+    let profile = TestProfile::new();
+    profile.set_element_cap(Some(of_the_large.max(of_the_small) + 1));
+    let fast = |data: &str| mesh_by(&BooleanClippingProcessor::with_skip_small_cuts(true), data, 101);
+    let _element = enter_element();
+    assert!((0..100).any(|_| refused(&fast(&small).1) > 0), "the allowance is never used up");
+    let before = element_count();
+    let (whole, records, charged) = fast(&small);
+    assert_eq!((records.len(), refused(&records)), (1, 1), "{records:?}");
+    assert_eq!(charged, before, "the hole was charged to the element");
+    assert!((signed_volume(&whole) - 4000.0 * 3000.0 * 20.0).abs() < 1.0, "the plate stays whole");
+    let (cut, records, _) = fast(&large);
+    assert_eq!(records, vec![]);
     assert_eq!(corners(&cut), corners(&alone));
 }
 

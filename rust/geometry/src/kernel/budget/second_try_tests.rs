@@ -191,3 +191,30 @@ fn a_chain_and_a_second_cut_inside_each_other_16102() {
     });
     assert_eq!(cut, Some(false));
 }
+
+/// Small cuts have a third allowance. None of it is taken from the element or from its
+/// second cuts, and a refused one is known, so that the result is not shared (#16101).
+#[test]
+fn small_cuts_have_an_allowance_of_their_own_16101() {
+    let _lock = GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let profile = TestProfile::new();
+    profile.set_cap(Some(100));
+    profile.set_element_cap(Some(10));
+    let _element = enter_element();
+    begin();
+    work(4);
+    assert_eq!(small_cuts(|| work(6)), Some(false));
+    assert!(!cut_refused());
+    assert_eq!(second_try(1, || small_cuts(|| work(0))), None, "not inside a second cut");
+    assert!(!cut_refused(), "such a cut is made on the allowance around it");
+    assert_eq!(small_cuts(|| work(6)), Some(true));
+    assert!(cut_refused());
+    assert_eq!(small_cuts(|| work(0)), None, "the allowance is used up");
+    assert_eq!((count(), element_count(), tripped()), (4, 4, false));
+    assert_eq!((second_try(1, || work(6)), recut_chain(|| work(6))), (Some(false), Some(false)));
+    {
+        let _nested = enter_element();
+        assert!(!cut_refused(), "a new element has its own");
+    }
+    assert!(cut_refused());
+}

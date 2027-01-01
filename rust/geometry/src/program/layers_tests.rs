@@ -48,7 +48,7 @@ fn a_layer_attempt_slices_numerically_and_publishes_at_accept() {
     let router = router();
     let mut decoder = EntityDecoder::new(WALL);
     let wall = decoder.decode_by_id(9).unwrap();
-    let mut program = GeometryProgram::styled_product(&wall, true, None, SourceHygiene::Watertight);
+    let mut program = GeometryProgram::styled_product(&wall, true, None, SourceHygiene::Watertight, false);
     let mut stages = Vec::new();
     let mut published = Vec::new();
     while let Some(request) = program.request().unwrap() {

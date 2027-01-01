@@ -36,6 +36,50 @@ fn issue_8875_gross_keeps_authored_boolean_difference() {
     assert!((volume(&gross, 30) - 2.16).abs() < 32.0 / 65536.0, "authored cut volume: {}", volume(&gross, 30));
 }
 
+/// #16101: the low level makes a recess of 0.9 litres in a wall whose openings are cut, and
+/// leaves it filled in one without openings. If these are switched off (skipped, or filtered
+/// with the windows) or are only references, the wall is treated as one without openings.
+#[test]
+fn issue_16101_only_a_wall_whose_openings_are_cut_keeps_its_recess() {
+    use ifc_lite_geometry::TessellationQuality;
+    use ifc_lite_processing::OpeningFilterMode;
+
+    let recessed = IFC.replace("'SweptSolid',(#26)", "'CSG',(#135)").replace("ENDSEC;\nEND-ISO", "#130=IFCCARTESIANPOINT((3.,0.155));
+#131=IFCAXIS2PLACEMENT2D(#130,#20);
+#132=IFCRECTANGLEPROFILEDEF(.AREA.,$,#131,0.1,0.09);
+#133=IFCCARTESIANPOINT((0.,0.,1.));
+#134=IFCAXIS2PLACEMENT3D(#133,#4,#2);
+#136=IFCEXTRUDEDAREASOLID(#132,#134,#4,0.1);
+#135=IFCBOOLEANRESULT(.DIFFERENCE.,#26,#136);
+#120=IFCWINDOW('window',$,'Filling',$,$,#49,#48,$,1.2,1.);
+ENDSEC;
+END-ISO");
+    let references = [46, 66, 96].iter().fold(recessed.clone(), |file, solid| {
+        file.replace(&format!("'Body','SweptSolid',(#{solid})"), &format!("'Reference','SweptSolid',(#{solid})"))
+    });
+    let without = recessed.lines().filter(|line| !line.contains("= IFCRELVOIDSELEMENT(")).collect::<Vec<_>>().join("\n");
+    let all = ProcessingRequest::full_pass;
+    for (name, content, request) in [
+        ("skipped", &recessed, all().skip_voids(true)),
+        ("filtered", &recessed, all().opening_filter(OpeningFilterMode::IgnoreAll)),
+        ("references", &references, all()),
+        ("no openings", &without, all()),
+    ] {
+        let exact = volume(&process(content.as_bytes(), &request, &mut ()), 30);
+        assert!((exact - 2.3991).abs() < 2e-4, "{name}: {exact}");
+        let low = volume(&process(content.as_bytes(), &request.quality(TessellationQuality::Low), &mut ()), 30);
+        assert!(((low - exact) * 1000.0 - 0.9).abs() < 0.2, "{name}: {low} instead of {exact}");
+    }
+    // The same wall with the same openings, but without the recess.
+    let whole = recessed.replace("'CSG',(#135)", "'SweptSolid',(#26)");
+    for quality in [TessellationQuality::Medium, TessellationQuality::Low] {
+        let cut = |content: &str| volume(&process(content.as_bytes(), &all().quality(quality), &mut ()), 30);
+        let (whole, recessed) = (cut(&whole), cut(&recessed));
+        assert!(whole < 2.2, "{quality:?}: the openings are cut, or this says nothing: {whole}");
+        assert!(((whole - recessed) * 1000.0 - 0.9).abs() < 0.2, "{quality:?}: {recessed}, without the recess {whole}");
+    }
+}
+
 #[test]
 fn issue_8875_gross_preserves_material_layer_slicing() {
     let content = IFC.replace("ENDSEC;\nEND-ISO", "#140=IFCMATERIALLAYER($,0.1,$);\n#141=IFCMATERIALLAYER($,0.1,$);\n#142=IFCMATERIALLAYERSET((#140,#141),'layers');\n#143=IFCMATERIALLAYERSETUSAGE(#142,.AXIS2.,.POSITIVE.,0.);\n#144=IFCRELASSOCIATESMATERIAL('mat',$,$,$,(#30),#143);\nENDSEC;\nEND-ISO");

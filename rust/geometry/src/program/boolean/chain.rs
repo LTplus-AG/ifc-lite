@@ -32,6 +32,7 @@ use crate::kernel::budget;
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::mesh_check::{signed_volume_about, surface_area, volume_reference};
 use crate::processors::boolean::records_a_loss;
+use crate::processors::boolean::small_cuts::cut_off;
 use crate::processors::boolean::solid_execution::SolidBooleanPlan;
 use crate::processors::BooleanClippingProcessor;
 use crate::{BoolFailure, BoolFailureReason, BoolOp, ClippingProcessor, GroupCut, GroupReject, Mesh, Result};
@@ -40,7 +41,7 @@ use std::ops::Range;
 /// The solid cuts of one spine so far.
 pub(super) struct Chain {
     base: Mesh,
-    /// One for each cut; `None` for a small one that is left out.
+    /// One for each cut; `None` for a small one that waits until the others are made.
     cutters: Vec<Option<Mesh>>,
     /// What each cut recorded, as places in the failure log.
     records: Vec<Range<usize>>,
@@ -51,13 +52,49 @@ pub(super) struct Chain {
 }
 
 impl BooleanMachine {
-    /// The solid/solid step. Reads no source.
+    /// The solid/solid step. A small cut may have to wait (`held.rs`). Reads no source.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn solid(&mut self, mut steps: Steps, plan: SolidBooleanPlan, host: Mesh,
         (second, explained): Value, exact: u8, recorder: &BooleanClippingProcessor) -> Result<()> {
-        let chain = self.chain_with(&mut steps, &plan, &host, &second);
+        let small = plan.is_small(&host, &second);
+        let waits = small && self.small_cuts_wait(&steps);
+        // After a refused cut none is made at once: the chain would not be cut again.
+        let sound = steps.chain.as_ref().is_none_or(|chain| chain.sound.is_none());
+        let cut = waits.then(|| match sound && self.leaves_small_cuts_out() {
+            true => cut_off(&host, &second, plan.length_unit_scale),
+            false => Err(None),
+        });
+        let chain = self.chain_with(&mut steps, &plan, &host, &second, matches!(cut, Some(Err(_))));
         let start = recorder.failure_mark();
-        let mut result = plan.evaluate(recorder, host, second, explained, exact, &|| steps.certain(recorder))?;
+        let mut result = match cut {
+            Some(Ok(left)) => (left, false),
+            Some(Err(convex)) => {
+                self.hold(second, convex, plan.length_unit_scale);
+                (host, false)
+            }
+            None => {
+                let mut input = Some((host, second));
+                let mut evaluate = || input.take().map(|(host, second)| {
+                    plan.evaluate(recorder, host, second, explained, exact, &|| steps.certain(recorder))
+                });
+                // No other cut of the product is refused for a small one, so once the
+                // allowance for these is used up it is refused and not charged to the product.
+                let made = match small && !budget::in_second_cut() {
+                    true => budget::small_cuts(&mut evaluate),
+                    false => evaluate(),
+                };
+                match (made, input) {
+                    (Some(made), _) => made?,
+                    (None, Some((host, second))) => {
+                        recorder.record_failure(BoolOp::Difference, BoolFailureReason::OperandTooLarge {
+                            polys_a: host.triangle_count(), polys_b: second.triangle_count(),
+                        });
+                        (host, false)
+                    }
+                    (None, None) => return Err(super::stale()),
+                }
+            }
+        };
         let chain = chain.map(|mut chain| {
             chain.records.push(start..recorder.failure_mark());
             if chain.sound.is_none() && recorder.lost_since(start) {
@@ -80,10 +117,10 @@ impl BooleanMachine {
     }
 
     /// The chain with this step in it. `None` unless the step and all before it are solid
-    /// cuts of the item's own host, of which there are at least two. A
-    /// small cutter that a preview tier leaves out is left out of the second pass as well.
-    fn chain_with(&self, steps: &mut Steps, plan: &SolidBooleanPlan, host: &Mesh, cutter: &Mesh)
-        -> Option<Box<Chain>> {
+    /// cuts of the item's own host, of which there are at least two. One that `waits` is
+    /// not in the second pass either: it comes after both.
+    fn chain_with(&self, steps: &mut Steps, plan: &SolidBooleanPlan, host: &Mesh, cutter: &Mesh,
+        waits: bool) -> Option<Box<Chain>> {
         let before = steps.chain.take();
         let begins = !steps.stepped && !steps.nodes.is_empty();
         if plan.operator != BoolOp::Difference || cutter.is_empty() || self.in_second_operand()
@@ -94,7 +131,7 @@ impl BooleanMachine {
             base: host.clone(), cutters: Vec::new(), records: Vec::new(), sound: None,
             length_unit_scale: plan.length_unit_scale,
         }));
-        chain.cutters.push((!plan.leaves_out(host, cutter)).then(|| cutter.clone()));
+        chain.cutters.push((!waits).then(|| cutter.clone()));
         Some(chain)
     }
 }

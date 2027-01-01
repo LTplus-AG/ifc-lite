@@ -115,7 +115,7 @@ mod tests {
             let mut control = if styled {
                 VoidControl::styled(&host, &[9], None)
             } else {
-                VoidControl::merged(&host, &[9])
+                VoidControl::merged(&host, &[9], false)
             };
             control.choose_frame(&router, &mut decoder);
             let mut mesh = cut.clone();

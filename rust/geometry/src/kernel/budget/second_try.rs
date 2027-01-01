@@ -11,9 +11,10 @@
 //!
 //! Chains that are cut again ([`recut_chain`]) have a second allowance of the same size,
 //! one for all chains of an element. So a chain never takes work from the second cuts
-//! after it, whether it succeeds or not (#16102). The exact work of an element is bounded
-//! by its first cuts, its second cuts and its chains, with a cap each, and by the one
-//! refund each of them may get ([`refund`]).
+//! after it, whether it succeeds or not (#16102). The cuts that fast loading holds back
+//! have a third one ([`small_cuts`], #16101). The exact work of an element is bounded by
+//! its first cuts, its second cuts, its chains and its small cuts, with a cap each, and by
+//! the one refund each of them may get ([`refund`]).
 use super::{begin, incidence_work, refund, restore_counters, snapshot_counters, tripped};
 use std::cell::Cell;
 
@@ -34,6 +35,7 @@ pub(super) struct Used {
 enum Allowance {
     Cuts,
     Chains,
+    Small,
 }
 
 /// What the second cuts of the current element have used, and the allowance the
@@ -42,19 +44,23 @@ enum Allowance {
 pub(super) struct Spent {
     cuts: Used,
     chains: Used,
+    small: Used,
+    /// A small cut was refused.
+    small_refused: bool,
     active: Option<Allowance>,
 }
 
 impl Spent {
     const NOTHING: Self = {
         let unused = Used { exact: 0, incidence: 0, refunded: 0, pairs: 0 };
-        Self { cuts: unused, chains: unused, active: None }
+        Self { cuts: unused, chains: unused, small: unused, small_refused: false, active: None }
     };
 
     fn of(&mut self, allowance: Allowance) -> &mut Used {
         match allowance {
             Allowance::Cuts => &mut self.cuts,
             Allowance::Chains => &mut self.chains,
+            Allowance::Small => &mut self.small,
         }
     }
 }
@@ -64,7 +70,7 @@ thread_local! {
 }
 
 /// Restores the outer element's counters and persists what the allowance has left
-/// when an outermost [`second_try`] or a [`recut_chain`] returns or unwinds.
+/// when an outermost [`second_try`], a [`recut_chain`] or [`small_cuts`] return or unwind.
 struct OuterGuard {
     allowance: Allowance,
     first: (u64, u64, incidence_work::Snapshot),
@@ -116,10 +122,41 @@ pub(crate) fn second_try<T>(pairs: usize, work: impl FnOnce() -> Option<T>) -> O
 /// cost no unit ([`shared_corners_free`]). A first cut charges them as ever, so that no
 /// element gets a different result than before unless a cut of it was refused.
 pub(crate) fn recut_chain<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
-    if SPENT.with(Cell::get).active.is_some() {
+    if in_second_cut() {
         return None;
     }
     outermost(Allowance::Chains, 0, work)
+}
+
+/// Runs `work`, one or more small cuts of an item, on an allowance of their own. `None`
+/// where that is used up, and inside another second cut. The counters of the element stay
+/// as they are, so no other cut of it is refused for these.
+pub(crate) fn small_cuts<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
+    if in_second_cut() {
+        return None;
+    }
+    let mut refused = true;
+    let made = outermost(Allowance::Small, 0, || {
+        let made = work();
+        refused = tripped();
+        made
+    });
+    // Outside an element each call has the whole allowance, and so has anyone else.
+    if refused && snapshot_counters().2.in_element() {
+        SPENT.with(|s| s.set(Spent { small_refused: true, ..s.get() }));
+    }
+    made
+}
+
+/// Whether a second cut is being made. A small cut inside it uses its allowance.
+pub(crate) fn in_second_cut() -> bool {
+    SPENT.with(Cell::get).active.is_some()
+}
+
+/// Whether a cut of this element was refused because others had used the work up. Another
+/// element could make it, so it may not get this one's result.
+pub(crate) fn cut_refused() -> bool {
+    tripped() || SPENT.with(Cell::get).small_refused
 }
 
 /// Whether the current cut belongs to a [`recut_chain`].

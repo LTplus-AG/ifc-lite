@@ -47,12 +47,14 @@ pub(super) struct CacheControl {
     share_leaf: bool,
     /// Passed on to the item: see `ItemControl::member`.
     member: Option<StructuralMemberItem>,
+    /// Passed on to the item: see `product::small_cuts`.
+    may_leave_out: bool,
     state: State,
 }
 
 impl CacheControl {
     pub(super) fn new(offset: (f64, f64, f64)) -> Self {
-        Self { offset, mapped_source: false, share_leaf: false, member: None, state: State::Begin }
+        Self { offset, mapped_source: false, share_leaf: false, member: None, may_leave_out: false, state: State::Begin }
     }
 
     /// See `ItemControl::in_mapped_source`.
@@ -65,6 +67,12 @@ impl CacheControl {
     /// See `ItemControl::member` (#9668).
     pub(super) fn member(mut self, member: Option<StructuralMemberItem>) -> Self {
         self.member = member;
+        self
+    }
+
+    /// See the `may_leave_out` field.
+    pub(super) fn small_cuts(mut self, may_leave_out: bool) -> Self {
+        self.may_leave_out = may_leave_out;
         self
     }
 
@@ -82,7 +90,7 @@ impl CacheControl {
         decoder: &mut EntityDecoder) -> std::result::Result<CacheReply, ProgramError> {
         match &mut self.state {
             State::Begin => {
-                return Ok(CacheReply::Begin(router.admit_item_cache(item, decoder, self.offset, self.share_leaf)));
+                return Ok(CacheReply::Begin(router.admit_item_cache(item, decoder, self.offset, self.share_leaf, self.may_leave_out)));
             }
             State::Child(context, control) => {
                 let step = control.execute(item, router, decoder)?;
@@ -113,7 +121,7 @@ impl CacheControl {
             }
             (State::Begin, CacheReply::Begin(Err(error))) => State::Complete(Err(error)),
             (State::Begin, CacheReply::Begin(Ok(CacheAdmission::Miss(context)))) => {
-                let control = ItemControl::new(self.offset).member(self.member);
+                let control = ItemControl::new(self.offset).member(self.member).small_cuts(self.may_leave_out);
                 State::Child(context, if self.mapped_source { control.in_mapped_source() } else { control })
             }
             (State::Child(mut context, mut control), CacheReply::Item { step, discard_mapped }) => {

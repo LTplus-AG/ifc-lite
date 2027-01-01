@@ -57,7 +57,8 @@ export function contextOwnerProject(
   store: IfcDataStore, contextId: number | undefined, session?: { projects: readonly number[]; read: Reader },
 ): number | undefined {
   const projects = session?.projects ?? projectIds(store);
-  if (projects.length <= 1 || contextId === undefined || !store.source?.length || !store.entityIndex) return undefined;
+  // One project left in a session is not always the first of the file, so it is looked up like any other.
+  if ((!session && projects.length <= 1) || contextId === undefined || !store.source?.length || !store.entityIndex) return undefined;
   const read = session?.read ?? readerOf(store);
   // A visited set bounds the ParentContext walk, cycles included.
   const chain = new Set<number>();
@@ -151,10 +152,12 @@ export function hasUnreadableLengthUnit(store: IfcDataStore, projectId: number |
 /**
  * Whether a number in the file's length unit means the same for `projectId`: the first project, one that declares no
  * unit of its own, or one in the same unit. A new georeference, which belongs to no project yet, is in that unit (#14634).
+ * `firstDeleted`: a session deleted the first project, so one that declares no unit is then read in metres.
  */
-export function hasFileLengthUnit(store: IfcDataStore, projectId: number | undefined): boolean {
+export function hasFileLengthUnit(store: IfcDataStore, projectId: number | undefined, firstDeleted = false): boolean {
   if (projectId === undefined || projectIds(store).indexOf(projectId) <= 0) return true;
-  const own = ownLengthUnitScale(store, projectId);
+  const declared = ownLengthUnitScale(store, projectId);
+  const own = declared === undefined && firstDeleted ? 1 : declared;
   if (own === undefined) return true;
   const file = fileLengthUnitScale(store);
   return own !== null && Math.abs(own - file) <= 1e-9 * Math.max(own, file);

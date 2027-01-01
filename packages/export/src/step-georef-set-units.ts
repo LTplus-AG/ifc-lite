@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RelationshipType } from '@ifc-lite/data';
-import { georefPsetKey, hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, propertyDefinitionRefsOfValue, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
+import { georefPsetKey, hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, laterGeoreferenceProject, propertyDefinitionRefsOfValue, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { ExportPass } from './step-exporter.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
@@ -213,15 +213,34 @@ export function isUnitUnreadable(pass: ExportPass, ctx: PropertySetContext, proj
 
 /**
  * Whether a number in the file's length unit means the same for `project`, as written (`hasFileLengthUnit` in
- * `@ifc-lite/parser`): a georeference that belongs to no later project in another unit is in that unit.
+ * `@ifc-lite/parser`): a georeference that belongs to no later project in another unit is in that unit, also where this
+ * session deleted the first project, which names it.
  */
 export function hasFileUnit(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): boolean {
   if (isUnitUnreadable(pass, ctx, project)) return false;
-  const first = pass.effective.byType.get('IFCPROJECT')?.[0];
-  const own = project === first ? null : declaredLengthUnit(pass, ctx, project);
-  if (!own) return true;
+  const projects = pass.effective.byType.get('IFCPROJECT') ?? [];
+  const first = fileProject(ctx) ?? projects[0];
+  if (project === undefined || project === first) return true;
+  const deleted = first !== undefined && !projects.includes(first);
+  const declared = declaredLengthUnit(pass, ctx, project);
+  if (declared === null) return !deleted;
+  // Without the first project, one that declares no unit is read in metres.
+  const own = declared?.metres ?? (deleted ? 1 : undefined);
+  if (own === undefined) return true;
   const file = declaredLengthUnit(pass, ctx, first)?.metres ?? ctx.dataStore.lengthUnitScale ?? 1;
-  return Math.abs(own.metres - file) <= 1e-9 * Math.max(own.metres, file);
+  return Math.abs(own - file) <= 1e-9 * Math.max(own, file);
+}
+
+/** The first project of the opened file, whatever this session deleted since. */
+function fileProject(ctx: PropertySetContext): number | undefined {
+  // @raw-entity-enumeration-ok the unit of the opened file is the one the values are in
+  return ctx.dataStore.entityIndex.byType.get('IFCPROJECT')?.[0];
+}
+
+/** Whether this session deleted the project whose length unit the values of the georeference are in. */
+export function isUnitProjectDeleted(pass: ExportPass, ctx: PropertySetContext): boolean {
+  const project = laterGeoreferenceProject(ctx.dataStore) ?? fileProject(ctx);
+  return project !== undefined && !(pass.effective.byType.get('IFCPROJECT') ?? []).includes(project);
 }
 
 /**

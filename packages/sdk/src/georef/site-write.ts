@@ -17,7 +17,7 @@
 
 import { EntityExtractor, hasUnreadableLengthUnit, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { createOwningProjectResolver } from '../headless/project-units-data.js';
+import { createSessionProjectResolver } from '../headless/project-units-data.js';
 import { effectiveEntities } from './effective-entities.js';
 import { fromCompoundPlaneAngle, toCompoundPlaneAngle } from './site-angle.js';
 import { rejectUnknownKeys, requireNumber } from './validate-primitives.js';
@@ -106,7 +106,7 @@ export function planSiteWrite(store: IfcDataStore, view: MutablePropertyView | n
   }
   const siteId = chooseSite(store, view, input.siteId);
   // Latitude and longitude are degrees in every project; the elevation is in the unit of the project the saved site is in (#14634).
-  const ownerOf = (id: number) => createOwningProjectResolver(store, view, effectiveEntities(store, view).idsOf('IFCPROJECT'))(id, id);
+  const ownerOf = (id: number) => createSessionProjectResolver(store, view, effectiveEntities(store, view).idsOf('IFCPROJECT'))(id, id);
   if (values.RefElevation !== undefined && hasUnreadableLengthUnit(store, ownerOf(siteId))) {
     throw new GeoreferencingError('UNSUPPORTED_RECORD', `IfcSite #${siteId} belongs to an IfcProject whose length unit cannot be read, so RefElevation would be in an unknown unit. Correct the IfcUnitAssignment of that project in the authoring tool, or pass RefLatitude and RefLongitude only. Nothing was written.`, ['RefElevation']);
   }

@@ -48,11 +48,17 @@ export interface ToolErrorOptions {
  * `toJSON`) or a non-Error object must not turn a catch block into a second throw.
  */
 export function describeThrown(err: unknown): string {
-  const message = err instanceof Error ? err.message
-    : typeof err === 'string' ? err
-      // A cross-realm error or a plain `{ message }` rejection still has a cause worth keeping.
-      : typeof err === 'object' && err !== null && typeof (err as { message?: unknown }).message === 'string' ? (err as { message: string }).message
-        : `a thrown ${err === null ? 'null' : typeof err}`;
+  let message: string;
+  try {
+    message = err instanceof Error ? err.message
+      : typeof err === 'string' ? err
+        // A cross-realm error or a plain `{ message }` rejection still has a cause worth keeping.
+        : typeof err === 'object' && err !== null && typeof (err as { message?: unknown }).message === 'string' ? (err as { message: string }).message
+          : `a thrown ${err === null ? 'null' : typeof err}`;
+  } catch {
+    // swallow-ok: a throwing message getter on an arbitrary rejection must not turn error formatting into a second throw
+    message = `a thrown ${err === null ? 'null' : typeof err}`;
+  }
   return message.length > 500 ? `${message.slice(0, 500)}…` : message;
 }
 

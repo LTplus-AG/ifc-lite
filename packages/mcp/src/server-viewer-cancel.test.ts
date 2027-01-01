@@ -159,6 +159,47 @@ describe('createMCPServer viewer forwarding and callTool cancellation', () => {
     expect(nanCancelled.structuredContent).toMatchObject({
       code: ToolErrorCode.CANCELLED,
     });
+
+    let nameRead = false;
+    const hostileReason = Object.defineProperties({}, {
+      name: {
+        get() {
+          nameRead = true;
+          throw new Error('name getter failed');
+        },
+      },
+      message: {
+        get() {
+          throw new Error('message getter failed');
+        },
+      },
+    });
+    const hostileController = new AbortController();
+    const hostileCall = server.callTool(
+      { name: 'throw_reason', arguments: {} },
+      { signal: hostileController.signal, progress: NOOP_PROGRESS },
+    );
+    hostileController.abort(hostileReason);
+
+    const hostileCancelled = await hostileCall;
+    expect(nameRead).toBe(false);
+    expect(hostileCancelled.isError).toBe(true);
+    expect(hostileCancelled.structuredContent).toMatchObject({
+      code: ToolErrorCode.CANCELLED,
+      message: 'a thrown object',
+    });
+
+    const preAbortedHostile = new AbortController();
+    preAbortedHostile.abort(hostileReason);
+    const preCancelled = await server.callTool(
+      { name: 'throw_reason', arguments: {} },
+      { signal: preAbortedHostile.signal, progress: NOOP_PROGRESS },
+    );
+    expect(preCancelled.isError).toBe(true);
+    expect(preCancelled.structuredContent).toMatchObject({
+      code: ToolErrorCode.CANCELLED,
+      message: 'a thrown object',
+    });
   });
 
   it('keeps INTERNAL_ERROR when a tool throws an internal AbortError while the caller signal is still live', async () => {

@@ -920,53 +920,24 @@ here has one", not "this build cannot see them".
 
 ## Performance Optimization
 
-### Smaller engine for mesh-only pages (geometry-core)
+### Engine for mesh-only pages {#smaller-engine-for-mesh-only-pages-geometry-core}
 
-`@ifc-lite/wasm` also publishes a geometry-core engine at
-`@ifc-lite/wasm/core`: the same Rust crate built without the exporters
-(glTF/GLB, OBJ, STEP, IFC5, JSON/CSV, HBJSON/DFJSON, USD), LandXML, clash
-detection, point-cloud scan operations and PDF underlays. Parsing, the
-pre-pass, mesh batches, styles, symbolic/2D helpers and re-meshing are the same
-code, so both engines produce byte-identical meshes; the core binary is just
-smaller to download and compile.
+For a page that only needs shapes, the normal `@ifc-lite/wasm` is the smallest
+engine. You don't have to set anything: exporters, LandXML, clash detection and
+PDF underlays are in a second file, which is loaded only when they are used.
 
-A page that only turns IFC into meshes (`processAdaptive`, `processStreaming`,
-`process`) swaps the engine with one exact-match bundler alias. Nothing else
-changes; `@ifc-lite/geometry` picks up the core binary through the glue it
-imports, in the page and in its workers:
+**If you already use the alias to `@ifc-lite/wasm/core`:** it still works and
+gives the same shapes, but the page downloads about 2 MB more (uncompressed).
+Remove the alias from your bundler configuration.
 
-<!-- Reason: bundler configuration, not package source. -->
-<!-- docs-check: skip -->
-```ts
-// vite.config.ts (applies to worker bundles too)
-import { defineConfig } from 'vite';
+For as long as you keep the alias:
 
-export default defineConfig({
-  resolve: {
-    alias: [{ find: /^@ifc-lite\/wasm$/, replacement: '@ifc-lite/wasm/core' }],
-  },
-  worker: { format: 'es' },
-});
-
-// webpack.config.js: the trailing `$` makes the alias exact
-// resolve: { alias: { '@ifc-lite/wasm$': '@ifc-lite/wasm/core' } }
-```
-
-A page that passes explicit `wasmUrls: { wasm }` (see the geometry README's
-Vite setup) must point that URL at the core binary too, for example
-`ENGINE_BINARY_URL.href` imported from `@ifc-lite/wasm/core`: an explicit URL
-wins over the glue's own,
-and the alias does not rewrite the `ifc-lite_bg.wasm` subpath. Match the bare
-specifier only: `@ifc-lite/wasm/diff` and the other subpaths
-must keep resolving to themselves. The core engine is typed with the full engine's
-TypeScript declarations, so a method from a left-out family still type-checks
-but throws `TypeError: … is not a function` at run time
-(`exportGlb`, `exportStep`, the LandXML, clash, scan-segmentation and PDF
-methods, and the `GeometryProcessor` exports built on them). It is a
-bundler-only option: Node (`IfcLiteBridge` reading the binary from disk)
-always loads the full engine. The full binary is still emitted by the
-bundler as an unreferenced asset, because `@ifc-lite/geometry` names it
-statically, but no page fetches it.
+- A page that passes explicit `wasmUrls: { wasm }` (see the geometry README's
+  Vite setup) must point that URL at the core binary too, for example
+  `ENGINE_BINARY_URL.href` imported from `@ifc-lite/wasm/core`. An explicit URL
+  wins over the engine's own, and the alias does not change it.
+- The core engine can't load the second file. A method that is left out still
+  type-checks, but fails at run time.
 
 ### Memory-Efficient Processing
 

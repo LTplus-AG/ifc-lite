@@ -17,6 +17,10 @@ build = "build.rs"
 
 [features]
 default = ["native-result-cache", "ifczip"]
+# PNG atlas encoding for appearance authoring on wasm32. Always on for native
+# targets; wasm32 bundles enable it via `appearance` (`pkg-extras`, `pkg-core`,
+# `pkg-retained`, `pkg-threaded`) so the cold-start core bundle omits `png`.
+appearance-png = ["dep:png"]
 # `.ifcZIP` input (`unwrap_ifczip`). Native only: the zip reader is not built
 # for wasm32, where the browser unwraps containers in TypeScript. The workspace
 # dependency turns defaults off, so in-repo members that read .ifcZIP enable it.
@@ -70,7 +74,6 @@ ifc-lite-geometry.workspace = true
 rayon.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
-png.workspace = true
 rustc-hash.workspace = true
 tracing = { workspace = true, features = ["std", "attributes"] }
 sha2.workspace = true
@@ -78,6 +81,10 @@ nalgebra.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 zip = { workspace = true, optional = true }
+png.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+png = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # mmap for `MappedSource`; O_NOFOLLOW / geteuid for the result cache's

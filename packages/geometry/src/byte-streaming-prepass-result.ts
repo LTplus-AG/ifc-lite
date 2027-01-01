@@ -33,6 +33,8 @@ export interface ByteStreamingPrePassResult {
   materialElementIds?: Uint32Array;
   materialColorCounts?: Uint32Array;
   materialColors?: Uint8Array;
+  /** True when the single entity scan encountered any `IfcBlobTexture` record. */
+  hasBlobTexture?: boolean;
 }
 
 /**

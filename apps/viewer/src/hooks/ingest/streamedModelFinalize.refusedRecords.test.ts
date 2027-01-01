@@ -28,6 +28,9 @@ ENDSEC;\nEND-ISO-10303-21;\n`;
 const georeferenced = (extra: number) => step(0).replace('ENDSEC;\nEND-', `#3=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);
 #4=IFCRIGIDOPERATION($,#3,IFCLENGTHMEASURE(1.),IFCLENGTHMEASURE(2.),$${',$'.repeat(extra)});\nENDSEC;\nEND-`);
 
+/** A model carrying an embedded IfcBlobTexture record whose pixels were omitted (e.g. offline extras fallback). */
+const withBlobTexture = () => step(0).replace('ENDSEC;\nEND-', `#20=IFCBLOBTEXTURE(.T.,.F.,$,$,$,'PNG',"089504E47");\nENDSEC;\nEND-`);
+
 const CACHES = {
   'the browser database': { opfs: false, kind: 'primary' },
   'the file cache': { opfs: true, kind: 'primary' },
@@ -97,5 +100,13 @@ describe('the cache after a load the geometry stream left incomplete', () => {
         assert.deepEqual(await cachesWritten(step(0), cache, facts), []);
       });
     }
+  }
+});
+
+describe('the cache after a load carrying IfcBlobTexture records', () => {
+  for (const [name, cache] of Object.entries(CACHES)) {
+    it(`is not written to ${name} even when hasTexturedMeshes is false`, async () => {
+      assert.deepEqual(await cachesWritten(withBlobTexture(), cache), []);
+    });
   }
 });

@@ -63,6 +63,9 @@ pub(super) fn emit_scanned(
             "malformedRecordFound",
             &malformed_record_found.into(),
         ); // #3695
+        if discovery.has_blob_texture {
+            crate::api::set_js_prop(&index_event, "hasBlobTexture", &true.into());
+        }
         crate::js_catch::call1(on_event, &JsValue::NULL, &index_event.into())?;
     }
 
@@ -89,6 +92,9 @@ pub(super) fn emit_scanned(
         let styles_event =
             super::prepass_styles::styles_payload(&resolved, &geometry_finishes, &mut decoder);
         crate::api::set_js_prop(&styles_event, "type", &"styles".into());
+        if discovery.has_blob_texture {
+            crate::api::set_js_prop(&styles_event, "hasBlobTexture", &true.into());
+        }
         crate::js_catch::call1(on_event, &JsValue::NULL, &styles_event.into())?;
     }
 

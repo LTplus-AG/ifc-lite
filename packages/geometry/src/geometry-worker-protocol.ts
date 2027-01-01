@@ -217,12 +217,18 @@ export interface GeometryWorkerSetProjectUnitsMessage {
   projectUnits: ProjectUnitColumns;
 }
 
+/** Load optional lazy `pkg-extras` raster decoder before meshing `IfcBlobTexture` records. */
+export interface GeometryWorkerEnsureBlobRasterMessage {
+  type: 'ensure-blob-raster';
+}
+
 export type GeometryWorkerRequest =
   | GeometryWorkerInitMessage
   | GeometryWorkerStreamStartMessage
   | GeometryWorkerStreamChunkMessage
   | GeometryWorkerStreamEndMessage
   | GeometryWorkerSetStylesMessage
+  | GeometryWorkerEnsureBlobRasterMessage
   | GeometryWorkerSetProjectUnitsMessage
   | GeometryWorkerSetEntityIndexMessage
   | GeometryWorkerSetPrepassColumnsMessage

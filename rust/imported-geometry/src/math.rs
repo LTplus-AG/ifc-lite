@@ -2,14 +2,24 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 use crate::{ImportError, MeshOutput, PointsOutput, RawMatrix, RawMesh};
-const IDENTITY: [f32; 16] = [1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.];
+const IDENTITY: [f64; 16] = [1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.];
 pub fn stage_values(values: &[f64]) -> Vec<f32> { values.iter().map(|v| *v as f32).collect() }
 pub fn stage_transform(stack: &[RawMatrix], canonical: bool) -> Option<[f32; 16]> {
-    let mut world: Option<[f32; 16]> = None;
+    compose(stack, canonical).map(narrow)
+}
+
+pub(crate) fn narrow(m: [f64; 16]) -> [f32; 16] {
+    m.map(|x| x as f32)
+}
+
+// USD uses row vectors. Keep local * parent and every identity decision in
+// source precision. The public staging helper above is an output boundary.
+pub(crate) fn compose(stack: &[RawMatrix], canonical: bool) -> Option<[f64; 16]> {
+    let mut world: Option<[f64; 16]> = None;
     for matrix in stack {
         let mut local = IDENTITY;
         for row in 0..4 { for col in 0..4 {
-            if let Some(value) = matrix.get(row).and_then(|r| r.get(col)) { local[row*4+col] = *value as f32; }
+            if let Some(value) = matrix.get(row).and_then(|r| r.get(col)) { local[row*4+col] = *value; }
         }}
         world = Some(match world {
             None => local,
@@ -17,8 +27,8 @@ pub fn stage_transform(stack: &[RawMatrix], canonical: bool) -> Option<[f32; 16]
                 let mut out = [0.; 16];
                 for row in 0..4 { for col in 0..4 {
                     let mut sum = 0.0_f64;
-                    for k in 0..4 { sum += local[row*4+k] as f64 * parent[k*4+col] as f64; }
-                    out[row*4+col] = sum as f32;
+                    for k in 0..4 { sum += local[row*4+k] * parent[k*4+col]; }
+                    out[row*4+col] = sum;
                 }}
                 out
             }
@@ -28,12 +38,16 @@ pub fn stage_transform(stack: &[RawMatrix], canonical: bool) -> Option<[f32; 16]
     world
 }
 pub fn compute_normal_matrix(m: &[f32]) -> Option<Vec<f32>> {
-    let at = |i| m.get(i).copied().unwrap_or(f32::NAN) as f64;
+    normal_matrix(m).map(|matrix| matrix.map(|x| x as f32).to_vec())
+}
+
+fn normal_matrix<T: Copy + Into<f64>>(m: &[T]) -> Option<[f64; 9]> {
+    let at = |i: usize| m.get(i).copied().map_or(f64::NAN, Into::into);
     let (a,b,c,d,e,f,g,h,i)=(at(0),at(1),at(2),at(4),at(5),at(6),at(8),at(9),at(10));
     let det = a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);
     if !det.is_finite() || det.abs() < 1e-12 { return None; }
     let inv = 1./det;
-    Some([e*i-f*h,-(d*i-f*g),d*h-e*g,-(b*i-c*h),a*i-c*g,-(a*h-b*g),b*f-c*e,-(a*f-c*d),a*e-b*d].map(|x| (x*inv) as f32).to_vec())
+    Some([e*i-f*h,-(d*i-f*g),d*h-e*g,-(b*i-c*h),a*i-c*g,-(a*h-b*g),b*f-c*e,-(a*f-c*d),a*e-b*d].map(|x| x*inv))
 }
 fn at(values: &[f32], i: usize) -> f64 { values.get(i).copied().unwrap_or(f32::NAN) as f64 }
 /// Float offset of a vertex's first component. `None` unless all three
@@ -61,12 +75,12 @@ pub fn compute_normals(positions: &[f32], indices: &[u32]) -> Vec<f32> {
     normals
 }
 fn component(row: &[f64], i: usize) -> f64 { row.get(i).copied().unwrap_or(f64::NAN) }
-fn denominator(p: [f64; 3], m: &[f32;16]) -> f64 { m[3] as f64*p[0]+m[7] as f64*p[1]+m[11] as f64*p[2]+m[15] as f64 }
+fn denominator(p: [f64; 3], m: &[f64;16]) -> f64 { m[3]*p[0]+m[7]*p[1]+m[11]*p[2]+m[15] }
 fn bad_w(w:f64)->bool { !w.is_finite() || w.abs()<1e-12 }
-fn placed(p:[f64;3],m:&[f32;16],w:f64,reciprocal:bool)->[f64;3] {
+fn placed(p:[f64;3],m:&[f64;16],w:f64,reciprocal:bool)->[f64;3] {
     let mut out=[0.;3];
     for c in 0..3 {
-        let n=m[c] as f64*p[0]+m[4+c] as f64*p[1]+m[8+c] as f64*p[2]+m[12+c] as f64;
+        let n=m[c]*p[0]+m[4+c]*p[1]+m[8+c]*p[2]+m[12+c];
         out[c]=if reciprocal { n*(1./w) } else { n/w };
     }
     out
@@ -75,12 +89,20 @@ fn yup(p:[f64;3])->[f32;3] { [p[0] as f32,p[2] as f32,(-p[1]) as f32] }
 fn to_uint32(v:f64)->u32 {
     if !v.is_finite() || v==0. {0} else {v.trunc().rem_euclid(4294967296.) as u32}
 }
+pub(crate) fn mesh_point(row: &[f64], transform: Option<&[f64; 16]>) -> Result<[f64; 3], ImportError> {
+    let p = [component(row, 0), component(row, 1), component(row, 2)];
+    let Some(m) = transform else { return Ok(p); };
+    // An affine w is constant even for an unused NaN vertex.
+    let w = if m[3] == 0. && m[7] == 0. && m[11] == 0. { m[15] } else { denominator(p, m) };
+    if bad_w(w) { return Err(ImportError::HomogeneousMesh); }
+    Ok(placed(p, m, w, false))
+}
+
 pub(crate) fn mesh(source:&RawMesh,stack:&[RawMatrix])->Result<MeshOutput,ImportError> {
-    let transform=stage_transform(stack,true);
+    let transform=compose(stack,true);
     let mut positions=Vec::with_capacity(source.points.len()*3);
     for row in &source.points {
-        let mut p=[component(row,0),component(row,1),component(row,2)];
-        if let Some(m)=transform { let w=denominator(p,&m); if bad_w(w) {return Err(ImportError::HomogeneousMesh);} p=placed(p,&m,w,false); }
+        let p = mesh_point(row, transform.as_ref())?;
         positions.extend(yup(p));
     }
     let mut indices=Vec::new();
@@ -107,12 +129,12 @@ pub(crate) fn mesh(source:&RawMesh,stack:&[RawMatrix])->Result<MeshOutput,Import
     let normals=match &source.normals {
         None=>compute_normals(&positions,&indices),
         Some(raw)=>{
-            let normal=transform.and_then(|m|compute_normal_matrix(&m));
+            let normal=transform.as_ref().and_then(|m|normal_matrix(m));
             let mut out=Vec::with_capacity(raw.len()*3);
             for row in raw {
                 let mut p=[component(row,0),component(row,1),component(row,2)];
                 if let Some(ref m)=normal {
-                    let n=[p[0]*m[0] as f64+p[1]*m[3] as f64+p[2]*m[6] as f64,p[0]*m[1] as f64+p[1]*m[4] as f64+p[2]*m[7] as f64,p[0]*m[2] as f64+p[1]*m[5] as f64+p[2]*m[8] as f64];
+                    let n=[p[0]*m[0]+p[1]*m[3]+p[2]*m[6],p[0]*m[1]+p[1]*m[4]+p[2]*m[7],p[0]*m[2]+p[1]*m[5]+p[2]*m[8]];
                     let len=(n[0].powi(2)+n[1].powi(2)+n[2].powi(2)).sqrt();
                     p=if len>0. {n.map(|v|v/len)}else{n};
                 }
@@ -124,13 +146,12 @@ pub(crate) fn mesh(source:&RawMesh,stack:&[RawMatrix])->Result<MeshOutput,Import
     Ok(MeshOutput{positions,normals,indices})
 }
 pub(crate) fn points(source:&[f64],stack:&[RawMatrix])->Result<PointsOutput,ImportError> {
-    let transform=stage_transform(stack,false);
-    let staged=stage_values(source);
+    let transform=compose(stack,false);
     let mut positions=Vec::with_capacity(source.len());
     let mut min=[f64::INFINITY;3]; let mut max=[f64::NEG_INFINITY;3];
-    for chunk in staged.chunks(3) {
-        let mut p=[at(chunk,0),at(chunk,1),at(chunk,2)];
-        if let Some(m)=transform { let w=denominator(p,&m); if chunk.len()==3 && p.iter().all(|v| v.is_finite()) && bad_w(w) {return Err(ImportError::HomogeneousPoints);} p=placed(p,&m,w,true); }
+    for chunk in source.chunks(3) {
+        let mut p=[component(chunk,0),component(chunk,1),component(chunk,2)];
+        if let Some(m)=&transform { let w=denominator(p,m); if chunk.len()==3 && p.iter().all(|v| v.is_finite()) && bad_w(w) {return Err(ImportError::HomogeneousPoints);} p=placed(p,m,w,true); }
         let out=yup(p);
         positions.extend_from_slice(&out[..chunk.len()]);
         for j in 0..3 { let v=if j<chunk.len(){out[j] as f64}else{f64::NAN}; if v<min[j]{min[j]=v;}

@@ -166,10 +166,10 @@ export function executeImportedGraph(
       const ifcType = ifcClassCode(contextNode);
       const identity = { store: source.store, revision: source.revision, definition: nodeIndex + 1, occurrence };
       if (kind === 2) {
-        const transform = event.floats();
+        event.floats(); // The wire still carries the staged matrix. Rust compares placed vertices.
         readColor(event); // Rust's resolved numeric opinion; wire identity is JS-authoritative.
         const color = resolveImportedColor(frame);
-        const key = [node.path, expressId, transform.length ? transform.join(',') : 'identity', color ? color.join(',') : 'default'].join('|');
+        const key = [nodeIndex, expressId, color ? color.join(',') : 'default'].join('|');
         new ImportWriter(103).u32(handle).u32(sequence).identityString(key).run();
       } else if (kind === 3) {
         const reply = new ImportWriter(104).u32(handle).u32(sequence);

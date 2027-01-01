@@ -6,7 +6,7 @@
 //! traversal, eligibility, deduplication and numeric admission stay here.
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use crate::{scene, stage_transform, stage_values, ImportError, ImportIdentity,
+use crate::{math, scene, stage_values, ImportError, ImportIdentity,
     ImportedAssembly, ImportedDefinition, ImportedSource, RawMatrix, RawMesh};
 
 #[derive(Clone, Debug)]
@@ -97,11 +97,15 @@ struct Frame {
     /// Estimated size of this frame, kept in step with lineage and stack.
     bytes: usize,
 }
+#[path = "placements.rs"]
+mod placements;
 #[derive(Debug)]
 pub struct GraphProgram {
     store: u64, revision: u64, nodes: Vec<Node>, seeds: Vec<u32>, passes: Vec<bool>, pass: usize,
     queue: Vec<Frame>, current: Option<Frame>, pending: Option<Event>,
-    sequence: u32, occurrence: u64, emitted: HashSet<String>, retained: Vec<RetainedSource>, failure: Option<ImportError>,
+    pending_transform: Option<[f64; 16]>,
+    emitted: placements::Placements,
+    sequence: u32, occurrence: u64, retained: Vec<RetainedSource>, failure: Option<ImportError>,
     definitions: HashMap<(u64, bool), Arc<ImportedSource>>,
     point_metadata: HashMap<u64, Arc<PointMetadata>>,
     limits: Limits, queued_bytes: usize, retained_bytes: usize,
@@ -182,7 +186,7 @@ impl GraphProgram {
         let seeds = seeds(&nodes, candidates)?;
         let passes = match mode { 1 => vec![true], 2 => vec![false], _ => vec![true, false] };
         let mut program = Self { store, revision, nodes, seeds, passes, pass: 0, queue: Vec::new(),
-            current: None, pending: None, sequence: 0, occurrence: 0, emitted: HashSet::new(), retained: Vec::new(), failure: None, definitions: HashMap::new(), point_metadata: HashMap::new(), limits: LIMITS, queued_bytes: 0, retained_bytes: 0 };
+            current: None, pending: None, sequence: 0, occurrence: 0, pending_transform: None, emitted: placements::Placements::default(), retained: Vec::new(), failure: None, definitions: HashMap::new(), point_metadata: HashMap::new(), limits: LIMITS, queued_bytes: 0, retained_bytes: 0 };
         program.seed_pass()?;
         Ok(program)
     }
@@ -258,10 +262,11 @@ impl GraphProgram {
                 color.get(1).copied().unwrap_or(f64::NAN), color.get(2).copied().unwrap_or(f64::NAN), reply.opacity]); // not-an-attribute: diffuse RGB Vec<f64> components, not IFC entity attributes.
         }
         if let Some(local) = reply.local_transform { frame.bytes = frame.bytes.saturating_add(matrix_bytes(&local)); frame.stack.push(local); }
-        // Stage on every frame, including hidden frames and nodes without geometry.
-        let transform = stage_transform(&frame.stack, self.passes[self.pass]);
         let eligible = frame.context.is_some() && !frame.is_type && !frame.invisible;
         let next = if eligible && self.passes[self.pass] && reply.has_mesh {
+            let world = math::compose(&frame.stack, true);
+            let transform = world.map(math::narrow);
+            self.pending_transform = world;
             Some(EventKind::Key { transform, color: frame.color })
         } else if eligible && !self.passes[self.pass] && reply.has_points {
             Some(EventKind::PointsSource)
@@ -272,7 +277,13 @@ impl GraphProgram {
     pub fn key_reply(&mut self, sequence: u32, key: String) -> Result<(), ImportError> {
         self.check_reply(sequence, 103)?;
         self.pending = None;
-        if self.emitted.insert(key) { self.issue(EventKind::MeshSource) } else { self.finish_frame() }
+        let node = self.current.as_ref().ok_or(ImportError::IdentityMismatch)?.node;
+        let known = self.definitions.get(&(u64::from(node) + 1, false));
+        match self.emitted.admit(key, self.pending_transform.take(), known.map(Arc::as_ref)) {
+            Ok(true) => self.issue(EventKind::MeshSource),
+            Ok(false) => self.finish_frame(),
+            Err(error) => Err(self.fail(error)),
+        }
     }
     fn definition(&self, source: ImportedSource) -> Result<ImportedDefinition, ImportError> {
         let frame = self.current.as_ref().ok_or(ImportError::IdentityMismatch)?;

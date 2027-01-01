@@ -14,7 +14,7 @@
 
 import type { CutSegment, Point2D } from './types.js';
 import type { PolygonLoop } from './polygon-open-bands.js';
-import { point2DDistance, polygonSignedArea } from './math.js';
+import { point2DDistance, polygonLocalArea } from './math.js';
 import type { SegmentChain } from './polygon-loop-assembly.js';
 
 /** Direction bins for the cut's own edges: half a degree each, over half a turn. */
@@ -33,7 +33,7 @@ export function* layerClosings(segments: readonly CutSegment[], tolerance: numbe
 function closeLayer(chains: readonly SegmentChain[], L: Point2D, tolerance: number): PolygonLoop[] | null {
   const loops: PolygonLoop[] = [], open: Point2D[][] = [];
   for (const { points, closed } of chains) {
-    if (closed && points.length >= 3) loops.push({ points, area: polygonSignedArea(points) });
+    if (closed && points.length >= 3) loops.push({ points, area: polygonLocalArea(points) });
     // Pieces that together stay within the weld tolerance, as a sliver of wall between two touching
     // openings leaves, bound nothing, and their ends would spoil their line.
     else if (points.some((p) => point2DDistance(p, points[0]) >= tolerance)) open.push(points);
@@ -77,7 +77,7 @@ function walk(chains: Point2D[][], partner: Int32Array): PolygonLoop[] | null {
       for (let k = 0; k < chain.length; k++) points.push(chain[(enter & 1) === 0 ? k : chain.length - 1 - k]);
       enter = partner[enter ^ 1];
     } while (enter !== start * 2);
-    const area = polygonSignedArea(points);
+    const area = polygonLocalArea(points);
     if (Math.abs(area) <= 1e-9) return null;
     loops.push({ points, area });
   }

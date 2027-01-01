@@ -22,7 +22,7 @@ import { point2DDistance, polygonSignedArea } from './math.js';
 import { removeCollinearRingVertices } from './polygon-helpers.js';
 import { closeOpenBands, type PolygonLoop } from './polygon-open-bands.js';
 import { LayerCheck } from './polygon-layer-check.js';
-import { layerClosings, type LayerClosing } from './polygon-layer-closure.js';
+import { layerClosings } from './polygon-layer-closure.js';
 import { assembleSegmentChains, classifyLoops, type SegmentChain } from './polygon-loop-assembly.js';
 
 export { simplifyPolygon, polygonBounds } from './polygon-helpers.js';
@@ -176,7 +176,7 @@ export class PolygonBuilder {
       if (colors.size < 2) continue;
       // Colourless build ⇒ closed-loop path (the combined section is closed).
       const base = this.withScaleAwareTolerance(allSegments, () =>
-        this.buildColorGroupPolygons({ segments: entitySegments }, undefined),
+        this.buildColorGroupPolygons(entitySegments[0], undefined, this.buildLoops(this.chainsOf({ segments: entitySegments }), false)),
       ).map((p) => ({ ...p, isLayerBase: true }));
       if (base.length > 0) out.push(base);
     }
@@ -206,8 +206,8 @@ export class PolygonBuilder {
    * as before, with no fill colour stamped (renderers keep their per-`ifcType` / per-entity fill).
    *
    * Each layer is first closed on its own. Only when {@link LayerCheck} finds that the layers together
-   * can't be right are they all closed along one direction (#16118), and that is only taken when it
-   * passes the same check.
+   * can't be right are they all closed along one direction (#16118), and that is only taken when every
+   * layer closes that way, the cut lines agree on where the part is, and the result passes the same check.
    */
   private buildEntityPolygons(segments: CutSegment[]): DrawingPolygon[] {
     if (segments.length === 0) return [];
@@ -227,36 +227,36 @@ export class PolygonBuilder {
     // ordinary elements stay colourless so existing fill rules apply.
     const multiMaterial = byColor.size > 1;
     const groups = [...byColor.values()].map((group): LayerSegments => ({ segments: group }));
-    const build = (closing?: LayerClosing): DrawingPolygon[][] => groups.map((group) => {
-      const layer = group.segments[0];
-      return this.buildColorGroupPolygons(group, multiMaterial ? layer.color : undefined, closing).map((p) => ({ ...p, ...layerStamp(layer) }));
-    });
+    const fills = (loops: PolygonLoop[][]): DrawingPolygon[][] => groups.map(({ segments: [layer] }, i) =>
+      this.buildColorGroupPolygons(layer, multiMaterial ? layer.color : undefined, loops[i]).map((p) => ({ ...p, ...layerStamp(layer) })));
 
-    const separate = build();
+    const separate = fills(groups.map((group) => this.buildLoops(this.chainsOf(group), multiMaterial)));
     if (!multiMaterial) return separate.flat();
     const check = new LayerCheck(segments, this.tolerance);
-    if (!check.possible || check.passes(separate)) return separate.flat();
+    if (!check.possible || check.passes(separate) || !check.trusted()) return separate.flat();
     for (const closing of layerClosings(segments, this.tolerance)) {
-      const joined = build(closing);
+      const loops: PolygonLoop[][] = [];
+      for (const group of groups) {
+        const closed = closing(this.chainsToClose(group));
+        if (!closed) break;
+        loops.push(closed);
+      }
+      if (loops.length < groups.length) continue;
+      const joined = fills(loops);
       if (check.passes(joined) && !check.hasThinFill(joined)) return joined.flat();
     }
     return separate.flat();
   }
 
   /**
-   * Reconstruct closed polygons from one colour group's segments, stamping the
-   * given fill colour (when present) on each result. `closing` closes the group where
-   * it can; otherwise, and without it, the group is closed on its own.
+   * Closed polygons from the loops of one colour group, stamping the given fill colour
+   * (when present) on each result. `layer` is any segment of the group.
    */
   private buildColorGroupPolygons(
-    group: LayerSegments,
+    { entityId, ifcType, modelIndex }: CutSegment,
     color: [number, number, number, number] | undefined,
-    closing?: LayerClosing,
+    closed: readonly PolygonLoop[],
   ): DrawingPolygon[] {
-    const { entityId, ifcType, modelIndex } = group.segments[0];
-
-    // Build closed loops. Multi-material (per-layer) groups additionally STITCH
-    // disconnected open band segments at the interface chords (see `buildLoops`).
     // Tessellation splits (a triangle edge crossing the cut plane) leave
     // collinear vertices on straight faces; drop them so ring vertices are real
     // corners. The tolerance is far below the weld tolerance so finely
@@ -267,7 +267,7 @@ export class PolygonBuilder {
     // floor uses the same LOCAL magnitude as the weld floor, so an element
     // placed far away through its RTC origin is not given a looser one.
     const collinearTolerance = Math.max(this.tolerance * 0.01, this.float32NoiseFloor);
-    const loops = (closing?.(this.chainsToClose(group)) ?? this.buildLoops(this.chainsOf(group), color !== undefined)).map((loop) => ({
+    const loops = closed.map((loop) => ({
       ...loop,
       points: removeCollinearRingVertices(loop.points, collinearTolerance),
     }));
@@ -296,7 +296,7 @@ export class PolygonBuilder {
     return (group.chains ??= this.assemble(group.segments, false));
   }
 
-  /** The same for a {@link LayerClosing}: segments too short for a plain assembly are joined with more care. */
+  /** The same for {@link layerClosings}: segments too short for a plain assembly are joined with more care. */
   private chainsToClose(group: LayerSegments): SegmentChain[] {
     const short = this.tolerance * 2;
     return group.segments.some((s) => point2DDistance(s.p0_2d, s.p1_2d) < short) ? this.assemble(group.segments, true) : this.chainsOf(group);

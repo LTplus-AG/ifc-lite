@@ -100,6 +100,25 @@ describe('LayerCheck', () => {
     expect(check.hasThinFill([[fill(box(0, 4, 0, 0.1))], [fill(box(0, 4, 0.1, 0.2))]])).toBe(false);
   });
 
+  it('measures holes and thin fills as well 2,900 km from the origin as at it', () => {
+    for (const [dx, dy] of [[0, 0], [2_600_000, 1_200_000]]) {
+      const at = (ring: Point2D[]): Point2D[] => ring.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+      const lines = (ring: Point2D[], reversed: boolean): CutSegment[] => at(ring).map((p, i, all) => {
+        const q = all[(i + 1) % all.length];
+        return { p0: { ...p, z: 0 }, p1: { ...q, z: 0 }, p0_2d: p, p1_2d: q, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, reversed };
+      });
+      // 0.5 x 0.3 m with a hole of 20 x 20 mm, the upper 20 mm another layer.
+      const hole = box(0.1, 0.12, 0.1, 0.12), lower = at(box(0, 0.5, 0, 0.28)), upper = at(box(0, 0.5, 0.28, 0.3));
+      const part = new LayerCheck([...lines(box(0, 0.5, 0, 0.3), false), ...lines(hole, true)], 1e-4);
+
+      expect(part.trusted()).toBe(true);
+      expect(part.passes([[fill(lower, [at(hole)])], [fill(upper)]])).toBe(true);
+      expect(part.passes([[fill(lower)], [fill(upper)]])).toBe(false);
+      expect(part.hasThinFill([[fill(lower, [at(hole)])], [fill(upper)]])).toBe(false);
+      expect(part.hasThinFill([[fill(lower)], [fill(at(box(0, 0.5, 0.28, 0.28004)))]])).toBe(true);
+    }
+  });
+
   it('can say nothing about segments without a side, and rejects a part with a face turned round', () => {
     expect(new LayerCheck(segments.map(({ reversed: _, ...s }) => s), 1e-4).possible).toBe(false);
     const turned = new LayerCheck(segments.map((s, i) => (i === segments.length - 1 ? { ...s, reversed: !s.reversed } : s)), 1e-4);

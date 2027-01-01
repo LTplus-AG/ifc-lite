@@ -8,7 +8,8 @@
  */
 
 import type { CutSegment, DrawingPolygon, Point2D } from './types.js';
-import { polygonSignedArea } from './math.js';
+import { polygonLocalArea } from './math.js';
+import { sidesAgree, type Work } from './polygon-cut-sides.js';
 
 /**
  * How far the fills' area may be off, as a share of the weld tolerance, over the whole length of the cut.
@@ -19,14 +20,18 @@ import { polygonSignedArea } from './math.js';
 const AREA_SHARE = 0.2;
 /** Two lines of one layer shorter than this many weld tolerances may lie on each other, as at a crack. */
 const SHORT = 20;
+/** Steps the whole check of one cut may take. After that the part is drawn as its layers close on their own. */
+const MOST_WORK = 100_000;
 
-interface Edge { a: Point2D; b: Point2D; left: number; right: number; low: number; high: number }
+/** From so many edges on it pays to sort them before looking for pairs. */
+const MANY = 48;
 
 /** One cut of a layered part. `layers` below: the fills of every layer. */
 export class LayerCheck {
   /** Area the cut lines enclose: NaN when a segment does not say on which side of it the part is. */
   private readonly area: number;
   private readonly areaTolerance: number;
+  private readonly work: Work = { left: MOST_WORK };
 
   constructor(private readonly segments: readonly CutSegment[], private readonly tolerance: number) {
     // Each line with the same point of the part makes a triangle; their signed areas add up to the part's,
@@ -47,7 +52,13 @@ export class LayerCheck {
     return !Number.isNaN(this.area);
   }
 
-  /** The layers together are as large as the part, and every line they draw divides two things. */
+  /** Whether the lines agree on where the part is, so that its area is one. Asked before anything but the layers' own closure is taken. */
+  trusted(): boolean {
+    // Ends may be a little farther apart than the weld tolerance: 0.12 mm in a wall of ISSUE_068 that is right apart from that.
+    return sidesAgree(this.segments, this.tolerance * 2, this.work);
+  }
+
+  /** The layers together are as large as the part, and every line they draw divides two things. `false` too when that takes too much work. */
   passes(layers: readonly DrawingPolygon[][]): boolean {
     let sum = 0;
     for (const fills of layers) for (const fill of fills) sum += netArea(fill);
@@ -61,30 +72,39 @@ export class LayerCheck {
 
   /**
    * Whether a layer draws one line in both directions where the cut has none. Such a line has the same thing
-   * on both sides, as across a door that is a hole in the layer but reaches its edge.
+   * on both sides, as across a door that is a hole in the layer but reaches its edge. Also `true` when the
+   * work runs out.
    */
   private drawsThereAndBack(fills: readonly DrawingPolygon[]): boolean {
     const t = this.tolerance, short = t * SHORT;
-    const edges: Edge[] = [];
+    const from: Point2D[] = [], to: Point2D[] = [];
     for (const { polygon } of fills) {
+      // A lone rectangle has no two sides on one line.
+      if (fills.length === 1 && polygon.holes.length === 0 && polygon.outer.length === 4) return false;
       for (const ring of [polygon.outer, ...polygon.holes]) {
         for (let i = 0, a = ring[ring.length - 1]; i < ring.length; a = ring[i++]) {
           const b = ring[i];
           if (Math.abs(b.x - a.x) <= short && Math.abs(b.y - a.y) <= short) continue;
-          edges.push({
-            a, b, left: Math.min(a.x, b.x) - t, right: Math.max(a.x, b.x) + t, low: Math.min(a.y, b.y) - t, high: Math.max(a.y, b.y) + t,
-          });
+          from.push(a);
+          to.push(b);
         }
       }
     }
-    edges.sort((p, q) => p.left - q.left);
-    for (let i = 0; i < edges.length; i++) {
-      const { a, b, right, low, high } = edges[i];
+    const left = from.map((a, i) => Math.min(a.x, to[i].x) - t);
+    const order = from.length > MANY ? left.map((_, i) => i).sort((i, k) => left[i] - left[k]) : null;
+    for (let m = 0; m < from.length; m++) {
+      const i = order ? order[m] : m, a = from[i], b = to[i];
+      const right = Math.max(a.x, b.x) + t, low = Math.min(a.y, b.y) - t, high = Math.max(a.y, b.y) + t;
       const length = Math.sqrt((b.x - a.x) ** 2 + (b.y - a.y) ** 2), u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
-      for (let k = i + 1; k < edges.length && edges[k].left <= right; k++) {
-        if (edges[k].low > high || edges[k].high < low) continue;
-        const both = stretch(a, u, edges[k].a, edges[k].b, t, 0, length);
-        if (both && both[1] - both[0] > short && both[1] - both[0] - this.cutAlong(a, u, both[0], both[1]) > short) return true;
+      for (let j = m + 1; j < from.length; j++) {
+        if (--this.work.left < 0) return true;
+        const k = order ? order[j] : j, p = from[k], q = to[k];
+        if (left[k] > right) { if (order) break; continue; }
+        if ((p.x < left[i] && q.x < left[i]) || (p.y < low && q.y < low) || (p.y > high && q.y > high)) continue;
+        const both = stretch(a, u, p, q, t, 0, length);
+        if (!both || both[1] - both[0] <= short) continue;
+        if ((this.work.left -= this.segments.length) < 0) return true;
+        if (both[1] - both[0] - this.cutAlong(a, u, both[0], both[1]) > short) return true;
       }
     }
     return false;
@@ -116,7 +136,7 @@ function stretch(o: Point2D, u: Point2D, p: Point2D, q: Point2D, tolerance: numb
 
 /** A fill's area without its holes. */
 function netArea({ polygon }: DrawingPolygon): number {
-  return polygon.holes.reduce((area, hole) => area - Math.abs(polygonSignedArea(hole)), Math.abs(polygonSignedArea(polygon.outer)));
+  return polygon.holes.reduce((area, hole) => area - Math.abs(polygonLocalArea(hole)), Math.abs(polygonLocalArea(polygon.outer)));
 }
 
 function outlineLength({ polygon }: DrawingPolygon): number {

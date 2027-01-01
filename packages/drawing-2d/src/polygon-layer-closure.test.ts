@@ -347,6 +347,56 @@ describe('fills of a part of several colours', () => {
     expect(corners(polygons, GREEN)).toEqual(rings(box(0, 1, 0.22, 0.52)));
   });
 
+  it.each<[string, XYZ]>([['at the origin', [0, 0, 0]], ['2,900 km from it', [2_600_000, 0, 1_200_000]]])('two panels with painted ends, 30 mm apart, stay two panels %s', (_, origin) => {
+    const panels = [box(0, 0.5, 0, 0.02), box(0.53, 1.03, 0, 0.02)];
+    const polygons = cutAt(1, ...[
+      mesh(GREY, upright(...path([0.5, 0.02], [0, 0.02], [0, 0], [0.5, 0]), ...path([0.53, 0], [1.03, 0], [1.03, 0.02], [0.53, 0.02]))),
+      mesh(RED, upright([[0.5, 0], [0.5, 0.02]])),
+      mesh(BLUE, upright([[0.53, 0.02], [0.53, 0]])),
+    ].map((m) => ({ ...m, origin })));
+
+    expect(near(polygons, GREY, panels.map((panel) => panel.map(([x, z]): XZ => [x + origin[0], z + origin[2]])))).toBe(true);
+    expect(polygons).toHaveLength(2);
+  });
+
+  it.each([false, true])('a painted end wound the wrong way round does not fill the gap between two rails (flipped: %s)', (flipped) => {
+    const meshes = [
+      mesh(GREY, upright([[0, 0], [0.1, 0]], ...path([0.1, 0.08], [0, 0.08], [0, 0]), ...path([1.1, 0], [1.2, 0], [1.2, 0.08], [1.1, 0.08]))),
+      mesh(RED, upright([[0.1, 0], [0.1, 0.08]])),
+      mesh(BLUE, upright([[1.1, 0], [1.1, 0.08]])), // the body is on its right
+    ];
+    const { polygons } = new SectionCutter({ axis: 'y', position: 1, flipped }).cutMeshes(meshes);
+    const shown = ([x, z]: XZ): XZ => [flipped ? -x : x, z];
+    expect(near(polygons, GREY, [box(0, 0.1, 0, 0.08).map(shown), box(1.1, 1.2, 0, 0.08).map(shown)])).toBe(true);
+    expect(polygons).toHaveLength(2);
+  });
+
+  it('a mirrored rail beside one that is not: both are filled, not the gap', () => {
+    // Painted on the sides that face away from each other. Mirroring leaves the corners and turns every face round.
+    const polygons = cutAt(1,
+      mesh(GREY, upright(...path([0, 0], [0.2, 0], [0.2, 0.08], [0, 0.08]), ...path([0.4, 0], [0.3, 0], [0.3, 0.08], [0.4, 0.08]))),
+      mesh(RED, upright([[0, 0.08], [0, 0]])),
+      mesh(BLUE, upright([[0.4, 0.08], [0.4, 0]])));
+    expect(near(polygons, GREY, [box(0, 0.2, 0, 0.08), box(0.3, 0.4, 0, 0.08)])).toBe(true);
+    expect(polygons).toHaveLength(2);
+  });
+
+  it('hundreds of touching boards: a cut line is not read once for each of them', () => {
+    const count = 512, height = 1 / 32;
+    const ring = (shape: XZ[]): Array<[XZ, XZ]> => path(...shape, shape[0]);
+    const boards = cut(GREY, ...Array.from({ length: count }, (_, i) => ring(box(0, 1, i * height, (i + 1) * height))).flat());
+    const other = cut(RED, ...ring(box(0, 1, -2, -1)));
+    let reads = 0;
+    const last = other[other.length - 1], end = last.p0_2d;
+    const segments = [...boards, ...other].map((s) => ({ ...s, localMaxCoord: 20 }));
+    Object.defineProperty(segments[segments.length - 1], 'p0_2d', { get: () => { reads++; return end; } });
+    const polygons = new PolygonBuilder().buildPolygons(segments);
+
+    expect(near(polygons, GREY, Array.from({ length: count }, (_, i) => box(0, 1, i * height, (i + 1) * height)))).toBe(true);
+    expect(near(polygons, RED, [box(0, 1, -2, -1)])).toBe(true);
+    expect(reads).toBeLessThan(60);
+  });
+
   it('a part with thousands of open pieces is not searched once for each of them', () => {
     const count = 3000, crack = 0.001;
     const members = Array.from({ length: count }, (_, i) => i * 0.1).flatMap((x) =>

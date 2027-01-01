@@ -14,6 +14,7 @@ export const pack22De = {
   'idsPanel.status.passed': 'Bestanden',
   'idsPanel.status.failed': 'Nicht bestanden',
   'idsPanel.status.notApplicable': 'Nicht anwendbar',
+  'idsPanel.status.couldNotCheck': 'Konnte nicht geprüft werden',
   'idsPanel.entities': { one: '{countDisplay} Entität', other: '{countDisplay} Entitäten' },
   'idsPanel.passedCount': { one: '{countDisplay} bestanden', other: '{countDisplay} bestanden' },
   'idsPanel.failedCount': { one: '{countDisplay} nicht bestanden', other: '{countDisplay} nicht bestanden' },

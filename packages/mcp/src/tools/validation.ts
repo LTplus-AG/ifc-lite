@@ -9,7 +9,7 @@
  * model_audit produces a Lighthouse-style health score per category.
  */
 
-import { parseIDS, validateIDS, createTranslationService, type IDSValidationReport, type SupportedLocale } from '@ifc-lite/ids';
+import { auditIDSStructure, parseIDS, validateIDS, createTranslationService, type IDSValidationReport, type SupportedLocale } from '@ifc-lite/ids';
 import { IFC_ENTITY_NAMES, iterateEffectiveEntities } from '@ifc-lite/data';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import { foldedTypeCounts, pendingMutationsField, pendingOverlay, stepText, effectiveSourceIds, pendingEntityMembership, isProductType } from '@ifc-lite/sdk/headless';
@@ -60,17 +60,22 @@ export const idsValidate = {
         {
           translator: createTranslationService(locale),
           onProgress: (p) => {
+            if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
             ctx.progress.report(p.percentage / 100, `Validating ${p.phase} (${p.specificationIndex + 1}/${p.totalSpecifications})`, 100);
           },
         },
       );
 
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
+      const audit = await auditIDSStructure(idsDoc, { xsdValidation: false, coherenceChecks: false });
+      const warnings = audit.issues.filter(issue => issue.code === 'E_IFC_ENTITY_UNKNOWN').map(issue => issue.message);
+      if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
       read.keep(retainedReport(ctx, capture, report));
       const summary = summarizeIdsReport(report);
       return okResult(
-        `IDS: ${summary.passedSpecifications}/${summary.totalSpecifications} specs passed; ${summary.failedEntities} entity failures.`,
-        { summary, report },
+        [`IDS: ${summary.passedSpecifications}/${summary.totalSpecifications} specs passed, ${summary.notEvaluatedSpecifications} not evaluated.`,
+          ...warnings.map(message => `Warning: ${message}`)].join('\n'),
+        { summary, report, ...(warnings.length > 0 && { warnings }) },
       );
     } catch (error) {
       captures.abandon(capture, ctx.signal.aborted ? 'aborted' : 'producer-failed');
@@ -117,6 +122,7 @@ function summarizeIdsReport(report: IDSValidationReport): {
   totalSpecifications: number;
   passedSpecifications: number;
   failedSpecifications: number;
+  notEvaluatedSpecifications: number;
   notApplicableSpecifications: number;
   totalEntities: number;
   passedEntities: number;
@@ -128,6 +134,7 @@ function summarizeIdsReport(report: IDSValidationReport): {
     totalSpecifications: s.totalSpecifications,
     passedSpecifications: s.passedSpecifications,
     failedSpecifications: s.failedSpecifications,
+    notEvaluatedSpecifications: s.notEvaluatedSpecifications ?? 0,
     notApplicableSpecifications: s.totalSpecifications - s.passedSpecifications - s.failedSpecifications,
     totalEntities: s.totalEntitiesChecked,
     passedEntities: s.totalEntitiesPassed,

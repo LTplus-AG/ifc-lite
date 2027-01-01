@@ -34,6 +34,10 @@ export function estimateIdsBcfTopicCount(
 ): number {
   let count = 0;
   for (const spec of report.specificationResults) {
+    if (spec.notEvaluated?.length) {
+      count++;
+      if (spec.error) continue;
+    }
     switch (topicGrouping) {
       case 'per-specification':
         if (spec.status === 'fail') count++;

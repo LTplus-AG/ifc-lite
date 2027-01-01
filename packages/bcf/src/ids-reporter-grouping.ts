@@ -10,6 +10,7 @@ import type { BCFProject } from './types.js';
 import { unionBoundsForEveryKey, type EntityBoundsInput } from './ids-camera.js';
 import {
   type IDSReportInput,
+  type IDSSpecResultInput,
   type IDSEntityResultInput,
   createTopic,
   createComment,
@@ -29,6 +30,20 @@ export const DEFAULT_PASS_TOPIC_TYPE = 'Info';
  * Remaining entities are summarized with a "... and N more" comment.
  */
 const MAX_COMMENTS_PER_TOPIC = 50;
+
+/** One diagnostic per specification, including file-level gaps without entities. */
+function addIncompleteTopic(project: BCFProject, spec: IDSSpecResultInput, author: string): void {
+  const gaps = spec.notEvaluated ?? [];
+  const lines = gaps.slice(0, MAX_COMMENTS_PER_TOPIC).map(({ expressId, reason }) =>
+    expressId === null ? reason : `#${expressId}: ${reason}`);
+  if (lines.length < gaps.length) lines.push(`… and ${gaps.length - lines.length} more elements`);
+  const topic = createTopic({
+    title: `${spec.specification.name} could not be checked`,
+    description: lines.join('\n'),
+    author, topicType: 'Info', labels: ['IDS', spec.specification.name],
+  });
+  project.topics.set(topic.guid, topic);
+}
 
 // ============================================================================
 // Per-entity grouping (default — recommended)
@@ -60,6 +75,14 @@ export function buildTopicsPerEntity(
   let qualifyingCount = 0;
 
   for (const specResult of report.specificationResults) {
+    if (specResult.notEvaluated?.length) {
+      qualifyingCount++;
+      if (topicCount < opts.maxTopics) {
+        addIncompleteTopic(project, specResult, opts.author);
+        topicCount++;
+      }
+      if (specResult.error) continue; // Mixed results retain their proven violations below.
+    }
     if (specResult.status === 'not_applicable') continue;
 
     // A cardinality-only failure (required entity type matched zero
@@ -153,6 +176,14 @@ export function buildTopicsPerSpecification(
   let qualifyingCount = 0;
 
   for (const specResult of report.specificationResults) {
+    if (specResult.notEvaluated?.length) {
+      qualifyingCount++;
+      if (topicCount < opts.maxTopics) {
+        addIncompleteTopic(project, specResult, opts.author);
+        topicCount++;
+      }
+      if (specResult.error) continue; // Mixed results retain their proven violations below.
+    }
     if (specResult.status !== 'fail') continue;
     qualifyingCount++;
     if (topicCount >= opts.maxTopics) continue;
@@ -233,6 +264,14 @@ export function buildTopicsPerRequirement(
   let qualifyingCount = 0;
 
   for (const specResult of report.specificationResults) {
+    if (specResult.notEvaluated?.length) {
+      qualifyingCount++;
+      if (topicCount < opts.maxTopics) {
+        addIncompleteTopic(project, specResult, opts.author);
+        topicCount++;
+      }
+      if (specResult.error) continue; // Mixed results retain their proven violations below.
+    }
     if (specResult.status !== 'fail') continue;
 
     // Cardinality-only failure — no entity/requirement to attach a topic

@@ -77,6 +77,8 @@ export interface IDSSpecResultInput {
   passedCount: number;
   failedCount: number;
   entityResults: IDSEntityResultInput[];
+  error?: string;
+  notEvaluated?: ReadonlyArray<{ expressId: number | null; reason: string }>;
   /**
    * Present when the specification declares minOccurs/maxOccurs. A
    * cardinality-only failure (e.g. a required entity type entirely

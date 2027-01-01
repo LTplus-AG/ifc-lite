@@ -14,6 +14,7 @@ export const pack20Fr = {
   'idsPanel.status.passed': 'Conforme',
   'idsPanel.status.failed': 'Non conforme',
   'idsPanel.status.notApplicable': 'Non applicable',
+  'idsPanel.status.couldNotCheck': 'Vérification impossible',
   'idsPanel.entities': { one: '{countDisplay} entité', many: '{countDisplay} d’entités', other: '{countDisplay} entités' },
   'idsPanel.passedCount': { one: '{countDisplay} conforme', other: '{countDisplay} conformes' },
   'idsPanel.failedCount': { one: '{countDisplay} non conforme', other: '{countDisplay} non conformes' },

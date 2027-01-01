@@ -111,7 +111,9 @@ export function IDSPanelResults({
         summary={<>
         {report.targetScope && <p className="mb-2 text-xs font-medium" role="note">{t('idsPanel.targetFilter.result', { countDisplay: formatLocaleNumber(locale, report.targetScope.entityCount) })}</p>}
         <div className="flex items-center gap-2 mb-2">
-          <StatusIcon status={report.summary.failedSpecifications > 0 ? 'fail' : 'pass'} />
+          {report.summary.notEvaluatedSpecifications && report.summary.failedSpecifications === report.summary.notEvaluatedSpecifications
+            ? <span className="text-xs text-muted-foreground">{t('idsPanel.status.couldNotCheck')}</span>
+            : <StatusIcon status={report.summary.failedSpecifications > 0 ? 'fail' : 'pass'} />}
           <span className="font-medium text-sm">
             {t('idsPanel.specificationsPassed', {
               count: report.summary.totalSpecifications,
@@ -278,6 +280,7 @@ export function IDSPanelResults({
           {report.specificationResults.map((specResult) => (
             <SpecificationCard
               isIDS={!isRules}
+              modelId={report.modelInfo[0]?.modelId}
               key={specResult.specification.id}
               result={specResult}
               isActive={activeSpecificationId === specResult.specification.id}

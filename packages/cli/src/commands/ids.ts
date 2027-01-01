@@ -12,6 +12,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { printJson, hasFlag, getFlag, fatal } from '../output.js';
+import { auditIDSStructure, type IDSValidationReport } from '@ifc-lite/ids';
 import { createDataAccessor } from '@ifc-lite/ids/bridge';
 import { idsAuditCommand, idsLintCommand } from './ids-audit-lint.js';
 import { idsDiffCommand } from './ids-diff.js';
@@ -30,16 +31,6 @@ const SUBCOMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   diff: idsDiffCommand,
   explain: idsExplainCommand,
 };
-
-interface ValidatorSummary {
-  totalSpecifications: number;
-  passedSpecifications: number;
-  failedSpecifications: number;
-  totalEntitiesChecked: number;
-  totalEntitiesPassed: number;
-  totalEntitiesFailed: number;
-  overallPassRate: number;
-}
 
 /** Flags that consume the following argument, so it is never mistaken for a
  *  positional file path. `--locale de file.ifc rules.ids` would otherwise
@@ -99,52 +90,41 @@ export async function idsCommand(args: string[]): Promise<void> {
         process.stderr.write(`\r  Validating: spec ${spec}/${p.totalSpecifications} (${p.percentage}%)`);
       }
     },
-  })) as {
-    summary: ValidatorSummary;
-    specificationResults: Array<{ entityResults: Array<{ passed: boolean }> }>;
-  };
+  })) as IDSValidationReport;
 
   if (!jsonOutput) process.stderr.write('\n');
+  const { summary } = report;
+  const uncertain = summary.notEvaluatedSpecifications ?? 0;
+  const definite = summary.failedSpecifications - uncertain;
+  const emptyRuleset = summary.totalSpecifications === 0;
+  const exitCode = emptyRuleset || definite > 0 ? 1 : uncertain > 0 ? 2 : 0;
+  const audit = await auditIDSStructure(report.source.document, { xsdValidation: false, coherenceChecks: false });
+  const warnings = audit.issues.filter(issue =>
+    issue.code === 'E_IFC_ENTITY_UNKNOWN' || issue.code === 'E_IFC_PROP_NOT_IN_PSET' || issue.code === 'W_IFC_PSET_RESERVED_PREFIX'
+  ).map(issue => issue.message);
 
   if (jsonOutput) {
-    // Keep the established machine-readable summary shape.
-    const summary = bim.ids.summarize(report);
-    // A ruleset declaring zero specifications evaluated nothing -- reporting
-    // that as a pass would hide an empty ruleset behind a green check (same
-    // rationale as the `error` status in delivery-checks.ts). Surface it as
-    // an explicit field, not only in prose, so a --json consumer can branch
-    // on it without parsing a message string.
-    const emptyRuleset = summary.totalSpecifications === 0;
-    printJson({ summary, report, ...(emptyRuleset ? { error: 'declares zero specifications' } : {}) });
-    // Mirror the human-readable path's exit-code contract: a CI pipeline
-    // driving this command with --json (the shape any script would pick)
-    // must see a non-zero exit on a genuine IDS failure. Without this the
-    // JSON path always exited 0 -- a validation failure printed to stdout
-    // but reported as success to the shell.
-    process.exitCode = emptyRuleset || summary.failedSpecifications > 0 ? 1 : 0;
-    return;
+    printJson({
+      summary: { ...bim.ids.summarize(report), notEvaluatedSpecifications: uncertain },
+      report,
+      ...(warnings.length > 0 && { warnings }),
+      ...(emptyRuleset && { error: 'declares zero specifications' }),
+    });
+  } else {
+    process.stdout.write('\n  IDS Validation Results\n  ─────────────────────\n');
+    process.stdout.write(`  Specifications: ${summary.passedSpecifications}/${summary.totalSpecifications} passed, ${uncertain} not evaluated\n`);
+    process.stdout.write(`  Entities:       ${summary.totalEntitiesPassed}/${summary.totalEntitiesChecked} passed\n`);
+    process.stdout.write(`  Failed:         ${definite} specs\n`);
+    for (const warning of warnings) process.stdout.write(`  Warning: ${warning}\n`);
+    for (const spec of report.specificationResults) {
+      for (const gap of spec.notEvaluated ?? []) {
+        const target = gap.expressId === null ? '' : ` #${gap.expressId}`;
+        process.stdout.write(`  ${spec.specification.name}${target}: ${gap.reason}\n`);
+      }
+    }
+    const verdict = emptyRuleset ? 'ERROR (declares zero specifications)'
+      : exitCode === 2 ? 'NOT EVALUATED' : exitCode === 1 ? 'FAIL' : 'PASS';
+    process.stdout.write(`\n  Result: ${verdict}\n\n`);
   }
-
-  // The validator computes its summary from full per-spec counts, so it
-  // stays correct even though passing entity results are not retained.
-  const summary = report.summary;
-
-  process.stdout.write(`\n  IDS Validation Results\n`);
-  process.stdout.write(`  ─────────────────────\n`);
-  process.stdout.write(`  Specifications: ${summary.passedSpecifications}/${summary.totalSpecifications} passed\n`);
-  process.stdout.write(`  Entities:       ${summary.totalEntitiesPassed}/${summary.totalEntitiesChecked} passed\n`);
-  process.stdout.write(`  Failed:         ${summary.totalEntitiesFailed} entities in ${summary.failedSpecifications} specs\n`);
-
-  // Zero specifications means nothing was evaluated -- distinguish that
-  // from a genuine pass/fail so a caller does not have to guess which
-  // problem it is looking at (same guard as delivery-checks.ts).
-  if (summary.totalSpecifications === 0) {
-    process.stdout.write(`\n  Result: ERROR (declares zero specifications)\n\n`);
-    process.exitCode = 1;
-    return;
-  }
-
-  const exitCode = summary.failedSpecifications > 0 ? 1 : 0;
-  process.stdout.write(`\n  Result: ${exitCode === 0 ? 'PASS' : 'FAIL'}\n\n`);
   process.exitCode = exitCode;
 }

@@ -31,6 +31,8 @@ interface SpecificationCardProps {
   correctable?: boolean;
   /** Use individual requirement outcomes for IDS percentages (#8065). */
   isIDS?: boolean;
+  /** IDS evaluates one model. Applicability gaps can have no entity result. */
+  modelId?: string;
 }
 
 function entityKey(entity: EntityResult): string {
@@ -83,6 +85,7 @@ export function SpecificationCard({
   onCorrect,
   correctable = false,
   isIDS = false,
+  modelId,
 }: SpecificationCardProps) {
   const { t, locale } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -115,7 +118,9 @@ export function SpecificationCard({
     );
   }, [requirementGroups, filterMode]);
   const applicableChecks = checkStats.passedChecks + checkStats.failedChecks;
-  const notChecked = isIDS && isUnmatchedSpecification(result.applicableCount, result.error);
+  const gaps = isIDS ? result.notEvaluated : undefined;
+  const incomplete = !!gaps?.length && !!result.error;
+  const notChecked = isIDS && !gaps?.length && isUnmatchedSpecification(result.applicableCount, result.error);
   // Only use retained checks when all entities are present. Partial reports
   // must not silently turn a failures-only sample into the overall rate.
   const checkRateAvailable = isIDS && result.error === undefined && result.entityResults.length === result.applicableCount && applicableChecks > 0;
@@ -135,7 +140,7 @@ export function SpecificationCard({
     return setResults.filter((s) => (filterMode === 'failed' ? !s.passed : s.passed));
   }, [setResults, filterMode]);
 
-  const hasCorrectable = correctable && result.failedCount > 0;
+  const hasCorrectable = !gaps?.length && correctable && result.failedCount > 0;
 
   return (
     <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
@@ -159,7 +164,7 @@ export function SpecificationCard({
               )}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-1">
-                  <StatusIcon status={result.status} />
+                  {!incomplete && <StatusIcon status={result.status} />}
                   <span className="font-medium text-sm truncate">
                     {result.specification.name}
                   </span>
@@ -169,6 +174,11 @@ export function SpecificationCard({
                     {result.specification.description}
                   </p>
                 )}
+                {incomplete && <div className="text-xs text-muted-foreground">
+                  <span className="font-medium">{t('idsPanel.status.couldNotCheck')}</span>
+                  <p className="mt-1 break-words">{gaps[0]?.reason}</p>
+                </div>}
+                {!incomplete && <>
                 <div className="flex items-center gap-4 text-xs text-muted-foreground">
                   <span className="flex items-center gap-1">
                     <Building2 className="h-3 w-3" />
@@ -219,6 +229,7 @@ export function SpecificationCard({
                     })}
                   </div>
                 )}
+                </>}
               </div>
             </PlainButton>
           </CollapsibleTrigger>
@@ -235,6 +246,24 @@ export function SpecificationCard({
           )}
         </div>
 
+        {!!gaps?.length && (
+          <CollapsibleContent>
+            <Separator />
+            <div className="px-3 pt-2 text-xs font-medium text-muted-foreground">{t('idsPanel.status.couldNotCheck')}</div>
+            <AnalysisResultList
+              className="max-h-64 text-xs text-muted-foreground"
+              items={gaps}
+              estimateSize={() => 48}
+              getKey={(gap, i) => `${gap.expressId}:${i}`}
+              renderRow={({ expressId, reason }) => expressId === null || modelId === undefined
+                ? <p className="px-3 py-2 break-words">{reason}</p>
+                : <PlainButton className="block w-full px-3 py-2 text-left break-words hover:bg-muted"
+                    onClick={() => onEntityClick(modelId, expressId)}>#{expressId} · {reason}</PlainButton>}
+            />
+          </CollapsibleContent>
+        )}
+
+        {!incomplete && <>
         {/* Requirement Breakdown */}
         <CollapsibleContent>
           <Separator />
@@ -282,6 +311,7 @@ export function SpecificationCard({
             <EntityResultsList entities={filteredEntities} onEntityClick={onEntityClick} />
           )}
         </CollapsibleContent>
+        </>}
       </div>
     </Collapsible>
   );

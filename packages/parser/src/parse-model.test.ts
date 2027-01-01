@@ -167,6 +167,17 @@ describe('developer loading contract (DX1)', () => {
     }
   });
 
+  it.each([250, 300])('keeps empty DATA quiet after %i leading spaces (#16104)', async spaces => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const input = text(' '.repeat(spaces) + new TextDecoder().decode(withData('')));
+      expect((await new IfcParser().parseColumnar(input.buffer)).entityCount).toBe(0);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('keeps empty DATA silent during recovery and after IFCZIP unwrapping (#16104)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {

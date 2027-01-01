@@ -392,7 +392,7 @@ export function runSparsePrepass(
         emit({ type: 'jobs', jobs: written === typeJobIds.length ? jobs : jobs.slice(0, written * 3) });
       }
     }
-    if (!totalJobs) checkEmptyGeometryInput(source.read(0, Math.min(source.size, 257)));
+    if (!totalJobs) checkEmptyGeometryInput(source);
     emit({ type: 'complete', totalJobs, omittedTypeRecords });
   } finally {
     api.sparseEnd();

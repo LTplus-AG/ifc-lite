@@ -185,6 +185,12 @@ END-ISO-10303-21;`);
     expect(vi.mocked(console.warn).mock.calls.map(String)).toEqual([expect.stringMatching(reason)]);
   });
 
+  it.each([250, 300])('keeps empty STEP quiet after %i leading spaces (#16104)', spaces => {
+    const sharedBuffer = new TextEncoder().encode(' '.repeat(spaces) + HEADER + 'ENDSEC;\nEND-ISO-10303-21;').buffer;
+    new WorkerPrepass().stream(api, { type: 'prepass-streaming', sharedBuffer });
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
   describe('a file read whole', () => {
     it.each([
       ['with a damaged record', model(SMALL, DAMAGED, SMALL / 2), true],

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isSpaceByte } from './step-lexing.js';
 import { IfcInputError } from './ifc-input-error.js';
 import { inspectStepEnvelope } from './step-envelope.js';
 
@@ -39,7 +40,10 @@ export function warnEmptyRecovery(bytes: Uint8Array): void {
     if (bytes[0] === 80 && bytes[1] === 75 && bytes[2] === 3 && bytes[3] === 4) {
       throw new IfcInputError('INVALID_ARCHIVE', 'expected unwrapped STEP bytes, received a ZIP archive');
     }
-    const head = new TextDecoder().decode(new Uint8Array(bytes.subarray(0, 256)));
+    // Count the prefix from the first non-space so a split signature stays intact.
+    let start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+    while (start < bytes.length && isSpaceByte(bytes[start])) start++;
+    const head = new TextDecoder().decode(new Uint8Array(bytes.subarray(start, start + 256)));
     if (!head.includes('ISO-10303-21') && !head.trimStart().startsWith('/*') && head.trim()) {
       throw new IfcInputError('INVALID_STEP', 'input is not an IFC/STEP file');
     }

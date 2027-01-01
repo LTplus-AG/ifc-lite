@@ -173,7 +173,7 @@ export const pack21Ru = {
   "hierarchy.storeyControls.floorplanPickTooltip": "Выбрать этаж, чтобы показать его план",
   "hierarchy.storeyControls.gapLabel": "Зазор",
   "hierarchy.storeyControls.gapUnitLabel": "м между уровнями",
-  "hierarchy.storeyControls.soloHintWithStorey": "Отображается только {name} · выберите Показать только этот этаж в другой строке для переключения",
+  "hierarchy.storeyControls.soloHintWithStorey": "Отображается только {name} · нажмите другой этаж для переключения",
   "hierarchy.storeyControls.soloHintNoStorey": "Выбрать Показать только этот этаж в нужной строке",
   "hierarchy.storeyControls.stackedHintClickStorey": "Выберите Показать только этот этаж в нужной строке",
   "hierarchy.panel.title": "Иерархия",

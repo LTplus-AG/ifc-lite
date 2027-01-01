@@ -100,3 +100,23 @@ it('says it in German', async () => {
   const items = await openFunnel(ui, 'Nur Teile von Ground anzeigen');
   assert.deepEqual(items.map((item) => item.textContent), ['Ganzes Geschoss', 'Wände2', 'Türen1']);
 });
+
+it('with one storey in Solo, a click on another storey shows that one; otherwise a click only selects', async () => {
+  const ui = await openTree();
+  const row = (name: string) => [...ui.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((item) => item.textContent?.includes(name))!;
+  click(row('Upper'));
+  await settle();
+  assert.equal(useViewerStore.getState().selectedStoreys.size, 0, 'without Solo nothing is filtered');
+
+  click((await openFunnel(ui, 'Show only parts of Ground'))[0]);
+  await settle();
+  click(row('Upper'));
+  await settle();
+  assert.deepEqual(useViewerStore.getState().selectedStoreys, ids(4));
+  assert.equal(useViewerStore.getState().levelDisplayMode, 'solo');
+
+  useViewerStore.setState({ selectedStoreys: ids(3, 4) });
+  click(row('Ground'));
+  await settle();
+  assert.deepEqual(useViewerStore.getState().selectedStoreys, ids(3, 4), 'a set of storeys stays');
+});

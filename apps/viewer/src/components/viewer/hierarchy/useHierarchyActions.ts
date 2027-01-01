@@ -57,6 +57,14 @@ function storeyRefsOf(node: TreeNode): EntityRef[] {
   return node.expressIds.map((expressId, index) => ({ modelId: node.modelIds[index] ?? 'legacy', expressId }));
 }
 
+/** With one floor in Solo, choosing another floor shows that one. A set of floors put together by hand stays. */
+function followSolo(node: TreeNode): void {
+  const { levelDisplayMode, selectedStoreys } = useViewerStore.getState();
+  if (levelDisplayMode !== 'solo' || !isStoreyNode(node) || node.globalIds.some((id) => selectedStoreys.has(id))) return;
+  if (node.type !== 'unified-storey' && selectedStoreys.size > 1) return;
+  applyLevelDisplayMode('solo', storeyRefsOf(node));
+}
+
 export function useHierarchyActions({
   models,
   planModels,
@@ -179,6 +187,7 @@ export function useHierarchyActions({
 
   // #5885: activation only selects. Every visibility or filter transition has
   // its own row action, so Enter, click and modifier selection agree.
+  // Except while Solo shows one floor: then another floor means "this one instead".
   const handleNodeClick = useCallback((
     node: TreeNode,
     event: NodeActivationModifiers,
@@ -222,6 +231,7 @@ export function useHierarchyActions({
       if (singleOwner && firstModelId !== 'legacy') {
         setActiveModel(firstModelId);
       }
+      if (!event.ctrlKey && !event.metaKey && !event.shiftKey) followSolo(node);
     } finally {
       markFromTreeClick();
     }

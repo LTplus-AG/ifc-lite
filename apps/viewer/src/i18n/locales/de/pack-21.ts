@@ -165,7 +165,7 @@ export const pack21De = {
   "hierarchy.storeyControls.floorplanPickTooltip": "Geschoss zur Grundrissanzeige wählen",
   "hierarchy.storeyControls.gapLabel": "Abstand",
   "hierarchy.storeyControls.gapUnitLabel": "m zwischen Geschossen",
-  "hierarchy.storeyControls.soloHintWithStorey": "Nur {name} sichtbar · zum Wechseln in einer anderen Zeile „Nur dieses Geschoss“ wählen",
+  "hierarchy.storeyControls.soloHintWithStorey": "Nur {name} sichtbar · zum Wechseln ein anderes Geschoss anklicken",
   "hierarchy.storeyControls.soloHintNoStorey": "In einer Zeile „Nur dieses Geschoss“ wählen, um nur dieses anzuzeigen",
   "hierarchy.storeyControls.stackedHintClickStorey": "In einer Zeile „Nur dieses Geschoss“ wählen, um nur diese Ebene anzuzeigen",
   "hierarchy.panel.title": "Hierarchie",

@@ -146,7 +146,7 @@ export const pack18En = {
   'hierarchy.storeyControls.floorplanPickTooltip': 'Pick a storey to floorplan it',
   'hierarchy.storeyControls.gapLabel': 'Gap',
   'hierarchy.storeyControls.gapUnitLabel': 'm between levels',
-  'hierarchy.storeyControls.soloHintWithStorey': 'Showing only {name} · choose Solo storey on another row to switch',
+  'hierarchy.storeyControls.soloHintWithStorey': 'Showing only {name} · click another storey to switch',
   'hierarchy.storeyControls.soloHintNoStorey': 'Choose Solo storey on a row to show only it',
   'hierarchy.storeyControls.stackedHintClickStorey': 'Choose Solo storey on a row to show only that level',
   // HierarchyPanel: header / empty states

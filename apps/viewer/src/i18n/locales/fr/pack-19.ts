@@ -144,7 +144,7 @@ export const pack19Fr = {
   "hierarchy.storeyControls.floorplanPickTooltip": "Choisir un étage pour afficher son plan",
   "hierarchy.storeyControls.gapLabel": "Écart",
   "hierarchy.storeyControls.gapUnitLabel": "m entre étages",
-  "hierarchy.storeyControls.soloHintWithStorey": "Affichage de {name} uniquement · choisissez Isoler cet étage sur une autre ligne pour changer",
+  "hierarchy.storeyControls.soloHintWithStorey": "Affichage de {name} uniquement · cliquez sur un autre étage pour changer",
   "hierarchy.storeyControls.soloHintNoStorey": "Choisissez Isoler cet étage sur une ligne pour n’afficher que celui-ci",
   "hierarchy.storeyControls.stackedHintClickStorey": "Choisissez Isoler cet étage sur une ligne pour n’afficher que cet étage",
   "hierarchy.panel.title": "Hiérarchie",

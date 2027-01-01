@@ -172,7 +172,7 @@ export const pack24It = {
   "hierarchy.storeyControls.floorplanPickTooltip": "Scegli un piano per mostrarne la pianta",
   "hierarchy.storeyControls.gapLabel": "Distanza",
   "hierarchy.storeyControls.gapUnitLabel": "m tra i piani",
-  "hierarchy.storeyControls.soloHintWithStorey": "Visualizzato solo {name} · scegli Solo questo piano su un'altra riga per cambiare",
+  "hierarchy.storeyControls.soloHintWithStorey": "Visualizzato solo {name} · fai clic su un altro piano per cambiare",
   "hierarchy.storeyControls.soloHintNoStorey": "Scegli Solo questo piano su una riga per mostrare solo quel piano",
   "hierarchy.storeyControls.stackedHintClickStorey": "Scegli Solo questo piano su una riga per mostrare solo quel piano",
   "hierarchy.panel.title": "Gerarchia",

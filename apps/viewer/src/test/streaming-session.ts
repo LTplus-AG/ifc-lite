@@ -98,8 +98,8 @@ export interface StreamedSession {
   preview: WorldBox | null;
 }
 
-/** Open `file` as a large one, call `use`, and close it. `opfs` keeps the saved index from one call to the next. */
-export async function withStreamed<T>(file: File, opfs: MemoryOpfs, use: (session: StreamedSession) => Promise<T>): Promise<T> {
+/** Open `file` as a large one, call `body`, and close it. `opfs` keeps the saved index from one call to the next. */
+export async function withStreamed<T>(file: File, opfs: MemoryOpfs, body: (session: StreamedSession) => Promise<T>): Promise<T> {
   await initWasm({ module_or_path: readFileSync(wasmPath) });
   const replaced: Array<[object, PropertyKey, PropertyDescriptor | undefined]> = [];
   const replace = (target: object, key: PropertyKey, value: unknown) => {
@@ -186,7 +186,7 @@ export async function withStreamed<T>(file: File, opfs: MemoryOpfs, use: (sessio
     const store = model()!.ifcDataStore as unknown as UnboundedDataStore;
     const savedTiles = () => deserializeTilesMeta(opfs.files.get('tiles_meta.bin')!.slice().buffer)!;
     const tiles = () => savedTiles().map(tile => ({ tileId: tile.tileId, productCount: tile.productCount, ...world(tile) }));
-    return await use({
+    return await body({
       store, scannerReplies, warm: !scannerReplies.length, preview, tiles,
       messages: () => getToasts().map(({ message }) => message), mixedUnits: () => model()?.mixedProjectUnits,
       async boxOf(...ids) {

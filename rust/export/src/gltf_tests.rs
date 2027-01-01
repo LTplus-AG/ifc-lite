@@ -306,10 +306,58 @@ fn single_pass_budget_never_changes_the_bounded_glb() {
     }
 }
 
-/// The single pass is opt-in: by default the bounded assembler keeps nothing.
+/// Small in-tree models for the single-pass tests: a rotated site and shared
+/// mapped items.
+fn single_pass_models() -> [&'static [u8]; 2] {
+    [
+        crate::frame_fixtures::ROTATED_SITE.as_bytes(),
+        include_bytes!("../../geometry/tests/fixtures/mapped_instances_synthetic.ifc"),
+    ]
+}
+
+/// With default options the bounded assembler meshes a model once (#16045): it
+/// writes the finished GLB without the file, where a second meshing pass would
+/// find no mesh and panic. The bytes match a forced two-pass export.
 #[test]
-fn single_pass_is_off_by_default() {
-    assert_eq!(GltfOptions::default().single_pass_budget_bytes, 0);
+fn default_bounded_export_meshes_the_model_once() {
+    for content in single_pass_models() {
+        let opts = GltfOptions::default();
+        let plan = plan_bounded_glb(content, &opts, None, opts.single_pass_budget_bytes);
+        let (one_pass, one_stats) = write_bounded_glb(b"", &opts, None, plan);
+
+        let forced = GltfOptions::default().with_single_pass_budget_bytes(0);
+        let (two_pass, two_stats) =
+            try_export_glb_streaming_bounded(content, &forced).expect("has geometry");
+        assert!(one_pass == two_pass, "single-pass GLB differs from the two-pass one");
+        assert_eq!(one_stats, two_stats);
+        let (by_default, _) = try_export_glb_streaming_bounded(content, &opts).expect("has geometry");
+        assert!(by_default == two_pass, "default GLB differs from the two-pass one");
+    }
+}
+
+/// Shapes over the budget are dropped and pass 2 meshes again: without the file
+/// it finds no mesh.
+#[test]
+#[should_panic(expected = "GLB streaming pass 2 saw 0 meshes")]
+fn a_model_over_the_budget_is_meshed_again() {
+    let opts = GltfOptions::default();
+    let plan = plan_bounded_glb(single_pass_models()[1], &opts, None, 1);
+    write_bounded_glb(b"", &opts, None, plan);
+}
+
+/// A budget that runs out at the first shape or partway never changes the GLB (#16045).
+#[test]
+fn over_budget_bounded_glb_is_byte_identical() {
+    for content in single_pass_models() {
+        let export = |budget| {
+            let opts = GltfOptions::default().with_single_pass_budget_bytes(budget);
+            try_export_glb_streaming_bounded(content, &opts).expect("has geometry").0
+        };
+        let two_pass = export(0);
+        for budget in [1, 400, 1000, 2000, 4000] {
+            assert!(export(budget) == two_pass, "budget={budget}: GLB differs");
+        }
+    }
 }
 
 /// The three budgets above take the three different routes: a budget that holds

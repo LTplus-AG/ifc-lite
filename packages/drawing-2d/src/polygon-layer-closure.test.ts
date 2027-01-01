@@ -427,7 +427,30 @@ describe('fills of a part of several colours', () => {
     expect(polygons).toHaveLength(2);
   });
 
-  it.each<[number, string]>([[450, 'closes along the wall'], [550, 'stays as each layer closes alone']])('a door wall with %i small squares in the same cut %s', (count, what) => {
+  // Two blocks whose bevels begin at the height up to which their far ends are painted: a line from one painted end to the other
+  // runs exactly through the corners of both.
+  const bevelled = (start: number): CutSegment[] => cut(GREEN,
+    ...path([0, 0.1], [0, 0], [1, 0], [1, start], [0.9, 0.2], [0, 0.2]), ...path([3, 0.2], [2.1, 0.2], [2, start], [2, 0], [3, 0], [3, 0.1]));
+  const expectBlocks = (polygons: DrawingPolygon[], start: number): void =>
+    expect(near(polygons, GREEN, [[[0, 0], [1, 0], [1, start], [0.9, 0.2], [0, 0.2]], [[3, 0.2], [2.1, 0.2], [2, start], [2, 0], [3, 0]]])
+      || near(polygons, GREEN, [[[0, 0.1], [0, 0], [1, 0], [1, start], [0.9, 0.2], [0, 0.2]], [[3, 0.2], [2.1, 0.2], [2, start], [2, 0], [3, 0], [3, 0.1]]])).toBe(true);
+
+  it.each<[number, string]>([[0.1, 'with'], [0.10015, 'with'], [0.1003, 'with'], [0.1, 'without']])('two bevelled blocks with caps at their far ends, the bevels from %s m: the gap stays empty, %s a body over one cap', (start, insert) => {
+    const caps = cut(RED, ...path([0, 0.2], [-0.02, 0.2], [-0.02, 0.1], [0, 0.1]), ...path([3, 0.1], [3.02, 0.1], [3.02, 0.2], [3, 0.2]));
+    const body = box(-0.01, 0.01, 0.14, 0.16);
+    const polygons = new PolygonBuilder().buildPolygons([...bevelled(start), ...caps, ...(insert === 'with' ? cut(BLUE, ...path(...body, body[0])) : [])]);
+    expectBlocks(polygons, start);
+    expect(near(polygons, RED, [box(-0.02, 0, 0.1, 0.2), box(3, 3.02, 0.1, 0.2)])).toBe(true);
+  });
+
+  it.each([false, true])('two bevelled blocks with painted far ends, without a colour: the gap stays empty (a body in it: %s)', (insert) => {
+    const ends = cut(GREY, [[0, 0.2], [0, 0.1]], [[3, 0.1], [3, 0.2]]).map(({ color: _, ...s }) => ({ ...s, materialId: 99 })), body = box(1.45, 1.55, 0.12, 0.18);
+    const polygons = new PolygonBuilder().buildPolygons([...bevelled(0.1), ...ends, ...(insert ? cut(BLUE, ...path(...body, body[0])) : [])]);
+    expectBlocks(polygons, 0.1);
+    expect(polygons).toHaveLength(insert ? 3 : 2);
+  });
+
+  it.each<[number, string]>([[300, 'closes along the wall'], [1000, 'stays as each layer closes alone']])('a door wall with %i small squares in the same cut %s', (count, what) => {
     // Finish, insulation, core, insulation, finish. Each alone, GREEN is joined through the core.
     const jambs = (color: Color, z0: number, z1: number): CutSegment[] => cut(color, ...[0, 4, 6, 10].map((x): [XZ, XZ] => [[x, z0], [x, z1]]));
     const face = (z: number): CutSegment[] => cut(RED, [[0, z], [4, z]], [[6, z], [10, z]]);

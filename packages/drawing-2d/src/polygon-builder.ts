@@ -21,14 +21,11 @@ import { point2DDistance, polygonSignedArea } from './math.js';
 
 import { removeCollinearRingVertices } from './polygon-helpers.js';
 import { closeOpenBands, type PolygonLoop } from './polygon-open-bands.js';
-import { fillsFitCut } from './polygon-layer-proof.js';
+import { LayerProof } from './polygon-layer-proof.js';
 import { layerClosings } from './polygon-layer-closure.js';
 import { assembleSegmentChains, classifyLoops, type SegmentChain } from './polygon-loop-assembly.js';
 
 export { simplifyPolygon, polygonBounds } from './polygon-helpers.js';
-
-/** A larger cut keeps its layers closed each on its own: to look at every place of it takes time that grows with its square. */
-const MOST_SEGMENTS = 2000;
 
 /** One layer's cut segments, and its chains once they are assembled. */
 interface LayerSegments {
@@ -208,7 +205,7 @@ export class PolygonBuilder {
    * share a colour. A single-material entity yields exactly one group and is built
    * as before, with no fill colour stamped (renderers keep their per-`ifcType` / per-entity fill).
    *
-   * Each layer is first closed on its own. Only when {@link fillsFitCut} finds a place where that can't be
+   * Each layer is first closed on its own. Only when {@link LayerProof} finds a place where that can't be
    * right are they all closed along one direction (#16118), and that is only taken when every layer closes
    * that way and the result passes the same check.
    */
@@ -235,9 +232,10 @@ export class PolygonBuilder {
 
     const separate = fills(groups.map((group) => this.buildLoops(this.chainsOf(group), multiMaterial && group.segments[0].color !== undefined)));
     // Layers that are closed rings already would close the same way again.
-    if (!multiMaterial || segments.length > MOST_SEGMENTS || groups.every((group) => this.isClosed(group))) return separate.flat();
+    if (!multiMaterial || groups.every((group) => this.isClosed(group))) return separate.flat();
     const lines = groups.map((group) => this.chainsOf(group).map((chain) => straight(chain, this.tolerance)));
-    if (fillsFitCut(lines, separate, this.tolerance)) return separate.flat();
+    const proof = new LayerProof(lines, this.tolerance);
+    if (proof.fits(separate, false) || proof.exhausted) return separate.flat();
     for (const closing of layerClosings(segments, this.tolerance)) {
       const loops: PolygonLoop[][] = [];
       for (const group of groups) {
@@ -247,7 +245,7 @@ export class PolygonBuilder {
       }
       if (loops.length < groups.length) continue;
       const joined = fills(loops);
-      if (fillsFitCut(lines, joined, this.tolerance)) return joined.flat();
+      if (proof.fits(joined, true)) return joined.flat();
     }
     return separate.flat();
   }

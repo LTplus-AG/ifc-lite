@@ -14,63 +14,214 @@ import { polygonLocalArea } from './math.js';
 
 /** Pieces of a line shorter than this many weld tolerances are not looked at: corners may be off by that much. */
 const LEAST = 4;
+/** How often an edge may be looked at for one cut, in all its tries. To sort one counts as many. A cut that needs more stays as its layers close alone. */
+const MOST_WORK = 4e6;
 
 /**
  * One row of the table for every edge: its box, its two ends, its direction, its length, its layer, whether it is a
  * line of the cut, and on which side a fill ends there: 1 left, -1 right, 0 none. Most edges are both.
  */
 const MIN_X = 0, MAX_X = 1, MIN_Y = 2, MAX_Y = 3, X = 4, Y = 5, END_X = 6, END_Y = 7, UX = 8, UY = 9, LENGTH = 10, LAYER = 11, CUT = 12, SIDE = 13, ROW = 14;
+/** An edge that only meets the one looked at, in one place. */
+const MEETS = -1;
+/** What {@link look} finds, or a layer. */
+const FITS = -1, WRONG = -2;
 
-/**
- * Walks along every line of the cut and every outline of a fill. At each piece of it:
- * - where the cut has a line, a fill of that line's layer has to end, and no other fill may. With several
- *   lines, as where two bodies touch, that goes for each;
- * - where it has none, one layer has to end and another one begin. Air there would need a line.
- *
- * `lines`: every layer's cut lines, joined end to end. `fills`: every layer's fills.
- */
-export function fillsFitCut(lines: readonly (readonly (readonly Point2D[])[])[], fills: readonly (readonly DrawingPolygon[])[], tolerance: number): boolean {
-  let most = 0;
-  for (const chains of lines) for (const chain of chains) most += chain.length;
-  for (const polygons of fills) for (const { polygon } of polygons) most = polygon.holes.reduce((sum, hole) => sum + hole.length, most + polygon.outer.length);
-  const table = new Float64Array(most * ROW), o = lines[0][0][0];
-  let size = 0;
-  const add = (ax: number, ay: number, bx: number, by: number, layer: number, side: number): void => {
+/** What lies at one piece of a line, for every layer: lines of the cut, outlines drawn, and how many of these have their fill on the left less those on the right. */
+interface Here { cut: number[]; drawn: number[]; net: number[] }
+
+/** One cut of a part. `lines`: every layer's cut lines, joined end to end. */
+export class LayerProof {
+  private table: Float64Array;
+  private size = 0;
+  /** Where the rows of each layer's lines begin, and where the last ones end. */
+  private readonly lines: number[] = [0];
+  /** The same for its outlines that are no lines. They come after all lines. */
+  private readonly rest: number[] = [];
+  private readonly o: Point2D;
+  private work = MOST_WORK;
+
+  constructor(lines: readonly (readonly (readonly Point2D[])[])[], private readonly tolerance: number) {
+    let most = 0;
+    for (const chains of lines) for (const chain of chains) most += chain.length;
+    this.table = new Float64Array(most * 2 * ROW);
+    this.o = lines[0][0][0];
+    lines.forEach((chains, layer) => {
+      for (const chain of chains) for (let k = 1; k < chain.length; k++) this.add(chain[k - 1].x - this.o.x, chain[k - 1].y - this.o.y, chain[k].x - this.o.x, chain[k].y - this.o.y, layer, 0);
+      this.lines.push(this.size);
+    });
+  }
+
+  /** Whether too much had to be looked at. Then nothing fits any more. */
+  get exhausted(): boolean {
+    return this.work < 0;
+  }
+
+  /**
+   * Walks along every line of the cut and every outline of a fill. At each piece of it:
+   * - where the cut has a line, a fill of that line's layer has to end, and no other fill may. With several
+   *   lines, as where two bodies touch, that goes for each;
+   * - where it has none, one layer has to end and another one begin. Air there would need a line.
+   *
+   * Fills that are `joined` anew also have to cover each place once or not at all, every layer for itself. An
+   * outline that crosses itself covers a place once less than none, and there its left can't be told from its right.
+   *
+   * `fills`: every layer's fills.
+   */
+  fits(fills: readonly (readonly DrawingPolygon[])[], joined: boolean): boolean {
+    this.size = this.lines[this.lines.length - 1];
+    this.rest.length = 0;
+    this.rest.push(this.size);
+    for (let row = 0; row < this.size; row += ROW) this.table[row + SIDE] = 0;
+    fills.forEach((polygons, layer) => {
+      for (const { polygon } of polygons) {
+        this.outline(polygon.outer, layer, polygonLocalArea(polygon.outer) > 0 ? 1 : -1);
+        for (const hole of polygon.holes) this.outline(hole, layer, polygonLocalArea(hole) > 0 ? -1 : 1);
+      }
+      this.rest.push(this.size);
+    });
+    return (!joined || this.linesCoveredOnce()) && this.allFit(joined) && !this.exhausted;
+  }
+
+  private add(ax: number, ay: number, bx: number, by: number, layer: number, side: number): void {
     const dx = bx - ax, dy = by - ay, length = Math.sqrt(dx * dx + dy * dy);
-    if (length < tolerance) return;
-    table[size + MIN_X] = ax < bx ? ax : bx; table[size + MAX_X] = ax < bx ? bx : ax;
-    table[size + MIN_Y] = ay < by ? ay : by; table[size + MAX_Y] = ay < by ? by : ay;
-    table[size + X] = ax; table[size + Y] = ay; table[size + END_X] = bx; table[size + END_Y] = by; table[size + UX] = dx / length; table[size + UY] = dy / length;
-    table[size + LENGTH] = length; table[size + LAYER] = layer; table[size + CUT] = side === 0 ? 1 : 0; table[size + SIDE] = side;
-    size += ROW;
-  };
-  // An outline mostly runs along its layer's own lines, one after the other: then that row stands for both.
-  const outline = (ring: readonly Point2D[], layer: number, side: number, first: number, end: number): void => {
-    let next = first, step = ROW, ax = ring[ring.length - 1].x - o.x, ay = ring[ring.length - 1].y - o.y;
+    if (length === 0 || (side === 0 && length < this.tolerance)) return;
+    if (this.size === this.table.length) {
+      const larger = new Float64Array(this.size * 2 + ROW * 16);
+      larger.set(this.table);
+      this.table = larger;
+    }
+    const table = this.table, row = this.size;
+    table[row + MIN_X] = ax < bx ? ax : bx; table[row + MAX_X] = ax < bx ? bx : ax;
+    table[row + MIN_Y] = ay < by ? ay : by; table[row + MAX_Y] = ay < by ? by : ay;
+    table[row + X] = ax; table[row + Y] = ay; table[row + END_X] = bx; table[row + END_Y] = by;
+    table[row + UX] = dx / length; table[row + UY] = dy / length; table[row + LENGTH] = length;
+    table[row + LAYER] = layer; table[row + CUT] = side === 0 ? 1 : 0; table[row + SIDE] = side;
+    this.size += ROW;
+  }
+
+  /** An outline mostly runs along its layer's own lines, one after the other: then that row stands for both. */
+  private outline(ring: readonly Point2D[], layer: number, side: number): void {
+    const { o } = this, first = this.lines[layer], end = this.lines[layer + 1];
+    let next = first, ax = ring[ring.length - 1].x - o.x, ay = ring[ring.length - 1].y - o.y;
     for (const p of ring) {
+      if (this.exhausted) return;
       const bx = p.x - o.x, by = p.y - o.y;
+      const table = this.table; // a larger one, perhaps, since the last edge
       let row = next;
-      if (row < first || row >= end || !spans(table, row, ax, ay, bx, by)) for (row = first; row < end && !spans(table, row, ax, ay, bx, by);) row += ROW;
+      if (row < first || row >= end || !spans(table, row, ax, ay, bx, by)) {
+        for (row = first; row < end && !spans(table, row, ax, ay, bx, by);) row += ROW;
+        this.work -= (row - first) / ROW;
+      }
       if (row < end) {
         const forward = table[row + X] === ax && table[row + Y] === ay;
         table[row + SIDE] = forward ? side : -side;
-        step = forward ? ROW : -ROW;
-        next = row + step;
-      } else add(ax, ay, bx, by, layer, side);
+        next = row + (forward ? ROW : -ROW);
+      } else this.add(ax, ay, bx, by, layer, side);
       ax = bx; ay = by;
     }
-  };
-  const ends = lines.map((chains, layer) => {
-    for (const chain of chains) for (let k = 1; k < chain.length; k++) add(chain[k - 1].x - o.x, chain[k - 1].y - o.y, chain[k].x - o.x, chain[k].y - o.y, layer, 0);
-    return size;
-  });
-  fills.forEach((polygons, layer) => {
-    for (const { polygon } of polygons) {
-      outline(polygon.outer, layer, polygonLocalArea(polygon.outer) > 0 ? 1 : -1, ends[layer - 1] ?? 0, ends[layer]);
-      for (const hole of polygon.holes) outline(hole, layer, polygonLocalArea(hole) > 0 ? -1 : 1, ends[layer - 1] ?? 0, ends[layer]);
+  }
+
+  /** Beside every line that is its own layer's outline: whether this layer covers both sides once or not at all. */
+  private linesCoveredOnce(): boolean {
+    const { table, lines, tolerance } = this;
+    for (let layer = 0; layer + 1 < lines.length; layer++) for (let row = lines[layer]; row < lines[layer + 1]; row += ROW) {
+      if (table[row + SIDE] !== 0 && table[row + LENGTH] > tolerance * LEAST && !this.coveredOnce(row, table[row + LENGTH] / 2, layer, layer + 1)) return false;
     }
-  });
-  return allFit(table, size, lines.length, tolerance);
+    return true;
+  }
+
+  private allFit(joined: boolean): boolean {
+    const { table, size, tolerance } = this, apart = tolerance * 2, least = tolerance * LEAST, rows = size / ROW, layers = this.lines.length - 1;
+    const here: Here = { cut: new Array(layers).fill(0), drawn: new Array(layers).fill(0), net: new Array(layers).fill(0) };
+    const at: number[] = [], what: number[] = [], within: number[] = [], seen = new Uint8Array(rows);
+    for (let i = 0; i < size; i += ROW) {
+      const l = table[i + LENGTH];
+      // Where nothing else lies along a line with its own fill, that fits. Anything else there is looked at itself.
+      if (l <= least || seen[i / ROW] !== 0 || (table[i + CUT] !== 0 && table[i + SIDE] !== 0)) continue;
+      if ((this.work -= rows) < 0) return false;
+      const ax = table[i + X], ay = table[i + Y], ux = table[i + UX], uy = table[i + UY], own = table[i + LAYER];
+      const left = table[i + MIN_X] - apart, right = table[i + MAX_X] + apart, low = table[i + MIN_Y] - apart, high = table[i + MAX_Y] + apart;
+      // Where an edge begins or ends along this one. `what`: its row, times four, +2 when it runs the other way, +1 when it ends. Or where one meets it.
+      let events = 0, inside = 0;
+      for (let j = 0; j < size; j += ROW) {
+        if (table[j + MIN_X] > right || table[j + MAX_X] < left || table[j + MIN_Y] > high || table[j + MAX_Y] < low) continue;
+        const m = table[j + LENGTH], dx = table[j + X] - ax, dy = table[j + Y] - ay, vx = table[j + UX], vy = table[j + UY];
+        const turn = ux * vy - uy * vx, start = ux * dy - uy * dx, rise = turn * m, p = dx * ux + dy * uy, run = (ux * vx + uy * vy) * m;
+        // Both ends of the shorter one have to lie on the line of the longer one.
+        if (m < tolerance || (l >= m ? offLine(start, rise, apart) : offLine(vy * dx - vx * dy, -turn * l, apart))) {
+          if (!joined || rise === 0) continue;
+          const t = Math.min(1, Math.max(0, -start / rise)), place = p + t * run;
+          if (place <= 0 || place >= l || Math.abs(start + t * rise) > apart) continue;
+          at[events] = place; what[events++] = MEETS;
+          continue;
+        }
+        const from = Math.max(0, run > 0 ? p : p + run), to = Math.min(l, run > 0 ? p + run : p);
+        if (to <= from) continue;
+        if (to - from >= m - least) within[inside++] = j / ROW;
+        at[events] = from; what[events++] = j * 4 + (run > 0 ? 0 : 2);
+        at[events] = to; what[events++] = j * 4 + (run > 0 ? 1 : 3);
+      }
+      inOrder(at, what, events);
+      if ((this.work -= events * 16) < 0) return false;
+      // At the back of a niche as deep as a layer the cut gives the line to that layer, though the next one begins there.
+      // Then the next one's edge goes straight on, before it or after it, as the boundary of those two.
+      let before = -1, waiting = -1, niche = false;
+      for (let e = 0; e < events; e++) {
+        if (what[e] !== MEETS) {
+          const j = what[e] >> 2, layer = table[j + LAYER], side = table[j + SIDE], one = what[e] & 1 ? -1 : 1;
+          here.cut[layer] += one * table[j + CUT];
+          if (side !== 0) { here.drawn[layer] += one; here.net[layer] += what[e] & 2 ? -one * side : one * side; }
+        }
+        if (e + 1 === events || at[e + 1] - at[e] <= least) continue;
+        if ((this.work -= layers) < 0) return false;
+        const found = look(here);
+        if (found === WRONG) return false;
+        if (joined && !this.coveredOnce(i, (at[e] + at[e + 1]) / 2, 0, layers)) return false;
+        if (found === FITS) {
+          before = boundary(here, own);
+          if (waiting >= 0 && waiting !== before) return false;
+          waiting = -1;
+        } else {
+          niche = true;
+          // Every edge there sees this, only the next layer's own can tell.
+          if (table[i + SIDE] === 0 || here.net[own] === 0 || before === found) continue;
+          if (waiting >= 0 && waiting !== found) return false;
+          waiting = found;
+        }
+      }
+      if (waiting >= 0) return false;
+      // What lies here with its whole length has been looked at too.
+      if (!niche) for (let k = 0; k < inside; k++) seen[within[k]] = 1;
+    }
+    return true;
+  }
+
+  /** Whether each of these layers covers both sides of a row, so far along it, once or not at all. */
+  private coveredOnce(row: number, along: number, from: number, to: number): boolean {
+    const { table, lines, rest, tolerance } = this, ux = table[row + UX], uy = table[row + UY];
+    for (const off of [-3 * tolerance, 3 * tolerance]) {
+      const x = table[row + X] + along * ux - off * uy, y = table[row + Y] + along * uy + off * ux;
+      for (let layer = from; layer < to; layer++) {
+        if ((this.work -= (lines[layer + 1] - lines[layer] + rest[layer + 1] - rest[layer]) / ROW) < 0) return false;
+        const times = covers(table, lines[layer], lines[layer + 1], x, y) + covers(table, rest[layer], rest[layer + 1], x, y);
+        if (times < 0 || times > 1) return false;
+      }
+    }
+    return true;
+  }
+}
+
+/** How often the outlines in these rows go round this place, those that run the wrong way round taken off. */
+function covers(table: Float64Array, from: number, to: number, x: number, y: number): number {
+  let times = 0;
+  for (let j = from; j < to; j += ROW) {
+    const ay = table[j + Y], by = table[j + END_Y];
+    if (ay > y === by > y) continue;
+    const ax = table[j + X];
+    if (ax + (y - ay) / (by - ay) * (table[j + END_X] - ax) > x) times += by > ay ? table[j + SIDE] : -table[j + SIDE];
+  }
+  return times;
 }
 
 /** Whether a row is a line of the cut between these two points, either way round, that no outline has been found for yet. */
@@ -79,79 +230,24 @@ function spans(table: Float64Array, row: number, ax: number, ay: number, bx: num
   return table[row + SIDE] === 0 && ((x === ax && y === ay && endX === bx && endY === by) || (x === bx && y === by && endX === ax && endY === ay));
 }
 
-function allFit(table: Float64Array, size: number, layers: number, tolerance: number): boolean {
-  const apart = tolerance * 2, least = tolerance * LEAST;
-  const here: Here = { cut: new Array(layers).fill(0), drawn: new Array(layers).fill(0), net: new Array(layers).fill(0) };
-  const at: number[] = [], what: number[] = [], within: number[] = [], seen = new Uint8Array(size / ROW);
-  for (let i = 0; i < size; i += ROW) {
-    const l = table[i + LENGTH];
-    // Where nothing else lies along a line with its own fill, that fits. Anything else there is looked at itself.
-    if (l <= least || seen[i / ROW] !== 0 || (table[i + CUT] !== 0 && table[i + SIDE] !== 0)) continue;
-    const ax = table[i + X], ay = table[i + Y], ux = table[i + UX], uy = table[i + UY], own = table[i + LAYER];
-    const left = table[i + MIN_X] - apart, right = table[i + MAX_X] + apart, low = table[i + MIN_Y] - apart, high = table[i + MAX_Y] + apart;
-    // Where an edge begins or ends along this one, in order. `what`: its row, times four, +2 when it runs the other way, +1 when it ends.
-    let events = 0, inside = 0;
-    for (let j = 0; j < size; j += ROW) {
-      if (table[j + MIN_X] > right || table[j + MAX_X] < left || table[j + MIN_Y] > high || table[j + MAX_Y] < low) continue;
-      const m = table[j + LENGTH], dx = table[j + X] - ax, dy = table[j + Y] - ay, vx = table[j + UX], vy = table[j + UY];
-      const turn = ux * vy - uy * vx;
-      const start = ux * dy - uy * dx, rise = turn * m, ownStart = vy * dx - vx * dy, ownRise = -turn * l;
-      // A boundary of two layers runs through no other line.
-      if (crosses(start, rise, apart) && crosses(ownStart, ownRise, apart)) return false;
-      // Both ends of the shorter one have to lie on the line of the longer one.
-      if (l >= m ? offLine(start, rise, apart) : offLine(ownStart, ownRise, apart)) continue;
-      const p = dx * ux + dy * uy, along = (ux * vx + uy * vy) * m, q = p + along;
-      const from = Math.max(0, p < q ? p : q), to = Math.min(l, p < q ? q : p);
-      if (to <= from) continue;
-      if (to - from >= m - least) within[inside++] = j / ROW;
-      for (let end = 0; end < 2; end++) {
-        const place = end ? to : from;
-        let k = events++;
-        for (; k > 0 && at[k - 1] > place; k--) { at[k] = at[k - 1]; what[k] = what[k - 1]; }
-        at[k] = place; what[k] = j * 4 + (along > 0 ? 0 : 2) + end;
-      }
-    }
-    // At the back of a niche as deep as a layer the cut gives the line to that layer, though the next one begins there.
-    // Then the next one's edge goes straight on, before it or after it, as the boundary of those two.
-    let before = -1, waiting = -1, niche = false;
-    for (let e = 0; e < events; e++) {
-      const j = what[e] >> 2, layer = table[j + LAYER], side = table[j + SIDE], one = what[e] & 1 ? -1 : 1;
-      here.cut[layer] += one * table[j + CUT];
-      if (side !== 0) { here.drawn[layer] += one; here.net[layer] += what[e] & 2 ? -one * side : one * side; }
-      if (e + 1 === events || at[e + 1] - at[e] <= least) continue;
-      const found = look(here);
-      if (found === WRONG) return false;
-      if (found === FITS) {
-        before = boundary(here, own);
-        if (waiting >= 0 && waiting !== before) return false;
-        waiting = -1;
-      } else {
-        niche = true;
-        // Every edge there sees this, only the next layer's own can tell.
-        if (table[i + SIDE] === 0 || here.net[own] === 0 || before === found) continue;
-        if (waiting >= 0 && waiting !== found) return false;
-        waiting = found;
-      }
-    }
-    if (waiting >= 0) return false;
-    // What lies here with its whole length has been looked at too.
-    if (!niche) for (let k = 0; k < inside; k++) seen[within[k]] = 1;
-  }
-  return true;
-}
-
-function crosses(start: number, rise: number, apart: number): boolean {
-  return (start > apart && start + rise < -apart) || (start < -apart && start + rise > apart);
-}
-
 function offLine(start: number, rise: number, apart: number): boolean {
   return start > apart || start < -apart || start + rise > apart || start + rise < -apart;
 }
 
-/** What lies at one piece of a line, for every layer: lines of the cut, outlines drawn, and how many of these have their fill on the left less those on the right. */
-interface Here { cut: number[]; drawn: number[]; net: number[] }
-
-const FITS = -1, WRONG = -2;
+/** Puts the first `events` of both lists in order of `at`. */
+function inOrder(at: number[], what: number[], events: number): void {
+  if (events > 32) {
+    const order = Array.from({ length: events }, (_, e): [number, number] => [at[e], what[e]]).sort((a, b) => a[0] - b[0]);
+    for (let e = 0; e < events; e++) [at[e], what[e]] = order[e];
+    return;
+  }
+  for (let e = 1; e < events; e++) {
+    const place = at[e], it = what[e];
+    let k = e;
+    for (; k > 0 && at[k - 1] > place; k--) { at[k] = at[k - 1]; what[k] = what[k - 1]; }
+    at[k] = place; what[k] = it;
+  }
+}
 
 /** FITS, WRONG, or the layer whose only line has no fill of its own but one of another layer on one side. */
 function look({ cut, drawn, net }: Here): number {

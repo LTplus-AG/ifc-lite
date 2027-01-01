@@ -246,6 +246,30 @@ fn a_piece_that_touches_the_outer_shell_does_not_stop_the_search_14136() {
     each_seam(&[inward_cube(1.0, 2.0), moved(inward_cube(0.0, 2.0), at), island], OUTER - 8.0 + 8.0 - 1.0, "an island in a void flush with the outer face");
 }
 
+/// KNOWN LIMIT, not the right volume (985). A void flush with an EDGE of the
+/// outer shell has corners on that edge, and from there both rays of a pair
+/// leave the solid at once, so the search reads the void as outside. The
+/// void is then turned outward, as before, and the island in it is settled
+/// by the outer shell and stays solid: 1001. The same mesh without a seam
+/// gives 999 (void outward, island a cavity of it), and so does a void flush
+/// with one face. Pinned so that a change here is noticed, not to keep it.
+#[test]
+fn known_limit_an_island_in_a_void_flush_with_an_outer_edge_14136() {
+    let void = moved(inward_cube(0.0, 2.0), [8.0, 8.0, 4.0]);
+    let island = moved(cube_at(0.0, 1.0, &[]), [8.5, 8.5, 4.5]);
+    let inner = [inward_cube(1.0, 2.0), void, island];
+    let off: Vec<String> = SEAMS
+        .into_iter()
+        .filter_map(|seam| {
+            let (volume, untouched) = oriented(seam, false, &inner);
+            let known = if matches!(seam, Seam::No) { OUTER - 8.0 + 8.0 - 1.0 } else { OUTER - 8.0 + 8.0 + 1.0 };
+            let same = untouched && (volume - known).abs() < 1e-2;
+            (!same).then(|| format!("{seam:?}: volume {volume}, known limit {known}, outer shell untouched: {untouched}"))
+        })
+        .collect();
+    assert!(off.is_empty(), "right would be 985 for every seam: {off:?}");
+}
+
 /// One triangle collapsed to a line in a face of the outer shell. Its two
 /// half-edges pair with each other, so it passes as a closed piece of one
 /// triangle, with its corners on the shell. It encloses nothing and is no

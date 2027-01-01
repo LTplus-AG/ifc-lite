@@ -56,8 +56,12 @@ interface MeshData {
 }
 ```
 
-Two contracts to respect when consuming `MeshData`:
+Three contracts to respect when consuming `MeshData`:
 
+- **Not every mesh is part of the building**: rooms, zones, openings and virtual
+  elements also arrive as meshes, and so do the shapes of IFC types, which have no
+  place in the building. Leave them out before you draw: `builtMeshes()` below
+  does it.
 - **`origin`**: render position (Y-up, metres) = origin + position. This keeps
   f32 precision on building-scale coordinates. Fold it in by translating the
   mesh (`threeMesh.position.fromArray(mesh.origin)`), or by adding it to the
@@ -95,6 +99,15 @@ The blocks below build one small program. The first line of each block names its
 // src/ifc-to-threejs.ts
 import * as THREE from 'three';
 import type { MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+export const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+
+// Draw only these. Leaves out what is not built, and type geometry: shapes of IFC type objects that have no place in the building.
+export function builtMeshes(meshes: MeshData[]): MeshData[] {
+  return selectModelMeshes(meshes).filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+}
 
 export function meshDataToThree(mesh: MeshData): THREE.Mesh {
   const geometry = new THREE.BufferGeometry();
@@ -168,12 +181,9 @@ function fitCamera(object: THREE.Object3D): void {
 ```typescript
 // src/main.ts, continued
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
-import { meshDataToThree } from './ifc-to-threejs.js';
+import { builtMeshes, meshDataToThree } from './ifc-to-threejs.js';
 
 const processor = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
-// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
-const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
 const building = new THREE.Group();
 scene.add(building);
@@ -202,27 +212,26 @@ async function showModel(buffer: Uint8Array): Promise<void> {
     if (event.type === 'batch') meshes.push(...event.meshes);
   }
 
-  const model = selectModelMeshes(meshes) // without type geometry
-    .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
-  for (const mesh of model) building.add(meshDataToThree(mesh));
+  for (const mesh of builtMeshes(meshes)) building.add(meshDataToThree(mesh));
 }
 ```
 
 Four details decide what you see:
 
 - **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
-- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `selectModelMeshes()` leaves these shapes out. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
-- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the example leaves them out by `ifcType`.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `builtMeshes()` leaves these shapes out with `selectModelMeshes()`. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
+- **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so `builtMeshes()` leaves them out by `ifcType`.
 - **Origin:** `meshDataToThree()` moves every mesh by its `origin`. Without it, every element ends up around the zero point.
 
 ## Streaming (Progressive Display)
 
 To show geometry while it loads, draw each batch as it arrives. This `showModel()`
-**replaces** the one above, and the import of `selectModelMeshes` is no longer needed:
+**replaces** the one above, and the import of `builtMeshes` is no longer needed:
 
 ```typescript
 // src/main.ts, instead of showModel() above
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+import { notBuilt } from './ifc-to-threejs.js';
 
 // Leaves out what is not built, and type geometry.
 const isBuilt = (mesh: MeshData) =>

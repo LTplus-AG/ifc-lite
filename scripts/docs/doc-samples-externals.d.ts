@@ -67,9 +67,13 @@ declare module 'three/addons/controls/OrbitControls.js' {
 declare module '@babylonjs/core';
 // Files the tutorials have the reader create next to `src/main.ts`.
 declare module '*/ifc-to-threejs.js' {
+  export const notBuilt: string[];
+  export function builtMeshes(meshes: import('@ifc-lite/geometry').MeshData[]): import('@ifc-lite/geometry').MeshData[];
   export function meshDataToThree(...args: any[]): any;
 }
 declare module '*/ifc-to-babylon.js' {
+  export const notBuilt: string[];
+  export function builtMeshes(meshes: import('@ifc-lite/geometry').MeshData[]): import('@ifc-lite/geometry').MeshData[];
   export function meshDataToBabylon(...args: any[]): any;
 }
 declare module '*/ifc-data.js' {

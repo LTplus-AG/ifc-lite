@@ -64,6 +64,7 @@ function collectMeshesFromPrePass(
   prePass: ByteStreamingPrePassResult,
   sharedRtcOffset?: { x: number; y: number; z: number },
 ): { meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number } {
+  reportUnitRefusal(prePass, false);
   const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
   const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
   const meshes: MeshData[] = [];
@@ -212,7 +213,7 @@ export async function* processStreamingBytes(
 
     // Always publish the selected frame, including authoritative false/zero.
     yield { type: 'rtcOffset', rtcOffset: { x: rtc.x, y: rtc.y, z: rtc.z }, hasRtc: rtc.needsShift };
-    if (reportUnitRefusal(prePass)) yield { type: 'unitRefused' };
+    if (reportUnitRefusal(prePass, true)) yield { type: 'unitRefused' };
 
     const buildingRotation = prePass.buildingRotation ?? undefined;
     if (!prePass.jobs || prePass.totalJobs === 0) {

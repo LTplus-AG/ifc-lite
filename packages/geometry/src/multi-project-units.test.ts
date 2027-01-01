@@ -220,6 +220,20 @@ describe('multi-project unit batching (#14634)', () => {
     warn.mockRestore();
   });
 
+  it('refuses a synchronous result when every length unit is unusable (#16104)', () => {
+    const api = {
+      buildPrePassOnce: () => ({
+        ...makeMultiProjectPrePass(Float64Array.of(NaN, NaN, NaN), Float64Array.of(1, 1, 1)),
+        unitRefused: true,
+      }),
+      clearPrePassCache: vi.fn(),
+    };
+    const bridge = { getApi: () => api, retireTrappedApi: () => false };
+    expect(() => collectMeshesViaPrePass(bridge as never, new CoordinateHandler(), Uint8Array.of(1)))
+      .toThrow(/length unit.*no geometry/i);
+    expect(api.clearPrePassCache).toHaveBeenCalledOnce();
+  });
+
   it('remeshOnApi splits target jobs by project unit class', () => {
     const calls: Array<{ ids: number[]; unitScale: number; angle: number | undefined }> = [];
     const api = {

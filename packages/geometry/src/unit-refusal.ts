@@ -25,9 +25,10 @@ export function unitRefusal(refused: boolean | undefined, units?: ProjectUnitCol
         if (sample.length < 10) sample.push(id);
       }
     },
-    report() {
+    report(stream: boolean) {
       if (total) {
         const message = 'IFC length unit has no usable conversion to metres. No geometry can be produced.';
+        if (!stream) throw new Error(message);
         console.error(message);
         return;
       }
@@ -38,10 +39,10 @@ export function unitRefusal(refused: boolean | undefined, units?: ProjectUnitCol
   };
 }
 
-export function reportUnitRefusal(prePass: ByteStreamingPrePassResult): boolean {
+export function reportUnitRefusal(prePass: ByteStreamingPrePassResult, stream: boolean): boolean {
   const refusal = unitRefusal(prePass.unitRefused, prePass.projectUnits);
   if (!refusal) return false;
   if (prePass.jobs) refusal.add(prePass.jobs);
-  refusal.report();
+  refusal.report(stream);
   return true;
 }

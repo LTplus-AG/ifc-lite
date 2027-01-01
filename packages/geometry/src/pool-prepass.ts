@@ -228,7 +228,7 @@ export function installPoolPrepass(host: PrepassHost) {
         // prepassDone flips even when totalJobs === 0.
         if (!prepassCompleteSeen) {
           prepassCompleteSeen = true;
-          refusal?.report();
+          refusal?.report(true);
           onPrepassComplete();
         }
       }

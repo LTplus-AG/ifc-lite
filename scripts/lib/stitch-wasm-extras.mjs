@@ -20,15 +20,44 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './is-main-entry.mjs';
-import { parseClassMembers, parseTopLevelDecls } from './wasm-dts-scanner.mjs';
+import { parseClassMembers, parseTopLevelDecls, stripExportedFunctionDts } from './wasm-dts-scanner.mjs';
 import { compareWasmExports } from './wasm-export-parity.mjs';
-import {
-  BLOB_RASTER_BRIDGE_JS,
-  INTERNAL_BRIDGE_EXPORTS,
-  stripInternalCoreDts,
-  stripInternalExtrasDts,
-  wireCoreBlobRasterBridge,
-} from './stitch-blob-raster.mjs';
+
+const INTERNAL_BRIDGE_EXPORTS = new Set(['__ifcLiteSetBlobRasterDecoder', '__ifcLiteDecodeBlobRaster']);
+const BLOB_RASTER_BRIDGE_JS = `let __blobRasterMissingWarned = false;
+function __decodeBlobRasterBridge(bytes) {
+  let mod = __extrasMod;
+  if (!mod && !__extrasReady) {
+    try {
+      mod = __resolveNodeExtras();
+    } catch (err) {
+      if (!__blobRasterMissingWarned) {
+        __blobRasterMissingWarned = true;
+        console.warn('[ifc-lite] Embedded IfcBlobTexture decoder failed to initialize; continuing without texture:', err);
+      }
+      return undefined;
+    }
+  }
+  if (!mod || typeof mod.__ifcLiteDecodeBlobRaster !== 'function') {
+    if (!__blobRasterMissingWarned) {
+      __blobRasterMissingWarned = true;
+      console.warn('[ifc-lite] Embedded IfcBlobTexture decoder is not initialized; continuing without texture.');
+    }
+    return undefined;
+  }
+  return mod.__ifcLiteDecodeBlobRaster(bytes);
+}`;
+
+export function wireCoreBlobRasterBridge(coreJs) {
+  if (!coreJs.includes('__ifcLiteSetBlobRasterDecoder')) return coreJs;
+  const exportFn = /^export function __ifcLiteSetBlobRasterDecoder\(/gm;
+  if ([...coreJs.matchAll(exportFn)].length !== 1) throw new Error('Unexpected __ifcLiteSetBlobRasterDecoder export shape in pkg/ifc-lite.js; update stitch-wasm-extras.mjs.');
+  const finalizeTail = /^([ \t]*)wasm\.__wbindgen_start\(\);\r?\n\1return wasm;\r?\n\}/gm;
+  if ([...coreJs.matchAll(finalizeTail)].length !== 1) throw new Error('Unexpected wasm-bindgen __wbg_finalize_init shape in pkg/ifc-lite.js; update stitch-wasm-extras.mjs.');
+  return coreJs
+    .replace(exportFn, 'function __ifcLiteSetBlobRasterDecoder(')
+    .replace(finalizeTail, (_, indent) => `${indent}wasm.__wbindgen_start();\n${indent}__ifcLiteSetBlobRasterDecoder(__decodeBlobRasterBridge);\n${indent}return wasm;\n}`);
+}
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MARKER_JS = '// ifc-lite lazy extras bridge (scripts/lib/stitch-wasm-extras.mjs)';
@@ -230,11 +259,8 @@ function guardExtrasInitialization(js) {
   const finalize = /^function __wbg_finalize_init\(instance, module\) \{\n((?:[ \t].*\n)*)    wasm\.__wbindgen_start\(\);\n    return wasm;\n\}/gm;
   const resume = /(^[ \t]*const \{ instance, module \} = await __wbg_load\(await module_or_path, imports\);)(?:[ \t]*\r?\n)+([ \t]*)(return __wbg_finalize_init\(instance, module\);)/gm;
   const fastPath = /^([ \t]*)if \(wasm !== undefined\) return wasm;$/gm;
-  if ([...js.matchAll(finalize)].length !== 1 || [...js.matchAll(resume)].length !== 1 ||
-      [...js.matchAll(fastPath)].length !== 2) {
-    throw new Error(
-      'Unexpected wasm-bindgen __wbg_init_once finalize shape in pkg-extras/ifc-lite-extras.js; update stitch-wasm-extras.mjs guard.',
-    );
+  if ([...js.matchAll(finalize)].length !== 1 || [...js.matchAll(resume)].length !== 1 || [...js.matchAll(fastPath)].length !== 2) {
+    throw new Error('Unexpected wasm-bindgen __wbg_init_once finalize shape in pkg-extras/ifc-lite-extras.js; update stitch-wasm-extras.mjs guard.');
   }
   // The generated startup needs the exports during __wbindgen_start, but only
   // a successfully started instance should win over a pending async load.
@@ -266,10 +292,10 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
   const extrasDtsPath = join(extrasDir, 'ifc-lite-extras.d.ts');
   const extrasJsPath = join(extrasDir, 'ifc-lite-extras.js');
 
-  const coreDts = stripInternalCoreDts(readFileSync(coreDtsPath, 'utf8'));
+  const coreDts = stripExportedFunctionDts(readFileSync(coreDtsPath, 'utf8'), '__ifcLiteSetBlobRasterDecoder');
   const coreJs = wireCoreBlobRasterBridge(readFileSync(coreJsPath, 'utf8'));
   const rawExtrasDts = readFileSync(extrasDtsPath, 'utf8');
-  const extrasDts = stripInternalExtrasDts(rawExtrasDts);
+  const extrasDts = stripExportedFunctionDts(rawExtrasDts, '__ifcLiteDecodeBlobRaster');
   const extrasJs = readFileSync(extrasJsPath, 'utf8');
 
   if (coreJs.includes(MARKER_JS) || coreDts.includes(MARKER_DTS)) {
@@ -286,44 +312,24 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
   }
 
   const coreApiMethods = new Set(parseClassMembers(coreDts, coreInfo.ifcApi).map((m) => m.name));
-  const extrasApiMembers = parseClassMembers(extrasDts, extrasInfo.ifcApi)
-    .filter((m) => !coreApiMethods.has(m.name));
+  const extrasApiMembers = parseClassMembers(extrasDts, extrasInfo.ifcApi).filter((m) => !coreApiMethods.has(m.name));
   for (const member of extrasApiMembers) {
-    if (!member.isMethod) {
-      throw new Error(
-        `Unsupported non-method member '${member.name}' on extras IfcAPI; update stitch-wasm-extras.mjs to delegate it.`,
-      );
-    }
+    if (!member.isMethod) throw new Error(`Unsupported non-method member '${member.name}' on extras IfcAPI; update stitch-wasm-extras.mjs to delegate it.`);
   }
   const extrasMethods = [...new Set(extrasApiMembers.map((m) => m.name))].sort();
 
   for (const decl of extrasInfo.decls) {
     if ((decl.kind === 'enum' || decl.kind === 'var') && !coreInfo.names.has(decl.name)) {
-      throw new Error(
-        `Unsupported runtime ${decl.kind} '${decl.name}' in pkg-extras; update stitch-wasm-extras.mjs to proxy it.`,
-      );
+      throw new Error(`Unsupported runtime ${decl.kind} '${decl.name}' in pkg-extras; update stitch-wasm-extras.mjs to proxy it.`);
     }
   }
-  const extrasTypes = extrasInfo.decls.filter(
-    (d) => (d.kind === 'interface' || d.kind === 'type' || d.kind === 'const-enum') && !coreInfo.names.has(d.name),
-  );
-  const extrasClassDecls = extrasInfo.decls.filter(
-    (d) => d.kind === 'class' && d.name !== 'IfcAPI' && !coreInfo.names.has(d.name),
-  );
-  const extrasFnDecls = extrasInfo.decls.filter(
-    (d) => d.kind === 'function' && !coreInfo.names.has(d.name) && !INTERNAL_BRIDGE_EXPORTS.has(d.name),
-  );
+  const extrasTypes = extrasInfo.decls.filter((d) => (d.kind === 'interface' || d.kind === 'type' || d.kind === 'const-enum') && !coreInfo.names.has(d.name));
+  const extrasClassDecls = extrasInfo.decls.filter((d) => d.kind === 'class' && d.name !== 'IfcAPI' && !coreInfo.names.has(d.name));
+  const extrasFnDecls = extrasInfo.decls.filter((d) => d.kind === 'function' && !coreInfo.names.has(d.name) && !INTERNAL_BRIDGE_EXPORTS.has(d.name));
 
   // Insert extras IfcAPI methods directly before the closing `}` of core's IfcAPI.
   const closeIdx = coreInfo.ifcApi.closeBrace;
-  const methodBlock = extrasApiMembers
-    .map((m) =>
-      m.text
-        .split('\n')
-        .map((line) => (line.trim() ? `    ${line.trimStart()}` : ''))
-        .join('\n'),
-    )
-    .join('\n');
+  const methodBlock = extrasApiMembers.map((m) => m.text.split('\n').map((line) => (line.trim() ? `    ${line.trimStart()}` : '')).join('\n')).join('\n');
   let mergedDts = `${coreDts.slice(0, closeIdx)}\n${methodBlock}\n${coreDts.slice(closeIdx)}`;
 
   const appendedDts = [
@@ -343,32 +349,18 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
   const mergedJs = `${coreJs.trimEnd()}\n${buildLazyExtrasBridgeJs({ extrasMethods, extrasFunctions, extrasClasses })}`;
 
   const parity = compareWasmExports(mergedDts, mergedJs);
-  if (parity.missing.length > 0 || parity.extra.length > 0) {
-    throw new Error(
-      `Stitched export parity mismatch — missing: [${parity.missing.join(', ')}], extra: [${parity.extra.join(', ')}]`,
-    );
-  }
+  if (parity.missing.length > 0 || parity.extra.length > 0) throw new Error(`Stitched export parity mismatch — missing: [${parity.missing.join(', ')}], extra: [${parity.extra.join(', ')}]`);
 
   if (extrasDts !== rawExtrasDts) writeFileSync(extrasDtsPath, extrasDts);
   if (guardedExtrasJs !== extrasJs) writeFileSync(extrasJsPath, guardedExtrasJs);
   writeFileSync(coreDtsPath, mergedDts);
   writeFileSync(coreJsPath, mergedJs);
-
-  return {
-    extrasMethods: extrasMethods.length,
-    extrasFunctions: extrasFunctions.length,
-    extrasClasses: extrasClasses.length,
-    extrasTypes: extrasTypes.length,
-  };
+  return { extrasMethods: extrasMethods.length, extrasFunctions: extrasFunctions.length, extrasClasses: extrasClasses.length, extrasTypes: extrasTypes.length };
 }
 
 if (isMainEntry(import.meta.url)) {
   const pkgDir = resolve(process.argv[2] ?? join(ROOT, 'packages/wasm/pkg'));
   const extrasDir = resolve(process.argv[3] ?? join(ROOT, 'packages/wasm/pkg-extras'));
   const stats = stitchWasmExtras({ pkgDir, extrasDir });
-  console.log(
-    `🧩 stitched lazy extras bridge into ${pkgDir}: ` +
-      `${stats.extrasMethods} IfcAPI methods, ${stats.extrasFunctions} functions, ` +
-      `${stats.extrasClasses} classes, ${stats.extrasTypes} types`,
-  );
+  console.log(`🧩 stitched lazy extras bridge into ${pkgDir}: ${stats.extrasMethods} IfcAPI methods, ${stats.extrasFunctions} functions, ${stats.extrasClasses} classes, ${stats.extrasTypes} types`);
 }

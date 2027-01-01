@@ -106,6 +106,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     // Incomplete loads must reprocess so their recovery notices are preserved (#4884, #8341, #14546).
     const { hasTexturedMeshes, finalCoordinateInfo, totalInstancedShardCount } = outcome.state;
     const { skippedHungElements, omittedTypeRecords } = ctx.facts;
+    // @raw-entity-enumeration-ok cache-eligibility check on the freshly parsed source snapshot during loadWasmModel ingest; tests raw source IFCBLOBTEXTURE records before finalizeModel registers the model
     const hasUnpersistedBlobTextures = (dataStore.entityIndex?.byType?.get('IFCBLOBTEXTURE')?.length ?? 0) > 0;
     const skipsTextureCache = hasTexturedMeshes || hasUnpersistedBlobTextures;
     if (skipsTextureCache) console.log('[useIfc] Skipping cache write: model carries surface textures the cache format does not persist yet (#1781)');

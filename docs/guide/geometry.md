@@ -6,8 +6,9 @@ Guide to geometry extraction and processing in IFClite.
 
 All geometry is produced by a single Rust pipeline (`produce_element_meshes`
 in the processing crate), whether it runs through the browser WASM build, the
-worker pool, or a native host. Fixes to the mesher apply across paths. The same element can have different
-render coordinates depending on how the model was loaded.
+worker pool, or a native host. Fixes to the mesher apply across paths.
+The same element can have different render coordinates depending on how
+the model was loaded.
 
 Flat batches can reuse the local mesh of an `IfcMappedItem` source item across
 occurrences. Each occurrence still resolves its own mapping, placement, styles
@@ -213,11 +214,16 @@ these fields as absent; nothing is inferred from `origin` or chunk bounds.
 
 ### From a mesh vertex to IFC coordinates
 
+Set `enableInstancing: false` on `GeometryProcessor` so repeated parts arrive
+as meshes. Keep only placed geometry with `isPlacedGeometryClass(geometryClassOf(mesh))`
+using both helpers from `@ifc-lite/geometry/geometry-class`. Type geometry has
+no placement in the building.
+
 For a placed WASM mesh, add `mesh.origin` once to the vertex in `mesh.positions`.
-An absent origin means zero. The result is a Y-up render point in metres. You can measure
-distances between points in that frame directly. To recover IFC world coordinates,
-rotate the point to Z-up and restore the model translation. Keep the sums in
-JavaScript numbers so large coordinates retain their precision.
+An absent origin means zero. The result is a Y-up render point in metres.
+You can measure distances between points in that frame directly. To recover
+IFC world coordinates, rotate the point to Z-up and restore the model translation.
+Keep the sums in JavaScript numbers so large coordinates retain their precision.
 
 Use `result.coordinateInfo` from `process()`. For `processAdaptive()`,
 `processStreaming()` or `processParallel()`, keep `event.coordinateInfo` from
@@ -248,11 +254,16 @@ divide the **whole point** by 0.001 to get `(2600125456, 1200344678, 432100)` mm
 If the scale is missing or invalid, `projectUnits` is `undefined`.
 
 For projects with different units in one file, the load reports only one scale.
-Pass the owning project's scale as the fourth argument. Resolve it once per element
-with `resolveEntityLengthUnitScale(store.source, store.entityIndex, store.relationships, mesh.expressId)`
-from `@ifc-lite/parser`. If ownership is unknown, the resolver can fall back to
-file units, so use only `metres`. Mapping IFC world coordinates to a projected
-coordinate system is a separate step using `IfcMapConversion`.
+First check `resolveOwningIfcProjectId(store.entityIndex, store.relationships, mesh.expressId)`
+from `@ifc-lite/parser`. If it returns `undefined`, use only `metres`.
+The scale alone cannot confirm ownership because `resolveEntityLengthUnitScale`
+silently falls back to the first project's scale when the owner is unknown.
+For a known owner with a declared length unit, pass
+`resolveEntityLengthUnitScale(store.source, store.entityIndex, store.relationships, mesh.expressId)`
+as the fourth argument to `ifcVertex`. Resolve the scale once per element.
+
+Mapping IFC world coordinates to a projected coordinate system is a separate
+step using `IfcMapConversion`.
 
 ### Exact extrusion source definitions
 

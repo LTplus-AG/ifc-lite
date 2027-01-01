@@ -322,11 +322,13 @@ The framed transform path (`mesh_world.rs`) transforms every vertex in f64, trac
 
 `ifc_lite_geometry::math::frame` is the one definition of the IFC Z-up to WebGL Y-up conversion `(x, y, z) -> (x, z, -y)`: point and vertex swaps (`zup_to_yup`, `yup_to_zup`, `zup_to_yup_in_place`), the AABB min/max reversal on the negated axis (`aabb_zup_to_yup`), and matrix conjugation `S·M·Sᵀ` (`conjugate_zup_to_yup`, an exact signed permutation that folds the sign of zero to `+0.0`). Point swaps never fold `-0.0`.
 
-## TypeScript Layer (Fallback)
+## TypeScript Layer
 
 ### CoordinateHandler
 
-`packages/geometry/src/coordinate-handler.ts` provides TypeScript-side coordinate handling as a fallback when WASM doesn't apply RTC:
+`CoordinateHandler` in `packages/geometry/src/coordinate-handler.ts` computes
+the bounds and applies the [additional JavaScript shift](#limits-for-the-model-bounds)
+when needed.
 
 ```typescript
 export const NORMAL_COORD_THRESHOLD_M = 10000;

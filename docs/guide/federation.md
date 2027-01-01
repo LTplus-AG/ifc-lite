@@ -37,9 +37,11 @@ system. The anchor is a translation in IFC Z-up metres. To follow the same
 steps in another viewer, use the helpers below.
 
 1. Before loading a model, call `chooseSharedRtcOffset` from
-   `@ifc-lite/geometry/world-frame` on the existing models. It picks the
-   earliest loaded model with a `wasmRtcOffset`. Pass the result as
-   `sharedRtcOffset` to `processAdaptive()`. Leave it `undefined` when
+   `@ifc-lite/geometry/world-frame` with an iterable of records shaped like
+   `{ loadedAt, geometryResult }`, one per existing model. Among models with a
+   `geometryResult.coordinateInfo.wasmRtcOffset`, the helper picks the offset
+   with the smallest `loadedAt` timestamp. Pass the result as `sharedRtcOffset`
+   to `processAdaptive()`. Leave it `undefined` when
    there is no anchor yet. Even an explicit zero overrides detection.
    Keep the anchor separate from `mesh.origin`, which belongs to one mesh.
 2. After each load settles, check again. A model loaded first may have no

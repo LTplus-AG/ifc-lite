@@ -251,7 +251,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
       modelUnits,
       unitDisplayOverrides,
     });
-    void exportList(format, model).catch((error) => {
+    void exportList(format, model).then((file) => toast.success(t('lists.resultsTable.saved', { file }))).catch((error) => {
       console.error('[Lists] export failed:', error);
       toast.error(t('lists.resultsTable.exportFailed', { message: error instanceof Error ? error.message : t('bulkPropertyEditor.unknownError') }));
     });

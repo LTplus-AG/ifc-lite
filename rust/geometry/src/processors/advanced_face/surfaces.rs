@@ -135,7 +135,8 @@ pub(super) fn lower_cylindrical(
     });
 
     let refined = refine_point_rims(&mut rims, &loops, min_z, max_z, z_eps, quality);
-    let RimSteps { first: bottom_rim, second: top_rim, full_turn } = rims;
+    let awaits_edges = awaits_edges(&mut rims, quality);
+    let RimSteps { first: bottom_rim, second: top_rim, full_turn, .. } = rims;
 
     let (start_mid_heights, end_mid_heights) = if full_turn {
         (Vec::new(), Vec::new())
@@ -170,6 +171,7 @@ pub(super) fn lower_cylindrical(
         start_mid_heights,
         end_mid_heights,
         full_turn,
+        awaits_edges,
         rtc,
     };
     noting_refusal(face, plan.checked_counts())?;
@@ -194,10 +196,10 @@ fn refine_point_rims(
     let (Some(&(_, start)), Some(&(span, end))) = (rims.first.first(), rims.first.last()) else {
         return false;
     };
-    // Restore the ten-degree step and six-segment floor used before rim sampling.
-    let base = (span / (std::f64::consts::PI / 18.0)).ceil() as usize;
-    let segments = crate::scale_segments(base, 6, 32, quality);
-    if rims.first.len().max(rims.second.len()) > segments {
+    let segments = round_segments(span, quality);
+    // A short rim without edge points already has these steps.
+    let most = segments + usize::from(span <= super::shared_steps::SHORT_GAP);
+    if rims.first.len().max(rims.second.len()) > most {
         return false;
     }
 
@@ -224,6 +226,18 @@ fn refine_point_rims(
         return false;
     }
 
+    step_both(rims, (start, span, end), segments);
+    true
+}
+
+/// The ten-degree step and six-segment floor used before rim sampling.
+fn round_segments(span: f64, quality: TessellationQuality) -> usize {
+    crate::scale_segments((span / (std::f64::consts::PI / 18.0)).ceil() as usize, 6, 32, quality)
+}
+
+/// Both rims in `segments` even steps.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn step_both(rims: &mut RimSteps, (start, span, end): (f64, f64, f64), segments: usize) {
     // Preserve both endpoints exactly for the generator height lookup.
     rims.first.truncate(1);
     for k in 1..segments {
@@ -232,7 +246,21 @@ fn refine_point_rims(
     }
     rims.first.push((span, end));
     rims.second.clone_from(&rims.first);
-    true
+}
+
+/// Whether `conform` may fit this shallow strip to its edges: one rim is known
+/// only by its ends. It can decline, and does at most densities. The strip then
+/// stays as round as before rim sampling instead of one flat step (#14983).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn awaits_edges(rims: &mut RimSteps, quality: TessellationQuality) -> bool {
+    let (Some(&(_, start)), Some(&(span, end))) = (rims.first.first(), rims.first.last()) else {
+        return false;
+    };
+    let awaits = rims.bare && rims.second.len() > 2 && span <= tol::EDGE_SEGMENT_ANGLE;
+    if awaits {
+        step_both(rims, (start, span, end), round_segments(span, quality));
+    }
+    awaits
 }
 
 /// Limit the height of the interior bands on tall strips. A target aspect

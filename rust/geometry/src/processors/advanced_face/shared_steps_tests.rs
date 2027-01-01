@@ -121,9 +121,9 @@ fn an_angle_on_a_limit_takes_the_same_steps_however_it_was_read_14983() {
             assert_eq!(arc_segments(read, quality), scale_segments(1, 2, 32, quality), "{read} at {quality:?}");
         }
         for read in readings(12.0) {
-            for whole in [false, true] {
-                assert_eq!(gap_segments(read, whole, quality), scale_segments(1, 1, 32, quality), "{read} at {quality:?}");
-            }
+            assert_eq!(gap_segments(read, false, quality), scale_segments(1, 1, 32, quality), "{read} at {quality:?}");
+            // Nothing else would divide a rim that has no edge points at all.
+            assert_eq!(gap_segments(read, true, quality), scale_segments(2, 6, 48, quality), "{read} at {quality:?}");
         }
         // Every other limit: a whole number of ten-degree steps.
         for tens in 1..=36_u8 {
@@ -134,7 +134,7 @@ fn an_angle_on_a_limit_takes_the_same_steps_however_it_was_read_14983() {
             }
         }
     }
-    assert!(arc_segments(6.01_f64.to_radians(), MEDIUM) > 2 && gap_segments(12.01_f64.to_radians(), true, MEDIUM) > 1);
+    assert!(arc_segments(6.01_f64.to_radians(), MEDIUM) > 2 && gap_segments(12.01_f64.to_radians(), false, MEDIUM) > 1);
 }
 
 #[test]

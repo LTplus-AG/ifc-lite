@@ -165,6 +165,52 @@ fn mixed_trim_seams_and_full_triangle_radial_error_14983() {
     }
 }
 
+/// Shells are fitted to their edges at `Medium` only. At every other density
+/// these strips stay as round as an even grid of six steps makes them.
+#[test]
+fn a_strip_that_is_not_fitted_to_its_edges_stays_round_14983() {
+    let Some(text) = ifc_lite_testkit::fixture_text("issues/472_2222.ifc") else {
+        eprintln!("Skipping #14983 density test: run pnpm fixtures");
+        return;
+    };
+    let mut decoder = EntityDecoder::with_index(&text, build_entity_index(&text));
+    for quality in (0..5).map(TessellationQuality::from_index) {
+        for (item, strips) in [
+            (46, [(1024, 10000.0), (1169, 8000.0)]),
+            (4656, [(5634, 10000.0), (5779, 8000.0)]),
+            (5912, [(7628, 10000.0), (7913, 8000.0)]),
+        ] {
+            let entity = decoder.decode_by_id(item).unwrap();
+            let raw = ShellBasedSurfaceModelProcessor::new()
+                .lower(&entity, &mut decoder, quality, None)
+                .unwrap()
+                .evaluate()
+                .unwrap();
+            for (placement, radius) in strips {
+                let inverse = Axis2Placement::read_id(placement, &mut decoder).unwrap().matrix().try_inverse().unwrap();
+                let (mut widest, mut low, mut high) = (0.0_f64, f64::INFINITY, f64::NEG_INFINITY);
+                for corners in triangles(&raw, 1.0) {
+                    let local = corners.map(|v| inverse.transform_point(&point(v)));
+                    // A flat face across the axis touches the cylinder with its rim.
+                    let normal = (local[1] - local[0]).cross(&(local[2] - local[0])).normalize();
+                    if normal.z.abs() > 0.5 || local.iter().any(|p| (p.x.hypot(p.y) - radius).abs() > 0.1) {
+                        continue;
+                    }
+                    // Two of the strips lie across half a turn.
+                    let turn = local.map(|p| p.y.atan2(p.x)).map(|a| if a < -1.0 { a + std::f64::consts::TAU } else { a });
+                    let (from, to) = (turn.into_iter().fold(f64::INFINITY, f64::min), turn.into_iter().fold(f64::NEG_INFINITY, f64::max));
+                    (widest, low, high) = (widest.max(to - from), low.min(from), high.max(to));
+                }
+                let span = high - low;
+                assert!((6.1..6.5).contains(&span.to_degrees()), "#{placement} at {quality:?} spans {} degrees", span.to_degrees());
+                let steps = span / widest;
+                let round = crate::scale_segments(1, 6, 32, quality) as f64;
+                assert!(steps > round - 0.1, "#{placement} at {quality:?}: {steps:.2} steps, not {round}");
+            }
+        }
+    }
+}
+
 #[test]
 fn assembled_generator_has_one_pair_per_step_14983() {
     let Some(text) = ifc_lite_testkit::fixture_text("issues/472_2222.ifc") else {

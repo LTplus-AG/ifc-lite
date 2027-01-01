@@ -69,6 +69,8 @@ pub(super) struct CylinderPlan {
     pub(super) start_mid_heights: Vec<f64>,
     pub(super) end_mid_heights: Vec<f64>,
     pub(super) full_turn: bool,
+    /// `conform` may still fit this strip to its edges.
+    pub(super) awaits_edges: bool,
     pub(super) rtc: (f64, f64, f64),
 }
 impl CylinderPlan {

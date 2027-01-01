@@ -61,6 +61,9 @@ pub(super) struct RimSteps {
     pub(super) first: Vec<(f64, f64)>,
     pub(super) second: Vec<(f64, f64)>,
     pub(super) full_turn: bool,
+    /// Only the ends of the first rim come from the boundary, unlike those of
+    /// the second: `conform` can replace its steps.
+    pub(super) bare: bool,
 }
 
 /// `atan2` in `[0, TAU)`.

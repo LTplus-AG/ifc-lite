@@ -46,17 +46,17 @@ pub(super) fn steps(
 
     // A rim without a point of its own takes the other's stations. With no
     // point on either, both step through every angle of the face.
-    let mut first = rim_stations(&ctx, Rim::First);
-    let mut second = rim_stations(&ctx, Rim::Second);
+    let (mut first, bare) = rim_stations(&ctx, Rim::First);
+    let (mut second, both) = rim_stations(&ctx, Rim::Second);
     if first.is_empty() && second.is_empty() {
-        first = build_stations(&ctx, &all_places, None);
+        (first, _) = build_stations(&ctx, &all_places, None);
     }
     if first.is_empty() {
         first = second.clone();
     } else if second.is_empty() {
         second = first.clone();
     }
-    RimSteps { first, second, full_turn }
+    RimSteps { first, second, full_turn, bare: bare && !both }
 }
 
 /// The finite angles on `rim`, or of every point without one, sorted (#7674).
@@ -74,10 +74,10 @@ fn rim_angles(polars: &[Vec<Polar>], rim: Option<Rim>) -> Vec<f64> {
 
 /// Empty when no boundary point lies on `rim`.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn rim_stations(ctx: &SpanContext<'_>, rim: Rim) -> Vec<(f64, f64)> {
+fn rim_stations(ctx: &SpanContext<'_>, rim: Rim) -> (Vec<(f64, f64)>, bool) {
     let angles = rim_angles(ctx.polars, Some(rim));
     if angles.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     build_stations(ctx, &places(&angles), Some(rim))
 }
@@ -90,12 +90,13 @@ fn order(stations: &mut Vec<(f64, f64)>) {
 }
 
 /// Never empty: a full turn has a station at its origin, a part its two ends.
+/// Also whether only those two ends come from the boundary.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn build_stations(
     ctx: &SpanContext<'_>,
     rim_places: &[(f64, f64)],
     rim: Option<Rim>,
-) -> Vec<(f64, f64)> {
+) -> (Vec<(f64, f64)>, bool) {
     let place_angles: Vec<f64> = rim_places
         .iter()
         .map(|&(first, last)| if first <= last { first } else { last })
@@ -103,11 +104,13 @@ fn build_stations(
     let (origin, nodes) = span_nodes(ctx.start, ctx.span, ctx.full_turn, &place_angles);
     let curved = curved_intervals(ctx.loops, ctx.polars, ctx.on_axis, origin, rim);
     let mut stations = Vec::with_capacity(nodes.len());
+    let mut bare = false;
     for pair in nodes.windows(2) {
         let ((u0, a0), (u1, _)) = (pair[0], pair[1]);
         stations.push((u0, a0));
         if !interval_contains(&curved, 0.5 * (u0 + u1)) {
             let gap = u1 - u0;
+            bare = !ctx.full_turn && nodes.len() == 2;
             let segs = super::super::shared_steps::gap_segments(gap, nodes.len() == 2, ctx.quality)
                 .max(if ctx.full_turn && nodes.len() == 2 { 3 } else { 1 });
             for k in 1..segs {
@@ -118,7 +121,7 @@ fn build_stations(
     }
     if !ctx.full_turn {
         stations.extend(nodes.last());
-        return stations;
+        return (stations, bare);
     }
     for station in &mut stations {
         let w = wrap(station.1);
@@ -129,7 +132,7 @@ fn build_stations(
     if stations.len() > 2 && stations[0].0 + TAU - stations[stations.len() - 1].0 < tol::ANGLE_EPS {
         stations.pop();
     }
-    stations
+    (stations, bare)
 }
 
 /// Ordered `(offset, angle)` boundary stations along the face's covered span,

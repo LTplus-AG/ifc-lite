@@ -171,6 +171,7 @@ pub(super) fn lower_revolution(
         first: first_rim,
         second: second_rim,
         full_turn,
+        ..
     } = angular_rim_steps(&boundary, quality, &|p| {
         let v = p - axis_origin;
         let (rx, ry, z) = (v.dot(&axis_x), v.dot(&axis_y), v.dot(&axis_dir));

@@ -10,7 +10,8 @@ use nalgebra::Vector3;
 /// Whether a cylinder is a target, and which: `Some(true)` for only the tall,
 /// six-step synthetic strip from refine_point_rims, whose two heights are
 /// global extrema and not complete constant-height boundary arcs, and
-/// `Some(false)` for a strip between a one-step and a finer rim.
+/// `Some(false)` for a strip between a rim without edge points, or of one step,
+/// and a rim with them.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn target_kind(plan: &FacePlan) -> Option<bool> {
     let FaceGeometry::Cylinder(c) = &plan.geometry else {
@@ -24,7 +25,7 @@ fn target_kind(plan: &FacePlan) -> Option<bool> {
     let stepped = if point_rims {
         bottom.len() == 7 && bottom == top
     } else {
-        bottom.len() == 2 && top.len() > 2
+        c.awaits_edges || bottom.len() == 2 && top.len() > 2
     };
     (stepped && bottom[bottom.len() - 1].0 <= tol::EDGE_SEGMENT_ANGLE).then_some(point_rims)
 }

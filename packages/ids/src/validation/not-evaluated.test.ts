@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { IfcParser } from '@ifc-lite/parser';
+import { QuantityType } from '@ifc-lite/data';
+import { extractQuantitiesOnDemand, type IfcDataStore, IfcParser } from '@ifc-lite/parser';
 import { createDataAccessor } from '../bridge/data-accessor.js';
 import { parseIDS } from '../parser/xml-parser.js';
 import { validateIDS } from './validator.js';
@@ -67,8 +68,11 @@ function spec(app = '', req = '', entity = 'IFCWALL', prohibited = !req) {
     </applicability>${req && `<requirements>${req}</requirements>`}
   </specification>`;
 }
-async function run(ifc: string, ...rules: string[]) {
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(ifc).buffer, { disableWorkerScan: true });
+function parse(ifc: string) {
+  return new IfcParser().parseColumnar(new TextEncoder().encode(ifc).buffer, { disableWorkerScan: true });
+}
+async function run(ifc: string | IfcDataStore, ...rules: string[]) {
+  const store = typeof ifc === 'string' ? await parse(ifc) : ifc;
   const doc = parseIDS(`<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
     <info><title>Evaluation</title></info><specifications>${rules.join('')}</specifications></ids>`);
   return validateIDS(doc, createDataAccessor(store), {
@@ -247,6 +251,7 @@ END-ISO-10303-21;`);
     "IFCMATERIAL('Code',$,$)",
     "IFCMATERIAL('Code',$,'Category')",
     "IFCCOMPLEXPROPERTY('Code',$,$,())",
+    "IFCCOMPLEXPROPERTY('Code',$,'Group',())",
   ])('keeps the inherited gap when %s supplies no property', async member => {
     const ifc = wall.replace(/^#87=.*$/m, () => `#87=${member};`);
     const report = await run(ifc, spec('', code), spec(code));
@@ -256,14 +261,52 @@ END-ISO-10303-21;`);
     }
   });
 
-  it('keeps the inherited unit gap when a complex quantity supplies no Length measure', async () => {
-    const ifc = wall.replace(/^#61=.*$/m, "#61=IFCPHYSICALCOMPLEXQUANTITY('Length',$,(),'Layer',$,$);");
+  it.each([
+    "IFCPHYSICALCOMPLEXQUANTITY('Length',$,(),'Layer',$,$)",
+    "IFCMATERIAL('Length',$,$)",
+    "IFCMATERIAL('Length',$,'Category')",
+    "IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(5.),$)",
+  ])('keeps the inherited unit gap when %s supplies no Length measure', async member => {
+    const ifc = wall.replace(/^#61=.*$/m, () => `#61=${member};`);
     const length = quantity('Length');
-    const report = await run(ifc, spec('', length), spec(length));
-    expect(report.summary.notEvaluatedSpecifications).toBe(2);
+    // A fallback Count of zero would satisfy = 0 and pass a prohibition on 5.
+    const zero = property('Length', 'Qto_WallBaseQuantities', `<value>${sv('0')}</value>`);
+    const prohibited = length.replace('<property>', '<property cardinality="prohibited">');
+    const report = await run(ifc, spec('', length), spec(length), spec('', zero), spec('', prohibited));
+    expect(report.summary.notEvaluatedSpecifications).toBe(4);
     for (const result of report.specificationResults) {
-      expect(result.notEvaluated).toEqual([{ expressId: 40, reason: expect.stringContaining('#9998') }]);
+      expect(result).toMatchObject({
+        status: 'fail', notEvaluated: [{ expressId: 40, reason: expect.stringContaining('#9998') }],
+      });
     }
+  });
+
+  it('accepts a nested simple quantity only when the occurrence also delivers it', async () => {
+    const ifc = wall.replace(/^#61=.*$/m, () => `#61=IFCPHYSICALCOMPLEXQUANTITY('Group',$,(#89),'Layer',$,$);
+#89=IFCQUANTITYLENGTH('Length',$,$,2.,$);`);
+    const rule = spec('', property('Length', 'Qto_WallBaseQuantities', `<value>${sv('0.002')}</value>`));
+    // The on-demand reader skips complex groups in its flat output (#3254).
+    const flat = await run(ifc, rule);
+    expect(flat.specificationResults[0].notEvaluated).toEqual([
+      { expressId: 40, reason: expect.stringContaining('#9998') },
+    ]);
+
+    // Model a table delivering the child, retaining the real set's source ID.
+    const store = await parse(ifc);
+    const [set] = extractQuantitiesOnDemand(store, 40);
+    set.quantities.push({ name: 'Length', type: QuantityType.Length, value: 2 });
+    store.quantities.getForEntity = id => id === 40 ? [set] : [];
+    const projected = await run(store, rule);
+    expect(projected.specificationResults[0].status).toBe('pass');
+    expect(projected.specificationResults[0].notEvaluated).toBeUndefined();
+  });
+
+  it('retains the inherited gap if repeated edges exhaust the quantity set budget', async () => {
+    const ifc = wall.replace('(#61,#62)', () => `(#61,${Array(4096).fill('#62').join(',')})`);
+    const report = await run(ifc, spec('', quantity('Length')));
+    expect(report.specificationResults[0].notEvaluated).toEqual([
+      { expressId: 40, reason: expect.stringContaining('#9998') },
+    ]);
   });
 
   const duplicate = wall.replace('#88=', () => `#89=IFCPROPERTYSET('0000000000000000000089',$,'Acme_TypeProps',$,(#90));

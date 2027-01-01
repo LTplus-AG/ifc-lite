@@ -183,6 +183,7 @@ impl GeometryRouter {
     /// One representation item → its EXACT oriented box, unwrapping IfcBooleanClippingResult
     /// / IfcMappedItem to the IfcExtrudedAreaSolid. `None` unless it is a rectangular prism.
     /// Frame + extents from the parametrics (× unit_scale, − rtc_offset to match the mesh).
+    #[cfg(test)]
     pub(super) fn rect_param_from_item(
         &self,
         item: DecodedEntity,

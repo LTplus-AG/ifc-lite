@@ -486,3 +486,95 @@ fn bounded_execution_does_not_use_the_cut_cache() {
         assert!(router.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "a copy");
     });
 }
+
+/// Three walls of 5.999988 m x 250 mm x 3 m with a window, 996 and 986 m apart. The first ends
+/// 1 km out on the grid and 61 um before that on the planes of the file. The one on the grid
+/// does not move, so neither may move: the copy came back on the grid, 34 um too long, where a
+/// fresh one is at the file.
+#[test]
+fn a_wall_moves_only_if_it_also_may_on_the_grid() {
+    use crate::{GeometryRouter, Mesh};
+
+    let file = |site: f64| {
+        let walls = [(100, 0.0), (200, -996.0), (300, -986.0)].map(|(base, x)| {
+            plate(base, &format!("({x:?},0.,0.)"), "(0.,-0.5,1.5)", None, "3.")
+                .replace("$,$,2.,0.3)", "$,$,5.999988,0.25)")
+                .replace("$,$,0.2,0.1)", "$,$,1.,2.)")
+                .replace(&format!("#{}=IFCAXIS2PLACEMENT3D(#{},$,$)", base + 12, base + 11),
+                    &format!("#{}=IFCAXIS2PLACEMENT3D(#{},#6,#7)", base + 12, base + 11))
+                .replace("$,#3,1.2)", "$,#3,1.)")
+                .replace("IFCPLATE", "IFCWALL")
+        });
+        // The site, and the axes of a window that goes through the wall.
+        format!(
+            "{}#6=IFCDIRECTION((0.,1.,0.));#7=IFCDIRECTION((1.,0.,0.));#8=IFCCARTESIANPOINT(({site:?},0.,0.));\
+             #10=IFCAXIS2PLACEMENT3D(#8,$,$);#11=IFCSITE('site',$,$,$,$,#9,$,$,.ELEMENT.,$,$,$,$,$);\n{}",
+            PREAMBLE.replace("#9=IFCLOCALPLACEMENT($,#4)", "#9=IFCLOCALPLACEMENT($,#10)"),
+            walls.concat()
+        )
+    };
+    let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(110, vec![118]), (210, vec![218]), (310, vec![318])].into_iter().collect();
+    for (site, moves) in [(996.999_972, false), (1_100.0, false), (990.0, true)] {
+        let content = file(site);
+        let mut decoder = EntityDecoder::new(content.as_bytes());
+        let cache = CutCache::build(&voids, || EntityDecoder::new(content.as_bytes()), |_| false).expect("one group");
+        let mut router = GeometryRouter::new();
+        router.enable_cut_cache(cache);
+        let (rep, copy) = (decoder.decode_by_id(110).unwrap(), decoder.decode_by_id(210).unwrap());
+        router.cached_cut::<Vec<Mesh>>(&rep, &mut decoder, &voids).expect("cut once").unwrap();
+        let served = router.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &voids);
+        assert_eq!(served.is_some(), moves, "site at {site}: whether the cut moves");
+        if moves {
+            continue; // as exact as the first wall was stored, to 61 um
+        }
+        // Cut afresh, the right end of the copy is where the file has it, 6 um from the grid.
+        let parts = router.process_element_with_voids_parts(&copy, &mut decoder, &voids).unwrap();
+        let end = parts[0].positions.iter().step_by(3).fold(f32::MIN, |most, &x| most.max(x));
+        let (end, wanted) = (parts[0].origin[0] + f64::from(end), site - 996.0 + 2.999_994);
+        assert!((end - wanted).abs() < 4.0e-6, "site at {site}: the wall ends at {end}, not {wanted}");
+    }
+}
+
+/// Three walls of 250 mm x 3 m, whose recess ends some um past their middle. The first leaves the
+/// grid. The second gets the cut on the grid, moved as it is, and not one of its own: 4 m long, the
+/// cut of the first would be 294 cm³ off there and the one on the grid is 72. 1,800 m long it
+/// would be 2 cm³ worse, which is less than the sums of so long a wall tell apart.
+#[test]
+fn a_copy_that_would_be_worse_gets_the_moved_cut_on_the_grid() {
+    use crate::{GeometryRouter, Mesh};
+
+    for (length, depth, [y0, y1], file, moved) in [
+        ("4.", "0.250006", [100.000_003, 511.875_016], 100.000_009, [511.875, 512.0]),
+        ("1800.", "0.2500038145", [1.0, 100.000_002], 1.000_003_814_5, [100.0, 100.125]),
+    ] {
+        let walls = [(100, y0), (200, y1), (300, 200.0)].map(|(base, y)| {
+            plate(base, &format!("(0.,{y:?},0.)"), "(0.,-0.25,1.5)", None, "3.")
+                .replace("$,$,2.,0.3)", &format!("$,$,{length},0.25)"))
+                .replace("$,$,0.2,0.1)", &format!("$,$,{length},3.)"))
+                .replace(&format!("#{}=IFCAXIS2PLACEMENT3D(#{},$,$)", base + 12, base + 11),
+                    &format!("#{}=IFCAXIS2PLACEMENT3D(#{},#6,#7)", base + 12, base + 11))
+                .replace("$,#3,1.2)", &format!("$,#3,{depth})"))
+                .replace("IFCPLATE", "IFCWALL")
+        });
+        let content = format!(
+            "{}#6=IFCDIRECTION((0.,1.,0.));#7=IFCDIRECTION((1.,0.,0.));#8=IFCCARTESIANPOINT((1.,0.,0.));\
+             #10=IFCAXIS2PLACEMENT3D(#8,$,$);#11=IFCSITE('site',$,$,$,$,#9,$,$,.ELEMENT.,$,$,$,$,$);\n{}",
+            PREAMBLE.replace("#9=IFCLOCALPLACEMENT($,#4)", "#9=IFCLOCALPLACEMENT($,#10)"),
+            walls.concat()
+        );
+        let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(110, vec![118]), (210, vec![218]), (310, vec![318])].into_iter().collect();
+        let cache = CutCache::build(&voids, || EntityDecoder::new(content.as_bytes()), |_| false).expect("one group");
+        let mut decoder = EntityDecoder::new(content.as_bytes());
+        let mut router = GeometryRouter::new();
+        router.enable_cut_cache(cache);
+        let mut across = |id: u32| {
+            let wall = decoder.decode_by_id(id).unwrap();
+            let parts = router.cached_cut::<Vec<Mesh>>(&wall, &mut decoder, &voids).expect("cut once, then moved").unwrap();
+            let y = parts[0].positions.chunks_exact(3).map(|p| parts[0].origin[1] + f64::from(p[1]));
+            y.fold([f64::MAX, f64::MIN], |[low, high], y| [low.min(y), high.max(y)])
+        };
+        let first = across(110);
+        assert!((first[0] - file).abs() < 1.5e-6, "{length}: the first leaves the grid: {first:?}");
+        assert_eq!(across(210), moved, "{length}");
+    }
+}

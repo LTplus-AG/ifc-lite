@@ -906,6 +906,7 @@
             param: Some(ParamRectCut {
                 host,
                 openings: vec![opening],
+                own: Default::default(),
             }),
             bool2d: None,
         };

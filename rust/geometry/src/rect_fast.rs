@@ -134,6 +134,7 @@ pub(crate) use param_stats::publish_param_fire;
 
 mod host_box;
 use host_box::aligned_box;
+pub(crate) mod own_planes;
 
 /// Upper bound for both the placement-frame pair scan and the cellular cut.
 pub(crate) const MAX_FAST_OPENINGS: usize = 128;
@@ -164,6 +165,18 @@ pub(crate) fn subtract_rect_openings_from_world(
     openings: &[([f64; 3], [f64; 3])],
     world_rounding: f64,
     stats: &mut RectFastStats,
+) -> Option<Mesh> {
+    cut_on_grid(host, unwelded, openings, world_rounding, stats, None)
+}
+
+/// [`subtract_rect_openings`] that also hands back the grid `lines` it cut on.
+pub(crate) fn cut_on_grid(
+    host: &Mesh,
+    unwelded: &Mesh,
+    openings: &[([f64; 3], [f64; 3])],
+    world_rounding: f64,
+    stats: &mut RectFastStats,
+    lines: Option<&mut [Vec<f64>; 3]>,
 ) -> Option<Mesh> {
     if openings.is_empty() {
         stats.defer_no_openings += 1;
@@ -300,6 +313,7 @@ pub(crate) fn subtract_rect_openings_from_world(
         return None;
     }
     let cut = build_cellular(&grid, &clamped);
+    if let Some(lines) = lines { *lines = grid; }
     stats.fired += 1;
     stats.openings_cut += clamped.len() as u64;
     Some(cut)

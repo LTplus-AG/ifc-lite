@@ -93,6 +93,13 @@ impl TurnedWall {
     }
 
     pub fn cut_with_rtc(&self, local_frame: bool, rtc_m: [f64; 2]) -> Mesh {
+        let mut mesh = self.cut_as_stored(local_frame, rtc_m);
+        fold_origin(&mut mesh);
+        mesh
+    }
+
+    /// The cut with its origin kept apart from its `f32` positions, as it is stored.
+    pub fn cut_as_stored(&self, local_frame: bool, rtc_m: [f64; 2]) -> Mesh {
         let content = self.ifc(rtc_m);
         let voids = build_void_index_like_production(&content);
         assert_eq!(voids.get(&WALL).map(Vec::len), Some(self.openings.len()));
@@ -100,11 +107,9 @@ impl TurnedWall {
         let wall = decoder.decode_by_id(WALL).expect("decode the wall");
         let mut router = GeometryRouter::with_scale_and_local_frame(0.001, local_frame);
         router.set_rtc_offset((rtc_m[0], rtc_m[1], 0.0));
-        let mut mesh = router
+        router
             .process_element_with_voids(&wall, &mut decoder, &voids)
-            .expect("cut the wall");
-        fold_origin(&mut mesh);
-        mesh
+            .expect("cut the wall")
     }
 
     /// The authored volume (m³), for openings that do not overlap.

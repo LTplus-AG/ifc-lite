@@ -185,20 +185,29 @@ impl GeometryRouter {
         element: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Option<RectParam> {
+        self.probe_rect_host(element, decoder).map(|(frame, _)| frame)
+    }
+
+    /// [`Self::parametric_rect_probe`], and whether the box is the authored solid itself.
+    pub(crate) fn probe_rect_host(
+        &self,
+        element: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+    ) -> Option<(RectParam, bool)> {
         let placement = self
             .get_placement_transform_from_element(element, decoder)
             .ok()?;
         // A clean rectangular extrusion is exactly ONE Body item. A multi-solid
         // body (the probe would otherwise read only the first) must defer so the
         // exact kernel cuts all of it. Sharing `body_representation_items` +
-        // `rect_param_from_item` with `parametric_rect_probe_all` keeps the host
+        // `probe_rect_item` with `parametric_rect_probe_all` keeps the host
         // frame and the cutter frames on ONE derivation - they cannot drift into
         // a silent miscut (they feed the same shared-frame cellular cut).
         let items = self.body_representation_items(element, decoder)?;
         if items.len() != 1 {
             return None;
         }
-        self.rect_param_from_item(items.into_iter().next()?, &placement, decoder)
+        self.probe_rect_item(items.into_iter().next()?, &placement, decoder, RectProbe::Cut)
     }
 
     /// Get per-item meshes for an opening element, transformed to world coordinates.

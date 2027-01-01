@@ -8,10 +8,12 @@
 use super::stack::{merge_thin_layers, VisualLayer};
 use super::{planes, slice, source};
 use crate::material_layer_index::{LayerAxis, LayerBuildup};
-use crate::{GeometryRouter, Mesh, SubMeshCollection};
+use crate::rect_fast::own_planes::{self, Left, OnGrid};
+use crate::{GeometryRouter, Mesh, Point3, SubMeshCollection};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 /// Admitted layer parameters. Nothing has touched the host yet.
+#[derive(Clone)]
 pub(crate) struct LayerProgram {
     layers: Vec<VisualLayer>,
     axis: LayerAxis,
@@ -177,6 +179,21 @@ impl ReadyLayerSlice {
         };
         LayerSliceResult { collection, sliced }
     }
+
+    /// Whether the cut host may be split where it left the grid: no corner is so near to a
+    /// boundary that it could be split in another way than on the grid, and the corners that
+    /// the boundaries add can't make it the worse one.
+    pub(crate) fn may_leave(&self, left: &Left) -> Result<(), OnGrid> {
+        let least = own_planes::from_layer(&self.host);
+        let near = self.host.positions.chunks_exact(3).any(|p| {
+            let corner = Point3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+            self.planes.iter().any(|plane| plane.signed_distance(&corner).abs() < least)
+        });
+        if near {
+            return Err("a corner is too near to the boundary of two layers");
+        }
+        left.stays_nearer(&self.host, &self.planes)
+    }
 }
 
 /// Unpublished result; the diagnostic is recorded only by `publish`.
@@ -189,6 +206,13 @@ impl LayerSliceResult {
     /// Whether the slabs stand for the host; if not, it keeps its single solid.
     pub(crate) fn sliced(&self) -> bool {
         self.sliced
+    }
+
+    /// [`own_planes::finished`] for the slabs as they will be cleaned.
+    pub(crate) fn finished(&self) -> Result<(), OnGrid> {
+        let mut slabs: Vec<Mesh> = self.collection.sub_meshes.iter().map(|sub| sub.mesh.clone()).collect();
+        slabs.iter_mut().for_each(Mesh::drop_collapsed_triangles);
+        own_planes::finished(&slabs.iter().collect::<Vec<_>>())
     }
 
     pub(crate) fn publish(self, router: &GeometryRouter, element_id: u32) -> SubMeshCollection {

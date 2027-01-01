@@ -267,6 +267,7 @@ fn parametric_fixture() -> (Mesh, VoidContext) {
         param: Some(ParamRectCut {
             host: rect([5., 5., 0.5]),
             openings: vec![rect([1., 1., 1.])],
+            own: Default::default(),
         }),
         bool2d: None,
     };

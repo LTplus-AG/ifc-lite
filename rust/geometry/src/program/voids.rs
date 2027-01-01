@@ -145,6 +145,7 @@ impl<'a> VoidControl<'a> {
                 Cutting::Cut(mesh) => {
                     self.part_bounds = self.frame.outer_bounds(&mesh);
                     let quality = router.tessellation_quality();
+                    frame::keep_on_grid(context, Some("the wall is cut step by step"));
                     Ok(VoidReply::Cut(cut(mesh, context, id, quality, styled)))
                 }
                 Cutting::Clean(mut mesh) => {
@@ -161,7 +162,7 @@ impl<'a> VoidControl<'a> {
         let frame = self.frame.enter(router);
         self.accept_in_frame(reply, router);
         drop(frame);
-        self.place(router);
+        self.place(None, router);
     }
 
     fn accept_in_frame(&mut self, reply: VoidReply, router: &GeometryRouter) {
@@ -209,19 +210,18 @@ impl<'a> VoidControl<'a> {
         loop {
             self.choose_frame(router, decoder);
             let frame = self.frame.enter(router);
-            self.run_in_frame(router, decoder)?;
+            let own = self.run_in_frame(router, decoder)?;
             drop(frame);
             if !matches!(self.phase, Phase::Host(..)) {
-                break;
+                self.place(own, router);
+                return Ok(());
             }
         }
-        self.place(router);
-        Ok(())
     }
 
     fn run_in_frame(&mut self, router: &GeometryRouter, decoder: &mut EntityDecoder)
-        -> std::result::Result<(), ProgramError> {
-        let (id, styled) = (self.host.id, self.styled);
+        -> std::result::Result<Option<Box<crate::rect_fast::own_planes::Own>>, ProgramError> {
+        let (id, styled, stays, mut own) = (self.host.id, self.styled, self.stays_on_grid(router), None);
         // A step the stepped driver still holds is refused with the phase intact.
         if matches!(self.phase, Phase::Openings { poll: None, .. } | Phase::Cuts { step: Cutting::Clean(_) | Cutting::Taken, .. }) {
             return Err(ProgramError::StaleRequest);
@@ -234,7 +234,7 @@ impl<'a> VoidControl<'a> {
             };
             self.phase = self.hosts_walked(ids, result);
             if matches!(self.phase, Phase::Host(..)) {
-                return Ok(());
+                return Ok(None);
             }
         }
         if matches!(self.phase, Phase::Openings { .. }) {
@@ -268,6 +268,7 @@ impl<'a> VoidControl<'a> {
                 // Accept the geometry and publish its diagnostics once; a stop
                 // keeps only the reached kernel failures, an unwind resumes.
                 let restate = self.frame.outer_bounds(&mesh).map(|b| (b, router.recorded_host_bounds(id)));
+                frame::keep_on_grid(&context, stays);
                 let outcome = cut(mesh, &context, id, router.tessellation_quality(), styled);
                 let mut cut = match outcome.accept(router, self.host) {
                     Ok(cut) => cut,
@@ -276,6 +277,7 @@ impl<'a> VoidControl<'a> {
                 if let Some((bounds, recorded)) = restate {
                     router.restate_host_bounds(id, recorded, bounds);
                 }
+                own = frame::twin(&context, &cut, id);
                 clean_cut(&mut cut, styled);
                 keep_cut(&mut parts, part_id, cut);
                 match take_part(&mut parts, &context) {
@@ -288,7 +290,7 @@ impl<'a> VoidControl<'a> {
             };
         }
         match &self.phase {
-            Phase::Complete(_) => Ok(()),
+            Phase::Complete(_) => Ok(own),
             _ => Err(ProgramError::Outstanding),
         }
     }

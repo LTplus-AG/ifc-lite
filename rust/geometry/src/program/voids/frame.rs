@@ -5,7 +5,10 @@
 use super::{Phase, VoidControl};
 use crate::program::product::{ProductControl, ProductOutput};
 use crate::router::processing::SourceHygiene;
-use crate::{GeometryRouter, Result};
+use crate::rect_fast::own_planes::{self, Left, OnGrid, Own};
+use crate::router::transforms::cut_frame::RootPlacement;
+use crate::router::voids::VoidContext;
+use crate::{GeometryRouter, Mesh, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 /// The walk of a host that has openings to cut.
@@ -40,8 +43,24 @@ impl<'a> VoidControl<'a> {
         self.hosts_complete(ids, hosts)
     }
 
-    /// Place a completed cut into the caller's frame, once.
-    pub(super) fn place(&mut self, router: &GeometryRouter) {
+    /// Why no cut of this host may leave the grid, asked before its walk.
+    pub(super) fn stays_on_grid(&self, router: &GeometryRouter) -> Option<OnGrid> {
+        if !matches!(self.phase, Phase::Host(..)) {
+            return Some("its layers are cut one by one");
+        }
+        if crate::resource::is_active() {
+            return Some("the work is charged to an account");
+        }
+        // With an offset `processing` may turn the finished wall into the frame of a site, and store
+        // it again. Which site that is can't be seen here.
+        let offset = router.config().rtc_offset != (0.0, 0.0, 0.0);
+        (cfg!(not(target_arch = "wasm32")) && offset).then_some("the wall may be turned later")
+    }
+
+    /// Place a completed cut into the caller's frame, once. Its twin `own` on the planes of the
+    /// file goes the same way, and replaces it if it is better as stored.
+    pub(super) fn place(&mut self, own: Option<Box<Own>>, router: &GeometryRouter) {
+        router.left_grid.take();
         let Phase::Complete(Ok(output)) = &mut self.phase else {
             return;
         };
@@ -50,24 +69,88 @@ impl<'a> VoidControl<'a> {
         if std::mem::take(&mut self.any_rejoined) {
             router.observe_cut_part(self.host.id, || false);
         }
-        let Some(at) = self.frame.take_placement() else {
-            return;
-        };
-        match output {
-            ProductOutput::Parts(parts) => {
-                for part in parts {
-                    router.place_root_frame_cut(part, &at);
-                    // Baking the site can round distinct skin edges into the
-                    // same grid cell after the cut-frame check (#14671).
-                    crate::csg::ClippingProcessor::separate_skin_edges(part);
-                }
+        let at = self.frame.take_placement();
+        let own = own.and_then(|own| {
+            let Own { mut mesh, volume, gap } = *own;
+            super::clean_cut(&mut mesh, self.styled);
+            Some((with_mesh(output, mesh)?, volume, gap))
+        });
+        if let Some(at) = &at {
+            place_output(output, at, router);
+        }
+        let Some((mut twin, volume, gap)) = own else { return };
+        if let Some(at) = &at {
+            place_output(&mut twin, at, router);
+        }
+        let (Some(now), Some(on_grid)) = (single(&twin), single(output)) else { return };
+        let left = Left { on_grid: on_grid.clone(), volume, gap };
+        match left.compare(now, on_grid) {
+            Ok(()) => {
+                *output = twin;
+                router.left_grid.replace(Some(left));
             }
-            ProductOutput::Styled(subs) => {
-                subs.subs_mut(0).for_each(|sub| router.place_root_frame_cut_sub(sub, &at))
-            }
-            ProductOutput::Retained(..) => {}
+            Err(reason) => own_planes::report(self.host.id, reason),
         }
     }
+}
+
+fn place_output(output: &mut ProductOutput, at: &RootPlacement, router: &GeometryRouter) {
+    match output {
+        ProductOutput::Parts(parts) => {
+            for part in parts {
+                router.place_root_frame_cut(part, at);
+                // Baking the site can round distinct skin edges into the
+                // same grid cell after the cut-frame check (#14671).
+                crate::csg::ClippingProcessor::separate_skin_edges(part);
+            }
+        }
+        ProductOutput::Styled(subs) => {
+            subs.subs_mut(0).for_each(|sub| router.place_root_frame_cut_sub(sub, at))
+        }
+        ProductOutput::Retained(..) => {}
+    }
+}
+
+/// The mesh of an output that has only one.
+fn single(output: &ProductOutput) -> Option<&Mesh> {
+    match output {
+        ProductOutput::Parts(parts) if parts.len() == 1 => parts.first(),
+        ProductOutput::Styled(subs) if subs.parts.len() == 1 => subs.parts.first().map(|part| &part.sub.mesh),
+        _ => None,
+    }
+}
+
+/// `output` with `mesh` for its only one.
+fn with_mesh(output: &ProductOutput, mesh: Mesh) -> Option<ProductOutput> {
+    single(output)?;
+    Some(match output {
+        ProductOutput::Styled(subs) => {
+            let mut subs = subs.clone();
+            subs.subs_mut(0).next()?.mesh = mesh;
+            ProductOutput::Styled(subs)
+        }
+        _ => ProductOutput::Parts(vec![mesh]),
+    })
+}
+
+/// Keep what is cut by `context` on the grid, if there is a reason.
+pub(super) fn keep_on_grid(context: &VoidContext, stays: Option<OnGrid>) {
+    if let (Some(param), Some(reason)) = (&context.param, stays) {
+        param.own.replace(Some(Err(reason)));
+    }
+}
+
+/// `cut`, which was just made by `context`, with its corners on the planes of the file.
+pub(super) fn twin(context: &VoidContext, cut: &Mesh, id: u32) -> Option<Box<Own>> {
+    let own = context.param.as_ref()?.own.take()?.and_then(|mut own| {
+        // Another way of cutting can have had the last word.
+        if own.mesh.indices != cut.indices {
+            return Err("the wall was cut in another way");
+        }
+        own.mesh = Mesh { positions: std::mem::take(&mut own.mesh.positions), ..cut.clone() };
+        Ok(own)
+    });
+    own.map_err(|reason| own_planes::report(id, reason)).ok()
 }
 
 #[cfg(test)]
@@ -128,7 +211,7 @@ mod tests {
                 ProductOutput::Parts(vec![mesh])
             };
             control.phase = Phase::Complete(Ok(output));
-            control.place(&router);
+            control.place(None, &router);
             let output = control.take_result().unwrap().unwrap();
             let placed = match &output {
                 ProductOutput::Parts(parts) => &parts[0],

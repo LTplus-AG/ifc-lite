@@ -111,6 +111,7 @@ fn plate_with_both_fast_paths() -> (Mesh, VoidContext) {
     ctx.param = Some(ParamRectCut {
         host: param_box([2.0, 1.5, 0.1], [2.0, 1.5, 0.1]),
         openings: vec![param_box([1.5, 1.5, 0.1], [0.5, 0.5, 0.1])],
+        own: Default::default(),
     });
     ctx.bool2d = Some(bool2d_path::Bool2dCut {
         host_profile: profile,
@@ -329,6 +330,7 @@ fn split_wall_stages(router: &GeometryRouter, content: &str, param_item: usize) 
     ctx.param = Some(ParamRectCut {
         host: router.parametric_rect_probe_all(&wall, &mut decoder).unwrap()[param_item],
         openings: router.parametric_rect_probe_all(&opening, &mut decoder).unwrap(),
+        own: Default::default(),
     });
     (core.mesh, finish.mesh, ctx)
 }

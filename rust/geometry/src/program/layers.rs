@@ -12,11 +12,12 @@ use super::inner::{ProgramError, ProgramStage};
 use super::product::ProductOutput;
 use super::voids::{VoidControl, VoidReply};
 use crate::material_layer_index::LayerBuildup;
+use crate::rect_fast::own_planes::{self, Left, OnGrid};
 use crate::router::frame_parts::single_frame;
 use crate::router::layers::{
     LayerPlaneRequest, LayerProgram, LayerSkip, LayerSliceResult, ReadyLayerPlanes, ReadyLayerSlice,
 };
-use crate::{Error, GeometryRouter, Result, SubMeshCollection};
+use crate::{Error, GeometryRouter, Mesh, Result, SubMeshCollection};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 /// Where the attempt's buildup comes from, and what a decline means.
@@ -73,17 +74,19 @@ pub(super) struct LayerControl<'a> {
     ids: &'a [u32],
     mode: Mode<'a>,
     state: State<'a>,
+    /// The program and what is kept of the host on the grid of its cut, while the host is off it.
+    on_grid: Option<Box<(LayerProgram, Left)>>,
 }
 
 impl<'a> LayerControl<'a> {
     /// The gateway attempt through the router's material-layer index.
     pub(super) fn index(element: &'a DecodedEntity, ids: &'a [u32]) -> Self {
-        Self { element, ids, mode: Mode::Index, state: State::Eligibility }
+        Self { element, ids, mode: Mode::Index, state: State::Eligibility, on_grid: None }
     }
 
     /// An attempt with an explicit `buildup`.
     pub(super) fn buildup(element: &'a DecodedEntity, buildup: &'a LayerBuildup, ids: &'a [u32]) -> Self {
-        Self { element, ids, mode: Mode::Buildup(buildup), state: State::Eligibility }
+        Self { element, ids, mode: Mode::Buildup(buildup), state: State::Eligibility, on_grid: None }
     }
 
     pub(super) fn stage(&self) -> std::result::Result<Option<ProgramStage>, ProgramError> {
@@ -144,12 +147,22 @@ impl<'a> LayerControl<'a> {
                 Err(skip) => self.skip(skip, router),
             },
             (State::Taken, LayerReply::Planes(result)) => match result {
-                Ok(ready) => State::Slice(ready),
+                Ok(ready) => match self.on_grid.take().map(|host| (ready.may_leave(&host.1), host)) {
+                    Some((Err(reason), host)) => self.on_grid_instead(*host, reason, router),
+                    host => {
+                        self.on_grid = host.map(|(_, host)| host);
+                        State::Slice(ready)
+                    }
+                },
                 Err(skip) => self.skip(skip, router),
             },
             (State::Taken, LayerReply::Sliced(result)) => {
                 let sliced = result.sliced();
-                self.sliced(result.publish(router, self.element.id), sliced)
+                match self.on_grid.take().filter(|_| sliced).map(|host| (host, result.finished())) {
+                    Some((host, Err(reason))) => self.on_grid_instead(*host, reason, router),
+                    // The cut cache moves no layers, so nothing of the host on the grid is kept.
+                    _ => self.sliced(result.publish(router, self.element.id), sliced),
+                }
             }
             (State::Taken, LayerReply::Cleaned(collection)) => State::Complete(Ok(Some(collection))),
             // Payload validation precedes acceptance; a mismatch cannot reach here.
@@ -179,6 +192,8 @@ impl<'a> LayerControl<'a> {
                 // As at `accept`: a stop reached by the host overrides its
                 // outcome before any fallback or skip can record it.
                 if !self.stopped() {
+                    let left = router.left_grid.take();
+                    self.on_grid = left.map(|left| Box::new((program.clone(), left)));
                     self.state = self.host_complete(program, result, router);
                 }
             } else if self.stage()?.is_some() {
@@ -285,10 +300,20 @@ impl<'a> LayerControl<'a> {
                 return State::Complete(Ok(None));
             }
         };
+        self.with_host(program, host, router)
+    }
+
+    fn with_host(&self, program: LayerProgram, host: Mesh, router: &GeometryRouter) -> State<'a> {
         match program.accept_host(host) {
             Ok(request) => State::Frame(request),
             Err(skip) => self.skip(skip, router),
         }
+    }
+
+    /// Go on from the cut with the host on the grid.
+    fn on_grid_instead(&self, (program, left): (LayerProgram, Left), reason: OnGrid, router: &GeometryRouter) -> State<'a> {
+        own_planes::report(self.element.id, reason);
+        self.with_host(program, left.on_grid, router)
     }
 
     fn sliced(&self, collection: SubMeshCollection, sliced: bool) -> State<'a> {
@@ -327,6 +352,14 @@ impl<'a> LayerControl<'a> {
 #[cfg(test)]
 #[path = "layers_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "layers_grid_tests.rs"]
+mod grid_tests;
+
+#[cfg(test)]
+#[path = "layers_judge_tests.rs"]
+mod judge_tests;
 
 #[cfg(test)]
 #[path = "layers_terminal_tests.rs"]

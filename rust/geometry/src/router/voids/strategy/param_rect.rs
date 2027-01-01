@@ -13,7 +13,9 @@ use super::{Cut, VoidContext};
 use crate::math::aabb::Aabb3;
 use crate::math::winding::rewind_if_mirrored;
 use crate::program::openings::execute::Execution;
+use crate::rect_fast::own_planes::{self, Own, OwnPlanes};
 use crate::{Mesh, Point3, Vector3};
+use nalgebra::Matrix3;
 
 #[path = "param_rect_boxes.rs"]
 mod boxes;
@@ -68,6 +70,95 @@ fn opening_span(
     Some((lo, hi))
 }
 
+/// How far a corner of a box lies off the box that is used for it in the host's frame,
+/// along one axis: `turn` is taken to be the signed permutation `map`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn turned_off(turn: &Matrix3<f64>, map: &[(usize, f64); 3], half: &[f64; 3]) -> f64 {
+    map.iter().enumerate().fold(0.0, |most, (i, &(axis, sign))| {
+        let off: f64 = (0..3).map(|j| (turn[(i, j)] - if j == axis { sign } else { 0.0 }).abs() * half[j]).sum();
+        f64_max(most, off)
+    })
+}
+
+/// Whether every opening is cut with the ends it has in the file. `cut` are the boxes
+/// after joining, aligning and lengthening. An end may only be missing there if another
+/// opening with the same sides goes on from it.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn cut_as_authored(openings: &[Cutter], cut: &[Cutter], tol: f64) -> bool {
+    let same = |a: f64, b: f64| (a - b).abs() <= tol;
+    openings.iter().all(|own| {
+        let k = own.2;
+        let in_line = |other: &Cutter| {
+            other.2 == k && (0..3).all(|i| i == k || (same(own.0[i], other.0[i]) && same(own.1[i], other.1[i])))
+        };
+        let goes_on = |end: f64, from: fn(&Cutter) -> &[f64; 3]| {
+            openings.iter().any(|other| in_line(other) && same(from(other)[k], end))
+        };
+        cut.iter().any(|now| {
+            in_line(now)
+                && now.0[k] <= own.0[k] + tol
+                && own.1[k] <= now.1[k] + tol
+                && (same(now.0[k], own.0[k]) || goes_on(own.0[k], |other| &other.1))
+                && (same(now.1[k], own.1[k]) || goes_on(own.1[k], |other| &other.0))
+        })
+    })
+}
+
+/// How far `f32` storage can move a face of `mesh` off the authored box: the step of
+/// the placed coordinates, and of the lengths they were made from, each with a
+/// rounding on the way there and one on the way back.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn storage_rounding(mesh: &Mesh, host: &RectParam) -> f64 {
+    let placed = mesh.positions.iter().fold(0.0f32, |m, c| m.max(c.abs()));
+    let length = host.half.iter().fold(0.0, |m, &h| f64_max(m, 2.0 * h));
+    (f64::from(placed) + length) * f64::from(f32::EPSILON)
+}
+
+/// Whether every triangle faces the same way with its corners at `placed`, in the world,
+/// as with `on_grid` in the host's frame. A surface can close and still be folded: a corner
+/// that moved across the opposite edge of its triangle keeps every edge paired.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn faces_as_before(indices: &[u32], on_grid: &[f32], placed: &[f32], r: &Matrix3<f64>) -> bool {
+    let normal = |positions: &[f32], t: &[u32]| {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| {
+            let i = i as usize * 3;
+            Vector3::new(positions[i], positions[i + 1], positions[i + 2]).map(f64::from)
+        });
+        (b - a).cross(&(c - a))
+    };
+    // A mirroring frame turns every triangle round; the caller rewinds them all.
+    let sense = r.determinant().signum();
+    indices.chunks_exact(3).all(|t| {
+        let n = normal(on_grid, t);
+        let before = Vector3::from(rotate_point(r, n.x, n.y, n.z)) * sense;
+        normal(placed, t).dot(&before) > 0.0
+    })
+}
+
+/// The volume inside a closed surface (m³).
+fn volume_within(indices: &[u32], positions: &[f64]) -> f64 {
+    let corner = |i: u32| [0, 1, 2].map(|k| positions[i as usize * 3 + k]);
+    let triangles: Vec<_> = indices.chunks_exact(3).map(|t| [corner(t[0]), corner(t[1]), corner(t[2])]).collect();
+    crate::kernel::signed_volume::signed_volume_of(&triangles).abs()
+}
+
+/// A merged cut in the world, with its corners at `placed` instead of on the grid. Only
+/// if the surface closes with them as it is, and no triangle turned over. `cut` is left as it was.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn placed_cut(cut: &mut Mesh, placed: &[f64], host: &RectParam) -> Result<Mesh, own_planes::OnGrid> {
+    let on_grid = std::mem::replace(&mut cut.positions, placed.iter().map(|&c| c as f32).collect());
+    let mut out = rotate_mesh_from_frame(cut, &host.r, &host.center);
+    cut.positions = on_grid;
+    if !crate::exact_topology::strict_closed_mesh(&out) {
+        return Err("the surface does not close");
+    }
+    if !faces_as_before(&cut.indices, &cut.positions, &out.positions, &host.r) {
+        return Err("a triangle turns over");
+    }
+    rewind_if_mirrored(&mut out.indices, &host.r.to_homogeneous());
+    Ok(out)
+}
+
 impl Execution {
     /// Analytic parametric box-minus-boxes cut in the host's placement frame;
     /// any reconciliation, overlap, or watertightness miss defers to the exact kernel.
@@ -98,9 +189,11 @@ impl Execution {
             return None;
         }
         let mut authored = [([0.0; 3], [0.0; 3], 0usize); crate::rect_fast::MAX_FAST_OPENINGS];
-        let mut overhang = false;
+        let (mut overhang, mut exact, same) = (false, true, own_planes::same(&host.half));
         for (slot, op) in authored.iter_mut().zip(&param.openings) {
-            let map = signed_permutation_map(&(rt * op.r), 1.0e-3)?;
+            let turn = rt * op.r;
+            let map = signed_permutation_map(&turn, 1.0e-3)?;
+            exact &= turned_off(&turn, &map, &op.half) <= same;
             let cf = rotate_point(&rt, op.center.x - c.x, op.center.y - c.y, op.center.z - c.z);
             // Opening must penetrate along the wall's thin (thickness) axis.
             let pen = (0..3).find(|&i| map[i].0 == 2)?;
@@ -114,6 +207,8 @@ impl Execution {
             }
             *slot = (min, max, pen);
         }
+        // As the file has them, before anything below joins, aligns or lengthens them.
+        let openings = authored[..opening_count].to_vec();
         if overhang
             && !self.extend_overhanging_through_openings(mesh, host, &mut authored[..opening_count])
         {
@@ -129,8 +224,9 @@ impl Execution {
             }
         }
         let mut stats = crate::rect_fast::RectFastStats::default();
-        let cut_f = crate::rect_fast::subtract_rect_openings(&host_f, &boxes, &mut stats)?;
-        let merged = if overhang || boxes.len() < opening_count {
+        let mut lines = [const { Vec::new() }; 3];
+        let cut_f = crate::rect_fast::cut_on_grid(&host_f, &host_f, &boxes, 0.0, &mut stats, Some(&mut lines))?;
+        let mut merged = if overhang || boxes.len() < opening_count {
             // Keep the conforming grid if merging a thin web or shared jamb would tear it.
             crate::rect_fast::consolidate_keeping_closed(cut_f)
         } else {
@@ -141,6 +237,23 @@ impl Execution {
         rewind_if_mirrored(&mut out.indices, &host.r.to_homogeneous());
         if !crate::exact_topology::strict_closed_mesh(&out) {
             return None;
+        }
+        if !matches!(*param.own.borrow(), Some(Err(_))) {
+            let mut own = || -> Result<_, own_planes::OnGrid> {
+                if !exact {
+                    return Err("an opening is not along the wall");
+                }
+                // The joined boxes come first in `authored`, without the margin.
+                if !cut_as_authored(&openings, &authored[..boxes.len()], same) {
+                    return Err("an opening was lengthened, or aligned with another");
+                }
+                let planes = OwnPlanes::of(&lines, &bounds, host.half, storage_rounding(mesh, host), &openings)?;
+                let placed = planes.place(&merged.positions)?;
+                let mesh = placed_cut(&mut merged, &placed, host)?;
+                Ok(Box::new(Own { mesh, volume: volume_within(&merged.indices, &placed), gap: planes.gap() }))
+            };
+            let own = own();
+            param.own.replace(Some(own));
         }
         self.record_rect_fast(&stats);
         crate::rect_fast::param_record_fire();
@@ -188,3 +301,7 @@ impl Execution {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "param_rect_tests.rs"]
+mod tests;

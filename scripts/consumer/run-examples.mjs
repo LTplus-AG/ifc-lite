@@ -39,10 +39,11 @@ async function runPage(browser, url, example, fixture) {
     const receipt = await page.evaluate(() => window.receipt);
     assert.ok(receipt.shift, 'No complete geometry event');
     if (fixture.name !== 'tiny') assert.ok(receipt.types.includes(13), 'Missing type in input stream');
-    if (example === 'original') return checkControls(fixture.expected, receipt);
+    const unfiltered = [...fixture.expected, ...fixture.volumes];
+    if (example === 'original') return checkControls(unfiltered, receipt);
     // The streaming recipe explicitly excludes even orphan types. The
     // whole-model recipes keep them when the entire file is a catalogue.
-    const expected = example === 'streaming' && fixture.name === 'catalogue' ? [] : fixture.expected;
+    const expected = example === 'streaming' ? unfiltered.filter(p => !p.type) : fixture.expected;
     verify(expected, receipt.parts, receipt.shift);
     if (fixture.name === 'doors') {
       assert.ok(receipt.origins > 0, 'Did not exercise a mesh origin');

@@ -47,6 +47,19 @@ DATA;
 #13=IFCDOORTYPE('0000000000000000000013',$,'Catalogue',$,$,$,(#12),$,$,.DOOR.,.SINGLE_SWING_LEFT.,.F.,$);`);
     if (!repeated) expected.push(box(13, 0, 0, 0, true));
   }
+  // Spaces and openings have geometry, but a solid viewer should not fill
+  // rooms and voids. The geometry streaming example deliberately keeps them.
+  const volumes = [];
+  if (repeated) {
+    for (const [id, kind, x] of [[20, 'IFCSPACE', 500103.125], [24, 'IFCOPENINGELEMENT', 500107.125]]) {
+      const tail = kind === 'IFCSPACE' ? '$,.ELEMENT.,.INTERNAL.,$' : '$,.OPENING.';
+      rows.push(`#${id + 1}=IFCCARTESIANPOINT((${x},200000.25,64.5));
+#${id + 2}=IFCAXIS2PLACEMENT3D(#${id + 1},$,$);
+#${id + 3}=IFCLOCALPLACEMENT($,#${id + 2});
+#${id}=${kind}('${String(id).padStart(22, '0')}',$,'Volume',$,$,#${id + 3},#11,${tail});`);
+      volumes.push(box(id, x, 200000.25, 64.5));
+    }
+  }
   const count = repeated ? 512 : name === 'tiny' ? 1 : 0;
   for (let i = 0; i < count; i++) {
     const id = 100 + i * 4;
@@ -63,5 +76,5 @@ DATA;
   const data = rows.join('\n');
   // Cross processAdaptive's 2 MiB threshold without thousands of extra products.
   const body = repeated ? data.padEnd(2 * 1024 * 1024) : data;
-  return { name, ifc: body + '\nENDSEC;\nEND-ISO-10303-21;\n', expected };
+  return { name, volumes, ifc: body + '\nENDSEC;\nEND-ISO-10303-21;\n', expected };
 }

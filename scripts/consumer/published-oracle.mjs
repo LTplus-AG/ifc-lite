@@ -41,7 +41,7 @@ export function checkControls(expected, { parts, batches, shift }) {
   assert.ok(catalogue, 'The original README should have drawn the type');
   assert.throws(() => verify(expected, parts, shift), /missing [1-9].*extra 1 .*#13/);
   const flat = parts.filter(p => !p.type);
-  const all = [...flat, ...batches.flat()];
+  const all = [...batches.flat(), ...flat];
   verify(expected, all, shift);
   assert.throws(() => verify(expected, [...flat, ...batches.slice(1).flat()], shift), /missing [1-9]/);
   assert.throws(() => verify(expected, [...all, catalogue], shift), /missing 0, extra 1 .*#13/);

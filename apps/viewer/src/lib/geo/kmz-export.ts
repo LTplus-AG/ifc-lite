@@ -12,7 +12,7 @@ import { extractGeoreferencingOnDemand, extractLengthUnitScale, georeferenceLeng
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import { getMapUnitScale } from './cesium-placement';
-import { mergeMapConversion, mergeProjectedCRS, resolveEpsetMapUnitScale } from './effective-georef';
+import { hasUnreadableProjectUnit, mergeMapConversion, mergeProjectedCRS, resolveEpsetMapUnitScale } from './effective-georef';
 import { resolveMapUnitToMetreScale } from './geo-scale';
 import { withInstancedMeshes, withReleasedExportGeometry, type InstancedModelRange } from '../../utils/instancedExport.js';
 import { askedModel } from '../geometry-backing/asked-model';
@@ -43,7 +43,8 @@ function resolveKmzGeoreference(dataStore: IfcDataStore | null | undefined, muta
   // Presence is decided AFTER merging: unsaved additions can be the only georeference (#1427).
   const conversion = mergeMapConversion(info?.mapConversion, mutations?.mapConversion);
   const crs = mergeProjectedCRS(info?.projectedCRS, mutations?.projectedCRS, scale);
-  if (!conversion || !crs) return null;
+  // An edit does not complete a georeference whose project has an unreadable unit (#14634).
+  if (!conversion || !crs || hasUnreadableProjectUnit(info)) return null;
   // IFC2x3 ePSet MapUnit defaults to project length units, rather than metres.
   crs.mapUnitScale = resolveEpsetMapUnitScale(info?.source, crs.mapUnitScale, scale);
   return { conversion, crs, scale };
@@ -104,6 +105,7 @@ export function kmzSuggestsAbsoluteAltitude(
   input: Pick<BuildKmzInput, 'geometryResult' | 'dataStore' | 'mutations'>,
 ): boolean {
   const info = extractGeoreferencingOnDemand(input.dataStore);
+  if (hasUnreadableProjectUnit(info)) return false;
   const scale = georeferenceLengthUnitScale(info, extractLengthUnitScale(input.dataStore.source, input.dataStore.entityIndex) ?? 1);
   const conversion = mergeMapConversion(info?.mapConversion, input.mutations?.mapConversion);
   const crs = mergeProjectedCRS(info?.projectedCRS, input.mutations?.projectedCRS, scale);

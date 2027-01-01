@@ -18,7 +18,7 @@ import { georefEditRefusal } from './georef-edit-refusal';
 import { mergeEffectiveGeoref } from '@/components/viewer/properties/georef-authoring';
 import { isReadOnlyCoordinateOperation } from '@/components/viewer/properties/georef-notices';
 import { changesGeoreferencing } from './georef-changes';
-import { kmzSuggestsAbsoluteAltitude } from './kmz-export';
+import { kmzSuggestsAbsoluteAltitude, modelHasGeoreference } from './kmz-export';
 import { matchMapAbsoluteGeometry } from './map-absolute';
 import { detectDoubleGeoreference } from './double-georeference';
 import { createRoomSpatialContext, decodeRoomSpatialContext } from '../collab/room-spatial-context';
@@ -72,6 +72,8 @@ describe('the viewer reads a later project georeference in its unit (#14634)', (
       const effective = getEffectiveGeoreference(store, undefined, mutations);
       assert.equal(effective?.projectedCRS?.name, 'EPSG:2056');
       assert.equal(effective?.mapConversion, undefined, georef);
+      // KMZ merges the edit itself: it has no unit either.
+      assert.equal(modelHasGeoreference(store, { ...mutations, projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' } }), false, georef);
       const info = extractGeoreferencingOnDemand(store);
       assert.equal(mergeEffectiveGeoref(info, mutations, 1).mergedConversion, undefined);
       assert.equal(isReadOnlyCoordinateOperation(info), true);

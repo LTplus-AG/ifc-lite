@@ -25,10 +25,12 @@
 import { contextOwnerProject, laterGeoreferenceProject, type IfcDataStore, type EntityExtractor } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { linkConversionToCrs, refuseUnreachableCrsEdit, targetCrsOf } from './step-georef-target.js';
-import type { EffectiveEntityIndex } from './effective-index.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
+import { hasGeorefEdits } from './step-coordinate-options.js';
 import { resolveMapUnitReference } from './step-map-unit.js';
+import { isUnitUnreadable, refuseUnreadableUnit } from './step-georef-set-units.js';
+import type { PropertySetContext } from './step-property-set-readers.js';
 import { georefRefusal, reportWarning, type WarningDetailSink } from './export-warning-details.js';
 
 /**
@@ -64,6 +66,8 @@ export interface GeorefContext extends GeorefLookupContext {
    *  `georefMutations` itself, and the one that decides whether an edit the
    *  delta cannot carry is nominated to the ledger. */
   readonly deltaOnly: boolean;
+  /** To read a project's units as they are written (#14634). */
+  readonly propertySets: PropertySetContext;
 }
 
 /**
@@ -101,6 +105,7 @@ export function applyGeoreferencingMutations(
     (typeName) => pass.effective.byType.get(typeName) ?? [],
   );
 
+  if (hasGeorefEdits(gm)) refuseUnreadableUnit(pass, ctx.propertySets, existingMcIds[0]);
   // A CRS edit is about the CRS the conversion targets; else the file's first (no conversion), or its only one, which the conversion without a live target then takes.
   const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
   const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
@@ -263,7 +268,7 @@ function createMapConversion(pass: ExportPass, ctx: GeorefContext, crsId: number
     return;
   }
   // The planner names the SourceCRS; a host that does not plan (the viewer) leaves it to the file's own contexts.
-  const contextId = sourceCrs === undefined || sourceCrs.length === 0 ? findPreferredGeometricRepresentationContextId(pass.effective, ctx)
+  const contextId = sourceCrs === undefined || sourceCrs.length === 0 ? findPreferredGeometricRepresentationContextId(pass, ctx)
     : sourceCrs.find((id) => pass.effective.typeOf(id) === 'IFCGEOMETRICREPRESENTATIONCONTEXT') ?? null;
   // Emitting it anyway would leave `SourceCRS` pointing at nothing. The file cannot say it was left out, so the caller is told (#2067).
   if (!contextId) return reportWarning(pass, 'georefNoContext');
@@ -325,13 +330,17 @@ function mapConversionLine(id: number, contextId: number, crsId: number, mc: Map
  * one in another length unit: its values are in that project's unit, so only a
  * context of that project can take them (#14634).
  */
-function findPreferredGeometricRepresentationContextId(effective: EffectiveEntityIndex, ctx: GeorefLookupContext): number | null {
+function findPreferredGeometricRepresentationContextId(pass: ExportPass, ctx: GeorefContext): number | null {
   if (!ctx.entityExtractor) return null;
 
   const owner = laterGeoreferenceProject(ctx.dataStore);
   // @raw-entity-enumeration-ok effective.byType chooses live contexts; source byId only restricts to records this source-byte reader can decode
-  const contextIds = (effective.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [])
-    .filter((id) => ctx.dataStore.entityIndex.byId.has(id) && (owner === undefined || contextOwnerProject(ctx.dataStore, id) === owner));
+  const contextIds = (pass.effective.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [])
+    .filter((id) => {
+      if (!ctx.dataStore.entityIndex.byId.has(id)) return false;
+      const project = contextOwnerProject(ctx.dataStore, id);
+      return owner === undefined ? !isUnitUnreadable(pass, ctx.propertySets, project) : project === owner;
+    });
   let first3dContext: number | null = null;
 
   for (const contextId of contextIds) {

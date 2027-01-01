@@ -11,7 +11,7 @@
  */
 
 import { declaresMapConversionScaled } from '@ifc-lite/export';
-import { contextOwnerProject, GEOREF_PSET_NAMES, georefPsetKey, laterGeoreferenceProject, parseSourceHeader, resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
+import { contextOwnerProject, GEOREF_PSET_NAMES, georefPsetKey, hasUnreadableLengthUnit, laterGeoreferenceProject, parseSourceHeader, resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities } from './effective-entities.js';
 import { locateConventionSets, relevance, WRITTEN_PSET_KEYS } from './epset-locator.js';
@@ -95,6 +95,11 @@ export interface GeorefModelFacts {
   sites: number[];
   /** The sites the IFC2X3 sets may be written to: as `rankedContexts`, those of one project where that matters. */
   anchorSites: number[];
+  /**
+   * The live map conversion, record or property set, of a later project whose length unit cannot be read (#14634): an
+   * edit of it would be in a unit nobody stated. `null` when there is none.
+   */
+  unreadableUnitConversion: string | null;
   /** `sourceCrs`: the conversion's SourceCRS reference (a representation context). */
   mapConversions: Array<{ id: number; scaled: boolean; sourceCrs: number | null }>;
   rigidOperations: number[];
@@ -146,7 +151,13 @@ export function collectGeorefModelFacts(store: IfcDataStore, view: MutableProper
     }
   }
   const owner = laterGeoreferenceProject(store);
-  const ranked = contexts.filter((id) => owner === undefined || contextOwnerProject(store, id) === owner).sort((a, b) => (tier.get(a) ?? 2) - (tier.get(b) ?? 2));
+  const projectOf = (host: number): number | undefined =>
+    (live('IFCPROJECT').includes(host) ? host : resolveOwningIfcProjectId(store.entityIndex, store.relationships, host));
+  // What is written for a project whose length unit cannot be read would be read by nobody: it is no anchor (#14634).
+  const ranked = contexts.filter((id) => {
+    const project = contextOwnerProject(store, id);
+    return owner === undefined ? !hasUnreadableLengthUnit(store, project) : project === owner;
+  }).sort((a, b) => (tier.get(a) ?? 2) - (tier.get(b) ?? 2));
   const sourceCrsOf = (id: number): number | null => {
     const ref = attributes(id)[0];
     return typeof ref === 'number' ? ref : null;
@@ -163,7 +174,9 @@ export function collectGeorefModelFacts(store: IfcDataStore, view: MutableProper
     preferredContext: ranked[0] ?? null,
     rankedContexts: ranked,
     sites,
-    anchorSites: owner === undefined ? sites : sites.filter((id) => resolveOwningIfcProjectId(store.entityIndex, store.relationships, id) === owner),
+    anchorSites: owner !== undefined ? sites.filter((id) => projectOf(id) === owner)
+      : sites.every((id) => hasUnreadableLengthUnit(store, projectOf(id))) ? [] : sites,
+    unreadableUnitConversion: null,
     mapConversions: [
       ...live('IFCMAPCONVERSION').map((id) => ({ id, scaled: false, sourceCrs: sourceCrsOf(id) })),
       ...live('IFCMAPCONVERSIONSCALED').map((id) => ({ id, scaled: true, sourceCrs: sourceCrsOf(id) })),
@@ -194,6 +207,10 @@ export function collectGeorefModelFacts(store: IfcDataStore, view: MutableProper
     facts.ePSetProjectedCRS = located.projectedCRS;
     facts.ePSets = located.copies;
   }
+  const record = facts.mapConversions.find(({ sourceCrs }) => hasUnreadableLengthUnit(store, contextOwnerProject(store, sourceCrs ?? undefined)));
+  const set = facts.ePSetMapConversion;
+  if (record) facts.unreadableUnitConversion = `${record.scaled ? 'IfcMapConversionScaled' : 'IfcMapConversion'} #${record.id}`;
+  else if (facts.mapConversions.length === 0 && set && hasUnreadableLengthUnit(store, projectOf(set.hostId))) facts.unreadableUnitConversion = `${set.name} on #${set.hostId}`;
   return facts;
 }
 

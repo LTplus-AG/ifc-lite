@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MPL-2.0
+//! #14634: a save writes no georeferencing edit into a map conversion of a
+//! later project whose length unit cannot be read. The twin of
+//! `georef-unreadable-project-14634.test.ts`.
+
+use ifc_lite_export::{export_step_with_log, MutationLog, StepOptions};
+
+const METRE: &str = "IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)";
+const MILLIMETRE: &str = "IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)";
+/// Declared, and its factor names no record.
+const UNREADABLE: &str = "IFCCONVERSIONBASEDUNIT(#9,.LENGTHUNIT.,'ROD',#999)";
+const WHOLE: &str = r#"{"projectedCRS":{"name":"EPSG:2056","mapUnit":"METRE"},"mapConversion":{"eastings":2600010,"northings":1200020,"orthogonalHeight":430,"scale":1}}"#;
+const EASTING: &str = r#"{"mapConversion":{"eastings":2600010}}"#;
+
+/// Project A (context #10) in `a`, then project B (context #110) in `b`, or
+/// without a unit; the map conversion is on `conversion_on`, if on any.
+fn file(a: &str, b: Option<&str>, conversion_on: Option<&str>) -> String {
+    let units = b.map_or("$", |_| "#102");
+    let b = b.map_or(String::new(), |b| format!("#102=IFCUNITASSIGNMENT((#103));\n#103={b};\n"));
+    let conversion = conversion_on.map_or(String::new(), |context| {
+        format!("#130=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#131);\n#131={METRE};\n#132=IFCMAPCONVERSION({context},#130,2600000.,1200000.,400.,$,$,1.);\n")
+    });
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('0ProjectA0000000000001',$,'A',$,$,$,$,(#10),#2);\n#2=IFCUNITASSIGNMENT((#3));\n#3={a};\n#9=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);\n#11=IFCAXIS2PLACEMENT3D(#12,$,$);\n#12=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#101=IFCPROJECT('0ProjectB0000000000001',$,'B',$,$,$,$,(#110),{units});\n{b}\
+#110=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);\n{conversion}ENDSEC;\nEND-ISO-10303-21;\n"
+    )
+}
+
+/// The saved file, or the refusal.
+fn save(text: &str, mutations: &str, georef: &str) -> Result<String, String> {
+    let log = MutationLog::from_json(&format!("{{\"mutations\":[{mutations}],\"georefMutations\":{georef}}}")).expect("edits");
+    export_step_with_log(text.as_bytes(), &StepOptions::default(), &log).map(|(text, _)| text).map_err(|error| error.to_string())
+}
+
+#[test]
+fn edits_of_a_conversion_in_an_unreadable_unit_are_refused_14634() {
+    let text = file(METRE, Some(UNREADABLE), Some("#110"));
+    for edits in [WHOLE, EASTING, r#"{"projectedCRS":{"name":"EPSG:2056"}}"#] {
+        let refusal = save(&text, "", edits).expect_err(edits);
+        assert!(refusal.contains("Georeferencing was not exported: Cannot edit the file's IfcMapConversion: it belongs to an IfcProject whose length unit cannot be read"), "{refusal}");
+    }
+}
+
+#[test]
+fn a_save_that_asks_for_nothing_is_not_refused_14634() {
+    let text = file(METRE, Some(UNREADABLE), Some("#110"));
+    for edits in ["{}", r#"{"mapConversion":{}}"#, r#"{"projectedCRS":{},"mapConversion":{}}"#] {
+        let saved = save(&text, "", edits).expect("export");
+        assert!(saved.contains("#132=IFCMAPCONVERSION(#110,#130,2600000.,"), "{saved}");
+    }
+}
+
+#[test]
+fn a_readable_inherited_repaired_or_first_projects_unit_is_still_edited_14634() {
+    let repair = r##"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":102,"attributeName":"@0","newValue":["#3"]}"##;
+    for (text, mutations) in [
+        (file(METRE, Some(UNREADABLE), Some("#110")), repair),
+        (file(METRE, Some(MILLIMETRE), Some("#110")), ""),
+        (file(UNREADABLE, None, Some("#110")), ""),
+        (file(UNREADABLE, Some(METRE), Some("#10")), ""),
+        (file(METRE, Some(UNREADABLE), Some("#10")), ""),
+    ] {
+        let saved = save(&text, mutations, EASTING).unwrap_or_else(|refusal| panic!("{refusal}\n{text}"));
+        assert!(saved.contains(",#130,2600010.,"), "{saved}");
+    }
+}
+
+#[test]
+fn a_new_conversion_goes_on_no_context_of_such_a_project_14634() {
+    // A has a 2D context only, so B's 3D one would be preferred.
+    for (b, context) in [(UNREADABLE, "#10"), (MILLIMETRE, "#110")] {
+        let text = file(METRE, Some(b), None).replacen("'Model',3,", "'Plan',2,", 1);
+        let saved = save(&text, "", WHOLE).expect("export");
+        assert!(saved.contains(&format!("=IFCMAPCONVERSION({context},")), "{saved}");
+    }
+}

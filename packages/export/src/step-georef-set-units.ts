@@ -2,10 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { inferMapUnitScaleFromLabel, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
+import { hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { ExportPass } from './step-exporter.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
+import { georefRefusal } from './export-warning-details.js';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
 
 type WrittenRecord = ReturnType<typeof decodeNativeSetLine>;
@@ -92,7 +93,9 @@ export function propertySetProject(pass: ExportPass, ctx: PropertySetContext, se
   if (projects.length <= 1) return projects[0];
   const names = new RegExp(`#0*${setId}(?!\\d)`);
   for (const relId of pass.effective.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []) {
-    if (!pass.isOverlayCreated(relId) && !names.test(entityLineText(ctx, relId) ?? '')) continue;
+    // The source text rules out a relationship only where the session did not edit it: an edit can attach the set.
+    const edited = pass.isOverlayCreated(relId) || pass.modifiedAttributes.has(relId) || (ctx.mutationView?.getPositionalMutationsForEntity?.(relId)?.size ?? 0) > 0;
+    if (!edited && !names.test(entityLineText(ctx, relId) ?? '')) continue;
     const rel = finalRecord(pass, ctx, relId);
     if (rel?.attributes[5] !== setId) continue;
     for (const object of Array.isArray(rel.attributes[4]) ? rel.attributes[4] : []) {
@@ -119,6 +122,22 @@ function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, project: 
     declared ||= token(finalRecord(pass, ctx, id)?.attributes[1]) === 'LENGTHUNIT';
   }
   return declared ? null : undefined;
+}
+
+/**
+ * Whether `project` is a later project with a length unit that cannot be read, neither as the readers read the file nor
+ * as it is written: a repair in this session counts (#14634).
+ */
+export function isUnitUnreadable(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): boolean {
+  if (project === undefined || project === pass.effective.byType.get('IFCPROJECT')?.[0]) return false;
+  return (pass.isOverlayCreated(project) || hasUnreadableLengthUnit(ctx.dataStore, project)) && declaredLengthUnit(pass, ctx, project) === null;
+}
+
+/** Refuse edits of map conversion `conversionId` when it belongs to a project in such a unit: they would be in a unit nobody stated. */
+export function refuseUnreadableUnit(pass: ExportPass, ctx: PropertySetContext, conversionId: number | undefined): void {
+  if (conversionId === undefined || (pass.effective.byType.get('IFCPROJECT')?.length ?? 0) <= 1) return;
+  const sourceCrs = finalRecord(pass, ctx, conversionId)?.attributes[0];
+  if (typeof sourceCrs === 'number' && isUnitUnreadable(pass, ctx, contextProject(pass, ctx, sourceCrs))) throw georefRefusal('georefUnreadableUnit');
 }
 
 /** The project whose length unit `project` is in: itself, or the first one when it declares none. */

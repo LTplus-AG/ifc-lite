@@ -130,6 +130,16 @@ function ownLengthUnitScale(store: IfcDataStore, projectId: number): number | nu
   return Number.isFinite(scale) && scale > 0 ? scale : null;
 }
 
+/**
+ * Whether `projectId` is a later project that declares a length unit which cannot be read (#14634). Numbers in its unit
+ * can be neither read nor written. A later project that declares none is in the first project's unit, and the first
+ * project itself keeps the file's.
+ */
+export function hasUnreadableLengthUnit(store: IfcDataStore, projectId: number | undefined): boolean {
+  const projects = projectIds(store);
+  return projectId !== undefined && projects.indexOf(projectId) > 0 && ownLengthUnitScale(store, projectId) === null;
+}
+
 function fileLengthUnitScale(store: IfcDataStore): number {
   const stated = store.lengthUnitScale;
   return typeof stated === 'number' && Number.isFinite(stated) && stated > 0 ? stated : extractLengthUnitScale(store.source, store.entityIndex);
@@ -144,10 +154,10 @@ export function propertySetsShareLengthUnit(store: IfcDataStore, a: number, b: n
   if (projects.length <= 1) return true;
   const [one, other] = [a, b].map((id) => propertySetOwnerProject(store, id) ?? projects[0]);
   if (one === other) return true;
-  const [left, right] = [one, other].map((id) => {
-    const own = ownLengthUnitScale(store, id);
-    return own === undefined ? ownLengthUnitScale(store, projects[0]) ?? fileLengthUnitScale(store) : own;
-  });
+  // `null` is a declared unit that cannot be read: it equals no other, and the file's placeholder does not stand in for it.
+  const inherit = (own: number | null | undefined, from: () => number | null | undefined) => (own === undefined ? from() : own);
+  const [left, right] = [one, other].map((id) =>
+    inherit(ownLengthUnitScale(store, id), () => inherit(ownLengthUnitScale(store, projects[0]), () => fileLengthUnitScale(store))) ?? null);
   return left !== null && right !== null && Math.abs(left - right) <= 1e-9 * Math.max(left, right);
 }
 

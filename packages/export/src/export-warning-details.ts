@@ -84,6 +84,7 @@ const TEXT = {
   georefDifferentTarget: () => "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.",
   georefAmbiguousTarget: () => "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion references no coordinate reference system that exists, and the file has several IfcProjectedCRS, so it is not known which one is meant. Nothing was written.",
   georefPositionalTarget: () => "Cannot write the IfcProjectedCRS edit: an edit by position in this session leaves the TargetCRS of the file's IfcMapConversion without a coordinate reference system that exists, and would win over the link this export writes. Undo that edit, or point TargetCRS at an IfcProjectedCRS. Nothing was written.",
+  georefUnreadableUnit: () => "Cannot edit the file's IfcMapConversion: it belongs to an IfcProject whose length unit cannot be read, so the edit would be in an unknown unit. Correct the IfcUnitAssignment of that project, or replace the georeference. Nothing was written.",
   georefNoPosition: () => 'no position was given for the new IfcProjectedCRS.',
   georefIfc2x3: () => 'Georeferencing creation and editing requires IFC4 or newer. IFC2X3 does not support IfcProjectedCRS or IfcMapConversion.',
   // IfcMapConversionScaled declares all three factors as mandatory.

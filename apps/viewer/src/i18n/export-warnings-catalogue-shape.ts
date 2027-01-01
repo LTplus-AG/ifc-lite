@@ -62,6 +62,7 @@ const shape = {
   'georefDifferentTarget': [],
   'georefAmbiguousTarget': [],
   'georefPositionalTarget': [],
+  'georefUnreadableUnit': [],
   'georefNoPosition': [],
   'georefIfc2x3': [],
   'georefPartialFactors': [],

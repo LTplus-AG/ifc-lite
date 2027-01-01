@@ -58,6 +58,7 @@ export const exportWarningsDe = {
   'exportWarning.georefDifferentTarget': 'IfcMapConversion verweist auf ein anderes Koordinatenreferenzsystem, etwa IfcGeographicCRS. Beim Export lässt es sich weder ändern noch ersetzen. Es wurden keine Änderungen geschrieben.',
   'exportWarning.georefAmbiguousTarget': 'IfcMapConversion hat kein gültiges Ziel. Die Datei enthält mehrere IfcProjectedCRS-Einträge. Den gewünschten Eintrag als TargetCRS festlegen und den Export erneut starten.',
   'exportWarning.georefPositionalTarget': 'Eine Änderung nach Position lässt TargetCRS ohne gültigen Verweis und würde die neue Verknüpfung überschreiben. Diese Änderung rückgängig machen oder TargetCRS auf ein IfcProjectedCRS verweisen lassen.',
+  'exportWarning.georefUnreadableUnit': 'Die IfcMapConversion gehört zu einem IfcProject, dessen Längeneinheit nicht gelesen werden kann. Die Einheiten dieses Projekts korrigieren oder die Georeferenzierung ersetzen.',
   'exportWarning.georefNoPosition': 'Für das neue IfcProjectedCRS wurde keine Position angegeben.',
   'exportWarning.georefIfc2x3': 'Georeferenzierung lässt sich erst ab IFC4 anlegen und bearbeiten. IFC2X3 unterstützt weder IfcProjectedCRS noch IfcMapConversion.',
   'exportWarning.georefPartialFactors': 'IfcMapConversionScaled kann nicht geschrieben werden: FactorX, FactorY und FactorZ sind alle nötig und müssen endliche Zahlen sein. Das war hier nicht der Fall. Die Faktoren wurden nicht geschrieben.',

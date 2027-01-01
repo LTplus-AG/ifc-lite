@@ -1,0 +1,88 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14634: an export writes no georeferencing edit into a map conversion of a later project whose length unit cannot be
+ * read. The Rust twin is `step_log_georef_unreadable_project_14634.rs`.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { IfcParser, extractGeoreferenceCandidatesOnDemand, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { file, LATER, project } from '../../parser/test/support/georef-projects.js';
+import { StepExporter } from './step-exporter.js';
+import { isGeorefRefusal } from './step-coordinate-options.js';
+import { resolveIfc5Georeference } from './ifc5-georeference.js';
+
+type Edits = NonNullable<Parameters<StepExporter['export']>[0]['georefMutations']>;
+const POSITION = { eastings: 2600010, northings: 1200020, orthogonalHeight: 430 };
+const WHOLE: Edits = { projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' }, mapConversion: { ...POSITION, scale: 1 } };
+
+const parse = (text: string): Promise<IfcDataStore> =>
+  new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+
+async function save(text: string, georefMutations: Edits, edit: (view: MutablePropertyView) => void = () => {}): Promise<{ text: string; warnings: readonly string[] }> {
+  const store = await parse(text);
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
+  edit(view);
+  const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, georefMutations });
+  return { text: new TextDecoder().decode(content), warnings: stats.georeferencingWarnings ?? [] };
+}
+
+describe('georeferencing edits and a later project with an unreadable length unit (#14634)', () => {
+  const unreadable = file(project(0, 'm'), project(1, 'unreadable', 'conversion'));
+
+  it('refuses every edit of its map conversion', async () => {
+    for (const edits of [WHOLE, { mapConversion: { eastings: 2600010 } }, { projectedCRS: { name: 'EPSG:2056' } }]) {
+      const error: unknown = await save(unreadable, edits).then(() => undefined, (reason: unknown) => reason);
+      expect(isGeorefRefusal(error)).toBe(true);
+      expect(String(error)).toContain('belongs to an IfcProject whose length unit cannot be read');
+    }
+  });
+
+  it('exports the file when nothing is asked for', async () => {
+    for (const edits of [{}, { mapConversion: {} }, { projectedCRS: {}, mapConversion: {} }]) {
+      expect((await save(unreadable, edits)).text).toContain(`#${LATER + 32}=IFCMAPCONVERSION(#${LATER + 11},#${LATER + 30},2600000.,`);
+    }
+  });
+
+  it('writes it once the session repaired the unit, and where the unit is readable, inherited or of the only project', async () => {
+    const repaired = await save(unreadable, { mapConversion: { eastings: 2600010 } }, (view) => view.setPositionalAttribute(LATER + 2, 0, ['#3']));
+    expect(repaired.text).toMatch(new RegExp(`#${LATER + 32}=IFCMAPCONVERSION\\([^;]*2600010\\.`));
+    for (const text of [file(project(0, 'm'), project(1, 'mm', 'conversion')), file(project(0, 'unreadable'), project(1, 'none', 'conversion')), file(project(0, 'unreadable', 'conversion'))]) {
+      expect((await save(text, { mapConversion: { eastings: 2600010 } })).text).toContain('2600010.');
+    }
+  });
+
+  it('puts a new map conversion on no context of such a project', async () => {
+    const plan = project(0, 'm').replace("'Model',3,", "'Plan',2,");
+    expect((await save(file(plan, project(1, 'unreadable')), WHOLE)).text).toMatch(/=IFCMAPCONVERSION\(#10,/);
+    expect((await save(file(plan, project(1, 'mm')), WHOLE)).text).toMatch(new RegExp(`=IFCMAPCONVERSION\\(#${LATER + 10},`));
+  });
+
+  it('IFCX: leaves out a position edited in that unit, and says so', async () => {
+    const { value, leftOut } = resolveIfc5Georeference({ dataStore: await parse(unreadable), georefMutations: WHOLE });
+    expect(value).toBeUndefined();
+    expect(leftOut).toEqual([{ reason: 'incomplete', attributes: ['IfcMapConversion'] }]);
+  });
+});
+
+describe('the project of a property set whose relationship the session edited (#14634)', () => {
+  it('is the one the written relationship names', async () => {
+    // The relationship names another set in the file; the session points it at the operation set.
+    const later = project(1, 'mm', 'epset').replace(`(#${LATER + 1}),#${LATER + 40});`, `(#${LATER + 1}),#${LATER + 45});`)
+      .replace("'ePSet_ProjectedCRS'", "'Pset_Other'");
+    const conversion = [
+      "#30=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#31);", '#31=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#32=IFCMAPCONVERSION(#10,#30,2600000.,1200000.,400.,$,$,1.);',
+    ].join('\n');
+    const text = file(project(0, 'm'), conversion, later);
+    const saved = await save(text, { mapConversion: POSITION }, (view) => view.setPositionalAttribute(LATER + 47, 5, `#${LATER + 40}`));
+    expect(saved.warnings).toEqual([]);
+    const set = extractGeoreferenceCandidatesOnDemand(await parse(saved.text))!.ePSetMapConversion!.mapConversion!;
+    // Millimetres, the unit of the second project.
+    expect([set.eastings, set.northings, set.orthogonalHeight]).toEqual([2600010000, 1200020000, 430000]);
+  });
+});

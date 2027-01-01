@@ -5,9 +5,13 @@ use ifc_lite_core::slot;
 use ifc_lite_processing::project_units::ProjectOwners;
 
 use super::extract::extract_entity;
+use super::georef::UNPLANNED_REFUSAL;
 use super::georef_set_members::final_line;
 use super::jsval::JsVal;
 use super::pass::Pass;
+use super::values::Unwritable;
+
+const UNREADABLE_UNIT: &str = "Cannot edit the file's IfcMapConversion: it belongs to an IfcProject whose length unit cannot be read, so the edit would be in an unknown unit. Correct the IfcUnitAssignment of that project, or replace the georeference. Nothing was written.";
 
 // Match the TypeScript reader's one-part-per-billion relative tolerance.
 const UNIT_RELATIVE_TOLERANCE: f64 = 1e-9;
@@ -146,6 +150,36 @@ fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Opt
             .is_some_and(|(_, attrs)| token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())) == "LENGTHUNIT");
     }
     declared.then_some(None)
+}
+
+/// Whether `project` is a later project with a length unit that cannot be
+/// read, neither as the readers read the file nor as it is written: a repair
+/// in this session counts (#14634).
+pub(super) fn unit_unreadable(pass: &Pass<'_, '_>, project: Option<u32>) -> bool {
+    let first = pass.of_type("IFCPROJECT").first().copied();
+    let Some(id) = project.filter(|_| project != first) else { return false };
+    if !matches!(declared_length_unit(pass, project), Some(None)) {
+        return false;
+    }
+    let content = pass.src.content;
+    !pass.src.has(id)
+        || ifc_lite_core::ProjectUnits::resolve(&mut ifc_lite_core::EntityDecoder::new(content), id)
+            .length_unit_or_inherit(ifc_lite_core::LengthUnit { scale: 1.0, unusable_factor: None })
+            .unusable_factor
+            .is_some()
+}
+
+/// Refuse edits of map conversion `conversion` when it belongs to a project
+/// in such a unit: they would be in a unit nobody stated.
+pub(super) fn refuse_unreadable_unit(pass: &Pass<'_, '_>, conversion: Option<u32>) -> Result<(), Unwritable> {
+    let Some(conversion) = conversion.filter(|_| pass.of_type("IFCPROJECT").len() > 1) else { return Ok(()) };
+    let source_crs = record(pass, conversion)
+        .and_then(|(_, attrs)| attrs.get(slot::IfcCoordinateOperation::SOURCE_CRS.index())?.as_num())
+        .map(|id| id as u32);
+    if source_crs.is_some() && unit_unreadable(pass, context_project(pass, source_crs)) {
+        return Err(Unwritable(format!("{UNPLANNED_REFUSAL} {UNREADABLE_UNIT}")));
+    }
+    Ok(())
 }
 
 /// The project whose length unit `project` is in: itself, or the first one

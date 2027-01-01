@@ -58,6 +58,7 @@ export const exportWarningsRu = {
   'exportWarning.georefDifferentTarget': 'IfcMapConversion ссылается на другую систему координат, например IfcGeographicCRS. При экспорте её нельзя изменить или заменить. Изменения не записаны.',
   'exportWarning.georefAmbiguousTarget': 'У IfcMapConversion нет действительной ссылки на целевую систему координат. В файле несколько записей IfcProjectedCRS. Укажите нужную запись в TargetCRS и повторите попытку.',
   'exportWarning.georefPositionalTarget': 'После изменения по позиции у TargetCRS нет действительной ссылки. Это изменение перезапишет новую ссылку. Отмените изменение или укажите в TargetCRS запись IfcProjectedCRS.',
+  'exportWarning.georefUnreadableUnit': 'IfcMapConversion относится к IfcProject, единицу длины которого не удаётся прочитать. Исправьте единицы этого проекта или замените геопривязку.',
   'exportWarning.georefNoPosition': 'Для нового IfcProjectedCRS не указано положение.',
   'exportWarning.georefIfc2x3': 'Создавать и изменять геопривязку можно только в IFC4 и новее. IFC2X3 не поддерживает IfcProjectedCRS и IfcMapConversion.',
   'exportWarning.georefPartialFactors': 'Не удалось записать IfcMapConversionScaled: нужны все три значения FactorX, FactorY и FactorZ, и они должны быть конечными числами. Коэффициенты не записаны.',

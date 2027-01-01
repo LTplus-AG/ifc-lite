@@ -139,9 +139,9 @@ export function requireAnchor(facts: GeorefModelFacts, storage: GeorefStorage): 
   return facts.anchorSites[0];
 }
 
-/** The refusal when only another IfcProject, in another length unit, has a record of class `type` to write to (#14634). */
+/** The refusal when only an IfcProject that cannot take the georeference has a record of class `type` to write to (#14634). */
 function otherProjectOnly(type: string): GeoreferencingError {
-  return new GeoreferencingError('NO_ANCHOR', `The model's georeference belongs to an IfcProject in another length unit than the first one, and that project has no ${type} of its own. Nothing was written.`, [type]);
+  return new GeoreferencingError('NO_ANCHOR', `The model's georeference belongs to an IfcProject in another length unit than the first one, or the length unit of a later IfcProject cannot be read, and the project it can be written to has no ${type} of its own. Nothing was written.`, [type]);
 }
 
 /** The georeferencing records a `set --replace` or `remove` deletes. */

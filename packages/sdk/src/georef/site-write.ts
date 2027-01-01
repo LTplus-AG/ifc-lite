@@ -15,7 +15,7 @@
  * mutation, so a refusal changes nothing and one undo takes it back.
  */
 
-import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, hasUnreadableLengthUnit, resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { fromCompoundPlaneAngle, toCompoundPlaneAngle } from './site-angle.js';
 import { rejectUnknownKeys, requireNumber } from './validate-primitives.js';
@@ -103,6 +103,10 @@ export function planSiteWrite(store: IfcDataStore, view: MutablePropertyView | n
     throw new GeoreferencingError('INVALID_INPUT', `RefLongitude must be within -180..180 degrees, got ${values.RefLongitude}.`, ['RefLongitude']);
   }
   const siteId = chooseSite(store, view, input.siteId);
+  // Latitude and longitude are degrees in every project; the elevation is in the project's length unit (#14634).
+  if (values.RefElevation !== undefined && hasUnreadableLengthUnit(store, resolveOwningIfcProjectId(store.entityIndex, store.relationships, siteId))) {
+    throw new GeoreferencingError('UNSUPPORTED_RECORD', `IfcSite #${siteId} belongs to an IfcProject whose length unit cannot be read, so RefElevation would be in an unknown unit. Correct the IfcUnitAssignment of that project in the authoring tool, or pass RefLatitude and RefLongitude only. Nothing was written.`, ['RefElevation']);
+  }
   const changes = view?.getEffectiveChanges() ?? [];
   if (changes.some((c) => (c.kind === 'type' && (liveSites(store, view).includes(c.entityId) || c.newValue?.toUpperCase() === 'IFCSITE'))
     || (c.kind === 'entity-added' && c.newValue?.toUpperCase() === 'IFCSITE')

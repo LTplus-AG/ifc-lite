@@ -4,7 +4,8 @@
 //! of `georef-saved-in-its-project-14634.test.ts`.
 
 use ifc_lite_export::{export_step_with_log, MutationLog, StepOptions};
-use ifc_lite_processing::extract_georeferencing_with_units;
+use ifc_lite_processing::{process, Features, ProcessingRequest};
+use serde_json::Value;
 
 const ORDERS: [(&str, &str); 2] = [("m", "mm"), ("mm", "m")];
 const EDITED: [f64; 4] = [2_600_010.0, 1_200_020.0, 430.0, 1.0];
@@ -80,11 +81,14 @@ fn save(text: &str, scale: Option<f64>) -> (String, Vec<String>) {
 /// Where the georeference `text` reads as places the model: offsets in metres,
 /// and metres on the map per metre of the model. `file_unit` is project A's.
 fn place(text: &str, file_unit: f64) -> [f64; 4] {
-    let (geo, units) = extract_georeferencing_with_units(text).expect("a georeference");
-    assert_eq!(units.refused, None, "{text}");
-    let local = units.length_unit_scale.unwrap_or(file_unit);
-    let map = geo.map_unit_scale.unwrap_or(local);
-    [geo.eastings * map, geo.northings * map, geo.orthogonal_height * map, geo.scale * map / local].map(|v| (v * 1e6).round() / 1e6)
+    let request = ProcessingRequest::default().features(Features::default().properties(false));
+    let metadata = serde_json::to_value(process(text.as_bytes(), &request, &mut ()).metadata).expect("metadata");
+    assert_eq!(metadata.get("georeferencing_units_refused").filter(|id| !id.is_null()), None, "{text}");
+    let geo = |name: &str| metadata["georeferencing"][name].as_f64();
+    let stated = |name: &str| geo(name).unwrap_or_else(|| panic!("no {name} in {}", metadata["georeferencing"]));
+    let local = metadata.get("georeferencing_length_unit_scale").and_then(Value::as_f64).unwrap_or(file_unit);
+    let map = geo("map_unit_scale").unwrap_or(local);
+    [stated("eastings") * map, stated("northings") * map, stated("orthogonal_height") * map, stated("scale") * map / local].map(|v| (v * 1e6).round() / 1e6)
 }
 
 /// The place the written `IfcMapConversion` states, and, with that record and

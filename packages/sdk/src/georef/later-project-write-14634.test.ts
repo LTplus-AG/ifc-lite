@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { extractGeoreferencingOnDemand, georeferenceLengthUnitScale, parseModel } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, parseModel } from '@ifc-lite/parser';
 import { file, LATER, project } from '../../../parser/test/support/georef-projects.js';
 import { openModel } from '../headless.js';
 
@@ -27,7 +27,7 @@ async function replace(text: string, scale: number) {
     const written = typeof out === 'string' ? out : new TextDecoder().decode(out);
     const { store } = await parseModel(bytes(written), { disableWorkerScan: true });
     const info = extractGeoreferencingOnDemand(store)!;
-    const unit = georeferenceLengthUnitScale(info, store.lengthUnitScale ?? 1);
+    const unit = info.projectLengthUnitScale ?? store.lengthUnitScale ?? 1;
     const mapUnit = info.projectedCRS?.mapUnitScale ?? unit;
     return { written, eastings: info.mapConversion!.eastings * mapUnit, size: ((info.mapConversion!.scale ?? 1) * mapUnit) / unit };
   } finally {

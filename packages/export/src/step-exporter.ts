@@ -333,6 +333,7 @@ export class StepExporter {
       entityExtractor: this.entityExtractor,
       allocateExpressId: () => allocatedExpressId(this.nextExpressId++),
       deltaOnly,
+      propertySets: this.propertySetContext(),
     };
   }
 

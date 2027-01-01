@@ -10,15 +10,18 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { extractGeoreferencingOnDemand, georeferenceLengthUnitScale, IfcParser, type GeoreferenceInfo, type IfcDataStore } from '../src/index.js';
+import { extractGeoreferencingOnDemand, IfcParser, type GeoreferenceInfo, type IfcDataStore } from '../src/index.js';
 import { file, LATER, METRES, project, type Georef } from './support/georef-projects.js';
 
 const parse = (text: string): Promise<IfcDataStore> =>
   new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
 
+/** Metres per local unit of the georeference: its own project's, where the reader names one. */
+const unitOf = (info: GeoreferenceInfo | null, store: IfcDataStore): number => info?.projectLengthUnitScale ?? store.lengthUnitScale ?? 1;
+
 /** Map metres per local unit, and the map position of the local origin in metres (the ePSet offsets in project units). */
 function placement(info: GeoreferenceInfo | null, store: IfcDataStore) {
-  const unit = georeferenceLengthUnitScale(info, store.lengthUnitScale ?? 1);
+  const unit = unitOf(info, store);
   const conversion = info!.mapConversion!;
   const mapUnit = info!.projectedCRS?.mapUnitScale ?? (info!.source === 'ePSetMapConversion' ? unit : 1);
   return {
@@ -55,7 +58,7 @@ describe('the georeference of a later project (#14634)', () => {
   it('reads the site fallback of a later project in its unit', async () => {
     const { store, info } = await read(project(0, 'm'), project(1, 'mm', 'site'));
     expect(info?.source).toBe('siteLocation');
-    expect(info!.mapConversion!.orthogonalHeight * georeferenceLengthUnitScale(info, store.lengthUnitScale!)).toBe(400);
+    expect(info!.mapConversion!.orthogonalHeight * unitOf(info, store)).toBe(400);
   });
 
   it('leaves a project in the unit of the file without the field, and so a file with one project', async () => {
@@ -93,6 +96,20 @@ describe('the georeference of a later project (#14634)', () => {
       const { info } = await read(project(0, 'm'), plain, scaled);
       expect(info?.mapConversion, unit).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: height });
       expect(info && 'projectLengthUnitScale' in info, unit).toBe(false);
+    }
+  });
+
+  it('does not complete it when the unit one of them inherits from the first project cannot be read', async () => {
+    // The plain set belongs to the second project, which declares no unit; the placeholder of the first one's is a metre.
+    const plain = [
+      `#${LATER + 40}=IFCPROPERTYSET('1mapconversion00000000',$,'ePSet_MapConversion',$,(#${LATER + 41},#${LATER + 42}));`,
+      `#${LATER + 41}=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);`, `#${LATER + 42}=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(1200000.),$);`,
+      `#${LATER + 47}=IFCRELDEFINESBYPROPERTIES('1defines0000000000000',$,$,$,(#${LATER + 1}),#${LATER + 40});`,
+    ].join('\n');
+    const scaled = project(2, 'm', 'epset').replace("'ePSet_MapConversion'", "'ePSet_MapConversionScaled'");
+    for (const [first, height] of [['unreadable', 0], ['mm', 0], ['m', 400]] as const) {
+      const { info } = await read(project(0, first), project(1, 'none'), plain, scaled);
+      expect(info?.mapConversion, first).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: height });
     }
   });
 

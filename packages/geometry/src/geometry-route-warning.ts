@@ -10,8 +10,7 @@ const GUIDE = 'https://ifclite.dev/docs/guide/geometry/#workers-without-cross-or
 /** Called where the load actually runs. An adaptive fallback enters the
  * streaming branch, so it reports just once, even for a file-backed load. */
 export function warnGeometryRoute(bytes: number, route: 'main' | 'pool', customWorkers = false): void {
-  if (bytes < DEFAULT_PARALLEL_THRESHOLD || typeof document === 'undefined'
-    || document.documentElement?.hasAttribute('data-ifc-lite-viewer')) return;
+  if (bytes < DEFAULT_PARALLEL_THRESHOLD || typeof document === 'undefined') return;
   if (route === 'pool') {
     if (!canShareGeometrySource()) {
       console.warn('[Geometry] Workers need private copies of this large IFC because shared memory is unavailable. Enable cross-origin isolation to share the source. ' + GUIDE);

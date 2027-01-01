@@ -61,6 +61,7 @@ export abstract class GeometryProcessorCore {
   globalInstancing?: boolean;
   onGlobalInstancingDecision?: (applies: boolean) => void;
   gpuParametric?: boolean;
+  protected readonly warnRoute: (bytes: number, route: 'main' | 'pool') => void;
   protected readonly workerOptions: GeometryWorkerOptions;
   protected readonly gpuParametricClassMask?: number;
 
@@ -74,6 +75,9 @@ export abstract class GeometryProcessorCore {
     this.skipVoids = options.skipVoids === true;
     this.gpuParametric = options.gpuParametric ?? Boolean(options.gpuParametricClassMask);
     this.gpuParametricClassMask = options.gpuParametricClassMask;
+    // Internal host hint. Keep it off the published GeometryProcessorOptions.
+    this.warnRoute = 'reportsGeometryRoute' in options && options.reportsGeometryRoute === true ? () => {}
+      : (bytes, route) => warnGeometryRoute(bytes, route, !!this.workerOptions.workerFactory);
     this.workerOptions = { workerFactory: options.workerFactory, workerWasm: options.workerWasm };
     this.deferMainThreadInit = options.deferMainThreadInit ?? (options.workerWasm !== undefined);
     if (this.isNative && this.skipVoids) {
@@ -145,7 +149,7 @@ export abstract class GeometryProcessorCore {
       if (!this.bridge?.isInitialized()) {
         await this.init();
       }
-      warnGeometryRoute(buffer.length, 'main', !!this.workerOptions.workerFactory);
+      this.warnRoute(buffer.length, 'main');
       const mainThreadResult = await this.collectMeshesMainThread(buffer, coordinates);
       meshes = mainThreadResult.meshes;
       // Merge building rotation from WASM into coordinate info
@@ -229,13 +233,12 @@ export abstract class GeometryProcessorCore {
     buffer: Uint8Array,
     coordinates: CoordinateHandler,
     sharedRtcOffset?: { x: number; y: number; z: number },
-    stream = false,
   ): ReturnType<typeof collectMeshesViaPrePassAsync> {
     if (this.collectMeshesViaPrePass !== GeometryProcessorCore.prototype.collectMeshesViaPrePass) {
       return this.collectMeshesViaPrePass(buffer, coordinates, sharedRtcOffset);
     }
     assertNoWasmStreamOn(this.bridge, 'synchronous load');
-    return collectMeshesViaPrePassAsync(this.bridge, coordinates, buffer, sharedRtcOffset, stream);
+    return collectMeshesViaPrePassAsync(this.bridge, coordinates, buffer, sharedRtcOffset);
   }
 
   /**

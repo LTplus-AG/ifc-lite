@@ -47,7 +47,7 @@ export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
   // Reuses the merge-layers snapshot taken above for the cache key so the
   // key and the WASM tessellation always agree (issues #540, #1107).
   let globalPlanArmed = false; // the pool armed the global instance plan for this load (exact kernel)
-  const geometryProcessor = new GeometryProcessor({
+  const processorOptions = {
     // Auto-low vertex density for heavy models (or `?geomTier=` override);
     // `undefined` keeps the engine default (medium, full-density curves).
     // Must match the tier folded into `cacheKey` above so the cached bytes
@@ -58,6 +58,8 @@ export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
     // `cacheKey` above so cached bytes and live tessellation agree (#540, #1107).
     skipSmallCuts: skipSmallCutsAtLoad,
     preferNative: false,
+    // The viewer already reports slow loads. This host hint is internal.
+    reportsGeometryRoute: true,
     // Issue #540: snapshot at load time so the WASM bridge applies
     // the flag before the first parseMeshes* call.
     mergeLayers: mergeLayersAtLoad,
@@ -72,7 +74,9 @@ export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
     // go.
     enableInstancing: true, deferMainThreadInit: true,
     gpuParametricClassMask: getGlobalRenderer()?.isGpuTessellationEnabled() === false ? undefined : getGpuTessellationAdmission() || undefined,
-  }); configureGlobalInstancing(geometryProcessor, { recordArm: targetKind === 'primary', onDecision: (ran) => { globalPlanArmed = ran; } }); // the plan's flag incl. its PostHog ramp, for this load's pool only
+  };
+  const geometryProcessor = new GeometryProcessor(processorOptions);
+  configureGlobalInstancing(geometryProcessor, { recordArm: targetKind === 'primary', onDecision: (ran) => { globalPlanArmed = ran; } }); // the plan's flag incl. its PostHog ramp, for this load's pool only
   // Armed BEFORE init() so an engine-init failure still frees whatever the
   // partially-initialised bridge allocated (dispose() is a no-op when it
   // allocated nothing).

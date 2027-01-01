@@ -29,12 +29,13 @@ use rustc_hash::FxHashMap;
 /// a HOST vertex are pinned to the host value exactly, so the cut cannot move a
 /// vertex it did not create; the rest are merged only with each other.
 pub(crate) fn dedup_cut_vertices(cut: &Mesh, host: &Mesh) -> Mesh {
-    dedup_cut_vertices_within(cut, host, false)
+    dedup_cut_vertices_within(cut, host, false, f64::INFINITY)
 }
 
 /// [`dedup_cut_vertices`], with the tolerance taken from the stored coordinate
-/// magnitude (`world == false`, the established weld) or from the world one.
-pub(super) fn dedup_cut_vertices_within(cut: &Mesh, host: &Mesh, world: bool) -> Mesh {
+/// magnitude (`world == false`, the established weld) or from the world one, and
+/// no longer than `reach`.
+pub(super) fn dedup_cut_vertices_within(cut: &Mesh, host: &Mesh, world: bool, reach: f64) -> Mesh {
     let cn = cut.positions.len() / 3;
     if cn == 0 {
         return cut.clone();
@@ -48,7 +49,7 @@ pub(super) fn dedup_cut_vertices_within(cut: &Mesh, host: &Mesh, world: bool) ->
             *slot = true;
         }
     }
-    let tol = weld_tolerance(cut, host, &referenced, world);
+    let tol = weld_tolerance(cut, host, &referenced, world).min(reach);
     let tol2 = tol * tol;
     let cell = (tol * 4.0).max(f64::MIN_POSITIVE);
     let key = |p: [f64; 3]| {

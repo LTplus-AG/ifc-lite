@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::extrusion::extrude_profile;
-use crate::mesh_check::{directed_closed, signed_volume};
+use crate::mesh_check::{directed_closed, directed_closed_exact, signed_volume};
 use crate::profile::Profile2D;
 use crate::Point3;
 use nalgebra::Point2;
@@ -409,4 +409,45 @@ fn an_outline_thinner_than_the_grid_is_refused() {
     assert_eq!(joined(&view, &[square(0.0), square(1.0)]).unwrap().len(), 2);
     let thin = vec![[0.5, 0.5, 0.0], [1.5, 0.5, 0.0], [1.5, 0.500_001, 0.0]];
     assert!(joined(&view, &[square(0.0), thin]).is_none());
+}
+
+/// Two leaves 0.3 mm apart, `x` along from the origin: closed, or open towards
+/// each other.
+fn leaves(x: f64, open: bool) -> Mesh {
+    let outline = || rect([x, 0.0], [x + 2.0, 1.0]);
+    let (mut host, upper) = (sweep(outline(), 0.0, 0.1, 0.0), sweep(outline(), 0.1003, 0.3, 0.0));
+    host.merge(&upper);
+    if open {
+        let between = |t: &&[u32]| t.iter().all(|&i| (0.05..0.15).contains(&host.positions[3 * i as usize + 2]));
+        host.indices = host.indices.chunks_exact(3).filter(|t| !between(t)).flatten().copied().collect();
+        assert_eq!(host.triangle_count(), 20);
+    }
+    host
+}
+
+/// Far from the origin a float step is as wide as a small gap. Joining the seams
+/// of a host must not close a gap the file has, whether its sides are closed or
+/// not, and it still has to join a seam.
+#[test]
+fn a_gap_between_two_leaves_stays_at_any_distance() {
+    for x in [0.0, 50.0, 200.0, 900.0] {
+        for open in [false, true] {
+            let host = leaves(x, open);
+            let joined = join_seams(&host);
+            assert_eq!(joined.is_some(), open, "at {x} m");
+            assert!(joined.is_none_or(|joined| joined.positions == host.positions), "at {x} m, open: {open}");
+            let cut = try_cut(&host, &context(vec![round([x + 1.0, 0.5], -0.1, 0.4, 0.0)]), FLOOR);
+            assert_eq!(cut.is_some(), !open, "at {x} m: only a closed host is cut in one step");
+            let Some((cut, _)) = cut else { continue };
+            for corner in host.positions.chunks_exact(3) {
+                assert!(cut.positions.chunks_exact(3).any(|p| p == corner), "{corner:?} has moved, at {x} m");
+            }
+        }
+        let mut host = sweep(rect([x, 0.0], [x + 2.0, 1.0]), 0.0, 0.3, 0.0);
+        for p in host.positions[..9].iter_mut().step_by(3).filter(|p| **p > 0.0) {
+            *p = p.next_up();
+        }
+        assert!(!directed_closed_exact(&host), "premise: a seam at {x} m");
+        assert!(directed_closed_exact(&join_seams(&host).unwrap()), "the seam is still open at {x} m");
+    }
 }

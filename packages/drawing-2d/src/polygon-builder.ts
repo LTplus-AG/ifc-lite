@@ -21,11 +21,14 @@ import { point2DDistance, polygonSignedArea } from './math.js';
 
 import { removeCollinearRingVertices } from './polygon-helpers.js';
 import { closeOpenBands, type PolygonLoop } from './polygon-open-bands.js';
-import { LayerCheck } from './polygon-layer-check.js';
+import { fillsFitCut } from './polygon-layer-proof.js';
 import { layerClosings } from './polygon-layer-closure.js';
 import { assembleSegmentChains, classifyLoops, type SegmentChain } from './polygon-loop-assembly.js';
 
 export { simplifyPolygon, polygonBounds } from './polygon-helpers.js';
+
+/** A larger cut keeps its layers closed each on its own: to look at every place of it takes time that grows with its square. */
+const MOST_SEGMENTS = 2000;
 
 /** One layer's cut segments, and its chains once they are assembled. */
 interface LayerSegments {
@@ -205,9 +208,9 @@ export class PolygonBuilder {
    * share a colour. A single-material entity yields exactly one group and is built
    * as before, with no fill colour stamped (renderers keep their per-`ifcType` / per-entity fill).
    *
-   * Each layer is first closed on its own. Only when {@link LayerCheck} finds that the layers together
-   * can't be right are they all closed along one direction (#16118), and that is only taken when every
-   * layer closes that way, the cut lines agree on where the part is, and the result passes the same check.
+   * Each layer is first closed on its own. Only when {@link fillsFitCut} finds a place where that can't be
+   * right are they all closed along one direction (#16118), and that is only taken when every layer closes
+   * that way and the result passes the same check.
    */
   private buildEntityPolygons(segments: CutSegment[]): DrawingPolygon[] {
     if (segments.length === 0) return [];
@@ -232,11 +235,10 @@ export class PolygonBuilder {
 
     const separate = fills(groups.map((group) => this.buildLoops(this.chainsOf(group), multiMaterial && group.segments[0].color !== undefined)));
     // Layers that are closed rings already would close the same way again.
-    if (!multiMaterial || groups.every((group) => this.isClosed(group))) return separate.flat();
-    const check = new LayerCheck(segments, this.tolerance);
-    if (!check.possible || check.passes(separate) || !check.trusted()) return separate.flat();
+    if (!multiMaterial || segments.length > MOST_SEGMENTS || groups.every((group) => this.isClosed(group))) return separate.flat();
+    const lines = groups.map((group) => this.chainsOf(group).map((chain) => straight(chain, this.tolerance)));
+    if (fillsFitCut(lines, separate, this.tolerance)) return separate.flat();
     for (const closing of layerClosings(segments, this.tolerance)) {
-      if (check.spent) break;
       const loops: PolygonLoop[][] = [];
       for (const group of groups) {
         const closed = closing(this.chainsToClose(group));
@@ -245,7 +247,7 @@ export class PolygonBuilder {
       }
       if (loops.length < groups.length) continue;
       const joined = fills(loops);
-      if (check.passes(joined) && !check.hasThinFill(joined)) return joined.flat();
+      if (fillsFitCut(lines, joined, this.tolerance)) return joined.flat();
     }
     return separate.flat();
   }
@@ -350,4 +352,19 @@ export class PolygonBuilder {
 
     return loops;
   }
+}
+
+/** A chain without the points that split a straight line. */
+function straight({ points, closed }: SegmentChain, tolerance: number): Point2D[] {
+  const kept: Point2D[] = [points[0]], slack = (tolerance / 10) ** 2;
+  // `a` the last corner kept, `m` the last point seen
+  let a = points[0], m = points[0];
+  for (let k = 1; k < points.length + (closed ? 1 : 0); k++) {
+    const p = k < points.length ? points[k] : points[0], dx = p.x - a.x, dy = p.y - a.y, ex = m.x - a.x, ey = m.y - a.y;
+    const long = dx * dx + dy * dy, off = ex * dy - ey * dx, along = ex * dx + ey * dy;
+    if (off * off > slack * long || along < 0 || along > long) { kept.push(m); a = m; }
+    m = p;
+  }
+  kept.push(m);
+  return kept;
 }

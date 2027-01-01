@@ -15,7 +15,6 @@
 
 import { describe, it, expect } from 'vitest';
 import { PolygonBuilder } from './polygon-builder.js';
-import type { SidedCutSegment } from './polygon-cut-sides.js';
 import { polygonSignedArea } from './math.js';
 import type { CutSegment, Point2D, DrawingPolygon } from './types.js';
 
@@ -29,8 +28,7 @@ const BLUE: [number, number, number, number] = [0, 0, 1, 1]; // inner layer
  * opening(s). `faceLo`/`faceHi` say whether this layer owns a broad wall face
  * at y=yLo / y=yHi (true only for the outermost / innermost layer); an interior
  * layer owns neither, so its section is just the chunk side-walls (jambs + wall
- * ends) — two disconnected vertical strips per chunk. Each segment says on which side
- * of it the layer is, as the cutter's do.
+ * ends) — two disconnected vertical strips per chunk.
  */
 function layerBand(
   chunks: Array<[number, number]>,
@@ -40,19 +38,19 @@ function layerBand(
   faceHi: boolean,
   entityId: number,
   color: [number, number, number, number],
-): SidedCutSegment[] {
-  const segs: SidedCutSegment[] = [];
-  const seg = (ax: number, ay: number, bx: number, by: number, reversed: boolean) =>
+): CutSegment[] {
+  const segs: CutSegment[] = [];
+  const seg = (ax: number, ay: number, bx: number, by: number) =>
     segs.push({
       p0: { x: ax, y: ay, z: 0 }, p1: { x: bx, y: by, z: 0 },
       p0_2d: { x: ax, y: ay }, p1_2d: { x: bx, y: by },
-      entityId, ifcType: 'IfcWall', modelIndex: 0, color, reversed,
+      entityId, ifcType: 'IfcWall', modelIndex: 0, color,
     });
   for (const [a, b] of chunks) {
-    seg(a, yLo, a, yHi, true); // side wall at x=a (wall end or opening jamb)
-    seg(b, yLo, b, yHi, false); // side wall at x=b
-    if (faceLo) seg(a, yLo, b, yLo, false); // broad face at y=yLo
-    if (faceHi) seg(a, yHi, b, yHi, true); // broad face at y=yHi
+    seg(a, yLo, a, yHi); // side wall at x=a (wall end or opening jamb)
+    seg(b, yLo, b, yHi); // side wall at x=b
+    if (faceLo) seg(a, yLo, b, yLo); // broad face at y=yLo
+    if (faceHi) seg(a, yHi, b, yHi); // broad face at y=yHi
   }
   return segs;
 }
@@ -221,11 +219,11 @@ describe('PolygonBuilder — opening-cut multilayer walls', () => {
     // ISSUE_068 #558537: two 0.0995 mm pieces near the end of a jamb. Walked by the wrong end, they close into
     // a ring of no size and cut the strip in two.
     const d = 9.95e-5;
-    const broken = (segments: SidedCutSegment[]): SidedCutSegment[] => segments.flatMap((s) => {
+    const broken = (segments: CutSegment[]): CutSegment[] => segments.flatMap((s) => {
       if (s.p0_2d.x !== 10 || s.p1_2d.x !== 10) return [s];
       const at = (y: number): Point2D => ({ x: 10, y });
-      const piece = (a: number, b: number): SidedCutSegment => ({ ...s, p0_2d: at(a), p1_2d: at(b) });
-      return [piece(0.2, 0.2 + d), { ...piece(0.2 + 2 * d, 0.2 + d), reversed: !s.reversed }, piece(0.2 + 2 * d, 0.6)];
+      const piece = (a: number, b: number): CutSegment => ({ ...s, p0_2d: at(a), p1_2d: at(b) });
+      return [piece(0.2, 0.2 + d), piece(0.2 + 2 * d, 0.2 + d), piece(0.2 + 2 * d, 0.6)];
     });
     const segments = [
       ...layerBand([LEFT, RIGHT], 0.0, 0.2, true, false, 8, RED),
@@ -235,7 +233,7 @@ describe('PolygonBuilder — opening-cut multilayer walls', () => {
     const core = byColor(new PolygonBuilder().buildPolygons(segments), GREEN);
 
     expect(core).toHaveLength(2);
-    expect(areaOf(core)).toBeCloseTo(3.2, 5);
+    expect(Math.abs(areaOf(core) - 3.2)).toBeLessThan(5e-4); // the pieces themselves may go: 0.2 mm x 4 m / 2
     expect(coversPoint(core, inOpening)).toBe(false);
   });
 
@@ -265,9 +263,9 @@ describe('PolygonBuilder — opening-cut multilayer walls', () => {
     // ISSUE_068 #144568: 0.06 mm of wall, its end face split into two pieces.
     const a = 5, b = 5 + 6e-5, mid = (a + b) / 2;
     const at = (x: number, y: number): Point2D => ({ x, y });
-    const sliver = (yFace: number, yIn: number, color: [number, number, number, number]): SidedCutSegment[] =>
+    const sliver = (yFace: number, yIn: number, color: [number, number, number, number]): CutSegment[] =>
       [[at(mid, yFace), at(a, yFace)], [at(mid, yFace), at(b, yFace)], [at(a, yFace), at(a, yIn)], [at(b, yFace), at(b, yIn)]]
-        .map(([p, q], i) => ({ ...layerBand([LEFT], 0, 1, false, false, 9, color)[0], p0_2d: p, p1_2d: q, reversed: i % 2 === 0 }));
+        .map(([p, q]) => ({ ...layerBand([LEFT], 0, 1, false, false, 9, color)[0], p0_2d: p, p1_2d: q }));
     const segments = [
       ...sliver(0, 0.2, RED),
       ...layerBand([LEFT, RIGHT], 0.0, 0.2, true, false, 9, RED),

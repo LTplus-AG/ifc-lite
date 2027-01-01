@@ -12,9 +12,8 @@ import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { polygonSignedArea } from './math.js';
 import { PolygonBuilder } from './polygon-builder.js';
-import type { SidedCutSegment } from './polygon-cut-sides.js';
 import { SectionCutter } from './section-cutter.js';
-import type { DrawingPolygon, Point2D } from './types.js';
+import type { CutSegment, DrawingPolygon, Point2D } from './types.js';
 
 type Color = [number, number, number, number];
 type XZ = [number, number];
@@ -47,9 +46,9 @@ const path = (...points: XZ[]): Array<[XZ, XZ]> => points.slice(1).map((p, i) =>
 const box = (x0: number, x1: number, z0: number, z1: number): XZ[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
 
 /** Cut lines of one colour as they are, for what the cutter would sort out as an open surface. */
-const cut = (color: Color, ...lines: Array<[XZ, XZ]>): SidedCutSegment[] => lines.map(([a, b]) => ({
+const cut = (color: Color, ...lines: Array<[XZ, XZ]>): CutSegment[] => lines.map(([a, b]) => ({
   p0: { x: a[0], y: 0, z: a[1] }, p1: { x: b[0], y: 0, z: b[1] },
-  p0_2d: { x: a[0], y: a[1] }, p1_2d: { x: b[0], y: b[1] }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, color, reversed: false,
+  p0_2d: { x: a[0], y: a[1] }, p1_2d: { x: b[0], y: b[1] }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, color,
 }));
 
 const cutAt = (position: number, ...meshes: MeshData[]): DrawingPolygon[] =>
@@ -336,8 +335,8 @@ describe('fills of a part of several colours', () => {
 
   it.each(['up', 'down'])('a block without its lower edge is not joined through the body below it, the cut lines running %s', (way) => {
     // From below: BLUE, GREEN on it, a gap, and a second BLUE block whose lower edge at 0.54 is missing.
-    const lines = (color: Color, ...points: XZ[]): SidedCutSegment[] =>
-      cut(color, ...path(...(way === 'up' ? points : points.reverse()))).map((s) => ({ ...s, reversed: (points.length === 2) === (way === 'up') }));
+    const lines = (color: Color, ...points: XZ[]): CutSegment[] =>
+      cut(color, ...path(...(way === 'up' ? points : points.reverse())));
     const polygons = new PolygonBuilder().buildPolygons([
       ...lines(BLUE, [0, 0], [0, 0.22]), ...lines(BLUE, [0, 0], [1, 0], [1, 0.22]),
       ...lines(BLUE, [0, 0.54], [0, 0.83]), ...lines(BLUE, [1, 0.54], [1, 0.83], [0, 0.83]),
@@ -382,28 +381,64 @@ describe('fills of a part of several colours', () => {
     expect(polygons).toHaveLength(2);
   });
 
-  it.each([false, true])('a line of 0.15 mm turned round in another body does not exchange the colours of two panels (turned: %s)', (turned) => {
-    // Too short to have a side, but 4 m from the first point it adds 6 cm² to the sum: what RED over both panels and GREEN in the gap are too large.
-    const hollow = cut(BLUE, ...path([4.4, 0], [4.4, 0.1], [4.5, 0.1], [4.5, 0.05015], [4.5, 0.05], [4.5, 0], [4.4, 0]));
-    const polygons = new PolygonBuilder().buildPolygons([
-      ...cut(RED, ...path([0.5, 0.06], [0, 0.06], [0, 0], [0.5, 0]), ...path([1.505, 0], [2.005, 0], [2.005, 0.06], [1.505, 0.06])),
-      ...cut(GREEN, ...path([0.5, 0], [1, 0], [1, 0.06], [0.5, 0.06]), ...path([1.505, 0.06], [1.005, 0.06], [1.005, 0], [1.505, 0])),
-      ...cut(BLUE, ...path([4.3, -0.1], [4.6, -0.1], [4.6, 0.2], [4.3, 0.2], [4.3, -0.1])),
-      ...hollow.map((s, i) => ({ ...s, reversed: turned && i === 3 })),
-    ]);
-
+  // The layers of two panels that touch in no place, 5 mm apart: RED, GREEN, air, GREEN, RED.
+  const twoPanels = [
+    ...cut(RED, ...path([0.5, 0.06], [0, 0.06], [0, 0], [0.5, 0]), ...path([1.505, 0], [2.005, 0], [2.005, 0.06], [1.505, 0.06])),
+    ...cut(GREEN, ...path([0.5, 0], [1, 0], [1, 0.06], [0.5, 0.06]), ...path([1.505, 0.06], [1.005, 0.06], [1.005, 0], [1.505, 0])),
+  ];
+  const expectTwoPanels = (polygons: DrawingPolygon[]): void => {
     expect(near(polygons, RED, [box(0, 0.5, 0, 0.06), box(1.505, 2.005, 0, 0.06)])).toBe(true);
     expect(near(polygons, GREEN, [box(0.5, 1, 0, 0.06), box(1.005, 1.505, 0, 0.06)])).toBe(true);
-    expect(near(polygons, BLUE, [box(4.3, 4.6, -0.1, 0.2)])).toBe(true);
+  };
+
+  it.each([0, 0.00009])('a corner of a rail %s m off does not exchange the colours of two panels beside it', (off) => {
+    const rail = cut(BLUE, ...path([4, 0.1], [4, 0]), ...path([4, -off], [10, 0]), ...path([10, 0], [10, 0.1]), ...path([10, 0.1], [4, 0.1]));
+    const polygons = new PolygonBuilder().buildPolygons([...twoPanels, ...rail]);
+    expectTwoPanels(polygons);
+    expect(near(polygons, BLUE, [box(4, 10, 0, 0.1)])).toBe(true);
   });
 
-  it.each([true, false])('end faces without a colour are not joined across the gap between two rails (sides known: %s)', (sided) => {
+  it.each([false, true])('a bore whose faces run the wrong way round does not exchange the colours of two panels beside it (turned: %s)', (turned) => {
+    const bore = box(2.24, 2.26, 0.04, 0.055);
+    if (!turned) bore.reverse();
+    const block = box(2.2, 2.3, 0, 0.1);
+    const polygons = new PolygonBuilder().buildPolygons([...twoPanels, ...cut(BLUE, ...path(...block, block[0]), ...path(...bore, bore[0]))]);
+    expectTwoPanels(polygons);
+    expect(polygons.filter((p) => p.color === BLUE).map((p) => p.polygon.holes.length)).toEqual([1]);
+  });
+
+  it('two blocks whose far ends are painted half way up: the gap between them stays empty', () => {
+    // RED could run from one painted end to the other, with GREEN crossing its own outline below it.
+    // One end is split, a micrometre off its line, as rounding leaves it.
+    const polygons = new PolygonBuilder().buildPolygons([
+      ...cut(GREEN, ...path([0, 0.11], [0, 0], [0.09, 0], [0.09, 0.25], [0, 0.25]), ...path([3.6, 0.25], [0.65, 0.25], [0.65, 0], [3.6, 0], [3.6, 0.11])),
+      ...cut(RED, [[0, 0.25], [0, 0.11]], [[3.6, 0.11], [3.600001, 0.13]], [[3.600001, 0.13], [3.6, 0.25]]),
+    ]);
+    expect(near(polygons, GREEN, [box(0, 0.09, 0, 0.25), box(0.65, 3.6, 0, 0.25)])).toBe(true);
+    expect(area(polygons, RED)).toBeLessThan(1e-6);
+  });
+
+  it('end faces without a colour are not joined across the gap between two rails', () => {
     const ends = cut(GREY, [[0.1, 0], [0.1, 0.08]], [[1.1, 0.08], [1.1, 0]]).map(({ color: _, ...s }) => ({ ...s, materialId: 99 }));
     const rails = cut(RED, ...path([0.1, 0.08], [0, 0.08], [0, 0], [0.1, 0]), ...path([1.1, 0], [1.2, 0], [1.2, 0.08], [1.1, 0.08]));
-    const polygons = new PolygonBuilder().buildPolygons([...rails, ...ends].map(({ reversed, ...s }) => (sided ? { ...s, reversed } : s)));
+    const polygons = new PolygonBuilder().buildPolygons([...rails, ...ends]);
 
     expect(corners(polygons, RED)).toEqual(rings(box(0, 0.1, 0, 0.08), box(1.1, 1.2, 0, 0.08)));
     expect(polygons).toHaveLength(2);
+  });
+
+  it.each<[number, string]>([[450, 'closes along the wall'], [550, 'stays as each layer closes alone']])('a door wall with %i small squares in the same cut %s', (count, what) => {
+    // Finish, insulation, core, insulation, finish. Each alone, GREEN is joined through the core.
+    const jambs = (color: Color, z0: number, z1: number): CutSegment[] => cut(color, ...[0, 4, 6, 10].map((x): [XZ, XZ] => [[x, z0], [x, z1]]));
+    const face = (z: number): CutSegment[] => cut(RED, [[0, z], [4, z]], [[6, z], [10, z]]);
+    const squares = Array.from({ length: count }, (_, i) => box(i * 0.1, i * 0.1 + 0.05, 2, 2.05)).flatMap((shape) => path(...shape, shape[0]));
+    const polygons = new PolygonBuilder().buildPolygons([
+      ...face(0), ...jambs(RED, 0, 0.1), ...jambs(GREEN, 0.1, 0.3), ...jambs(BLUE, 0.3, 0.5), ...jambs(GREEN, 0.5, 0.7), ...jambs(RED, 0.7, 0.8), ...face(0.8),
+      ...cut(GREY, ...squares),
+    ]);
+    const green = [[0.1, 0.3], [0.5, 0.7]].flatMap(([z0, z1]) => [box(0, 4, z0, z1), box(6, 10, z0, z1)]);
+    expect(near(polygons, GREEN, green)).toBe(what === 'closes along the wall');
+    expect(polygons.filter((p) => p.color === GREY)).toHaveLength(count);
   });
 
   it('hundreds of touching boards: a cut line is not read once for each of them', () => {
@@ -429,7 +464,7 @@ describe('fills of a part of several colours', () => {
     const [probe, ...board] = cut(BLUE, ...path(...box(-1, count, -0.1, -0.05), [-1, -0.1]));
     let passes = 0;
     const start = probe.p0_2d;
-    const counted: SidedCutSegment = { ...probe, get p0_2d() { passes++; return start; } };
+    const counted: CutSegment = { ...probe, get p0_2d() { passes++; return start; } };
     const polygons = new PolygonBuilder().buildPolygons([...cut(RED, ...members), counted, ...board]);
 
     expect(corners(polygons, RED)).toHaveLength(count);

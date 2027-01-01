@@ -9,7 +9,7 @@
  * The cut of one layer is open where it meets the next layer, and its own lines do not say which
  * of its ends belong together. {@link layerClosings} only proposes: one direction for the whole
  * part, ends joined consecutively along each line that runs that way. Whether the result is taken
- * is for `LayerCheck` to say, which looks at the finished fills alone.
+ * is for `fillsFitCut` to say, which looks at the finished fills alone.
  */
 
 import type { CutSegment, Point2D } from './types.js';

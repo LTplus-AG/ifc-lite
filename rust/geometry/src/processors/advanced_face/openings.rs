@@ -22,6 +22,7 @@ use super::plan::{FaceGeometry, FacePlan};
 use super::refs::{flag, follow};
 use super::shared_steps::{take_finer, takes_finer};
 use crate::math::tol;
+use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use crate::triangulation::triangulate_planar_face;
 use crate::{Point3, TessellationQuality};
 use ifc_lite_core::{slot, EntityDecoder, IfcType};
@@ -88,14 +89,6 @@ fn fills(plan: &PlanarPlan) -> bool {
     else {
         return false;
     };
-    let mut sides: FxHashMap<u32, u32> = FxHashMap::default();
-    let mut add = |a: usize, b: usize| {
-        let (a, b) = (places[a], places[b]);
-        if a != b {
-            let uses = sides.entry(a.min(b) * MAX_CORNERS as u32 + a.max(b)).or_default();
-            *uses = uses.wrapping_add(if a < b { 1 } else { u32::MAX });
-        }
-    };
     let way = whole / length;
     for t in indices.chunks_exact(3) {
         let [a, b, c] = [t[0], t[1], t[2]].map(|k| k as usize);
@@ -105,15 +98,22 @@ fn fills(plan: &PlanarPlan) -> bool {
         if !forward {
             return false;
         }
-        [(a, b), (b, c), (c, a)].into_iter().for_each(|(from, to)| add(from, to));
     }
+    let corners: Vec<u32> = indices.iter().map(|&k| places[k as usize]).collect();
+    let mut sides = EdgeLedger::build_raw(&[], &corners, VertexKey::Index, Degenerate::SkipEdge);
+    // The loops run the other way round, so that they take up what the triangles leave.
     let mut start = 0;
     for ring in [&plan.outer].into_iter().chain(&plan.hole_points) {
         let n = ring.len();
-        (0..n).for_each(|k| add(start + (k + 1) % n, start + k));
+        for k in 0..n {
+            let [from, to] = [k, (k + 1) % n].map(|k| [i64::from(places[start + k]), 0, 0]);
+            if from != to {
+                sides.record_edge(to, from);
+            }
+        }
         start += n;
     }
-    sides.values().all(|&uses| uses == 0)
+    sides.directed_closed()
 }
 
 /// The regions that the loops on one side of one plane bound, each an outer loop and

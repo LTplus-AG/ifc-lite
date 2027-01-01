@@ -207,7 +207,6 @@ export async function buildColumnarStore(
         ? buffer
         : contiguousSourceBytes(byteReader instanceof Uint8Array ? byteReader : byteReader.materialize());
     keepReportsIn(source, reported);
-    startPropertyReports(source, options.onDiagnostic);
     const earlyStore: IfcDataStore = {
         fileSize: buffer.byteLength,
         schemaVersion,
@@ -231,6 +230,7 @@ export async function buildColumnarStore(
         getProperties(expressId) { return this.properties.getForEntity(expressId); },
         getQuantities(expressId) { return this.quantities.getForEntity(expressId); },
     };
+    startPropertyReports(earlyStore, options.onDiagnostic);
     const importExceptional = () => import('./index-exceptional-relationships.js');
     let exceptionalModPromise: Promise<typeof import('./index-exceptional-relationships.js')> | undefined;
     // One bounded retry, matching parser.worker.ts's publisher chunk load, and clear on final failure.

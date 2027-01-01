@@ -343,7 +343,7 @@ function invalidNominalReference(
     if (!store.source?.length || !entity.attributes) return false;
     const target = nominalTargets.get(entity.attributes);
     if (target === undefined) return false;
-    reportNominalReference(store.source, id, entity.attributes[0], target);
+    reportNominalReference(store, id, entity.attributes[0], target);
     return true;
 }
 

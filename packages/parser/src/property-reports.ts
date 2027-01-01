@@ -2,25 +2,48 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcSourceBytes } from './source-bytes.js';
-
-interface Reports {
+export interface PropertyReport {
   onDiagnostic?: (message: string) => void;
   examples?: Set<number>;
   suppressed?: boolean;
 }
 
 // On-demand properties can be read repeatedly and shared by many occurrences.
-// Keep only the first ten distinct record numbers, then issue one final notice.
-const reports = new WeakMap<IfcSourceBytes, Reports>();
+// Keep only the first ten distinct record numbers per load, then issue one
+// final notice. Key by the load's entity table so early, final and shallow-copy
+// stores of one load share a report, while separate loads of the same source
+// keep their own callback and cap without retaining old loads.
+const reports = new WeakMap<object, PropertyReport>();
 
-export function startPropertyReports(source: IfcSourceBytes, onDiagnostic?: (message: string) => void): void {
-  reports.set(source, { onDiagnostic });
+function reportKey(store: { entities?: object }): object {
+  return store.entities ?? store;
 }
 
-export function reportNominalReference(source: IfcSourceBytes, id: number, name: unknown, target: number): void {
-  let report = reports.get(source);
-  if (!report) reports.set(source, report = {});
+export function startPropertyReports(
+  store: { entities?: object },
+  onDiagnostic?: (message: string) => void,
+): PropertyReport {
+  const report: PropertyReport = { onDiagnostic };
+  reports.set(reportKey(store), report);
+  return report;
+}
+
+export function sharePropertyReports(
+  store: { entities?: object },
+  report: PropertyReport,
+): void {
+  reports.set(reportKey(store), report);
+}
+
+export function reportNominalReference(
+  store: { entities?: object },
+  id: number,
+  name: unknown,
+  target: number,
+): void {
+  const key = reportKey(store);
+  let report = reports.get(key);
+  if (!report) reports.set(key, report = {});
   if (report.suppressed) return;
   const examples = report.examples ??= new Set<number>();
   if (examples.has(id)) return;

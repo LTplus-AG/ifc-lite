@@ -456,3 +456,109 @@ it('counts every missing GlobalId but limits the diagnostic to ten examples (#16
   expect(warning).toMatch(/12 record.*…/);
   expect(warning?.match(/#\d+/g)).toHaveLength(10);
 });
+
+it('reports NominalValue references across source blocks per load in both read orders (#16153)', async () => {
+  const bad = Array.from({ length: 12 }, (_, i) =>
+    `#${700 + i}=IFCPROPERTYSINGLEVALUE('BlockedRef${i}',$,/* across blocks */#999,$);`);
+  const text = SAMPLE_IFC.replace('ENDSEC;\nEND-ISO', [
+    ...bad,
+    `#720=IFCPROPERTYSET('0000000000000000000720',$,'Pset_Blocked',$,(${bad.map((_, i) => '#' + (700 + i)).join(',')}));`,
+    `#721=IFCRELDEFINESBYPROPERTIES('0000000000000000000721',$,$,$,(#100),#720);`,
+    'ENDSEC;\nEND-ISO',
+  ].join('\n'));
+  const blockSize = 32;
+  const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+  const idx700 = preScannedEntityIndex.ids.indexOf(700);
+  const start700 = preScannedEntityIndex.starts[idx700];
+  const end700 = start700 + preScannedEntityIndex.lengths[idx700] - 1;
+  expect(Math.floor(start700 / blockSize)).toBeLessThan(Math.floor(end700 / blockSize));
+  const blocked = sourceBytesFromTransferable({
+    kind: 'blocked', ...packLz4Blocks(raw, blockSize), blockSize, totalLength: raw.length, contentKey: 'blocked-nominal',
+  });
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    for (const readSecondFirst of [false, true]) {
+      const notesA: string[] = [];
+      const notesB: string[] = [];
+      const storeA = await new IfcParser().parseColumnar(blocked, {
+        disableWorkerScan: true, preScannedEntityIndex, onDiagnostic: (message) => notesA.push(message),
+      });
+      const storeB = await new IfcParser().parseColumnar(blocked, {
+        disableWorkerScan: true, preScannedEntityIndex, onDiagnostic: (message) => notesB.push(message),
+      });
+      const [first, second] = readSecondFirst
+        ? [[storeB, notesB], [storeA, notesA]] as const
+        : [[storeA, notesA], [storeB, notesB]] as const;
+
+      const firstPset = first[0].getProperties(100).find((p) => p.name === 'Pset_Blocked');
+      expect(firstPset?.properties.map((p) => p.value)).toEqual(bad.map(() => null));
+      expect(first[1].filter((line) => line.includes('NominalValue'))).toHaveLength(11);
+      expect(second[1].filter((line) => line.includes('NominalValue'))).toHaveLength(0);
+
+      const secondPset = second[0].getProperties(100).find((p) => p.name === 'Pset_Blocked');
+      expect(secondPset?.properties.map((p) => p.value)).toEqual(bad.map(() => null));
+      const secondLines = second[1].filter((line) => line.includes('NominalValue'));
+      expect(secondLines).toHaveLength(11);
+      expect(secondLines[0]).toMatch(/#700.*BlockedRef0.*#999/);
+      expect(secondLines.at(-1)).toMatch(/further.*suppressed/i);
+
+      first[0].getProperties(100);
+      expect(first[1].filter((line) => line.includes('NominalValue'))).toHaveLength(11);
+    }
+  } finally {
+    warnings.mockRestore();
+  }
+});
+
+it('shares one NominalValue report between early and final stores in both read orders (#16153)', async () => {
+  const firstBatch = Array.from({ length: 6 }, (_, i) =>
+    `#${751 + i}=IFCPROPERTYSINGLEVALUE('EarlyA${i}',$,#999,$);`);
+  const secondBatch = Array.from({ length: 6 }, (_, i) =>
+    `#${761 + i}=IFCPROPERTYSINGLEVALUE('EarlyB${i}',$,#999,$);`);
+  const text = SAMPLE_IFC.replace('ENDSEC;\nEND-ISO', [
+    ...firstBatch,
+    ...secondBatch,
+    `#770=IFCPROPERTYSET('0000000000000000000770',$,'Pset_EarlyA',$,(${firstBatch.map((_, i) => '#' + (751 + i)).join(',')}));`,
+    `#771=IFCPROPERTYSET('0000000000000000000771',$,'Pset_EarlyB',$,(${secondBatch.map((_, i) => '#' + (761 + i)).join(',')}));`,
+    `#750=IFCWALLTYPE('0000000000000000000750',$,'WallTypeA',$,$,(#770),$,$,$,.STANDARD.);`,
+    `#760=IFCWALLTYPE('0000000000000000000760',$,'WallTypeB',$,$,(#771),$,$,$,.STANDARD.);`,
+    'ENDSEC;\nEND-ISO',
+  ].join('\n'));
+  const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+  const blocked = sourceBytesFromTransferable({
+    kind: 'blocked', ...packLz4Blocks(raw, 64), blockSize: 64, totalLength: raw.length, contentKey: 'early-final-nominal',
+  });
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    for (const readFinalFirst of [false, true]) {
+      const notes: string[] = [];
+      let early: Awaited<ReturnType<IfcParser['parseColumnar']>> | undefined;
+      const final = await new IfcParser().parseColumnar(blocked, {
+        disableWorkerScan: true,
+        preScannedEntityIndex,
+        onDiagnostic: (message) => notes.push(message),
+        onSpatialReady: (partial) => { early = partial; },
+      });
+      expect(early).toBeDefined();
+      expect(early).not.toBe(final);
+      const firstStore = readFinalFirst ? final : early!;
+      const secondStore = readFinalFirst ? early! : final;
+
+      expect(extractPropertiesOnDemand(firstStore, 750)[0].properties.map((p) => p.value)).toEqual(firstBatch.map(() => null));
+      expect(notes.filter((line) => line.includes('NominalValue'))).toHaveLength(6);
+
+      expect(extractPropertiesOnDemand(secondStore, 750)[0].properties.map((p) => p.value)).toEqual(firstBatch.map(() => null));
+      expect(notes.filter((line) => line.includes('NominalValue'))).toHaveLength(6);
+
+      expect(extractPropertiesOnDemand(secondStore, 760)[0].properties.map((p) => p.value)).toEqual(secondBatch.map(() => null));
+      const lines = notes.filter((line) => line.includes('NominalValue'));
+      expect(lines).toHaveLength(11);
+      expect(lines.at(-1)).toMatch(/further.*suppressed/i);
+
+      expect(extractPropertiesOnDemand(firstStore, 760)[0].properties.map((p) => p.value)).toEqual(secondBatch.map(() => null));
+      expect(notes.filter((line) => line.includes('NominalValue'))).toHaveLength(11);
+    }
+  } finally {
+    warnings.mockRestore();
+  }
+});

@@ -22,7 +22,6 @@
  * with `rowTokenHits`; both then resolve through `resolveModelMatches`.
  */
 
-import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import type { MatchField, SearchResult } from './tier0-scan.js';
 import { tokenizeSearchText } from './search-tokens.js';
 import { classesForWord } from './class-words.js';
@@ -143,13 +142,8 @@ export function* substringMatches<R>(rows: Iterable<R>, text: (row: R) => Search
   }
 }
 
-const PARTS = new Map<string, boolean>();
-/** Something with a place in the building, not its type, its property sets or a relationship. */
-function isPart(typeName: string): boolean {
-  let part = PARTS.get(typeName);
-  if (part === undefined) PARTS.set(typeName, (part = getInheritanceChainAcrossSchemas(typeName).includes('IfcProduct')));
-  return part;
-}
+/** What describes parts rather than being one: types, property sets, relationships. By name: the schema tables are not loaded at start-up. */
+const DEFINITION = /^ifc(rel|property)|(type|style|properties|quantity)$/i;
 
 /**
  * The order every search list shows, without repeats: a GlobalId's own row,
@@ -157,7 +151,7 @@ function isPart(typeName: string): boolean {
  * property sets named after one); each by score, then model and id.
  */
 export function orderSearchResults(results: readonly SearchResult[], limit: number): SearchResult[] {
-  const rank = (r: SearchResult) => (r.score >= SCORE.GUID_EXACT ? 2 : isPart(r.typeName) ? 1 : 0);
+  const rank = (r: SearchResult) => (r.score >= SCORE.GUID_EXACT ? 2 : DEFINITION.test(r.typeName) ? 0 : 1);
   const sorted = [...results].sort((a, b) => rank(b) - rank(a) || b.score - a.score
     || (a.modelId === b.modelId ? a.expressId - b.expressId : a.modelId < b.modelId ? -1 : 1));
   const seen = new Set<string>();

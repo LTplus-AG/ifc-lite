@@ -145,7 +145,7 @@ export const workflowRefusalsIt = {
   'workflowRefusal.bcf.invalidIntent': 'Pubblicazione BCF rifiutata: richiesta non valida; le credenziali non devono entrare nella memoria persistente.',
   'workflowRefusal.bcf.unresolved': '{node}: una scrittura precedente identica verso {host} ha un esito sconosciuto. Aprire «{dialog}» e controllare il server prima di eseguire di nuovo questo nodo.',
   'workflowRefusal.bcf.storageRefused': '{node}: non è stato possibile salvare la richiesta di scrittura nella memoria del browser, quindi non è stato inviato nulla.',
-  'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node}: esito sconosciuto — il server potrebbe aver già creato questo topic ({detail}). L’operazione è registrata in «{dialog}»; controllare lì sul server prima di eseguire di nuovo questo nodo.',
+  'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node}: esito sconosciuto — il server potrebbe aver già creato questo problema ({detail}). L’operazione è registrata in «{dialog}»; controllare lì sul server prima di eseguire di nuovo questo nodo.',
   'workflowRefusal.bcf.outcomeUnknown.createComment': '{node}: esito sconosciuto — il server potrebbe aver già aggiunto questo commento ({detail}). L’operazione è registrata in «{dialog}»; controllare lì sul server prima di eseguire di nuovo questo nodo.',
   'workflowRefusal.bcf.missingTitle': '{node}: Inserisci un titolo per il tema.',
   'workflowRefusal.bcf.missingRowTitle': '{node}: Inserisci un titolo nella riga {row}.',
@@ -154,8 +154,8 @@ export const workflowRefusalsIt = {
   'workflowRefusal.bcf.responseLimit': '{node}: La risposta ha superato {limit} byte. Aumenta maxBytes o richiedi meno temi.',
   'workflowRefusal.bcf.networkDenied': '{node}: I criteri di rete hanno bloccato la richiesta o la risposta. Verifica HTTPS e il permesso network.fetch per l’host.',
   'workflowRefusal.bcf.partialBatch': {
-    one: 'bcf.createTopic: non riuscito dopo aver creato {count} topic [{guids}]: {reason}',
-    many: 'bcf.createTopic: non riuscito dopo aver creato {count} topic [{guids}]: {reason}',
-    other: 'bcf.createTopic: non riuscito dopo aver creato {count} topic [{guids}]: {reason}',
+    one: 'bcf.createTopic: non riuscito dopo aver creato {count} problema [{guids}]: {reason}',
+    many: 'bcf.createTopic: non riuscito dopo aver creato {count} problemi [{guids}]: {reason}',
+    other: 'bcf.createTopic: non riuscito dopo aver creato {count} problemi [{guids}]: {reason}',
   },
 } as const;

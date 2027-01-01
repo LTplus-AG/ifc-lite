@@ -20,7 +20,7 @@ export const pack11De = {
   "compareAnalysis.source.clash": "Kollisionen",
   "compareAnalysis.source.validation": "Prüffehler",
   "compareAnalysis.source.list": "Listenzeilen",
-  "compareAnalysis.source.bcf": "BCF-Themen",
+  "compareAnalysis.source.bcf": "Issues",
   "compareAnalysis.status.available": {
     "one": "{count} betroffen",
     "other": "{count} betroffen"

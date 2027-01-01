@@ -29,19 +29,19 @@ and site. It restores the project at startup, including topics, comments,
 viewpoints, snapshots and component references. Load the related IFC models
 again to use those viewpoints in the viewport.
 
-Autosave runs after a short pause in editing. Check the BCF panel for the
+Autosave runs after a short pause in editing. Check the Issues panel for the
 save status before you leave. Each working copy has a 32 MiB limit including
 encoded images. The panel reports size limits, full browser storage and other
 save failures. The last successful copy is retained when a save fails. Export
 a BCF archive to keep the current edits, or remove snapshot viewpoints to
 bring the project within the limit.
 
-**Close BCF project** in the BCF panel menu clears the recovery copy. If storage refuses the clear, the project stays open so
+**Close BCF project** in the Issues panel menu clears the recovery copy. If storage refuses the clear, the project stays open so
 you can export it or try closing it again. Closing the panel keeps the project
 open. Importing a `.bcf` or `.bcfzip` replaces the
 working project. **Download library backup** includes the open BCF project
 within the same size limit. A library backup can restore its BCF project when
-the BCF panel has no open project. Export and close your current project before
+the Issues panel has no open project. Export and close your current project before
 restoring a different one.
 
 ### Reading BCF Files
@@ -277,7 +277,7 @@ if (isValidIfcGuid(guid)) {
 
 `generateIfcGuid`, `generateUuid`, and `isValidUuid` are also re-exported.
 
-In the viewer, a viewpoint carries every cutting plane (one clipping plane each), and activating one shows them all, replacing the planes on screen, or clears the cut when it has none. BCF has no slot for a plane's name, so planes come back as A, B, C; more than eight planes show the first eight. Closing the BCF panel gives back the section cuts and tool you had before the first viewpoint, unless you changed them in the meantime.
+In the viewer, a viewpoint carries every cutting plane (one clipping plane each), and activating one shows them all, replacing the planes on screen, or clears the cut when it has none. BCF has no slot for a plane's name, so planes come back as A, B, C; more than eight planes show the first eight. Closing the Issues panel gives back the section cuts and tool you had before the first viewpoint, unless you changed them in the meantime.
 
 ## IDS Validation Reports as BCF
 
@@ -408,9 +408,9 @@ A BCF create is not idempotent and the write bodies carry no client correlation 
 
 ## Viewer Integration
 
-In the IFClite viewer, BCF is integrated through the BCF panel:
+In the IFClite viewer, BCF is integrated through the **Issues** panel. The viewer calls a BCF topic an *issue*:
 
-1. **Load BCF** - Open the BCF panel and use its Import button to pick a `.bcf` or `.bcfzip` file (dropping one onto the main viewport is not supported — it names a model file, not a BCF archive). Load the IFC model a BCF's topics were captured from *before* importing it, so their viewpoints and component references resolve; the panel warns when you import with no model loaded.
+1. **Load BCF** - Open the Issues panel and use its Import button to pick a `.bcf` or `.bcfzip` file (dropping one onto the main viewport is not supported — it names a model file, not a BCF archive). Load the IFC model a BCF's topics were captured from *before* importing it, so their viewpoints and component references resolve; the panel warns when you import with no model loaded.
 2. **Connect to a BCF server** - The cloud button in the panel header connects to a BCF API server — pick a known server (Aconex regions, BIMcollab, BIMData.io, BIM Track/Newforma Konekt, buildagil, Catenda Hub, Dalux Field, OpenProject, StreamBIM) or enter a custom URL, sign in via the browser OAuth popup (authorization code + PKCE, with dynamic client registration where the server offers it), email & password, a pasted access token, or OAuth client credentials — then list its projects and load topics, viewpoints, and snapshots straight into the panel
    - **Vendor-issued OAuth apps.** Some vendors — BIMcollab in particular — issue OAuth client ids to *application* developers, never to the people who administer a space, and refuse the password and client-credentials grants for such a client. Space users therefore cannot supply a client id themselves. A deployment signs its users in through its own registered client instead:
 
@@ -482,9 +482,9 @@ If the result is unknown, use **Check server** before trying again. Verify the i
 
 ## BCF drafts and publication
 
-The viewer drafts BCF topics from reviewed clash work and publishes them through a durable outbox (#6896). Open it with the checklist button in the BCF panel header.
+The viewer drafts BCF topics from reviewed clash work and publishes them through a durable outbox (#6896). Open it with the checklist button in the Issues panel header.
 
-- **Draft.** In the Clash panel's *Groups* view, **Draft BCF topics from N groups** turns every group of the active grouping workspace into one draft topic holding exactly that group's findings in the current run. **Draft BCF (n)** beside the export actions drafts one topic from the checked clashes. Each topic stores its findings' durable identities (review key and occurrence key), a viewpoint framed by the same clash BCF bridge as the archive export (A/B colours, world coordinates), the type `Clash`, status `Open`, a priority from the worst severity, and no assignee. Drafts are saved in the browser's user-content library, with the same backup, import and recovery as other libraries.
+- **Draft.** In the Clash panel's *Groups* view, **Draft issues from N groups** turns every group of the active grouping workspace into one draft topic holding exactly that group's findings in the current run. **Draft BCF (n)** beside the export actions drafts one topic from the checked clashes. Each topic stores its findings' durable identities (review key and occurrence key), a viewpoint framed by the same clash BCF bridge as the archive export (A/B colours, world coordinates), the type `Clash`, status `Open`, a priority from the worst severity, and no assignee. Drafts are saved in the browser's user-content library, with the same backup, import and recovery as other libraries.
 - **Review.** Rename and edit fields, remove a finding, split chosen findings into a new topic, merge topics (the first keeps its GUID), and add comments. A finding can belong to only one topic; an edit that would break that is refused. The assignee list is filled only from the selected server project's `user_id_type` after **Check project**.
 - **Reconcile.** **Compare** matches every member against the current clash run (occurrence first, then the model-independent review key) and lists, per topic, the findings that are unchanged, gone, newly matched by the source group, or held by another topic. Nothing changes until **Apply** is pressed for that topic; a finding held by another topic is never moved, and new matches of a group that backs several split topics are left for you to place.
 - **Archive.** **Export .bcf** records running, completed or failed archive publication in Activity, with failures also shown in a toast. The native writer continues after the dialog closes and has no Cancel. It writes plain BCF 2.1: other tools see normal topics, comments and viewpoints. Each description ends with a generated mapping footer (batch, topic, member digest and member identities) that **Import BCF archive** reads back into the same batch, topic GUIDs and members. Plain archives import as unmapped topics; a footer whose member lines no longer match its digest is reported and ignored.

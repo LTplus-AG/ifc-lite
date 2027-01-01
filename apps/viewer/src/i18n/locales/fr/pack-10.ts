@@ -152,7 +152,7 @@ export const pack10Fr = {
   "commandPalette.availability.textSelection": "Désélectionnez le texte de la page avant de copier des éléments",
   "commandPalette.availability.rendererEntity": "Sélectionnez un élément identifiable dans le modèle ; une référence limitée aux propriétés ne permet pas d’ouvrir les actions sur l’entité",
   "commandPalette.availability.world": "Activez d’abord le contexte 3D du monde disponible",
-  "commandPalette.paths.panels.bcf": "BCF → connexion au serveur revue sujets points de vue commentaires import export",
+  "commandPalette.paths.panels.bcf": "BCF → connexion au serveur revue signalements sujets remarques points de vue commentaires import export",
   "commandPalette.paths.panels.ids": "Validation des données → exigences résultats IDS ; IDS Studio → rédiger des spécifications facettes",
   "commandPalette.paths.panels.clash": "Détection des collisions → règles matrice dégagement lancer rapports enregistrés résultats",
   "commandPalette.paths.panels.compare": "Comparer les modèles → modèles révisions correspondances tolérances résultats rapports enregistrés",

@@ -95,7 +95,7 @@ export const propertiesFr = {
   "properties.federationAlignment.realignFailedWithMessage": "Échec du réalignement : {message}",
   "properties.federationAlignment.realignFailed": "Échec du réalignement.",
   "properties.entityHeaderActions.zoomTo": "Zoomer",
-  "properties.entityHeaderActions.issue": "Remarque",
+  "properties.entityHeaderActions.issue": "Signaler",
   "properties.entityHeaderActions.clearShowInContext": "Désactiver « Afficher dans le contexte »",
   "properties.entityHeaderActions.showInContext": "Afficher dans le contexte (atténuer le reste tout en le gardant visible)",
   "properties.entityHeaderActions.hide": "Masquer",

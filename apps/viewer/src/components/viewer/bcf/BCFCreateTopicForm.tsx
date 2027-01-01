@@ -52,9 +52,9 @@ export interface BCFCreateTopicFormProps {
    * and `submitLabel` to relabel the form for editing.
    */
   initialTopic?: BCFTopic | null;
-  /** Heading shown at the top of the form (default "New Topic"). */
+  /** Heading shown at the top of the form (default "New issue"). */
   heading?: string;
-  /** Submit button label (default "Create Topic"). */
+  /** Submit button label (default "Create issue"). */
   submitLabel?: string;
   /**
    * Snapshot preview as a data URL. When this OR `onCaptureSnapshot` is provided

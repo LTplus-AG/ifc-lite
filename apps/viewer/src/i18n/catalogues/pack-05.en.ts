@@ -335,7 +335,7 @@ export const pack05En = {
   'ribbon.analyze.listsTooltip': 'Entity lists',
   'ribbon.analyze.scheduleTooltip': 'Construction schedule (Gantt)',
   'ribbon.analyze.chartsTooltip': 'Charts bound to the model — click a bar to select it in 3D',
-  'ribbon.analyze.documentTooltip': 'A page over the model — text with live labels, logos, charts, BCF topics — printed to PDF',
+  'ribbon.analyze.documentTooltip': 'A page over the model — text with live labels, logos, charts, issues — printed to PDF',
   'ribbon.analyze.drawingTooltip': '2D drawing of the current section: plans, sections, measure, markup and export',
   'ribbon.analyze.flowTooltip': 'Node graphs over the model — query, edit, create; the same graph runs in CI',
   'ribbon.analyze.scriptTooltip': 'Script editor',

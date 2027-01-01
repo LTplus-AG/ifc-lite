@@ -166,7 +166,7 @@ export const pack30Fr = {
   'ribbon.analyze.listsTooltip': 'Listes d’entités',
   'ribbon.analyze.scheduleTooltip': 'Planning de construction (Gantt)',
   'ribbon.analyze.chartsTooltip': 'Graphiques liés au modèle — cliquez sur une barre pour la sélectionner en 3D',
-  'ribbon.analyze.documentTooltip': 'Une page sur le modèle — texte avec étiquettes dynamiques, logos, graphiques, sujets BCF — imprimée en PDF',
+  'ribbon.analyze.documentTooltip': 'Une page sur le modèle — texte avec étiquettes dynamiques, logos, graphiques, signalements — imprimée en PDF',
   'ribbon.analyze.drawingTooltip': 'Dessin 2D de la coupe actuelle : plans, coupes, mesure, annotation et export',
   'ribbon.analyze.flowTooltip': 'Graphes de nœuds sur le modèle — interroger, modifier, créer ; le même graphe s’exécute en CI',
   'ribbon.analyze.scriptTooltip': 'Éditeur de scripts',

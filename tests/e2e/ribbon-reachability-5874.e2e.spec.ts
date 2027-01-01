@@ -124,7 +124,7 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
   // Lists remains directly reachable in Analyze -> Quantify beside the right-rail pin.
   expect(visited.Analyze.filter((name) => name === 'Lists')).toHaveLength(1);
   // #13298: BCF Topics stays directly reachable in Analyze -> Check beside the right-rail pin.
-  expect(visited.Analyze.filter((name) => name === 'BCF Topics')).toHaveLength(1);
+  expect(visited.Analyze.filter((name) => name === 'Issues')).toHaveLength(1);
   // Solar analysis stays directly reachable in Analyze -> Quantify.
   expect(visited.Analyze.filter((name) => name === 'Solar analysis')).toHaveLength(1);
   // #6643: the new command is unique and opens the actual linked-records panel.

@@ -29,14 +29,14 @@ it('routes group actions separately from collapse and blocks duplicate BCF creat
   for (const label of [
     'Focus every object in this group',
     'Add selected clashes to this group',
-    'Create one BCF topic from this group',
+    'Create one issue from this group',
     'Rename this group',
     'Ungroup these clashes',
   ]) {
     const action = ui.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
     assert.ok(action, label);
     assert.equal(action.type, 'button');
-    assert.equal(action.disabled, label === 'Create one BCF topic from this group');
+    assert.equal(action.disabled, label === 'Create one issue from this group');
     act(() => action.click());
   }
   assert.deepEqual(calls, ['section', 'focus group', 'add group', 'group North', 'remove group']);

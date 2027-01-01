@@ -14,7 +14,7 @@ export const pack41De = {
   "tours.title.layers": "Layer: Modelle wie Code versionieren",
   "tours.title.lens": "Das Modell nach Regeln einfärben",
   "tours.title.scripting": "Mit Skripten automatisieren",
-  "tours.title.bcf": "BCF-Themen erstellen",
+  "tours.title.bcf": "Issues erstellen",
   "tours.learnTab.startNamed": "{title} starten",
   "tours.learnTab.replayNamed": "{title} wiederholen",
   'tours.learnTab.description':

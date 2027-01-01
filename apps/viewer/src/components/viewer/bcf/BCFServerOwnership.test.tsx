@@ -146,7 +146,7 @@ for (const close of ['external', 'button', 'unmount', 'strict-root'] as const) i
     act(() => root.render(<StrictMode><Harness /></StrictMode>));
   } else render(<Harness />);
   await waitFor(() => document.body.textContent?.includes('Project One') ?? false, 'projects: '+document.body.textContent);
-  click(button('Load topics'));
+  click(button('Load issues'));
   await waitFor(() => pulling, 'pending pull');
   if (close === 'unmount') cleanup();
   else click(button(close === 'button' ? 'Close' : 'External close'));

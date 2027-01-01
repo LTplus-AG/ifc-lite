@@ -95,7 +95,7 @@ export const propertiesRu = {
   "properties.federationAlignment.realignFailedWithMessage": "Не удалось повторно совместить: {message}",
   "properties.federationAlignment.realignFailed": "Не удалось повторно совместить.",
   "properties.entityHeaderActions.zoomTo": "Вписать",
-  "properties.entityHeaderActions.issue": "Замечание",
+  "properties.entityHeaderActions.issue": "Проблема",
   "properties.entityHeaderActions.clearShowInContext": "Сбросить \"показать в контексте\"",
   "properties.entityHeaderActions.showInContext": "Показать в контексте (приглушить остальное, оставив видимым)",
   "properties.entityHeaderActions.hide": "Скрыть",

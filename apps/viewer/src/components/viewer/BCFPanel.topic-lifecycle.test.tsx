@@ -69,13 +69,13 @@ describe('BCFPanel — topic and project lifecycle', () => {
     useViewerStore.setState({ bcfTopicFormRequested: true });
     const first = render(<BCFPanel onClose={() => {}} />);
     await settle();
-    assert.match(first.textContent ?? '', /New Topic/);
+    assert.ok(first.querySelector('#title'), 'the form is open');
     assert.equal(useViewerStore.getState().bcfTopicFormRequested, false, 'the request is taken back');
     cleanup();
 
     const again = render(<BCFPanel onClose={() => {}} />);
     await settle();
-    assert.doesNotMatch(again.textContent ?? '', /New Topic/, 'the next opening shows the list');
+    assert.equal(again.querySelector('#title'), null, 'the next opening shows the list');
   });
 
   it('creates a topic and derives the project name from the first loaded model stem', async () => {

@@ -165,7 +165,7 @@ export const pack35Ru = {
   "ribbon.analyze.listsTooltip": "Списки сущностей",
   "ribbon.analyze.scheduleTooltip": "График строительства (Gantt)",
   "ribbon.analyze.chartsTooltip": "Диаграммы, связанные с моделью — щёлкните столбец, чтобы выбрать его в 3D",
-  "ribbon.analyze.documentTooltip": "Страница поверх модели — текст с обновляемыми подписями, логотипами, диаграммами, темами BCF — выводится в PDF",
+  "ribbon.analyze.documentTooltip": "Страница поверх модели — текст с обновляемыми подписями, логотипами, диаграммами, проблемами — выводится в PDF",
   "ribbon.analyze.drawingTooltip": "2D-чертёж текущего разреза: планы, разрезы, замеры, разметка и экспорт",
   "ribbon.analyze.flowTooltip": "Графы узлов для работы с моделью — запросы, редактирование, создание; тот же граф выполняется в CI",
   "ribbon.analyze.scriptTooltip": "Редактор скриптов",

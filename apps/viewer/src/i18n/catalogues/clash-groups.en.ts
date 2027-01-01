@@ -9,7 +9,7 @@ export const clashGroupsEn = {
   'clashGroups.collapse': 'Collapse {name}',
   'clashGroups.focus': 'Focus every object in this group',
   'clashGroups.addToGroup': 'Add selected clashes to this group',
-  'clashGroups.createBcf': 'Create one BCF topic from this group',
+  'clashGroups.createBcf': 'Create one issue from this group',
   'clashGroups.rename': 'Rename this group',
   'clashGroups.ungroup': 'Ungroup these clashes',
   'clashGroups.select': 'Select clash {first} and {second}',

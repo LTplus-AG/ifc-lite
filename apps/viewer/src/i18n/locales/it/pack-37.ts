@@ -166,7 +166,7 @@ export const pack37It = {
   'ribbon.analyze.listsTooltip': 'Elenchi di entità',
   'ribbon.analyze.scheduleTooltip': 'Programma dei lavori (Gantt)',
   'ribbon.analyze.chartsTooltip': 'Grafici collegati al modello: fai clic su una barra per selezionarla in 3D',
-  'ribbon.analyze.documentTooltip': 'Una pagina sul modello (testo con etichette dinamiche, loghi, grafici, topic BCF) stampata in PDF',
+  'ribbon.analyze.documentTooltip': 'Una pagina sul modello (testo con etichette dinamiche, loghi, grafici, problemi) stampata in PDF',
   'ribbon.analyze.drawingTooltip': 'Disegno 2D della sezione attuale: piante, sezioni, misure, annotazioni ed esportazione',
   'ribbon.analyze.flowTooltip': 'Grafi di nodi sul modello (interroga, modifica, crea); lo stesso grafo viene eseguito in CI',
   'ribbon.analyze.scriptTooltip': 'Editor di script',

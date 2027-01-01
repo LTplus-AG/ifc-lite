@@ -100,7 +100,7 @@ export const fileOpeningEn = {
   'fileOpening.unsupported.recap': 'Autodesk ReCap (.rwp/.rwi/.rwcx) is a proprietary format we cannot decode. Export to E57 or LAS from ReCap.',
   'fileOpening.unsupported.sketchup': 'SketchUp model — not a point cloud.',
   'fileOpening.unsupported.faro': 'Faro Scene project — export to E57 from Scene to load it here.',
-  'fileOpening.unsupported.bcf': 'BCF file, not a model — use the BCF panel\'s Import button to open it (load the model it refers to first if you haven\'t already).',
+  'fileOpening.unsupported.bcf': 'BCF file, not a model — use the Issues panel\'s Import button to open it (load the model it refers to first if you haven\'t already).',
   // What a LandXML load left out (`hooks/ingest/landXmlWarnings.ts`)
   'fileOpening.landXml.degenerateFaces': { one: 'Skipped {count} degenerate face in surface "{surface}"', other: 'Skipped {count} degenerate faces in surface "{surface}"' },
   'fileOpening.landXml.wideFaces': { one: 'Skipped {count} face in surface "{surface}" because its coordinate span exceeds render precision', other: 'Skipped {count} faces in surface "{surface}" because their coordinate span exceeds render precision' },

@@ -39,15 +39,15 @@ export const pack04It = {
   },
   "assistantSources.lens.pickNone": "Nessuna colorazione attiva",
   "assistantSources.lens.pickPending": "Valutazione…",
-  "assistantSources.bcf.description": "Argomenti del progetto BCF caricato: stato, priorità, assegnazione ed elementi referenziati.",
-  "assistantSources.bcf.rows": "Ogni riga è un argomento BCF. Il testo dei commenti e le istantanee non sono inclusi.",
-  "assistantSources.bcf.unavailable": "Nessun progetto BCF era caricato all'acquisizione. Apri o crea argomenti BCF e aggiorna le evidenze.",
-  "assistantSources.bcf.suggestSummary": "Riassumi gli argomenti aperti per stato e priorità",
-  "assistantSources.bcf.suggestPriorities": "Quali argomenti vanno risolti per primi, e a chi sono assegnati?",
+  "assistantSources.bcf.description": "Problemi del progetto BCF caricato: stato, priorità, assegnazione ed elementi referenziati.",
+  "assistantSources.bcf.rows": "Ogni riga è un problema. Il testo dei commenti e le istantanee non sono inclusi.",
+  "assistantSources.bcf.unavailable": "Nessun progetto BCF era caricato all'acquisizione. Apri o crea problemi e aggiorna le evidenze.",
+  "assistantSources.bcf.suggestSummary": "Riassumi i problemi aperti per stato e priorità",
+  "assistantSources.bcf.suggestPriorities": "Quali problemi vanno risolti per primi, e a chi sono assegnati?",
   "assistantSources.bcf.pickTopics": {
-    "one": "{count} argomento",
-    "other": "{count} argomenti",
-    "many": "{count} argomenti"
+    "one": "{count} problema",
+    "other": "{count} problemi",
+    "many": "{count} problemi"
   },
   "assistantSources.bcf.pickNone": "Nessun progetto BCF",
 } satisfies Catalogue;

@@ -141,7 +141,7 @@ export const pack12It = {
   "commandPalette.availability.textSelection": "Deseleziona il testo della pagina prima di copiare gli elementi",
   "commandPalette.availability.rendererEntity": "Seleziona un elemento identificabile nel modello; un riferimento alle sole proprietà non consente di aprire le azioni sull’entità",
   "commandPalette.availability.world": "Attiva prima il contesto 3D del mondo disponibile",
-  "commandPalette.paths.panels.bcf": "BCF → connessione al server revisione argomenti punti di vista commenti importazione esportazione",
+  "commandPalette.paths.panels.bcf": "BCF → connessione al server revisione problemi argomenti segnalazioni punti di vista commenti importazione esportazione",
   "commandPalette.paths.panels.ids": "Validazione dati → requisiti risultati IDS; IDS Studio → crea specifiche facet",
   "commandPalette.paths.panels.clash": "Rilevamento interferenze → regole matrice distanza minima esegui rapporti salvati risultati",
   "commandPalette.paths.panels.compare": "Confronta modelli → modelli revisioni corrispondenze tolleranze risultati rapporti salvati",

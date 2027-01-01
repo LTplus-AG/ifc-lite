@@ -98,7 +98,7 @@ test('popping out the upper split panel leaves the lower one in the sidebar (#14
   await page.getByRole('menuitem', { name: /^BCF/ }).click();
   await expect(page.getByText('No topics yet')).toBeVisible();
   expect(await top(heading(page, 'Color by'))).toBeLessThan(await top(divider(page)));
-  expect(await top(heading(page, 'BCF Topics'))).toBeGreaterThan(await top(divider(page)));
+  expect(await top(heading(page, 'Issues'))).toBeGreaterThan(await top(divider(page)));
 });
 
 test('the sidebar menu and the rail follow the lower panel while it is alone (#14731)', async ({ page }) => {

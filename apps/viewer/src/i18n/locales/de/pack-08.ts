@@ -5,7 +5,7 @@
 import type { Catalogue } from '../../registry';
 
 export const pack08De = {
-  'clashApply.reviewedNote': 'Bearbeitungen bleiben in dieser Prüfung, bis sie angewendet werden. Prüfentscheidungen, Schweregrade und BCF-Themen ändern sich durch die Gruppierung nie.',
+  'clashApply.reviewedNote': 'Bearbeitungen bleiben in dieser Prüfung, bis sie angewendet werden. Prüfentscheidungen, Schweregrade und Issues ändern sich durch die Gruppierung nie.',
   'clashApply.rename': '{name} umbenennen',
   'clashApply.groupName': 'Gruppenname',
   'clashApply.saveName': 'Namen speichern',
@@ -114,7 +114,7 @@ export const pack08De = {
   "clashGroups.collapse": "{name} reduzieren",
   "clashGroups.focus": "Jedes Objekt in dieser Gruppe fokussieren",
   "clashGroups.addToGroup": "Ausgewählte Kollisionen zu dieser Gruppe hinzufügen",
-  "clashGroups.createBcf": "BCF-Thema aus dieser Gruppe erstellen",
+  "clashGroups.createBcf": "Issue aus dieser Gruppe erstellen",
   "clashGroups.rename": "Diese Gruppe umbenennen",
   "clashGroups.ungroup": "Gruppierung dieser Kollisionen aufheben",
   "clashGroups.select": "Kollision {first} und {second} auswählen",

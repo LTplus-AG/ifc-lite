@@ -126,8 +126,8 @@ async function load(remote: Record<string, unknown> = {}, beforeCreate?: Promise
   saveBcfServerConfig(config);
   await initializeBcfOutbox();
   render(<BCFServerDialog open onOpenChange={() => undefined} />);
-  await waitFor(() => !!find('Load topics') && !find('Load topics')?.disabled, 'project loaded');
-  press('Load topics');
+  await waitFor(() => !!find('Load issues') && !find('Load issues')?.disabled, 'project loaded');
+  press('Load issues');
   await waitFor(() => !!state().bcfProject?.topics.has('a'), 'topics pulled');
   cleanup();
   state().setActiveTopic('a');
@@ -214,7 +214,7 @@ test('#15513 project permission and vocabulary prevent POST, 403 and refused upd
   await waitFor(() => text().includes('Server receipt server-1'), 'creation confirmed');
   assert.equal(peer.topics.size, 2);
   press(update);
-  await waitFor(() => text().includes('No topic field changes'), 'unchanged topic');
+  await waitFor(() => text().includes('No issue field changes'), 'unchanged topic');
   act(() => state().updateTopic('local', { title: 'Door renamed' }));
   press(update);
   await waitFor(() => useBcfOutbox.getState().entries.some(
@@ -227,7 +227,7 @@ test('#15513 project permission and vocabulary prevent POST, 403 and refused upd
   assert.deepEqual(stored?.labels, ['Fire', 'server-default']);
   assert.equal(Object.hasOwn(stored ?? {}, 'authorization'), false);
   press(update);
-  await waitFor(() => text().includes('No topic field changes'), 'unchanged after merged update');
+  await waitFor(() => text().includes('No issue field changes'), 'unchanged after merged update');
   // Refused then retried update clears locally removed description while keeping server defaults.
   act(() => state().updateTopic('local', { description: undefined, topicStatus: 'Closed' }));
   peer.closeAllowed = false;
@@ -341,7 +341,7 @@ test('#15513 a restored absent create survives a same-project pull and can be pu
   await initializeBcfOutbox();
   render(<BCFDraftsDialog open onOpenChange={() => undefined} />);
   await waitFor(() => !!find('Check server') && !find('Check server')?.disabled, 'outbox attention ready');
-  assert.ok(text().includes('BCF topic Door'));
+  assert.ok(text().includes('Issue Door'));
   assert.ok(text().includes('load the same project with the same account'));
   press('Check server');
   await waitFor(() => !!find('Clear pending write (no trace found)'), 'absent write can be cleared');
@@ -353,8 +353,8 @@ test('#15513 a restored absent create survives a same-project pull and can be pu
   assert.equal(cleared?.failure?.code, 'confirmed-absent');
   cleanup();
   render(<BCFServerDialog open onOpenChange={() => undefined} />);
-  await waitFor(() => find('Load topics')?.disabled === false, 'same project available');
-  press('Load topics');
+  await waitFor(() => find('Load issues')?.disabled === false, 'same project available');
+  press('Load issues');
   press('Replace and load');
   await waitFor(() => !!state().bcfServerSource, 'live project loaded');
   cleanup();
@@ -586,8 +586,8 @@ function field(id: string): HTMLInputElement | HTMLTextAreaElement {
 
 /** Edit the open topic through the real form. */
 function editInForm(changes: Record<string, string>) {
-  const edit = document.body.querySelector('button[aria-label="Edit topic"]');
-  assert.ok(edit, 'Edit topic');
+  const edit = document.body.querySelector('button[aria-label="Edit issue"]');
+  assert.ok(edit, 'Edit issue');
   click(edit);
   for (const [id, value] of Object.entries(changes)) type(field(id), value);
   const form = field('title').closest('form');

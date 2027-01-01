@@ -284,7 +284,7 @@ export const pack11En = {
   "tours.title.layers": "Layers: version a model like code",
   "tours.title.lens": "Color the model by rules",
   "tours.title.scripting": "Automate with scripts",
-  "tours.title.bcf": "Raise topics with BCF",
+  "tours.title.bcf": "Raise issues with BCF",
   "tours.learnTab.startNamed": "Start {title}",
   "tours.learnTab.replayNamed": "Replay {title}",
   'tours.learnTab.description':

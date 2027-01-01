@@ -58,7 +58,7 @@ export const commandPaletteEn = {
   "commandPalette.view.orientation.right-bottom": "View from right / bottom",
   "commandPalette.view.orientation.left-top": "View from left / top",
   "commandPalette.view.orientation.left-bottom": "View from left / bottom",
-  "commandPalette.paths.panels.bcf": "BCF → server connect review topics viewpoints comments import export",
+  "commandPalette.paths.panels.bcf": "BCF → server connect review issues topics viewpoints comments import export",
   "commandPalette.paths.panels.ids": "Validation → IDS requirements results; IDS Studio → author specifications facets",
   "commandPalette.paths.panels.clash": "Clash → rules matrix clearance run saved reports results",
   "commandPalette.paths.panels.compare": "Compare → models revisions matching tolerances results saved reports",

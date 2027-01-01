@@ -60,7 +60,7 @@ export const pack10De = {
   "commandPalette.view.orientation.right-bottom": "Ansicht von rechts / unten",
   "commandPalette.view.orientation.left-top": "Ansicht von links / oben",
   "commandPalette.view.orientation.left-bottom": "Ansicht von links / unten",
-  "commandPalette.paths.panels.bcf": "BCF → Server verbinden Prüfung Themen Ansichten Kommentare Import Export",
+  "commandPalette.paths.panels.bcf": "BCF → Server verbinden Prüfung Issues Themen Aufgaben Ansichten Kommentare Import Export",
   "commandPalette.paths.panels.ids": "Validierung → IDS Anforderungen Ergebnisse; IDS Studio → Spezifikationen Facetten erstellen",
   "commandPalette.paths.panels.clash": "Kollisionen → Regeln Matrix Abstand ausführen gespeicherte Berichte Ergebnisse",
   "commandPalette.paths.panels.compare": "Vergleich → Modelle Revisionen Zuordnung Toleranzen Ergebnisse gespeicherte Berichte",

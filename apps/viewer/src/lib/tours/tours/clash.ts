@@ -42,7 +42,7 @@ function revealClashControls(store: ViewerStoreApi, section: 'detection' | 'filt
 export const CLASH_TOUR: TourDefinition = {
   id: 'clash',
   get title() { return resolve('tours.title.clash'); },
-  description: 'Detect overlapping elements, zoom to a clash, and hand it off as a BCF topic.',
+  description: 'Detect overlapping elements, zoom to a clash, and hand it off as an issue.',
   minutes: 4,
   version: 1,
   panel: 'clash',
@@ -162,7 +162,7 @@ export const CLASH_TOUR: TourDefinition = {
       panel: 'clash',
       placement: 'left',
       title: 'Hand it off',
-      body: 'BCF topic files the focused clash with a snapshot. Clear removes the highlights when you are done.',
+      body: 'Issue files the focused clash with a snapshot. Clear removes the highlights when you are done.',
       prepare: (store) => revealClashControls(store, 'filters'),
     },
   ],

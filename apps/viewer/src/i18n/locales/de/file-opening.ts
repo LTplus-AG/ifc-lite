@@ -100,7 +100,7 @@ export const fileOpeningDe = {
   'fileOpening.unsupported.recap': 'Autodesk ReCap (.rwp/.rwi/.rwcx) ist ein proprietäres Format, das sich nicht lesen lässt. Aus ReCap nach E57 oder LAS exportieren.',
   'fileOpening.unsupported.sketchup': 'SketchUp-Modell, keine Punktwolke.',
   'fileOpening.unsupported.faro': 'Faro-Scene-Projekt. Aus Scene nach E57 exportieren, um es hier zu laden.',
-  'fileOpening.unsupported.bcf': 'BCF-Datei, kein Modell. Im BCF-Bereich über „BCF importieren“ öffnen; das zugehörige Modell muss vorher geladen sein.',
+  'fileOpening.unsupported.bcf': 'BCF-Datei, kein Modell. Im Issues-Bereich über „BCF importieren“ öffnen; das zugehörige Modell muss vorher geladen sein.',
   // What a LandXML load left out (`hooks/ingest/landXmlWarnings.ts`)
   'fileOpening.landXml.degenerateFaces': { one: 'Oberfläche „{surface}“: {count} degenerierte Fläche ausgelassen', other: 'Oberfläche „{surface}“: {count} degenerierte Flächen ausgelassen' },
   'fileOpening.landXml.wideFaces': { one: 'Oberfläche „{surface}“: {count} Fläche ausgelassen, zu groß für eine genaue Darstellung', other: 'Oberfläche „{surface}“: {count} Flächen ausgelassen, zu groß für eine genaue Darstellung' },

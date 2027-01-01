@@ -185,7 +185,7 @@ describe('BCFServerDialog', () => {
       () => document.body.textContent?.includes('Project One') ?? false,
       'project list',
     );
-    click(button('Load topics'));
+    click(button('Load issues'));
     await waitFor(() => useViewerStore.getState().bcfProject !== null, 'project in store');
     const project = useViewerStore.getState().bcfProject;
     assert.equal(project?.topics.size, 2);
@@ -373,9 +373,9 @@ describe('BCFServerDialog', () => {
       () => document.body.textContent?.includes('Project One') ?? false,
       'project list',
     );
-    click(button('Load topics'));
+    click(button('Load issues'));
     await waitFor(
-      () => document.body.textContent?.includes('replace the 1 topic') ?? false,
+      () => document.body.textContent?.includes('replace the 1 issue') ?? false,
       'replace warning',
     );
     // First click must not have touched the local project.
@@ -499,7 +499,7 @@ describe('BCFServerDialog', () => {
       () => document.body.textContent?.includes('Project One') ?? false,
       'alice project list',
     );
-    click(button('Load topics'));
+    click(button('Load issues'));
     const bob = {
       serverUrl: 'https://fake.example/bcf',
       userId: 'bob@example.com',
@@ -577,7 +577,7 @@ describe('BCFServerDialog single flight (C-2)', () => {
     type(input('bcf-server-password'), 'right');
     click(button('Connect'));
     await waitFor(() => document.body.textContent?.includes('Project One') ?? false, 'project list');
-    pressTwice(button('Load topics'));
+    pressTwice(button('Load issues'));
     await waitFor(() => useViewerStore.getState().bcfProject !== null, 'project in store');
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     assert.equal(counts.get('/bcf/2.1/projects/p1/topics'), 1, 'one topic pull per press burst');

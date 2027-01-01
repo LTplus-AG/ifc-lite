@@ -95,7 +95,7 @@ export const propertiesDe = {
   "properties.federationAlignment.realignFailedWithMessage": "Neuausrichtung fehlgeschlagen: {message}",
   "properties.federationAlignment.realignFailed": "Neuausrichtung fehlgeschlagen.",
   "properties.entityHeaderActions.zoomTo": "Zoomen",
-  "properties.entityHeaderActions.issue": "Hinweis",
+  "properties.entityHeaderActions.issue": "Issue",
   "properties.entityHeaderActions.clearShowInContext": "„Im Kontext anzeigen“ aufheben",
   "properties.entityHeaderActions.showInContext": "Im Kontext anzeigen (Rest abblenden, aber sichtbar halten)",
   "properties.entityHeaderActions.hide": "Ausblenden",

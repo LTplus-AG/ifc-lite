@@ -301,7 +301,7 @@ export const pack37Fr = {
   "tours.title.layers": "Calques : versionner le modèle comme du code",
   "tours.title.lens": "Colorer le modèle avec des règles de visualisation",
   "tours.title.scripting": "Automatiser avec des scripts",
-  "tours.title.bcf": "Créer des sujets BCF",
+  "tours.title.bcf": "Créer des signalements",
   "tours.learnTab.startNamed": "Commencer la visite « {title} »",
   "tours.learnTab.replayNamed": "Revoir la visite « {title} »",
   'tours.learnTab.description':

@@ -491,10 +491,6 @@
     "value": "Layout",
     "reason": "document.block.idsReportVariantLabel: Layout is an established Italian computing/design noun; any supplied diagnostic value is preserved."
   },
-  "document.block.topicSourceLabel": {
-    "value": "Topic",
-    "reason": "document.block.topicSourceLabel: Topic is the BCF domain noun, used consistently as an invariable Italian technical borrowing in this catalogue."
-  },
   "document.panel.pageSizeA3": {
     "value": "A3",
     "reason": "document.panel.pageSizeA3: ISO paper size designation A3 or A4, which remains the same in Italian."

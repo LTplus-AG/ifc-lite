@@ -189,7 +189,7 @@ describe('workspace panel name parity (#5858)', () => {
     assert.equal(checkGroup !== null, true, 'Analyze tab renders the Check group');
     const bcfButton = checkGroup?.querySelector('button[data-command-id="panel:bcf"]') as HTMLButtonElement | null;
     assert.equal(bcfButton !== null, true, 'Check group renders the BCF Topics ribbon button');
-    assert.equal(bcfButton?.getAttribute('aria-label'), 'BCF Topics');
+    assert.equal(bcfButton?.getAttribute('aria-label'), 'Issues');
     assert.equal(bcfButton?.getAttribute('aria-pressed'), 'false');
     assert.equal(bcfButton?.querySelector('svg') !== null, true, 'BCF Topics ribbon button renders an SVG icon');
 

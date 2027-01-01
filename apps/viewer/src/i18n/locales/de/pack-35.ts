@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const pack35De = {
   "searchModal.library.title": "Bibliotheken",
-  "searchModal.library.hint": "Native Bibliotheksartefakte und geladene BCF-Themen finden. Das Öffnen führt keine Prüfung aus, wendet keine Einfärbung an und aktiviert kein Profil.",
+  "searchModal.library.hint": "Native Bibliotheksartefakte und geladene Issues finden. Das Öffnen führt keine Prüfung aus, wendet keine Einfärbung an und aktiviert kein Profil.",
   "searchModal.library.query": "Gespeicherte Artefaktnamen und -typen suchen",
   "searchModal.library.types": "Artefakttyp",
   "searchModal.library.all": "Alle Typen",
@@ -16,7 +16,7 @@ export const pack35De = {
   "searchModal.library.confirmOpen": "„{name}“ im nativen Editor öffnen? Dies ersetzt dessen aktuellen Entwurf. Dort zuerst alle unvollendeten Arbeiten speichern.",
   "searchModal.library.family.checks": "Prüfungen",
   "searchModal.library.family.reports": "Berichte",
-  "searchModal.library.family.topics": "Themen",
+  "searchModal.library.family.topics": "Issues",
   "searchModal.library.family.documents": "Dokumente",
   "searchModal.library.family.flows": "Flows",
   "searchModal.library.family.scripts": "Skripte",

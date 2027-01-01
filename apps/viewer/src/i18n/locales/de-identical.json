@@ -2110,5 +2110,45 @@
   "readingRefusal.list": {
     "value": "{first}; {rest}",
     "reason": "Joins two reasons with a semicolon; there are no words to translate."
+  },
+  "searchModal.library.family.topics": {
+    "value": "Issues",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
+  },
+  "compareAnalysis.source.bcf": {
+    "value": "Issues",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
+  },
+  "reviewWorkspace.sourceKind.bcf": {
+    "value": "Issue",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
+  },
+  "bcf.resultChrome.source": {
+    "value": "Issues · {name}",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
+  },
+  "bcf.panel.title": {
+    "value": "Issues",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
+  },
+  "properties.entityHeaderActions.issue": {
+    "value": "Issue",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
+  },
+  "document.block.kindTopic": {
+    "value": "Issue",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
+  },
+  "document.block.topicSourceLabel": {
+    "value": "Issue",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
+  },
+  "document.addBlock.topic": {
+    "value": "Issue",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
+  },
+  "clashTools.export.bcfTopicButton": {
+    "value": "Issue",
+    "reason": "German coordination teams use the word Issue for a BCF topic."
   }
 }

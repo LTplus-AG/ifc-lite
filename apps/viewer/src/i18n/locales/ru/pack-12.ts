@@ -38,7 +38,7 @@ export const pack12Ru = {
   "commandPalette.view.orientation.right-bottom": "Вид справа / снизу",
   "commandPalette.view.orientation.left-top": "Вид слева / сверху",
   "commandPalette.view.orientation.left-bottom": "Вид слева / снизу",
-  "commandPalette.paths.panels.bcf": "BCF → сервер подключение проверка темы точки обзора комментарии импорт экспорт",
+  "commandPalette.paths.panels.bcf": "BCF → сервер подключение проверка проблемы темы замечания точки обзора комментарии импорт экспорт",
   "commandPalette.paths.panels.ids": "Проверка → IDS требования результаты; IDS Studio → создание спецификаций фасетов",
   "commandPalette.paths.panels.clash": "Коллизии → правила матрица зазоры запуск сохранённые отчёты результаты",
   "commandPalette.paths.panels.compare": "Сравнение → модели версии сопоставление допуски результаты сохранённые отчёты",

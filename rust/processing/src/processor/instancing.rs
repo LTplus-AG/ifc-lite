@@ -381,7 +381,8 @@ fn occurrence_mesh(
     occ: &RawInstanceOccurrence,
     (positions, normals, indices): (Vec<f32>, Vec<f32>, Vec<u32>),
 ) -> MeshData {
-    MeshData::new(occ.express_id, occ.ifc_type.clone(), positions, normals, indices, occ.color)
+    let mesh = MeshData::new(occ.express_id, occ.ifc_type.clone(), positions, normals, indices, occ.color);
+    crate::element::close_copy(mesh)
         .with_element_metadata(occ.global_id.clone(), occ.name.clone(), occ.presentation_layer.clone())
         .with_style_metadata(None, occ.geometry_item_id, false)
 }

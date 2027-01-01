@@ -110,6 +110,7 @@ mod session_canonical;
 mod session_resumable;
 mod owned_session;
 mod rounding_gaps;
+pub(crate) use rounding_gaps::close_copy;
 pub use owned_session::{produce_element_meshes_owned, produce_element_meshes_owned_styled};
 mod styled_output;
 pub use styled_output::{StyleSource, StyledElementMeshes};

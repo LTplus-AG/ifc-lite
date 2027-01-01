@@ -7,9 +7,15 @@
 //! bit, although the geometry engine leaves it open when it cuts it once.
 
 use ifc_lite_core::EntityDecoder;
-use ifc_lite_geometry::GeometryRouter;
-use ifc_lite_processing::process_geometry;
+use ifc_lite_geometry::{GeometryRouter, DEFAULT_GEOM_HASH_TOLERANCE};
+use ifc_lite_processing::element::{
+    produce_element_meshes, ElementJobKind, ElementMeshJob, GeometryHashConfig, MeshProductionContext,
+    MeshProductionOptions, ProducedElementMeshes,
+};
+use ifc_lite_processing::{process_geometry, recover_occurrences_flat, RawInstanceOccurrence};
+use rustc_hash::FxHashMap;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 const BEAM: u32 = 30;
 /// Where the bar is cut off, in metres.
@@ -95,7 +101,7 @@ fn the_bar_of_the_issue_is_closed_bit_for_bit_14824() {
             let what = format!("step of {rise} m, millimetres: {milli}, slope {slope}");
             let content = model(rise, milli, slope);
 
-            // One pass through the engine leaves some open: what the second try is for.
+            // The geometry engine alone leaves some open.
             let mut decoder = EntityDecoder::new(&content);
             let router = GeometryRouter::with_units(&content, &mut decoder);
             let beam = decoder.decode_by_id(BEAM).expect("the bar");
@@ -115,4 +121,82 @@ fn the_bar_of_the_issue_is_closed_bit_for_bit_14824() {
         }
     }
     assert!(open_once > 0, "no cut leaves a gap to close");
+}
+
+/// The bar as the browser asks for it, with its fingerprint, volume and closure verdict.
+fn fingerprinted(content: &str) -> ProducedElementMeshes {
+    let context = MeshProductionContext {
+        void_index: &FxHashMap::default(),
+        geometry_style_index: &FxHashMap::default(),
+        indexed_colour_full: &FxHashMap::default(),
+        element_material_colors: &FxHashMap::default(),
+        texture_index: &FxHashMap::default(),
+        site_local_rotation: None,
+    };
+    let hash = GeometryHashConfig { tolerance: DEFAULT_GEOM_HASH_TOLERANCE, world_rtc: [0.0; 3] };
+    let options = MeshProductionOptions { geometry_hash: Some(hash), ..Default::default() };
+    let mut decoder = EntityDecoder::new(content);
+    let router = GeometryRouter::with_units(content, &mut decoder);
+    let beam = decoder.decode_by_id(BEAM).expect("the bar");
+    let job = ElementMeshJob {
+        id: BEAM,
+        ifc_type: beam.ifc_type.clone(),
+        entity: &beam,
+        kind: ElementJobKind::Product,
+        element_color: None,
+        metadata: None,
+    };
+    produce_element_meshes(&job, &context, &options, &mut decoder, &router)
+}
+
+/// What is said about the bar is true of the mesh that ships: closed, with its volume.
+#[test]
+fn the_closure_and_volume_are_those_of_the_closed_bar_14824() {
+    let mut wrong = Vec::new();
+    for (milli, rise) in [(false, 600.0e-6), (false, 449.0e-6), (true, 600.0e-6), (true, 449.0e-6)] {
+        for slope in [0.0, 0.01, 0.04, 0.06, 0.07, 0.1, 0.11, 0.3] {
+            let what = format!("step of {rise} m, millimetres: {milli}, slope {slope}");
+            let bar = fingerprinted(&model(rise, milli, slope));
+            let [mesh] = &bar.meshes[..] else { panic!("{what}: {} meshes", bar.meshes.len()) };
+            assert_eq!(open_edges(&mesh.positions, &mesh.indices), 0, "{what}");
+            let ships = volume(&mesh.positions, &mesh.indices).abs();
+            let closed = bar.geometry_closure.is_some_and(|c| c.is_trustworthy_solid());
+            if !closed || !bar.geometry_volume.is_some_and(|said| (said - ships).abs() <= 1e-4 * ships) {
+                wrong.push(format!("{what}: closed {closed}, volume {:?}, ships {ships}", bar.geometry_volume));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A copy of a shared shape that becomes a mesh of its own is baked from the shape as it
+/// was cut, so its gaps are closed on the copy.
+#[test]
+fn a_copy_of_a_shared_shape_is_closed_too_14824() {
+    let corners = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut source = ifc_lite_geometry::Mesh::new();
+    source.positions = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]].concat().iter().flat_map(|&i: &usize| corners[i]).collect();
+    source.normals = [0.0, 0.0, 1.0].repeat(12);
+    source.indices = (0..12).collect();
+    // One face has its own copy of the corner at x = 1.
+    source.positions[6] += 2.0 * f32::EPSILON;
+    assert!(open_edges(&source.positions, &source.indices) > 0);
+
+    let mut world_transform = [0.0; 16];
+    (0..4).for_each(|k| world_transform[5 * k] = 1.0);
+    let copy = RawInstanceOccurrence {
+        express_id: 1,
+        ifc_type: "IfcFlowFitting".to_string(),
+        global_id: None,
+        name: None,
+        presentation_layer: None,
+        color: [1.0; 4],
+        rep_identity: 7,
+        world_transform,
+        geometry_item_id: None,
+    };
+    let cache = Arc::new(Mutex::new([(7, Arc::new(source))].into_iter().collect()));
+    let mut out = Vec::new();
+    assert!(recover_occurrences_flat(7, &[copy], &cache, [0.0; 3], &mut out));
+    assert_eq!(open_edges(&out[0].positions, &out[0].indices), 0);
 }

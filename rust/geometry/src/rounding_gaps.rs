@@ -7,8 +7,9 @@
 //! Each face works out its corners from its own plane, so two faces that meet can store
 //! their shared corner a rounding step apart, or up to half a step of the kernel's grid on
 //! a slope. Here the two become one again, at the position most triangles use. Only ends
-//! of open edges are joined, and the result counts only if it has fewer open edges, no
-//! part has more, and the volume stays. Every other element keeps its bits.
+//! of open edges are joined, never the two ends of one edge, so every triangle stays. The
+//! result counts only if it has fewer open edges, no part has more, and the volume stays.
+//! Every other element keeps its bits.
 //!
 //! This is decided on the finished element: a cut in between may be open and close again
 //! when it is scaled or placed.
@@ -20,7 +21,7 @@
 
 use crate::math::tol::{F32_ULP_SCALE, GRID_APART_M, ROUNDED_APART_M, SAME_VOLUME_M3, SAME_VOLUME_REL};
 use crate::{Point3, UnionFind};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Pairs of corners that may be compared in one element; past this it stays as it is.
 const MAX_PAIRS: usize = 2_000_000;
@@ -33,11 +34,19 @@ pub struct ElementPart<'a> {
     pub origin: [f64; 3],
 }
 
-/// New positions and indices of one part. Its vertices keep their number and order.
-pub type JoinedPart = (Vec<f32>, Vec<u32>);
-
 /// A corner relative to the element's first origin, by its bits.
 type Key = [u64; 3];
+
+/// How far a corner at `p` may lie from its other copies: `reach`, or a few `f32` steps
+/// where it is so far out that those are longer. Past 512 m it grows no more (0.12 mm):
+/// coarse coordinates must not turn real holes into gaps.
+fn reach_at(p: &[f64; 3], reach: f64) -> f64 {
+    reach.max(p.iter().fold(0.0_f64, |m, x| m.max(x.abs())).min(512.0) * F32_ULP_SCALE)
+}
+
+fn apart(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    (Point3::from(*a) - Point3::from(*b)).norm()
+}
 
 fn key(p: [f64; 3]) -> Key {
     p.map(f64::to_bits)
@@ -55,19 +64,8 @@ impl ElementPart<'_> {
         self.indices.chunks_exact(3).map(move |t| [t[0], t[1], t[2]].map(|i| self.at(i, base)))
     }
 
-    /// Enclosed volume, seen from the first corner. The gaps of a rounding step do not count.
-    fn volume(&self, base: &[f64; 3]) -> f64 {
-        let Some(from) = self.triangles(base).next().map(|t| Point3::from(t[0])) else { return 0.0 };
-        self.triangles(base)
-            .map(|t| {
-                let [a, b, c] = t.map(|p| Point3::from(p) - from);
-                a.dot(&b.cross(&c)) / 6.0
-            })
-            .sum()
-    }
-
-    /// This part with the corners in `to` moved, without the triangles that collapse.
-    fn moved(&self, base: &[f64; 3], to: &FxHashMap<Key, [f64; 3]>) -> JoinedPart {
+    /// The positions of this part with the corners in `to` moved.
+    fn moved(&self, base: &[f64; 3], to: &FxHashMap<Key, [f64; 3]>) -> Vec<f32> {
         let mut positions = self.positions.to_vec();
         for (i, p) in positions.chunks_exact_mut(3).enumerate() {
             if let Some(target) = to.get(&key(self.at(i as u32, base))) {
@@ -76,24 +74,14 @@ impl ElementPart<'_> {
                 }
             }
         }
-        let joined = ElementPart { positions: &positions, ..*self };
-        let mut indices = Vec::with_capacity(self.indices.len());
-        for t in self.indices.chunks_exact(3) {
-            let flat = |part: &ElementPart| {
-                let [a, b, c] = [t[0], t[1], t[2]].map(|i| key(part.at(i, base)));
-                a == b || b == c || c == a
-            };
-            if flat(self) || !flat(&joined) {
-                indices.extend_from_slice(t);
-            }
-        }
-        (positions, indices)
+        positions
     }
 }
 
-/// The `parts` of one element with corners joined, if that closes gaps. Every element is
+/// New positions for the `parts` of one element, with corners joined, if that closes gaps.
+/// The vertices keep their order, and the triangles stay as they are. Every element is
 /// asked, so a closed one must be cheap: see [`closed`].
-pub fn join_rounding_gaps(parts: &[ElementPart]) -> Option<Vec<JoinedPart>> {
+pub fn join_rounding_gaps(parts: &[ElementPart]) -> Option<Vec<Vec<f32>>> {
     if closed(parts) {
         return None;
     }
@@ -102,46 +90,64 @@ pub fn join_rounding_gaps(parts: &[ElementPart]) -> Option<Vec<JoinedPart>> {
 
 #[cold]
 #[inline(never)]
-fn join_open(parts: &[ElementPart]) -> Option<Vec<JoinedPart>> {
+fn join_open(parts: &[ElementPart]) -> Option<Vec<Vec<f32>>> {
     let base = parts.first()?.origin;
-    let largest = parts.iter().flat_map(|p| p.positions).fold(0.0_f32, |m, x| m.max(x.abs()));
-    let step = f64::from(largest) * F32_ULP_SCALE;
     let mut edges = Edges::of(parts);
-    let mut best: Option<Vec<JoinedPart>> = None;
+    let mut best: Option<Vec<Vec<f32>>> = None;
     // The nearest first: a wider reach can take a corner that belongs elsewhere.
     for reach in [ROUNDED_APART_M, GRID_APART_M] {
-        let to = edges.targets(reach.max(step));
+        let to = edges.targets(reach);
         if to.is_empty() {
             continue;
         }
-        let now = view(best.as_deref(), parts);
-        let next: Vec<JoinedPart> = now.iter().map(|p| p.moved(&base, &to)).collect();
+        let next: Vec<_> = view(best.as_deref(), parts).iter().map(|p| p.moved(&base, &to)).collect();
         let then = view(Some(&next), parts);
         let joined = Edges::of(&then);
-        if joined.better_than(&edges) && now.iter().zip(&then).all(|(a, b)| is_kept(a, b, &base)) {
+        // Against the element as it came, so that two steps do not add up.
+        if joined.better_than(&edges)
+            && is_as_large(parts, &then, &base)
+            && parts.iter().zip(&then).all(|(a, b)| is_kept(a, b, &base, reach))
+        {
             (edges, best) = (joined, Some(next));
         }
     }
     best
 }
 
-fn view<'a>(joined: Option<&'a [JoinedPart]>, parts: &[ElementPart<'a>]) -> Vec<ElementPart<'a>> {
+fn view<'a>(joined: Option<&'a [Vec<f32>]>, parts: &[ElementPart<'a>]) -> Vec<ElementPart<'a>> {
     match joined {
-        Some(joined) => joined
-            .iter()
-            .zip(parts)
-            .map(|((positions, indices), part)| ElementPart { positions, indices, origin: part.origin })
-            .collect(),
+        Some(joined) => joined.iter().zip(parts).map(|(positions, part)| ElementPart { positions, ..*part }).collect(),
         None => parts.to_vec(),
     }
 }
 
-/// Whether part `b` is no more open than `a` was, and as large: see [`SAME_VOLUME_M3`]
-/// and [`SAME_VOLUME_REL`].
-fn is_kept(a: &ElementPart, b: &ElementPart, base: &[f64; 3]) -> bool {
-    let (va, vb) = (a.volume(base), b.volume(base));
+/// Whether part `b` is no more open than `a` was, as large, and no corner is farther from
+/// where it was than twice its reach.
+fn is_kept(a: &ElementPart, b: &ElementPart, base: &[f64; 3], reach: f64) -> bool {
     Edges::of(&[*b]).no_worse_than(&Edges::of(&[*a]))
-        && (va - vb).abs() <= SAME_VOLUME_M3.min(va.abs() * SAME_VOLUME_REL)
+        && is_as_large(&[*a], &[*b], base)
+        && a.indices.iter().map(|&i| (a.at(i, base), b.at(i, base))).all(|(a, b)| {
+            key(a) == key(b) || apart(&a, &b) <= 2.0 * reach_at(&a, reach)
+        })
+}
+
+/// See [`SAME_VOLUME_M3`] and [`SAME_VOLUME_REL`]. Asked of all parts together as well: two
+/// sheets that face each other have no volume alone, but one between them.
+fn is_as_large(a: &[ElementPart], b: &[ElementPart], base: &[f64; 3]) -> bool {
+    let (va, vb) = (volume(a, base), volume(b, base));
+    (va - vb).abs() <= SAME_VOLUME_M3.min(va.abs() * SAME_VOLUME_REL)
+}
+
+/// Enclosed volume, seen from the first corner. The gaps of a rounding step do not count.
+fn volume(parts: &[ElementPart], base: &[f64; 3]) -> f64 {
+    let mut triangles = parts.iter().flat_map(|p| p.triangles(base)).peekable();
+    let Some(from) = triangles.peek().map(|t| Point3::from(t[0])) else { return 0.0 };
+    triangles
+        .map(|t| {
+            let [a, b, c] = t.map(|p| Point3::from(p) - from);
+            a.dot(&b.cross(&c)) / 6.0
+        })
+        .sum()
 }
 
 /// Whether each edge is met by one that runs back, without a table: every directed edge
@@ -171,6 +177,8 @@ struct Edges {
     uses: Vec<u32>,
     /// Both ends, as corner numbers.
     open: Vec<(u32, u32)>,
+    /// The ends of every edge, open or not.
+    all: Vec<(u32, u32)>,
     /// Used more than once the same way: a doubled face cancels itself out above.
     doubled: usize,
 }
@@ -198,10 +206,11 @@ impl Edges {
             }
         }
         let doubled = ways.values().filter(|[there, back]| *there > 1 || *back > 1).count();
+        let all = ways.keys().copied().collect();
         let mut open: Vec<_> = ways.into_iter().filter(|(_, [there, back])| there != back).map(|(edge, _)| edge).collect();
         // The order of the table is not the same on every target.
         open.sort_unstable();
-        Self { corners, uses, open, doubled }
+        Self { corners, uses, open, all, doubled }
     }
 
     fn no_worse_than(&self, other: &Self) -> bool {
@@ -214,21 +223,21 @@ impl Edges {
 
     /// Where the ends of open edges go so that those within `reach` of each other are one:
     /// to the one most triangles use, of equals to the first. None goes farther than twice
-    /// `reach`, however long a row of them is.
+    /// `reach`, however long a row of them is. Two ends of one edge are two corners, however
+    /// short it is: a small part that was never cut can be finer than the kernel's grid.
     fn targets(&self, reach: f64) -> FxHashMap<Key, [f64; 3]> {
         let mut ends: Vec<u32> = self.open.iter().flat_map(|&(a, b)| [a, b]).collect();
         ends.sort_unstable();
         ends.dedup();
         ends.retain(|&id| self.corners[id as usize].iter().all(|x| x.is_finite()));
-        let apart = |a: u32, b: u32| {
-            (Point3::from(self.corners[a as usize]) - Point3::from(self.corners[b as usize])).norm()
-        };
+        let at = |id: u32| &self.corners[id as usize];
+        let widest = ends.iter().fold(reach, |m, &id| m.max(reach_at(at(id), reach)));
 
         let mut one = UnionFind::new(self.corners.len());
         let mut cells: FxHashMap<[i64; 3], Vec<u32>> = FxHashMap::default();
         let mut pairs = 0;
         for &id in &ends {
-            let cell = self.corners[id as usize].map(|x| (x / reach).floor() as i64);
+            let cell = self.corners[id as usize].map(|x| (x / widest).floor() as i64);
             for k in 0..27 {
                 let step = [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1];
                 let beside = [0, 1, 2].map(|i| cell[i].saturating_add(step[i]));
@@ -237,13 +246,16 @@ impl Edges {
                     if pairs > MAX_PAIRS {
                         return FxHashMap::default();
                     }
-                    if apart(id, other) <= reach {
+                    if apart(at(id), at(other)) <= reach_at(at(id), reach) {
                         one.union(id, other);
                     }
                 }
             }
             cells.entry(cell).or_default().push(id);
         }
+
+        let real: FxHashSet<u32> =
+            self.all.iter().filter_map(|&(a, b)| Some(one.find(a)).filter(|root| *root == one.find(b))).collect();
 
         let mut most: FxHashMap<u32, u32> = FxHashMap::default();
         for &id in &ends {
@@ -254,8 +266,9 @@ impl Edges {
         }
         let mut to = FxHashMap::default();
         for &id in &ends {
-            let target = most[&one.find(id)];
-            if target != id && apart(id, target) <= 2.0 * reach {
+            let root = one.find(id);
+            let target = most[&root];
+            if target != id && !real.contains(&root) && apart(at(id), at(target)) <= 2.0 * reach_at(at(id), reach) {
                 to.insert(key(self.corners[id as usize]), self.corners[target as usize]);
             }
         }

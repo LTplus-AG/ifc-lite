@@ -102,7 +102,7 @@ fn produce_owned(
         if ifc_lite_geometry::resource::check_current().is_err() {
             return Ok(StyledProduction::unstyled(session_canonical::stopped_output()));
         }
-        drive(job, element_style, context, opts, decoder, router).map(rounding_gaps::close).map_err(public_error)
+        drive(job, element_style, context, opts, decoder, router).map_err(public_error)
     })
 }
 

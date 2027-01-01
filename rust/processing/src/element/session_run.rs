@@ -168,6 +168,6 @@ impl ProductState<'_> {
             degenerate_triangles_dropped: dropped,
         };
         let failed_items = FailedItems { product_id: self.job.id, items: failures.items };
-        StyledProduction { meshes: self.meshes, occurrences: self.occurrences, rest, failed_items }
+        rounding_gaps::close(StyledProduction { meshes: self.meshes, occurrences: self.occurrences, rest, failed_items })
     }
 }

@@ -33,7 +33,7 @@ impl Shape {
         self
     }
 
-    fn joined(&self) -> Option<JoinedPart> {
+    fn joined(&self) -> Option<Vec<f32>> {
         join_rounding_gaps(&[self.part()]).map(|mut parts| parts.remove(0))
     }
 }
@@ -43,12 +43,11 @@ impl Shape {
 fn a_corner_stored_twice_goes_where_most_triangles_have_it_14824() {
     let whole = boxed(SIZE);
     for apart in [1e-7, -1e-7, 1e-6, 1e-5] {
-        let (positions, indices) = boxed(SIZE).split(apart).joined().expect("the gap closes");
-        assert_eq!((positions, indices), (whole.positions.clone(), whole.indices.clone()), "{apart}");
+        assert_eq!(boxed(SIZE).split(apart).joined().expect("the gap closes"), whole.positions, "{apart}");
     }
     // 100 m out an f32 step is longer than 1 um.
     let far = [1.0, 100.0, 2.7];
-    assert_eq!(boxed(far).split(8e-6).joined().expect("the gap closes").0, boxed(far).positions);
+    assert_eq!(boxed(far).split(8e-6).joined().expect("the gap closes"), boxed(far).positions);
 }
 
 /// A whole step of the kernel's grid is two corners, in every direction along an axis.
@@ -110,7 +109,7 @@ fn two_bodies_with_a_narrow_joint_stay_two_14824() {
 fn a_tie_goes_to_the_first_corner_14824() {
     let corners = vec![[1.0, 0.0, 0.0], [1.0 + 1e-7, 0.0, 0.0], [5.0, 0.0, 0.0]];
     for (uses, kept) in [(vec![2, 2, 2], 0), (vec![2, 3, 2], 1)] {
-        let edges = Edges { corners: corners.clone(), uses, open: vec![(0, 2), (1, 2)], doubled: 0 };
+        let edges = Edges { corners: corners.clone(), uses, all: vec![(0, 2), (1, 2)], open: vec![(0, 2), (1, 2)], doubled: 0 };
         let to = edges.targets(1e-6);
         assert_eq!(to.len(), 1);
         assert_eq!(to[&key(corners[1 - kept])], corners[kept]);
@@ -131,20 +130,36 @@ fn a_gap_is_found_at_any_place_14824() {
         let mut shape = boxed([x, 0.1, 2.7]);
         assert_eq!(shape.positions[6], x, "the third corner lies at the far end");
         shape.positions[6] = x.next_up();
-        assert_eq!(shape.joined().expect("the gap closes").0, boxed([x, 0.1, 2.7]).positions, "{x}");
+        assert_eq!(shape.joined().expect("the gap closes"), boxed([x, 0.1, 2.7]).positions, "{x}");
     }
 }
 
-/// A needle between the two copies of a corner has no width left, and goes.
+/// The ends of one edge stay two, however short it is: the rim of a small disc has edges
+/// shorter than the kernel's grid, and its triangles are real (#14344).
 #[test]
-fn a_triangle_that_collapses_is_dropped_14824() {
-    let mut shape = boxed(SIZE).split(1e-7);
-    let corner = |s: &Shape, i: usize| [s.positions[3 * i], s.positions[3 * i + 1], s.positions[3 * i + 2]];
-    let needle = [corner(&shape, 1), corner(&boxed(SIZE), 1), corner(&shape, 2)];
-    shape.positions.extend(needle.iter().flatten());
-    shape.indices.extend([36, 37, 38]);
-    let (_, indices) = shape.joined().expect("the gap closes");
-    assert_eq!(indices, boxed(SIZE).indices);
+fn a_short_edge_is_no_gap_14824() {
+    for radius in [5e-4_f32, 5e-5, 2e-5] {
+        let rim = |k: usize| {
+            let angle = std::f32::consts::TAU * (k % 256) as f32 / 256.0;
+            [radius * angle.cos(), radius * angle.sin(), 0.0]
+        };
+        let positions = (0..256).flat_map(|k| [[0.0; 3], rim(k), rim(k + 1)]).flatten().collect();
+        assert!(Shape { positions, indices: (0..768).collect() }.joined().is_none(), "{radius}");
+    }
+}
+
+/// Two sheets that face each other a few um apart, each a part of its own, enclose nothing
+/// alone. They do together, and stay apart.
+#[test]
+fn two_sheets_of_two_parts_stay_apart_14824() {
+    for apart in [5e-7_f32, 5e-6, 1.2e-5] {
+        let sheet = |z: f32, order: [u32; 6]| Shape {
+            positions: [[0.0, 0.0, z], [1.0, 0.0, z], [1.0, 1.0, z], [0.0, 1.0, z]].concat(),
+            indices: order.to_vec(),
+        };
+        let (front, back) = (sheet(apart, [0, 1, 2, 0, 2, 3]), sheet(0.0, [0, 2, 1, 0, 3, 2]));
+        assert!(join_rounding_gaps(&[front.part(), back.part()]).is_none(), "{apart}");
+    }
 }
 
 /// A part whose neighbour has the other copy: both end on one position, each in numbers
@@ -165,7 +180,33 @@ fn two_parts_meet_at_one_position_14824() {
 fn a_corner_that_is_no_number_stays_14824() {
     let mut shape = boxed(SIZE).split(1e-7);
     shape.positions[7] = f32::NAN;
-    assert!(shape.joined().is_none_or(|(positions, _)| positions[7].is_nan()));
+    assert!(shape.joined().is_none_or(|positions| positions[7].is_nan()));
+}
+
+/// An endless coordinate must not make every distance a short one.
+#[test]
+fn an_endless_corner_pulls_nothing_in_14824() {
+    let mut shape = boxed(SIZE).split(1e-3);
+    shape.positions[7] = f32::INFINITY;
+    assert!(shape.joined().is_none());
+}
+
+/// Five kilometres out an `f32` step is half a millimetre: too coarse to tell a gap by.
+#[test]
+fn far_out_a_step_is_no_gap_14824() {
+    let far = [1.0, 5000.0, 2.7];
+    let mut shape = boxed(far);
+    shape.positions[7] = shape.positions[7].next_up();
+    assert!(!closed(&[shape.part()]));
+    assert!(shape.joined().is_none());
+}
+
+/// The wide step starts where the first one ended, but is judged by where the corner was.
+#[test]
+fn a_part_may_not_drift_in_two_steps_14824() {
+    let base = boxed(SIZE).part().origin;
+    let kept = |d: f32| is_kept(&boxed(SIZE).part(), &boxed([1.0 + d, 0.1, 2.7]).part(), &base, 1e-5);
+    assert!(kept(1.9e-5) && !kept(2.1e-5));
 }
 
 /// A face laid over itself once each way cancels out in the open edges. It still counts
@@ -178,13 +219,13 @@ fn a_doubled_face_is_no_gain_14824() {
     let edges = |s: &Shape| Edges::of(&[s.part()]);
     assert!(edges(&good).better_than(&edges(&open)));
     assert!(!edges(&doubled).better_than(&edges(&open)));
-    assert!(!is_kept(&open.part(), &doubled.part(), &open.part().origin));
+    assert!(!is_kept(&open.part(), &doubled.part(), &open.part().origin, 1e-6));
 }
 
 #[test]
 fn a_part_may_not_open_or_change_its_volume_14824() {
     let base = boxed(SIZE).part().origin;
-    let kept = |a: &Shape, b: &Shape| is_kept(&a.part(), &b.part(), &base);
+    let kept = |a: &Shape, b: &Shape| is_kept(&a.part(), &b.part(), &base, 1.0);
     let (open, good) = (boxed(SIZE).split(1e-7), boxed(SIZE));
     assert!(kept(&open, &good) && kept(&good, &good));
     assert!(!kept(&good, &open), "more open edges");
@@ -196,8 +237,8 @@ fn a_part_may_not_open_or_change_its_volume_14824() {
 #[test]
 fn no_corner_goes_farther_than_twice_the_reach_14824() {
     let corners: Vec<[f64; 3]> = (0..9).map(|k| [f64::from(k) * 0.9e-6, 0.0, 0.0]).collect();
-    let open = (0..8).map(|k| (k, k + 1)).collect();
-    let edges = Edges { corners: corners.clone(), uses: vec![1; 9], open, doubled: 0 };
+    let open: Vec<_> = (0..8).map(|k| (k, k + 1)).collect();
+    let edges = Edges { corners: corners.clone(), uses: vec![1; 9], open, all: vec![], doubled: 0 };
     let to = edges.targets(1e-6);
     assert!(!to.is_empty());
     for (from, target) in &to {

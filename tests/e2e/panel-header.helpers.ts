@@ -11,7 +11,7 @@ export function panelHeader(page: Page, title: string): Locator {
 
 /**
  * Runs a panel header action wherever the header put it: inline while it fits
- * among the two visible actions, otherwise a row in its "More actions" menu.
+ * among the two visible actions, otherwise a row in its "…" menu.
  */
 export async function clickPanelAction(page: Page, header: Locator, name: string): Promise<void> {
   const inline = header.getByRole('button', { name, exact: true });
@@ -19,6 +19,12 @@ export async function clickPanelAction(page: Page, header: Locator, name: string
     await inline.click();
     return;
   }
-  await header.getByRole('button', { name: 'More actions', exact: true }).click();
+  await header.locator('[data-panel-overflow]').click();
   await page.getByRole('menu').getByRole('menuitem', { name, exact: true }).click();
+}
+
+/** A window command of the (upper) docked side panel, from the end of its "…" menu. */
+export async function clickPanelWindowCommand(page: Page, name: string): Promise<void> {
+  await page.locator('[data-panel-title-row] [data-panel-overflow]').first().click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
 }

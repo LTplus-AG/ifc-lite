@@ -8,6 +8,7 @@
  * popping out the upper half of a split sidebar hid the lower half (#14731).
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { clickPanelWindowCommand } from './panel-header.helpers';
 import type { WorkspacePanelId } from '../../apps/viewer/src/lib/panels/registry';
 import type { ViewerState } from '../../apps/viewer/src/store';
 
@@ -30,7 +31,7 @@ async function openViewer(page: Page) {
 const show = (page: Page, panel: WorkspacePanelId) => page.evaluate((id) => {
   globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel(id);
 }, panel);
-const popOut = (page: Page) => page.getByRole('button', { name: 'Pop out to another screen', exact: true }).click();
+const popOut = (page: Page) => clickPanelWindowCommand(page, 'Pop out to another screen');
 /** The Lens panel's own button, wherever the panel is drawn in this page. */
 const lensPanel = (page: Page) => page.getByRole('button', { name: 'New coloring by rules', exact: true });
 
@@ -94,8 +95,8 @@ test('popping out the upper split panel leaves the lower one in the sidebar (#14
 
   await popOutAboveLens(page);
   // The lone panel can be split again and stays the upper half.
-  await page.getByRole('button', { name: 'Split panel', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^BCF/ }).click();
+  await clickPanelWindowCommand(page, 'Show a panel below');
+  await page.getByRole('menuitem', { name: 'Issues', exact: true }).click();
   await expect(page.getByText('No topics yet')).toBeVisible();
   expect(await top(heading(page, 'Color by'))).toBeLessThan(await top(divider(page)));
   expect(await top(heading(page, 'Issues'))).toBeGreaterThan(await top(divider(page)));

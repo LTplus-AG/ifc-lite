@@ -34,7 +34,8 @@ for (const [locale, depthOfField] of Object.entries(DEPTH_OF_FIELD)) {
     const title = page.locator('[data-panel-header] h2');
     await expect(title).toHaveCount(1);
     // An action that loads after the title takes room from it, so measure once it is there.
-    await expect(page.locator('[data-panel-header]').locator('[data-panel-action], [data-panel-overflow]')).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator('[data-panel-header] [data-panel-overflow]')).toHaveCount(1);
+    await page.waitForLoadState('networkidle');
     await expect.poll(() => title.evaluate((el) => el.clientWidth / el.scrollWidth), 'share of the Changes title shown').toBeGreaterThan(0.7);
 
     await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('render'));

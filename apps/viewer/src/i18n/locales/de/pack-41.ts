@@ -23,7 +23,6 @@ export const pack41De = {
   'tours.learnTab.replay': 'Wiederholen',
   'tours.learnTab.start': 'Starten',
   'tours.learnTab.minutes': '{count} Min.',
-  'tours.panelTourButton.startAriaLabel': 'Rundgang starten: {title}',
   'tours.panelTourButton.tooltip': '{title} ({count}-minütiger Rundgang)',
   'tours.tourHost.prereqAriaLabel': '{title}: Voraussetzungen',
   'tours.tourHost.prereqLayerStack': 'Dieser Rundgang benötigt einen zusammengesetzten Ebenenstapel. Den Demostapel (drei kleine Ebenen) laden, um mitzumachen.',

@@ -310,7 +310,6 @@ export const pack37Fr = {
   'tours.learnTab.replay': 'Revoir',
   'tours.learnTab.start': 'Commencer',
   'tours.learnTab.minutes': '{count} min',
-  'tours.panelTourButton.startAriaLabel': 'Commencer la visite guidée : {title}',
   'tours.panelTourButton.tooltip': '{title} (visite guidée de {count} min)',
   'tours.tourHost.prereqAriaLabel': '{title} : prérequis',
   'tours.tourHost.prereqLayerStack': 'Cette visite guidée nécessite une pile de couches composée. Chargez la pile de démonstration (trois petites couches) pour la suivre.',

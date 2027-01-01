@@ -66,8 +66,8 @@ test('panels keep their Close button in reach in German', async ({ page }) => {
   }
 });
 
-/** On/off buttons of the panel itself, not those of its title bar or header (Split panel is one too). */
-const PANEL_TOGGLE = '[data-detach-root] button[aria-pressed]:not([data-chrome-btn], [data-panel-action])';
+/** On/off buttons of the panel itself, not those of its title row. */
+const PANEL_TOGGLE = '[data-detach-root] button[aria-pressed]:not([data-panel-action])';
 
 /** Words of the found elements that run over more than one line. */
 const splitWords = (elements: Element[]) => elements.flatMap((el) => {
@@ -85,10 +85,8 @@ const splitWords = (elements: Element[]) => elements.flatMap((el) => {
   return words;
 });
 
-/** Sidebar panels without a Close of their own; their rail icon closes them. A new panel is expected to have one. */
-const NO_CLOSE: readonly WorkspacePanelId[] = [
-  'properties', 'appearance', 'assistant', 'collab', 'idsStudio', 'influx', 'layers', 'semantic',
-];
+/** What the sidebar shows when nothing else is open has no Close. Every other panel has one. */
+const NO_CLOSE: readonly WorkspacePanelId[] = ['properties'];
 
 /**
  * Counts a panel's controls and names those that are cut off unless they sit in
@@ -127,9 +125,9 @@ function readControls(within = '[data-detach-root]'): { loaded: boolean; count: 
   };
   const root = [...document.querySelectorAll(within)].filter((el) => el.getBoundingClientRect().width > 0).at(-1);
   if (!root) return { loaded: false, count: 0, hidden: [] };
-  // The title bar is there before the panel, and a panel first shows a stand-in, with a Close of its own; an error screen is no panel either.
+  // The title row is there before the panel, and a panel first shows a stand-in, with a Close of its own; an error screen is no panel either.
   const loaded = !root.querySelector('[data-panel-loading], [data-chunk-error]')
-    && ([...root.children] as HTMLElement[]).some((part) => !part.querySelector('[data-chrome-btn]') && part.innerText.trim() !== '');
+    && ([...root.children] as HTMLElement[]).some((part) => !part.matches('[data-panel-title-row]') && part.innerText.trim() !== '');
   for (const section of root.querySelectorAll('details')) section.open = true;
 
   const clipBounds = (el: HTMLElement, initialBox: DOMRect) => {
@@ -162,7 +160,7 @@ function readControls(within = '[data-detach-root]'): { loaded: boolean; count: 
     const rawBox = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     if (rawBox.width < 4 || rawBox.height < 4 || style.visibility === 'hidden' || el.closest('.sr-only, [aria-hidden=true]')) continue;
-    if (!el.closest('[data-chrome-btn]')) count++;
+    count++;
     const { box, left, right } = clipBounds(el, rawBox);
     const shown = Math.min(box.right, right) - Math.max(box.left, left);
     const name = el.getAttribute('aria-label') || el.innerText.trim() || el.tagName;
@@ -464,7 +462,7 @@ test.describe('narrowest sidebar', () => {
         problems.push(...await controlProblems(page, id));
         const read = () => page.evaluate((panel) => {
           if (globalThis.__ifc_lite_viewer_store__.getState().sidebarActivePanel !== panel) return 'did not open';
-          const button = document.querySelector('[data-detach-root] button:has(svg.lucide-x)');
+          const button = document.querySelector('[data-panel-title-row] [data-panel-close]');
           if (!button) return 'has no Close';
           const box = button.getBoundingClientRect();
           const y = box.y + box.height / 2;

@@ -139,12 +139,8 @@ export const pack12En = {
   // SidebarDock.tsx
   'shellChrome.sidebarDock.resizeAriaLabel': 'Resize sidebar',
   // SidebarPanelHost.tsx
-  'shellChrome.sidebarPanelHost.splitPanelAriaLabel': 'Split panel',
-  'shellChrome.sidebarPanelHost.splitTooltip': 'Split: stack a second panel below',
-  'shellChrome.sidebarPanelHost.panelBelowLabel': 'Panel below',
-  'shellChrome.sidebarPanelHost.splitShowBelowLabel': 'Split: show below',
-  'shellChrome.sidebarPanelHost.removeSplit': 'Remove split',
-  'shellChrome.sidebarPanelHost.dragToFloatTooltip': 'Drag to float, or onto another screen to pop out',
+  'shellChrome.sidebarPanelHost.showBelow': 'Show a panel below',
+  'shellChrome.sidebarPanelHost.removeSplit': 'Close the panel below',
   'shellChrome.sidebarPanelHost.collapseSidebarAriaLabel': 'Collapse sidebar to icons',
   'shellChrome.sidebarPanelHost.resizeSplitAriaLabel': 'Resize split',
   // FloatingPanel.tsx

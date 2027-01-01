@@ -238,7 +238,6 @@ export const pack14En = {
   'modelInspector.unavailable': 'Unavailable element',
   'modelInspector.multiple': '{count} selected elements',
   'modelInspector.panel.title': 'Model inspector',
-  'modelInspector.close': 'Close the Model inspector',
   'modelInspector.empty.noSession': 'Enter the Model workspace to edit',
   'modelInspector.empty.noModel': 'Load or start a model first',
   'modelInspector.empty.idle': 'Pick a tool in the rail, or select an element',

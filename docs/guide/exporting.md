@@ -913,7 +913,8 @@ reasons why `normalizeMapGeometry` left a model as it is. Show the English line 
 
 If a deleted `IfcProject` leaves contents behind that are now read in another length unit,
 each line about it has an entry: `deletedProjectElements` for elements, `deletedProjectMap`
-for a map conversion, and `deletedProjectUnknownUnit` if one of the units cannot be read.
+for a map conversion, and `deletedProjectUnknownUnit` and `deletedProjectMapUnknownUnit` if one
+of the units cannot be read.
 `project` names the deleted project, `unit` is the unit of the numbers and `readIn` the one
 they are now read in. `factor` is how many times the real size they then have, and `total`
 is the number of elements.

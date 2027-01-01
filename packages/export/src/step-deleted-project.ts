@@ -16,7 +16,7 @@ import {
 import { getProductTypes } from './entity-type-sets.js';
 import { reportWarning } from './export-warning-details.js';
 import type { ExportPass } from './step-exporter.js';
-import { contextProject, declaredLengthUnit, objectProjects, propertySetProject } from './step-georef-set-units.js';
+import { areUnitsEdited, contextProject, declaredLengthUnit, finalRecord, objectProjects, propertySetProject } from './step-georef-set-units.js';
 import { getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
 
 /** Metres per unit, `null` when it cannot be read, and the project that declares it: the first one for those that declare none. */
@@ -27,7 +27,11 @@ const SYMBOLS: ReadonlyArray<readonly [metres: number, symbol: string]> = [
 ];
 
 const same = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(a, b);
-const short = (value: number): string => String(Number(value.toPrecision(6)));
+/** Six significant digits without an exponent, or nine where six would say 1: the two feet differ in the sixth decimal. */
+function short(value: number): string {
+  const digits = (maximumSignificantDigits: number): string => value.toLocaleString('en-US', { maximumSignificantDigits, useGrouping: false });
+  return digits(6) === '1' ? digits(9) : digits(6);
+}
 const symbolOf = (metres: number): string => SYMBOLS.find(([unit]) => same(unit, metres))?.[1] ?? `${short(metres)} m`;
 
 /** Warns for each deleted project in whose unit elements or a map conversion stay that are now read in another one. */
@@ -47,18 +51,21 @@ export function warnAboutDeletedProjects(pass: ExportPass, ctx: PropertySetConte
   const now = memo((project: number | undefined): ReadIn => {
     const declared = declaredLengthUnit(pass, ctx, project);
     if (declared) return { project, metres: declared.metres };
-    if (declared === null) return { project, metres: inFile.includes(project!) ? projectLengthUnitScale(ctx.dataStore, project!) ?? null : null };
+    // A unit this export cannot rewrite may still be one readers can follow, as long as the session left it as it was.
+    if (declared === null) return { project, metres: areUnitsEdited(pass, ctx, project!) ? null : projectLengthUnitScale(ctx.dataStore, project!) ?? null };
     return project === live[0] ? { project, metres: 1 } : now(live[0]);
   });
 
-  const groups = new Map<string, { from: ReadIn; to: ReadIn; elements: number; conversions: number }>();
+  const groups = new Map<string, { deleted: number; from: number | null; to: number | null; elements: number; conversions: number }>();
   const note = (kind: 'elements' | 'conversions', owner: number | undefined, reader: number | undefined): void => {
-    const from = before(owner ?? inFile[0]);
-    if (live.includes(from.project!)) return;
-    const to = now(reader ?? live[0]);
-    if (from.metres !== null && to.metres !== null && same(from.metres, to.metres)) return;
-    const key = `${from.project} ${to.metres === null ? '' : symbolOf(to.metres)}`;
-    const group = groups.get(key) ?? { from, to, elements: 0, conversions: 0 };
+    const { project, metres: from } = before(owner ?? inFile[0]);
+    // Their own project, or the one that gave it its unit.
+    const deleted = [owner, project].find((id) => id !== undefined && !live.includes(id));
+    if (deleted === undefined) return;
+    const to = now(reader ?? live[0]).metres;
+    if (from !== null && to !== null && same(from, to)) return;
+    const key = `${deleted} ${to === null ? '' : symbolOf(to)}`;
+    const group = groups.get(key) ?? { deleted, from, to, elements: 0, conversions: 0 };
     group[kind]++;
     groups.set(key, group);
   };
@@ -73,16 +80,17 @@ export function warnAboutDeletedProjects(pass: ExportPass, ctx: PropertySetConte
   for (const [owner, reader] of conversionsLeft(pass, ctx)) note('conversions', owner, reader);
 
   // The lines stand in the order of the projects, whatever record of theirs came first.
-  const ordered = [...groups].sort(([a, one], [b, other]) => one.from.project! - other.from.project! || (a < b ? -1 : 1));
-  for (const [, { from, to, elements, conversions }] of ordered) {
+  const ordered = [...groups].sort(([a, one], [b, other]) => one.deleted - other.deleted || (a < b ? -1 : 1));
+  for (const [, { deleted, from, to, elements, conversions }] of ordered) {
     // @raw-entity-enumeration-ok the deleted project is only in the opened file; the line names it as it stands there
-    const name = ctx.entityExtractor?.extractEntity(entityIndex.byId.get(from.project!)!)?.attributes[2];
-    const project = `#${from.project}${typeof name === 'string' && name ? ` "${name}"` : ''}`;
-    if (from.metres === null || to.metres === null) {
-      reportWarning(pass, 'deletedProjectUnknownUnit', { project, total: elements });
+    const name = ctx.entityExtractor?.extractEntity(entityIndex.byId.get(deleted)!)?.attributes[2];
+    const project = `#${deleted}${typeof name === 'string' && name ? ` "${name}"` : ''}`;
+    if (from === null || to === null) {
+      if (elements > 0) reportWarning(pass, 'deletedProjectUnknownUnit', { project, total: elements });
+      if (conversions > 0) reportWarning(pass, 'deletedProjectMapUnknownUnit', { project });
       continue;
     }
-    const units = { project, unit: symbolOf(from.metres), readIn: symbolOf(to.metres), factor: short(to.metres / from.metres) };
+    const units = { project, unit: symbolOf(from), readIn: symbolOf(to), factor: short(to / from) };
     if (elements > 0) reportWarning(pass, 'deletedProjectElements', { ...units, total: elements });
     if (conversions > 0) reportWarning(pass, 'deletedProjectMap', units);
   }
@@ -95,17 +103,27 @@ function conversionsLeft(pass: ExportPass, ctx: PropertySetContext): Array<[owne
   const records = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'].flatMap(left);
   if (records.length > 0) {
     return records.filter((id) => !pass.isOverlayCreated(id)).map((id) => {
-      // @raw-entity-enumeration-ok which context the opened file names; the live one is read from it below
+      // @raw-entity-enumeration-ok which context the opened file names, beside the one that is written
       const ref = dataStore.entityIndex.byId.get(id);
       const context = ref && ctx.entityExtractor?.extractEntity(ref)?.attributes[0];
-      return typeof context === 'number' ? [contextOwnerProject(dataStore, context), contextProject(pass, ctx, context)] : [undefined, undefined];
+      const written = finalRecord(pass, ctx, id)?.attributes[0];
+      return [typeof context === 'number' ? contextOwnerProject(dataStore, context) : undefined, contextProject(pass, ctx, typeof written === 'number' ? written : null)];
     });
   }
   if (pass.newGeorefLines.some((line) => line.includes('=IFCMAPCONVERSION'))) return [];
-  return left('IFCPROPERTYSET')
-    .filter((id) => !pass.isOverlayCreated(id) && !pass.skipPropertySetIds.has(id)
-      && ['mapConversion', 'mapConversionScaled'].includes(georefPsetKey(getPropertySetName(ctx, id) ?? undefined) ?? ''))
-    .map((id) => [propertySetOwnerProject(dataStore, id), propertySetProject(pass, ctx, id)]);
+  const isOperation = (name: string | null): boolean => ['mapConversion', 'mapConversionScaled'].includes(georefPsetKey(name ?? undefined) ?? '');
+  const sets = left('IFCPROPERTYSET').filter((id) => !pass.isOverlayCreated(id) && isOperation(getPropertySetName(ctx, id)));
+  const kept = sets.filter((id) => !pass.skipPropertySetIds.has(id));
+  // A set the session edited is written anew for its object; its other values are still in the unit of the file.
+  const edited = sets.length === kept.length ? [] : pass.newPropertySets.filter(({ psets }) => psets.some(({ name }) => isOperation(name)));
+  const live = pass.effective.byType.get('IFCPROJECT') ?? [];
+  const readerOf = objectProjects(pass, ctx, live);
+  return [
+    ...kept.map((id): [number | undefined, number | undefined] => [propertySetOwnerProject(dataStore, id), propertySetProject(pass, ctx, id)]),
+    ...edited.map(({ entityId }): [number | undefined, number | undefined] => [
+      live.includes(entityId) ? entityId : resolveOwningIfcProjectId(dataStore.entityIndex, dataStore.relationships, entityId), readerOf(entityId),
+    ]),
+  ];
 }
 
 function memo<K, V>(read: (key: K) => V): (key: K) => V {

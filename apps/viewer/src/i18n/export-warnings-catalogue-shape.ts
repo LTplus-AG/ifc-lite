@@ -61,6 +61,7 @@ const shape = {
   'deletedProjectElements': ['factor', 'project', 'readIn', 'total', 'unit'],
   'deletedProjectMap': ['factor', 'project', 'readIn', 'unit'],
   'deletedProjectUnknownUnit': ['project', 'total'],
+  'deletedProjectMapUnknownUnit': ['project'],
   'georefOtherUnitContext': [],
   'georefNoCrs': [],
   'georefPartialPosition': [],

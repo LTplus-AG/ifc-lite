@@ -19,8 +19,16 @@ fn project(at: u32, name: &str, unit: &str, map: &str) -> String {
     let guid = |n: u32| format!("'{:0>22}'", at + n);
     let mut lines = vec![format!("{}=IFCPROJECT({},$,'{name}',$,$,$,$,({}),{});", id(1), guid(1), id(10), if unit == "none" { "$".into() } else { id(2) })];
     if unit != "none" {
-        let (prefix, si) = (if unit == "mm" { ".MILLI." } else { "$" }, if unit == "unreadable" { ".CUBIT." } else { ".METRE." });
-        lines.push(format!("{}=IFCUNITASSIGNMENT(({}));\n{}=IFCSIUNIT(*,.LENGTHUNIT.,{prefix},{si});", id(2), id(3), id(3)));
+        lines.push(format!("{}=IFCUNITASSIGNMENT(({}));", id(2), id(3)));
+        let prefix = match unit { "mm" => ".MILLI.", "nm" => ".NANO.", _ => "$" };
+        let si = if unit == "unreadable" { ".CUBIT." } else { ".METRE." };
+        lines.push(match unit {
+            "ft" | "survey ft" => format!(
+                "{}=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'{unit}',{});\n{}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE({}),{});\n{}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+                id(3), id(4), id(4), if unit == "ft" { "0.3048" } else { "0.3048006096" }, id(5), id(5)
+            ),
+            _ => format!("{}=IFCSIUNIT(*,.LENGTHUNIT.,{prefix},{si});", id(3)),
+        });
     }
     lines.extend([
         format!("{}=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,{},$);", id(10), id(11)),
@@ -51,6 +59,19 @@ fn save(projects: &[String], mutations: &str) -> Vec<String> {
 
 fn remove(ids: &[u32]) -> String {
     ids.iter().map(|id| format!("{{\"type\":\"DELETE_ENTITY\",\"entityId\":{id}}}")).collect::<Vec<_>>().join(",")
+}
+
+/// Project `id` deleted, and slot `index` of record `at` set to `value`.
+fn remove_and_set(id: u32, at: u32, index: usize, value: &str) -> String {
+    format!("{},{{\"type\":\"UPDATE_POSITIONAL_ATTRIBUTE\",\"entityId\":{at},\"attributeName\":\"@{index}\",\"newValue\":{value}}}", remove(&[id]))
+}
+
+fn unknown(project: &str) -> String {
+    format!("IfcProject {project} was deleted, but its elements stay in the file. The length unit of their numbers or the one they are now read in cannot be read, so sizes may be wrong (elements affected: 3).")
+}
+
+fn unknown_conversion(project: &str) -> String {
+    format!("IfcProject {project} was deleted, but its map conversion stays in the file. The length unit it is meant for or the one it is now used for cannot be read, so place and size on the map may be wrong.")
 }
 
 fn elements(project: &str, unit: &str, read_in: &str, factor: &str, total: u32) -> String {
@@ -107,17 +128,56 @@ fn a_deleted_first_or_only_project_takes_its_unit_along_16082() {
 
 #[test]
 fn a_unit_that_cannot_be_read_gives_no_factor_16082() {
-    let line = |project: &str| format!("IfcProject {project} was deleted, but its contents stay in the file and are now read in the length unit of another project. One of the two units cannot be read, so sizes may be wrong (elements affected: 3).");
-    let file = [project(0, "A", "m", ""), project(100, "B", "unreadable", "")];
-    assert_eq!(save(&file, &remove(&[101])), [line("#101 \"B\"")]);
-    assert_eq!(save(&file, &remove(&[1])), [line("#1 \"A\"")]);
+    let file = [project(0, "A", "m", ""), project(100, "B", "unreadable", "record")];
+    assert_eq!(save(&file, &remove(&[101])), [unknown("#101 \"B\""), unknown_conversion("#101 \"B\"")]);
+    assert_eq!(save(&file, &remove(&[101, 140, 142, 143])), [unknown_conversion("#101 \"B\"")]);
+    assert_eq!(save(&file, &remove(&[1])), [unknown("#1 \"A\"")]);
+}
+
+#[test]
+fn a_unit_the_session_gave_to_the_project_that_is_left_counts_16082() {
+    let three = [project(0, "A", "m", ""), project(100, "B", "m", ""), project(200, "C", "unreadable", "")];
+    assert_eq!(save(&three, &remove_and_set(1, 101, 8, "\"#202\"")), [unknown("#1 \"A\"")]);
+    // A list without a unit no longer says what the source list said.
+    assert_eq!(save(&[project(0, "A", "m", ""), project(100, "B", "mm", "")], &remove_and_set(1, 102, 0, "[]")), [unknown("#1 \"A\"")]);
+    let metres = [project(0, "A", "m", ""), project(100, "B", "m", "")];
+    assert_eq!(save(&metres, &remove_and_set(1, 103, 2, "\".MILLI.\"")), [elements("#1 \"A\"", "m", "mm", "0.001", 3)]);
+}
+
+#[test]
+fn very_small_and_very_close_factors_are_written_in_full_16082() {
+    let nano = [project(0, "A", "m", ""), project(100, "B", "nm", "")];
+    assert_eq!(save(&nano, &remove(&[101])), [elements("#101 \"B\"", "0.000000001 m", "m", "1000000000", 3)]);
+    assert_eq!(save(&nano, &remove(&[1])), [elements("#1 \"A\"", "m", "0.000000001 m", "0.000000001", 3)]);
+    let feet = [project(0, "A", "ft", ""), project(100, "B", "survey ft", "")];
+    assert_eq!(save(&feet, &remove(&[1])), [elements("#1 \"A\"", "ft", "0.304801 m", "1.000002", 3)]);
+}
+
+#[test]
+fn a_map_conversion_is_read_in_the_project_whose_context_it_names_when_saved_16082() {
+    let own = [project(0, "A", "m", ""), project(100, "B", "mm", "record"), project(200, "C", "mm", "")];
+    assert_eq!(save(&own, &remove_and_set(101, 132, 0, "\"#210\"")), [elements("#101 \"B\"", "mm", "m", "1000", 3)]);
+    let first = [project(0, "A", "m", "record"), project(100, "C", "m", ""), project(200, "B", "mm", "")];
+    assert_eq!(save(&first, &remove_and_set(1, 32, 0, "\"#210\"")), [conversion("#1 \"A\"", "m", "mm", "0.001")]);
+}
+
+#[test]
+fn a_map_conversion_in_a_property_set_the_session_edited_is_named_16082() {
+    for (a, b, second, _) in ORDERS {
+        let edits = format!("{},{{\"type\":\"UPDATE_PROPERTY\",\"entityId\":140,\"psetName\":\"ePSet_MapConversion\",\"propName\":\"Eastings\",\"newValue\":2600001}}", remove(&[101]));
+        assert_eq!(save(&[project(0, "A", a, ""), project(100, "B", b, "set")], &edits), [elements("#101 \"B\"", b, a, second, 3), conversion("#101 \"B\"", b, a, second)]);
+    }
 }
 
 #[test]
 fn elements_given_to_another_project_are_followed_and_each_deleted_project_is_named_16082() {
     let three = [project(0, "A", "m", ""), project(100, "B", "mm", ""), project(200, "C", "m", "")];
-    let moved = format!("{},{{\"type\":\"UPDATE_POSITIONAL_ATTRIBUTE\",\"entityId\":141,\"attributeName\":\"@4\",\"newValue\":\"#1\"}}", remove(&[101]));
-    assert_eq!(save(&three, &moved), [elements("#101 \"B\"", "mm", "m", "1000", 3)]);
+    assert_eq!(save(&three, &remove_and_set(101, 141, 4, "\"#1\"")), [elements("#101 \"B\"", "mm", "m", "1000", 3)]);
+    // Under C, in its own unit, nothing changes. A is the first project left, so its unit would be taken without an owner.
+    let to_c = remove_and_set(101, 141, 4, "\"#201\"");
+    assert!(save(&[project(0, "A", "m", ""), project(100, "B", "mm", ""), project(200, "C", "mm", "")], &to_c).is_empty());
+    // B states no unit and was read in that of A, which stays.
+    assert_eq!(save(&[project(0, "A", "m", ""), project(100, "B", "none", ""), project(200, "C", "mm", "")], &to_c), [elements("#101 \"B\"", "m", "mm", "0.001", 3)]);
     assert_eq!(save(&three, &remove(&[1, 201])), [elements("#1 \"A\"", "m", "mm", "0.001", 3), elements("#201 \"C\"", "m", "mm", "0.001", 3)]);
 }
 

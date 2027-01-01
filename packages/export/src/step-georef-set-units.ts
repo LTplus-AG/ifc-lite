@@ -22,7 +22,7 @@ export function finalLine(pass: ExportPass, ctx: PropertySetContext, id: number)
   return nativeSetLine(ctx, id, pass.sourceSchema as IfcSchemaVersion, pass.modifiedAttributes.get(id));
 }
 
-function finalRecord(pass: ExportPass, ctx: PropertySetContext, id: IfcAttributeValue | undefined): WrittenRecord | null {
+export function finalRecord(pass: ExportPass, ctx: PropertySetContext, id: IfcAttributeValue | undefined): WrittenRecord | null {
   if (typeof id !== 'number') return null;
   const line = finalLine(pass, ctx, id);
   if (line === null) return null;
@@ -200,6 +200,27 @@ export function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, pr
     declared ||= member?.type.toUpperCase() !== 'IFCMONETARYUNIT' && ['', 'LENGTHUNIT'].includes(token(member?.attributes[1]));
   }
   return declared ? null : undefined;
+}
+
+/** The slot of each record of a length unit that names the next one. */
+const UNIT_REFS: Readonly<Record<string, number>> = { IFCUNITASSIGNMENT: 0, IFCCONVERSIONBASEDUNIT: 3, IFCCONVERSIONBASEDUNITWITHOFFSET: 3, IFCMEASUREWITHUNIT: 1 };
+
+/** Whether this session gave `project` of the opened file another list of units, or changed the list or a unit in it. */
+export function areUnitsEdited(pass: ExportPass, ctx: PropertySetContext, project: number): boolean {
+  // @raw-entity-enumeration-ok the units the opened file names, compared with the ones that are written
+  const ref = ctx.dataStore.entityIndex.byId.get(project);
+  const units = finalRecord(pass, ctx, project)?.attributes[8];
+  if (!ref || units !== ctx.entityExtractor?.extractEntity(ref)?.attributes[8]) return true;
+  const seen = new Set<number>();
+  const edited = (id: IfcAttributeValue | undefined): boolean => {
+    if (typeof id !== 'number' || seen.has(id)) return false;
+    seen.add(id);
+    if (!pass.willBeEmitted(id) || isEdited(pass, ctx, id)) return true;
+    const record = finalRecord(pass, ctx, id);
+    const slot = record ? UNIT_REFS[record.type.toUpperCase()] : undefined;
+    return slot !== undefined && [record?.attributes[slot]].flat().some(edited);
+  };
+  return edited(units);
 }
 
 /**

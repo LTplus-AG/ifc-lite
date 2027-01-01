@@ -8,16 +8,22 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IfcParser } from '@ifc-lite/parser';
+import { extractPropertiesOnDemand, IfcParser } from '@ifc-lite/parser';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 
-type Unit = 'm' | 'mm' | 'none' | 'unreadable';
+type Unit = 'm' | 'mm' | 'nm' | 'ft' | 'survey ft' | 'none' | 'unreadable';
 const ORDERS = [['m', 'mm', '1000', '0.001'], ['mm', 'm', '0.001', '1000']] as const;
 
+const PREFIX: Partial<Record<Unit, string>> = { mm: '.MILLI.', nm: '.NANO.' };
 const units = (at: number, unit: Unit): string[] => unit === 'none' ? [] : [
   `#${at + 2}=IFCUNITASSIGNMENT((#${at + 3}));`,
-  `#${at + 3}=IFCSIUNIT(*,.LENGTHUNIT.,${unit === 'mm' ? '.MILLI.' : '$'},${unit === 'unreadable' ? '.CUBIT.' : '.METRE.'});`,
+  ...(unit === 'ft' || unit === 'survey ft' ? [
+    `#${at + 3}=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'${unit}',#${at + 4});`,
+    `#${at + 4}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(${unit === 'ft' ? '0.3048' : '0.3048006096'}),#${at + 5});`,
+    `#${at + 5}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`,
+  ] : [`#${at + 3}=IFCSIUNIT(*,.LENGTHUNIT.,${PREFIX[unit] ?? '$'},${unit === 'unreadable' ? '.CUBIT.' : '.METRE.'});`]),
 ];
 
 /** A project with a site and two walls on it, its records from `at` on. `map`: how it states a map conversion. */
@@ -49,6 +55,7 @@ const file = (...projects: string[][]): string =>
 async function save(text: string, edit: (view: MutablePropertyView) => void) {
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
   const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
   edit(view);
   const { stats } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
   return { lines: stats.warnings.filter((w) => w.startsWith('IfcProject ')), details: stats.warningDetails?.filter(({ code }) => code.startsWith('deletedProject')) };
@@ -59,6 +66,10 @@ const elements = (project: string, unit: string, readIn: string, factor: string,
   `IfcProject ${project} was deleted, but its elements stay in the file. Their numbers are in ${unit} and are now read in ${readIn}, so they have ${factor} times their real size (elements affected: ${total}).`;
 const conversion = (project: string, unit: string, readIn: string, factor: string) =>
   `IfcProject ${project} was deleted, but its map conversion stays in the file. It is meant for lengths in ${unit} and is now used for lengths in ${readIn}, so place and size on the map are wrong (factor ${factor}).`;
+const unknown = (project: string, total = 3) =>
+  `IfcProject ${project} was deleted, but its elements stay in the file. The length unit of their numbers or the one they are now read in cannot be read, so sizes may be wrong (elements affected: ${total}).`;
+const unknownConversion = (project: string) =>
+  `IfcProject ${project} was deleted, but its map conversion stays in the file. The length unit it is meant for or the one it is now used for cannot be read, so place and size on the map may be wrong.`;
 
 describe('a save after the session deleted a project in another length unit (#16082)', () => {
   beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => {}); });
@@ -106,10 +117,43 @@ describe('a save after the session deleted a project in another length unit (#16
   });
 
   it('says that the sizes may be wrong when a unit cannot be read', async () => {
-    const line = (project: string) => `IfcProject ${project} was deleted, but its contents stay in the file and are now read in the length unit of another project. One of the two units cannot be read, so sizes may be wrong (elements affected: 3).`;
-    const text = file(project(0, 'A', 'm'), project(100, 'B', 'unreadable'));
-    expect((await save(text, remove(101))).lines).toEqual([line('#101 "B"')]);
-    expect((await save(text, remove(1))).lines).toEqual([line('#1 "A"')]);
+    const text = file(project(0, 'A', 'm'), project(100, 'B', 'unreadable', 'record'));
+    expect((await save(text, remove(101))).lines).toEqual([unknown('#101 "B"'), unknownConversion('#101 "B"')]);
+    expect((await save(text, remove(101, 140, 142, 143))).lines).toEqual([unknownConversion('#101 "B"')]);
+    expect((await save(text, remove(1))).lines).toEqual([unknown('#1 "A"')]);
+  });
+
+  it('takes the unit a session gave to the project that is left, also one that cannot be read', async () => {
+    const text = file(project(0, 'A', 'm'), project(100, 'B', 'm'), project(200, 'C', 'unreadable'));
+    const other = (view: MutablePropertyView) => { view.deleteEntity(1); view.setPositionalAttribute(101, 8, '#202'); };
+    expect((await save(text, other)).lines).toEqual([unknown('#1 "A"')]);
+    // A list without a unit no longer says what the source list said.
+    const cleared = (view: MutablePropertyView) => { view.deleteEntity(1); view.setPositionalAttribute(102, 0, []); };
+    expect((await save(file(project(0, 'A', 'm'), project(100, 'B', 'mm')), cleared)).lines).toEqual([unknown('#1 "A"')]);
+    const renamed = (view: MutablePropertyView) => { view.deleteEntity(1); view.setPositionalAttribute(103, 2, '.MILLI.'); };
+    expect((await save(file(project(0, 'A', 'm'), project(100, 'B', 'm')), renamed)).lines).toEqual([elements('#1 "A"', 'm', 'mm', '0.001', 3)]);
+  });
+
+  it('writes very small and very close factors in full', async () => {
+    const nano = file(project(0, 'A', 'm'), project(100, 'B', 'nm'));
+    expect((await save(nano, remove(101))).lines).toEqual([elements('#101 "B"', '0.000000001 m', 'm', '1000000000', 3)]);
+    expect((await save(nano, remove(1))).lines).toEqual([elements('#1 "A"', 'm', '0.000000001 m', '0.000000001', 3)]);
+    expect((await save(file(project(0, 'A', 'ft'), project(100, 'B', 'survey ft')), remove(1))).lines).toEqual([elements('#1 "A"', 'ft', '0.304801 m', '1.000002', 3)]);
+  });
+
+  it('reads a map conversion in the project whose context it names when saved', async () => {
+    const own = file(project(0, 'A', 'm'), project(100, 'B', 'mm', 'record'), project(200, 'C', 'mm'));
+    const toC = (view: MutablePropertyView) => { view.deleteEntity(101); view.setPositionalAttribute(132, 0, '#210'); };
+    expect((await save(own, toC)).lines).toEqual([elements('#101 "B"', 'mm', 'm', '1000', 3)]);
+    const first = file(project(0, 'A', 'm', 'record'), project(100, 'C', 'm'), project(200, 'B', 'mm'));
+    const toB = (view: MutablePropertyView) => { view.deleteEntity(1); view.setPositionalAttribute(32, 0, '#210'); };
+    expect((await save(first, toB)).lines).toEqual([conversion('#1 "A"', 'm', 'mm', '0.001')]);
+  });
+
+  it.each(ORDERS)('%s then %s: names a map conversion in a property set the session edited', async (a, b, second) => {
+    const edited = (view: MutablePropertyView) => { view.deleteEntity(101); view.setProperty(140, 'ePSet_MapConversion', 'Eastings', 2600001, PropertyValueType.Real); };
+    const text = file(project(0, 'A', a), project(100, 'B', b, 'set'));
+    expect((await save(text, edited)).lines).toEqual([elements('#101 "B"', b, a, second, 3), conversion('#101 "B"', b, a, second)]);
   });
 
   it('follows the elements a session gave to the other project, and names each project deleted', async () => {
@@ -117,6 +161,11 @@ describe('a save after the session deleted a project in another length unit (#16
     // Site B now hangs under A: it has an owner again, and is still read in metres.
     const moved = (view: MutablePropertyView) => { view.deleteEntity(101); view.setPositionalAttribute(141, 4, '#1'); };
     expect((await save(three, moved)).lines).toEqual([elements('#101 "B"', 'mm', 'm', '1000', 3)]);
+    // Under C, in its own unit, nothing changes. A is the first project left, so its unit would be taken without an owner.
+    const toC = (view: MutablePropertyView) => { view.deleteEntity(101); view.setPositionalAttribute(141, 4, '#201'); };
+    expect((await save(file(project(0, 'A', 'm'), project(100, 'B', 'mm'), project(200, 'C', 'mm')), toC)).lines).toEqual([]);
+    // B states no unit and was read in that of A, which stays.
+    expect((await save(file(project(0, 'A', 'm'), project(100, 'B', 'none'), project(200, 'C', 'mm')), toC)).lines).toEqual([elements('#101 "B"', 'm', 'mm', '0.001', 3)]);
     expect((await save(three, remove(1, 201))).lines).toEqual([elements('#1 "A"', 'm', 'mm', '0.001', 3), elements('#201 "C"', 'm', 'mm', '0.001', 3)]);
   });
 });

@@ -93,6 +93,7 @@ test('#16082 what a deleted project leaves in another length unit is reported in
     'IfcProject #30 "Annex" wurde gelöscht, aber seine IfcMapConversion bleibt in der Datei. Sie gilt für Längen in mm und wird jetzt auf Längen in m angewendet. Lage und Größe auf der Karte sind dadurch falsch (Faktor 1000).',
   ]);
   assert.deepEqual(await left('.CUBIT.'), [
-    'IfcProject #30 "Annex" wurde gelöscht, aber sein Inhalt bleibt in der Datei und wird jetzt in der Längeneinheit eines anderen Projekts gelesen. Eine der beiden Einheiten ist nicht lesbar, die Größen können also falsch sein (betroffene Elemente: 1).',
+    'IfcProject #30 "Annex" wurde gelöscht, aber seine Elemente bleiben in der Datei. Die Längeneinheit ihrer Zahlen oder die, in der sie jetzt gelesen werden, ist nicht lesbar. Die Größen können also falsch sein (betroffene Elemente: 1).',
+    'IfcProject #30 "Annex" wurde gelöscht, aber seine IfcMapConversion bleibt in der Datei. Die Längeneinheit, für die sie gilt, oder die, auf die sie jetzt angewendet wird, ist nicht lesbar. Lage und Größe auf der Karte können also falsch sein.',
   ]);
 });

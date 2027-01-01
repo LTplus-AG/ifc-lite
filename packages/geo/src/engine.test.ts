@@ -247,3 +247,45 @@ describe('a grid the loader reports as not available (#10385 review)', () => {
     }
   });
 });
+
+describe('offline datum evidence (#16114)', () => {
+  it('refuses unsupported operations before trying network or guessing a zone', async () => {
+    const requests: string[] = [];
+    const messages: string[] = [];
+    const previous = configureCrsDiagnostics(message => messages.push(message));
+    try {
+      const engine = createCrsEngine({ loaders: {
+        epsgDefinition: async code => { requests.push(code); return UTM32; },
+      } });
+      for (const epsg of [2000, 9311]) {
+        assert.equal(await engine.resolveCrs({ name: `EPSG:${epsg} UTM zone 32N` }), null);
+      }
+      assert.deepEqual(requests, []);
+      assert.match(messages.join(' '), /EPSG:1447/);
+      assert.match(messages.join(' '), /sphere radius/);
+    } finally { configureCrsDiagnostics(previous); }
+  });
+
+  it('keeps unverified, regional and missing-grid previews without certifying them', async () => {
+    const engine = createCrsEngine();
+    for (const [epsg, x, y] of [
+      [2044, 18507497.545, 1754736.997], [5170, 200000, 441180.823],
+      [2978, 623616.103, 8988912.711], [27700, 304969.207, 610584.994],
+      [2263, 381751, 80229],
+    ]) {
+      const transformer = await engine.resolveCrs({ epsg });
+      assert.ok(transformer?.toWgs84([x, y]), `EPSG:${epsg}`);
+      assert.notEqual(transformer?.datumShift, 'as-defined');
+      assert.equal((await engine.resolveCrs({ epsg }))?.datumShift, transformer?.datumShift);
+    }
+  });
+
+  it('applies the Eastings and Northings of the independent Israel 1993 control in both directions', async () => {
+    const crs = await resolveCrs({ epsg: 2039 });
+    assert.equal(crs?.datumShift, 'as-defined');
+    const xy = crs?.fromWgs84([34.930693978872384, 31.365373231416484]);
+    assert.ok(xy && Math.hypot(xy[0] - 193412.215923, xy[1] - 585981.701027) < 0.001);
+    const ll = crs?.toWgs84([193412.215923, 585981.701027]);
+    assert.ok(ll && Math.hypot(ll[0] - 34.930693978872384, ll[1] - 31.365373231416484) < 1e-8);
+  });
+});

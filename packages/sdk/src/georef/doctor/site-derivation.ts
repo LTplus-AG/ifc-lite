@@ -15,6 +15,7 @@
  * RefElevation is derived only when the CRS states a VerticalDatum.
  */
 
+import { datumNote } from './datum-note.js';
 import { mapAxisPair } from '@ifc-lite/parser';
 import type { CrsCatalog, CrsRequirement, GeorefFacts, GeorefReport, OperationFact, CrsFact } from '@ifc-lite/georef-check';
 import type { CrsTransformer } from '@ifc-lite/geo';
@@ -52,7 +53,7 @@ export function deriveSitePosition(
   }
   const transformer = requirement ? transformers.get(requirement.epsg) : undefined;
   if (!requirement || !transformer) {
-    return { blockedBy: [{ reason: 'unavailable', detail: requirement ? `EPSG:${requirement.epsg} could not be resolved for reprojection.` : 'The CRS does not resolve to an EPSG code.' }] };
+    return { blockedBy: [{ reason: 'unavailable', detail: requirement ? datumNote(requirement.epsg) ?? `EPSG:${requirement.epsg} could not be resolved for reprojection.` : 'The CRS does not resolve to an EPSG code.' }] };
   }
   const errors = report.findings.filter((f) => f.severity === 'error').map((f) => f.code);
   if (errors.length > 0) blockedBy.push({ reason: 'implausible', detail: `The checker reports errors on the georeferencing (${errors.join(', ')}).` });
@@ -91,9 +92,7 @@ export function deriveSitePosition(
   if (transformer.datumShift !== 'as-defined') {
     blockedBy.push({
       reason: 'approximateDatum',
-      detail: transformer.datumShift === 'helmert-approximation'
-        ? `EPSG:${requirement.epsg} reaches WGS84 by a Helmert approximation (no datum grid loaded): the position can be off by a few metres.`
-        : `EPSG:${requirement.epsg} reaches WGS84 with no datum shift (its grid is unavailable): the position can be tens to hundreds of metres off.`,
+      detail: `EPSG:${requirement.epsg} ${datumNote(transformer.epsg ?? requirement.epsg, transformer.datumShift)}`,
     });
   }
   const derivation: GeorefSiteDerivation = { latitude, longitude, epsg: requirement.epsg, datumShift: transformer.datumShift, blockedBy };

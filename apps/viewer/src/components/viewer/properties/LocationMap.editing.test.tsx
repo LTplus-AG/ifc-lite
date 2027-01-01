@@ -30,11 +30,11 @@ afterEach(() => {
   useViewerStore.setState(originalState, true);
 });
 
-function stubLocationApis(height: number | null = ELEVATION_M): void {
+function stubLocationApis(height: number | null = ELEVATION_M, place = ZURICH): void {
   restoreTiles = stubTerrainTiles(height, { other: (url) => {
     if (url.startsWith('https://nominatim.openstreetmap.org/search')) {
       return new Response(
-        JSON.stringify([{ lat: String(ZURICH.lat), lon: String(ZURICH.lon), display_name: ZURICH.displayName }]),
+        JSON.stringify([{ lat: String(place.lat), lon: String(place.lon), display_name: place.displayName }]),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
@@ -46,7 +46,7 @@ function findButtonByText(text: string): HTMLButtonElement | undefined {
   return [...document.body.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes(text));
 }
 
-async function searchAndSelect(ui: HTMLElement, query: string): Promise<void> {
+async function searchAndSelect(ui: HTMLElement, query: string, place = ZURICH): Promise<void> {
   const inputSelector = `input[placeholder="${resolve('properties.locationMap.searchPlaceholder')}"]`;
   const searchBtn = ui.querySelector<HTMLButtonElement>(`button[aria-label="${resolve('properties.locationMap.searchTooltip')}"]`);
   assert.ok(searchBtn, 'renders search toggle button in edit mode');
@@ -58,9 +58,9 @@ async function searchAndSelect(ui: HTMLElement, query: string): Promise<void> {
 
   let resultBtn: HTMLButtonElement | undefined;
   await waitFor(() => {
-    resultBtn = findButtonByText(ZURICH.displayName);
+    resultBtn = findButtonByText(place.displayName);
     return resultBtn !== undefined;
-  }, `geocoded result "${ZURICH.displayName}" appears`);
+  }, `geocoded result "${place.displayName}" appears`);
   assert.ok(resultBtn);
   click(resultBtn);
 
@@ -201,4 +201,41 @@ describe('LocationMap — editing, search, and picked position bar', () => {
     assert.equal(ui.textContent?.includes(resolve('properties.locationMap.newPosition')), false);
     assert.equal(ui.querySelector(`input[placeholder="${resolve('properties.locationMap.searchPlaceholder')}"]`), null);
   });
+});
+
+// Independent PROJ 9.8.1 samples, 1 January 2027 (#16114).
+describe('a picked position before writing the map conversion', () => {
+  for (const [code, lat, lon, expected] of [
+    [2000, 18.215, -63.06878, 'EPSG:1447'],
+    [9311, 45.13479, -129.02136, 'sphere radius'],
+    [2978, -9.144507, -139.876414, '149.34 m'],
+    [2044, 15.865, 105.07, 'could not be verified'],
+    [2039, 31.365373231416484, 34.930693978872384, ''],
+  ] as const) {
+    it(`checks EPSG:${code} before Apply (#16114)`, async () => {
+      markMapWebglUnsupported('probe_no_context');
+      const place = { lat, lon, displayName: `Control ${code}` };
+      stubLocationApis(null, place);
+      const applied: PickedPosition[] = [];
+      const ui = render(<LocationMap mapConversion={CONVERSION}
+        projectedCRS={{ ...EPSG_32632, name: `EPSG:${code}` }} editable startPicking
+        onApplyPosition={position => applied.push(position)} />);
+      await searchAndSelect(ui, place.displayName, place);
+      if (expected) await waitFor(() => ui.textContent?.includes(expected) ?? false, 'visible datum warning');
+      const label = resolve('properties.locationMap.applyToEastingsNorthings');
+      if (code === 2000 || code === 9311) {
+        await waitFor(() => ui.textContent?.includes(resolve('properties.locationMap.pickProjectionFailed')) ?? false, 'projection refused');
+        assert.ok(!findButtonByText(label) || findButtonByText(label)?.disabled);
+        assert.equal(applied.length, 0);
+        return;
+      }
+      await waitFor(() => findButtonByText(label)?.disabled === false, 'Apply is available');
+      click(findButtonByText(label)!);
+      assert.equal(applied.length, 1);
+      if (code === 2039) {
+        assert.equal(applied[0].easting, 193412.216);
+        assert.equal(applied[0].northing, 585981.701);
+      }
+    });
+  }
 });

@@ -33,7 +33,7 @@ export function verifyDatumControls(
   entries: readonly Entry[], partial = false,
   controls: Controls = JSON.parse(readFileSync(new URL('./fixtures/datum-controls.json', import.meta.url), 'utf8')),
 ): void {
-  if (Object.keys(controls).length < 4548) throw new Error('Incomplete PROJ controls');
+  if (Object.keys(controls).length < 4549) throw new Error('Incomplete PROJ controls');
   const byCode = new Map(entries.map(entry => [entry.code, entry]));
   const failures: string[] = [];
   for (const [code, [limit, ...points]] of Object.entries(controls)) {

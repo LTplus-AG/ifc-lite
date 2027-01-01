@@ -65,7 +65,7 @@ export const PRECISION_GRIDS: Record<string, PrecisionGridSpec> = {
   // EUROPE
   // ────────────────────────────────────────────────────────────────────────
 
-  // Netherlands — RDNAPTRANS™2018 (Kadaster canonical). +towgs84 off ~117 m.
+  // Netherlands — RDNAPTRANS™2018 (Kadaster canonical).
   '28992': gridSpec(
     GRIDS.rdtrans2018,
     '+proj=sterea +lat_0=52.15616055555555 +lon_0=5.38763888888889 '

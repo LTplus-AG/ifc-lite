@@ -197,6 +197,11 @@ export const propertiesEn = {
   'properties.rawStepRow.editTooltip': 'Edit',
   'properties.rawStepRow.listOrTyped': 'Lists and typed values must be edited from the script panel',
 
+  'properties.locationMap.missingOffsets': 'No map position for EPSG:2000. The geographic offsets of EPSG:1447 are unsupported.',
+  'properties.locationMap.missingRadius': 'No map position for EPSG:9311. The projection lacks its sphere radius.',
+  'properties.locationMap.sampleError': 'Approximate position. Sample points differed from offline PROJ by up to {error} m. Check before saving.',
+  'properties.locationMap.operationAccuracy': 'Approximate position. PROJ lists an operation accuracy of {accuracy} m. Local error may be larger. Check before saving.',
+  'properties.locationMap.unverifiedDatum': 'The datum shift could not be verified offline. The map position may be off. Check before saving.',
   // PrecisionGridBadge
   'properties.precisionGrid.loadedBadge': 'grid',
   'properties.precisionGrid.loadedTooltip': 'Precision NTv2/GeoTIFF grid loaded for {region}.',

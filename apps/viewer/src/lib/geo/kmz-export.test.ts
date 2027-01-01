@@ -236,6 +236,31 @@ describe('buildKmzForResolvedGeoref — the model is not the flat mesh list', ()
     name: 'IFC Model',
   }, () => gp);
 
+  it('passes the PROJ Hong Kong 1980 position to KML and refuses unsupported shifts (#16114)', async () => {
+    const positions: number[][] = [];
+    const gp: KmzProcessor = {
+      async init() {},
+      exportKmzFromMeshes(_meshes, lat, lon) {
+        positions.push([lat, lon]);
+        return new Uint8Array([0x50, 0x4b]);
+      },
+      dispose() {},
+    };
+    const exportAt = (code: number) => buildKmzForResolvedGeoref({
+      conversion: { ...CONVERSION, eastings: 832207.5038205493, northings: 823817.3611366774 },
+      crs: { ...CRS, name: `EPSG:${code}` },
+      coordinateInfo: undefined, lengthUnitScale: 1,
+      geometryResult: { meshes: [occurrence(42)] } as GeometryResult,
+      instancedModelRange: null, name: 'Map control',
+    }, () => gp);
+    await exportAt(2326);
+    assert.equal(await exportAt(2000), 'unprojectable');
+    assert.equal(await exportAt(9311), 'unprojectable');
+    assert.equal(positions.length, 1);
+    assert.ok(Math.abs(positions[0][0] - 22.35347093287418) < 1e-8);
+    assert.ok(Math.abs(positions[0][1] - 114.13745374834369) < 1e-8);
+  });
+
   it('exports an instanced-only model, whose flat mesh list is empty', async () => {
     setInstancedScene([occurrence(42)]);
     const { gp, seen } = stub();

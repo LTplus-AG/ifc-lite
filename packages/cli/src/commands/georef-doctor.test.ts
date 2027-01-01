@@ -143,6 +143,37 @@ describe('ifc-lite georef fix', () => {
     expect(existsSync(p('clean-out.ifc'))).toBe(false);
   });
 
+  it('writes the independent PROJ position for Israel 1993 (#16114)', async () => {
+    expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p('israel.ifc'), '--epsg', '2039',
+      '--map-unit', 'METRE', '--eastings', '193412.215923', '--northings', '585981.701027', '--height', '0'])).toBe(0);
+    expect(await run(['fix', p('israel.ifc'), '--out', p('israel-fixed.ifc'), '--json'])).toBe(0);
+    const out = json<FixJson>();
+    expect(out.applied).toContain('SITE_LOCATION_DEFAULT.1');
+    expect(out.after?.report.facts.siteLocation?.latitude).toBeCloseTo(31.365373231416484, 6);
+    expect(out.after?.report.facts.siteLocation?.longitude).toBeCloseTo(34.930693978872384, 6);
+  });
+
+  it('shows the regional error before accepting a site position (#16114)', async () => {
+    expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p('islands.ifc'), '--epsg', '2978',
+      '--map-unit', 'METRE', '--eastings', '623616.103', '--northings', '8988912.711', '--height', '0'])).toBe(0);
+    const args = ['fix', p('islands.ifc'), '--out', p('islands-fixed.ifc')];
+    await run(args);
+    expect(stdout).toContain('149.34 m');
+    expect(existsSync(p('islands-fixed.ifc'))).toBe(false);
+    await run([...args, '--accept-approximate-datum', '--json']);
+    expect(json<FixJson>().applied).toContain('SITE_LOCATION_DEFAULT.1');
+  });
+
+  it('explains why a site cannot be derived even with approximate shifts allowed (#16114)', async () => {
+    expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p('offsets.ifc'), '--epsg', '2000',
+      '--map-unit', 'METRE', '--eastings', '286871.689', '--northings', '2014479.544', '--height', '0'])).toBe(0);
+    await run(['fix', p('offsets.ifc'), '--out', p('offsets-fixed.ifc'), '--accept-approximate-datum', '--json']);
+    const out = json<FixJson>();
+    expect(out.report.capabilities.crs.find(crs => crs.epsg === 2000)?.note).toContain('EPSG:1447');
+    expect(out.applied).not.toContain('SITE_LOCATION_DEFAULT.1');
+    expect(existsSync(p('offsets-fixed.ifc'))).toBe(false);
+  });
+
   it('a tool-default site with a plausible map conversion: the site position is derived and written', async () => {
     expect(await run(['set', p('site-default-revit-boston.ifc'), '--out', p('boston-lv95.ifc'), '--epsg', '2056', '--map-unit', 'METRE',
       '--vertical-datum', 'EPSG:5728', '--eastings', '2600000', '--northings', '1199650', '--height', '540'])).toBe(0);

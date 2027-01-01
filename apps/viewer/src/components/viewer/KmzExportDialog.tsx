@@ -30,7 +30,8 @@ import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/r
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { trackExportCompleted } from '@/lib/analytics';
 import { toast } from '@/components/ui/toast';
-import { buildKmzForModel, kmzDocumentName, kmzSuggestsAbsoluteAltitude, modelHasGeoreference, type KmzBuildError } from '@/lib/geo/kmz-export';
+import { DatumNotice } from './properties/DatumNotice';
+import { resolveKmzGeoreference, buildKmzForModel, kmzDocumentName, kmzSuggestsAbsoluteAltitude, type KmzBuildError } from '@/lib/geo/kmz-export';
 import { instancedModelRangeOf, type InstancedModelRange } from '@/utils/instancedExport';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -167,9 +168,10 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
     }
   }, [selectedModel, selectedModelId, georefMutations, altitudeMode, t, surface]);
 
-  const missingGeoref = useMemo(() => open && !!selectedModel && !modelHasGeoreference(
+  const georef = useMemo(() => open && selectedModel ? resolveKmzGeoreference(
     selectedModel.dataStore, georefMutations.get(selectedModel.id),
-  ), [open, selectedModel, georefMutations]);
+  ) : null, [open, selectedModel, georefMutations]);
+  const missingGeoref = open && !!selectedModel && !georef;
 
   const filenamePreview = selectedModel ? modelExportFilename(selectedModel.name, 'kmz') : undefined;
 
@@ -200,6 +202,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
       onOpenStateChange={setOpenMirror}
     >
       {({ isExporting }) => <>
+        {georef && <DatumNotice crs={georef.crs} />}
         {missingGeoref && selectedModel && <ExportGeorefNotice modelId={selectedModel.id} disabled={isExporting} onClose={() => setOpenMirror(false)} />}
         {/* Google Earth Web does not support KML <Model>, so it cannot render a KMZ 3D
             model — only Earth Pro (desktop) can. Web users should export GLB instead. */}

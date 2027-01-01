@@ -21,12 +21,10 @@ import type { CrsLoaders, EpsgDefinitionLoader, GridFileLoader } from './loaders
  *
  * - `as-defined`: the CRS's own operation is in use: the bundled EPSG
  *   parameters, a loaded precision grid, or what the WKT states.
- * - `helmert-approximation`: the CRS needs a datum-shift grid that was not
- *   available (no grid loader installed, or the load failed), and a published
- *   7-parameter shift stands in. Expect metre-level differences.
- * - `grid-unavailable`: the CRS needs a grid that is not available and there
- *   is no known 7-parameter replacement, so no datum shift is applied.
- *   Positions can be tens to hundreds of metres off.
+ * - `helmert-approximation`: a single Helmert shift stands in for a grid
+ *   or regional operations, or has no independent offline verification.
+ * - `grid-unavailable`: no verified offline datum shift is available.
+ *   A position can still be previewed. Check it before writing.
  */
 export type CrsDatumShift = 'as-defined' | 'helmert-approximation' | 'grid-unavailable';
 

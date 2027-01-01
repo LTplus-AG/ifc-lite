@@ -14,6 +14,7 @@
  *   - Links to Google Maps, OpenStreetMap, and Google Earth (KMZ export)
  */
 
+import { DatumNotice } from './DatumNotice';
 import { useCallback, useMemo, useRef } from 'react';
 import { Map as MapIcon, MapPinOff, Search } from 'lucide-react';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
@@ -207,6 +208,7 @@ export function LocationMap({
         />
       )}
 
+      <DatumNotice crs={projectedCRS} />
       <LocationGeoreferenceNotices locationKind={locationKind}
         geometryDistanceKm={geometryDistanceKm} siteDistanceMetres={siteDistanceMetres} />
 

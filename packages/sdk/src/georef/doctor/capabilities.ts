@@ -18,6 +18,7 @@
  * engine may fetch EPSG definitions from epsg.io and datum grids from cdn.proj.org.
  */
 
+import { datumNote } from './datum-note.js';
 import { createEpsgCrsCatalog, loadEpsgExtentsDatasetVersion } from '@ifc-lite/data';
 import { createCrsEngine, epsgIoDefinitionLoader, projCdnGridLoader, type CrsEngine, type CrsTransformer } from '@ifc-lite/geo';
 import type { CrsCatalog, CrsRequirement, GeorefFacts, Reprojector } from '@ifc-lite/georef-check';
@@ -78,12 +79,6 @@ export interface ResolvedReprojection {
   resolutions: GeorefCrsResolution[];
 }
 
-const DATUM_NOTES: Record<CrsTransformer['datumShift'], string | undefined> = {
-  'as-defined': undefined,
-  'helmert-approximation': 'datum shift by a 7-parameter Helmert approximation (no datum grid loaded); positions can be off by a few metres',
-  'grid-unavailable': 'no datum shift applied (its grid is unavailable); positions can be tens to hundreds of metres off',
-};
-
 /** Resolve each required CRS once, then answer the checker synchronously. */
 export async function resolveRequirements(engine: CrsEngine, requirements: readonly CrsRequirement[], allowNetwork: boolean): Promise<ResolvedReprojection> {
   const transformers = new Map<number, CrsTransformer>();
@@ -95,19 +90,19 @@ export async function resolveRequirements(engine: CrsEngine, requirements: reado
       resolutions.push({
         epsg: requirement.epsg,
         resolved: false,
-        note: allowNetwork
+        note: datumNote(requirement.epsg) ?? (allowNetwork
           ? `EPSG:${requirement.epsg} could not be resolved to a projected CRS, even with network access.`
-          : `EPSG:${requirement.epsg} is not in the bundled EPSG index; allow network access to fetch its definition from epsg.io.`,
+          : `EPSG:${requirement.epsg} is not in the bundled EPSG index; allow network access to fetch its definition from epsg.io.`),
       });
       continue;
     }
     transformers.set(requirement.epsg, transformer);
-    const note = DATUM_NOTES[transformer.datumShift];
+    const note = datumNote(transformer.epsg ?? requirement.epsg, transformer.datumShift);
     resolutions.push({
       epsg: requirement.epsg,
       resolved: true,
       datumShift: transformer.datumShift,
-      ...(note ? { note: allowNetwork ? note : `${note}; allow network access to load the grid` } : {}),
+      ...(note ? { note } : {}),
     });
   }
   const reprojector: Reprojector = {

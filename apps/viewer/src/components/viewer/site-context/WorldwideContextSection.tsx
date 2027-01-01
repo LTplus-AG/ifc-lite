@@ -81,7 +81,7 @@ const sourceKey = (kind: typeof KINDS[number], approximate: boolean | undefined,
   isBlocks(attribution) ? 'siteContext.source.buildingsBlocks' : SOURCE_KEY[kind][approximate ? 'approximate' : 'measured'];
 /** Until a layer is loaded its plan names the worldwide source, which may still have to stand in. */
 const loadedSourceKey = (kind: typeof KINDS[number], approximate: boolean | undefined, attribution: Parameters<typeof isBlocks>[0]) =>
-  approximate && isOfficialFirst(attribution) ? SOURCE_KEY[kind].official : sourceKey(kind, approximate, attribution);
+  approximate && isOfficialFirst(kind, attribution) ? SOURCE_KEY[kind].official : sourceKey(kind, approximate, attribution);
 
 export function WorldwideContextSection({ modelId, addModel, removeModel, onConfirmVerticalDatum }: {
   modelId: string;

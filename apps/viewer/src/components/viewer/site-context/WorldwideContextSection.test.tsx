@@ -1244,18 +1244,20 @@ test('measured layers carry no such caveat, and come from the national source', 
   assert.deepEqual(loader.calls, [{ kind: 'terrain', provider: 'ign-france' }, { kind: 'buildings', provider: 'ign-france' }]);
 });
 
-for (const [datasetId, text] of [['gsi-dem10b', 'GSI Japan'], ['5zhs-2jue', 'City of New York']]) {
-  test(`a layer loaded from ${text} is not labelled as worldwide data`, async () => {
+for (const [datasetId, official, worldwide, other] of [
+  ['gsi-dem10b', 'siteContext.source.terrainOfficial', 'siteContext.source.terrainWorldwide', 'siteContext.source.buildingsWorldwide'],
+  ['5zhs-2jue', 'siteContext.source.buildingsOfficial', 'siteContext.source.buildingsWorldwide', 'siteContext.source.terrainWorldwide'],
+] as const) {
+  test(`only the layer that ${datasetId} supplies is labelled official, and only once loaded`, async () => {
     const { root, loader } = await openReady(await projectAt(BERLIN));
     await choose(root, 500);
-    assert.ok(says(root, 'siteContext.source.terrainWorldwide'), 'the plan names the worldwide source');
-    assert.ok(says(root, 'siteContext.source.buildingsWorldwide'));
-    loader.credit = { datasetId, text };
+    assert.ok(says(root, worldwide), 'the plan names the worldwide source');
+    assert.equal(says(root, official), false);
+    loader.credit = { datasetId, text: 'Official source' };
     await loadAll(root);
-    assert.ok(says(root, 'siteContext.source.terrainOfficial'));
-    assert.ok(says(root, 'siteContext.source.buildingsOfficial'));
-    assert.equal(says(root, 'siteContext.source.terrainWorldwide'), false);
-    assert.equal(says(root, 'siteContext.source.buildingsWorldwide'), false);
+    assert.ok(says(root, official));
+    assert.equal(says(root, worldwide), false);
+    assert.ok(says(root, other), 'the other layer keeps its label');
   });
 }
 

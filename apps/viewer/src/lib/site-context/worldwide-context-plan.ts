@@ -103,8 +103,10 @@ export const isBlocks = (attribution: readonly { datasetId: string }[] | undefin
   attribution !== undefined && attribution.some(credit => credit.datasetId === VIENNA_BLOCKS_DATASET.datasetId);
 
 /** Whether a loaded layer came from an official source that the worldwide loader asks first. Its credits tell. */
-export const isOfficialFirst = (attribution: readonly { datasetId: string }[] | undefined): boolean =>
-  attribution !== undefined && attribution.some(({ datasetId }) => datasetId === JAPAN_GSI_TERRAIN.credit.datasetId || datasetId === NYC_CREDIT.datasetId);
+export const isOfficialFirst = (kind: WorldwideLayer['kind'], attribution: readonly { datasetId: string }[] | undefined): boolean => {
+  const official = kind === 'terrain' ? JAPAN_GSI_TERRAIN.credit.datasetId : NYC_CREDIT.datasetId;
+  return attribution !== undefined && attribution.some(credit => credit.datasetId === official);
+};
 
 /** Resolve WGS84 site coordinates and run declarative worldwide provider planning. */
 export async function resolveWorldwideContextPlan(

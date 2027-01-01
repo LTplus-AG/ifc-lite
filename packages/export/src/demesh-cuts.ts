@@ -69,7 +69,7 @@ const dot = (a: Vec, b: Vec): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const scaled = (a: Vec, s: number): Vec => [a[0] * s, a[1] * s, a[2] * s];
 
-// Operate in metres close to the opening. Colours and mesh boundaries do not
+// Operate in metres relative to the host. Colours and mesh boundaries do not
 // separate solids. Vertices at the same location must have the same edge key.
 function triangles(meshes: readonly MeshData[], centre: Vec): Triangle[] | null {
   const result: Triangle[] = [];
@@ -251,11 +251,8 @@ function disjoint(a: Box, b: Box): boolean {
  * across every opening, including openings made of several solids. */
 export function cutFailure(host: readonly MeshData[], openings: readonly (readonly MeshData[])[]): CutFailure | null {
   if (!openings.length) return null;
-  const first = openings[0][0];
-  if (!first?.indices.length) return 'open';
-  const i = first.indices[0] * 3;
-  const p = first.positions, o = first.origin ?? [0, 0, 0];
-  const centre: Vec = [p[i] + o[0], p[i + 1] + o[1], p[i + 2] + o[2]];
+  // A bad cutter must never set the frame of the host or another cutter.
+  const centre: Vec = host[0]?.origin ?? [0, 0, 0];
   const faces = triangles(host, centre);
   if (!faces) return 'host open';
   for (const uses of edgesOf(faces).values()) {
@@ -266,7 +263,11 @@ export function cutFailure(host: readonly MeshData[], openings: readonly (readon
   let remaining = 32_000_000;
   for (const opening of openings) {
     const cutters = triangles(opening, centre);
+    // Refuse coordinates whose floating-point spacing can exceed the plane tolerance.
     if (!cutters) return 'open';
+    for (const face of cutters) for (const point of face) {
+      if (point.some((x) => Math.abs(x) * Number.EPSILON > PLANE_TOLERANCE)) return 'open';
+    }
     const solids = closedSolids(cutters);
     if (!solids) return 'open';
     for (const solid of solids) {

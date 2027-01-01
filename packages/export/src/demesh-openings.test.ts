@@ -469,6 +469,20 @@ describe('convex opening solids (#16107)', () => {
   });
 
 
+  it('never takes the host frame from a malformed or impossibly distant opening', () => {
+    const host = [mesh(brick(-1, -1, 2, 2, 2))];
+    const clear = [mesh(brick(4, 4, 1, 1, 1))];
+    const badIndex = mesh(brick(2, 2, 1, 1, 1));
+    badIndex.indices[0] = badIndex.positions.length / 3;
+    const far = mesh(brick(2, 2, 1, 1, 1));
+    far.positions[0] = 1e30;
+    for (const bad of [badIndex, far]) {
+      expect(checkOpenings(host, [[bad], clear])).toBe('open');
+      expect(checkOpenings(host, [clear, [bad]])).toBe('open');
+      expect(checkOpenings(host, [clear])).toBeNull();
+    }
+  });
+
   it('keeps the host for an open, invalid or too thin cutter', () => {
     const host = [mesh(brick(4, 4, 1, 1, 1))];
     const box = brick(0, 0, 1, 1, 1);

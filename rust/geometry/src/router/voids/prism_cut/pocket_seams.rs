@@ -8,8 +8,8 @@ use super::super::post::{close_ulp_seams, has_unbalanced_exact_edge};
 use super::super::VoidContext;
 use super::checks::result_volume_within_bounds;
 use super::tjunction_close::close_split_seams;
-use super::{finish_cut_verdict, mesh_from_ptris, Mesh, PTri};
-use crate::csg::ConsolidationBoundary;
+use super::{finish_cut_verdict, mesh_from_ptris, Mesh, PTri, V3};
+use crate::csg::{is_level_plate, ConsolidationBoundary};
 use crate::mesh_check::{closed_enough_to_emit, Degenerate, EdgeLedger, VertexKey};
 
 /// Bound both the seam walk and the possible rebuild. The existing
@@ -20,14 +20,17 @@ fn bounded(mesh: &Mesh) -> bool {
     mesh.indices.len() <= 3 * MAX_FACES && mesh.positions.len() <= 9 * MAX_FACES
 }
 
-/// The exact tail operates in the host frame. A direction is a cheap
-/// exclusion for wall openings before scanning any diagonal cutter mesh.
+/// The exact tail operates in the host frame. Walls are left out: their door
+/// openings end inside the height as a pocket does (see [`is_level_plate`]).
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn repair_exact(
     host: &Mesh,
     cut: &Mesh,
     ctx: &VoidContext,
 ) -> Option<Mesh> {
+    if !is_level_plate(host) {
+        return None;
+    }
     repair(host, cut, &mut pocket_spans(ctx), None)
 }
 
@@ -92,6 +95,7 @@ fn has_pocket(
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::router::voids) fn repair_host(host: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
     if !bounded(host)
+        || !is_level_plate(host)
         || !has_unbalanced_exact_edge(host)
         || !host.positions.iter().all(|p| p.is_finite())
     {
@@ -130,8 +134,19 @@ pub(in crate::router::voids) fn repair_host(host: &Mesh, ctx: &VoidContext) -> O
     .then_some(closed)
 }
 
+/// As [`repair_exact`], for an analytic cut and the triangles it was merged from.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn repair(
+pub(super) fn repair_prism(
+    host: &Mesh, cut: &Mesh, boxes: &[(V3, V3)], tris: &[PTri], boundary: ConsolidationBoundary,
+) -> Option<Mesh> {
+    if !is_level_plate(host) {
+        return None;
+    }
+    repair(host, cut, &mut boxes.iter().map(|(lo, hi)| (lo[2], hi[2])), Some((tris, boundary)))
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn repair(
     host: &Mesh,
     cut: &Mesh,
     spans: &mut dyn Iterator<Item = (f64, f64)>,

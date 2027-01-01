@@ -22,6 +22,8 @@ mod finer_cut;
 mod folded_cut;
 mod group_cut;
 mod half;
+mod level_plate;
+pub(crate) use level_plate::is_level_plate;
 mod normals;
 mod open_host;
 mod opening_pairing;

@@ -80,7 +80,7 @@ impl ClippingProcessor {
     /// one must (`consolidate_borrowed`, #8051).
     pub(super) fn consolidate_cut(&self, raw: Mesh, opening: bool, batch: Pairing<'_>, check_shells: bool) -> CutCandidates {
         if let Some(merged) = self.consolidated(&raw, opening) {
-            if opening && !batch.cutters.is_empty() {
+            if opening && !batch.cutters.is_empty() && super::is_level_plate(batch.host) {
                 return self.opening_candidates(raw, merged, batch, check_shells);
             }
             return self.raw_or_merged(raw, merged, opening, check_shells);
@@ -89,7 +89,7 @@ impl ClippingProcessor {
         CutCandidates { cut: raw, closed, spare: None }
     }
 
-    /// Boolean operands and misses have no changed opening to pair.
+    /// Boolean operands and misses have no changed opening to pair, walls no pocket.
     fn raw_or_merged(&self, raw: Mesh, merged: Mesh, opening: bool, check_shells: bool) -> CutCandidates {
         self.select_cut(raw, merged, opening, check_shells, None)
     }

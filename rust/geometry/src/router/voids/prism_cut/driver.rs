@@ -390,8 +390,7 @@ pub(super) fn finish_prism(
         out = finish::adopt_seam_closure(out, closed, boundary);
         (out, unresolved) = reconsolidate::recover_local_raw(out, unresolved, mesh, || mesh_from_ptris(tris, mesh), refine_boxes, final_cut)?;
     }
-    let mut spans = refine_boxes.iter().map(|(lo, hi)| (lo[2], hi[2]));
-    if let Some(closed) = super::pocket_seams::repair(mesh, &out, &mut spans, Some((tris, boundary))) {
+    if let Some(closed) = super::pocket_seams::repair_prism(mesh, &out, refine_boxes, tris, boundary) {
         return Ok((closed, false));
     }
     Ok((out, unresolved))

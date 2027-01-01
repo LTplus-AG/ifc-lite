@@ -291,7 +291,3 @@ pub(crate) fn extract_georeferencing_from_candidates(
 #[cfg(test)]
 #[path = "georeferencing_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "georeferencing_owner_tests.rs"]
-mod owner_tests;

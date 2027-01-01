@@ -15,8 +15,8 @@ use serde_json::{Map, Value};
 
 use crate::step_text::quoted;
 
-use super::georef_set_units::{context_project, refuse_unreadable_unit, unit_unreadable};
-use super::jsval::{js_to_number, json_to_js_string, to_step_real, JsVal};
+use super::georef_context::{preferred_context, refuse_unreadable_unit};
+use super::jsval::{js_to_number, json_to_js_string, to_step_real};
 use super::pass::Pass;
 use super::refs::{record_refs, Slot};
 use super::units::normalize_map_unit_name;
@@ -88,45 +88,6 @@ fn map_unit(pass: &mut Pass<'_, '_>, name: &str) -> Result<Option<u32>, Unwritab
         return Ok(Some(unit));
     }
     Ok(None)
-}
-
-/// `findPreferredGeometricRepresentationContextId`. In a file with several
-/// projects the edited georeference may belong to a later one in another
-/// length unit: only a context of that project can take its values, and none of
-/// a later project whose unit cannot be read takes any (#14634).
-fn preferred_context(pass: &Pass<'_, '_>) -> Option<u32> {
-    let owner = (pass.of_type("IFCPROJECT").len() > 1)
-        .then(|| ifc_lite_processing::extract_georeferencing_with_units(pass.src.content))
-        .flatten()
-        .and_then(|(_, units)| units.project);
-    let ids: Vec<u32> = pass
-        .of_type("IFCGEOMETRICREPRESENTATIONCONTEXT")
-        .into_iter()
-        .filter(|&id| pass.src.has(id))
-        .filter(|&id| {
-            let project = context_project(pass, Some(id));
-            if owner.is_none() { !unit_unreadable(pass, project) } else { project == owner }
-        })
-        .collect();
-    let mut first_3d = None;
-    for &id in &ids {
-        let Some((_, attrs)) = pass.src.entity(id) else { continue };
-        let context_type = attrs
-            .get(slot::IfcGeometricRepresentationContext::CONTEXT_TYPE.index())
-            .and_then(JsVal::as_str)
-            .map(|s| s.trim().to_uppercase())
-            .unwrap_or_default();
-        let dimension = attrs
-            .get(slot::IfcGeometricRepresentationContext::COORDINATE_SPACE_DIMENSION.index())
-            .and_then(JsVal::as_num);
-        if dimension == Some(3.0) && first_3d.is_none() {
-            first_3d = Some(id);
-        }
-        if context_type == "MODEL" && dimension == Some(3.0) {
-            return Some(id);
-        }
-    }
-    first_3d.or_else(|| ids.first().copied())
 }
 
 fn real_or_unset(v: Option<&Value>) -> Result<String, Unwritable> {
@@ -256,7 +217,14 @@ fn map_unit_token(pass: &mut Pass<'_, '_>, unit: &Value) -> Result<String, Unwri
 
 /// Create the `IfcMapConversion` from the preferred context to `crs_id`, or
 /// report that no context exists.
-fn create_map_conversion(pass: &mut Pass<'_, '_>, crs_id: u32, mc: &Map<String, Value>, source_crs: &[u32], file_schema: &str) -> Result<(), Unwritable> {
+fn create_map_conversion(
+    pass: &mut Pass<'_, '_>,
+    crs_id: u32,
+    mc: &Map<String, Value>,
+    source_crs: &[u32],
+    regenerated: &[(u32, &str)],
+    file_schema: &str,
+) -> Result<(), Unwritable> {
     // A create needs the whole position (`+ 0.0` below folds -0 to 0): a partial edit whose record was deleted is refused, never written as 0.
     let pos = ["eastings", "northings", "orthogonalHeight"].map(|k| mc.get(k).filter(|v| !v.is_null()).map_or(f64::NAN, js_to_number));
     if pos.iter().any(|n| n.is_nan()) {
@@ -269,7 +237,7 @@ fn create_map_conversion(pass: &mut Pass<'_, '_>, crs_id: u32, mc: &Map<String, 
     }
     // The planner names the SourceCRS; a host that does not plan leaves the choice to the file's own contexts.
     let context = if source_crs.is_empty() {
-        preferred_context(pass)
+        preferred_context(pass, regenerated)
     } else {
         let contexts = pass.of_type("IFCGEOMETRICREPRESENTATIONCONTEXT");
         source_crs.iter().copied().find(|id| contexts.contains(id))
@@ -286,8 +254,9 @@ fn create_map_conversion(pass: &mut Pass<'_, '_>, crs_id: u32, mc: &Map<String, 
     Ok(())
 }
 
-/// `applyGeoreferencingMutations`.
-pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &str) -> Result<(), Unwritable> {
+/// `applyGeoreferencingMutations`. `regenerated`: the property sets this
+/// session's edits write anew, by the object they belong to.
+pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, regenerated: &[(u32, &str)], file_schema: &str) -> Result<(), Unwritable> {
     let crs_ids = pass.of_type("IFCPROJECTEDCRS");
     let mut mc_ids = pass.of_type("IFCMAPCONVERSION");
     // The edited record is `mc_ids[0]`: an IfcMapConversionScaled exactly
@@ -295,7 +264,9 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
     let first_is_scaled = mc_ids.is_empty();
     mc_ids.extend(pass.of_type("IFCMAPCONVERSIONSCALED"));
 
-    refuse_unreadable_unit(pass, mc_ids.first().copied().filter(|_| requests_anything(g)))?;
+    if requests_anything(g) {
+        refuse_unreadable_unit(pass, mc_ids.first().copied(), !g.source_crs.is_empty(), regenerated)?;
+    }
     // A CRS edit is about the CRS the conversion targets; else the file's first (no conversion), or its only one, which the conversion without a live target then takes.
     let target = mc_ids.first().and_then(|&id| target_crs(pass, id));
     let live_target = target.filter(|t| crs_ids.contains(t));
@@ -383,12 +354,12 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
             // `linkConversionToCrs`: the file's own conversion has no live target here (refused above), so it takes the new CRS.
             edit_existing(pass, mc_id, vec![("TargetCRS".to_string(), format!("#{crs_id}"))]);
         } else if let Some(mc) = &g.map_conversion {
-            create_map_conversion(pass, crs_id, mc, &g.source_crs, file_schema)?;
+            create_map_conversion(pass, crs_id, mc, &g.source_crs, regenerated, file_schema)?;
         } else if g.source_crs.is_empty() {
             return Err(Unwritable(format!("{UNPLANNED_REFUSAL} no position was given for the new IfcProjectedCRS.")));
         }
     } else if let (Some(mc), true, Some(&crs_id)) = (&g.map_conversion, mc_ids.is_empty(), crs_ids.first()) {
-        create_map_conversion(pass, crs_id, mc, &g.source_crs, file_schema)?;
+        create_map_conversion(pass, crs_id, mc, &g.source_crs, regenerated, file_schema)?;
     } else if g.map_conversion.is_some() && mc_ids.is_empty() && crs_ids.is_empty() {
         if g.source_crs.is_empty() {
             return Err(Unwritable(format!("{UNPLANNED_REFUSAL} {WITHOUT_CRS}")));

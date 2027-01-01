@@ -5,8 +5,9 @@
 //! #14634: the server answer names the length unit of a later project its
 //! georeference belongs to, and guesses nothing when that project's units
 //! cannot be read. The TS twin is `georef-later-project-14634.test.ts`.
+//! Read through the serialised metadata, as a client of the server does.
 
-use super::*;
+use ifc_lite_processing::{extract_georeferencing, process, Georeferencing, ProcessingRequest};
 
 const LATER: u32 = 1_000_000;
 
@@ -72,10 +73,23 @@ fn file(projects: &[String]) -> String {
     format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('g','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n", projects.join("\n"))
 }
 
-fn answer(projects: &[String]) -> (Georeferencing, GeoreferencingUnits) {
+/// What the answer says of the units of the georeference's project.
+#[derive(Debug, Default, PartialEq)]
+struct Units {
+    length_unit_scale: Option<f64>,
+    refused: Option<u32>,
+}
+
+fn answer(projects: &[String]) -> (Georeferencing, Units) {
     let text = file(projects);
-    let (geo, units) = extract_georeferencing_with_units(&text).expect("georeferencing");
+    let response = process(text.as_bytes(), &ProcessingRequest::default(), &mut ());
+    let metadata = serde_json::to_value(&response.metadata).expect("metadata");
+    let geo: Georeferencing = serde_json::from_value(metadata["georeferencing"].clone()).expect("georeferencing");
     assert_eq!(extract_georeferencing(&text).as_ref(), Some(&geo));
+    let units = Units {
+        length_unit_scale: metadata["georeferencing_length_unit_scale"].as_f64(),
+        refused: metadata["georeferencing_units_refused"].as_u64().map(|id| id as u32),
+    };
     (geo, units)
 }
 
@@ -104,7 +118,7 @@ fn the_same_unit_or_one_project_adds_nothing_14634() {
         vec![project(0, "m", "none", "none"), project(1, "none", "conversion", "none")],
     ] {
         let (geo, units) = answer(&projects);
-        assert_eq!(units, GeoreferencingUnits::default());
+        assert_eq!(units, Units::default());
         assert_eq!(geo.source.as_deref(), Some("mapConversion"));
     }
 }
@@ -123,7 +137,7 @@ fn an_unreadable_owner_unit_places_nothing_and_keeps_the_crs_14634() {
 
 #[test]
 fn a_later_rigid_operation_reads_the_plane_angle_unit_of_its_project_14634() {
-    let place = |(geo, _): (Georeferencing, GeoreferencingUnits)| [(geo.eastings * 1e9).round(), (geo.northings * 1e9).round()];
+    let place = |(geo, _): (Georeferencing, Units)| [(geo.eastings * 1e9).round(), (geo.northings * 1e9).round()];
     let expected = [8_594_366_927.0, 45_836_623_610.0];
     // Its own unit.
     assert_eq!(place(answer(&[project(0, "m", "none", "degree"), project(1, "m", "rigid", "radian")])), expected);
@@ -166,16 +180,6 @@ fn a_rigid_operation_beside_a_dangling_unit_places_nothing_14634() {
     assert_eq!(((geo.eastings * 1e9).round(), units.refused), (8_594_366_927.0, None));
 }
 
-#[test]
-fn the_processing_answer_carries_the_owner_units_14634() {
-    for (later, scale, refused) in [("mm", Some(0.001), None), ("m", None, None), ("unreadable", None, Some(LATER + 1))] {
-        let text = file(&[project(0, "m", "none", "none"), project(1, later, "conversion", "none")]);
-        let metadata = crate::processor::process(text.as_bytes(), &crate::processor::ProcessingRequest::default(), &mut ()).metadata;
-        assert_eq!((metadata.georeferencing_length_unit_scale, metadata.georeferencing_units_refused), (scale, refused), "{later}");
-        assert_eq!(metadata.georeferencing, extract_georeferencing(&text), "{later}");
-    }
-}
-
 /// Attached to an object in no project first: the next object tells whose the set is.
 #[test]
 fn an_object_in_no_project_is_passed_over_14634() {
@@ -189,11 +193,11 @@ fn an_object_in_no_project_is_passed_over_14634() {
         let before = format!("#78=IFCRELDEFINESBYPROPERTIES('0orphanrel0000000000000',$,$,$,(#77),#{});\n{set}", LATER + 40);
         for text in [mixed, before] {
             let (_, units) = answer(&[project(0, first, "none", "none"), orphan.to_string(), text]);
-            assert_eq!((units.length_unit_scale, units.project), (Some(scale), Some(LATER + 1)), "{first} then {later}");
+            assert_eq!(units.length_unit_scale, Some(scale), "{first} then {later}");
         }
         // Attached to nothing in a project: the first project's unit, as before.
         let (_, units) = answer(&[project(0, first, "none", "none"), orphan.to_string(), set.replace(&site, &format!("(#77),#{});", LATER + 40))]);
-        assert_eq!(units, GeoreferencingUnits::default());
+        assert_eq!(units, Units::default());
     }
 }
 
@@ -203,7 +207,7 @@ fn an_unreadable_first_unit_is_not_the_later_projects_14634() {
     let first = || project(0, "unreadable", "none", "none");
     // None declared: nothing is refused, and no scale is named.
     let (geo, units) = answer(&[first(), project(1, "none", "conversion", "none")]);
-    assert_eq!((geo.source.as_deref(), geo.eastings, units), (Some("mapConversion"), 2_600_000.0, GeoreferencingUnits::default()));
+    assert_eq!((geo.source.as_deref(), geo.eastings, units), (Some("mapConversion"), 2_600_000.0, Units::default()));
     // Metres declared: named, though equal to the placeholder of the unit that cannot be read.
     for (later, scale) in [("m", 1.0), ("mm", 0.001)] {
         let (geo, units) = answer(&[first(), project(1, later, "conversion", "none")]);
@@ -256,6 +260,6 @@ fn a_scaled_set_completes_the_plain_one_only_in_the_same_length_unit_14634() {
     for (unit, northings) in [("mm", 0.0), ("m", 1_200_000.0)] {
         let scaled = project(1, unit, "epset", "none").replace("'ePSet_MapConversion'", "'ePSet_MapConversionScaled'");
         let (geo, units) = answer(&[project(0, "m", "none", "none"), plain.to_string(), scaled]);
-        assert_eq!((geo.eastings, geo.northings, units), (2_600_000.0, northings, GeoreferencingUnits::default()), "{unit}");
+        assert_eq!((geo.eastings, geo.northings, units), (2_600_000.0, northings, Units::default()), "{unit}");
     }
 }

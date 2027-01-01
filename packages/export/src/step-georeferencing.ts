@@ -29,7 +29,7 @@ import { escapeStepString, textEdit, toStepReal } from './step-serialization.js'
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { hasGeorefEdits } from './step-coordinate-options.js';
 import { resolveMapUnitReference } from './step-map-unit.js';
-import { isUnitUnreadable, refuseUnreadableUnit } from './step-georef-set-units.js';
+import { isUnitUnreadable, refuseUnreadableUnit, repairedSetProject } from './step-georef-set-units.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { georefRefusal, reportWarning, type WarningDetailSink } from './export-warning-details.js';
 
@@ -105,7 +105,7 @@ export function applyGeoreferencingMutations(
     (typeName) => pass.effective.byType.get(typeName) ?? [],
   );
 
-  if (hasGeorefEdits(gm)) refuseUnreadableUnit(pass, ctx.propertySets, existingMcIds[0]);
+  if (hasGeorefEdits(gm)) refuseUnreadableUnit(pass, ctx.propertySets, existingMcIds[0], Boolean(gm.sourceCrs?.length));
   // A CRS edit is about the CRS the conversion targets; else the file's first (no conversion), or its only one, which the conversion without a live target then takes.
   const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
   const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
@@ -333,7 +333,7 @@ function mapConversionLine(id: number, contextId: number, crsId: number, mc: Map
 function findPreferredGeometricRepresentationContextId(pass: ExportPass, ctx: GeorefContext): number | null {
   if (!ctx.entityExtractor) return null;
 
-  const owner = laterGeoreferenceProject(ctx.dataStore);
+  const owner = laterGeoreferenceProject(ctx.dataStore) ?? repairedSetProject(pass, ctx.propertySets);
   // @raw-entity-enumeration-ok effective.byType chooses live contexts; source byId only restricts to records this source-byte reader can decode
   const contextIds = (pass.effective.byType.get('IFCGEOMETRICREPRESENTATIONCONTEXT') ?? [])
     .filter((id) => {

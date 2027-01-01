@@ -5,13 +5,9 @@ use ifc_lite_core::slot;
 use ifc_lite_processing::project_units::ProjectOwners;
 
 use super::extract::extract_entity;
-use super::georef::UNPLANNED_REFUSAL;
 use super::georef_set_members::final_line;
 use super::jsval::JsVal;
 use super::pass::Pass;
-use super::values::Unwritable;
-
-const UNREADABLE_UNIT: &str = "Cannot edit the file's IfcMapConversion: it belongs to an IfcProject whose length unit cannot be read, so the edit would be in an unknown unit. Correct the IfcUnitAssignment of that project, or replace the georeference. Nothing was written.";
 
 // Match the TypeScript reader's one-part-per-billion relative tolerance.
 const UNIT_RELATIVE_TOLERANCE: f64 = 1e-9;
@@ -22,7 +18,7 @@ pub(super) struct LengthUnit {
     pub(super) metres: f64,
 }
 
-fn record(pass: &Pass<'_, '_>, id: u32) -> Option<(String, Vec<JsVal>)> {
+pub(super) fn record(pass: &Pass<'_, '_>, id: u32) -> Option<(String, Vec<JsVal>)> {
     let line = final_line(pass, id).ok()??;
     extract_entity(&line).map(|(_, ty, attrs)| (ty, attrs))
 }
@@ -135,13 +131,13 @@ fn ownership_as_written(pass: &Pass<'_, '_>) -> String {
 /// `IfcRelDefinesByProperties` attaches it to, or that object's project. An
 /// object in no project is passed over. The first project when there is one,
 /// or none is found. The rule readers use, on the relationships as written.
-fn property_set_project(pass: &Pass<'_, '_>, set: u32) -> Option<u32> {
+pub(super) fn property_set_project(pass: &Pass<'_, '_>, set: u32) -> Option<u32> {
     let projects = pass.of_type("IFCPROJECT");
     let first = projects.first().copied();
     if projects.len() <= 1 {
         return first;
     }
-    let mut owners = None;
+    let mut owner_of = object_projects(pass, &projects);
     for rel in pass.of_type("IFCRELDEFINESBYPROPERTIES") {
         let Some((_, attrs)) = record(pass, rel) else { continue };
         let to = attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()).and_then(JsVal::as_num);
@@ -149,20 +145,27 @@ fn property_set_project(pass: &Pass<'_, '_>, set: u32) -> Option<u32> {
             continue;
         }
         let objects = attrs.get(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index()).and_then(JsVal::as_arr).unwrap_or_default();
-        for object in objects.iter().filter_map(JsVal::as_num).map(|id| id as u32) {
-            if projects.contains(&object) {
-                return Some(object);
-            }
-            let owners = owners.get_or_insert_with(|| {
-                let written = ownership_as_written(pass);
-                ProjectOwners::resolve(written.as_bytes(), &mut ifc_lite_core::EntityDecoder::new(written.as_bytes()))
-            });
-            if let Some(owner) = owners.placed_in(object) {
-                return Some(owner);
-            }
+        if let Some(owner) = objects.iter().filter_map(JsVal::as_num).find_map(|id| owner_of(id as u32)) {
+            return Some(owner);
         }
     }
     first
+}
+
+/// The project an object is, or is placed in, as written; `None` for an
+/// object in none.
+pub(super) fn object_projects<'p>(pass: &'p Pass<'_, '_>, projects: &'p [u32]) -> impl FnMut(u32) -> Option<u32> + 'p {
+    let mut owners = None;
+    move |object| {
+        if projects.contains(&object) {
+            return Some(object);
+        }
+        let owners = owners.get_or_insert_with(|| {
+            let written = ownership_as_written(pass);
+            ProjectOwners::resolve(written.as_bytes(), &mut ifc_lite_core::EntityDecoder::new(written.as_bytes()))
+        });
+        owners.placed_in(object)
+    }
 }
 
 /// The length unit `project` declares: `None` when it declares none,
@@ -193,25 +196,16 @@ pub(super) fn unit_unreadable(pass: &Pass<'_, '_>, project: Option<u32>) -> bool
     if !matches!(declared_length_unit(pass, project), Some(None)) {
         return false;
     }
-    let content = pass.src.content;
-    !pass.src.has(id)
-        || ifc_lite_core::ProjectUnits::resolve(&mut ifc_lite_core::EntityDecoder::new(content), id)
-            .length_unit_or_inherit(ifc_lite_core::LengthUnit { scale: 1.0, unusable_factor: None })
-            .unusable_factor
-            .is_some()
+    !pass.src.has(id) || file_unit_unreadable(pass, id)
 }
 
-/// Refuse edits of map conversion `conversion` when it belongs to a project
-/// in such a unit: they would be in a unit nobody stated.
-pub(super) fn refuse_unreadable_unit(pass: &Pass<'_, '_>, conversion: Option<u32>) -> Result<(), Unwritable> {
-    let Some(conversion) = conversion.filter(|_| pass.of_type("IFCPROJECT").len() > 1) else { return Ok(()) };
-    let source_crs = record(pass, conversion)
-        .and_then(|(_, attrs)| attrs.get(slot::IfcCoordinateOperation::SOURCE_CRS.index())?.as_num())
-        .map(|id| id as u32);
-    if source_crs.is_some() && unit_unreadable(pass, context_project(pass, source_crs)) {
-        return Err(Unwritable(format!("{UNPLANNED_REFUSAL} {UNREADABLE_UNIT}")));
-    }
-    Ok(())
+/// Whether the file, before this session, declares a length unit for
+/// `project` that cannot be read.
+pub(super) fn file_unit_unreadable(pass: &Pass<'_, '_>, project: u32) -> bool {
+    ifc_lite_core::ProjectUnits::resolve(&mut ifc_lite_core::EntityDecoder::new(pass.src.content), project)
+        .length_unit_or_inherit(ifc_lite_core::LengthUnit { scale: 1.0, unusable_factor: None })
+        .unusable_factor
+        .is_some()
 }
 
 /// The project whose length unit `project` is in: itself, or the first one

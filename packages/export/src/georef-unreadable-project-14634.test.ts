@@ -69,6 +69,34 @@ describe('georeferencing edits and a later project with an unreadable length uni
     expect((await save(file(plan, project(1, 'mm')), WHOLE)).text).toMatch(new RegExp(`=IFCMAPCONVERSION\\(#${LATER + 10},`));
   });
 
+  describe('placed by property sets alone', () => {
+    const PSET = 'ePSet_MapConversion';
+    const sets = file(project(0, 'm'), project(1, 'unreadable', 'epset'));
+
+    it('refuses to write their edit as a new map conversion on the first project', async () => {
+      // All that an edit can start from are numbers in the unknown unit.
+      for (const text of [sets, sets.replace(`'${PSET}'`, `'${PSET}Scaled'`)]) {
+        for (const edits of [WHOLE, { mapConversion: POSITION }, { projectedCRS: { name: 'EPSG:2056' } }]) {
+          await expect(save(text, edits)).rejects.toThrow('belongs to an IfcProject whose length unit cannot be read');
+        }
+      }
+      // Also where the session edited the set, which is then written anew.
+      await expect(save(sets, WHOLE, (view) => view.setProperty(LATER + 1, PSET, 'Eastings', 5))).rejects.toThrow('whose length unit cannot be read');
+    });
+
+    it('writes it where the caller names the context, the session deleted the set, or the set of another project places the file', async () => {
+      expect((await save(sets, { ...WHOLE, sourceCrs: [10] })).text).toMatch(/=IFCMAPCONVERSION\(#10,/);
+      expect((await save(sets, WHOLE, (view) => view.deletePropertySet(LATER + 1, PSET))).text).toMatch(/=IFCMAPCONVERSION\(#10,/);
+      const scaled = project(1, 'unreadable', 'epset').replace(`'${PSET}'`, `'${PSET}Scaled'`);
+      expect((await save(file(project(0, 'm', 'epset'), scaled), WHOLE)).text).toMatch(/=IFCMAPCONVERSION\(#10,/);
+    });
+
+    it('writes it on its own project once the session repaired the unit', async () => {
+      const { text } = await save(sets, WHOLE, (view) => view.setPositionalAttribute(LATER + 2, 0, ['#3']));
+      expect(text).toMatch(new RegExp(`=IFCMAPCONVERSION\\(#${LATER + 10},`));
+    });
+  });
+
   it('IFCX: leaves out a position edited in that unit, and says so', async () => {
     const { value, leftOut } = resolveIfc5Georeference({ dataStore: await parse(unreadable), georefMutations: WHOLE });
     expect(value).toBeUndefined();

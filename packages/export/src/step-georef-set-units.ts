@@ -3,12 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RelationshipType } from '@ifc-lite/data';
-import { hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
+import { georefPsetKey, hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { ExportPass } from './step-exporter.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import { georefRefusal } from './export-warning-details.js';
-import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
+import { entityLineText, getPropertySetName, type PropertySetContext } from './step-property-set-readers.js';
 
 type WrittenRecord = ReturnType<typeof decodeNativeSetLine>;
 
@@ -143,20 +143,45 @@ export function propertySetProject(pass: ExportPass, ctx: PropertySetContext, se
   const projects = pass.effective.byType.get('IFCPROJECT') ?? [];
   if (projects.length <= 1) return projects[0];
   const names = new RegExp(`#0*${setId}(?!\\d)`);
-  let ownership: Ownership | undefined;
+  const ownerOf = objectProjects(pass, ctx, projects);
   for (const relId of pass.effective.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []) {
     // The source text rules out a relationship only where the session did not edit it: an edit can attach the set.
     if (!isEdited(pass, ctx, relId) && !names.test(entityLineText(ctx, relId) ?? '')) continue;
     const rel = finalRecord(pass, ctx, relId);
     if (rel?.attributes[5] !== setId) continue;
     for (const object of Array.isArray(rel.attributes[4]) ? rel.attributes[4] : []) {
-      if (typeof object !== 'number') continue;
-      if (projects.includes(object)) return object;
-      const owner = resolveOwningIfcProjectId({ ...ctx.dataStore.entityIndex, byType: pass.effective.byType }, ownership ??= ownershipAsWritten(pass, ctx), object);
+      const owner = typeof object === 'number' ? ownerOf(object) : undefined;
       if (owner !== undefined) return owner;
     }
   }
   return projects[0];
+}
+
+/** The project an object is, or is placed in, as written; `undefined` for an object in none. */
+function objectProjects(pass: ExportPass, ctx: PropertySetContext, projects: readonly number[]): (object: number) => number | undefined {
+  let ownership: Ownership | undefined;
+  return (object) => projects.includes(object) ? object
+    : resolveOwningIfcProjectId({ ...ctx.dataStore.entityIndex, byType: pass.effective.byType }, ownership ??= ownershipAsWritten(pass, ctx), object);
+}
+
+/**
+ * The project of the operation property set that places a file without a map conversion record, as written: the plain
+ * set before the scaled one, as readers take them. A set this session edited is written anew for its object, and a set
+ * it deleted places nothing. `undefined` in a file with one project, or without such a set.
+ */
+export function operationSetProject(pass: ExportPass, ctx: PropertySetContext): number | undefined {
+  const projects = pass.effective.byType.get('IFCPROJECT') ?? [];
+  if (projects.length <= 1) return undefined;
+  const sets = (pass.effective.byType.get('IFCPROPERTYSET') ?? [])
+    .filter((id) => !pass.skipPropertySetIds.has(id) && (pass.allowedEntityIds === null || pass.allowedEntityIds.has(id)))
+    .map((id) => ({ id, key: georefPsetKey(getPropertySetName(ctx, id) ?? undefined) }));
+  for (const key of ['mapConversion', 'mapConversionScaled'] as const) {
+    const edited = pass.newPropertySets.find(({ psets }) => psets.some((set) => georefPsetKey(set.name) === key));
+    if (edited) return objectProjects(pass, ctx, projects)(edited.entityId) ?? projects[0];
+    const set = sets.find((candidate) => candidate.key === key);
+    if (set) return propertySetProject(pass, ctx, set.id);
+  }
+  return undefined;
 }
 
 /** The length unit `project` declares: `undefined` when it declares none, `null` when that cannot be read. */
@@ -186,11 +211,26 @@ export function isUnitUnreadable(pass: ExportPass, ctx: PropertySetContext, proj
   return (pass.isOverlayCreated(project) || hasUnreadableLengthUnit(ctx.dataStore, project)) && declaredLengthUnit(pass, ctx, project) === null;
 }
 
-/** Refuse edits of map conversion `conversionId` when it belongs to a project in such a unit: they would be in a unit nobody stated. */
-export function refuseUnreadableUnit(pass: ExportPass, ctx: PropertySetContext, conversionId: number | undefined): void {
-  if (conversionId === undefined || (pass.effective.byType.get('IFCPROJECT')?.length ?? 0) <= 1) return;
-  const sourceCrs = finalRecord(pass, ctx, conversionId)?.attributes[0];
-  if (typeof sourceCrs === 'number' && isUnitUnreadable(pass, ctx, contextProject(pass, ctx, sourceCrs))) throw georefRefusal('georefUnreadableUnit');
+/**
+ * Refuse georeferencing edits of a file placed by a project in such a unit: they would be in a unit nobody stated.
+ * `conversionId` is the map conversion they edit. Without one they create it, and the numbers they start from are those
+ * of an operation property set; only a host that `planned` the write has chosen another project for them.
+ */
+export function refuseUnreadableUnit(pass: ExportPass, ctx: PropertySetContext, conversionId: number | undefined, planned: boolean): void {
+  if ((pass.effective.byType.get('IFCPROJECT')?.length ?? 0) <= 1) return;
+  const sourceCrs = conversionId === undefined ? undefined : finalRecord(pass, ctx, conversionId)?.attributes[0];
+  const project = typeof sourceCrs === 'number' ? contextProject(pass, ctx, sourceCrs)
+    : conversionId === undefined && !planned ? operationSetProject(pass, ctx) : undefined;
+  if (isUnitUnreadable(pass, ctx, project)) throw georefRefusal('georefUnreadableUnit');
+}
+
+/**
+ * The later project whose operation property set states the georeference, where this session repaired the length unit
+ * the file states for it: {@link refuseUnreadableUnit} let the edit pass, and it is in the unit of that project.
+ */
+export function repairedSetProject(pass: ExportPass, ctx: PropertySetContext): number | undefined {
+  const project = operationSetProject(pass, ctx);
+  return hasUnreadableLengthUnit(ctx.dataStore, project) ? project : undefined;
 }
 
 /** The project whose length unit `project` is in: itself, or the first one when it declares none. */

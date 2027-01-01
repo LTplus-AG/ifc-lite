@@ -65,15 +65,20 @@ impl Solid {
     /// point or an edge is used twice.
     #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
     fn rings(&self, patch: &[usize]) -> Option<Vec<Ring>> {
-        let mut rings = Vec::new();
-        for ids in boundary_rings(&self.faces, patch)? {
+        Some(self.at(boundary_rings(&self.faces, patch)?))
+    }
+
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    fn at(&self, rings: Vec<Vec<usize>>) -> Vec<Ring> {
+        let mut at = Vec::with_capacity(rings.len());
+        for ids in rings {
             let mut ring = Ring::with_capacity(ids.len());
             for i in ids {
                 ring.push(self.points[i]);
             }
-            rings.push(ring);
+            at.push(ring);
         }
-        Some(rings)
+        at
     }
 }
 
@@ -271,7 +276,13 @@ fn sweep_between(view: &View, solid: &Solid, ends: V3) -> Option<Tunnel> {
             return None;
         }
     }
-    let (far, rings) = (solid.rings(&caps[0])?, solid.rings(&caps[1])?);
+    let mut outline = |cap: &[usize]| {
+        let ids = boundary_rings(&solid.faces, cap)?;
+        // Once both match, their own corners need no look at the outline.
+        ids.iter().flatten().for_each(|&p| on_side[p] = false);
+        Some(solid.at(ids))
+    };
+    let (far, rings) = (outline(&caps[0])?, outline(&caps[1])?);
     // A turned sweep has the same outline at both ends, but not in one place.
     let same = |a: V3, b: V3| {
         let gap = sub(a, b);

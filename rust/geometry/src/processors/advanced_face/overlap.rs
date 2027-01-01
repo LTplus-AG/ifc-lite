@@ -183,6 +183,12 @@ fn plane_faces_overlap(shell: &[&mut FacePlan]) -> bool {
     any_overlap(&mut regions, MAX_WORK)
 }
 
+/// Whether a shell has round faces and they take the points of their edges.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn follows_edges(shell: &[&mut FacePlan]) -> bool {
+    shell.iter().any(|face| face.geometry.is_round()) && !plane_faces_overlap(shell)
+}
+
 /// Step the round faces of a shell evenly if two of its plane faces cover the
 /// same place. Closed at its round seams, such a shell would have those two
 /// turned against each other. Whether it was one.

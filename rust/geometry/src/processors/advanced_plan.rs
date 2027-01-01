@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned advanced-shell faces and standalone spline surface construction.
 use super::advanced_face::{
-    lower_bspline, lower_face, note_face_refused, overlap, parse_rational_weights, BSplinePlan, FacePlan,
+    lower_bspline, lower_face, note_face_refused, overlap, parse_rational_weights, shared_steps, BSplinePlan, FacePlan,
 };
 use crate::{Error, Mesh, Result, TessellationQuality};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
 /// A face that fails to triangulate (e.g. an un-triangulable holed planar
 /// face, #5053) is skipped rather than aborting the whole solid, mirroring
@@ -56,6 +56,26 @@ pub(crate) fn lower_brep(
     let faces = faces_attr
         .as_list()
         .ok_or_else(|| Error::geometry("Expected face list".to_string()))?;
+    let mut plans = shared_steps::lower_shell(
+        || lower_faces(faces, decoder, quality, rtc_file_units),
+        |entry| entry.plan.as_mut(),
+    );
+    let mut shell: Vec<_> = plans.iter_mut().filter_map(|entry| entry.plan.as_mut()).collect();
+    overlap::keep_even_steps(&mut shell, quality);
+    Ok(AdvancedBrepPlan {
+        faces: plans,
+        rtc_applied: rtc_file_units.is_some(),
+        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
+        entity_id: entity.id,
+    })
+}
+
+fn lower_faces(
+    faces: &[AttributeValue],
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
+) -> Vec<FaceEntry> {
     let mut plans = Vec::new();
     for face_ref in faces {
         let Some(id) = face_ref.as_entity_ref() else {
@@ -97,14 +117,7 @@ pub(crate) fn lower_brep(
             surface_kind,
         });
     }
-    let mut shell: Vec<_> = plans.iter_mut().filter_map(|entry| entry.plan.as_mut()).collect();
-    overlap::keep_even_steps(&mut shell, quality);
-    Ok(AdvancedBrepPlan {
-        faces: plans,
-        rtc_applied: rtc_file_units.is_some(),
-        #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
-        entity_id: entity.id,
-    })
+    plans
 }
 
 impl AdvancedBrepPlan {

@@ -12,7 +12,7 @@
 //! authored face order, exactly as the single-pass walk produced it.
 
 use super::super::advanced_face::{bounded::is_bounded_surface, note_face_refused};
-use super::super::advanced_face::{conform, lower_face, overlap, FacePlan};
+use super::super::advanced_face::{conform, lower_face, overlap, shared_steps, FacePlan};
 use super::super::diagnostic_capture;
 use super::super::helpers::FaceData;
 use super::faceted::FacetedBrepProcessor;
@@ -38,6 +38,15 @@ enum SurfaceFace {
 struct FaceEntry {
     face: Option<SurfaceFace>,
     source_reports: ConstructionReports,
+}
+
+impl FaceEntry {
+    fn advanced(&mut self) -> Option<&mut FacePlan> {
+        match &mut self.face {
+            Some(SurfaceFace::Advanced { plan, .. }) => Some(plan),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -86,20 +95,19 @@ pub(super) fn lower(
             continue;
         };
         let first = plan.faces.len();
-        for face_id in face_ids {
-            let (face, source_reports) =
-                diagnostic_capture::capture(|| lower_entry(face_id, decoder, quality, rtc_file_units, &mut points));
-            plan.faces.push(FaceEntry {
-                face,
-                source_reports,
-            });
-        }
-        let mut shell = Vec::new();
-        for entry in &mut plan.faces[first..] {
-            if let Some(SurfaceFace::Advanced { plan, .. }) = &mut entry.face {
-                shell.push(plan);
-            }
-        }
+        plan.faces.extend(shared_steps::lower_shell(
+            || {
+                let mut lower = |&face_id: &u32| {
+                    let (face, source_reports) = diagnostic_capture::capture(|| {
+                        lower_entry(face_id, decoder, quality, rtc_file_units, &mut points)
+                    });
+                    FaceEntry { face, source_reports }
+                };
+                face_ids.iter().map(&mut lower).collect()
+            },
+            FaceEntry::advanced,
+        ));
+        let mut shell: Vec<_> = plan.faces[first..].iter_mut().filter_map(FaceEntry::advanced).collect();
         if overlap::keep_even_steps(&mut shell, quality) {
             continue;
         }

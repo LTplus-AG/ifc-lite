@@ -44,6 +44,7 @@ mod planar_slab;
 mod polyline;
 mod profile_curve;
 mod revolution;
+pub(super) mod shared_steps;
 mod surfaces;
 #[cfg(test)]
 mod ramp_trim_tests;

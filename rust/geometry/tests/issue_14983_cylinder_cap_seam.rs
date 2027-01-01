@@ -8,7 +8,7 @@
 
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
-use ifc_lite_geometry::{GeometryRouter, Mesh, TessellationQuality};
+use ifc_lite_geometry::{scale_segments, GeometryRouter, Mesh, TessellationQuality};
 use std::f64::consts::{PI, TAU};
 use std::fmt::Write;
 
@@ -517,4 +517,39 @@ fn oversized_revolved_face_is_refused_without_blowup_14983() {
         mesh.indices.is_empty() && mesh.positions.is_empty(),
         "oversized {profile_count}x{ring_count} revolved face must be refused cleanly"
     );
+}
+
+/// A closed slit must not cost roundness: at every level, a round side has at
+/// least the steps it took on its own before it followed the arcs of its caps,
+/// one per 10 degrees at `Medium` and never fewer than six.
+#[test]
+fn round_sides_keep_their_roundness_at_every_level_14983() {
+    let (r, h) = (0.5, 1.0);
+    for degrees in [20.0_f64, 60.0, 90.0, 180.0] {
+        let angle = degrees.to_radians();
+        let (x, y) = (r * angle.cos(), r * angle.sin());
+        let mut b = BrepBuilder::new();
+        let [c0, p0, q0, c1, p1, q1] = [(0.0, 0.0, 0.0), (r, 0.0, 0.0), (x, y, 0.0), (0.0, 0.0, h), (r, 0.0, h), (x, y, h)]
+            .map(|(x, y, z)| b.vertex(x, y, z));
+        let (arc0, arc1) = (b.circle_edge(p0, q0, 0.0, 0.0, 0.0, r), b.circle_edge(p1, q1, 0.0, 0.0, h, r));
+        let [cp0, qc0, cp1, qc1] = [(c0, p0), (q0, c0), (c1, p1), (q1, c1)].map(|(s, e)| b.line_edge(s, e));
+        let [vc, vp, vq] = [(c0, c1), (p0, p1), (q0, q1)].map(|(s, e)| b.line_edge(s, e));
+        let faces = [
+            b.plane_face(&[(qc0, false), (arc0, false), (cp0, false)]),
+            b.plane_face(&[(cp1, true), (arc1, true), (qc1, true)]),
+            b.plane_face(&[(cp0, true), (vp, true), (cp1, false), (vc, false)]),
+            b.plane_face(&[(qc0, true), (vc, true), (qc1, false), (vq, false)]),
+            b.cylinder_face(&[(arc0, true), (vq, true), (arc1, false), (vp, false)], 0.0, 0.0, 0.0, r),
+        ];
+        let source = b.build_member(&faces);
+        for quality in QUALITIES {
+            let mesh = tessellate(&source, quality);
+            let edges = EdgeLedger::build(&mesh, VertexKey::GridMul(1e5), Degenerate::Reject);
+            assert!(!edges.rejected() && !edges.is_empty() && edges.strictly_paired(), "{degrees} degrees at {quality:?}: open");
+            let steps = scale_segments((degrees / 10.0 + 1e-9).ceil() as usize, 6, 32, quality) as f64;
+            let before = 0.5 * r * r * h * steps * (angle / steps).sin();
+            let volume = signed_volume(&mesh);
+            assert!(volume > before * (1.0 - 1e-5), "{degrees} degrees at {quality:?}: {volume} m3, was {before}");
+        }
+    }
 }

@@ -6,13 +6,13 @@
 //!
 //! Each rim keeps its own deduplicated boundary angles across the face's
 //! covered span; intervals not crossed by a `follows_curve` boundary step on
-//! that rim are subdivided at `tol::EDGE_SEGMENT_ANGLE`.
+//! that rim are subdivided like an arc edge of the shell (`shared_steps.rs`).
 
 use super::{extent, places, turn, wrap, Polar, Rim, RimSteps, LONGEST_STEP, ON_AXIS_REL};
 use crate::float_order::{sort_nan_last, sort_pairs_nan_last};
 use crate::math::tol;
 use super::super::edge_loop::BoundaryLoop;
-use crate::{scale_segments, TessellationQuality};
+use crate::TessellationQuality;
 use std::f64::consts::TAU;
 
 struct SpanContext<'a> {
@@ -108,13 +108,8 @@ fn build_stations(
         stations.push((u0, a0));
         if !interval_contains(&curved, 0.5 * (u0 + u1)) {
             let gap = u1 - u0;
-            let segs = scale_segments(
-                (gap / tol::EDGE_SEGMENT_ANGLE).ceil() as usize,
-                1,
-                32,
-                ctx.quality,
-            )
-            .max(if ctx.full_turn && nodes.len() == 2 { 3 } else { 1 });
+            let segs = super::super::shared_steps::gap_segments(gap, nodes.len() == 2, ctx.quality)
+                .max(if ctx.full_turn && nodes.len() == 2 { 3 } else { 1 });
             for k in 1..segs {
                 let u = u0 + gap * (k as f64) / (segs as f64);
                 stations.push((u, wrap(origin + u)));

@@ -299,6 +299,6 @@ fn issue_14983_the_same_plate_with_a_real_hole_closes() {
         assert!(!edges.rejected() && !edges.is_empty() && edges.strictly_paired(), "{round:?}: the plate closes");
         let (up, down) = areas(&mesh, 0.1);
         assert!((0.12..0.13).contains(&up) && down < 1e-6, "{round:?}: {up} m2 up and {down} m2 down");
-        assert_eq!(wall(&mesh, 0.1), 60, "{round:?}: the wall steps with its rims");
+        assert_eq!(wall(&mesh, 0.1), 74, "{round:?}: the wall steps with its rims, 37 round a full turn");
     }
 }

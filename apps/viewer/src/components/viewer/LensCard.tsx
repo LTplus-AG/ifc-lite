@@ -17,6 +17,7 @@ import { tourAnchor, TOUR_ANCHORS, lensCardAnchor } from '@/lib/tours/anchors';
 import { TYPE_LABEL_KEYS } from './lens-editor-labels';
 import type { Lens, AutoColorLegendEntry } from '@/store/slices/lensSlice';
 import { useTranslation } from '@/i18n';
+import { shownLensName, shownRuleName } from '@/lib/lens/preset-names';
 import { RuleRow, AutoColorRow } from './LensLegendRows';
 import { useLegendByShape } from './useLegendByShape';
 
@@ -106,8 +107,8 @@ export function LensCard({
             ) : (
               <Palette className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
             )}
-            <span className="min-w-0 text-xs font-bold uppercase tracking-wider truncate @max-3xs/panel:whitespace-normal @max-3xs/panel:overflow-visible @max-3xs/panel:text-clip @max-3xs/panel:break-words @max-3xs/panel:wrap-anywhere text-foreground @max-3xs/panel:basis-full @max-3xs/panel:text-2xs @max-3xs/panel:tracking-normal">
-              {lens.name}
+            <span className="min-w-0 text-xs font-semibold truncate @max-3xs/panel:whitespace-normal @max-3xs/panel:overflow-visible @max-3xs/panel:text-clip @max-3xs/panel:break-words @max-3xs/panel:wrap-anywhere text-foreground @max-3xs/panel:basis-full @max-3xs/panel:text-2xs">
+              {shownLensName(lens, t)}
             </span>
           </span>
           <span className="text-2xs text-muted-foreground font-mono ml-auto @max-3xs/panel:ml-0 max-w-full truncate">
@@ -187,7 +188,7 @@ export function LensCard({
           {lens.rules.map(rule => (
             <RuleRow
               key={rule.id}
-              rule={rule}
+              rule={{ ...rule, name: shownRuleName(lens.id, rule, t) }}
               count={ruleCounts?.get(rule.id) ?? 0}
               isIsolated={isolatedRuleId === rule.id}
               onClick={onIsolateRule ? () => onIsolateRule(rule.id) : undefined}

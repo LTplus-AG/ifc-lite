@@ -118,10 +118,10 @@ ${ref(40)}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(base + 40)}',$,$,$,(${ref(1
 // Row 27 concerns only 2D symbols.
 export function plantedParts() {
   const missing = (name, bytes, options = {}) => ({ name, bytes, absent: [100], ...options });
-  const damaged = (name, bytes, evidence) => ({ name, bytes, absent: [], faults: [100], evidence });
+  const damaged = (name, bytes, evidence, volumeM3) => ({ name, bytes, absent: [], faults: [100], evidence, volumeM3 });
   const mapping = '#21=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);';
   const shared = { type: 'MappedRepresentation', copies: 3 };
-  const three = { bodies: [100, 101, 102, 200], absent: [100, 101, 102], batchSize: 2 };
+  const three = { bodyless: [], bodies: [100, 101, 102, 200], absent: [100, 101, 102], batchSize: 2 };
   return [
     { name: 'control: section within line', bytes: sections('10.,0.,0.', '8.'), absent: [] },
     { name: 'control: no placement', bytes: model('', { items: '#11', placement: '$' }), absent: [] },
@@ -153,10 +153,12 @@ export function plantedParts() {
 #15=IFCSHAPEREPRESENTATION(#4,'Body','SweptSolid',(#14));
 #16=IFCPRODUCTDEFINITIONSHAPE($,$,(#15));
 #17=IFCOPENINGELEMENT('${guid(17)}',$,'Opening',$,$,#5,#16,$,.OPENING.);
-#18=IFCRELVOIDSELEMENT('${guid(18)}',$,$,$,#100,#17);`, { items: '#11' }), 'unsupported'),
-    damaged('15 lost cutter', model('#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,#999);', { type: 'CSG' }), 'cut'),
-    damaged('16 missing boundary, plane used', halfSpace('0.5', '$'), 'cut'),
-    damaged('16 missing boundary, cut omitted', halfSpace('2.', '$'), 'cut'),
+#18=IFCRELVOIDSELEMENT('${guid(18)}',$,$,$,#100,#17);`, { items: '#11' }), 'unsupported', 4),
+    damaged('15 lost cutter', model('#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,#999);', { type: 'CSG' }), 'cut', 4),
+    // The host is 2 × 2 × 1 m. A plane halfway up removes half its volume.
+    // A plane that would erase the host must leave all of it in place.
+    damaged('16 missing boundary, plane used', halfSpace('0.5', '$'), 'cut', 2),
+    damaged('16 missing boundary, cut omitted', halfSpace('2.', '$'), 'cut', 4),
     missing('17 half-space consumes wall', halfSpace('2.', '#25')),
     missing('17 empty boolean', model(`#14=IFCBOOLEANRESULT(.INTERSECTION.,#11,#11);
 #20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,#14);`, { type: 'CSG' })),
@@ -164,7 +166,7 @@ export function plantedParts() {
     damaged('20 unreadable face bound', shell(false), 8),
     damaged('21 invalid point index', triangles('2.', 99), 1),
     damaged('22 collapsed triangle', triangles('1.000000001', 4), 1),
-    missing('23 second project with unusable unit', file(project(100, false) + '\n' + project(0, true))),
+    missing('23 second project with unusable unit', file(project(100, false) + '\n' + project(0, true)), { bodyless: [10, 110] }),
     missing('25 finite double outside mesh range', triangles('1.E39', 4)),
     missing('26 oversized record', model(`#20=IFCEXTRUDEDAREASOLID(#10,#3,#2,1.${',$'.repeat(500)});`)),
   ];

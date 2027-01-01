@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseMeshesViaPrePass } from './mesh-via-prepass.mjs';
 
-function volume(meshes, id) {
+export function volume(meshes, id) {
   let sum = 0;
   const selected = meshes.filter(m => m.expressId === id);
   assert.ok(selected.length, `missing #${id}`);

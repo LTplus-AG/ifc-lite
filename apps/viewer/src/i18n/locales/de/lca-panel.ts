@@ -23,6 +23,10 @@ export const lcaPanelDe = {
   'lcaPanel.total': 'Total',
   'lcaPanel.partial': { one: '{count} Anteil wurde nicht berechnet, das Total ist unvollständig.', other: '{count} Anteile wurden nicht berechnet, das Total ist unvollständig.' },
   'lcaPanel.gaps.title': 'Nicht berechnet',
+  'lcaPanel.assumedEqualShares': {
+    one: 'Bei fehlenden Mengenanteilen wurde das Volumen gleich aufgeteilt ({count} berechneter Anteil).',
+    other: 'Bei fehlenden Mengenanteilen wurde das Volumen gleich aufgeteilt ({count} berechnete Anteile).',
+  },
   'lcaPanel.gap.unresolved': 'Materialzuweisungen widersprechen sich oder sind nicht lesbar',
   'lcaPanel.gap.incomplete': 'Keine Materialvolumen',
   'lcaPanel.gap.noQuantity': 'Kein Volumen',

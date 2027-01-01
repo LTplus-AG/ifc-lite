@@ -155,3 +155,32 @@ describe('agreement between volume assignments (#16154)', () => {
     }
   });
 });
+
+it('labels a split without proportions and preserves complete totals (#16154)', () => {
+  const calculateShares = (sources: ('equal' | 'fraction')[]) => {
+    const shares = sources.map((fractionSource, i) => ({
+      materialName: i ? 'Steel' : 'Concrete', volume: 1 / sources.length, fractionSource,
+    }));
+    return calculate(sharesFromVolumes([{
+      entityId: 42, elementVolume: 1, complete: true, associations: [{ shares, unresolved: false }],
+    }]), synthetic(), new Map([['Concrete', { code: '01.002' }], ['Steel', { code: '01.050' }]]));
+  };
+  const assumed = calculateShares(['equal', 'equal']);
+  const authored = calculateShares(['fraction', 'fraction']);
+  expect(assumed.rows.map(r => r.fractionSource)).toEqual(['equal', 'equal']);
+  expect(authored.rows.map(r => r.fractionSource)).toEqual(['fraction', 'fraction']);
+  expect(assumed.totals).toEqual(authored.totals);
+  expect(assumed.incompleteRows).toBe(0);
+  expect(calculateShares(['equal']).rows[0].fractionSource).toBe('single');
+  expect(calculateShares(['fraction', 'equal']).rows[1].fractionSource).toBe('fraction');
+});
+
+it('needs no assumption to allocate a volume to one material named twice (#16154)', () => {
+  const shares = sharesFromVolumes([{ entityId: 1, complete: true, elementVolume: 1,
+    associations: [{ unresolved: false, shares: [
+      { materialName: 'Concrete', volume: 0.5, fractionSource: 'equal' },
+      { materialName: 'Concrete', volume: 0.5, fractionSource: 'equal' },
+    ] }] }]);
+  expect(shares.map(s => s.fractionSource)).toEqual(['single', 'single']);
+  expect(shares.reduce((sum, s) => sum + (s.quantities.m3 ?? 0), 0)).toBe(1);
+});

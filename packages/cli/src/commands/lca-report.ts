@@ -100,6 +100,8 @@ export interface LcaReport {
     partial: boolean;
     /** Calculated materials whose code is an unreviewed automatic match. */
     autoMatchedMaterials: number;
+    /** Calculated shares that use an equal split without authored proportions. */
+    assumedEqualShares: number;
   };
   totals: Record<IndicatorKey, Factors>;
   materials: LcaMaterialReport[];
@@ -266,6 +268,7 @@ export async function assessStoreLca(
       calculatedShares: result.rows.length - result.incompleteRows,
       uncalculatedShares: result.incompleteRows,
       partial: result.incompleteRows > 0,
+      assumedEqualShares: result.rows.filter(r => r.quantity && r.fractionSource === 'equal').length,
       autoMatchedMaterials: materials.filter((m) => m.impacts && m.matchSource === 'auto').length,
     },
     totals: result.totals,

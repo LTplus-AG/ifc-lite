@@ -5,6 +5,7 @@
 import type { Catalogue } from '../../registry';
 
 export const noticesRu = {
+  'lcaPanel.assumedEqualShares': 'При отсутствии пропорций объём разделён поровну. Число рассчитанных таким образом долей — {count}.',
   'lcaPanel.gap.unresolved': 'Назначения материалов противоречат друг другу или не читаются',
   // Cloud sources
   'notices.sources.synced': 'Файл {file} синхронизирован из {provider}',

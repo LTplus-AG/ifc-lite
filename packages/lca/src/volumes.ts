@@ -14,7 +14,7 @@ import { materialKey, type MaterialQuantity } from './calculate.js';
 
 export interface VolumeShareInput {
   materialName?: string;
-  fractionSource?: 'thickness' | 'fraction' | 'width-quantity' | 'equal' | 'single';
+  fractionSource?: MaterialQuantity['fractionSource'];
   /** m3, or `null` when the element has no volume to split. */
   volume: number | null;
 }
@@ -126,14 +126,22 @@ export function sharesFromVolumes(
     }
     // No material, or an empty set: one unnamed share keeps the element visible as unassigned.
     const shares: readonly VolumeShareInput[] = detailed.length ? detailed : [{ volume: el.elementVolume }];
+    const assumed = assumesEqual(shares);
+    const remainder = shares.some(s => s.fractionSource === 'fraction');
     for (const share of shares) {
       const authored = share.materialName ?? null;
       const materialName = materialKey(authored) ? authored : null;
-      out.push(
-        share.volume === null
-          ? { ...base, materialName, quantities: {}, unquantified: 'no-quantity' }
-          : { ...base, materialName, quantities: { m3: share.volume } },
-      );
+      const row: MaterialQuantity = share.volume === null
+        ? { ...base, materialName, quantities: {}, unquantified: 'no-quantity' }
+        : { ...base, materialName, quantities: { m3: share.volume } };
+      if (share.fractionSource) {
+        // One implicit constituent gets the exact remainder of the authored
+        // fractions. Repeated entries of one material still take one share.
+        row.fractionSource = share.fractionSource === 'equal' && !assumed
+          ? (remainder ? 'fraction' : 'single')
+          : share.fractionSource;
+      }
+      out.push(row);
     }
   }
   return out;

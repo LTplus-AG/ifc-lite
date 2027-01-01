@@ -23,6 +23,10 @@ export const lcaPanelIt = {
   'lcaPanel.total': 'Totale',
   'lcaPanel.partial': { one: '{count} quota non è stata calcolata, quindi il totale è parziale.', many: '{count} di quote non sono state calcolate, quindi il totale è parziale.', other: '{count} quote non sono state calcolate, quindi il totale è parziale.' },
   'lcaPanel.gaps.title': 'Non calcolato',
+  'lcaPanel.assumedEqualShares': {
+    one: 'In assenza di proporzioni, il calcolo ha usato quote uguali ({count} quota calcolata).',
+    other: 'In assenza di proporzioni, il calcolo ha usato quote uguali ({count} quote calcolate).',
+  },
   'lcaPanel.gap.unresolved': 'Le assegnazioni dei materiali sono in conflitto o illeggibili',
   'lcaPanel.gap.incomplete': 'Nessun volume di materiale',
   'lcaPanel.gap.noQuantity': 'Nessun volume',

@@ -19,7 +19,13 @@ interface BaseRequest {
   destructive?: boolean;
 }
 
-export interface ConfirmOptions extends BaseRequest { signal?: AbortSignal }
+export interface ConfirmOptions extends BaseRequest {
+  signal?: AbortSignal;
+  /** A list below the description. It scrolls, so the buttons stay in sight however long it is. */
+  lines?: readonly string[];
+  /** A sentence below `lines`, in sight as well. */
+  note?: string;
+}
 export interface PromptOptions extends BaseRequest {
   defaultValue?: string;
 }
@@ -78,6 +84,7 @@ export function ConfirmDialogHost() {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const linesRef = useRef<HTMLUListElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const pendingRef = useRef<DialogRequest[]>([]);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -125,7 +132,7 @@ export function ConfirmDialogHost() {
 
   const loopPopupFocus = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!current?.container || current.container.ownerDocument === document || event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
-    const first = current.kind === 'prompt' ? inputRef.current : cancelRef.current;
+    const first = current.kind === 'prompt' ? inputRef.current : linesRef.current ?? cancelRef.current;
     const last = confirmRef.current;
     const active = current.container.ownerDocument.activeElement;
     if (event.shiftKey && active === first) { event.preventDefault(); last?.focus(); }
@@ -163,6 +170,7 @@ export function ConfirmDialogHost() {
 
   const title = current?.options.title ?? t(current?.kind === 'prompt' ? 'viewerShell.dialog.promptTitle' : 'viewerShell.dialog.confirmTitle');
   const description = current?.options.description ?? '';
+  const { lines, note } = current?.kind === 'confirm' ? current.options : {};
   return (
     <PortalContainerProvider container={current?.container ?? null}>
       <Dialog key={current?.id ?? 'closed'} open={!!current} onOpenChange={(open) => { if (!open) finish(null); }}>
@@ -170,6 +178,7 @@ export function ConfirmDialogHost() {
           ref={dialogRef}
           role="alertdialog"
           hideCloseButton
+          scrollBody={!!lines}
           onKeyDown={loopPopupFocus}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
@@ -183,8 +192,21 @@ export function ConfirmDialogHost() {
         >
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>{description}</DialogDescription>
+            {!lines && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>
+          {lines && (
+            <DialogDescription asChild>
+              <div className="flex min-h-0 flex-1 flex-col gap-3">
+                <p>{description}</p>
+                {/* The keyboard scrolls a list only once it has the focus. */}
+                {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+                <ul ref={linesRef} tabIndex={0} className="min-h-0 flex-1 list-disc space-y-2 overflow-y-auto overscroll-contain break-words pl-5 text-foreground">
+                  {lines.map((line, index) => <li key={index}>{line}</li>)}
+                </ul>
+                {note && <p>{note}</p>}
+              </div>
+            </DialogDescription>
+          )}
           {current?.kind === 'prompt' && (
             <form id="viewer-prompt-form" onSubmit={(event: FormEvent) => { event.preventDefault(); finish(value); }}>
               <Label htmlFor="viewer-prompt-value">{t('common.value')}</Label>

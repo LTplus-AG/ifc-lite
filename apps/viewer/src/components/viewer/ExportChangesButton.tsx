@@ -31,6 +31,7 @@ import { buildExportFilename, downloadFile } from '@/lib/export/download';
 import { hasChangesToReview } from '@/lib/export/model-changes';
 import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, georefReviewNotes, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
+import { confirmExport, warningsNotAsked } from './ask-before-export';
 import { reportChangesExport } from './ExportChangesWarnings';
 import {
   ExportChangesReviewDialog,
@@ -216,6 +217,8 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         useViewerStore.getState(),
         defaultBuildArtifactsDeps,
       );
+      // Before the check below, so that it also sees an edit made while the question was open (#16106).
+      if (!await confirmExport(files.map(({ base, modelId, warnings }) => ({ name: base, modelIds: [modelId], warnings })), t)) return;
 
       // `buildChangedArtifacts` is async and yields to the event loop while it
       // runs (`StepExporter.exportAsync` pauses with `setTimeout(0)` between
@@ -276,7 +279,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         model_count: files.length,
         change_count: exportedChanges,
       });
-      reportChangesExport(files, skipped, exportedChanges, t, scheduleRefused);
+      reportChangesExport(files.map(file => ({ ...file, warnings: warningsNotAsked(file.warnings) })), skipped, exportedChanges, t, scheduleRefused);
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);

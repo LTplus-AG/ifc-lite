@@ -178,6 +178,10 @@ const shape = {
   'unit.area': [],
   'unit.volume': [],
   'unit.list': ['next', 'units'],
+  'ask.sizesTitle': [],
+  'ask.valuesTitle': [],
+  'ask.intro': [],
+  'ask.undo': [],
 } as const satisfies Record<Key, readonly string[]>;
 
 export function exportWarningMessageParameters(tail: string): readonly string[] | null {

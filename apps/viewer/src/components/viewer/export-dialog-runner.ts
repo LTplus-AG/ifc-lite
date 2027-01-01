@@ -20,7 +20,7 @@ import { landXmlIfcExportOutcome, type LandXmlIfcDownloadInput } from '@/lib/exp
 import { exportFailureMessage, exportModelStep } from '@/lib/export/model-step-export';
 import { assertPortableMergeSupported, packagePortableIfcAsync } from '@/lib/export/portable-ifc';
 import { mergedExportSummary, stepExportSummary } from '@/lib/export/step-export-summary';
-import { stepExportProgress } from '@/lib/export/step-progress.js';
+import { formatMergedExportProgress, stepExportProgress } from '@/lib/export/step-progress.js';
 import { sectionMergeInputs } from '@/lib/export/section-export';
 import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
@@ -35,6 +35,7 @@ import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONL
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { toast } from '@/components/ui/toast';
 import type { ExportProgress, SectionExportOptions } from '@ifc-lite/export';
+import { confirmExport, warningsNotAsked } from './ask-before-export';
 import { activeChangesJsonMutations, changedEntityIds, changesJsonCount, exportChangesJson } from './export-changes-json.js';
 import { buildMergeInputs, emptyMergeRefusal, mergedModels, mergeSkipNotice } from './export-merge-inputs';
 import type { resolveExportModel } from './export-model-selection';
@@ -125,16 +126,6 @@ export function hasFilterableExportProperties(p: FilterableExportPropertiesParam
   return hasFilterableIfc5Properties(p.dataStore, p.mutationView);
 }
 
-/** Format merged STEP exporter progress ticks for the dialog progress bar. */
-export function formatMergedExportProgress(p: ExportProgress): ExportProgressState {
-  return {
-    phase: p.phase === 'preparing' ? 'Preparing models...'
-      : p.phase === 'entities' ? `Processing entities${p.currentModel ? ` (${p.currentModel})` : ''}...`
-      : 'Assembling file...',
-    percent: p.percent, entitiesProcessed: p.entitiesProcessed, entitiesTotal: p.entitiesTotal, currentModel: p.currentModel,
-  };
-}
-
 export interface ExecuteExportDialogParams {
   selectedModel: ReturnType<typeof resolveExportModel>;
   selectedModelId: string;
@@ -163,8 +154,8 @@ export interface ExecuteExportDialogParams {
   setExportProgress: (progress: ExportProgressState | null) => void;
 }
 
-/** Execute the selected ExportDialog export workflow (LandXML, merged STEP, JSON delta, IFC5, or STEP). */
-export async function executeExportDialog(params: ExecuteExportDialogParams): Promise<ExportDialogShellResult> {
+/** Execute the selected ExportDialog export workflow (LandXML, merged STEP, JSON delta, IFC5, or STEP). `null`: the user cancelled it. */
+export async function executeExportDialog(params: ExecuteExportDialogParams): Promise<ExportDialogShellResult | null> {
   const {
     selectedModel, selectedModelId, schema, isIfc5, exportScope, includeGeometry, applyMutations,
     changesOnly, visibleOnly, unitReconciliation, onlyKnownProperties, getMutationView,
@@ -244,6 +235,8 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       });
 
       setExportProgress(null);
+      const warnings = [...prepared.shownWarnings, ...exportWarnings(result.stats), ...shownRoomWarnings(portableByModel)];
+      if (!await confirmExport([{ name: '', modelIds: mergeModelIds, warnings }], t)) return null;
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
 
       // Named for the first model: `keep-first` makes its IfcProject the merged file's.
@@ -252,7 +245,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       if (applyMutations) reportMergedScheduleRefusal(mergeInputs, schema, { ...useViewerStore.getState(), loadedModelCount: models.size });
       const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
-      return stepExportResult(msg, [...prepared.shownWarnings, ...exportWarnings(result.stats), ...shownRoomWarnings(portableByModel)], t);
+      return stepExportResult(msg, warningsNotAsked(warnings), t);
     }
 
     if (!selectedModel) {
@@ -373,12 +366,13 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       setExportProgress(null);
 
       const artifact = await packagePortableIfcAsync(selectedModelId, result.content, result.resources);
+      if (!await confirmExport([{ name: '', modelIds: [selectedModelId], warnings: result.shownWarnings }], t)) return null;
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       downloadFile(artifact.content, modelExportFilename(selectedModel.name, artifact.ext, visibleOnly ? '_visible' : '_export'), artifact.mime);
 
       const stepMsg = stepExportSummary({ entityCount: result.stats.entityCount, pendingChanges: modifiedCount, applyMutations, visibleOnly });
       exportedFormat = artifact.ext;
-      return stepExportResult(stepMsg, result.shownWarnings, t);
+      return stepExportResult(stepMsg, warningsNotAsked(result.shownWarnings), t);
     }
   } catch (error) {
     console.error('Export failed:', error);

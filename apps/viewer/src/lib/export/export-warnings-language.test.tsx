@@ -141,7 +141,7 @@ test('#14777 a merge of models with different units says so in the language of t
   const degrees = await lines([first, await other('b', '.MILLI.', mass('.KILO.'), ',#3'), await other('c', '$', `${mass('.KILO.')}\n${angle}`, ',#3,#4')], 'auto');
 
   setLocale('de');
-  assert.deepEqual(grams(), ['1 Modell wurde in das Projekt des ersten Modells übernommen, obwohl sich diese Einheiten unterscheiden: MASSUNIT. Beim Zusammenführen werden sie nicht umgerechnet. Die Werte werden jetzt in den Einheiten des ersten Modells gelesen.']);
+  assert.deepEqual(grams(), ['1 Modell wurde in das Projekt des ersten Modells übernommen, obwohl sich diese Einheiten unterscheiden: MASSUNIT. Beim Zusammenführen werden sie nicht umgerechnet. Die Werte werden jetzt in den Einheiten des ersten Modells gelesen und können falsch sein.']);
   assert.match(millimetres().join(' | '), /^1 Modell hat andere Einheiten als das erste Modell \(Länge\) und .* deshalb 2 Instanzen von IfcProject[^|]*$/);
   assert.match(degrees().join(' | '), /^2 Modelle haben andere Einheiten als das erste Modell \(Länge, ebener Winkel\) und .* deshalb 3 Instanzen von IfcProject[^|]*$/);
 

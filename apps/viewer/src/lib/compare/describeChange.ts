@@ -129,7 +129,8 @@ function extractData(store: IfcDataStore, localId: number): ExtractedData {
     if (attr.name === 'GlobalId') continue;
     if (isGeometricDataName(attr.name)) continue;
     if (attr.value == null || attr.value === '') continue;
-    attributes.set(attr.name, attr.value);
+    // A number to 4 decimals, as noise is no change. `|| 0` turns -0 into 0.
+    attributes.set(attr.name, typeof attr.value === 'number' ? Number(attr.value.toFixed(4)) || 0 : attr.value);
   }
 
   const properties = new Map<string, ComparedField>();

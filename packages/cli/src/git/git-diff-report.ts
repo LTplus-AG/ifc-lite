@@ -186,12 +186,14 @@ export function formatGitDiffReport(result: GitDiffResult, options: { color?: bo
     }
     for (const qty of item.quantities) {
       emittedDetail = true;
+      const from = qty.fromText === undefined ? qty.from : s(qty.fromText);
+      const to = qty.toText === undefined ? qty.to : s(qty.toText);
       if (qty.kind === 'added') {
-        lines.push(c.green(`    + qty ${s(qty.set)}.${s(qty.name)}: ${qty.to}`));
+        lines.push(c.green(`    + qty ${s(qty.set)}.${s(qty.name)}: ${to}`));
       } else if (qty.kind === 'removed') {
-        lines.push(c.red(`    - qty ${s(qty.set)}.${s(qty.name)}: ${qty.from}`));
+        lines.push(c.red(`    - qty ${s(qty.set)}.${s(qty.name)}: ${from}`));
       } else {
-        lines.push(`    qty ${s(qty.set)}.${s(qty.name)}: ${qty.from} -> ${qty.to}`);
+        lines.push(`    qty ${s(qty.set)}.${s(qty.name)}: ${from} -> ${to}`);
       }
     }
     if (item.typeAssignments) {

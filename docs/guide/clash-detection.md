@@ -94,28 +94,13 @@ ifc-lite clash model.ifc --a "IfcDuct*|IfcPipe*" --b "IfcWall*" --mode clearance
 ifc-lite clash model.ifc --a "IfcPipeSegment*"
 
 # Export clashes as a BCF archive
-ifc-lite clash model.ifc --matrix --bcf clashes.bcfzip
+ifc-lite clash model.ifc --matrix --bcf clashes.bcf
 
 # Export every clash as one CSV row for Excel / Power BI
 ifc-lite clash model.ifc --matrix --csv clashes.csv
 ```
 
-| Flag | Description |
-|------|-------------|
-| `--matrix` | Run the standard discipline matrix rules |
-| `--a <pattern>` | Type pattern for set A (glob, `\|`-separated; default `*`) |
-| `--b <pattern>` | Type pattern for set B (omit for a self-clash within A) |
-| `--mode <m>` | `hard` (default) or `clearance` |
-| `--tolerance <m>` | Penetration tolerance in metres (hard mode) |
-| `--clearance <m>` | Required clearance in metres (clearance mode) |
-| `--bcf <file>` | Write results as a BCF archive (viewpoint cameras in IFC world coordinates) |
-| `--group <g>` | BCF topic grouping: `cluster` (default), `rule`, `typePair`, `element` |
-| `--bcf-status <s>` | Topic status for exported BCF topics |
-| `--max-topics <N>` | Cap the number of BCF topics |
-| `--csv <file>` | Write every clash as one row of a CSV table (see [CSV table export](#csv-table-export)) |
-| `--json` | JSON output |
-
-The human summary reports the total, a severity breakdown, and the top clashes with their signed distance (`penetration 0.043m` or `gap 0.012m`). `--json` emits the full summary and clash list (capped for display).
+The human summary reports the total, a severity breakdown, and the top clashes with their signed distance (`penetration 0.043m` or `gap 0.012m`). `--json` emits the full summary and clash list (capped for display). See [the `clash` command in the CLI guide](cli.md#clash-clash-detection) for the complete flag reference (`--tolerance`, `--clearance`, `--group`, `--bcf-status`, `--max-topics`, and more).
 
 ## Review workflow
 
@@ -234,6 +219,8 @@ unavailable**, truncated runs are **Incomplete run**, and changed models make a
 live result **Outdated run**. These states never receive a passing category.
 The checked population is the geometry objects eligible for the check, not every
 IFC entity in the file.
+
+### Repeated GlobalIds and identity migration
 
 For files containing repeated GlobalIds, clash IDs now include entity references
 to distinguish the affected objects. Comparing a new run against an older saved

@@ -101,10 +101,13 @@ pub(super) fn full_result() -> ProcessingResult {
         length_unit_scale: Some(0.001),
         length_unit_refused: Some(7),
         georeferencing: Some(Georeferencing { crs_name: Some("EPSG:2056".into()), eastings: 2.6e6, transform_matrix: [1.0; 16], map_unit_scale: Some(1.0), ..Default::default() }),
-        georeferencing_length_unit_scale: Some(0.001),
-        georeferencing_units_refused: Some(9),
         ..Default::default()
     };
+    // Through the serde form: a build without these fields still compiles, and the round trip below names them.
+    let mut stated = serde_json::to_value(metadata).unwrap();
+    stated["georeferencing_length_unit_scale"] = serde_json::json!(0.001);
+    stated["georeferencing_units_refused"] = serde_json::json!(9);
+    let metadata: ModelMetadata = serde_json::from_value(stated).unwrap();
     ProcessingResult {
         meshes: vec![a, b, c],
         instances: vec![InstanceRecord {
@@ -143,6 +146,8 @@ fn round_trip_preserves_every_field_bits_and_texture_sharing() {
     assert!(Arc::ptr_eq(&shared(&replay, 0), &shared(&replay, 1)), "one allocation, as in the producer");
     assert_eq!(replay.meshes[0].positions[1].to_bits(), (-0.0f32).to_bits());
     assert_eq!(replay.meshes[0].positions[5].to_bits(), 0x7fc0_0001);
+    let metadata = serde_json::to_value(&replay.metadata).unwrap();
+    assert_eq!((metadata["georeferencing_length_unit_scale"].as_f64(), metadata["georeferencing_units_refused"].as_u64()), (Some(0.001), Some(9)));
     // Encoding is deterministic.
     assert_eq!(bytes, encode_entry(&replay, &identity()).unwrap());
 }

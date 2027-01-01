@@ -171,8 +171,9 @@ fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Opt
     let (_, attrs) = record(pass, project?)?;
     let assignment = attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()? as u32;
     let Some((_, units)) = record(pass, assignment).filter(|(ty, _)| ty == "IFCUNITASSIGNMENT") else { return Some(None) };
+    let Some(members) = units.get(slot::IfcUnitAssignment::UNITS.index()).and_then(JsVal::as_arr) else { return Some(None) };
     let mut declared = false;
-    for id in units.get(slot::IfcUnitAssignment::UNITS.index()).and_then(JsVal::as_arr)?.iter().filter_map(JsVal::as_num) {
+    for id in members.iter().filter_map(JsVal::as_num) {
         if let Some(unit) = length_unit(pass, id as u32) {
             return Some(Some(unit));
         }

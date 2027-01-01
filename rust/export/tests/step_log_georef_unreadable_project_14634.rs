@@ -44,13 +44,15 @@ fn edits_of_a_conversion_in_an_unreadable_unit_are_refused_14634() {
     }
 }
 
-/// A reference to no record is a unit nobody can read, not a project without one.
+/// A reference to no record, or no list, is a unit nobody can read, not a project without one.
 #[test]
 fn edits_beside_a_dangling_unit_are_refused_14634() {
-    let text = file(METRE, Some(METRE), Some("#110")).replace("#102=IFCUNITASSIGNMENT((#103))", "#102=IFCUNITASSIGNMENT((#998))");
-    assert!(text.contains("(#998)"));
-    let refusal = save(&text, "", EASTING).expect_err("refused");
-    assert!(refusal.contains("belongs to an IfcProject whose length unit cannot be read"), "{refusal}");
+    for list in ["(#998)", "$"] {
+        let text = file(METRE, Some(METRE), Some("#110")).replace("#102=IFCUNITASSIGNMENT((#103))", &format!("#102=IFCUNITASSIGNMENT({list})"));
+        assert!(text.contains(&format!("IFCUNITASSIGNMENT({list})")));
+        let refusal = save(&text, "", EASTING).expect_err(list);
+        assert!(refusal.contains("belongs to an IfcProject whose length unit cannot be read"), "{refusal}");
+    }
 }
 
 #[test]

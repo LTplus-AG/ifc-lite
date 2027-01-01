@@ -74,6 +74,9 @@ describe('the viewer reads a later project georeference in its unit (#14634)', (
       assert.equal(effective?.mapConversion, undefined, georef);
       // KMZ merges the edit itself: it has no unit either.
       assert.equal(modelHasGeoreference(store, { ...mutations, projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' } }), false, georef);
+      // Nor is it completed with a unit or a Scale that the file does not state.
+      assert.deepEqual(georefCompletion(store, { ...mutations, projectedCRS: { name: 'EPSG:2056', mapUnit: 'MILLIMETRE' } }), [], georef);
+      assert.deepEqual(georefCompletion(store, { projectedCRS: { name: 'EPSG:2056' } }), [], georef);
       const info = extractGeoreferencingOnDemand(store);
       assert.equal(mergeEffectiveGeoref(info, mutations, 1).mergedConversion, undefined);
       assert.equal(isReadOnlyCoordinateOperation(info), true);

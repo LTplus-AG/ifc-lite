@@ -48,7 +48,7 @@ export const parserCoreModules = [
   'conversion-factor-scale', 'declared-length-unit', 'decoded-step-kind', 'deterministic-global-id',
   'effective-spatial-edges', 'effective-spatial-members', 'entity-extractor', 'entity-source', 'express-id',
   'georef-candidates', 'georef-coordinate-operation', 'georef-epset', 'georef-extractor',
-  'georef-map-conversion', 'georef-owner', 'georef-projected-crs', 'georef-transform',
+  'georef-map-conversion', 'georef-name-filter', 'georef-owner', 'georef-projected-crs', 'georef-transform',
   'ifc-input-error', 'ifcx-data-store', 'ifczip',
   'lazy-by-type-map', 'length-unit-source', 'lz4-block', 'map-unit-label',
   'on-demand-cache', 'on-demand-georeferencing', 'owning-project',

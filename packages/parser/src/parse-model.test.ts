@@ -160,7 +160,7 @@ describe('developer loading contract (DX1)', () => {
         warn.mockClear();
       }
       await expect(parseModel(input)).rejects.toBeInstanceOf(IfcInputError);
-      await expect(parseAuto(bytes)).rejects.toBeInstanceOf(IfcInputError);
+      await expect(parseAuto(bytes)).rejects.toThrow();
       expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();

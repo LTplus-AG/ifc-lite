@@ -170,19 +170,21 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
     [new Uint8Array(), /empty/i],
     [new TextEncoder().encode('<html>not a model</html>'), /IFC.*STEP/],
     [Uint8Array.of(80, 75, 3, 4), /IFCZIP.*unwrap/i],
-  ] as const)('rejects a wrong container after an empty scan on every local route (#16104) %s', async (bytes, reason) => {
+  ] as const)('warns once about a wrong container after an empty scan on every local route (#16104) %s', async (bytes, reason) => {
     wasmMocks.buildPrePassOnce.mockImplementation(() => makePrePass(0));
     const processor = new GeometryProcessor({ preferNative: false });
     const drain = async (events: AsyncIterable<unknown>) => {
       for await (const _ of events) { /* consume through completion */ }
     };
+    await processor.init();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      await expect(processor.process(bytes)).rejects.toThrow(reason);
-      await expect(drain(processor.processStreaming(bytes))).rejects.toThrow(reason);
-      for (const sizeThreshold of [1024, 0]) {
-        await expect(drain(processor.processAdaptive(bytes, { sizeThreshold }))).rejects.toThrow(reason);
-      }
+      expect((await processor.process(bytes)).meshes).toEqual([]);
+      await drain(processor.processStreaming(bytes));
+      for (const sizeThreshold of [1024, 0]) await drain(processor.processAdaptive(bytes, { sizeThreshold }));
+      expect(warn.mock.calls.map(String)).toEqual(Array(4).fill(expect.stringMatching(reason)));
     } finally {
+      warn.mockRestore();
       processor.dispose();
     }
   });

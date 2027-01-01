@@ -124,6 +124,12 @@ describe('the details of a change', () => {
     assert.deepEqual((await compare(load('IFCREAL(-1.E-17)'), load('IFCREAL(5.)'))).rows, ['Size: 0 -> 5']);
   });
 
+  it('list a small number without a unit against 0, and a tiny one in a measure', async () => {
+    assert.deepEqual(await compare(load('IFCREAL(0.000012)'), load('IFCREAL(0.)')), { changed: true, rows: ['Size: 0.000012 -> 0'] });
+    assert.deepEqual(await compare(load('IFCREAL(2.E-10)'), load('IFCREAL(0.)')), { changed: true, rows: ['Size: 2e-10 -> 0'] });
+    assert.deepEqual(await compare(load('IFCVAPORPERMEABILITYMEASURE(1.E-16)'), load('IFCVAPORPERMEABILITYMEASURE(0.)')), { changed: true, rows: ['Size: 1e-16 -> 0'] });
+  });
+
   it('list the same number of a quantity in another unit', async () => {
     const mm = { quantity: `IFCQUANTITYLENGTH('Length',$,${MM},3.,$)` };
     assert.deepEqual(await compare(load(length('2.5')), load(length('2.5'), '$', mm)), { changed: true, rows: ['Length: 3 m -> 3 mm'] });

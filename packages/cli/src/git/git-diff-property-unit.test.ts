@@ -64,6 +64,14 @@ it('shows small values that differ with all their digits', async () => {
   expect(await changes([length('3.5'), '$'], [length('3.5000001'), '$'])).toEqual([]);
 });
 
+it('takes a number without a unit below 1e-15 as 0, but not a small one or a tiny one in a measure', async () => {
+  const permeability = (value: string) => `IFCVAPORPERMEABILITYMEASURE(${value})`;
+  expect(await changes(['IFCREAL(-1.E-17)', '$'], ['IFCREAL(0.)', '$'])).toEqual([]);
+  expect(await changes(['IFCREAL(0.000012)', '$'], ['IFCREAL(0.)', '$'])).toEqual([{ kind: 'changed', before: '0.000012', after: '0' }]);
+  expect(await changes(['IFCREAL(2.E-10)', '$'], ['IFCREAL(0.)', '$'])).toEqual([{ kind: 'changed', before: '2e-10', after: '0' }]);
+  expect(await changes([permeability('1.E-16'), '$'], [permeability('0.'), '$'])).toEqual([{ kind: 'changed', before: '1e-16', after: '0' }]);
+});
+
 it('shows a number whose unit cannot be read with a question mark', async () => {
   expect(await changes([length('2.5'), '#999'], [length('2.5'), '$'])).toEqual([{ kind: 'changed', before: '2.5 ?', after: '2.5 m' }]);
 });

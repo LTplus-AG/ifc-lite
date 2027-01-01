@@ -308,7 +308,7 @@ Its binary is `pkg-core/ifc-lite_bg.wasm`, which the core glue exports as
 byte-identical (`scripts/check-wasm-core-identity.mjs`). It replaces
 `@ifc-lite/wasm` as a whole through an exact bundler alias; see
 [Geometry Processing](https://ifclite.dev/docs/guide/geometry/#smaller-engine-for-mesh-only-pages-geometry-core).
-With this alias, `initExtras()` and `ensureWasmExtras()` reject because the omitted features are unavailable. Remove the alias to use the default engine and load extras on demand.
+With this alias, `initExtras()` and `ensureWasmExtras()` reject because the omitted features are unavailable. To use the default engine and load extras on demand, remove the alias, together with any `wasmUrls.wasm` that points at the core binary.
 
 Both glues export `ENGINE_BINARY_URL`: `null` for the full engine, the core
 binary's URL for the core one, so a shared compile fetches the binary the glue

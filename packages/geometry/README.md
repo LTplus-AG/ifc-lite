@@ -163,10 +163,12 @@ works.
 
 For a page that only needs shapes, the normal `@ifc-lite/wasm` is the smallest
 engine; exporters, clash detection and the like are loaded only when they are
-used. If you still alias it to `@ifc-lite/wasm/core`, remove the alias: the
-shapes are the same, but the page downloads about 2 MB more (uncompressed). For
-as long as you keep it, `wasmUrls.wasm` must point at the core binary as well
-(`ENGINE_BINARY_URL.href` from `@ifc-lite/wasm/core`). See the [Geometry Processing guide](https://ifclite.dev/docs/guide/geometry/#smaller-engine-for-mesh-only-pages-geometry-core).
+used. An alias to `@ifc-lite/wasm/core` gives the same shapes, but the page
+downloads about 2 MB more (uncompressed). To go back, do both together: remove
+the alias, and remove a `wasmUrls.wasm` that points at the core binary (or point
+it at `@ifc-lite/wasm/ifc-lite_bg.wasm`). With only the alias removed, loading
+fails with a `LinkError`. For as long as you keep the alias, `wasmUrls.wasm`
+must point at the core binary (`ENGINE_BINARY_URL.href` from `@ifc-lite/wasm/core`). See the [Geometry Processing guide](https://ifclite.dev/docs/guide/geometry/#smaller-engine-for-mesh-only-pages-geometry-core).
 
 ## Performance
 

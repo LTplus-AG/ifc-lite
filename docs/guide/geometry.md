@@ -928,7 +928,14 @@ PDF underlays are in a second file, which is loaded only when they are used.
 
 **If you already use the alias to `@ifc-lite/wasm/core`:** it still works and
 gives the same shapes, but the page downloads about 2 MB more (uncompressed).
-Remove the alias from your bundler configuration.
+To go back to the normal engine, do both steps together:
+
+1. Remove the alias from your bundler configuration.
+2. If you pass `wasmUrls: { wasm }` with the core binary, remove that too, or
+   point it at the normal file, `@ifc-lite/wasm/ifc-lite_bg.wasm`.
+
+With only the first step, the normal engine code gets the core binary, and
+loading fails with a `LinkError`.
 
 For as long as you keep the alias:
 

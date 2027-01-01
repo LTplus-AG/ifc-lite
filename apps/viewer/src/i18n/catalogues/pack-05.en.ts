@@ -182,8 +182,6 @@ export const pack05En = {
   'ribbon.themeMenuLightTooltip': 'Theme: light',
   'ribbon.themeMenuDarkTooltip': 'Theme: dark',
   'ribbon.infoAriaLabel': 'Info and keyboard shortcuts',
-  'ribbon.commands': 'Commands…',
-  'ribbon.commandsShortcut': 'Ctrl+K',
   'ribbon.expand': 'Expand the ribbon',
   'ribbon.scrollStart': 'Show previous commands',
   'ribbon.scrollEnd': 'Show more commands',

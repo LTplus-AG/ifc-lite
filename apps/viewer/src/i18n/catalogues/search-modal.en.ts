@@ -110,8 +110,10 @@ export const searchModalEn = {
   'searchModal.filterRun.noMatches': '0 matches — broaden the rules, lower the limit, or try OR.',
 
   // ── SearchInline.tsx (always-visible toolbar field) ──────────────────
-  'searchModal.inline.searchPlaceholder': 'Search GUID, name, type… ( / )',
-  'searchModal.inline.searchAriaLabel': 'Search entities',
+  'searchModal.inline.searchPlaceholder': 'Search parts and functions… ( / )',
+  'searchModal.inline.searchAriaLabel': 'Search parts and functions',
+  'searchModal.inline.functions': 'Find a function',
+  'searchModal.inline.functionsFor': 'Functions: “{query}”',
   'searchModal.inline.clearFiltersAriaLabel': 'Clear filters',
   'searchModal.inline.advancedFilter': 'Advanced filter',
   'searchModal.inline.advancedFilterActiveAriaLabel': 'Advanced filter — {count} active',

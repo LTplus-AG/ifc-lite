@@ -17,8 +17,6 @@ export const pack37It = {
   "ribbon.themeMenuLightTooltip": "Tema: chiaro",
   "ribbon.themeMenuDarkTooltip": "Tema: scuro",
   'ribbon.infoAriaLabel': 'Informazioni e scorciatoie da tastiera',
-  'ribbon.commands': 'Comandi…',
-  'ribbon.commandsShortcut': 'Ctrl+K',
   'ribbon.expand': 'Espandi la barra multifunzione',
   'ribbon.scrollStart': 'Mostra i comandi precedenti',
   'ribbon.scrollEnd': 'Mostra altri comandi',

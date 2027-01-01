@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { useAgentBridgeState } from '@/lib/agent-bridge/state';
+import { EVENT_OPEN_COMMAND_PALETTE } from '@/lib/tours/events';
 import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 import { PaletteLauncherContext } from './command-palette-launcher';
 import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-layout';
@@ -29,6 +30,14 @@ export function CommandPaletteHost(props: CommandPaletteHostProps) {
   useLayoutEffect(() => {
     if (props.open) launcher.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, [props.open]);
+  // The search box hands over what was typed there.
+  useEffect(() => {
+    const takeQuery = (event: Event) => {
+      if (event instanceof CustomEvent && typeof event.detail === 'string') setPendingQuery(event.detail);
+    };
+    window.addEventListener(EVENT_OPEN_COMMAND_PALETTE, takeQuery);
+    return () => window.removeEventListener(EVENT_OPEN_COMMAND_PALETTE, takeQuery);
+  }, []);
   if ((props.open || agentActive) && !opened) setOpened(true);
   // Closing clears transient input even while the bridge retains the owner.
   if (useChanged([props.open]) && !props.open) { setPendingQuery(''); setComposing(false); }

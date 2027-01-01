@@ -17,8 +17,6 @@ export const pack35Ru = {
   "ribbon.themeMenuLightTooltip": "Тема: светлая",
   "ribbon.themeMenuDarkTooltip": "Тема: тёмная",
   "ribbon.infoAriaLabel": "Информация и сочетания клавиш",
-  "ribbon.commands": "Команды…",
-  "ribbon.commandsShortcut": "Ctrl+K",
   "ribbon.expand": "Развернуть ленту",
   "ribbon.scrollStart": "Показать предыдущие команды",
   "ribbon.scrollEnd": "Показать другие команды",

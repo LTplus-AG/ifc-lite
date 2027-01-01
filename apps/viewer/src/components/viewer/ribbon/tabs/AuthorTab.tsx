@@ -7,12 +7,12 @@ import { hasWorkspaceHistory } from '@/lib/model-placement/history';
 
 /**
  * Ribbon · Author tab — the authoring surface: the global edit-mode
- * switch, undo/redo, element creation tools, and bulk property flows.
+ * switch, element creation tools, and bulk property flows.
  * Everything here honors the same collab role gate as the classic
  * toolbar (viewer/commenter roles cannot unlock authoring).
  */
 
-import { Extension, Profiles, EditProperty, ImportData, Undo, Redo, Appearance, Layer, Changes, Script } from '@/icons';
+import { Extension, Profiles, EditProperty, ImportData, Appearance, Layer, Changes, Script } from '@/icons';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
@@ -43,15 +43,6 @@ export function AuthorTab() {
   const canEditInSession =
     collabEditRole === null || collabEditRole === 'editor' || collabEditRole === 'admin';
 
-  // Undo/redo replay authoring mutations, so they honour the same collab
-  // role gate as edit mode.
-  const hasUndo = useViewerStore(state => hasWorkspaceHistory(state, 'undo'));
-  const denial = useTransientMutationDenialReason();
-  const historyTooltip = denial ? t(mutationDenialKey(denial)) : undefined;
-  const canUndo = canEditInSession && hasUndo;
-  const hasRedo = useViewerStore(state => hasWorkspaceHistory(state, 'redo'));
-  const canRedo = canEditInSession && hasRedo;
-
   const { activeWorkspacePanels, handleToggleRightPanel } = useWorkspacePanelControls('ribbon');
 
   // Decided at render time from the same tables as the buttons: a group whose
@@ -73,20 +64,6 @@ export function AuthorTab() {
       {shown.edit && (
         <RibbonGroup label={t('ribbon.author.editGroup')}>
           <RibbonSmallStack>
-            <RibbonCommandSmallButton
-              commandId="author:undo"
-              icon={Undo}
-              disabled={!canUndo}
-              aria-disabled={denial ? true : undefined}
-              tooltip={historyTooltip}
-            />
-            <RibbonCommandSmallButton
-              commandId="author:redo"
-              icon={Redo}
-              disabled={!canRedo}
-              aria-disabled={denial ? true : undefined}
-              tooltip={historyTooltip}
-            />
             {/* Change sets (#6232 D4): which named set new edits land in. */}
             <RibbonCommandSmallButton
               commandId="panel:changeSets"

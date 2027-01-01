@@ -49,7 +49,7 @@ async function start(page: Page, loaded = false, context: (typeof contexts)[numb
   // Handled here so a failed load reports its own error, not a stray rejection.
   if (admitted) admitted.catch(() => {});
   await page.goto(loaded ? '/?lang=en&model=/samples/building-architecture.ifc' : '/?lang=en');
-  await expect(page.getByRole('button', { name: /Commands…|More actions/ }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Settings|More actions/ }).first()).toBeVisible();
   if (context.theme === 'dark') await expect(page.locator('html')).toHaveClass(/\bdark\b/);
   else await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
   if (loaded) await page.waitForFunction(() => {
@@ -427,7 +427,7 @@ for (const context of contexts) {
     // #8947: keep the search field clear of its touch close control at 320px.
     if (context.name === 'narrow-dark') await page.setViewportSize({ width: 320, height: 844 });
     await run(page, 'search:inline', 'recent queries');
-    const input = page.getByRole('combobox', { name: 'Search entities', exact: true });
+    const input = page.getByRole('combobox', { name: 'Search parts and functions', exact: true });
     await expect(input).toBeVisible();
     await expect(input).toBeFocused();
     if (context.name === 'narrow-dark') {
@@ -518,7 +518,7 @@ for (const context of contexts) {
 
 test('loaded unselected → selected → hidden wall reaches renderer; author/class hosts and measurement tabs (#8947)', async ({ page }, info) => {
   await start(page, true);
-  const launcher = page.getByRole('button', { name: /Commands…/ }).first();
+  const launcher = page.getByRole('button', { name: 'Settings', exact: true });
   await launcher.focus();
   await expect(launcher).toBeFocused();
   const { row } = await find(page, 'vis:hide', 'hide');

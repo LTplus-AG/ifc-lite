@@ -157,8 +157,6 @@ export const pack32De = {
   "ribbon.themeMenuLightTooltip": "Farbschema: hell",
   "ribbon.themeMenuDarkTooltip": "Farbschema: dunkel",
   'ribbon.infoAriaLabel': 'Info und Tastenkürzel',
-  'ribbon.commands': 'Befehle …',
-  'ribbon.commandsShortcut': 'Strg+K',
   'ribbon.expand': 'Menüband erweitern',
   'ribbon.scrollStart': 'Vorherige Befehle anzeigen',
   'ribbon.scrollEnd': 'Weitere Befehle anzeigen',

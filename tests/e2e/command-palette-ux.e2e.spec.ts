@@ -29,7 +29,7 @@ function controls(page: Page) {
 
 async function openPalette(page: Page) {
   // Wait for a real entry control so the shortcut cannot race React hydration.
-  await expect(page.getByRole('button', { name: /Commands…|More actions/ }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Settings|More actions/ }).first()).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
   const ui = controls(page);
   await expect(ui.dialog).toBeVisible();

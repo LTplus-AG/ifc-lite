@@ -10,7 +10,7 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import React from 'react';
-import { AddFile, CloudSources, Loading, ModelTags, OpenFederationSetup, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom, Reposition } from '@/icons';
+import { AddFile, CloudSources, Loading, ModelTags, OpenFederationSetup, OpenFile, SaveFederationSetup, Refresh, CollabsRoom, Reposition } from '@/icons';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
@@ -35,11 +35,10 @@ export function FileTab({
   fileCommands: FileCommands;
 }) {
   const { t } = useTranslation();
-  const { handleOpenClick, handleAddModelClick, handleRefresh, canRefresh, hasModelsLoaded, openShareDialog } = fileCommands;
+  const { handleOpenClick, handleAddModelClick, handleRefresh, canRefresh, hasModelsLoaded } = fileCommands;
   const { loading, models } = useIfc();
   const unboundedStreaming = hasUnboundedStreamingModel(models);
   const saveSetup = surfaceCommand('file:save-federation-setup', 'ribbon');
-  const shareCommand = surfaceCommand('file:share', 'ribbon');
   const openSetup = surfaceCommand('file:open-federation-setup', 'ribbon');
   const modelTags = surfaceCommand('file:model-tags', 'ribbon');
   const collabRole = useViewerStore((s) => s.collabRole);
@@ -125,17 +124,6 @@ export function FileTab({
         <>
           <RibbonGroupDivider />
           <RibbonGroup label={t('ribbon.file.shareGroup')}>
-            <RibbonCommandLargeButton
-              commandId={shareCommand.id}
-              icon={Share}
-              disabled={!hasModelsLoaded}
-              commandContext={{ openShareDialog }}
-              badge={collabPeerCount > 0 ? (
-                <span className="absolute right-1 top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-2xs font-medium text-primary-foreground">
-                  {collabPeerCount + 1}
-                </span>
-              ) : undefined}
-            />
             <RibbonCommandLargeButton
               commandId="panel:collab"
               icon={CollabsRoom}

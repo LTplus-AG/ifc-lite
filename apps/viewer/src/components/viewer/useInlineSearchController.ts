@@ -21,6 +21,7 @@ import {
   clearRecentSearches,
 } from '@/lib/search/recent-searches';
 import { useInlineSearchFocus } from './inline-search-focus';
+import { useFunctionSearch } from './useFunctionSearch';
 
 const DEBOUNCE_MS = 80;
 const RESULT_LIMIT = 50;
@@ -256,6 +257,8 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     setSearchModalOpen(true);
   }, [setSearchOpen, setSearchModalTab, setSearchModalOpen]);
 
+  const openFunctionSearch = useFunctionSearch(inputRef);
+
   useEffect(() => registerKeyboardCommand('search.openAdvancedFromField', (event) => {
     if (event.isComposing || event.keyCode === 229) return false;
     openAdvancedSearch();
@@ -312,7 +315,10 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
         const live = searchQuery;
         const useLive = live.trim() !== debouncedQuery.trim();
         const liveResults = useLive ? runScan(live) : results;
-        if (liveResults.length === 0) return;
+        if (liveResults.length === 0) {
+          if (live.trim()) openFunctionSearch();
+          return;
+        }
         const idx = useLive
           ? Math.min(searchHighlightIndex, liveResults.length - 1)
           : searchHighlightIndex;
@@ -324,6 +330,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
       commitResult,
       debouncedQuery,
       inputRef,
+      openFunctionSearch,
       results,
       runScan,
       searchHighlightIndex,
@@ -351,7 +358,6 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
   }, [inputRef, setSearchQuery]);
 
   const queryTrimmedLen = searchQuery.trim().length;
-  const showPopover = searchOpen && (results.length > 0 || queryTrimmedLen > 0 || recents.length > 0);
   const showRecents = searchOpen && queryTrimmedLen === 0 && recents.length > 0;
 
   return {
@@ -365,7 +371,8 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     indexingCount,
     results,
     recents,
-    showPopover,
+    showPopover: searchOpen,
+    showResults: searchOpen && queryTrimmedLen > 0,
     showRecents,
     setSearchQuery,
     setSearchOpen,
@@ -376,6 +383,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     handleInputKeyDown,
     openAdvancedFilter,
     openAdvancedSearch,
+    openFunctionSearch,
     handleClearRecents,
     handlePickRecent,
   };

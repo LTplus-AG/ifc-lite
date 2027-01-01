@@ -17,8 +17,6 @@ export const pack30Fr = {
   "ribbon.themeMenuLightTooltip": "Thème : clair",
   "ribbon.themeMenuDarkTooltip": "Thème : sombre",
   'ribbon.infoAriaLabel': 'Informations et raccourcis clavier',
-  'ribbon.commands': 'Commandes…',
-  'ribbon.commandsShortcut': 'Ctrl+K',
   'ribbon.expand': 'Développer le ruban',
   'ribbon.scrollStart': 'Afficher les commandes précédentes',
   'ribbon.scrollEnd': 'Afficher plus de commandes',

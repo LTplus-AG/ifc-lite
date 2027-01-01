@@ -302,7 +302,6 @@ export const pack27De = {
   'entityContextMenu.duplicateDefaultTitle': 'Um eine Bounding-Box-Breite entlang +X duplizieren (Standard)',
   'entityContextMenu.duplicateLabel': 'Duplizieren',
   'entityContextMenu.duplicateDirectionLabel': 'In Richtung duplizieren',
-  'entityContextMenu.frameSelection': 'Auf die Auswahl zoomen',
   'entityContextMenu.hide': 'Ausblenden',
   'entityContextMenu.setBasket': 'Sammlung festlegen',
   'entityContextMenu.addToBasket': 'Zur Sammlung hinzufügen',

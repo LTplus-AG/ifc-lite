@@ -38,6 +38,7 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useEffectiveHidden } from '@/components/viewer/hierarchy/useEffectiveHidden';
 import { useAssistantAction } from '@/components/viewer/assistant/AssistantAction';
+import { writeIssue } from '@/components/viewer/surface-commands-context';
 import { UnitDisplaySubmenu, useHasUnitOverrides } from './UnitDisplayControl';
 
 /**
@@ -69,12 +70,6 @@ function isolateSelected() {
   const { selectedEntityId, setSelectedEntityId } = useViewerStore.getState();
   executeBasketIsolate();
   setSelectedEntityId(selectedEntityId);
-}
-
-/** Opens the issues with the form of a new one; the form pictures the view and the selected element. */
-function writeIssue() {
-  useViewerStore.setState({ bcfTopicFormRequested: true });
-  useViewerStore.getState().openPanelInHome('bcf', 'context');
 }
 
 export function EntityHeaderActions() {

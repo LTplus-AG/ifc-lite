@@ -320,7 +320,6 @@ export const pack29Ru = {
   "entityContextMenu.duplicateDefaultTitle": "Дублировать со смещением на ширину ограничивающего параллелепипеда вдоль +X (по умолчанию)",
   "entityContextMenu.duplicateLabel": "Дублировать",
   "entityContextMenu.duplicateDirectionLabel": "Дублировать в направлении",
-  "entityContextMenu.frameSelection": "Вписать выбранное",
   "entityContextMenu.hide": "Скрыть",
   "entityContextMenu.setBasket": "Задать коллекцию",
   "entityContextMenu.addToBasket": "Добавить в коллекцию",

@@ -7,10 +7,10 @@ import { Activity, Eye, Moon, Plus, Search, Sun } from 'lucide-react';
 import { emitOpenCommandPalette } from '@/lib/tours/events';
 import { executeBasketIsolate } from '@/store/basket/basketCommands';
 import { useViewerStore } from '@/store';
+import { runContextOr } from './surface-commands-context';
 import type { SurfaceCommandContext, SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
 const mobileOnly = ['mobile'] as const;
-const mobileAndRibbon = ['palette', 'mobile', 'ribbon'] as const;
 const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 
 export const MOBILE_SURFACE_COMMANDS = [
@@ -33,8 +33,9 @@ export const MOBILE_SURFACE_COMMANDS = [
   {
     id: 'vis:isolate', labelKey: 'shellChrome.mobileToolbar.isolateSelection', ribbonLabelKey: 'ribbon.elements.isolate', ribbonTooltipKey: 'ribbon.elements.isolateTooltip',
     keywords: 'isolate selected collection hide others show only selection', category: 'Visibility', icon: Eye,
-    surfaces: mobileAndRibbon, enabled: alwaysEnabled, shortcut: 'basket.isolate',
-    run: () => { executeBasketIsolate(); },
+    surfaces: ['palette', 'mobile', 'context', 'ribbon'], enabled: alwaysEnabled, shortcut: 'basket.isolate',
+    contextLabelKey: 'ribbon.elements.isolate',
+    run: (context: SurfaceCommandContext) => runContextOr(context, () => { executeBasketIsolate(); }),
   },
   {
     // Phones have no status bar, so the activity tray opens from the overflow menu (#6925).

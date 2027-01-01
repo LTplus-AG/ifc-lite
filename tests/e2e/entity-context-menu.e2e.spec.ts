@@ -70,14 +70,14 @@ test('authored IFC entity menu exposes actions, arrow navigation, submenu and fo
   const menu = page.getByRole('menu', { name: 'Entity actions' });
   await expect(menu).toBeVisible();
   const expected = [
-    'Zoom to the selection', 'Hide', 'Set Collection', 'Add to Collection',
+    'Isolate', 'Hide', 'Zoom to', 'Issue', 'Set Collection', 'Add to Collection',
     'Remove from Collection', 'Save Collection View', 'Select same storey',
     'Copy GlobalId', 'Export anonymized…',
   ];
   for (const label of expected) await expect(menu.getByRole('menuitem', { name: label, exact: true })).toBeVisible();
 
-  const frame = menu.getByRole('menuitem', { name: 'Zoom to the selection', exact: true });
-  const hintContrast = await frame.locator('span').last().evaluate((hint) => {
+  const isolate = menu.getByRole('menuitem', { name: 'Isolate', exact: true });
+  const hintContrast = await isolate.locator('span').last().evaluate((hint) => {
     const channels = (color: string) => [...color.matchAll(/[\d.]+/g)].slice(0, 3).map((match) => Number(match[0]) / 255);
     const luminance = (color: string) => {
       const linear = channels(color).map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
@@ -88,11 +88,11 @@ test('authored IFC entity menu exposes actions, arrow navigation, submenu and fo
     return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
   });
   expect(hintContrast).toBeGreaterThanOrEqual(4.5);
-  await frame.focus();
+  await isolate.focus();
   await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('menuitem', { name: 'Hide', exact: true })).toBeFocused();
   await page.keyboard.press('Home');
-  await expect(frame).toBeFocused();
+  await expect(isolate).toBeFocused();
   await page.keyboard.press('End');
   await expect(menu.getByRole('menuitem').last()).toBeFocused();
 

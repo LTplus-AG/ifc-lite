@@ -7,6 +7,8 @@ import { EntityExtractor } from './entity-extractor.js';
 import { BlockStore } from './block-store.js';
 import { scanColumnarEntities } from './entity-scanner.js';
 import { extractPropertiesOnDemand } from './columnar-parser.js';
+import { scanAndBuildColumnarStore } from './columnar-store-builder.js';
+import { IfcInputError } from './ifc-input-error.js';
 import { IfcParser } from './ifc-parser.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
 import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
@@ -417,6 +419,117 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
       wp.terminate();
     } finally {
       (globalThis as { Worker?: unknown }).Worker = origWorker;
+    }
+  });
+
+  it('diagnoses empty blocked-source parses with bounded reads instead of materializing (#16104)', async () => {
+    const enc = new TextEncoder();
+    const emptyPreScan = {
+      ids: new Uint32Array(0),
+      starts: new Uint32Array(0),
+      lengths: new Uint32Array(0),
+      oversizedIdCount: 0,
+      malformedRecordCount: 0,
+    };
+    const makeBlocked = (raw: Uint8Array, contentKey: string, blockSize = 4096) =>
+      sourceBytesFromTransferable({
+        kind: 'blocked',
+        ...packLz4Blocks(raw, blockSize),
+        blockSize,
+        totalLength: raw.length,
+        contentKey,
+      });
+
+    const parser = new IfcParser();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      // 1. Non-STEP bytes with both damage counters zero must warn without materializing.
+      const htmlSource = makeBlocked(enc.encode('<html>not an IFC file</html>'), 'blocked-non-step', 16);
+      const htmlMat = vi.spyOn(htmlSource, 'materialize');
+      const htmlStore = await parser.parseColumnar(htmlSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(htmlStore.entityCount).toBe(0);
+      expect(htmlMat).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/not an IFC\/STEP file/i)]);
+
+      // 2. ZIP archive bytes warn about ZIP without materializing.
+      warn.mockClear();
+      const zipSource = makeBlocked(Uint8Array.of(0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00), 'blocked-zip', 4);
+      const zipMat = vi.spyOn(zipSource, 'materialize');
+      await parser.parseColumnar(zipSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(zipMat).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/ZIP archive/i)]);
+
+      // 3. Valid empty DATA with comments (small and >64 KiB spanning chunk boundaries) stays quiet.
+      warn.mockClear();
+      const validSmall = makeBlocked(
+        enc.encode('ISO-10303-21;\nHEADER;\nFILE_SCHEMA((\'IFC4\'));\nENDSEC;\nDATA;\n/* no entities */\nENDSEC;\nEND-ISO-10303-21;\n'),
+        'blocked-valid-empty-small',
+        32,
+      );
+      const validSmallMat = vi.spyOn(validSmall, 'materialize');
+      await parser.parseColumnar(validSmall, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(validSmallMat).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+
+      // Split DATA, a multi-chunk comment, ENDSEC; and END-ISO-10303-21; across 64 KiB chunk boundaries.
+      const header = "ISO-10303-21;\nHEADER;\nFILE_NAME('Bob''s.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\n";
+      const padToSplitData = ' '.repeat(Math.max(0, 65534 - header.length));
+      const bigComment = '/*' + 'x'.repeat(70000) + '*/';
+      const beforeEndsec = `${header}${padToSplitData}DATA;\n${bigComment}`;
+      const padToSplitFooter = ' '.repeat(Math.max(0, 196600 - beforeEndsec.length));
+      const largeValidText = `${beforeEndsec}${padToSplitFooter}ENDSEC;\nEND-ISO-10303-21;/* trailing\ncomment */\n`;
+      const largeValidSource = makeBlocked(enc.encode(largeValidText), 'blocked-valid-empty-large');
+      const largeValidMat = vi.spyOn(largeValidSource, 'materialize');
+      await parser.parseColumnar(largeValidSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(largeValidMat).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+
+      // 4. Large (>64 KiB) split envelope with unreadable DATA content warns and rejects under validationLabel.
+      warn.mockClear();
+      const largeGarbageText = `${beforeEndsec}\n#1=garbage;\n${padToSplitFooter}ENDSEC;\nEND-ISO-10303-21;\n`;
+      const largeGarbageSource = makeBlocked(enc.encode(largeGarbageText), 'blocked-garbage-large');
+      const largeGarbageMat = vi.spyOn(largeGarbageSource, 'materialize');
+      await parser.parseColumnar(largeGarbageSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(largeGarbageMat).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/no record the parser can read/i)]);
+      await expect(
+        scanAndBuildColumnarStore(largeGarbageSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan }, undefined, 'bad.ifc'),
+      ).rejects.toMatchObject({ name: 'IfcInputError', code: 'MISSING_DATA' } satisfies Partial<IfcInputError>);
+      expect(largeGarbageMat).not.toHaveBeenCalled();
+
+      // 5. Large (>64 KiB) truncated envelope warns and throws TRUNCATED_STEP without materializing.
+      warn.mockClear();
+      const largeTruncatedSource = makeBlocked(enc.encode(`${beforeEndsec}\nENDSEC;\n`), 'blocked-truncated-large');
+      const largeTruncatedMat = vi.spyOn(largeTruncatedSource, 'materialize');
+      await parser.parseColumnar(largeTruncatedSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(largeTruncatedMat).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/truncated/i)]);
+      await expect(
+        scanAndBuildColumnarStore(largeTruncatedSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan }, undefined, 'cut.ifc'),
+      ).rejects.toMatchObject({ name: 'IfcInputError', code: 'TRUNCATED_STEP' } satisfies Partial<IfcInputError>);
+      expect(largeTruncatedMat).not.toHaveBeenCalled();
+
+      // 6. Leading whitespace spanning >64 KiB before non-STEP bytes still warns as INVALID_STEP.
+      warn.mockClear();
+      const paddedGarbageSource = makeBlocked(enc.encode(' '.repeat(70000) + '{"not":"step"}'), 'blocked-padded-non-step');
+      const paddedGarbageMat = vi.spyOn(paddedGarbageSource, 'materialize');
+      await parser.parseColumnar(paddedGarbageSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(paddedGarbageMat).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/not an IFC\/STEP file/i)]);
+
+      // 7. Damaged header quote in a >64 KiB blocked source still diagnoses DATA without materializing.
+      warn.mockClear();
+      const damagedHeader = "ISO-10303-21;\nHEADER;\nFILE_NAME('Bob's.ifc','',(''),(''),'','','');\nENDSEC;\nDATA;\n";
+      const damagedValidSource = makeBlocked(
+        enc.encode(`${damagedHeader}${bigComment}\nENDSEC;\nEND-ISO-10303-21;\n`),
+        'blocked-damaged-header-valid',
+      );
+      const damagedValidMat = vi.spyOn(damagedValidSource, 'materialize');
+      await parser.parseColumnar(damagedValidSource, { disableWorkerScan: true, preScannedEntityIndex: emptyPreScan });
+      expect(damagedValidMat).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
     }
   });
 });

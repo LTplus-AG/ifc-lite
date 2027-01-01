@@ -184,6 +184,7 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
         break;
       }
       case 'unitRefused':
+        facts.unitRefused = true;
         reportRefusedLengthUnit(file.name, toast.error, event.partial ? 'partial' : undefined);
         break;
       case 'workerMemory': {

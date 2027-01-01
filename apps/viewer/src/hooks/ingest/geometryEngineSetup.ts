@@ -58,8 +58,6 @@ export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
     // `cacheKey` above so cached bytes and live tessellation agree (#540, #1107).
     skipSmallCuts: skipSmallCutsAtLoad,
     preferNative: false,
-    // The viewer already reports slow loads. This host hint is internal.
-    reportsGeometryRoute: true,
     // Issue #540: snapshot at load time so the WASM bridge applies
     // the flag before the first parseMeshes* call.
     mergeLayers: mergeLayersAtLoad,

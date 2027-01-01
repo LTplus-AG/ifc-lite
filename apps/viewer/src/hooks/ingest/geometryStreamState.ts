@@ -42,8 +42,9 @@ export interface FirstPaintMarks {
   visibleMs: number | null;
 }
 
-/** What the stream's `complete` event tells the rest of the load. */
+/** Facts carried from the stream through finalization. */
 export interface StreamFacts {
+  unitRefused?: boolean;
   loadDiagnostics: GeometryDiagnostics | null;
   skippedHungElements: SkippedHungElements | undefined;
   omittedTypeRecords: number | undefined;

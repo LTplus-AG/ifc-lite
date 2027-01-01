@@ -72,7 +72,8 @@ export function* adaptiveRefusalEvents(result: CollectedMeshes, coordinates: Coo
   yield { type: 'rtcOffset', rtcOffset: { x, y, z }, hasRtc: needsShift };
   yield event;
   if (result.meshes.length) return false;
-  yield { type: 'complete', totalMeshes: 0, coordinateInfo: coordinates.getFinalCoordinateInfo(), ...omittedTypeRecordsField(result.omittedTypeRecords) };
+  const coordinateInfo = withBuildingRotation(coordinates.getFinalCoordinateInfo(), result.buildingRotation);
+  yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(result.omittedTypeRecords) };
   return true;
 }
 

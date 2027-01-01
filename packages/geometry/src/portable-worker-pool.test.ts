@@ -61,12 +61,19 @@ describe('portable worker pool (#13916)', () => {
     vi.stubGlobal('document', { documentElement: { hasAttribute: () => false } });
     vi.stubGlobal('crossOriginIsolated', false);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const processor = new GeometryProcessor({ workerFactory: factory, workerWasm: wasm });
+    const processor = new GeometryProcessor({ preferNative: false, enableInstancing: true, deferMainThreadInit: true, workerFactory: factory, workerWasm: wasm });
     try {
       await drain(processor.processAdaptive(new Uint8Array(2 * 1024 ** 2)));
       expect(workers.length).toBeGreaterThan(1);
       expect(warn.mock.calls.map(String).filter(line => line.includes('ifclite.dev')))
         .toEqual([expect.stringMatching(/workers.*private cop.*cross-origin isolation.*https:/i)]);
+
+      // A cross-origin isolated pool shares the buffer and stays quiet.
+      warn.mockClear();
+      vi.stubGlobal('SharedArrayBuffer', sharedConstructor);
+      vi.stubGlobal('crossOriginIsolated', true);
+      await drain(processor.processAdaptive(new Uint8Array(2 * 1024 ** 2)));
+      expect(warn.mock.calls.map(String).filter(line => line.includes('ifclite.dev'))).toEqual([]);
     } finally {
       processor.dispose();
       warn.mockRestore();

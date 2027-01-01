@@ -90,6 +90,7 @@ describe('the cache after a load that refused a record (#14546)', () => {
 
 describe('the cache after a load the geometry stream left incomplete', () => {
   const incomplete: Record<string, Partial<StreamFacts>> = {
+    'a refused project alongside surviving geometry (#16104)': { unitRefused: true },
     'skipped hung elements (#4884)': { skippedHungElements: { expressIds: [812], byType: [{ ifcType: 'IFCBEAM', count: 1 }] } },
     'omitted type records, whose notice a hit would drop (#8341)': { omittedTypeRecords: 1 },
   };

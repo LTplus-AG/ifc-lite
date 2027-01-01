@@ -428,6 +428,15 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
 }
 ```
 
+Listen for `unitRefused` throughout the stream. An unusable project length
+unit prevents the processor from placing affected geometry. With
+`event.partial === true`, other projects can still produce meshes. If the
+field is absent, the refusal applies to the whole file. Keep the notice
+even if a later batch succeeds. A pool can report the refusal after
+`rtcOffset`, when it encounters the first affected jobs. A refused load
+can reach `complete` with zero meshes and no `batch` event, even on the
+small-file path. Treat the result as incomplete when presenting totals.
+
 Use `canRunWorkerPool()` from `@ifc-lite/geometry` to check worker support.
 Pass the uncompressed source size in bytes to `canRunWorkerPool(byteLength)`
 to include the memory check. Hosts sharing the main engine should serialize

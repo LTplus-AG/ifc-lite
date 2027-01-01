@@ -12,7 +12,7 @@
  * serializes the raw columns back to the host.
  */
 
-import { assertParsedEntities, warnEmptyRecovery } from './empty-step-input.js';
+import { assertParsedSourceEntities, warnEmptyRecovery } from './empty-step-input.js';
 import { newSelectionRelationshipIndex } from './selection-relationship-index.js';
 import { indexPropertyRelationships } from './index-property-relationships.js';
 import { buildColumnarEntitiesAndHierarchy } from './columnar-entity-table.js';
@@ -360,10 +360,9 @@ export async function scanAndBuildColumnarStore(
     const { entityRefs, entityColumns, processed, elapsedMs, scanPath } = await scanColumnarEntitiesCore(buffer, options, workerScan);
     parserScanLog.debug(`Fast scan: ${processed} entities in ${elapsedMs.toFixed(0)}ms (path=${scanPath})`);
     if (!(entityColumns?.expressIds.length ?? entityRefs.length)) {
-        // Never inflate a blocked source to diagnose an empty index.
-        const bytes = isSourceBytes(buffer) ? (buffer.isResident ? buffer.materialize() : null) : new Uint8Array(buffer);
-        if (bytes && validationLabel !== undefined) assertParsedEntities({ entityCount: 0 }, bytes, validationLabel);
-        else if (bytes) warnEmptyRecovery(bytes);
+        const input = isSourceBytes(buffer) ? buffer : new Uint8Array(buffer);
+        if (validationLabel !== undefined) assertParsedSourceEntities({ entityCount: 0 }, input, validationLabel);
+        else warnEmptyRecovery(input);
     }
     return buildColumnarStore(buffer, entityColumns ?? entityRefs, options);
 }

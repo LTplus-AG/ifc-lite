@@ -3,13 +3,33 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isKeywordLeadByte, isSpaceByte, skipComment, skipStringLiteral, skipTrivia } from './step-lexing.js';
-import { headerScan, skipOutsideRecord } from './step-header-quotes.js';
+import { headerScan, readHeader, skipOutsideRecord } from './step-header-quotes.js';
+import type { IfcSourceBytes } from './source-bytes-contract.js';
+
+export interface StepEnvelope {
+  data: boolean;
+  footer: boolean;
+  dataContent: boolean;
+}
+
+const ENVELOPE_CHUNK_BYTES = 64 * 1024;
+const ENVELOPE_OVERLAP_BYTES = 24;
+const ENVELOPE_HEADER_WINDOW = 1 << 20;
+
+const isIdentByte = (b: number): boolean =>
+  isKeywordLeadByte(b) || (b >= 48 && b <= 57) || b === 95;
+
+function matchesWordAt(buf: Uint8Array, at: number, word: string): boolean {
+  if (at + word.length > buf.length) return false;
+  for (let j = 0; j < word.length; j++) if (buf[at + j] !== word.charCodeAt(j)) return false;
+  return true;
+}
 
 /**
  * Check section markers in their lexical context without decoding the whole file.
  * `dataContent`: the DATA section holds something other than whitespace and comments.
  */
-export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer: boolean; dataContent: boolean } {
+export function inspectStepEnvelope(bytes: Uint8Array): StepEnvelope {
   const len = bytes.length;
   let depth = 0;
   let header = false;
@@ -127,4 +147,224 @@ export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer:
     i++;
   }
   return { data, footer: false, dataContent };
+}
+
+/**
+ * Bounded-read equivalent of {@link inspectStepEnvelope} for an {@link IfcSourceBytes}.
+ * Resident sources inspect their existing view; non-resident sources stream in
+ * fixed chunks without materializing the whole file.
+ */
+export function inspectStepEnvelopeSource(
+  source: IfcSourceBytes,
+  chunkSize = ENVELOPE_CHUNK_BYTES,
+): StepEnvelope {
+  if (source.isResident) return inspectStepEnvelope(source.materialize());
+  const len = source.byteLength;
+  if (len <= chunkSize) return inspectStepEnvelope(source.slice(0, len));
+
+  const step = Math.max(chunkSize, 64);
+  let depth = 0;
+  let header = false;
+  let headerEnded = false;
+  let data = false;
+  let inData = false;
+  let dataContent = false;
+  let lastSyntax = 59;
+  let prevByte = -1;
+  let mode: 'normal' | 'comment' | 'string' = 'normal';
+  let commentStar = false;
+  let quotePending = false;
+  let s3 = -1;
+  let s2 = -1;
+  let s1 = -1;
+  let pendingKeyword: 'HEADER' | 'ENDSEC' | 'DATA' | 'END-ISO-10303-21' | null = null;
+  let afterFooter = false;
+  const strings = headerScan();
+  let headerWindow: Uint8Array | null = null;
+
+  let offset = 0;
+  let carry = new Uint8Array(0);
+  while (offset < len || carry.length > 0) {
+    const bufStart = offset - carry.length;
+    const readEnd = Math.min(len, offset + step);
+    const raw = offset < len ? source.slice(offset, readEnd) : new Uint8Array(0);
+    let buf: Uint8Array;
+    if (carry.length === 0) buf = raw;
+    else if (raw.length === 0) buf = carry;
+    else {
+      buf = new Uint8Array(carry.length + raw.length);
+      buf.set(carry, 0);
+      buf.set(raw, carry.length);
+    }
+    offset = readEnd;
+    carry = new Uint8Array(0);
+    const isLast = offset >= len;
+    const limit = isLast ? buf.length : Math.max(0, buf.length - ENVELOPE_OVERLAP_BYTES);
+
+    for (let i = 0; i < buf.length;) {
+      if (mode === 'comment') {
+        let closed = false;
+        while (i < buf.length) {
+          const b = buf[i++];
+          if (commentStar && b === 47) {
+            commentStar = false;
+            mode = 'normal';
+            prevByte = 47;
+            closed = true;
+            break;
+          }
+          commentStar = b === 42;
+        }
+        if (!closed) {
+          if (isLast) return { data, footer: false, dataContent };
+          break;
+        }
+        continue;
+      }
+
+      if (mode === 'string') {
+        let closed = false;
+        while (i < buf.length) {
+          const b = buf[i];
+          if (quotePending) {
+            quotePending = false;
+            if (b === 39) {
+              s3 = s1; s2 = 39; s1 = 39;
+              i++;
+              continue;
+            }
+            mode = 'normal';
+            lastSyntax = 39;
+            prevByte = 39;
+            closed = true;
+            break;
+          }
+          i++;
+          if (b === 39) {
+            if (s3 === 0x5c && s2 === 0x53 && s1 === 0x5c) {
+              s3 = s2; s2 = s1; s1 = 39;
+              continue;
+            }
+            if (i < buf.length) {
+              if (buf[i] === 39) {
+                s3 = s1; s2 = 39; s1 = 39;
+                i++;
+                continue;
+              }
+              mode = 'normal';
+              lastSyntax = 39;
+              prevByte = 39;
+              closed = true;
+              break;
+            }
+            if (isLast) {
+              mode = 'normal';
+              lastSyntax = 39;
+              prevByte = 39;
+              closed = true;
+              break;
+            }
+            quotePending = true;
+            break;
+          }
+          s3 = s2; s2 = s1; s1 = b;
+        }
+        if (!closed) {
+          if (isLast) return { data, footer: false, dataContent };
+          break;
+        }
+        continue;
+      }
+
+      if (!isLast && i >= limit) {
+        carry = buf.subarray(i);
+        break;
+      }
+
+      const byte = buf[i];
+      if (afterFooter) {
+        if (isSpaceByte(byte)) { prevByte = byte; i++; continue; }
+        if (byte === 47 && i + 1 < buf.length && buf[i + 1] === 42) {
+          mode = 'comment'; commentStar = false; i += 2; continue;
+        }
+        return { data, footer: false, dataContent };
+      }
+
+      if (pendingKeyword !== null) {
+        if (isSpaceByte(byte)) { prevByte = byte; i++; continue; }
+        if (byte === 47 && i + 1 < buf.length && buf[i + 1] === 42) {
+          mode = 'comment'; commentStar = false; i += 2; continue;
+        }
+        if (byte === 59) {
+          const kw = pendingKeyword;
+          pendingKeyword = null;
+          prevByte = 59;
+          i++;
+          if (kw === 'HEADER') { if (inData) dataContent = true; header = true; lastSyntax = 59; }
+          else if (kw === 'ENDSEC') { if (header) { header = false; headerEnded = true; } inData = false; lastSyntax = 59; }
+          else if (kw === 'DATA') { if (inData) dataContent = true; data = true; inData = true; lastSyntax = 59; }
+          else afterFooter = true;
+          continue;
+        }
+        if (inData) dataContent = true;
+        lastSyntax = pendingKeyword.charCodeAt(pendingKeyword.length - 1);
+        pendingKeyword = null;
+      }
+
+      if (byte === 47 && i + 1 < buf.length && buf[i + 1] === 42) {
+        mode = 'comment'; commentStar = false; i += 2; continue;
+      }
+      if (byte === 39) {
+        if (inData) dataContent = true;
+        if (!data && !strings.over) {
+          if (!strings.read) {
+            strings.read = true;
+            const firstStatus = bufStart === 0 ? readHeader(buf) : 'open';
+            if (firstStatus === 'clean') {
+              strings.over = true;
+            } else if (firstStatus === 'open') {
+              headerWindow = source.slice(0, Math.min(len, ENVELOPE_HEADER_WINDOW));
+              strings.over = readHeader(headerWindow) === 'clean';
+            }
+          }
+          if (!strings.over) {
+            const filePos = bufStart + i;
+            headerWindow ??= source.slice(0, Math.min(len, ENVELOPE_HEADER_WINDOW));
+            if (filePos < headerWindow.length) {
+              const skip = skipOutsideRecord(headerWindow, filePos, headerWindow.length, strings);
+              if (skip.stop) return { data, footer: false, dataContent };
+              if (skip.unclosed) { depth = 0; lastSyntax = 59; }
+              else lastSyntax = 39;
+              prevByte = skip.next > 0 ? headerWindow[skip.next - 1]! : -1;
+              if (skip.next <= bufStart + buf.length) {
+                i = skip.next - bufStart;
+              } else {
+                offset = skip.next;
+                carry = new Uint8Array(0);
+                break;
+              }
+              continue;
+            }
+          }
+        }
+        mode = 'string'; quotePending = false; s3 = -1; s2 = -1; s1 = -1; i++; continue;
+      }
+      if (byte === 40) { depth++; lastSyntax = 40; if (inData) dataContent = true; prevByte = 40; i++; continue; }
+      if (byte === 41) { depth--; lastSyntax = 41; if (inData) dataContent = true; prevByte = 41; i++; continue; }
+      if (byte === 59 && !data) depth = 0;
+      if (depth === 0 && lastSyntax === 59 && !(prevByte >= 0 && isIdentByte(prevByte))) {
+        if (byte === 72 && matchesWordAt(buf, i, 'HEADER')) { pendingKeyword = 'HEADER'; prevByte = 82; i += 6; continue; }
+        if (byte === 69 && matchesWordAt(buf, i, 'ENDSEC')) { pendingKeyword = 'ENDSEC'; prevByte = 67; i += 6; continue; }
+        if (byte === 68 && headerEnded && !header && matchesWordAt(buf, i, 'DATA')) { pendingKeyword = 'DATA'; prevByte = 65; i += 4; continue; }
+        if (byte === 69 && matchesWordAt(buf, i, 'END-ISO-10303-21')) { pendingKeyword = 'END-ISO-10303-21'; prevByte = 49; i += 16; continue; }
+      }
+      if (!isSpaceByte(byte)) { lastSyntax = byte; if (inData) dataContent = true; }
+      prevByte = byte;
+      i++;
+    }
+  }
+
+  if (mode !== 'normal') return { data, footer: false, dataContent };
+  if (pendingKeyword !== null && inData) dataContent = true;
+  return { data, footer: afterFooter, dataContent };
 }

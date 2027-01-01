@@ -75,9 +75,7 @@ export abstract class GeometryProcessorCore {
     this.skipVoids = options.skipVoids === true;
     this.gpuParametric = options.gpuParametric ?? Boolean(options.gpuParametricClassMask);
     this.gpuParametricClassMask = options.gpuParametricClassMask;
-    // Internal host hint. Keep it off the published GeometryProcessorOptions.
-    this.warnRoute = 'reportsGeometryRoute' in options && options.reportsGeometryRoute === true ? () => {}
-      : (bytes, route) => warnGeometryRoute(bytes, route, !!this.workerOptions.workerFactory);
+    this.warnRoute = (bytes, route) => warnGeometryRoute(bytes, route, !!this.workerOptions.workerFactory);
     this.workerOptions = { workerFactory: options.workerFactory, workerWasm: options.workerWasm };
     this.deferMainThreadInit = options.deferMainThreadInit ?? (options.workerWasm !== undefined);
     if (this.isNative && this.skipVoids) {

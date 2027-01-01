@@ -261,21 +261,25 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
 
   it('reports a total refusal identically above and below the adaptive threshold (#16104)', async () => {
     wasmMocks.buildPrePassOnce.mockReturnValue({
-      jobs: Uint32Array.of(1, 0, 1), totalJobs: 1, unitScale: NaN, unitRefused: true,
+      jobs: Uint32Array.of(1, 0, 1), totalJobs: 1, unitScale: NaN, unitRefused: true, buildingRotation: 0.75,
       rtcOffset: new Float64Array(3), needsShift: false,
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const processor = new GeometryProcessor();
     const input = new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCPROJECT();ENDSEC;END-ISO-10303-21;');
     try {
+      const frames = [];
       for (const sizeThreshold of [1024, 0]) {
         const events = [];
         for await (const event of processor.processAdaptive(input, { sizeThreshold })) {
           events.push(event.type);
           if (event.type === 'unitRefused') expect(event.partial).toBeUndefined();
+          if (event.type === 'complete') frames.push(event.coordinateInfo);
         }
         expect(events).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
       }
+      expect(frames[0]).toMatchObject({ buildingRotation: 0.75 });
+      expect(frames[1]).toEqual(frames[0]);
       expect((await processor.process(input)).meshes).toEqual([]);
       expect(warn).toHaveBeenCalledTimes(3);
     } finally {
@@ -284,7 +288,40 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
     }
   });
 
-  it('warns once per large main-thread load and stays quiet for Node, the viewer and small files (#16104)', async () => {
+  it('preserves buildingRotation across adaptive thresholds when a partial refusal leaves zero meshes (#16104)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: Uint32Array.of(20, 0, 1), totalJobs: 1, unitScale: 1, unitRefused: false, buildingRotation: 0.75,
+      projectUnits: {
+        lengthScales: Float64Array.of(1.0, Number.NaN),
+        planeAngleToRadians: Float64Array.of(1.0, 1.0),
+        nonDefaultProductIds: Uint32Array.of(20),
+        nonDefaultClassIndices: Uint32Array.of(1),
+      },
+      rtcOffset: new Float64Array(3), needsShift: false,
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const processor = new GeometryProcessor();
+    const input = new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCPROJECT();ENDSEC;END-ISO-10303-21;');
+    try {
+      const frames = [];
+      for (const sizeThreshold of [1024, 0]) {
+        const events = [];
+        for await (const event of processor.processAdaptive(input, { sizeThreshold })) {
+          events.push(event.type);
+          if (event.type === 'unitRefused') expect(event.partial).toBe(true);
+          if (event.type === 'complete') frames.push(event.coordinateInfo);
+        }
+        expect(events).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
+      }
+      expect(frames[0]).toMatchObject({ buildingRotation: 0.75 });
+      expect(frames[1]).toEqual(frames[0]);
+    } finally {
+      processor.dispose();
+      warn.mockRestore();
+    }
+  });
+
+  it('warns once per large main-thread load and stays quiet for Node and small files (#16104)', async () => {
     const input = new Uint8Array(2 * 1024 ** 2);
     input.set(new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;'));
     wasmMocks.buildPrePassOnce.mockReturnValue({
@@ -299,10 +336,6 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
       vi.stubGlobal('Worker', undefined);
       await drain(processor.processAdaptive(input));
       vi.stubGlobal('document', {});
-      const hostOptions = { preferNative: false, reportsGeometryRoute: true };
-      const viewer = new GeometryProcessor(hostOptions);
-      try { await drain(viewer.processAdaptive(input)); }
-      finally { viewer.dispose(); }
       await drain(processor.processAdaptive(input.subarray(0, 100)));
       const messages = () => warn.mock.calls.map(String).filter(line => line.includes('ifclite.dev'));
       expect(messages()).toEqual([]);

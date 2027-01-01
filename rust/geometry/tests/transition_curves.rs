@@ -670,3 +670,81 @@ ENDSEC;END-ISO");
     }
     assert!(corners >= 8, "expected both ends of the rounded join");
 }
+
+// #16116. The centreline alone cannot distinguish a short authored line
+// from the gap to a closing marker at the very same coordinates.
+fn small_piece(segments: &str) -> String {
+    file(1.0, "
+#14=IFCDIRECTION((1.,0.));#15=IFCVECTOR(#14,1.);#16=IFCLINE(#10,#15);
+#17=IFCPOLYNOMIALCURVE(#13,(0.,1.),(0.,0.),$);
+#18=IFCDIRECTION((1.,1.));#19=IFCCARTESIANPOINT((1.,0.));
+#20=IFCAXIS2PLACEMENT2D(#19,#18);
+#21=IFCCARTESIANPOINT((1.0212132034355965,0.02121320343559643));
+#22=IFCAXIS2PLACEMENT2D(#21,$);
+#23=IFCCARTESIANPOINT((1.,0.,1.));#24=IFCAXIS2PLACEMENT3D(#23,$,$);
+#30=IFCCURVESEGMENT(.CONTINUOUS.,#13,0.,1.,#17);
+#31=IFCCURVESEGMENT(.DISCONTINUOUS.,#20,0.,0.03,#16);
+#32=IFCCURVESEGMENT(.DISCONTINUOUS.,#22,0.,0.,#16);
+#33=IFCCURVESEGMENT(.CONTINUOUS.,#24,0.,0.,#16);
+#34=IFCCOMPOSITECURVE((#30,#33,#32),.F.);
+#35=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.F.,#34);
+#36=IFCCOMPOSITECURVE((#35),.F.);
+#37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);
+#38=IFCAXIS2PLACEMENT2D(#19,$);
+#39=IFCCURVESEGMENT(.CONTINUOUS.,#38,0.,0.04,#16);
+#40=IFCCARTESIANPOINT((1.04,0.));#41=IFCAXIS2PLACEMENT2D(#40,$);
+#42=IFCCIRCLE(#13,25.);#43=IFCCURVESEGMENT(.DISCONTINUOUS.,#41,0.,2.,#42);
+", segments)
+}
+
+fn ribbon_headings(data: &str) -> Vec<(f64, f64)> {
+    let mut decoder = EntityDecoder::new(data);
+    let alignment = decoder.decode_by_id(28).unwrap();
+    let mesh = GeometryRouter::with_scale(1.0).process_element(&alignment, &mut decoder).unwrap();
+    let section = |l: u32, r: u32| {
+        let left = &mesh.positions[3 * l as usize..];
+        let right = &mesh.positions[3 * r as usize..];
+        let heading = f64::from(right[0] - left[0]).atan2(f64::from(left[1] - right[1]));
+        (f64::from(left[0] + right[0]) * 0.5 + mesh.origin[0], heading)
+    };
+    let mut frames = vec![section(mesh.indices[0], mesh.indices[1])];
+    frames.extend(mesh.indices.chunks_exact(6).map(|quad| section(quad[5], quad[2])));
+    frames
+}
+
+#[test]
+fn a_written_30_mm_kink_and_a_rounding_gap_have_different_end_sections() {
+    let written = small_piece("#30,#31");
+    let gap = small_piece("#30,#32");
+    let points = drawn(&written).unwrap();
+    let other = drawn(&gap).unwrap();
+    assert_eq!(points.len(), 3);
+    assert_eq!(other.len(), points.len());
+    assert!(points.iter().zip(other).all(|(a, b)| (a - b).norm() < 1e-12));
+    let end = |data: &str| ribbon_headings(data).last().unwrap().1;
+    assert!((end(&written) - PI / 4.0).abs() < 1e-6);
+    assert!(end(&gap).abs() < 1e-6);
+    // A 30 mm gap beside a 40 mm chord is still large enough to keep
+    // its own heading. A declared discontinuity always keeps it.
+    let comparable = small_piece("#30,#39,#32").replace("1.021213", "1.061213");
+    assert!((end(&comparable) - PI / 4.0).abs() < 1e-6);
+    let kink = gap.replace(".CONTINUOUS.,#13", ".DISCONTINUOUS.,#13");
+    assert!((end(&kink) - PI / 4.0).abs() < 1e-6);
+}
+
+#[test]
+fn the_short_line_before_a_25_m_radius_arc_keeps_its_own_direction() {
+    let frames = ribbon_headings(&small_piece("#30,#39,#43"));
+    let (_, h) = frames.iter().find(|(x, _)| (x - 1.04).abs() < 1e-6).expect("line end");
+    assert!(h.abs() < 1e-6, "borrowed the first arc chord at {h} radians");
+}
+
+#[test]
+fn a_reversed_nested_gap_survives_projection_of_a_vertical_edge() {
+    // The last gap becomes the first edge. The vertical step in #33
+    // vanishes and the only substantial chord now heads west.
+    let frames = ribbon_headings(&small_piece("#37"));
+    assert!((frames[0].1.abs() - PI).abs() < 1e-6);
+    let forward = ribbon_headings(&small_piece("#30,#33,#32"));
+    assert!(forward.last().unwrap().1.abs() < 1e-6);
+}

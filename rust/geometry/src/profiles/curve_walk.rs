@@ -5,7 +5,7 @@
 //! Shared depth and work limits for planar and spatial curve traversal.
 //! Keep both recursive paths together so the reference walk check sees them.
 
-use super::{axis2_placement_location_and_x_axis_3d, ProfileProcessor, MAX_CURVE_DEPTH};
+use super::{axis2_placement_location_and_x_axis_3d, PlanJoins, ProfileProcessor, MAX_CURVE_DEPTH};
 use crate::extrusion_generic::MIN_SIDE_EDGE_SQ;
 use crate::placement::note_substitution;
 use crate::{math::tol, Error, Point2, Point3, Result};
@@ -94,6 +94,7 @@ impl ProfileProcessor {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
         depth: u32,
+        joins: Option<&mut PlanJoins>,
     ) -> Result<Vec<Point3<f64>>> {
         if depth > MAX_CURVE_DEPTH {
             return Err(depth_limit_err(depth));
@@ -102,36 +103,26 @@ impl ProfileProcessor {
         match curve.ifc_type {
             IfcType::IfcPolyline => self.process_polyline_3d(curve, decoder),
             IfcType::IfcCompositeCurve => {
-                self.process_composite_curve_3d_with_depth(curve, decoder, depth)
+                self.process_composite_curve_3d_with_depth(curve, decoder, depth, joins)
             }
-            // IFC4x3 IfcGradientCurve = IfcCompositeCurve subtype that adds a
-            // 2D BaseCurve (attr 2) supplying the horizontal layout + own
-            // segments supplying the vertical (z) profile. Points here are the
-            // horizontal track (BaseCurve, z = 0); consumers that need the
-            // elevation evaluate the profile themselves (`gradient.rs`:
-            // IfcLinearPlacement, `AlignmentCurve::from_gradient_curve`).
+            // The gradient's plan comes from BaseCurve. Callers add the grade.
             IfcType::IfcGradientCurve => {
                 if let Some(base_attr) = curve.attr(slot::IfcGradientCurve::BASE_CURVE) {
                     if !base_attr.is_null() {
                         if let Some(base) = decoder.resolve_ref(base_attr)? {
-                            return self.get_curve_points_with_depth(&base, decoder, depth + 1);
+                            return self.get_curve_points_with_depth(&base, decoder, depth + 1, joins);
                         }
                     }
                 }
                 // No BaseCurve → fall through to the segments-as-composite path
                 // so we at least produce something rather than erroring.
-                self.process_composite_curve_3d_with_depth(curve, decoder, depth)
+                self.process_composite_curve_3d_with_depth(curve, decoder, depth, joins)
             }
             IfcType::IfcCircle => self.process_circle_3d(curve, decoder),
             // On its own 3D placement and closed, like a circle: the 2D fallback
             // below puts it at z = 0 and leaves out the last interval (#15567).
             IfcType::IfcEllipse => self.get_conic_points_trimmed(curve, decoder, None, None),
             IfcType::IfcIndexedPolyCurve => {
-                // Native 3D path: handles both IfcCartesianPointList2D (z=0) and
-                // IfcCartesianPointList3D, and fits arc segments in the plane of
-                // their three control points. Falling through to the 2D fallback
-                // would drop the Z coordinate of every 3D point list (issue #631
-                // stirrup case).
                 self.process_indexed_polycurve_3d(curve, decoder)
             }
             // A bare IfcLine directrix: P(u) = Pnt + u·V over the unit parameter
@@ -140,22 +131,13 @@ impl ProfileProcessor {
             // processor) for the real extent.
             IfcType::IfcLine => self.get_line_points_3d(curve, decoder, 0.0, 1.0),
             IfcType::IfcTrimmedCurve => {
-                // A trimmed IfcLine has a well-defined 3D parametric form that
-                // must NOT be flattened through the 2D path (z would be dropped,
-                // and the basis IfcLine isn't handled there at all — issue #1164,
-                // where a SweptDiskSolid rebar directrix is an IfcTrimmedCurve
-                // over an IfcLine and produced an empty mesh).
+                // Trim lines and conics in their own 3D frame (#1164, #1348).
                 if let Some(basis_attr) = curve.attr(slot::IfcTrimmedCurve::BASIS_CURVE) {
                     if let Some(basis) = decoder.resolve_ref(basis_attr)? {
                         match basis.ifc_type {
                             IfcType::IfcLine => {
                                 return self.process_trimmed_line_3d(curve, &basis, decoder);
                             }
-                            // A trimmed circle/ellipse must be sampled against its
-                            // own 3D placement. The 2D fallback below lifts with
-                            // z=0 and drops any out-of-plane component — rebar
-                            // bend arcs live in the XZ plane, so flattening them
-                            // twisted the swept tube (issue #1348).
                             IfcType::IfcCircle | IfcType::IfcEllipse => {
                                 return self.process_trimmed_conic_3d(curve, &basis, decoder);
                             }
@@ -178,6 +160,7 @@ impl ProfileProcessor {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
         depth: u32,
+        mut joins: Option<&mut PlanJoins>,
     ) -> Result<Vec<Point3<f64>>> {
         let segments_attr = curve
             .attr(slot::IfcCompositeCurve::SEGMENTS)
@@ -190,18 +173,27 @@ impl ProfileProcessor {
         // final segment doesn't clamp to that segment's start (#859).
         let mut last_curve_segment_terminal: Option<Point3<f64>> = None;
 
+        let mut continuous = false;
         for segment in segments {
-            // IFC4x3 IfcCurveSegment differs from IfcCompositeCurveSegment:
-            // every parent a horizontal alignment uses samples densely
-            // (`curve_segment.rs`, #5327); others fall back to
-            // Placement.Location (#859) and are reported.
+            // Transition describes this segment's join to the following one.
+            let follows = continuous;
+            continuous = false;
             if segment.ifc_type == IfcType::IfcCurveSegment {
+                if let Some(plan) = joins.as_deref_mut() {
+                    plan.segment(&segment, decoder);
+                }
                 let sampled = crate::curve_segment::try_sample_curve_segment(&segment, decoder);
                 if let Some(Ok(points)) = sampled {
-                    for p in points {
+                    continuous = joins.is_some() && PlanJoins::continues(&segment);
+                    for (i, p) in points.into_iter().enumerate() {
                         if result.last().is_none_or(|last: &Point3<f64>| {
                             (last - p).norm() > tol::POINT_COINCIDENT_EPS
                         }) {
+                            if i == 0 && follows && !result.is_empty() {
+                                if let Some(plan) = joins.as_deref_mut() {
+                                    plan.edges.push(result.len() - 1);
+                                }
+                            }
                             result.push(p);
                         }
                     }
@@ -234,13 +226,17 @@ impl ProfileProcessor {
             last_curve_segment_terminal = None;
 
             let (parent_curve, same_sense) = segment_parent(&segment, decoder)?;
-            let mut segment_points =
-                self.get_curve_points_with_depth(&parent_curve, decoder, depth + 1)?;
-
+            let mut child = joins.as_ref().map(|_| PlanJoins::default());
+            let mut segment_points = self.get_curve_points_with_depth(
+                &parent_curve, decoder, depth + 1, child.as_mut(),
+            )?;
             if !same_sense {
                 segment_points.reverse();
             }
-
+            if let (Some(plan), Some(nested)) = (joins.as_deref_mut(), child) {
+                plan.append(nested, &result, &segment_points, same_sense);
+                continuous = !segment_points.is_empty() && PlanJoins::continues(&segment);
+            }
             // Skip first point if we already have points (avoid duplicates)
             if !result.is_empty() && !segment_points.is_empty() {
                 result.extend(segment_points.into_iter().skip(1));

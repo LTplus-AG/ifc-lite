@@ -155,9 +155,7 @@ impl ProfileProcessor {
         }
         let mut points = Vec::with_capacity(stations.len());
         let mut tangents = Vec::with_capacity(stations.len());
-        let scale = crate::alignment::station::has_plan_transition(curve, decoder)
-            .then(|| decoder.length_unit_scale());
-        for (_, frame) in alignment.section_frames(stations, scale) {
+        for (_, frame) in bounded.section_frames(stations, decoder.length_unit_scale()) {
             points.push(frame.origin);
             tangents.push(unit_tangent(frame.tangent, curve.id)?);
         }

@@ -6,7 +6,7 @@
 //! product path, a local anchor first, so a georeferenced alignment keeps its
 //! ribbon width at national-grid magnitudes.
 use super::{MAX_SAMPLES, RIBBON_HALF_WIDTH_FILE_UNITS, SAMPLE_STEP_FILE_UNITS};
-use crate::alignment::station::{has_plan_transition, StationCurve};
+use crate::alignment::station::StationCurve;
 use crate::{Mesh, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Point3, Vector3};
@@ -36,11 +36,11 @@ pub(super) fn lower(entity: &DecodedEntity, decoder: &mut EntityDecoder,
     })?;
 
     let alignment = match StationCurve::parse(&curve, decoder)? {
-        Some(a) => a.curve,
+        Some(a) => a,
         None => return Ok(AlignmentPlan::Empty),
     };
 
-    let length = alignment.horizontal_length();
+    let length = alignment.curve.horizontal_length();
     if !(length.is_finite() && length > 0.0) {
         return Ok(AlignmentPlan::Empty);
     }
@@ -55,10 +55,10 @@ pub(super) fn lower(entity: &DecodedEntity, decoder: &mut EntityDecoder,
         (SAMPLE_STEP_FILE_UNITS, raw_count + 1)
     };
     let grid = (0..sample_count).map(|i| (i as f64 * sample_step).min(length));
-    let refine = has_plan_transition(&curve, decoder);
+    let refine = alignment.joins.transition;
     let scale = if refine { decoder.length_unit_scale() } else { 1.0 };
     let stations = if refine {
-        refined_grid(&alignment, grid.clone(), scale).unwrap_or_else(|| {
+        refined_grid(&alignment.curve, grid.clone(), scale).unwrap_or_else(|| {
             crate::processors::note_face_refused(&IfcType::IfcAlignment);
             grid.collect()
         })
@@ -68,7 +68,7 @@ pub(super) fn lower(entity: &DecodedEntity, decoder: &mut EntityDecoder,
     let mut left_pts = Vec::with_capacity(stations.len());
     let mut right_pts = Vec::with_capacity(stations.len());
 
-    for (station, frame) in alignment.section_frames(stations, refine.then_some(scale)) {
+    for (station, frame) in alignment.section_frames(stations, scale) {
         let offset = frame.right * RIBBON_HALF_WIDTH_FILE_UNITS;
         let (left, right) = (frame.origin - offset, frame.origin + offset);
         // A segment the evaluator cannot place (a NaN or infinite radius,

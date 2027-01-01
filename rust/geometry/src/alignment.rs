@@ -9,12 +9,12 @@
 //! vertical), +Y along travel. Used by `SectionedSolidHorizontalProcessor`
 //! to place each cross-section in 3D space.
 
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Point3, Vector3};
 
 use crate::gradient::GradientProfile;
-use crate::profiles::ProfileProcessor;
-use crate::{Error, Result, TessellationQuality};
+use crate::profiles::PlanJoins;
+use crate::{Error, Result};
 
 mod authored_length;
 mod parse;
@@ -209,22 +209,18 @@ impl AlignmentCurve {
             return Ok(None);
         };
         let base = decoder.decode_by_id(base_id)?;
-        let samples = ProfileProcessor::new(IfcSchema::new()).get_curve_points(
-            &base,
-            decoder,
-            TessellationQuality::Medium,
-        )?;
+        let (samples, mut joins) = PlanJoins::sample(&base, decoder)?;
         if samples.len() < 2 {
             return Ok(None);
         }
         let pts: Vec<(f64, f64, f64)> = samples.iter().map(|p| (p.x, p.y, 0.0)).collect();
-        let mut alignment = Self::from_points(&pts)?;
+        let mut alignment = Self::from_marked_points(&pts, &mut joins.edges)?;
         alignment.vertical.clear();
         alignment.gradient = Some(profile);
         // A varying-Z base's spatial length is not a horizontal station.
         let horizontal = station::authored_sampled_lengths(&base, &samples, decoder)?.horizontal;
         let authored = station::AuthoredLengths { horizontal, arc_3d: None };
-        Ok(Some(StationCurve { curve: alignment, authored }))
+        Ok(Some(StationCurve { curve: alignment, authored, joins }))
     }
 
     /// Any other curve the shared sampler understands (e.g. IFC4x3 `IfcCompositeCurve`).
@@ -232,27 +228,31 @@ impl AlignmentCurve {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Option<StationCurve>> {
-        let samples = ProfileProcessor::new(IfcSchema::new()).get_curve_points(
-            curve,
-            decoder,
-            TessellationQuality::Medium,
-        )?;
+        let (samples, mut joins) = PlanJoins::sample(curve, decoder)?;
         if samples.len() < 2 {
             return Ok(None);
         }
         let pts: Vec<(f64, f64, f64)> = samples.iter().map(|p| (p.x, p.y, p.z)).collect();
         Ok(Some(StationCurve {
-            curve: Self::from_points(&pts)?,
+            curve: Self::from_marked_points(&pts, &mut joins.edges)?,
             authored: station::authored_sampled_lengths(curve, &samples, decoder)?,
+            joins,
         }))
     }
 
     /// One horizontal + one vertical Line segment per edge of a 3D point chain.
     fn from_points(pts: &[(f64, f64, f64)]) -> Result<Self> {
+        Self::from_marked_points(pts, &mut Vec::new())
+    }
+
+    fn from_marked_points(pts: &[(f64, f64, f64)], joins: &mut Vec<usize>) -> Result<Self> {
         let mut horizontal: Vec<HSeg> = Vec::with_capacity(pts.len() - 1);
         let mut vertical: Vec<VSeg> = Vec::with_capacity(pts.len() - 1);
         let mut cum_xy = 0.0;
-        for w in pts.windows(2) {
+        // A vertical or duplicate edge has no horizontal chord to mark.
+        let mut edges = std::mem::take(joins).into_iter().peekable();
+        for (i, w) in pts.windows(2).enumerate() {
+            let connector = edges.next_if_eq(&i).is_some();
             let (x0, y0, z0) = w[0];
             let (x1, y1, z1) = w[1];
             let dx = x1 - x0;
@@ -261,6 +261,9 @@ impl AlignmentCurve {
             let len_xy = (dx * dx + dy * dy).sqrt();
             if len_xy < 1e-12 {
                 continue;
+            }
+            if connector {
+                joins.push(horizontal.len());
             }
             let heading = dy.atan2(dx);
             horizontal.push(HSeg::Line {

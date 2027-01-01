@@ -261,7 +261,9 @@ one scale even when their units differ. Call
 from `@ifc-lite/parser`. If it returns `undefined`, use only `metres`.
 The scale alone cannot confirm ownership because `resolveEntityLengthUnitScale`
 silently falls back to the first project's scale when the owner is unknown.
-For a known owner with a declared length unit, pass
+Trust project units only when the owner's length unit can be resolved.
+An unreadable declaration can also yield a fallback scale, so use only
+`metres` in that case. For a known owner with a resolved unit, pass
 `resolveEntityLengthUnitScale(store.source, store.entityIndex, store.relationships, mesh.expressId)`
 as the fourth argument to `ifcVertex`. Resolve the scale once per element.
 

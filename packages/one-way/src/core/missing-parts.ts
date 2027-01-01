@@ -14,7 +14,7 @@ export type MissingKind =
 export type MissingCause = 'file' | 'unsupported' | 'limit' | 'engine' | 'unknown';
 
 export interface MissingParts {
-  /** Number of the record in the file, one entry for each element and kind. */
+  /** Number of the record in the file, one entry for each element and kind. In an IFC file that is the `Key`. */
   ids: Uint32Array;
   /** Same length: index into `reasonTable`. */
   reasons: Uint8Array;

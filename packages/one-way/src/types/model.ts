@@ -157,10 +157,11 @@ export interface Clash { a: string; b: string; at: Point; distance: number }
 export interface MapPosition { system: string | null; east: number; north: number; height: number; rotation: number; scale: { x: number; y: number; height: number } }
 /** With `ids`: these elements are there, but something about them is missing or may be wrong. If a type couldn't be read, all elements that use it are named.
  *  With empty `ids`: it concerns the whole file, or something that couldn't be read and so isn't in any list.
+ *  'unclear': there is no single right answer, for example two storeys at the same lowest height, or a BCF view with neither camera nor elements.
  *  'not-aligned' only comes up when two models are put together: no common map position, different map systems or an unclear height.
  *  'shapes-not-checked' only says that you opened with shapes: 'none'. */
 export interface Problem {
   code: 'not-read' | 'not-written' | 'not-compared' | 'not-checked' | 'not-drawn' | 'cut-missing' | 'no-volume' | 'shapes-not-checked' | 'same-id' | 'unknown-name'
-    | 'not-aligned' | 'far-away';
+    | 'not-aligned' | 'far-away' | 'unclear';
   message: string; ids: string[];
 }

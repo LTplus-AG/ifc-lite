@@ -7,12 +7,16 @@ import { open } from '../../src/index.js';
 import { houseFile, ID } from '../house.js';
 import { openGap } from '../open-gap.js';
 
-openGap('6: removing a whole takes its pieces along and names every id that went', async () => {
+openGap('6: removing a whole takes its pieces along and names every id that went', 'list', async () => {
   const model = await open(houseFile(), { shapes: 'none' });
-  const { removed, undo } = await model.edit([{ remove: ID.stair }]);
+  const left = async () => (await Promise.all(['IfcStair', 'IfcStairFlight', 'IfcWall'].map((ifcClass) => model.list(ifcClass))))
+    .flat().map((element) => [element.id, element.parent]).sort();
+  const before = await left();
+  const { added, removed, undo } = await model.edit([{ remove: ID.stair }]);
+  expect(added).toEqual([]);
   expect([...removed].sort()).toEqual([ID.stair, ID.flightA, ID.flightB].sort());
-  expect(await model.list('IfcStairFlight')).toHaveLength(0);
-  expect(await model.list('IfcWall')).toHaveLength(3);
+  expect(await left()).toEqual([[ID.wall, ID.ground], [ID.wallBroken, ID.ground], [ID.wallPlain, ID.upper]].sort());
   await undo();
-  expect(await model.list('IfcStairFlight')).toHaveLength(2);
+  expect(await left()).toEqual(before);
+  expect(before).toContainEqual([ID.flightA, ID.stair]);
 });

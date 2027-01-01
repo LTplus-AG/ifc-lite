@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { IfcInputError, IfcParser, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
-import { readIds } from '../core/ids.js';
-import type { OpenedFile, ShapeSource } from '../core/opened-file.js';
+import { detectFormat, IfcInputError, parseModel, type IfcDataStore } from '@ifc-lite/parser';
+import { cancelled, whileOpen } from '../core/ending.js';
+import { openedFile, type ReadReport, type ShapeSource } from '../core/opened-file.js';
 import { IfcError, notBuilt } from '../errors.js';
 import { makeModel } from '../model.js';
 import type { Model, OpenOptions, Source } from '../types/model.js';
@@ -23,53 +23,42 @@ export async function prepareEngine(options?: { engine?: URL | ArrayBuffer }): P
 
 /** For now: one IFC or IFCZIP file, its data only, and it comes back when everything is read. */
 export async function openModel(source: Source | readonly Source[], options: OpenOptions = {}): Promise<Model> {
-  options.signal?.throwIfAborted();
   if (isList(source)) return notBuilt('open with several sources');
   if (options.alignTo) return notBuilt('open with alignTo');
   if (options.onProgress) return notBuilt('open with onProgress');
-  const { name, bytes } = await readSource(source, options.signal);
-  options.signal?.throwIfAborted();
-  const store = await readData(bytes, name);
-  options.signal?.throwIfAborted();
-  return makeModel(openedFile(name, store, { prepared: options.shapes ?? 'full', signal: options.signal }));
-}
-
-/** Also for tests that bring their own shapes. */
-export function openedFile(
-  name: string, store: IfcDataStore,
-  { prepared, signal, shapes = noShapesYet }: { prepared: OpenedFile['prepared']; signal?: AbortSignal; shapes?: ShapeSource },
-): OpenedFile {
-  const ending = new AbortController();
-  const { ids, notes } = readIds(store.entities);
-  const onCancel = () => ending.abort(signal?.reason);
-  if (signal?.aborted) onCancel();
-  else signal?.addEventListener('abort', onCancel, { once: true });
-  return {
-    name, schema: store.sourceHeader?.schemaIdentifiers[0] ?? store.schemaVersion, prepared, shapes,
-    data: Promise.resolve(store), ids: Promise.resolve(ids), notes: Promise.resolve(notes),
-    ended: ending.signal,
-    end(reason) {
-      signal?.removeEventListener('abort', onCancel);
-      ending.abort(reason);
-    },
-  };
-}
-
-export async function readData(bytes: Uint8Array, name: string): Promise<IfcDataStore> {
+  const stop = new AbortController();
+  const onCancel = () => stop.abort(cancelled(options.signal?.reason));
+  if (options.signal?.aborted) onCancel();
+  else options.signal?.addEventListener('abort', onCancel, { once: true });
   try {
-    const step = await validateStepInput(bytes, name);
-    return await new IfcParser().parseColumnar(exactBuffer(step));
+    return await whileOpen(stop.signal, async () => {
+      const { name, bytes } = await readSource(source, stop.signal);
+      stop.signal.throwIfAborted();
+      const { store, read } = await readData(bytes, name);
+      return makeModel(openedFile({
+        name, schema: store.sourceHeader?.schemaIdentifiers[0] ?? store.schemaVersion, prepared: options.shapes ?? 'full',
+        store: Promise.resolve(store), read: Promise.resolve(read), shapes: noShapesYet, signal: options.signal,
+      }));
+    });
+  } finally {
+    options.signal?.removeEventListener('abort', onCancel);
+  }
+}
+
+/** Copies the bytes, so the caller may change or hand on their own ones afterwards. */
+export async function readData(bytes: Uint8Array, name: string): Promise<{ store: IfcDataStore; read: ReadReport }> {
+  const start = new Uint8Array(bytes.subarray(0, 4096));
+  if (detectFormat(start.buffer) === 'ifcx') return notBuilt('open an IFCX file');
+  const messages: string[] = [];
+  try {
+    const { store, report } = await parseModel(bytes, { label: name, onDiagnostic: (message) => { messages.push(message); } });
+    return { store, read: { scan: report, messages } };
   } catch (error) {
-    if (error instanceof IfcInputError) throw new IfcError('damaged', error.message, { cause: error });
-    throw error;
+    if (!(error instanceof IfcInputError)) throw error;
+    throw new IfcError(error.code === 'INVALID_STEP' ? 'wrong-file' : 'damaged', error.message, { cause: error });
   }
 }
 
 function isList(source: Source | readonly Source[]): source is readonly Source[] {
   return Array.isArray(source);
-}
-
-function exactBuffer(bytes: Uint8Array): ArrayBuffer {
-  if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) return bytes.buffer;
-  return new Uint8Array(bytes).buffer;
 }

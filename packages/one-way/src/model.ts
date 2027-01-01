@@ -7,6 +7,7 @@ import { check } from './check/check.js';
 import { checkSchema } from './check/check-schema.js';
 import { clash } from './compare/clash.js';
 import { compare } from './compare/compare.js';
+import { streamWhileOpen, whileOpen } from './core/ending.js';
 import type { OpenedFile } from './core/opened-file.js';
 import { IfcError } from './errors.js';
 import { measure } from './measure/measure.js';
@@ -27,33 +28,34 @@ const opened = new WeakMap<Model, OpenedFile>();
 export function fileOf(model: Model): OpenedFile {
   const file = opened.get(model);
   if (!file) throw new IfcError('not-possible', "This model doesn't come from open() or create().");
+  if (file.ended.aborted) throw file.ended.reason;
   return file;
 }
 
-/** Puts the calls together. Each one is a function of its own and gets the opened file first. */
+/**
+ * Puts the calls together. Each one is a function of its own and gets the opened file first. Whoever waits when the model
+ * is closed or cancelled gets that reason, whatever the call is doing at that moment.
+ */
 export function makeModel(file: OpenedFile): Model {
-  function ready(): OpenedFile {
-    if (file.ended.aborted) throw file.ended.reason;
-    return file;
-  }
+  const run = <T>(call: () => Promise<T>) => whileOpen(file.ended, call);
   const model: Model = {
     name: file.name,
     schema: file.schema,
-    problems: async () => problems(ready()),
-    list: async (...args) => list(ready(), ...args),
-    read: async (...args) => read(ready(), ...args),
-    storeys: async () => storeys(ready()),
-    sum: async (...args) => sum(ready(), ...args),
-    record: async (...args) => record(ready(), ...args),
-    shapes: (what) => shapes(ready(), what),
-    measure: async (...args) => measure(ready(), ...args),
-    mapPosition: async () => mapPosition(ready()),
-    edit: async (...args) => edit(ready(), ...args),
-    write: async (...args) => write(ready(), ...args),
-    check: async (...args) => check(ready(), ...args),
-    checkSchema: async () => checkSchema(ready()),
-    compare: async (...args) => compare(ready(), ...args),
-    clash: async (...args) => clash(ready(), ...args),
+    problems: () => run(() => problems(file)),
+    list: (...args) => run(() => list(file, ...args)),
+    read: (...args) => run(() => read(file, ...args)),
+    storeys: () => run(() => storeys(file)),
+    sum: (...args) => run(() => sum(file, ...args)),
+    record: (...args) => run(() => record(file, ...args)),
+    shapes: (what) => streamWhileOpen(file.ended, () => shapes(file, what)),
+    measure: (...args) => run(() => measure(file, ...args)),
+    mapPosition: () => run(() => mapPosition(file)),
+    edit: (...args) => run(() => edit(file, ...args)),
+    write: (...args) => run(() => write(file, ...args)),
+    check: (...args) => run(() => check(file, ...args)),
+    checkSchema: () => run(() => checkSchema(file)),
+    compare: (...args) => run(() => compare(file, ...args)),
+    clash: (...args) => run(() => clash(file, ...args)),
     close: () => file.end(new IfcError('closed', `${file.name} is closed.`)),
   };
   opened.set(model, file);

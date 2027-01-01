@@ -2,15 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { openedFile, readData } from '../src/open/open.js';
+import { openedFile } from '../src/core/opened-file.js';
 import { makeModel } from '../src/model.js';
+import { readData } from '../src/open/open.js';
 import type { Model, Part } from '../src/types/model.js';
 
 /** Ids in the small house. 22 characters each, like in a real file. */
 export const ID = {
   ground: '0000000000000000Ground', besideGround: '000000000000BesideGrnd', upper: '00000000000000000Upper',
   wall: '000000000000000000Wall', wallBroken: '000000000000WallBroken', wallPlain: '0000000000000WallPlain',
-  wallType: '00000000000000WallType', stair: '00000000000000000Stair', flightA: '000000000000000FlightA', flightB: '000000000000000FlightB',
+  wallType: '00000000000000WallType', wallTypeTwin: '0000000000WallTypeTwin', stair: '00000000000000000Stair', flightA: '000000000000000FlightA', flightB: '000000000000000FlightB',
 } as const;
 
 const number = { site: 11, building: 12, ground: 13, upper: 14, besideGround: 15, wall: 20, wallBroken: 21, wallPlain: 22, stair: 23, flightA: 24, flightB: 25 };
@@ -50,6 +51,8 @@ ${twoLowest ? storey(number.besideGround, ID.besideGround, 'Beside', '0.') : ''}
 #${number.flightB}=IFCSTAIRFLIGHT('${ID.flightB}',$,'Flight B',$,$,$,$,$,$,$,$,$,$);
 #30=IFCWALLTYPE('${ID.wallType}',$,'Concrete 20',$,$,$,$,$,$,.SOLIDWALL.);
 #31=IFCRELDEFINESBYTYPE('0000000000000000000R31',$,$,$,(#${number.wall}),#30);
+#32=IFCWALLTYPE('${ID.wallTypeTwin}',$,'Concrete 20',$,$,$,$,$,$,.SOLIDWALL.);
+#33=IFCRELDEFINESBYTYPE('0000000000000000000R33',$,$,$,(#${number.wallBroken}),#32);
 #40=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI 60'),$);
 #41=IFCPROPERTYSET('0000000000000000000R41',$,'Pset_WallCommon',$,(#40));
 #42=IFCRELDEFINESBYPROPERTIES('0000000000000000000R42',$,$,$,(#${number.wall}),#41);
@@ -84,17 +87,27 @@ function triangle(record: number, id: string, partOf: readonly string[]): Part {
   };
 }
 
-/** The house with one triangle for each wall and flight, without the engine. `hold`: the parts wait for it. */
-export async function houseWithShapes({ signal, hold, name = 'house.ifc' }: { signal?: AbortSignal; hold?: Promise<void>; name?: string } = {}): Promise<Model> {
-  const store = await readData(new TextEncoder().encode(houseText()), name);
-  return makeModel(openedFile(name, store, {
-    prepared: 'full', signal,
+export interface ShapedOptions {
+  name?: string;
+  signal?: AbortSignal;
+  /** Called before each part, with the number of parts that are already out. Wait in here to hold the next one back. */
+  beforePart?: (out: number) => Promise<void> | void;
+}
+
+/** The house with one triangle for each wall and flight, without the engine. */
+export async function houseWithShapes({ signal, beforePart, name = 'house.ifc' }: ShapedOptions = {}): Promise<Model> {
+  const { store, read } = await readData(new TextEncoder().encode(houseText()), name);
+  return makeModel(openedFile({
+    name, schema: 'IFC4', prepared: 'full', store: Promise.resolve(store), read: Promise.resolve(read), signal,
     shapes: {
-      async *parts(records, stop) {
-        await hold;
-        for (const [record, id, partOf] of SHAPED) {
-          stop.throwIfAborted();
-          if (records === null || records.has(record)) yield triangle(record, id, partOf);
+      async *parts(keys, options) {
+        let out = 0;
+        for (const [key, id, partOf] of SHAPED) {
+          if (keys !== null && !keys.has(key)) continue;
+          await beforePart?.(out);
+          options.signal.throwIfAborted();
+          yield triangle(key, id, partOf);
+          out++;
         }
       },
       missing: async () => ({ ids: new Uint32Array(), reasons: new Uint8Array(), reasonTable: [], totals: {
@@ -103,3 +116,6 @@ export async function houseWithShapes({ signal, hold, name = 'house.ifc' }: { si
     },
   }));
 }
+
+/** Every element with a shape of its own, in alphabetical order. */
+export const SHAPED_IDS: readonly string[] = SHAPED.map(([, id]) => id).sort();

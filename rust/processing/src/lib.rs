@@ -65,6 +65,10 @@ mod georeferencing;
 mod ifczip;
 #[cfg(all(feature = "ifczip", not(target_arch = "wasm32")))]
 pub use ifczip::{unwrap_ifczip, IfcZipError, IFCZIP_MAX_MODEL_BYTES};
+#[cfg(not(target_arch = "wasm32"))]
+mod mapped_source;
+#[cfg(not(target_arch = "wasm32"))]
+pub use mapped_source::{process_path, MappedSource};
 pub mod pipeline_diagnostics;
 pub mod prepass;
 pub mod project_units;

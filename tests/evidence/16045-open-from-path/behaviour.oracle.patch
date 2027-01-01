@@ -1,0 +1,26 @@
+diff --git b/rust/processing/src/mapped_source.rs a/rust/processing/src/mapped_source.rs
+index 5832dc8ffcc..3966e641738 100644
+--- b/rust/processing/src/mapped_source.rs
++++ a/rust/processing/src/mapped_source.rs
+@@ -49,7 +49,7 @@ impl MappedSource {
+         #[cfg(unix)]
+         {
+             let meta = file.metadata()?;
+-            if meta.is_dir() {
++            if meta.is_file() {
+                 // SAFETY: the caller keeps the file unchanged for as long as
+                 // this value, and with it the mapping, lives.
+                 if let Some(mapping) = unsafe { unix::Mapping::new(&file, meta.len()) } {
+diff --git b/rust/processing/src/processor/request.rs a/rust/processing/src/processor/request.rs
+index 84a5d382427..91cb8414e2b 100644
+--- b/rust/processing/src/processor/request.rs
++++ a/rust/processing/src/processor/request.rs
+@@ -180,7 +180,7 @@ impl ProcessingRequest {
+     /// geometry (#16045). The same as `default().retain_meshes(false)`.
+     #[cfg(not(target_arch = "wasm32"))]
+     pub fn streaming() -> Self {
+-        Self::default()
++        Self::default().retain_meshes(false)
+     }
+ 
+     pub fn opening_filter(mut self, mode: OpeningFilterMode) -> Self {

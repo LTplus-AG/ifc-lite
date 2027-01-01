@@ -4,10 +4,11 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { MeshData } from '@ifc-lite/geometry';
+import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { RelationshipType } from '@ifc-lite/data';
 import { extractAllEntityAttributes, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
-import { batchWithVertexColors, copyScenePositions, findEntityByFace, type TriangleMaps } from './ifc-to-threejs.js';
+import { moveToFrame, sameGeometry } from './compare-geometry.js';
+import { batchWithVertexColors, copyScenePositions, disposeGroup, findEntityByFace, type TriangleMaps } from './ifc-to-threejs.js';
 import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
 import { buildDataStore, getEntityData, type IfcDataStore } from './ifc-data.js';
 import { buildDataFingerprint } from './data-fingerprint.js';
@@ -24,7 +25,6 @@ interface LoadedEntity {
   comparisonKey: string;
   ifcType: string;
   name: string;
-  geometryFingerprint: string;
   dataFingerprint: string;
   meshSegments: MeshData[];
   store: IfcDataStore;
@@ -34,6 +34,8 @@ interface LoadedModel {
   modelId: ModelId;
   fileName: string;
   store: IfcDataStore;
+  /** How far the model was moved towards zero. */
+  frame: CoordinateInfo | null;
   entitiesByKey: Map<string, LoadedEntity>;
 }
 
@@ -92,11 +94,11 @@ const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.8));
-const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+scene.add(new THREE.AmbientLight(0xffffff, 1.8));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(80, 120, 30);
 scene.add(sun);
-const fill = new THREE.DirectionalLight(0x9ebeff, 0.32);
+const fill = new THREE.DirectionalLight(0x9ebeff, 0.7);
 fill.position.set(-40, 20, -60);
 scene.add(fill);
 
@@ -198,7 +200,7 @@ async function runComparison(): Promise<void> {
     await geometry.init();
 
     const baseModel = await loadModel(baseFile, 'base');
-    const nextModel = await loadModel(nextFile, 'next');
+    const nextModel = await loadModel(nextFile, 'next', baseModel.frame);
 
     currentSession = buildComparison(baseModel, nextModel);
     renderComparison(currentSession);
@@ -216,14 +218,17 @@ async function runComparison(): Promise<void> {
   }
 }
 
-async function loadModel(file: File, modelId: ModelId): Promise<LoadedModel> {
+/** `sharedFrame`: the frame of the model this one is compared with. */
+async function loadModel(file: File, modelId: ModelId, sharedFrame?: CoordinateInfo | null): Promise<LoadedModel> {
   const buffer = await file.arrayBuffer();
   const store = await buildDataStore(buffer);
 
   const meshesByExpressId = new Map<number, MeshData[]>();
   let maxExpressId = 1;
+  let frame: CoordinateInfo | null = null;
+  const options = { onCoordinateInfo: (info: CoordinateInfo) => { frame = info; } };
 
-  for await (const meshes of streamModelMeshes(geometry, new Uint8Array(buffer))) {
+  for await (const meshes of streamModelMeshes(geometry, new Uint8Array(buffer), options)) {
     for (const mesh of meshes) {
       maxExpressId = Math.max(maxExpressId, mesh.expressId);
       const existing = meshesByExpressId.get(mesh.expressId);
@@ -231,6 +236,8 @@ async function loadModel(file: File, modelId: ModelId): Promise<LoadedModel> {
       else meshesByExpressId.set(mesh.expressId, [mesh]);
     }
   }
+
+  if (frame && sharedFrame) moveToFrame([...meshesByExpressId.values()].flat(), frame, sharedFrame);
 
   federationRegistry.registerModel(modelId, maxExpressId);
 
@@ -249,14 +256,13 @@ async function loadModel(file: File, modelId: ModelId): Promise<LoadedModel> {
       comparisonKey,
       ifcType,
       name,
-      geometryFingerprint: buildGeometryFingerprint(meshSegments),
       dataFingerprint: fingerprintEntityData(store, localExpressId, ifcType, name),
       meshSegments,
       store,
     });
   }
 
-  return { modelId, fileName: file.name, store, entitiesByKey };
+  return { modelId, fileName: file.name, store, frame, entitiesByKey };
 }
 
 function buildComparison(baseModel: LoadedModel, nextModel: LoadedModel): ComparisonSession {
@@ -306,7 +312,7 @@ function buildComparison(baseModel: LoadedModel, nextModel: LoadedModel): Compar
     const changeKinds: string[] = [];
     if (baseEntity.ifcType !== nextEntity.ifcType) changeKinds.push('Type');
     if (baseEntity.dataFingerprint !== nextEntity.dataFingerprint) changeKinds.push('Data');
-    if (baseEntity.geometryFingerprint !== nextEntity.geometryFingerprint) changeKinds.push('Geometry');
+    if (!sameGeometry(baseEntity.meshSegments, nextEntity.meshSegments)) changeKinds.push('Geometry');
 
     const state: DiffState = changeKinds.length > 0 ? 'changed' : 'unchanged';
     counts[state]++;
@@ -451,15 +457,7 @@ function removeHighlight(): void {
   if (!selectionHighlight) return;
 
   scene.remove(selectionHighlight);
-  selectionHighlight.traverse((child) => {
-    if (!(child instanceof THREE.Mesh)) return;
-    child.geometry.dispose();
-    if (Array.isArray(child.material)) {
-      for (const material of child.material) material.dispose();
-    } else {
-      child.material.dispose();
-    }
-  });
+  disposeGroup(selectionHighlight);
   selectionHighlight = null;
 }
 
@@ -519,20 +517,8 @@ function clearModel(): void {
 
   if (!modelRoot) return;
   scene.remove(modelRoot);
-  disposeObject(modelRoot);
+  disposeGroup(modelRoot);
   modelRoot = null;
-}
-
-function disposeObject(root: THREE.Object3D): void {
-  root.traverse((child) => {
-    if (!(child instanceof THREE.Mesh)) return;
-    child.geometry.dispose();
-    if (Array.isArray(child.material)) {
-      for (const material of child.material) material.dispose();
-    } else {
-      child.material.dispose();
-    }
-  });
 }
 
 function fitCameraToObject(object: THREE.Object3D | null): void {
@@ -597,46 +583,6 @@ function fingerprintEntityData(store: IfcDataStore, expressId: number, ifcType: 
       .map((set) => ({ name: set.name, quantities: [...set.quantities] })),
     typeAssignments,
   });
-}
-
-/**
- * Sampled 32-bit drift hash over the meshes of one entity.
- *
- * Deliberately narrower and cheaper than the data fingerprint in
- * `./data-fingerprint.js`: this value is only ever compared between the base
- * and the revised copy of an entity that already matched on GlobalId, so a
- * collision costs a missed "Geometry" flag on one element. The data
- * fingerprint is 64-bit because content matching treats hash equality as
- * *identity* across the whole model, where a collision pairs two unrelated
- * entities. Do not reuse this one for identity.
- */
-function buildGeometryFingerprint(meshes: MeshData[]): string {
-  let hash = 2166136261;
-
-  for (const mesh of meshes) {
-    hash = fnvUpdate(hash, mesh.positions.length);
-    hash = fnvUpdate(hash, mesh.indices.length);
-    // Positions are relative to the origin: without it, an element that only
-    // moved would count as unchanged.
-    hash = sampleArrayHash(hash, mesh.origin ?? [0, 0, 0]);
-    hash = sampleArrayHash(hash, mesh.positions);
-    hash = sampleArrayHash(hash, mesh.indices);
-  }
-
-  return (hash >>> 0).toString(16);
-}
-
-function sampleArrayHash(hash: number, values: ArrayLike<number>): number {
-  const stride = Math.max(1, Math.floor(values.length / 256));
-  for (let index = 0; index < values.length; index += stride) {
-    hash = fnvUpdate(hash, Math.round(Number(values[index]) * 1000));
-  }
-  return hash;
-}
-
-function fnvUpdate(hash: number, value: number): number {
-  hash ^= value;
-  return Math.imul(hash, 16777619);
 }
 
 function setStatus(message: string): void {

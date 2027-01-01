@@ -126,6 +126,7 @@ export const propertiesEn = {
 
   // EntityHeaderActions
   'properties.entityHeaderActions.zoomTo': 'Zoom to',
+  'properties.entityHeaderActions.issue': 'Issue',
   'properties.entityHeaderActions.clearShowInContext': 'Clear "show in context"',
   'properties.entityHeaderActions.showInContext': 'Show in context (fade the rest, keep it visible)',
   'properties.entityHeaderActions.hide': 'Hide',

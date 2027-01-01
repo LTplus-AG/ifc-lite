@@ -317,7 +317,7 @@ export const pack25Fr = {
   'entityContextMenu.duplicateDefaultTitle': 'Dupliquer d’une largeur de boîte englobante selon +X (par défaut)',
   'entityContextMenu.duplicateLabel': 'Dupliquer',
   'entityContextMenu.duplicateDirectionLabel': 'Dupliquer dans la direction',
-  'entityContextMenu.frameSelection': 'Cadrer la sélection',
+  'entityContextMenu.frameSelection': 'Zoomer sur la sélection',
   'entityContextMenu.hide': 'Masquer',
   'entityContextMenu.setBasket': 'Définir la collection',
   'entityContextMenu.addToBasket': 'Ajouter à la collection',

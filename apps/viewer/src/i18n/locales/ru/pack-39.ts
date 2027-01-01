@@ -56,7 +56,7 @@ export const pack39Ru = {
   "section2d.drawers.scan": "Скан",
   "section2d.inspector.resizeLabel": "Изменить ширину столбца инспектора",
   "section2d.zoom.out": "Отдалить",
-  "section2d.zoom.in": "Приблизить",
+  "section2d.zoom.in": "Вписать",
   "section2d.zoom.fit": "Вписать в область просмотра",
   "section2d.zoom.level": "Масштаб {percent}%",
   "section2d.pin.unpinTitle": "Открепить вид (автоматическое вписывание при повторной генерации)",

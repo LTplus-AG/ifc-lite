@@ -74,7 +74,7 @@ export const solarAnalysisEn = {
   'solarAnalysis.ac': "PV potential",
   'solarAnalysis.map': "Show heatmap",
   'solarAnalysis.hide': "Hide heatmap",
-  'solarAnalysis.frame': "Frame selection",
+  'solarAnalysis.frame': "Zoom to the selection",
   'solarAnalysis.inspect': "Inspect shadows",
   'solarAnalysis.plans': "Surface plans",
   'solarAnalysis.stale': "Inputs have changed. This snapshot is available for review only.",

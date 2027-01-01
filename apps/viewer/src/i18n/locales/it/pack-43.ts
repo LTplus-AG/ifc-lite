@@ -346,7 +346,7 @@ export const pack43It = {
   "shellChrome.mobileToolbar.walkMode": "Modalità passeggiata",
   "shellChrome.mobileToolbar.isolateSelection": "Isola la selezione",
   "shellChrome.mobileToolbar.hideSelection": "Nascondi la selezione",
-  "shellChrome.mobileToolbar.frameSelection": "Inquadra la selezione",
+  "shellChrome.mobileToolbar.frameSelection": "Zoom sulla selezione",
   "shellChrome.mobileToolbar.perspective": "Prospettiva",
   "shellChrome.mobileToolbar.orthographic": "Ortografica",
   "shellChrome.mobileToolbar.export": "Esporta",

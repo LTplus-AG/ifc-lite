@@ -27,7 +27,7 @@ export const pack10Fr = {
   // ── View ──
   'commandPalette.view.home.label': 'Accueil',
   'commandPalette.view.fit.label': 'Tout afficher',
-  'commandPalette.view.frame.label': 'Cadrer la sélection',
+  'commandPalette.view.frame.label': 'Zoomer sur la sélection',
   'commandPalette.view.stacked.label': 'Étages — empilés',
   'commandPalette.view.exploded.label': 'Étages — éclatés',
   'commandPalette.view.solo.label': 'Étages — solo',
@@ -307,7 +307,7 @@ export const pack10Fr = {
   "commands.basket.saveView": "Enregistrer la collection comme vue de présentation",
   "commands.camera.home": "Accueil (caméra isométrique et cadrage)",
   "commands.camera.fitAll": "Tout cadrer (zoom sur l’étendue)",
-  "commands.camera.frameSelection": "Cadrer la sélection",
+  "commands.camera.frameSelection": "Zoomer sur la sélection",
   "commands.camera.viewTop": "Vue de dessus",
   "commands.camera.viewBottom": "Vue de dessous",
   "commands.camera.viewFront": "Vue de face",

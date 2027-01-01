@@ -3,8 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Header action buttons for the selected entity (Properties panel "info tab"):
- * Zoom to, Hide/Show, and Show in context (ghost).
+ * What one can do with the selected entity (Properties panel header): Isolate,
+ * Hide/Show, Zoom to and Issue, each with its word and the ribbon's symbol.
+ * The rest sits behind "More": Show in context (ghost), Discuss with AI and the
+ * display units, which cover both the Properties and the Quantities tab (#1573).
  *
  * "Show in context" answers #3618: from an Entity List row, a user can select
  * a row and reach this panel, but "Zoom to" alone does not help when the
@@ -19,12 +21,24 @@
  */
 
 import { useCallback, useEffect } from 'react';
-import { Focus, EyeOff, Eye, Ghost } from 'lucide-react';
+import { Ghost, MoreHorizontal } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
+import { DisplayAll, FocusSelected, HideSelected, IsolateSelected, Issue } from '@/icons';
+import { isPanelAvailable } from '@/lib/panels/availability';
+import { executeBasketIsolate } from '@/store/basket/basketCommands';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useEffectiveHidden } from '@/components/viewer/hierarchy/useEffectiveHidden';
-import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
+import { useAssistantAction } from '@/components/viewer/assistant/AssistantAction';
+import { UnitDisplaySubmenu, useHasUnitOverrides } from './UnitDisplayControl';
 
 /**
  * The fade this control installed, and the isolation as it stood BEFORE it.
@@ -38,8 +52,35 @@ import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
  */
 let ownedClaim: { ghost: ReadonlySet<number>; priorIsolation: Set<number> | null } | null = null;
 
+function EntityAction({ icon: Icon, label, onClick }: { icon: React.ElementType; label: string; onClick: () => void }) {
+  return (
+    <PlainButton
+      onClick={onClick}
+      className="flex h-11 min-w-0 flex-auto flex-col items-center justify-center gap-0.5 rounded-md px-0.5 text-2xs font-medium text-foreground/90 hover:bg-muted"
+    >
+      <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+      <span className="max-w-full truncate leading-tight">{label}</span>
+    </PlainButton>
+  );
+}
+
+/** The ribbon's Isolate, but the element stays selected: this panel shows its data and would empty itself. */
+function isolateSelected() {
+  const { selectedEntityId, setSelectedEntityId } = useViewerStore.getState();
+  executeBasketIsolate();
+  setSelectedEntityId(selectedEntityId);
+}
+
+/** Opens the issues with the form of a new one; the form pictures the view and the selected element. */
+function writeIssue() {
+  useViewerStore.setState({ bcfTopicFormRequested: true });
+  useViewerStore.getState().openPanelInHome('bcf', 'context');
+}
+
 export function EntityHeaderActions() {
   const { t } = useTranslation();
+  const assistant = useAssistantAction();
+  const hasUnitOverrides = useHasUnitOverrides();
   const selectedEntityId = useViewerStore((s) => s.selectedEntityId);
   const cameraCallbacks = useViewerStore((s) => s.cameraCallbacks);
   const toggleEntityVisibility = useViewerStore((s) => s.toggleEntityVisibility);
@@ -106,86 +147,97 @@ export function EntityHeaderActions() {
   const isVisible = !!selectedEntityId
     && (isGrid ? !hiddenIds.has(selectedEntityId) : isEntityVisible(selectedEntityId));
 
+  const toggleShowInContext = () => {
+    if (!selectedEntityId) return;
+    if (isGhosted) {
+      // clearGhost, not setGhostExceptEntities(null): it preserves
+      // isolation, which the setter clears.
+      releaseGhost(true);
+    } else {
+      // Not setGhostExceptEntities: that clears isolatedEntities
+      // unconditionally and nothing captured it, so isolating a zone
+      // and then fading around a member destroyed the isolation for
+      // good. Writing both channels keeps it. The pair is coherent --
+      // isolation filters, ghosting fades what survived it -- and
+      // restoreVisibilityState documents it as reachable and legal.
+      // An isolation that does not contain the selection would hide
+      // the very entity being shown: isEntityVisible rejects every id
+      // absent from isolatedEntities, and ghosting only fades what
+      // survived that filter, so the camera would frame something
+      // invisible. Admit the selection rather than drop the isolation.
+      // Release any fade we still own FIRST, so a move from A to B
+      // computes B's prior isolation from the ORIGINAL set rather than
+      // from the one A widened. Without this, A -> B -> clear restores
+      // the A-widened isolation and leaves A admitted for good.
+      releaseGhost(true);
+      const base = useViewerStore.getState().isolatedEntities;
+      const isolated = base === null
+        ? null
+        : base.has(selectedEntityId)
+          ? base
+          : new Set([...base, selectedEntityId]);
+      restoreVisibilityState({
+        isolated,
+        ghostExcept: new Set([selectedEntityId]),
+        hidden: useViewerStore.getState().hiddenEntities,
+      });
+      // Read the ghost identity BACK: restoreVisibilityState copies the
+      // set it is given, so the object handed in is not the one
+      // installed. Keep the ORIGINAL isolation, not the widened one.
+      const installed = useViewerStore.getState().ghostExceptEntities;
+      if (installed) ownedClaim = { ghost: installed, priorIsolation: base };
+      cameraCallbacks.frameSelection?.();
+    }
+  };
+
   return (
     <>
-      <AssistantAction />
-      <IconButton
-        label={t('properties.entityHeaderActions.zoomTo')}
-        size="icon-xs"
-       
-        onClick={() => {
-          if (selectedEntityId && cameraCallbacks.frameSelection) {
-            cameraCallbacks.frameSelection();
-          }
-        }}
-      >
-        <Focus className="h-3.5 w-3.5" />
-      </IconButton>
-      <IconButton
-        label={isGhosted ? t('properties.entityHeaderActions.clearShowInContext') : t('properties.entityHeaderActions.showInContext')}
-        size="icon-xs"
-        className={isGhosted ? 'text-primary' : undefined}
-        onClick={() => {
-          if (!selectedEntityId) return;
-          if (isGhosted) {
-            // clearGhost, not setGhostExceptEntities(null): it preserves
-            // isolation, which the setter clears.
-            releaseGhost(true);
-          } else {
-            // Not setGhostExceptEntities: that clears isolatedEntities
-            // unconditionally and nothing captured it, so isolating a zone
-            // and then fading around a member destroyed the isolation for
-            // good. Writing both channels keeps it. The pair is coherent --
-            // isolation filters, ghosting fades what survived it -- and
-            // restoreVisibilityState documents it as reachable and legal.
-            // An isolation that does not contain the selection would hide
-            // the very entity being shown: isEntityVisible rejects every id
-            // absent from isolatedEntities, and ghosting only fades what
-            // survived that filter, so the camera would frame something
-            // invisible. Admit the selection rather than drop the isolation.
-            // Release any fade we still own FIRST, so a move from A to B
-            // computes B's prior isolation from the ORIGINAL set rather than
-            // from the one A widened. Without this, A -> B -> clear restores
-            // the A-widened isolation and leaves A admitted for good.
-            releaseGhost(true);
-            const base = useViewerStore.getState().isolatedEntities;
-            const isolated = base === null
-              ? null
-              : base.has(selectedEntityId)
-                ? base
-                : new Set([...base, selectedEntityId]);
-            restoreVisibilityState({
-              isolated,
-              ghostExcept: new Set([selectedEntityId]),
-              hidden: useViewerStore.getState().hiddenEntities,
-            });
-            // Read the ghost identity BACK: restoreVisibilityState copies the
-            // set it is given, so the object handed in is not the one
-            // installed. Keep the ORIGINAL isolation, not the widened one.
-            const installed = useViewerStore.getState().ghostExceptEntities;
-            if (installed) ownedClaim = { ghost: installed, priorIsolation: base };
-            cameraCallbacks.frameSelection?.();
-          }
-        }}
-      >
-        <Ghost className="h-3.5 w-3.5" />
-      </IconButton>
-      <IconButton
+      <EntityAction icon={IsolateSelected} label={t('ribbon.elements.isolate')} onClick={isolateSelected} />
+      <EntityAction
+        icon={isVisible ? HideSelected : DisplayAll}
         label={isVisible ? t('properties.entityHeaderActions.hide') : t('properties.entityHeaderActions.show')}
-        size="icon-xs"
-       
         onClick={() => {
           if (!selectedEntityId) return;
           if (isGrid && !isVisible) showIds([selectedEntityId]);
           else toggleEntityVisibility(selectedEntityId);
         }}
-      >
-        {isVisible ? (
-          <EyeOff className="h-3.5 w-3.5" />
-        ) : (
-          <Eye className="h-3.5 w-3.5" />
-        )}
-      </IconButton>
+      />
+      <EntityAction
+        icon={FocusSelected}
+        label={t('properties.entityHeaderActions.zoomTo')}
+        onClick={() => {
+          if (selectedEntityId && cameraCallbacks.frameSelection) cameraCallbacks.frameSelection();
+        }}
+      />
+      {isPanelAvailable('bcf') && (
+        <EntityAction icon={Issue} label={t('properties.entityHeaderActions.issue')} onClick={writeIssue} />
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          {/* Coloured while something behind it is on, so a fade or another unit is never out of sight. */}
+          <IconButton
+            label={t('panelHeader.moreActions')}
+            size="icon-sm"
+            className={isGhosted || hasUnitOverrides ? 'shrink-0 text-primary' : 'shrink-0'}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={toggleShowInContext}>
+            <Ghost className="mr-2 h-4 w-4" />
+            {isGhosted ? t('properties.entityHeaderActions.clearShowInContext') : t('properties.entityHeaderActions.showInContext')}
+          </DropdownMenuItem>
+          {assistant && (
+            <DropdownMenuItem onSelect={assistant.onSelect}>
+              <span className="mr-2" aria-hidden="true">{assistant.icon}</span>
+              {assistant.label}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <UnitDisplaySubmenu />
+        </DropdownMenuContent>
+      </DropdownMenu>
     </>
   );
 }

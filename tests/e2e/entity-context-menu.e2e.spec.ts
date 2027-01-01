@@ -70,13 +70,13 @@ test('authored IFC entity menu exposes actions, arrow navigation, submenu and fo
   const menu = page.getByRole('menu', { name: 'Entity actions' });
   await expect(menu).toBeVisible();
   const expected = [
-    'Frame selection', 'Hide', 'Set Collection', 'Add to Collection',
+    'Zoom to the selection', 'Hide', 'Set Collection', 'Add to Collection',
     'Remove from Collection', 'Save Collection View', 'Select same storey',
     'Copy GlobalId', 'Export anonymized…',
   ];
   for (const label of expected) await expect(menu.getByRole('menuitem', { name: label, exact: true })).toBeVisible();
 
-  const frame = menu.getByRole('menuitem', { name: 'Frame selection', exact: true });
+  const frame = menu.getByRole('menuitem', { name: 'Zoom to the selection', exact: true });
   const hintContrast = await frame.locator('span').last().evaluate((hint) => {
     const channels = (color: string) => [...color.matchAll(/[\d.]+/g)].slice(0, 3).map((match) => Number(match[0]) / 255);
     const luminance = (color: string) => {

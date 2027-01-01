@@ -271,7 +271,7 @@ export const viewportLightingFr = {
   "solarAnalysis.ac": "Potentiel de production PV",
   "solarAnalysis.map": "Afficher la carte thermique",
   "solarAnalysis.hide": "Masquer la carte thermique",
-  "solarAnalysis.frame": "Cadrer la sélection",
+  "solarAnalysis.frame": "Zoomer sur la sélection",
   "solarAnalysis.inspect": "Examiner les ombres",
   "solarAnalysis.plans": "Plans des surfaces",
   "solarAnalysis.stale": "Les données d’entrée ont changé. Cet instantané est disponible en consultation seule.",

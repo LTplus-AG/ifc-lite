@@ -94,7 +94,7 @@ export const viewportLightingRu = {
   },
   "viewportLighting.overlays.mobileNav.homeAria": "Исходный вид",
   "viewportLighting.overlays.mobileNav.homeTooltip": "Исходный вид (H)",
-  "viewportLighting.overlays.mobileNav.zoomInAria": "Приблизить",
+  "viewportLighting.overlays.mobileNav.zoomInAria": "Вписать",
   "viewportLighting.overlays.mobileNav.zoomOutAria": "Отдалить",
   "viewportLighting.overlays.storeyCount": {
     one: "{count} этаж",
@@ -279,7 +279,7 @@ export const viewportLightingRu = {
   "solarAnalysis.ac": "Потенциал выработки",
   "solarAnalysis.map": "Показать тепловую карту",
   "solarAnalysis.hide": "Скрыть тепловую карту",
-  "solarAnalysis.frame": "Приблизить выбранное",
+  "solarAnalysis.frame": "Вписать выбранное",
   "solarAnalysis.inspect": "Проверить тени",
   "solarAnalysis.plans": "Планы поверхностей",
   "solarAnalysis.stale": "Исходные данные изменились. Этот снимок доступен только для просмотра.",

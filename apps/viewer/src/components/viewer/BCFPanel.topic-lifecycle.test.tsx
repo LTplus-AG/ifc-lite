@@ -16,7 +16,7 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createBCFProject, createBCFTopic } from '@ifc-lite/bcf';
-import { cleanup, click, render, type, waitFor } from '@/test/render.js';
+import { cleanup, click, render, settle, type, waitFor } from '@/test/render.js';
 import { resolve } from '@/i18n/registry.js';
 import { clearGlobalRefs } from '@/hooks/useBCF.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -63,6 +63,19 @@ describe('BCFPanel — topic and project lifecycle', () => {
     assert.ok(setAuthor, 'Set Author is in the panel actions');
     click(setAuthor);
     assert.equal(ui.querySelector('h3')?.textContent, resolve('bcf.panel.setAuthorHeading'));
+  });
+
+  it('opens the form when a selected element asks for an issue, once', async () => {
+    useViewerStore.setState({ bcfTopicFormRequested: true });
+    const first = render(<BCFPanel onClose={() => {}} />);
+    await settle();
+    assert.match(first.textContent ?? '', /New Topic/);
+    assert.equal(useViewerStore.getState().bcfTopicFormRequested, false, 'the request is taken back');
+    cleanup();
+
+    const again = render(<BCFPanel onClose={() => {}} />);
+    await settle();
+    assert.doesNotMatch(again.textContent ?? '', /New Topic/, 'the next opening shows the list');
   });
 
   it('creates a topic and derives the project name from the first loaded model stem', async () => {

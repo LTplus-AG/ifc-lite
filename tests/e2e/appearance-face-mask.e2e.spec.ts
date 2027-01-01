@@ -256,7 +256,7 @@ async function frameSelection(page: Page, globalId: number, deselect = true): Pr
   await page.getByRole('button', { name: 'Isolate selection (set basket)', exact: true }).click();
   // The basket isolate clears the selection; select the owner again to frame it.
   await page.evaluate(id => { const s = globalThis.__ifc_lite_viewer_store__.getState(); s.setSelectedEntityId(id); s.setSelectedEntityIds([id]); }, globalId);
-  await page.getByRole('button', { name: 'Frame selection', exact: true }).click();
+  await page.getByRole('button', { name: 'Zoom to', exact: true }).click();
   await page.waitForTimeout(1200);
   // Drop the selection highlight so the screenshot shows the surface itself —
   // except while a selection-scoped preview is live, where the selection IS the scope.

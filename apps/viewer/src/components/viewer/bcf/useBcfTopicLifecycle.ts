@@ -90,6 +90,9 @@ export function useBcfTopicLifecycle({
   const models = useViewerStore((s) => s.models);
 
   const [showCreateForm, setShowCreateForm] = useState(false);
+  // "Issue" on a selected element asks for the form from outside the panel.
+  const formRequested = useViewerStore((s) => s.bcfTopicFormRequested);
+  if (formRequested && !showCreateForm) setShowCreateForm(true);
   // Editing the active topic's fields in place (reuses the create form). (#1461)
   const [showEditForm, setShowEditForm] = useState(false);
   // Viewpoint previewed in the create form and attached to the new topic.
@@ -141,16 +144,19 @@ export function useBcfTopicLifecycle({
   const canCaptureSnapshot = getGlobalRenderer() !== null;
   if (!showCreateForm && createViewpoint !== null) setCreateViewpoint(null);
 
-  // Grab a viewpoint when the form opens and cancel pending work on close.
+  // Grab a viewpoint when the form opens and cancel pending work on close. A
+  // request on an open form is for another element, so it captures again.
   useEffect(() => {
-    if (showCreateForm) {
+    if (formRequested) {
+      useViewerStore.setState({ bcfTopicFormRequested: false });
+    } else if (showCreateForm) {
       void captureCreateViewpoint();
     } else {
       captureFlight.reset();
       createFlight.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCreateForm]);
+  }, [showCreateForm, formRequested]);
 
   // Close the edit form whenever the active topic changes (back, delete, or
   // selecting another topic) so it never reopens onto a different topic. (#1461)

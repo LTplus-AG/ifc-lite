@@ -271,7 +271,7 @@ export const viewportLightingDe = {
   "solarAnalysis.ac": "PV-Ertragspotenzial",
   "solarAnalysis.map": "Wärmekarte anzeigen",
   "solarAnalysis.hide": "Wärmekarte ausblenden",
-  "solarAnalysis.frame": "Auswahl ins Bild setzen",
+  "solarAnalysis.frame": "Auf die Auswahl zoomen",
   "solarAnalysis.inspect": "Schatten prüfen",
   "solarAnalysis.plans": "Flächenpläne",
   "solarAnalysis.stale": "Die Eingaben wurden geändert. Dieser Stand kann nur angesehen werden.",

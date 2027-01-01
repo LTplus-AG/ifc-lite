@@ -23,7 +23,7 @@ export const ifcrenderDe = {
   "ifcrender.useLocalRender": "Lokales Rendering",
   "ifcrender.currentView": "Aktuelle Ansicht",
   "ifcrender.moreContext": "Mehr Umgebung",
-  "ifcrender.frameSelection": "Auswahl einpassen",
+  "ifcrender.frameSelection": "Auf die Auswahl zoomen",
   "ifcrender.includeSelectionAsAFinish": "Auswahl als Materialhilfe beifügen. KI kann andere Bereiche verändern.",
   "ifcrender.selectionGuide": "Auswahlhilfe",
   "ifcrender.checkTheCropGroundContact": "Kamera im Ansichtsfenster anpassen und die Aufnahme wiederholen. Bildausschnitt und sichtbare Materialien prüfen.",

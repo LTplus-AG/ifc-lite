@@ -204,7 +204,7 @@ export const pack12En = {
   'shellChrome.mobileToolbar.walkMode': 'Walk Mode',
   'shellChrome.mobileToolbar.isolateSelection': 'Isolate Selection',
   'shellChrome.mobileToolbar.hideSelection': 'Hide Selection',
-  'shellChrome.mobileToolbar.frameSelection': 'Frame Selection',
+  'shellChrome.mobileToolbar.frameSelection': 'Zoom to the selection',
   'shellChrome.mobileToolbar.perspective': 'Perspective',
   'shellChrome.mobileToolbar.orthographic': 'Orthographic',
   'shellChrome.mobileToolbar.export': 'Export',

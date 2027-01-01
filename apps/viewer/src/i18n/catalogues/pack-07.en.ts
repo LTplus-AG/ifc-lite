@@ -80,7 +80,7 @@ export const pack07En = {
   // Camera
   'commands.camera.home': 'Home (isometric camera + fit)',
   'commands.camera.fitAll': 'Fit all (zoom extents)',
-  'commands.camera.frameSelection': 'Frame selection',
+  'commands.camera.frameSelection': 'Zoom to the selection',
   'commands.camera.viewTop': 'Top view',
   'commands.camera.viewBottom': 'Bottom view',
   'commands.camera.viewFront': 'Front view',

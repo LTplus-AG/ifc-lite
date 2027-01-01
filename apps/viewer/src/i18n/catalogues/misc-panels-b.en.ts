@@ -274,7 +274,7 @@ export const miscPanelsBEn = {
   'entityContextMenu.duplicateDefaultTitle': 'Duplicate one bbox-width along +X (default)',
   'entityContextMenu.duplicateLabel': 'Duplicate',
   'entityContextMenu.duplicateDirectionLabel': 'Duplicate in direction',
-  'entityContextMenu.frameSelection': 'Frame selection',
+  'entityContextMenu.frameSelection': 'Zoom to the selection',
   'entityContextMenu.hide': 'Hide',
   'entityContextMenu.transparent': 'Make transparent / solid',
   'entityContextMenu.opacity': 'Opacity',

@@ -159,7 +159,7 @@ export const commandPaletteEn = {
   // ── View ──
   'commandPalette.view.home.label': 'Home',
   'commandPalette.view.fit.label': 'Fit All',
-  'commandPalette.view.frame.label': 'Frame Selection',
+  'commandPalette.view.frame.label': 'Zoom to the selection',
   'commandPalette.view.stacked.label': 'Level — Stacked',
   'commandPalette.view.exploded.label': 'Level — Exploded',
   'commandPalette.view.solo.label': 'Level — Solo',

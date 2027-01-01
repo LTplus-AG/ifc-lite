@@ -31,10 +31,10 @@ async function mountHeader(selectedEntityId: number) {
   const ifcDataStore = await new IfcParser().parseColumnar(new Uint8Array(bytes).buffer, { disableWorkerScan: true });
   useViewerStore.setState({ ifcDataStore, selectedEntityId });
   const container = render(<EntityHeaderActions />);
-  const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === label);
   const press = async (label: string) => {
     const target = button(label);
-    assert.ok(target, `${label} in ${[...container.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')).join(', ')}`);
+    assert.ok(target, `${label} in ${[...container.querySelectorAll('button')].map((b) => b.textContent).join(', ')}`);
     click(target);
     await settle();
   };

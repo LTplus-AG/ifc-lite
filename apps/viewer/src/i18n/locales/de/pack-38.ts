@@ -345,7 +345,7 @@ export const pack38De = {
   "shellChrome.mobileToolbar.walkMode": "Gehmodus",
   "shellChrome.mobileToolbar.isolateSelection": "Auswahl isolieren",
   "shellChrome.mobileToolbar.hideSelection": "Auswahl ausblenden",
-  "shellChrome.mobileToolbar.frameSelection": "Auswahl einpassen",
+  "shellChrome.mobileToolbar.frameSelection": "Auf die Auswahl zoomen",
   "shellChrome.mobileToolbar.perspective": "Perspektive",
   "shellChrome.mobileToolbar.orthographic": "Orthographisch",
   "shellChrome.mobileToolbar.export": "Exportieren",

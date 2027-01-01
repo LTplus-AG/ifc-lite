@@ -275,7 +275,7 @@ export const viewportLightingIt = {
   "solarAnalysis.ac": "Potenziale di produzione FV",
   "solarAnalysis.map": "Mostra la mappa termica",
   "solarAnalysis.hide": "Nascondi la mappa termica",
-  "solarAnalysis.frame": "Inquadra la selezione",
+  "solarAnalysis.frame": "Zoom sulla selezione",
   "solarAnalysis.inspect": "Esamina le ombre",
   "solarAnalysis.plans": "Planimetrie delle superfici",
   "solarAnalysis.stale": "I dati di ingresso sono cambiati. Questa istantanea è di sola consultazione.",

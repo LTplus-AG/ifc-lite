@@ -23,7 +23,7 @@ export const ifcrenderFr = {
   "ifcrender.useLocalRender": "Utiliser le rendu local",
   "ifcrender.currentView": "Vue actuelle",
   "ifcrender.moreContext": "Élargir le cadre",
-  "ifcrender.frameSelection": "Cadrer la sélection",
+  "ifcrender.frameSelection": "Zoomer sur la sélection",
   "ifcrender.includeSelectionAsAFinish": "Utiliser la sélection pour guider les finitions. L’IA peut aussi modifier d’autres zones.",
   "ifcrender.selectionGuide": "Guide de sélection",
   "ifcrender.checkTheCropGroundContact": "Ajustez la caméra dans la vue et refaites la capture. Vérifiez le cadrage et les matériaux visibles.",

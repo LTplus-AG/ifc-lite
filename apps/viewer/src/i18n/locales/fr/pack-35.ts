@@ -346,7 +346,7 @@ export const pack35Fr = {
   "shellChrome.mobileToolbar.walkMode": "Mode marche",
   "shellChrome.mobileToolbar.isolateSelection": "Isoler la sélection",
   "shellChrome.mobileToolbar.hideSelection": "Masquer la sélection",
-  "shellChrome.mobileToolbar.frameSelection": "Cadrer la sélection",
+  "shellChrome.mobileToolbar.frameSelection": "Zoomer sur la sélection",
   "shellChrome.mobileToolbar.perspective": "Perspective",
   "shellChrome.mobileToolbar.orthographic": "Orthographique",
   "shellChrome.mobileToolbar.export": "Exporter",

@@ -195,7 +195,7 @@ export const pack31It = {
   'entityContextMenu.duplicateDefaultTitle': 'Duplica a una larghezza del riquadro di delimitazione lungo +X (predefinito)',
   'entityContextMenu.duplicateLabel': 'Duplica',
   'entityContextMenu.duplicateDirectionLabel': 'Duplica in direzione',
-  'entityContextMenu.frameSelection': 'Inquadra la selezione',
+  'entityContextMenu.frameSelection': 'Zoom sulla selezione',
   'entityContextMenu.hide': 'Nascondi',
   'entityContextMenu.setBasket': 'Imposta la raccolta',
   'entityContextMenu.addToBasket': 'Aggiungi alla raccolta',

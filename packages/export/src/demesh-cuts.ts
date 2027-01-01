@@ -192,23 +192,70 @@ const ACROSS = [0.07, 0.29, 0.53, 0.74, 0.94];
 const UP = [0.06, 0.27, 0.51, 0.72, 0.95];
 
 /**
+ * A single opening can contain several solids, even in a single mesh. Join
+ * faces by geometric edges because the mesh can repeat vertices per face.
+ * Sharing just a corner does not make two solids one sampling region.
+ */
+function shells(t: Triangles): Triangles[] {
+  const parent = Int32Array.from({ length: t.length / 9 }, (_, i) => i);
+  const root = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  const edges = new Map<string, number>();
+  for (let i = 0; i < parent.length; i++) {
+    const points = [0, 3, 6].map((j) => corner(t, 9 * i + j).join(','));
+    for (let j = 0; j < 3; j++) {
+      const a = points[j], b = points[(j + 1) % 3];
+      const edge = a < b ? a + '/' + b : b + '/' + a;
+      const other = edges.get(edge);
+      if (other === undefined) edges.set(edge, i);
+      else parent[root(i)] = root(other);
+    }
+  }
+  const groups = new Map<number, number[]>();
+  for (let i = 0; i < parent.length; i++) {
+    const id = root(i);
+    const group = groups.get(id);
+    if (group) group.push(i);
+    else groups.set(id, [i]);
+  }
+  if (groups.size === 1) return [t];
+  return Array.from(groups.values(), (faces) => {
+    const body = new Float64Array(faces.length * 9);
+    faces.forEach((face, i) => body.set(t.subarray(9 * face, 9 * face + 9), 9 * i));
+    return body;
+  });
+}
+
+/**
  * Whether `host` leaves the space of `opening` empty. Lines through the
  * opening in three directions, and the host faces that reach into it, look for
  * material inside. False when they find some, or when the opening is no closed body.
  */
 export function isCut(host: readonly MeshData[], opening: readonly MeshData[]): boolean {
   const first = opening.find((m) => m.indices.length > 0);
-  if (!first) return false;
+  if (!first || opening.some((m) => m.indices.length % 3 !== 0)) return false;
   const [x, y, z] = first.positions.subarray(first.indices[0] * 3);
   const o = first.origin ?? [0, 0, 0];
   const centre: Vec = [x + o[0], y + o[1], z + o[2]];
   const axes = axesOf(trianglesOf(first, centre));
   if (!axes) return false;
   const hole = Float64Array.from(opening.flatMap((m) => [...trianglesOf(m, centre, axes)]));
+  if (!hole.every(Number.isFinite)) return false;
+  const parts = host.map((m) => trianglesOf(m, centre, axes));
+  return shells(hole).every((body) => bodyIsCut(parts, body));
+}
+
+/** Give each disconnected shell its own bounds, depth tolerance and evidence of a cut. */
+function bodyIsCut(parts: readonly Triangles[], hole: Triangles): boolean {
   const box = boundsOf(hole);
   const size = sub(box.max, box.min);
   const deep = Math.min(INSIDE_M, Math.min(...size) / 10);
-  const parts = host.map((m) => trianglesOf(m, centre, axes));
+  if (!(deep > 0)) return false;
   const within = (p: Vec): boolean => distance(hole, p) > deep;
 
   let probed = false;
@@ -220,7 +267,7 @@ export function isCut(host: readonly MeshData[], opening: readonly MeshData[]): 
       at[a] = box.min[a] + size[a] * s;
       at[b] = box.min[b] + size[b] * r;
       const empty = stretches(crossings(hole, axis, at));
-      if (!empty?.length) continue;
+      if (!empty?.some(([start, end]) => end > start)) continue;
       probed = true;
       const inside = (along: number): boolean => { const p: Vec = [...at]; p[axis] = along; return within(p); };
       for (const t of reached) {

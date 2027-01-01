@@ -813,8 +813,10 @@ would put material into an opening, the element keeps the shape it has: the
 original one, or that of the last level that worked. `session.levelOf(id)` tells which.
 Another level may work, so pass one to `simplify()` to try it.
 
-For both, the session looks for material inside the opening and does not notice
-leftovers thinner than 5 mm. It does not look at level 5, a bounding box without
+For both checks, the session samples each disconnected part of the opening
+separately, even when several parts share a mesh. If it cannot probe a part,
+it keeps the element. Sampling can miss material between probes or within
+5 mm of the opening surface. The check skips level 5, a bounding box without
 holes, and cannot look where an earlier export left an opening without a shape. All of
 these elements are in `skipped` as `invalid-geometry`, and a console warning names them.
 

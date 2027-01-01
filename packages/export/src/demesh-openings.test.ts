@@ -235,6 +235,29 @@ describe('#16107 openings of simplified walls', () => {
   });
 });
 
+it('probes both solids of one opening, even in a single mesh with duplicated corners (#16107)', () => {
+  // A 100 mm hole below and to the left of a window. Neither the window
+  // nor the probes across their combined bounds reach the little hole.
+  function brick(x: number, y: number, width: number, height: number, depth: number): number[] {
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [
+      x + (i & 1) * width, y + ((i >> 1) & 1) * height, (i < 4 ? -0.5 : 0.5) * depth,
+    ]);
+    return [0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+      2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5].flatMap((i) => corners[i]);
+  }
+  const mesh = (positions: number[]): MeshData => ({
+    expressId: OPENING, positions: Float32Array.from(positions), normals: new Float32Array(positions.length),
+    indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i), color: [1, 1, 1, 1],
+  });
+  const large = brick(1.9, 1, 1.2, 1.5, 0.5);
+  const small = brick(0.6, 0.45, 0.1, 0.1, 0.5);
+  const wall = [mesh(brick(0, 0, 1.5, 3, 0.25))];
+  expect(isCut(wall, [mesh(large)])).toBe(true);
+  expect(isCut(wall, [mesh(large), mesh(small)])).toBe(false);
+  expect(isCut(wall, [mesh([...large, ...small])])).toBe(false);
+  expect(isCut(wall, [mesh([...large, ...brick(1.7, 0.45, 0.1, 0.1, 0.5)])])).toBe(true);
+});
+
 const available = existsSync(fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url)));
 if (!available) console.warn('the engine case of demesh-openings tests needs the engine: pnpm build:wasm');
 
@@ -433,6 +456,49 @@ ENDSEC;\nEND-ISO`);
     .replace('.LENGTHUNIT.,$', () => '.LENGTHUNIT.,.MILLI.')
     .replace(/^#\d+=IFC(CARTESIANPOINT|EXTRUDEDAREASOLID|RECTANGLEPROFILEDEF|CIRCLEPROFILEDEF)\(.*$/gm, (line) =>
       line.replace(/(?<=[(,])-?\d+\.\d*/g, (v) => (Number(v) * 1000).toFixed(3))));
+
+  const DISCONNECTED = SQUARE.replace("'SweptSolid',(#26));", () => `'SweptSolid',(#26,#270));
+#270=IFCEXTRUDEDAREASOLID(#271,#272,#8,0.1);
+#271=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.1,0.5);
+#272=IFCAXIS2PLACEMENT3D(#273,$,$);
+#273=IFCCARTESIANPOINT((-1.85,0.,-0.55));`);
+
+  // Look through wall #10 perpendicular to its broad face. Measure from the
+  // bottom left in the Y-up mesh, independently of the session's cut tests.
+  function wallCovers(meshes: readonly MeshData[], across: number, up: number): boolean {
+    const wall = meshes.filter((m) => m.expressId === WALL);
+    const edge = (k: number) => Math.min(...wall.map(({ positions, indices, origin }) =>
+      indices.reduce((min, i) => Math.min(min, positions[3 * i + k]), Infinity) + (origin?.[k] ?? 0)));
+    const x = edge(0) + across, y = edge(1) + up;
+    for (const { positions, indices, origin } of wall) {
+      for (let i = 0; i < indices.length; i += 3) {
+        const side = [0, 1, 2].map((j) => {
+          const a = 3 * indices[i + j], b = 3 * indices[i + (j + 1) % 3];
+          return (positions[b] - positions[a]) * (y - (origin?.[1] ?? 0) - positions[a + 1])
+            - (positions[b + 1] - positions[a + 1]) * (x - (origin?.[0] ?? 0) - positions[a]);
+        });
+        if (side.every((v) => v > 0) || side.every((v) => v < 0)) return true;
+      }
+    }
+    return false;
+  }
+
+  it.each<[string, Uint8Array]>([
+    ['metres', onSite(100, DISCONNECTED)],
+    ['distant millimetres', inMillimetres(onSite(2_600_000, DISCONNECTED))],
+  ])('keeps the small hole of a two-body opening in %s (#16107)', async (_name, source) => {
+    const { meshes, coordinateInfo } = await gp.process(source);
+    expect(volumeOf(meshes, WALL)).toBeCloseTo(2.5475, 4);
+    for (const options of [{}, { meshes, coordinateInfo }]) {
+      const { skipped, bytes, report } = await run(source, 1, options, [WALL, OPENING, WINDOW]);
+      expect(skipped).toEqual(asIs(WALL));
+      expect(report.strippedOpeningCount).toBe(0);
+      const readback = (await gp.process(bytes)).meshes;
+      expect(wallCovers(readback, 0.657, 0.513)).toBe(false);
+      expect(wallCovers(readback, 0.807, 0.513)).toBe(true);
+      expect(volumeOf(readback, WALL)).toBeCloseTo(2.5475, 4);
+    }
+  });
 
   it.each<[string, Uint8Array]>([
     ['near the origin', onSite(100, TWIN)], ['2,600 km out', onSite(2_600_000, TWIN)], ['in millimetres', inMillimetres(onSite(2_600, TWIN))],

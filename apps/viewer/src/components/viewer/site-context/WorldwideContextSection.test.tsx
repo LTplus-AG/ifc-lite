@@ -1309,7 +1309,11 @@ test('a position that cannot be worked out is explained, and Try again picks it 
   definition = '+proj=utm +zone=18 +datum=WGS84 +units=m +no_defs';
   tryAgain();
   await waitFor(() => canLoad(root), 'the position is known now');
-  assert.deepEqual(alerts(root), []);
+  // #16114: EPSG:99999 has no independent offline control even though the fetched definition says +datum=WGS84.
+  const warning = resolve('properties.locationMap.unverifiedDatum');
+  await waitFor(() => alerts(root).includes(warning), 'the offline verification warning is shown');
+  assert.equal(failed(), false, 'the successful retry clears the location failure');
+  assert.deepEqual(alerts(root), [warning]);
   await loadAll(root);
   assert.deepEqual(contextKinds(), ['terrain', 'buildings']);
 });

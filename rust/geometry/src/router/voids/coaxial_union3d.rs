@@ -44,7 +44,7 @@ fn subtract_union(
     let extended: Vec<Mesh> = members
         .iter()
         .map(|&m| {
-            GeometryRouter::extend_opening_mesh_through_host(&cands[m].mesh, result, cands[m].dir)
+            GeometryRouter::extend_or_keep_opening_mesh(&cands[m].mesh, result, cands[m].dir, cands[m].kept)
         })
         .collect();
     let refs: Vec<&Mesh> = extended.iter().collect();

@@ -94,6 +94,7 @@ impl Execution {
         {
             return fast;
         }
+        let cut_all = rect_fast::refused_for_a_cavity(self, &result, &mesh, ctx, host_bounds_capture, &pose);
 
         let unsplit_triangles = result.triangle_count();
         result = exact::prepare::refine_dense_host(result, ctx, pocket_host);
@@ -119,7 +120,6 @@ impl Execution {
         // a budget-skipped opening is a correctness bug, not a perf guard.
 
         let prepared = exact::prepare::cutters(self, ctx, (wall_min, wall_max), &original_host, &pose);
-        let all_openings: Vec<&CutterKind> = prepared.ordered();
 
         // DISJOINT-CUTTER BATCHING: group cutters whose pad-inflated AABBs are
         // pairwise disjoint and subtract each group in ONE conforming arrangement
@@ -134,7 +134,7 @@ impl Execution {
         // (`subtract_mesh_many` rejects a group whose N-ary arrangement left an
         // unrecovered constraint) — fall through to the per-opening sequential
         // loop below with its full #635 fallback / engulf / redundant-void machinery.
-        let tail = ExactTail::new(result, unsplit_triangles, all_openings);
+        let tail = ExactTail::new(result, unsplit_triangles, &prepared, cut_all);
         let (result, host_mutated) = tail.run(CutContext {
             execution: self, clipper: &clipper, wall_min, wall_max, pose: &pose,
             original_host: &original_host,

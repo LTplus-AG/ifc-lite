@@ -8,6 +8,7 @@
 use super::super::geom::{
     rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, signed_permutation_map, thin_axis,
 };
+use super::super::synthesis::unmarked;
 use super::super::{hygiene, RectParam};
 use super::{Cut, VoidContext};
 use crate::math::aabb::Aabb3;
@@ -21,10 +22,13 @@ use boxes::{f64_max, f64_min, overlaps, padded_boxes_in_place, Cutter};
 
 /// Flag-gated, origin-aware (handles both world and local-frame meshes).
 pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext) -> Option<Cut> {
-    if !crate::rect_fast::param_enabled() {
+    if !crate::rect_fast::param_enabled() || ctx.param.is_none() {
         return None;
     }
-    let mesh = execution.try_param_rect_cut(host, ctx)?;
+    // The faces of an opening that stays as drawn can lie too close together for
+    // this grid. Left to a later route, another one beside it would keep its skins.
+    let mesh = execution.try_param_rect_cut(host, ctx)
+        .or_else(|| execution.try_param_rect_cut(host, &unmarked(ctx)?))?;
     Some(Cut::Whole {
         mesh,
         residual: None,
@@ -115,7 +119,7 @@ impl Execution {
             *slot = (min, max, pen);
         }
         if overhang
-            && !self.extend_overhanging_through_openings(mesh, host, &mut authored[..opening_count])
+            && !self.extend_overhanging_through_openings(mesh, ctx, host, &mut authored[..opening_count])
         {
             return None;
         }
@@ -151,17 +155,29 @@ impl Execution {
     /// the wall's short-opening rule runs. A prism preserves interior caps.
     /// Test the unpadded f64 bounds in the common placement frame first.
     /// Only a full through cut of aligned boxes can be clipped to the face
-    /// here. Recesses, mixed sets and plates keep their previous route.
+    /// here. Recesses, mixed sets and plates keep their previous route. An
+    /// opening that stays as drawn (#16102) keeps its caps here as well.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn extend_overhanging_through_openings(
         &self,
         mesh: &Mesh,
+        ctx: &VoidContext,
         host: &RectParam,
         authored: &mut [Cutter],
     ) -> bool {
         let pose = super::inner::HostPose::new(mesh, false);
         let wall = (Point3::from(host.half.map(|h| -h)), Point3::from(host.half));
-        for (lo, hi, axis) in authored {
+        // Both lists follow the file, opening by opening and item by item. An item
+        // that one of them leaves out would shift the rest: then no mark is used.
+        let listed = ctx.openings.len() == authored.len();
+        let stays = |n: usize, lo: &[f64; 3], hi: &[f64; 3]| {
+            listed && ctx.openings[n].cutter().kept() && {
+                let (min, max) = ctx.openings[n].cutter().world_bounds();
+                let centre = host.r.transpose() * (nalgebra::center(&min, &max) - host.center);
+                (0..3).all(|k| lo[k] < centre[k] && centre[k] < hi[k])
+            }
+        };
+        for (n, (lo, hi, axis)) in authored.iter_mut().enumerate() {
             let k = *axis;
             if host.r[(2, k)].abs() > 0.2
                 || lo[k] <= -host.half[k] + 1.0e-9
@@ -181,6 +197,9 @@ impl Execution {
             if start[k] >= -host.half[k] || end[k] <= host.half[k] {
                 return false;
             }
+            if stays(n, lo, hi) {
+                continue;
+            }
             // padded_boxes supplies the crossing margin once.
             lo[k] = -host.half[k];
             hi[k] = host.half[k];
@@ -188,3 +207,7 @@ impl Execution {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "param_rect_kept_tests.rs"]
+mod kept_tests;

@@ -16,6 +16,8 @@ pub(super) struct Fallback<'a> {
     pub(super) open_min_pt: Point3<f64>,
     pub(super) open_max_pt: Point3<f64>,
     pub(super) extrusion_dir: Option<Vector3<f64>>,
+    /// It stays as drawn.
+    pub(super) kept: bool,
     pub(super) tri_before: usize,
     pub(super) failures_before: usize,
     pub(super) csg_unchanged: bool,
@@ -31,7 +33,7 @@ impl ExactState {
     /// the engulf or redundant-void guard suppresses it.
     pub(super) fn fallback_635(&mut self, result: &mut Mesh, context: CutContext<'_>, fallback: Fallback<'_>) {
         let CutContext { execution, clipper, wall_min, wall_max, pose, .. } = context;
-        let Fallback { opening_mesh, open_min_pt, open_max_pt, extrusion_dir, tri_before, failures_before, csg_unchanged, .. } =
+        let Fallback { opening_mesh, open_min_pt, open_max_pt, extrusion_dir, kept, tri_before, failures_before, csg_unchanged, .. } =
             fallback;
         // A tessellated cutter carries no direction, so the box takes the
         // host's thinnest axis as its depth (#11318).
@@ -54,9 +56,13 @@ impl ExactState {
         }) {
             return;
         }
-        let (final_min, final_max) = execution.extend_opening_along_direction(
-            (open_min_pt, open_max_pt), (wall_min, wall_max), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
-        );
+        let (final_min, final_max) = if kept {
+            (open_min_pt, open_max_pt)
+        } else {
+            execution.extend_opening_along_direction(
+                (open_min_pt, open_max_pt), (wall_min, wall_max), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
+            )
+        };
         // Near-engulf guard. When CSG returned the host *unchanged*
         // (no cut) AND the opening's AABB covers the whole wall on
         // every axis, the rectangular fallback would cut that

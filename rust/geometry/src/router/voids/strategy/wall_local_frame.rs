@@ -257,7 +257,7 @@ impl Execution {
 
         // AABB-only `Rectangular` openings can't be rotated into the frame; a
         // plan-rotated wall never has them (they'd be diagonal), so bail.
-        if ctx.merged_openings.iter().any(|op| matches!(op, CutterKind::Rectangular(..))) {
+        if ctx.merged_openings.iter().any(|op| matches!(op, CutterKind::Rectangular(..) | CutterKind::Cavity(..))) {
             return None;
         }
         Some(axes)
@@ -326,7 +326,7 @@ pub(in crate::router::voids) fn openings_in_frame(ctx: &VoidContext, axes: &[Vec
                 Some(_) if frame_depth.is_some_and(|d| d.z.abs() < WALL_NORMAL_DEPTH_COS) => frame_depth,
                 _ => Some(z),
             };
-            local_openings.push(CutterKind::Rectangular(lmn, lmx, rect_depth));
+            local_openings.push(CutterKind::boxed(lmn, lmx, rect_depth, opening.kept()));
         } else {
             let mesh_local = mesh_to_frame(cutter, axes, center);
             // Keep this cutter's true depth in the frame; fall back to the

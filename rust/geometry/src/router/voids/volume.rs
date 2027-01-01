@@ -293,7 +293,7 @@ fn upper_bound(
     for opening in openings {
         if let Some((missed, _)) = skip {
             let next = match opening {
-                CutterKind::Rectangular(..) => &mut rect,
+                CutterKind::Rectangular(..) | CutterKind::Cavity(..) => &mut rect,
                 _ => &mut mesh_slot,
             };
             let drop = missed[*next];

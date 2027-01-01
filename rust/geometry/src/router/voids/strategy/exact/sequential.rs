@@ -8,7 +8,7 @@ use super::fallback_635::Fallback;
 use super::{CutContext, ExactState, Flow};
 use crate::kernel::{mesh_bridge::SNAP_GRID, near_band::NEAR_BAND_FLOOR};
 use crate::router::voids::admission::{
-    aabb_engulfs, admit_cutter, cut_retains_triangles, min_opening_volume, CutterRejection, ENGULF_TOLERANCE_F32,
+    aabb_engulfs, admit_cutter, cut_retains_triangles, CutterRejection, ENGULF_TOLERANCE_F32,
 };
 use crate::router::voids::covered_host::{box_covers_original, opening_covers_rounded_host};
 use crate::router::voids::geom::opening_engulfs_host_solid;
@@ -45,7 +45,7 @@ impl ExactState {
                 // reject numerically degenerate cutters there. (issue #976)
                 // This path compares in f32, the precision of the bounds.
                 let (result_min, result_max) = result.bounds();
-                let min_open_vol = min_opening_volume(execution.tessellation_quality) as f32;
+                let min_open_vol = self.settled[index].floor(execution.tessellation_quality) as f32;
                 let (open_min_f32, open_max_f32) =
                     match admit_cutter(opening_mesh, (result_min, result_max), min_open_vol) {
                         Ok(bounds) => bounds,
@@ -110,7 +110,7 @@ impl ExactState {
                 // direction is known (the kernel handles a true through-cutter
                 // anyway; the extension only matters for the flush-cap case).
                 let extended_opening = GeometryRouter::sequential_cutter(
-                    opening_mesh, extrusion_dir, cut_host,
+                    opening_mesh, extrusion_dir, cut_host, self.settled[index].kept,
                 );
                 let cutter = &extended_opening;
                 let outcome = clipper.subtract_mesh(cut_host, cutter);
@@ -155,6 +155,7 @@ impl ExactState {
                         open_min_pt: *open_min_pt,
                         open_max_pt: *open_max_pt,
                         extrusion_dir,
+                        kept: self.settled[index].kept,
                         tri_before,
                         failures_before,
                         csg_unchanged,

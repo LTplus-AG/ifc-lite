@@ -30,6 +30,7 @@ fn prepass_recording(spend: u64, back: f64) -> (Vec<bool>, u64, usize) {
     execution.coaxial_union_prepass(
         &mut host,
         &[&first, &second],
+        &[],
         &mut consumed,
         &mut mutated,
         unsplit,
@@ -81,6 +82,7 @@ fn row_of_openings(n: usize) -> Vec<UnionCand> {
                 idx: i,
                 mesh,
                 dir: Vector3::y(),
+                kept: false,
                 lo,
                 hi,
             }

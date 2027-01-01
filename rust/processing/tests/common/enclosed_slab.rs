@@ -43,7 +43,19 @@ pub fn outline_area(body: Body) -> f64 {
 /// `host` (an entity keyword and what follows its shape), `thickness` metres
 /// thick along `axis`, voided by one square opening of side `side` that stops
 /// [`GAP`] short of both faces.
-pub fn model((keyword, tail): (&str, &str), body: Body, axis: &str, thickness: f64, side: f64) -> String {
+pub fn model(host: (&str, &str), body: Body, axis: &str, thickness: f64, side: f64) -> String {
+    model_with_gap(host, body, axis, thickness, side, GAP)
+}
+
+/// [`model`] with an opening that stops `gap` short of both faces.
+pub fn model_with_gap(
+    (keyword, tail): (&str, &str),
+    body: Body,
+    axis: &str,
+    thickness: f64,
+    side: f64,
+    gap: f64,
+) -> String {
     let ring = outline(body);
     let n = ring.len();
     let mut lines = Vec::new();
@@ -80,7 +92,7 @@ pub fn model((keyword, tail): (&str, &str), body: Body, axis: &str, thickness: f
         }
     };
     let kind = if body == Body::LShaped { "SweptSolid" } else { "Brep" };
-    let depth = thickness - 2.0 * GAP;
+    let depth = thickness - 2.0 * gap;
     format!(
         "ISO-10303-21;
 HEADER;
@@ -108,7 +120,7 @@ DATA;
 #40=IFCCARTESIANPOINT((0.,0.));
 #41=IFCAXIS2PLACEMENT2D(#40,$);
 #42=IFCRECTANGLEPROFILEDEF(.AREA.,$,#41,{side:?},{side:?});
-#43=IFCCARTESIANPOINT((0.,0.,{GAP:?}));
+#43=IFCCARTESIANPOINT((0.,0.,{gap:?}));
 #44=IFCAXIS2PLACEMENT3D(#43,$,$);
 #45=IFCEXTRUDEDAREASOLID(#42,#44,#3,{depth:?});
 #46=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#45));

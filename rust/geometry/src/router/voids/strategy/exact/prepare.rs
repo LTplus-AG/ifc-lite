@@ -7,6 +7,7 @@
 
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::program::openings::execute::Execution;
+use crate::router::voids::admission::Settled;
 use crate::router::voids::flush::flush_band_at;
 use crate::router::voids::geom::parity::axis_ray_crosses_mesh;
 use crate::router::voids::geom::{
@@ -15,6 +16,7 @@ use crate::router::voids::geom::{
 use crate::router::voids::malformed_opening_repair::opening_obb_if_malformed;
 use crate::router::voids::prism_cut::pocket_seams;
 use crate::router::voids::strategy::inner::HostPose;
+use crate::router::voids::synthesis::SKIN_MAX;
 use crate::router::voids::{CutterKind, VoidContext};
 use crate::{GeometryRouter, Mesh, Point3, Vector3};
 
@@ -69,6 +71,8 @@ pub(in crate::router::voids) fn refine_dense_host(mut result: Mesh, ctx: &VoidCo
 pub(in crate::router::voids) struct PreparedCutters<'a> {
     synth_rect: Vec<CutterKind>,
     non_rect_openings: Vec<&'a CutterKind>,
+    /// For each synthesised box, whether it stays as drawn.
+    kept: Vec<bool>,
     #[cfg(feature = "csg_manifold_gate")]
     // Same order as the synthesized prefix of ordered().
     pub(in crate::router::voids) unextended_rectangles: Vec<[Point3<f64>; 2]>,
@@ -78,6 +82,25 @@ impl<'a> PreparedCutters<'a> {
     /// The ordered view the exact tail iterates.
     pub(in crate::router::voids) fn ordered(&self) -> Vec<&CutterKind> {
         self.synth_rect.iter().chain(self.non_rect_openings.iter().copied()).collect()
+    }
+
+    /// What the exact passes take over about each of the `ordered` openings.
+    pub(super) fn settled(&self, ordered: &[&CutterKind], cut_all: bool) -> Vec<Settled> {
+        // Lengthened, an opening takes away what small ones beside it share with
+        // it, and lies above the volume floor itself. As drawn it does neither,
+        // so it is cut however small, and so is each that touches it (#16102).
+        let kept = |i: usize| self.kept.get(i).copied().unwrap_or_else(|| ordered[i].cutter().kept());
+        let bounds = |i: usize| ordered[i].cutter().world_bounds();
+        let as_drawn: Vec<_> = (0..ordered.len()).filter(|&i| kept(i)).map(bounds).collect();
+        let touches_one = |i: usize| {
+            !as_drawn.is_empty() && {
+                let (min, max) = bounds(i);
+                as_drawn.iter().any(|b| (0..3).all(|k| min[k] <= b.1[k] + SKIN_MAX && max[k] >= b.0[k] - SKIN_MAX))
+            }
+        };
+        (0..ordered.len())
+            .map(|i| Settled { small: cut_all || touches_one(i), kept: kept(i) })
+            .collect()
     }
 }
 
@@ -102,11 +125,13 @@ pub(in crate::router::voids) fn cutters<'a>(
     // borrowed `&CutterKind`s below.
     let mut synth_rect: Vec<CutterKind> = Vec::new();
     let mut non_rect_openings: Vec<&CutterKind> = Vec::new();
+    let mut kept = Vec::new();
     #[cfg(feature = "csg_manifold_gate")]
     let mut unextended_rectangles = Vec::new();
     for opening in &ctx.merged_openings {
         match opening {
-            CutterKind::Rectangular(open_min, open_max, extrusion_dir) => {
+            CutterKind::Rectangular(open_min, open_max, extrusion_dir)
+            | CutterKind::Cavity(open_min, open_max, extrusion_dir) => {
                 // Penetration axis: the authored extrusion dir when present,
                 // else inferred from how the box pierces the host (issue
                 // #1337). Carrying a concrete dir downstream keeps the
@@ -119,7 +144,8 @@ pub(in crate::router::voids) fn cutters<'a>(
                 // here before; keep the synthesized box identical for the
                 // dirless case (the inferred dir only steers the later
                 // through-host extension, not the box bounds).
-                let mut bounds = if extrusion_dir.is_some() {
+                let stays = opening.cutter().kept();
+                let mut bounds = if extrusion_dir.is_some() && !stays {
                     execution.extend_opening_along_direction(
                         (*open_min, *open_max), (wall_min, wall_max), dir, pose.world_rounding_along(&dir), &|| pose.lies_flat(),
                     )
@@ -145,6 +171,7 @@ pub(in crate::router::voids) fn cutters<'a>(
                         bounds = authored;
                     }
                 }
+                kept.push(stays);
                 #[cfg(feature = "csg_manifold_gate")]
                 unextended_rectangles.push([*open_min, *open_max]);
                 let (final_min, final_max) = bounds;
@@ -166,7 +193,7 @@ pub(in crate::router::voids) fn cutters<'a>(
         }
     }
     PreparedCutters {
-        synth_rect, non_rect_openings,
+        synth_rect, non_rect_openings, kept,
         #[cfg(feature = "csg_manifold_gate")]
         unextended_rectangles,
     }

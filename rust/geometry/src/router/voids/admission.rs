@@ -86,6 +86,22 @@ pub(super) fn min_opening_volume(quality: TessellationQuality) -> f64 {
     }
 }
 
+/// What every exact pass takes over about one cutter, and doesn't ask again.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Settled {
+    /// It is cut at every level, however small (`PreparedCutters::settled`).
+    pub(super) small: bool,
+    /// It stays as drawn (`Execution::keep_cavities`).
+    pub(super) kept: bool,
+}
+
+impl Settled {
+    /// [`min_opening_volume`] for this opening.
+    pub(super) fn floor(self, quality: TessellationQuality) -> f64 {
+        min_opening_volume(if self.small { TessellationQuality::Highest } else { quality })
+    }
+}
+
 /// A turned recess can pass the bounds test even when the solid is too
 /// small (#14853). Only trust the signed volume of a closed cutter.
 pub(super) fn below_split_floor(tool: &Mesh, floor: f64) -> bool {

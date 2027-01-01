@@ -64,9 +64,9 @@ fn identity_guard(opening: &CutterKind) -> bool {
     let host = GeometryRouter::make_box_mesh(
         Point3::new(0.0, -0.15, 0.0), Point3::new(3.0, 0.15, 1.0));
     let (mesh, direction) = opening.cutter().mesh_cutter().unwrap();
-    let cutter = GeometryRouter::batch_cutter(mesh, direction, &host)
+    let cutter = GeometryRouter::batch_cutter(mesh, direction, &host, false)
         .expect("the admitted weld must restore a closed cutter");
-    GeometryRouter::batch_cutters_match_sequential(&host, &[opening], &[(0, cutter)])
+    GeometryRouter::batch_cutters_match_sequential(&host, &[opening], |_| false, &[(0, cutter)])
 }
 
 #[test]

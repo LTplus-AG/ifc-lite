@@ -344,6 +344,7 @@ pub(crate) fn infer_opening_frame(
         cross_a,
         cross_b,
         depth_is_authored: extrusion_dir.is_some(),
+        kept: false,
         aligned_bodies: None,
         near_axis_bounds: None,
     })

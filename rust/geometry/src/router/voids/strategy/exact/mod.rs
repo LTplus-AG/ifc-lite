@@ -8,7 +8,7 @@
 
 use crate::csg::ClippingProcessor;
 use crate::program::openings::execute::Execution;
-use crate::router::voids::admission::{aabb_engulfs, ENGULF_TOLERANCE};
+use crate::router::voids::admission::{aabb_engulfs, Settled, ENGULF_TOLERANCE};
 use crate::router::voids::covered_host::box_covers_original;
 use crate::router::voids::strategy::inner::HostPose;
 use crate::router::voids::{volume, CutterKind, VoidContext};
@@ -31,6 +31,7 @@ pub(in crate::router::voids) struct ExactState {
     /// Indexed like the prepared cutters. Allocate only for a retained
     /// retessellation, which changes the mesh but removes no solid (#6516).
     missed: Vec<bool>,
+    settled: Vec<Settled>,
     /// Disjoint groups of opening indices (len >= 2 only); each is cut INLINE
     /// at its first member's position in the sequential loop, so the relative
     /// order of batched vs sequential cutters matches the pure sequential
@@ -46,10 +47,11 @@ pub(in crate::router::voids) struct ExactState {
 }
 
 impl ExactState {
-    fn new(opening_count: usize, unsplit_triangles: usize) -> Self {
+    fn new(settled: Vec<Settled>, unsplit_triangles: usize) -> Self {
         Self {
-            consumed: vec![false; opening_count],
+            consumed: vec![false; settled.len()],
             missed: Vec::new(),
+            settled,
             groups: Vec::new(),
             group_of: FxHashMap::default(),
             host_mutated: false,
@@ -101,7 +103,7 @@ impl ExactState {
         all_openings: &[&CutterKind],
         clipper: &ClippingProcessor,
     ) {
-        execution.coaxial_union_prepass(result, all_openings, &mut self.consumed, &mut self.host_mutated, self.unsplit_triangles, clipper);
+        execution.coaxial_union_prepass(result, all_openings, &self.settled, &mut self.consumed, &mut self.host_mutated, self.unsplit_triangles, clipper);
     }
 }
 
@@ -138,8 +140,12 @@ pub(in crate::router::voids) struct ExactTail<'a> {
 }
 
 impl<'a> ExactTail<'a> {
-    pub(in crate::router::voids) fn new(host: Mesh, unsplit_triangles: usize, all_openings: Vec<&'a CutterKind>) -> Self {
-        let state = ExactState::new(all_openings.len(), unsplit_triangles);
+    /// `cut_all`: no opening is too small to be cut.
+    pub(in crate::router::voids) fn new(
+        host: Mesh, unsplit_triangles: usize, prepared: &'a prepare::PreparedCutters<'a>, cut_all: bool,
+    ) -> Self {
+        let all_openings = prepared.ordered();
+        let state = ExactState::new(prepared.settled(&all_openings, cut_all), unsplit_triangles);
         Self { host, all_openings, state }
     }
 

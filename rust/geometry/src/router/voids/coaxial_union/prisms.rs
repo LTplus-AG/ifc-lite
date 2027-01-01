@@ -60,7 +60,7 @@ impl Execution {
             // internal seams, not authored exits/jambs: pulling those seams in
             // independently leaves a gap inside a through opening (#6940,
             // rvt01 #6305 at the 12 mm render/core interface).
-            let prepared = GeometryRouter::extend_opening_mesh_through_host(&cands[m].mesh, result, d);
+            let prepared = GeometryRouter::extend_or_keep_opening_mesh(&cands[m].mesh, result, d, cands[m].kept);
             fps.push(cutter_footprint(&prepared, &u, &v, &d)?);
             cutter_volumes.push(mesh_signed_volume(&prepared).abs());
         }

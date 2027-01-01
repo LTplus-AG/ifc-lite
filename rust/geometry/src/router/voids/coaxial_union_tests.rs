@@ -263,7 +263,7 @@ fn mixed_depth_bands_slice_into_multiple_prisms() {
     let mk = |m: Mesh| super::UnionCand {
         idx: 0,
         mesh: m,
-        dir: Vector3::new(0.0, 1.0, 0.0),
+        dir: Vector3::new(0.0, 1.0, 0.0), kept: false,
         lo: [0.0; 3],
         hi: [0.0; 3],
     };
@@ -565,7 +565,7 @@ fn issue_6940_distinct_recess_depths_preserve_the_intervening_pier() {
         ([26.217, 0.4, 1.543], [26.307, 1.6, 1.629]),
     ];
     let cands: Vec<_> = bounds.into_iter().enumerate().map(|(idx, (lo, hi))| UnionCand {
-        idx, mesh: box_mesh(lo, hi), dir: Vector3::x(), lo, hi,
+        idx, mesh: box_mesh(lo, hi), dir: Vector3::x(), kept: false, lo, hi,
     }).collect();
     let router = GeometryRouter::new();
     let (prisms, _, _, _) = router.build_coaxial_prisms(
@@ -591,7 +591,7 @@ fn issue_6940_same_kernel_cell_depths_do_not_make_degenerate_slabs() {
         .into_iter().enumerate().map(|(idx, z)| {
             let lo = [0.2, 0.2, z];
             let hi = [0.8, 0.8, 0.3799999952316284];
-            UnionCand { idx, mesh: box_mesh(lo, hi), dir: Vector3::z(), lo, hi }
+            UnionCand { idx, mesh: box_mesh(lo, hi), dir: Vector3::z(), kept: false, lo, hi }
         }).collect();
     let (prisms, multi_slab, contributors, _) = GeometryRouter::new()
         .build_coaxial_prisms(&host, &cands, &[0, 1], &Vector3::z())
@@ -617,7 +617,7 @@ fn depth_boundary_candidates(limits: [f64; 2], axis: usize, upper_face: bool) ->
         hi[(axis + 1) % 3] += idx as f64 * 0.125;
         let mut dir = Vector3::zeros();
         dir[axis] = 1.0;
-        UnionCand { idx, mesh: box_mesh(lo, hi), dir, lo, hi }
+        UnionCand { idx, mesh: box_mesh(lo, hi), dir, kept: false, lo, hi }
     }).collect()
 }
 
@@ -681,7 +681,7 @@ fn issue_6940_depth_slice_seams_do_not_become_host_jambs() {
         ([0.6, 0.0, 0.6], [0.9, 0.011, 0.9]),
     ];
     let cands: Vec<_> = bounds.into_iter().enumerate().map(|(idx, (lo, hi))| UnionCand {
-        idx, mesh: box_mesh(lo, hi), dir: Vector3::y(), lo, hi,
+        idx, mesh: box_mesh(lo, hi), dir: Vector3::y(), kept: false, lo, hi,
     }).collect();
     let (prisms, _, _, _) = GeometryRouter::new().build_coaxial_prisms(
         &host, &cands, &[0, 1], &Vector3::y(),
@@ -794,7 +794,7 @@ fn cut_cluster(host: &Mesh, cands: &[UnionCand]) -> (Mesh, Vec<bool>, bool, Clip
 #[test]
 fn refused_coaxial_cluster_leaves_no_phantom_failures_14048() {
     let host = box_mesh([10.0, 10.0, 10.0], [11.0, 11.0, 11.0]);
-    let cand = |idx, lo: [f64; 3], hi: [f64; 3]| UnionCand { idx, mesh: box_mesh(lo, hi), dir: Vector3::y(), lo, hi };
+    let cand = |idx, lo: [f64; 3], hi: [f64; 3]| UnionCand { idx, mesh: box_mesh(lo, hi), dir: Vector3::y(), kept: false, lo, hi };
     // Two depth bands along +Y: a multi-slab cluster, fused then subtracted.
     let cands = [
         cand(0, [-0.6, -0.4, -0.6], [0.2, 0.4, 0.6]),
@@ -812,8 +812,8 @@ fn refused_coaxial_cluster_leaves_no_phantom_failures_14048() {
 fn refused_union3d_cluster_leaves_no_phantom_failures_14048() {
     let host = box_mesh([10.0, 10.0, 10.0], [11.0, 11.0, 11.0]);
     let cands = [
-        UnionCand { idx: 0, mesh: box_mesh([-0.6, -0.4, -0.6], [0.6, 0.4, 0.6]), dir: Vector3::y(), lo: [-0.6, -0.4, -0.6], hi: [0.6, 0.4, 0.6] },
-        UnionCand { idx: 1, mesh: box_mesh([-1.6, -0.15, -0.4], [-0.4, 0.15, 0.4]), dir: Vector3::x(), lo: [-1.6, -0.15, -0.4], hi: [-0.4, 0.15, 0.4] },
+        UnionCand { idx: 0, mesh: box_mesh([-0.6, -0.4, -0.6], [0.6, 0.4, 0.6]), dir: Vector3::y(), kept: false, lo: [-0.6, -0.4, -0.6], hi: [0.6, 0.4, 0.6] },
+        UnionCand { idx: 1, mesh: box_mesh([-1.6, -0.15, -0.4], [-0.4, 0.15, 0.4]), dir: Vector3::x(), kept: false, lo: [-1.6, -0.15, -0.4], hi: [-0.4, 0.15, 0.4] },
     ];
     let (result, consumed, mutated, clipper) = cut_cluster(&host, &cands);
     assert!(!mutated && consumed.iter().all(|&c| !c));

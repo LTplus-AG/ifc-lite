@@ -23,7 +23,7 @@ pub(super) fn world_bounds(mesh: &Mesh) -> (Point3<f64>, Point3<f64>) {
 
 pub(super) fn kind(opening: &CutterKind) -> (ClassificationKind, OpeningKindDiag) {
     match opening {
-        CutterKind::Rectangular(..) => {
+        CutterKind::Rectangular(..) | CutterKind::Cavity(..) => {
             (ClassificationKind::Rectangular, OpeningKindDiag::Rectangular)
         }
         CutterKind::DiagonalRectangular(..) => {

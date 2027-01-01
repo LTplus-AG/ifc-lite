@@ -22,6 +22,9 @@ pub(crate) enum CutterKind {
     /// Rectangular opening with AABB clipping
     /// Fields: (min_bounds, max_bounds, extrusion_direction)
     Rectangular(Point3<f64>, Point3<f64>, Option<Vector3<f64>>),
+    /// The same for an opening that ends inside its host and stays as drawn,
+    /// as `Execution::keep_cavities` found before any cut (#16102).
+    Cavity(Point3<f64>, Point3<f64>, Option<Vector3<f64>>),
     /// Diagonal rectangular opening with mesh geometry and a full oriented frame.
     /// The frame preserves roof-window roll, not just the penetration direction.
     DiagonalRectangular(Mesh, OpeningFrame),
@@ -41,6 +44,8 @@ pub(crate) struct OpeningFrame {
     pub(super) cross_a: Vector3<f64>,
     pub(super) cross_b: Vector3<f64>,
     pub(super) depth_is_authored: bool,
+    /// What [`CutterKind::Cavity`] is for a box along the axes.
+    pub(super) kept: bool,
     pub(crate) aligned_bodies: Option<std::sync::Arc<super::aligned_bodies::AlignedBodies>>,
     /// The item's bounds as read from the file, for a box turned by less than
     /// 1°: what `flat_contact` cuts instead when the box itself would tear.
@@ -62,6 +67,7 @@ impl OpeningFrame {
             cross_a,
             cross_b,
             depth_is_authored: true,
+            kept: false,
             aligned_bodies: None,
             near_axis_bounds: None,
         })
@@ -83,6 +89,24 @@ pub(super) struct Cutter<'a> {
 }
 
 impl CutterKind {
+    /// A box along the axes, kept as drawn or not.
+    pub(super) fn boxed(min: Point3<f64>, max: Point3<f64>, dir: Option<Vector3<f64>>, kept: bool) -> Self {
+        if kept { Self::Cavity(min, max, dir) } else { Self::Rectangular(min, max, dir) }
+    }
+
+    /// The same opening, kept as drawn or not.
+    pub(super) fn marked(&self, kept: bool) -> Self {
+        match self {
+            Self::Rectangular(min, max, dir) | Self::Cavity(min, max, dir) => Self::boxed(*min, *max, *dir, kept),
+            Self::DiagonalRectangular(mesh, frame) => {
+                let mut frame = frame.clone();
+                frame.kept = kept;
+                Self::DiagonalRectangular(mesh.clone(), frame)
+            }
+            Self::NonRectangular(..) => self.clone(),
+        }
+    }
+
     /// The uniform read of this kind.
     pub(super) fn cutter(&self) -> Cutter<'_> {
         Cutter { kind: self }
@@ -94,8 +118,8 @@ impl CutterKind {
     pub(super) fn translated(&self, origin: [f64; 3]) -> CutterKind {
         let sub = |p: &Point3<f64>| Point3::new(p.x - origin[0], p.y - origin[1], p.z - origin[2]);
         match self {
-            CutterKind::Rectangular(min, max, dir) => {
-                CutterKind::Rectangular(sub(min), sub(max), *dir)
+            CutterKind::Rectangular(min, max, dir) | CutterKind::Cavity(min, max, dir) => {
+                CutterKind::boxed(sub(min), sub(max), *dir, self.cutter().kept())
             }
             CutterKind::DiagonalRectangular(mesh, frame) => {
                 let mut frame = frame.clone();
@@ -113,11 +137,16 @@ impl CutterKind {
 }
 
 impl<'a> Cutter<'a> {
-    /// The cutter mesh. `None` for `Rectangular`, which has no mesh until it is
-    /// synthesised.
+    /// Whether the opening stays as drawn although it ends inside its host.
+    pub(super) fn kept(&self) -> bool {
+        matches!(self.kind, CutterKind::Cavity(..)) || self.frame().is_some_and(|frame| frame.kept)
+    }
+
+    /// The cutter mesh. `None` for a box along the axes, which has no mesh until
+    /// it is synthesised.
     pub(super) fn mesh(&self) -> Option<&'a Mesh> {
         match self.kind {
-            CutterKind::Rectangular(..) => None,
+            CutterKind::Rectangular(..) | CutterKind::Cavity(..) => None,
             CutterKind::DiagonalRectangular(m, _) | CutterKind::NonRectangular(m, ..) => Some(m),
         }
     }
@@ -135,7 +164,7 @@ impl<'a> Cutter<'a> {
     pub(super) fn depth(&self) -> Option<Vector3<f64>> {
         match self.kind {
             CutterKind::DiagonalRectangular(_, f) => Some(f.depth),
-            CutterKind::NonRectangular(_, _, _, d) | CutterKind::Rectangular(_, _, d) => *d,
+            CutterKind::NonRectangular(_, _, _, d) | CutterKind::Rectangular(_, _, d) | CutterKind::Cavity(_, _, d) => *d,
         }
     }
 
@@ -145,7 +174,7 @@ impl<'a> Cutter<'a> {
         match self.kind {
             CutterKind::DiagonalRectangular(_, f) if f.depth_is_authored => Some(f.depth),
             CutterKind::DiagonalRectangular(..) => None,
-            CutterKind::NonRectangular(_, _, _, d) | CutterKind::Rectangular(_, _, d) => *d,
+            CutterKind::NonRectangular(_, _, _, d) | CutterKind::Rectangular(_, _, d) | CutterKind::Cavity(_, _, d) => *d,
         }
     }
 
@@ -154,11 +183,11 @@ impl<'a> Cutter<'a> {
         self.mesh().map(|m| (m, self.depth()))
     }
 
-    /// Bounds in the cutter's own frame: the payload of `Rectangular` and
-    /// `NonRectangular`, the mesh bounds (origin NOT folded) of a diagonal one.
+    /// Bounds in the cutter's own frame: the payload of every kind but
+    /// `DiagonalRectangular`, the mesh bounds (origin NOT folded) of a diagonal one.
     pub(super) fn bounds(&self) -> (Point3<f64>, Point3<f64>) {
         match self.kind {
-            CutterKind::Rectangular(lo, hi, _) | CutterKind::NonRectangular(_, lo, hi, _) => {
+            CutterKind::Rectangular(lo, hi, _) | CutterKind::Cavity(lo, hi, _) | CutterKind::NonRectangular(_, lo, hi, _) => {
                 (*lo, *hi)
             }
             CutterKind::DiagonalRectangular(m, _) => mesh_bounds_f64(m),

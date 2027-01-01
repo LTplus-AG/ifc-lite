@@ -6,7 +6,7 @@
 
 use super::ExactState;
 use crate::program::openings::execute::Execution;
-use crate::router::voids::admission::{aabb_engulfs, admit_cutter, min_opening_volume, ENGULF_TOLERANCE};
+use crate::router::voids::admission::{aabb_engulfs, admit_cutter, ENGULF_TOLERANCE};
 use crate::router::voids::CutterKind;
 use crate::{GeometryRouter, Mesh, Point3};
 
@@ -53,13 +53,13 @@ impl ExactState {
                 if admit_cutter(
                     opening_mesh,
                     result.bounds(),
-                    min_opening_volume(execution.tessellation_quality),
+                    self.settled[idx].floor(execution.tessellation_quality),
                 )
                 .is_err()
                 {
                     continue;
                 }
-                let Some(ext) = GeometryRouter::batch_cutter(opening_mesh, extrusion_dir, result) else {
+                let Some(ext) = GeometryRouter::batch_cutter(opening_mesh, extrusion_dir, result, self.settled[idx].kept) else {
                     continue;
                 };
                 let (lo, hi) = ext.bounds();

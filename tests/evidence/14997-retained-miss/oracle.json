@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For #14997, skipping ExactVolumeCap in record_retained_misses lets retained misses keep spurious removal credit and hide overcuts.",
+  "key": "rust/geometry/src/router/voids/volume.rs",
+  "mutation": "tests/evidence/14997-retained-miss/behaviour.oracle.patch",
+  "test": "rust/geometry/src/router/voids/batch_miss_tests.rs"
+}

@@ -74,6 +74,7 @@ impl VoidContext {
     /// so AND the host is world-framed, `apply_void_context` can run the inner CSG
     /// directly (the native / legacy fast path) without cloning the cutters; if any
     /// cutter carries its own per-element origin it must be relativized first.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn all_cutters_world_framed(&self) -> bool {
         let world = |o: &CutterKind| match o {
             CutterKind::Rectangular(..) => true,
@@ -88,6 +89,7 @@ impl VoidContext {
     /// per-element local frame. Used by [`Execution::apply_void_context`]
     /// so the cutters share the host's local frame for the CSG — the missing
     /// piece that previously made relativizing only the host silently drop cuts.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn relativized_by(&self, origin: [f64; 3]) -> VoidContext {
         VoidContext {
             openings: self.openings.iter().map(|o| o.translated(origin)).collect(),

@@ -138,7 +138,7 @@ impl Execution {
             original_host: &original_host,
             #[cfg(feature = "csg_manifold_gate")]
             unextended_rectangles: &prepared.unextended_rectangles,
-        });
+        }, ctx);
 
         // NOTE (issue #635): the clipping planes from `IfcBooleanClippingResult`
         // are already applied by `BooleanClippingProcessor::process` during

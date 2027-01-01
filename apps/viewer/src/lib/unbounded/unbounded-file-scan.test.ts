@@ -10,6 +10,7 @@ import { EntityBlockIndex } from './entity-block-index.js';
 import { findStepRecordInBlock, findStepRecordsInBlock, readStepPreamble, scanStepRecordsBytesWithState, splitStepArgs } from './step-record-decode.js';
 import { addPlacementElevations } from './storey-placement-elevation.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
+import { selectDemandTiles } from './unbounded-demand-scheduler.js';
 import { scanTransfers } from './unbounded-scan-protocol.js';
 import { buildSpatialHierarchyFacade, SPATIAL_STOREY } from './unbounded-spatial-tree.js';
 import { verifyFileStripeHashes } from './unbounded-stripe-hash.js';
@@ -351,6 +352,161 @@ describe('File to OPFS scan batches (#13165)', { skip }, () => {
     assert.equal(done.value.oversizedIdCount, 1);
     assert.equal(done.value.totalProducts, 2);
     assert.equal(done.value.tiles[second.value.batch.tileKeys![0]! - 1]?.unplaced, true);
+  });
+
+  it('frames a displaced origin-placed model on open and after scan, with its neighbours in one tile (#14545)', async () => {
+    const { scoutFile, scanFile } = await loadScanner();
+    // A city in millimetres: every product shares one placement at the origin; real coordinates live in the point lists.
+    const object = (id: number, x: number, y: number) => `#${id}=IFCCARTESIANPOINTLIST3D(((${x}.,${y}.,0.),(${x + 9000}.,${y}.,0.),(${x}.,${y + 9000}.,3000.)));\n`
+      + `#${id + 1}=IFCTRIANGULATEDFACESET(#${id},$,.T.,((1,2,3)),$);\n#${id + 2}=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#${id + 1}));\n`
+      + `#${id + 3}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${id + 2}));\n#${id + 4}=IFCBUILDINGELEMENTPROXY($,$,$,$,$,#3,#${id + 3},$,$);\n`;
+    const unit = '#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCLOCALPLACEMENT($,#2);\n#4=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n';
+    const side = 30, objects = Array.from({ length: side ** 2 }, (_, i) => object(10 + 10 * i, 400_000 * (i % side) - 6_000_000, 400_000 * Math.floor(i / side)));
+    const file = new File([header, unit, ...objects, end], 'city.ifc');
+    const frame = await scoutFile(file), city = [[-6000, 0, -11_609], [5609, 3, 0]];
+    assert.deepEqual([frame.window0BoundsMin, frame.window0BoundsMax].map(corner => corner.map(v => Math.round(v) || 0)), city, 'the first view frames the city');
+    assert.equal(frame.needsShift, false);
+    const tileOf = new Map<number, number>(), scan = scanFile(file, frame);
+    let step = await scan.next();
+    for (; !step.done; step = await scan.next()) {
+      const { tileKeys, tileProductIds } = step.value.batch;
+      tileProductIds?.forEach((id, i) => { assert.ok(!tileOf.has(id)); tileOf.set(id, tileKeys![i]!); });
+    }
+    const { tiles, boundsMinYup, boundsMaxYup, totalProducts } = step.value;
+    assert.deepEqual([boundsMinYup, boundsMaxYup].map(corner => corner.map(v => Math.round(v) || 0)), city, 'and so does the full scan');
+    assert.deepEqual([tileOf.size, totalProducts], [side ** 2, side ** 2]);
+    // The object of the grid at the origin is drawn at its placement and keeps its own tile. The others share one.
+    assert.deepEqual(tiles.map(tile => tile.productCount), [1, side ** 2 - 1]);
+    assert.deepEqual([tiles[0]!.min, tiles[0]!.max, tiles[0]!.suppressHlod], [[-1.5, -1.5, -1.5], [1.5, 1.5, 1.5], undefined]);
+    assert.deepEqual([tiles[1]!.min, tiles[1]!.max].map(corner => corner.map(v => Math.round(v) || 0)), city);
+    assert.equal(tiles[1]!.suppressHlod, true);
+    // From the framed whole-city camera (~35 km away), demand still loads the displaced tile.
+    const eye: [number, number, number] = [22_000, 18_000, 22_000];
+    const forward: [number, number, number] = [-200 - eye[0], 1.5 - eye[1], -5800 - eye[2]];
+    const chosen = selectDemandTiles({
+      tiles, eye, forward, lens: { up: [0, 1, 0], fovY: Math.PI / 4, aspect: 1.03 },
+      vpH: 871, residentTiles: 0, inFlightCount: 0, maxConcurrent: 96, hasTile: () => false, isInFlight: () => false,
+    });
+    assert.deepEqual(chosen.map(t => t.tileId), [2]);
+  });
+
+  it('frames the same triangle in every cyclic vertex order, including origin first (#14545)', async () => {
+    const { scoutFile, scanFile } = await loadScanner();
+    const placement = '#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCLOCALPLACEMENT($,#2);'
+      + '#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);';
+    const vertices = ['(0.,0.,0.)', '(4000.,0.,0.)', '(4000.,100.,0.)'];
+    const expected = [[0, 0, -100], [4000, 0, 0]];
+    for (let first = 0; first < vertices.length; first++) {
+      const points = [...vertices.slice(first), ...vertices.slice(0, first)].join(',');
+      const body = `#10=IFCCARTESIANPOINTLIST3D((${points}));#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);`
+        + "#12=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#11));#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));"
+        + '#14=IFCBUILDINGELEMENTPROXY($,$,$,$,$,#3,#13,$,$);';
+      const file = new File([header, placement, body, end], 'triangle.ifc');
+      const frame = await scoutFile(file);
+      assert.deepEqual([frame.window0BoundsMin, frame.window0BoundsMax], expected, `scout starting at ${first}`);
+      const scan = scanFile(file, frame);
+      let step = await scan.next();
+      while (!step.done) step = await scan.next();
+      const { boundsMinYup, boundsMaxYup, tiles } = step.value;
+      assert.deepEqual([boundsMinYup, boundsMaxYup], expected, `scan starting at ${first}`);
+      assert.deepEqual([tiles[0]?.min, tiles[0]?.max], expected);
+      assert.equal(tiles[0]?.suppressHlod, true);
+    }
+  });
+
+  it('keeps placement bounds and grid tiles unchanged when a model has valid placements (#14545)', async () => {
+    const { scoutFile, scanFile } = await loadScanner();
+    const unit = '#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n';
+    const wall = (id: number, x: number) => `#${id}=IFCCARTESIANPOINT((${x}.,0.,0.));\n#${id + 1}=IFCAXIS2PLACEMENT3D(#${id},$,$);\n`
+      + `#${id + 2}=IFCLOCALPLACEMENT($,#${id + 1});\n#${id + 3}=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(4.,0.,0.),(0.,3.,2.)));\n`
+      + `#${id + 4}=IFCTRIANGULATEDFACESET(#${id + 3},$,.T.,((1,2,3)),$);\n#${id + 5}=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#${id + 4}));\n`
+      + `#${id + 6}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${id + 5}));\n#${id + 7}=IFCWALL($,$,$,$,$,#${id + 2},#${id + 6},$,$);\n`;
+    const file = new File([header, unit, wall(10, 0), wall(20, 100), end], 'valid.ifc');
+    const frame = await scoutFile(file);
+    assert.deepEqual([frame.window0BoundsMin, frame.window0BoundsMax], [[0, 0, 0], [100, 0, 0]]);
+    const scan = scanFile(file, frame);
+    let step = await scan.next();
+    while (!step.done) step = await scan.next();
+    assert.deepEqual([step.value.boundsMinYup, step.value.boundsMaxYup], [[-1.5, -1.5, -1.5], [101.5, 1.5, 1.5]]);
+    assert.equal(step.value.tiles.length, 2);
+    assert.equal(step.value.tiles.every(tile => !tile.suppressHlod), true);
+  });
+
+  it('keeps non-displaced tiles intact in a mixed file with > 1/10 displaced products (#14545)', async () => {
+    const { scoutFile, scanFile } = await loadScanner();
+    const unit = '#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCLOCALPLACEMENT($,#2);\n#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n';
+    const valid = '#10=IFCCARTESIANPOINT((500.,0.,0.));\n#11=IFCAXIS2PLACEMENT3D(#10,$,$);\n#12=IFCLOCALPLACEMENT($,#11);\n'
+      + '#13=IFCCARTESIANPOINTLIST3D(((1.,0.,0.),(5.,0.,0.),(1.,4.,4.)));\n#14=IFCTRIANGULATEDFACESET(#13,$,.T.,((1,2,3)),$);\n'
+      + "#15=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#14));\n#16=IFCPRODUCTDEFINITIONSHAPE($,$,(#15));\n#17=IFCWALL($,$,$,$,$,#12,#16,$,$);\n";
+    const displaced = Array.from({ length: 15 }, (_, i) => {
+      const id = 100 + i * 10, x = 200 + i * 50;
+      return `#${id}=IFCCARTESIANPOINTLIST3D(((${x}.,100.,0.),(${x + 10}.,100.,0.),(${x}.,110.,10.)));\n`
+        + `#${id + 1}=IFCTRIANGULATEDFACESET(#${id},$,.T.,((1,2,3)),$);\n#${id + 2}=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#${id + 1}));\n`
+        + `#${id + 3}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${id + 2}));\n#${id + 4}=IFCBUILDINGELEMENTPROXY($,$,$,$,$,#3,#${id + 3},$,$);\n`;
+    });
+    const file = new File([header, unit, valid, ...displaced, end], 'mixed.ifc');
+    const frame = await scoutFile(file);
+    const scan = scanFile(file, frame);
+    let step = await scan.next();
+    while (!step.done) step = await scan.next();
+    const validTile = step.value.tiles.find(t => t.sampleProductId === 17)!;
+    const displacedTile = step.value.tiles.find(t => t.sampleProductId === 104)!;
+    assert.equal(validTile.suppressHlod, undefined, 'valid-placement tile keeps its own HLOD box');
+    assert.deepEqual(validTile.min, [498.5, -1.5, -1.5]);
+    assert.equal(displacedTile.suppressHlod, true);
+    assert.deepEqual([displacedTile.min, displacedTile.max], [[200, 0, -110], [910, 10, -100]], 'and the displaced ones share a tile where they are drawn');
+  });
+
+  /** Metres, one placement at the origin. Every product with an `x` is drawn there, 2 m wide. */
+  const drawnAtX = (xs: readonly number[]) => [
+    '#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCLOCALPLACEMENT($,#2);\n#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n',
+    ...xs.map((x, i) => {
+      const id = 10 + 10 * i;
+      return `#${id}=IFCCARTESIANPOINTLIST3D(((${x}.,0.,0.),(${x + 2}.,0.,0.),(${x}.,2.,2.)));\n#${id + 1}=IFCTRIANGULATEDFACESET(#${id},$,.T.,((1,2,3)),$);\n`
+        + `#${id + 2}=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#${id + 1}));\n#${id + 3}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${id + 2}));\n`
+        + `#${id + 4}=IFCBUILDINGELEMENTPROXY($,$,$,$,$,#3,#${id + 3},$,$);\n`;
+    }),
+  ];
+
+  async function scanTiles(parts: string[], maxAside?: number) {
+    const { scoutFile, scanFile } = await loadScanner();
+    const file = new File([header, ...parts, end], 'aside.ifc'), tileOf = new Map<number, number>();
+    const scan = scanFile(file, await scoutFile(file), undefined, undefined, undefined, maxAside);
+    let step = await scan.next();
+    for (; !step.done; step = await scan.next()) {
+      const { tileKeys, tileProductIds } = step.value.batch;
+      tileProductIds?.forEach((id, i) => { assert.ok(!tileOf.has(id), 'a product is in one tile'); tileOf.set(id, tileKeys![i]!); });
+    }
+    return { tileOf, ...step.value };
+  }
+
+  it('gives two far districts at one placement their own tiles, so the camera loads the near one first (#14545)', async () => {
+    // More than one tile full in each, taking turns in the file.
+    const xs = Array.from({ length: 4096 }, (_, i) => (i % 2 ? 1 : -1) * (4000 + (i >> 1) % 500));
+    const { tiles, tileOf, totalProducts } = await scanTiles(drawnAtX(xs));
+    assert.deepEqual([tiles.length, tileOf.size, totalProducts], [4, 4096, 4096]);
+    assert.ok(tiles.every(tile => tile.max[0] - tile.min[0] < 600), 'no tile spans both districts');
+    for (const side of [-1, 1]) {
+      const chosen = selectDemandTiles({
+        tiles, eye: [side * 4250, 50, 400], forward: [0, 0, -1], vpH: 900, residentTiles: 0, inFlightCount: 0,
+        maxConcurrent: 2, hasTile: () => false, isInFlight: () => false,
+      });
+      assert.deepEqual(chosen.map(tile => Math.sign(tile.min[0])), [side, side]);
+    }
+  });
+
+  it('groups in rounds when too many products are set aside, without losing one (#14545)', async () => {
+    const xs = Array.from({ length: 50 }, (_, i) => 1000 + 100 * i), all = await scanTiles(drawnAtX(xs)), rounds = await scanTiles(drawnAtX(xs), 1);
+    assert.deepEqual([...rounds.tileOf.keys()].sort((a, b) => a - b), xs.map((_, i) => 14 + 10 * i));
+    assert.deepEqual([rounds.totalProducts, rounds.boundsMinYup, rounds.boundsMaxYup], [50, all.boundsMinYup, all.boundsMaxYup]);
+    assert.equal(rounds.tiles.reduce((sum, tile) => sum + tile.productCount, 0), 50);
+  });
+
+  it('assigns by placement as before when only a few products are drawn elsewhere (#14545)', async () => {
+    // The first one is far, so it is set aside until the rest of the file shows that it is an exception.
+    const { tiles, boundsMaxYup } = await scanTiles(drawnAtX([3000, ...Array.from({ length: 30 }, () => 1)]));
+    assert.deepEqual(tiles.map(tile => [tile.productCount, tile.max[0], tile.suppressHlod]), [[31, 1.5, undefined]]);
+    assert.equal(boundsMaxYup[0], 1.5);
   });
 
   it('rejects incomplete full scans and short reads instead of yielding a final manifest', async () => {

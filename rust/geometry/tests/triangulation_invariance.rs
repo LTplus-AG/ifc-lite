@@ -2612,6 +2612,32 @@ fn issue_8047_rvt26681_supported_thin_patches_preserve_exact_closure() {
 
 #[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
 #[test]
+fn issue_15940_plaster_with_its_notch_keeps_the_authored_shape() {
+    let _serial = CENSUS_SWEEP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _reset = AltTriangulatorReset;
+    set_alt(false);
+    let Some(content) = ifc_lite_testkit::fixture_text("various/rvt01.ifc") else {
+        eprintln!("Skipping #15940 plaster regression: run pnpm fixtures");
+        return;
+    };
+    let frame = ModelFrame::new(&content);
+    let voids = void_index(&content);
+    assert!(voids[&17919].contains(&17932));
+    let mesh = process(&frame, 17919, &voids).expect("plaster covering must mesh");
+    for stats in [edge_stats(&mesh), edge_stats_exact(&mesh)] {
+        assert_eq!((stats.open, stats.strict), (0, 0));
+    }
+    // The file (#17913) puts corners 0.71 mm beside the notch. Its triangles
+    // there collapse on the census's 1 mm grid, but not in the mesh.
+    assert_eq!(edge_stats_exact(&mesh).degenerate, 0);
+    // The authored face set holds 11,140.0 cm³. Cutting it again took 7 cm³ off.
+    let authored = (0.262 * 3.65 - 0.012712210172852571 * 2.2) * 0.012;
+    let volume = mesh_volume(&mesh);
+    assert!((volume - authored).abs() <= 3.0e-6, "{volume} m³, authored {authored}");
+}
+
+#[cfg(not(any(feature = "csg_topology_gate", feature = "csg_manifold_gate")))]
+#[test]
 fn issue_7631_cap_recovery_does_not_increase_rvt13797_open_edges() {
     let _serial = CENSUS_SWEEP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _reset = AltTriangulatorReset;

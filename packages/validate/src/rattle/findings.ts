@@ -10,30 +10,40 @@ import { RattleExecutionError } from './run.js';
 import type { RattleFinding, SourceIndex } from './source-index.js';
 
 const DERIVED_POLICY = 50;
+/** The rule name of a proved field error that this adapter cannot name. Such an error must never get lost. */
+const UNNAMED = 'field-ledger';
 
 /** Policies `3` to `6` compare a decimal with zero: strictly for the first two. */
 export function isSignPolicy(policy: number): boolean {
   return policy >= 51 && policy <= 54;
 }
 
-/** The EXPRESS rule behind a sign policy: a WHERE rule of the attribute's type, or of an entity that constrains it. */
-function signRule(schema: SchemaRuntime, entity: ResolvedEntity, index: number, policy: number): Pick<RattleFinding, 'category' | 'rule' | 'attribute' | 'message'> {
+/** The lower bound at zero that a rule sets for `name`: `SELF > 0`, `{0 <= SELF <= 1}` or `{1 <= SELF <= 12}`, which allows no zero either. */
+function lowerBound(source: string, name: string): '>' | '>=' | undefined {
+  const direct = new RegExp(`\\b${name}\\s*(>=?)\\s*0(?:\\.0*)?(?![\\d.])`, 'i').exec(source);
+  if (direct) return direct[1] as '>' | '>=';
+  const range = new RegExp(`^\\{\\s*([01])(?:\\.0*)?\\s*(<=?)\\s*${name}\\b`, 'i').exec(source);
+  return range ? (range[1] === '1' || range[2] === '<' ? '>' : '>=') : undefined;
+}
+
+/**
+ * The EXPRESS rule behind a sign policy: a WHERE rule of the attribute's type, or of an entity that constrains it.
+ * Without a match the violation is still proved, so it stays a finding under the name of the check.
+ */
+function signRule(schema: SchemaRuntime, entity: ResolvedEntity, index: number, policy: number): Pick<RattleFinding, 'category' | 'rule' | 'attribute'> & { violation?: string } {
   const attribute = entity.attributes[index];
-  const strict = policy <= 52;
-  const comparison = strict ? '>' : '>=';
+  const comparison = policy <= 52 ? '>' : '>=';
   const typeName = attribute.type.k === 'named' ? attribute.type.name.toUpperCase() : '';
-  const onType = (schema.typeRules.get(typeName) ?? [])
-    .find(({ rule }) => new RegExp(`^SELF\\s*${comparison}\\s*0`).test(rule.source));
-  const onEntity = entity.rules
-    .find(({ rule }) => new RegExp(`\\b${attribute.name}\\s*${comparison}\\s*0`, 'i').test(rule.source));
+  const onType = (schema.typeRules.get(typeName) ?? []).find(({ rule }) => lowerBound(rule.source, 'SELF') === comparison);
   if (onType) {
-    return {
-      category: 'simpletype_rule', rule: `${onType.declaredBy}.${onType.rule.label}`,
-      attribute: `${entity.name}.${attribute.name}`, message: `${onType.rule.source} is FALSE`,
-    };
+    return { category: 'simpletype_rule', rule: `${onType.declaredBy}.${onType.rule.label}`, attribute: `${entity.name}.${attribute.name}`, violation: `${onType.rule.source} is FALSE` };
   }
-  if (onEntity) return { category: 'entity_rule', rule: `${onEntity.declaredBy}.${onEntity.rule.label}`, message: onEntity.rule.source };
-  throw new RattleExecutionError(`${schema.name} has no sign rule for ${entity.name}.${attribute.name}, but the field ledger applied one`);
+  // IfcCartesianTransformationOperator constrains Scl, Scl2 and Scl3, which are Scale, Scale2 and Scale3 with a positive default.
+  const names = [attribute.name, attribute.name.replace(/^Scale(?=[23]?$)/, 'Scl')];
+  const onEntity = entity.rules.find(({ rule }) => names.some(name => lowerBound(rule.source, name) === comparison));
+  // Like the generated validator, an entity rule names the instance and no attribute.
+  if (onEntity) return { category: 'entity_rule', rule: `${onEntity.declaredBy}.${onEntity.rule.label}`, violation: onEntity.rule.source };
+  return { category: 'schema', rule: UNNAMED, attribute: `${entity.name}.${attribute.name}` };
 }
 
 function fieldFinding(index: SourceIndex, id: number, entity: ResolvedEntity, position: number, field: LedgerField): RattleFinding {
@@ -50,14 +60,17 @@ function fieldFinding(index: SourceIndex, id: number, entity: ResolvedEntity, po
       : { ...base, rule: 'invalid-derived-marker', message: '* used for an attribute that is not derived' };
     case 3: return { ...base, category: 'simpletype_rule', rule: 'IfcPositiveRatioMeasure.WR1', message: `SELF > 0. is FALSE for ${text.slice(0, 80)}` };
     case 4: {
-      const rule = signRule(index.schema, entity, position, field.policy);
-      // Like the generated validator, an entity rule names the instance and no attribute.
+      const { violation, ...rule } = signRule(index.schema, entity, position, field.policy);
       const { attribute: _attribute, ...common } = base;
-      return { ...common, ...rule, message: `${rule.message} for ${name} = ${text.slice(0, 80)}` };
+      const message = violation ? `${violation} for ${name} = ${text.slice(0, 80)}`
+        : `${name} must be ${field.policy <= 52 ? 'greater than' : 'at least'} 0, but it is ${text.slice(0, 80)}. This validator does not know the name of the rule`;
+      return { ...common, ...rule, message };
     }
     case 5: return { ...base, rule: 'invalid-type', message: `${text.slice(0, 40)} is not a decimal number` };
     case 7: return { ...base, rule: 'guid-format', message: `${text.slice(0, 80)} is not a 22-character IFC GlobalId starting with 0, 1, 2 or 3` };
-    default: throw new RattleExecutionError(`The field ledger gave #${id} ${entity.name}.${name} the unknown verdict ${field.verdict}`);
+    // The program could not assess the field, which says nothing about the file.
+    case 6: throw new RattleExecutionError(`The field ledger could not assess #${id} ${entity.name}.${name} with its policy ${field.policy}`);
+    default: return { ...base, rule: UNNAMED, message: `${name} is ${text.slice(0, 80)}, which the field ledger refuses with verdict ${field.verdict}. This validator does not know that verdict` };
   }
 }
 

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WORKSPACE_PANELS } from '@/lib/panels/registry';
 import { DEFAULT_SIDEBAR_ORDER } from '@/lib/panels/layout-migration';
-import { layoutRail, type RailEntry } from './rail-overflow';
+import { layoutRail, railHeight, RAIL_NAMED_ITEM_PX, type RailEntry } from './rail-overflow';
 
 const CURATED = new Set(['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
 
@@ -115,4 +115,15 @@ test('ordered curated array preserves user pin order while keeping directory in 
   assert.deepEqual(result.activeSlot, []);
   const expectedOverflow = entries.map((e) => e.id).filter((id) => !customPins.includes(id));
   assert.deepEqual(result.overflow, expectedOverflow);
+});
+
+test('names need taller rows, so a low window fits fewer of them than bare icons', () => {
+  const options = { anchors: [null, 'properties'], rendered: new Set(['hierarchy', 'properties']), curated: CURATED };
+  const entries = allEntries();
+  const low = 360;
+  assert.equal(layoutRail(entries, low, options).visible.length, 6);
+  assert.ok(layoutRail(entries, low, { ...options, itemPx: RAIL_NAMED_ITEM_PX }).visible.length < 6);
+  const named = layoutRail(entries, 640, { ...options, itemPx: RAIL_NAMED_ITEM_PX });
+  assert.equal(named.visible.length, 6);
+  assert.ok(railHeight(entries.filter((entry) => CURATED.has(entry.id)), RAIL_NAMED_ITEM_PX) + RAIL_NAMED_ITEM_PX <= 640);
 });

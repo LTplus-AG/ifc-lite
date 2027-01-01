@@ -98,7 +98,7 @@ export function InfluxPanel() {
     }
   }
   return <section aria-label={t('influx.title')} className="h-full overflow-auto p-4 @max-3xs/panel:px-2 space-y-4 text-sm wrap-anywhere">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{t('influx.title')}</h2><span className="rounded bg-muted px-2 py-1 text-xs">{t('influx.experimental')}</span></div>
+    <span className="inline-block rounded bg-muted px-2 py-1 text-xs">{t('influx.experimental')}</span>
     <p className="text-muted-foreground">{t('influx.help')}</p>
     <details open={!data} className="space-y-3">
       <summary className="cursor-pointer">{t('influx.experimental')}</summary>

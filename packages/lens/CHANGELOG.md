@@ -1,5 +1,12 @@
 # @ifc-lite/lens
 
+## 2.2.6
+
+### Patch Changes
+
+- Updated dependencies [[`fdc6fa8`](https://github.com/LTplus-AG/ifc-lite/commit/fdc6fa859a7f44808203b6037f50f0db4b37ddb8), [`ed0a93f`](https://github.com/LTplus-AG/ifc-lite/commit/ed0a93f3c66a5a07df3071337a1adbeb5db3ec09)]:
+  - @ifc-lite/rules@0.11.0
+
 ## 2.2.5
 
 ### Patch Changes

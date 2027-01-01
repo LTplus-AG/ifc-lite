@@ -5,6 +5,7 @@
 import type { TreeNode } from './types';
 import { isClassificationRow } from './isClassificationRow';
 import { isLayerSubgroup } from './nodeVisibility';
+import { StoreyShowOnlyMenu, type ShowOnlyHandlers } from './StoreyShowOnlyMenu';
 import { Eye, Layers, ListFilter, Minus, MoreHorizontal, Plus, SquareStack } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -18,19 +19,21 @@ interface HierarchyRowActionsProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onAction: (action: HierarchyRowAction) => void;
+  /** Storey rows: the funnel asks what to show in 3D; "Filter by this" (a search rule) stays in the menu. */
+  showOnly?: ShowOnlyHandlers;
 }
 
 const ICONS = { isolate: Eye, filter: ListFilter, solo: SquareStack, soloSelected: Layers, addToSolo: Plus, removeFromSolo: Minus } as const;
 
 /** Row actions are explicit; a row click or Enter only selects entities. */
-export function HierarchyRowActions({ name, actions, open, onOpenChange, onAction }: HierarchyRowActionsProps) {
+export function HierarchyRowActions({ name, actions, open, onOpenChange, onAction, showOnly }: HierarchyRowActionsProps) {
   const { t } = useTranslation();
   if (actions.length === 0) return null;
   const label = (action: HierarchyRowAction) => t(`hierarchy.node.action.${action}`);
 
   return (
     <div className="absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center bg-card/95 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto">
-      {actions.map((action) => {
+      {actions.filter((action) => !showOnly || action !== 'filter').map((action) => {
         const Icon = ICONS[action];
         return (
           <Button
@@ -46,6 +49,7 @@ export function HierarchyRowActions({ name, actions, open, onOpenChange, onActio
           </Button>
         );
       })}
+      {showOnly && <StoreyShowOnlyMenu name={name} {...showOnly} />}
       <DropdownMenu open={open} onOpenChange={onOpenChange}>
         <DropdownMenuTrigger asChild>
           <Button
@@ -76,9 +80,13 @@ const STOREY_ACTIONS: readonly HierarchyRowAction[] = ['solo', 'filter'];
 /** Indexed by (has elements ? 1 : 0) + (filterable ? 2 : 0). */
 const ROW_ACTIONS: readonly (readonly HierarchyRowAction[])[] = [[], ['isolate'], ['filter'], ['isolate', 'filter']];
 
+export function isStoreyNode(node: TreeNode): boolean {
+  return node.type === 'unified-storey' || node.type === 'IfcBuildingStorey';
+}
+
 export function hierarchyRowActions(node: TreeNode, hasElements: boolean): readonly HierarchyRowAction[] {
   if (node.type === 'model-header' || node.type === 'model-tag-group') return ROW_ACTIONS[0];
-  if (node.type === 'unified-storey' || node.type === 'IfcBuildingStorey') return STOREY_ACTIONS;
+  if (isStoreyNode(node)) return STOREY_ACTIONS;
   const filter = (node.type === 'type-group' && !isLayerSubgroup(node)) || node.type === 'ifc-type' ||
     node.type === 'material-group' || (node.type === 'group' && !isClassificationRow(node));
   return ROW_ACTIONS[(hasElements ? 1 : 0) + (filter ? 2 : 0)];

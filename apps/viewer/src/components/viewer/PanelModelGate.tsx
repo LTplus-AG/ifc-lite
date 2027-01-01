@@ -28,6 +28,7 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import { hostOpensModel } from './ViewportWelcomeCard';
+import { panelIcon } from './house-icons';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Building2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -134,7 +135,7 @@ function NoModelPanelState({ id, onClose }: { id: WorkspacePanelId; onClose: () 
   const isMobile = useViewerStore((s) => s.isMobile);
   const { loading, loadSample, openFile, samples, local, hostOpens } = useNoModelActions(id);
   const def = getPanelDef(id);
-  const Icon = def?.Icon ?? Building2;
+  const Icon = panelIcon(id) ?? Building2;
   return (
     <div className="flex h-full flex-col">
       {/* Side panels draw their own header and close, in this style (Zones,

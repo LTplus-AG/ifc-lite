@@ -9,22 +9,7 @@
  */
 
 import { useSyncExternalStore } from 'react';
-import {
-  Orthographic,
-  Viewpoint,
-  TopView,
-  Lighting,
-  SunStudy,
-  World,
-  Move,
-  FollowWork,
-  Spatial,
-  SiteContext,
-  FloodCheck,
-  Render,
-  ElementTooltips,
-  Select,
-} from '@/icons';
+import { TopView } from '@/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -101,7 +86,6 @@ export function ViewTab() {
       <RibbonGroup label={t('ribbon.view.cameraGroup')}>
         <RibbonCommandLargeButton
           commandId="view:projection"
-          icon={Orthographic}
           active={projectionMode === 'orthographic'}
         />
         {presetViews.length > 0 && (
@@ -145,13 +129,12 @@ export function ViewTab() {
             <RibbonCommandSmallButton
               key={command.id}
               commandId={CAMERA_RIBBON_COMMAND_IDS[command.id]}
-              icon={command.icon}
               tooltip={t(command.tooltipKey)}
             />
           ))}
         </RibbonSmallStack>
         {canSaveHostView && (
-          <RibbonCommandLargeButton commandId="view:save-host-view" icon={Viewpoint} disabled={!hasModels} />
+          <RibbonCommandLargeButton commandId="view:save-host-view" disabled={!hasModels} />
         )}
       </RibbonGroup>
 
@@ -160,18 +143,15 @@ export function ViewTab() {
       <RibbonGroup label={t('ribbon.view.displayGroup')}>
         <RibbonCommandLargeButton
           commandId="view:lighting"
-          icon={Lighting}
           active={activeWorkspacePanels.has('environment') || envSkyEnabled || envPreset !== 'default'}
         />
-        <RibbonCommandLargeButton commandId="view:sun-study" icon={SunStudy} active={solarEnabled} />
+        <RibbonCommandLargeButton commandId="view:sun-study" active={solarEnabled} />
         <RibbonCommandLargeButton
           commandId="view:render"
-          icon={Render}
           active={renderActive || activeWorkspacePanels.has('render')}
         />
         <RibbonCommandLargeButton
           commandId="vis:toggle-presentation"
-          icon={Viewpoint}
           tooltip={t('ribbon.view.presentTooltip', { views: basketViewCount, entities: pinboardEntities.size })}
           active={activeWorkspacePanels.has('presentation')}
           disabled={!hasModels}
@@ -185,13 +165,11 @@ export function ViewTab() {
         <RibbonSmallStack>
           <RibbonCommandSmallButton
             commandId="view:centreline"
-            icon={Spatial}
             active={centrelineOverlayEnabled}
           />
           {cesiumAvailable && (
             <RibbonCommandSmallButton
               commandId="view:world"
-              icon={World}
               tooltip={cesiumEnabled ? t('ribbon.view.worldHideTooltip') : t('ribbon.view.worldShowTooltip')}
               active={cesiumEnabled}
             />
@@ -199,7 +177,6 @@ export function ViewTab() {
           {cesiumAvailable && cesiumEnabled && (
             <RibbonCommandSmallButton
               commandId="view:move-georef"
-              icon={Move}
               tooltip={cesiumPlacementEditMode ? t('ribbon.view.moveGeorefStopTooltip') : t('ribbon.view.moveGeorefStartTooltip')}
               active={cesiumPlacementEditMode}
             />
@@ -213,9 +190,9 @@ export function ViewTab() {
 
           <RibbonGroup label={t('ribbon.view.siteGroup')}>
             <RibbonSmallStack>
-              <RibbonCommandSmallButton commandId="view:site" icon={World} />
-              <RibbonCommandSmallButton commandId="view:site-context" icon={SiteContext} disabled={!hasModels} />
-              <RibbonCommandSmallButton commandId="view:flood-check" icon={FloodCheck} disabled={!hasModels} />
+              <RibbonCommandSmallButton commandId="view:site" />
+              <RibbonCommandSmallButton commandId="view:site-context" disabled={!hasModels} />
+              <RibbonCommandSmallButton commandId="view:flood-check" disabled={!hasModels} />
             </RibbonSmallStack>
           </RibbonGroup>
         </>
@@ -235,18 +212,15 @@ export function ViewTab() {
         <RibbonSmallStack>
           <RibbonCommandSmallButton
             commandId="view:follow-work"
-            icon={FollowWork}
             active={ribbonContextualTabs}
             {...tourAnchor(TOUR_ANCHORS.ribbonFollowWork)}
           />
           <RibbonCommandSmallButton
             commandId="pref:tooltips"
-            icon={ElementTooltips}
             active={hoverTooltipsEnabled}
           />
           <RibbonCommandSmallButton
             commandId="pref:hover-outline"
-            icon={Select}
             active={hoverHighlightEnabled}
           />
         </RibbonSmallStack>

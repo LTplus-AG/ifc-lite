@@ -29,7 +29,7 @@ export interface OrdinaryChecks {
    * - `failed`: it stopped, and `notEvaluated` says why.
    */
   status: 'complete' | 'not-run' | 'failed';
-  /** The entries of `attestation.notCovered` that it has a check for. Any other entry is open. */
+  /** The rule families in `attestation.notCovered` that it has a check for. Any other family is open. */
   families: UncoveredFamily[];
   /** Evaluations of rules on values, records or the whole file. */
   evaluations: number;

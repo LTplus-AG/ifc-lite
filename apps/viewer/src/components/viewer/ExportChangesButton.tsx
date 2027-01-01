@@ -372,7 +372,9 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
             ) : (
               <Download className="h-4 w-4 mr-2" />
             )}
-            {t('exportChangesButton.buttonLabel')}
+            {/* Below 1536 px the strip keeps its room for the search box: one word to see, the full name to read out. */}
+            <span className="max-2xl:sr-only">{t('exportChangesButton.buttonLabel')}</span>
+            <span aria-hidden className="2xl:hidden">{t('exportChangesReviewDialog.exportButton')}</span>
             {totalCount > 0 && (
               <Badge className="ml-2 text-xs bg-warn-solid text-solid-foreground border-transparent hover:bg-warn-solid">{totalCount}</Badge>
             )}

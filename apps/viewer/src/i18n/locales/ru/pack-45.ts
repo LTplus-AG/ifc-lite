@@ -63,7 +63,6 @@ export const pack45Ru = {
   "tours.learnTab.replay": "Повторить",
   "tours.learnTab.start": "Начать",
   "tours.learnTab.minutes": "{count} мин",
-  "tours.panelTourButton.startAriaLabel": "Начать тур: {title}",
   "tours.panelTourButton.tooltip": "{title} (тур на {count} мин)",
   "tours.tourHost.prereqAriaLabel": "{title}: предварительные требования",
   "tours.tourHost.prereqLayerStack": "Для этого тура требуется структурированный стек слоёв. Загрузите демонстрационный стек (три крошечных слоя), чтобы следовать инструкциям.",

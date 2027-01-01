@@ -23,7 +23,7 @@ import type { TranslationValue } from '../types';
  */
 export const searchModalEn = {
   'searchModal.library.title': 'Libraries',
-  'searchModal.library.hint': 'Find native library artifacts and loaded BCF topics. Opening never runs a check, applies a lens or activates a profile.',
+  'searchModal.library.hint': 'Find native library artifacts and loaded issues. Opening never runs a check, applies a coloring or activates a profile.',
   'searchModal.library.query': 'Search saved artifact names and types',
   'searchModal.library.types': 'Artifact type',
   'searchModal.library.all': 'All types',
@@ -33,12 +33,12 @@ export const searchModalEn = {
   'searchModal.library.confirmOpen': 'Open “{name}” in its native editor? This replaces the editor’s current draft. Save any unfinished work there first.',
   'searchModal.library.family.checks': 'Checks',
   'searchModal.library.family.reports': 'Reports',
-  'searchModal.library.family.topics': 'Topics',
+  'searchModal.library.family.topics': 'Issues',
   'searchModal.library.family.documents': 'Documents',
   'searchModal.library.family.flows': 'Flows',
   'searchModal.library.family.scripts': 'Scripts',
   'searchModal.library.family.lists': 'Lists',
-  'searchModal.library.family.lenses': 'Lenses',
+  'searchModal.library.family.lenses': 'Colorings',
   'searchModal.library.family.profiles': 'Profiles',
   'searchModal.library.phase.ready': '{count} available',
   'searchModal.library.phase.loading': 'Loading · {count} currently available',
@@ -91,6 +91,7 @@ export const searchModalEn = {
   'searchModal.filterRun.scannedCount': 'scanned {count}',
   'searchModal.filterRun.limitedToTitle': 'Increase the limit or narrow the rules to see more matches',
   'searchModal.filterRun.limitedToBadge': 'limited to {limit}',
+  'searchModal.filterRun.outdated': 'Rules changed: these rows are from before',
   'searchModal.filterRun.timingSummary': '⏱ {runMs} ms · {rows} rows',
   'searchModal.filterRun.createListTitle': 'Freeze these results into a new list',
   'searchModal.filterRun.createListLabel': 'Create list',
@@ -109,8 +110,11 @@ export const searchModalEn = {
   'searchModal.filterRun.noMatches': '0 matches — broaden the rules, lower the limit, or try OR.',
 
   // ── SearchInline.tsx (always-visible toolbar field) ──────────────────
-  'searchModal.inline.searchPlaceholder': 'Search GUID, name, type… ( / )',
-  'searchModal.inline.searchAriaLabel': 'Search entities',
+  'searchModal.inline.searchPlaceholder': 'Search parts and functions… ( / )',
+  'searchModal.inline.searchAriaLabel': 'Search parts and functions',
+  'searchModal.inline.functions': 'Find a function',
+  'searchModal.inline.functionsFor': 'Functions: “{query}”',
+  'searchModal.inline.functionsFound': 'Functions: {names}',
   'searchModal.inline.clearFiltersAriaLabel': 'Clear filters',
   'searchModal.inline.advancedFilter': 'Advanced filter',
   'searchModal.inline.advancedFilterActiveAriaLabel': 'Advanced filter — {count} active',
@@ -122,12 +126,12 @@ export const searchModalEn = {
   'searchModal.inline.exitCycleAriaLabel': 'Exit cycle',
   'searchModal.inline.recentSearches': 'Recent searches',
   'searchModal.inline.indexingHint': {
-    one: 'Indexing {count} model… results appear as rows become searchable.',
-    other: 'Indexing {count} models… results appear as rows become searchable.',
+    one: 'Nothing found yet. {count} model is still being read.',
+    other: 'Nothing found yet. {count} models are still being read.',
   },
   'searchModal.inline.selectorSyntaxHint':
     'That reads as selector syntax. This box searches names, IFC types and GlobalIds — run a selector from the Filter tab (Advanced, below).',
-  'searchModal.inline.noResultsHint': 'No results — try a name, IFC type, or full GlobalId.',
+  'searchModal.inline.noResultsHint': 'No part with this name, type or GlobalId.',
   'searchModal.inline.unnamed': 'unnamed',
   'searchModal.inline.resultCountHint': {
     one: '{count} result · ↑↓ · ↵ · ⇧↵ · Esc',

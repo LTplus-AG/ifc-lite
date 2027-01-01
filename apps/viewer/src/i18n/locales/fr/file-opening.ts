@@ -100,7 +100,7 @@ export const fileOpeningFr = {
   'fileOpening.unsupported.recap': 'Autodesk ReCap (.rwp/.rwi/.rwcx) est un format propriétaire que nous ne pouvons pas décoder. Exportez en E57 ou LAS depuis ReCap.',
   'fileOpening.unsupported.sketchup': 'Modèle SketchUp, pas un nuage de points.',
   'fileOpening.unsupported.faro': 'Projet Faro Scene. Exportez en E57 depuis Scene pour le charger ici.',
-  'fileOpening.unsupported.bcf': 'Fichier BCF, pas un modèle. Ouvrez-le avec le bouton « Importer un BCF » du panneau BCF, après avoir chargé le modèle auquel il se rapporte.',
+  'fileOpening.unsupported.bcf': 'Fichier BCF, pas un modèle. Ouvrez-le avec le bouton « Importer un BCF » du panneau Signalements, après avoir chargé le modèle auquel il se rapporte.',
   // What a LandXML load left out (`hooks/ingest/landXmlWarnings.ts`)
   'fileOpening.landXml.degenerateFaces': { one: 'Surface « {surface} » : {count} face dégénérée ignorée', many: 'Surface « {surface} » : {count} de faces dégénérées ignorées', other: 'Surface « {surface} » : {count} faces dégénérées ignorées' },
   'fileOpening.landXml.wideFaces': { one: 'Surface « {surface} » : {count} face ignorée, trop étendue pour un affichage précis', many: 'Surface « {surface} » : {count} de faces ignorées, trop étendues pour un affichage précis', other: 'Surface « {surface} » : {count} faces ignorées, trop étendues pour un affichage précis' },

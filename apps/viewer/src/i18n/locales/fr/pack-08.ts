@@ -5,7 +5,7 @@
 import type { Catalogue } from '../../registry';
 
 export const pack08Fr = {
-  'clashApply.reviewedNote': 'Les modifications restent dans cette vérification jusqu’à ce que vous les appliquiez. Le regroupement ne modifie jamais les décisions de vérification, les gravités ni les sujets BCF.',
+  'clashApply.reviewedNote': 'Les modifications restent dans cette vérification jusqu’à ce que vous les appliquiez. Le regroupement ne modifie jamais les décisions de vérification, les gravités ni les signalements.',
   'clashApply.rename': 'Renommer {name}',
   'clashApply.groupName': 'Nom du groupe',
   'clashApply.saveName': 'Enregistrer le nom',
@@ -115,7 +115,7 @@ export const pack08Fr = {
   "clashGroups.collapse": "Réduire {name}",
   "clashGroups.focus": "Cadrer tous les objets de ce groupe",
   "clashGroups.addToGroup": "Ajouter les collisions sélectionnées à ce groupe",
-  "clashGroups.createBcf": "Créer un sujet BCF à partir de ce groupe",
+  "clashGroups.createBcf": "Créer un signalement à partir de ce groupe",
   "clashGroups.rename": "Renommer ce groupe",
   "clashGroups.ungroup": "Dissocier ces collisions",
   "clashGroups.select": "Sélectionner la collision entre {first} et {second}",

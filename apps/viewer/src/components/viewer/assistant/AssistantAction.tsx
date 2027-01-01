@@ -4,7 +4,7 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import type { WorkspacePanelId } from '@/lib/panels/registry';
-import { MessageSquare } from 'lucide-react';
+import { Bot } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import type { PanelHeaderAction } from '@/components/ui/panel-header';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -39,7 +39,7 @@ export function useAssistantAction({ source: explicit, labelKey = 'assistant.exp
   return {
     id: 'assistant',
     label: t(labelKey),
-    icon: <MessageSquare className="h-4 w-4" />,
+    icon: <Bot className="h-4 w-4" />,
     onSelect: () => discuss(source, panel),
   };
 }

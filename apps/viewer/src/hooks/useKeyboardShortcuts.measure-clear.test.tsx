@@ -5,18 +5,18 @@
 /**
  * Measure tool: no keyboard shortcut wipes every measurement (#5598).
  *
- * Measurements are not part of workspace undo, so a clear is unrecoverable.
+ * Measurements are not part of workspace undo.
  * Ctrl/Cmd+C used to clear them (a user copying a value out of the panel lost
  * everything), and so did Delete/Backspace with no entity selected. Clearing
- * is now only the panel's explicit "Clear all" button, behind a confirm.
+ * is now only the explicit "Clear all" button, whose message offers Undo.
  */
 
 import '@/test/setup-dom.js';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { render, cleanup, click, waitFor } from '@/test/render.js';
-import { loadDialogs } from '@/test/dialog-host.js';
+import { render, cleanup, click } from '@/test/render.js';
+import { Toaster } from '@/components/ui/toast';
 import { useViewerStore } from '@/store/index.js';
 import type { Measurement } from '@/store/types.js';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts.js';
@@ -74,36 +74,19 @@ describe('Measure tool keyboard shortcuts do not clear measurements (#5598)', ()
   });
 });
 
-describe('Measure bar "Clear all" asks before clearing (#5598)', () => {
-  function clearAllButton(container: HTMLElement): Element {
+describe('Measure bar "Clear all" can be taken back (#5598)', () => {
+  it('clears without a question, and Undo brings every measurement back', async () => {
+    // The bar portals into the HUD host (#5502), so both mount together.
+    const container = render(<><ViewportHud /><MeasureOverlay /><Toaster /></>);
     const button = container.querySelector('button[title="Clear all"]');
     assert.ok(button, 'measure bar has no "Clear all" button');
-    return button;
-  }
-
-  /** The bar portals into the HUD host (#5502), so both mount together. */
-  const renderBar = async () => {
-    const { ConfirmDialogHost } = await loadDialogs();
-    return render(<><ViewportHud /><MeasureOverlay /><ConfirmDialogHost /></>);
-  };
-
-  it('keeps the measurements when the confirm is declined', async () => {
-    const container = await renderBar();
-    click(clearAllButton(container));
-    const dialog = document.querySelector('[role="alertdialog"]');
-    assert.ok(dialog);
-    assert.match(dialog.textContent ?? '', /Clear every measurement\? This cannot be undone\./);
-    click(dialog.querySelector('button')!);
-    assert.deepEqual(useViewerStore.getState().measurements, [MEASUREMENT]);
-  });
-
-  it('clears the measurements when the confirm is accepted', async () => {
-    const container = await renderBar();
-    click(clearAllButton(container));
-    const dialog = document.querySelector('[role="alertdialog"]');
-    assert.ok(dialog);
-    click(dialog.querySelectorAll('button')[1]);
-    await waitFor(() => useViewerStore.getState().measurements.length === 0, 'accepted clear removes measurements');
+    click(button);
+    assert.equal(document.querySelector('[role="alertdialog"]'), null);
     assert.deepEqual(useViewerStore.getState().measurements, []);
+
+    const undo = [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Undo');
+    assert.ok(undo, 'the notice offers no Undo');
+    click(undo);
+    assert.deepEqual(useViewerStore.getState().measurements, [MEASUREMENT]);
   });
 });

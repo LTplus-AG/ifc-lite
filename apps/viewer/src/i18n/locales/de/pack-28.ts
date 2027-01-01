@@ -147,7 +147,6 @@ export const pack28De = {
   'modelInspector.unavailable': 'Nicht verfügbares Bauteil',
   'modelInspector.multiple': '{count} ausgewählte Bauteile',
   "modelInspector.panel.title": "Modellinspektor",
-  "modelInspector.close": "Modellinspektor schließen",
   "modelInspector.empty.noSession": "Zum Bearbeiten den Modellarbeitsbereich öffnen",
   "modelInspector.empty.noModel": "Zuerst ein Modell laden oder starten",
   "modelInspector.empty.idle": "Ein Werkzeug in der Werkzeugleiste oder ein Bauteil auswählen",

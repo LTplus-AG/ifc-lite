@@ -9,6 +9,7 @@ import {
   Crosshair, FolderOpen, Home, Layers3, Maximize2, Orbit, Save,
   SquareStack, Sun, Tag, Mountain, Droplets, Globe,
 } from 'lucide-react';
+import { commandWordsEn } from '@/i18n/catalogues/command-words.en';
 import { resolve as t, resolveEnglish } from '@/i18n/registry';
 import { panelTitleKey } from '@/lib/panels/registry';
 import { setStudyEnabled } from '@/lib/solar-enable';
@@ -95,8 +96,7 @@ const FILE_AND_VIEW_SURFACE_COMMANDS = [
     searchLabel: 'Frame Selection', keywords: 'zoom focus selected', category: 'View', icon: Crosshair,
     surfaces: ['palette', 'mobile', 'context', 'ribbon'], enabled: alwaysEnabled, shortcut: 'camera.frameSelection',
     mobileLabelKey: () => 'shellChrome.mobileToolbar.frameSelection',
-    contextLabelKey: 'entityContextMenu.frameSelection',
-    contextIcon: Maximize2,
+    contextLabelKey: 'properties.entityHeaderActions.zoomTo',
     run: (context: SurfaceCommandContext) => runContextOr(context, () => {
       useViewerStore.getState().cameraCallbacks.frameSelection?.();
     }),
@@ -278,6 +278,14 @@ export function surfaceCommand(id: SurfaceCommandId, surface: CommandSurface): S
   return definition;
 }
 
+const hasWords = (key: string): key is keyof typeof commandWordsEn => Object.hasOwn(commandWordsEn, key);
+
+/** What people type for this command besides its name, in the active language. */
+function wordsFor(id: string): string | undefined {
+  const key = `commandPalette.words.${id}`;
+  return hasWords(key) ? t(key) : undefined;
+}
+
 /** One row projection for the palette and mobile command menus. */
 export function commandRowFromDefinition(
   command: SurfaceCommandDefinition,
@@ -289,6 +297,7 @@ export function commandRowFromDefinition(
     labelKey: command.labelKey,
     detailKey: command.detailKey,
     keywords: command.keywordsKey ? `${command.keywords} ${t(command.keywordsKey)}` : command.keywords,
+    words: wordsFor(command.id),
     category: command.category,
     icon: command.icon,
     shortcut: command.shortcut,

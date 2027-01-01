@@ -89,6 +89,7 @@ Put an IFC file at `public/model.ifc`, create `index.html` in the project root, 
 // main.ts
 import { IfcParser } from '@ifc-lite/parser';
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { Renderer } from '@ifc-lite/renderer';
 
 async function main() {
@@ -100,7 +101,8 @@ async function main() {
   await renderer.init();
 
   // Initialize the geometry processor (loads WASM)
-  const geometry = new GeometryProcessor();
+  // enableInstancing: false delivers repeated parts as ordinary meshes
+  const geometry = new GeometryProcessor({ enableInstancing: false });
   await geometry.init();
 
   // Load an IFC file
@@ -125,8 +127,14 @@ async function main() {
 
   console.log(`Extracted ${meshes.length} meshes`);
 
-  // Load geometry into renderer (creates GPU buffers and batches)
-  renderer.loadGeometry(meshes);
+  // Load geometry into renderer (creates GPU buffers and batches).
+  // selectModelMeshes leaves out type geometry: shapes of IFC type objects that
+  // have no place in the building.
+  // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+  const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+  const model = selectModelMeshes(meshes) // without type geometry
+    .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+  renderer.loadGeometry(model);
 
   // Fit camera to model bounds
   renderer.fitToView();
@@ -436,22 +444,24 @@ if (format === 'ifcx') {
 ```typescript
 import { Renderer } from '@ifc-lite/renderer';
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
 const canvas = document.getElementById('viewer') as HTMLCanvasElement;
 const renderer = new Renderer(canvas);
 await renderer.init();
 
-// Option 1: Add meshes from server response (streaming)
-renderer.addMeshes(result.meshes);
-
-// Option 2: Load geometry from GeometryProcessor result
-const geometry = new GeometryProcessor();
+// Load geometry from the IFC buffer
+const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
 await geometry.init();
 const meshes = [];
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
   if (event.type === 'batch') meshes.push(...event.meshes);
 }
-renderer.loadGeometry(meshes);
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+renderer.loadGeometry(model);
 
 // Fit camera to model
 renderer.fitToView();

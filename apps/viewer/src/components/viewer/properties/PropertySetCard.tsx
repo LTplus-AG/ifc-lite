@@ -129,8 +129,8 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
             const propKey = keyFor(prop.name);
             const isFocused = focusedPropKey != null && focusedPropKey === propKey;
             const editing = Boolean(enableEditing && modelId && entityId && !searchQuery && !readOnlyStatus);
-            const nameClass = cn('min-w-0 truncate', isMutated ? 'text-foreground' : 'text-muted-foreground');
-            const nameText = <PropertySearchHighlight text={prop.name} query={searchQuery} />;
+            const nameClass = cn('min-w-0 break-words py-1 leading-tight', isMutated ? 'text-foreground' : 'text-muted-foreground');
+            const nameText = <PropertySearchHighlight name text={prop.name} query={searchQuery} />;
             const nameTrigger = parsed.ifcType ? (
               <Tooltip>
                 <TooltipTrigger asChild>

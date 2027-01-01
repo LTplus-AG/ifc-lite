@@ -57,9 +57,9 @@ type Fault = { route: string; how: 'refuse' | 'lose-response' | 'drop' };
 async function pull() {
   cleanup();
   render(<BCFServerDialog open onOpenChange={() => undefined} />);
-  await waitFor(() => enabled('Load topics'), 'project available');
+  await waitFor(() => enabled('Load issues'), 'project available');
   const before = state().bcfServerSource;
-  press('Load topics');
+  press('Load issues');
   if (find('Replace and load')) press('Replace and load');
   await waitFor(() => !!state().bcfServerSource && state().bcfServerSource !== before, 'topics pulled');
   cleanup();
@@ -167,7 +167,7 @@ test('#15993 a comment on a loaded topic is posted once, with writable fields on
   assert.deepEqual(peer.writes, [{ route: 'POST a/comments', body: { comment: 'Please move the opening' } }]);
   await waitFor(() => text().includes('Server receipt server-1'), 'receipt shown');
   press(update);
-  await waitFor(() => text().includes('No topic field changes or new comments'), 'nothing left to publish');
+  await waitFor(() => text().includes('No issue field changes or new comments'), 'nothing left to publish');
   assert.equal(peer.writes.length, 1);
   // Later comments and edits do not repeat the confirmed one.
   comment('Done by Friday?');
@@ -282,7 +282,7 @@ test('#15993 a comment without an answer is never posted again before a server c
   await settled(peer, 2);
   assert.deepEqual(peer.list('a/comments').map(item => item.comment), ['Earlier', 'Is this right?', 'Follow-up']);
   press(update);
-  await waitFor(() => text().includes('No topic field changes or new comments'), 'both confirmed');
+  await waitFor(() => text().includes('No issue field changes or new comments'), 'both confirmed');
   assert.equal(peer.writes.length, 2);
 });
 
@@ -324,7 +324,7 @@ test('#15993 loading the project again shows the published comment once and does
   render(<BCFPanel onClose={() => undefined} />);
   assert.deepEqual(state().bcfProject?.topics.get('a')?.comments.map(item => item.comment), ['Earlier', 'Published']);
   press(update);
-  await waitFor(() => text().includes('No topic field changes or new comments'), 'nothing to send');
+  await waitFor(() => text().includes('No issue field changes or new comments'), 'nothing to send');
   assert.equal(peer.writes.length, 1);
   assert.deepEqual((await entries()).map(entry => entry.receipt?.remoteGuid), ['server-1']);
 });

@@ -11,12 +11,15 @@ import { useCallback, useMemo, useState } from 'react';
 import { Palette, Check, Trash2, Pencil, Copy, ArrowUpDown, SwatchBook } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { PlainButton } from '@/components/ui/plain-button';
+import { DISCLOSURE_GROUP, DisclosureSummary } from '@/components/ui/disclosure';
 import { cn } from '@/lib/utils';
 import { tourAnchor, TOUR_ANCHORS, lensCardAnchor } from '@/lib/tours/anchors';
 import { TYPE_LABEL_KEYS } from './lens-editor-labels';
 import type { Lens, AutoColorLegendEntry } from '@/store/slices/lensSlice';
 import { useTranslation } from '@/i18n';
+import { shownLensName, shownRuleName } from '@/lib/lens/preset-names';
 import { RuleRow, AutoColorRow } from './LensLegendRows';
+import { useLegendByShape } from './useLegendByShape';
 
 interface LensCardProps {
   lens: Lens;
@@ -57,6 +60,8 @@ export function LensCard({
     return sorted;
   }, [isAutoColor, autoColorLegend, legendSort]);
 
+  const { shaped, shapeless } = useLegendByShape(legendToShow);
+
   const cycleLegendSort = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     setLegendSort(prev => prev === 'count' ? 'name-asc' : prev === 'name-asc' ? 'name-desc' : 'count');
@@ -65,6 +70,15 @@ export function LensCard({
   const sortLabel = legendSort === 'count'
     ? t('lensPanel.card.sortCount')
     : legendSort === 'name-asc' ? t('lensPanel.card.sortNameAsc') : t('lensPanel.card.sortNameDesc');
+
+  const legendRow = (entry: AutoColorLegendEntry) => (
+    <AutoColorRow
+      key={entry.id}
+      entry={entry}
+      isIsolated={isolatedRuleId === entry.id}
+      onClick={onIsolateRule ? () => onIsolateRule(entry.id) : undefined}
+    />
+  );
 
   return (
     /* Nested legend and action buttons prevent a native wrapper button; the header button supplies keyboard activation. */
@@ -93,8 +107,8 @@ export function LensCard({
             ) : (
               <Palette className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
             )}
-            <span className="min-w-0 text-xs font-bold uppercase tracking-wider truncate @max-3xs/panel:whitespace-normal @max-3xs/panel:overflow-visible @max-3xs/panel:text-clip @max-3xs/panel:break-words @max-3xs/panel:wrap-anywhere text-foreground @max-3xs/panel:basis-full @max-3xs/panel:text-2xs @max-3xs/panel:tracking-normal">
-              {lens.name}
+            <span className="min-w-0 text-xs font-semibold truncate @max-3xs/panel:whitespace-normal @max-3xs/panel:overflow-visible @max-3xs/panel:text-clip @max-3xs/panel:break-words @max-3xs/panel:wrap-anywhere text-foreground @max-3xs/panel:basis-full @max-3xs/panel:text-2xs">
+              {shownLensName(lens, t)}
             </span>
           </span>
           <span className="text-2xs text-muted-foreground font-mono ml-auto @max-3xs/panel:ml-0 max-w-full truncate">
@@ -143,7 +157,7 @@ export function LensCard({
         <div className="border-t border-border bg-muted/60" {...tourAnchor(TOUR_ANCHORS.lensLegend)}>
           <div className="flex flex-wrap items-center justify-between gap-1 px-3 py-1 border-b border-border/60">
             <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium">
-              {t('lensPanel.card.legendValuesCount', { count: legendToShow.length })}
+              {t('lensPanel.card.legendValuesCount', { count: shaped.length })}
             </span>
             <PlainButton
               onClick={cycleLegendSort}
@@ -155,14 +169,16 @@ export function LensCard({
             </PlainButton>
           </div>
           <div className="max-h-56 overflow-y-auto py-0.5">
-            {legendToShow.map(entry => (
-              <AutoColorRow
-                key={entry.id}
-                entry={entry}
-                isIsolated={isolatedRuleId === entry.id}
-                onClick={onIsolateRule ? () => onIsolateRule(entry.id) : undefined}
-              />
-            ))}
+            {shaped.map(legendRow)}
+            {shapeless.length > 0 && (
+              <details className={DISCLOSURE_GROUP}>
+                {/* A click on the card turns the coloring off; this row only folds. */}
+                <DisclosureSummary onClick={(e) => e.stopPropagation()} className="px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+                  {t('lensPanel.card.legendWithoutShape', { count: shapeless.length })}
+                </DisclosureSummary>
+                {shapeless.map(legendRow)}
+              </details>
+            )}
           </div>
         </div>
       )}
@@ -172,7 +188,7 @@ export function LensCard({
           {lens.rules.map(rule => (
             <RuleRow
               key={rule.id}
-              rule={rule}
+              rule={{ ...rule, name: shownRuleName(lens.id, rule, t) }}
               count={ruleCounts?.get(rule.id) ?? 0}
               isIsolated={isolatedRuleId === rule.id}
               onClick={onIsolateRule ? () => onIsolateRule(rule.id) : undefined}

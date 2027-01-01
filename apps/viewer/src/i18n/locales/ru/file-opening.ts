@@ -100,7 +100,7 @@ export const fileOpeningRu = {
   'fileOpening.unsupported.recap': 'Autodesk ReCap (.rwp/.rwi/.rwcx) — закрытый формат, который нельзя прочитать. Экспортируйте данные из ReCap в E57 или LAS.',
   'fileOpening.unsupported.sketchup': 'Модель SketchUp, а не облако точек.',
   'fileOpening.unsupported.faro': 'Проект Faro Scene. Чтобы загрузить его здесь, экспортируйте данные из Scene в E57.',
-  'fileOpening.unsupported.bcf': 'Файл BCF, а не модель. Откройте его кнопкой «Импортировать BCF» на панели BCF, предварительно загрузив модель, к которой он относится.',
+  'fileOpening.unsupported.bcf': 'Файл BCF, а не модель. Откройте его кнопкой «Импортировать BCF» на панели «Проблемы», предварительно загрузив модель, к которой он относится.',
   // What a LandXML load left out (`hooks/ingest/landXmlWarnings.ts`)
   'fileOpening.landXml.degenerateFaces': { one: 'Поверхность «{surface}»: пропущена {count} вырожденная грань', few: 'Поверхность «{surface}»: пропущено {count} вырожденные грани', many: 'Поверхность «{surface}»: пропущено {count} вырожденных граней', other: 'Поверхность «{surface}»: пропущено {count} вырожденной грани' },
   'fileOpening.landXml.wideFaces': { one: 'Поверхность «{surface}»: пропущена {count} грань, слишком большая для точного отображения', few: 'Поверхность «{surface}»: пропущено {count} грани, слишком большие для точного отображения', many: 'Поверхность «{surface}»: пропущено {count} граней, слишком больших для точного отображения', other: 'Поверхность «{surface}»: пропущено {count} грани, слишком большой для точного отображения' },

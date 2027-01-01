@@ -220,6 +220,24 @@ test('WIRING: every fast-skipped job is gated with the fail-closed polarity, and
   }
 });
 
+// Only on a PR that is not a queue batch. Elsewhere, or with no `batch`, a failure fails the job.
+const ADVISORY = "github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false'";
+
+test('the geometry census and the accept gates run on a `ci:full` PR, where a failed measurement only warns', () => {
+  const measured = { 'geometry-census': ['census', 'census_prism_off'], 'csg-accept-gates': ['clippy', 'tests'] };
+  for (const [key, ids] of Object.entries(measured)) {
+    assert.ok(FAST_SKIPPED_JOBS.includes(key), `the fast lane skips ${key}`);
+    // eslint-disable-next-line no-template-curly-in-string
+    const ran = (conclusion) => ranFullLane([{ name: String(jobs[key].name).replace('${{ matrix.gate }}', 'both'), conclusion }]);
+    assert.deepEqual([ran('success'), ran('skipped')], [true, false], `${key} shows that the full lanes ran`);
+    const advisory = ids.map((id) => jobs[key].steps.find((s) => s.id === id));
+    for (const s of advisory) assert.equal(s?.['continue-on-error'], `\${{ ${ADVISORY} }}`, `${key}: ${s?.id}`);
+    const warn = jobs[key].steps.find((s) => s.name === 'Warn about a failure that is not required yet');
+    assert.ok(warn.if.startsWith(`always() && ${ADVISORY} && (`), `${key} warns only where the failure is not required`); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML; there is no runtime to drive instead
+    for (const id of ids) assert.ok(warn.if.includes(`steps.${id}.outcome == 'failure'`), `${key} warns about ${id}`); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML; there is no runtime to drive instead
+  }
+});
+
 test('WIRING: rust-tests keeps clippy and machete in fast mode and skips only its test leg', () => {
   const steps = jobs['rust-tests'].steps;
   const byName = (n) => steps.find((s) => s.name === n);

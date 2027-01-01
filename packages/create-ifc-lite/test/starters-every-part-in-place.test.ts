@@ -78,7 +78,8 @@ describe('browser starters show every part in its place, and nothing else', () =
     const dir = create(createThreejsTemplate);
     const { meshDataToThree } = await sourceOf<{ meshDataToThree(mesh: MeshData): THREE.Mesh }>(dir, 'ifc-to-threejs.ts');
     const drawn = new ElementBoxes();
-    for (const mesh of await load(dir)) {
+    const meshes = await load(dir);
+    for (const mesh of meshes) {
       const object = meshDataToThree(mesh);
       const { min, max } = new THREE.Box3().setFromObject(object);
       drawn.add(object.userData.expressId, min.x, min.y, min.z);
@@ -86,6 +87,10 @@ describe('browser starters show every part in its place, and nothing else', () =
     }
     expect(hall.places.size).toBe(213);
     expect(compareWithPlaces(drawn.boxes, hall.places)).toEqual(ALL_IN_PLACE);
+
+    // IFC colours are sRGB, and that is what the screen has to show: here rgb(184, 87, 33).
+    const tile = { ...meshes[0], color: [0.72, 0.34, 0.13, 1] as MeshData['color'] };
+    expect((meshDataToThree(tile).material as THREE.MeshStandardMaterial).color.getHexString()).toBe('b85721');
   });
 
   it('Babylon.js, and the building is not mirrored', async () => {

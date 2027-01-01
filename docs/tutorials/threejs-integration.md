@@ -108,7 +108,8 @@ function meshDataToThree(mesh: MeshData): THREE.Mesh {
 
   const [r, g, b, a] = mesh.color;
   const material = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(r, g, b),
+    // IFC colours are sRGB. `new THREE.Color(r, g, b)` would read them as linear and draw them too pale.
+    color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
     transparent: a < 1,
     opacity: a,
     // DoubleSide even for opaque: IFC triangle winding is not reliably outward.
@@ -246,7 +247,7 @@ function batchMeshesByColor(
 
     const [r, g, b, a] = group[0].color;
     const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(r, g, b),
+      color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
       transparent: a < 1,
       opacity: a,
       side: THREE.DoubleSide,
@@ -295,7 +296,7 @@ function IfcMesh({ mesh }: { mesh: MeshData }) {
   return (
     <mesh geometry={geometry} position={mesh.origin ?? [0, 0, 0]}>
       <meshStandardMaterial
-        color={new THREE.Color(r, g, b)}
+        color={new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace)}
         transparent={a < 1}
         opacity={a}
         side={THREE.DoubleSide}

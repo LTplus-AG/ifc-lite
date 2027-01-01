@@ -39,7 +39,7 @@ export type TriangleMaps = Map<THREE.Mesh, TriangleRange[]>;
  * for all of its elements, so the origin has to go into the vertices. Without
  * it every element ends up around the zero point of the scene.
  */
-function copyWorldPositions(mesh: MeshData, target: Float32Array, offset: number): void {
+export function copyWorldPositions(mesh: MeshData, target: Float32Array, offset: number): void {
   const [ox, oy, oz] = mesh.origin ?? [0, 0, 0];
   const source = mesh.positions;
   for (let i = 0; i < source.length; i += 3) {
@@ -68,7 +68,8 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
 
   const [r, g, b, a] = mesh.color;
   const material = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(r, g, b),
+    // IFC colours are sRGB. `new THREE.Color(r, g, b)` would read them as linear and draw them too pale.
+    color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
     transparent: a < 1,
     opacity: a,
     // DoubleSide even for opaque: IFC triangle winding is not reliably
@@ -172,7 +173,7 @@ export function geometryResultToBatched(result: GeometryResult): {
 
     const [r, g, b, a] = meshes[0].color;
     const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(r, g, b),
+      color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
       transparent: a < 1,
       opacity: a,
       // DoubleSide for opaque too — see meshDataToThree: IFC winding varies and
@@ -299,7 +300,9 @@ function mergeWithVertexColors(
     copyWorldPositions(m, positions, vOffset * 3);
     normals.set(m.normals, vOffset * 3);
 
-    const [r, g, b] = m.color;
+    // Three.js expects linear vertex colours; the IFC colour is sRGB.
+    const [red, green, blue] = m.color;
+    const { r, g, b } = new THREE.Color().setRGB(red, green, blue, THREE.SRGBColorSpace);
     for (let v = 0; v < vertCount; v++) {
       colors[(vOffset + v) * 3 + 0] = r;
       colors[(vOffset + v) * 3 + 1] = g;

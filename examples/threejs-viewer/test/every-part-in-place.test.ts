@@ -86,6 +86,38 @@ test('the FZK house: 83 of 83 elements in place, and nothing extra', { skip: ski
   const house = await loadHouse((bytes) => geometry.process(bytes));
   assert.ok(house);
   assert.equal(house.places.size, 83);
-  const { triangleMaps } = batchWithVertexColors(await load(house.bytes));
+  const meshes = await load(house.bytes);
+  const { triangleMaps } = batchWithVertexColors(meshes);
   assert.deepEqual(compareWithPlaces(boxesOfMerged(triangleMaps), house.places), ALL_IN_PLACE);
+
+  const roof = geometryResultToThree({ meshes: meshes.filter((mesh) => mesh.expressId === 59553) } as GeometryResult);
+  assert.deepEqual(shownColours(roof.group), [[0.745, 0.337, 0.094, 1]], 'the roof tiles are rgb(190, 86, 24)');
+});
+
+/** Colour and alpha on the screen, in sRGB, for each element of a scene. */
+function shownColours(root: THREE.Object3D): number[][] {
+  const shown: number[][] = [];
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const material = object.material as THREE.MeshStandardMaterial;
+    const colour = material.color.clone();
+    const perVertex = object.geometry.getAttribute('color');
+    if (material.vertexColors) colour.multiply(new THREE.Color().fromBufferAttribute(perVertex, 0));
+    const { r, g, b } = colour.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+    assert.equal(material.transparent, material.opacity < 1);
+    shown.push([r, g, b, material.opacity].map((value) => Math.round(value * 1000) / 1000));
+  });
+  return shown;
+}
+
+test('on the screen, colours are the ones from the file, and glass stays see-through', () => {
+  const triangle = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]) };
+  const meshes: MeshData[] = [
+    { ...triangle, expressId: 1, color: [0.72, 0.34, 0.13, 1] },
+    { ...triangle, expressId: 2, color: [0.6, 0.7, 0.8, 0.3] },
+  ];
+  const expected = meshes.map((mesh) => [...mesh.color]);
+  assert.deepEqual(shownColours(geometryResultToThree({ meshes } as GeometryResult).group), expected);
+  assert.deepEqual(shownColours(geometryResultToBatched({ meshes } as GeometryResult).group), expected);
+  assert.deepEqual(shownColours(batchWithVertexColors(meshes).group), expected);
 });

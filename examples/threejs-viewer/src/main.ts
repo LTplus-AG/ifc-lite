@@ -27,6 +27,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
 import {
   batchWithVertexColors,
+  copyWorldPositions,
   findEntityByFace,
   type ExpressIdMap,
   type TriangleMaps,
@@ -435,8 +436,13 @@ function clearSelection() {
 function applyHighlight(md: MeshData) {
   removeHighlight();
 
+  // The same world coordinates as in the merged building. Rounded differently,
+  // the two surfaces would flicker through each other.
+  const positions = new Float32Array(md.positions.length);
+  copyWorldPositions(md, positions, 0);
+
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(md.positions, 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('normal',   new THREE.BufferAttribute(md.normals,   3));
   geo.setIndex(new THREE.BufferAttribute(md.indices, 1));
   geo.computeBoundingSphere();
@@ -452,7 +458,6 @@ function applyHighlight(md: MeshData) {
   });
 
   selectionHighlight = new THREE.Mesh(geo, mat);
-  if (md.origin) selectionHighlight.position.fromArray(md.origin);
   selectionHighlight.renderOrder = 1;
   scene.add(selectionHighlight);
 }

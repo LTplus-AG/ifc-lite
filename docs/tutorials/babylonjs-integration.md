@@ -157,6 +157,7 @@ Five details decide what you see:
 - **Rooms and openings:** rooms, zones, openings and virtual elements can arrive as meshes too. They are not built parts and can cover walls, doors and windows, so the example leaves them out by `ifcType`.
 - **Origin:** `meshDataToBabylon()` moves every mesh by its `origin`. Without it, every element ends up around the zero point.
 - **Handedness:** the scene needs `useRightHandedSystem = true` (see [Scene Setup](#scene-setup)). Without it, the building is mirrored.
+
 ## Streaming (Progressive Display)
 
 To show geometry while it loads, draw each batch as it arrives:
@@ -195,10 +196,16 @@ events, but always works on the main thread.
 Individual meshes per entity give you picking granularity but many draw calls. For large models, merge geometry with vertex colors:
 
 ```typescript
-function batchWithVertexColors(
-  meshes: MeshData[],
-  scene: Scene,
-): Mesh {
+// Glass gets a mesh of its own: Babylon.js draws a whole mesh either opaque or see-through.
+function batchWithVertexColors(meshes: MeshData[], scene: Scene): Mesh[] {
+  const opaque = meshes.filter((m) => m.color[3] >= 1);
+  const seeThrough = meshes.filter((m) => m.color[3] < 1);
+  return [opaque, seeThrough]
+    .filter((group) => group.length > 0)
+    .map((group) => mergeMeshes(group, scene));
+}
+
+function mergeMeshes(meshes: MeshData[], scene: Scene): Mesh {
   // Calculate totals
   let totalVertices = 0, totalIndices = 0;
   for (const m of meshes) {
@@ -225,13 +232,13 @@ function batchWithVertexColors(
     normals.set(m.normals, vOffset * 3);
 
     // Write vertex colors
-    const [r, g, b] = m.color;
+    const [r, g, b, a] = m.color;
     for (let v = 0; v < vertCount; v++) {
       const base = (vOffset + v) * 4;
       colors[base] = r;
       colors[base + 1] = g;
       colors[base + 2] = b;
-      colors[base + 3] = 1;
+      colors[base + 3] = a;
     }
 
     // Offset indices
@@ -250,6 +257,7 @@ function batchWithVertexColors(
   vertexData.colors = colors;
   vertexData.indices = indices;
   vertexData.applyToMesh(mesh);
+  mesh.hasVertexAlpha = meshes.some((m) => m.color[3] < 1);
 
   // White diffuse so vertex colors show through
   const material = new StandardMaterial('batched-mat', scene);
@@ -543,7 +551,8 @@ Both engines receive the same `MeshData` typed arrays. Here's how the bridge cod
 |---------|----------|------------|
 | Geometry container | `BufferGeometry` + `BufferAttribute` | `VertexData` + `applyToMesh()` |
 | Material | `MeshStandardMaterial` | `StandardMaterial` |
-| Vertex colors | `setAttribute('color', ...)` + `vertexColors: true` | `vertexData.colors` (used automatically) |
+| Colors (IFC colors are sRGB) | Convert: `new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace)` | `StandardMaterial` takes them as they are |
+| Vertex colors | `setAttribute('color', ...)` with linear values + `vertexColors: true` | `vertexData.colors` (used automatically) |
 | Grouping | `THREE.Group` | `TransformNode` |
 | Camera + orbit | `PerspectiveCamera` + `OrbitControls` addon | `ArcRotateCamera` (built-in) |
 | Picking | `Raycaster` + `intersectObjects()` | `scene.pick(x, y)` |

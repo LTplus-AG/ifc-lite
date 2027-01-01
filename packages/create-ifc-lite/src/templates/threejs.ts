@@ -126,7 +126,8 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
 
   const [r, g, b, a] = mesh.color;
   const material = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(r, g, b),
+    // IFC colours are sRGB. new THREE.Color(r, g, b) would read them as linear and draw them too pale.
+    color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
     transparent: a < 1,
     opacity: a,
     // DoubleSide even for opaque: IFC triangle winding isn't reliably outward,

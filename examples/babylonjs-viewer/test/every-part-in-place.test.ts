@@ -9,7 +9,9 @@
  */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { FreeCamera, Matrix, NullEngine, Vector3, VertexBuffer, type AbstractMesh } from '@babylonjs/core';
+import {
+  FreeCamera, Matrix, Mesh, NullEngine, StandardMaterial, Vector3, VertexBuffer, type AbstractMesh, type TransformNode,
+} from '@babylonjs/core';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { makeHall } from '../../../tests/support/first-examples/hall.js';
 import { installNodeWorkers } from '../../../tests/support/first-examples/node-worker.js';
@@ -90,7 +92,36 @@ test('the FZK house: 83 of 83 elements in place, and nothing extra', { skip: ski
   assert.ok(house);
   assert.equal(house.places.size, 83);
   const scene = createIfcScene(engine);
-  const { triangleMaps } = batchWithVertexColors(await load(house.bytes), scene);
+  const meshes = await load(house.bytes);
+  const { triangleMaps } = batchWithVertexColors(meshes, scene);
   assert.deepEqual(compareWithPlaces(boxesOfMerged(triangleMaps), house.places), ALL_IN_PLACE);
+
+  const roof = meshes.filter((mesh) => mesh.expressId === 59553).map((mesh) => shownColour(meshDataToBabylon(mesh, scene)));
+  assert.deepEqual(roof, [[0.745, 0.337, 0.094, 1]], 'the roof tiles are rgb(190, 86, 24)');
+  scene.dispose();
+});
+
+/** Colour and alpha on the screen for each mesh. `StandardMaterial` shows sRGB values as they are. */
+function shownColour(mesh: Mesh): number[] {
+  const material = mesh.material;
+  assert.ok(material instanceof StandardMaterial);
+  const perVertex = mesh.getVerticesData(VertexBuffer.ColorKind) ?? [1, 1, 1, 1];
+  const { r, g, b } = material.diffuseColor;
+  assert.equal(Boolean(material.needAlphaBlendingForMesh(mesh)), material.alpha < 1);
+  return [r * perVertex[0], g * perVertex[1], b * perVertex[2], material.alpha].map((value) => Math.round(value * 1000) / 1000);
+}
+
+test('on the screen, colours are the ones from the file, and glass stays see-through', () => {
+  const triangle = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]) };
+  const meshes: MeshData[] = [
+    { ...triangle, expressId: 1, color: [0.72, 0.34, 0.13, 1] },
+    { ...triangle, expressId: 2, color: [0.6, 0.7, 0.8, 0.3] },
+  ];
+  const expected = meshes.map((mesh) => [...mesh.color]);
+  const scene = createIfcScene(engine);
+  assert.deepEqual(meshes.map((mesh) => shownColour(meshDataToBabylon(mesh, scene))), expected);
+  const inGroup = (root: TransformNode) => root.getChildMeshes(false, (node): node is Mesh => node instanceof Mesh).map(shownColour);
+  assert.deepEqual(inGroup(geometryResultToBatched({ meshes } as GeometryResult, scene).root), expected);
+  assert.deepEqual(inGroup(batchWithVertexColors(meshes, scene).root), expected);
   scene.dispose();
 });

@@ -272,7 +272,8 @@ const glb = gp.exportGlb(
   true,                  // includeMetadata: expressId/ifcType/GlobalId in node extras
   new Uint32Array(),     // hidden  express-ids (empty = none hidden)
   undefined,             // isolated: undefined = no filter; a Uint32Array = keep ONLY these (empty = keep nothing)
-  '',                    // hidden IFC-type CSV (e.g. 'IfcSpace,IfcOpeningElement')
+  // hidden IFC types: not built parts that can cover walls and doors ('' = none hidden)
+  'IfcSpace,IfcSpatialZone,IfcOpeningElement,IfcOpeningStandardCase,IfcVirtualElement',
   true,                  // lit: PBR materials; false = flat KHR_materials_unlit
 );
 await saveFile('model.glb', glb);

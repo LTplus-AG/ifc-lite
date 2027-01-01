@@ -7,7 +7,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { RelationshipType } from '@ifc-lite/data';
 import { extractAllEntityAttributes, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
-import { batchWithVertexColors, findEntityByFace, type TriangleMaps } from './ifc-to-threejs.js';
+import { batchWithVertexColors, copyWorldPositions, findEntityByFace, type TriangleMaps } from './ifc-to-threejs.js';
 import { createGeometryProcessor, streamModelMeshes } from './model-meshes.js';
 import { buildDataStore, getEntityData, type IfcDataStore } from './ifc-data.js';
 import { buildDataFingerprint } from './data-fingerprint.js';
@@ -431,12 +431,15 @@ function applyHighlight(meshSegments: MeshData[]): void {
   });
 
   for (const mesh of meshSegments) {
+    // The same world coordinates as in the merged building. Rounded differently,
+    // the two surfaces would flicker through each other.
+    const positions = new Float32Array(mesh.positions.length);
+    copyWorldPositions(mesh, positions, 0);
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
     geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
     const highlight = new THREE.Mesh(geometry, material.clone());
-    if (mesh.origin) highlight.position.fromArray(mesh.origin);
     group.add(highlight);
   }
 

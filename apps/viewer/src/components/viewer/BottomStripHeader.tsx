@@ -78,6 +78,10 @@ export function BottomStripHeader({
   slotRef,
 }: BottomStripHeaderProps) {
   const { t } = useTranslation();
+  const titleOf = (id: BottomPanelId): string => {
+    const def = getPanelDef(id);
+    return def ? t(def.titleKey) : id;
+  };
   return (
     <Tabs value={activePanel} onValueChange={(value) => onSelectTab(value as BottomPanelId)} className="flex shrink-0 items-stretch border-b bg-muted/10">
       <TabsList
@@ -85,9 +89,8 @@ export function BottomStripHeader({
         className="properties-tabs-list min-w-0 h-auto flex-initial justify-start overflow-x-auto rounded-none bg-transparent p-0"
       >
         {tabs.map((id) => {
-          const def = getPanelDef(id);
           const Icon = panelIcon(id);
-          const label = def ? t(def.titleKey) : id;
+          const label = titleOf(id);
           return (
             <div
               key={id}
@@ -142,7 +145,7 @@ export function BottomStripHeader({
         </IconButton>
         <IconButton size="icon-2xs"
           onClick={() => onCloseTab(activePanel)}
-          label={t('common.close')}
+          label={t('bottomStrip.closeTabAriaLabel', { name: titleOf(activePanel) })}
           className="text-muted-foreground/60"
           data-panel-close=""
         >

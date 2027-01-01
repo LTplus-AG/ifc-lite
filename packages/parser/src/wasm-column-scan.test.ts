@@ -137,6 +137,22 @@ function facts(store: IfcDataStore) {
   };
 }
 
+it.each<[string, WasmScanApi]>([['wasm', standIn() as WasmScanApi], ['tokenizer', {}]])('parseColumnar follows options a class inherits: %s', async (path, wasmApi) => {
+  const heard: string[] = [];
+  class Options {
+    get wasmApi() { return wasmApi; }
+    get deferPropertyAtomIndex() { return true; }
+    get lazyIndexes() { return true; }
+    onProgress({ phase }: { phase: string }) { heard.push(phase); }
+    onSpatialReady() { heard.push('ready'); }
+    onScanReport({ scanPath }: { scanPath: string }) { heard.push(scanPath); }
+  }
+  const store = await new IfcParser().parseColumnar(encode(fileOf(RECORDS)).buffer, new Options());
+  expect(heard).toEqual(expect.arrayContaining(['scanning', path, 'building', 'ready', 'complete']));
+  expect([...store.deferredEntityIndex?.keys() ?? []].sort()).toEqual([61, 90]);
+  expect(store.entityIndex.byType.constructor).toBe(Map);
+});
+
 describe.skipIf(!WASM_BUILT)('parseColumnar reads columns from the real engine', () => {
   it.each<[string, ParseOptions]>([
     ['as is', {}], ['with property atoms deferred', { deferPropertyAtomIndex: true }], ['with lazy indexes asked for', { lazyIndexes: true }],

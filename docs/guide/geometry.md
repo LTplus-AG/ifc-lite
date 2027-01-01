@@ -361,14 +361,18 @@ sequenceDiagram
 ### Streaming Example
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { Renderer } from '@ifc-lite/renderer';
 
-const geometry = new GeometryProcessor();
+const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
 await geometry.init();
 
 const renderer = new Renderer(canvas);
 await renderer.init();
+
+// Leaves out type geometry: shapes of IFC type objects that have no place in the building
+const isPlaced = (mesh: MeshData) => isPlacedGeometryClass(geometryClassOf(mesh));
 
 // Stream geometry progressively
 for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
@@ -379,7 +383,7 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
 
     case 'batch':
       // Upload meshes to GPU as they arrive
-      renderer.addMeshes(event.meshes, true);  // isStreaming = true
+      renderer.addMeshes(event.meshes.filter(isPlaced), true);  // isStreaming = true
 
       // Render current state
       renderer.render();
@@ -389,11 +393,19 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
     case 'complete':
       // Finalize rendering
       renderer.fitToView();
+      renderer.render();
       console.log(`Complete: ${event.totalMeshes} meshes`);
       break;
   }
 }
 ```
+
+Two details in this example keep the picture complete and correct:
+
+- **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats then need more memory and draw calls.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `isPlaced` leaves these shapes out of every batch. A file without any placed geometry (a type library) then draws nothing. For such a file, collect all meshes first and call `selectModelMeshes()` from the same module once on the whole list: it then keeps the types that no element uses.
+
+The examples below use the same `geometry` and the same filter.
 
 ## Parallel and Adaptive Processing
 
@@ -402,27 +414,37 @@ Workers. Each runs its own WASM instance on a disjoint slice of the element
 list. Batches arrive as each worker completes them.
 
 ```typescript
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
 // Explicit worker-pool streaming
 for await (const event of geometry.processParallel(new Uint8Array(buffer))) {
-  if (event.type === 'batch') renderer.addMeshes(event.meshes, true);
+  if (event.type !== 'batch') continue;
+  const placed = event.meshes.filter((m) => isPlacedGeometryClass(geometryClassOf(m)));
+  renderer.addMeshes(placed, true);
 }
 ```
 
 `processAdaptive()` is the recommended entry point: it picks the best path
 automatically. Small files (below a 2 MB threshold by default) are processed
 in one shot for instant display; larger files use the parallel worker pool
-when available, falling back to single-worker streaming otherwise:
+when available, falling back to main-thread streaming otherwise:
 
 ```typescript
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
   switch (event.type) {
     case 'batch':
       // Note: multiple meshes may share an expressId (one per material/part);
       // group by expressId for per-element rendering or picking.
-      renderer.addMeshes(event.meshes, true);
+      renderer.addMeshes(
+        event.meshes.filter((m) => isPlacedGeometryClass(geometryClassOf(m))),
+        true,
+      );
       break;
     case 'complete':
       renderer.fitToView();
+      renderer.render();
       break;
   }
 }
@@ -580,13 +602,17 @@ or a newer load):
 
 ```typescript
 import { DEFAULT_HUNG_JOB_TIMEOUT_MS } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
 const controller = new AbortController();
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer), {
   signal: controller.signal,
   hungJobTimeoutMs: DEFAULT_HUNG_JOB_TIMEOUT_MS,
 })) {
-  if (event.type === 'batch') renderer.addMeshes(event.meshes, true);
+  if (event.type === 'batch') {
+    const placed = event.meshes.filter((m) => isPlacedGeometryClass(geometryClassOf(m)));
+    renderer.addMeshes(placed, true);
+  }
   if (event.type === 'complete' && event.skippedHungElements) {
     const { expressIds, byType } = event.skippedHungElements;
     console.warn(`${expressIds.length} element(s) skipped`, byType);
@@ -922,15 +948,19 @@ statically, but no page fetches it.
 Use streaming for large files:
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
 const geometry = new GeometryProcessor();
 await geometry.init();
 
+// Leaves out type geometry: shapes of IFC type objects that have no place in the building
+const isPlaced = (mesh: MeshData) => isPlacedGeometryClass(geometryClassOf(mesh));
+
 // Stream geometry in batches
 for await (const event of geometry.processStreaming(new Uint8Array(buffer), undefined, 50)) {
   if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes, true);
+    renderer.addMeshes(event.meshes.filter(isPlaced), true);
     console.log(`Meshes so far: ${event.totalSoFar}`);
   }
 }

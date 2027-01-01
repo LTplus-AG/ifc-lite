@@ -518,6 +518,8 @@ The high-level `@ifc-lite/geometry` processor surfaces the RTC offset as a
 stream event before the first batch, then yields RTC-shifted meshes:
 
 ```typescript
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+
 const geometry = new GeometryProcessor();
 await geometry.init();
 
@@ -527,7 +529,8 @@ for await (const event of geometry.processStreaming(buffer)) {
         setRtcOffset(event.rtcOffset);
     } else if (event.type === 'batch') {
         // Meshes already have RTC applied
-        renderer.addMeshes(event.meshes);
+        // (class 1 and 2 meshes are type geometry, without a place in the building)
+        renderer.addMeshes(event.meshes.filter((m) => isPlacedGeometryClass(geometryClassOf(m))));
     }
 }
 ```

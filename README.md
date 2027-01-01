@@ -97,10 +97,11 @@ console.log(`Parsed in ${(performance.now() - t0).toFixed(0)}ms`);
 ```typescript
 import { IfcParser } from '@ifc-lite/parser';
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 import { Renderer } from '@ifc-lite/renderer';
 
 const parser = new IfcParser();
-const geometry = new GeometryProcessor();
+const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
 const renderer = new Renderer(canvas);
 
 await Promise.all([geometry.init(), renderer.init()]);
@@ -112,7 +113,8 @@ for await (const event of geometry.processAdaptive(new Uint8Array(arrayBuffer)))
   if (event.type === 'batch') meshes.push(...event.meshes);
 }
 
-renderer.loadGeometry(meshes);
+renderer.loadGeometry(selectModelMeshes(meshes)); // without type geometry
+renderer.fitToView();
 renderer.render(); // draws one frame; call it again (e.g. per requestAnimationFrame) after camera changes
 
 // Pick an entity at (x, y) in CSS pixels, relative to the canvas
@@ -120,9 +122,14 @@ const hit = await renderer.pick(120, 240);
 if (hit) console.log(`Picked expressId ${hit.expressId}`);
 ```
 
+Two details in this example keep the picture complete and correct:
+
+- **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats then need more memory and draw calls.
+- **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `selectModelMeshes()` leaves these shapes out. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
+
 On Vite 7, this needs the [worker and WASM config from the Quick Start](https://ifclite.dev/docs/guide/quickstart/#2-or-add-to-existing-project).
 
-For Three.js or Babylon.js, parse and extract geometry the same way and feed `meshes` to your engine. See [Three.js integration](https://ifclite.dev/docs/tutorials/threejs-integration/) and [Babylon.js integration](https://ifclite.dev/docs/tutorials/babylonjs-integration/).
+For Three.js or Babylon.js, parse and extract geometry the same way, feed `selectModelMeshes(meshes)` to your engine, and move every mesh by `mesh.origin ?? [0, 0, 0]`: positions are relative to it. See [Three.js integration](https://ifclite.dev/docs/tutorials/threejs-integration/) and [Babylon.js integration](https://ifclite.dev/docs/tutorials/babylonjs-integration/).
 
 ## Query entities
 
@@ -199,9 +206,10 @@ console.log(view.getMutations()); // change history for undo / export
 ```typescript
 import { exportToStep, ParquetExporter, Ifc5Exporter } from '@ifc-lite/export';
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
-// Assumes the earlier parse/geometry steps: `store` (parsed IfcDataStore),
-// `bytes` (raw IFC Uint8Array), `meshes` + `geometryResult` (from geometry).
+// Assumes `store`, `meshes` and `arrayBuffer` from the steps above, with
+// `bytes` = new Uint8Array(arrayBuffer) and, for IFC5, `geometryResult` = await gp.process(bytes).
 
 // IFC STEP, applies any pending mutations
 const stepText = exportToStep(store, { schema: 'IFC4', applyMutations: true });
@@ -210,7 +218,8 @@ const stepText = exportToStep(store, { schema: 'IFC4', applyMutations: true });
 // via the GeometryProcessor
 const gp = new GeometryProcessor();
 await gp.init();
-const glb = gp.exportGlbFromMeshes(meshes);  // Uint8Array (no re-mesh)
+await gp.ensureExtras(); // loads the export functions
+const glb = gp.exportGlbFromMeshes(selectModelMeshes(meshes));  // Uint8Array (no re-mesh)
 const csv = gp.exportCsv(bytes, 'entities', ',', /* includeProperties */ true);
 const jsonld = gp.exportJsonld(bytes);
 

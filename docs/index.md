@@ -117,11 +117,12 @@ flowchart TD
     ```typescript
     import { IfcParser } from '@ifc-lite/parser';
     import { GeometryProcessor } from '@ifc-lite/geometry';
+    import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
     import { Renderer } from '@ifc-lite/renderer';
 
     const renderer = new Renderer(canvas);
     await renderer.init();
-    const geometry = new GeometryProcessor();
+    const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
     await geometry.init();
 
     const parser = new IfcParser();
@@ -131,7 +132,7 @@ flowchart TD
       if (event.type === 'batch') meshes.push(...event.meshes);
     }
 
-    renderer.loadGeometry(meshes);
+    renderer.loadGeometry(selectModelMeshes(meshes)); // without type geometry
     renderer.fitToView();
     renderer.render();
     ```

@@ -1,0 +1,105 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { EPSG_INDEX, EPSG_INDEX_DATASET_VERSION } from '../src/generated/epsg-index.generated.js';
+import { getEpsgCompoundComponents } from '../src/epsg-extents.js';
+import { replaceShift, type Shift } from '../../../scripts/epsg-datum.js';
+import { renderModule } from '../../../scripts/epsg-registry.js';
+import { verifyDatumControls, worstError, type Controls, type Point } from './datum-controls.js';
+
+interface Reference {
+  code: number;
+  name: string;
+  dirs?: string[];
+  unit: number;
+  points?: { x: number; y: number; lon: number; lat: number; best: boolean; ball: boolean; op: number; acc: number }[];
+}
+
+const { systems, operations }: { systems: Reference[]; operations: (Shift | null)[] } =
+  JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const index = new Map(EPSG_INDEX.map(entry => [entry.code, entry]));
+const shiftPath = new URL('../../../scripts/epsg-datum.generated.json', import.meta.url);
+const previous: Record<string, Shift> = JSON.parse(readFileSync(shiftPath, 'utf8'));
+const shifts: Record<string, Shift> = {};
+const controls: Controls = {};
+const summary = [];
+for (const system of systems) {
+  const code = String(system.code);
+  const entry = index.get(code);
+  const all = system.points ?? [];
+  const status = !all.length ? 'no PROJ transformation'
+    : system.dirs?.includes('west') ? 'axis order'
+    : all.every(p => p.ball) ? 'ballpark only'
+    : all.every(p => p.best && !p.ball) ? 'best' : 'grid or mixed';
+  const row = { code, name: system.name, status, reason: '', before: Infinity, after: Infinity, candidates: 0 };
+  summary.push(row);
+  if (!entry?.proj4) { row.reason = 'no bundled projection'; continue; }
+  if (status === 'axis order') continue;
+  // The north-west sample of the North Macedonia box selects a neighbouring
+  // operation. Keep all three islands for IGN72 Nuku Hiva, all are in scope.
+  const samples = all.filter(p => !p.ball && !(
+    (code === '6204' || code === '9945') && operations[p.op]?.operations.includes('9143')
+  ));
+  if (!samples.length) continue;
+  const points: Point[] = samples.map(p => [p.x * system.unit, p.y * system.unit, p.lon, p.lat]);
+  const candidates = new Set(samples.map(p => p.op));
+  row.candidates = candidates.size;
+  const original = entry.proj4;
+  const before = worstError(entry, points);
+  let best = before;
+  if (!original.includes('+nadgrids=@null')) {
+    for (const op of candidates) {
+      const shift = operations[op];
+      if (!shift?.operations.length) continue;
+      const proj4 = replaceShift(original, shift);
+      const error = worstError({ ...entry, proj4 }, points);
+      // A second run starts with the corrections installed. Keep those pins.
+      // AGD84's grid name contains spaces. Pin its offline operation too.
+      if (error < best - 1e-6 || (error === best && (
+        previous[code] && original === proj4 || entry.datum === 'AGD84'
+      ))) {
+        best = error;
+        shifts[code] = shift;
+      }
+    }
+  }
+  row.before = before;
+  row.after = best;
+  if (!Number.isFinite(best)) { row.reason = 'no valid result'; continue; }
+  if (best > 0.1) row.reason = code === '2000' ? 'geographic offsets'
+    : code === '9311' ? 'missing sphere radius'
+    : candidates.size > 1 ? 'regional operations' : 'projection residual';
+  controls[code] = [Math.ceil(best * 1e6 + 1) / 1e6, ...points];
+}
+// RD Old and New share the same geographic base and operation.
+if (shifts['28992']) shifts['4289'] = shifts['28992'];
+for (const entry of EPSG_INDEX) {
+  if (entry.kind !== 'Compound' || !entry.proj4) continue;
+  const parts = await getEpsgCompoundComponents(entry.code);
+  if (!parts || !shifts[parts.horizontal]) continue;
+  const shift = shifts[parts.horizontal];
+  const [, ...points] = controls[parts.horizontal];
+  const error = worstError({ ...entry, proj4: replaceShift(entry.proj4, shift) }, points);
+  if (error > worstError(entry, points) || !Number.isFinite(error)) {
+    throw new Error(`EPSG:${entry.code} compound shift would regress`);
+  }
+  shifts[entry.code] = shift;
+  controls[entry.code] = [Math.ceil(error * 1e6 + 1) / 1e6, ...points];
+}
+
+function save(path: string, data: object): void {
+  writeFileSync(new URL(path, import.meta.url), JSON.stringify(data) + '\n');
+}
+const entries = EPSG_INDEX.map(entry => {
+  const shift = shifts[entry.code];
+  return shift && entry.proj4 ? { ...entry, proj4: replaceShift(entry.proj4, shift) } : entry;
+});
+// Check against the *previous* independent controls before writing any file.
+verifyDatumControls(entries);
+writeFileSync(new URL('../src/generated/epsg-index.generated.ts', import.meta.url),
+  renderModule(entries, EPSG_INDEX_DATASET_VERSION) + '\n');
+writeFileSync(shiftPath, JSON.stringify(shifts) + '\n');
+save('./fixtures/datum-controls.json', controls);
+console.log(JSON.stringify(summary));

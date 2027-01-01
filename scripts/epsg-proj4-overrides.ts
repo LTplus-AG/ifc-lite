@@ -2,6 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { readFileSync } from 'node:fs';
+import { replaceShift, type Shift } from './epsg-datum.js';
+
+const shifts: Record<string, Shift> = JSON.parse(
+  readFileSync(new URL('./epsg-datum.generated.json', import.meta.url), 'utf8'),
+);
+
 /**
  * proj4 definitions that replace what epsg.io returns, applied by
  * generate-epsg-index.ts after every fetch and by augment-epsg-proj4.ts.
@@ -72,6 +79,10 @@ export function applyProj4Overrides(entries: Array<{ code: string; proj4?: strin
     if (!entry) { missing.push(code); continue; }
     (entry.proj4 === proj4 ? unchanged : changed).push(code);
     entry.proj4 = proj4;
+  }
+  for (const [code, shift] of Object.entries(shifts)) {
+    const entry = byCode.get(code);
+    if (entry?.proj4) entry.proj4 = replaceShift(entry.proj4, shift);
   }
   return `proj4 overrides: changed ${changed.join(',') || '-'}; unchanged ${unchanged.join(',') || '-'}; not in index ${missing.join(',') || '-'}`;
 }

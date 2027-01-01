@@ -32,46 +32,9 @@ import proj4 from 'proj4';
 // step. The `.js` suffix in the source matches NodeNext ESM resolution.
 import { lookupEpsgByCode, loadEpsgIndexDatasetVersion } from '../src/epsg-index.js';
 
-/**
- * A subset of the datum-shift fallback `@ifc-lite/geo` applies at runtime
- * (`DATUM_TOWGS84` in `packages/geo/src/sanitize-proj4.ts`; it cannot be
- * imported here because `@ifc-lite/geo` depends on this package). The bundled
- * proj4 for some CRSs (e.g. EPSG:27700 / OSGB36) references browser-unavailable
- * grid files — those need to be stripped and replaced with a +towgs84
- * approximation before proj4js can run them. Keep these entries equal to
- * their counterparts there.
- */
-const DATUM_TOWGS84_FALLBACK: Record<string, string> = {
-  'osgb 1936': '+towgs84=446.448,-125.157,542.06,0.15,0.247,0.842,-20.489',
-  'north american datum 1927': '+towgs84=-8,160,176,0,0,0,0',
-  'nad27': '+towgs84=-8,160,176,0,0,0,0',
-  'north american datum 1983': '+towgs84=0,0,0,0,0,0,0',
-  'nad83': '+towgs84=0,0,0,0,0,0,0',
-  'deutsches hauptdreiecksnetz': '+towgs84=598.1,73.7,418.2,0.202,0.045,-2.455,6.7',
-  'dhdn': '+towgs84=598.1,73.7,418.2,0.202,0.045,-2.455,6.7',
-  'amersfoort': '+towgs84=565.4171,50.3319,465.5524,1.9342,-1.6677,9.1019,4.0725',
-  'militar-geographische institut': '+towgs84=577.326,90.129,463.919,5.137,1.474,5.297,2.4232',
-  'mgi': '+towgs84=577.326,90.129,463.919,5.137,1.474,5.297,2.4232',
-  'system of the unified trigonometrical cadastral network': '+towgs84=570.8,85.7,462.8,4.998,1.587,5.261,3.56',
-  's-jtsk': '+towgs84=570.8,85.7,462.8,4.998,1.587,5.261,3.56',
-  'new zealand geodetic datum 1949': '+towgs84=59.47,-5.04,187.44,0.47,-0.1,1.024,-4.5993',
-  'nzgd49': '+towgs84=59.47,-5.04,187.44,0.47,-0.1,1.024,-4.5993',
-  'australian geodetic datum 1984': '+towgs84=-117.763,-51.51,139.061,0.292,0.443,0.277,-0.191',
-  'agd84': '+towgs84=-117.763,-51.51,139.061,0.292,0.443,0.277,-0.191',
-};
-
-function sanitizeBundledProj4(def: string, datumName?: string | null): string {
-  if (!def.includes('+nadgrids') || def.includes('+nadgrids=@null')) return def;
-  if (/\+towgs84=/.test(def)) {
-    return def.replace(/\+nadgrids=\S+/g, '').replace(/\s+/g, ' ').trim();
-  }
-  const datumKey = datumName?.trim().toLowerCase() ?? '';
-  const towgs84 = datumKey ? DATUM_TOWGS84_FALLBACK[datumKey] : undefined;
-  if (!towgs84) {
-    return def.replace(/\+nadgrids=\S+/g, '').replace(/\s+/g, ' ').trim();
-  }
-  return def.replace(/\+nadgrids=\S+/g, '').replace(/\s+/g, ' ').trim() + ' ' + towgs84;
-}
+import { sanitizeProj4 } from '../../geo/src/sanitize-proj4.js';
+import { verifyDatumControls } from './datum-controls.js';
+import { loadEpsgIndex } from '../src/epsg-index.js';
 
 export interface ControlPointFixture {
   epsg: string;
@@ -144,7 +107,7 @@ export async function verifyFixture(fixture: ControlPointFixture): Promise<Fixtu
     };
   }
 
-  const projDef = sanitizeBundledProj4(entry.proj4, entry.datum);
+  const projDef = sanitizeProj4(entry.proj4, entry.code, entry.datum).definition;
   const isGeographic = /\+proj=longlat\b/.test(projDef);
 
   // Forward: projected → WGS84
@@ -230,6 +193,7 @@ function formatRow(result: FixtureResult): string {
 }
 
 async function main(): Promise<number> {
+  verifyDatumControls(await loadEpsgIndex());
   const fixtures = loadFixtures();
   const datasetVersion = await loadEpsgIndexDatasetVersion().catch((error) => {
     console.warn('[verify:epsg] failed to read EPSG index dataset version:', error);

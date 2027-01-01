@@ -1,13 +1,13 @@
 {
-  "_doc": "Curated EPSG round-trip control points. Each fixture verifies that the bundled proj4 string for a projected CRS round-trips a published (projected → WGS84 → projected) coordinate within tolerance_m metres, AND that the forward output stays within tolerance_m of the captured baseline lat/lon. Used by scripts/verify-epsg-roundtrip.ts to catch regressions when the bundled EPSG index is regenerated. The expected_wgs84 values are the proj4 output produced by the *current* bundled definitions (post-sanitization for grid-file CRSs); they become a regression baseline. Add a fixture for every CRS family that real users have hit problems with. Tolerances reflect proj4js's browser-side accuracy without grid files: ~1-5m for ETRS89/WGS84 lineages, ~5-10m for Bessel-based national grids relying on +towgs84.",
+  "_doc": "Independent landmarks from offline PROJ 9.8.1 (1 January 2027), plus the WGS84 identity and existing DB_REF controls from PROJ 9.3. EPSG:2065 uses viewer east/north instead of native south/west.",
   "fixtures": [
     {
       "epsg": "28992",
       "name": "Amersfoort / RD New (Netherlands)",
       "control_point": {
-        "description": "Projection origin (Onze-Lieve-Vrouwetoren, Amersfoort)",
+        "description": "PROJ 9.8.1, Inverse of RD New + Amersfoort to WGS 84 (4)",
         "projected": { "easting": 155000.0, "northing": 463000.0 },
-        "expected_wgs84": { "lat": 52.155788, "lon": 5.389495 }
+        "expected_wgs84": { "lat": 52.15517230119224, "lon": 5.3872035084137675 }
       },
       "tolerance_m": 1
     },
@@ -15,9 +15,9 @@
       "epsg": "28992",
       "name": "Amersfoort / RD New — Rotterdam Markthal area",
       "control_point": {
-        "description": "Sampled RD coordinate near Rotterdam centre",
+        "description": "PROJ 9.8.1, Inverse of RD New + Amersfoort to WGS 84 (4)",
         "projected": { "easting": 92500.0, "northing": 437600.0 },
-        "expected_wgs84": { "lat": 51.923971, "lon": 4.480901 }
+        "expected_wgs84": { "lat": 51.92336412414312, "lon": 4.47861554854906 }
       },
       "tolerance_m": 1
     },
@@ -25,9 +25,9 @@
       "epsg": "27700",
       "name": "OSGB36 / British National Grid",
       "control_point": {
-        "description": "Trafalgar Square area (post-nadgrids sanitization)",
+        "description": "PROJ 9.8.1, Inverse of British National Grid + OSGB36 to WGS 84 (6)",
         "projected": { "easting": 530034.0, "northing": 180381.0 },
-        "expected_wgs84": { "lat": 51.506897, "lon": -0.126118 }
+        "expected_wgs84": { "lat": 51.50740692743041, "lon": -0.12772400574286913 }
       },
       "tolerance_m": 2
     },
@@ -35,9 +35,9 @@
       "epsg": "2056",
       "name": "CH1903+ / LV95 (Switzerland)",
       "control_point": {
-        "description": "LV95 false origin",
+        "description": "PROJ 9.8.1, Inverse of Swiss Oblique Mercator 1995 + CH1903+ to WGS 84 (1)",
         "projected": { "easting": 2600000.0, "northing": 1200000.0 },
-        "expected_wgs84": { "lat": 46.951083, "lon": 7.438632 }
+        "expected_wgs84": { "lat": 46.9510827718711, "lon": 7.43863242087181 }
       },
       "tolerance_m": 1
     },
@@ -45,9 +45,9 @@
       "epsg": "31287",
       "name": "MGI / Austria Lambert",
       "control_point": {
-        "description": "Vienna, Stephansplatz area",
+        "description": "PROJ 9.8.1, Inverse of Austria Lambert + MGI to WGS 84 (3)",
         "projected": { "easting": 632373.0, "northing": 482270.0 },
-        "expected_wgs84": { "lat": 48.197656, "lon": 16.460033 }
+        "expected_wgs84": { "lat": 48.197655987070476, "lon": 16.460033477901412 }
       },
       "tolerance_m": 1
     },
@@ -55,9 +55,9 @@
       "epsg": "5514",
       "name": "S-JTSK / Krovak East North (Czech Republic)",
       "control_point": {
-        "description": "Prague, Old Town Square area",
+        "description": "PROJ 9.8.1, Inverse of Krovak East North (Greenwich) + S-JTSK to WGS 84 (5)",
         "projected": { "easting": -743330.0, "northing": -1043500.0 },
-        "expected_wgs84": { "lat": 50.082564, "lon": 14.415050 }
+        "expected_wgs84": { "lat": 50.082488378462244, "lon": 14.414978542281684 }
       },
       "tolerance_m": 1
     },
@@ -65,9 +65,9 @@
       "epsg": "31370",
       "name": "Belge 1972 / Belgian Lambert 72",
       "control_point": {
-        "description": "Brussels, Grand Place area. towgs84 rotation terms fixed 2026-08-19: the epsg.io-vendored string had them sign-flipped (Coordinate Frame convention values dropped into a Position-Vector-expecting +towgs84), verified against EPSG:1652 'BD72 to ETRS89 (1)' (method 9606, Position Vector) — vendored sign gave a 64.8m residual, corrected sign gives 0.07m. This baseline reflects the corrected string.",
+        "description": "PROJ 9.8.1, Inverse of Belgian Lambert 72 + BD72 to WGS 84 (3)",
         "projected": { "easting": 148677.0, "northing": 170851.0 },
-        "expected_wgs84": { "lat": 50.84806, "lon": 4.349966 }
+        "expected_wgs84": { "lat": 50.84805996892264, "lon": 4.34996598924974 }
       },
       "tolerance_m": 1
     },
@@ -75,9 +75,9 @@
       "epsg": "3021",
       "name": "RT90 2.5 gon V (Sweden)",
       "control_point": {
-        "description": "Stockholm City Hall area. towgs84 rotation terms fixed 2026-08-19: the epsg.io-vendored string carried EPSG:1896's Coordinate Frame convention rotation signs directly; proj4's +towgs84 expects Position Vector convention (the negation), verified against EPSG:1896 'RT90 to WGS 84 (2)' (method 9607, Coordinate Frame). The vendored sign put this landmark about 256m off; the corrected sign matches.",
+        "description": "PROJ 9.8.1, Inverse of Sweden zone 2.5 gon V + RT90 to WGS 84 (2)",
         "projected": { "easting": 1628038.54, "northing": 6580668.76 },
-        "expected_wgs84": { "lat": 59.32739, "lon": 18.05452 }
+        "expected_wgs84": { "lat": 59.32738996904515, "lon": 18.054520103133367 }
       },
       "tolerance_m": 1
     },
@@ -85,9 +85,9 @@
       "epsg": "2065",
       "name": "S-JTSK (Ferro) / Krovak",
       "control_point": {
-        "description": "Prague, Old Town Square area (same landmark as the EPSG:5514 fixture below, reprojected). towgs84 clause added 2026-08-19: the epsg.io-vendored string had none at all, so proj4 applied no datum shift, landing this landmark about 117m off WGS84. Value taken from epsg.io live output, verified against EPSG:5239 'S-JTSK to WGS 84 (5)' (method 9607, Coordinate Frame) negated to Position Vector convention for +towgs84.",
+        "description": "PROJ 9.8.1, Inverse of Krovak + S-JTSK (Ferro) to S-JTSK (1) + S-JTSK to WGS 84 (5)",
         "projected": { "easting": -743323.79, "northing": -1043492.36 },
-        "expected_wgs84": { "lat": 50.082564, "lon": 14.41505 }
+        "expected_wgs84": { "lat": 50.08256404521645, "lon": 14.415049941766261 }
       },
       "tolerance_m": 1
     },
@@ -95,9 +95,9 @@
       "epsg": "2154",
       "name": "RGF93 / Lambert-93 (France)",
       "control_point": {
-        "description": "Paris, Notre-Dame area",
+        "description": "PROJ 9.8.1, Inverse of Lambert-93 + RGF93 v1 to WGS 84 (1)",
         "projected": { "easting": 652170.0, "northing": 6862146.0 },
-        "expected_wgs84": { "lat": 48.857574, "lon": 2.348112 }
+        "expected_wgs84": { "lat": 48.85757374796879, "lon": 2.3481123422731076 }
       },
       "tolerance_m": 1
     },
@@ -105,9 +105,9 @@
       "epsg": "25832",
       "name": "ETRS89 / UTM zone 32N (Germany / central Europe)",
       "control_point": {
-        "description": "Berlin area ETRS89 sample",
+        "description": "PROJ 9.8.1, Inverse of UTM zone 32N + ETRS89 to WGS 84 (1)",
         "projected": { "easting": 389997.0, "northing": 5819761.0 },
-        "expected_wgs84": { "lat": 52.516847, "lon": 7.378847 }
+        "expected_wgs84": { "lat": 52.51684691924294, "lon": 7.378846649520411 }
       },
       "tolerance_m": 1
     },
@@ -115,9 +115,9 @@
       "epsg": "32631",
       "name": "WGS 84 / UTM zone 31N",
       "control_point": {
-        "description": "Paris, Eiffel Tower",
+        "description": "PROJ 9.8.1, Inverse of UTM zone 31N",
         "projected": { "easting": 448261.0, "northing": 5411934.0 },
-        "expected_wgs84": { "lat": 48.858213, "lon": 2.294625 }
+        "expected_wgs84": { "lat": 48.85821266232438, "lon": 2.2946253148516944 }
       },
       "tolerance_m": 1
     },
@@ -125,9 +125,9 @@
       "epsg": "32633",
       "name": "WGS 84 / UTM zone 33N",
       "control_point": {
-        "description": "Vienna sample",
+        "description": "PROJ 9.8.1, Inverse of UTM zone 33N",
         "projected": { "easting": 601842.0, "northing": 5341380.0 },
-        "expected_wgs84": { "lat": 48.217468, "lon": 16.371043 }
+        "expected_wgs84": { "lat": 48.217467630771964, "lon": 16.371042989289894 }
       },
       "tolerance_m": 1
     },
@@ -135,9 +135,9 @@
       "epsg": "3857",
       "name": "WGS 84 / Pseudo-Mercator (web mercator)",
       "control_point": {
-        "description": "Greenwich area",
+        "description": "PROJ 9.8.1, Inverse of Popular Visualisation Pseudo-Mercator",
         "projected": { "easting": -7427.0, "northing": 6711344.0 },
-        "expected_wgs84": { "lat": 51.506290, "lon": -0.066718 }
+        "expected_wgs84": { "lat": 51.506290262617725, "lon": -0.06671787615155685 }
       },
       "tolerance_m": 1
     },
@@ -145,9 +145,9 @@
       "epsg": "26911",
       "name": "NAD83 / UTM zone 11N (US west)",
       "control_point": {
-        "description": "Las Vegas area NAD83 sample",
+        "description": "PROJ 9.8.1, Inverse of UTM zone 11N + NAD83 to WGS 84 (1)",
         "projected": { "easting": 666700.0, "northing": 4002600.0 },
-        "expected_wgs84": { "lat": 36.153818, "lon": -115.146894 }
+        "expected_wgs84": { "lat": 36.153817604943335, "lon": -115.14689415635219 }
       },
       "tolerance_m": 1
     },
@@ -155,9 +155,9 @@
       "epsg": "26910",
       "name": "NAD83 / UTM zone 10N (US west coast)",
       "control_point": {
-        "description": "San Francisco area NAD83 sample",
+        "description": "PROJ 9.8.1, Inverse of UTM zone 10N + NAD83 to WGS 84 (1)",
         "projected": { "easting": 551000.0, "northing": 4181000.0 },
-        "expected_wgs84": { "lat": 37.774917, "lon": -122.420885 }
+        "expected_wgs84": { "lat": 37.774917388564816, "lon": -122.42088475359503 }
       },
       "tolerance_m": 1
     },

@@ -135,3 +135,42 @@ See the [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-litedata).
 ## License
 
 [MPL-2.0](../../LICENSE)
+
+## Offline datum corrections
+
+The EPSG Dataset belongs to IOGP. The [EPSG terms of use](https://epsg.org/terms-of-use.html)
+above also apply to the source data used here. The projection strings come from
+epsg.io. IFClite derives offline approximations from the EPSG Dataset through
+[PROJ](https://proj.org/) (MIT). The selection, approximations and measured
+errors are IFClite's work. They are provided as is, without warranty.
+
+On 1 January 2027 we used pyproj 3.8.0, PROJ 9.8.1 and EPSG v12.029 offline.
+For each projected system we sampled the centre and four points at 20% and
+80% of each extent. We used the local prime meridian and angular unit, then
+converted projected coordinates to metres. We kept each operation code in
+order (a minus sign means inverse). We converted rotations to arc-seconds in
+Position Vector signs, scale differences to parts per million and translations
+to metres. We moved Molodensky-Badekas rotations from their pivot to the
+geocentre and combined small rotations to first order. Tokyo 1892 also needs
+the longitude rotation from the operation.
+
+For each candidate we compare the largest distance from PROJ across the
+samples. We keep the current definition if it does better. We exclude ballpark
+operations and the neighbouring operation 9143 in the north-west corner of
+North Macedonia's bounding box (6204 and 9945). We keep the different island
+operations in 2978 because all three islands belong to the system. Agreement
+with an offline operation does not establish survey accuracy. In particular,
+a local grid can be more accurate, and one shift cannot fit all regions.
+
+To regenerate from the repository root with the same offline PROJ installation,
+run the following commands. Review any change to the controls independently.
+The checked-in controls store each system's largest measured error in metres
+rounded up with a micrometre of numerical margin, followed by its samples
+(easting, northing, longitude, latitude). Ordinary index updates check these
+limits before writing and never refresh the controls.
+
+```sh
+python3 packages/data/scripts/proj-datum-controls.py > /tmp/proj-controls.json
+pnpm exec tsx packages/data/scripts/generate-datum-shifts.ts /tmp/proj-controls.json
+pnpm --filter @ifc-lite/data verify:epsg
+```

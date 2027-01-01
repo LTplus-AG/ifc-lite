@@ -25,6 +25,11 @@ import { liveStoreyMembers } from '@/lib/visibility/storey-context';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase';
 
+import { readBCF } from '@ifc-lite/bcf';
+import { runIdsBcfExport } from './ids/idsBcfExport';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
+
 const state = useViewerStore.getState;
 const guid = (id: number) => String(id).padStart(22, '0');
 
@@ -199,3 +204,75 @@ for (const farFirst of [false, true]) {
     assert.equal(redraw[0].transform[12], entries[0].transform[12] - 10);
   });
 }
+
+async function exportCamera(modelId: string, expressId: number, departingModel?: string) {
+  const models = new Map(state().models);
+  const globalId = guid(expressId);
+  assert.equal(getGlobalRenderer(), null);
+  assert.equal(createPlacedEntityBoundsLookup(null)(toGlobalIdFromModels(models, modelId, expressId)), null);
+  let file: Blob | undefined;
+  await runIdsBcfExport({
+    report: {
+      source: { kind: 'rules', ruleSet: { name: 'Missing fire rating' } },
+      timestamp: new Date(), modelInfo: [],
+      summary: { totalSpecifications: 1, passedSpecifications: 0, failedSpecifications: 1,
+        totalEntitiesChecked: 1, totalEntitiesPassed: 0, totalEntitiesFailed: 1, overallPassRate: 0 },
+      specificationResults: [{
+        specification: { id: 'fire', name: 'Fire rating' }, status: 'fail',
+        applicableCount: 1, passedCount: 0, failedCount: 1, passRate: 0,
+        entityResults: [{ modelId, expressId, globalId, entityType: 'IfcWall', passed: false,
+          requirementResults: [{ requirement: { id: 'rating', label: 'FireRating', optionality: 'required' },
+            status: 'fail', facetType: 'property', checkedDescription: 'FireRating must exist' }] }],
+      }],
+    },
+    models, legacyGeometryResult: state().geometryResult,
+    toViewerGlobalId: (model, id) => toGlobalIdFromModels(models, model, id),
+    settings: { topicGrouping: 'per-entity', includePassingEntities: false,
+      includeCamera: true, includeSnapshots: false, loadIntoBcfPanel: false },
+    bcfAuthor: 'reviewer@example.com', setBcfPanelVisible() {}, setBcfProject() {},
+    setBcfExportProgress(progress) {
+      if (departingModel && progress?.phase === 'writing') models.delete(departingModel);
+    },
+    emit(blob) { file = blob; },
+  });
+  assert.ok(file);
+  if (departingModel) assert.ok(!models.has(departingModel));
+  const project = await readBCF(await file.arrayBuffer());
+  assert.equal(project.topics.size, 1);
+  const vp = [...project.topics.values()][0].viewpoints[0];
+  assert.deepEqual(vp.components?.selection?.map(c => c.ifcGuid), [globalId]);
+  assert.ok(vp.perspectiveCamera);
+  return vp.perspectiveCamera;
+}
+
+it('#16113 exported BCF camera frames the same absolute wall in either load order', { skip }, async (t) => {
+  t.after(installClashWorker(() => {}));
+  const control = await load(building(true));
+  const expected = await exportCamera(control.id, 201);
+  for (const farFirst of [false, true]) {
+    const first = await load(building(farFirst, !farFirst));
+    const second = await load(building(!farFirst, farFirst), 'other');
+    convergeFederationRtcFrame();
+    const far = farFirst ? first : second;
+    const global = toGlobalIdFromModels(state().models, far.id, 201);
+    assert.ok(state().models.get(far.id)?.geometryResult?.instancedGeometryAabbs?.has(global));
+    assert.equal(wallMeshes(far.id, 201).length, 0);
+    const camera = await exportCamera(far.id, 201);
+    if (!farFirst) {
+      // The unreported anchor leaves after bounds collection. Looking the
+      // offset up again at write time would use the other model's frame.
+      const afterDeparture = await exportCamera(far.id, 201, first.id);
+      assert.deepEqual(afterDeparture.cameraViewPoint, camera.cameraViewPoint);
+    }
+    const eye = camera.cameraViewPoint;
+    const direction = camera.cameraDirection;
+    // Wall centre from the authored STEP in IFC Z-up, independent of either model's shifts.
+    const target = { x: 1_600_004, y: 1_200_002.5, z: 403 };
+    const depth = (target.z - eye.z) / direction.z;
+    assert.ok(depth > 0);
+    for (const axis of ['x', 'y', 'z'] as const) {
+      assert.ok(Math.abs(eye[axis] - expected.cameraViewPoint[axis]) < 1e-6);
+      assert.ok(Math.abs(eye[axis] + direction[axis] * depth - target[axis]) < 1e-6);
+    }
+  }
+});

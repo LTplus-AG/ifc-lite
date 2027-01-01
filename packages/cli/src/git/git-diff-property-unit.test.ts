@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initDiff } from '@ifc-lite/diff';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { UNIT_SCALE_COMBINED_METRE_MODEL, UNIT_SCALE_METRE_MODEL } from '../commands/diff-unit-scale-fixtures.js';
-import { runGitDiff } from './index.js';
+import { UNIT_SCALE_COMBINED_METRE_MODEL, UNIT_SCALE_COMBINED_UNKNOWN_MODEL, UNIT_SCALE_METRE_MODEL } from '../commands/diff-unit-scale-fixtures.js';
+import { formatGitDiffReport, runGitDiff } from './index.js';
 
 let dir = '';
 beforeAll(async () => {
@@ -28,6 +28,11 @@ async function changes(from: [value: string, unit: string], to: [value: string, 
 #33= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);
 #34= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);
 #35= IFCSIUNIT(*,.LENGTHUNIT.,.KILO.,.METRE.);
+#135= IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#36= IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#31);
+#37= IFCCONVERSIONBASEDUNIT(#135,.LENGTHUNIT.,'FOOT',#36);
+#38= IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3),#31);
+#39= IFCCONVERSIONBASEDUNIT(#135,.LENGTHUNIT.,'FOOT',#38);
 #40=`)
       .replace("'Wall A'", `'Wall ${name}'`)
       .replace('IFCLENGTHMEASURE(2.5),$', `${value},${unit}`));
@@ -89,4 +94,40 @@ it('lists a small quantity that changed, and takes 1e-7 m as 0', async () => {
   };
   expect(await quantities('0.00001', '0.00002')).toEqual([{ kind: 'changed', before: 1e-5, after: 2e-5 }]);
   expect(await quantities('0.', '1.E-7')).toEqual([]);
+});
+
+it.each([
+  ['a missing value and an empty text', '$', "IFCLABEL('')", '(no value)', '(empty text) (IFCLABEL)'],
+  ['an empty text and an unknown one', "IFCLABEL('')", 'IFCLOGICAL(.U.)', '(empty text) (IFCLABEL)', '(unknown)'],
+  ["true and the text 'true'", 'IFCBOOLEAN(.T.)', "IFCLABEL('true')", 'true (IFCBOOLEAN)', 'true (IFCLABEL)'],
+  ["the text '2' and the integer 2", "IFCLABEL('2')", 'IFCINTEGER(2)', '2 (IFCLABEL)', '2 (IFCINTEGER)'],
+  ["the text '2' and the real 2", "IFCLABEL('2')", 'IFCREAL(2.)', '2 (IFCLABEL)', '2 (IFCREAL)'],
+])('tells %s apart', async (_, from, to, before, after) => {
+  expect(await changes([from, '$'], [to, '$'])).toEqual([{ kind: 'changed', before, after }]);
+});
+
+it('shows the value in SI when two units have one name and two sizes', async () => {
+  expect(await changes([length('10.'), '#37'], [length('10.'), '#39']))
+    .toEqual([{ kind: 'changed', before: '10 ft (SI: 3.048)', after: '10 ft (SI: 3)' }]);
+});
+
+it('shows a quantity whose unit cannot be read, and lists it only when it changed', async () => {
+  const file = async (name: string, value: string, model = UNIT_SCALE_COMBINED_UNKNOWN_MODEL) => {
+    const path = join(dir, `${name}.ifc`);
+    await writeFile(path, model.replace("'Wall A'", `'Wall ${name}'`).replace("'Length',$,$,4.0", `'Length',$,$,${value}`));
+    return path;
+  };
+  const oldPath = await file('old', '4.0');
+  const compare = async (newPath: string) => {
+    const result = await runGitDiff({ oldPath, newPath, displayPath: 'model.ifc' });
+    expect(result.modified).toHaveLength(1);
+    return { rows: JSON.parse(JSON.stringify(result.modified[0].quantities)), report: formatGitDiffReport(result) };
+  };
+  const changed = await compare(await file('changed', '7.0'));
+  expect(changed.rows).toEqual([expect.objectContaining({ kind: 'changed', from: null, to: null, fromText: expect.stringMatching(/^4 \?/), toText: expect.stringMatching(/^7 \?/) })]);
+  expect(changed.report).toMatch(/qty \S+\.Length: 4 \?.* -> 7 \?/);
+  expect((await compare(await file('same', '4.0'))).rows).toEqual([]);
+  const readable = await compare(await file('readable', '4.0', UNIT_SCALE_COMBINED_METRE_MODEL));
+  expect(readable.rows).toEqual([expect.objectContaining({ from: null, fromText: expect.stringMatching(/^4 \?/), to: 4 })]);
+  expect(readable.rows[0]).not.toHaveProperty('toText');
 });

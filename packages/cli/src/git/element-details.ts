@@ -35,6 +35,15 @@ import {
   type GeometryDiffDetail,
 } from './element-geometry-diff.js';
 import { extractElementMaterialLabels, materialsDiffer } from './element-materials.js';
+import {
+  diffProperties,
+  diffQuantities,
+  formatScalarValue,
+  type PropertyChange,
+  type PropertySnapshot,
+  type QuantityChange,
+  type Sets,
+} from './element-values.js';
 import { normalizeStepToken, parseStepRecordSlots, refsInStepText } from './step-graph.js';
 
 const SKIPPED_DIFF_ATTRS = new Set([
@@ -87,22 +96,6 @@ export interface AttributeChange {
   readonly to: string | null;
 }
 
-export interface PropertyChange {
-  readonly set: string;
-  readonly name: string;
-  readonly kind: 'added' | 'removed' | 'changed';
-  readonly from?: string;
-  readonly to?: string;
-}
-
-export interface QuantityChange {
-  readonly set: string;
-  readonly name: string;
-  readonly kind: 'added' | 'removed' | 'changed';
-  readonly from?: number;
-  readonly to?: number;
-}
-
 export interface ElementDiffDetail {
   readonly globalId: string;
   readonly ifcType: string;
@@ -122,15 +115,6 @@ export interface ElementDiffDetail {
   readonly geometry?: GeometryDiffDetail;
 }
 
-interface PropertySnapshot {
-  /** The value in SI with its dimension: decides whether the property changed. */
-  readonly comparable: string;
-  /** The value as the file has it. */
-  readonly display: string;
-  /** Unit of a number, its own or that of the project. */
-  readonly unit?: string;
-}
-
 export interface ElementSnapshot {
   readonly expressId: number;
   readonly globalId: string;
@@ -138,8 +122,8 @@ export interface ElementSnapshot {
   readonly name?: string;
   readonly container?: string;
   readonly attributes: ReadonlyMap<string, string | null>;
-  readonly propertySets: ReadonlyMap<string, ReadonlyMap<string, PropertySnapshot>>;
-  readonly quantitySets: ReadonlyMap<string, ReadonlyMap<string, number>>;
+  readonly propertySets: Sets<PropertySnapshot>;
+  readonly quantitySets: Sets<number | string>;
   readonly typeAssignments: readonly string[];
   readonly materials: readonly string[];
   readonly classifications: readonly string[];
@@ -156,13 +140,6 @@ const DISPLAY_ATTRIBUTE_ORDER = [
   'OverallHeight',
   'OverallWidth',
 ] as const;
-
-function formatScalarValue(value: unknown): string {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return JSON.stringify(value);
-}
 
 /** Extract a structured snapshot of one comparable entity for per-element diff reporting. */
 export function extractElementSnapshot(
@@ -218,27 +195,24 @@ export function extractElementSnapshot(
     for (const prop of set.properties) {
       const scaled = scaledPropertyValue(prop.value, prop.dataType, units, prop, store);
       // A number in a unit that cannot be read is compared as a text, `2.5 ?`, and shown as that.
-      const shown = typeof scaled === 'string' ? scaled : prop.value;
+      const value = typeof scaled === 'string' ? scaled : prop.value;
       props.set(prop.name, {
-        comparable: formatScalarValue(scaled),
-        display: formatScalarValue(shown),
-        unit: typeof shown === 'number' ? prop.unit ?? (prop.dataType ? units.unitForMeasure(prop.dataType)?.symbol : undefined) : undefined,
+        scaled,
+        value,
+        dataType: prop.dataType,
+        unit: typeof value === 'number' ? prop.unit ?? (prop.dataType ? units.unitForMeasure(prop.dataType)?.symbol : undefined) : undefined,
       });
     }
     propertySets.set(set.name, props);
   }
 
-  const quantitySets = new Map<string, Map<string, number>>();
+  const quantitySets = new Map<string, Map<string, number | string>>();
   const rawQsets = isTypeObject
     ? extractTypeEntityOwnQuantities(store, expressId)
     : extractQuantitiesOnDemand(store, expressId);
   for (const set of rawQsets) {
-    const qtys = quantitySets.get(set.name) ?? new Map<string, number>();
-    for (const qty of set.quantities) {
-      const value = scaledQuantityValue(qty, units);
-      // A text stands for a number in a unit that cannot be read.
-      qtys.set(qty.name, typeof value === 'number' ? value : Number.NaN);
-    }
+    const qtys = quantitySets.get(set.name) ?? new Map<string, number | string>();
+    for (const qty of set.quantities) qtys.set(qty.name, scaledQuantityValue(qty, units));
     quantitySets.set(set.name, qtys);
   }
 
@@ -273,11 +247,6 @@ export function extractElementSnapshot(
   };
 }
 
-/** The value as the file has it, with its unit where the other side has another: 2.5 m against 2.5 mm. */
-function shownBeside(value: PropertySnapshot, other: PropertySnapshot): string {
-  return value.unit !== undefined && value.unit !== other.unit ? `${value.display} ${value.unit}` : value.display;
-}
-
 /** Build a rich per-element diff detail between base and head snapshots. */
 export function diffElementSnapshots(
   baseSnap: ElementSnapshot,
@@ -303,44 +272,6 @@ export function diffElementSnapshots(
     const from = baseSnap.attributes.get(attrName) ?? null;
     const to = headSnap.attributes.get(attrName) ?? null;
     if (from !== to) attributes.push({ name: attrName, from, to });
-  }
-
-  const properties: PropertyChange[] = [];
-  const allPsets = [...new Set([...baseSnap.propertySets.keys(), ...headSnap.propertySets.keys()])].sort();
-  for (const setName of allPsets) {
-    const bProps = baseSnap.propertySets.get(setName);
-    const hProps = headSnap.propertySets.get(setName);
-    const names = [...new Set([...(bProps?.keys() ?? []), ...(hProps?.keys() ?? [])])].sort();
-    for (const propName of names) {
-      const bVal = bProps?.get(propName);
-      const hVal = hProps?.get(propName);
-      if (!bVal && hVal) {
-        properties.push({ set: setName, name: propName, kind: 'added', to: hVal.display });
-      } else if (bVal && !hVal) {
-        properties.push({ set: setName, name: propName, kind: 'removed', from: bVal.display });
-      } else if (bVal && hVal && bVal.comparable !== hVal.comparable) {
-        properties.push({ set: setName, name: propName, kind: 'changed', from: shownBeside(bVal, hVal), to: shownBeside(hVal, bVal) });
-      }
-    }
-  }
-
-  const quantities: QuantityChange[] = [];
-  const allQsets = [...new Set([...baseSnap.quantitySets.keys(), ...headSnap.quantitySets.keys()])].sort();
-  for (const setName of allQsets) {
-    const bQtys = baseSnap.quantitySets.get(setName);
-    const hQtys = headSnap.quantitySets.get(setName);
-    const names = [...new Set([...(bQtys?.keys() ?? []), ...(hQtys?.keys() ?? [])])].sort();
-    for (const qtyName of names) {
-      const bVal = bQtys?.get(qtyName);
-      const hVal = hQtys?.get(qtyName);
-      if (bVal === undefined && hVal !== undefined) {
-        quantities.push({ set: setName, name: qtyName, kind: 'added', to: hVal });
-      } else if (bVal !== undefined && hVal === undefined) {
-        quantities.push({ set: setName, name: qtyName, kind: 'removed', from: bVal });
-      } else if (bVal !== undefined && hVal !== undefined && bVal !== hVal) {
-        quantities.push({ set: setName, name: qtyName, kind: 'changed', from: bVal, to: hVal });
-      }
-    }
   }
 
   const bTypes = new Set(baseSnap.typeAssignments);
@@ -381,8 +312,8 @@ export function diffElementSnapshots(
     changeKinds: [...entry.changeKinds],
     changedComponents: [...(entry.changedComponents ?? [])].sort(),
     attributes,
-    properties,
-    quantities,
+    properties: diffProperties(baseSnap.propertySets, headSnap.propertySets),
+    quantities: diffQuantities(baseSnap.quantitySets, headSnap.quantitySets),
     typeAssignments,
     materials,
     classifications,

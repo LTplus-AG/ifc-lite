@@ -158,8 +158,16 @@ export const pack13En = {
   'measure.quantities.coverageCounts': '{authored} authored quantity rows; {volumes} proved enclosed volumes; {areas} triangulated mesh areas',
   'measure.quantities.authoredIncomplete': 'Some authored quantity rows cover only part of the selection; their contributing counts remain beside the totals.',
   'measure.quantities.noDensity': {
-    one: '{count} element has no declared material density from which a mass can be derived.',
-    other: '{count} elements have no declared material density from which masses can be derived.',
+    one: '{count} element has no usable material density for calculating mass.',
+    other: '{count} elements have no usable material density for calculating mass.',
+  },
+  'measure.quantities.densityIncomplete': {
+    one: '{count} element has a density for only part of it, so its mass could not be calculated.',
+    other: 'For {count} elements the density covers only part of each element, so their masses could not be calculated.',
+  },
+  'measure.quantities.densityUnitUnreadable': {
+    one: 'The density unit could not be read for {count} element, so its mass could not be calculated.',
+    other: 'The density unit could not be read for {count} elements, so their masses could not be calculated.',
   },
   'measure.quantities.authoredHeading': 'Authored IFC Qto',
   'measure.quantities.computedHeading': 'Computed from mesh',

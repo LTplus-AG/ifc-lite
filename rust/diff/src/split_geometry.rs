@@ -60,7 +60,7 @@ pub(super) fn box_intersection(a: &EntityAabb, b: &EntityAabb) -> f64 {
     }
     intersection
 }
-pub fn box_iou(a: &EntityAabb, b: &EntityAabb) -> f64 {
+pub(crate) fn box_iou(a: &EntityAabb, b: &EntityAabb) -> f64 {
     let intersection = box_intersection(a, b);
     let union = box_volume(a) + box_volume(b) - intersection;
     if union > 0.0 { intersection / union } else { 0.0 }

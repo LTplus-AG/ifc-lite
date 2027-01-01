@@ -272,8 +272,8 @@ export const pack27De = {
     other: '„{name}“: {count} Typdefinitionen konnten nicht gelesen werden, daher wurde ihre Typgeometrie ausgelassen.',
   },
   'loadReportPanel.drawnShorter': {
-    one: '„{name}“: {count} Bauteil ist kürzer gezeichnet, als die Datei angibt: Seine Querschnitte reichen über das Ende seiner Linie hinaus. Bitte die Lage der Querschnitte im Programm prüfen, aus dem das Modell stammt.',
-    other: '„{name}“: {count} Bauteile sind kürzer gezeichnet, als die Datei angibt: Ihre Querschnitte reichen über das Ende ihrer Linien hinaus. Bitte die Lage der Querschnitte im Programm prüfen, aus dem das Modell stammt.',
+    one: '„{name}“: {count} Bauteil ist kürzer gezeichnet, als die Datei angibt: Die Querschnitte reichen über das Ende der Linie hinaus. Bitte die Lage der Querschnitte im Programm prüfen, aus dem das Modell stammt.',
+    other: '„{name}“: {count} Bauteile sind kürzer gezeichnet, als die Datei angibt: Die Querschnitte reichen über das Ende der Linien hinaus. Bitte die Lage der Querschnitte im Programm prüfen, aus dem das Modell stammt.',
   },
   'loadReportPanel.drawnShorterUnlisted': {
     one: '{count} weiterer Eintrag ist nicht aufgeführt. Das zugehörige Bauteil kann auch fehlen oder unvollständig sein.',

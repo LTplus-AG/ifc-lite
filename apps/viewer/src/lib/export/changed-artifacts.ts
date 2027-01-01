@@ -14,7 +14,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
-import { scheduleRefusal, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
+import { hasScheduleChanges, scheduleRefusal, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import type { ExportWarning } from './shown-warning';
@@ -80,6 +80,10 @@ export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExpo
 }
 
 export const collectExportableModels = (state: ChangesExportState): ExportableModelsResult => withGeorefNotes(collectChangedModels(state), state);
+
+/** The edits that the review counts without their values, georeferencing and schedule, to compare what was exported with what is there now. */
+export const unseenEdits = ({ georefMutations, scheduleData, scheduleIsEdited }: ChangesExportState): string =>
+  JSON.stringify([[...georefMutations], hasScheduleChanges(scheduleData, scheduleIsEdited) ? scheduleData : null]);
 
 /** The pending changes of one model that its exported file holds: the badge number, summed over the models. */
 export function exportableChangeCount(entry: ExportableModel): number {

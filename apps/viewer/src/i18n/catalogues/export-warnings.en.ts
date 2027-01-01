@@ -173,7 +173,7 @@ export const exportWarningsEn = {
     one: '{countDisplay} model has other units than the first model ({units}). It was kept apart, with its own units.',
     other: '{countDisplay} models have other units than the first model ({units}). They were kept apart, each with its own units.',
   },
-  'exportWarning.mergeSeveralProjects': 'The file therefore contains {projects} IfcProject instances, although IFC allows only one. Some programs show only the first project. Others read every project in its units, and then sizes or values are wrong.',
+  'exportWarning.mergeSeveralProjects': 'The file therefore contains {projects} IfcProject instances, although IFC allows only one. Some programs show only the first project. Others read every project in the units of the first, and then sizes or values are wrong.',
   'exportWarning.mergeFederatedNormalize': 'To write one project in the units of the first model, choose “Normalize to first model” under “Mixed units”. This converts models with another length unit, if their units can be read. If the values already share one unit, choose “Assume shared unit”.',
   'exportWarning.mergeFederatedAngle': '“Normalize to first model” does not convert angles, so it keeps a model with another plane angle unit apart too. To merge that model into one project, export it again in the angle unit of the first model.',
   'exportWarning.mergeUnitsNotConverted': {

@@ -479,6 +479,31 @@ describe('Export modified IFC', () => {
     assert.equal(error.mock.calls[0].arguments[0], resolve('notices.export.changedMeanwhile'));
     assert.deepEqual(downloadedNames(), []);
   });
+
+  // The review counts these edits, but does not show their values.
+  const MAP = { more: "#20=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#3);\n#21=IFCMAPCONVERSION(#6,#20,1.,2.,3.,$,$,$);" };
+  const task = { expressId: 0, globalId: 'task', name: 'Cast', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+  const store = () => useViewerStore.getState();
+  const eastings = (value: number) => assert.equal(store().setGeorefField('annex.ifc', 'mapConversion', 'eastings', value), null, 'setup: the edit is made');
+  const unseen: [string, edit: () => void, change: () => void, before: RegExp][] = [
+    ['a coordinate of the map conversion', () => eastings(5), () => eastings(9), /IFCMAPCONVERSION\(#6,#20,5\./],
+    ['the name of a new task', () => useViewerStore.setState({ scheduleData: { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] }, scheduleSourceModelId: 'annex.ifc' }),
+      () => store().updateTask('task', { name: 'Pour' }), /IFCTASK\([^;]*'Cast'/],
+  ];
+  for (const [what, edit, change, before] of unseen) for (const changed of [true, false]) {
+    it(`${changed ? 'refuses' : 'saves'} a file when ${what} was ${changed ? '' : 'not '}changed while the question was open`, async () => {
+      await open(noUnit, ['annex.ifc', MAP]);
+      act(edit);
+      const error = mock.method(toast, 'error', () => {});
+      await start();
+      if (changed) act(change);
+      choose('Export anyway');
+      await waitFor(() => error.mock.callCount() + downloadedNames().length > 0, 'neither a refusal nor a file');
+      assert.deepEqual(error.mock.calls.map((call) => call.arguments[0]), changed ? [resolve('notices.export.changedMeanwhile')] : []);
+      assert.equal(downloadedNames().length, changed ? 0 : 1);
+      if (!changed) assert.match(await written(0), before);
+    });
+  }
 });
 
 describe('an ordinary save', () => {

@@ -30,7 +30,7 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
 import { hasChangesToReview } from '@/lib/export/model-changes';
-import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, georefReviewNotes, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
+import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, georefReviewNotes, unseenEdits, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
 import { askBeforeExport } from './ask-before-export';
 import { reportChangesExport } from './ExportChangesWarnings';
@@ -236,7 +236,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
           return true;
         }
         const postGroups = buildReviewGroups(postState.mutationViews, collectExportableModels(postState));
-        if (reviewGroupsEqual(reviewedGroups, postGroups)) return false;
+        if (reviewGroupsEqual(reviewedGroups, postGroups) && unseenEdits(exported) === unseenEdits(postState)) return false;
         flashStatus('error', 3000);
         toast.error(t('notices.export.changedMeanwhile'));
         setGroups(postGroups);

@@ -20,9 +20,8 @@ import {
   extractTypeEntityOwnProperties,
   extractTypeEntityOwnQuantities,
   getAttributeNamesAcrossSchemas,
-  quantitySiScale,
-  roundToScale,
   scaledPropertyValue,
+  scaledQuantityValue,
   spatialContainerPath,
   type IfcDataStore,
   type ProjectUnits,
@@ -236,7 +235,9 @@ export function extractElementSnapshot(
   for (const set of rawQsets) {
     const qtys = quantitySets.get(set.name) ?? new Map<string, number>();
     for (const qty of set.quantities) {
-      qtys.set(qty.name, roundToScale(qty.value * quantitySiScale(qty, units)));
+      const value = scaledQuantityValue(qty, units);
+      // A text stands for a number in a unit that cannot be read.
+      qtys.set(qty.name, typeof value === 'number' ? value : Number.NaN);
     }
     quantitySets.set(set.name, qtys);
   }

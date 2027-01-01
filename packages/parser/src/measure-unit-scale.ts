@@ -49,16 +49,27 @@ export function scaleMeasureValue(
   return unit.siScale !== 1 || offset !== 0 ? value * unit.siScale + offset : value;
 }
 
+/** What comes out of coordinates: a value that should be 0 can be about 1e-10 there. */
+const COMPUTED_UNIT_TYPES: ReadonlySet<string> = new Set(['LENGTHUNIT', 'AREAUNIT', 'VOLUMEUNIT', 'PLANEANGLEUNIT']);
+
 /**
- * Round a base-SI-scaled numeric value to 4 decimal places, same precision the
- * `Qto_` quantity path rounds to, so a measure property and a quantity that
- * describe the same physical value hash identically. Non-finite input (NaN,
- * Infinity — a malformed STEP value) passes through unrounded rather than
- * collapsing to 0, so it still hashes as the distinct, non-numeric-looking
- * value it is instead of silently matching every other malformed one.
+ * Round a value in SI so that computing noise is no difference, but a small value stays apart from another one. A
+ * property and a quantity that describe the same physical value hash identically, in a file in mm and in one in m.
+ *
+ * - From 0.1 upwards: 4 decimals. Below: 4 significant digits, so an expansion coefficient of 1.2e-5 is not 0.
+ * - Nearly 0 is 0: below 1e-9 for a length, area, volume or angle, else below 1e-15, because a vapour permeability of
+ *   2e-10 is real. `unitType` says what the value measures.
+ * - 13 significant digits come first. Else 1000.05 mm and 1.00005 m would round to different sides.
+ *
+ * Non-finite input (NaN, Infinity — a malformed STEP value) passes through unrounded rather than collapsing to 0, so it
+ * still hashes as the distinct, non-numeric-looking value it is instead of silently matching every other malformed one.
  */
-export function roundToScale(value: number): number {
-  return Number.isFinite(value) ? Math.round(value * 1e4) / 1e4 : value;
+export function roundToScale(value: number, unitType?: string): number {
+  if (!Number.isFinite(value)) return value;
+  const size = Math.abs(value);
+  if (size < (unitType !== undefined && COMPUTED_UNIT_TYPES.has(unitType) ? 1e-9 : 1e-15)) return 0;
+  const exact = Number(value.toPrecision(13));
+  return size < 0.1 ? Number(exact.toPrecision(4)) : Math.round(exact * 1e4) / 1e4;
 }
 
 type PropertyUnit = Pick<Property, 'unit' | 'unitSiScale' | 'unitSiOffset'>;
@@ -106,7 +117,7 @@ export function scaledPropertyValue(
     if (unitSiScale === undefined) return inUnknownUnit(value, '');
     const dimension = unitType ?? explicitDimension(property, store);
     const offset = unitSiOffset({ symbol: unit, siOffset: property.unitSiOffset }, dimension);
-    const scaled = roundToScale(value * unitSiScale + offset);
+    const scaled = roundToScale(value * unitSiScale + offset, dimension);
     return dimension && dimension !== 'USERDEFINED'
       ? { UnitType: dimension, value: scaled }
       : { unit, value: scaled };
@@ -116,7 +127,7 @@ export function scaledPropertyValue(
   }
   const scaled = scaleMeasureValue(value, dataType, projectUnits);
   if (typeof scaled !== 'number') return scaled;
-  const rounded = roundToScale(scaled);
+  const rounded = roundToScale(scaled, unitType);
   return property && unitType ? { UnitType: unitType, value: rounded } : rounded;
 }
 
@@ -127,7 +138,7 @@ export function scaledPropertyValue(
  */
 export function scaledQuantityValue(quantity: CollectedQuantity, projectUnits: ProjectUnits): number | string {
   const scale = quantitySiScale(quantity, projectUnits), unitType = QUANTITY_UNIT_TYPE[quantity.type];
-  if (!Number.isNaN(scale)) return roundToScale(quantity.value * scale);
+  if (!Number.isNaN(scale)) return roundToScale(quantity.value * scale, unitType);
   return inUnknownUnit(quantity.value, quantity.explicitUnitUnresolved || !unitType ? '' : unreadUnitText(projectUnits, unitType));
 }
 

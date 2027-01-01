@@ -14,12 +14,15 @@ const box = (x0: number, x1: number, y0: number, y1: number): XY[] => [[x0, y0],
 
 /** Each layer: its cut lines, joined end to end, and its fills, outline first and then the holes. */
 interface Layer { lines: XY[][]; fills: XY[][][] }
+/** A body closed by its own lines. */
+const body = (ring: XY[]): Layer => ({ lines: [[...ring, ring[0]]], fills: [[ring]] });
 
-function fits(layers: Layer[], { at: [dx, dy] = [0, 0], joined = true, empty = false }: { at?: XY; joined?: boolean; empty?: boolean } = {}): boolean {
+function fits(layers: Layer[], { at: [dx, dy] = [0, 0], joined = true, before }: { at?: XY; joined?: boolean; before?: XY[][][][] } = {}): boolean {
   const at = (points: XY[]): Point2D[] => points.map(([x, y]) => ({ x: x + dx, y: y + dy }));
-  const proof = new LayerProof(layers.map(({ lines }) => lines.map(at)), 1e-4), all = layers.map(({ fills }) => fills.map(([outer, ...holes]): DrawingPolygon =>
+  const drawing = (fills: XY[][][][]): DrawingPolygon[][] => fills.map((layer) => layer.map(([outer, ...holes]) =>
     ({ polygon: { outer: at(outer), holes: holes.map(at) }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, isCut: true })));
-  const may = proof.mayStay(empty ? [] : all);
+  const proof = new LayerProof(layers.map(({ lines }) => lines.map(at)), 1e-4), all = drawing(layers.map(({ fills }) => fills));
+  const may = proof.mayStay(before ? drawing(before) : all);
   return joined ? proof.fits(all) : may;
 }
 
@@ -79,7 +82,7 @@ describe('LayerProof', () => {
   it('beside the back of a niche nothing is filled that was empty before', () => {
     const layers = [{ lines: LOWER, fills: [[box(0, 4, 0, 0.1)]] }, { lines: niche, fills: beside }];
     expect(fits(layers)).toBe(true);
-    expect(fits(layers, { empty: true })).toBe(false);
+    expect(fits(layers, { before: [] })).toBe(false);
   });
 
   it('a line of one layer with only another one at it does not fit where the two do not meet beside it', () => {
@@ -178,5 +181,25 @@ describe('LayerProof', () => {
     expect(few.exhausted).toBe(false);
     expect(many.fits(lines(1999).map(() => []))).toBe(false);
     expect(many.exhausted).toBe(true);
+  });
+
+  /** `before`: the fills when each layer is closed alone. None means that all of them are new. */
+  it.each<[string, Layer[], XY[][][][]]>([
+    // No edge crosses another one there: each of the four crossings is a corner. And no edge has its middle in the other bar.
+    ['two bars that cross only at corners', [body([[-3, 0], [0, 0], [3, 0], [3, 1], [1, 1], [-3, 1]]), body([[0, -3], [1, -3], [1, 0], [1, 4], [0, 4], [0, 1]])], []],
+    ['the same outline twice', [body(box(0, 4, 0, 1)), body(box(0, 4, 0, 1))], []],
+    ['a body inside another one', [body(box(0, 4, 0, 1)), body(box(1, 2, 0.3, 0.6))], []],
+    ['a wedge of which only the tip is inside', [body(box(0, 1, 0, 1)), body([[-9, 0.4], [0.2, 0.5], [-9, 0.6]])], []],
+    // The hole was closed by wrong edges, so nothing asks for it. Its outline and the body in it are as before.
+    ['a body in a hole that is gone', [body(box(0, 4, 0, 1)), body(box(1, 2, 0.3, 0.6))], [[[box(0, 4, 0, 1), box(0.9, 2.1, 0.2, 0.7)]], [[box(1, 2, 0.3, 0.6)]]]],
+  ])('no new fill lies over another layer: %s', (_, layers, before) => {
+    for (const turn of [0, 0.3]) {
+      const turned = (ring: XY[]): XY[] => ring.map(([x, y]) => [x * Math.cos(turn) - y * Math.sin(turn), x * Math.sin(turn) + y * Math.cos(turn)]);
+      const all = layers.map(({ lines, fills }) => ({ lines: lines.map(turned), fills: fills.map((rings) => rings.map(turned)) }));
+      const was = before.map((fills) => fills.map((rings) => rings.map(turned)));
+      expect(fits(all, { before: was })).toBe(false);
+      expect(fits([...all].reverse(), { before: [...was].reverse() })).toBe(false);
+      expect(fits(all)).toBe(true); // it was like that before
+    }
   });
 });

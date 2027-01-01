@@ -75,6 +75,20 @@ function wall(layers: XY[], spans: XY[], tip: number, over: Array<[number, XY[]]
   return part;
 }
 
+/** A wall whose core ends at a real cap of another material at both ends, and a piece of core material over it. */
+function capped(thick: [number, number, number], cap: number, piece: XY[]): Part {
+  const part = wall([[thick[0], 1], [thick[1], 2], [thick[2], 1]], [[0, 1]], 0, [[2, piece]]), y0 = thick[0], y1 = y0 + thick[1];
+  part.lines = part.lines.filter(([material, line]) => material !== 2 || line.length > 2); // the core has no end lines of its own
+  for (const [x, out] of [[0, -cap], [1, 1 + cap]]) {
+    const ring: XY[] = [[x, y1], [out, y1], [out, y0], [x, y0]];
+    part.lines.push([3, ring]);
+    part.bodies.push([3, ring]);
+  }
+  return part;
+}
+/** From `out` beyond the left end to a tip in the core. */
+const wedge = (out: number): XY[] => [[-out, 0.11], [0.2, 0.125], [-out, 0.14]];
+
 /** Numbers from 0 to 1, always the same ones for a seed. */
 function numbers(seed: number): () => number {
   let s = seed;
@@ -121,7 +135,22 @@ describe('a layered wall with whole bodies over it', () => {
     expect(repaired).toBeGreaterThan(5);
   });
 
+  it('stays right where a wedge or a bevelled piece goes through an end cap, in 300 made-up walls', () => {
+    const next = numbers(1), pick = <T>(from: T[]): T => from[Math.floor(next() * from.length)];
+    const spoiled: number[] = [];
+    for (let k = 0; k < 300; k++) {
+      const thick: [number, number, number] = [pick([0.05, 0.1]), pick([0.05, 0.1, 0.2]), pick([0.05, 0.1])], out = pick([0.01, 0.1, 0.4]), deep = pick([0.1, 0.2, 0.3]);
+      const low = thick[0] + thick[1] * pick([0, 0.1, 0.3]), high = thick[0] + thick[1] * pick([0.4, 0.6, 1]);
+      const piece: XY[] = next() < 0.5 ? [[-out, low], [deep, (low + high) / 2], [-out, high]] : [[-out, low], [deep * pick([0.5, 1.5]), low], [deep, high], [-out, high]];
+      const places = Array.from({ length: 40 }, () => ({ x: -out + next() * (deep + out), y: thick[0] + next() * thick[1] }));
+      if (compare(capped(thick, pick([0.01, 0.02, 0.05]), piece), places).spoiled > 0) spoiled.push(k);
+    }
+    expect(spoiled).toEqual([]);
+  });
+
   it.each<[string, Part, Point2D]>([
+    ['the joined caps are not drawn over a wedge that goes through one', capped([0.1, 0.1, 0.1], 0.02, wedge(0.4)), { x: 0.1, y: 0.125 }],
+    ['nor over a short wedge', capped([0.1, 0.1, 0.1], 0.02, wedge(0.1)), { x: 0.1, y: 0.125 }],
     ['a body in the core does not become a hole of it', wall([[0.05, 1], [0.1, 4], [0.1, 3]], [[0, 1.7]], 0, [[4, box(0.003, 1.697, 0.053, 0.147)]]), { x: 0.8, y: 0.1 }],
     ['nor does one as thick as the core', wall([[0.1, 1], [0.1, 4], [0.2, 3]], [[0, 1.7]], 0, [[4, box(0.1, 0.3, 0.1, 0.2)]]), { x: 0.2, y: 0.15 }],
     ['the outer layers are not drawn over a body in the core', wall([[0.2, 1], [0.05, 2], [0.1, 1]], [[0, 1]], 0.03, [[2, box(0.01, 0.99, 0.21, 0.24)]]), { x: 0.5, y: 0.225 }],

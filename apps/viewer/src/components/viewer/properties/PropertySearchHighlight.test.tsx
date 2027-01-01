@@ -16,10 +16,15 @@ it('a property name may wrap between its words and stays the same text', () => {
   assert.equal(host.textContent, 'ThermalTransmittance_UValue.Max');
 });
 
-it('a name still wraps between its words around a match', () => {
-  const host = render(<PropertySearchHighlight name text="GrossAreaPlanned" query="planned" />);
-  assert.equal(host.querySelector('mark')?.textContent, 'Planned');
-  assert.match(host.innerHTML, /^Gross<wbr>Area<mark/);
+it('a name still wraps between its words where a match begins, ends or runs on', () => {
+  const host = (query: string) => render(<PropertySearchHighlight name text="GrossAreaPlanned" query={query} />);
+  const plain = (query: string) => host(query).innerHTML.replace(/<\/?mark[^>]*>/g, '');
+  for (const query of ['planned', 'area', 'grossa', 'ossareap']) assert.equal(plain(query), 'Gross<wbr>Area<wbr>Planned', query);
+  assert.equal(host('planned').querySelector('mark')?.textContent, 'Planned');
+});
+
+it('a zero-width space of the name itself is kept', () => {
+  assert.equal(render(<PropertySearchHighlight name text={'Fire\u200bRating'} />).textContent, 'Fire\u200bRating');
 });
 
 it('a value is shown as it is', () => {

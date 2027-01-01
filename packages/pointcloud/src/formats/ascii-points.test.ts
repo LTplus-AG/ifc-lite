@@ -103,7 +103,7 @@ describe('decodeAsciiPoints — XYZ', () => {
     expect(Array.from(chunk.positions)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
-  it('warns once with the count and first five physical line numbers of skipped rows', () => {
+  it('warns once with the count and first five physical line numbers of skipped rows (#16137)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const input = ['# survey', '0 1 2', 'bad 0 1', '', '// comment', '2 3', '4 NaN 6',
@@ -187,7 +187,7 @@ describe('decodeAsciiPoints — PTS', () => {
     }
   });
 
-  it('accepts the count before each scan in a multi-scan PTS file', () => {
+  it('accepts the count before each scan in a multi-scan PTS file (#16137)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const points = decodeAsciiPoints(enc.encode('1\n1 2 3\n2\n4 5 6\n7 8 9\n'), 'pts');

@@ -328,7 +328,7 @@ async function inProcessWorker(): Promise<() => Worker> {
 describe('streaming through the real worker (#8777)', () => {
   beforeEach(() => { __resetSharedSessionForTests(); });
 
-  it('warns once for skipped PTS rows through the worker even when the host reopens for sampling', async () => {
+  it('warns once for skipped PTS rows through the worker even when the host reopens for sampling (#16137)', async () => {
     const spawn = await inProcessWorker();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {

@@ -74,7 +74,16 @@ for (const system of systems) {
   controls[code] = [Math.ceil(best * 1e6 + 1) / 1e6, ...points];
 }
 // RD Old and New share the same geographic base and operation.
-if (shifts['28992']) shifts['4289'] = shifts['28992'];
+if (shifts['28992']) {
+  shifts['4289'] = shifts['28992'];
+  // Native lon/lat at the independent RD New projection control in
+  // packages/geo/src/precision-grids.test.ts. Never treat longlat as identity.
+  const [, [x, y, lon, lat]] = controls['28992'];
+  if (Math.hypot(x - 142863.9788134, y - 470673.1124919) > 0.001) {
+    throw new Error('The RD New control moved. Refresh its native geographic input.');
+  }
+  controls['4289'] = [0.001, [5.21, 52.225, lon, lat]];
+}
 for (const entry of EPSG_INDEX) {
   if (entry.kind !== 'Compound' || !entry.proj4) continue;
   const parts = await getEpsgCompoundComponents(entry.code);
@@ -98,6 +107,10 @@ const entries = EPSG_INDEX.map(entry => {
 });
 // Check against the *previous* independent controls before writing any file.
 verifyDatumControls(entries);
+for (const code of Object.keys(shifts)) {
+  if (!controls[code]) throw new Error(`EPSG:${code} has no independent control`);
+}
+verifyDatumControls(entries, false, controls);
 writeFileSync(new URL('../src/generated/epsg-index.generated.ts', import.meta.url),
   renderModule(entries, EPSG_INDEX_DATASET_VERSION) + '\n');
 writeFileSync(shiftPath, JSON.stringify(shifts) + '\n');

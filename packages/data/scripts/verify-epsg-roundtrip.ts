@@ -114,17 +114,12 @@ export async function verifyFixture(fixture: ControlPointFixture): Promise<Fixtu
   let lonForward: number;
   let latForward: number;
   try {
-    if (isGeographic) {
-      lonForward = fixture.control_point.projected.easting;
-      latForward = fixture.control_point.projected.northing;
-    } else {
-      const result = proj4(projDef, 'WGS84', [
-        fixture.control_point.projected.easting,
-        fixture.control_point.projected.northing,
-      ]);
-      lonForward = result[0];
-      latForward = result[1];
-    }
+    const result = proj4(projDef, 'WGS84', [
+      fixture.control_point.projected.easting,
+      fixture.control_point.projected.northing,
+    ]);
+    lonForward = result[0];
+    latForward = result[1];
   } catch (error) {
     return {
       fixture,
@@ -147,14 +142,9 @@ export async function verifyFixture(fixture: ControlPointFixture): Promise<Fixtu
   let eastingRT: number;
   let northingRT: number;
   try {
-    if (isGeographic) {
-      eastingRT = lonForward;
-      northingRT = latForward;
-    } else {
-      const result = proj4('WGS84', projDef, [lonForward, latForward]);
-      eastingRT = result[0];
-      northingRT = result[1];
-    }
+    const result = proj4('WGS84', projDef, [lonForward, latForward]);
+    eastingRT = result[0];
+    northingRT = result[1];
   } catch (error) {
     return {
       fixture,
@@ -167,7 +157,9 @@ export async function verifyFixture(fixture: ControlPointFixture): Promise<Fixtu
 
   const roundTripEastErr = eastingRT - fixture.control_point.projected.easting;
   const roundTripNorthErr = northingRT - fixture.control_point.projected.northing;
-  const roundTripErrorM = Math.sqrt(roundTripEastErr ** 2 + roundTripNorthErr ** 2);
+  const roundTripErrorM = isGeographic
+    ? degreesToMeters(roundTripNorthErr, roundTripEastErr, fixture.control_point.projected.northing)
+    : Math.hypot(roundTripEastErr, roundTripNorthErr);
 
   const pass = forwardErrorM <= fixture.tolerance_m && roundTripErrorM <= fixture.tolerance_m;
 

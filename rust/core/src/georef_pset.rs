@@ -207,6 +207,7 @@ impl GeoRefExtractor {
         let placed = !operation_psets.is_empty()
             && !placement_refused
             && if rigid {
+                let measure = |name: &str| props.get(name).and_then(|prop| typed_measure(prop.attr(nominal)));
                 let target = RigidTarget {
                     geographic,
                     angle_unit_to_degrees: match (geographic, crs.angle_unit) {
@@ -214,12 +215,13 @@ impl GeoRefExtractor {
                         (true, Some(label)) => plane_angle_label_to_degrees(&label),
                         (true, None) => {
                             let (degrees, refused) = owner_plane_angle_to_degrees(decoder, found.project, owner);
-                            angle_refused = refused;
+                            // Lengths need no angle unit: they are refused for themselves, and a fallback may place the file.
+                            let angles = measure("FirstCoordinate").is_some_and(|(ty, _)| ty == "IFCPLANEANGLEMEASURE");
+                            angle_refused = refused && angles;
                             degrees
                         }
                     },
                 };
-                let measure = |name: &str| props.get(name).and_then(|prop| typed_measure(prop.attr(nominal)));
                 apply_rigid_translation(
                     measure("FirstCoordinate"),
                     measure("SecondCoordinate"),

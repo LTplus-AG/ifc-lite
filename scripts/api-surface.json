@@ -10541,6 +10541,7 @@
     "getRawNamedAttributes: function",
     "getSchemaRegistryForVersion: function",
     "groupElementsByClassification: function",
+    "hasFileLengthUnit: function",
     "hasUnreadableLengthUnit: function",
     "inferMapUnitScaleFromLabel: function",
     "isCountedValue: function",

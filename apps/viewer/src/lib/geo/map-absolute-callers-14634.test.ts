@@ -71,7 +71,10 @@ describe('#9480 callers read the anchor in the unit of the georeference (#14634)
 
   it('KMZ heading and altitude', () => {
     assert.deepEqual(resolveKmzHeading(conversion, crs, GEOREF_UNIT, frame), resolveKmzHeading(neutral, crs, GEOREF_UNIT, unchecked));
-    assert.equal(resolveKmzAltitude(conversion, crs, GEOREF_UNIT, frame), resolveKmzAltitude(neutral, crs, GEOREF_UNIT, unchecked));
+    // The height of the site placement is a thousandth of its 14 m too: the altitude takes the missing 13.986 m.
+    const slipped: CoordinateInfo = { ...frame, siteOrigin: { x: siteE, y: siteN, z: 0.014 } };
+    assert.ok(Math.abs(resolveKmzAltitude(conversion, crs, GEOREF_UNIT, slipped) - 25.986) < 1e-9);
+    assert.equal(resolveKmzAltitude(conversion, crs, GEOREF_UNIT, { ...slipped, lengthUnitScale: undefined }), 12);
   });
 
   it('spatial reference and picking', () => {

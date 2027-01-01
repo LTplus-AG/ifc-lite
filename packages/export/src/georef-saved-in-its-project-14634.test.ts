@@ -151,9 +151,49 @@ describe('a georeference saved into a file with several projects (#14634)', () =
     }
   });
 
+  // The viewer states every value, Scale included, in the unit of the project the opened file names (its store does not
+  // change), so a moved site must not take the new map conversion with it.
+  it.each(ORDERS)('sets only, on a site this session moved to the first project, %s then %s: the values stay with the second', async (a, b) => {
+    for (const crsSet of [false, true]) {
+      const saved = await save(file({ a, b, crsSet }), whole(METRES[b]), (view) => view.setPositionalAttribute(141, 4, '#1'));
+      expect(saved.warnings).toEqual([]);
+      expect(saved.text).toMatch(/=IFCMAPCONVERSION\(#110,/);
+      // The set went with its site, and is stated in the unit it is now read in.
+      expect(await reread(saved.text, METRES[b], METRES[a])).toEqual({ conversion: EDITED, set: EDITED });
+    }
+  });
+
+  it.each(ORDERS)('contexts this session exchanged between the projects, %s then %s: the one the second project has now', async (a, b) => {
+    const swap = (view: MutablePropertyView) => { view.setPositionalAttribute(1, 7, ['#110']); view.setPositionalAttribute(101, 7, ['#10']); };
+    const saved = await save(file({ a, b }), whole(METRES[b]), swap);
+    expect(saved.warnings).toEqual([]);
+    expect(saved.text).toMatch(/=IFCMAPCONVERSION\(#10,/);
+    expect(await reread(saved.text, METRES[b], METRES[b])).toEqual({ conversion: EDITED, set: EDITED });
+    // No georeference yet: the values are in the unit of the first project, which now has the other context.
+    const bare = file({ a, b }).replace(/#15[45]=[^\n]*\n/g, '');
+    const first = await save(bare, whole(METRES[a]), swap);
+    expect(first.text).toMatch(/=IFCMAPCONVERSION\(#110,/);
+  });
+
+  it.each(ORDERS)('a set named in an IfcPropertySetDefinitionSet, %s then %s: as one named alone', async (a, b) => {
+    for (const definitions of ['IFCPROPERTYSETDEFINITIONSET((#154))', 'IFCPROPERTYSETDEFINITIONSET((#170,#154))', '(#170,#154)']) {
+      const named = (shape: Shape) => file(shape).replace('(#140),#154);', `(#140),${definitions});\n#170=IFCPROPERTYSET('0OtherB000000000000001',$,'Pset_Other',$,(#153));`);
+      const beside = await save(named({ a, b, conversionOn: '#10' }), { mapConversion: { eastings: 2600010, northings: 1200020, orthogonalHeight: 430 } });
+      expect(beside.warnings).toEqual([]);
+      expect(await reread(beside.text, METRES[a], METRES[b]), definitions).toEqual({ conversion: EDITED, set: EDITED });
+      const only = await save(named({ a, b }), whole(METRES[b]));
+      expect(only.text, definitions).toMatch(/=IFCMAPCONVERSION\(#110,/);
+      expect(await reread(only.text, METRES[b], METRES[b]), definitions).toEqual({ conversion: EDITED, set: EDITED });
+    }
+  });
+
   it('a set whose relationship names it with leading zeros is still the set of its project', async () => {
-    const saved = await save(file({ a: 'm', b: 'mm', conversionOn: '#10' }).replace('(#140),#154);', '(#140),#000154);'), { mapConversion: { eastings: 2600010, northings: 1200020, orthogonalHeight: 430 } });
-    expect(await reread(saved.text, METRES.m, METRES.mm)).toEqual({ conversion: EDITED, set: EDITED });
+    const text = file({ a: 'm', b: 'mm', conversionOn: '#10' }).replace('(#140),#154);', '(#140),#000154);');
+    // And one that is #0.
+    for (const named of [text, text.replace('#154=', '#0=').replace('#000154', '#0')]) {
+      const saved = await save(named, { mapConversion: { eastings: 2600010, northings: 1200020, orthogonalHeight: 430 } });
+      expect(await reread(saved.text, METRES.m, METRES.mm)).toEqual({ conversion: EDITED, set: EDITED });
+    }
   });
 
   it('a second project that declares no length unit is saved in the first project one', async () => {

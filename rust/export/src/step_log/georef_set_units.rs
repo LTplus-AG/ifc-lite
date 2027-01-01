@@ -4,6 +4,7 @@
 use ifc_lite_core::slot;
 use ifc_lite_processing::project_units::ProjectOwners;
 
+use super::base::definition_refs;
 use super::extract::extract_entity;
 use super::georef_set_members::final_line;
 use super::jsval::JsVal;
@@ -140,8 +141,8 @@ pub(super) fn property_set_project(pass: &Pass<'_, '_>, set: u32) -> Option<u32>
     let mut owner_of = object_projects(pass, &projects);
     for rel in pass.of_type("IFCRELDEFINESBYPROPERTIES") {
         let Some((_, attrs)) = record(pass, rel) else { continue };
-        let to = attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()).and_then(JsVal::as_num);
-        if to != Some(f64::from(set)) {
+        // One set, or several in an `IfcPropertySetDefinitionSet`.
+        if !definition_refs(attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())).contains(&set) {
             continue;
         }
         let objects = attrs.get(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index()).and_then(JsVal::as_arr).unwrap_or_default();
@@ -199,6 +200,25 @@ pub(super) fn unit_unreadable(pass: &Pass<'_, '_>, project: Option<u32>) -> bool
         return false;
     }
     !pass.src.has(id) || file_unit_unreadable(pass, id)
+}
+
+/// Whether a number in the file's length unit means the same for `project`,
+/// as written: the first project, one that declares no readable unit of its
+/// own, or one in the same unit. A georeference that belongs to no later
+/// project in another unit is in that unit.
+pub(super) fn has_file_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> bool {
+    if unit_unreadable(pass, project) {
+        return false;
+    }
+    let first = pass.of_type("IFCPROJECT").first().copied();
+    let declared = |project| declared_length_unit(pass, project).flatten().map(|unit| unit.metres);
+    let Some(own) = declared(project.filter(|_| project != first)) else { return true };
+    // The placeholder readers take where the first project's unit cannot be read or is not declared.
+    let file = declared(first).unwrap_or_else(|| {
+        let decoder = &mut ifc_lite_core::EntityDecoder::new(pass.src.content);
+        first.map_or(1.0, |first| ifc_lite_core::ProjectUnits::resolve(decoder, first).length_unit().scale)
+    });
+    (own - file).abs() <= UNIT_RELATIVE_TOLERANCE * own.max(file)
 }
 
 /// Whether the file, before this session, declares a length unit for

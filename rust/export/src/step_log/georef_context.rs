@@ -5,7 +5,7 @@
 use ifc_lite_core::slot;
 
 use super::georef::UNPLANNED_REFUSAL;
-use super::georef_set_units::{context_project, file_unit_unreadable, object_projects, property_set_project, record, unit_unreadable};
+use super::georef_set_units::{context_project, file_unit_unreadable, has_file_unit, object_projects, property_set_project, record, unit_unreadable};
 use super::jsval::JsVal;
 use super::live_members::current_set_name;
 use super::pass::Pass;
@@ -70,8 +70,10 @@ pub(super) fn refuse_unreadable_unit(
 
 /// `findPreferredGeometricRepresentationContextId`. In a file with several
 /// projects the edited georeference may belong to a later one in another
-/// length unit: only a context of that project can take its values, and none of
-/// a later project whose unit cannot be read takes any. Where this session
+/// length unit: only a context of that project can take its values. Any other
+/// is in the file's unit, which a context of a project in another one cannot
+/// take. The owner is the one the opened file names, whose unit the edit is
+/// in, wherever this session moved its objects since. Where this session
 /// repaired the unit of the project an operation set belongs to, the edit is
 /// in that unit.
 pub(super) fn preferred_context(pass: &Pass<'_, '_>, regenerated: &[(u32, &str)]) -> Option<u32> {
@@ -89,7 +91,7 @@ pub(super) fn preferred_context(pass: &Pass<'_, '_>, regenerated: &[(u32, &str)]
         .filter(|&id| pass.src.has(id))
         .filter(|&id| {
             let project = context_project(pass, Some(id));
-            if owner.is_none() { !unit_unreadable(pass, project) } else { project == owner }
+            if owner.is_none() { has_file_unit(pass, project) } else { project == owner }
         })
         .collect();
     let mut first_3d = None;

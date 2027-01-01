@@ -35,7 +35,8 @@ describe('the viewer reads a later project georeference in its unit (#14634)', (
         const joined = getEffectiveGeoreference(await parse(file(project(0, first), project(1, later, georef))))!;
         assert.equal(joined.lengthUnitScale, METRES[later], `${georef}: ${first} then ${later}`);
         const size = (g: typeof joined) => ((g.mapConversion!.scale ?? 1) * (g.projectedCRS!.mapUnitScale ?? 1)) / g.lengthUnitScale;
-        assert.equal(size(joined), size(alone));
+        assert.ok(Math.abs(size(joined) - 1) < 1e-12 && Math.abs(size(alone) - 1) < 1e-12, `${size(joined)}, ${size(alone)}`);
+        assert.equal(joined.mapConversion!.eastings * joined.projectedCRS!.mapUnitScale!, 2600000);
         assert.equal(joined.mapConversion!.eastings * joined.projectedCRS!.mapUnitScale!, alone.mapConversion!.eastings * alone.projectedCRS!.mapUnitScale!);
       }
     }

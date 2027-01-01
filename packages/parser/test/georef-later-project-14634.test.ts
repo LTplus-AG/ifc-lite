@@ -84,6 +84,16 @@ describe('the georeference of a later project (#14634)', () => {
     expect((await read(project(0, 'm'), padded)).info?.projectLengthUnitScale).toBe(0.001);
   });
 
+  it('finds a property set named in an IfcPropertySetDefinitionSet, alone or beside another', async () => {
+    const set = project(1, 'mm', 'epset');
+    for (const definitions of [`IFCPROPERTYSETDEFINITIONSET((#${LATER + 40}))`, `IFCPROPERTYSETDEFINITIONSET((#${LATER + 45},#${LATER + 40}))`, `(#${LATER + 45},#${LATER + 40})`]) {
+      const text = set.replace(`(#${LATER + 1}),#${LATER + 40});`, `(#${LATER + 1}),${definitions});`);
+      expect(text).not.toBe(set);
+      const { store, info } = await read(project(0, 'm'), text);
+      expect(placement(info, store), definitions).toEqual({ metresPerMetre: 1, eastings: 2600000, height: 400 });
+    }
+  });
+
   it('finds the relationship of property set #0', async () => {
     for (const reference of ['#0', '#00']) {
       const set = project(1, 'mm', 'epset').replace(`#${LATER + 40}=`, '#0=').replace(`),#${LATER + 40});`, `),${reference});`);
@@ -226,6 +236,27 @@ describe('the plane-angle unit of a later rigid operation (#14634)', () => {
       expect(info?.projectLengthUnitScale).toBeUndefined();
       expect(info?.source).toBe(without.info?.source);
       expect(info?.mapConversion).toEqual(without.info?.mapConversion);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not refuse property sets with length coordinates: no angle unit is missing, and the site places the file', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const lengths = sets('').replace('IFCPLANEANGLEMEASURE(0.15)', 'IFCLENGTHMEASURE(2600000.)').replace('IFCPLANEANGLEMEASURE(0.8)', 'IFCLENGTHMEASURE(1200000.)')
+        .replace("IFCLABEL('EPSG:4326')", '$');
+      for (const angle of ['radian', 'unreadable'] as const) {
+        const { info } = await read(project(0, 'm', 'site', 'degree'), project(1, 'm', 'none', angle), lengths);
+        expect(info, angle).toMatchObject({ source: 'siteLocation', mapConversion: { eastings: 8.25, northings: 47.5 } });
+        expect(info?.projectLengthUnitScale, angle).toBeUndefined();
+      }
+      // Plane angles are refused, and so are those whose later copy without a value hides nothing.
+      const copy = sets('').replace(`,#${LATER + 62}));`, `,#${LATER + 62},#${LATER + 67}));`).concat(`\n#${LATER + 67}=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,$,$);`);
+      for (const angles of [sets(''), copy]) {
+        const { info } = await read(project(0, 'm', 'site', 'degree'), project(1, 'm', 'none', 'unreadable'), angles);
+        expect([info?.mapConversion, info?.projectLengthUnitScale]).toEqual([undefined, null]);
+      }
     } finally {
       warn.mockRestore();
     }

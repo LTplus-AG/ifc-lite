@@ -144,6 +144,54 @@ fn a_set_on_a_moved_site_is_saved_in_the_unit_of_its_new_project_14634() {
     }
 }
 
+/// The host states every value, Scale included, in the unit of the project the
+/// opened file names, so a moved site must not take the new map conversion
+/// with it. Its set is stated in the unit it is now read in.
+#[test]
+fn sets_on_a_moved_site_leave_the_new_conversion_in_its_project_14634() {
+    let move_site = r##"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":141,"attributeName":"@4","newValue":"#1"}"##;
+    for (a, b) in ORDERS {
+        for crs_set in [false, true] {
+            let (text, warnings) = save_after(move_site, &file(&Shape { crs_set, ..sets_only(a, b) }), Some(metres(b)));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert!(text.contains("=IFCMAPCONVERSION(#110,"), "{a} then {b}: {text}");
+            assert_eq!(reread(&text, metres(a)), (EDITED, EDITED), "{a} then {b}, {crs_set}\n{text}");
+        }
+    }
+}
+
+/// The context the project has once the session exchanged them.
+#[test]
+fn exchanged_contexts_are_taken_from_their_new_project_14634() {
+    let swap = r##"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":1,"attributeName":"@7","newValue":["#110"]},{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":101,"attributeName":"@7","newValue":["#10"]}"##;
+    for (a, b) in ORDERS {
+        let (text, warnings) = save_after(swap, &file(&sets_only(a, b)), Some(metres(b)));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(text.contains("=IFCMAPCONVERSION(#10,"), "{a} then {b}: {text}");
+        assert_eq!(reread(&text, metres(a)), (EDITED, EDITED), "{a} then {b}\n{text}");
+        // No georeference yet: the values are in the unit of the first project, which now has the other context.
+        let bare: Vec<String> = file(&sets_only(a, b)).lines().filter(|line| !line.starts_with("#154=") && !line.starts_with("#155=")).map(str::to_string).collect();
+        let (text, _) = save_after(swap, &bare.join("\n"), Some(metres(a)));
+        assert!(text.contains("=IFCMAPCONVERSION(#110,"), "{a} then {b}: {text}");
+        assert_eq!(place(&text, metres(a)), EDITED, "{a} then {b}\n{text}");
+    }
+}
+
+#[test]
+fn a_set_named_in_a_definition_set_is_saved_in_its_project_14634() {
+    for (a, b) in ORDERS {
+        for definitions in ["IFCPROPERTYSETDEFINITIONSET((#154))", "IFCPROPERTYSETDEFINITIONSET((#170,#154))", "(#170,#154)"] {
+            let named = |text: String| text.replace("(#140),#154);", &format!("(#140),{definitions});\n#170=IFCPROPERTYSET('0OtherB000000000000001',$,'Pset_Other',$,(#153));"));
+            let (text, warnings) = save(&named(file(&Shape { conversion_on: Some("#10"), ..sets_only(a, b) })), None);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(reread(&text, metres(a)), (EDITED, EDITED), "{a} then {b}, {definitions}\n{text}");
+            let (text, _) = save(&named(file(&sets_only(a, b))), Some(metres(b)));
+            assert!(text.contains("=IFCMAPCONVERSION(#110,"), "{a} then {b}, {definitions}: {text}");
+            assert_eq!(reread(&text, metres(a)), (EDITED, EDITED), "{a} then {b}, {definitions}\n{text}");
+        }
+    }
+}
+
 #[test]
 fn a_second_project_without_a_length_unit_is_saved_in_the_first_ones_14634() {
     let (text, warnings) = save(&file(&Shape { b: None, conversion_on: Some("#110"), ..sets_only("mm", "mm") }), None);

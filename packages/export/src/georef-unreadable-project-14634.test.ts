@@ -66,7 +66,11 @@ describe('georeferencing edits and a later project with an unreadable length uni
   it('puts a new map conversion on no context of such a project', async () => {
     const plan = project(0, 'm').replace("'Model',3,", "'Plan',2,");
     expect((await save(file(plan, project(1, 'unreadable')), WHOLE)).text).toMatch(/=IFCMAPCONVERSION\(#10,/);
-    expect((await save(file(plan, project(1, 'mm')), WHOLE)).text).toMatch(new RegExp(`=IFCMAPCONVERSION\\(#${LATER + 10},`));
+    // Nor on one of a project in another unit: the values are in the first project's. One in the same unit takes them.
+    expect((await save(file(plan, project(1, 'mm')), WHOLE)).text).toMatch(/=IFCMAPCONVERSION\(#10,/);
+    for (const unit of ['m', 'none'] as const) {
+      expect((await save(file(plan, project(1, unit)), WHOLE)).text).toMatch(new RegExp(`=IFCMAPCONVERSION\\(#${LATER + 10},`));
+    }
   });
 
   describe('placed by property sets alone', () => {

@@ -88,8 +88,8 @@ fn a_readable_inherited_repaired_or_first_projects_unit_is_still_edited_14634() 
 
 #[test]
 fn a_new_conversion_goes_on_no_context_of_such_a_project_14634() {
-    // A has a 2D context only, so B's 3D one would be preferred.
-    for (b, context) in [(UNREADABLE, "#10"), (MILLIMETRE, "#110")] {
+    // A has a 2D context only, so B's 3D one would be preferred: taken where B is in A's unit, in which the values are.
+    for (b, context) in [(UNREADABLE, "#10"), (MILLIMETRE, "#10"), (METRE, "#110")] {
         let text = file(METRE, Some(b), None).replacen("'Model',3,", "'Plan',2,", 1);
         let saved = save(&text, "", WHOLE).expect("export");
         assert!(saved.contains(&format!("=IFCMAPCONVERSION({context},")), "{saved}");

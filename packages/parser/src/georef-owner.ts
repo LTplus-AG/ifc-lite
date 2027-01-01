@@ -25,8 +25,10 @@ import { EntityExtractor } from './entity-extractor.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { GeoreferenceInfo } from './georef-extractor.js';
 import { computeTransformMatrix } from './georef-transform.js';
-import { getReference } from './attribute-helpers.js';
+import { getReference, getString } from './attribute-helpers.js';
+import { isCountedValue, unwrapNominalValue } from './georef-epset.js';
 import { resolveOwningIfcProjectId } from './owning-project.js';
+import { propertyDefinitionRefsOfValue } from './property-definition-value.js';
 import { extractLengthUnitScale } from './unit-extractor.js';
 import { extractProjectUnits } from './project-units.js';
 
@@ -47,11 +49,16 @@ function readerOf(store: IfcDataStore): Reader {
   };
 }
 
-/** The project that lists representation context `contextId` (or the context it is a sub-context of). */
-export function contextOwnerProject(store: IfcDataStore, contextId: number | undefined): number | undefined {
-  const projects = projectIds(store);
+/**
+ * The project that lists representation context `contextId` (or the context it is a sub-context of): in the file, or in
+ * `session`, the live projects and records of a caller that edits it.
+ */
+export function contextOwnerProject(
+  store: IfcDataStore, contextId: number | undefined, session?: { projects: readonly number[]; read: Reader },
+): number | undefined {
+  const projects = session?.projects ?? projectIds(store);
   if (projects.length <= 1 || contextId === undefined || !store.source?.length || !store.entityIndex) return undefined;
-  const read = readerOf(store);
+  const read = session?.read ?? readerOf(store);
   // A visited set bounds the ParentContext walk, cycles included.
   const chain = new Set<number>();
   for (let id: number | undefined = contextId; id !== undefined && !chain.has(id);) {
@@ -93,7 +100,8 @@ export function propertySetOwnerProject(store: IfcDataStore, psetId: number): nu
     const ref = store.entityIndex.byId.get(relId);
     if (!ref || !namesReference(store.source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength), psetId)) continue;
     const rel = read(relId);
-    if (getReference(rel?.attributes[5]) !== psetId) continue;
+    // One set, or several in an IfcPropertySetDefinitionSet.
+    if (!propertyDefinitionRefsOfValue(rel?.attributes[5], (ref) => getReference(ref) ?? null).includes(psetId)) continue;
     const objects = rel?.attributes[4];
     for (const object of Array.isArray(objects) ? objects : []) {
       const id = getReference(object);
@@ -140,6 +148,18 @@ export function hasUnreadableLengthUnit(store: IfcDataStore, projectId: number |
   return projectId !== undefined && projects.indexOf(projectId) > 0 && ownLengthUnitScale(store, projectId) === null;
 }
 
+/**
+ * Whether a number in the file's length unit means the same for `projectId`: the first project, one that declares no
+ * unit of its own, or one in the same unit. A new georeference, which belongs to no project yet, is in that unit (#14634).
+ */
+export function hasFileLengthUnit(store: IfcDataStore, projectId: number | undefined): boolean {
+  if (projectId === undefined || projectIds(store).indexOf(projectId) <= 0) return true;
+  const own = ownLengthUnitScale(store, projectId);
+  if (own === undefined) return true;
+  const file = fileLengthUnitScale(store);
+  return own !== null && Math.abs(own - file) <= 1e-9 * Math.max(own, file);
+}
+
 function fileLengthUnitScale(store: IfcDataStore): number {
   const stated = store.lengthUnitScale;
   return typeof stated === 'number' && Number.isFinite(stated) && stated > 0 ? stated : extractLengthUnitScale(store.source, store.entityIndex);
@@ -172,6 +192,24 @@ export function planeAngleUnitProject(store: IfcDataStore, owner: number | undef
   const units = extractProjectUnits(store.source, store.entityIndex, owner);
   if (units.isUnreadable('PLANEANGLEUNIT')) return { project: owner, unreadable: true };
   return { project: units.resolvedForUnitType('PLANEANGLEUNIT') === undefined ? first : owner, unreadable: false };
+}
+
+/**
+ * Whether a rigid operation stated in property sets is in the plane-angle unit of a project: `operation` states plane
+ * angles, and `crs`, its `ePSet_GeographicCRS`, no AngleUnit (an unset or empty one is none). The last copy of a
+ * property that has a value counts, as the reader takes them.
+ */
+export function needsProjectAngleUnit(
+  operation: Pick<Entity, 'attributes'> | undefined, crs: Pick<Entity, 'attributes'> | undefined,
+  read: (id: number) => Pick<Entity, 'attributes'> | undefined,
+): boolean {
+  const valueOf = (set: Pick<Entity, 'attributes'> | undefined, name: string): unknown => {
+    const members = set?.attributes[4];
+    return (Array.isArray(members) ? members : []).map((ref) => read(getReference(ref) ?? -1)?.attributes)
+      .filter((member) => getString(member?.[0]) === name && isCountedValue(unwrapNominalValue(member?.[2]))).at(-1)?.[2];
+  };
+  const first = valueOf(operation, 'FirstCoordinate');
+  return Array.isArray(first) && String(first[0]).toUpperCase() === 'IFCPLANEANGLEMEASURE' && valueOf(crs, 'AngleUnit') === undefined;
 }
 
 /**

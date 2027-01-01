@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RelationshipType } from '@ifc-lite/data';
-import { georefPsetKey, hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
+import { georefPsetKey, hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, propertyDefinitionRefsOfValue, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { ExportPass } from './step-exporter.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
@@ -148,7 +148,7 @@ export function propertySetProject(pass: ExportPass, ctx: PropertySetContext, se
     // The source text rules out a relationship only where the session did not edit it: an edit can attach the set.
     if (!isEdited(pass, ctx, relId) && !names.test(entityLineText(ctx, relId) ?? '')) continue;
     const rel = finalRecord(pass, ctx, relId);
-    if (rel?.attributes[5] !== setId) continue;
+    if (!rel || !propertyDefinitionRefsOfValue(rel.attributes[5], (ref) => (typeof ref === 'number' ? ref : null)).includes(setId)) continue;
     for (const object of Array.isArray(rel.attributes[4]) ? rel.attributes[4] : []) {
       const owner = typeof object === 'number' ? ownerOf(object) : undefined;
       if (owner !== undefined) return owner;
@@ -209,6 +209,19 @@ function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, project: 
 export function isUnitUnreadable(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): boolean {
   if (project === undefined || project === pass.effective.byType.get('IFCPROJECT')?.[0]) return false;
   return (pass.isOverlayCreated(project) || hasUnreadableLengthUnit(ctx.dataStore, project)) && declaredLengthUnit(pass, ctx, project) === null;
+}
+
+/**
+ * Whether a number in the file's length unit means the same for `project`, as written (`hasFileLengthUnit` in
+ * `@ifc-lite/parser`): a georeference that belongs to no later project in another unit is in that unit.
+ */
+export function hasFileUnit(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): boolean {
+  if (isUnitUnreadable(pass, ctx, project)) return false;
+  const first = pass.effective.byType.get('IFCPROJECT')?.[0];
+  const own = project === first ? null : declaredLengthUnit(pass, ctx, project);
+  if (!own) return true;
+  const file = declaredLengthUnit(pass, ctx, first)?.metres ?? ctx.dataStore.lengthUnitScale ?? 1;
+  return Math.abs(own.metres - file) <= 1e-9 * Math.max(own.metres, file);
 }
 
 /**

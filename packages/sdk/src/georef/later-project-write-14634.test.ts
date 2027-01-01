@@ -9,15 +9,16 @@
 
 import { describe, expect, it } from 'vitest';
 import { extractGeoreferencingOnDemand, parseModel } from '@ifc-lite/parser';
-import { file, LATER, project } from '../../../parser/test/support/georef-projects.js';
+import { file, LATER, METRES, project } from '../../../parser/test/support/georef-projects.js';
 import { openModel } from '../headless.js';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
 /** Replace the georeference of `text` through the SDK, export it and read it again. */
-async function replace(text: string, scale: number) {
+async function replace(text: string, scale: number, edit: (model: Awaited<ReturnType<typeof openModel>>) => void = () => {}) {
   const model = await openModel(bytes(text), { disableWorkerScan: true });
   try {
+    edit(model);
     model.bim.georef.set({
       replace: true,
       ProjectedCRS: { Name: 'EPSG:2056', MapUnit: 'METRE' },
@@ -56,6 +57,25 @@ describe('bim.georef and the georeference of a later project (#14634)', () => {
     const { written, eastings, size } = await replace(file(project(0, 'mm'), project(1, 'mm', 'conversion')), 0.001);
     expect(written).toMatch(/=IFCMAPCONVERSION\(#10,/);
     expect({ eastings, size }).toEqual({ eastings: 2600010, size: 1 });
+  });
+
+  const at = (expressId: number) => ({ modelId: 'model', expressId });
+  const swap: Parameters<typeof replace>[2] = ({ bim }) => { bim.store.setPositionalAttribute(at(1), 7, [`#${LATER + 10}`]); bim.store.setPositionalAttribute(at(LATER + 1), 7, ['#10']); };
+
+  it.each([['m', 'mm', 0.001], ['mm', 'm', 1]] as const)('takes the context that project has once the session exchanged them, %s then %s', async (first, later, scale) => {
+    const { written, eastings, size } = await replace(file(project(0, first), project(1, later, 'epset')), scale, swap);
+    expect(written).toMatch(/=IFCMAPCONVERSION\(#10,/);
+    expect({ eastings, size }).toEqual({ eastings: 2600010, size: 1 });
+  });
+
+  it.each([['m', 'mm', 0.001], ['mm', 'm', 1]] as const)('IFC2X3: refuses a site the session moved to a project in another unit, %s then %s', async (first, later, scale) => {
+    const moved = (from: number, to: number): Parameters<typeof replace>[2] => ({ bim }) => bim.store.setPositionalAttribute(at(from), 4, `#${to}`);
+    const text = ifc2x3(file(project(0, first), project(1, later, 'epset')));
+    await expect(replace(text, scale, moved(LATER + 21, 1))).rejects.toThrow(/has no IfcSite of its own\. Nothing was written/);
+    // The only site, moved away from the first project, whose unit the values of a new georeference are in.
+    const one = ifc2x3(file(project(0, first), project(1, later).split('\n').filter((line) => !/^#100002[01]=/.test(line)).join('\n')));
+    await expect(replace(one, METRES[first], moved(21, LATER + 1))).rejects.toThrow(/has no IfcSite of its own\. Nothing was written/);
+    expect(await replace(one, METRES[first])).toMatchObject({ eastings: 2600010, size: 1 });
   });
 
   it('refuses, and writes nothing, when that project has no context', async () => {

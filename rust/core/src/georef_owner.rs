@@ -59,7 +59,9 @@ pub(super) fn property_set_project(
             continue;
         }
         let Ok(rel) = decoder.decode_by_id(id) else { continue };
-        if rel.get_ref(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()) != Some(pset) {
+        // One set, or several in an IfcPropertySetDefinitionSet.
+        let sets = rel.get_refs(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index());
+        if !sets.is_some_and(|sets| sets.contains(&pset)) {
             continue;
         }
         for object in rel.ref_list_at(slot::IfcRelDefinesByProperties::RELATED_OBJECTS).unwrap_or_default() {

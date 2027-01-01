@@ -92,16 +92,29 @@ describe('bim.georef and a later project with an unreadable length unit (#14634)
     });
     expect(written).toMatch(/=IFCMAPCONVERSION\(#10,/);
     expect((await reread(written))?.mapConversion?.eastings).toBe(2600010);
-    // A readable unit: the 3D context, as before.
-    const preferred = await session(file(plan, project(1, 'mm')), (model, exported) => {
-      model.bim.georef.set(WHOLE);
-      return exported();
-    });
-    expect(preferred).toMatch(new RegExp(`=IFCMAPCONVERSION\\(#${LATER + 10},`));
+    // A readable unit: the 3D context, where it is the unit of the first project, in which the values are.
+    for (const [unit, context] of [['m', LATER + 10], ['mm', 10]] as const) {
+      const preferred = await session(file(plan, project(1, unit)), (model, exported) => {
+        model.bim.georef.set(WHOLE);
+        return exported();
+      });
+      expect(preferred, unit).toMatch(new RegExp(`=IFCMAPCONVERSION\\(#${context},`));
+    }
     // IFC2X3: its site is the only one.
     const noSite = project(0, 'm').split('\n').filter((line) => !/^#(20|21)=/.test(line)).join('\n');
     await session(ifc2x3(file(noSite, project(1, 'unreadable'))), (model) => {
       expect(() => model.bim.georef.set(WHOLE)).toThrow(/length unit of a later IfcProject cannot be read/);
+    });
+  });
+
+  it('setSite asks the project the session moved the site to', async () => {
+    await session(file(project(0, 'm'), project(1, 'unreadable', 'site')), (model, exported) => {
+      const at = (expressId: number) => ({ modelId: 'model', expressId });
+      model.bim.store.setPositionalAttribute(at(21), 4, `#${LATER + 1}`);
+      model.bim.store.setPositionalAttribute(at(LATER + 21), 4, '#1');
+      expect(() => model.bim.georef.setSite({ siteId: 20, RefElevation: 410 })).toThrow(UNKNOWN_UNIT);
+      model.bim.georef.setSite({ siteId: LATER + 20, RefElevation: 410 });
+      expect(exported()).toMatch(new RegExp(`^#${LATER + 20}=.*410\\.`, 'm'));
     });
   });
 

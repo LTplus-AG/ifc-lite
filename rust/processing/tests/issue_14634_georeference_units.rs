@@ -252,6 +252,36 @@ fn a_property_set_named_with_leading_zeros_is_found_14634() {
     }
 }
 
+#[test]
+fn a_property_set_named_in_a_definition_set_is_found_14634() {
+    let set = project(1, "mm", "epset", "none");
+    let (one, other) = (LATER + 40, LATER + 45);
+    for definitions in [format!("IFCPROPERTYSETDEFINITIONSET((#{one}))"), format!("IFCPROPERTYSETDEFINITIONSET((#{other},#{one}))"), format!("(#{other},#{one})")] {
+        let text = set.replace(&format!("),#{one});"), &format!("),{definitions});"));
+        assert_ne!(text, set);
+        assert_eq!(answer(&[project(0, "m", "none", "none"), text]).1.length_unit_scale, Some(0.001), "{definitions}");
+    }
+}
+
+/// Lengths against a geographic CRS are refused for themselves: no angle unit
+/// is missing, and the site of the first project places the file.
+#[test]
+fn sets_with_length_coordinates_need_no_angle_unit_14634() {
+    let id = |n: u32| n + LATER;
+    let sets = |measure: &str| format!(
+        "#{}=IFCPROPERTYSET('1rigidset0000000000000',$,'ePSet_RigidOperation',$,(#{},#{}));\n#{}=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,{measure}(1.),$);\n#{}=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,{measure}(1.),$);\n#{}=IFCPROPERTYSET('1geographicset000000000',$,'ePSet_GeographicCRS',$,());\n#{}=IFCRELDEFINESBYPROPERTIES('1rigidrel0000000000000',$,$,$,(#{}),#{});",
+        id(60), id(61), id(62), id(61), id(62), id(63), id(66), id(20), id(60)
+    );
+    let read = |angle: &str, measure: &str| {
+        let (geo, units) = answer(&[project(0, "m", "site", "degree"), project(1, "m", "none", angle), sets(measure)]);
+        (geo.source, units.refused)
+    };
+    for angle in ["radian", "unreadable"] {
+        assert_eq!(read(angle, "IFCLENGTHMEASURE"), (Some("siteLocation".into()), None), "{angle}");
+    }
+    assert_eq!(read("unreadable", "IFCPLANEANGLEMEASURE"), (None, Some(LATER + 1)));
+}
+
 /// The plain set of the first project, in metres, states no northing; the
 /// scaled set of the second one does, in its own unit.
 #[test]

@@ -146,6 +146,19 @@ describe('createMCPServer viewer forwarding and callTool cancellation', () => {
       code: ToolErrorCode.CANCELLED,
       message: 'stopped by caller',
     });
+
+    const nanController = new AbortController();
+    const nanCall = server.callTool(
+      { name: 'throw_reason', arguments: {} },
+      { signal: nanController.signal, progress: NOOP_PROGRESS },
+    );
+    nanController.abort(Number.NaN);
+
+    const nanCancelled = await nanCall;
+    expect(nanCancelled.isError).toBe(true);
+    expect(nanCancelled.structuredContent).toMatchObject({
+      code: ToolErrorCode.CANCELLED,
+    });
   });
 
   it('keeps INTERNAL_ERROR when a tool throws an internal AbortError while the caller signal is still live', async () => {

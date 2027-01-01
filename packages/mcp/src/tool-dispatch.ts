@@ -105,7 +105,7 @@ export async function executeToolCall(
       log.log('error', `tools/call ${params.name} threw`, { error: err.message });
       return withScanHint(err, ctx, (validation.value as { model_id?: string }).model_id).toToolResult();
     }
-    if (channel.signal.aborted && (isAbortError(err) || err === channel.signal.reason)) {
+    if (channel.signal.aborted && (isAbortError(err) || Object.is(err, channel.signal.reason))) {
       const message = describeThrown(err) || `Tool '${params.name}' was cancelled.`;
       log.log('info', `tools/call ${params.name} cancelled`, { error: message });
       return toolError({

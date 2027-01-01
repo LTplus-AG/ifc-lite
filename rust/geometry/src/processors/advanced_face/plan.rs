@@ -6,12 +6,14 @@ use super::bspline_trim::TrimmedBSplinePlan;
 use super::extrusion::ExtrusionMesh;
 use super::{bounds, note_untrimmed_bspline_face, parse_rational_weights};
 use crate::{Error, Mesh, Point3, Result, TessellationQuality};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 #[derive(Debug, Clone)]
 pub(crate) struct FacePlan {
     pub(super) geometry: FaceGeometry,
     pub(super) reverse: bool,
+    /// The `IfcPlane` that the face names, and its `SameSense`.
+    pub(super) plane: Option<(u32, bool)>,
     #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
     face_id: u32,
     #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
@@ -135,17 +137,14 @@ pub(crate) fn lower_face(
         .resolve_ref(surface_attr)?
         .ok_or_else(|| Error::geometry("Failed to resolve FaceSurface".to_string()))?;
     let surface_type = surface.ifc_type.as_str().to_uppercase();
+    let same_sense = face.get(slot::IfcFaceSurface::SAME_SENSE.index()).and_then(|value| value.as_bool());
     let (geometry, parameterized, flipped) = lower_surface(face, &surface, &surface_type, decoder, quality, rtc_file_units)?;
     Ok(FacePlan {
         geometry,
         // SameSense is relative to the face's own surface, whose normal a
         // bounded surface may reverse against the basis it is meshed on.
-        reverse: parameterized
-            && face
-                .get(slot::IfcFaceSurface::SAME_SENSE.index())
-                .and_then(|value| value.as_bool())
-                .unwrap_or(true)
-                == flipped,
+        reverse: parameterized && same_sense.unwrap_or(true) == flipped,
+        plane: same_sense.filter(|_| surface.ifc_type == IfcType::IfcPlane).map(|same| (surface.id, same)),
         #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         face_id: face.id,
         #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
@@ -279,6 +278,7 @@ pub(crate) fn lower_planar_regions(
         .map(|geometry| FacePlan {
             geometry,
             reverse: false,
+            plane: None,
             #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
             face_id: face.id,
             #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
@@ -327,6 +327,7 @@ pub(in crate::processors) fn lower_bounded_item(
     Ok(FacePlan {
         geometry: super::bounded::lower_item_geometry(surface, decoder, quality, rtc)?,
         reverse: false,
+        plane: None,
         #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]
         face_id: surface.id,
         #[cfg(any(feature = "observability", all(feature = "debug_geometry", not(all(target_arch = "wasm32", target_os = "unknown")))))]

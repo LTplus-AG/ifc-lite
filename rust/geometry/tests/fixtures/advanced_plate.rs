@@ -6,7 +6,7 @@
 
 use super::solid::{reversed, Round, Solid};
 use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
-use ifc_lite_geometry::Mesh;
+use ifc_lite_geometry::{Mesh, TessellationQuality};
 
 /// West, south, east and north side.
 pub type Place = [f64; 4];
@@ -21,11 +21,14 @@ pub fn back(mut corners: Corners) -> Corners {
     corners
 }
 
-/// A plate 4 m by 3 m and 1 m thick, and beside it a drum: a shell without a
-/// round face is left alone.
+/// A plate 4 m by 3 m and 1 m thick, and beside it a drum, so that the shell has a
+/// round face.
+#[derive(Clone)]
 pub struct Plate {
     pub solid: Solid,
     pub top: usize,
+    /// How many of the faces belong to the drum. They come first.
+    pub drum: usize,
 }
 
 pub const PLATE: Place = [0., 0., 4., 3.];
@@ -47,10 +50,24 @@ impl Plate {
         solid.filled(down, &reversed(&low.edges), true);
         solid.filled(up, &high.edges, true);
         let (down, top) = (solid.level(0., false), solid.level(1., true));
-        let mut plate = Self { solid, top };
+        let drum = solid.faces.len();
+        let mut plate = Self { solid, top, drum };
         plate.face(down, &back(corners.iter().map(|&[x, y, _]| [x, y, 0.]).collect()));
         plate.walls(corners, 0., 1., open);
         plate
+    }
+
+    /// The plate alone: a shell of plane faces only (#16094).
+    pub fn bare(mut self) -> Self {
+        self.solid.faces.drain(..self.drum);
+        self.drum = 0;
+        self
+    }
+
+    /// The plate with its drum and without it, if it has one.
+    pub fn both(self) -> Vec<(&'static str, Self)> {
+        let bare = self.clone().bare();
+        if self.drum == 0 { vec![("bare", bare)] } else { vec![("with a drum", self), ("bare", bare)] }
     }
 
     /// A filled face.
@@ -103,25 +120,43 @@ pub fn top(mesh: &Mesh) -> (f64, f64) {
 }
 
 /// The edges without a partner and the volume without the drum.
-pub fn open_and_volume(mesh: &Mesh) -> (usize, f64) {
+pub fn open_and_volume(mesh: &Mesh, drum: bool) -> (usize, f64) {
     let edges = EdgeLedger::build(mesh, VertexKey::GridMul(1e6), Degenerate::Reject);
     assert!(!edges.rejected() && !edges.is_empty());
     let step = std::f64::consts::TAU / 37.;
-    (edges.unbalanced().count(), signed_volume(mesh) - 0.25 * 18.5 * step.sin())
+    let drum = if drum { 0.25 * 18.5 * step.sin() } else { 0. };
+    (edges.unbalanced().count(), signed_volume(mesh) - drum)
+}
+
+/// The levels to look at: plane faces alone do not change with them, so their proof
+/// must not either.
+fn levels(plate: &Plate) -> Vec<TessellationQuality> {
+    use TessellationQuality::{High, Highest, Low, Lowest, Medium};
+    if plate.drum == 0 { vec![Lowest, Low, Medium, High, Highest] } else { vec![plate.solid.quality] }
 }
 
 pub fn assert_cut(what: &str, plate: Plate, area: f64, volume: f64) {
-    let mesh = plate.solid.mesh();
-    let ((open, got), (up, down)) = (open_and_volume(&mesh), top(&mesh));
-    assert_eq!(open, 0, "{what}: edges without a partner");
-    assert!((got - volume).abs() < 1e-3, "{what}: {got} m3, not {volume}");
-    assert!((up - area).abs() < 1e-5 && down < 1e-9, "{what}: {up} m2 up and {down} m2 down, not {area}");
+    for (kind, mut plate) in plate.both() {
+        for quality in levels(&plate) {
+            plate.solid.quality = quality;
+            let (what, mesh) = (format!("{what}, {kind}, {quality:?}"), plate.solid.clone().mesh());
+            let ((open, got), (up, down)) = (open_and_volume(&mesh, plate.drum > 0), top(&mesh));
+            assert_eq!(open, 0, "{what}: edges without a partner");
+            assert!((got - volume).abs() < 1e-3, "{what}: {got} m3, not {volume}");
+            assert!((up - area).abs() < 1e-5 && down < 1e-9, "{what}: {up} m2 up and {down} m2 down, not {area}");
+        }
+    }
 }
 
 /// Nothing is cut: the top and the lid lie on each other as the file gives them.
 pub fn assert_uncut(what: &str, plate: Plate, area: f64) {
-    let (up, down) = top(&plate.solid.mesh());
-    assert!((up + down - area).abs() < 1e-5, "{what}: {up} m2 up and {down} m2 down, not {area} together");
+    for (kind, mut plate) in plate.both() {
+        for quality in levels(&plate) {
+            plate.solid.quality = quality;
+            let (up, down) = top(&plate.solid.clone().mesh());
+            assert!((up + down - area).abs() < 1e-5, "{what}, {kind}, {quality:?}: {up} m2 up and {down} m2 down, not {area} together");
+        }
+    }
 }
 
 pub const LID: Place = [1., 1., 3., 2.];

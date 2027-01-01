@@ -43,7 +43,7 @@ fn planar_plans(face: &DecodedEntity, decoder: &mut EntityDecoder, quality: Tess
     let rtc = rtc_file_units.unwrap_or((0.0, 0.0, 0.0));
     Ok(super::bounds::face_regions(face, decoder, quality)?
         .into_iter()
-        .filter_map(|bounds| bounds.outer.map(|outer| PlanarPlan { outer, hole_points: bounds.holes, rtc }))
+        .filter_map(|bounds| bounds.outer.map(|outer| PlanarPlan { outer, hole_points: bounds.holes, rtc, triangles: None }))
         .collect())
 }
 

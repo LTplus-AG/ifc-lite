@@ -64,7 +64,7 @@ pub(crate) fn lower_brep(
             let mut entries = lower_faces(faces, decoder, quality, rtc_file_units);
             let shell: Option<Vec<_>> = entries.iter_mut().map(|entry| Some((entry.id, entry.plan.as_mut()?))).collect();
             if let Some(mut shell) = shell {
-                openings::cut_openings(&mut shell, decoder, quality);
+                openings::cut_openings(&mut shell, round, decoder, quality);
             }
             entries
         },

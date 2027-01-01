@@ -132,7 +132,7 @@ impl GeometryHasher {
                 self.quantize_corner(&world[1]),
                 self.quantize_corner(&world[2]),
             ];
-            tri.sort_unstable();
+            crate::shared_sort::sort3_ord(&mut tri);
 
             // Skip degenerate (zero-area) triangles. After quantization,
             // coincident or colinear corners carry no shape signal, and

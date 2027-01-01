@@ -81,7 +81,7 @@ pub(super) fn cut(host: &Mesh, ctx: &VoidContext, quality: TessellationQuality) 
             // Each end must have a back, an interface and a front
             // corner, at the same three depths as the opposite end.
             let mut ends = wall;
-            ends.sort_by(|a, b| depth(*b).total_cmp(&depth(*a)));
+            crate::shared_sort::stable_sort_by_dyn(&mut ends, &|a, b| depth(*b).total_cmp(&depth(*a)));
             let thick = depth(ends[0]);
             if thick <= G
                 || thick >= width
@@ -110,7 +110,7 @@ pub(super) fn cut(host: &Mesh, ctx: &VoidContext, quality: TessellationQuality) 
             }
             let outer = [ends[0], ends[1], right, left];
             let mut inner = profile;
-            inner.sort_by(|a, b| along(*a).total_cmp(&along(*b)));
+            crate::shared_sort::stable_sort_by_dyn(&mut inner, &|a, b| along(*a).total_cmp(&along(*b)));
             if depth(inner[0]) < depth(inner[1]) {
                 inner.swap(0, 1);
             }
@@ -320,7 +320,7 @@ fn short_finish(host: &Mesh, profile: [V; 4], bottom: f64, top: f64) -> Option<M
                 }
                 let mut tool = profile;
                 let along = |p: V| (p - end).dot(&u);
-                tool.sort_by(|a, b| along(*a).total_cmp(&along(*b)));
+                crate::shared_sort::stable_sort_by_dyn(&mut tool, &|a, b| along(*a).total_cmp(&along(*b)));
                 let trim = -along(tool[0]);
                 if tool[1] != end
                     || along(tool[2]) <= G

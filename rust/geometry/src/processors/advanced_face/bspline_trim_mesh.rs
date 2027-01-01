@@ -204,7 +204,7 @@ pub(super) fn inside_triangles(triangles: &[usize], constraints: &[(usize, usize
             edges.push((a as u128) << 64 | (b as u128) << 32 | t as u128);
         }
     }
-    edges.sort_unstable();
+    crate::shared_sort::sort_u128s(&mut edges);
     let triangle = |at: usize| edges[at] as u32 as usize;
     let mut parity: Vec<Option<bool>> = vec![None; count];
     let mut queue = std::collections::VecDeque::new();

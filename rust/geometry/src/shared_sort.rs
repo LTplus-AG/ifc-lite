@@ -40,6 +40,10 @@ pub(crate) fn sort_by_value_then_index(items: &mut [(f64, usize)]) {
     stable_sort_by(items, |a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
 }
 
+mod dyn_sort;
+
+pub(crate) use dyn_sort::{sort3_by, sort3_ord, stable_sort_by_dyn};
+
 #[cfg(test)]
 #[path = "shared_sort_tests.rs"]
 mod tests;

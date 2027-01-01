@@ -295,7 +295,7 @@ impl CutCache {
         if hosts.len() < MIN_GROUP {
             return None;
         }
-        hosts.sort_unstable_by_key(|&(id, _)| id);
+        crate::stable_sort_by(&mut hosts, |a, b| a.0.cmp(&b.0));
         let mut decoder = decoder();
         let mut scratch = Scratch::default();
         let mut coarse: FxHashMap<u64, Vec<Host>> = FxHashMap::default();
@@ -317,7 +317,7 @@ impl CutCache {
         let mut groups: Vec<Vec<u32>> = Vec::new();
         for mut members in buckets.into_values().filter(|members| members.len() >= MIN_GROUP) {
             // Id order, so which hosts group does not depend on map order.
-            members.sort_unstable_by_key(|&(id, _)| id);
+            crate::stable_sort_by(&mut members, |a, b| a.0.cmp(&b.0));
             // Each member joins the first of the first `COMPARED_GROUPS` groups
             // whose first member it equals, or starts its own.
             let mut split: Vec<(&[u32], Vec<u32>)> = Vec::new();
@@ -338,7 +338,7 @@ impl CutCache {
     /// group is its representative.
     pub(super) fn from_groups(mut groups: Vec<Vec<u32>>) -> Self {
         groups.iter_mut().for_each(|ids| ids.sort_unstable());
-        groups.sort_unstable_by_key(|ids| ids[0]);
+        crate::stable_sort_by(&mut groups, |a, b| a[0].cmp(&b[0]));
         let mut cache = Self { slots: Vec::with_capacity(groups.len()), host_slot: FxHashMap::default() };
         if collecting_groups() {
             GROUPS.lock().unwrap_or_else(|e| e.into_inner()).extend(groups.iter().cloned());

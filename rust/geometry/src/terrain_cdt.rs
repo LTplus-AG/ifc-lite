@@ -164,7 +164,7 @@ fn split_segments_at_vertices(
                 vertices.push(index);
             }
         }
-        vertices.sort_by(|left, right| {
+        crate::shared_sort::stable_sort_by_dyn(&mut vertices, &|left, right| {
             let left_dx = points[*left][0] - points[a][0];
             let left_dy = points[*left][1] - points[a][1];
             let right_dx = points[*right][0] - points[a][0];

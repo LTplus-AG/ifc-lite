@@ -119,7 +119,7 @@ fn axis_candidates(t: &[[f64; 3]; 3]) -> [DropAxis; 3] {
     ];
     let mag = [n[0].abs(), n[1].abs(), n[2].abs()];
     let mut axes = [DropAxis::X, DropAxis::Y, DropAxis::Z];
-    axes.sort_by(|&a, &b| {
+    crate::shared_sort::sort3_by(&mut axes, |&a, &b| {
         let (ia, ib) = (normal_idx(a), normal_idx(b));
         // Descending, NaN first (#7674). A NaN comes from a non-finite vertex or an overflowing
         // cross product (|coord| > ~1e154); it used to tie, so for such triangles the first

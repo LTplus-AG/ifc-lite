@@ -1,0 +1,29 @@
+diff --git a/rust/geometry/src/shared_sort/dyn_sort.rs b/rust/geometry/src/shared_sort/dyn_sort.rs
+--- a/rust/geometry/src/shared_sort/dyn_sort.rs
++++ b/rust/geometry/src/shared_sort/dyn_sort.rs
+@@ -33,13 +33,13 @@
+ /// so equal items keep their input order).
+ #[inline]
+ pub(crate) fn sort3_by<T>(items: &mut [T; 3], mut cmp: impl FnMut(&T, &T) -> Ordering) {
+-    if cmp(&items[0], &items[1]).is_ge() {
++    if cmp(&items[0], &items[1]).is_gt() {
+         items.swap(0, 1);
+     }
+-    if cmp(&items[1], &items[2]).is_ge() {
++    if cmp(&items[1], &items[2]).is_gt() {
+         items.swap(1, 2);
+     }
+-    if cmp(&items[0], &items[1]).is_ge() {
++    if cmp(&items[0], &items[1]).is_gt() {
+         items.swap(0, 1);
+     }
+ }
+@@ -84,7 +84,7 @@
+     }
+     let mut order: Vec<usize> = (0..n).collect();
+     crate::math::sort_indices(&mut order, &|i, j| {
+-        cmp(&items[i], &items[j]).then(j.cmp(&i))
++        cmp(&items[i], &items[j]).then(i.cmp(&j))
+     });
+     for start in 0..n {
+         let mut dst = start;

@@ -125,7 +125,7 @@ pub fn orient2d_any(a: &ImplicitPoint, b: &ImplicitPoint, c: &ImplicitPoint, axi
     let key = |p: &ImplicitPoint| u8::from(matches!(p, ImplicitPoint::Explicit(_))); // implicit=0
     let keys = [key(a), key(b), key(c)];
     let mut perm = [0usize, 1, 2];
-    perm.sort_by_key(|&i| keys[i]); // stable → implicit first, original order kept
+    crate::shared_sort::sort3_by(&mut perm, |&a, &b| keys[a].cmp(&keys[b])); // stable → implicit first, original order kept
     let inversions = u8::from(perm[0] > perm[1]) + u8::from(perm[0] > perm[2]) + u8::from(perm[1] > perm[2]);
     let rp = [pts[perm[0]], pts[perm[1]], pts[perm[2]]];
     let n_implicit = 3 - (keys[0] + keys[1] + keys[2]) as usize;

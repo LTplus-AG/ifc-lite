@@ -223,26 +223,7 @@ The example scripts that `create-ifc-lite` writes for the `server` and `server-n
 
 ## Collaboration server
 
-See [Collaboration Server](./collab-server.md#configuration) for the complete configuration, including signing and storage.
-
-| Variable | Default | Effect |
-|---|---|---|
-| `PORT` | `1234` if both ports are unset | The relay uses `COLLAB_PORT` first, then `PORT`. |
-| `COLLAB_IDLE_UNLOAD_MS` | `300000` (5 min) | Unload a room after it has had no peers for this long. It reloads from disk on the next connect. `0` turns unloading off. |
-| `COLLAB_TRUST_PROXY` | off | `1` or `true` trusts `X-Forwarded-For` for the token-mint rate limit (only with `COLLAB_TOKEN_SECRET`). Set it only behind a reverse proxy you control. |
-| `COLLAB_BLOB_GC` | on | `0` or `false` turns off the sweep that deletes unreferenced geometry blobs. |
-| `COLLAB_BLOB_GC_INTERVAL_MS` | `21600000` (6 h) | Time between sweeps in milliseconds, from `1` to `2147483647`. The first sweep runs at startup when enabled. |
-| `COLLAB_BLOB_GC_GRACE_MS` | `86400000` (24 h) | Minimum age before an unreferenced blob is deleted. At least `60000`. |
-| `COLLAB_LAYER_REGISTRY` | off | `1` or `true` turns on the layer registry. It stores its data in `COLLAB_DATA_DIR`. |
-| `COLLAB_REGISTRY_TOKEN` | unset | Dedicated operator bearer credential. An enabled registry returns `401` when this credential is unset. |
-| `COLLAB_REGISTRY_WEBHOOK_URL` | none | URL the layer registry notifies of changes. |
-| `COLLAB_REGISTRY_WEBHOOK_SECRET` | none | Secret for that webhook. Used only with `COLLAB_REGISTRY_WEBHOOK_URL`. |
-
-The relay validates both durations even with `COLLAB_BLOB_GC=0`. If it
-refuses to start with a `[blob-gc]` error, set the named variable in
-milliseconds or unset it to restore the default. For an enabled registry,
-`COLLAB_REGISTRY_TOKEN` must differ from `COLLAB_TOKEN_SECRET` or startup
-also fails.
+All `COLLAB_*` server variables (including `PORT`, blob garbage collection, idle room unload, access control and the layer registry) are documented in [Collaboration Server](./collab-server.md#configuration).
 
 ## Cloud gateway
 
@@ -289,8 +270,12 @@ Each `0` switch turns off one fast path, and its cases go to the general path in
 | Viewer configuration, processing server URL (`VITE_VIEWER_CONFIG_URL`, `VITE_IFC_SERVER_URL`, `VITE_USE_SERVER`) | [Configuring a Deployment](./viewer-deployment-config.md), [Server Guide](./server.md) |
 | Collaboration (`COLLAB_*`, `VITE_COLLAB_*`) | [Collaboration Server](./collab-server.md) |
 | Cloud storage (`VITE_CLOUD_HOSTED`, `VITE_AUTODESK_HOSTED`) | [Cloud storage](./cloud-sources.md) |
+| Gaussian splat captures (`VITE_GAUSSIAN_SPLATS`) | [Gaussian Splat Captures](./gaussian-captures.md) |
 | Analytics (`VITE_POSTHOG_*`) | [Privacy](./privacy.md) |
 | Local registry demo (`IFC_REGISTRY_TARGET`; the build derives `VITE_REGISTRY_ADDRESS` from it) | [Model Registry](./local-registry.md) |
+| OCI registry pull (`IFC_LITE_OCI_TOKEN`, `IFC_LITE_OCI_USERNAME`, `IFC_LITE_OCI_PASSWORD`, `IFC_LITE_OCI_MAX_BYTES`) | [CLI Toolkit](./cli.md) |
+| CLI and MCP Flow AI nodes and the LCA matcher benchmark (`IFC_LITE_AI_MODEL`, `IFC_LITE_AI_API_KEY`, `IFC_LITE_AI_BASE_URL`, `IFC_LITE_AI_STRUCTURED_OUTPUT`) | [CLI Flow configuration](./cli.md#flow-run-a-node-graph-headlessly) |
+| LCA dataset source (`IFC_LITE_LCADATA_URL`) | [CLI Toolkit](./cli.md) |
 | BCF outbox (`IFCLITE_BCF_OUTBOX_DIR`) | [MCP for AI Agents](./mcp.md), [CLI Toolkit](./cli.md) |
 | Retained engine (`IFCLITE_RETAINED_ENGINE`) | [CLI Toolkit](./cli.md) |
 | Source packages (`VITE_AUTODESK_CLIENT_ID`, `VITE_BUILDAGIL_CLIENT_ID`, ...) | Each `packages/source-*` README |

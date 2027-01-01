@@ -282,6 +282,10 @@ export const pack27De = {
   'loadReportPanel.mixedUnitsFirstUnreadable':
     '„{name}“ enthält Projekte mit verschiedenen Einheiten ({units}), und die Einheit des ersten Projekts ist nicht lesbar. Die 3D-Ansicht verwendet eine einzige Einheit für die ganze Datei. Objekte können daher die falsche Größe, Lage oder Form haben.',
   'loadReportPanel.unreadableUnit': 'nicht lesbare Einheit',
+  'loadReportPanel.unreadableOwnLength':
+    '„{name}“ enthält Projekte mit verschiedenen Einheiten, und bei mindestens einem ist die Längeneinheit nicht lesbar. Die 3D-Ansicht zeichnet dieses Projekt in {drawn}. Seine Objekte können daher die falsche Größe und Lage haben. Alle anderen Projekte werden in ihrer eigenen Einheit gezeichnet.',
+  'loadReportPanel.unreadableOwnAngle':
+    '„{name}“ enthält Projekte mit verschiedenen Einheiten, und bei mindestens einem ist die Winkeleinheit nicht lesbar. Die 3D-Ansicht zeichnet dieses Projekt in {drawn}. Seine Bögen und Neigungen können daher falsch sein. Alle anderen Projekte werden in ihrer eigenen Einheit gezeichnet.',
   'geometryModeBanner.detailPinRemoved': 'Detail-Fixierung entfernt',
   'geometryModeBanner.fastEnabled': 'Schnelle Geometrie aktiviert',
   'geometryModeBanner.exactEnabled': 'Exakte Geometrie aktiviert',

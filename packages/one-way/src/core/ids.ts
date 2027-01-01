@@ -39,6 +39,13 @@ function objectClasses(): (ifcClass: string) => boolean | null {
   };
 }
 
+/** A function of its own: inside readIds, the answer would hold on to `before`, and through it to every earlier state. */
+function keysWithRecord(keys: Iterable<Key>, before: Ids): ReadonlySet<Key> {
+  const found = new Set<Key>();
+  for (const key of keys) if (before.record(key) !== null) found.add(key);
+  return found;
+}
+
 /**
  * If an id is there twice, the one that comes first in the file keeps it. The others get the next free `~2`, `~3`.
  * `before`: the ids of the state before an edit. An element that is still there keeps the id it had, also a made-up one:
@@ -120,7 +127,7 @@ export function readIds(store: Store, before?: Ids): { ids: Ids; notes: Problem[
   }
   const records = store.sourceKind !== 'tabular';
   // Worked out at once after an edit, so this state doesn't hold on to all the earlier ones.
-  const withRecord = before && new Set([...names.keys()].filter((key) => before.record(key) !== null));
+  const withRecord = before && keysWithRecord(names.keys(), before);
   return {
     ids: {
       key: (id) => keys.get(id),

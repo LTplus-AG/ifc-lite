@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { expect, it } from 'vitest';
 import { houseFile } from '../../contract/house.js';
 import { open } from '../index.js';
@@ -74,6 +76,22 @@ it('an edit that leaves all elements and their ids alone keeps the table of ids,
   expect(second.ids).toBe(first.ids);
   expect(third.ids).not.toBe(first.ids);
   expect(second.reports.soFar()).toEqual(first.reports.soFar());
+});
+
+it('old states go as soon as nobody can undo to them any more', async () => {
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc') as () => void;
+  const file = await opened();
+  const data = await file.now().then(({ store, scan, messages }) => ({ store, scan, messages }));
+  const old: WeakRef<object>[] = [];
+  for (let i = 0; i < 3; i++) {
+    old.push(...await file.now().then((state) => [new WeakRef<object>(state), new WeakRef<object>(state.ids)]));
+    await file.change(async () => edited(data));
+  }
+  await new Promise((done) => { setTimeout(done, 10); });
+  collect();
+  expect(old.map((ref) => ref.deref() === undefined)).toEqual([true, true, true, true, true, true]);
+  expect((await file.now()).revision).toBe(3);
 });
 
 it('a model that is closed during a change does not change any more', async () => {

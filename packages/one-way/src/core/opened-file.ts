@@ -121,8 +121,8 @@ export function openedFile(parts: OpenedParts): OpenedFile {
   else signal?.addEventListener('abort', onCancel, { once: true });
 
   const listeners = new Set<(state: State, touched: ReadonlySet<Key> | null) => void>();
-  /** For each state after an edit: the one before, and what was touched in between. */
-  const edits = new WeakMap<State, { before: State; touched: ReadonlySet<Key> | null }>();
+  /** For each state after an edit: the one before, and what was touched in between. Weak: only whoever can still undo keeps an old state. */
+  const edits = new WeakMap<State, { before: WeakRef<State>; touched: ReadonlySet<Key> | null }>();
   let untouched = true;
   const tell = (now: State, touched: ReadonlySet<Key> | null) => { for (const listener of [...listeners]) listener(now, touched); };
 
@@ -150,7 +150,7 @@ export function openedFile(parts: OpenedParts): OpenedFile {
       const now = await next(async (old) => {
         const { touched, sameObjects, ...data } = await make(old);
         const made = makeState(data, shapesOf(data), old, sameObjects);
-        edits.set(made, { before: old, touched });
+        edits.set(made, { before: new WeakRef(old), touched });
         return made;
       });
       tell(now, edits.get(now)?.touched ?? null);
@@ -163,7 +163,7 @@ export function openedFile(parts: OpenedParts): OpenedFile {
         return wentBack ? to : current;
       });
       const edit = edits.get(from);
-      if (wentBack) tell(to, edit?.before === to ? edit.touched : null);
+      if (wentBack) tell(to, edit?.before.deref() === to ? edit.touched : null);
       return now === to;
     },
     onChange(listener) {

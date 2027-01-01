@@ -40,4 +40,6 @@ export const visibilityReasonsEn = {
   'visibilityChips.clearAriaLabel': 'Clear {reason}',
   'visibilityChips.keptTooltip': 'Show all keeps this setting. Change it in its control.',
   'visibilityChips.resetEverything': 'Reset everything',
+  'visibilityChips.selectionSwitchedOff': 'Switched off: {classes}',
+  'visibilityChips.selectionShow': 'Show',
 } satisfies Record<string, TranslationValue>;

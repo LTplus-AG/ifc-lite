@@ -39,6 +39,8 @@ export const pack42De = {
   'visibilityChips.clearAriaLabel': '{reason} aufheben',
   'visibilityChips.keptTooltip': 'Alle anzeigen behält diese Einstellung bei. Änderung über das zugehörige Steuerelement.',
   'visibilityChips.resetEverything': 'Alles zurücksetzen',
+  'visibilityChips.selectionSwitchedOff': 'Ausgeschaltet: {classes}',
+  'visibilityChips.selectionShow': 'Einblenden',
   "webgpuTroubleshooting.disabledCaption.intro": "Datei-Upload deaktiviert — die Werkzeuge funktionieren weiterhin über die",
   "webgpuTroubleshooting.disabledCaption.cliLink": "CLI",
   "webgpuTroubleshooting.disabledCaption.orThe": "oder den",

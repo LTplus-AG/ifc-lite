@@ -39,6 +39,8 @@ export const pack39Fr = {
   'visibilityChips.clearAriaLabel': 'Effacer : {reason}',
   'visibilityChips.keptTooltip': 'Tout afficher conserve ce réglage. Modifiez-le dans sa commande.',
   'visibilityChips.resetEverything': 'Tout réinitialiser',
+  'visibilityChips.selectionSwitchedOff': 'Désactivé : {classes}',
+  'visibilityChips.selectionShow': 'Afficher',
   "webgpuTroubleshooting.disabledCaption.intro": "chargement de fichiers désactivé — la boîte à outils reste utilisable depuis l’",
   "webgpuTroubleshooting.disabledCaption.cliLink": "interface en ligne de commande",
   "webgpuTroubleshooting.disabledCaption.orThe": "ou le",

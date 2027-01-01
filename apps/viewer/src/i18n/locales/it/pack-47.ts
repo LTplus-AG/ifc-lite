@@ -39,6 +39,8 @@ export const pack47It = {
   'visibilityChips.clearAriaLabel': 'Rimuovi {reason}',
   'visibilityChips.keptTooltip': 'Mostra tutto conserva questa impostazione. Modificala nel suo controllo.',
   'visibilityChips.resetEverything': 'Ripristina tutto',
+  'visibilityChips.selectionSwitchedOff': 'Disattivato: {classes}',
+  'visibilityChips.selectionShow': 'Mostra',
   "webgpuTroubleshooting.disabledCaption.intro": "caricamento file disattivato: il toolkit funziona comunque dalla",
   "webgpuTroubleshooting.disabledCaption.cliLink": "CLI",
   "webgpuTroubleshooting.disabledCaption.orThe": "o dal",

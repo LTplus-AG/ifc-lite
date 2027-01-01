@@ -47,6 +47,8 @@ export const pack47Ru = {
   "visibilityChips.clearAriaLabel": "Сбросить {reason}",
   "visibilityChips.keptTooltip": "Показать всё сохраняет эту настройку. Измените её соответствующим элементом управления.",
   "visibilityChips.resetEverything": "Сбросить всё",
+  "visibilityChips.selectionSwitchedOff": "Выключено: {classes}",
+  "visibilityChips.selectionShow": "Показать",
   "webgpuTroubleshooting.disabledCaption.intro": "загрузка файлов отключена — инструменты по-прежнему доступны через",
   "webgpuTroubleshooting.disabledCaption.cliLink": "CLI",
   "webgpuTroubleshooting.disabledCaption.orThe": "или",

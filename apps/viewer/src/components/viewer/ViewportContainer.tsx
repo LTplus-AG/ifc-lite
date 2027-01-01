@@ -23,6 +23,7 @@ import { LandXmlAssumptionRefusalPromptSlot } from './LandXmlGeorefAssumptionsLa
 import { HudChip } from '@/components/viewport-ui/hud/HudChip';
 import { HudItem } from '@/components/viewport-ui/hud/HudItem';
 import { Spinner } from '@/components/ui/spinner';
+import { SelectionSwitchedOffChip } from '@/components/viewport-ui/hud/SelectionSwitchedOffChip';
 import { VisibilityChips } from '@/components/viewport-ui/hud/VisibilityChips';
 import { ToolOverlays } from './ToolOverlays';
 import { StructuralGlyphLayer } from './structural/StructuralGlyphLayer';
@@ -347,6 +348,7 @@ function ViewportContainerLive() {
       <LandXmlUnitsRefusalPromptHost />
       {/* A federated LandXML that would align under an assumption the user can choose. */}
       <LandXmlAssumptionRefusalPromptSlot />
+      <SelectionSwitchedOffChip />
       <VisibilityChips />
       <EmptyVisibilityNotice visible={visibleResultEmpty} />
       <ZoneAssignmentSyncHost />

@@ -39,7 +39,7 @@ impl Shape {
 }
 
 fn is_closed(parts: &[ElementPart]) -> bool {
-    closed(&balance(parts).expect("no index is wrong"))
+    open_hashes(parts).is_none()
 }
 
 /// How many edges are open, and how many are used twice the same way.
@@ -303,7 +303,7 @@ fn a_doubled_face_is_no_gain_14824() {
 fn no_part_may_end_up_more_open_14824() {
     let shape = boxed(SIZE).split(1e-7);
     let parts = [shape.part()];
-    let gaps = Gaps::of(&parts, balance(&parts).expect("no index is wrong")).expect("a gap");
+    let gaps = Gaps::of(&parts, &open_hashes(&parts).expect("open")).expect("a gap");
     for (before, after) in [([0, 0], Some([-4, 0])), ([4, 0], Some([0, 0])), ([5, 0], None), ([0, 1], None)] {
         assert_eq!(gaps.joined(&parts, 1e-6, &[before]).map(|(_, change)| change), after.map(|n| vec![n]), "{before:?}");
     }

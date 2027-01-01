@@ -23,7 +23,9 @@ use crate::math::tol::{F32_ULP_SCALE, GRID_APART_M, JOINED_MOVE_M, ROUNDED_APART
 use crate::{Point3, UnionFind};
 
 mod close_pairs;
-use close_pairs::{close_pairs, open_ends, Chains};
+mod edges;
+use close_pairs::{close_pairs, open_ends};
+use edges::{balance, mixed, open_hashes, tally, Chains};
 
 /// No corner, or no place.
 const NONE: u32 = u32::MAX;
@@ -57,45 +59,41 @@ fn same(a: &[f64; 3], b: &[f64; 3]) -> bool {
     a.map(f64::to_bits) == b.map(f64::to_bits)
 }
 
-fn mixed(p: [u64; 3]) -> u64 {
-    p.iter().fold(0x51_7c_c1_b7, |h, x| {
-        let h = (h ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        h ^ (h >> 32)
-    })
+/// A stored corner of a part that lies `by` from the base: see [`ElementPart::by`].
+#[inline]
+fn placed(p: &[f32], by: &[f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|k| f64::from(p[k]) + by[k])
 }
 
 impl ElementPart<'_> {
-    /// A stored corner relative to `base`. `+ 0.0` makes the two zeros one.
-    #[inline]
-    fn corner(&self, p: &[f32], base: &[f64; 3]) -> [f64; 3] {
-        [0, 1, 2].map(|k| f64::from(p[k]) + (self.origin[k] - base[k]) + 0.0)
+    /// Where this part's origin lies from `base`. `+ 0.0` makes the two zeros one.
+    fn by(&self, base: &[f64; 3]) -> [f64; 3] {
+        [0, 1, 2].map(|k| self.origin[k] - base[k] + 0.0)
     }
 
-    fn corners<'s>(&'s self, base: &'s [f64; 3]) -> impl Iterator<Item = [f64; 3]> + 's {
-        self.positions.chunks_exact(3).map(|p| self.corner(p, base))
+    fn corners(&self, base: &[f64; 3]) -> impl Iterator<Item = [f64; 3]> + '_ {
+        let by = self.by(base);
+        self.positions.chunks_exact(3).map(move |p| placed(p, &by))
     }
 
-    fn triangles<'s>(&'s self, base: &'s [f64; 3]) -> impl Iterator<Item = [[f64; 3]; 3]> + 's {
-        self.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| self.corner(&self.positions[3 * i as usize..][..3], base)))
+    fn triangles(&self, base: &[f64; 3]) -> impl Iterator<Item = [[f64; 3]; 3]> + '_ {
+        let by = self.by(base);
+        self.indices.chunks_exact(3).map(move |t| [t[0], t[1], t[2]].map(|i| placed(&self.positions[3 * i as usize..][..3], &by)))
     }
 }
 
 /// New positions for the `parts` of one element, with corners joined, if that closes gaps.
 /// The vertices keep their order, and the triangles stay as they are. Every element is
-/// asked, so a closed one must be cheap: see [`balance`].
+/// asked, so a closed one must be cheap: see [`open_hashes`].
 pub fn join_rounding_gaps(parts: &[ElementPart]) -> Option<Vec<Vec<f32>>> {
-    let stored = balance(parts)?;
-    if closed(&stored) {
-        return None;
-    }
-    join_open(parts, stored)
+    join_open(parts, open_hashes(parts)?)
 }
 
 #[cold]
 #[inline(never)]
-fn join_open(parts: &[ElementPart], stored: Vec<[u64; 2]>) -> Option<Vec<Vec<f32>>> {
+fn join_open(parts: &[ElementPart], hashes: Vec<u64>) -> Option<Vec<Vec<f32>>> {
     let base = parts.first()?.origin;
-    let mut gaps = Gaps::of(parts, stored)?;
+    let mut gaps = Gaps::of(parts, &hashes)?;
     let mut best: Option<Vec<Vec<f32>>> = None;
     // Per part, against the element as it came, so that two steps do not add up.
     let mut change = vec![[0; 2]; parts.len()];
@@ -107,7 +105,7 @@ fn join_open(parts: &[ElementPart], stored: Vec<[u64; 2]>) -> Option<Vec<Vec<f32
         if is_as_large(parts, &then, &base)
             && parts.iter().zip(&then).all(|(a, b)| is_near(a, b, &base, reach) && (parts.len() == 1 || is_as_large(&[*a], &[*b], &base)))
         {
-            let again = if reach < GRID_APART_M { balance(&then).and_then(|stored| Gaps::of(&then, stored)) } else { None };
+            let again = if reach < GRID_APART_M { open_hashes(&then).and_then(|hashes| Gaps::of(&then, &hashes)) } else { None };
             (best, change) = (Some(next), changed);
             let Some(again) = again else { break };
             gaps = again;
@@ -161,41 +159,6 @@ fn volume(parts: &[ElementPart], base: &[f64; 3]) -> f64 {
         .sum()
 }
 
-/// For each stored corner a hash of its place, and what its edges leave there: each adds the
-/// hash of its other end, or takes it away, by the way it runs. Where every edge is met by
-/// one that runs back, the copies of a corner together have 0. `None` if an index is wrong.
-fn balance(parts: &[ElementPart]) -> Option<Vec<[u64; 2]>> {
-    let base = parts.first()?.origin;
-    let mut stored = Vec::with_capacity(parts.iter().map(|p| p.positions.len() / 3).sum());
-    for part in parts {
-        let first = stored.len();
-        stored.extend(part.corners(&base).map(|p| [mixed(p.map(f64::to_bits)), 0]));
-        let own = &mut stored[first..];
-        for t in part.indices.chunks_exact(3) {
-            let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
-            if a.max(b).max(c) >= own.len() {
-                return None;
-            }
-            let [x, y, z] = [own[a][0], own[b][0], own[c][0]];
-            own[a][1] = own[a][1].wrapping_add(y.wrapping_sub(z));
-            own[b][1] = own[b][1].wrapping_add(z.wrapping_sub(x));
-            own[c][1] = own[c][1].wrapping_add(x.wrapping_sub(y));
-        }
-    }
-    Some(stored)
-}
-
-/// What is left at a corner, in a form that adds up. The two copies of one corner leave
-/// exactly opposite values, so each counts by its own hash.
-fn weighed(hash: u64, left: u64) -> u64 {
-    left.wrapping_mul(hash.rotate_left(32))
-}
-
-/// Whether each edge is met by one that runs back, without looking for the copies of a corner.
-fn closed(balance: &[[u64; 2]]) -> bool {
-    balance.iter().fold(0_u64, |sum, &[hash, left]| sum.wrapping_add(weighed(hash, left))) == 0
-}
-
 /// The corners of an element that may be copies of one: ends of open edges close together.
 struct Gaps {
     /// For each stored corner its hash and its place in `corners`, or [`NONE`].
@@ -209,15 +172,16 @@ struct Gaps {
 }
 
 impl Gaps {
-    fn of(parts: &[ElementPart], mut stored: Vec<[u64; 2]>) -> Option<Self> {
+    fn of(parts: &[ElementPart], hashes: &[u64]) -> Option<Self> {
         let base = parts.first()?.origin;
-        let ends = open_ends(parts, &base, &mut stored);
-        let mut pairs = close_pairs(&ends)?;
+        let mut stored = balance(parts, hashes);
+        let (at, ends) = open_ends(parts, &base, &mut stored);
+        let mut pairs = close_pairs(&at, &ends)?;
 
         // Only the corners in pairs count from here on, in the order of the triangles.
-        let mut place = vec![NONE; ends.len()];
+        let mut place = vec![NONE; at.len()];
         for end in pairs.iter().flat_map(|&(a, b)| [a, b]) {
-            place[end as usize] = ends.len() as u32;
+            place[end as usize] = at.len() as u32;
         }
         let (mut corners, mut edges, mut first) = (Vec::new(), Vec::new(), 0);
         for (n, part) in parts.iter().enumerate() {
@@ -230,9 +194,9 @@ impl Gaps {
                 }
                 let t = t.map(|[hash, end]| {
                     let Some(place) = place.get_mut(end as usize).filter(|place| **place != NONE) else { return (hash, NONE) };
-                    if *place as usize == ends.len() {
+                    if *place as usize == at.len() {
                         *place = corners.len() as u32;
-                        corners.push((ends[end as usize], 0));
+                        corners.push((at[end as usize], 0));
                     }
                     corners[*place as usize].1 += 1;
                     (hash, *place)
@@ -311,33 +275,35 @@ impl Gaps {
         }
         let base = parts.first()?.origin;
         let target = |corner: u32| to.get(corner as usize).copied().flatten();
-        let moved = |part: &ElementPart, p: [f64; 3]| {
-            [0, 1, 2].map(|k| (p[k] - (part.origin[k] - base[k])) as f32)
-        };
+        let moved = |by: &[f64; 3], p: [f64; 3]| [0, 1, 2].map(|k| (p[k] - by[k]) as f32);
         let hash = |p: [f64; 3]| mixed(p.map(f64::to_bits));
         let after = |n: u32, (was, corner): (u64, u32)| {
             let Some(p) = target(corner) else { return was };
-            let part = &parts[n as usize];
-            hash(part.corner(&moved(part, p), &base))
+            let by = parts[n as usize].by(&base);
+            hash(placed(&moved(&by, p), &by))
         };
         // Seen from another origin a target can be a step off. The corner is then one of its
         // own, or the copy of a closed one: only then do edges away from `corners` change.
-        let (mut off, mut beside) = (Chains::new(2 * self.edges.len()), Vec::new());
-        for &(n, ends) in &self.edges {
-            for end in ends {
-                if let Some(p) = target(end.1) {
-                    let is = after(n, end);
-                    if is != hash(p) {
-                        off.push(is);
-                        beside.push(is);
-                    }
+        let mut is: Vec<_> = self.edges.iter().map(|&(n, [a, b])| (n, after(n, a), after(n, b))).collect();
+        let (mut off, mut beside) = (Chains::new(2 * is.len()), Vec::new());
+        for (&(_, ends), to) in self.edges.iter().zip(&is) {
+            for (end, to) in ends.iter().zip([to.1, to.2]) {
+                if to != end.0 && target(end.1).is_some_and(|p| to != hash(p)) {
+                    off.push(to);
+                    beside.push(to);
                 }
             }
         }
         let lands = |&[hash, corner]: &[u64; 2]| corner == u64::from(NONE) && off.at(hash).any(|i| beside[i as usize] == hash);
-        let edges = if !beside.is_empty() && self.stored.iter().any(lands) { &self.every_edge(parts) } else { &self.edges };
+        let mut edges = &self.edges;
+        let every;
+        if !beside.is_empty() && self.stored.iter().any(lands) {
+            every = self.every_edge(parts);
+            edges = &every;
+            is = every.iter().map(|&(n, [a, b])| (n, after(n, a), after(n, b))).collect();
+        }
         let was = edges.iter().map(|&(n, [a, b])| (n, a.0, b.0));
-        let is = edges.iter().map(|&(n, [a, b])| (n, after(n, a), after(n, b)));
+        let is = is.iter().copied();
         let mut all = [[0; 2]];
         tally(was.clone().map(|e| (0, e.1, e.2)), -1, &mut all);
         tally(is.clone().map(|e| (0, e.1, e.2)), 1, &mut all);
@@ -352,10 +318,10 @@ impl Gaps {
         }
         let mut stored = self.stored.iter();
         let next = parts.iter().map(|part| {
-            let mut positions = part.positions.to_vec();
+            let (mut positions, by) = (part.positions.to_vec(), part.by(&base));
             for (p, &[_, corner]) in positions.chunks_exact_mut(3).zip(&mut stored) {
                 if let Some(target) = target(corner as u32) {
-                    p.copy_from_slice(&moved(part, target));
+                    p.copy_from_slice(&moved(&by, target));
                 }
             }
             positions
@@ -364,28 +330,10 @@ impl Gaps {
     }
 }
 
-/// Adds `times` the open and the doubled ones of these edges to the sum each belongs to. An
-/// edge is the number of its sum and the hashes of its ends.
-fn tally(edges: impl ExactSizeIterator<Item = (u32, u64, u64)>, times: i32, sums: &mut [[i32; 2]]) {
-    let mut known = Chains::new(edges.len());
-    let mut ways: Vec<((u32, u64, u64), [u32; 2])> = Vec::with_capacity(edges.len());
-    for (n, a, b) in edges.filter(|(_, a, b)| a != b) {
-        let edge = (n, a.min(b), a.max(b));
-        let found = known.at(a ^ b).find(|&i| ways[i as usize].0 == edge);
-        let i = found.map_or(ways.len(), |i| i as usize);
-        if found.is_none() {
-            known.push(a ^ b);
-            ways.push((edge, [0; 2]));
-        }
-        ways[i].1[usize::from(a > b)] += 1;
-    }
-    for ((n, ..), [there, back]) in ways {
-        let sum = &mut sums[n as usize];
-        sum[0] += times * i32::from(there != back);
-        sum[1] += times * i32::from(there > 1 || back > 1);
-    }
-}
-
 #[cfg(test)]
 #[path = "rounding_gaps_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "rounding_gaps/plain_search_tests.rs"]
+mod plain_search_tests;

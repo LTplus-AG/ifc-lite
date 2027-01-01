@@ -215,10 +215,8 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     setExportStatus('idle');
 
     try {
-      const { files, skipped, scheduleRefused } = await buildChangedArtifacts(
-        useViewerStore.getState(),
-        defaultBuildArtifactsDeps,
-      );
+      const exported = useViewerStore.getState();
+      const { files, skipped, scheduleRefused } = await buildChangedArtifacts(exported, defaultBuildArtifactsDeps);
       // `buildChangedArtifacts` is async and yields to the event loop while it
       // runs (`StepExporter.exportAsync` pauses with `setTimeout(0)` between
       // its progress phases before it reads the overlay) — `handleConfirm`'s
@@ -247,7 +245,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       };
       // Before the question too: an edit in the file that is reversed while it is open would not be seen after it (#16106).
       if (refusedSinceReview()) return;
-      const told = await askBeforeExport(files.map(({ base, modelId, warnings }) => ({ name: base, models: modelId, warnings })), t, confirmDialog);
+      const told = await askBeforeExport(files.map(({ base, modelId, warnings }) => ({ name: base, models: modelId, warnings })), exported.georefMutations, t, confirmDialog);
       if (!told || refusedSinceReview()) return;
 
       if (files.length === 0) {

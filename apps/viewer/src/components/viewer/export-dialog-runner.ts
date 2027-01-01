@@ -207,9 +207,9 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
         model,
         dataStore: await ensureModelExportReady(model.id),
       })));
+      const { georefMutations } = useViewerStore.getState(); // at export time: this callback does not re-memoize on georef edits
       const { inputs: mergeInputs, portableByModel, skipped } = buildMergeInputs(hydratedModels, {
-        // georefMutations read at export time: this callback does not re-memoize on georef edits.
-        applyMutations, getMutationView, georefMutations: useViewerStore.getState().georefMutations,
+        applyMutations, getMutationView, georefMutations,
       });
       const refusal = emptyMergeRefusal(mergeInputs, t);
       if (refusal) { toast.error(refusal); return { success: false, message: refusal }; }
@@ -240,7 +240,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       setExportProgress(null);
       const warnings = [...prepared.shownWarnings, ...exportWarnings(result.stats), ...shownRoomWarnings(portableByModel)];
       const written = new Map(mergeInputs.map(input => [mergeWarningLabel(input, mergeInputs), input.id]));
-      const told = await askBeforeExport([{ name: '', models: written, warnings }], t, confirmDialog);
+      const told = await askBeforeExport([{ name: '', models: written, warnings }], georefMutations, t, confirmDialog);
       if (!told) return null;
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
 
@@ -371,7 +371,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       setExportProgress(null);
 
       const artifact = await packagePortableIfcAsync(selectedModelId, result.content, result.resources);
-      const told = await askBeforeExport([{ name: '', models: selectedModelId, warnings: result.shownWarnings }], t, confirmDialog);
+      const told = await askBeforeExport([{ name: '', models: selectedModelId, warnings: result.shownWarnings }], state.georefMutations, t, confirmDialog);
       if (!told) return null;
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       downloadFile(artifact.content, modelExportFilename(selectedModel.name, artifact.ext, visibleOnly ? '_visible' : '_export'), artifact.mime);

@@ -168,7 +168,7 @@ export const exportWarningsEn = {
   'exportWarning.mergeGeorefKept': 'Model "{model}" carries georeferencing, whose offsets normalize leaves in the CRS unit (a CRS without one is written in metres). If the model was georeferenced in its own unit, review the merged georeference.',
   'exportWarning.mergeConversionScale': 'The viewer cannot show map conversions of "{model}" at their own scale in the merged unit, so their Scale is written as the IFC specification reads it: {ids}.',
   'exportWarning.mergeImplicitMapUnit': 'Size and place on the map may be wrong for "{model}": the map unit of its ePSet_MapConversion stays implicit, because ePSet_ProjectedCRS is missing or MapUnit could not be written. The viewer reads it as metres: {ids}.',
-  'exportWarning.mergeScaleLeft': 'Normalize could not rewrite the Scale property of ePSet_MapConversion in "{model}", so the viewer shows it at a wrong scale in the merged unit: {ids}.',
+  'exportWarning.mergeScaleLeft': 'The viewer shows "{model}" at a wrong scale in the merged unit, because the Scale property of its ePSet_MapConversion could not be converted: {ids}.',
   'exportWarning.mergeFederated': {
     one: '{countDisplay} model has other units than the first model ({units}). It was kept apart, with its own units.',
     other: '{countDisplay} models have other units than the first model ({units}). They were kept apart, each with its own units.',
@@ -177,8 +177,8 @@ export const exportWarningsEn = {
   'exportWarning.mergeFederatedNormalize': 'To write one project in the units of the first model, choose “Normalize to first model” under “Mixed units”. This converts models with another length unit, if their units can be read. If the values already share one unit, choose “Assume shared unit”.',
   'exportWarning.mergeFederatedAngle': '“Normalize to first model” does not convert angles, so it keeps a model with another plane angle unit apart too. To merge that model into one project, export it again in the angle unit of the first model.',
   'exportWarning.mergeUnitsNotConverted': {
-    one: '{countDisplay} model was merged into the project of the first model although these units differ: {units}. The merge does not convert them, so the values are now read in the units of the first model and may be wrong.',
-    other: '{countDisplay} models were merged into the project of the first model although these units differ: {units}. The merge does not convert them, so the values are now read in the units of the first model and may be wrong.',
+    one: 'Values may be wrong: {countDisplay} model was merged into the project of the first model although these units differ: {units}. The merge does not convert them, so the values are now read in the units of the first model.',
+    other: 'Values may be wrong: {countDisplay} models were merged into the project of the first model although these units differ: {units}. The merge does not convert them, so the values are now read in the units of the first model.',
   },
   'exportWarning.unit.length': 'length',
   'exportWarning.unit.planeAngle': 'plane angle',

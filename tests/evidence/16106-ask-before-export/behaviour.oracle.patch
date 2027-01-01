@@ -1,9 +1,9 @@
 diff --git a/apps/viewer/src/components/viewer/ask-before-export.ts b/apps/viewer/src/components/viewer/ask-before-export.ts
 --- a/apps/viewer/src/components/viewer/ask-before-export.ts
 +++ b/apps/viewer/src/components/viewer/ask-before-export.ts
-@@ -97,7 +97,7 @@
+@@ -103,7 +103,7 @@
  ): Promise<ExportWarning[][] | null> {
-   const judged = files.map(({ name, models, warnings }) => warnings.map((warning) => ({ name, models, warning, wrong: wrongIn(warning, models) })));
+   const judged = files.map(({ name, models, warnings }) => warnings.map((warning) => ({ name, models, warning, wrong: wrongIn(warning, models, georef) })));
    const asked = judged.flat().filter(({ wrong }) => wrong !== null);
 -  if (asked.length < 0 && !await confirmDialog({
 +  if (asked.length > 0 && !await confirmDialog({

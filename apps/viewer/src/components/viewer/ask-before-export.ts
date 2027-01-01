@@ -27,11 +27,13 @@ const WRONG: ReadonlyMap<string, Wrong> = new Map(Object.entries({
   // The exporter reports `mergeUncoveredSchema` only for IFC4X3 and IFC5 models that it converts to another length unit.
   mergeUncoveredSchema: 'sizes', mergeImplicitMapUnit: 'sizes', mergeScaleLeft: 'sizes',
   unwrittenUnit: 'values', unreadableUnit: 'values',
-  // Not `mergeUnitsNotConverted`: models that only declare another force or temperature unit get it too, without one such value.
 } satisfies Partial<Record<ExportWarningCode, Wrong>>).map(([code, wrong]) => [`exportWarning.${code}`, wrong]));
 
 /** One file of the export. `models`: the id of its model, or for a merge the ids by the names the warnings give the models. */
 export interface FileToExport { name: string; models: string | ReadonlyMap<string, string>; warnings: readonly ExportWarning[] }
+
+/** The georeferencing edits by model, as they were when the export read them. */
+type GeorefEdits = ReturnType<typeof useViewerStore.getState>['georefMutations'];
 
 /** One sentence of a warning, and the id of the model it is about if that is known. */
 type Statement = RefusalMessage & { modelId?: string };
@@ -53,26 +55,29 @@ function keptApart(units: unknown): Wrong | null {
 }
 
 /** Whether the factors that were not written are all 1, which a map conversion without factors means too. */
-function onlyFactorsOfOne(modelId: string | undefined): boolean {
-  const asked = modelId === undefined ? undefined : useViewerStore.getState().georefMutations.get(modelId)?.mapConversion;
+function onlyFactorsOfOne(modelId: string | undefined, georef: GeorefEdits): boolean {
+  const asked = modelId === undefined ? undefined : georef.get(modelId)?.mapConversion;
   return asked !== undefined && [asked.factorX, asked.factorY, asked.factorZ].every((factor) => factor == null || Number(factor) === 1);
 }
 
 /** What one sentence says is or may be wrong. Some depend on their values. */
-function wrongInStatement({ labelKey, params = {}, modelId }: Statement): Wrong | null {
+function wrongInStatement({ labelKey, params = {}, modelId }: Statement, georef: GeorefEdits): Wrong | null {
   switch (labelKey) {
     case 'exportWarning.mergeFederated': return keptApart(params.units);
+    // Area and volume are named only for a model that holds such values. Any other unit, such as of mass, force or
+    // temperature, is named as soon as a model declares another one, as ordinary models do, so it stays a message.
+    case 'exportWarning.mergeUnitsNotConverted': return /\b(AREA|VOLUME)UNIT\b/.test(String(params.units ?? '')) ? 'values' : null;
     // A map unit that the user cleared is not written either, but that is what they asked for.
     case 'exportWarning.georefMapUnit': return String(params.unit ?? '').trim() ? 'sizes' : null;
     case 'exportWarning.georefPartialFactors':
     case 'exportWarning.georefFactorsOnUnscaled':
-    case 'exportWarning.georefScaledUndeclared': return onlyFactorsOfOne(modelId) ? null : 'sizes';
+    case 'exportWarning.georefScaledUndeclared': return onlyFactorsOfOne(modelId, georef) ? null : 'sizes';
     default: return WRONG.get(labelKey) ?? null;
   }
 }
 
-function wrongIn(warning: ExportWarning, models: FileToExport['models']): Wrong | null {
-  const found = new Set([...statements(warning, models)].map(wrongInStatement));
+function wrongIn(warning: ExportWarning, models: FileToExport['models'], georef: GeorefEdits): Wrong | null {
+  const found = new Set([...statements(warning, models)].map((statement) => wrongInStatement(statement, georef)));
   return found.has('sizes') ? 'sizes' : found.has('values') ? 'values' : null;
 }
 
@@ -90,12 +95,13 @@ function canUndo(warning: ExportWarning, models: FileToExport['models']): boolea
 
 /**
  * Ask once for all `files`. `null`: the user cancelled. Otherwise the warnings of each file that were not in the
- * question, for the message after the download. An export without such a warning is not asked about.
+ * question, for the message after the download. An export without such a warning is not asked about. `georef` is taken
+ * when the export starts: an edit made since then is not in the file. Undo is looked up now, as it is pressed after this.
  */
 export async function askBeforeExport(
-  files: readonly FileToExport[], t: UseTranslationResult['t'], confirmDialog: (options: ConfirmOptions) => Promise<boolean>,
+  files: readonly FileToExport[], georef: GeorefEdits, t: UseTranslationResult['t'], confirmDialog: (options: ConfirmOptions) => Promise<boolean>,
 ): Promise<ExportWarning[][] | null> {
-  const judged = files.map(({ name, models, warnings }) => warnings.map((warning) => ({ name, models, warning, wrong: wrongIn(warning, models) })));
+  const judged = files.map(({ name, models, warnings }) => warnings.map((warning) => ({ name, models, warning, wrong: wrongIn(warning, models, georef) })));
   const asked = judged.flat().filter(({ wrong }) => wrong !== null);
   if (asked.length > 0 && !await confirmDialog({
     title: t(asked.some(({ wrong }) => wrong === 'sizes') ? 'exportWarning.ask.sizesTitle' : 'exportWarning.ask.valuesTitle'),

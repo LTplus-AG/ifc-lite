@@ -43,9 +43,10 @@ const ASKED: Partial<Record<ExportWarningCode, string>> = {
   unwrittenUnit: VALUES, unreadableUnit: VALUES,
 };
 
-interface Fixture { /** The prefix of the metre of each project. */ projects?: readonly string[]; /** The prefix of the gram. */ mass?: string; schema?: 'IFC2X3' | 'IFC4' }
+type MapConversion = NonNullable<NonNullable<ReturnType<ReturnType<typeof useViewerStore.getState>['georefMutations']['get']>>['mapConversion']>;
+interface Fixture { /** The prefix of the metre of each project. */ projects?: readonly string[]; /** The prefix of the gram. */ mass?: string; schema?: 'IFC2X3' | 'IFC4'; /** More units of the first project. */ units?: readonly number[]; /** More records. */ more?: string }
 /** Projects A, B, ... each with a wall: A has #1 and #12, B #101 and #112, and so on. */
-const file = ({ projects = ['$', '.MILLI.'], mass = '.KILO.', schema = 'IFC4' }: Fixture = {}) => parseStep(new TextEncoder().encode(`ISO-10303-21;
+const file = ({ projects = ['$', '.MILLI.'], mass = '.KILO.', schema = 'IFC4', units = [], more = '' }: Fixture = {}) => parseStep(new TextEncoder().encode(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('m.ifc','',(''),(''),'','','');
@@ -55,7 +56,7 @@ DATA;
 ${projects.map((prefix, index) => {
     const at = index * 100, name = 'ABC'[index], guid = (kind: string) => `'${`0${kind}${name}`.padEnd(22, '0')}'`;
     return `#${at + 1}=IFCPROJECT(${guid('Project')},$,'${name}',$,$,$,$,(#${at + 6}),#${at + 2});
-#${at + 2}=IFCUNITASSIGNMENT((#${at + 3}${at === 0 ? ',#4' : ''}));
+#${at + 2}=IFCUNITASSIGNMENT((#${at + 3}${at === 0 ? [4, ...units].map((id) => `,#${id}`).join('') : ''}));
 #${at + 3}=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);
 #${at + 6}=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#${at + 7},$);
 #${at + 7}=IFCAXIS2PLACEMENT3D(#${at + 8},$,$);
@@ -65,6 +66,7 @@ ${projects.map((prefix, index) => {
 #${at + 12}=IFCWALL(${guid('Wall')},$,'Wall ${name}',$,$,$,$,$${schema === 'IFC4' ? ',$' : ''});
 #${at + 13}=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid('Con')},$,$,$,(#${at + 12}),#${at + 10});`; }).join('\n')}
 #4=IFCSIUNIT(*,.MASSUNIT.,${mass},.GRAM.);
+${more}
 ENDSEC;
 END-ISO-10303-21;
 `));
@@ -142,7 +144,7 @@ describe('which warnings are asked about', () => {
       render(<ConfirmDialogHost />);
       // On its own, and as a merge quotes it after the name of a model.
       for (const each of [warning(code), warningOfModel('House', warning(code))]) {
-        const answer = askBeforeExport([{ name: 'a', models: 'a', warnings: ['A plain line.', each] }], resolve, confirmDialog);
+        const answer = askBeforeExport([{ name: 'a', models: 'a', warnings: ['A plain line.', each] }], new Map(), resolve, confirmDialog);
         if (!title) { assert.deepEqual(await answer, [['A plain line.', each]]); continue; }
         await askedFor(answer);
         assert.match(question()!.textContent ?? '', new RegExp(`^${title.replace('?', '\\?')}In the exported file:`));
@@ -153,9 +155,9 @@ describe('which warnings are asked about', () => {
     });
   }
 
-  const asks = async (each: ExportWarning): Promise<boolean> => {
+  const asks = async (each: ExportWarning, mapConversion?: MapConversion): Promise<boolean> => {
     let question = false;
-    const told = await askBeforeExport([{ name: 'a', models: 'a', warnings: [each] }], resolve, async () => { question = true; return true; });
+    const told = await askBeforeExport([{ name: 'a', models: 'a', warnings: [each] }], new Map(mapConversion && [['a', { mapConversion }]]), resolve, async () => { question = true; return true; });
     assert.deepEqual(told, [question ? [] : [each]], 'in the question or in the message after it');
     return question;
   };
@@ -168,8 +170,7 @@ describe('which warnings are asked about', () => {
   it('asks about factors that were not written unless all of them are 1, which no factors mean too', async () => {
     for (const code of ['georefPartialFactors', 'georefFactorsOnUnscaled', 'georefScaledUndeclared']) {
       for (const [mapConversion, expected] of [[{ factorX: 1, factorY: 1, factorZ: 1 }, false], [{ factorX: 1 }, false], [{ factorX: 1, factorY: 2, factorZ: 1 }, true], [{ factorX: Number.NaN }, true]] as const) {
-        act(() => useViewerStore.setState({ georefMutations: new Map([['a', { mapConversion }]]) }));
-        assert.equal(await asks(warning(code)), expected, `${code} ${JSON.stringify(mapConversion)}`);
+        assert.equal(await asks(warning(code), mapConversion), expected, `${code} ${JSON.stringify(mapConversion)}`);
       }
     }
   });
@@ -179,7 +180,7 @@ describe('which warnings are asked about', () => {
     assert.equal(await asks(apart('')), false);
     render(<ConfirmDialogHost />);
     for (const [units, title] of [['length', SIZES], ['plane angle', SIZES], ['area, volume', VALUES]]) {
-      const answer = askBeforeExport([{ name: 'a', models: 'a', warnings: [apart(units)] }], resolve, confirmDialog);
+      const answer = askBeforeExport([{ name: 'a', models: 'a', warnings: [apart(units)] }], new Map(), resolve, confirmDialog);
       await askedFor(answer);
       assert.ok(question()!.textContent?.startsWith(title), units);
       choose('Cancel');
@@ -187,11 +188,23 @@ describe('which warnings are asked about', () => {
     }
   });
 
+  it('asks about merged models whose areas or volumes are not converted, not about units that models only declare', async () => {
+    for (const [units, expected] of [['AREAUNIT', true], ['MASSUNIT, VOLUMEUNIT', true], ['MASSUNIT', false], ['FORCEUNIT, THERMODYNAMICTEMPERATUREUNIT', false], ['AREADENSITYUNIT', false]] as const) {
+      assert.equal(await asks(warning('mergeUnitsNotConverted', { units })), expected, units);
+    }
+    render(<ConfirmDialogHost />);
+    const answer = askBeforeExport([{ name: 'a', models: 'a', warnings: [warning('mergeUnitsNotConverted', { units: 'AREAUNIT' })] }], new Map(), resolve, confirmDialog);
+    await askedFor(answer);
+    assert.ok(question()!.textContent?.startsWith(VALUES));
+    choose('Cancel');
+    await answer;
+  });
+
   it('says of each of them, in every language, that something is or may be wrong', () => {
     const WRONG = { en: /wrong|may not|times too small/, de: /falsch|möglicherweise|-mal zu klein/, fr: /fauss|mauvais|peut-être|trop petits/, it: /errat|sbagliato|potrebbero|troppo piccoli/, ru: /неверн|не на том|могли|меньше, чем нужно/ };
     for (const [tag, wrong] of Object.entries(WRONG)) {
       setLocale(tag);
-      for (const code of Object.keys(ASKED)) {
+      for (const code of [...Object.keys(ASKED), 'mergeUnitsNotConverted']) {
         const line = shownWarning(warning(code));
         assert.match(line, wrong, `${tag} ${code}`);
       }
@@ -323,6 +336,75 @@ describe('Export IFC', () => {
     await waitFor(() => downloadedNames().length === 2, 'no second file');
     assert.equal(question(), null);
   });
+});
+
+describe('Export IFC of models merged into one project', () => {
+  const AREA = '#5=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);';
+  const property = (type: string) => `#20=IFCPROPERTYSINGLEVALUE('P',$,${type}(500.),$);\n#21=IFCPROPERTYSET('0Set000000000000000001',$,'Pset_P',$,(#20));\n#22=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000001',$,$,$,(#12),#21);`;
+  const merge = async (annex: Fixture) => {
+    await open(() => {}, ['house.ifc', { projects: ['$'] }], ['annex.ifc', { projects: ['$'], ...annex }]);
+    openExportDialog(render(<><ExportDialog surface="ribbon" /><ConfirmDialogHost /></>), 'Export IFC');
+    await chooseMerged(); await chooseUnits('Normalize to first model');
+    click(exportButton());
+  };
+
+  it('asks when areas in another unit are read in the unit of the first model', async () => {
+    await merge({ units: [5], more: `${AREA}\n${property('IFCAREAMEASURE')}` });
+    await asked();
+    assert.match(question()!.textContent ?? '', /^Export with wrong values\?In the exported file:Values may be wrong: 1 model was merged .*: AREAUNIT\./);
+    choose('Cancel'); await closed();
+    assert.deepEqual(downloadedNames(), []);
+  });
+
+  for (const [title, annex, told] of [['only declares another area unit', { units: [5], more: AREA }, null], ['declares another mass unit', { mass: '$' }, /1 warningValues may be wrong: .*: MASSUNIT\./]] as const) {
+    it(`asks nothing about a model that ${title}`, async () => {
+      await merge(annex);
+      await waitFor(() => downloadedNames().length === 1 || question() !== null, 'neither a file nor a question');
+      assert.deepEqual(questionLines(), []);
+      await waitFor(() => /Success/.test(shellText()), 'no result');
+      if (told) assert.match(shellText(), told); else assert.doesNotMatch(shellText(), /AREAUNIT/);
+    });
+  }
+});
+
+describe('factors of a map conversion that are changed while the file is written', () => {
+  const MAP = "#20=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#3);\n#21=IFCMAPCONVERSION(#6,#20,1.,2.,3.,$,$,$);";
+  const flows = {
+    'one model': async () => { openExportDialog(document.body, 'Export IFC'); return () => click(exportButton()); },
+    'merged models': async () => { openExportDialog(document.body, 'Export IFC'); await chooseMerged(); return () => click(exportButton()); },
+    'Export modified IFC': async () => {
+      click([...document.querySelectorAll('button')].find((each) => each.textContent?.includes('Export modified IFC'))!);
+      return () => click([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((each) => each.textContent?.trim().startsWith('Export'))!);
+    },
+  };
+  for (const [name, flow] of Object.entries(flows)) for (const [from, to] of [[2, 1], [1, 2]]) {
+    it(`${name}, from ${from} to ${to}: ${name === 'Export modified IFC' ? 'the file is refused' : 'the question goes by the factors in the file'}`, async () => {
+      await open(() => {}, ['house.ifc', { projects: ['$'], more: MAP }], ...(name === 'merged models' ? [['annex.ifc', { projects: ['$'] }] as const] : []));
+      const edits = (factor: number): MapConversion => ({ eastings: 5, factorX: factor, factorY: factor, factorZ: factor });
+      const set = (mapConversion: MapConversion) => useViewerStore.setState({ georefMutations: new Map([['house.ifc', { mapConversion }]]) });
+      // The exporter reads this factor; at that moment the user changes all three.
+      let armed = false, changed = false;
+      const first = Object.defineProperty(edits(from), 'factorZ', { enumerable: true, get: () => {
+        if (armed && !changed) { changed = true; set(edits(to)); }
+        return from;
+      } });
+      act(() => { set(first); });
+      render(<TooltipProvider><ExportDialog surface="ribbon" /><ExportChangesButton surface="ribbon" /><ExportChangesWarnings /><ConfirmDialogHost /></TooltipProvider>);
+      const start = await flow();
+      const error = mock.method(toast, 'error');
+      armed = true;
+      start();
+      await waitFor(() => question() !== null || downloadedNames().length === 1 || error.mock.callCount() > 0, 'neither a question, a file nor a refusal');
+      assert.equal(changed, true, 'setup: the factors were changed during the export');
+      if (name === 'Export modified IFC') { // Its review tells which factors are not written, so it refuses the file.
+        assert.equal(error.mock.calls[0]?.arguments[0], resolve('notices.export.changedMeanwhile'));
+        assert.deepEqual([question(), downloadedNames()], [null, []]);
+        return;
+      }
+      assert.equal(question() !== null, from !== 1, questionLines().join());
+      if (question()) { assert.match(questionLines()[0], /[Ff]actor/); choose('Cancel'); await closed(); }
+    });
+  }
 });
 
 describe('Export modified IFC', () => {

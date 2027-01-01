@@ -10,7 +10,7 @@ An opening that a window, a door or a property set refers to now stays in its wa
 
 The original now stays in place where a simplified shape would be wrong:
 
-- An element with an opening the engine failed to cut. It lost the hole before.
+- An element whose openings cannot be verified at levels 1 to 4. The check requires closed meshes and convex opening solids. A warning counts skipped elements by reason.
 - An element whose opening would be closed or partly filled by fewer triangles, at levels 1 to 4. It keeps the shape it has, which is that of the last level that worked if there was one. A simple wall with two windows, or with one round hole, can be affected. The opening used to cut the hole again, which it no longer does.
 - An opening as long as an element it cuts keeps its original shape. Simplified on its own, it changed the hole.
 - An opening with a pending edit to its shape. Its simplified shape replaced the edit.

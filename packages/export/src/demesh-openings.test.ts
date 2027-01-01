@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
-import { isCut } from './demesh-cuts.js';
+import { cutFailure } from './demesh-cuts.js';
 import { placesOf } from './demesh-frame.js';
 import { DemeshSession, type DemeshSessionOptions } from './demesh-session.js';
 import { applySimplifiedGeometry, type ApplySimplifiedGeometryOptions } from './demesh-writer.js';
@@ -235,7 +235,9 @@ describe('#16107 openings of simplified walls', () => {
   });
 });
 
-describe('compound opening probes (#16107)', () => {
+const isCut = (host: MeshData[], opening: MeshData[]) => cutFailure(host, opening) === null;
+
+describe('convex opening solids (#16107)', () => {
   function brick(x: number, y: number, width: number, height: number, depth: number): number[] {
     const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [
       x + (i & 1) * width, y + ((i >> 1) & 1) * height, (i < 4 ? -0.5 : 0.5) * depth,
@@ -248,9 +250,8 @@ describe('compound opening probes (#16107)', () => {
     indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i), color: [1, 1, 1, 1],
   });
 
-  it('probes both solids of one opening, even in a single mesh with duplicated corners (#16107)', () => {
-    // A 100 mm hole below and to the left of a window. Neither the window
-    // nor the probes across their combined bounds reach the little hole.
+  it('checks both solids of one opening, even in a single mesh with duplicated corners (#16107)', () => {
+    // The small hole sits below and to the left of the window.
     const large = brick(1.9, 1, 1.2, 1.5, 0.5);
     const small = brick(0.6, 0.45, 0.1, 0.1, 0.5);
     const wall = [mesh(brick(0, 0, 1.5, 3, 0.25))];
@@ -285,16 +286,96 @@ describe('compound opening probes (#16107)', () => {
       brick(3.4, y + 0.1, 0.1, 3.5 - y, 0.25)].map(mesh);
     const openings = single ? [[mesh(stepped())]] : [[mesh(main), mesh(step)], [mesh([...main, ...step])]];
     for (const opening of openings) {
-      expect(isCut(filled, opening)).toBe(false);
-      expect(isCut(cut, opening)).toBe(true);
+      expect(cutFailure(filled, opening)).toBe(single ? 'not convex' : 'face inside');
+      expect(cutFailure(cut, opening)).toBe(single ? 'not convex' : null);
     }
   });
 
-  it('keeps the host if all the solids together exceed the line budget (#16107)', () => {
-    const many = Array.from({ length: 53 }, (_, i) => mesh(brick(i, 0, 0.5, 0.5, 0.5)));
-    const away = [mesh(brick(-2, 0, 1, 1, 1))];
-    expect(isCut(away, many.slice(0, 52))).toBe(true);
-    expect(isCut(away, many)).toBe(false);
+  function roundHole(sides = 32): number[] {
+    const point = (i: number, z: number) => [3.45 + 0.05 * Math.cos(i * 2 * Math.PI / sides), 0.6 + 0.05 * Math.sin(i * 2 * Math.PI / sides), z];
+    const triangles: number[] = [];
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      const a = point(i, -0.25), b = point(j, -0.25), c = point(j, 0.25), d = point(i, 0.25);
+      triangles.push(...a, ...b, ...c, ...a, ...c, ...d, 3.45, 0.6, -0.25, ...b, ...a, 3.45, 0.6, 0.25, ...d, ...c);
+    }
+    return triangles;
+  }
+
+  it('finds the filled 100 mm circular hole sharing an edge with a cut window', () => {
+    const main = brick(1, 0.6, 2.4, 2.4, 0.5);
+    const circle = roundHole();
+    const frame = [brick(0, 0, 1, 3.6, 0.25), brick(1, 0, 2.4, 0.6, 0.25), brick(1, 3, 2.4, 0.6, 0.25)];
+    const filled = [...frame, brick(3.4, 0, 2.6, 3.6, 0.25)].map(mesh);
+    const free = [...frame, brick(3.5, 0, 2.5, 3.6, 0.25)].map(mesh);
+    expect(cutFailure(filled, [mesh(main)])).toBeNull();
+    for (const opening of [[mesh(main), mesh(circle)], [mesh([...main, ...circle])]]) {
+      expect(cutFailure(filled, opening)).toBe('face inside');
+      expect(cutFailure(free, opening)).toBeNull();
+    }
+  });
+
+  it('keeps the host for an L with a finely subdivided step, even if it is cut', () => {
+    // Subdivide each edge of the 100 mm step so the vertex coordinates
+    // in both directions are less than 10 mm apart, on one closed mesh.
+    const triangles = stepped();
+    const split: number[] = [];
+    for (let start = 0; start < triangles.length; start += 9) {
+      const face = [0, 3, 6].map((i) => triangles.slice(start + i, start + i + 3));
+      const mid = [0, 1, 2].map((i) => (face[0][i] + face[1][i] + face[2][i]) / 3);
+      for (let k = 0; k < 3; k++) {
+        const a = face[k], b = face[(k + 1) % 3];
+        const count = a[0] >= 3.4 && b[0] >= 3.4 && a[1] <= 0.7 && b[1] <= 0.7 ? 11 : 1;
+        const along = (i: number) => a.map((v, axis) => v + (b[axis] - v) * i / count);
+        for (let i = 0; i < count; i++) split.push(...along(i), ...along(i + 1), ...mid);
+      }
+    }
+    expect(split.length).toBeGreaterThan(triangles.length);
+    for (const x of [3.4, 3.5]) {
+      expect(cutFailure([mesh(brick(x, 0, 2, 3.6, 0.25))], [mesh(split)])).toBe('not convex');
+    }
+  });
+
+  it('clips a 9 mm slot at 45 degrees even when only the side of the slot is filled', () => {
+    function turned(points: number[]): MeshData {
+      const result: number[] = [];
+      for (let i = 0; i < points.length; i += 3) {
+        const x = points[i], y = points[i + 1];
+        result.push((x - y) * Math.SQRT1_2, (x + y) * Math.SQRT1_2, points[i + 2]);
+      }
+      return mesh(result);
+    }
+    const slot = [turned(brick(0, 0, 0.009, 0.4, 0.5))];
+    expect(cutFailure([turned(brick(0.006, -1, 1, 2, 0.25))], slot)).toBe('face inside');
+    expect(cutFailure([turned(brick(0.009, -1, 1, 2, 0.25))], slot)).toBeNull();
+  });
+
+  it('adds all host colours before deciding containment and refuses an open host', () => {
+    const host = brick(-1, -1, 2, 2, 2);
+    const small = [mesh(brick(-0.1, -0.1, 0.2, 0.2, 0.2))];
+    const red = mesh(host.slice(0, 54)), blue = mesh(host.slice(54));
+    red.color = [1, 0, 0, 1];
+    blue.color = [0, 0, 1, 1];
+    expect(cutFailure([red, blue], small)).toBe('filled');
+    expect(cutFailure([red], small)).toBe('host open');
+    expect(cutFailure([red, blue], [mesh(brick(2, 2, 1, 1, 1))])).toBeNull();
+    const cavity = mesh(brick(-0.5, -0.5, 1, 1, 1));
+    cavity.indices.reverse();
+    expect(cutFailure([red, blue, cavity], small)).toBeNull();
+  });
+
+  it('stops before a finely subdivided solid can exhaust the work budget', () => {
+    const away = mesh(brick(8, 0, 1, 1, 1));
+    expect(cutFailure([away], [mesh(roundHole(900))])).toBe('complexity limit');
+  });
+
+  it('keeps the host for an open, invalid or too thin cutter', () => {
+    const host = [mesh(brick(4, 4, 1, 1, 1))];
+    const box = brick(0, 0, 1, 1, 1);
+    expect(cutFailure(host, [mesh(box.slice(9))])).toBe('open');
+    expect(cutFailure(host, [mesh([...box, 1, 2, 3])])).toBe('open');
+    expect(cutFailure(host, [mesh([NaN, ...box.slice(1)])])).toBe('open');
+    expect(cutFailure(host, [mesh(brick(0, 0, 0.0005, 1, 1))])).toBe('too thin');
   });
 });
 
@@ -555,7 +636,8 @@ ENDSEC;\nEND-ISO`);
       warn.mockClear();
       const { skipped, renderMeshes, bytes, report } = await run(source, level, options, [WALL, OPENING, SECOND, WINDOW]);
       expect(skipped).toEqual(asIs(WALL));
-      expect(warn.mock.calls.flat().filter((text) => String(text).includes('would fill'))).toEqual([expect.stringContaining(`1 element(s) in the shape they have`)]);
+      const messages = warn.mock.calls.flat().filter((text) => String(text).includes('verified after simplification'));
+      expect(messages).toEqual([expect.stringMatching(/1 element\(s\) in the shape they have.*\((face inside|filled|host open) 1\): #10$/)]);
       expect(renderMeshes.map((m) => m.expressId)).not.toContain(WALL);
       // Its openings were simplified in the same call. They stay with it.
       expect(report).toMatchObject({ replaced: [WINDOW], skipped: asIs(OPENING, SECOND), strippedOpeningCount: 0 });

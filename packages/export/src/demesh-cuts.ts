@@ -60,160 +60,58 @@ export function openingsByHost(source: Uint8Array, { byId, byType }: SourceIndex
 }
 
 type Vec = [number, number, number];
-/** Triangle corners, nine numbers each. */
-type Triangles = Float64Array;
+type Triangle = [Vec, Vec, Vec];
+type Plane = { normal: Vec; limit: number };
+export type CutFailure = 'open' | 'not convex' | 'too thin' | 'face inside' | 'filled' | 'host open' | 'complexity limit';
 
 const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: Vec, b: Vec): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const scaled = (a: Vec, s: number): Vec => [a[0] * s, a[1] * s, a[2] * s];
-const corner = (t: Triangles, i: number): Vec => [t[i], t[i + 1], t[i + 2]];
 
-/** `mesh` about `centre`, as f64 triangles, turned into `axes` when given. */
-function trianglesOf({ positions: p, indices, origin: o = [0, 0, 0] }: MeshData, centre: Vec, axes?: readonly Vec[]): Triangles {
-  const all = new Float64Array(indices.length * 3);
-  for (let i = 0; i < indices.length; i++) {
-    const at = indices[i] * 3;
-    const v: Vec = [p[at] + o[0] - centre[0], p[at + 1] + o[1] - centre[1], p[at + 2] + o[2] - centre[2]];
-    all.set(axes ? axes.map((axis) => dot(axis, v)) : v, i * 3);
-  }
-  return all;
-}
-
-/** The axes of an opening's largest face, so that a box opening fills its bounds however it is turned. */
-function axesOf(t: Triangles): Vec[] | null {
-  let best = 0;
-  let axes: Vec[] | null = null;
-  for (let i = 0; i < t.length; i += 9) {
-    const [a, b, c] = [corner(t, i), corner(t, i + 3), corner(t, i + 6)];
-    const normal = cross(sub(b, a), sub(c, a));
-    const area = Math.hypot(...normal);
-    if (!(area > best * (1 + 1e-9))) continue;
-    const edge = [sub(b, a), sub(c, b), sub(a, c)].sort((m, n) => dot(m, m) - dot(n, n))[0];
-    best = area;
-    const n = scaled(normal, 1 / area);
-    const u = scaled(edge, 1 / Math.hypot(...edge));
-    axes = [u, n, cross(n, u)];
-  }
-  return axes;
-}
-
-function boundsOf(t: Triangles): { min: Vec; max: Vec } {
-  const min: Vec = [Infinity, Infinity, Infinity];
-  const max: Vec = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < t.length; i++) {
-    min[i % 3] = Math.min(min[i % 3], t[i]);
-    max[i % 3] = Math.max(max[i % 3], t[i]);
-  }
-  return { min, max };
-}
-
-/** The triangles of `t` whose bounds meet `box` along `along`. */
-function near(t: Triangles, box: { min: Vec; max: Vec }, along: readonly number[]): Triangles {
-  const kept: number[] = [];
-  for (let i = 0; i < t.length; i += 9) {
-    if (along.every((k) => Math.max(t[i + k], t[i + 3 + k], t[i + 6 + k]) >= box.min[k]
-      && Math.min(t[i + k], t[i + 3 + k], t[i + 6 + k]) <= box.max[k])) kept.push(...t.subarray(i, i + 9));
-  }
-  return Float64Array.from(kept);
-}
-
-/** Where the line through `at` along `axis` meets the surface, in order, and whether it goes in (1) or out (-1). */
-function crossings(t: Triangles, axis: number, at: Vec): Array<[number, number]> {
-  const [a, b] = [(axis + 1) % 3, (axis + 2) % 3];
-  const hits: Array<[number, number]> = [];
-  for (let i = 0; i < t.length; i += 9) {
-    let inside = false;
-    for (let m = 0, n = 6; m < 9; n = m, m += 3) {
-      const [ma, mb, na, nb] = [t[i + m + a], t[i + m + b], t[i + n + a], t[i + n + b]];
-      if ((mb > at[b]) !== (nb > at[b]) && at[a] < (na - ma) * (at[b] - mb) / (nb - mb) + ma) inside = !inside;
+// Operate in metres close to the opening. Colours and mesh boundaries do not
+// separate solids. Vertices at the same location must have the same edge key.
+function triangles(meshes: readonly MeshData[], centre: Vec): Triangle[] | null {
+  const result: Triangle[] = [];
+  for (const { positions, indices, origin = [0, 0, 0] } of meshes) {
+    if (!indices.length || indices.length % 3 || positions.length % 3) return null;
+    const vertex = (i: number): Vec => {
+      const start = indices[i] * 3;
+      return [positions[start] + origin[0] - centre[0], positions[start + 1] + origin[1] - centre[1],
+        positions[start + 2] + origin[2] - centre[2]];
+    };
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = vertex(i), b = vertex(i + 1), c = vertex(i + 2);
+      const area = Math.hypot(...cross(sub(b, a), sub(c, a)));
+      if (!Number.isFinite(area) || area === 0) return null;
+      result.push([a, b, c]);
     }
-    if (!inside) continue;
-    const p = corner(t, i);
-    const normal = cross(sub(corner(t, i + 3), p), sub(corner(t, i + 6), p));
-    hits.push([p[axis] - ((at[a] - p[a]) * normal[a] + (at[b] - p[b]) * normal[b]) / normal[axis], -Math.sign(normal[axis])]);
   }
-  return hits.sort((m, n) => m[0] - n[0]);
+  return result.length ? result : null;
 }
 
-/** The stretches between `hits` that are inside. Bodies that overlap count once. Null when the surface is open there. */
-function stretches(hits: ReadonlyArray<[number, number]>): Array<[number, number]> | null {
-  const inside: Array<[number, number]> = [];
-  let depth = 0;
-  let from = 0;
-  for (const [at, step] of hits) {
-    if (depth === 0) from = at;
-    depth += step;
-    if (depth === 0) inside.push([from, at]);
-  }
-  return depth === 0 ? inside : null;
+type Use = { face: number; direction: number };
+function edgesOf(faces: Triangle[]): Map<string, Use[]> {
+  const edges = new Map<string, Use[]>();
+  faces.forEach((face, i) => {
+    const keys = face.map((p) => p.join(','));
+    for (let j = 0; j < 3; j++) {
+      const a = keys[j], b = keys[(j + 1) % 3];
+      const edge = a < b ? a + '/' + b : b + '/' + a;
+      const use = { face: i, direction: a < b ? 1 : -1 };
+      const uses = edges.get(edge);
+      if (uses) uses.push(use);
+      else edges.set(edge, [use]);
+    }
+  });
+  return edges;
 }
 
-/** Distance from `p` to the surface. */
-function distance(t: Triangles, p: Vec): number {
-  let best = Infinity;
-  for (let i = 0; i < t.length; i += 9) {
-    const c = [corner(t, i), corner(t, i + 3), corner(t, i + 6)];
-    const normal = cross(sub(c[1], c[0]), sub(c[2], c[0]));
-    const length = Math.hypot(...normal);
-    let over = length > 0;
-    c.forEach((from, k) => {
-      const edge = sub(c[(k + 1) % 3], from);
-      const to = sub(p, from);
-      if (dot(cross(edge, to), normal) < 0) over = false;
-      const s = Math.min(1, Math.max(0, dot(to, edge) / (dot(edge, edge) || 1)));
-      best = Math.min(best, Math.hypot(...sub(to, scaled(edge, s))));
-    });
-    if (over) best = Math.min(best, Math.abs(dot(sub(p, c[0]), normal)) / length);
-  }
-  return best;
-}
-
-/** Centre of the part of a triangle inside `box`, or null. */
-function clippedCentre(triangle: readonly Vec[], box: { min: Vec; max: Vec }): Vec | null {
-  let polygon = [...triangle];
-  for (let k = 0; k < 6 && polygon.length; k++) {
-    const axis = k % 3;
-    const inside = (p: Vec) => (k < 3 ? p[axis] - box.min[axis] : box.max[axis] - p[axis]);
-    polygon = polygon.flatMap((p, i) => {
-      const q = polygon[(i + 1) % polygon.length];
-      const [dp, dq] = [inside(p), inside(q)];
-      const cut = (dp < 0) !== (dq < 0) ? [sub(p, scaled(sub(p, q), dp / (dp - dq)))] : [];
-      return dp < 0 ? cut : [p, ...cut];
-    });
-  }
-  return polygon.length ? scaled(polygon.reduce<Vec>((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]], [0, 0, 0]), 1 / polygon.length) : null;
-}
-
-/** Material this far inside an opening is no rounding of its cut, in metres. */
-const INSIDE_M = 0.005;
-// Uneven, so that no line runs along an edge or a diagonal.
-const ACROSS = [0.07, 0.29, 0.53, 0.74, 0.94];
-const UP = [0.06, 0.27, 0.51, 0.72, 0.95];
-// Bound the extra work even on a finely tessellated or compound opening.
-const MAX_LINES = 4096;
-
-/** A narrow step can fit between every pair of fixed probes. In the local
- * frame of a box, sample the interior of each interval between face planes. */
-function gapCentres(t: Triangles, axis: number, deep: number): number[] {
-  const planes = new Set<number>();
-  for (let i = axis; i < t.length; i += 3) planes.add(t[i]);
-  const sorted = [...planes].sort((a, b) => a - b);
-  const centres: number[] = [];
-  for (let i = 1; i < sorted.length; i++) {
-    const gap = sorted[i] - sorted[i - 1];
-    if (gap > 2 * deep) centres.push(sorted[i - 1] + gap / 2);
-  }
-  return centres;
-}
-
-/**
- * A single opening can contain several solids, even in a single mesh. Join
- * faces by geometric edges because the mesh can repeat vertices per face.
- * Sharing just a corner does not make two solids one sampling region.
- */
-function shells(t: Triangles): Triangles[] {
-  const parent = Int32Array.from({ length: t.length / 9 }, (_, i) => i);
+/** Join only across ordinary edges. Where two solids touch along an edge
+ * each must close independently, with opposite directed uses of the edge. */
+function closedSolids(faces: Triangle[]): Triangle[][] | null {
+  const edges = edgesOf(faces);
+  const parent = faces.map((_, i) => i);
   const root = (i: number): number => {
     while (parent[i] !== i) {
       parent[i] = parent[parent[i]];
@@ -221,97 +119,129 @@ function shells(t: Triangles): Triangles[] {
     }
     return i;
   };
-  const edges = new Map<string, number>();
-  for (let i = 0; i < parent.length; i++) {
-    const points = [0, 3, 6].map((j) => corner(t, 9 * i + j).join(','));
-    for (let j = 0; j < 3; j++) {
-      const a = points[j], b = points[(j + 1) % 3];
-      const edge = a < b ? a + '/' + b : b + '/' + a;
-      const other = edges.get(edge);
-      if (other === undefined) edges.set(edge, i);
-      else parent[root(i)] = root(other);
-    }
+  for (const uses of edges.values()) {
+    if (uses.length === 2) parent[root(uses[0].face)] = root(uses[1].face);
   }
-  const groups = new Map<number, number[]>();
-  for (let i = 0; i < parent.length; i++) {
+  for (const uses of edges.values()) {
+    const balance = new Map<number, number>();
+    for (const { face, direction } of uses) {
+      const id = root(face);
+      const previous = balance.get(id);
+      if (previous === undefined) balance.set(id, direction);
+      else if (previous + direction === 0) balance.set(id, 0);
+      else return null;
+    }
+    for (const count of balance.values()) if (count !== 0) return null;
+  }
+  const groups = new Map<number, Triangle[]>();
+  faces.forEach((face, i) => {
     const id = root(i);
     const group = groups.get(id);
-    if (group) group.push(i);
-    else groups.set(id, [i]);
-  }
-  if (groups.size === 1) return [t];
-  return Array.from(groups.values(), (faces) => {
-    const body = new Float64Array(faces.length * 9);
-    faces.forEach((face, i) => body.set(t.subarray(9 * face, 9 * face + 9), 9 * i));
-    return body;
+    if (group) group.push(face);
+    else groups.set(id, [face]);
   });
+  return [...groups.values()];
 }
 
-/**
- * Whether `host` leaves the space of `opening` empty. Lines through the
- * opening in three directions, and the host faces that reach into it, look for
- * material inside. False when they find some, or when the opening is no closed body.
- */
-export function isCut(host: readonly MeshData[], opening: readonly MeshData[]): boolean {
-  const first = opening.find((m) => m.indices.length > 0);
-  if (!first || opening.some((m) => m.indices.length % 3 !== 0)) return false;
-  const [x, y, z] = first.positions.subarray(first.indices[0] * 3);
-  const o = first.origin ?? [0, 0, 0];
-  const centre: Vec = [x + o[0], y + o[1], z + o[2]];
-  const axes = axesOf(trianglesOf(first, centre));
-  if (!axes) return false;
-  const hole = Float64Array.from(opening.flatMap((m) => [...trianglesOf(m, centre, axes)]));
-  if (!hole.every(Number.isFinite)) return false;
-  const parts = host.map((m) => trianglesOf(m, centre, axes));
-  const budget = { left: MAX_LINES };
-  return shells(hole).every((body) => bodyIsCut(parts, body, budget));
+const PLANE_TOLERANCE = 0.0001; // 0.1 mm
+const MAX_DEPTH = 0.005; // 5 mm
+
+/** The intersection of the inward-shifted face half spaces must contain
+ * the centre strictly. Allow either winding, but never flip individual faces. */
+function convexInterior(faces: Triangle[]): { planes: Plane[]; centre: Vec } | CutFailure {
+  const vertices = new Map<string, Vec>();
+  for (const face of faces) for (const v of face) vertices.set(v.join(','), v);
+  const centre: Vec = [0, 0, 0];
+  for (const v of vertices.values()) for (let k = 0; k < 3; k++) centre[k] += v[k] / vertices.size;
+  const planes: Plane[] = [];
+  let thickness = Infinity;
+  let orientation = 0;
+  for (const [a, b, c] of faces) {
+    const perpendicular = cross(sub(b, a), sub(c, a));
+    orientation ||= Math.sign(dot(perpendicular, sub(a, centre)));
+    if (!orientation) return 'too thin';
+    const normal = scaled(perpendicular, orientation / Math.hypot(...perpendicular));
+    const limit = dot(normal, a);
+    let width = 0;
+    for (const v of vertices.values()) {
+      const distance = limit - dot(normal, v);
+      if (distance < -PLANE_TOLERANCE) return 'not convex';
+      width = Math.max(width, distance);
+    }
+    thickness = Math.min(thickness, width);
+    planes.push({ normal, limit });
+  }
+  const depth = Math.min(MAX_DEPTH, thickness / 10);
+  if (!(depth > PLANE_TOLERANCE)) return 'too thin';
+  for (const plane of planes) {
+    plane.limit -= depth;
+    if (!(dot(plane.normal, centre) < plane.limit)) return 'too thin';
+  }
+  return { planes, centre };
 }
 
-/** Give each disconnected shell its own bounds, depth tolerance and evidence of a cut. */
-function bodyIsCut(parts: readonly Triangles[], hole: Triangles, budget: { left: number }): boolean {
-  const box = boundsOf(hole);
-  const size = sub(box.max, box.min);
-  const deep = Math.min(INSIDE_M, Math.min(...size) / 10);
-  if (!(deep > 0)) return false;
-  const within = (p: Vec): boolean => distance(hole, p) > deep;
-
-  const gaps = [0, 1, 2].map((axis) => gapCentres(hole, axis, deep));
-  let probed = false;
-  for (let axis = 0; axis < 3; axis++) {
-    const [a, b] = [(axis + 1) % 3, (axis + 2) % 3];
-    budget.left -= ACROSS.length * UP.length + gaps[a].length * gaps[b].length;
-    if (budget.left < 0) return false;
-    const reached = parts.map((t) => near(t, box, [a, b]));
-    const fixedA = ACROSS.map((s) => box.min[a] + size[a] * s);
-    const fixedB = UP.map((s) => box.min[b] + size[b] * s);
-    for (const [xs, ys] of [[fixedA, fixedB], [gaps[a], gaps[b]]]) for (const x of xs) for (const y of ys) {
-      const at: Vec = [0, 0, 0];
-      at[a] = x;
-      at[b] = y;
-      const empty = stretches(crossings(hole, axis, at));
-      if (!empty?.some(([start, end]) => end > start)) continue;
-      probed = true;
-      const inside = (along: number): boolean => { const p: Vec = [...at]; p[axis] = along; return within(p); };
-      for (const t of reached) {
-        const hits = crossings(t, axis, at);
-        const filled = stretches(hits) ?? [];
-        for (const [start, end] of empty) {
-          if (hits.some(([h]) => h > start && h < end && inside(h))) return false;
-          for (const stretch of filled) {
-            const [from, to] = [Math.max(start, stretch[0]), Math.min(end, stretch[1])];
-            // Three points, as one may lie on a face inside the opening where two of its bodies overlap.
-            if (to > from && [0.3, 0.5, 0.8].some((s) => inside(from + (to - from) * s))) return false;
-          }
-        }
+/** Clip the entire triangle, including the case where all three corners
+ * are outside but a strip through the middle crosses the opening. */
+function reachesInterior(triangle: Triangle, planes: Plane[]): boolean {
+  let polygon: Vec[] = triangle;
+  for (const { normal, limit } of planes) {
+    const distances = polygon.map((p) => dot(normal, p) - limit);
+    if (distances.every((d) => d >= 0)) return false;
+    if (distances.every((d) => d <= 0)) continue;
+    const clipped: Vec[] = [];
+    for (let i = 0; i < polygon.length; i++) {
+      const j = (i + 1) % polygon.length;
+      const a = polygon[i], b = polygon[j], u = distances[i], v = distances[j];
+      if (u <= 0) clipped.push(a);
+      if ((u < 0 && v > 0) || (u > 0 && v < 0)) {
+        const t = u / (u - v);
+        clipped.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]);
       }
     }
+    if (!clipped.length) return false;
+    polygon = clipped;
   }
-  for (const t of parts.map((part) => near(part, box, [0, 1, 2]))) {
-    for (let i = 0; i < t.length; i += 9) {
-      const p = clippedCentre([corner(t, i), corner(t, i + 3), corner(t, i + 6)], box);
-      if (!p || !within(p)) continue;
-      if (stretches(crossings(hole, 0, p))?.some(([start, end]) => start < p[0] && p[0] < end)) return false;
-    }
+  return true;
+}
+
+/** Signed solid angle, divided by two. Sum across colours, including the
+ * opposite winding of an enclosed cavity, before deciding containment. */
+function halfAngle([p, q, r]: Triangle, centre: Vec): number {
+  const a = sub(p, centre), b = sub(q, centre), c = sub(r, centre);
+  const x = Math.hypot(...a), y = Math.hypot(...b), z = Math.hypot(...c);
+  return Math.atan2(dot(a, cross(b, c)), x * y * z + dot(a, b) * z + dot(b, c) * x + dot(c, a) * y);
+}
+
+/** Null only when the interior of every convex opening solid is empty.
+ * A closed oriented host has constant winding throughout a connected region
+ * disjoint from its faces. Only after proving disjointness can one point
+ * classify the whole interior. Check every host face before summing angles. */
+export function cutFailure(host: readonly MeshData[], opening: readonly MeshData[]): CutFailure | null {
+  const first = opening[0];
+  if (!first?.indices.length) return 'open';
+  const i = first.indices[0] * 3;
+  const p = first.positions, o = first.origin ?? [0, 0, 0];
+  const centre: Vec = [p[i] + o[0], p[i + 1] + o[1], p[i + 2] + o[2]];
+  const cutters = triangles(opening, centre);
+  if (!cutters) return 'open';
+  const solids = closedSolids(cutters);
+  if (!solids) return 'open';
+  const faces = triangles(host, centre);
+  if (!faces) return 'host open';
+  for (const uses of edgesOf(faces).values()) {
+    if (uses.reduce((sum, use) => sum + use.direction, 0) !== 0) return 'host open';
   }
-  return probed;
+  // Bound the quadratic work for highly subdivided input. No partial proof.
+  let remaining = 32_000_000;
+  for (const solid of solids) {
+    remaining -= solid.length * (3 * solid.length + faces.length);
+    if (remaining < 0) return 'complexity limit';
+    const interior = convexInterior(solid);
+    if (typeof interior === 'string') return interior;
+    if (faces.some((face) => reachesInterior(face, interior.planes))) return 'face inside';
+    const winding = faces.reduce((sum, face) => sum + halfAngle(face, interior.centre), 0) / (2 * Math.PI);
+    if (!Number.isFinite(winding) || Math.abs(winding - Math.round(winding)) > 1e-6) return 'host open';
+    if (Math.round(winding) !== 0) return 'filled';
+  }
+  return null;
 }

@@ -813,13 +813,20 @@ would put material into an opening, the element keeps the shape it has: the
 original one, or that of the last level that worked. `session.levelOf(id)` tells which.
 Another level may work, so pass one to `simplify()` to try it.
 
-For both checks, the session samples each disconnected part of the opening
-separately, even when several parts share a mesh. It also probes between
-neighbouring vertex coordinates to catch narrow steps. If it cannot probe
-a part or needs more than 4,096 lines for one opening, it keeps the element. Sampling can miss material between probes or within
-5 mm of the opening surface. The check skips level 5, a bounding box without
-holes, and cannot look where an earlier export left an opening without a shape. All of
-these elements are in `skipped` as `invalid-geometry`, and a console warning names them.
+For levels 1 to 4 the session checks the original and simplified meshes.
+It separates the closed convex solids of each opening, including solids that
+touch along an edge. It clips the host faces against each solid’s interior
+and uses the combined winding of all host colours to detect a solid that
+the host completely encloses. The check allows 0.1 mm of plane error and
+disregards material within the smaller of 5 mm and one tenth of the solid’s
+minimum face-to-opposite-support distance.
+
+If a cut cannot be verified, the element keeps its current shape. This includes
+open meshes, non-convex solids such as an L-shaped opening, very thin solids,
+and inputs that exceed the geometry work limit. A warning counts affected
+elements by the first reason for each and lists up to 20 IDs. They appear in
+`skipped` as `invalid-geometry`. Level 5 makes a box without holes. An opening
+whose shape was removed by an earlier export provides nothing to check.
 
 An opening keeps its original shape as long as an element it cuts does. This is
 decided when you export, so the order of your `simplify()` calls does not matter.

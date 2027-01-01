@@ -13,7 +13,7 @@
 
 import { GeometryProcessor, type MeshData, type SimplifiedElementMesh } from '@ifc-lite/geometry';
 import { ifcToViewerAxes, renderFrameWorldOffset, totalYupOffset } from '@ifc-lite/geometry/world-frame';
-import { isCut, openingsByHost, type SourceIndex } from './demesh-cuts.js';
+import { cutFailure, openingsByHost, type CutFailure, type SourceIndex } from './demesh-cuts.js';
 import { demeshWorldOffset, placeGap, placesOf, type Reference, type RenderFrameInfo, type Shift, type StatedFrame } from './demesh-frame.js';
 
 type Skipped = Array<{ expressId: number; reason: string }>;
@@ -23,12 +23,29 @@ const refused = (ids: readonly number[]): Skipped => ids.map((expressId) => ({ e
 export const listed = (ids: readonly number[]): string =>
   `${ids.slice(0, 20).map((id) => `#${id}`).join(', ')}${ids.length > 20 ? ', ...' : ''}`;
 
+/** Count a refused host once, under its first failed opening. */
+function refusalSummary(failures: ReadonlyMap<number, CutFailure>): string {
+  const counts = new Map<CutFailure, number>();
+  for (const reason of failures.values()) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  return [...counts].map(([reason, n]) => `${reason} ${n}`).join(', ');
+}
+
+function firstFailure(
+  host: readonly MeshData[], ids: readonly number[], shapes: ReadonlyMap<number, MeshData[]>,
+): CutFailure | null {
+  for (const id of ids) {
+    const failure = cutFailure(host, shapes.get(id) ?? []);
+    if (failure) return failure;
+  }
+  return null;
+}
+
 export class DemeshProof {
   private openings: Map<number, number[]> | null = null;
   private load: Promise<Reference> | null = null;
   private offset: Promise<Shift> | null = null;
   /** Host -> whether its openings are cut out of the meshes of this engine. */
-  private readonly cut = new Map<number, boolean>();
+  private readonly cut = new Map<number, CutFailure | null>();
 
   /** `supplied`: whether the caller holds the meshes, rather than the session's own load. */
   constructor(
@@ -82,11 +99,11 @@ export class DemeshProof {
       console.warn(`DemeshSession: left ${moved.length} element(s) as they are, because their meshes are not where the file `
         + `puts them or have another size: ${listed(moved)}`);
     }
-    if (uncut.length) {
-      console.warn(`DemeshSession: left ${uncut.length} element(s) as they are, because the engine did not cut all their `
-        + `openings out: ${listed(uncut)}`);
+    if (uncut.size) {
+      console.warn(`DemeshSession: left ${uncut.size} element(s) unchanged because their openings could not be verified `
+        + `before simplification (${refusalSummary(uncut)}): ${listed([...uncut.keys()])}`);
     }
-    const skipped = refused([...moved, ...uncut]);
+    const skipped = refused([...moved, ...uncut.keys()]);
     for (const { expressId } of skipped) levels.delete(expressId);
     return { records, cutMeshes, skipped };
   }
@@ -98,22 +115,34 @@ export class DemeshProof {
   keepHoles(elements: readonly SimplifiedElementMesh[], cutMeshes: readonly MeshData[]): { elements: SimplifiedElementMesh[]; skipped: Skipped } {
     const shapes = new Map<number, MeshData[]>();
     for (const mesh of cutMeshes) shapes.set(mesh.expressId, [...shapes.get(mesh.expressId) ?? [], mesh]);
-    const filled = new Set(elements.filter(({ expressId, level, render }) => level < 5
-      && this.openings?.get(expressId)?.some((opening) => !isCut([render], shapes.get(opening) ?? []))).map((el) => el.expressId));
-    if (filled.size) {
-      console.warn(`DemeshSession: left ${filled.size} element(s) in the shape they have, because fewer triangles would fill `
-        + `their openings: ${listed([...filled])}`);
+    const kept = new Map<number, CutFailure>();
+    for (const { expressId, level, render } of elements) {
+      const ids = this.openings?.get(expressId);
+      if (level >= 5 || !ids?.length) continue;
+      const reason = firstFailure([render], ids, shapes);
+      if (reason) kept.set(expressId, reason);
     }
-    return { elements: elements.filter((el) => !filled.has(el.expressId)), skipped: refused([...filled]) };
+    if (kept.size) {
+      console.warn(`DemeshSession: left ${kept.size} element(s) in the shape they have because their openings could not be `
+        + `verified after simplification (${refusalSummary(kept)}): ${listed([...kept.keys()])}`);
+    }
+    return { elements: elements.filter((el) => !kept.has(el.expressId)), skipped: refused([...kept.keys()]) };
   }
 
-  /** The `hosts` the engine itself failed to cut: it gives no list of them. */
-  private failedCuts(meshes: readonly MeshData[], hosts: readonly number[], openings: ReadonlyMap<number, number[]>): number[] {
+  /** Cache the original cut verdict so repeated levels report the same reason. */
+  private failedCuts(
+    meshes: readonly MeshData[], hosts: readonly number[], openings: ReadonlyMap<number, number[]>,
+  ): Map<number, CutFailure> {
     const unknown = hosts.filter((id) => !this.cut.has(id));
     const records = new Map<number, MeshData[]>(unknown.flatMap((id) => [id, ...openings.get(id)!]).map((id) => [id, []]));
     for (const mesh of meshes) records.get(mesh.expressId)?.push(mesh);
-    for (const id of unknown) this.cut.set(id, openings.get(id)!.every((opening) => isCut(records.get(id)!, records.get(opening)!)));
-    return hosts.filter((id) => !this.cut.get(id));
+    for (const id of unknown) this.cut.set(id, firstFailure(records.get(id)!, openings.get(id)!, records));
+    const failures = new Map<number, CutFailure>();
+    for (const id of hosts) {
+      const reason = this.cut.get(id);
+      if (reason) failures.set(id, reason);
+    }
+    return failures;
   }
 
   /** Whether the session meshed the source itself, with a processor that cuts. */

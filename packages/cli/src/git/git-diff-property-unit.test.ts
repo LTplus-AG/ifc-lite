@@ -27,6 +27,7 @@ async function changes(from: [value: string, unit: string], to: [value: string, 
       .replace('#40=', `#32= IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
 #33= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);
 #34= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);
+#35= IFCSIUNIT(*,.LENGTHUNIT.,.KILO.,.METRE.);
 #40=`)
       .replace("'Wall A'", `'Wall ${name}'`)
       .replace('IFCLENGTHMEASURE(2.5),$', `${value},${unit}`));
@@ -54,4 +55,13 @@ it('lists a changed value as the file has it, with the units where they differ',
 it('shows the unit when a plain number becomes a length, and the other way round', async () => {
   expect(await changes(['IFCREAL(2.)', '$'], [length('2.'), '$'])).toEqual([{ kind: 'changed', before: '2', after: '2 m' }]);
   expect(await changes([length('2.'), '$'], ['IFCREAL(2.)', '$'])).toEqual([{ kind: 'changed', before: '2 m', after: '2' }]);
+});
+
+it('shows small values that differ with all their digits', async () => {
+  expect(await changes([length('0.00001'), '#35'], [length('0.00002'), '#35'])).toEqual([{ kind: 'changed', before: '0.00001', after: '0.00002' }]);
+  expect(await changes([length('3.5'), '$'], [length('3.5000001'), '$'])).toEqual([]);
+});
+
+it('shows a number whose unit cannot be read with a question mark', async () => {
+  expect(await changes([length('2.5'), '#999'], [length('2.5'), '$'])).toEqual([{ kind: 'changed', before: '2.5 ?', after: '2.5 m' }]);
 });

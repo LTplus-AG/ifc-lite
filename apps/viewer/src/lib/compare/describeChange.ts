@@ -216,7 +216,15 @@ function diffFieldMap(
     const group = (af ?? bf)!.group;
     const name = (af ?? bf)!.name;
     if (af && bf) {
-      if (!sameValue(af.compared, bf.compared)) out.push({ category, group, name, before: displayEnumValue(af.value, aCompanion) + unitBeside(af, bf), after: displayEnumValue(bf.value, bCompanion) + unitBeside(bf, af), kind: 'changed' });
+      if (sameValue(af.compared, bf.compared)) continue;
+      let before = displayEnumValue(af.value, aCompanion) + unitBeside(af, bf);
+      let after = displayEnumValue(bf.value, bCompanion) + unitBeside(bf, af);
+      // 0.00001 km against 0.00002 km is a change in SI, and both read 0 with 4 decimals: show all digits then.
+      if (before === after && typeof af.value === 'number' && typeof bf.value === 'number') {
+        before = String(af.value) + unitBeside(af, bf);
+        after = String(bf.value) + unitBeside(bf, af);
+      }
+      out.push({ category, group, name, before, after, kind: 'changed' });
     } else if (bf) {
       out.push({ category, group, name, after: displayEnumValue(bf.value, bCompanion), kind: 'added' });
     } else if (af) {

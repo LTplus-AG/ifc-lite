@@ -218,10 +218,12 @@ export function extractElementSnapshot(
     const props = propertySets.get(set.name) ?? new Map<string, PropertySnapshot>();
     for (const prop of set.properties) {
       const scaled = scaledPropertyValue(prop.value, prop.dataType, units, prop, store);
+      // A number in a unit that cannot be read is compared as a text, `2.5 ?`, and shown as that.
+      const shown = typeof scaled === 'string' ? scaled : prop.value;
       props.set(prop.name, {
         comparable: formatScalarValue(scaled),
-        display: formatScalarValue(prop.value),
-        unit: typeof prop.value === 'number' ? prop.unit ?? (prop.dataType ? units.unitForMeasure(prop.dataType)?.symbol : undefined) : undefined,
+        display: formatScalarValue(shown),
+        unit: typeof shown === 'number' ? prop.unit ?? (prop.dataType ? units.unitForMeasure(prop.dataType)?.symbol : undefined) : undefined,
       });
     }
     propertySets.set(set.name, props);

@@ -13,7 +13,7 @@ import type { FederatedModel } from '../../store/types.js';
 import { buildEntityFingerprints, type CompareRef } from './buildFingerprints.js';
 import { describeChange } from './describeChange.js';
 
-const WALL = 4, M = '#11', MM = '#12', K = '#13', C = '#14';
+const WALL = 4, M = '#11', MM = '#12', K = '#13', C = '#14', KM = '#15';
 
 function load(value: string, unit = '$', { projectUnits = `${M},${K}`, quantity = "IFCQUANTITYLENGTH('Length',$,$,3.,$)" } = {}): Promise<IfcDataStore> {
   const text = `ISO-10303-21;
@@ -32,6 +32,7 @@ DATA;
 #12=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
 #13=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);
 #14=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);
+#15=IFCSIUNIT(*,.LENGTHUNIT.,.KILO.,.METRE.);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -80,6 +81,18 @@ describe('the details of a change', () => {
     const mm = { projectUnits: `${MM},${C}`, quantity: "IFCQUANTITYLENGTH('Length',$,$,3000.,$)" };
     assert.deepEqual(await compare(load(length('2.5')), load(length('2500.'), '$', mm)), SAME);
     assert.deepEqual(await compare(load(temperature('293.15')), load(temperature('20.'), '$', mm)), SAME);
+  });
+
+  it('show small values that differ with digits that tell them apart, a property and a quantity', async () => {
+    const km = (quantity: string) => ({ projectUnits: KM, quantity: `IFCQUANTITYLENGTH('Length',$,$,${quantity},$)` });
+    assert.deepEqual(await compare(load(length('0.00001'), '$', km('3.')), load(length('0.00002'), '$', km('3.'))), { changed: true, rows: ['Size: 0.00001 -> 0.00002'] });
+    assert.deepEqual(await compare(load(length('3.'), '$', km('0.00001')), load(length('3.'), '$', km('0.00002'))), { changed: true, rows: ['Length: 0.00001 -> 0.00002'] });
+  });
+
+  it('do not list float noise, and keep 4 decimals where they tell the values apart', async () => {
+    const noise = { quantity: "IFCQUANTITYLENGTH('Length',$,$,3.0000001,$)" };
+    assert.deepEqual(await compare(load(length('3.5')), load(length('3.5000001'), '$', noise)), SAME);
+    assert.deepEqual(await compare(load(length('3.5000001')), load(length('4.123456'))), { changed: true, rows: ['Size: 3.5 -> 4.1235'] });
   });
 
   it('list the same number of a quantity in another unit', async () => {

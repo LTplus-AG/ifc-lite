@@ -7,9 +7,24 @@
 import { GeometryProcessor, decodeInstancedShard } from '@ifc-lite/geometry';
 import { Renderer } from '@ifc-lite/renderer';
 
-export const result = { parts: [], batches: [], origins: 0, types: [] };
-let uploaded;
-export const firstUpload = new Promise(resolve => { uploaded = resolve; });
+export const result = { parts: [], batches: [], origins: 0, types: [], drawCalls: 0 };
+let uploaded, target;
+const firstUpload = new Promise(resolve => { uploaded = resolve; });
+
+// The quickstart starts main() without awaiting it. Wait for its upload and
+// the queue, without forcing a frame that the example itself never requested.
+export async function finish() {
+  await firstUpload;
+  await target.getGPUDevice().queue.onSubmittedWorkDone();
+  return result;
+}
+
+const render = Renderer.prototype.renderWithResult;
+Renderer.prototype.renderWithResult = function (...args) {
+  const submitted = render.apply(this, args);
+  if (submitted && this === target) result.drawCalls += this.getFrameStats()?.drawCalls ?? 0;
+  return submitted;
+};
 
 function part(mesh, id = mesh.expressId, transform) {
   const { indices, positions, origin = [0, 0, 0] } = mesh;
@@ -26,7 +41,7 @@ function part(mesh, id = mesh.expressId, transform) {
     corners.set(point.join(','), point);
   }
   const type = mesh.geometryClass === 1 || mesh.geometryClass === 2;
-  return { id, type, corners: [...corners.values()] };
+  return { id, type, triangles: indices.length / 3, corners: [...corners.values()] };
 }
 
 for (const method of ['loadGeometry', 'addMeshes']) {
@@ -38,6 +53,8 @@ for (const method of ['loadGeometry', 'addMeshes']) {
     }
     const outcome = original.call(this, input, ...args);
     if (!outcome.ok) throw outcome.error ?? new Error(outcome.reason);
+    target = this;
+    result.drawCalls = 0; // A frame before the final upload does not count.
     uploaded();
     return outcome;
   };
@@ -49,7 +66,7 @@ for (const method of ['processAdaptive', 'processStreaming']) {
     for await (const event of original.apply(this, args)) {
       if (event.type === 'batch') {
         for (const m of event.meshes) {
-          if (m.geometryClass === 1 || m.geometryClass === 2) result.types.push(m.expressId);
+          if (m.geometryClass === 1 || m.geometryClass === 2) result.types.push([m.expressId, m.geometryClass]);
         }
       }
       if (event.type === 'batch' && event.instancedShards?.length) {

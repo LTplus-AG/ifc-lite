@@ -19,7 +19,9 @@ export function run(command, args, cwd, { inherit = false, timeout = 120000, kil
   }
   const result = spawnSync(executable, argv,
     { cwd, encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe', timeout, killSignal, maxBuffer: 16 * 1024 * 1024 });
-  if (result.error?.code === 'ETIMEDOUT') throw new Error(`${command} ${args[0]} timed out after ${timeout / 1000}s`);
+  if (result.error?.code === 'ETIMEDOUT') {
+    throw new Error(`${command} ${args[0]} timed out after ${timeout / 1000}s\n${result.stderr ?? ''}`, { cause: result.error });
+  }
   if (result.error || result.status !== 0) throw new Error(
     `${command} failed (${result.status}): ${result.error?.message ?? (inherit ? 'See command output above' : `${result.stderr}\n${result.stdout}`)}`, { cause: result.error });
   return result.stdout ?? '';
@@ -88,7 +90,7 @@ export function packClosure(root, destination, seeds) {
 // The Vite build alone cannot satisfy the packed workflow (#16104).
 export function verifyBrowserReceipt(browser) {
   assert.ok(browser?.chromium && browser.controls?.packed > 0, 'Missing Chromium or packed control receipt');
-  const expected = ['readme', 'index', 'quickstart', 'rendering', 'renderer', 'streaming']
+  const expected = ['readme', 'index', 'quickstart', 'rendering', 'renderer', 'streaming', 'streamGuide']
     .flatMap(example => ['doors', 'tiny', 'catalogue'].map(model => `${example}/${model}`));
   const actual = browser.cases.map(({ example, model, passed }) => {
     assert.equal(passed, true, `${example}/${model} failed`);

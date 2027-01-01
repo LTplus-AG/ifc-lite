@@ -47,10 +47,14 @@ DATA;
 #13=IFCDOORTYPE('0000000000000000000013',$,'Catalogue',$,$,$,(#12),$,$,.DOOR.,.SINGLE_SWING_LEFT.,.F.,$);`);
     if (!repeated) expected.push(box(13, 0, 0, 0, true));
   }
-  // Each non-built class has its own placed solid. Streaming must deliver
-  // all five, so a missing shape cannot pass the viewer exclusion check.
+  // Each excluded class has its own placed solid. The unfiltered control
+  // must deliver all five, so missing shapes cannot pass the exclusion check.
   const volumes = [];
   if (repeated) {
+    // #13 is an orphan (class 1). #18 has a real occurrence (class 2).
+    rows.push(`#17=IFCREPRESENTATIONMAP(#5,#10);
+#18=IFCDOORTYPE('0000000000000000000018',$,'Used',$,$,$,(#17),$,$,.DOOR.,.SINGLE_SWING_LEFT.,.F.,$);
+#19=IFCRELDEFINESBYTYPE('0000000000000000000019',$,$,$,(#100),#18);`);
     for (const [id, kind, tail] of [
       [20, 'IFCSPACE', '$,.ELEMENT.,.NOTDEFINED.,$'],
       [24, 'IFCOPENINGELEMENT', '$,.OPENING.'],

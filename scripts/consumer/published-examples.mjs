@@ -36,6 +36,15 @@ export function prepareExamples() {
     rendering: buffer + snippet(guide, '### Basic Rendering'),
     renderer: canvas + buffer + snippet('packages/renderer/README.md', '## Render an IFC model'),
     streaming: canvas + file + streaming + snippet('packages/geometry/README.md', '## Stream geometry'),
+    streamGuide: canvas + buffer + snippet('docs/guide/geometry.md', '### Streaming Example'),
+    // Negative control: an upload and a render request alone leave a blank canvas.
+    blank: canvas + file + streaming + `const meshes = [];
+for await (const event of processor.processAdaptive(new Uint8Array(await file.arrayBuffer()))) {
+  if (event.type === 'batch') meshes.push(...event.meshes);
+}
+renderer.loadGeometry(meshes);
+renderer.requestRender();
+`,
     original: canvas + file + snippet('scripts/consumer/incomplete-readme.md', '## View in 3D'),
   };
 
@@ -45,12 +54,10 @@ export function prepareExamples() {
   for (const [name, source] of Object.entries(sources)) writeFileSync(`recipe-${name}.ts`, source);
   writeFileSync('index.html', '<canvas id="viewer" width="640" height="480"></canvas>' +
     '<script type="module" src="/browser-entry.mjs"></script>');
-  writeFileSync('browser-entry.mjs', `import { result, firstUpload } from './observe.mjs';
+  writeFileSync('browser-entry.mjs', `import { finish } from './observe.mjs';
 const recipes = import.meta.glob('./recipe-*.ts');
 await recipes['./recipe-' + location.search.slice(1) + '.ts']();
-// The quickstart starts main() without awaiting it.
-await firstUpload;
-window.receipt = result;
+window.receipt = await finish();
 `);
-  return Object.keys(sources);
+  return Object.keys(sources).filter(name => name !== 'original' && name !== 'blank');
 }

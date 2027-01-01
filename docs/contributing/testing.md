@@ -112,11 +112,10 @@ A new test that renders through the harness passes `{ skip: CONTRAST_BROWSER_SKI
 
 ### Packed consumer workflows
 
-Build the public packages, then exercise the artifacts a fresh consumer installs:
+Install Google Chrome for the WebGPU checks. The packed command uses the same full Chrome channel as viewer CI. Build the public packages, then exercise the artifacts a fresh consumer installs.
 
 ```bash
 pnpm exec turbo build --filter=@ifc-lite/sdk --filter=@ifc-lite/geometry --filter=@ifc-lite/renderer --filter=@ifc-lite/ids --concurrency=2
-pnpm exec playwright install chromium-headless-shell
 pnpm test:packed
 ```
 
@@ -124,7 +123,9 @@ Geometry needs a built WASM runtime, or fetch one with `pnpm build:wasm:fetch`. 
 
 The runtime consumer queries a model, edits a declared property, exports/reopens it, verifies `GlobalId` and the property, checks unsupported-operation and closed-session errors, and exports real WASM geometry as GLB. The committed wall sample always runs. Fetch `ara3d/AC20-FZK-Haus.ifc` with `pnpm fixtures` for the independently authored five-door case; an absent optional fixture prints an explicit skip. CI provisions and verifies the fixtures before this check.
 
-Vite bundles the actual TypeScript blocks from the project README, docs home page, Quick Start and renderer and geometry READMEs against the same install. Headless Chromium runs them with WebGPU and real WASM. The check generates three IFC files locally and compares each part sent to the renderer with its expected product ID and world coordinates. A copy of the old README exercises packed worker batches and must reproduce the missing doors and extra type. A missing browser fails the command. The check can also use an installed Google Chrome on macOS or Linux.
+Vite bundles seven TypeScript examples from the project README, docs home page, Quick Start, geometry guide and renderer and geometry READMEs against the same install. Headless Chrome runs them with real workers and WASM. A missing browser fails the command.
+
+Three generated IFC files exercise repeated doors, a two-part door and a type library. The check compares product IDs, part counts, triangle counts and world-space corners at the renderer. Examples that draw geometry must submit a frame with draw calls after upload. The geometry README only demonstrates uploading. A copy of the old project README exercises packed batches and must reproduce the missing doors and extra types.
 
 The check removes its temporary installation on success or failure. Capture its JSON receipt with `pnpm --silent test:packed > packed-receipt.json`. The receipt records package versions and fixture hashes, with no model bytes.
 

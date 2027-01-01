@@ -89,3 +89,9 @@ test('#16104 the packed command rejects a bundle-only, partial or failed browser
   browser.cases.push({ example: 'readme', model: 'doors', passed: false });
   assert.throws(() => packed.verifyBrowserReceipt(browser), /readme\/doors failed/);
 });
+
+test('#16104 a stuck child fails with its last diagnostic', () => {
+  const child = "process.stderr.write('waiting for WebGPU'); setInterval(() => {}, 5000)";
+  assert.throws(() => packed.run(process.execPath, ['-e', child], process.cwd(),
+    { timeout: 1000, killSignal: 'SIGKILL' }), /timed out after 1s\nwaiting for WebGPU/);
+});

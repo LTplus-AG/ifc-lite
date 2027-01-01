@@ -13,7 +13,8 @@ export function verify(expected, parts, shift) {
     pending.get(part.id).push(part);
   }
   const extra = [], misplaced = [];
-  for (const { id, type, corners } of parts) {
+  for (const { id, type, triangles, corners } of parts) {
+    assert.equal(triangles, 12, `#${id}: expected six triangulated faces`);
     const candidates = pending.get(id);
     if (!candidates?.length) {
       extra.push(id);
@@ -35,17 +36,21 @@ export function verify(expected, parts, shift) {
 
 // Exercise the oracle on observed deliveries, including a real default-mode
 // packed batch. A broken control must fail for its specific reason.
-export function checkControls(expected, { parts, batches, shift }) {
+export function checkControls(fixture, { parts, batches, shift }) {
+  const expected = [...fixture.expected, ...fixture.volumes];
   assert.ok(batches.length, 'No packed occurrences with default settings');
   const catalogue = parts.find(p => p.type && p.id === 13);
   assert.ok(catalogue, 'The original README should have drawn the type');
-  assert.throws(() => verify(expected, parts, shift), /missing [1-9].*extra 1 .*#13/);
+  assert.throws(() => verify(expected, parts, shift), /missing [1-9].*extra 2 .*#(13|18)/);
   const flat = parts.filter(p => !p.type);
   const all = [...batches.flat(), ...flat];
   verify(expected, all, shift);
   assert.throws(() => verify(expected, [...flat, ...batches.slice(1).flat()], shift), /missing [1-9]/);
   assert.throws(() => verify(expected, [...all, catalogue], shift), /missing 0, extra 1 .*#13/);
+  assert.throws(() => verify(fixture.expected, all, shift), /missing 0, extra 5 /);
   const [a, b, ...rest] = all;
+  assert.throws(() => verify(expected, [{ ...a, triangles: a.triangles - 2 }, b, ...rest], shift),
+    /expected six triangulated faces/);
   assert.throws(() => verify(expected, [{ ...a, id: b.id }, { ...b, id: a.id }, ...rest], shift),
     /misplaced or wrong class 2/);
   return { batches: batches.length, packed: batches.flat().length };

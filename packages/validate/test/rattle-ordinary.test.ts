@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NotEvaluated } from '../src/engine/findings.js';
 import { loadSchema, type SchemaRelease } from '../src/index.js';
 import { runOrdinaryChecks } from '../src/rattle/ordinary.js';
-import { uncoveredFamilies, type Uncovered, type UncoveredFamily } from '../src/rattle/open-checks.js';
+import { UNCHECKED_TYPES, uncoveredFamilies, type Uncovered, type UncoveredFamily } from '../src/rattle/open-checks.js';
 import type { RecordRow } from '../src/rattle/protocol.js';
 import { SourceIndex, type RattleFinding } from '../src/rattle/source-index.js';
 import type { RattleAttestation, RattleCheckStatus } from '../src/rattle/validate.js';
@@ -162,7 +162,7 @@ describe('the ordinary checker beside the verified programs', () => {
     vi.spyOn(schema.rules, 'global', 'get').mockImplementation(() => { throw new Error('broken table'); });
     const { result, open } = await check(CLEAN);
     expect(result.status).toBe('failed');
-    expect(open).toMatchObject([{ label: expect.stringMatching(/entity WHERE rules.*defined-type WHERE rules.*global rules.*FILE_NAME/), reason: expect.stringContaining('stopped: broken table') }]);
+    expect(open).toMatchObject([{ label: expect.stringMatching(/entity WHERE rules.*IfcCompoundPlaneAngleMeasure.*global rule.*FILE_NAME/), reason: expect.stringContaining('stopped: broken table') }]);
   });
 
   it('stops before it fills the memory of the process, which would lose the verified answer too', async () => {
@@ -198,8 +198,19 @@ const BREAKS: Record<UncoveredFamily, { text: string; release?: SchemaRelease; c
 describe('every rule family outside the verified programs', () => {
   const STATES: RattleCheckStatus[] = ['complete', 'timed-out', 'not-installed', 'refused', 'unsupported'];
   /** Every list that `attestation.notCovered` can be, from every state of the checks it depends on. */
-  const possible = STATES.flatMap(where => STATES.flatMap(type => STATES.flatMap(inverse => [undefined, { total: 2, rules: [] }, { total: 0, rules: [] }].map(rules =>
+  const possible = STATES.flatMap(where => STATES.flatMap(type => STATES.flatMap(inverse => [undefined, { total: 1, rules: [], missing: ['IfcA.B'] }, { total: 0, rules: [], missing: [] }].map(rules =>
     uncoveredFamilies({ ...COMPLETE, 'entity-where': where, 'attribute-type': type, inverse, unique: inverse, 'shape-wr11': inverse }, 'IFC', rules)))));
+
+  it.each(['IFC4', 'IFC4X3'] as const)('is named one by one for %s, and the schema has no other', async release => {
+    const schema = await loadSchema(release);
+    const NUMBERS = ['INTEGER', 'REAL', 'NUMBER'];
+    const others = Object.keys(schema.rules.type).filter(name => {
+      const type = schema.underlyingType({ k: 'named', name });
+      return !(type?.k === 'simple' && NUMBERS.includes(type.name.toUpperCase()));
+    });
+    expect(others.sort()).toEqual([...UNCHECKED_TYPES].sort());
+    expect(schema.rules.global.map(({ name }) => name).sort()).toEqual(['IfcRepresentationContextSameWCS', 'IfcSingleProjectInstance']);
+  });
 
   it('has a file here that breaks one of its rules', () => {
     expect([...new Set(possible.flat().map(({ family }) => family))].sort()).toEqual(Object.keys(BREAKS).sort());

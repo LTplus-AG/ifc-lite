@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Without this line a zero byte in the file is not reported, and the reader goes on to the next byte.",
+  "key": "packages/encoding/src/step-ambiguity.ts",
+  "mutation": "tests/evidence/validate-header-strings/zero-byte.oracle.patch",
+  "test": "packages/encoding/src/step-ambiguity.test.ts"
+}

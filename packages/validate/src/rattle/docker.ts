@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Cross-platform container transport for the formally verified Linux x64 Rattle
+ * Cross-platform container transport for the Linux x64 Rattle
  * programs via Docker / WSL2. Runs each tool inside a strictly isolated container
  * (`--rm -i --network=none --read-only --platform=linux/amd64`) using the exact
  * same stdin/stdout/exit-code protocol as local execution.

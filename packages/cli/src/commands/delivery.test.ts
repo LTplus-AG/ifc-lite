@@ -208,6 +208,30 @@ describe('loadDeliveryRecipe', () => {
 });
 
 describe('deliveryCommand', () => {
+  for (const structural of [true, false]) {
+    for (const [label, extra] of [['characters', '/*/ a */'], ['record', '#99999999999=IFCDIRECTION((1.,0.,0.));']]) {
+      it(`reports every declared check for an incomplete model (${label}, structural: ${structural})`, async () => {
+        const dir = tmpDir();
+        writeFileSync(join(dir, 'model.ifc'), CLEAN_IFC.replace('DATA;', 'DATA;\n' + extra));
+        writeFileSync(join(dir, 'checks.ids'), VACUOUS_IDS);
+        writeFileSync(join(dir, 'checks.rules.json'), JSON.stringify(PROJECT_NAMED_RULES));
+        const recipe = writeRecipe(dir, { models: ['model.ifc'], structural, ids: ['checks.ids'], rules: ['checks.rules.json'] });
+        const write = silenceOutput();
+        try {
+          await deliveryCommand([recipe, '--json']);
+          const types = structural ? ['structural', 'ids', 'rules'] : ['ids', 'rules'];
+          expect(jsonWritten(write)).toMatchObject({
+            verdict: 'fail', models: [{ loadError: expect.any(String) }],
+            checks: types.map(type => ({ type, status: 'error', error: expect.any(String) })),
+          });
+          expect(process.exitCode).toBe(1);
+        } finally {
+          process.exitCode = 0;
+        }
+      });
+    }
+  }
+
   it('reports a clean model as an overall PASS verdict', async () => {
     const dir = tmpDir();
     writeFileSync(join(dir, 'model.ifc'), CLEAN_IFC);

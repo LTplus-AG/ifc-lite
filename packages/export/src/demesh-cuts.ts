@@ -190,6 +190,22 @@ const INSIDE_M = 0.005;
 // Uneven, so that no line runs along an edge or a diagonal.
 const ACROSS = [0.07, 0.29, 0.53, 0.74, 0.94];
 const UP = [0.06, 0.27, 0.51, 0.72, 0.95];
+// Bound the extra work even on a finely tessellated or compound opening.
+const MAX_LINES = 4096;
+
+/** A narrow step can fit between every pair of fixed probes. In the local
+ * frame of a box, sample the interior of each interval between face planes. */
+function gapCentres(t: Triangles, axis: number, deep: number): number[] {
+  const planes = new Set<number>();
+  for (let i = axis; i < t.length; i += 3) planes.add(t[i]);
+  const sorted = [...planes].sort((a, b) => a - b);
+  const centres: number[] = [];
+  for (let i = 1; i < sorted.length; i++) {
+    const gap = sorted[i] - sorted[i - 1];
+    if (gap > 2 * deep) centres.push(sorted[i - 1] + gap / 2);
+  }
+  return centres;
+}
 
 /**
  * A single opening can contain several solids, even in a single mesh. Join
@@ -247,25 +263,31 @@ export function isCut(host: readonly MeshData[], opening: readonly MeshData[]): 
   const hole = Float64Array.from(opening.flatMap((m) => [...trianglesOf(m, centre, axes)]));
   if (!hole.every(Number.isFinite)) return false;
   const parts = host.map((m) => trianglesOf(m, centre, axes));
-  return shells(hole).every((body) => bodyIsCut(parts, body));
+  const budget = { left: MAX_LINES };
+  return shells(hole).every((body) => bodyIsCut(parts, body, budget));
 }
 
 /** Give each disconnected shell its own bounds, depth tolerance and evidence of a cut. */
-function bodyIsCut(parts: readonly Triangles[], hole: Triangles): boolean {
+function bodyIsCut(parts: readonly Triangles[], hole: Triangles, budget: { left: number }): boolean {
   const box = boundsOf(hole);
   const size = sub(box.max, box.min);
   const deep = Math.min(INSIDE_M, Math.min(...size) / 10);
   if (!(deep > 0)) return false;
   const within = (p: Vec): boolean => distance(hole, p) > deep;
 
+  const gaps = [0, 1, 2].map((axis) => gapCentres(hole, axis, deep));
   let probed = false;
   for (let axis = 0; axis < 3; axis++) {
     const [a, b] = [(axis + 1) % 3, (axis + 2) % 3];
+    budget.left -= ACROSS.length * UP.length + gaps[a].length * gaps[b].length;
+    if (budget.left < 0) return false;
     const reached = parts.map((t) => near(t, box, [a, b]));
-    for (const s of ACROSS) for (const r of UP) {
+    const fixedA = ACROSS.map((s) => box.min[a] + size[a] * s);
+    const fixedB = UP.map((s) => box.min[b] + size[b] * s);
+    for (const [xs, ys] of [[fixedA, fixedB], [gaps[a], gaps[b]]]) for (const x of xs) for (const y of ys) {
       const at: Vec = [0, 0, 0];
-      at[a] = box.min[a] + size[a] * s;
-      at[b] = box.min[b] + size[b] * r;
+      at[a] = x;
+      at[b] = y;
       const empty = stretches(crossings(hole, axis, at));
       if (!empty?.some(([start, end]) => end > start)) continue;
       probed = true;

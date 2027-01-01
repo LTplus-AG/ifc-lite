@@ -235,9 +235,7 @@ describe('#16107 openings of simplified walls', () => {
   });
 });
 
-it('probes both solids of one opening, even in a single mesh with duplicated corners (#16107)', () => {
-  // A 100 mm hole below and to the left of a window. Neither the window
-  // nor the probes across their combined bounds reach the little hole.
+describe('compound opening probes (#16107)', () => {
   function brick(x: number, y: number, width: number, height: number, depth: number): number[] {
     const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [
       x + (i & 1) * width, y + ((i >> 1) & 1) * height, (i < 4 ? -0.5 : 0.5) * depth,
@@ -249,13 +247,55 @@ it('probes both solids of one opening, even in a single mesh with duplicated cor
     expressId: OPENING, positions: Float32Array.from(positions), normals: new Float32Array(positions.length),
     indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i), color: [1, 1, 1, 1],
   });
-  const large = brick(1.9, 1, 1.2, 1.5, 0.5);
-  const small = brick(0.6, 0.45, 0.1, 0.1, 0.5);
-  const wall = [mesh(brick(0, 0, 1.5, 3, 0.25))];
-  expect(isCut(wall, [mesh(large)])).toBe(true);
-  expect(isCut(wall, [mesh(large), mesh(small)])).toBe(false);
-  expect(isCut(wall, [mesh([...large, ...small])])).toBe(false);
-  expect(isCut(wall, [mesh([...large, ...brick(1.7, 0.45, 0.1, 0.1, 0.5)])])).toBe(true);
+
+  it('probes both solids of one opening, even in a single mesh with duplicated corners (#16107)', () => {
+    // A 100 mm hole below and to the left of a window. Neither the window
+    // nor the probes across their combined bounds reach the little hole.
+    const large = brick(1.9, 1, 1.2, 1.5, 0.5);
+    const small = brick(0.6, 0.45, 0.1, 0.1, 0.5);
+    const wall = [mesh(brick(0, 0, 1.5, 3, 0.25))];
+    expect(isCut(wall, [mesh(large)])).toBe(true);
+    expect(isCut(wall, [mesh(large), mesh(small)])).toBe(false);
+    expect(isCut(wall, [mesh([...large, ...small])])).toBe(false);
+    expect(isCut(wall, [mesh([...large, ...brick(1.7, 0.45, 0.1, 0.1, 0.5)])])).toBe(true);
+  });
+
+  // Extrude a single six-corner L, including the step in both end faces.
+  function stepped(): number[] {
+    const xy = [[1, 0.6], [3.5, 0.6], [3.5, 0.7], [3.4, 0.7], [3.4, 3], [1, 3]];
+    const p = [-0.25, 0.25].flatMap((z) => xy.map(([x, y]) => [x, y, z]));
+    const top = [0, 1, 3, 1, 2, 3, 0, 3, 5, 3, 4, 5];
+    const sides = xy.flatMap((_, i) => {
+      const j = (i + 1) % xy.length;
+      return [i, j, j + 6, i, j + 6, i + 6];
+    });
+    return [...top.map((i) => i + 6), ...top.reverse(), ...sides].flatMap((i) => p[i]);
+  }
+
+  it.each([
+    { where: 'at a corner', y: 0.5, single: false },
+    { where: 'beside a window', y: 0.6, single: false },
+    { where: 'in a single L-shaped opening', y: 0.6, single: true },
+  ])('detects a filled 100 mm step $where (#16107)', ({ y, single }) => {
+    const main = brick(1, 0.6, 2.4, 2.4, 0.5);
+    const step = brick(3.4, y, 0.1, 0.1, 0.5);
+    const frame = [brick(0, 0, 1, 3.6, 0.25), brick(1, 0, 2.4, 0.6, 0.25), brick(1, 3, 2.4, 0.6, 0.25)];
+    const filled = [...frame, brick(3.4, 0, 2.6, 3.6, 0.25)].map(mesh);
+    const cut = [...frame, brick(3.5, 0, 2.5, 3.6, 0.25), brick(3.4, 0, 0.1, y, 0.25),
+      brick(3.4, y + 0.1, 0.1, 3.5 - y, 0.25)].map(mesh);
+    const openings = single ? [[mesh(stepped())]] : [[mesh(main), mesh(step)], [mesh([...main, ...step])]];
+    for (const opening of openings) {
+      expect(isCut(filled, opening)).toBe(false);
+      expect(isCut(cut, opening)).toBe(true);
+    }
+  });
+
+  it('keeps the host if all the solids together exceed the line budget (#16107)', () => {
+    const many = Array.from({ length: 53 }, (_, i) => mesh(brick(i, 0, 0.5, 0.5, 0.5)));
+    const away = [mesh(brick(-2, 0, 1, 1, 1))];
+    expect(isCut(away, many.slice(0, 52))).toBe(true);
+    expect(isCut(away, many)).toBe(false);
+  });
 });
 
 const available = existsSync(fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url)));

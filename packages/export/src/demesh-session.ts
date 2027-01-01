@@ -35,6 +35,7 @@ import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geome
 import { IfcParser, scanIfcEntities } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { collectExportMeshes } from './export-geometry.js';
+import { demeshFrame, demeshWorldOffset, type RenderFrameInfo } from './demesh-frame.js';
 import { elementLengthScales } from './element-length-scales.js';
 import { StepExporter } from './step-exporter.js';
 import {
@@ -44,14 +45,14 @@ import {
 } from './demesh-writer.js';
 
 export interface DemeshSessionOptions {
-  /**
-   * Already-produced meshes for this model (the viewer's `MeshData[]`) —
-   * supply them together with `originShift` from the load's
-   * `coordinateInfo` to skip the session's own meshing pass. When omitted,
-   * the session meshes the bytes itself on first use.
-   */
+  /** Meshes the caller already holds, with their `coordinateInfo`. When omitted, the session meshes the bytes itself. */
   meshes?: MeshData[];
-  /** `coordinateInfo.originShift` of the load that produced `meshes`. */
+  /**
+   * `coordinateInfo` of the load's `complete` event or `process()` result. Without it a model far from
+   * the origin is refused, or misplaced if its large coordinates are in the geometry, not the placements.
+   */
+  coordinateInfo?: RenderFrameInfo;
+  /** @deprecated Pass `coordinateInfo`: its `originShift` alone (Y-up) lacks the shift the engine applied. */
   originShift?: { x: number; y: number; z: number };
   /** Metres per length unit of every element; read from the file, per project, when omitted. */
   unitScale?: number;
@@ -93,7 +94,7 @@ export class DemeshSession {
   private ownedProcessor: GeometryProcessor | null = null;
   private generation = 0;
   private meshes: MeshData[] | null = null;
-  private originShift: { x: number; y: number; z: number };
+  private frame: RenderFrameInfo;
   // Single-flight guards: concurrent calls (rapid button presses) must share
   // ONE processor init / meshing pass / unit-scale scan. The promises are
   // sticky on rejection too — a fatal wasm init failure stays terminal for
@@ -108,7 +109,7 @@ export class DemeshSession {
     this.source = source instanceof Uint8Array ? source : new Uint8Array(source);
     this.options = options;
     this.meshes = options.meshes ?? null;
-    this.originShift = options.originShift ?? { x: 0, y: 0, z: 0 };
+    this.frame = demeshFrame(options);
   }
 
   /** The level currently applied to an element (0 = untouched). */
@@ -118,12 +119,12 @@ export class DemeshSession {
 
   /**
    * The coordinate-frame shift of the meshes this session works with (the
-   * supplied `originShift`, or the session's own load's after self-meshing).
+   * supplied `coordinateInfo.originShift`, or the own load's after self-meshing).
    * A viewer whose scene uses a different anchor (multi-model federation
    * with a shared RTC) translates render-mesh origins by the difference.
    */
   getOriginShift(): { x: number; y: number; z: number } {
-    return { ...this.originShift };
+    return { ...(this.frame.originShift ?? { x: 0, y: 0, z: 0 }) };
   }
 
   /**
@@ -190,7 +191,7 @@ export class DemeshSession {
     if (levelsByScale.size === 0) levelsByScale.set(1, levels);
     const outputs = [...levelsByScale].map(([unitScale, group]) => {
       const out = gp.simplifyMeshes(meshes.filter((m) => group.has(m.expressId)), group, {
-        originShift: this.originShift,
+        originShift: demeshWorldOffset(this.frame, this.options),
         unitScale,
       });
       if (!out) throw new Error('DemeshSession.simplify: geometry processor is not initialized');
@@ -362,7 +363,7 @@ export class DemeshSession {
       });
       this.checkGeneration(generation);
       if (unitRefused) console.warn('DemeshSession leaves out elements of a project whose length unit is unusable.');
-      if (coordinateInfo) this.originShift = coordinateInfo.originShift;
+      if (coordinateInfo) this.frame = coordinateInfo;
       this.meshes = meshes;
       return meshes;
     })();

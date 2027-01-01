@@ -755,6 +755,28 @@ Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
 #### Include simplified geometry with other edits
 
+`DemeshSession` meshes the file itself. To reuse meshes you already hold, pass
+them with the `coordinateInfo` of the same load, from its `complete` event or
+the `process()` result:
+
+```typescript
+import { DemeshSession } from '@ifc-lite/export';
+import { GeometryProcessor } from '@ifc-lite/geometry';
+
+async function simplifyLoaded(bytes: Uint8Array, geometryProcessor: GeometryProcessor) {
+  const { meshes, coordinateInfo } = await geometryProcessor.process(bytes);
+  const session = new DemeshSession(bytes, { meshes, coordinateInfo, geometryProcessor });
+  const { renderMeshes } = await session.simplify([42]);
+  return { session, renderMeshes };
+}
+```
+
+`coordinateInfo` says how far the meshes were moved towards the origin. Without
+it the session refuses meshes that lie near the origin although their IFC
+placements do not. It cannot notice this when the large coordinates are in the
+geometry instead. `originShift` is deprecated: it lacks the offset the engine
+applied. Passing both with different shifts is an error.
+
 After `session.simplify(expressIds)`, call `session.getSimplifiedGeometry()` to take a
 read-only snapshot of the current replacements. It copies the positions,
 triangle indices and colors without running simplification again. Positions

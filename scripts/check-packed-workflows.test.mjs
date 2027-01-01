@@ -4,12 +4,11 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import * as packed from './consumer/packed-packages.mjs';
 
 function withCommandFixture(action) {
   const root = mkdtempSync(join(tmpdir(), 'ifclite-packed-required-'));
@@ -23,8 +22,8 @@ function withCommandFixture(action) {
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-const invoke = (root, script) => spawnSync(process.execPath, [join(root, script)], {
-  cwd: root, encoding: 'utf8', timeout: 10000,
+const invoke = (root, script, env = process.env) => spawnSync(process.execPath, [join(root, script)], {
+  cwd: root, env, encoding: 'utf8', timeout: 10000,
 });
 
 test('packed command refuses a missing committed wall even with an optional fixture present (PR #7648)', () => {
@@ -37,6 +36,16 @@ test('packed command refuses a missing committed wall even with an optional fixt
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Required committed fixture .*hello-wall\.ifc is missing/);
     assert.equal(result.stdout, '');
+  });
+});
+
+test('#16104 CI refuses a missing five-door fixture', () => {
+  withCommandFixture(root => {
+    mkdirSync(join(root, 'apps/viewer/public/samples'), { recursive: true });
+    writeFileSync(join(root, 'apps/viewer/public/samples/hello-wall.ifc'), 'present');
+    const result = invoke(root, 'scripts/check-packed-workflows.mjs', { ...process.env, CI: '1' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Required CI fixture .*AC20-FZK-Haus\.ifc is missing/);
   });
 });
 
@@ -71,28 +80,12 @@ packClosure(process.cwd(), ${JSON.stringify(join(root, 'tarballs'))}, [${JSON.st
   });
 }
 
-// DX5: exercise the developer command, including its installed artifact and
-// declaration checks. A missing script is a failed consumer entry point.
-test('packed workflow command proves consumer behavior on real IFC bytes (DX5)', { timeout: 180000 }, () => {
-  const root = fileURLToPath(new URL('../', import.meta.url));
-  const pnpm = process.env.npm_execpath;
-  const result = pnpm && /\.(c?js|mjs)$/i.test(pnpm)
-    ? spawnSync(process.execPath, [pnpm, '--silent', 'test:packed'], { cwd: root, encoding: 'utf8', timeout: 170000 })
-    : spawnSync('pnpm', ['--silent', 'test:packed'], { cwd: root, encoding: 'utf8', timeout: 170000 });
-  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-  const report = JSON.parse(result.stdout);
-  assert.ok(report.packageVersions['@ifc-lite/sdk']);
-  assert.ok(report.packageVersions['@ifc-lite/wasm']);
-  assert.ok(report.packageVersions['@ifc-lite/renderer']);
-  assert.ok(report.packageVersions['@ifc-lite/drawing-2d']);
-  assert.deepEqual(report.rendererDeclarationsChecked, { ts6: true, ts5: true });
-  const wall = report.receipts.find(receipt => receipt.type === 'IfcWall');
-  assert.equal(wall?.count, 1);
-  for (const receipt of report.receipts) {
-    assert.equal(receipt.sha256, createHash('sha256').update(readFileSync(new URL(`../${receipt.fixture}`, import.meta.url))).digest('hex'));
-    assert.ok(receipt.meshes > 0);
-  }
-  if (existsSync(new URL('../tests/models/ara3d/AC20-FZK-Haus.ifc', import.meta.url))) {
-    assert.equal(report.receipts.find(receipt => receipt.type === 'IfcDoor')?.count, 5);
-  }
+// Node guards already runs the full pnpm test:packed command, including
+// the installed SDK checks. Do not launch Chromium again in scripts-tests.
+test('#16104 the packed command rejects a bundle-only, partial or failed browser run', () => {
+  assert.throws(() => packed.verifyBrowserReceipt({ files: ['geometry.worker.js', 'geometry.wasm'] }), /Missing Chromium/);
+  const browser = { chromium: 'test', controls: { packed: 1 }, cases: [] };
+  assert.throws(() => packed.verifyBrowserReceipt(browser), /Incomplete published example/);
+  browser.cases.push({ example: 'readme', model: 'doors', passed: false });
+  assert.throws(() => packed.verifyBrowserReceipt(browser), /readme\/doors failed/);
 });

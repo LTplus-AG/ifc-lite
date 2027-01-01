@@ -40,7 +40,7 @@ commands. Some tests skip when their input is absent.
 | `pnpm test` | Package suites via Turbo, using each package's configured runner |
 | `pnpm test:e2e` | Playwright viewer end-to-end tests (project `viewer-e2e`) |
 | `pnpm test:e2e:ci` | Playwright e2e, CI variant (project `viewer-e2e-ci`) |
-| `pnpm test:packed` | Fresh external npm install from local tarballs; installed declarations, headless roundtrip, lifecycle, real WASM geometry and a Vite worker/WASM bundle |
+| `pnpm test:packed` | Fresh external npm install from local tarballs; installed declarations, headless roundtrip, lifecycle, real WASM geometry and published examples in Chromium |
 | `pnpm test:integration` | Cross-package integration pipeline (`tests/integration.test.ts`) |
 | `pnpm test:api` | Server API tests (`tests/api/`) |
 | `pnpm test:wasm-contract` | [Real WASM checks](#real-wasm-checks) against built packages and runtime artifacts |
@@ -115,7 +115,8 @@ A new test that renders through the harness passes `{ skip: CONTRAST_BROWSER_SKI
 Build the public packages, then exercise the artifacts a fresh consumer installs:
 
 ```bash
-pnpm exec turbo build --filter=@ifc-lite/sdk --filter=@ifc-lite/geometry --filter=@ifc-lite/ids --concurrency=2
+pnpm exec turbo build --filter=@ifc-lite/sdk --filter=@ifc-lite/geometry --filter=@ifc-lite/renderer --filter=@ifc-lite/ids --concurrency=2
+pnpm exec playwright install chromium-headless-shell
 pnpm test:packed
 ```
 
@@ -123,7 +124,7 @@ Geometry needs a built WASM runtime, or fetch one with `pnpm build:wasm:fetch`. 
 
 The runtime consumer queries a model, edits a declared property, exports/reopens it, verifies `GlobalId` and the property, checks unsupported-operation and closed-session errors, and exports real WASM geometry as GLB. The committed wall sample always runs. Fetch `ara3d/AC20-FZK-Haus.ifc` with `pnpm fixtures` for the independently authored five-door case; an absent optional fixture prints an explicit skip. CI provisions and verifies the fixtures before this check.
 
-The same external install also builds a browser entry with Vite and verifies that geometry workers and the WASM binary are emitted. This catches missing worker URLs that a Node-only geometry pass cannot detect.
+Vite bundles the actual TypeScript blocks from the project README, docs home page, Quick Start and renderer and geometry READMEs against the same install. Headless Chromium runs them with WebGPU and real WASM. The check generates three IFC files locally and compares each part sent to the renderer with its expected product ID and world coordinates. A copy of the old README exercises packed worker batches and must reproduce the missing doors and extra type. A missing browser fails the command. The check can also use an installed Google Chrome on macOS or Linux.
 
 The check removes its temporary installation on success or failure. Capture its JSON receipt with `pnpm --silent test:packed > packed-receipt.json`. The receipt records package versions and fixture hashes, with no model bytes.
 

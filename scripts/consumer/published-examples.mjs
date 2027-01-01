@@ -1,0 +1,56 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+
+function snippet(path, heading, marker = '') {
+  const md = readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  const start = md.indexOf(heading);
+  assert.ok(start >= 0, `${path}: missing ${heading}`);
+  const section = md.slice(start + heading.length).split(/^(?:#+ |=== )/m)[0];
+  const blocks = [...section.matchAll(/^([ \t]*)```typescript\r?\n([\s\S]*?)^\1```\r?$/gm)]
+    .map(match => match[2]).filter(body => body.includes(marker));
+  assert.equal(blocks.length, 1, `${path}: expected one TypeScript example under ${heading} ${marker}`);
+  return blocks[0]; // including indentation, comments and final newline
+}
+
+const canvas = "const canvas = document.querySelector('#viewer');\n";
+const file = "const file = new File([await (await fetch('/model.ifc')).arrayBuffer()], 'model.ifc');\n";
+const buffer = "const buffer = await (await fetch('/model.ifc')).arrayBuffer();\n";
+const streaming = `import { GeometryProcessor } from '@ifc-lite/geometry';
+import { Renderer } from '@ifc-lite/renderer';
+const processor = new GeometryProcessor();
+const renderer = new Renderer(canvas);
+await Promise.all([processor.init(), renderer.init()]);
+`;
+
+export function prepareExamples() {
+  const guide = 'docs/guide/quickstart.md';
+  const sources = {
+    readme: canvas + file + snippet('README.md', '## View in 3D'),
+    index: canvas + buffer + snippet('docs/index.md', '=== "3D viewer (WebGPU)"'),
+    quickstart: snippet(guide, '### 2. Or Add to Existing Project', '// main.ts') +
+      snippet(guide, '### 3. Add Camera Controls'),
+    rendering: buffer + snippet(guide, '### Basic Rendering'),
+    renderer: canvas + buffer + snippet('packages/renderer/README.md', '## Render an IFC model'),
+    streaming: canvas + file + streaming + snippet('packages/geometry/README.md', '## Stream geometry'),
+    original: canvas + file + snippet('scripts/consumer/incomplete-readme.md', '## View in 3D'),
+  };
+
+  // Vite resolves every application import (including the observer's) from
+  // the temporary consumer's npm install, outside the monorepo.
+  copyFileSync(new URL('./observe.mjs', import.meta.url), 'observe.mjs');
+  for (const [name, source] of Object.entries(sources)) writeFileSync(`recipe-${name}.ts`, source);
+  writeFileSync('index.html', '<canvas id="viewer" width="640" height="480"></canvas>' +
+    '<script type="module" src="/browser-entry.mjs"></script>');
+  writeFileSync('browser-entry.mjs', `import { result, firstUpload } from './observe.mjs';
+const recipes = import.meta.glob('./recipe-*.ts');
+await recipes['./recipe-' + location.search.slice(1) + '.ts']();
+// The quickstart starts main() without awaiting it.
+await firstUpload;
+window.receipt = result;
+`);
+  return Object.keys(sources);
+}

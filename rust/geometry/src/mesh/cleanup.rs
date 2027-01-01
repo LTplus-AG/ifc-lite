@@ -94,11 +94,11 @@ impl Mesh {
         self.drop_collapsed_or_longer_than(MAX_ASPECT);
     }
 
-    /// Drop the triangles with two corners in one place, and no others. The edges
-    /// left over cancel each other out, so this opens nothing.
-    ///
+    /// Drop only the triangles with two corners in one place, which opens nothing.
     /// For one layer of a wall: a thin triangle beside its open rim has its
     /// neighbour in the next layer, where it would stay missing (#16109).
+    /// Public only for `ifc-lite-processing`.
+    #[doc(hidden)]
     pub fn drop_collapsed_triangles(&mut self) {
         self.drop_collapsed_or_longer_than(f64::INFINITY);
     }

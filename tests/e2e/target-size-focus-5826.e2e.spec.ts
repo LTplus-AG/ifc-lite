@@ -210,7 +210,7 @@ test.describe('#5826 target size and focus visibility', () => {
     ).toEqual([]);
   });
 
-  test('a docked panel's title row has 24px targets, and its menu splits and folds the sidebar (#6340)', async ({ page }) => {
+  test('the title row of a docked panel has 24px targets, and its menu splits and folds the sidebar (#6340)', async ({ page }) => {
     await page.goto('/?model=/samples/building-architecture.ifc');
     await page.waitForFunction((key) => {
       const store = (globalThis as Record<string, unknown>)[key] as

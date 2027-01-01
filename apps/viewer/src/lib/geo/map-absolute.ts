@@ -153,8 +153,9 @@ export function effectiveMapConversionForGeometry(
   conversion: MapConversion,
   mapUnitScale: number,
   coordinateInfo: CoordinateInfo | undefined,
+  lengthUnitScale?: number,
 ): MapConversion {
-  const match = matchMapAbsoluteGeometry(conversion, mapUnitScale, coordinateInfo);
+  const match = matchMapAbsoluteGeometry(conversion, mapUnitScale, coordinateInfo, lengthUnitScale);
   if (!match) return conversion;
   // The anchor the geometry already carries, in map units: the whole offset
   // for the #2526 signature, the mis-scaled site anchor for #9480. Moving the
@@ -226,6 +227,7 @@ export function matchMapAbsoluteGeometry(
   conversion: Pick<MapConversion, 'eastings' | 'northings'>,
   mapUnitScale: number,
   coordinateInfo: CoordinateInfo | undefined,
+  georeferenceLengthUnitScale?: number,
 ): MapAbsoluteMatch | null {
   if (!coordinateInfo) return null;
   const anchorE = conversion.eastings * mapUnitScale;
@@ -240,7 +242,11 @@ export function matchMapAbsoluteGeometry(
 
   // #9480: the same anchor, read in the wrong unit. Only a file that states
   // both units can say so; without the project length unit there is no ratio.
-  const lengthUnitScale = coordinateInfo.lengthUnitScale;
+  // The anchor is read in the unit of the project the georeference belongs to
+  // (`georeferenceLengthUnitScale`, #14634), which need not be the file's.
+  const lengthUnitScale = coordinateInfo.lengthUnitScale === undefined
+    ? undefined
+    : georeferenceLengthUnitScale ?? coordinateInfo.lengthUnitScale;
   if (lengthUnitScale === undefined || !(mapUnitScale > 0)) return null;
   const ratio = lengthUnitScale / mapUnitScale;
   if (!isDistinctUnitRatio(ratio)) return null;
@@ -272,6 +278,7 @@ export function isMapAbsoluteGeometry(
   conversion: Pick<MapConversion, 'eastings' | 'northings'>,
   mapUnitScale: number,
   coordinateInfo: CoordinateInfo | undefined,
+  lengthUnitScale?: number,
 ): boolean {
-  return matchMapAbsoluteGeometry(conversion, mapUnitScale, coordinateInfo) !== null;
+  return matchMapAbsoluteGeometry(conversion, mapUnitScale, coordinateInfo, lengthUnitScale) !== null;
 }

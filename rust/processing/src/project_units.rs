@@ -86,7 +86,7 @@ impl ProjectUnitPlan {
             if project_rank.contains_key(&pid) {
                 continue;
             }
-            let scales = resolve_later_project_scales(decoder, pid, *first_scales);
+            let scales = later_project_scales(decoder, pid, *first_scales);
             let key = scale_key(&scales);
             let bucket = scale_bucket(key);
             let class_idx = match class_buckets
@@ -124,7 +124,7 @@ impl ProjectUnitPlan {
     /// Whether one of `later_projects` uses other units than `first`, the first project's.
     pub fn units_differ(first: &UnitScales, later_projects: &[u32], decoder: &mut EntityDecoder) -> bool {
         let key = scale_key(first);
-        later_projects.iter().any(|&id| scale_key(&resolve_later_project_scales(decoder, id, *first)) != key)
+        later_projects.iter().any(|&id| scale_key(&later_project_scales(decoder, id, *first)) != key)
     }
 
     /// True when every project shares class 0 (single-project fast path).
@@ -233,8 +233,9 @@ fn scale_bucket(key: (bool, u64, u64)) -> u32 {
     (h ^ (h >> 32)) as u32
 }
 
+/// A later project's scales, inheriting the first project's for a unit it does not declare.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn resolve_later_project_scales(decoder: &mut EntityDecoder, project_id: u32, first: UnitScales) -> UnitScales {
+pub(crate) fn later_project_scales(decoder: &mut EntityDecoder, project_id: u32, first: UnitScales) -> UnitScales {
     let units = ProjectUnits::resolve(decoder, project_id);
     let own = units.scales();
     let length = units.length_unit_or_inherit(first.length_unit());

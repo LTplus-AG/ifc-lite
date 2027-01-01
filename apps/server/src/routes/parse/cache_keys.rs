@@ -48,7 +48,7 @@ pub(crate) fn cache_key_from_parts(
 ///
 /// Lives beside [`cache_key_from_parts`] because that is what it protects. The
 /// hash a client supplies is concatenated into `{hash}-{filter}{quality}` and
-/// the namespace suffix (`-parquet-v28`, `-datamodel-v24`, ...) is appended after
+/// the namespace suffix (`-parquet-v30`, `-datamodel-v25`, ...) is appended after
 /// it, so a caller-shaped string is a caller-shaped cache key. Checking the
 /// shape keeps the value to the one job it has, naming a file.
 ///
@@ -113,8 +113,9 @@ pub(crate) fn request_cache_key(data: &[u8], query: &ParseQuery, quality: Tessel
 /// v18 retires meshes and symbols from before viewer revision 14 (including #15961, #15839, #15963, #15985, #16032, #15967, #15969, #15918).
 /// v19 retires meshes and symbols from before viewer revision 15 (including #16026 and the post-rev-14 geometry batch).
 /// v20 retires meshes and symbols from before viewer revision 16 (post-rev-15 geometry fixes).
+/// v21 retires georeferences of a later project read in the first project's units (#14634), with viewer revision 17.
 pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-json-v20")
+    format!("{cache_key}-json-v21")
 }
 
 /// The flat Parquet geometry entry for a request cache key, under the LAYOUT
@@ -125,7 +126,7 @@ pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
 /// looking up a key nobody writes, or worse a writer storing under a version
 /// an old reader still serves.
 ///
-/// The two layouts get SEPARATE namespaces (`-parquet-v28` / `-parquet-v29`,
+/// The two layouts get SEPARATE namespaces (`-parquet-v30` / `-parquet-v31`,
 /// from `ParquetLayout::cache_suffix`) rather than one versioned slot, and the
 /// reason is that a version bump cannot do the job here. A cache key
 /// namespaces server-side entries; it has no bearing on which client is
@@ -147,6 +148,8 @@ pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
 /// Flat v24 and shared v25 carry the corrected meshes for viewer revision 14.
 /// Flat v26 and shared v27 carry the corrected meshes for viewer revision 15.
 /// Flat v28 and shared v29 carry the corrected meshes for viewer revision 16.
+/// Flat v30 and shared v31 hold the same meshes; they move with their metadata (viewer revision 17, #14634).
+/// Both go up by two: one step would give the flat layout v29, the key under which old shared entries are stored.
 pub(crate) fn parquet_geometry_key(cache_key: &str, layout: ParquetLayout) -> String {
     format!("{cache_key}-{}", layout.cache_suffix())
 }
@@ -174,8 +177,9 @@ pub(crate) fn parquet_geometry_key(cache_key: &str, layout: ParquetLayout) -> St
 /// v15 keeps mesh counts paired with viewer revision 14 geometry.
 /// v16 keeps mesh counts paired with viewer revision 15 geometry.
 /// v17 keeps mesh counts paired with viewer revision 16 geometry.
+/// v18 adds the units of a later project's georeference (#14634), with viewer revision 17.
 pub(crate) fn parquet_metadata_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-metadata-v17")
+    format!("{cache_key}-parquet-metadata-v18")
 }
 
 /// Build the parquet geometry cache key from a file hash and opening filter,
@@ -210,7 +214,7 @@ pub(crate) fn parquet_metadata_cache_key(
 /// file while the flat route beside it replayed from disk (issue #3889). This
 /// is that key.
 ///
-/// Deliberately a DIFFERENT namespace from `-parquet-v29`: the two routes emit
+/// Deliberately a DIFFERENT namespace from `-parquet-v31`: the two routes emit
 /// different payloads (quantized vertices, deduplicated shapes, byte colours),
 /// so a hit on one must never satisfy the other.
 ///
@@ -218,7 +222,7 @@ pub(crate) fn parquet_metadata_cache_key(
 /// EVERY change to the optimized payload's columns, to what one of them means, OR to the geometry
 /// pipeline behind them -- this key covers `process` output just as [`parquet_cache_key`] does, and
 /// that key's own `v3` -> `v4` bump was a pipeline change with no column change at all. In
-/// practice: a bump of `-parquet-v29` almost always needs a bump here too. Otherwise a warm cache
+/// practice: a bump of `-parquet-v31` almost always needs a bump here too. Otherwise a warm cache
 /// replays a pre-change blob that the decoder reads cleanly, and the change is silently absent.
 ///
 /// `v2` with #5130: `MeshGeometryKey` gained `normals_hash`. No optimized payload is expected to
@@ -229,15 +233,16 @@ pub(crate) fn parquet_metadata_cache_key(
 /// v11 carries the same geometry corrections as flat v24.
 /// v12 carries the same geometry corrections as flat v26.
 /// v13 carries the same geometry corrections as flat v28.
+/// v14 moves with flat v30.
 pub(crate) fn parquet_optimized_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-optimized-v13")
+    format!("{cache_key}-parquet-optimized-v14")
 }
 
 /// Build the optimized-Parquet metadata cache key for a given file cache key.
 ///
 /// Holds the serialized `X-IFC-Metadata` header, `optimization_stats` included,
 /// so a replay carries the same stats the live parse reported. Distinct from
-/// the flat route's `-parquet-metadata-v17` for the same reason the bodies are.
+/// the flat route's `-parquet-metadata-v18` for the same reason the bodies are.
 /// A replay needs both entries. Raising the body key means raising this one too (see `v5`).
 ///
 /// `v2` with #4653: the header's `metadata.georeferencing` gained the
@@ -258,8 +263,9 @@ pub(crate) fn parquet_optimized_cache_key(cache_key: &str) -> String {
 /// v13 pairs with optimized v11.
 /// v14 pairs with optimized v12.
 /// v15 pairs with optimized v13.
+/// v16 pairs with optimized v14 and adds the units of a later project's georeference (#14634).
 pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-optimized-metadata-v15")
+    format!("{cache_key}-parquet-optimized-metadata-v16")
 }
 
 /// Build the data-model cache key for a given file cache key.
@@ -282,8 +288,9 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// v22 refreshes geometry-dependent fields such as has_geometry for viewer revision 14.
 /// v23 refreshes geometry-dependent fields such as has_geometry for viewer revision 15.
 /// v24 refreshes geometry-dependent fields such as has_geometry for viewer revision 16.
+/// v25 moves with viewer revision 17 (#14634).
 pub(crate) fn data_model_cache_key(cache_key: &str, entities: DataModelEntities) -> String {
-    format!("{cache_key}-datamodel{}-v24", entities.cache_infix())
+    format!("{cache_key}-datamodel{}-v25", entities.cache_infix())
 }
 
 /// Where a background fill records why it refused a data model (#7675: a

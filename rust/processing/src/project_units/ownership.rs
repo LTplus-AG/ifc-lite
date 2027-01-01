@@ -14,20 +14,20 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct ProjectOwners {
     /// In file order.
     projects: Vec<u32>,
-    /// Entity id → index in `projects`, for entities of the later ones.
-    later: FxHashMap<u32, u32>,
+    /// Entity id → 1-based position in `projects`, for the entities a relation places in one.
+    placed: FxHashMap<u32, u32>,
 }
 
 impl ProjectOwners {
     pub fn resolve(content: &[u8], decoder: &mut EntityDecoder) -> Self {
         let projects = decoder.project_ids();
-        let mut later = FxHashMap::default();
+        let mut placed = FxHashMap::default();
         if projects.len() > 1 {
-            let ranks: Vec<u32> = (0..projects.len() as u32).collect();
-            let project_rank = projects.iter().copied().zip(ranks.iter().copied()).collect();
-            later = resolve_entity_classes(&OwnershipGraph::scan(content), &project_rank, &ranks);
+            let positions: Vec<u32> = (1..=projects.len() as u32).collect();
+            let project_rank = projects.iter().copied().zip(0..).collect();
+            placed = resolve_entity_classes(&OwnershipGraph::scan(content), &project_rank, &positions);
         }
-        Self { projects, later }
+        Self { projects, placed }
     }
 
     /// The projects of the file, in file order.
@@ -38,8 +38,14 @@ impl ProjectOwners {
     /// The project that owns `entity_id`: the first one of the file when no
     /// relation names another. `None` for a file without a project.
     pub fn of(&self, entity_id: u32) -> Option<u32> {
-        let index = self.later.get(&entity_id).copied().unwrap_or(0);
-        self.projects.get(index as usize).copied()
+        self.placed_in(entity_id).or_else(|| self.projects.first().copied())
+    }
+
+    /// The project a relation places `entity_id` in. `None` when none does, or
+    /// the file has one project.
+    pub fn placed_in(&self, entity_id: u32) -> Option<u32> {
+        let position = self.placed.get(&entity_id)?;
+        self.projects.get(*position as usize - 1).copied()
     }
 }
 

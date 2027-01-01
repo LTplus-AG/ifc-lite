@@ -20,13 +20,13 @@
 /// Serving a smaller payload is not worth silently drawing the wrong building.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
 pub enum ParquetLayout {
-    /// `-parquet-v28`: one block of vertices per mesh row, no rotation columns.
+    /// `-parquet-v30`: one block of vertices per mesh row, no rotation columns.
     /// `v10` = `v8`'s schema with the meshes corrected by #14116, #14195, #14198 and the geometry
-    /// fixes released with them; `v12` to `v28` = the same schema with later rounds of geometry fixes.
+    /// fixes released with them; `v12` to `v30` = the same schema with later rounds of geometry fixes.
     #[default]
     #[serde(rename = "flat")]
     Flat,
-    /// `-parquet-v29`: occurrences of one shape share a block of vertices,
+    /// `-parquet-v31`: occurrences of one shape share a block of vertices,
     /// placed by `world = origin + R * p` via the `rot0..rot8` columns. `v7` =
     /// `v6`'s schema plus a second, content-hash sharing stage
     /// (`ShapePlan::shared_shapes`, issue #5130): `v6` only ran the
@@ -53,8 +53,8 @@ impl ParquetLayout {
     /// The cache-key suffix naming this layout.
     pub(crate) fn cache_suffix(self) -> &'static str {
         match self {
-            Self::Flat => "parquet-v28",
-            Self::SharedShapes => "parquet-v29",
+            Self::Flat => "parquet-v30",
+            Self::SharedShapes => "parquet-v31",
         }
     }
 }

@@ -65,6 +65,6 @@ impl GeoRefExtractor {
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],
     ) -> Result<Option<(GeoReference, GeoReferenceDetails)>> {
-        Self::extract_details(decoder, entity_types, false)
+        Self::extract_details(decoder, entity_types, false, &|_| None)
     }
 }

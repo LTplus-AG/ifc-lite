@@ -44,6 +44,7 @@ export function deriveSitePosition(
   transformers: ReadonlyMap<number, CrsTransformer>,
   catalog: CrsCatalog,
 ): GeorefSiteDerivation {
+  if (report.notJudged) return { blockedBy: [{ reason: 'unavailable', detail: report.notJudged }] };
   const blockedBy: GeorefSiteDerivation['blockedBy'] = [];
   const { op, crs } = effectiveSource(facts, report);
   if (!op || op.source === 'IfcRigidOperation') {

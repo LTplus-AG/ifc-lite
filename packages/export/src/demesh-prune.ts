@@ -32,7 +32,7 @@ import type { DemeshApplyReport, DemeshEditorLike } from './demesh-writer.js';
  * overlay entities (invisible to the source-byte reverse index) or the rest
  * of the file may reference.
  */
-const PROTECTED_TYPES = new Set([
+export const PROTECTED_TYPES = new Set([
   'IFCGEOMETRICREPRESENTATIONCONTEXT',
   'IFCGEOMETRICREPRESENTATIONSUBCONTEXT',
   'IFCUNITASSIGNMENT',

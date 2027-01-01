@@ -772,19 +772,25 @@ async function simplifyLoaded(bytes: Uint8Array, geometryProcessor: GeometryProc
 ```
 
 `coordinateInfo` says how far the load moved the meshes towards the origin. If
-you move them again, for example to align several models, include that move. The
-session cannot notice when you leave it out. For meshes that were never moved,
-pass `{ wasmRtcOffset: { x: 0, y: 0, z: 0 } }`.
-
-`simplify()` throws an error rather than write elements to the wrong place:
+you move them again, for example to align several models, include that move. For
+meshes that were never moved, pass
+`{ originShift: { x: 0, y: 0, z: 0 }, wasmRtcOffset: { x: 0, y: 0, z: 0 } }`.
 
 | You pass with `meshes` | Result |
 |---|---|
-| `coordinateInfo` from the same load | accepted |
-| `coordinateInfo` without `wasmRtcOffset` | refused if the engine moves this model |
-| nothing else | the session meshes the file once to check, and refuses a model that a load moves |
-| `originShift` alone (deprecated) | accepted only along x, or when it equals the engine's offset or the shift `process()` reports for the file |
-| both, with different shifts | refused |
+| `coordinateInfo` from a load, or with both shifts stated | taken as it is |
+| `coordinateInfo` with a shift left out, `originShift` alone, or neither | the session loads the file once and compares. It throws an error if most meshes, moved back by what you stated, are not where the file puts them |
+| `originShift` and `coordinateInfo` with different shifts, zero included | error |
+
+The session cannot notice a complete `coordinateInfo` that is wrong, such as one
+from another load or without a move you made yourself.
+
+`session.simplify()` also leaves an element as it is when its mesh does not show
+that its openings are cut out, for example after a load with `skipVoids`. Its
+openings then stay as they are too. If your `meshes` leave openings out, the
+session loads the file once to look at them. Both are in `skipped` as `invalid-geometry`, and a console warning names
+the elements. Level 5 is a bounding box without holes, so this check does not
+apply there. Leftovers thinner than 5 mm are not noticed.
 
 After `session.simplify(expressIds)`, call `session.getSimplifiedGeometry()` to take a
 read-only snapshot of the current replacements. It copies the positions,
@@ -815,17 +821,18 @@ function exportWithSimplifications(session: DemeshSession) {
 This adds the replacements to the view alongside pending edits. Apply them
 once per export view and inspect `report.skipped` and `report.warnings`.
 
-The simplified wall already contains its cuts, so its openings must not cut it
-again. An opening that a window, a door or a property set refers to stays in
+The simplified shape of a wall replaces its openings too, so they must not cut it
+again. `applySimplifiedGeometry` cannot see whether shapes of your own contain
+the cuts. Pass `stripOpenings: false` if they do not. An opening that a window, a door or a property set refers to stays in
 the wall with its properties but without a shape. Its own size can then no
 longer be read from the file. An opening nothing refers to is removed.
-`report.strippedOpeningCount` counts the openings without a shape and the
-removed `IfcOpeningElement` and `IfcRelVoidsElement` entities. An opening you
-had simplified as well is in `report.skipped` as `opening-already-cut`.
+`report.strippedOpeningCount` counts records: one for an opening that stays
+without a shape, two for a removed one, the opening and its relationship.
 
 An opening keeps its cut if you moved it to another wall or edited the opening,
-its placement or its geometry. The simplified mesh can still contain the
-original cut. Check `report.warnings` before using the exported shape.
+its placement or its geometry. If you had simplified the edited opening as well,
+your edit is written and its simplified shape is left out. The simplified wall
+can still contain the original cut. Check `report.warnings` before using the exported shape.
 
 Resetting the session does not undo edits already applied to a view.
 

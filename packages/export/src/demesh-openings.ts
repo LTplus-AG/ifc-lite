@@ -8,9 +8,10 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { EntityExtractor, IfcDataStore } from '@ifc-lite/parser';
+import type { EntityExtractor, IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import { effectiveSingleRef } from './effective-index-refs.js';
 import type { DemeshApplyReport, DemeshEditorLike } from './demesh-writer.js';
+import { collectReferencedEntityIds } from './reference-collector.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 
 const VOIDS = 'IfcRelVoidsElement';
@@ -68,7 +69,7 @@ function sourceRef(value: unknown): number | undefined {
   return typeof value === 'number' ? value : undefined;
 }
 
-interface OpeningSource {
+export interface OpeningSource {
   byId: IfcDataStore['entityIndex']['byId'];
   extractor: EntityExtractor;
   protectedTypes: ReadonlySet<string>;
@@ -153,9 +154,7 @@ export function voidsToStrip(
   }
   for (const [relId, opening] of candidates) {
     if (opening === null || view.isDeleted(relId) || view.isDeleted(opening)) continue;
-    // The writer detached a replaced opening from its source shape: look there too.
-    const shape = sourceShape(source, opening);
-    if (!affected.has(opening) && (shape === undefined || !affected.has(shape))) {
+    if (!affected.has(opening)) {
       if (!placements.size || !relativePlacementEdited(source, relId, opening, placements)) continue;
     }
     strip.delete(relId);
@@ -168,8 +167,27 @@ export function voidsToStrip(
 }
 
 /**
+ * Whether the caller edited the opening `id` itself or anything its source
+ * shape is made of. A simplified shape predates that edit, so it must not
+ * replace it. Placements are not part of the shape.
+ */
+export function openingShapeEdited(
+  id: number, bytes: Uint8Array | IfcSourceBytes, source: OpeningSource,
+): boolean {
+  if (!source.edited.size || source.byId.get(id)?.type.toUpperCase() !== 'IFCOPENINGELEMENT') return false;
+  if (source.edited.has(id)) return true;
+  const shape = sourceShape(source, id);
+  if (shape === undefined) return false;
+  for (const part of collectReferencedEntityIds(new Set([shape]), bytes, source.byId)) {
+    const type = source.byId.get(part)?.type.toUpperCase();
+    if (type && source.edited.has(part) && !source.protectedTypes.has(type)) return true;
+  }
+  return false;
+}
+
+/**
  * The openings in `strip` that cut nothing else, each with its relationships.
- * Their own shape is released to the sweep: the cut is in the simplified mesh.
+ * Their own shape is released to the sweep: the simplified host replaces it.
  */
 export function releaseBakedOpenings(
   candidates: ReadonlyMap<number, number | null>,
@@ -196,8 +214,8 @@ export function releaseBakedOpenings(
  * Settle the released openings after the sweep. One that something else still
  * refers to (a window, a property set) stays with its relationship, so the
  * window keeps its wall, but without a shape, so nothing is cut twice. What
- * the writer authored for an opening goes either way, and the opening is
- * reported as skipped. Returns how many stayed.
+ * the writer authored for an opening goes either way, so it is no longer
+ * reported as replaced. Returns how many stayed.
  */
 export function emptyRemainingOpenings(
   baked: ReadonlyMap<number, readonly number[]>,
@@ -214,9 +232,6 @@ export function emptyRemainingOpenings(
     editor.setPositionalAttribute(opening, REPRESENTATION, null);
     stayed++;
   }
-  report.replaced = report.replaced.filter((id) => {
-    if (baked.has(id)) report.skipped.push({ expressId: id, reason: 'opening-already-cut' });
-    return !baked.has(id);
-  });
+  report.replaced = report.replaced.filter((id) => !baked.has(id));
   return stayed;
 }

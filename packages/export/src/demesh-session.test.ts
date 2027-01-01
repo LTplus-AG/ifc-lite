@@ -63,8 +63,8 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`);
 
-/** A stated engine offset, so these sessions with a stubbed processor never ask the engine for it. */
-const UNMOVED = { wasmRtcOffset: { x: 0, y: 0, z: 0 } };
+/** Both shifts stated, so these sessions with a stubbed processor never ask the engine. */
+const UNMOVED = { originShift: { x: 0, y: 0, z: 0 }, wasmRtcOffset: { x: 0, y: 0, z: 0 } };
 
 function sessionWithMeshes(bytes: Uint8Array = source) {
   const meshes: MeshData[] = [
@@ -383,4 +383,13 @@ it('#14634 simplifies each element in the length unit of its own project', async
     { ids: [11], levels: [11], unitScale: 0.001 },
   ]);
   expect(skipped.map((s) => s.expressId)).toEqual([10, 11]);
+});
+
+it('#16107 answers an empty selection without preparing anything', async () => {
+  const init = vi.spyOn(GeometryProcessor.prototype, 'init').mockRejectedValue(new Error('no engine'));
+  const shared = new GeometryProcessor();
+  for (const options of [{}, { geometryProcessor: shared }, { geometryProcessor: shared, meshes: [] }]) {
+    await expect(new DemeshSession(source, options).simplify([])).resolves.toEqual({ renderMeshes: [], elements: [], skipped: [] });
+  }
+  expect(init).not.toHaveBeenCalled();
 });

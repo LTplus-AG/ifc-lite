@@ -11,11 +11,6 @@ If you simplified such a model, simplify it again from the original file. Files 
 
 **If you pass your own `meshes` to `DemeshSession`:** pass the new option `coordinateInfo` with them, from the `complete` event or the `process()` result of the same load. Nothing else is needed, and it is the fastest way. `originShift` is deprecated. The CLI, the MCP tool and sessions that mesh the file themselves need no change.
 
-`simplify()` now throws an error instead of writing a wrong file when it cannot be sure where your meshes lie:
+Without a complete `coordinateInfo`, the first `simplify()` loads the file once and compares. If most of your meshes, moved back by the shift you stated, are not where the file puts them, it throws an error instead of writing a wrong file. An `originShift` alone keeps working and is read in the axes that fit the file. An `originShift` that differs from the one in `coordinateInfo` is an error, zero included.
 
-- Without `coordinateInfo` and `originShift`, when a load moves this model. To find out, the session meshes the file once.
-- With a `coordinateInfo` that has no `wasmRtcOffset`, when the engine moves this model.
-- With `originShift` alone, unless it is a shift along x only, the engine's own offset (`coordinateInfo.wasmRtcOffset`), or exactly the shift `process()` reports for this file, in Y-up or in Z-up axes.
-- With an `originShift` that contradicts `coordinateInfo`.
-
-Three uses gave a right file before and need a change now. If you never moved your meshes and the model is far from the origin, pass `coordinateInfo: { wasmRtcOffset: { x: 0, y: 0, z: 0 } }`. If you moved them by a shift of your own, or turned the `originShift` of a streamed load to Z-up yourself, pass the shift as `coordinateInfo: { originShift }` in Y-up axes, and next to it the engine's `wasmRtcOffset`, or zero if the engine never moved them. If you move meshes after loading them, for example to align several models, `coordinateInfo` has to include that move. The session cannot notice when it does not.
+Meshes that you changed or moved yourself after loading need a `coordinateInfo` with both shifts, `originShift` and `wasmRtcOffset`, that includes your move. The session takes a complete `coordinateInfo` as it is and cannot notice when it is wrong.

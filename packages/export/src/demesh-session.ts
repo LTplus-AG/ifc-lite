@@ -32,11 +32,12 @@ import {
   type SimplifiedElementMesh,
 } from '@ifc-lite/geometry';
 import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geometry-class';
-import { IfcParser, scanIfcEntities } from '@ifc-lite/parser';
+import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { collectExportMeshes } from './export-geometry.js';
+import { indexSource, openingsByHost, refuseUncut, toArrayBuffer, type SourceIndex } from './demesh-cuts.js';
 import { demeshWorldOffset, type RenderFrameInfo } from './demesh-frame.js';
 import { elementLengthScales } from './element-length-scales.js';
+import { collectExportMeshes } from './export-geometry.js';
 import { StepExporter } from './step-exporter.js';
 import {
   applySimplifiedGeometry,
@@ -48,11 +49,11 @@ export interface DemeshSessionOptions {
   /** Meshes the caller already holds, with their `coordinateInfo`. When omitted, the session meshes the bytes itself. */
   meshes?: MeshData[];
   /**
-   * `coordinateInfo` of that load, from its `complete` event or `process()` result. Without it the session meshes the
-   * source once to check, and refuses a model that a load moves. If you moved the meshes yourself, state the sum here.
+   * `coordinateInfo` of that load, from its `complete` event or `process()` result. Without both shifts the session
+   * loads the source once and throws if the meshes do not fit. If you moved them yourself, include that move.
    */
   coordinateInfo?: RenderFrameInfo;
-  /** @deprecated Pass `coordinateInfo`. Alone it lacks the engine's offset and is refused unless its meaning is certain. */
+  /** @deprecated Pass `coordinateInfo`. Alone it is refused unless it puts the meshes where the file has them. */
   originShift?: { x: number; y: number; z: number };
   /** Metres per length unit of every element; read from the file, per project, when omitted. */
   unitScale?: number;
@@ -102,6 +103,9 @@ export class DemeshSession {
   private gpPromise: Promise<GeometryProcessor> | null = null;
   private meshesPromise: Promise<MeshData[]> | null = null;
   private unitScalePromise: Promise<(expressId: number) => number> | null = null;
+  private index: Promise<SourceIndex> | null = null;
+  private openings: Map<number, number[]> | null = null;
+  private readonly cut = new Map<number, boolean>();
   private worldOffset: ReturnType<typeof demeshWorldOffset> | null = null;
   /** expressId -> state of the CURRENT simplification (from-original). */
   private readonly applied = new Map<number, SimplifiedElementMesh>();
@@ -168,6 +172,7 @@ export class DemeshSession {
    * press again, ...; capped at 5).
    */
   async simplify(expressIds: number[], level?: number): Promise<DemeshSimplifyResult> {
+    if (expressIds.length === 0) return { renderMeshes: [], elements: [], skipped: [] };
     const generation = this.generation;
     const meshes = await this.ensureMeshes();
     this.checkGeneration(generation);
@@ -180,6 +185,13 @@ export class DemeshSession {
     for (const id of expressIds) {
       levels.set(id, Math.min(5, level ?? this.levelOf(id) + 1));
     }
+    const openings = this.openings ??= openingsByHost(this.source, await this.ensureIndex());
+    this.checkGeneration(generation);
+    const originShift = meshes.some((m) => levels.has(m.expressId)) ? await (this.worldOffset ??=
+      demeshWorldOffset(gp, this.source, this.frame, this.options).catch((err) => { this.worldOffset = null; throw err; })) : undefined;
+    this.checkGeneration(generation);
+    const refused = originShift ? await refuseUncut(gp, this.source, meshes, originShift, levels, openings, this.cut) : [];
+    this.checkGeneration(generation);
     // Always simplify from the ORIGINAL records of the selection, those of one length unit together: the replacements
     // are written in the units of the element's own project (#14634).
     const levelsByScale = new Map<number, Map<number, number>>();
@@ -189,10 +201,6 @@ export class DemeshSession {
       if (!group) levelsByScale.set(scale, group = new Map());
       group.set(id, elementLevel);
     }
-    if (levelsByScale.size === 0) levelsByScale.set(1, levels);
-    const originShift = meshes.some((m) => levels.has(m.expressId)) ? await (this.worldOffset ??=
-      demeshWorldOffset(gp, this.source, this.frame, this.options).catch((err) => { this.worldOffset = null; throw err; })) : undefined;
-    this.checkGeneration(generation);
     const outputs = [...levelsByScale].map(([unitScale, group]) => {
       const out = gp.simplifyMeshes(meshes.filter((m) => group.has(m.expressId)), group, {
         originShift,
@@ -202,17 +210,21 @@ export class DemeshSession {
       return out;
     });
 
-    const result: DemeshSimplifyResult = { renderMeshes: [], elements: [], skipped: outputs.flatMap((out) => out.skipped) };
-    for (const el of outputs.flatMap((out) => out.elements)) {
+    const result: DemeshSimplifyResult = { renderMeshes: [], elements: [], skipped: [...refused, ...outputs.flatMap((out) => out.skipped)] };
+    const simplified = outputs.flatMap((out) => out.elements);
+    // The openings of an element that stays as it is still cut it, so they stay as they are too.
+    const done = new Set(simplified.map((el) => el.expressId));
+    const kept = new Set([...new Set(expressIds)].filter((id) => !done.has(id) && !this.applied.has(id))
+      .flatMap((id) => openings.get(id) ?? []));
+    for (const el of simplified) {
+      if (kept.has(el.expressId)) {
+        result.skipped.push({ expressId: el.expressId, reason: 'invalid-geometry' });
+        continue;
+      }
       this.applied.set(el.expressId, el);
       result.renderMeshes.push(el.render);
-      result.elements.push({
-        expressId: el.expressId,
-        level: el.level,
-        trisBefore: el.trisBefore,
-        trisAfter: el.trisAfter,
-        cavitiesDropped: el.cavitiesDropped,
-      });
+      const { expressId, level: applied, trisBefore, trisAfter, cavitiesDropped } = el;
+      result.elements.push({ expressId, level: applied, trisBefore, trisAfter, cavitiesDropped });
     }
     return result;
   }
@@ -309,6 +321,7 @@ export class DemeshSession {
     this.meshes = null;
     this.meshesPromise = null;
     this.unitScalePromise = null;
+    this.index = null;
     this.applied.clear();
     owned?.dispose();
   }
@@ -374,31 +387,16 @@ export class DemeshSession {
     return this.meshesPromise;
   }
 
+  private ensureIndex(): Promise<SourceIndex> {
+    return this.index ??= indexSource(this.source);
+  }
+
   private ensureUnitScale(): Promise<(expressId: number) => number> {
     this.unitScalePromise ??= (async () => {
       const stated = this.options.unitScale;
       if (stated !== undefined) return () => stated;
-      const { entityRefs } = await scanIfcEntities(toArrayBuffer(this.source));
-      const byId = new Map<number, (typeof entityRefs)[number]>();
-      const byType = new Map<string, number[]>();
-      for (const ref of entityRefs) {
-        byId.set(ref.expressId, ref);
-        const type = String(ref.type || '').toUpperCase();
-        const list = byType.get(type);
-        if (list) list.push(ref.expressId);
-        else byType.set(type, [ref.expressId]);
-      }
-      return elementLengthScales(this.source, { byId, byType });
+      return elementLengthScales(this.source, await this.ensureIndex());
     })();
     return this.unitScalePromise;
   }
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer) {
-    return bytes.buffer;
-  }
-  const copy = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(copy).set(bytes);
-  return copy;
 }

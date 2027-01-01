@@ -9,11 +9,11 @@
 
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
-import { DemeshSession } from './demesh-session.js';
+import { DemeshSession, type DemeshSessionOptions } from './demesh-session.js';
 import { applySimplifiedGeometry, type ApplySimplifiedGeometryOptions } from './demesh-writer.js';
 import { StepExporter } from './step-exporter.js';
 
@@ -124,8 +124,8 @@ describe('#16107 openings of simplified walls', () => {
     expect(after.get(OPENING)).toMatch(/^IFCOPENINGELEMENT\('0open10000000000000000',\$,'Opening',\$,\$,#21,\$,\$/);
     for (const id of [24, 25, 26, 27, OPENING_B, VOID_B]) expect(after.has(id), `#${id}`).toBe(false);
     expect(report.replaced).toEqual([WALL, WINDOW, WALL_B]);
-    expect(report.skipped).toEqual([OPENING, OPENING_B].map((expressId) => ({ expressId, reason: 'opening-already-cut' })));
-    // Opening #20 without a shape, opening #60 and its relationship removed.
+    expect(report.skipped).toEqual([]);
+    // Opening #20 without a shape is one record, opening #60 and its relationship are two.
     expect(report.strippedOpeningCount).toBe(3);
   });
 
@@ -171,13 +171,24 @@ describe('#16107 openings of simplified walls', () => {
     expect(after.get(71)).toBe(before.get(71));
   });
 
-  it('a real pending edit of an opening still keeps its cut, with a warning', async () => {
-    const { report, after } = await simplify([WALL, OPENING, WINDOW], {
+  it.each<[string, number[]]>([
+    ['wall, opening and window', [WALL, OPENING, WINDOW]],
+    ['opening and wall', [OPENING, WALL]],
+    ['only the opening', [OPENING]],
+    ['only the wall', [WALL]],
+  ])('writes the edited size of an opening, not its simplified shape: %s', async (_name, ids) => {
+    const { report, after, before } = await simplify(ids, {
       edit: (editor) => { editor.setPositionalAttribute(27, 3, 0.5); },
     });
-    expect(report.warnings).toEqual([expect.stringContaining(`opening #${OPENING} has pending edits`)]);
-    expect(refs(after.get(VOID)!)).toEqual([WALL, OPENING]);
-    expect(refs(after.get(OPENING)!)).toHaveLength(2);
+    // Opening -> shape -> representation -> extrusion -> the circle with the edited radius.
+    for (const id of [OPENING, VOID, 24, 25, 26]) expect(after.get(id), `#${id}`).toBe(before.get(id));
+    expect(after.get(27)).toBe('IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.5)');
+    expect(report.replaced).toEqual(ids.filter((id) => id !== OPENING));
+    expect(report.skipped).toEqual(ids.includes(OPENING) ? [{ expressId: OPENING, reason: 'invalid-geometry' }] : []);
+    expect(report.warnings).toEqual([
+      ...(ids.includes(OPENING) ? [expect.stringContaining(`Kept the edited shape of opening #${OPENING}`)] : []),
+      ...(ids.includes(WALL) ? [expect.stringContaining(`opening #${OPENING} has pending edits`)] : []),
+    ]);
     expect(report.strippedOpeningCount).toBe(0);
   });
 
@@ -191,33 +202,126 @@ describe('#16107 openings of simplified walls', () => {
 const available = existsSync(fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url)));
 if (!available) console.warn('the engine case of demesh-openings tests needs the engine: pnpm build:wasm');
 
-it.skipIf(!available)('#16107 the engine reads the walls back as they were simplified', async () => {
-  // The site is moved: otherwise the engine gives no placement for a wall cut right through, and simplify skips it.
-  const site = `#90=IFCSITE('0site00000000000000000',$,'Site',$,$,#91,$,$,.ELEMENT.,$,$,$,$,$);
+/** The model below a site, which has to be moved: otherwise the engine gives no placement for a wall cut right through. */
+function onSite(x: number, text = model()): Uint8Array {
+  return new TextEncoder().encode(text.replace('#10=', () => `#90=IFCSITE('0site00000000000000000',$,'Site',$,$,#91,$,$,.ELEMENT.,$,$,$,$,$);
 #91=IFCLOCALPLACEMENT($,#92);
 #92=IFCAXIS2PLACEMENT3D(#93,$,$);
-#93=IFCCARTESIANPOINT((2600000.,1200000.,0.));
+#93=IFCCARTESIANPOINT((${x}.,0.,0.));
 #94=IFCRELAGGREGATES('0ragg00000000000000000',$,$,$,#1,(#90));
-`;
-  const bytes = new TextEncoder().encode(model().replace('#10=', () => `${site}#10=`)
+#10=`)
     .replace('#11=IFCLOCALPLACEMENT($,', () => '#11=IFCLOCALPLACEMENT(#91,')
     .replace('#51=IFCLOCALPLACEMENT($,', () => '#51=IFCLOCALPLACEMENT(#91,'));
-  const session = new DemeshSession(bytes);
-  const gp = new GeometryProcessor({ enableInstancing: false });
-  try {
+}
+
+describe.skipIf(!available)('#16107 openings and the engine', () => {
+  let gp: GeometryProcessor;
+  let gross: GeometryProcessor;
+  beforeAll(async () => {
+    gp = new GeometryProcessor({ enableInstancing: false });
+    gross = new GeometryProcessor({ enableInstancing: false, skipVoids: true });
     await gp.init();
-    const simplified = await session.simplify((await session.heaviest(100)).map((e) => e.expressId), 1);
-    expect(simplified.skipped).toEqual([]);
-    const { bytes: written, report } = await session.exportIfc();
-    expect(report.warnings).toEqual([]);
-    const { meshes } = await gp.process(written);
-    const triangles = (id: number) => meshes.filter((m) => m.expressId === id).reduce((n, m) => n + m.indices.length / 3, 0);
-    for (const id of [WALL, WINDOW, WALL_B]) {
-      expect(triangles(id), `triangles of #${id}`).toBe(simplified.elements.find((e) => e.expressId === id)!.trisAfter);
+    await gross.init();
+  });
+  afterAll(() => { gp?.dispose(); gross?.dispose(); });
+
+  /** What the engine cuts and measures when it reads `bytes`, in cubic metres. */
+  const volume = async (bytes: Uint8Array, id: number) => volumeOf((await gp.process(bytes)).meshes, id);
+
+  function volumeOf(meshes: readonly MeshData[], id: number): number {
+    let sum = 0;
+    for (const { expressId, positions: p, indices } of meshes) {
+      if (expressId !== id) continue;
+      for (let i = 0; i < indices.length; i += 3) {
+        const [a, b, c] = [indices[i] * 3, indices[i + 1] * 3, indices[i + 2] * 3];
+        sum += p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) - p[a + 1] * (p[b] * p[c + 2] - p[b + 2] * p[c])
+          + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c]);
+      }
     }
-    expect(triangles(OPENING) + triangles(OPENING_B)).toBe(0);
-  } finally {
-    gp.dispose();
-    session.destroy();
+    return Math.abs(sum) / 6;
   }
+
+  async function run(bytes: Uint8Array, level: number, options: DemeshSessionOptions = {}, ids?: number[]) {
+    const session = new DemeshSession(bytes, { geometryProcessor: gp, ...options });
+    const { skipped, renderMeshes } = await session.simplify(ids ?? (await session.heaviest(100)).map((e) => e.expressId), level);
+    return { skipped, renderMeshes, ...await session.exportIfc() };
+  }
+  const SOLID = 3;
+  const sorted = (skipped: Array<{ expressId: number }>) => [...skipped].sort((a, b) => a.expressId - b.expressId);
+
+  it.each([100, 2_600_000])('a cut wall keeps its hole once, site at x = %d', async (x) => {
+    const source = onSite(x);
+    const { skipped, renderMeshes, bytes, report } = await run(source, 1);
+    expect(skipped).toEqual([]);
+    expect(report).toMatchObject({ warnings: [], skipped: [], strippedOpeningCount: 3 });
+    for (const id of [WALL, WALL_B]) expect(await volume(bytes, id)).toBeCloseTo(volumeOf(renderMeshes, id), 4);
+    expect(await volume(bytes, WALL)).toBeLessThan(SOLID - 0.1);
+    expect(await volume(bytes, OPENING)).toBe(0);
+  });
+
+  const NOT_CUT = [
+    { expressId: WALL, reason: 'invalid-geometry' }, { expressId: OPENING, reason: 'invalid-geometry' },
+    { expressId: WALL_B, reason: 'invalid-geometry' }, { expressId: OPENING_B, reason: 'invalid-geometry' },
+  ];
+
+  it('leaves a wall alone whose mesh was loaded without its cuts', async () => {
+    const source = onSite(100);
+    const own = await run(source, 1, { geometryProcessor: gross });
+    const { meshes, coordinateInfo } = await gross.process(source);
+    const supplied = await run(source, 4, { meshes, coordinateInfo });
+    for (const { skipped, bytes, report } of [own, supplied]) {
+      expect(sorted(skipped)).toEqual(NOT_CUT);
+      expect(report).toMatchObject({ replaced: [WINDOW], strippedOpeningCount: 0 });
+      expect(await volume(bytes, WALL)).toBeCloseTo(await volume(source, WALL), 5);
+    }
+  });
+
+  it.each<[string, string]>([
+    ['a slot that only reaches the face', "#27=IFCRECTANGLEPROFILEDEF(.AREA.,$,#28,0.8,0.125);\n#28=IFCAXIS2PLACEMENT2D(#29,$);\n#29=IFCCARTESIANPOINT((0.,0.0625));"],
+    ['a hole inside the wall', '#27=IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.1);'],
+    ['a notch at the end of the wall', "#27=IFCRECTANGLEPROFILEDEF(.AREA.,$,#28,1.,1.);\n#28=IFCAXIS2PLACEMENT2D(#29,$);\n#29=IFCCARTESIANPOINT((1.95,0.));"],
+  ])('tells a cut wall from an uncut one: %s', async (_name, profile) => {
+    const source = onSite(100, model().replace('#27=IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.4);', () => profile));
+    expect((await run(source, 1)).skipped).toEqual([]);
+    expect(sorted((await run(source, 1, { geometryProcessor: gross })).skipped)).toEqual(NOT_CUT);
+  });
+
+  it('a bounding box is solid, cut or not', async () => {
+    for (const geometryProcessor of [gp, gross]) {
+      const { skipped, bytes } = await run(onSite(100), 5, { geometryProcessor });
+      expect(skipped).toEqual([]);
+      expect(await volume(bytes, WALL)).toBeCloseTo(SOLID, 4);
+    }
+  });
+
+  it.each([100, 2_600_000])('looks at the file for openings the supplied meshes leave out, once, site at x = %d', async (x) => {
+    const source = onSite(x);
+    for (const [processor, skipped] of [[gp, []], [gross, [{ expressId: WALL, reason: 'invalid-geometry' }]]] as const) {
+      const { meshes, coordinateInfo } = await processor.process(source);
+      const session = new DemeshSession(source, {
+        geometryProcessor: gp, meshes: meshes.filter((m) => m.expressId === WALL || m.expressId === WINDOW), coordinateInfo,
+      });
+      const load = vi.spyOn(gp, 'process');
+      for (const level of [1, 2, 3]) expect((await session.simplify([WALL, WINDOW], level)).skipped).toEqual(skipped);
+      expect(load).toHaveBeenCalledTimes(1);
+      load.mockRestore();
+    }
+  });
+
+  it('does not simplify the opening of a wall that is skipped for another reason', async () => {
+    const source = onSite(0);
+    const { skipped, bytes } = await run(source, 1);
+    expect(sorted(skipped)).toEqual([
+      { expressId: WALL, reason: 'missing-placement' }, { expressId: OPENING, reason: 'invalid-geometry' },
+      { expressId: WALL_B, reason: 'missing-placement' }, { expressId: OPENING_B, reason: 'invalid-geometry' },
+    ]);
+    expect(await volume(bytes, WALL)).toBe(await volume(source, WALL));
+  });
+
+  it('simplifies its own output again', async () => {
+    const first = await run(onSite(100), 1);
+    const second = await run(first.bytes, 2);
+    expect(second.skipped).toEqual([]);
+    expect([...second.report.replaced].sort()).toEqual([WALL, WINDOW, WALL_B]);
+  });
 });

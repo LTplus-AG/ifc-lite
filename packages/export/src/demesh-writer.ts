@@ -27,7 +27,8 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
-import { pruneReplacedSubgraphs } from './demesh-prune.js';
+import { openingShapeEdited } from './demesh-openings.js';
+import { PROTECTED_TYPES, pruneReplacedSubgraphs } from './demesh-prune.js';
 import { stepReal } from './step-serialization.js';
 
 /** Attribute value union accepted by the editor (structural, see below). */
@@ -59,9 +60,10 @@ export interface SimplifiedElementGeometry {
 
 export interface ApplySimplifiedGeometryOptions {
   /**
-   * Stop the openings of replaced products from cutting (default true): the
-   * cuts are already baked into the simplified mesh. An opening that nothing
-   * else refers to is removed with its `IfcRelVoidsElement`. One that a window,
+   * Stop the openings of replaced products from cutting (default true). The
+   * writer cannot see whether your geometry already contains the cuts. Pass
+   * false when it does not, or the holes are lost. `DemeshSession` checks it.
+   * An opening that nothing else refers to is removed with its `IfcRelVoidsElement`. One that a window,
    * a door or a property set still refers to stays in its host without a shape.
    * One that a pending edit moved to another host or opening is kept, with a warning.
    * The same applies to edits on the opening, its placement or its geometry.
@@ -78,7 +80,10 @@ export interface DemeshApplyReport {
   skipped: Array<{ expressId: number; reason: string }>;
   /** Original-geometry entities tombstoned by the prune. */
   prunedEntityCount: number;
-  /** IfcRelVoidsElement + IfcOpeningElement entities removed, plus openings that stayed without a shape. */
+  /**
+   * How many records stopped cutting: each removed `IfcRelVoidsElement`, each removed `IfcOpeningElement`, and each
+   * opening that stayed without a shape. A removed opening therefore counts twice with its relationship, a kept one once.
+   */
   strippedOpeningCount: number;
   warnings: string[];
 }
@@ -178,6 +183,11 @@ export function applySimplifiedGeometry(
     const repAttrIndex = findAttrIndex(ref.type, 'Representation');
     if (repAttrIndex === null) {
       report.skipped.push({ expressId: el.expressId, reason: 'no-representation-attribute' });
+      continue;
+    }
+    if (openingShapeEdited(el.expressId, source, { byId, extractor, protectedTypes: PROTECTED_TYPES, schema: store.schemaVersion, edited })) {
+      report.skipped.push({ expressId: el.expressId, reason: 'invalid-geometry' });
+      report.warnings.push(`Kept the edited shape of opening #${el.expressId}; its simplified shape is from before the edit.`);
       continue;
     }
     // Malformed geometry is rejected, never repaired: a trailing coordinate

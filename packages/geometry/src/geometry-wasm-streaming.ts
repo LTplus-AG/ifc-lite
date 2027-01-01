@@ -57,14 +57,22 @@ export function applyPrePassMetadata(
   return frame;
 }
 
+interface CollectedMeshes {
+  meshes: MeshData[];
+  buildingRotation?: number;
+  omittedTypeRecords?: number;
+  refusedFrame?: RtcFrame;
+}
+
 function collectMeshesFromPrePass(
   api: ReturnType<IfcLiteBridge['getApi']>,
   coordinateHandler: CoordinateHandler,
   buffer: Uint8Array,
   prePass: ByteStreamingPrePassResult,
   sharedRtcOffset?: { x: number; y: number; z: number },
-): { meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number } {
-  reportUnitRefusal(prePass, false);
+  stream = false,
+): CollectedMeshes {
+  const refused = reportUnitRefusal(prePass, stream);
   const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
   const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
   const meshes: MeshData[] = [];
@@ -103,7 +111,7 @@ function collectMeshesFromPrePass(
     }
   }
 
-  return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords };
+  return { meshes, buildingRotation: prePass.buildingRotation ?? undefined, omittedTypeRecords, ...(refused ? { refusedFrame: rtc } : {}) };
 }
 
 /**
@@ -115,7 +123,8 @@ export function collectMeshesViaPrePass(
   coordinateHandler: CoordinateHandler,
   buffer: Uint8Array,
   sharedRtcOffset?: { x: number; y: number; z: number },
-): { meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number } {
+  stream = false,
+): CollectedMeshes {
   if (!bridge) {
     throw new Error('WASM bridge not initialized');
   }
@@ -124,7 +133,7 @@ export function collectMeshesViaPrePass(
   let trapped = false;
   try {
     const prePass = buildPrePassWithFinishes(api, buffer);
-    return collectMeshesFromPrePass(api, coordinateHandler, buffer, prePass, sharedRtcOffset);
+    return collectMeshesFromPrePass(api, coordinateHandler, buffer, prePass, sharedRtcOffset, stream);
   } catch (error) {
     trapped = bridge.retireTrappedApi(api, error);
     throw error;
@@ -149,7 +158,8 @@ export async function collectMeshesViaPrePassAsync(
   coordinateHandler: CoordinateHandler,
   buffer: Uint8Array,
   sharedRtcOffset?: { x: number; y: number; z: number },
-): Promise<{ meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number }> {
+  stream = false,
+): Promise<CollectedMeshes> {
   if (!bridge) {
     throw new Error('WASM bridge not initialized');
   }
@@ -160,7 +170,7 @@ export async function collectMeshesViaPrePassAsync(
   try {
     const prePass = buildPrePassWithFinishes(api, buffer);
     if (!prePass.hasBlobTexture || isOptionalBlobRasterDecoderLoaded()) {
-      return collectMeshesFromPrePass(api, coordinateHandler, buffer, prePass, sharedRtcOffset);
+      return collectMeshesFromPrePass(api, coordinateHandler, buffer, prePass, sharedRtcOffset, stream);
     }
     needsDecoderLoad = true;
   } catch (error) {
@@ -176,7 +186,7 @@ export async function collectMeshesViaPrePassAsync(
   if (needsDecoderLoad) {
     await ensureOptionalBlobRasterDecoder();
     assertNoWasmStreamOn(bridge, 'synchronous load');
-    return collectMeshesViaPrePass(bridge, coordinateHandler, buffer, sharedRtcOffset);
+    return collectMeshesViaPrePass(bridge, coordinateHandler, buffer, sharedRtcOffset, stream);
   }
   throw new Error('unreachable');
 }

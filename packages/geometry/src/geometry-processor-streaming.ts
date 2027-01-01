@@ -338,7 +338,17 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
         console.timeEnd('[GeometryProcessor] native-adaptive-sync');
       } else {
         // WASM PATH — Family-A pre-pass + job batches (SAB-safe, bytes in).
-        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords } = await this.collectMeshesViaPrePassAsync(syncBuffer, coordinates, options.sharedRtcOffset));
+        const result = await this.collectMeshesViaPrePassAsync(syncBuffer, coordinates, options.sharedRtcOffset, true);
+        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords } = result);
+        if (result.refusedFrame) {
+          const { x, y, z, needsShift } = result.refusedFrame;
+          yield { type: 'rtcOffset', rtcOffset: { x, y, z }, hasRtc: needsShift };
+          yield { type: 'unitRefused' };
+          if (!allMeshes.length) {
+            yield { type: 'complete', totalMeshes: 0, coordinateInfo: coordinates.getFinalCoordinateInfo(), ...omittedTypeRecordsField(omittedTypeRecords) };
+            return;
+          }
+        }
       }
 
       // Process coordinate shifts

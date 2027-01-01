@@ -9,6 +9,7 @@ const wasmMocks = vi.hoisted(() => {
   const processGeometryBatch = vi.fn();
 
   class MockIfcAPI {
+    free = vi.fn();
     buildPrePassOnce(data: Uint8Array) {
       return buildPrePassOnce(data);
     }
@@ -235,6 +236,28 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
     ]);
     expect(error.mock.calls.map(String)).toEqual([expect.stringMatching(/length unit.*no geometry/i)]);
     error.mockRestore();
+  });
+
+  it('reports a total refusal identically above and below the adaptive threshold (#16104)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: new Uint32Array(), totalJobs: 0, unitScale: NaN, unitRefused: true,
+      rtcOffset: new Float64Array(3), needsShift: false,
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const processor = new GeometryProcessor();
+    const input = new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCPROJECT();ENDSEC;END-ISO-10303-21;');
+    try {
+      for (const sizeThreshold of [1024, 0]) {
+        const events = [];
+        for await (const event of processor.processAdaptive(input, { sizeThreshold })) events.push(event.type);
+        expect(events).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
+      }
+      await expect(processor.process(input)).rejects.toThrow(/length unit.*no geometry/i);
+      expect(error).toHaveBeenCalledTimes(2);
+    } finally {
+      processor.dispose();
+      error.mockRestore();
+    }
   });
 
   it('rejects overlapping WASM streaming runs before re-entering the processor', async () => {

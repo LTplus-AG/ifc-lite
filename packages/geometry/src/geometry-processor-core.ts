@@ -227,12 +227,13 @@ export abstract class GeometryProcessorCore {
     buffer: Uint8Array,
     coordinates: CoordinateHandler,
     sharedRtcOffset?: { x: number; y: number; z: number },
-  ): Promise<{ meshes: MeshData[]; buildingRotation?: number; omittedTypeRecords?: number }> {
+    stream = false,
+  ): ReturnType<typeof collectMeshesViaPrePassAsync> {
     if (this.collectMeshesViaPrePass !== GeometryProcessorCore.prototype.collectMeshesViaPrePass) {
       return this.collectMeshesViaPrePass(buffer, coordinates, sharedRtcOffset);
     }
     assertNoWasmStreamOn(this.bridge, 'synchronous load');
-    return collectMeshesViaPrePassAsync(this.bridge, coordinates, buffer, sharedRtcOffset);
+    return collectMeshesViaPrePassAsync(this.bridge, coordinates, buffer, sharedRtcOffset, stream);
   }
 
   /**

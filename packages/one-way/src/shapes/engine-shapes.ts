@@ -9,7 +9,7 @@ import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geome
 import { ifcToViewerAxes, renderFrameWorldOffset, totalYupOffset, viewerToIfcAxes, type RenderFrameInfo } from '@ifc-lite/geometry/world-frame';
 import type { Key } from '../core/ids.js';
 import type { RawPart, ShapeSource } from '../core/opened-file.js';
-import { IfcError } from '../errors.js';
+import { IfcError, notBuilt } from '../errors.js';
 import type { Point } from '../types/model.js';
 import { inTurn } from './in-turn.js';
 
@@ -127,5 +127,6 @@ export function engineShapes(read: () => Promise<Uint8Array>, zero: Zero): Shape
     parts,
     // The engine doesn't say it yet (#16102, part 6).
     missing: async () => undefined,
+    volumes: async () => notBuilt('volumes'),
   };
 }

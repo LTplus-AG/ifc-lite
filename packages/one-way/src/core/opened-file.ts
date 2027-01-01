@@ -53,6 +53,11 @@ export interface ShapeSource {
    * computes its shapes here: problems() must not call it then, measure() may.
    */
   missing(options: { detail: 'full' | 'quick'; signal: AbortSignal }): Promise<MissingParts | undefined>;
+  /**
+   * The volumes the engine has proved, in m³ of the model itself, before any scale of `alignment`. Once for each complete
+   * element; none = not proved. A cut that failed can leave a closed body, so a volume only counts together with missing().
+   */
+  volumes(options: { signal: AbortSignal }): Promise<ReadonlyMap<Key, number>>;
 }
 
 /** What `open` hands to every other call. Internal. Everything that takes time is a promise of its own, so `open` can come back before it's done. */

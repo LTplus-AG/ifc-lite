@@ -112,6 +112,8 @@ export async function houseWithShapes({ signal, beforePart, name = 'house.ifc' }
     missing: async () => ({ ids: new Uint32Array(), reasons: new Uint8Array(), reasonTable: [], totals: {
       notDrawn: 0, cutMissing: 0, cutFlawed: 0, boundaryReplaced: 0, boundaryCutMissing: 0, emptiedByOpenings: 0, fileContradiction: 0,
     } }),
+    // Single triangles have no volume.
+    volumes: async () => new Map(),
   };
   return makeModel(openedFile({ name, schema: 'IFC4', prepared: 'full', data: Promise.resolve(data), firstShapes: shapes, shapesOf: () => shapes, signal }));
 }

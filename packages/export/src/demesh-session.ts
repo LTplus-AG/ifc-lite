@@ -47,7 +47,10 @@ import {
 } from './demesh-writer.js';
 
 export interface DemeshSessionOptions {
-  /** Meshes the caller already holds, with their `coordinateInfo`. Elements with openings are still simplified as the file has them. When omitted, the session meshes the bytes itself. */
+  /**
+   * Meshes from a load of exactly these bytes, with their `coordinateInfo`. After an export, load the new file again.
+   * Elements with openings are still simplified as the file has them. When omitted, the session meshes the bytes itself.
+   */
   meshes?: MeshData[];
   /**
    * `coordinateInfo` of that load, from its `complete` event or `process()` result. A complete one is trusted. Without
@@ -104,7 +107,7 @@ export class DemeshSession {
   private meshesPromise: Promise<MeshData[]> | null = null;
   private unitScalePromise: Promise<(expressId: number) => number> | null = null;
   private index: Promise<SourceIndex> | null = null;
-  private readonly proof: DemeshProof;
+  private proof: DemeshProof;
   /** expressId -> state of the CURRENT simplification (from-original). */
   private readonly applied = new Map<number, SimplifiedElementMesh>();
 
@@ -320,7 +323,7 @@ export class DemeshSession {
     this.meshesPromise = null;
     this.unitScalePromise = null;
     this.index = null;
-    this.proof.release();
+    this.proof = new DemeshProof(this.source, this.options, false, () => this.ensureIndex()); // a running call fills the old one
     this.applied.clear();
     owned?.dispose();
   }

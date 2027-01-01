@@ -383,6 +383,32 @@ describe.skipIf(!available)('#16107 openings and the engine', () => {
     expect(await volume((await run(round, 1)).bytes, WALL)).toBeCloseTo(await volume(round, WALL), 4);
   });
 
+  // An export leaves an opening that a window refers to without a shape. The wall already has its hole.
+  it.each<[string, (bytes: Uint8Array) => Uint8Array]>([
+    ['', (bytes) => bytes],
+    [', next to one with a shape', (bytes) => new TextEncoder().encode(new TextDecoder().decode(bytes).replace('ENDSEC;\nEND-ISO', () => `#9001=IFCOPENINGELEMENT('0open30000000000000000',$,'New',$,$,#9002,#9005,$,$);
+#9002=IFCLOCALPLACEMENT(#11,#9003);
+#9003=IFCAXIS2PLACEMENT3D(#9004,$,$);
+#9004=IFCCARTESIANPOINT((-1.,0.,1.));
+#9005=IFCPRODUCTDEFINITIONSHAPE($,$,(#9006));
+#9006=IFCSHAPEREPRESENTATION(#3,'Body','SweptSolid',(#9007));
+#9007=IFCEXTRUDEDAREASOLID(#9008,#7,#8,1.);
+#9008=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.5,0.5);
+#9009=IFCRELVOIDSELEMENT('0void30000000000000000',$,$,$,#10,#9001);
+ENDSEC;\nEND-ISO`))],
+  ])('keeps the hole of an opening without a shape when the supplied meshes never had it%s', async (_name, change) => {
+    const uncut = await gross.process(onSite(100, box('0.5,0.,1.', 1.2, 1.5)));
+    const { bytes, report } = await run(onSite(100, box('0.5,0.,1.', 1.2, 1.5)), 1, uncut, [WALL, OPENING, WINDOW]);
+    expect(report).toMatchObject({ skipped: [], strippedOpeningCount: 1 });
+    const source = change(bytes);
+    expect(await volume(source, WALL)).toBeCloseTo(source === bytes ? 2.55 : 2.55 - 0.125, 4);
+    const own = await run(source, 1, {}, [WALL]);
+    const second = await run(source, 1, uncut, [WALL]);
+    expect(second.skipped).toEqual([]);
+    expect(await volume(second.bytes, WALL)).toBeCloseTo(await volume(own.bytes, WALL), 4);
+    if (source === bytes) expect(await volume(second.bytes, WALL)).toBeCloseTo(2.55, 4);
+  });
+
   it('returns the wall of the file in the frame of the supplied meshes, with its own numbers', async () => {
     const source = onSite(2_600_000);
     const { meshes, coordinateInfo } = await gross.process(source);
@@ -449,6 +475,20 @@ describe.skipIf(!available)('#16107 openings and the engine', () => {
       const { skipped, bytes } = await run(onSite(100), 5, { geometryProcessor });
       expect(skipped).toEqual([]);
       expect(await volume(bytes, WALL)).toBeCloseTo(SOLID, 4);
+    }
+  });
+
+  it('answers as a new one when it is used again after destroy(), whenever that came', async () => {
+    const source = onSite(100);
+    const uncut = await gross.process(source);
+    for (let ticks = 0; ticks < 20; ticks++) {
+      const session = new DemeshSession(source, { ...uncut, geometryProcessor: gp });
+      await session.simplify([WALL], 1);
+      const pending = session.simplify([WALL_B], 1).catch(() => {});
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      session.destroy();
+      await pending;
+      expect((await session.simplify([WALL, WALL_B], 1)).skipped, `after ${ticks} ticks`).toEqual([]);
     }
   });
 

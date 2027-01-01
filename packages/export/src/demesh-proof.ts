@@ -30,17 +30,9 @@ export class DemeshProof {
   constructor(
     private readonly source: Uint8Array,
     private readonly options: StatedFrame & { geometryProcessor?: GeometryProcessor },
-    private supplied: boolean,
+    private readonly supplied: boolean,
     private readonly index: () => Promise<SourceIndex>,
   ) {}
-
-  release(): void {
-    this.supplied = false;
-    this.openings = null;
-    this.load = null;
-    this.offset = null;
-    this.cut.clear();
-  }
 
   /** The openings among `applied` that still cut an element that keeps its original shape. */
   stillCutting(applied: { has(id: number): boolean }): Set<number> {

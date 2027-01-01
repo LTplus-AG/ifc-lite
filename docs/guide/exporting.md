@@ -783,6 +783,10 @@ meshes that were never moved, pass
 | `originShift` alone that fits about as well in both axis systems | error |
 | `originShift` and `coordinateInfo` with different shifts, zero included | error |
 
+The `meshes` must come from a load of exactly the bytes you pass. After an
+export, load the new file again before you simplify it: an exported wall has its
+holes in its own shape, and the session cannot always tell that older meshes lack them.
+
 A complete `coordinateInfo` is trusted. If it is wrong, for example from another
 load or without a move you made yourself, elements without openings are written to the wrong place.
 The same applies to a single mesh you moved, unless the session has loaded the file.
@@ -791,13 +795,14 @@ The simplified shape of an element replaces its openings, so it must have them
 cut out. For elements with openings the session therefore simplifies the mesh of
 its own load of the file, not yours: the result describes the file, not the supplied mesh.
 `renderMeshes` has that shape in the frame of your meshes, and
-`trisBefore` counts its triangles. Pass the `geometryProcessor` that made your
+`trisBefore` counts its triangles. Its colour comes from the file too. Pass the `geometryProcessor` that made your
 meshes to get curves in the same `tessellationQuality`. An element that is not in
 your `meshes` is not simplified.
 
 The session loads the file at most once for this and for the comparison above, in
 the first `simplify()` that needs it. That takes as long as `process()`. With a complete
 `coordinateInfo` it is not needed while you simplify only elements without openings.
+An element with openings needs it at every level, also at level 5.
 Once the file is loaded, an element without openings whose mesh lies elsewhere
 than in the file, or has another size, keeps its original shape.
 

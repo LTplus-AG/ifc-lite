@@ -39,7 +39,10 @@ export async function indexSource(source: Uint8Array): Promise<SourceIndex> {
   return index;
 }
 
-/** Host -> its openings that have a shape. One without a shape cuts nothing. */
+/**
+ * Every host of an opening -> its openings that have a shape. One without a shape cuts nothing, so the list may be
+ * empty. The host still counts: an export that simplified it left the opening so, and the hole is in its own shape.
+ */
 export function openingsByHost(source: Uint8Array, { byId, byType }: SourceIndex): Map<number, number[]> {
   const extractor = new EntityExtractor(source);
   const openings = new Map<number, number[]>();
@@ -47,10 +50,11 @@ export function openingsByHost(source: Uint8Array, { byId, byType }: SourceIndex
     const ref = byId.get(id)!;
     const host = extractor.extractAttribute(ref, 4);
     const opening = extractor.extractAttribute(ref, 5);
+    if (typeof host !== 'number') continue;
+    const known = openings.get(host) ?? [];
+    openings.set(host, known);
     const openingRef = typeof opening === 'number' ? byId.get(opening) : undefined;
-    if (typeof host !== 'number' || typeof opening !== 'number' || !openingRef) continue;
-    if (typeof extractor.extractAttribute(openingRef, 6) !== 'number') continue;
-    openings.set(host, [...openings.get(host) ?? [], opening]);
+    if (openingRef && typeof extractor.extractAttribute(openingRef, 6) === 'number') known.push(openingRef.expressId);
   }
   return openings;
 }

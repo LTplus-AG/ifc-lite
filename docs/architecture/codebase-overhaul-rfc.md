@@ -1,6 +1,6 @@
 # Full-Codebase Architecture, Code Quality & Maintainability Overhaul RFC
 
-**Status:** M1 Council-Reviewed & Approved for M2 Execution (PR #13225)  
+**Status:** Complete at `3609b4e650a86af5a5cd375f2639f9d9d3c3ee25` (31 December 2026). Council-reviewed in M1 (PR #13225), then landed on `main` as small PRs under charters #13373 to #13382. Final result: §7<br>
 **Baseline Commit:** `8ebc98755b` (`origin/main`)  
 **Scope:** Entire `ifc-lite` monorepo (`76` TS packages, `6` apps, `23` Rust crates, `scripts/*`)  
 **Scorecard Tool:** `node scripts/perf/codebase-health-scorecard.mjs [--json]` (unit-tested in `scripts/perf/codebase-health-scorecard.test.mjs`)
@@ -338,3 +338,255 @@ Every Phase 2 PR enforces:
 | **W2-02** | Stack of 3 PRs | `apps/viewer/src/components/mcp/`: PR1 `playground-dispatcher.ts` (`1,541L -> 213L` + BCF casing fix); PR2 `PlaygroundChat.tsx` (`715L -> 394L`); PR3 `McpPlayground.tsx` (`525L -> 335L`) | ~1,250 each | Rebase after MCP playground PRs settle |
 | **W2-03** | Stack of 2 PRs | `apps/viewer/src/components/viewer/ChatPanel.tsx` (`1,428L -> 335L`, 6 `chat/*` modules, `-4` `exhaustive-deps`) | ~1,330 each | Rebase after active chat/LLM PRs settle |
 | **W2-04** | Future Wave 2 (not modified in Phase 1) | `mutationSlice.ts` (`mutationSlice.lazy.ts` + collab gate `check-collab-room-model-target.mjs` 15-site coordination), `useIfcLoader.ts`, `Viewport.tsx`, `PropertiesPanel.tsx`, `renderer.ts`, `geometry-parallel.ts`, remaining 275 `as-unknown-as` & 326 `exhaustive-deps` | `<= 1,500` each | Sequence after #12927, #12980, and #13200 land on `main` |
+
+---
+
+## 7. M0-v2 -> M-Final Scorecard
+
+§6 ends at M3, the exploratory branch. The cleanup then landed on `main` as small PRs under ten charters. This section compares the start of that work with its end.
+
+- **M0-v2:** `12131f40afb2f70bf75ccf0fafee9e270bc1d9b6` (13 December 2026), the baseline named in #13373 and #13382. It is newer than M0 in §2, so the two sets of starting numbers differ.
+- **M-Final:** `3609b4e650a86af5a5cd375f2639f9d9d3c3ee25` (31 December 2026).
+- **Measured on:** M-Final. The timing in §7.5 is the exception: it uses `dbe192b61d89a1d9c8b0520d220b0b40299abb9c` (31 December 2026), the first commit on `main` with every allowlist below at 0 rows.
+
+Values are live counts from the source tree. Where the M0-v2 limit in the committed list was higher than the live count, the limit is in brackets.
+
+### 7.1 Ratchets named in the charters
+
+| Metric | M0-v2 | M-Final | Change |
+|---|---:|---:|---:|
+| TS/Node files over 400 lines | 215 | **0** | -100% |
+| Lines in those files | 144,436 (147,803) | **0** | -100% |
+| Rust files over 400 lines | 29 | **0** | -100% |
+| Lines in those files | 20,111 (21,090) | **0** | -100% |
+| Rust functions of 150 lines or more | 51 (53) | **0** | -100% |
+| Lines in those functions | 11,005 (11,557) | **0** | -100% |
+| Rust positional attribute reads | 671 in 117 files | **0** | -100% |
+| TS escape hatches, total | 315 | **4** | -98.7% |
+| - `any-type` | 8 | **3** | -62.5% |
+| - `as-unknown-as` | 281 | **1** | -99.6% |
+| - `catch-swallow` / `promise-swallow` | 13 / 13 | **0 / 0** | -100% |
+| UI drift, counted | 1,894 (1,998) | **44** | see note 1 |
+| UI drift, counted plus preserved | 1,894 | **207** | -89.1% |
+| `useEffect` calls in the viewer | 695 | **683** | -1.7%, see note 2 |
+| `exhaustive-deps` warnings | 327 (333) | **0** | -100% |
+| Overlay palette violations | 42 (committed) | **0** | -100% |
+| Unused locals | 31 (committed) | **0** in 93 packages | -100% |
+| TS source-text assertion exceptions | 21 | **0** | -100% |
+
+Rows left in the five allowlists:
+
+| Allowlist | M0-v2 | M-Final |
+|---|---:|---:|
+| `rust/processing/tests/module_size_allowlist.txt` | 29 | **0** |
+| `rust/processing/tests/function_length_allowlist.txt` | 53 | **0** |
+| `rust/processing/tests/positional_read_allowlist.txt` | 117 | **0** |
+| `scripts/module-size-allowlist.txt` | 215 | **0** |
+| `scripts/source-text-assertion-allowlist.txt` | 21 | **0** |
+
+Notes:
+
+1. **UI drift changed definition.** Since #13782, sites kept on purpose are counted apart: 158 native controls and 5 drafting colours, 163 in total. The fair comparison with M0-v2 is therefore 1,894 to 207, not 1,894 to 44.
+2. **`useEffect` is locked at 683.** #15831 removes 11 more calls and is a follow-up, not part of this charter.
+
+What is left on purpose:
+
+- **Escape hatches (4):** three `any` in public types (`packages/export/src/glb.ts`, `packages/export/src/columns-to-parquet.ts`, `packages/parser/src/types.ts`), where a change would break callers, and one cast in `packages/mutations/src/set-history-rows.ts` that keeps the public history type unchanged.
+- **UI drift (44):** 30 arbitrary values, 13 hex colours and 1 black/white class. Native controls and palette classes are at 0.
+- **Float comparisons (4 rows):** none is a sort. Each row in `scripts/float-sort-comparator-allowlist.txt` gives its reason.
+
+### 7.2 Result per charter
+
+| Charter | Item | M0-v2 | M-Final |
+|---|---|---:|---:|
+| #13373 `rust/geometry` | Files over 400 lines | 19 | **0** |
+| | Functions of 150 lines or more | 16 (17) | **0** |
+| | Positional reads | 336 in 49 files | **0** |
+| #13382 `rust/wasm-bindings` | Files over 400 lines | 2 | **0** |
+| | Positional reads | 6 in 3 files | **0** |
+| #13382, the 12 named TS packages | Files over 400 lines | 24 | **0** |
+
+The text of #13382 says 28 TS files. The list at M0-v2 has 24 in the named packages.
+
+**Panic audit (#13373).** Malformed input can no longer reach these failures: earcut on rings under three vertices (#13661), a PNG size that does not fit its data (#15072) and IFNS template reads outside their pool (#15833). A JPEG whose header asks for more than 1,024 pixels per byte of data is refused before memory is reserved (#16023).
+
+**Abort audit.** The shipped code of `rust/geometry/src` has 84 intentional aborts: 37 `unwrap()`, 36 `expect()`, 7 `unreachable!()`, 3 `panic!()` and 1 runtime `assert!()`. A malformed file can reach none of them, and each of the 84 states its reason in a comment or in its own message. #16048 added the last 10 reasons. One abort is new since then: the finite-coordinate check in `half_space_lines.rs` (#15652), whose callers all refuse non-finite positions first. The §7.3 counts differ because they come from a simpler text search.
+
+**Reading faults.** The audit also found two broken point lists that were drawn as a wrong shape without being counted: a profile row that does not start with two numbers, and a B-spline surface without control points. #16052 refuses and counts both.
+
+**Broken-file run.** Small IFC files are broken on purpose and meshed: 131 single cases, and 10,655 files cut off at every byte, with shortened lists or with whole numbers out of range. None may panic or return a malformed mesh. The result is in §7.6.
+
+**Last PRs of the charters:**
+
+| PR | What it finished | Commit on `main` |
+|---|---|---|
+| #16023 | JPEG size check, last 10 positional reads | `dd822ace61ec` |
+| #16029 | Last 9 source-text assertion exceptions | `cc482df17ec1` |
+| #16036 | `rust/geometry/src/csg/mod.rs`, the last Rust file over 400 lines | `dbe192b61d89` |
+| #16048 | Reasons for the last 10 intentional aborts | `23629bae3ea4` |
+| #16052 | The two reading faults | `3609b4e650a8` |
+
+### 7.3 Watched, but not part of the target
+
+| Metric | M0-v2 | M-Final | Reading |
+|---|---:|---:|---|
+| `unwrap()` in Rust production code | 122 | 110 | Down 12 |
+| `expect()` in Rust production code | 231 | 248 | **Up 17**, so the total rose from 353 to 358 |
+| The same total in `rust/geometry` only | 90 | 79 | Down 11 |
+| Inline epsilon literals in `rust/geometry` | 451 | 404 | Down 47; the limit fell from 455 to 409 |
+| Rust source-text assertion exceptions | 0 | 0 | |
+| `jsx-a11y` / `set-state-in-effect` warnings | 0 / 0 | 0 / 0 | |
+| Workspace dependency cycles | 0 | 0 | Packages plus apps grew from 83 to 89 |
+| Production files checked, TS / Rust | 9,317 / 1,821 | 11,669 / 2,206 | The codebase grew while the lists shrank |
+
+Knip is left out: its count depends on what is installed, so two runs are not comparable to the last digit.
+
+### 7.4 Geometry output
+
+The pinned mesh manifests (`rust/processing/tests/manifests/mesh_determinism.json` and `mesh_determinism.wasm32.json`) are byte-identical at M0-v2 and M-Final. They cover a fixed test model, not every file. Real models did change in this period, because geometry fixes landed on `main` alongside the cleanup. §7.5 shows both effects apart.
+
+### 7.5 Timing
+
+Machine: Pop!_OS, x86_64. There are three builds: M0-v2, `main` before the `csg/mod.rs` split, and `main` after it. The last one is side B of both pairs, so commits after `dbe192b61d89` are not timed. Each is built with `--locked --profile profiling --features probe-phase-timings` into its own empty `CARGO_TARGET_DIR`. Both pairs below have two parts:
+
+1. **All three fixtures:** 5 interleaved pairs (A-B, B-A, A-B, B-A, A-B) of `perf_probe <fixture> --iters 5 --fingerprint --precise-phases --json`.
+2. **AC20 only:** 25 alternating pairs of `perf_probe <fixture> --iters 1 --precise-phases --json`.
+
+| Short name | Fixture in `tests/models/ara3d/` | Size |
+|---|---|---:|
+| AC20 | `AC20-FZK-Haus.ifc` | 2.5 MB |
+| ISSUE_129 | `ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc` | 12.0 MB |
+| Holter | `ISSUE_053_20181220Holter_Tower_10.ifc` | 177.5 MB |
+
+What each row is, and how to read `n`:
+
+| Metric | Source | Part 1, n per arm | Part 2, n per arm |
+|---|---|---:|---:|
+| Parse, geometry | `parseMs`, `geometryMs` of the fastest iteration in each process | 5 | 25 |
+| Total | `allTotalsMs`, every iteration | 25 | 25 |
+| Pipeline wall | `allWallMs`, every iteration | 25 | 25 |
+| Process wall | `perf_counter_ns()` around the whole process | 5 | 25 |
+| Peak RSS | highest memory use of the process | 5 | 25 |
+
+- **Precision:** with `--precise-phases`, all parse, geometry and total times are fractions of a millisecond, taken from nanosecond timers. This matters most for AC20, the smallest model.
+- **Process wall is not load time.** It also covers process start, reading the file, three separate index scans and, in part 1, the fingerprints. The other times leave all of that out.
+- **The two parts are not comparable with each other.** Part 1 takes the best of 5 warm iterations; part 2 has only the first one.
+
+#### Pair 1: the whole charter
+
+- **A:** `12131f40afb2f70bf75ccf0fafee9e270bc1d9b6` (M0-v2)
+- **B:** `dbe192b61d89a1d9c8b0520d220b0b40299abb9c` (`main` after the `csg/mod.rs` split, #16036)
+
+**This pair does not isolate the cleanup.** Between A and B, `main` also received:
+
+- **Geometry fixes.** 144 `fix` commits touch `rust/geometry/src` or `rust/processing/src`, next to 46 `refactor` and 13 `perf` commits. Different mesh and triangle counts are expected.
+- **Speed work from #13918.** In the native load path this includes #15787 (faceted B-rep triangulation), #15809 (extrusion caps and normals), #15812 (speculative opening merges) and #15820 (skipped scans for absent features).
+
+A difference in time here is the sum of all of that. Only Pair 2 says what a structural split costs.
+
+| Fixture | Meshes A / B | Change | Triangles A / B | Change | `csgFailures` A / B | Change | Fingerprints equal |
+|---|---:|---:|---:|---:|---:|---:|---|
+| AC20 | 285 / 285 | +0.00% | 20,074 / 20,938 | +4.30% | 0 / 0 | +0 | no |
+| ISSUE_129 | 1,402 / 1,402 | +0.00% | 127,799 / 127,968 | +0.13% | 8 / 8 | +0.00% | no |
+| Holter | 109,514 / 109,514 | +0.00% | 2,889,218 / 2,889,230 | +0.00% | 0 / 0 | +0 | no |
+
+| Fixture | Metric | n per arm | A median | A IQR | A min to max | B median | B IQR | B min to max | B vs A, median |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| AC20 | Parse, ms | 5, process best | 6.674 | 0.325 | 6.503 to 7.326 | 5.115 | 0.245 | 4.948 to 6.051 | -23.37% |
+| AC20 | Geometry, ms | 5, process best | 10.811 | 2.476 | 10.382 to 15.064 | 11.284 | 0.817 | 10.829 to 11.985 | +4.37% |
+| AC20 | Total, ms | 25 iterations | 21.572 | 6.853 | 17.058 to 37.698 | 22.131 | 9.701 | 15.950 to 35.311 | +2.59% |
+| AC20 | Pipeline wall, ms | 25 iterations | 23.294 | 6.573 | 18.536 to 40.894 | 23.280 | 10.346 | 17.323 to 36.527 | -0.06% |
+| AC20 | Process wall, ms | 5 processes | 159.184 | 33.846 | 129.004 to 174.039 | 154.532 | 12.591 | 127.711 to 171.066 | -2.92% |
+| AC20 | Peak RSS, MiB | 5 processes | 34.707 | 0.703 | 33.125 to 35.176 | 34.914 | 0.867 | 32.902 to 36.020 | +0.60% |
+| ISSUE_129 | Parse, ms | 5, process best | 11.818 | 0.399 | 9.970 to 12.209 | 11.103 | 3.019 | 9.175 to 12.666 | -6.05% |
+| ISSUE_129 | Geometry, ms | 5, process best | 702.740 | 5.843 | 675.307 to 712.612 | 664.225 | 14.303 | 646.817 to 675.438 | -5.48% |
+| ISSUE_129 | Total, ms | 25 iterations | 728.331 | 17.454 | 687.542 to 775.368 | 699.960 | 21.229 | 656.018 to 721.682 | -3.90% |
+| ISSUE_129 | Pipeline wall, ms | 25 iterations | 737.150 | 16.794 | 697.627 to 784.935 | 708.202 | 21.358 | 664.502 to 730.486 | -3.93% |
+| ISSUE_129 | Process wall, ms | 5 processes | 3,807.485 | 66.910 | 3,738.613 to 3,894.322 | 3,652.097 | 35.452 | 3,578.907 to 3,680.065 | -4.08% |
+| ISSUE_129 | Peak RSS, MiB | 5 processes | 247.836 | 4.676 | 240.070 to 260.566 | 238.895 | 18.211 | 220.324 to 247.758 | -3.61% |
+| Holter | Parse, ms | 5, process best | 162.424 | 5.679 | 152.206 to 164.484 | 140.870 | 14.441 | 122.690 to 143.176 | -13.27% |
+| Holter | Geometry, ms | 5, process best | 394.225 | 16.195 | 375.503 to 404.117 | 380.344 | 4.683 | 377.849 to 388.162 | -3.52% |
+| Holter | Total, ms | 25 iterations | 574.751 | 23.368 | 532.148 to 689.600 | 535.655 | 28.817 | 510.864 to 607.323 | -6.80% |
+| Holter | Pipeline wall, ms | 25 iterations | 751.836 | 22.103 | 709.667 to 873.976 | 656.260 | 32.682 | 632.498 to 730.660 | -12.71% |
+| Holter | Process wall, ms | 5 processes | 5,999.571 | 42.908 | 5,971.600 to 6,097.953 | 5,527.342 | 22.223 | 5,492.371 to 5,556.768 | -7.87% |
+| Holter | Peak RSS, MiB | 5 processes | 1,307.703 | 33.207 | 1,283.387 to 1,324.133 | 1,275.883 | 24.031 | 1,246.551 to 1,331.852 | -2.43% |
+
+| AC20, one iteration per process | n per arm | A median | A IQR | A min to max | B median | B IQR | B min to max | B vs A, median |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Parse, ms | 25 processes | 7.633 | 1.547 | 6.707 to 12.425 | 5.596 | 0.547 | 5.238 to 10.283 | -26.70% |
+| Geometry, ms | 25 processes | 16.647 | 4.117 | 13.081 to 27.310 | 19.673 | 8.440 | 12.592 to 28.510 | +18.18% |
+| Total, ms | 25 processes | 25.084 | 5.452 | 19.849 to 38.507 | 25.675 | 9.951 | 18.004 to 38.808 | +2.35% |
+| Pipeline wall, ms | 25 processes | 26.887 | 5.834 | 21.283 to 41.321 | 27.091 | 10.213 | 19.492 to 40.361 | +0.76% |
+| Process wall, ms | 25 processes | 43.254 | 12.539 | 33.596 to 57.624 | 43.786 | 12.940 | 31.935 to 59.516 | +1.23% |
+| Peak RSS, MiB | 25 processes | 20.742 | 0.578 | 19.914 to 21.844 | 21.352 | 0.953 | 20.617 to 22.875 | +2.94% |
+
+#### Pair 2: the `csg/mod.rs` split alone
+
+- **A:** `694ae7d654f15b54e87fa54572b45e6240152d20` (`main` before the split)
+- **B:** `dbe192b61d89a1d9c8b0520d220b0b40299abb9c` (the same commit plus the pure move, #16036)
+
+Nothing else differs between the arms. To pass, all counts must be identical in both parts, and all mesh fingerprints in part 1. Part 2 takes no fingerprints.
+
+| Fixture | Meshes A / B | Triangles A / B | `csgFailures` A / B | Mesh fingerprint A | Mesh fingerprint B |
+|---|---:|---:|---:|---|---|
+| AC20 | 285 / 285 | 20,938 / 20,938 | 0 / 0 | `778a84118115ec78` | `778a84118115ec78` |
+| ISSUE_129 | 1,402 / 1,402 | 127,968 / 127,968 | 8 / 8 | `8920f2b5ec086b0c` | `8920f2b5ec086b0c` |
+| Holter | 109,514 / 109,514 | 2,889,230 / 2,889,230 | 0 / 0 | `7c4c0f32a0a85eb2` | `7c4c0f32a0a85eb2` |
+
+| Fixture | Metric | n per arm | A median | A IQR | A min to max | B median | B IQR | B min to max | B vs A, median |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| AC20 | Parse, ms | 5, process best | 5.598 | 1.854 | 5.018 to 7.059 | 6.066 | 1.242 | 5.193 to 8.546 | +8.36% |
+| AC20 | Geometry, ms | 5, process best | 11.017 | 0.764 | 9.773 to 11.527 | 13.505 | 2.389 | 10.799 to 14.496 | +22.58% |
+| AC20 | Total, ms | 25 iterations | 20.857 | 7.287 | 14.796 to 38.585 | 26.578 | 7.781 | 16.031 to 36.621 | +27.43% |
+| AC20 | Pipeline wall, ms | 25 iterations | 22.751 | 7.249 | 15.914 to 40.039 | 28.841 | 7.845 | 17.546 to 38.190 | +26.77% |
+| AC20 | Process wall, ms | 5 processes | 151.618 | 20.134 | 127.405 to 173.981 | 169.555 | 23.333 | 158.309 to 189.367 | +11.83% |
+| AC20 | Peak RSS, MiB | 5 processes | 35.105 | 1.965 | 32.551 to 36.695 | 34.770 | 0.691 | 33.430 to 36.414 | -0.96% |
+| ISSUE_129 | Parse, ms | 5, process best | 11.423 | 0.322 | 10.799 to 17.031 | 12.474 | 3.627 | 9.892 to 15.414 | +9.20% |
+| ISSUE_129 | Geometry, ms | 5, process best | 667.718 | 10.793 | 657.087 to 683.442 | 672.638 | 14.276 | 658.812 to 679.253 | +0.74% |
+| ISSUE_129 | Total, ms | 25 iterations | 697.496 | 18.049 | 668.538 to 737.041 | 702.055 | 26.348 | 671.669 to 730.144 | +0.65% |
+| ISSUE_129 | Pipeline wall, ms | 25 iterations | 707.033 | 18.311 | 677.383 to 745.909 | 712.204 | 22.931 | 680.244 to 739.593 | +0.73% |
+| ISSUE_129 | Process wall, ms | 5 processes | 3,633.175 | 7.475 | 3,610.051 to 3,748.721 | 3,671.507 | 52.849 | 3,637.152 to 3,708.420 | +1.06% |
+| ISSUE_129 | Peak RSS, MiB | 5 processes | 239.004 | 14.504 | 222.699 to 249.352 | 244.363 | 8.523 | 241.895 to 255.082 | +2.24% |
+| Holter | Parse, ms | 5, process best | 133.637 | 8.510 | 126.753 to 142.156 | 129.199 | 6.329 | 125.687 to 136.499 | -3.32% |
+| Holter | Geometry, ms | 5, process best | 377.786 | 8.343 | 369.377 to 388.318 | 368.345 | 6.215 | 357.211 to 378.272 | -2.50% |
+| Holter | Total, ms | 25 iterations | 528.482 | 29.745 | 502.824 to 605.078 | 531.413 | 31.385 | 490.516 to 620.992 | +0.55% |
+| Holter | Pipeline wall, ms | 25 iterations | 654.752 | 30.993 | 620.246 to 728.497 | 651.495 | 29.003 | 613.482 to 746.322 | -0.50% |
+| Holter | Process wall, ms | 5 processes | 5,484.134 | 50.201 | 5,449.607 to 5,513.214 | 5,462.100 | 33.355 | 5,415.300 to 5,494.430 | -0.40% |
+| Holter | Peak RSS, MiB | 5 processes | 1,273.273 | 20.000 | 1,236.801 to 1,320.918 | 1,257.621 | 32.188 | 1,225.027 to 1,271.090 | -1.23% |
+
+| AC20, one iteration per process | n per arm | A median | A IQR | A min to max | B median | B IQR | B min to max | B vs A, median |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Parse, ms | 25 processes | 5.570 | 1.974 | 5.208 to 10.464 | 5.533 | 0.529 | 5.248 to 10.531 | -0.66% |
+| Geometry, ms | 25 processes | 18.098 | 5.949 | 12.105 to 28.433 | 17.006 | 5.738 | 12.455 to 28.671 | -6.04% |
+| Total, ms | 25 processes | 23.612 | 6.181 | 17.484 to 38.097 | 23.216 | 5.002 | 18.137 to 39.219 | -1.68% |
+| Pipeline wall, ms | 25 processes | 25.231 | 7.015 | 18.859 to 40.750 | 25.278 | 5.176 | 19.423 to 41.081 | +0.18% |
+| Process wall, ms | 25 processes | 39.320 | 13.829 | 30.780 to 57.869 | 38.791 | 5.423 | 30.318 to 64.533 | -1.35% |
+| Peak RSS, MiB | 25 processes | 21.586 | 0.465 | 20.773 to 22.473 | 21.562 | 0.555 | 20.711 to 22.562 | -0.11% |
+
+**Verdict:** The `csg/mod.rs` split costs no measurable time, and its output is identical. For the split alone, the median total changed by +0.65% on ISSUE_129 and +0.55% on Holter, well inside the spread of the single runs. Over the whole period, `main` became 3.90% faster on ISSUE_129 and 6.80% faster on Holter; that includes the fixes and speed work, not only the cleanup. AC20 is too small to judge by the clock: its single runs vary between 15 and 39 ms, and for the split the two parts contradict each other (+27.43% and -1.68%). Processor instruction counts do not have that problem. On AC20, geometry took 234,664,219 instructions before the split ([run 53024872386](https://github.com/LTplus-AG/ifc-lite/actions/runs/53024872386)) and 234,664,216 after it ([run 53025549989](https://github.com/LTplus-AG/ifc-lite/actions/runs/53025549989)). There is no such count for M0-v2, so AC20 shows no reliable result for the whole period.
+
+### 7.6 Final verification
+
+| Check | Commit | Result |
+|---|---|---|
+| `cargo test --workspace` | `3609b4e650a86af5a5cd375f2639f9d9d3c3ee25` | Passed in merge-queue run [53044365584](https://github.com/LTplus-AG/ifc-lite/actions/runs/53044365584): 12,691 tests, 0 failed, 42 skipped by the run's own settings; doctests passed too |
+| `cargo clippy --workspace --all-targets -- -D warnings` | `3609b4e650a86af5a5cd375f2639f9d9d3c3ee25` | Passed in merge-queue run [53044365584](https://github.com/LTplus-AG/ifc-lite/actions/runs/53044365584) |
+| `pnpm test:wasm-contract` | `3609b4e650a86af5a5cd375f2639f9d9d3c3ee25` | Passed in merge-queue run [53044365584](https://github.com/LTplus-AG/ifc-lite/actions/runs/53044365584) |
+| `node scripts/pre-handoff.mjs` | `3609b4e650a86af5a5cd375f2639f9d9d3c3ee25` | Passed on the closing branch, 14 checks. Two do not apply to a docs-only change; the retained-free viewer check passed in the merge-queue run instead |
+| Merge-queue run on the identical tree | `3609b4e650a86af5a5cd375f2639f9d9d3c3ee25` | Passed, [53044365584](https://github.com/LTplus-AG/ifc-lite/actions/runs/53044365584), including the watertightness census and all three CSG accept gates |
+| `node scripts/perf/codebase-health-scorecard.mjs` | `3609b4e650a86af5a5cd375f2639f9d9d3c3ee25` | Ran cleanly; every value is in §7.1 to §7.3 of the RFC |
+| Broken-file run on `rust/geometry` (see §7.2) | `3609b4e650a86af5a5cd375f2639f9d9d3c3ee25` | Passed: 0 panics and 0 malformed meshes. 3,775 tests passed with overflow checks on, 0 failed, 2 ignored |
+
+The merge queue tested the identical tree in run [53044365584](https://github.com/LTplus-AG/ifc-lite/actions/runs/53044365584) (`queue/main/b-2590`). The first three rows and the queue row come from that run. The timed commit `dbe192b61d89` passed its own run, [53025549989](https://github.com/LTplus-AG/ifc-lite/actions/runs/53025549989) (`queue/main/b-2573`).
+
+A repeat of the scorecard on `55703176d388`, the `main` this section was written on, gives the same count for every §7.1 metric it reports.
+
+### 7.7 Asked for, but not done or changed
+
+| The charters asked for | What happened |
+|---|---|
+| A written reason for every proven invariant | Done for all 84 intentional aborts, but not for list indexes, which also stop the program when they are out of range. A review on `bd8a7f3dbd81` read or proved about 5,800 of them and found none that a faulty file can reach. They were left without a comment each. The review was not repeated on M-Final; the broken-file run covers M-Final instead. |
+| At most 1,500 changed lines per PR | #16029 has 3,506. It replaces the last nine source-text test exceptions. |
+| A paired timing run in every speed-sensitive PR | Not checked PR by PR. The comparison in §7.5 covers the whole period instead. |
+| Byte-identical geometry output | True for the pinned manifests (§7.4). Real models changed, because geometry fixes landed on `main` in the same period (§7.5). |
+| `useEffect` count at its lowest | Locked at 683, the lowest value `main` has reached. #15831 would remove 11 more and was moved to a follow-up. |

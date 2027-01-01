@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For #16073, handing out the whole sorted list instead of the window around the vertex or edge brings back the quadratic scan of every seam candidate.",
+  "key": "rust/geometry/src/csg/consolidate/conform/candidates.rs",
+  "mutation": "tests/evidence/16073-seam-candidate-window/regression.oracle.patch",
+  "test": "rust/geometry/src/csg/consolidate/conform/candidates_tests.rs"
+}

@@ -1142,6 +1142,29 @@ checks closure before adopting it.
 The native load probe kept byte-identical meshes on FZK-Haus, ISSUE_129 and
 Holter, and the optimized WebAssembly engine shrank.
 
+## Seam conform looks candidates up by position (#15259, #16073)
+
+**Shipped, output-identical.** After boolean cuts, consolidation matches each
+merged face and fallback triangle bucket against seam vertices kept by abutting
+buckets. Previously every ring vertex and every ring edge scanned the bucket's
+entire candidate list, turning faces with many holes or many raw triangles into
+a quadratic pass across `conform_plans`, `snap_near_duplicates`, and
+`conform_ring`. `csg/consolidate/conform/candidates.rs` now sorts a bucket's
+candidates by x and by y once when both the candidate count and ring vertex
+count clear a small threshold, and each lookup reads only the shorter axis
+window around the vertex or edge.
+
+The sort happens once per bucket. Sorting again for every ring or raw triangle
+was tried and made the arc wall in #16073 more than twice as expensive as the
+scan. Sorting by x alone left part of the gain behind on that wall, whose end faces
+stack many regions over the same x.
+
+**Lesson:** preserve the caller's exact acceptance predicate and tie-break by
+the candidate's original list index. A window only drops candidates the exact
+test already refuses (with padding for floating-point subtraction and
+perpendicular tolerance), and non-finite or overflow-prone coordinates fall back
+to the full scan so the output stays bit-identical across native and wasm.
+
 ## Consolidation runs each retention variant once
 
 **Shipped, output-identical.** A consolidation that retains a healthy fold or

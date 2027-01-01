@@ -112,45 +112,114 @@ describe.skipIf(!available)('#16107 DemeshSession far from the origin', () => {
     expect(shift).toEqual(originShift);
   });
 
-  it('reads originShift alone in the Y-up axes it is documented in', async () => {
-    const { meshes, coordinateInfo } = await load(JS_SHIFT);
+  /** Open a session on `meshes` and simplify; rejects or writes the right place. */
+  const simplify = (projects: FarProject[], options: DemeshSessionOptions, ids = [A]) =>
+    new DemeshSession(farModel(projects), { geometryProcessor: gp, ...options }).simplify(ids, 1);
+  const REFUSED = /Pass coordinateInfo from the same result/;
+  const zero = { x: 0, y: 0, z: 0 };
+
+  it.each<[string, FarProject[]]>([
+    ['far placements', ENGINE_SHIFT],
+    ['walls 1.1, 2.5 and 7 km out', [{ site: [0, 0, 0], walls: [[1100, 0, 0], [2500, 0, 0], [7000, 0, 0]] }]],
+  ])('refuses supplied meshes without the engine offset: %s', async (_name, projects) => {
+    const { meshes, coordinateInfo } = await load(projects);
+    expect(coordinateInfo.wasmRtcOffset).toBeDefined();
+    await expect(simplify(projects, { meshes })).rejects.toThrow(REFUSED);
+    await expect(simplify(projects, { meshes, originShift: zero })).rejects.toThrow(REFUSED);
+    await expect(simplify(projects, { meshes, coordinateInfo: { originShift: zero } })).rejects.toThrow(REFUSED);
+    await check(projects, [A], { meshes, coordinateInfo });
+  });
+
+  it.each<[string, Omit<FarProject, 'site'>]>([
+    ['spread to one side', { walls: JS_SHIFT[0].walls }],
+    ['spread to the other side', { walls: [[-20_000, 0, 0], [0, 0, 0], [10, 0, 0], [20, 0, 0], [30, 0, 0]] }],
+    ['spread 7 km each way', { walls: [[-7000, 0, 0], [0, 0, 0], [10, 0, 0], [20, 0, 0], [7000, 0, 0]] }],
+    // The engine does not look at the position of an extrusion, so it leaves this one to the JS side.
+    ['with map coordinates in its geometry only', { body: [2_600_000, 1_200_000, 400], walls: WALLS }],
+  ])('refuses a model the JS side moves without a frame, also for a selection of its meshes: %s', async (_name, model) => {
+    const projects: FarProject[] = [{ site: [0, 0, 0], ...model }];
+    const { meshes, coordinateInfo } = await load(projects);
     expect(coordinateInfo.wasmRtcOffset).toBeUndefined();
-    await check(JS_SHIFT, [A, B], { meshes, originShift: coordinateInfo.originShift });
-  });
-
-  it('refuses meshes the engine moved when their coordinateInfo is missing', async () => {
-    const { meshes, coordinateInfo } = await load(ENGINE_SHIFT);
-    for (const options of [{ meshes }, { meshes, originShift: coordinateInfo.originShift }]) {
-      await expect(new DemeshSession(farModel(ENGINE_SHIFT), { geometryProcessor: gp, ...options }).simplify([A], 1))
-        .rejects.toThrow(/coordinateInfo is missing/);
-    }
-  });
-
-  it('accepts meshes that were never moved without a coordinateInfo', async () => {
-    const { meshes, coordinateInfo } = await load(ENGINE_SHIFT);
-    await check(ENGINE_SHIFT, [A], { meshes: moved(meshes, worldYup({ coordinateInfo })) });
+    await expect(simplify(projects, { meshes })).rejects.toThrow(REFUSED);
+    await expect(simplify(projects, { meshes: meshes.filter((m) => m.expressId === B) }, [B])).rejects.toThrow(REFUSED);
+    await check(projects, [A, B], { meshes, coordinateInfo });
   });
 
   it.each<[string, FarProject]>([
-    ['far geometry on a near placement', { site: [0, 0, 0], body: [3000, 500, 0], walls: WALLS }],
-    ['far geometry beyond a far placement', { site: [4000, 0, 0], body: [3000, 500, 0], walls: WALLS }],
-    ['geometry leading part of the way back', { site: [6000, 0, 0], body: [-2000, 0, 0], walls: WALLS }],
-  ])('accepts unmoved meshes with %s', async (_name, project) => {
+    ['near the origin', { site: [5, 7, 1], walls: WALLS }],
+    // 1,273 m away, but no coordinate beyond 1 km, which is what the engine tests.
+    ['whose geometry leads back to the origin', { site: [900, 900, 0], body: [-700, -700, 0], walls: WALLS }],
+  ])('accepts meshes without a frame for a model no load moves: %s', async (_name, project) => {
     const { meshes, coordinateInfo } = await load([project]);
-    await check([project], [A], { meshes: moved(meshes, worldYup({ coordinateInfo })) });
+    expect([coordinateInfo.wasmRtcOffset, coordinateInfo.originShift]).toEqual([undefined, zero]);
+    await check([project], [A], { meshes });
+    await check([project], [A], { meshes, originShift: zero });
   });
 
-  it('checks nothing when coordinateInfo is given, even for geometry leading back to the origin', async () => {
-    const project: FarProject = { site: [6000, 0, 0], body: [-6000, 0, 0], walls: WALLS };
-    await check([project], [A], await load([project]));
-  });
-
-  it('refuses an originShift that contradicts coordinateInfo', async () => {
+  it('takes any stated engine offset, such as one shared by a federation or zero for unmoved meshes', async () => {
     const { meshes, coordinateInfo } = await load(ENGINE_SHIFT);
-    const open = (originShift: { x: number; y: number; z: number }) =>
-      new DemeshSession(farModel(ENGINE_SHIFT), { meshes, coordinateInfo, originShift });
-    expect(() => open({ x: 1, y: 0, z: 0 })).toThrow(/originShift differs/);
-    expect(() => open({ ...coordinateInfo.originShift })).not.toThrow();
+    const own = coordinateInfo.wasmRtcOffset!;
+    await check(ENGINE_SHIFT, [A], {
+      meshes: moved(meshes, [50, 2, -70]), coordinateInfo: { originShift: zero, wasmRtcOffset: { x: own.x - 50, y: own.y - 70, z: own.z - 2 } },
+    });
+    const unmoved = moved(meshes, worldYup({ coordinateInfo }));
+    await check(ENGINE_SHIFT, [A], { meshes: unmoved, coordinateInfo: { wasmRtcOffset: zero } });
+    await expect(simplify(ENGINE_SHIFT, { meshes: unmoved })).rejects.toThrow(REFUSED);
+  });
+
+  describe('originShift alone', () => {
+    it('accepts a shift along x, which reads the same in both axis systems', async () => {
+      const projects: FarProject[] = [{ site: [0, 0, 0], walls: WALLS }];
+      const { meshes } = await load(projects);
+      await check(projects, [A], { meshes: moved(meshes, [-300, 0, 0]), originShift: { x: 300, y: 0, z: 0 } });
+    });
+
+    it('accepts the engine offset itself, the way around the old fault', async () => {
+      const { meshes, coordinateInfo } = await load(ENGINE_SHIFT);
+      await check(ENGINE_SHIFT, [A], { meshes, originShift: coordinateInfo.wasmRtcOffset });
+    });
+
+    it('accepts the JS shift in the axes the same load proves, documented or turned by the caller', async () => {
+      const { meshes, coordinateInfo } = await load(JS_SHIFT);
+      const { x, y, z } = coordinateInfo.originShift;
+      expect(Math.min(Math.abs(y), Math.abs(z))).toBeGreaterThan(1);
+      await check(JS_SHIFT, [A, B], { meshes, originShift: { x, y, z } });
+      await check(JS_SHIFT, [A, B], { meshes, originShift: { x, y: -z, z: y } });
+    });
+
+    it('refuses everything else', async () => {
+      const js = await load(JS_SHIFT);
+      const { x, y, z } = js.coordinateInfo.originShift;
+      await expect(simplify(JS_SHIFT, { meshes: js.meshes, originShift: { x, y: y + 1, z } })).rejects.toThrow(/which axes/);
+      const engine = await load(ENGINE_SHIFT);
+      const own = engine.coordinateInfo.wasmRtcOffset!;
+      await expect(simplify(ENGINE_SHIFT, { meshes: engine.meshes, originShift: { ...own, x: own.x + 1 } })).rejects.toThrow(REFUSED);
+    });
+
+    it('refuses the engine offset when the same load adds a JS shift to it', async () => {
+      const projects: FarProject[] = [{ site: ENGINE_SHIFT[0].site, walls: [...WALLS, [0, 20, 0], [0, 30, 0], [30_000, 0, 0]] }];
+      const { meshes, coordinateInfo } = await load(projects);
+      expect(coordinateInfo.originShift.x).toBeGreaterThan(5000);
+      await expect(simplify(projects, { meshes, originShift: coordinateInfo.wasmRtcOffset })).rejects.toThrow(REFUSED);
+      await check(projects, [A, B], { meshes, coordinateInfo });
+    });
+  });
+
+  it('refuses an originShift that contradicts coordinateInfo by more than a micrometre', async () => {
+    const { meshes, coordinateInfo } = await load(ENGINE_SHIFT);
+    await expect(simplify(ENGINE_SHIFT, { meshes, coordinateInfo, originShift: { x: 1, y: 0, z: 0 } })).rejects.toThrow(/originShift differs/);
+    await check(ENGINE_SHIFT, [A], { meshes, coordinateInfo, originShift: { x: 5e-7, y: 0, z: 0 } });
+  });
+
+  it('checks nothing while nothing is simplified, and checks once for calls at the same time', async () => {
+    const { meshes, coordinateInfo } = await load(ENGINE_SHIFT);
+    expect(await simplify(ENGINE_SHIFT, { meshes }, [])).toMatchObject({ elements: [], skipped: [] });
+    expect((await simplify(ENGINE_SHIFT, { meshes }, [999_999])).skipped).toHaveLength(1);
+    const near: FarProject[] = [{ site: [5, 7, 1], walls: WALLS }];
+    const session = new DemeshSession(farModel(near), { geometryProcessor: gp, meshes: (await load(near)).meshes });
+    const both = await Promise.all([session.simplify([A], 1), session.simplify([B], 1)]);
+    expect(both.map((r) => r.elements.length)).toEqual([1, 1]);
+    expect(coordinateInfo.wasmRtcOffset).toBeDefined();
   });
 });
 

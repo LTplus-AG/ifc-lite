@@ -35,7 +35,7 @@ import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geome
 import { IfcParser, scanIfcEntities } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { collectExportMeshes } from './export-geometry.js';
-import { demeshFrame, demeshWorldOffset, type RenderFrameInfo } from './demesh-frame.js';
+import { demeshWorldOffset, type RenderFrameInfo } from './demesh-frame.js';
 import { elementLengthScales } from './element-length-scales.js';
 import { StepExporter } from './step-exporter.js';
 import {
@@ -48,11 +48,11 @@ export interface DemeshSessionOptions {
   /** Meshes the caller already holds, with their `coordinateInfo`. When omitted, the session meshes the bytes itself. */
   meshes?: MeshData[];
   /**
-   * `coordinateInfo` of the load's `complete` event or `process()` result. Without it a model far from
-   * the origin is refused, or misplaced if its large coordinates are in the geometry, not the placements.
+   * `coordinateInfo` of that load, from its `complete` event or `process()` result. Without it the session meshes the
+   * source once to check, and refuses a model that a load moves. If you moved the meshes yourself, state the sum here.
    */
   coordinateInfo?: RenderFrameInfo;
-  /** @deprecated Pass `coordinateInfo`: its `originShift` alone (Y-up) lacks the shift the engine applied. */
+  /** @deprecated Pass `coordinateInfo`. Alone it lacks the engine's offset and is refused unless its meaning is certain. */
   originShift?: { x: number; y: number; z: number };
   /** Metres per length unit of every element; read from the file, per project, when omitted. */
   unitScale?: number;
@@ -102,6 +102,7 @@ export class DemeshSession {
   private gpPromise: Promise<GeometryProcessor> | null = null;
   private meshesPromise: Promise<MeshData[]> | null = null;
   private unitScalePromise: Promise<(expressId: number) => number> | null = null;
+  private worldOffset: ReturnType<typeof demeshWorldOffset> | null = null;
   /** expressId -> state of the CURRENT simplification (from-original). */
   private readonly applied = new Map<number, SimplifiedElementMesh>();
 
@@ -109,7 +110,7 @@ export class DemeshSession {
     this.source = source instanceof Uint8Array ? source : new Uint8Array(source);
     this.options = options;
     this.meshes = options.meshes ?? null;
-    this.frame = demeshFrame(options);
+    this.frame = options.coordinateInfo ?? { originShift: options.originShift };
   }
 
   /** The level currently applied to an element (0 = untouched). */
@@ -189,9 +190,12 @@ export class DemeshSession {
       group.set(id, elementLevel);
     }
     if (levelsByScale.size === 0) levelsByScale.set(1, levels);
+    const originShift = meshes.some((m) => levels.has(m.expressId)) ? await (this.worldOffset ??=
+      demeshWorldOffset(gp, this.source, this.frame, this.options).catch((err) => { this.worldOffset = null; throw err; })) : undefined;
+    this.checkGeneration(generation);
     const outputs = [...levelsByScale].map(([unitScale, group]) => {
       const out = gp.simplifyMeshes(meshes.filter((m) => group.has(m.expressId)), group, {
-        originShift: demeshWorldOffset(this.frame, this.options),
+        originShift,
         unitScale,
       });
       if (!out) throw new Error('DemeshSession.simplify: geometry processor is not initialized');

@@ -63,6 +63,9 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`);
 
+/** A stated engine offset, so these sessions with a stubbed processor never ask the engine for it. */
+const UNMOVED = { wasmRtcOffset: { x: 0, y: 0, z: 0 } };
+
 function sessionWithMeshes(bytes: Uint8Array = source) {
   const meshes: MeshData[] = [
     {
@@ -105,7 +108,7 @@ function sessionWithMeshes(bytes: Uint8Array = source) {
     }),
     skipped: [],
   }));
-  const session = new DemeshSession(bytes.slice(), { meshes, unitScale: 1, geometryProcessor: processor });
+  const session = new DemeshSession(bytes.slice(), { meshes, coordinateInfo: UNMOVED, unitScale: 1, geometryProcessor: processor });
   return { session, simplify };
 }
 
@@ -373,7 +376,7 @@ it('#14634 simplifies each element in the length unit of its own project', async
       skipped: records.map((r) => ({ expressId: r.expressId, reason: 'stub' })),
     };
   });
-  const session = new DemeshSession(merged, { meshes: [mesh(10), mesh(11)], geometryProcessor: processor });
+  const session = new DemeshSession(merged, { meshes: [mesh(10), mesh(11)], coordinateInfo: UNMOVED, geometryProcessor: processor });
   const { skipped } = await session.simplify([10, 11]);
   expect(calls).toEqual([
     { ids: [10], levels: [10], unitScale: 1 },

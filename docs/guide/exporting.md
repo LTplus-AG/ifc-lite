@@ -771,11 +771,20 @@ async function simplifyLoaded(bytes: Uint8Array, geometryProcessor: GeometryProc
 }
 ```
 
-`coordinateInfo` says how far the meshes were moved towards the origin. Without
-it the session refuses meshes that lie near the origin although their IFC
-placements do not. It cannot notice this when the large coordinates are in the
-geometry instead. `originShift` is deprecated: it lacks the offset the engine
-applied. Passing both with different shifts is an error.
+`coordinateInfo` says how far the load moved the meshes towards the origin. If
+you move them again, for example to align several models, include that move. The
+session cannot notice when you leave it out. For meshes that were never moved,
+pass `{ wasmRtcOffset: { x: 0, y: 0, z: 0 } }`.
+
+`simplify()` throws an error rather than write elements to the wrong place:
+
+| You pass with `meshes` | Result |
+|---|---|
+| `coordinateInfo` from the same load | accepted |
+| `coordinateInfo` without `wasmRtcOffset` | refused if the engine moves this model |
+| nothing else | the session meshes the file once to check, and refuses a model that a load moves |
+| `originShift` alone (deprecated) | accepted only along x, or when it equals the engine's offset or the shift `process()` reports for the file |
+| both, with different shifts | refused |
 
 After `session.simplify(expressIds)`, call `session.getSimplifiedGeometry()` to take a
 read-only snapshot of the current replacements. It copies the positions,

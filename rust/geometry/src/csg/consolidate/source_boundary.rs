@@ -6,6 +6,7 @@
 //! No overlay, snapping, simplification, raw fallback or new boundary points.
 use super::{buckets::Buckets, conform::{PlanBucket, CONFORM_TOL}, supported_cells};
 use super::source_boundary_graph::{partition, rings, Partition};
+use crate::kernel::rational::ops::{cross, dot, mul, sub, sub3, V3};
 use crate::{math::geom2d::{orientation, segments_intersect}, mesh::Mesh};
 use nalgebra::{Point2, Point3};
 use num_rational::BigRational;
@@ -79,26 +80,22 @@ fn certify_height_span(source: &Partition, drop: usize) -> Option<()> {
 #[cold]
 #[inline(never)]
 fn rational_height_span(source: &Partition, drop: usize) -> Option<()> {
-    let points: Vec<[BigRational;3]> = source.points.iter().map(|p| Some([
+    let points: Vec<V3> = source.points.iter().map(|p| Some([
         BigRational::from_float(p.x)?, BigRational::from_float(p.y)?,
         BigRational::from_float(p.z)?,
     ])).collect::<Option<_>>()?;
     let [a,b,c] = source.faces.first()?.map(|i| &points[i]);
-    let u: [BigRational;3] = std::array::from_fn(|i| &b[i]-&a[i]);
-    let v: [BigRational;3] = std::array::from_fn(|i| &c[i]-&a[i]);
-    let n = [&u[1]*&v[2]-&u[2]*&v[1], &u[2]*&v[0]-&u[0]*&v[2],
-        &u[0]*&v[1]-&u[1]*&v[0]];
-    let bound = n[drop].abs()*BigRational::from_float(CONFORM_TOL)?;
+    let n = cross(&sub3(b, a), &sub3(c, a));
+    let bound = mul(&n[drop].abs(), &BigRational::from_float(CONFORM_TOL)?);
     if bound.is_zero() { return None; }
-    let residual = |p: &[BigRational;3]| p.iter().zip(&n).map(|(p,n)| p*n).sum::<BigRational>();
-    let mut lo = residual(points.first()?);
+    let mut lo = dot(points.first()?, &n);
     let mut hi = lo.clone();
     for p in &points[1..] {
-        let h = residual(p);
+        let h = dot(p, &n);
         if h < lo { lo = h.clone(); }
         if h > hi { hi = h; }
     }
-    (hi-lo <= bound).then_some(())
+    (sub(&hi, &lo) <= bound).then_some(())
 }
 
 // Exact winding-number containment. Boundary contacts were already rejected
@@ -202,7 +199,12 @@ fn constraints_preserved(loops: &[Vec<usize>], ids: &[usize], indices: &[usize])
         for i in 0..ring.len() {
             let (a,b) = (ring[i],ring[(i+1)%ring.len()]);
             let expected = if a < b { (1,0) } else { (0,1) };
-            if counts.remove(&(a.min(b),a.max(b))) != Some(expected) { return false; }
+            // Turn the one expected use into a paired edge. A second visit then
+            // finds (1,1), never `expected`, and refuses as a removed entry did.
+            match counts.get_mut(&(a.min(b),a.max(b))) {
+                Some(c) if *c == expected => *c = (1,1),
+                _ => return false,
+            }
         }
     }
     counts.values().all(|&c| c == (1,1))

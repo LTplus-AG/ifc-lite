@@ -117,6 +117,7 @@ impl State {
                     if self.values[index].is_some() { continue; }
                     match self.instructions[index].as_ref().expect("live instruction") {
                         Instruction::Leaf { .. } => {
+                            // The enclosing arm just matched `Leaf` on this slot.
                             let Some(Instruction::Leaf { plan, certain }) = self.instructions[index].take() else { unreachable!() };
                             let (doubts, narrowed) = (self.recorder.doubts(), narrowing_mark());
                             let result = plan.evaluate(&self.recorder);

@@ -15,6 +15,7 @@ use super::material::{make_material, node_extras, push_occurrence_node, Dequant,
 use super::matrix::OccurrenceMatrixBasis;
 use super::nodes::scene_root;
 use super::options::{GltfOptions, GltfStats};
+use super::retention::ShapeArena;
 use super::schema::{assemble_gltf_document, gltf_json_capacity, non_finite_part, Accessor, Attributes, Buffer, BufferView, Material, Mesh, Node, Primitive};
 use super::streaming::glb_container_size;
 use super::texture::GltfTextures;
@@ -105,10 +106,13 @@ pub(super) fn assemble_bounded_plan(
     // here — the size has to stay a reliable > 4 GiB fail-fast signal.
     let total = glb_container_size(json.len() as u64, bin_total);
 
-    let retained = pass1.retention.finish(&pass1.metas);
+    let (retained, arena) = match pass1.retention.finish(&pass1.metas) {
+        Some((shapes, arena)) => (Some(shapes), arena),
+        None => (None, ShapeArena::default()),
+    };
     BoundedGlbPlan {
         metas: pass1.metas, json, pos_len: tables.pos_len, norm_len: tables.norm_len,
-        bin_total, total, stats: tables.stats, non_finite, retained,
+        bin_total, total, stats: tables.stats, non_finite, retained, arena,
     }
 }
 

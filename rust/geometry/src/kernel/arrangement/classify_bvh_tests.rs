@@ -2,17 +2,19 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The host-side ray parity (`BComponents::inside`) uses a per-component BVH
-//! instead of scanning every triangle of the other operand. These tests pin
+//! The host-side ray parity (`BComponents::inside`) and the lookup of coincident
+//! faces (`BComponents::surface_normal`) use a per-component BVH instead of
+//! scanning every triangle of the other operand. These tests pin
 //! that it is the same function: same verdict on adversarial queries, same
 //! boolean output byte for byte, and less work on a large cutter.
 
 use super::super::ray_parity::SEG_TESTS;
 use super::super::{boolean, box_mesh, BoolOp, Tri};
-use super::{operand_extent, point_inside, BComponents};
+use super::{cross3, dot3, operand_extent, point_inside, sub_f64, BComponents};
+use crate::kernel::{budget, near_band::NearBand, ImplicitPoint};
 
 thread_local! {
-    /// Test-only: route `BComponents::inside` through the old linear scan.
+    /// Test-only: route the lookups of `BComponents` through the old linear scan.
     pub(super) static FORCE_LINEAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -57,6 +59,15 @@ fn wall_and_cylinder(n: usize, offset: f64) -> (Vec<Tri>, Vec<Tri>) {
         })
         .collect();
     (wall, prism_x(&outline, o - 0.09, o + 0.39))
+}
+
+/// The cylinder of [`wall_and_cylinder`], cut off at the wall's two faces.
+fn flush_cylinder(n: usize, offset: f64) -> Vec<Tri> {
+    let mut cylinder = wall_and_cylinder(n, offset).1;
+    for p in cylinder.iter_mut().flatten() {
+        p[0] = if p[0] < offset + 0.15 { offset } else { offset + 0.3 };
+    }
+    cylinder
 }
 
 /// Deterministic xorshift in [0, 1).
@@ -129,6 +140,9 @@ fn boolean_output_is_byte_identical_to_the_linear_scan() {
         wall_and_cylinder(24, 1.0e5),
         // flush cutter of the host's exact thickness (coplanar faces on both sides)
         (box_mesh([0.0, 0.0, 0.0], [200.0, 5500.0, 4250.0]), box_mesh([0.0, 800.0, 300.0], [200.0, 4700.0, 2200.0])),
+        // a round cutter of the host's exact thickness, its caps in the host's faces
+        (wall_and_cylinder(24, 0.0).0, flush_cylinder(24, 0.0)),
+        (wall_and_cylinder(40, 1.0e5).0, flush_cylinder(40, 1.0e5)),
         // overlapping boxes, partly outside
         (box_mesh([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), box_mesh([0.5, 0.25, -0.5], [1.5, 0.75, 0.5])),
     ];
@@ -161,4 +175,77 @@ fn host_side_classification_work_grows_subquadratically_with_the_cutter() {
     let (l2, l3) = (work(64, true), work(128, true));
     assert!(l3 as f64 >= 3.5 * l2 as f64, "the linear baseline should grow ~4x ({l2} -> {l3}); the test no longer discriminates");
     assert!(w3 * 8 < l3, "BVH work {w3} not well below the linear scan's {l3} at 512 cutter triangles");
+}
+
+/// Points on, just within, just outside and well off the near band of every face
+/// of `comp`, and of its edges and corners.
+fn beside_faces(comp: &[Tri], band: &NearBand) -> Vec<([f64; 3], [f64; 3])> {
+    let mut points = Vec::new();
+    for t in comp {
+        let n = cross3(sub_f64(t[1], t[0]), sub_f64(t[2], t[0]));
+        let len = dot3(n, n).sqrt();
+        for w in [[1.0, 1.0, 1.0], [1.0, 0.0, 0.0], [0.98, 0.01, 0.01]] {
+            let sum = w[0] + w[1] + w[2];
+            for bands in [0.0, 0.95, -0.95, 1.05, 4.0] {
+                let gap = bands * band.scaled_band2(n, len * len).sqrt() / (len * len);
+                let c = [0, 1, 2].map(|k| (w[0] * t[0][k] + w[1] * t[1][k] + w[2] * t[2][k]) / sum + gap * n[k]);
+                points.push((c, n));
+                points.push((c, n.map(|x| -x)));
+            }
+        }
+    }
+    points
+}
+
+#[test]
+fn coincident_faces_are_those_of_the_linear_scan() {
+    let _caps = budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _element = budget::enter_element();
+    budget::begin();
+    // A strip of slivers, down to far less than a float step in height.
+    let strip = (0..60).map(|i| {
+        let (x, h) = (f64::from(i) * 7.0, 0.5f64.powi(i));
+        [[x, 1.0 / 3.0, 2.0 / 3.0], [x + 7.1, 1.0 / 3.0 + 0.7, 2.0 / 3.0 + 0.3], [x + 3.3, 1.0 / 3.0 + 0.3 + h, 2.0 / 3.0 + 0.1]]
+    });
+    let mut cases = vec![strip.collect::<Vec<Tri>>()];
+    for offset in [0.0, 1.0e3, 1.0e5, -3.7e6] {
+        cases.push(wall_and_cylinder(24, offset).1);
+        // Two in one component: which of the faces comes first matters.
+        let mut twice = flush_cylinder(12, offset);
+        twice.extend(flush_cylinder(12, offset).iter().map(|t| [t[0], t[2], t[1]]));
+        cases.push(twice);
+    }
+    let (mut found, mut looked_at, mut all) = (0usize, 0usize, 0usize);
+    for (i, comp) in cases.iter().enumerate() {
+        let comps: [&[Tri]; 1] = [comp.as_slice()];
+        let bc = BComponents::new(&comps);
+        let band = NearBand::from_tris(comp);
+        for (c, n) in beside_faces(comp, &band) {
+            // A small triangle around `c`, square to `n`.
+            let len = dot3(n, n).sqrt();
+            let side = cross3(n, if n[0].abs() < 0.6 * len { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] });
+            let up = cross3(n, side);
+            let size = 1.0e-4 / dot3(side, side).sqrt();
+            let own: Tri = [(1.0, 0.0), (-0.5, 0.8), (-0.5, -0.8)]
+                .map(|(a, b)| [0, 1, 2].map(|k| c[k] + size * (a * side[k] + b * up[k] / len)));
+            let exact = own.map(ImplicitPoint::Explicit);
+            let look = || {
+                let normal = bc.surface_normal(c, n, &own, exact.each_ref(), &[band]);
+                (normal.map(|n| n.map(f64::to_bits)), bc.only_opposed(c, n, &own, exact.each_ref(), &[band]))
+            };
+            let (old, new) = (linear(look), look());
+            assert_eq!(old, new, "case {i}: the lookup at {c:?} along {n:?} differs");
+            found += usize::from(new.0.is_some());
+            // The cylinder at the origin. A sliver is looked at everywhere, and
+            // far out the near band is as wide as the cylinder.
+            if i == 1 {
+                let faces = bc.faces_near(0, comp, c, &band);
+                (looked_at, all) = (looked_at + faces.len(), all + comp.len());
+                bc.done_with(faces);
+            }
+        }
+    }
+    assert!(!budget::tripped());
+    assert!(found > 4_000, "only {found} lookups found a face");
+    assert!(looked_at * 6 < all, "{looked_at} of {all} triangles looked at");
 }

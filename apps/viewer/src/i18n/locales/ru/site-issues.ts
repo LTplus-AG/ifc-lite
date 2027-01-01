@@ -116,4 +116,7 @@ export const siteIssuesRu = {
   "siteContext.issue.plan.berlinCount": "Служба Берлина ({kind}) не подтвердила полноту ответа.",
   "siteContext.issue.plan.berlinOmitted": "Служба Берлина ({kind}), пропущено ошибочных или повторных объектов: {count}.",
   "siteContext.issue.plan.berlinDown": "Служба Берлина ({kind}) недоступна: {error}",
+  "siteContext.issue.gsiHeights": "Контекстный рельеф с шагом около {spacing} м. GSI DEM10B (исходная сетка 10 м). Высоты над средним уровнем моря Токийского залива или местного острова не пересчитаны и могут отличаться от высот проекта. Только для предварительного просмотра.",
+  "siteContext.issue.gsiGaps": "В этом месте в GSI DEM10B есть пробелы. Отсутствующие высоты не заполняются.",
+  "siteContext.issue.gsiFallback": "GSI DEM10B недоступен для этого участка ({error}). Вместо него загружен глобальный рельеф.",
 } as const;

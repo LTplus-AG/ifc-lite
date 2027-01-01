@@ -20,7 +20,7 @@ pub(crate) use crate::mesh_check::{
 
 /// Order indexed samples by parameter or distance. Keep insertion order on ties.
 pub(super) fn sort_by_value(samples: &mut [(f64, usize)]) {
-    samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+    crate::math::stable_sort_by(samples, |a, b| a.0.total_cmp(&b.0));
 }
 
 /// Extract rotation columns from a 4x4 transform matrix.
@@ -220,8 +220,8 @@ pub(super) use frame_rotate::{
 pub(crate) use opening_frame::{bounds_are_the_box, infer_opening_frame, is_rectangular_box_mesh};
 pub(super) use opening_frame::box_in_frame;
 pub(super) use parity::{
-    opening_engulfs_host_solid, opening_redundant_with_host, point_inside_mesh_agreed,
-    point_outside_mesh_agreed,
+    enclosing_winding_agreed, opening_engulfs_host_solid, opening_redundant_with_host,
+    point_inside_mesh_agreed, point_outside_mesh_agreed,
 };
 // The shard sweep now asks two rays; tests still probe with one.
 #[cfg(test)]

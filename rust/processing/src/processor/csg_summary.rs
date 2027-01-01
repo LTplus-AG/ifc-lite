@@ -2,33 +2,24 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! #4067: the per-load CSG diagnostics summary `tracing::warn!` in
-//! `processor/mod.rs` used to describe EVERY recorded `CsgFailure` as
-//! "cut dropped, host kept uncut." That is false for a `KernelError` record —
-//! `rust/geometry/src/csg/topology_diagnostic.rs` is the sole production
-//! emitter, and its doc comment is explicit that it "record[s] accepted
-//! nonempty open-topology results without changing the returned mesh" — the
-//! mesh the caller returns is the SAME one that was about to be returned
-//! anyway, not a dropped cut replaced by an un-cut host.
-//!
-//! Pulled the message choice out into its own pure function so the text can
-//! be asserted directly, without standing up a tracing-subscriber capture
-//! harness just to check a string literal.
-//!
-//! Its tests live in the sibling `csg_summary_tests.rs`, declared from
-//! `processor/mod.rs` (same pattern as `determinism_tests.rs` /
-//! `simplify_session_tests.rs` off `lib.rs`), rather than as an inline
-//! `#[cfg(test)] mod tests` here: an inline `mod tests` lives inside the
-//! same file `scripts/check-test-revert-oracle.mjs` reverts to prove a
-//! changed test observes the production change it covers, so it would be
-//! deleted along with the code on that revert.
+//! The native warning describes what happened to the mesh. Open-topology
+//! findings (#4067) and suspect opening volumes (#14997) can both leave a
+//! cut in place. Use the aggregated labels because several diagnostics
+//! share the free-form KernelError variant.
 
-/// Choose the summary phrase for the CSG diagnostics warning, given how many
-/// of this load's records are genuine drops (host kept uncut) versus
-/// `KernelError` accepts (mesh unchanged, informational open-topology
-/// finding — see module doc above). `dropped` and `open_topology_accepted`
-/// are disjoint partitions of the same failure list, so exactly one of the
-/// three arms applies.
+pub(super) fn warning(dropped: usize, open: usize, suspect: usize) -> &'static str {
+    if suspect == 0 {
+        return csg_summary_message(dropped, open);
+    }
+    match (dropped > 0, open > 0) {
+        (false, false) => "CSG diagnostics during geometry extraction (opening cuts kept with suspect volume)",
+        (false, true) => "CSG diagnostics during geometry extraction (opening cuts kept with suspect volume and open-topology findings on accepted results)",
+        (true, false) => "CSG diagnostics during geometry extraction (some cuts dropped, other opening cuts kept with suspect volume)",
+        (true, true) => "CSG diagnostics during geometry extraction (some cuts dropped, opening cuts kept with suspect volume and open-topology findings on accepted results)",
+    }
+}
+
+/// Preserve the existing text when there are no suspect opening volumes.
 pub(super) fn csg_summary_message(dropped: usize, open_topology_accepted: usize) -> &'static str {
     if dropped == 0 && open_topology_accepted > 0 {
         "CSG diagnostics during geometry extraction (accepted result(s) recorded an open-topology audit finding; mesh unchanged, non-gating)"

@@ -13,6 +13,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcParser } from '@ifc-lite/parser';
+import { inMetres, joinProjects, LATER } from '../../../../../../packages/parser/test/support/joined-projects.js';
 import { authoredKindOf, entityName, layerSetOf, materialsOf, typeOf, typesOfKind, type LiveModel } from './authored-kinds.js';
 
 const FIXTURE = `ISO-10303-21;
@@ -35,8 +36,8 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
-async function model(): Promise<LiveModel> {
-  const bytes = new TextEncoder().encode(FIXTURE);
+async function model(text = FIXTURE): Promise<LiveModel> {
+  const bytes = new TextEncoder().encode(text);
   return { dataStore: await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true }), view: null };
 }
 
@@ -52,5 +53,17 @@ describe('authored-kinds over file entities (#6232 M2.5)', () => {
     assert.equal(entityName(live, 20), 'Leichtbeton 102890359');
     assert.deepEqual(materialsOf(live).map((m) => m.name), ['Leichtbeton 102890359']);
     assert.equal(entityName(live, 10), 'Wand-Int-ERDG-4');
+  });
+
+  it('reads the layers of a later project in the length unit of that project (#14634)', async () => {
+    const millimetres = FIXTURE.replace('ENDSEC;\nEND-ISO', `#40=IFCBUILDING('2XPyKWY018sA1ygZKgQPtY',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#41=IFCRELAGGREGATES('2XPyKWY018sA1ygZKgQPtZ',$,$,$,#1,(#40));
+#42=IFCRELCONTAINEDINSPATIALSTRUCTURE('2XPyKWY018sA1ygZKgQPt0',$,$,$,(#10),#40);
+ENDSEC;\nEND-ISO`);
+    const metres = inMetres(millimetres);
+    for (const [first, later, thickness] of [[metres, millimetres, 0.24], [millimetres, metres, 240]] as const) {
+      const live = await model(joinProjects(first, later));
+      assert.deepEqual(layerSetOf(live, LATER + 10)?.layers.map((l) => l.thickness), [thickness]);
+    }
   });
 });

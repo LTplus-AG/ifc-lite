@@ -112,7 +112,7 @@ test('KNOWN_REMAINING starts empty: no known third full copy at the time this ga
 // those files' current exact text, only on the SHAPE that must stay clean.
 // ---------------------------------------------------------------------------
 describe('does not fire on a partial match (missing one of the three signals)', () => {
-  test('backslash+apostrophe doubling with no directive emission (mutate.ts / schedule-serializer.ts / ifc-creator-math.ts shape)', () => {
+  test('backslash+apostrophe doubling with no directive emission (raw-step-format.ts shape)', () => {
     const src = `
 function esc(str) {
   return str.replace(/\\\\/g, '\\\\\\\\').replace(/'/g, "''");

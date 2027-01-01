@@ -10,7 +10,7 @@ use crate::{Mesh, Point3, Vector3};
 
 /// Closed box mesh with outward flat-shaded faces (per-face vertices), built
 /// from an oriented frame: `center + axes·(±half)`.
-fn framed_box_mesh(center: [f64; 3], axes: [[f64; 3]; 3], half: [f64; 3]) -> Mesh {
+pub(super) fn framed_box_mesh(center: [f64; 3], axes: [[f64; 3]; 3], half: [f64; 3]) -> Mesh {
     let corner = |sx: f64, sy: f64, sz: f64| -> [f64; 3] {
         let mut p = center;
         for k in 0..3 {
@@ -71,12 +71,12 @@ fn framed_box_mesh(center: [f64; 3], axes: [[f64; 3]; 3], half: [f64; 3]) -> Mes
     m
 }
 
-fn axis_frame() -> [[f64; 3]; 3] {
+pub(super) fn axis_frame() -> [[f64; 3]; 3] {
     [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
 }
 
 /// Frame rotated by `angle` radians about Z.
-fn rot_z_frame(angle: f64) -> [[f64; 3]; 3] {
+pub(super) fn rot_z_frame(angle: f64) -> [[f64; 3]; 3] {
     let (s, c) = angle.sin_cos();
     [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]]
 }
@@ -86,7 +86,7 @@ fn wall(center: [f64; 3], axes: [[f64; 3]; 3]) -> Mesh {
     framed_box_mesh(center, axes, [2.0, 0.15, 1.5])
 }
 
-fn ctx_of(openings: Vec<CutterKind>) -> VoidContext {
+pub(super) fn ctx_of(openings: Vec<CutterKind>) -> VoidContext {
     VoidContext {
         merged_openings: openings.clone(),
         openings,
@@ -95,11 +95,11 @@ fn ctx_of(openings: Vec<CutterKind>) -> VoidContext {
     }
 }
 
-fn mesh_volume(m: &Mesh) -> f64 {
+pub(super) fn mesh_volume(m: &Mesh) -> f64 {
     super::super::geom::mesh_signed_volume(m).abs()
 }
 
-fn watertight(m: &Mesh) -> bool {
+pub(super) fn watertight(m: &Mesh) -> bool {
     crate::exact_topology::strict_closed_mesh(m)
 }
 

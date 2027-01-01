@@ -11,13 +11,14 @@ use ifc_lite_processing::{build_entity_index_parallel, process, MeshCoordinateSp
 use crate::material_key::MaterialKey;
 
 use super::bounded_emit::assemble_bounded_plan;
-use super::bounded_write::{BoundedGlbPlan, Retention, StreamedMeshMeta};
+use super::bounded_write::{BoundedGlbPlan, StreamedMeshMeta};
 use super::build::geometry_ok;
 use super::finish::{with_finishes, OnFinishedBatch, SparseFinishes};
 use super::material::{geom_color_key, FlatKey, TypeInterner};
 use super::matrix::{affine_inverse, compose_world_meta};
 use super::nodes::{bounds_midpoint, site_restore};
 use super::options::{GltfOptions, GltfStats, VisibilityFilter};
+use super::retention::Retention;
 use super::streaming::streamed_request;
 
 /// Projected size of the single-GLB export for a model, computed from pass 1

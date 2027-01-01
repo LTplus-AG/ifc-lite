@@ -38,10 +38,12 @@ use std::cell::RefCell;
 mod adjacency;
 #[path = "mesh_orient_nesting.rs"]
 mod nesting;
-use adjacency::EdgeAdjacency;
+pub(crate) use nesting::affords_cavities;
+use adjacency::{build_edges, EdgeAdjacency};
 #[cfg(test)]
 use adjacency::EdgeInc;
 
+mod certified;
 mod closure;
 mod weld;
 #[cfg(test)]
@@ -222,29 +224,6 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     verdict
 }
 
-fn build_edges(
-    edge_tris: &mut EdgeAdjacency,
-    ntri: usize,
-    vertices: usize,
-    tv: weld::WeldTris<'_>,
-) {
-    // Undirected welded edge -> incident triangles. >2 incident ⇒ non-manifold.
-    edge_tris.reset(ntri, vertices);
-    for t in 0..ntri {
-        let v = tv.tri_ids(t);
-        let base = t * 3;
-        if v[0] != v[1] {
-            edge_tris.push(v[0], v[1], base);
-        }
-        if v[1] != v[2] {
-            edge_tris.push(v[1], v[2], base + 1);
-        }
-        if v[2] != v[0] {
-            edge_tris.push(v[2], v[0], base + 2);
-        }
-    }
-}
-
 enum Pass {
     Exact,
     OutOfRange,
@@ -268,6 +247,7 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, pass: Pass) -> Or
     let corners = |t: usize, flipped: bool| tv.corners(vpos, t, flipped);
 
     build_edges(edge_tris, ntri, vpos.len(), tv);
+    let certified = certified::links(edge_tris, ntri);
 
     // `clear()` + `resize(ntri, false)` reproduces the original `vec![false; ntri]`.
     flip.clear();
@@ -304,6 +284,10 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, pass: Pass) -> Or
         // (meaningless) signed volume, reversing the authored normals. Track any
         // boundary/non-manifold edge and leave such a component untouched.
         let mut closed = true;
+        // A certified pairing has nothing to propagate; this empties the stack.
+        if let Some(links) = certified {
+            certified::collect(links, visited, comp, stack);
+        }
 
         while let Some(t) = stack.pop() {
             comp.push(t);

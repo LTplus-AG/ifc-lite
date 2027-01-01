@@ -210,13 +210,15 @@ pub(crate) fn triangulate_constrained(
         }
     }
     let (points, segments) = rings_to_pslg(&rings);
-    let cdt = Cdt::build_from(points, &segments, 0)?;
-    let (pts, idx) = cdt.emit();
-    if idx.is_empty() {
-        return None;
-    }
+    let (pts, idx) = triangulate_region(points, &segments)?;
     let out_pts: Vec<Point2<f64>> = pts.iter().map(|p| Point2::new(p[0], p[1])).collect();
     Some((out_pts, idx))
+}
+
+/// [`triangulate_constrained`] over boundary segments, whose rings may share a point.
+pub(crate) fn triangulate_region(points: Vec<P2>, segments: &[(usize, usize)]) -> Option<(Vec<P2>, Vec<usize>)> {
+    let (points, indices) = Cdt::build_from(points, segments, 0)?.emit();
+    (!indices.is_empty()).then_some((points, indices))
 }
 
 /// Conforming (constrained) Delaunay triangulation of an arbitrary PSLG,

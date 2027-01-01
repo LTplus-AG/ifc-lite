@@ -20,6 +20,12 @@ use super::super::transform::materialize_disk;
 use super::super::{SweptDiskOccurrence, MAX_VISITED_ITEMS};
 use super::{ProductWalk, WalkItem, WalkState, MAX_CACHED_SEGMENTS};
 
+/// Projects can share one solid, whose source key names the length unit but not
+/// the plane angle. When it reads differently in the two, the published source
+/// is not that of this occurrence (#14634).
+const OTHER_ANGLE_UNIT: &str =
+    "source is shared with a project in another plane-angle unit, in which it has another shape";
+
 fn source_context(node: &WalkItem) -> SweptDiskSourceContext {
     if node.map_path.is_empty() {
         SweptDiskSourceContext::Direct {
@@ -98,15 +104,19 @@ impl<'a> WalkState<'a> {
         product.emitted_segments += disk.segments.len();
         // Sources keep raw file units, so capture one before materialising.
         let source = self.definitions.as_ref().map(|view| {
-            let key = view.key(source_context(&node), item_id);
+            let key = view.key(self.unit_scale, source_context(&node), item_id);
             // A key committed by an earlier product is never published again.
-            if !self.known_sources.contains(&key) {
-                product
-                    .pending_sources
-                    .entry(key.clone())
-                    .or_insert_with(|| SweptDiskDefinition::from_disk(key.clone(), &disk));
-            }
-            key
+            let same = match self.known_sources.get(&key) {
+                Some(&known) => !self.mixed_angles || view.sources[known].reads_as(&disk),
+                None => {
+                    product
+                        .pending_sources
+                        .entry(key.clone())
+                        .or_insert_with(|| SweptDiskDefinition::from_disk(key.clone(), &disk));
+                    true
+                }
+            };
+            (key, same)
         });
         if let Err(reason) = materialize_disk(&mut disk, &node.transform, self.unit_scale) {
             self.result.diagnostics.push(format!(
@@ -116,11 +126,13 @@ impl<'a> WalkState<'a> {
             product.failed = true;
             return;
         }
-        if let Some(key) = source {
-            let world_from_source = source_matrix(&node.transform, self.unit_scale);
+        if let Some((key, same)) = source {
+            let world_from_source = source_matrix(&node.transform, self.unit_scale).filter(|_| same);
             // An instance without a matrix stays unsupported even where the
             // flattened world description is complete.
-            let status = if world_from_source.is_none() {
+            let status = if !same {
+                AnalyticStatus::Unsupported(OTHER_ANGLE_UNIT.into())
+            } else if world_from_source.is_none() {
                 AnalyticStatus::Unsupported(
                     "occurrence transform has non-finite coordinates".into(),
                 )
@@ -178,16 +190,21 @@ impl<'a> WalkState<'a> {
             .extrusions
             .as_ref()
             .expect("extrusion collection requested");
-        let key = view.key(source_context(&node), item_id);
+        let key = view.key(self.unit_scale, source_context(&node), item_id);
         // A key committed by an earlier product is never published again.
-        if !self.known_extrusions.contains(&key) {
-            product
-                .pending_extrusion_sources
-                .entry(key.clone())
-                .or_insert_with(|| ExtrusionDefinition::from_source(key.clone(), &raw));
-        }
-        let world_from_source = source_matrix(&node.transform, self.unit_scale);
+        let same = match self.known_extrusions.get(&key) {
+            Some(&known) => !self.mixed_angles || view.sources[known].source == raw,
+            None => {
+                product
+                    .pending_extrusion_sources
+                    .entry(key.clone())
+                    .or_insert_with(|| ExtrusionDefinition::from_source(key.clone(), &raw));
+                true
+            }
+        };
+        let world_from_source = source_matrix(&node.transform, self.unit_scale).filter(|_| same);
         let status = match world_from_source {
+            None if !same => AnalyticStatus::Unsupported(OTHER_ANGLE_UNIT.into()),
             None => AnalyticStatus::Unsupported(
                 "occurrence transform has non-finite coordinates".into(),
             ),
@@ -234,7 +251,7 @@ impl<'a> WalkState<'a> {
         }
         match resolve_mapped_item(
             &node.item,
-            &self.router,
+            self.router,
             &mut self.decoder,
             self.mapped_sources,
         ) {

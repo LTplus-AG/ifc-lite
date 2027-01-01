@@ -200,6 +200,33 @@ impl ProjectUnits {
         }
     }
 
+    /// Whether the project says nothing about its length unit. A unit that is
+    /// stated but cannot be read is not left out.
+    pub fn leaves_out_length_unit(&self) -> bool {
+        !self.has_geometry_length && !self.by_type.contains_key("LENGTHUNIT")
+    }
+
+    /// These units of a later project, with those of the first project for what
+    /// it leaves out (#14634). One that states a length unit, also one that
+    /// cannot be read, stands for itself. Twin of `withFileUnits` in
+    /// `packages/parser/src/project-unit-set.ts`.
+    pub fn with_file_units(mut self, first: &ProjectUnits) -> Self {
+        if !self.leaves_out_length_unit() {
+            return self;
+        }
+        if !self.by_type.contains_key("PLANEANGLEUNIT") {
+            self.scales.plane_angle_to_radians = first.scales.plane_angle_to_radians;
+        }
+        for (unit_type, unit) in &first.by_type {
+            self.by_type.entry(unit_type.clone()).or_insert_with(|| unit.clone());
+        }
+        self.monetary = self.monetary.or_else(|| first.monetary.clone());
+        self.scales.length_unit_scale = first.scales.length_unit_scale;
+        self.scales.length_unit_refused = first.scales.length_unit_refused;
+        self.has_geometry_length = first.has_geometry_length;
+        self
+    }
+
     /// Radians per file plane-angle unit.
     pub fn plane_angle_to_radians(&self) -> f64 {
         self.scales.plane_angle_to_radians

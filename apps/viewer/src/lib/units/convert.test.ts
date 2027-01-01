@@ -54,6 +54,11 @@ describe('convertValue', () => {
 });
 
 describe('resolveFromUnit', () => {
+  it('gives °C with a prefix its zero point', () => {
+    const from = resolveFromUnit('THERMODYNAMICTEMPERATUREUNIT', { symbol: 'm°C', siScale: 0.001 });
+    assert.deepEqual(from, { scale: 0.001, offset: 273.15 });
+  });
+
   it('recovers the curated offset when the file unit symbol matches a curated option (°C)', () => {
     const from = resolveFromUnit('THERMODYNAMICTEMPERATUREUNIT', { symbol: '°C', siScale: 1 });
     assert.strictEqual(from.scale, 1);

@@ -772,6 +772,22 @@ its placement or its geometry. The simplified mesh can still contain the
 original cut. Check `report.warnings` before using the exported shape.
 Resetting the session does not undo edits already applied to a view.
 
+#### Negative quantities
+
+Check `edited.stats.warnings` for rejected quantity edits. A length, area,
+volume, count, weight or time must be at least zero. Both the TypeScript
+and Rust STEP writers name the element, set and quantity for a set edit.
+For a direct edit, the warning identifies the quantity record and its value
+attribute, such as `CountValue`.
+They keep the original value for a rejected edit and omit a rejected
+addition to a set. If a newly created STEP record has a negative physical
+quantity, the writer leaves its value unset (`$`) and reports the attribute.
+Other members still export. An untouched negative value in the
+file stays as it is, and IFC4X3 allows a negative `IfcQuantityNumber`.
+IFCX applies the same rule before converting units. A rejected edit appears
+in `stats.quantitiesLeftOut` with its `warning`, even when the original value
+is still present in the export.
+
 #### Whole-number properties
 
 A property such as `IfcInteger` holds whole numbers only. When an edited value
@@ -1225,12 +1241,32 @@ ifc-lite resolves each element's length and plane-angle units from its owning
 `IfcProject` across the native engine, browser WASM pre-pass/batching, symbolic
 2D output, grid/alignment overlays, quantities, lists, and measurements. Normal
 parsed loads (including cached files and server loads) draw every project at its
-own scale and do not show a mixed-unit warning.
+own scale and do not show a mixed-unit warning. The viewer picks one local origin
+for the whole file and reads each project's coordinates in that project's own
+units.
 
-Read-only streaming of huge files still scouts a single scale from the start or
-end of the file, so the viewer compares all projects when opening a streamed file
-and warns in both the toast and the **Load report** if their length or angle
-units differ.
+The readers beside the 3D view follow the same rule: section and floor plan
+lines, alignment sampling, authored quantities, costs, structural glyphs, the
+section, LOD0 and simplified-mesh exports, the Honeybee, Dragonfly, Rhino and
+Radiance exports, the rebar schedule, the extrusion reader, drawing annotations,
+and the placements, storey heights and layer thicknesses in server data. Merging
+a model into such a file adds nothing to a site, building or storey of a project
+with other units, unless `unitReconciliation` is `'assume-shared'`. Two
+features work in one unit only and refuse instead of guessing: appearance editing
+leaves out elements of a later project with other units, and the flood check
+refuses a file whose projects have different length units.
+
+Read-only streaming of huge files also draws every project in its own units, by the
+same rule. To tell which project an element belongs to, the viewer reads a file
+with projects in different units twice more when it is first opened. The saved
+index keeps the result. A toast and the **Load report** still warn in two cases:
+a length or angle unit of a project cannot be read, so that project is drawn in
+the units of the first one, or the file has more relationships or projects than
+the viewer can tell apart, so everything is drawn in one unit.
+
+While such a file opens, the first picture leaves out elements whose unit is not
+known yet; they appear with the full scan. A file whose first project has no
+usable length unit is refused, as a file with one project is.
 
 #### Spatial matching strategy
 

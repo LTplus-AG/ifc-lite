@@ -141,7 +141,9 @@ fn count_epsilon_literals(src: &str) -> usize {
 /// new tolerance there no longer raises the count. Inline literals are unchanged.
 /// Only files directly in that folder are left out, and
 /// `catalogue_files_contain_only_documented_constants` keeps code out of them.
-const MAX_INLINE_EPSILON_LITERALS: usize = 455;
+/// 409: moved inline `#[cfg(test)]` modules from 10 geometry files into
+/// sibling `*_tests.rs` files (-46).
+const MAX_INLINE_EPSILON_LITERALS: usize = 409;
 
 #[test]
 fn inline_epsilon_literals_only_go_down() {

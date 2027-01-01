@@ -216,7 +216,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         const state = useViewerStore.getState();
         const current = state.models.get(modelId);
         if (current?.geometryResult) {
-          const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, current.geometryResult.coordinateInfo);
+          const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, streamingFrame(frame.rtcZup, frame.needsShift));
           const geometryResult = { ...current.geometryResult, coordinateInfo };
           state.setGeometryResult(modelId, geometryResult);
           state.updateCoordinateInfo(modelId, coordinateInfo);

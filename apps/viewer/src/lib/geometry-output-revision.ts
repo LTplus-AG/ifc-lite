@@ -35,5 +35,8 @@
 // and the geometry batch queued immediately ahead of this raise (#15097, #15154, #15156, #15190, #15149).
 // 12: the geometry changes after #15223 for Deployment 12.
 // 13: retire meshes from before the wall, sweep and opening fixes (#15102, #15731, #15791, #15828).
+// 14: retire meshes and 2D symbols from before the geometry and per-project unit fixes (including #15961, #15839, #15963, #15985, #16032, #15967, #15969, #15918).
+// 15: retire meshes and 2D symbols from before the post-rev-14 geometry fixes (including #16026).
+// 16: retire meshes and 2D symbols from before the post-rev-15 geometry fixes.
 // A change to the meshes that lands after the newest number here needs the next one.
-export const GEOMETRY_OUTPUT_REVISION = 13;
+export const GEOMETRY_OUTPUT_REVISION = 16;

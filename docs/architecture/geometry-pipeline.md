@@ -378,7 +378,7 @@ host decides its geometry.
 
 | Stage | Steps, in order | Where |
 |---|---|---|
-| A, whole host | VerticalRecess (tilted recess in the original pair of wall layers, before the retry transaction). Retries and residuals start at Partition (preserve untouched aligned wall bodies and pass the affected shell on), ParamRect (analytic box-minus-boxes in the host's placement frame), Bool2d (2D profile subtract and re-extrude, staged on a provisional child execution), Prism (analytic stepped-prism subtract). The first completed cut wins. Its residual openings run on that result. | `strategy::HOST_STAGES` |
+| A, whole host | VerticalRecess (tilted recess in the original pair of wall layers, before the retry transaction). Retries start at Partition (preserve untouched aligned wall bodies and pass the affected shell on), ParamRect (analytic box-minus-boxes in the host's placement frame), Bool2d (2D profile subtract and re-extrude, staged on a provisional child execution), Idle (a host that has the hole of each opening already, so that no host triangle projects into its footprint, is finished as it is; an opening that ends before the host along its depth, across a real gap, does not count), Sealed (vertical openings wholly inside the host that touch neither its faces nor another opening become cavities; the others, less the idle ones, run through Prism and the later stages on a provisional execution, which is dropped for the full set unless its result is closed and still encloses every cavity), Prism (analytic stepped-prism subtract). The first completed cut wins. Its residual openings run Partition then Prism on that result. | `strategy::HOST_STAGES` |
 | Origin/frame | World host bounds captured for diagnostics; host and cutters moved into one origin-0 frame. | `apply_void_context` |
 | B, frame-local | WallLocalFrame (plan-rotated walls cut in their own frame, one retry on plane-snapped operands when the cut comes back open, or closed with slivers from an opening that only touches the host; a rejected retry restores the first run's diagnostics), facet weld, RectFast (axis-aligned box host, all-rectangular openings). | `Execution::cut_in_frame` |
 | C, exact tail | Dense-host subdivision, cutter preparation (rectangles synthesised as box meshes, malformed cutters left to the recut), coaxial union of overlapping coaxial clusters, disjoint batch cut at each group's first member, sequential exact subtract per opening, a closed-shell union and retry with the original-depth cutter after a manifold rejection, then the #635 AABB box cut when exact cutting still fails on an opening that reaches the host. | `strategy::exact::ExactTail` |
@@ -550,6 +550,10 @@ Tessellation detail is controlled by a single `TessellationQuality` enum (`rust/
 | `medium` | 1.0x | Default (golden-output identity) |
 | `high` | 2.0x | Detailed viewing |
 | `highest` | 4.0x | Minimal faceting on curved models |
+
+The outline of an `IfcArbitraryClosedProfileDef` or `IfcArbitraryProfileDefWithVoids` keeps every point of its curve from `medium` on. `lowest` and `low` thin a densely sampled outline by up to 10 mm, which makes round openings cheaper to cut.
+
+The Prism stage cuts all clean round openings across flat faces in one step, then the analytic stepped-prism subtract takes each of the others.
 
 ## Mapped Representations
 

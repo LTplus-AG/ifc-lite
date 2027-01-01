@@ -26,6 +26,7 @@ import { firstProjAxis, walkPlacementChain } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
+import { resolveEntityLengthUnitScale, resolveOwningIfcProjectId } from './unit-extractor.js';
 import { asBoolean, asRef, asRefList, readAttr, unwrapTyped } from './structural-step-values.js';
 
 export type Vec3 = readonly [number, number, number];
@@ -113,12 +114,25 @@ export class ItemGeometryReader {
   private readonly extractor: EntityExtractor;
   private readonly entities = new Map<number, Entity | null>();
   private readonly placements = new Map<number, Frame | null>();
+  /** Metres per length unit of the file's first project, and of each later one that was asked for. */
   private readonly unitScale: number;
+  private readonly laterScales = new Map<number, number>();
 
   constructor(private readonly store: IfcDataStore) {
     this.extractor = new EntityExtractor(store.source);
     const s = store.lengthUnitScale;
     this.unitScale = typeof s === 'number' && Number.isFinite(s) && s > 0 ? s : 1;
+  }
+
+  /** Metres per length unit of the project that owns `productId`, the one the geometry reads it in (#14634). */
+  private scaleOf(productId: number): number {
+    const { source, entityIndex, relationships } = this.store;
+    const owner = resolveOwningIfcProjectId(entityIndex, relationships, productId);
+    // @raw-entity-enumeration-ok the first parsed IfcProject is the one whose length unit is the file's
+    if (owner === undefined || owner === entityIndex.byType.get('IFCPROJECT')?.[0]) return this.unitScale;
+    let known = this.laterScales.get(owner);
+    if (known === undefined) this.laterScales.set(owner, known = resolveEntityLengthUnitScale(source, entityIndex, relationships, owner));
+    return known;
   }
 
   private entity(id: number | undefined): Entity | null {
@@ -207,7 +221,7 @@ export class ItemGeometryReader {
     const frame = parentId === undefined ? IDENTITY : this.placement(parentId);
     if (!frame) return null;
     // Frames are in file units; points arrive in metres.
-    const metric = { ...frame, origin: scale(frame.origin, this.unitScale) };
+    const metric = { ...frame, origin: scale(frame.origin, this.scaleOf(productId)) };
     return (p) => apply(metric, p);
   }
 
@@ -222,9 +236,9 @@ export class ItemGeometryReader {
     return ref === undefined ? undefined : this.placement(ref);
   }
 
-  /** A file length (e.g. a load configuration's `Locations`) in metres. */
-  metres(value: number): number {
-    return value * this.unitScale;
+  /** A length written on `productId` (e.g. a load configuration's `Locations`) in metres. */
+  metres(productId: number, value: number): number {
+    return value * this.scaleOf(productId);
   }
 
   /** An `IfcDirection` in a product's placement axes, in world axes; null when either is unreadable. */
@@ -242,7 +256,8 @@ export class ItemGeometryReader {
     const shapeDef = this.entity(asRef(product.attributes[REPRESENTATION]));
     // IFC2X3 exporters (Axis) reference the supertype `IfcProductRepresentation` directly.
     if (shapeDef?.type !== 'IFCPRODUCTDEFINITIONSHAPE' && shapeDef?.type !== 'IFCPRODUCTREPRESENTATION') return null;
-    const toWorld = (p: Vec3): Vec3 => scale(apply(frame, p), this.unitScale);
+    const metres = this.scaleOf(productId);
+    const toWorld = (p: Vec3): Vec3 => scale(apply(frame, p), metres);
     for (const repId of asRefList(shapeDef.attributes[2])) {
       const rep = this.entity(repId);
       if (rep?.type !== 'IFCTOPOLOGYREPRESENTATION') continue;
@@ -275,7 +290,7 @@ export class ItemGeometryReader {
   placementOrigin(productId: number): Vec3 | null {
     if (asRef(this.entity(productId)?.attributes[OBJECT_PLACEMENT]) === undefined) return null;
     const frame = this.productFrame(productId);
-    return frame && scale(frame.origin, this.unitScale);
+    return frame && scale(frame.origin, this.scaleOf(productId));
   }
 
   private vertex(id: number | undefined): Vec3 | null {

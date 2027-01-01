@@ -89,6 +89,8 @@ pub struct SweptDiskDefinitions {
     pub coordinate_space: &'static str,
     pub model_sha256: String,
     pub schema: Option<String>,
+    /// Of the first project. A source of another project carries its own
+    /// scale in `key.length_unit_scale_bits`.
     pub length_unit_scale: f64,
     pub sources: Vec<SweptDiskDefinition>,
     pub instances: BTreeMap<u32, Vec<SweptDiskInstance>>,
@@ -105,8 +107,9 @@ impl SweptDiskDefinitions {
             sources: Vec::new(), instances: BTreeMap::new(), diagnostics: Vec::new() }
     }
 
-    pub(super) fn key(&self, context: AnalyticSourceContext, solid_id: u32) -> AnalyticSourceKey {
-        source_key(&self.model_sha256, self.schema.as_deref(), self.length_unit_scale,
+    /// `unit_scale` is that of the project that owns the product (#14634).
+    pub(super) fn key(&self, unit_scale: f64, context: AnalyticSourceContext, solid_id: u32) -> AnalyticSourceKey {
+        source_key(&self.model_sha256, self.schema.as_deref(), unit_scale,
             context, solid_id)
     }
 }
@@ -118,6 +121,12 @@ impl SweptDiskDefinition {
             status: disk.status.clone(), start_param: disk.start_param,
             end_param: disk.end_param, source: disk.source.clone(),
             owned_directrix: disk.owned_directrix.clone() }
+    }
+
+    /// Whether this source, read before in the units of another project, reads the same here.
+    pub(super) fn reads_as(&self, disk: &AnalyticSweptDisk) -> bool {
+        self.directrix == disk.segments && self.status == disk.status
+            && self.source == disk.source && self.owned_directrix == disk.owned_directrix
     }
 }
 

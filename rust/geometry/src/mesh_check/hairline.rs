@@ -105,7 +105,7 @@ fn unit(a: V3) -> Option<V3> {
 /// when a zero-length segment cannot seal anything.
 fn group_collinear(segs: &[Seg]) -> Option<Vec<Line>> {
     let mut order: Vec<usize> = (0..segs.len()).collect();
-    order.sort_by(|&i, &j| {
+    crate::math::stable_sort_by(&mut order, |&i, &j| {
         let li = dot(sub(segs[i].b, segs[i].a), sub(segs[i].b, segs[i].a));
         let lj = dot(sub(segs[j].b, segs[j].a), sub(segs[j].b, segs[j].a));
         // `total_cmp` + index tie-break: a total order, so the seed sequence is

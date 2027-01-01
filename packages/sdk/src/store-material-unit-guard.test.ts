@@ -5,7 +5,8 @@
 /**
  * A material layer set sizes the slab it is given to, in metres of the first
  * project (#14634). On an element of a project in another length unit the
- * assignment is refused before the relationship is written.
+ * assignment is refused before the relationship is written, and so are the
+ * layers of the second project on an element of the first one.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -20,6 +21,8 @@ const MILLIMETRE = 'IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)';
 
 /** Of the second project: a slab without a type, a slab type, and the slab it types. */
 const SLAB = 40, TYPE = 60, TYPED = 50;
+/** Of the first project: a slab. Of the second one: the layer set of the type, and its usage on the slab. */
+const FIRST_SLAB = 70, LAYERS = 91, LAYER_USAGE = 93;
 
 /** A 4 x 4 x 0.2 slab at the origin of the storey, with ids from `at` on. */
 function slab(at: number, perMetre: number): string {
@@ -33,7 +36,7 @@ function slab(at: number, perMetre: number): string {
 }
 
 /** A file whose first project is in metres and whose second one, with the slabs, is in `unit`. */
-async function session(unit: string, perMetre: number) {
+async function session(unit: string, perMetre: number, layers = '') {
   const bytes = new TextEncoder().encode(`ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
 DATA;
@@ -61,6 +64,7 @@ ${slab(SLAB, perMetre)}
 ${slab(TYPED, perMetre)}
 #60=IFCSLABTYPE('0Layer0000000000000060',$,'T',$,$,$,$,$,$,.FLOOR.);
 #61=IFCRELDEFINESBYTYPE('0Layer0000000000000061',$,$,$,(#50),#60);
+${layers}
 ENDSEC;
 END-ISO-10303-21;
 `);
@@ -80,6 +84,45 @@ END-ISO-10303-21;
     },
   };
 }
+
+/** A slab in the first project, and a layer set of 0.3 m on the type and on the slab of the second one. */
+const layered = (perMetre: number) => `#34=IFCBUILDINGSTOREY('0Layer0000000000000034',$,'F',$,$,#31,$,$,.ELEMENT.,0.);
+#35=IFCRELAGGREGATES('0Layer0000000000000035',$,$,$,#1,(#34));
+#36=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Layer0000000000000036',$,$,$,(#70),#34);
+${slab(FIRST_SLAB, 1)}
+#90=IFCMATERIALLAYER($,${(0.3 * perMetre).toFixed(3)},$,$,$,$,$);
+#91=IFCMATERIALLAYERSET((#90),$,$);
+#92=IFCRELASSOCIATESMATERIAL('0Layer0000000000000092',$,$,$,(#60),#91);
+#93=IFCMATERIALLAYERSETUSAGE(#91,.AXIS3.,.POSITIVE.,0.,$);
+#94=IFCRELASSOCIATESMATERIAL('0Layer0000000000000094',$,$,$,(#40),#93);`;
+
+type Assigned = Awaited<ReturnType<typeof session>>;
+const LATER_LAYERS: [string, (m: Assigned) => void][] = [
+  ['the layer set', (m) => m.sdk.assignMaterial('m', LAYERS, [FIRST_SLAB])],
+  ['its usage', (m) => m.sdk.assignMaterial('m', LAYER_USAGE, [FIRST_SLAB])],
+  ['a new usage of it', (m) => m.sdk.assignMaterial('m', m.sdk.addMaterialLayerSetUsage('m', { ForLayerSet: LAYERS, LayerSetDirection: 'AXIS3', OffsetFromReferenceLine: 0 }).expressId, [FIRST_SLAB])],
+  ['a type that has it', (m) => m.sdk.assignType('m', TYPE, [FIRST_SLAB])],
+];
+
+describe('the layers of a second project on an element of the first one (#14634)', () => {
+  it.each(LATER_LAYERS)('refuses %s in another length unit, and writes nothing', async (_name, assign) => {
+    const m = await session(MILLIMETRE, 1000, layered(1000));
+    const before = m.snapshot();
+    expect(() => assign(m)).toThrow(/length unit/);
+    expect(m.snapshot()).toEqual(before);
+  });
+
+  it.each(LATER_LAYERS)('sizes the element with %s in the same length unit', async (_name, assign) => {
+    const m = await session(METRE, 1, layered(1));
+    assign(m);
+    expect(m.depth(FIRST_SLAB)).toBeCloseTo(0.3, 9);
+  });
+
+  it('gives the type to another slab of its own project', async () => {
+    const m = await session(MILLIMETRE, 1000, layered(1000));
+    expect(() => m.sdk.assignType('m', TYPE, [SLAB])).not.toThrow();
+  });
+});
 
 describe('a material on an element of a second project (#14634)', () => {
   it.each([['a slab', SLAB], ['a type', TYPE]])('refuses a layer set and its usage on %s in another length unit, and writes nothing', async (_name, id) => {

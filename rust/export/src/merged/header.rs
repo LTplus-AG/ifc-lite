@@ -6,6 +6,7 @@
 
 use super::{MergedModel, MergedOptions};
 use crate::schema_detect::detect_schema;
+use crate::step_header::UNKNOWN_TIME_STAMP;
 use crate::step_text::quoted;
 
 /// The schema a merge writes: the requested one, else the first model's own,
@@ -40,7 +41,7 @@ pub(super) fn merged_header(opts: &MergedOptions, schema: &str) -> String {
     out.push_str("ISO-10303-21;\nHEADER;\n");
     out.push_str(&format!("FILE_DESCRIPTION(({}),'2;1');\n", quoted(&opts.description)));
     out.push_str(&format!(
-        "FILE_NAME('','',(''),(''),{},'ifc-lite-export','');\n",
+        "FILE_NAME('','{UNKNOWN_TIME_STAMP}',(''),(''),{},'ifc-lite-export','');\n",
         quoted(&opts.application)
     ));
     out.push_str(&format!("FILE_SCHEMA(({}));\n", quoted(declared)));

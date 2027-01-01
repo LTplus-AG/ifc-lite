@@ -80,6 +80,7 @@ pub(crate) mod alignment_axis;
 mod alignment_sampling;
 mod alignment_sampling_curve;
 mod alignment_sampling_placement;
+mod alignment_units;
 pub mod analytic;
 mod axis_projection;
 mod curve_source;
@@ -279,6 +280,10 @@ pub use processors::{
 pub use alignment::{AlignmentCurve, AlignmentFrame};
 pub use alignment_axis::locate_axis_curve;
 pub use curve_segment::budget::with_alignment_sampling_budget;
+#[doc(hidden)]
+pub use alignment_sampling::sample_alignment_axes_by_project;
+#[doc(hidden)]
+pub use alignment_units::AlignmentUnitsOf;
 pub use alignment_sampling::{
     sample_alignment_axes, AlignmentAxis, AlignmentSample, AlignmentSamplingDiagnostic,
     AlignmentSamplingDiagnosticCode, AlignmentSamplingOptions, AlignmentSamplingReport,
@@ -290,6 +295,8 @@ pub use analytic::{
     AnalyticStatus, AnalyticSweptDisk, ProfileLoopKind,
 };
 pub use profile::{Profile2D, Profile2DWithVoids, ProfileType, VoidInfo};
+#[doc(hidden)]
+pub use profile_extractor::extract_profiles_by_project;
 pub use profile_extractor::{extract_profiles, extract_profiles_with_diagnostics, ExtractedProfile};
 pub use profile_skip::SkippedProfile;
 pub use profiles::ProfileProcessor;

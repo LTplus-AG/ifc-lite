@@ -39,6 +39,7 @@ pub(in super::super) fn flush_band(f: &CutterFrame) -> f64 {
 /// its first vertex. A facet that only reaches the pad around the footprint
 /// has no such part: it is in the band, as before, and never on the cap. A
 /// facet with a coordinate that is not a finite number keeps the pull-in.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn contact(f: &CutterFrame, triangle: [Point3<f64>; 3], cap: f64, band: f64) -> Contact {
     if !overlaps(f, triangle) {
         return Contact::Clear;
@@ -56,8 +57,52 @@ pub(super) fn contact(f: &CutterFrame, triangle: [Point3<f64>; 3], cap: f64, ban
     }
 }
 
+fn footprint_pad(f: &CutterFrame) -> [f64; 2] {
+    std::array::from_fn(|k| (f.hi[k] - f.lo[k]).max(1.0) * BAND_FRACTION)
+}
+
+/// #14980: a rotated cutter's frame box can reach another pocket's floor.
+/// Reject that contact only if a facet edge separates the entire projected
+/// cutter, including the same padding as `overlaps`. Any separating axis
+/// suffices. All vertices count, so no assumption about the cap triangulation
+/// or a convex profile is needed.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn cutter_contact(
+    f: &CutterFrame,
+    cutter: &crate::Mesh,
+    triangle: [Point3<f64>; 3],
+    cap: f64,
+    band: f64,
+) -> Contact {
+    let found = contact(f, triangle, cap, band);
+    // Bound the extra work per contacting facet by one unindexed box.
+    let (points, tail) = cutter.positions.as_chunks::<3>();
+    if found == Contact::Clear || points.is_empty() || points.len() > 36 || !tail.is_empty() {
+        return found;
+    }
+    let [u, v] = footprint_pad(f);
+    for i in 0..3 {
+        let a = triangle[i];
+        let axis = f.depth().cross(&(triangle[(i + 1) % 3] - a));
+        let pad = u * axis.dot(&f.frame.cross_a).abs() + v * axis.dot(&f.frame.cross_b).abs();
+        let b = axis.dot(&(triangle[(i + 1) % 3] - a));
+        let c = axis.dot(&(triangle[(i + 2) % 3] - a));
+        if !pad.is_finite() || !b.is_finite() || !c.is_finite() {
+            return found;
+        }
+        let lo = b.min(c).min(0.0) - pad;
+        let hi = b.max(c).max(0.0) + pad;
+        let project = |&p: &[f32; 3]| axis.dot(&(Point3::from(p.map(f64::from)) - a));
+        if points.iter().all(|p| project(p) < lo) || points.iter().all(|p| project(p) > hi) {
+            return Contact::Clear;
+        }
+    }
+    found
+}
+
 /// The part of `triangle` over the cutter's footprint, in frame coordinates.
 /// `None` when a coordinate is not a finite number.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn over_footprint(f: &CutterFrame, triangle: [Point3<f64>; 3]) -> Option<Vec<[f64; 3]>> {
     let axes = [f.frame.cross_a, f.frame.cross_b, f.depth()];
     // The facet in frame coordinates, clipped to the footprint one side at a
@@ -88,6 +133,7 @@ pub(super) fn over_footprint(f: &CutterFrame, triangle: [Point3<f64>; 3]) -> Opt
 /// The frame box contains the whole cutter profile; admitting extra contact
 /// preserves the established pull-in. Reuse its existing footprint band and
 /// retain that pull-in when arithmetic cannot establish finite separation.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn overlaps(f: &CutterFrame, triangle: [Point3<f64>; 3]) -> bool {
     let projected = triangle.map(|p| {
         [
@@ -97,7 +143,7 @@ fn overlaps(f: &CutterFrame, triangle: [Point3<f64>; 3]) -> bool {
     });
     let lo = [f.lo.x, f.lo.y];
     let hi = [f.hi.x, f.hi.y];
-    let pad = std::array::from_fn::<_, 2, _>(|k| (hi[k] - lo[k]).max(1.0) * BAND_FRACTION);
+    let pad = footprint_pad(f);
     let rectangle = [
         [lo[0] - pad[0], lo[1] - pad[1]],
         [hi[0] + pad[0], lo[1] - pad[1]],

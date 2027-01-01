@@ -76,8 +76,8 @@ export const HELP_EXAMPLES = `
     ifc-lite rekey costs.csv --lineage lineage.json --key-column GlobalId --out costs-v2.csv
     ifc-lite validate model.ifc --json
     ifc-lite validate model.ifc --express --json
-    ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --json
-    ifc-lite validate model.ifc --verified --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest --json
+    ifc-lite validate model.ifc --verified --rattle-bin ./dist --json
+    ifc-lite validate model.ifc --verified --rattle-docker my-rattle-image --json
     ifc-lite verify-receipt model.receipt.json model.ifc
     ifc-lite verify-receipt model.receipt.json model.ifc --pubkey ifc-certify-keys.json --json
     ifc-lite lca model.ifc

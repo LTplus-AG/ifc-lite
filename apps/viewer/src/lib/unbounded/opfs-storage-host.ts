@@ -9,6 +9,7 @@
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
 import { holdFolder, makeRoom, makeRoomAfterScan, markUsed, spareFolder, trimFolders, type StorageEnv } from './opfs-folder-cleanup.js';
 import { shortWrite } from './opfs-storage-error.js';
+import type { SavedUnitClasses } from './project-unit-classes.js';
 import { SHADOWED_RECORD_BYTES } from './shadowed-record-file.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import { isQuotaExceededError, type SerializedRingState } from './tile-cache-ring.js';
@@ -28,8 +29,11 @@ export const folderOf = (key: string) => `m_${key}`;
  * 8: duplicate records replay from their last definition; shadowed.bin masks the older definitions.
  * 9: a product without an ObjectPlacement is indexed as unplaced. A version-8 index assigns it to the origin (#14994).
  * 10: a version-9 index may have used metres for a length chain outside the scout windows (#15458).
+ * 11: a version-10 index can frame displaced face sets at their placements instead of their drawn bounds (#14545).
+ * 12: displaced products share a tile with their neighbours. A version-11 index has them in the order of the file.
+ * 13: each project of a merged file is in its own units (#14634). A version-12 index has all of them in one.
  */
-export const UNBOUNDED_MANIFEST_VERSION = 10;
+export const UNBOUNDED_MANIFEST_VERSION = 13;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;
@@ -78,6 +82,10 @@ export interface UnboundedManifest {
   planeAngleToRadians: number;
   /** What the scan reported about the units. A load from this index does not read them, so it repeats the reports. */
   unitReports?: string[];
+  /** The unit of each element, for a file whose projects do not share one. */
+  projectUnits?: SavedUnitClasses;
+  /** The projects of a file with several. */
+  projectIds?: number[];
   rtcZup: [number, number, number];
   needsShift: boolean;
   totalEntities: number;

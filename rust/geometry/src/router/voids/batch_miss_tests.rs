@@ -224,8 +224,12 @@ fn exhausted_element_budget_does_not_turn_a_group_into_a_proven_miss_6516() {
     let _ = cut(host, vec![vertical_box(0.6, 0.6, 0.8, 0.8),
         vertical_box(0.85, 0.3, 0.95, 0.4), actual]);
     let counts = crate::opening_perf_trace::take();
-    assert_eq!(counts.group_rejections[2], 1, "group must report the trip");
-    assert_eq!(counts.single_subtract_calls, 3, "a tripped group retains every member's fallback");
+    // #15812: a spent element starts no speculative group. Every member
+    // still gets its own guarded single cut, and none counts as a miss.
+    assert_eq!(counts.group_subtract_calls, 0, "a spent element must not attempt the group");
+    assert_eq!(counts.group_rejections, [0; 7], "an unattempted group is not a rejection");
+    assert_eq!(counts.batch_conforming_misses, 0, "an unattempted group is not a proven miss");
+    assert_eq!(counts.single_subtract_calls, 3, "every member keeps its own fallback");
     assert!(budget::tripped(), "later begin calls must not reset the element budget");
 }
 
@@ -294,4 +298,88 @@ fn captured_group_replays_effective_miss_retention_7024() {
     assert!(decoded_chunks.iter().all(|job| matches!(job.replay(&csg),
         GroupCut::Rejected(GroupReject::Unchanged))),
         "each captured chunk must retain the effective non-retaining policy");
+}
+
+// #14997 exercises the real #6516 subtraction and its outcome.
+// The injected bad answer changes only the mesh passed to the diagnostic.
+mod retained_14997 {
+    use super::{coaxial_union, tetra_host, vertical_box, world_host_bounds, CutterKind, Mesh, VoidContext};
+    use crate::mesh_check::{closed_enough_to_emit, directed_closed, signed_volume};
+    use crate::program::openings::execute::Execution;
+    use crate::router::voids::volume::{self, Verdict};
+    use crate::TessellationQuality;
+
+    fn misses() -> Vec<CutterKind> {
+        vec![vertical_box(0.6, 0.6, 0.8, 0.8), vertical_box(0.85, 0.3, 0.95, 0.4)]
+    }
+
+    fn measure(openings: Vec<CutterKind>, expected: f64, inject: bool) -> (f64, f64) {
+        let host = tetra_host().subdivided(1);
+        let ctx = VoidContext { merged_openings: openings.clone(), openings, param: None, bool2d: None };
+        let execution = Execution::new(TessellationQuality::default());
+        let before = volume::before(&execution, &host, &ctx).expect("closed tetrahedron");
+        let bounds = world_host_bounds(&host);
+        coaxial_union::set_enabled_override(Some(false));
+        let result = execution.cut_in_frame(host, &ctx, 14997, bounds, false);
+        coaxial_union::set_enabled_override(None);
+        assert!(closed_enough_to_emit(&result));
+        assert!((signed_volume(&result).abs() - expected).abs() < 1e-8);
+        let credit = before.credit_for_test(&execution, &ctx);
+        let answer = if inject {
+            // A residual of a larger cut must leave the prefix's credit intact.
+            let mut all = ctx.openings.clone();
+            all.push(vertical_box(0.125, 0.125, 0.625, 0.625));
+            let full = VoidContext { merged_openings: all.clone(), openings: all, param: None, bool2d: None };
+            let original = volume::before(&execution, &tetra_host(), &full).expect("closed host");
+            assert!(original.credit_for_test(&execution, &full).0 >= 0.25);
+            // A discarded wall-frame trial cannot tighten the accepted answer.
+            let trial = execution.split_off(0);
+            assert!(before.credit_for_test(&execution, &ctx).0 > 0.04);
+            execution.restore(0, trial);
+
+            let mut smaller: Mesh = tetra_host();
+            for value in &mut smaller.positions {
+                *value *= 15.0 / 16.0;
+            }
+            assert!(directed_closed(&smaller));
+            let loss = expected - signed_volume(&smaller).abs();
+            assert!((loss - 721.0 / 24576.0).abs() < 1e-8);
+            smaller
+        } else {
+            result
+        };
+        let (_, verdict) = volume::after(&execution, Some(before), &answer, &ctx);
+        if inject {
+            assert!(matches!(verdict, Verdict::Impossible), "miss hid excess removal with credit {credit:?}");
+        } else {
+            assert!(matches!(verdict, Verdict::Plausible), "correct closed result was flagged or skipped");
+        }
+        credit
+    }
+
+    #[test]
+    fn single_miss_has_no_credit() {
+        let mut single = misses();
+        single.truncate(1);
+        assert_eq!(measure(single, 1.0 / 6.0, false), (0.0, 0.0));
+    }
+
+    #[test]
+    fn grouped_misses_have_no_credit() {
+        assert_eq!(measure(misses(), 1.0 / 6.0, false), (0.0, 0.0));
+    }
+
+    #[test]
+    fn genuine_cut_after_misses_gets_only_its_own_credit() {
+        let actual = vertical_box(0.125, 0.125, 0.625, 0.625);
+        let alone = measure(vec![actual.clone()], 13.0 / 128.0, false);
+        let mut combined = misses();
+        combined.push(actual);
+        assert_eq!(measure(combined, 13.0 / 128.0, false), alone);
+    }
+
+    #[test]
+    fn misses_cannot_hide_a_closed_overcut() {
+        measure(misses(), 1.0 / 6.0, true);
+    }
 }

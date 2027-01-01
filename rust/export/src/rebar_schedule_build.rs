@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
-use ifc_lite_core::{slot, DecodedEntity};
+use ifc_lite_core::{slot, DecodedEntity, LengthUnit};
+use ifc_lite_processing::project_units::ProjectOwners;
 use ifc_lite_processing::{SweptDiskDefinitions, SweptDiskDescriptions};
 
 struct RebarScan {
@@ -36,17 +37,30 @@ struct SweepContext<'a> {
 /// (EXPORT-DATA-9): one resolution, one scan for the project. A length unit
 /// whose declared factor is unusable keeps main's value (data path) but is no
 /// longer silent: the bar lengths are then not in metres.
-fn length_scale(project_units: &ProjectUnits, diagnostics: &mut Vec<String>) -> f64 {
-    if let Some(id) = project_units.scales().unreadable_length_project() {
+fn length_scale(length: LengthUnit, project: Option<u32>, diagnostics: &mut Vec<String>) -> f64 {
+    if let Some(id) = length.unusable_factor.filter(|_| length.unusable_factor == project) {
         diagnostics.push(format!(
             "This file's length unit cannot be read (IfcProject #{id}). Bar lengths are in file units."
         ));
-    } else if let Some(factor) = project_units.length_unit().unusable_factor {
+    } else if let Some(factor) = length.unusable_factor {
         diagnostics.push(format!(
             "project length unit unresolved: ConversionFactor #{factor} gives no usable size in metres; bar lengths are not in metres"
         ));
     }
-    project_units.length_unit_scale()
+    length.scale
+}
+
+/// Length and area scale of a later project (#14634). A unit it leaves out is
+/// that of the first project, as the geometry pass reads its elements.
+fn later_scales(units: &ProjectUnits, first: &ProjectUnits, diagnostics: &mut Vec<String>) -> (f64, Option<f64>) {
+    let length = units.length_unit_or_inherit(first.length_unit());
+    let declares = |kind| units.resolved_for_unit_type(kind).is_some();
+    let area = if declares("AREAUNIT") || declares("LENGTHUNIT") { units } else { first };
+    (length_scale(length, units.project_id(), diagnostics), area_scale(area))
+}
+
+fn area_scale(units: &ProjectUnits) -> Option<f64> {
+    units.unit_for_measure("IfcAreaMeasure").map(|unit| unit.si_scale)
 }
 
 fn scan_rebar_entities(
@@ -260,8 +274,10 @@ pub(super) fn build_rebar_schedule_impl(
     // IFC assigns area units independently of length units. In particular,
     // a millimetre model may declare square metres for IfcAreaMeasure.
     let project_units = scan.project_id.map(|id| ProjectUnits::resolve(&mut decoder, id)).unwrap_or_default();
-    let scale = length_scale(&project_units, &mut diagnostics); // EXPORT-DATA-9
-    let area_scale = project_units.unit_for_measure("IfcAreaMeasure").map(|unit| unit.si_scale);
+    let scale = length_scale(project_units.length_unit(), project_units.project_id(), &mut diagnostics); // EXPORT-DATA-9
+    // The bars of a later project are in its own units (#14634).
+    let owners = ProjectOwners::resolve(content, &mut decoder);
+    let mut project_scales = HashMap::from([(scan.project_id, (scale, area_scale(&project_units)))]);
     let (descriptions, definitions) = extract_swept_disk_views(content, Some(&scan.bars.keys().copied().collect::<HashSet<_>>()));
     diagnostics.extend(descriptions.diagnostics.iter().cloned());
     let known_diagnostics: HashSet<&str> = descriptions.diagnostics.iter().map(String::as_str).collect();
@@ -286,6 +302,11 @@ pub(super) fn build_rebar_schedule_impl(
             fabrication_precheck_skipped_reason: None,
             diagnostics: type_diagnostics,
         };
+        let owner = owners.of(*id);
+        let (scale, area_scale) = *project_scales.entry(owner).or_insert_with(|| {
+            let units = owner.map(|id| ProjectUnits::resolve(&mut decoder, id)).unwrap_or_default();
+            later_scales(&units, &project_units, &mut diagnostics)
+        });
         let nominal_diameter_conflict = match &schema {
             Some(schema_label) => populate_authored_attributes(
                 *id,

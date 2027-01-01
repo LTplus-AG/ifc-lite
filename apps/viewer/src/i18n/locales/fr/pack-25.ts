@@ -293,6 +293,10 @@ export const pack25Fr = {
   'loadReportPanel.mixedUnitsFirstUnreadable':
     '« {name} » contient des projets dans des unités différentes ({units}), et l’unité du premier projet est illisible. La vue 3D utilise une seule unité pour tout le fichier ; les objets peuvent donc avoir une taille, une position ou une forme incorrecte.',
   'loadReportPanel.unreadableUnit': 'unité illisible',
+  'loadReportPanel.unreadableOwnLength':
+    '« {name} » contient des projets dans des unités différentes, et l’unité de longueur d’au moins un projet est illisible. La vue 3D dessine ce projet en {drawn} ; ses objets peuvent donc avoir une taille et une position incorrectes. Tous les autres projets sont dessinés dans leur propre unité.',
+  'loadReportPanel.unreadableOwnAngle':
+    '« {name} » contient des projets dans des unités différentes, et l’unité d’angle d’au moins un projet est illisible. La vue 3D dessine ce projet en {drawn} ; ses arcs et ses pentes peuvent donc être incorrects. Tous les autres projets sont dessinés dans leur propre unité.',
   // ---- GeometryModeBanner.tsx
   'geometryModeBanner.detailPinRemoved': 'Épingle de détail supprimée',
   'geometryModeBanner.fastEnabled': 'Géométrie rapide activée',

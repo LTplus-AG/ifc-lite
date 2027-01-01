@@ -73,6 +73,7 @@ import {
 } from './drawing-markup-read-geometry.js';
 import { resolveTrustedOrComputed } from './drawing-markup-read-trust.js';
 import { toAuthoredPoint, type DrawingMarkupPlacementAnchor } from './drawing-markup-read-placement.js';
+import { entityLengthScale } from '../units/entity-owner-units.js';
 import { readDimension } from './drawing-markup-read-dimension.js';
 import type { Dimension2D } from '@/store/slices/drawing2DDimensions';
 
@@ -377,7 +378,9 @@ export function readDrawingMarkupFromParseResult(
       quantities: entry.quantities,
       properties: entry.properties,
     };
-    const read = readDrawingMarkupAnnotation(source, anchor);
+    // In a file with several projects, each annotation is in the unit of its own (#14634).
+    const own = anchor.store ? { ...anchor, lengthUnitScale: entityLengthScale(anchor.store, expressId, anchor.lengthUnitScale ?? 1) } : anchor;
+    const read = readDrawingMarkupAnnotation(source, own);
     if (!read) continue;
     switch (read.kind) {
       case 'measure': result.measure2DResults.push(read.value); break;

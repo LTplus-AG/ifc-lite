@@ -4,6 +4,7 @@
 
 //! Single-cutter subtraction and intersection on the exact kernel.
 
+use super::opening_pairing::Pairing;
 use super::{record_csg_op, BoolFailureReason, BoolOp, ClippingProcessor, GroupCut, GroupReject};
 use crate::error::Result;
 use crate::mesh::Mesh;
@@ -86,9 +87,9 @@ impl ClippingProcessor {
             );
             return GroupCut::Rejected(GroupReject::BudgetTripped);
         }
-        let (result, closed) = match self.accept_cut(
-            raw, opening, false, changed.then_some((host_mesh, &[opening_mesh][..])),
-        ) {
+        let cutters: &[&Mesh] = if changed { std::slice::from_ref(&opening_mesh) } else { &[] };
+        let batch = Pairing { host: host_mesh, cutters, live: 1 };
+        let (result, closed) = match self.accept_cut(raw, opening, batch, false) {
             Ok(accepted) => accepted,
             Err(refused) => return GroupCut::Rejected(refused),
         };

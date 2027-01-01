@@ -7,7 +7,7 @@
 //! Split out of `csg/mod.rs` to keep the call sites there a one-line addition
 //! each (module-size ratchet).
 
-use super::{ClippingProcessor, GroupReject};
+use super::{opening_pairing::Pairing, ClippingProcessor, GroupReject};
 use crate::diagnostics::{BoolFailureReason, BoolOp};
 use crate::mesh::Mesh;
 #[cfg(feature = "csg_manifold_gate")]
@@ -21,29 +21,20 @@ use crate::mesh_check::ClosureVerdict;
 /// re-exported from the crate root and is not `#[non_exhaustive]`, so adding a
 /// variant is a major break for `ifc-lite-geometry` (cargo-semver-checks
 /// `enum_variant_added`) — a heavy price for a counter that changes no
-/// geometry. `KernelError` is the crate's free-form catch-all and nothing else
-/// in the crate emits it, so today every `KernelError` record IS an
-/// open-topology accept.
-///
-/// This string is the CRATE-INTERNAL discriminator only. It reaches no
-/// consumer: `BoolFailureReason::label()` maps every `KernelError(_)` to the
-/// constant `"KernelError"`, and every export boundary carries the label, not
-/// the payload (`router::diagnostics::first_failure_label`, `failuresByReason`,
-/// the wasm console breakdown). So a downstream consumer telling this record
-/// apart has "KernelError" and nothing else, which holds only while this
-/// module stays the sole emitter. Step 2 of #3440, which makes the check gate,
-/// is where a dedicated public variant earns its major and gives consumers
-/// something stable to match on.
+/// geometry. This internal message keeps the generic `KernelError` label.
+/// Other errors use the same public variant, including the opening-volume
+/// diagnostic, which has a dedicated aggregation label. Identify a topology
+/// tear by this message.
 pub(crate) const OPEN_TOPOLOGY_MESSAGE: &str =
     "open topology: accepted result passed validate_mesh but failed the directed-edge closure audit (#3440 step 1 — informational, non-gating)";
 
 /// What one kernel cut leaves to choose from.
-struct CutCandidates {
-    cut: Mesh,
+pub(super) struct CutCandidates {
+    pub(super) cut: Mesh,
     /// Whether `cut` is closed, where that was measured.
-    closed: Option<bool>,
+    pub(super) closed: Option<bool>,
     /// The merged cut, where the kernel's closed one was preferred.
-    spare: Option<Mesh>,
+    pub(super) spare: Option<Mesh>,
 }
 
 impl ClippingProcessor {
@@ -53,7 +44,7 @@ impl ClippingProcessor {
     /// in file units, so a millimetre file read on the bare metre grid was
     /// audited at 0.1 µm and its sub-0.1 mm consolidation seams read as tears
     /// (#7982). Metre callers (`length_unit_scale == 1.0`) are unchanged.
-    fn closed_or_hairline(&self, mesh: &Mesh) -> bool {
+    pub(super) fn closed_or_hairline(&self, mesh: &Mesh) -> bool {
         ClosureVerdict::for_mesh_in_units(mesh, self.length_unit_scale).closed_enough_to_emit()
     }
 
@@ -78,16 +69,32 @@ impl ClippingProcessor {
     ///
     /// A boolean step's cut must also survive the source cleanup, as its merged
     /// one must (`consolidate_borrowed`, #8051).
-    fn consolidate_cut(&self, raw: Mesh, opening: bool, check_shells: bool) -> CutCandidates {
+    pub(super) fn consolidate_cut(&self, raw: Mesh, opening: bool, batch: Pairing<'_>, check_shells: bool) -> CutCandidates {
         if let Some(merged) = self.consolidated(&raw, opening) {
+            if opening && !batch.cutters.is_empty() && self.pocket_host {
+                return self.opening_candidates(raw, merged, batch, check_shells);
+            }
             return self.raw_or_merged(raw, merged, opening, check_shells);
         }
         let closed = Some(self.closed_or_hairline(&raw));
         CutCandidates { cut: raw, closed, spare: None }
     }
 
-    /// The merged cut, unless merging tore it and the raw one stays closed.
+    /// Boolean operands and misses have no changed opening to pair, walls no pocket.
     fn raw_or_merged(&self, raw: Mesh, merged: Mesh, opening: bool, check_shells: bool) -> CutCandidates {
+        self.select_cut(raw, merged, opening, check_shells, None)
+    }
+
+    pub(super) fn opening_candidates(
+        &self, raw: Mesh, merged: Mesh, batch: Pairing<'_>, check_shells: bool,
+    ) -> CutCandidates {
+        self.select_cut(raw, merged, true, check_shells, Some(batch))
+    }
+
+    /// Preserve the independent shell check (#15111) even beyond the pocket budget.
+    fn select_cut(
+        &self, raw: Mesh, merged: Mesh, opening: bool, check_shells: bool, batch: Option<Pairing<'_>>,
+    ) -> CutCandidates {
         let verdict = ClosureVerdict::for_mesh_in_units(&merged, self.length_unit_scale);
         let closed = verdict.closed_enough_to_emit();
         let torn = !closed
@@ -97,64 +104,42 @@ impl ClippingProcessor {
                     || !merged.restored_needles.is_empty()
                     || (!verdict.is_directed_closed()
                         && Self::hairline_loses_geometry(&raw, &merged)))
-                && Self::opens_shell(&raw, &merged));
+                && Self::opens_shell(&raw, &merged))
+            || batch.is_some_and(|b| self.loses_pairing(&raw, &merged, b));
         if torn && self.closed_or_hairline(&raw) && (opening || self.stays_closed(&raw, &merged)) {
             return CutCandidates { cut: raw, closed: Some(true), spare: Some(merged) };
         }
         CutCandidates { cut: merged, closed: Some(closed), spare: None }
     }
 
-    /// A dropped sub-200 µm strip can pass the hairline tolerance while still
-    /// losing measurable surface area or enclosed volume (#14763). A collinear
-    /// T-junction preserves both, so only real geometry loss escalates.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn hairline_loses_geometry(raw: &Mesh, merged: &Mesh) -> bool {
-        use crate::mesh_check::{signed_volume_about, surface_area, volume_reference};
-
-        const MAX_RELATIVE_DRIFT: f64 = 1.0e-5;
-        let Some(raw_area) = surface_area(raw) else { return false; };
-        let Some(merged_area) = surface_area(merged) else { return true; };
-        if raw_area > 0.0 && (merged_area - raw_area).abs() > MAX_RELATIVE_DRIFT * raw_area {
-            return true;
-        }
-        let origin = volume_reference(raw);
-        let raw_vol = signed_volume_about(raw, &origin);
-        let merged_vol = signed_volume_about(merged, &origin);
-        !raw_vol.is_finite()
-            || !merged_vol.is_finite()
-            || (merged_vol - raw_vol).abs() > MAX_RELATIVE_DRIFT * raw_vol.abs()
-    }
-
-    /// A merged seam can balance at 0.1 mm yet split again on the next
-    /// kernel snap. Require an actual imbalance even after folding signed
-    /// zero, then certify the raw triangles and their bit-exact seams.
-    fn opens_shell(raw: &Mesh, merged: &Mesh) -> bool {
-        use crate::mesh_check::{directed_closed_exact, Degenerate, EdgeLedger, VertexKey};
-
-        let torn = {
-            let edges = EdgeLedger::build(merged, VertexKey::BitsZeroFolded, Degenerate::Reject);
-            !edges.rejected() && !edges.directed_closed()
-        };
-        torn && crate::exact_topology::strict_closed_mesh(raw) && directed_closed_exact(raw)
-    }
-
     /// One kernel cut with its faces merged and checked, and whether it is
     /// closed where that had to be measured.
     ///
     /// `check_shells` guards against seams when merging a batch. Only a changed
-    /// cut that fits in one arrangement supplies `made_from` for a second cut.
+    /// cut that fits in one arrangement is made a second time (#14572). A closed
+    /// cut is not, so one kept as the kernel made it for its seams stays. Before
+    /// that, an open cut of folded triangles is made again ([`Self::recut_folded`]).
     pub(super) fn accept_cut(
-        &self, raw: Mesh, opening: bool, check_shells: bool, made_from: Option<(&Mesh, &[&Mesh])>,
+        &self, raw: Mesh, opening: bool, batch: Pairing<'_>, check_shells: bool,
     ) -> Result<(Mesh, Option<bool>), GroupReject> {
         let before = self.failure_count();
-        let accepted = self.first_accepted(self.consolidate_cut(raw, opening, check_shells));
+        let accepted = self.first_accepted(self.consolidate_cut(raw, opening, batch, check_shells));
+        if let (true, Ok((cut, _))) = (opening, &accepted) {
+            if let Some(again) = self.recut_folded(cut, batch) {
+                self.truncate_failures(before);
+                return Ok(again);
+            }
+        }
         let first = match &accepted {
             _ if !opening => return accepted,
             Ok((cut, closed)) if !cut.is_empty() && *closed != Some(true) => Some(cut),
             Err(GroupReject::GateRejected) => None,
             _ => return accepted,
         };
-        match made_from.and_then(|(host, cutters)| self.recut_open_host(first, host, cutters)) {
+        if !batch.is_whole_group() {
+            return accepted;
+        }
+        match self.recut_open_host(first, batch.host, batch.cutters) {
             Some(again) => {
                 self.truncate_failures(before);
                 Ok((again, None))
@@ -167,7 +152,7 @@ impl ClippingProcessor {
     /// refusal of the first one is no failure of this cut and its record goes:
     /// callers read such a record as "not cut" ([`Self::has_accept_gate_rejection_since`]).
     /// The spare's own tear is still reported.
-    fn first_accepted(&self, candidates: CutCandidates) -> Result<(Mesh, Option<bool>), GroupReject> {
+    pub(super) fn first_accepted(&self, candidates: CutCandidates) -> Result<(Mesh, Option<bool>), GroupReject> {
         let CutCandidates { cut, closed, spare } = candidates;
         let before = self.failure_count();
         let Some(refused) = self.refuse_cut(&cut) else { return Ok((cut, closed)); };

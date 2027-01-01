@@ -179,6 +179,49 @@ Lessons:
   so core geometry never pulls the full multi-schema attribute registries into
   `wasm-core`.
 
+## Enclosed voids need no boolean cut (#14136)
+
+**Shipped: `prism_cut::sealed` takes vertical openings that lie wholly inside
+the host out of the cut and adds their surfaces as cavities.** A
+slab part with many cast-in void formers was cut one row at a time from a
+host that grew with every row, until the element's incidence budget ended: most
+cuts failed with `OperandTooLarge`, and the few that did run did most
+of the work. A former touches no host face, so its cut result is known without
+traversing the host. The budget is unchanged. The PR has the before/after
+figures.
+
+Lessons:
+
+- **Many `OperandTooLarge` failures in one element are one event.** The budget
+  is per element and stays spent, so look at what the first cuts cost, not at
+  the ones that failed.
+- **World bounding boxes say nothing about a grid turned in plan.** Turned
+  rows overlap in world axes, so classification merged them and every
+  box-based separation test refused them. Measure along the solids' own edges.
+- **The placement decides which path runs.** The same part with its survey
+  placement on `IfcSite` is meshed axis-aligned: every former is a separate
+  rectangular opening, all of them fail, and each fallback leaves fragments. A
+  part cut out of a model must keep the placement chain, or it measures a
+  different path.
+- **A shorter list of openings is a different cut.** The planned 2D cut of the
+  shafts is captured for one set of openings. Taking the formers out before it
+  ran lost that plan, and the round shafts then went through the exact kernel
+  one by one, for far more work and an open slab. The formers now come out only
+  after the planned cuts have accepted or declined the host, and the attempt is
+  dropped when its result is open.
+- **A cavity needs a closed container.** Boolean operands lose nearly
+  collinear cap points that the side faces keep. The open host made the later
+  winding pass turn the cavities outward, which added their volume. No
+  exception for "only a few seams" is safe: a small tear counts the same.
+- **Look at why a cut tears before allowing for the tear.** The one that left
+  the slab open cut nothing: both of its openings were already holes in the
+  profile, so their walls lay in the holes' walls. `prism_cut::idle` finds
+  such an opening: no host triangle projects into its footprint.
+- **Leaving out an opening that removes nothing is still a different cut.** Done
+  for every host, it changed dozens of ordinary walls in the local models and
+  left two of them open. It is done only where nothing is left to cut, or where
+  an open result is dropped anyway.
+
 ## An interval pre-filter cannot certify "on the plane" (#14233)
 
 **Shipped: `mixed::validate_one` checks supported seam endpoints with
@@ -752,6 +795,11 @@ Matched parent-vs-commit native worker-pool A-B-B-A probes on Pop!_OS preserved
 identical counts and ordered fingerprints across small architectural, CSG-heavy,
 and large models with overlapping timing ranges and flat peak RSS; the core WASM
 reduction carries no measured wall-time regression.
+
+For CSG records with different layouts, sharing a heap sort over indices
+reduced the raw core WASM size (#15652). Break ties by original index, then
+apply the permutation in place. This costs one temporary index per record
+on wasm32. Native builds keep the standard stable sort.
 
 ## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
 

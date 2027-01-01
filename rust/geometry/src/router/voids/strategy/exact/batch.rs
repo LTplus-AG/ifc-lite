@@ -58,6 +58,7 @@ impl ExactState {
                     } else {
                         clipper.subtract_mesh_many(result, &cutters)
                     };
+                    let missed = outcome.found_no_overlap();
                     // #6516: retain the group's validated consolidation on
                     // a conforming miss; keeping the original host instead
                     // can discard useful seam repairs made by the singles.
@@ -79,6 +80,9 @@ impl ExactState {
                             self.host_mutated = true;
                             for &(m_idx, _) in &extended {
                                 self.consumed[m_idx] = true;
+                                if missed {
+                                    self.retained_miss(m_idx);
+                                }
                             }
                         }
                     }

@@ -1,5 +1,7 @@
 ISO-10303-21;
 HEADER;
+FILE_DESCRIPTION(('Section export test model'),'2;1');
+FILE_NAME('section_inverse_texture.ifc','2026-12-31T00:00:00',(''),(''),'','','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;

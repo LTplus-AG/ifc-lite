@@ -10,7 +10,7 @@ use super::malformed_opening_repair::{opening_obb_if_malformed, OpeningBox};
 use super::{bool2d_path, CutterKind};
 #[allow(unused_imports)] // rustdoc link target
 use crate::program::openings::execute::Execution;
-use crate::Point3;
+use crate::{GeometryRouter, Point3};
 use nalgebra::Matrix3;
 
 /// Pre-computed per-element void subtraction data.
@@ -41,8 +41,36 @@ pub(crate) struct VoidContext {
 }
 
 impl VoidContext {
+    /// The openings of `all` that a cut left over, for the stages after it.
+    /// `None` if it left none.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn residual(all: &[CutterKind], left: &[usize]) -> Option<VoidContext> {
+        let openings: Vec<CutterKind> = left.iter().map(|&i| all[i].clone()).collect();
+        (!openings.is_empty()).then(|| VoidContext {
+            merged_openings: openings.clone(),
+            openings,
+            param: None,
+            bool2d: None,
+        })
+    }
+
     pub(crate) fn is_noop(&self) -> bool {
         self.openings.is_empty()
+    }
+
+    /// The context without the openings marked in `dropped` (one flag for each of
+    /// `openings`), the others grouped as they are for a host that never had
+    /// those. The plans describe the full set, so they are not carried over.
+    #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+    pub(super) fn without(&self, dropped: &[bool]) -> VoidContext {
+        let kept = self.openings.iter().zip(dropped).filter(|(_, dropped)| !**dropped);
+        let openings: Vec<CutterKind> = kept.map(|(opening, _)| opening.clone()).collect();
+        VoidContext {
+            merged_openings: GeometryRouter::merge_rectangular_openings(&openings),
+            openings,
+            param: None,
+            bool2d: None,
+        }
     }
 
     /// Rectangular openings in the merged set: what every cut path records as
@@ -59,6 +87,7 @@ impl VoidContext {
     /// so AND the host is world-framed, `apply_void_context` can run the inner CSG
     /// directly (the native / legacy fast path) without cloning the cutters; if any
     /// cutter carries its own per-element origin it must be relativized first.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn all_cutters_world_framed(&self) -> bool {
         let world = |o: &CutterKind| match o {
             CutterKind::Rectangular(..) => true,
@@ -73,6 +102,7 @@ impl VoidContext {
     /// per-element local frame. Used by [`Execution::apply_void_context`]
     /// so the cutters share the host's local frame for the CSG — the missing
     /// piece that previously made relativizing only the host silently drop cuts.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn relativized_by(&self, origin: [f64; 3]) -> VoidContext {
         VoidContext {
             openings: self.openings.iter().map(|o| o.translated(origin)).collect(),

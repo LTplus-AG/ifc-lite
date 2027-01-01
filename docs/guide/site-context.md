@@ -122,7 +122,8 @@ The panel picks one source per layer and shows which kind it is before you load:
 approximate**. A model that declares no height reference always gets the worldwide
 sources:
 
-- **Terrain** comes from Mapterhorn, or from Copernicus data at Microsoft Planetary Computer
+- **Terrain** in Japan tries [GSI DEM10B](#japan-gsi-terrain) first. The worldwide source
+  is Mapterhorn, or Copernicus data at Microsoft Planetary Computer
   when Mapterhorn cannot be read. It has a 30 m grid worldwide and is finer where national
   models are open. The 30 m data can include trees and buildings in the ground height.
 - **Buildings** use Overture Maps footprints, with a local source for 3D in New York City.
@@ -160,6 +161,22 @@ Zero and missing heights follow the choice below. Flat 2D, boxes crossing the bo
 and unavailable, empty or oversized responses use Overture for the whole area. When the city's
 data was asked for and could not be used, the buildings layer says so under **Issues**. A
 configured footprint service still takes precedence.
+
+#### Prague
+
+The `@ifc-lite/site-context` package includes bounded library-only adapters for IPR Praha
+(`ipr-praha`): `prague-lod2` (128 SM5 CityGML 2.0 building sheets with photogrammetric
+`lod3MultiSurface` pitched roofs) and `prague-dtm` (132 SM5 single-GML ZIP bare-earth LiDAR
+`TINRelief` sheets). Both use S-JTSK / Krovak East North (`EPSG:5514`) and preserve statutory
+Czech Baltic 1957 (`Bpv`, `EPSG:8357`) heights unchanged. Credit is `data base © IPR Praha`
+under [CC BY 4.0](https://geoportalpraha.cz/en/data-and-services/open-data).
+
+Because ArcGIS sheet downloads return HTTP 302 redirects on `GET` and omit `Range` from
+`OPTIONS` CORS preflight headers, both catalog descriptors are marked `degraded` and require
+`prague-download-transport`. Direct browser planning excludes them until a same-origin
+download transport is configured. Callers passing cropped building pages to `parseCityGml`
+must use preferred LoD `'3'` or leave it unset (unlike Montréal's `'2'`), because IPR Praha's
+live `BD3_*` sheets carry `lod3MultiSurface` / `lod3Solid` geometry rather than LoD2.
 
 #### Building heights
 
@@ -936,10 +953,40 @@ and a message says that no openly licensed images are available there. Sites wit
 Swiss context data keep SWISSIMAGE. Turning off `privacy.third-party` stops all
 of these requests. You can still drape your own image file or tile address.
 
+## Japan GSI terrain
+
+With no elevation service configured, loading worldwide terrain near the Japanese
+islands requests up to four [GSI DEM10B tiles](https://maps.gsi.go.jp/development/ichiran.html)
+from the Geospatial Information Authority of Japan (GSI), at `cyberjapandata.gsi.go.jp`. The browser sends zoom 14 tile addresses for the
+gridded site box, without credentials or a referrer. There is no request during
+planning. The request limit is 256 KiB per PNG and ten seconds for the set.
+The routing boxes cover the main islands and several outlying chains. They
+do not certify local coverage. If a tile fails or the grid centre has no
+height, the viewer tries the worldwide path for the whole area and names the
+reason with the loaded terrain. Gaps in a
+usable grid remain open and the viewer marks coverage as partial. As with
+worldwide terrain, a request must fit within a single UTM zone.
+
+The [GSI elevation PNGs](https://maps.gsi.go.jp/development/demtile.html) encode
+metres to two decimal places from a nominal 10 m mesh. That encoding does not
+establish centimetre accuracy. The viewer projects [tile pixel centres](https://maps.gsi.go.jp/development/siyou.html)
+from the Web Mercator grid into local UTM, treating JGD2024 longitude and
+latitude as WGS84 for preview. Heights remain relative to [Tokyo Bay or a local
+island mean sea level](https://www.gsi.go.jp/sokuchikijun/hyoko2024rev-QA.html).
+The epoch and vertical CRS are unverified. No project datum shift is applied.
+These are approximate terrain heights for display. The grid does not provide
+survey control or building heights.
+
+The package exposes `JAPAN_GSI_TERRAIN.covers(bounds)` as a routing hint and
+`JAPAN_GSI_TERRAIN.prepare(options)` for the bounded snapshot. Keep the processed
+credit in `JAPAN_GSI_TERRAIN.credit` linked to the GSI tile list while displaying
+the terrain. Only real-time display is assumed. Offline export is disabled and
+other uses need separate review.
+
 ## Browser-direct worldwide relief and optional scoped service
 
 Without any operator service configured (`VITE_ELEVATION_SERVICE_URL` unset), the
-Worldwide panel loads terrain directly in the browser from public Mapterhorn
+Worldwide panel tries GSI first in Japan. Its worldwide path reads public Mapterhorn
 Terrarium tiles (`https://tiles.mapterhorn.com`, Copernicus 30 m worldwide and
 open national models where published) under finite request/byte/sample caps, and
 falls back automatically to Copernicus GLO-30 COG range reads via Microsoft

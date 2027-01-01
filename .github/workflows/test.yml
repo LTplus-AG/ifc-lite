@@ -4502,8 +4502,10 @@ jobs:
       # lists truncated, so without this a run that disagrees with the golden
       # could only be diagnosed by reproducing a ~20-minute sweep over a 1.4 GB
       # fixture corpus locally. Re-blessing is now: download, replace the golden.
+      # A census that crashes writes no rows; on a PR that must not turn the job red.
       - name: Upload the census rows
         if: always()
+        continue-on-error: ${{ needs.changes.outputs.pr_advisory == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: watertightness-census-rows
@@ -5112,9 +5114,10 @@ jobs:
           path: ${{ runner.temp }}/perf-ratchet-native/
           if-no-files-found: error
       # NOT REQUIRED yet: a breach, a failed download or a timeout shows as a
-      # warning and in the job summary and never fails this job. Last, so the
-      # required measurement above is uploaded first. The `native-instructions-large`
-      # ceilings are also measured and lowered daily (perf-ratchet-lower.yml).
+      # warning and never fails this job; a breach also puts the table in the job
+      # summary. Last, so the required measurement above is uploaded first. The
+      # `native-instructions-large` ceilings are also measured and lowered daily
+      # (perf-ratchet-lower.yml).
       - name: ISSUE_129 instruction counts (not required yet)
         continue-on-error: true
         timeout-minutes: 10
@@ -5128,7 +5131,7 @@ jobs:
           } || status=$?
           if [ -f "$out/report.md" ]; then cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ "$status" -ne 0 ]; then
-            echo "::warning title=ISSUE_129 instruction counts::above the ceiling or not measured (exit $status). Not required yet; see the job summary."
+            echo "::warning title=ISSUE_129 instruction counts::above the ceiling or not measured (exit $status). Not required yet; see this step's log."
           fi
           exit "$status"
 

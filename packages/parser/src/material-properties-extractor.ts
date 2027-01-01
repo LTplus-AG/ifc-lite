@@ -6,7 +6,7 @@ import { EntityExtractor } from './entity-extractor.js';
 import { getReference } from './attribute-helpers.js';
 import { iterateEffectiveEntities } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { copyParsedExtras, parsePropertyValue, parsePropertyValueWithComplex, type ExtractedProperty } from './property-value-parser.js';
+import { copyParsedExtras, parsePropertyValueWithComplex, type ExtractedProperty } from './property-value-parser.js';
 import { resolvePropertyUnit } from './property-unit.js';
 import { ComplexPropertyBudget } from './property-complex-value.js';
 import { collectMaterialLeaves, getMaterialDisplay } from './material-resolver.js';
@@ -37,12 +37,6 @@ export interface MaterialPropertiesView extends MaterialReadView {}
 
 const materialPropertyIndexCache = new WeakMap<IfcDataStore, Map<number, MaterialPsetEntry[]>>();
 const materialPropertyOverlayCache = new WeakMap<IfcDataStore, WeakMap<object, { revision: number; index: Map<number, MaterialPsetEntry[]> }>>();
-
-/** Resolve an entity ref from the primary index, falling back to deferred atoms. */
-function refFromStore(store: IfcDataStore, id: number) {
-    // @raw-entity-enumeration-ok resolve one caller-supplied express id to its source byte span
-    return store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id);
-}
 
 /**
  * Resolve the (materialId, propsList, psetName) triple for a *MaterialProperties
@@ -113,9 +107,9 @@ function getMaterialPropertyIndex(store: IfcDataStore, view?: MaterialProperties
         if (wantedTypes.includes(mutation.newType.toUpperCase())) sourceIds.add(id);
     }
     const read = materialRecordReader(store, view);
-    const readEffective = (id: number): IfcEntity | undefined => {
+    const readEffective = (id: number): IfcEntity | null => {
         const record = read(id);
-        return record ? { expressId: id, type: record.type, attributes: record.attributes as IfcEntity['attributes'] } : undefined;
+        return record ? { expressId: id, type: record.type, attributes: record.attributes as IfcEntity['attributes'] } : null;
     };
 
     for (const row of iterateEffectiveEntities(store, view, wantedTypes, sourceIds)) {
@@ -131,20 +125,13 @@ function getMaterialPropertyIndex(store: IfcDataStore, view?: MaterialProperties
             for (const member of parsed.propsList) {
                 const propRef = getReference(member);
                 if (propRef === undefined) continue;
-                if (view?.isDeleted(propRef)) continue;
-                const propRefEntity = refFromStore(store, propRef);
-                const propType = view?.getTypeMutations?.().get(propRef)?.newType
-                    ?? propRefEntity?.type
-                    ?? view?.getNewEntity?.(propRef)?.type;
-                if (!propType) continue;
                 const propEntity = readEffective(propRef);
                 if (!propEntity) continue;
                 const propAttrs = propEntity.attributes || [];
                 const propName = typeof propAttrs[0] === 'string' ? propAttrs[0] : '';
                 if (!propName) continue;
-                const pv = propRefEntity && store.source?.length
-                    ? parsePropertyValueWithComplex(store, extractor, propEntity, complexBudget)
-                    : parsePropertyValue(propEntity);
+                // A partial overlay can replace any member, at any depth (#16153).
+                const pv = parsePropertyValueWithComplex(store, extractor, propEntity, complexBudget, view ? readEffective : undefined);
                 const entry: MaterialPsetEntry['properties'][number] = {
                     name: propName,
                     type: pv.type,

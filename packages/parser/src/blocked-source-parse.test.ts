@@ -420,3 +420,39 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     }
   });
 });
+
+it('distinguishes missing and explicitly empty GlobalId in diagnostics only (#16153)', async () => {
+  const text = SAMPLE_IFC.replace('ENDSEC;\nEND-ISO', `#801=IFCWALL($,$,'Missing',$,$,$,$,$,$);
+#802=IFCWALL(/* id */'',$,'Empty',$,$,$,$,$,$);
+#803=IFCBUILDINGSTOREY($,$,'Storey',$,$,$,$,$,.ELEMENT.,3.);
+#804=IFCMATERIAL('',$,$);
+ENDSEC;\nEND-ISO`);
+  const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+  const blocked = sourceBytesFromTransferable({
+    kind: 'blocked', ...packLz4Blocks(raw, 128), blockSize: 128, totalLength: raw.length, contentKey: 'missing-id',
+  });
+  for (const input of [raw.buffer.slice(0), blocked]) {
+    const diagnostics: string[] = [];
+    const { entities } = await new IfcParser().parseColumnar(input, {
+      disableWorkerScan: true, preScannedEntityIndex, onDiagnostic: (message) => diagnostics.push(message),
+    });
+    expect([801, 802, 803].map((key) => entities.getGlobalId(key))).toEqual(['', '', '']);
+    const notes = diagnostics.filter((line) => line.includes('GlobalId') && line.includes('#'));
+    expect(notes).toContainEqual(expect.stringMatching(/missing GlobalId.*#801/i));
+    expect(notes).toContainEqual(expect.stringMatching(/empty GlobalId.*#802/i));
+    expect(notes).toContainEqual(expect.stringMatching(/missing GlobalId.*#803/i));
+    expect(notes.join(' ')).not.toContain('#804');
+  }
+});
+
+it('counts every missing GlobalId but limits the diagnostic to ten examples (#16153)', async () => {
+  const walls = Array.from({ length: 12 }, (_, i) => `#${900 + i}=IFCWALL($,$,'Wall',$,$,$,$,$,$);`);
+  const input = new TextEncoder().encode(SAMPLE_IFC.replace('ENDSEC;\nEND-ISO', walls.join('\n') + '\nENDSEC;\nEND-ISO'));
+  const notes: string[] = [];
+  await new IfcParser().parseColumnar(input.buffer, {
+    disableWorkerScan: true, onDiagnostic: message => notes.push(message),
+  });
+  const warning = notes.find(line => line.includes('missing GlobalId'));
+  expect(warning).toMatch(/12 record.*…/);
+  expect(warning?.match(/#\d+/g)).toHaveLength(10);
+});

@@ -35,6 +35,7 @@ import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
 import { parseSourceHeader } from './source-header.js';
 import { detectSchemaVersion, ifc4x4DraftIdentifier } from './schema-family.js';
+import { startPropertyReports } from './property-reports.js';
 import { keepReportsIn, refusedMessage } from './record-width.js';
 import { contiguousSourceBytes, isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
@@ -164,6 +165,7 @@ export async function buildColumnarStore(
         relationshipSchemaVersion,
         yieldIfNeeded,
         onProgress: options.onProgress,
+        onDiagnostic: options.onDiagnostic,
         logPhase,
     });
 
@@ -205,6 +207,7 @@ export async function buildColumnarStore(
         ? buffer
         : contiguousSourceBytes(byteReader instanceof Uint8Array ? byteReader : byteReader.materialize());
     keepReportsIn(source, reported);
+    startPropertyReports(source, options.onDiagnostic);
     const earlyStore: IfcDataStore = {
         fileSize: buffer.byteLength,
         schemaVersion,

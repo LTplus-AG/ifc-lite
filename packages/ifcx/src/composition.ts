@@ -79,7 +79,7 @@ export function composeNodes(data: readonly IfcxNode[], maxDepth?: number): Map<
   // Phase 4: Apply deletion overlays, then removed child edges
   applyTombstones(composed);
   dropRemovedChildren(composed, lostEdges);
-  warnMissingReferences(preComposed, composed, true);
+  warnMissingReferences(preComposed, composed);
   return composed;
 }
 

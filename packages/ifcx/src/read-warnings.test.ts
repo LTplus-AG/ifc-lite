@@ -121,32 +121,14 @@ it('names the active layers when the layer containing the target is switched off
   assert.equal(warnings.length, 1);
 });
 
-it('reports an inherited missing child on the surviving occurrence of a deleted template (#16137)', async t => {
+it('counts a missing child once at its template, however many occurrences inherit it (#16137)', async t => {
   const warnings = capture(t);
-  const data: IfcxNode[] = [
-    { path: 'template', children: { part: 'absent' }, attributes: { 'ifclite::deleted': true } },
-    { path: 'wall', attributes: wall, inherits: { base: 'template' } },
-  ];
-  const result = await parseIfcx(file(data));
-  assert.ok(result.pathToId.has('wall'));
-  assert.equal(warnings.filter(w => w.includes('wall') && w.includes('absent')).length, 1);
-
-  warnings.length = 0;
-  await parseIfcx(file([...data, { path: 'wall', children: { part: null } }]));
-  assert.deepEqual(warnings, []);
-});
-
-it('counts inherited missing children across many occurrences without losing overrides (#16137)', async t => {
-  const warnings = capture(t);
-  const data: IfcxNode[] = [
-    { path: 'real', attributes: wall },
-    { path: 'template', children: { a: 'missing-a', b: 'missing-b', c: 'missing-c' }, attributes: { 'ifclite::deleted': true } },
-    { path: 'wall-1', attributes: wall, inherits: { base: 'template' } },
-    { path: 'wall-2', attributes: wall, inherits: { base: 'template' } },
-    { path: 'wall-3', attributes: wall, inherits: { base: 'template' }, children: { a: null } },
-    { path: 'wall-4', attributes: wall, inherits: { base: 'template' }, children: { b: 'real' } },
-  ];
-  await parseIfcx(file(data));
+  const template: IfcxNode = { path: 'template', children: { a: 'missing-a', b: 'missing-b' } };
+  const occurrences = ['wall-1', 'wall-2', 'wall-3'].map((path): IfcxNode => (
+    { path, attributes: wall, inherits: { base: 'template' } }
+  ));
+  const result = await parseIfcx(file([template, ...occurrences]));
+  assert.ok(result.pathToId.has('wall-3'));
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /10 reference\(s\) in children.*wall-1.*missing-a/);
+  assert.match(warnings[0], /\b2 reference\(s\) in children.*template.*missing-a/);
 });

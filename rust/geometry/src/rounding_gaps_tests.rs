@@ -103,6 +103,26 @@ fn two_bodies_with_a_narrow_joint_stay_two_14824() {
     }
 }
 
+/// Two layers with a real gap of 0.3 mm between them, stored near their origin and far out,
+/// where the reach is at its longest: also when both are open towards each other.
+#[test]
+fn two_layers_with_a_real_gap_stay_two_at_any_distance_14824() {
+    for out in [0.0, 50.0, 200.0, 900.0] {
+        for hollow in [false, true] {
+            let (mut a, mut b) = (boxed(SIZE).shifted(out), boxed(SIZE).shifted(out + 1.0003));
+            if hollow {
+                a.indices.drain(30..36);
+                b.indices.drain(24..30);
+            }
+            assert!(join_rounding_gaps(&[a.part(), b.part()]).is_none(), "{out} m, {hollow}");
+            a.indices.extend(b.indices.iter().map(|i| i + 36));
+            a.positions.extend(&b.positions);
+            assert_eq!(closed(&[a.part()]), !hollow);
+            assert!(a.joined().is_none(), "{out} m, {hollow}, one part");
+        }
+    }
+}
+
 /// Of two positions used equally often, the first in the order of the triangles stays.
 /// That order is part of the mesh, so neither threads nor hash tables decide.
 #[test]

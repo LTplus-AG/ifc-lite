@@ -6,7 +6,7 @@ import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { cleanup, render, waitFor } from '@/test/render.js';
+import { cleanup, press, render, waitFor } from '@/test/render.js';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from './dropdown-menu.js';
@@ -52,4 +52,13 @@ it('a submenu closes when the pointer stays on another row', async () => {
   await openSubmenu();
   await crossOtherRow();
   await waitFor(() => row('Target') === undefined, 'the submenu closes');
+});
+
+it('a submenu left and entered again with the arrow keys stays open', async () => {
+  await openSubmenu();
+  await act(async () => { press(row('Target')!, 'ArrowLeft'); });
+  assert.equal(document.activeElement, row('More'));
+  await act(async () => { press(row('More')!, 'ArrowRight'); });
+  await pause(600);
+  assert.ok(row('Target')?.contains(document.activeElement), 'the keyboard is still in the submenu');
 });

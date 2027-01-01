@@ -10,6 +10,16 @@
 
 import type { CutSegment } from './types.js';
 
+/**
+ * A cut line as `SectionCutter` makes it, with a word for the polygon builder that is not part of the
+ * package's types. `reversed`: whether `p0`-`p1` runs the other way than the source triangle's winding asks
+ * for. Taken the right way round, the cut lines of a closed body all have its inside on the same side, so
+ * their signed areas add up to its area. Absent when the source does not say (the GPU cutter, a hand-built segment).
+ */
+export interface SidedCutSegment extends CutSegment {
+  reversed?: boolean;
+}
+
 /** Steps left for one cut, shared by everything that checks it. */
 export interface Work { left: number }
 
@@ -17,10 +27,11 @@ export interface Work { left: number }
 const SWEEP = { x: 0.8137, y: 0.5813 };
 
 /**
- * At every point as many lines arrive as leave, and the free side of a line is never the inside of a
- * piece that runs the other way round. `false` too when `work` runs out.
+ * The area the cut lines enclose once ends within `tolerance` are one point, or `null` when they don't agree:
+ * at every point as many lines must arrive as leave, and the free side of a line is never the inside of a
+ * piece that runs the other way round. `null` too when `work` runs out.
  */
-export function sidesAgree(segments: readonly CutSegment[], tolerance: number, work: Work): boolean {
+export function agreedArea(segments: readonly SidedCutSegment[], tolerance: number, work: Work): number | null {
   const n = segments.length, o = segments[0].p0_2d;
   // Line i runs from point 2i to point 2i + 1, the part on its left (or all of them: on its right).
   const x = new Float64Array(n * 2), y = new Float64Array(n * 2);
@@ -31,7 +42,7 @@ export function sidesAgree(segments: readonly CutSegment[], tolerance: number, w
     x[i * 2 + 1] = to.x - o.x; y[i * 2 + 1] = to.y - o.y;
   }
   const at = weld(x, y, tolerance, work);
-  if (!at) return false;
+  if (!at) return null;
 
   const leaving = new Int32Array(n * 2), balance = new Int32Array(n * 2), into = new Int32Array(n * 2);
   let twice = 0;
@@ -42,8 +53,8 @@ export function sidesAgree(segments: readonly CutSegment[], tolerance: number, w
     into[b] = i;
     twice += x[a] * y[b] - y[a] * x[b];
   }
-  if (twice === 0) return false;
-  for (let i = 0; i < balance.length; i++) if (balance[i] !== 0) return false;
+  if (twice === 0) return null;
+  for (let i = 0; i < balance.length; i++) if (balance[i] !== 0) return null;
 
   // One line tells for a whole stretch of the outline: a plain ring, or from one point where rings meet to the next.
   const side = Math.sign(twice), least = tolerance * 4, length = new Float64Array(n);
@@ -60,11 +71,11 @@ export function sidesAgree(segments: readonly CutSegment[], tolerance: number, w
   for (const i of longest) {
     if (i < 0) continue;
     const a = at[i * 2], b = at[i * 2 + 1];
-    if ((work.left -= n) < 0) return false;
+    if ((work.left -= n) < 0) return null;
     const off = side * tolerance / length[i];
-    if (side * winding(x, y, at, (x[a] + x[b]) / 2 + (y[b] - y[a]) * off, (y[a] + y[b]) / 2 - (x[b] - x[a]) * off) < 0) return false;
+    if (side * winding(x, y, at, (x[a] + x[b]) / 2 + (y[b] - y[a]) * off, (y[a] + y[b]) / 2 - (x[b] - x[a]) * off) < 0) return null;
   }
-  return true;
+  return Math.abs(twice) / 2;
 }
 
 /** How often the lines run round a point, counted to the left. */

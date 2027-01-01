@@ -12,8 +12,9 @@ import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { polygonSignedArea } from './math.js';
 import { PolygonBuilder } from './polygon-builder.js';
+import type { SidedCutSegment } from './polygon-cut-sides.js';
 import { SectionCutter } from './section-cutter.js';
-import type { CutSegment, DrawingPolygon, Point2D } from './types.js';
+import type { DrawingPolygon, Point2D } from './types.js';
 
 type Color = [number, number, number, number];
 type XZ = [number, number];
@@ -46,7 +47,7 @@ const path = (...points: XZ[]): Array<[XZ, XZ]> => points.slice(1).map((p, i) =>
 const box = (x0: number, x1: number, z0: number, z1: number): XZ[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
 
 /** Cut lines of one colour as they are, for what the cutter would sort out as an open surface. */
-const cut = (color: Color, ...lines: Array<[XZ, XZ]>): CutSegment[] => lines.map(([a, b]) => ({
+const cut = (color: Color, ...lines: Array<[XZ, XZ]>): SidedCutSegment[] => lines.map(([a, b]) => ({
   p0: { x: a[0], y: 0, z: a[1] }, p1: { x: b[0], y: 0, z: b[1] },
   p0_2d: { x: a[0], y: a[1] }, p1_2d: { x: b[0], y: b[1] }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, color, reversed: false,
 }));
@@ -335,7 +336,7 @@ describe('fills of a part of several colours', () => {
 
   it.each(['up', 'down'])('a block without its lower edge is not joined through the body below it, the cut lines running %s', (way) => {
     // From below: BLUE, GREEN on it, a gap, and a second BLUE block whose lower edge at 0.54 is missing.
-    const lines = (color: Color, ...points: XZ[]): CutSegment[] =>
+    const lines = (color: Color, ...points: XZ[]): SidedCutSegment[] =>
       cut(color, ...path(...(way === 'up' ? points : points.reverse()))).map((s) => ({ ...s, reversed: (points.length === 2) === (way === 'up') }));
     const polygons = new PolygonBuilder().buildPolygons([
       ...lines(BLUE, [0, 0], [0, 0.22]), ...lines(BLUE, [0, 0], [1, 0], [1, 0.22]),
@@ -381,6 +382,30 @@ describe('fills of a part of several colours', () => {
     expect(polygons).toHaveLength(2);
   });
 
+  it.each([false, true])('a line of 0.15 mm turned round in another body does not exchange the colours of two panels (turned: %s)', (turned) => {
+    // Too short to have a side, but 4 m from the first point it adds 6 cm² to the sum: what RED over both panels and GREEN in the gap are too large.
+    const hollow = cut(BLUE, ...path([4.4, 0], [4.4, 0.1], [4.5, 0.1], [4.5, 0.05015], [4.5, 0.05], [4.5, 0], [4.4, 0]));
+    const polygons = new PolygonBuilder().buildPolygons([
+      ...cut(RED, ...path([0.5, 0.06], [0, 0.06], [0, 0], [0.5, 0]), ...path([1.505, 0], [2.005, 0], [2.005, 0.06], [1.505, 0.06])),
+      ...cut(GREEN, ...path([0.5, 0], [1, 0], [1, 0.06], [0.5, 0.06]), ...path([1.505, 0.06], [1.005, 0.06], [1.005, 0], [1.505, 0])),
+      ...cut(BLUE, ...path([4.3, -0.1], [4.6, -0.1], [4.6, 0.2], [4.3, 0.2], [4.3, -0.1])),
+      ...hollow.map((s, i) => ({ ...s, reversed: turned && i === 3 })),
+    ]);
+
+    expect(near(polygons, RED, [box(0, 0.5, 0, 0.06), box(1.505, 2.005, 0, 0.06)])).toBe(true);
+    expect(near(polygons, GREEN, [box(0.5, 1, 0, 0.06), box(1.005, 1.505, 0, 0.06)])).toBe(true);
+    expect(near(polygons, BLUE, [box(4.3, 4.6, -0.1, 0.2)])).toBe(true);
+  });
+
+  it.each([true, false])('end faces without a colour are not joined across the gap between two rails (sides known: %s)', (sided) => {
+    const ends = cut(GREY, [[0.1, 0], [0.1, 0.08]], [[1.1, 0.08], [1.1, 0]]).map(({ color: _, ...s }) => ({ ...s, materialId: 99 }));
+    const rails = cut(RED, ...path([0.1, 0.08], [0, 0.08], [0, 0], [0.1, 0]), ...path([1.1, 0], [1.2, 0], [1.2, 0.08], [1.1, 0.08]));
+    const polygons = new PolygonBuilder().buildPolygons([...rails, ...ends].map(({ reversed, ...s }) => (sided ? { ...s, reversed } : s)));
+
+    expect(corners(polygons, RED)).toEqual(rings(box(0, 0.1, 0, 0.08), box(1.1, 1.2, 0, 0.08)));
+    expect(polygons).toHaveLength(2);
+  });
+
   it('hundreds of touching boards: a cut line is not read once for each of them', () => {
     const count = 512, height = 1 / 32;
     const ring = (shape: XZ[]): Array<[XZ, XZ]> => path(...shape, shape[0]);
@@ -404,7 +429,7 @@ describe('fills of a part of several colours', () => {
     const [probe, ...board] = cut(BLUE, ...path(...box(-1, count, -0.1, -0.05), [-1, -0.1]));
     let passes = 0;
     const start = probe.p0_2d;
-    const counted: CutSegment = { ...probe, get p0_2d() { passes++; return start; } };
+    const counted: SidedCutSegment = { ...probe, get p0_2d() { passes++; return start; } };
     const polygons = new PolygonBuilder().buildPolygons([...cut(RED, ...members), counted, ...board]);
 
     expect(corners(polygons, RED)).toHaveLength(count);

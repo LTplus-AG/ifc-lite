@@ -27,6 +27,7 @@ import { PolygonBuilder } from './polygon-builder.js';
 import { OpenSurfaceIndex } from './open-surface.js';
 import { cutPointNoiseCoord } from './cut-noise.js';
 import { intersectTrianglePlane, vertexPlaneEpsilon, viewedSide } from './plane-side.js';
+import type { SidedCutSegment } from './polygon-cut-sides.js';
 import { yieldForPaint } from '@ifc-lite/data/yield';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -252,7 +253,7 @@ export class SectionCutter {
           Math.abs(p2x), Math.abs(p2y), Math.abs(p2z),
         );
 
-        segments.push({
+        const segment: SidedCutSegment = {
           p0: intersection.p0,
           p1: intersection.p1,
           p0_2d,
@@ -266,7 +267,8 @@ export class SectionCutter {
           localMaxCoord: cutPointNoiseCoord(
             positions, i0, i1, i2, this.config, maxLocal, intersection,
           ),
-        });
+        };
+        segments.push(segment);
       }
     }
 

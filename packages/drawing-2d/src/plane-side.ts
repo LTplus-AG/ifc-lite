@@ -60,7 +60,7 @@ export function vertexPlaneEpsilon(
  * their plane tolerances and `viewed` the sign of the side the drawing looks at. A vertex is on the viewed side when
  * its distance is beyond its tolerance on that side, and on the far side otherwise; the segment joins the two edges
  * that change side. Where the far-side vertex of such an edge lies within its tolerance of the plane, the cut passes
- * through that vertex. `reversed`: whether `p0`-`p1` runs against the triangle's winding (see `CutSegment.reversed`).
+ * through that vertex. `reversed`: whether `p0`-`p1` runs against the triangle's winding (see `SidedCutSegment`).
  */
 export function intersectTrianglePlane(
   v0: Vec3, v1: Vec3, v2: Vec3,

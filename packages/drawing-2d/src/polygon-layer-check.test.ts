@@ -8,8 +8,9 @@ import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { LayerCheck } from './polygon-layer-check.js';
 import { PolygonBuilder } from './polygon-builder.js';
+import type { SidedCutSegment } from './polygon-cut-sides.js';
 import { SectionCutter } from './section-cutter.js';
-import type { CutSegment, DrawingPolygon, Point2D, SectionPlaneConfig } from './types.js';
+import type { DrawingPolygon, Point2D, SectionPlaneConfig } from './types.js';
 
 type XYZ = [number, number, number];
 type Color = [number, number, number, number];
@@ -34,7 +35,7 @@ function wall(depths: number[], origin: XYZ = [0, 0, 0]): MeshData[] {
   });
 }
 
-const cut = (meshes: MeshData[], plane = PLAN): CutSegment[] => {
+const cut = (meshes: MeshData[], plane = PLAN): SidedCutSegment[] => {
   const cutter = new SectionCutter(plane);
   return meshes.flatMap((mesh) => cutter.cutSingleMesh(mesh).segments);
 };
@@ -103,7 +104,7 @@ describe('LayerCheck', () => {
   it('measures holes and thin fills as well 2,900 km from the origin as at it', () => {
     for (const [dx, dy] of [[0, 0], [2_600_000, 1_200_000]]) {
       const at = (ring: Point2D[]): Point2D[] => ring.map((p) => ({ x: p.x + dx, y: p.y + dy }));
-      const lines = (ring: Point2D[], reversed: boolean): CutSegment[] => at(ring).map((p, i, all) => {
+      const lines = (ring: Point2D[], reversed: boolean): SidedCutSegment[] => at(ring).map((p, i, all) => {
         const q = all[(i + 1) % all.length];
         return { p0: { ...p, z: 0 }, p1: { ...q, z: 0 }, p0_2d: p, p1_2d: q, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, reversed };
       });

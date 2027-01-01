@@ -7,9 +7,9 @@
  * how they were closed, so no way of closing them has to be trusted.
  */
 
-import type { CutSegment, DrawingPolygon, Point2D } from './types.js';
+import type { DrawingPolygon, Point2D } from './types.js';
 import { polygonLocalArea } from './math.js';
-import { sidesAgree, type Work } from './polygon-cut-sides.js';
+import { agreedArea, type SidedCutSegment, type Work } from './polygon-cut-sides.js';
 
 /**
  * How far the fills' area may be off, as a share of the weld tolerance, over the whole length of the cut.
@@ -33,7 +33,7 @@ export class LayerCheck {
   private readonly areaTolerance: number;
   private readonly work: Work = { left: MOST_WORK };
 
-  constructor(private readonly segments: readonly CutSegment[], private readonly tolerance: number) {
+  constructor(private readonly segments: readonly SidedCutSegment[], private readonly tolerance: number) {
     // Each line with the same point of the part makes a triangle; their signed areas add up to the part's,
     // whatever the order of the lines. Lines between layers are not in the cut and do not count.
     const o = segments[0].p0_2d;
@@ -52,10 +52,19 @@ export class LayerCheck {
     return !Number.isNaN(this.area);
   }
 
-  /** Whether the lines agree on where the part is, so that its area is one. Asked before anything but the layers' own closure is taken. */
+  /** Whether the work is used up: nothing passes any more. */
+  get spent(): boolean {
+    return this.work.left < 0;
+  }
+
+  /**
+   * Whether the lines agree on where the part is, and on its area: a line too short to have a side is not
+   * asked, but can still add to the sum. Asked before anything but the layers' own closure is taken.
+   */
   trusted(): boolean {
     // Ends may be a little farther apart than the weld tolerance: 0.12 mm in a wall of ISSUE_068 that is right apart from that.
-    return sidesAgree(this.segments, this.tolerance * 2, this.work);
+    const area = agreedArea(this.segments, this.tolerance * 2, this.work);
+    return area !== null && Math.abs(area - this.area) <= this.areaTolerance;
   }
 
   /** The layers together are as large as the part, and every line they draw divides two things. `false` too when that takes too much work. */

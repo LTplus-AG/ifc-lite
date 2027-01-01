@@ -230,11 +230,13 @@ export class PolygonBuilder {
     const fills = (loops: PolygonLoop[][]): DrawingPolygon[][] => groups.map(({ segments: [layer] }, i) =>
       this.buildColorGroupPolygons(layer, multiMaterial ? layer.color : undefined, loops[i]).map((p) => ({ ...p, ...layerStamp(layer) })));
 
-    const separate = fills(groups.map((group) => this.buildLoops(this.chainsOf(group), multiMaterial)));
-    if (!multiMaterial) return separate.flat();
+    const separate = fills(groups.map((group) => this.buildLoops(this.chainsOf(group), multiMaterial && group.segments[0].color !== undefined)));
+    // Layers that are closed rings already would close the same way again.
+    if (!multiMaterial || groups.every((group) => this.isClosed(group))) return separate.flat();
     const check = new LayerCheck(segments, this.tolerance);
     if (!check.possible || check.passes(separate) || !check.trusted()) return separate.flat();
     for (const closing of layerClosings(segments, this.tolerance)) {
+      if (check.spent) break;
       const loops: PolygonLoop[][] = [];
       for (const group of groups) {
         const closed = closing(this.chainsToClose(group));
@@ -298,8 +300,15 @@ export class PolygonBuilder {
 
   /** The same for {@link layerClosings}: segments too short for a plain assembly are joined with more care. */
   private chainsToClose(group: LayerSegments): SegmentChain[] {
-    const short = this.tolerance * 2;
-    return group.segments.some((s) => point2DDistance(s.p0_2d, s.p1_2d) < short) ? this.assemble(group.segments, true) : this.chainsOf(group);
+    return this.hasShort(group) ? this.assemble(group.segments, true) : this.chainsOf(group);
+  }
+
+  private hasShort({ segments }: LayerSegments): boolean {
+    return segments.some((s) => point2DDistance(s.p0_2d, s.p1_2d) < this.tolerance * 2);
+  }
+
+  private isClosed(group: LayerSegments): boolean {
+    return this.chainsOf(group).every(({ points, closed }) => closed && points.length >= 3) && !this.hasShort(group);
   }
 
   private assemble(segments: CutSegment[], nearerEnd: boolean): SegmentChain[] {

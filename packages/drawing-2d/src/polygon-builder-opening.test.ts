@@ -15,6 +15,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { PolygonBuilder } from './polygon-builder.js';
+import type { SidedCutSegment } from './polygon-cut-sides.js';
 import { polygonSignedArea } from './math.js';
 import type { CutSegment, Point2D, DrawingPolygon } from './types.js';
 
@@ -39,8 +40,8 @@ function layerBand(
   faceHi: boolean,
   entityId: number,
   color: [number, number, number, number],
-): CutSegment[] {
-  const segs: CutSegment[] = [];
+): SidedCutSegment[] {
+  const segs: SidedCutSegment[] = [];
   const seg = (ax: number, ay: number, bx: number, by: number, reversed: boolean) =>
     segs.push({
       p0: { x: ax, y: ay, z: 0 }, p1: { x: bx, y: by, z: 0 },
@@ -220,10 +221,10 @@ describe('PolygonBuilder — opening-cut multilayer walls', () => {
     // ISSUE_068 #558537: two 0.0995 mm pieces near the end of a jamb. Walked by the wrong end, they close into
     // a ring of no size and cut the strip in two.
     const d = 9.95e-5;
-    const broken = (segments: CutSegment[]): CutSegment[] => segments.flatMap((s) => {
+    const broken = (segments: SidedCutSegment[]): SidedCutSegment[] => segments.flatMap((s) => {
       if (s.p0_2d.x !== 10 || s.p1_2d.x !== 10) return [s];
       const at = (y: number): Point2D => ({ x: 10, y });
-      const piece = (a: number, b: number): CutSegment => ({ ...s, p0_2d: at(a), p1_2d: at(b) });
+      const piece = (a: number, b: number): SidedCutSegment => ({ ...s, p0_2d: at(a), p1_2d: at(b) });
       return [piece(0.2, 0.2 + d), { ...piece(0.2 + 2 * d, 0.2 + d), reversed: !s.reversed }, piece(0.2 + 2 * d, 0.6)];
     });
     const segments = [
@@ -242,7 +243,7 @@ describe('PolygonBuilder — opening-cut multilayer walls', () => {
     // ISSUE_068 #144568: 0.06 mm of wall, its end face split into two pieces.
     const a = 5, b = 5 + 6e-5, mid = (a + b) / 2;
     const at = (x: number, y: number): Point2D => ({ x, y });
-    const sliver = (yFace: number, yIn: number, color: [number, number, number, number]): CutSegment[] =>
+    const sliver = (yFace: number, yIn: number, color: [number, number, number, number]): SidedCutSegment[] =>
       [[at(mid, yFace), at(a, yFace)], [at(mid, yFace), at(b, yFace)], [at(a, yFace), at(a, yIn)], [at(b, yFace), at(b, yIn)]]
         .map(([p, q], i) => ({ ...layerBand([LEFT], 0, 1, false, false, 9, color)[0], p0_2d: p, p1_2d: q, reversed: i % 2 === 0 }));
     const segments = [

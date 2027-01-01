@@ -200,11 +200,6 @@ export interface CutSegment {
    *  RTC origin keeps a tolerance scaled to the element (#2622).
    *  If absent (e.g. a hand-built segment), callers use the segment's own 2D magnitude. */
   localMaxCoord?: number;
-  /** @internal For the cutter and the polygon builder only, may change without notice.
-   *  Whether `p0`-`p1` runs the other way than the source triangle's winding asks for. Taken the right way
-   *  round, the cut lines of a closed body all have its inside on the same side, so their signed areas add up
-   *  to its area. Absent when the source does not say (the GPU cutter, a hand-built segment). */
-  reversed?: boolean;
 }
 
 /**

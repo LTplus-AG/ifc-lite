@@ -5,29 +5,28 @@
 /** When the cut lines of a part agree on which side of them it is (#16118). */
 
 import { describe, it, expect } from 'vitest';
-import { sidesAgree } from './polygon-cut-sides.js';
-import type { CutSegment } from './types.js';
+import { agreedArea, type SidedCutSegment } from './polygon-cut-sides.js';
 
 type XY = [number, number];
 
 const TOLERANCE = 1e-4;
 
 /** A line with the part on its left. Every second one is stored the other way round, as the cutter does. */
-const line = ([x0, y0]: XY, [x1, y1]: XY, i = 0): CutSegment => {
+const line = ([x0, y0]: XY, [x1, y1]: XY, i = 0): SidedCutSegment => {
   const a = { x: x0, y: y0 }, b = { x: x1, y: y1 }, reversed = i % 2 === 1;
   const [p, q] = reversed ? [b, a] : [a, b];
   return { p0: { ...p, z: 0 }, p1: { ...q, z: 0 }, p0_2d: p, p1_2d: q, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, reversed };
 };
 /** A closed body with its corners counter-clockwise. */
-const body = (x0: number, x1: number, y0: number, y1: number): CutSegment[] =>
+const body = (x0: number, x1: number, y0: number, y1: number): SidedCutSegment[] =>
   ([[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as XY[]).map((p, i, all) => line(p, all[(i + 1) % 4], i));
 /** The same with its faces turned round: a hole, or a mirrored body. */
-const turned = (...at: [number, number, number, number]): CutSegment[] => body(...at).map((s) => ({ ...s, reversed: !s.reversed }));
+const turned = (...at: [number, number, number, number]): SidedCutSegment[] => body(...at).map((s) => ({ ...s, reversed: !s.reversed }));
 
-const agree = (segments: CutSegment[], most = 100_000): boolean => sidesAgree(segments, TOLERANCE, { left: most });
+const agree = (segments: SidedCutSegment[], most = 100_000): boolean => agreedArea(segments, TOLERANCE, { left: most }) !== null;
 
-describe('sidesAgree', () => {
-  it.each<[string, CutSegment[]]>([
+describe('agreedArea', () => {
+  it.each<[string, SidedCutSegment[]]>([
     ['one body', body(0, 1, 0, 1)],
     ['one mirrored as a whole', turned(0, 1, 0, 1)],
     ['two apart', [...body(0, 1, 0, 1), ...body(2, 3, 0, 1)]],
@@ -43,7 +42,7 @@ describe('sidesAgree', () => {
     expect(agree(segments.map((s) => ({ ...s, p0_2d: far(s.p0_2d), p1_2d: far(s.p1_2d) })))).toBe(true);
   });
 
-  it.each<[string, CutSegment[]]>([
+  it.each<[string, SidedCutSegment[]]>([
     ['a line turned round', body(0, 1, 0, 1).map((s, i) => (i === 2 ? { ...s, reversed: !s.reversed } : s))],
     ['two parallel lines turned round', body(0, 1, 0, 1).map((s, i) => (i % 2 ? { ...s, reversed: !s.reversed } : s))],
     ['a line missing', body(0, 1, 0, 1).slice(1)],
@@ -57,7 +56,7 @@ describe('sidesAgree', () => {
 
   it('does not ask every line where long outlines meet in a point, as in a wall cut lengthwise', () => {
     // Seven bodies corner to corner, each side in 20 pieces.
-    const fine = (segments: CutSegment[]): CutSegment[] => segments.flatMap(({ p0_2d: p, p1_2d: q, reversed }) =>
+    const fine = (segments: SidedCutSegment[]): SidedCutSegment[] => segments.flatMap(({ p0_2d: p, p1_2d: q, reversed }) =>
       Array.from({ length: 20 }, (_, k) => {
         const at = (s: number): XY => [p.x + (q.x - p.x) * s, p.y + (q.y - p.y) * s];
         const [from, to] = [at(k / 20), at((k + 1) / 20)];
@@ -72,7 +71,7 @@ describe('sidesAgree', () => {
   it('gives up when the work runs out', () => {
     const many = Array.from({ length: 50 }, (_, i) => body(i * 2, i * 2 + 1, 0, 1)).flat();
     const work = { left: 100_000 };
-    expect(sidesAgree(many, TOLERANCE, work)).toBe(true);
+    expect(agreedArea(many, TOLERANCE, work)).toBeCloseTo(50, 9);
     const used = 100_000 - work.left;
     expect(agree(many, used)).toBe(true);
     expect(agree(many, used - 1)).toBe(false);

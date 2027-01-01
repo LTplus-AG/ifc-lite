@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Issue #16108: the slopes of I, asymmetric I, U and T sections, the flange
-//! edge radii of I sections and the bend radius of C sections were ignored.
+//! edge radii of I sections and the bend radius of C sections were ignored, and
+//! Z sections were mirrored, too wide and without radii.
 //!
 //! Expected corners are worked out by hand from the schema's figures. Arcs are
 //! checked against a centre on the corner's bisector, which the code under test
@@ -17,6 +18,8 @@ use TessellationQuality::{High, Highest, Low, Lowest, Medium};
 
 #[path = "issue_16108/limits.rs"]
 mod limits;
+#[path = "issue_16108/z_section.rs"]
+mod z_section;
 
 /// A corner of the section without its roundings, and the radius drawn there.
 type Corner = ([f64; 2], f64);

@@ -292,42 +292,49 @@ impl ProfileProcessor {
     /// Process Z-shape profile
     /// IfcZShapeProfileDef: ProfileType, ProfileName, Position, Depth, FlangeWidth, WebThickness, FlangeThickness, ...
     pub(super) fn process_z_shape(&self, profile: &DecodedEntity) -> Result<Profile2D> {
-        let depth = profile
-            .real_at(slot::IfcZShapeProfileDef::DEPTH)
-            .ok_or_else(|| Error::geometry("Z-Shape missing Depth".to_string()))?;
-        let flange_width = profile
-            .real_at(slot::IfcZShapeProfileDef::FLANGE_WIDTH)
-            .ok_or_else(|| Error::geometry("Z-Shape missing FlangeWidth".to_string()))?;
-        let web_thickness = profile
-            .real_at(slot::IfcZShapeProfileDef::WEB_THICKNESS)
-            .ok_or_else(|| Error::geometry("Z-Shape missing WebThickness".to_string()))?;
-        let flange_thickness = profile
-            .real_at(slot::IfcZShapeProfileDef::FLANGE_THICKNESS)
-            .ok_or_else(|| Error::geometry("Z-Shape missing FlangeThickness".to_string()))?;
-        require_positive(depth, "Z-Shape Depth")?;
-        require_positive(flange_width, "Z-Shape FlangeWidth")?;
-        require_positive(web_thickness, "Z-Shape WebThickness")?;
-        require_positive(flange_thickness, "Z-Shape FlangeThickness")?;
+        use slot::IfcZShapeProfileDef as Shape;
+        let depth = dimension(profile.real_at(Shape::DEPTH), "Z-Shape", "Depth")?;
+        let flange_width = dimension(profile.real_at(Shape::FLANGE_WIDTH), "Z-Shape", "FlangeWidth")?;
+        let web_thickness = dimension(profile.real_at(Shape::WEB_THICKNESS), "Z-Shape", "WebThickness")?;
+        let flange_thickness = dimension(profile.real_at(Shape::FLANGE_THICKNESS), "Z-Shape", "FlangeThickness")?;
+        // The schema's figure measures FlangeWidth from the toe to the far side
+        // of the web, so the flange reaches past the web by what is left.
+        let overhang = flange_width - web_thickness;
+        let clear = depth - flange_thickness;
+        require_positive(overhang, "Z-Shape FlangeWidth beyond the web")?;
+        // IFC2X3 WR21 and IFC4 ValidFlangeThickness both require a strict gap.
+        if flange_thickness >= depth * 0.5 {
+            return Err(Error::geometry_fmt(format_args!(
+                "Z-Shape FlangeThickness must be less than half the Depth"
+            )));
+        }
 
+        // FilletRadius rounds the two concave web↔flange junctions, EdgeRadius
+        // the inner edges of the two flange toes.
+        // Below Medium both collapse to 0 — sharp corners only (issue #1809).
+        let q = self.quality();
+        let radius = |value: Option<f64>, room: f64| {
+            q.profile_fillet_radius(value.unwrap_or(0.0).clamp(0.0, room))
+        };
+        let fillet = radius(profile.real_at(Shape::FILLET_RADIUS), overhang.min(clear));
+        let edge = radius(profile.real_at(Shape::EDGE_RADIUS), flange_thickness);
+
+        // Counter-clockwise. As in the figure, the top flange points to -X and
+        // the bottom flange to +X.
         let half_depth = depth / 2.0;
         let half_web = web_thickness / 2.0;
-
-        // Z-shape outline, listed clockwise (`process_parametric` reverses it).
-        let points = vec![
-            Point2::new(-half_web, -half_depth),
-            Point2::new(-half_web - flange_width, -half_depth),
-            Point2::new(-half_web - flange_width, -half_depth + flange_thickness),
-            Point2::new(-half_web, -half_depth + flange_thickness),
-            Point2::new(-half_web, half_depth - flange_thickness),
-            Point2::new(half_web, half_depth - flange_thickness),
-            Point2::new(half_web, half_depth),
-            Point2::new(half_web + flange_width, half_depth),
-            Point2::new(half_web + flange_width, half_depth - flange_thickness),
-            Point2::new(half_web, half_depth - flange_thickness),
-            Point2::new(half_web, -half_depth + flange_thickness),
-            Point2::new(-half_web, -half_depth + flange_thickness),
+        let toe = flange_width - half_web;
+        let sharp = [
+            Point2::new(-half_web, -half_depth),             // 0 heel of the bottom flange
+            Point2::new(toe, -half_depth),                   // 1 bottom toe outer
+            Point2::new(toe, -half_depth + flange_thickness), // 2 bottom toe inner (edge)
+            Point2::new(half_web, -half_depth + flange_thickness), // 3 bottom junction (fillet)
+            Point2::new(half_web, half_depth),               // 4 heel of the top flange
+            Point2::new(-toe, half_depth),                   // 5 top toe outer
+            Point2::new(-toe, half_depth - flange_thickness), // 6 top toe inner (edge)
+            Point2::new(-half_web, half_depth - flange_thickness), // 7 top junction (fillet)
         ];
-
-        Ok(Profile2D::new(points))
+        let radii = [(2, edge), (3, fillet), (6, edge), (7, fillet)];
+        Ok(Profile2D::new(fillet_outline(&sharp, &radii, q.profile_arc_segments(6, 2))))
     }
 }

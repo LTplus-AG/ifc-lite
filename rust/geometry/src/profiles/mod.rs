@@ -220,7 +220,9 @@ impl ProfileProcessor {
             IfcType::IfcUShapeProfileDef => self.process_u_shape(profile, decoder),
             IfcType::IfcTShapeProfileDef => self.process_t_shape(profile, decoder),
             IfcType::IfcCShapeProfileDef => self.process_c_shape(profile),
-            IfcType::IfcZShapeProfileDef => self.process_z_shape(profile),
+            IfcType::IfcZShapeProfileDef => self.process_z_shape(profile).inspect_err(|_| {
+                let _counted = decoder.refuse_malformed(profile.id);
+            }),
             IfcType::IfcCraneRailAShapeProfileDef => self.process_crane_rail_a(profile),
             IfcType::IfcCraneRailFShapeProfileDef => self.process_crane_rail_f(profile),
             _ => Err(Error::geometry(format!(
@@ -231,7 +233,7 @@ impl ProfileProcessor {
 
         // Parameterised profiles are defined centred on their bounding box (the
         // Position placement below is relative to that origin), yet several
-        // builders (L/U/T/C) emit from a corner, and T/Z listed their points
+        // builders (L/U/T/C) emit from a corner, and T lists its points
         // clockwise: centre and pin the outer loop's CCW contract here, once.
         base_profile.center_on_bbox();
         base_profile.make_outer_ccw();

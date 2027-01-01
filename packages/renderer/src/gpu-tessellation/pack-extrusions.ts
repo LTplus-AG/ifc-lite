@@ -149,7 +149,7 @@ export function parametricExtrusionBudget(
       return solid(12, p1 * 0.5, p0 * 0.5);
     }
     case ParametricProfileKind.ZShape:
-      // Rust CPU `process_z_shape` emits a distinct 12-vertex outline; route to CPU fallback to guarantee equivalence parity.
+      // The shader has no Z outline: always the CPU fallback.
       return null;
     case ParametricProfileKind.Trapezium: {
       if (!f32Pos(p0) || !f32Pos(p1) || !f32Pos(p2) || !f32Finite(p3)) return null;

@@ -124,9 +124,7 @@ impl TessellationQuality {
     /// Fillet / edge radius for a **parametric steel-section corner**, given the
     /// model's declared `radius`.
     ///
-    /// Callers are the builders of `IfcI/AsymmetricI/L/U/T/CShapeProfileDef`.
-    /// `IfcZShapeProfileDef` builds a plain sharp point list and ignores its
-    /// radius attributes, so it never reaches here.
+    /// Callers are the builders of `IfcI/AsymmetricI/L/U/T/C/ZShapeProfileDef`.
     ///
     /// Below `Medium` the radius collapses to `0.0`, so the corner is emitted
     /// sharp instead of as an arc: an I-section drops from ~28 outline vertices

@@ -79,7 +79,7 @@ fn emit_extrusion(
     let Ok(Some(profile)) = decoder.resolve_ref(profile_attr) else {
         return false;
     };
-    // Rust CPU process_z_shape emits a distinct 12-vertex outline; keep ZShape on CPU for 100% parity.
+    // The shader has no Z outline, so these sections stay on the CPU.
     if profile.ifc_type == IfcType::IfcZShapeProfileDef {
         return false;
     }

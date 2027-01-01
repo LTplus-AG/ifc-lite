@@ -447,6 +447,8 @@ impl<'a> EntityDecoder<'a> {
     pub fn with_arc_columnar_index<T>(content: &'a T, index: Arc<ColumnarEntityIndex>) -> Self;
     /// Install a direct-address index for a source with u32 byte offsets
     pub fn set_dense_index(&mut self, index: Arc<DenseEntityIndex>);
+    /// Native only: install a bitmap index for ids with gaps
+    pub fn set_rank_index(&mut self, index: Arc<RankEntityIndex>);
 
     /// Decode an entity by express id (cached)
     pub fn decode_by_id(&mut self, entity_id: u32) -> Result<DecodedEntity>;
@@ -474,8 +476,16 @@ refusals in `refused_records()`.
 IDs and `u32` span columns. It returns `None` if the columns disagree or direct
 addressing would allocate more than compact columns. `lookup(id)` preserves
 missing IDs and empty spans. Install an index only on a decoder for the same
-source. Native loading selects this representation when suitable, uses compact
-sorted columns for sparse IDs, and retains the hash-index path for sources whose
+source.
+
+`RankEntityIndex::try_from_sorted_rows(&[(id, start, length)])` (native only) is
+the constant-time lookup for IDs with gaps: one bit per ID and one span per
+entity, with the spans found by counting bits. It returns `None` for unsorted or
+duplicate rows, and for IDs so sparse that the bitmap would take more memory than
+the columns do.
+
+Native loading uses the direct index for dense IDs, the bitmap index for IDs with
+gaps and compact sorted columns for the rest. It retains the hash-index path for sources whose
 offsets exceed `u32`. Caller-supplied `Arc<EntityIndex>` values remain supported.
 Compact staging has a source-based row budget; denser record streams switch to
 hash indexing during the scan, coalescing duplicate IDs as they arrive.

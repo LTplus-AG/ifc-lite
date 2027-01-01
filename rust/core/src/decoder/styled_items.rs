@@ -27,6 +27,8 @@ impl EntityDecoder<'_> {
             (_, Some(crate::columnar_index::EntityIndexStore::Columnar(index))) => {
                 &index.styled_item_index
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            (_, Some(crate::columnar_index::EntityIndexStore::Rank(index))) => &index.styled_item_index,
             // Preserve the existing decoder-local hash/dense cache domain and
             // refusal attribution rather than silently hoisting it model-wide.
             _ => &self.styled_item_index,

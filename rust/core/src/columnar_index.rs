@@ -25,9 +25,9 @@
 //! `starts`/`lengths` are `u32`, which is only sound while the source file is
 //! < 4 GiB. WASM ingestion (`setEntityIndex` and `cached_entity_index`) already
 //! lives in that linear address space and delivers `&[u32]` columns. The native
-//! processor also uses this representation for large sources with sparse ids,
-//! after checking their byte length fits `u32`; dense ids may use
-//! [`crate::DenseEntityIndex`]. Wider native sources keep the `usize`-carrying
+//! processor also uses this representation for large sources with very sparse
+//! ids, after checking their byte length fits `u32`; dense ids use
+//! [`crate::DenseEntityIndex`] and ids with gaps `RankEntityIndex` (#16045). Wider native sources keep the `usize`-carrying
 //! [`EntityIndex`](crate::EntityIndex) hashmap.
 //!
 //! # Duplicate express ids

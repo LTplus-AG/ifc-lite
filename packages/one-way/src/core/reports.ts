@@ -5,7 +5,7 @@
 import type { Problem } from '../types/model.js';
 
 /**
- * Where everybody writes down what is missing or wrong in the model as a whole. What concerns only one result, such as a
+ * Where everybody writes down what is missing or wrong in the model as a whole, in one state. What concerns only one result, such as a
  * name that somebody asked for, goes into the `problems` of that result and not in here.
  */
 export class Reports {

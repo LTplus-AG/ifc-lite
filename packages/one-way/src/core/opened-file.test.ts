@@ -8,18 +8,47 @@ import { open } from '../index.js';
 import { fileOf } from '../model.js';
 import { Reports } from './reports.js';
 
+const opened = async () => fileOf(await open(houseFile(), { shapes: 'none' }));
+
 it('each change makes a new state; one that fails leaves the state as it was', async () => {
-  const file = fileOf(await open(houseFile(), { shapes: 'none' }));
+  const file = await opened();
   const first = await file.now();
-  const same = { edits: first.edits, ids: first.ids };
   const order: number[] = [];
-  const second = file.change(async (before) => { await Promise.resolve(); order.push(before.revision); return same; });
+  const second = file.change(async (before) => { await Promise.resolve(); order.push(before.revision); return first; });
   const failed = file.change(async (before) => { order.push(before.revision); throw new Error('no'); });
-  const third = file.change(async (before) => { order.push(before.revision); return same; });
+  const third = file.change(async (before) => { order.push(before.revision); return first; });
   await expect(failed).rejects.toThrow('no');
   expect([(await second).revision, (await third).revision, (await file.now()).revision]).toEqual([1, 2, 2]);
   expect(order).toEqual([0, 1, 1]);
-  expect([first.revision, (await file.now()).store === first.store]).toEqual([0, true]);
+  expect(first.revision).toBe(0);
+});
+
+it('going back gives the very same state again, and refuses after a later change', async () => {
+  const file = await opened();
+  const first = await file.now();
+  const second = await file.change(async () => first);
+  const third = await file.change(async () => first);
+  expect(await file.goBack(second, first)).toBe(false);
+  expect(await file.now()).toBe(third);
+  expect(await file.goBack(third, second)).toBe(true);
+  expect(await file.goBack(second, first)).toBe(true);
+  expect(await file.now()).toBe(first);
+});
+
+it('problems of an older state are not those of the new one', async () => {
+  const file = await opened();
+  const first = await file.now();
+  first.reports.add(problem('stair not drawn'));
+  const second = await file.change(async () => first);
+  expect([first.reports.soFar().length, second.reports.soFar().length]).toEqual([1, 0]);
+});
+
+it('a model that is closed during a change does not change any more', async () => {
+  const file = await opened();
+  const first = await file.now();
+  const change = file.change(async () => { file.end(new Error('closed')); return first; });
+  await expect(change).rejects.toThrow('closed');
+  expect(await file.now()).toBe(first);
 });
 
 const problem = (message: string) => ({ code: 'not-read' as const, message, ids: [] });

@@ -18,7 +18,8 @@ export function whileOpen<T>(ended: AbortSignal, start: () => Promise<T>): Promi
     const stop = () => reject(ended.reason);
     // Registered before the work starts, so the reason of the end always comes before an error the end causes inside.
     ended.addEventListener('abort', stop, { once: true });
-    start().then(resolve, reject).finally(() => ended.removeEventListener('abort', stop));
+    // An error thrown at once comes the same way as a later one, and the listener goes in both cases.
+    (async () => start())().then(resolve, reject).finally(() => ended.removeEventListener('abort', stop));
   });
 }
 

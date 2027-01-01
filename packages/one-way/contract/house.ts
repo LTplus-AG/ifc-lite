@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { openedFile } from '../src/core/opened-file.js';
+import { openedFile, type RawPart, type ShapeSource } from '../src/core/opened-file.js';
 import { makeModel } from '../src/model.js';
 import { readData } from '../src/open/open.js';
-import type { Model, Part } from '../src/types/model.js';
+import type { Model } from '../src/types/model.js';
 
 /** Ids in the small house. 22 characters each, like in a real file. */
 export const ID = {
@@ -74,15 +74,16 @@ export function houseFile(options?: HouseOptions): File {
   return new File([houseText(options)], 'house.ifc');
 }
 
-const SHAPED: readonly (readonly [number, string, readonly string[]])[] = [
-  [number.wall, ID.wall, []], [number.wallBroken, ID.wallBroken, []], [number.wallPlain, ID.wallPlain, []],
-  [number.flightA, ID.flightA, [ID.stair]], [number.flightB, ID.flightB, [ID.stair]],
+const SHAPED: readonly (readonly [key: number, id: string])[] = [
+  [number.wall, ID.wall], [number.wallBroken, ID.wallBroken], [number.wallPlain, ID.wallPlain], [number.flightA, ID.flightA], [number.flightB, ID.flightB],
 ];
+/** For the stage in tests: the id that belongs to a part. */
+export const ID_OF: ReadonlyMap<number, string> = new Map(SHAPED);
 
-function triangle(record: number, id: string, partOf: readonly string[]): Part {
+function triangle(key: number): RawPart {
   return {
-    id, partOf, record, color: '#cccccc', opacity: 1, zero: { x: 0, y: 0, height: 0 },
-    positions: new Float32Array([record, 0, 0, record + 1, 0, 0, record, 1, 0]),
+    key, color: '#cccccc', opacity: 1, zero: { x: 0, y: 0, height: 0 },
+    positions: new Float32Array([key, 0, 0, key + 1, 0, 0, key, 1, 0]),
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]),
   };
 }
@@ -96,25 +97,23 @@ export interface ShapedOptions {
 
 /** The house with one triangle for each wall and flight, without the engine. */
 export async function houseWithShapes({ signal, beforePart, name = 'house.ifc' }: ShapedOptions = {}): Promise<Model> {
-  const { store, read } = await readData(new TextEncoder().encode(houseText()), name);
-  return makeModel(openedFile({
-    name, schema: 'IFC4', prepared: 'full', store: Promise.resolve(store), read: Promise.resolve(read), signal,
-    shapes: {
-      async *parts(keys, options) {
-        let out = 0;
-        for (const [key, id, partOf] of SHAPED) {
-          if (keys !== null && !keys.has(key)) continue;
-          await beforePart?.(out);
-          options.signal.throwIfAborted();
-          yield triangle(key, id, partOf);
-          out++;
-        }
-      },
-      missing: async () => ({ ids: new Uint32Array(), reasons: new Uint8Array(), reasonTable: [], totals: {
-        notDrawn: 0, cutMissing: 0, cutFlawed: 0, boundaryReplaced: 0, boundaryCutMissing: 0, emptiedByOpenings: 0, fileContradiction: 0,
-      } }),
+  const data = await readData(new TextEncoder().encode(houseText()), name);
+  const shapes: ShapeSource = {
+    async *parts(keys, options) {
+      let out = 0;
+      for (const [key] of SHAPED) {
+        if (keys !== null && !keys.has(key)) continue;
+        await beforePart?.(out);
+        options.signal.throwIfAborted();
+        yield triangle(key);
+        out++;
+      }
     },
-  }));
+    missing: async () => ({ ids: new Uint32Array(), reasons: new Uint8Array(), reasonTable: [], totals: {
+      notDrawn: 0, cutMissing: 0, cutFlawed: 0, boundaryReplaced: 0, boundaryCutMissing: 0, emptiedByOpenings: 0, fileContradiction: 0,
+    } }),
+  };
+  return makeModel(openedFile({ name, schema: 'IFC4', prepared: 'full', data: Promise.resolve(data), firstShapes: shapes, shapesOf: () => shapes, signal }));
 }
 
 /** Every element with a shape of its own, in alphabetical order. */

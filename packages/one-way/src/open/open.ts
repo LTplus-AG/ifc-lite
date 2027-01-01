@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { detectFormat, IfcInputError, parseModel, type IfcDataStore } from '@ifc-lite/parser';
+import { detectFormat, IfcInputError, parseModel } from '@ifc-lite/parser';
 import { cancelled, whileOpen } from '../core/ending.js';
-import { openedFile, type ReadReport, type ShapeSource } from '../core/opened-file.js';
+import { openedFile, type FileData, type ShapeSource } from '../core/opened-file.js';
 import { IfcError, notBuilt } from '../errors.js';
 import { makeModel } from '../model.js';
 import type { Model, OpenOptions, Source } from '../types/model.js';
@@ -34,10 +34,11 @@ export async function openModel(source: Source | readonly Source[], options: Ope
     return await whileOpen(stop.signal, async () => {
       const { name, bytes } = await readSource(source, stop.signal);
       stop.signal.throwIfAborted();
-      const { store, read } = await readData(bytes, name);
+      const data = await readData(bytes, name);
+      const { store } = data;
       return makeModel(openedFile({
         name, schema: store.sourceHeader?.schemaIdentifiers[0] ?? store.schemaVersion, prepared: options.shapes ?? 'full',
-        store: Promise.resolve(store), read: Promise.resolve(read), shapes: noShapesYet, signal: options.signal,
+        data: Promise.resolve(data), firstShapes: noShapesYet, shapesOf: () => noShapesYet, signal: options.signal,
       }));
     });
   } finally {
@@ -46,13 +47,14 @@ export async function openModel(source: Source | readonly Source[], options: Ope
 }
 
 /** Copies the bytes, so the caller may change or hand on their own ones afterwards. */
-export async function readData(bytes: Uint8Array, name: string): Promise<{ store: IfcDataStore; read: ReadReport }> {
+export async function readData(bytes: Uint8Array, name: string): Promise<FileData> {
   const start = new Uint8Array(bytes.subarray(0, 4096));
   if (detectFormat(start.buffer) === 'ifcx') return notBuilt('open an IFCX file');
   const messages: string[] = [];
   try {
     const { store, report } = await parseModel(bytes, { label: name, onDiagnostic: (message) => { messages.push(message); } });
-    return { store, read: { scan: report, messages } };
+    if (store.entityCount === 0) throw new IfcError('damaged', `${name} has no records.`);
+    return { store, scan: report, messages };
   } catch (error) {
     if (!(error instanceof IfcInputError)) throw error;
     throw new IfcError(error.code === 'INVALID_STEP' ? 'wrong-file' : 'damaged', error.message, { cause: error });

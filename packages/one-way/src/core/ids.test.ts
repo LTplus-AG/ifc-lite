@@ -41,6 +41,16 @@ it('units, property sets and relations are no elements, and nobody misses their 
   const { ids } = await file.now();
   for (const key of [1, 2, 5, 41, 52, 54, 999]) expect(ids.id(key), `#${key}`).toBeUndefined();
   expect(ids.id(30)).toBe(ID.wallType);
-  expect([ids.record(20), ids.record(999)]).toEqual([20, null]);
-  expect(await file.reports.all()).toEqual([]);
+  expect([ids.record(20), ids.record(5), ids.record(999)]).toEqual([20, null, null]);
+  expect(await (await file.now()).reports.all()).toEqual([]);
+});
+
+it('after an edit everybody who is still there keeps the id, also a made-up one; what is new has no record', () => {
+  const first = readIds(table([[10, 'IfcWall', 'A', 10], [20, 'IfcWall', 'A', 20], [30, 'IfcWall', '', 30], [40, 'IfcWall', 'B', 40]])).ids;
+  // The first `A` is removed, one wall gets in with the id `A`, one without any.
+  const { ids, notes } = readIds(table([[20, 'IfcWall', 'A', 20], [30, 'IfcWall', '', 30], [40, 'IfcWall', 'B', 40], [50, 'IfcWall', 'A', 50], [5, 'IfcWall', 'B', 5], [70, 'IfcWall', '', 70]]), first);
+  expect([20, 30, 40, 50, 5, 70].map((key) => ids.id(key))).toEqual(['A~2', '#30', 'B', 'A', 'B~2', '#70']);
+  expect(['A~2', '#30', 'B', 'A', 'B~2', '#70'].map((id) => ids.key(id))).toEqual([20, 30, 40, 50, 5, 70]);
+  expect([ids.record(20), ids.record(50), ids.record(10)]).toEqual([20, null, null]);
+  expect(Object.fromEntries(notes.map(({ code, ids: named }) => [code, [...named].sort()]))).toEqual({ 'same-id': ['A~2', 'B~2'], 'not-read': ['#30', '#70'] });
 });

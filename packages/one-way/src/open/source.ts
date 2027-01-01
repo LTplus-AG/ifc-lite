@@ -22,11 +22,12 @@ function addressName(address: string): string {
 }
 
 /** Whatever goes wrong while reading is the same for the caller: the file isn't there. The cause stays attached. */
-async function reading(what: string, read: () => Promise<ArrayBuffer | Uint8Array>): Promise<Uint8Array> {
+async function reading(what: string, read: () => Promise<ArrayBuffer | Uint8Array>, signal?: AbortSignal): Promise<Uint8Array> {
   try {
     const bytes = await read();
     return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   } catch (error) {
+    if (signal?.aborted) throw signal.reason;
     if (error instanceof IfcError) throw error;
     throw new IfcError('not-found', `${what} can't be read.`, { cause: error });
   }
@@ -37,14 +38,14 @@ function fetchBytes(address: URL | string, signal?: AbortSignal): Promise<Uint8A
     const answer = await fetch(address, { signal });
     if (!answer.ok) throw new IfcError('not-found', `${addressName(String(address))} can't be read: the server answered with ${answer.status}.`);
     return answer.arrayBuffer();
-  });
+  }, signal);
 }
 
 function readPath(path: string | URL, signal?: AbortSignal): Promise<Uint8Array> {
   return reading(lastPart(String(path)), async () => {
     const { readFile } = await import('node:fs/promises');
     return readFile(path, { signal });
-  });
+  }, signal);
 }
 
 /** The bytes of one source, and a name for it. Bytes that the caller hands in still belong to the caller: copy before keeping them. */
@@ -52,7 +53,7 @@ export async function readSource(source: Source, signal?: AbortSignal): Promise<
   if (source instanceof Uint8Array) return { name: 'model', bytes: source };
   if (source instanceof Blob) {
     const name = 'name' in source && typeof source.name === 'string' ? source.name : 'model';
-    return { name, bytes: await reading(name, () => source.arrayBuffer()) };
+    return { name, bytes: await reading(name, () => source.arrayBuffer(), signal) };
   }
   const inNode = typeof process !== 'undefined' && process.versions?.node !== undefined;
   // One letter and a colon is a drive on Windows, not an address.

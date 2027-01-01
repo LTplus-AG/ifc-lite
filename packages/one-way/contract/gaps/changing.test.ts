@@ -2,21 +2,29 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RelationshipType } from '@ifc-lite/data';
 import { expect } from 'vitest';
 import { open } from '../../src/index.js';
+import { fileOf } from '../../src/model.js';
 import { houseFile, ID } from '../house.js';
 import { openGap } from '../open-gap.js';
 
-openGap('6: removing a whole takes its pieces along and names every id that went', 'list', async () => {
+openGap('6: removing a whole takes its pieces along and names every id that went', 'edit', async () => {
   const model = await open(houseFile(), { shapes: 'none' });
-  const left = async () => (await Promise.all(['IfcStair', 'IfcStairFlight', 'IfcWall'].map((ifcClass) => model.list(ifcClass))))
-    .flat().map((element) => [element.id, element.parent]).sort();
-  const before = await left();
+  const file = fileOf(model);
+  const all = Object.values(ID).filter((id) => id !== ID.besideGround).sort();
+  const stair: string[] = [ID.stair, ID.flightA, ID.flightB].sort();
+  const left = async () => { const { ids } = await file.now(); return all.filter((id) => ids.key(id) !== undefined); };
+  const before = await file.now();
+  expect(await left()).toEqual(all);
   const { added, removed, undo } = await model.edit([{ remove: ID.stair }]);
   expect(added).toEqual([]);
-  expect([...removed].sort()).toEqual([ID.stair, ID.flightA, ID.flightB].sort());
-  expect(await left()).toEqual([[ID.wall, ID.ground], [ID.wallBroken, ID.ground], [ID.wallPlain, ID.upper]].sort());
+  expect([...removed].sort()).toEqual(stair);
+  expect(await left()).toEqual(all.filter((id) => !stair.includes(id)));
+  // Whoever started to read before the edit still has the whole old model.
+  expect(before.store.relationships.getRelated(23, RelationshipType.Aggregates, 'forward')).toEqual([24, 25]);
   await undo();
-  expect(await left()).toEqual(before);
-  expect(before).toContainEqual([ID.flightA, ID.stair]);
+  expect(await left()).toEqual(all);
+  const again = await file.now();
+  expect(again.store.relationships.getRelated(23, RelationshipType.Aggregates, 'forward')).toEqual([24, 25]);
 });

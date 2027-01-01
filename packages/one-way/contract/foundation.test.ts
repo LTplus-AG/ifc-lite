@@ -60,6 +60,7 @@ describe('open: files it refuses', () => {
   it.each([
     ['cut off in the middle', houseText().slice(0, 900), 'damaged'],
     ['empty', '', 'damaged'],
+    ['without any record', wrap(''), 'damaged'],
     ['without one readable record', wrap('#1=garbage;'), 'damaged'],
     ['another kind of file', 'hello, this is a letter', 'wrong-file'],
   ])('%s', async (_what, text, code) => {
@@ -97,6 +98,15 @@ describe('the end of a model', () => {
       expect(error).toMatchObject({ code: 'closed' });
     }
   });
+});
+
+it('a call with two models ends when either of them is closed', async () => {
+  for (const closed of [0, 1]) {
+    const two = [await houseWithShapes(), await houseWithShapes()];
+    two[closed].close();
+    await expect(two[0].compare(two[1])).rejects.toMatchObject({ code: 'closed' });
+    await expect(two[0].clash('IfcWall', 'IfcWall', { other: two[1] })).rejects.toMatchObject({ code: 'closed' });
+  }
 });
 
 it('the small house has the ids it says', async () => {

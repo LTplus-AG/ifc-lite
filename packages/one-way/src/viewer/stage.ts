@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { Alignment } from '../core/alignment.js';
+import type { RawPart } from '../core/opened-file.js';
+import type { Point } from '../types/model.js';
 import type { Camera } from '../types/viewer.js';
-import type { Part, Point } from '../types/model.js';
 
 /**
  * The picture itself, without any rules about models, ids or versions. The graphics card stands behind it in a browser,
@@ -13,8 +15,9 @@ import type { Part, Point } from '../types/model.js';
  * belongs to one model is turned back by the viewer with its `Alignment`.
  */
 export interface Stage {
-  /** Draws a part and gives a handle for it. A handle is never used twice, also not after erase: a late answer to a click can't hit another part. */
-  draw(part: Part): number;
+  /** Draws a part and gives a handle for it. A handle is never used twice, also not after erase: a late answer to a click can't hit another part.
+   *  `place`: only if the part isn't in the shared coordinates yet, for example the older model in compare(). */
+  draw(part: RawPart | Omit<RawPart, 'key'>, place?: Alignment): number;
   erase(handles: readonly number[]): void;
   look(handles: readonly number[], look: { color: string; opacity: number; visible: boolean }): void;
   camera(): Camera;

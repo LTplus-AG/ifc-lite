@@ -35,9 +35,12 @@ if (walls.problems.length > 0) console.warn(walls.problems);
 
 ## What all calls share (`src/core/`)
 
-- **`OpenedFile`** is what every call gets first. `now()` gives the current `State`: the tables of the file, what was changed since, and the ids. Read it once at the start of a call. A `State` never changes, so anything worked out from it can be kept in a `WeakMap`. Only `edit()` makes a new one, through `change()`.
-- **`Key`** is the number an element has inside. In an IFC file it's also the number of its record. Elements from IFCX and added ones have a `Key`, but no record.
-- **`Reports`** collects what is missing in the model as a whole. Work that may still find something is announced with `expect()`, and `all()` waits for it. What concerns only one result stays in that result.
+- **`OpenedFile`** is what every call gets first. `now()` gives the current `State`. Read it once at the start of a call and stay with it.
+- **`State`** is the whole model at one moment, complete in itself: data, ids, shapes, problems. After an edit, its `store` already holds the edited data, as if the file had been saved and opened again. **So there is one way to read, and nobody needs to know about changes.** A `State` never changes, so anything worked out from it can be kept in a `WeakMap`. Only `edit()` makes a new one, and `undo` goes back to the old one. How `edit()` makes the new data is its own business and can become faster without anybody noticing.
+- **`Key`** is the number an element has inside. In an IFC file it's also the number of its record. Elements from IFCX and added ones have a `Key`, but no record. An element keeps its id and its `Key` over all edits.
+- **`ShapeSource`** gives parts with a `Key`, before the data is read if need be. `shapes()` adds the id and the wholes.
+- **`Alignment`**: parts are in the coordinates that aligned models share. A point, direction or plane from a caller belongs to the model: turn it on the way in, and back on the way out. `placeOver()` lays one model over another.
+- **`Reports`** collects what is missing in one state. Work that may still find something is announced with `expect()`, and `all()` waits for it. What concerns only one result stays in that result.
 - **`tree.ts`, `choose.ts`:** what a class, a whole or a storey stands for. The same answer for every call.
 - **The end of a model** is handled in `ending.ts` and `model.ts`: whoever waits gets the reason, whatever the call is doing. A call only has to stop its own work when `file.ended` says so.
 

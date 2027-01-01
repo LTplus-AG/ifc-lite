@@ -38,6 +38,9 @@ export function fileOf(model: Model): OpenedFile {
  */
 export function makeModel(file: OpenedFile): Model {
   const run = <T>(call: () => Promise<T>) => whileOpen(file.ended, call);
+  /** For calls with a second model: closing either of them ends the call. */
+  const runWith = async <T>(other: Model | undefined, call: () => Promise<T>) => (
+    whileOpen(other ? AbortSignal.any([file.ended, fileOf(other).ended]) : file.ended, call));
   const model: Model = {
     name: file.name,
     schema: file.schema,
@@ -50,12 +53,15 @@ export function makeModel(file: OpenedFile): Model {
     shapes: (what) => streamWhileOpen(file.ended, () => shapes(file, what)),
     measure: (...args) => run(() => measure(file, ...args)),
     mapPosition: () => run(() => mapPosition(file)),
-    edit: (...args) => run(() => edit(file, ...args)),
+    edit: async (...args) => {
+      const done = await run(() => edit(file, ...args));
+      return { ...done, undo: () => run(() => done.undo()) };
+    },
     write: (...args) => run(() => write(file, ...args)),
     check: (...args) => run(() => check(file, ...args)),
     checkSchema: () => run(() => checkSchema(file)),
-    compare: (...args) => run(() => compare(file, ...args)),
-    clash: (...args) => run(() => clash(file, ...args)),
+    compare: (older) => runWith(older, () => compare(file, older)),
+    clash: (between, and, options) => runWith(options?.other, () => clash(file, between, and, options)),
     close: () => file.end(new IfcError('closed', `${file.name} is closed.`)),
   };
   opened.set(model, file);

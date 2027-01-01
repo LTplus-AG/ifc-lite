@@ -2,9 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Part } from '../src/types/model.js';
 import type { Camera } from '../src/types/viewer.js';
 import type { Stage } from '../src/viewer/stage.js';
+import { ID_OF } from './house.js';
+
+type Part = Parameters<Stage['draw']>[0];
+const idOf = (part: Part) => ('key' in part && ID_OF.get(part.key)) || 'from elsewhere';
 
 interface Drawn { part: Part; color: string; opacity: number; visible: boolean }
 
@@ -34,7 +37,7 @@ export class ListStage implements Stage {
     this.fitted = null;
   }
   fit(handles: readonly number[]): void {
-    this.fitted = handles.map((handle) => this.#get(handle).part.id).sort();
+    this.fitted = handles.map((handle) => idOf(this.#get(handle).part)).sort();
   }
   cut(): void { /* nothing to see in a list */ }
   async hit(_at: { clientX: number; clientY: number }, snap: boolean): ReturnType<Stage['hit']> {
@@ -50,10 +53,10 @@ export class ListStage implements Stage {
     return drawn;
   }
 
-  ids(): string[] { return [...this.drawn.values()].map(({ part }) => part.id).sort(); }
-  colors(): Record<string, string> { return Object.fromEntries([...this.drawn.values()].map(({ part, color }) => [part.id, color])); }
+  ids(): string[] { return [...this.drawn.values()].map(({ part }) => idOf(part)).sort(); }
+  colors(): Record<string, string> { return Object.fromEntries([...this.drawn.values()].map(({ part, color }) => [idOf(part), color])); }
   handle(id: string): number {
-    for (const [handle, { part }] of this.drawn) if (part.id === id) return handle;
+    for (const [handle, { part }] of this.drawn) if (idOf(part) === id) return handle;
     throw new Error(`${id} isn't drawn.`);
   }
 }

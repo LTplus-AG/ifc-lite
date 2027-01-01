@@ -136,7 +136,3 @@ pub(crate) const CELL_BORDER: f64 = 0.032;
 /// A little more than the square of that distance, so that rounding loses no pair: the
 /// exact distance decides later. Unit: relative.
 pub(crate) const SQUARED_REACH_MARGIN: f64 = 1.001;
-
-/// By how much a turned or mirrored copy may seem longer than its template, squared. Only
-/// rounding makes it so. Unit: relative.
-pub(crate) const SAME_SCALE_REL: f64 = 1e-9;

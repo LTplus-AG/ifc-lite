@@ -11,9 +11,6 @@ pub(super) struct Anchor {
     pub express_id: u32,
     pub rep_identity: u128,
     pub placement: ifc_lite_geometry::RelAnchor,
-    pub scale: ifc_lite_geometry::TemplateScale,
-    /// Joining changed it at its own size, so a larger copy may not share it (#14824).
-    pub joined: bool,
 }
 
 /// True when `mesh` carries non-empty, finite positions, normals, indices, and origin.
@@ -26,7 +23,7 @@ pub(super) fn mesh_is_valid_template(m: &MeshData) -> bool {
 }
 
 impl Anchor {
-    pub fn from_mesh(mesh: &MeshData, rtc: [f64; 3], inherited_error: [f64; 3], joined: bool) -> Option<Self> {
+    pub fn from_mesh(mesh: &MeshData, rtc: [f64; 3], inherited_error: [f64; 3]) -> Option<Self> {
         let meta = mesh.instance.as_ref()?;
         if !mesh_is_valid_template(mesh) || !inherited_error.iter().all(|v| v.is_finite()) {
             return None;
@@ -47,8 +44,6 @@ impl Anchor {
         Some(Self {
             express_id: mesh.express_id,
             rep_identity: meta.rep_identity,
-            scale: ifc_lite_geometry::TemplateScale::new(&m_ref),
-            joined,
             placement: ifc_lite_geometry::RelAnchor::new(
                 m_ref, rtc, world_reach, local_reach, inherited_error,
             ),

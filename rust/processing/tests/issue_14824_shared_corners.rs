@@ -12,10 +12,9 @@ use ifc_lite_processing::element::{
     produce_element_meshes, ElementJobKind, ElementMeshJob, GeometryHashConfig, MeshProductionContext,
     MeshProductionOptions, ProducedElementMeshes,
 };
-use ifc_lite_processing::{process_geometry, recover_occurrences_flat, RawInstanceOccurrence};
+use ifc_lite_processing::process_geometry;
 use rustc_hash::FxHashMap;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
 const BEAM: u32 = 30;
 /// Where the bar is cut off, in metres.
@@ -167,36 +166,4 @@ fn the_closure_and_volume_are_those_of_the_closed_bar_14824() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-/// A copy of a shared shape that becomes a mesh of its own is baked from the shape as it
-/// was cut, so its gaps are closed on the copy.
-#[test]
-fn a_copy_of_a_shared_shape_is_closed_too_14824() {
-    let corners = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let mut source = ifc_lite_geometry::Mesh::new();
-    source.positions = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]].concat().iter().flat_map(|&i: &usize| corners[i]).collect();
-    source.normals = [0.0, 0.0, 1.0].repeat(12);
-    source.indices = (0..12).collect();
-    // One face has its own copy of the corner at x = 1.
-    source.positions[6] += 2.0 * f32::EPSILON;
-    assert!(open_edges(&source.positions, &source.indices) > 0);
-
-    let mut world_transform = [0.0; 16];
-    (0..4).for_each(|k| world_transform[5 * k] = 1.0);
-    let copy = RawInstanceOccurrence {
-        express_id: 1,
-        ifc_type: "IfcFlowFitting".to_string(),
-        global_id: None,
-        name: None,
-        presentation_layer: None,
-        color: [1.0; 4],
-        rep_identity: 7,
-        world_transform,
-        geometry_item_id: None,
-    };
-    let cache = Arc::new(Mutex::new([(7, Arc::new(source))].into_iter().collect()));
-    let mut out = Vec::new();
-    assert!(recover_occurrences_flat(7, &[copy], &cache, [0.0; 3], &mut out));
-    assert_eq!(open_edges(&out[0].positions, &out[0].indices), 0);
 }

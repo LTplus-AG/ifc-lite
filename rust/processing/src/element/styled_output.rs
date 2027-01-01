@@ -93,7 +93,7 @@ pub(crate) struct StyledProduction {
     pub(crate) rest: ProducedElementMeshes,
     /// In no other field until [`Self::split`] records them in `rest`.
     pub(crate) failed_items: FailedItems,
-    /// The corners that joining changed on meshes others may be copies of (#14824).
+    /// The mapped shapes of meshes that joining changed (#14824).
     pub(crate) unjoined: Vec<Unjoined>,
 }
 
@@ -143,8 +143,8 @@ impl StyledElementMeshes {
         std::mem::take(&mut self.production.failed_items.items)
     }
 
-    /// Take the corners of the templates that joining changed (#14824), for a caller that
-    /// places the instance occurrences: [`crate::LargerCopies`] needs them.
+    /// Take the shapes of the templates that joining changed (#14824), for a caller that
+    /// places the instance occurrences: [`crate::JoinedShapes`] needs them.
     #[doc(hidden)]
     pub fn take_unjoined(&mut self) -> Vec<Unjoined> {
         std::mem::take(&mut self.production.unjoined)

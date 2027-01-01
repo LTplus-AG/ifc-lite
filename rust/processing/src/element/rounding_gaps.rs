@@ -1,64 +1,66 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Close the gaps of a finished element whose faces store one corner twice (#14824).
 //!
-//! Every produced element passes [`close`] where it is published, and every copy baked from
-//! a shape that was not joined passes [`close_copy`]. A copy of a finished template has the
-//! corners of the template and is not asked again, so no mesh is changed twice. What changed
-//! on the template grows in a larger copy: [`Unjoined`] keeps the corners for those.
+//! Every produced element passes [`close`] where it is published, and every element made of
+//! copies of shapes as they were cut passes [`close_recovered`]. What may change is limited
+//! for the whole element at its own size. So a changed mesh has an identity of its own, which
+//! only copies of that size have ([`joined_identity`]), and one of several in its element is
+//! no template at all. [`Unjoined`] keeps the shape for the other copies.
 use super::*;
-use ifc_lite_geometry::{join_rounding_gaps, ElementPart, InstanceMeta};
+use ifc_lite_geometry::{compose_instance_world_row_major, join_rounding_gaps, joined_identity, ElementPart};
 
-/// A mesh that others may be copies of, with the corners it had before [`close`] joined some.
-/// Only a changed mesh has one, so without it a template is as it was cut.
+/// A mapped shape as it was before [`close`] joined corners of the mesh made from it. Only a
+/// changed mesh has one, so without it a template is as it was cut.
 pub struct Unjoined {
-    express_id: u32,
-    instance: InstanceMeta,
-    positions: Vec<f32>,
-}
-
-impl Unjoined {
-    /// `template` as it was before, if this belongs to it.
-    pub(crate) fn of(&self, template: &MeshData) -> Option<MeshData> {
-        let key = |i: &InstanceMeta| (i.rep_identity, i.transform.map(f64::to_bits), i.local_transform.map(|t| t.map(f64::to_bits)));
-        let own = self.express_id == template.express_id
-            && self.positions.len() == template.positions.len()
-            && template.instance.as_ref().is_some_and(|i| key(i) == key(&self.instance));
-        own.then(|| MeshData { positions: self.positions.clone(), ..template.clone() })
-    }
+    /// What the copies of the shape carry.
+    pub(crate) rep: u128,
+    /// The identity of the joined mesh, if it is the only one of its element.
+    pub(crate) shared: Option<u128>,
+    pub(crate) cut: MeshData,
 }
 
 /// The fingerprint and the closure verdict stay those of the produced shape: both are taken
 /// with a tolerance of their own, and the triangles they saw are the ones that ship.
 pub(super) fn close(mut output: StyledProduction) -> StyledProduction {
-    output.unjoined = join(output.meshes.iter_mut().map(|m| &mut m.mesh).collect()).unwrap_or_default();
+    let alone = output.meshes.len() + output.occurrences.len() == 1;
+    output.unjoined = join(&mut output.meshes.iter_mut().map(|m| &mut m.mesh).collect::<Vec<_>>(), alone);
     output
 }
 
-/// `mesh` is baked from a shape that was not joined. Whether that changed it comes with it.
-pub(crate) fn close_copy(mut mesh: MeshData) -> (MeshData, bool) {
-    let changed = join(vec![&mut mesh]).is_some();
-    (mesh, changed)
+/// `meshes` are all of one element, each made from a shape as it was cut.
+pub(crate) fn close_recovered(meshes: &mut [&mut MeshData]) {
+    join(meshes, false);
 }
 
-/// A template as [`close`] publishes it.
+/// A mesh as [`close`] publishes it: the only one of its element if `alone`.
 #[cfg(test)]
-pub(crate) fn close_template(mut mesh: MeshData) -> (MeshData, Vec<Unjoined>) {
-    let unjoined = join(vec![&mut mesh]).unwrap_or_default();
+pub(crate) fn close_template(mut mesh: MeshData, alone: bool) -> (MeshData, Vec<Unjoined>) {
+    let unjoined = join(&mut [&mut mesh], alone);
     (mesh, unjoined)
 }
 
-/// `None` if nothing changed.
-fn join(meshes: Vec<&mut MeshData>) -> Option<Vec<Unjoined>> {
+fn join(meshes: &mut [&mut MeshData], alone: bool) -> Vec<Unjoined> {
     let parts: Vec<_> = (meshes.iter())
         .map(|m| ElementPart { positions: &m.positions, indices: &m.indices, origin: m.origin })
         .collect();
-    let joined = join_rounding_gaps(&parts)?;
     let mut unjoined = Vec::new();
-    for (mesh, positions) in meshes.into_iter().zip(joined) {
+    let Some(joined) = join_rounding_gaps(&parts) else { return unjoined };
+    for (mesh, positions) in meshes.iter_mut().zip(joined) {
+        if positions == mesh.positions {
+            continue;
+        }
         let positions = std::mem::replace(&mut mesh.positions, positions);
-        if let Some(instance) = mesh.instance.clone().filter(|i| i.instanceable && positions != mesh.positions) {
-            unjoined.push(Unjoined { express_id: mesh.express_id, instance, positions });
+        let Some(meta) = mesh.instance.as_ref().filter(|meta| meta.instanceable) else { continue };
+        let rep = meta.rep_identity;
+        let shared = if alone { joined_identity(rep, &compose_instance_world_row_major(meta)) } else { None };
+        // Only a mapped shape has copies without a mesh, and its identity is its `u32` id.
+        if u32::try_from(rep).is_ok() {
+            unjoined.push(Unjoined { rep, shared, cut: MeshData { positions, ..mesh.clone() } });
+        }
+        if let Some(meta) = &mut mesh.instance {
+            meta.instanceable = shared.is_some();
+            meta.rep_identity = shared.unwrap_or(rep);
         }
     }
-    Some(unjoined)
+    unjoined
 }

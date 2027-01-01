@@ -13,10 +13,11 @@ use std::fmt::Write;
 /// Metres. 0.3 m wide, so closing it changes 0.96 cm3. The floor comes last in the file, so
 /// it goes up to the walls also where as many triangles use either corner.
 const LOW: f64 = 9.8e-6;
-const SIZES: [f64; 12] = [1.0, 1.0, 2.0, 1.0, 1.0, 0.5, 1.0, 1.0, 16.0, 1.0, 1.0, 1.0];
+const SMALL_FIRST: [f64; 12] = [1.0, 1.0, 2.0, 1.0, 1.0, 0.5, 1.0, 1.0, 16.0, 1.0, 1.0, 1.0];
+const LARGE_FIRST: [f64; 12] = [2.0, 1.0, 1.0, 1.0, 1.0, 0.5, 1.0, 1.0, 16.0, 1.0, 1.0, 1.0];
 
-/// Product #(100 + 10 n) is the copy of size `SIZES[n]`, every one 10 m along y.
-fn model() -> String {
+/// Product #(100 + 10 n) is the copy of size `sizes[n]`, every one 10 m along y.
+fn model(sizes: &[f64]) -> String {
     let wall = |k: usize| format!("({:?},{:?},{:?})", 0.3125 * (k & 1) as f64, 0.3125 * (k >> 1 & 1) as f64, (k >> 2) as f64);
     let floor = |k: usize| format!("({:?},{:?},{:.7})", 0.3125 * (k & 1) as f64, 0.3125 * (k >> 1 & 1) as f64, -LOW);
     let points: Vec<String> = (0..8).map(wall).chain((0..4).map(floor)).collect();
@@ -41,7 +42,7 @@ DATA;
 ",
         points.join(",")
     );
-    for (n, size) in SIZES.iter().enumerate() {
+    for (n, size) in sizes.iter().enumerate() {
         let id = 100 + 10 * n;
         let _ = write!(
             file,
@@ -82,29 +83,42 @@ fn lowest_instances(shard: &[u8]) -> Lowest {
 
 #[test]
 fn a_copy_of_any_size_looks_as_it_does_on_its_own_14824() {
-    let content = model();
-    let content = content.as_bytes();
-    let p = prepare(content);
-    let jobs: Vec<u32> = p.jobs.iter().flatten().copied().collect();
-    let worker = || {
-        let api = IfcAPI::new();
-        api.build_prepass_once_data(content);
-        api
-    };
-    let alone = lowest(&worker().batch_flat(BatchSource::Borrowed(content), wire(&jobs, &p.pre)));
-    let api = worker();
-    api.set_mapped_instance_plan(&p.sources);
-    let mut batch = api.batch_partitioned(BatchSource::Borrowed(content), wire(&jobs, &p.pre));
-    let flat = lowest(&batch.take_meshes().expect("meshes"));
-    let shared = lowest_instances(&batch.take_shard());
-
-    for (n, size) in SIZES.iter().enumerate() {
-        let id = 100 + 10 * n as u32;
-        let larger = *size > 1.0;
-        let expected = if larger { -LOW * size } else { 0.0 };
-        assert!((alone[&id] - expected).abs() < 1e-6, "size {size}, alone: {} m, not {expected}", alone[&id]);
-        let (here, other) = if larger { (&flat, &shared) } else { (&shared, &flat) };
-        assert!(!other.contains_key(&id), "size {size}: only a copy that is no larger is shared");
-        assert!((here[&id] - expected).abs() < 1e-6, "size {size}: {} m, not {expected}", here[&id]);
+    for sizes in [SMALL_FIRST, LARGE_FIRST] {
+        let content = model(&sizes);
+        let content = content.as_bytes();
+        let p = prepare(content);
+        let jobs: Vec<u32> = p.jobs.iter().flatten().copied().collect();
+        let worker = || {
+            let api = IfcAPI::new();
+            api.build_prepass_once_data(content);
+            api
+        };
+        let alone = lowest(&worker().batch_flat(BatchSource::Borrowed(content), wire(&jobs, &p.pre)));
+        for global in [false, true] {
+            let api = worker();
+            if global {
+                api.set_global_instance_plan(&p.sources, &p.counts);
+            } else {
+                api.set_mapped_instance_plan(&p.sources);
+            }
+            let mut batch = api.batch_partitioned(BatchSource::Borrowed(content), wire(&jobs, &p.pre));
+            let flat = lowest(&batch.take_meshes().expect("meshes"));
+            let shared = lowest_instances(&batch.take_shard());
+            for (n, size) in sizes.iter().enumerate() {
+                let id = 100 + 10 * n as u32;
+                let what = format!("size {size} after {}, global plan: {global}", sizes[0]);
+                let open = -LOW * size;
+                let own = if *size > 1.0 { open } else { 0.0 };
+                assert!((alone[&id] - own).abs() < 1e-6, "{what}, alone: {} m, not {own}", alone[&id]);
+                // Without a mesh of its own a copy is as open as the large first one.
+                let expected = if sizes[0] > 1.0 && !global { open } else { own };
+                let here = match (flat.get(&id), shared.get(&id)) {
+                    (Some(low), None) | (None, Some(low)) => *low,
+                    found => panic!("{what}: drawn as {found:?}"),
+                };
+                assert!((here - expected).abs() < 1e-6, "{what}: {here} m, not {expected}");
+                assert!(*size != 1.0 || shared.contains_key(&id), "{what}: copies of one size are shared");
+            }
+        }
     }
 }

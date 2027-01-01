@@ -110,7 +110,7 @@ mod session_canonical;
 mod session_resumable;
 mod owned_session;
 mod rounding_gaps;
-pub(crate) use rounding_gaps::close_copy;
+pub(crate) use rounding_gaps::close_recovered;
 #[doc(hidden)] // shared with the browser batch
 pub use rounding_gaps::Unjoined;
 #[cfg(test)]

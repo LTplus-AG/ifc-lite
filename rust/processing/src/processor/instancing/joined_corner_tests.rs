@@ -34,37 +34,57 @@ fn scaled(x: f64, y: f64, z: f64) -> [f64; 16] {
     [x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0]
 }
 
-/// What ships of the copies #2, #3, ... of `source` at `worlds`: the template #1, which is
-/// closed where it is published, the records and the meshes made for copies. `kept`: the
-/// cache has the shape as it was cut, which it has not where cutting took too long.
-fn shipped(source: &Mesh, worlds: &[[f64; 16]], kept: bool) -> (MeshData, Vec<InstanceRecord>, Vec<MeshData>) {
+fn copy(express_id: u32, world_transform: [f64; 16]) -> (RawInstanceOccurrence, StyleSource) {
+    let occurrence = RawInstanceOccurrence {
+        express_id,
+        ifc_type: "IfcBeam".into(),
+        global_id: None,
+        name: None,
+        presentation_layer: None,
+        color: [1.0; 4],
+        rep_identity: REP,
+        world_transform,
+        geometry_item_id: None,
+    };
+    (occurrence, StyleSource::Unstyled)
+}
+
+/// The template #1 of `source` as it is published: the only mesh of its element if `alone`.
+fn published(source: &Mesh, alone: bool) -> (MeshData, Vec<Unjoined>) {
     let cut = MeshData::new(1, "IfcBeam".into(), source.positions.clone(), source.normals.clone(), source.indices.clone(), [1.0; 4]);
-    let (template, unjoined) = crate::element::close_template(cut.with_instance(Some(InstanceMeta {
+    let meta = InstanceMeta {
         transform: scaled(1.0, 1.0, 1.0),
         local_transform: None,
         canonical_transform: None,
         rep_identity: REP,
         instanceable: true,
-    })));
-    let copies = (2..).zip(worlds).map(|(express_id, &world_transform)| {
-        let occurrence = RawInstanceOccurrence {
-            express_id,
-            ifc_type: "IfcBeam".into(),
-            global_id: None,
-            name: None,
-            presentation_layer: None,
-            color: [1.0; 4],
-            rep_identity: REP,
-            world_transform,
-            geometry_item_id: None,
-        };
-        (occurrence, StyleSource::Unstyled)
-    });
+    };
+    crate::element::close_template(cut.with_instance(Some(meta)), alone)
+}
+
+/// The records and the meshes made for `copies` of `source`. `kept`: the cache has the
+/// shape as it was cut, which it has not where cutting took too long.
+fn placed_copies(
+    source: &Mesh,
+    template: Option<&(MeshData, Vec<Unjoined>)>,
+    copies: Vec<(RawInstanceOccurrence, StyleSource)>,
+    kept: bool,
+) -> (Vec<InstanceRecord>, Vec<MeshData>) {
     let cache = Arc::new(Mutex::new(kept.then(|| (REP as u32, Arc::new(source.clone()))).into_iter().collect()));
-    let mut meshes = vec![template];
-    let (records, _, _) = finalize_joined_instances(copies.collect(), &mut meshes, &unjoined, &cache, [0.0; 3]);
-    let made = meshes.split_off(1);
-    (meshes.remove(0), records, made)
+    let mut meshes: Vec<_> = template.iter().map(|(mesh, _)| mesh.clone()).collect();
+    let first = meshes.len();
+    let unjoined = template.map_or(&[][..], |(_, unjoined)| unjoined.as_slice());
+    let (records, _, _) = finalize_joined_instances(copies, &mut meshes, unjoined, &cache, [0.0; 3]);
+    (records, meshes.split_off(first))
+}
+
+/// What ships of the copies #2, #3, ... of `source` at `worlds`, each an element: the
+/// template, the records and the meshes made for copies.
+fn shipped(source: &Mesh, worlds: &[[f64; 16]], kept: bool) -> (MeshData, Vec<InstanceRecord>, Vec<MeshData>) {
+    let template = published(source, true);
+    let copies = (2..).zip(worlds).map(|(id, world)| copy(id, *world)).collect();
+    let (records, made) = placed_copies(source, Some(&template), copies, kept);
+    (template.0, records, made)
 }
 
 /// How far joining moved a corner of the copy at `world`, in metres, and the most it can
@@ -119,7 +139,7 @@ fn no_larger_copy_changes_by_more_than_a_mesh_may_14824() {
             assert!(moved <= 1e-4 && volume < 1e-6, "#{id}, kept {kept}: {moved} m, {volume} m3");
         }
         let shared: Vec<_> = records.iter().filter(|r| r.template_express_id == 1).map(|r| r.express_id).collect();
-        assert_eq!(shared, [2, 4], "copies that are no larger share the template");
+        assert_eq!(shared, [2], "copies of the same size share the template");
     }
 }
 
@@ -146,5 +166,44 @@ fn larger_copies_of_an_unchanged_shape_share_its_template_14824() {
         let source = cut_shape_of(&[([0.0, 0.3125, 1.0], low)]);
         let (_, records, made) = shipped(&source, &[scaled(2.0, 2.0, 2.0), scaled(1.0, 1.0, 4.0)], true);
         assert_eq!((records.len(), made.len()), (2, 0));
+    }
+}
+
+/// Two copies in one element, each closed by 0.96 cm3, would change the element by nearly
+/// twice what it may. So none gets the corners of the template, and together they stay as cut.
+/// A floor less far below is closed on both.
+#[test]
+fn the_limits_hold_for_an_element_of_several_copies_14824() {
+    let world = scaled(1.0, 1.0, 1.0);
+    for (low, closes) in [(9.8e-6, false), (4e-6, true)] {
+        let source = cut_shape_of(&[([0.0, 0.3125, 1.0], low)]);
+        let joined = published(&source, true);
+        // With a joined template, and recovered where there is none.
+        for template in [Some(&joined), None] {
+            let copies = vec![copy(2, world), copy(3, world), copy(2, world)];
+            let (records, made) = placed_copies(&source, template, copies, true);
+            let shared: Vec<_> = records.iter().map(|r| r.express_id).collect();
+            assert_eq!(shared, if template.is_some() { vec![3] } else { vec![] });
+            let both: Vec<_> = made.iter().filter(|m| m.express_id == 2).map(|m| change(&source, &world, &corners(m)).1).collect();
+            assert_eq!(both.len(), 2);
+            assert!(both.iter().all(|volume| (*volume > 0.0) == closes), "{low}: {both:?} m3");
+            // A copy that is its whole element is closed on its own.
+            let single = made.iter().find(|m| m.express_id == 3).map_or(1.0, |m| change(&source, &world, &corners(m)).1);
+            assert!(single > 0.0, "{low}: #3 is open");
+        }
+    }
+}
+
+/// What changed on one of several meshes of an element counts for that element only.
+#[test]
+fn a_joined_part_of_a_larger_element_is_no_template_14824() {
+    let source = cut_shape_of(&[([0.0, 0.3125, 1.0], 9.8e-6)]);
+    let world = scaled(1.0, 1.0, 1.0);
+    for kept in [true, false] {
+        let template = published(&source, false);
+        let (records, made) = placed_copies(&source, Some(&template), vec![copy(1, world), copy(2, world)], kept);
+        assert!(records.is_empty() && made.len() == 2);
+        let changed = |id| made.iter().find(|m| m.express_id == id).map(|m| change(&source, &world, &corners(m)).1 > 0.0);
+        assert_eq!((changed(1), changed(2)), (Some(false), Some(true)), "#1 has a closed mesh already");
     }
 }

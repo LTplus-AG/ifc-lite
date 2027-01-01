@@ -23,7 +23,7 @@
  * labels), so a mixed-unit federation can still be grouped honestly.
  */
 import type { ElementFieldBinding, NormalizedElementFieldValue } from '@ifc-lite/charts';
-import { measureUnit, type MeasureUnit, type ProjectUnits } from '@ifc-lite/parser';
+import { measureUnit, unitSiOffset, type MeasureUnit, type ProjectUnits } from '@ifc-lite/parser';
 import type { ListColumnUnitResolver } from '@/lib/units/list-column-units';
 import { convertBetweenProjects, sourceUnitSymbolForMeasure } from '@/lib/units/list-column-units';
 import { alternativesForUnitType } from '@/lib/units/alternatives';
@@ -68,7 +68,7 @@ export function resolveFieldColumnUnit(
 function explicitSourceUnit(unitType: string, symbol: string, siScale: number | undefined, siOffset?: number): LinearUnit | undefined {
   const curated = alternativesForUnitType(unitType).find((option) => option.symbol === symbol);
   // The unit's own resolved offset (°F) wins over a curated symbol's.
-  if (siScale !== undefined) return { scale: siScale, offset: siOffset ?? curated?.offset ?? 0 };
+  if (siScale !== undefined) return { scale: siScale, offset: siOffset ?? curated?.offset ?? unitSiOffset({ symbol }, unitType) };
   return curated ? { scale: curated.scale, offset: curated.offset ?? 0 } : undefined;
 }
 

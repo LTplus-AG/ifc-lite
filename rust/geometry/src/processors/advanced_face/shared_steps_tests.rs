@@ -166,7 +166,7 @@ fn a_fallback_counts_once_however_often_a_shell_is_lowered_14983() {
             },
             no_plan,
         );
-        assert_eq!(held(), Some([1, 0, 1]), "with arcs: {arcs}");
+        assert_eq!(held(), Some([1, 0, 1, 0]), "with arcs: {arcs}");
         outer.discard();
     }
 }

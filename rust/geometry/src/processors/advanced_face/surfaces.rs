@@ -104,6 +104,11 @@ pub(super) fn lower_cylindrical(
     let inv_transform = axis_transform
         .try_inverse()
         .unwrap_or(Matrix4::identity());
+    // A rim that follows its edge keeps the points as they are read here.
+    let authored: Vec<_> = match loops.as_slice() {
+        [ring] => ring.iter().map(|p| p.point).collect(),
+        _ => Vec::new(),
+    };
     for p in loops.iter_mut().flatten() {
         p.point = inv_transform.transform_point(&p.point);
     }
@@ -131,6 +136,8 @@ pub(super) fn lower_cylindrical(
     });
 
     let refined = refine_point_rims(&mut rims, &loops, min_z, max_z, z_eps, quality);
+    let lengths = (radius, decoder.length_unit_scale());
+    let rim_points = super::own_corners::take(&loops, &authored, &mut rims, ([min_z, max_z], z_eps), lengths).unwrap_or_default();
     let RimSteps { first: bottom_rim, second: top_rim, full_turn, bare } = rims;
     let bare = bare && bottom_rim.last().is_some_and(|&(span, _)| span <= SHORT_GAP);
 
@@ -168,6 +175,7 @@ pub(super) fn lower_cylindrical(
         end_mid_heights,
         full_turn,
         bare,
+        rim_points,
         rtc,
     };
     noting_refusal(face, plan.checked_counts())?;

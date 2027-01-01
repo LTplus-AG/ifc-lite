@@ -390,6 +390,27 @@ fn issue_16094_an_edge_with_four_uses_keeps_its_whole_part() {
     }
 }
 
+/// The same with curved faces at that edge, as where the inside of a tube ends at the corners
+/// of its outside (#14983). They do not keep the top. One flat face among them does, whichever
+/// it is, and the other two may be of another part.
+#[test]
+fn issue_16094_an_edge_with_four_uses_by_curved_faces_keeps_nothing_14983() {
+    let fin = (vec![[0., 0., 0.], [1., 0., 0.], [1., -1., -1.], [0., -1., -1.]], false);
+    let body = [with_behind(unit(), 1 << TOP), vec![fin.clone(), back(fin)]].concat();
+    let at_the_edge = [UNDER, SOUTH, 6, 7];
+    for (flat, part) in [None, Some(UNDER), Some(SOUTH), Some(6), Some(7)].into_iter().flat_map(|flat| [0, 1].map(|part| (flat, part))) {
+        let faces = body.iter().enumerate().map(|(k, face)| (face.clone(), !at_the_edge.contains(&k) || flat == Some(k), if k < 6 { 0 } else { part }));
+        let above = block([2., 2., -1.], [3., 3., 1.]).into_iter().map(|face| (face, true, 2));
+        let mut faces: Vec<_> = faces.chain(above).collect();
+        let expected = if flat.is_none() { 1 << TOP } else { 0 };
+        assert_eq!(bits(&turned_of(&faces)), expected, "flat at the edge: {flat:?}, the fins in part {part}");
+        faces.reverse();
+        let mut got = turned_of(&faces);
+        got.reverse();
+        assert_eq!(bits(&got), expected, "backward, flat at the edge: {flat:?}, the fins in part {part}");
+    }
+}
+
 /// A curved face is never turned, and does not keep a flat one.
 #[test]
 fn issue_16094_only_flat_faces_are_turned() {

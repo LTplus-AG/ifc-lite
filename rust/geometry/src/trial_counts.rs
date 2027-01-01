@@ -15,11 +15,15 @@ pub(crate) enum Fallback {
     Exhausted,
     /// A bounded B-spline face drawn untrimmed.
     Untrimmed,
+    /// A cylindrical face with a corner too far off it to be followed.
+    CornerOff,
 }
 
-type Counts = [u64; 3];
+const WAYS: usize = 4;
 
-static TOTALS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+type Counts = [u64; WAYS];
+
+static TOTALS: [AtomicU64; WAYS] = [const { AtomicU64::new(0) }; WAYS];
 
 thread_local! {
     static TRIAL: Cell<Option<Counts>> = const { Cell::new(None) };
@@ -40,7 +44,7 @@ fn add(more: Counts) {
 }
 
 pub(crate) fn note(what: Fallback) {
-    let mut one = [0; 3];
+    let mut one = [0; WAYS];
     one[what as usize] = 1;
     add(one);
 }
@@ -52,7 +56,7 @@ pub(crate) fn take(what: Fallback) -> u64 {
 
 /// What this thread holds back; the totals belong to every test of the process.
 #[cfg(test)]
-pub(crate) fn held() -> Option<[u64; 3]> {
+pub(crate) fn held() -> Option<Counts> {
     TRIAL.get()
 }
 
@@ -62,7 +66,7 @@ pub(crate) struct Trial(Option<Counts>);
 
 impl Trial {
     pub(crate) fn start() -> Self {
-        Self(TRIAL.replace(Some([0; 3])))
+        Self(TRIAL.replace(Some([0; WAYS])))
     }
 
     /// Forget what was counted since the start.

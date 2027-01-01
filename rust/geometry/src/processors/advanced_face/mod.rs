@@ -39,6 +39,7 @@ mod extrusion;
 pub(super) mod facing;
 pub(super) mod openings;
 pub(super) mod overlap;
+mod own_corners;
 mod parametric;
 mod pcurve_bounds;
 mod plan;

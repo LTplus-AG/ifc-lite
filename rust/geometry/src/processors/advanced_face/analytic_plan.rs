@@ -77,6 +77,9 @@ pub(super) struct CylinderPlan {
     pub(super) full_turn: bool,
     /// A shallow strip with no edge along its bottom rim.
     pub(super) bare: bool,
+    /// The points of the bottom and of the top rim as the file's edge gives
+    /// them, where a corner of the face lies off the radius; else empty (#14983).
+    pub(super) rim_points: [Vec<Point3<f64>>; 2],
     pub(super) rtc: (f64, f64, f64),
 }
 impl CylinderPlan {
@@ -121,9 +124,15 @@ impl CylinderPlan {
         }
         let mut positions = Vec::with_capacity(pos_cap);
         let mut indices = Vec::with_capacity(idx_cap);
-        for (rim, z) in [(&self.bottom_rim, self.min_z), (&self.top_rim, self.max_z)] {
-            for &(_, angle) in rim {
-                self.push(&mut positions, angle, z);
+        let rims = [(&self.bottom_rim, self.min_z), (&self.top_rim, self.max_z)];
+        for ((rim, z), own) in rims.into_iter().zip(&self.rim_points) {
+            // These are not put back on the radius: the face beside this one
+            // has these very points.
+            push_rebased(&mut positions, own, self.rtc);
+            if own.is_empty() {
+                for &(_, angle) in rim {
+                    self.push(&mut positions, angle, z);
+                }
             }
         }
         let nb = self.bottom_rim.len();

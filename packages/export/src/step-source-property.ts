@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { escapeStepString, RelationshipType, safeUtf8Decode } from '@ifc-lite/data';
+import { escapeStepString, PropertyValueType, RelationshipType, safeUtf8Decode } from '@ifc-lite/data';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -66,6 +66,8 @@ export function patchSourceProperty(
   const properties = sets.length === 1 ? sets[0].properties.filter((property) => property.name === name) : [];
   if (properties.length !== 1) return undefined;
   const [property] = properties;
+  // Lists need the source member type, unit and property name from the full writer.
+  if (property.type === PropertyValueType.List && Array.isArray(property.value)) return undefined;
   const replacement = wholeCountMeasure(serializeNominalValue(property.value, property.type, property.dataType), store.schemaVersion);
   if (replacement.startsWith('(')) return undefined;
 

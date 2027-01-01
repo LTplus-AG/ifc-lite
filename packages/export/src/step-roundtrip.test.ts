@@ -312,6 +312,16 @@ describe('whole-source STEP saves', () => {
 
   const text = (r: { content: Uint8Array }) => Buffer.from(r.content).toString('utf8');
 
+  it('clears a null List edit in place without losing the property id or description', async () => {
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(source('#20'))), { deferPropertyAtomIndex: true });
+    const view = new MutablePropertyView(null, 'source-save');
+    view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    view.setProperty(20, 'Pset_Test', 'Label', null, PropertyValueType.List);
+    const result = new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true });
+    expect(text(result)).toContain("#1=IFCPROPERTYSINGLEVALUE('Label','Preserve description', $ ,$);");
+    expect(result.stats.newEntityCount).toBe(0);
+  });
+
   it('replaces only FILE_NAME timestamp and NominalValue bytes, retaining id, CRLF, BOM and record order', async () => {
     const original = source('#20');
     const result = await edit(original);

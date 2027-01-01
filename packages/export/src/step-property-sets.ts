@@ -127,6 +127,8 @@ export function* generatePropertyAndQuantitySetEntities(
       sourceText,
       sourceEnums,
       pass.countSchema,
+      (id, property) => warnAboutRecords(pass, [id],
+        `Wrote ${property} as labels because the list has no single compatible member type in ${pass.countSchema}.`),
     );
     append(newEntities);
     for (const { id, type, rounded, refused } of newEntities.memberCopies) {

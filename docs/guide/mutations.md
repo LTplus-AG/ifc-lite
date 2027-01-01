@@ -199,6 +199,18 @@ after `valueType`, `unit` and `skipHistory`. It is not validated there, and the
 exporter writes it only when it agrees with `valueType`'s shape (a `Real` for
 a real measure) and the value fits; otherwise the source token wins as above.
 
+### Writing a property list to STEP
+
+Pass an array and `PropertyValueType.List` to `MutablePropertyView.setProperty`.
+The TypeScript STEP exporter now keeps numbers and booleans typed in an
+`IfcPropertyListValue`. New numeric lists use `IfcReal` and boolean lists use
+`IfcBoolean`. To request whole numbers, pass `'IFCINTEGER'` as the eighth
+argument. A length list keeps its compatible measure and unit.
+
+Mixed lists still write as labels. If the declared member type is missing
+from the target schema or cannot hold every value, the whole list also
+writes as labels. The export continues and `stats.warnings` names the property.
+
 ### Mutation History
 
 ```typescript

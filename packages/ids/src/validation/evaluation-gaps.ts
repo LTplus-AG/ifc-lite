@@ -15,7 +15,9 @@ export interface SourceEvidence {
   propertyRisk(id: number): boolean;
   inspect(id: number, facet: IDSFacet, accessor: IFCDataAccessor): Gap | undefined;
 }
-export const evidence = new WeakMap<IFCDataAccessor, SourceEvidence>();
+// Scoped accessors copy the bridge and replace only candidate enumeration.
+// Its per-store property reader survives that copy and identifies the source.
+export const evidence = new WeakMap<IFCDataAccessor['getPropertySets'], SourceEvidence>();
 
 /** One specification, including uncertain applicability before cardinality. */
 export class EvaluationGaps {
@@ -26,7 +28,7 @@ export class EvaluationGaps {
   definiteFailure = false;
 
   constructor(private readonly accessor: IFCDataAccessor) {
-    this.source = evidence.get(accessor);
+    this.source = evidence.get(accessor.getPropertySets);
   }
 
   record({ expressId, reason }: Gap): void {

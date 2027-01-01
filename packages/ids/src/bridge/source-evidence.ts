@@ -115,7 +115,7 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
     return undefined;
   }
 
-  evidence.set(accessor, {
+  evidence.set(accessor.getPropertySets, {
     propertyRisk: id => propertyGaps(id).length > 0 || !!projectGap(id),
     inspect(id, facet, cached) {
       switch (facet.type) {

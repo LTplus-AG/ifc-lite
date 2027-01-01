@@ -168,7 +168,7 @@ export class ApplicabilityPropertyIndex {
       // would drop it and that specification could pass it unchecked.
       // Missing STEP members and unresolved units can drop a real match
       // from either bucket. Keep these candidates for facet confirmation.
-      if (evidence.get(this.accessor)?.propertyRisk(id)) this.uncertain.add(id);
+      if (evidence.get(this.accessor.getPropertySets)?.propertyRisk(id)) this.uncertain.add(id);
       this.indexed.add(id);
     }
   }

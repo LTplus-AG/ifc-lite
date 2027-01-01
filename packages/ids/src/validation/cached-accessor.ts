@@ -136,7 +136,7 @@ export function createCachedAccessor(accessor: IFCDataAccessor): IFCDataAccessor
     };
   }
 
-  const source = evidence.get(accessor);
-  if (source) evidence.set(cached, source);
+  const source = evidence.get(accessor.getPropertySets);
+  if (source) evidence.set(cached.getPropertySets, source);
   return cached;
 }

@@ -15,9 +15,8 @@ const names = (rows: { name: string }[]) => rows.map((row) => row.name);
 
 describe('splitLegendByShape', () => {
   it('sets apart relations, assemblies drawn through their parts, and types the model view does not draw', () => {
-    const { shaped, shapeless } = splitLegendByShape(legend, ids, [
-      { meshes: [{ expressId: 1, geometryClass: 0 }, { expressId: 5, geometryClass: 2 }] },
-    ]);
+    const meshes = [{ expressId: 1, geometryClass: 0 }, { expressId: 5, geometryClass: 2 }];
+    const { shaped, shapeless } = splitLegendByShape(legend, ids, [{ meshes }]);
     assert.deepEqual(names(shaped), ['IfcWall']);
     assert.deepEqual(names(shapeless), ['IfcRelDefinesByProperties', 'IfcStair', 'IfcDoorType']);
   });

@@ -117,6 +117,7 @@ export const pack01Fr = {
   "analysisPanel.demo.loading": "Chargement des données de démonstration…",
   "analysisPanel.demo.failed": "Impossible de charger les données de démonstration.",
   "panelHeader.moreActions": "Autres actions",
+  "panelHeader.options": "Options du panneau",
   "annotations.dropInput.ariaLabel": "Nouvelle annotation",
   "annotations.dropInput.promptLabel": "Qu'est-ce qui mérite d'être noté ?",
   "annotations.dropInput.placeholder": "Une note courte : signaler un défaut, poser une question, laisser du contexte…",

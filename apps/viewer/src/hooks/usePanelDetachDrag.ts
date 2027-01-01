@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Live "grab the grip to detach a panel" gesture (#1208), shared by the
+ * Live "grab the title row to detach a panel" gesture (#1208), shared by the
  * sidebar pane and the bottom strip.
  *
  * On the first move past the threshold the panel lifts straight out of its dock
@@ -12,10 +12,10 @@
  * the viewport → it stays floating where dropped; release past the window edge
  * (e.g. dragging onto another monitor) → it hands off to an OS / Picture-in-
  * Picture window. Pointer capture on <body> keeps the gesture alive after the
- * grip's host unmounts and while the cursor leaves the window.
+ * row's host unmounts and while the cursor leaves the window.
  *
  * The source rect is read from the nearest `[data-detach-root]` ancestor of the
- * grip, so the float starts exactly over the panel it came from.
+ * row, so the float starts exactly over the panel it came from.
  */
 
 import { useCallback, type PointerEvent as ReactPointerEvent } from 'react';
@@ -36,7 +36,9 @@ export function usePanelDetachDrag(id: WorkspacePanelId): (e: ReactPointerEvent<
   return useCallback(
     (e) => {
       if (e.button !== 0) return;
-      if ((e.target as HTMLElement).closest('[data-chrome-btn]')) return; // skip nested buttons
+      const target = e.target as HTMLElement;
+      // Only the row itself: not its controls, nor a menu of theirs, which React reports here although it is drawn elsewhere.
+      if (!e.currentTarget.contains(target) || target.closest('button, a, input, select')) return;
       e.preventDefault();
       const root = (e.currentTarget as HTMLElement).closest('[data-detach-root]') as HTMLElement | null;
       const rect = root?.getBoundingClientRect();

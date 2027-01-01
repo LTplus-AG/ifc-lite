@@ -5,7 +5,7 @@
 import { PlainButton } from '@/components/ui/plain-button';
 import { isFeatureEnabled } from '@/lib/features';
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, MessageSquare } from 'lucide-react';
+import { ChevronDown, ChevronRight, Bot } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
@@ -103,7 +103,7 @@ export function ReviewCard({ card, titles, decision, expanded, selected, onToggl
           <div className="flex flex-wrap gap-1.5">
             <Button size="sm" variant="outline" disabled={card.identity !== 'validated'} onClick={() => selectCardElements(card)}
               title={card.identity === 'validated' ? undefined : t('reviewWorkspace.selectIn3dNone')}>{t('reviewWorkspace.selectIn3d')}</Button>
-            {isFeatureEnabled('ai.assistant') && <Button size="sm" variant="outline" onClick={ask}><MessageSquare className="mr-1 h-3.5 w-3.5" aria-hidden="true" />{t('reviewWorkspace.ask')}</Button>}
+            {isFeatureEnabled('ai.assistant') && <Button size="sm" variant="outline" onClick={ask}><Bot className="mr-1 h-3.5 w-3.5" aria-hidden="true" />{t('reviewWorkspace.ask')}</Button>}
             <Button size="sm" variant="outline" onClick={onDraft}>{t('reviewWorkspace.draftOne')}</Button>
           </div>
           <ReviewDecision key={card.key} cardKey={card.key} decision={decision} />

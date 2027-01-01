@@ -19,6 +19,8 @@ export const pack10En = {
   'schedule.toolbar.playbackPosition': 'Playback position',
   'schedule.toolbar.allTasks': 'All tasks',
   'schedule.toolbar.simulationSpeed': 'Simulation speed',
+  'schedule.toolbar.workSchedule': 'Work schedule',
+  'schedule.toolbar.timeScale': 'Time scale',
   'schedule.toolbar.speedDaysPerSecond': '{value} d/s',
   'schedule.toolbar.speedWeeksPerSecond': '{value} w/s',
   'schedule.toolbar.speedMonthsPerSecond': '{value} mo/s',

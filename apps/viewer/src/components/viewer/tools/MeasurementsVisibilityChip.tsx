@@ -17,6 +17,7 @@
 import { Eye, EyeOff, Ruler, Trash2 } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
+import { useClearMeasurements } from './useClearMeasurements';
 import { HudChip, HudItem } from '../../viewport-ui/hud';
 
 export function MeasurementsVisibilityChip() {
@@ -32,7 +33,7 @@ function MeasurementsChipBody() {
   const count = useViewerStore((s) => s.measurements.length + s.polylineMeasurements.length + s.angleMeasurements.length + s.radiusMeasurements.length);
   const visible = useViewerStore((s) => s.sceneState.measurements.visible);
   const setMeasurementsVisible = useViewerStore((s) => s.setMeasurementsVisible);
-  const clearMeasurements = useViewerStore((s) => s.clearMeasurements);
+  const clearMeasurements = useClearMeasurements();
 
   // Order 3: after the edit-mode chip (0), the level-display chip (1) and
   // the section chip (2).
@@ -49,7 +50,7 @@ function MeasurementsChipBody() {
             : <EyeOff aria-hidden className="h-3 w-3" />,
         }}
         dismiss={{
-          onClick: () => clearMeasurements(),
+          onClick: clearMeasurements,
           'aria-label': t('measure.chip.clearAria'),
           title: t('measure.chip.clearTitle'),
           icon: <Trash2 aria-hidden className="h-3 w-3" />,

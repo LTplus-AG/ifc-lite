@@ -84,7 +84,7 @@ export const pack17En = {
   'drawingUnderlay.dxf.showLayerTitle': 'Show layer {name}',
   'drawingUnderlay.dxf.placementSectionLabel': 'Placement',
   // Header
-  'keyboardShortcuts.header.title': 'Info',
+  'keyboardShortcuts.header.title': 'Help',
   'keyboardShortcuts.header.mcpAriaLabel': 'Open IFClite MCP — drive IFClite from any LLM',
   'keyboardShortcuts.header.mcpCta': 'Drive from any LLM',
   // Tab strip

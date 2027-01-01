@@ -95,7 +95,7 @@ for (const { name, viewport, entity, split, nameStays } of [
       await expect(page.locator('.properties-tabs-list')).toBeInViewport({ ratio: 1 });
       await expectUncovered(pane.locator('input[type="search"]'));
       await expectUncovered(page.locator('.properties-tabs-list').getByRole('tab'));
-      const title = pane.getByRole('heading', { level: 2 });
+      const title = pane.getByRole('heading', { level: 2 }).last(); // after the panel's own name
       if (nameStays) await expect(title).toBeInViewport({ ratio: 1 });
       else await expect(title).not.toBeInViewport();
     });
@@ -117,7 +117,7 @@ test('a resize past the height where the name stops staying keeps the reading po
     for (let el = tabs.parentElement; el; el = el.parentElement) if (el.scrollTop > 0) return el.scrollTop;
     return 0;
   });
-  const title = page.locator('[data-detach-root]').getByRole('heading', { level: 2 });
+  const title = page.locator('[data-detach-root]').getByRole('heading', { level: 2 }).last(); // after the panel's own name
   await expect(title).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1280, height: 480 });
   await expect(title).not.toBeInViewport();

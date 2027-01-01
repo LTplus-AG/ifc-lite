@@ -39,6 +39,7 @@ import { surfaceCommand, type SurfaceCommandDefinition, type SurfaceCommandId } 
 import { runSurfaceCommand, trackCommandExecution } from './surface-command-run';
 import { isSurfaceCommandAvailable } from './surface-command-features';
 import { ActivityTrayDialog } from './activity/ActivityTray';
+import { commandIcon } from './house-icons';
 import type { MobileCommandPlacement } from '@/lib/layout/form-factor';
 import { shownPhase } from '@/lib/file-opening-text';
 
@@ -91,17 +92,21 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
 
   // Multi-selection counts too (#5852): Hide acts on it even with no primary.
   const hasSelection = useViewerStore((state) => state.selectedEntityIds.size > 0) || selectedEntityId !== null;
+  // Isolate also brings back the collection when nothing is selected.
+  const hasCollection = useViewerStore((state) => state.pinboardEntities.size > 0);
 
   // Every export the toolbars and the palette offer, from the same registry
   // rows and through the same handlers and dialogs (#5842). The dialog is
   // hosted outside the menu so it outlives the menu closing.
   const { runExport, dialog: exportDialog, extensionExporters } = useExportRunner('mobile');
-  const exportRows = useMemo(() => buildExportCommands(runExport, extensionExporters, 'mobile'), [runExport, extensionExporters]);
+  // The picture comes first: on a phone it is the usual one, and the list is longer than the screen.
+  const exportRows = useMemo(() => buildExportCommands(runExport, extensionExporters, 'mobile')
+    .sort((a, b) => Number(b.id === 'export:screenshot') - Number(a.id === 'export:screenshot')), [runExport, extensionExporters]);
 
   const mobileState = { canEditInSession: true, projectionMode, theme };
   const mobileCommand = (id: SurfaceCommandId) => surfaceCommand(id, 'mobile');
   const mobileLabel = (command: SurfaceCommandDefinition) => t(command.mobileLabelKey?.(mobileState) ?? command.labelKey);
-  const mobileIcon = (command: SurfaceCommandDefinition) => command.mobileIcon?.(mobileState) ?? command.icon;
+  const mobileIcon = (command: SurfaceCommandDefinition) => command.mobileIcon?.(mobileState) ?? commandIcon(command);
   const runMobile = (command: SurfaceCommandDefinition) => runSurfaceCommand(command, { surface: 'mobile' });
   const openFile = mobileCommand('file:open');
   const addModel = mobileCommand('file:add-model');
@@ -278,7 +283,7 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
           )}
 
           {/* Visibility */}
-          {menuItem('vis:isolate')}
+          {menuItem('vis:isolate', !hasSelection && !hasCollection)}
           {menuItem('vis:hide', !hasSelection)}
           {menuItem('vis:show')}
           {hasSelection && menuItem('view:frame')}

@@ -65,7 +65,7 @@ describe('STEP strings holding a PAGE directive', () => {
       const record = `#9=IFCMATERIAL(${literal}`;
       expect(() => readStepRecord(record)).toThrow(StepRecordError);
       expect([...splitStepRecords(`DATA;#8=IFCPERSON();${record}`)].map(r => r.id)).toEqual([8, 9]);
-      const report = await validateStepText(`${HEADER}DATA;${record}`);
+      const report = await validateStepText(`${HEADER}DATA;${record}`.replaceAll(String.raw`\S\'`, String.raw`\S\d`));
       expect(report.valid).toBe(false);
       expect(report.findings.filter(f => f.rule === 'record-syntax').map(f => f.message).join()).toContain('unterminated string');
     }
@@ -81,20 +81,25 @@ describe('a header holding a PAGE directive', () => {
   it('ends where the section ends and names its schema', async () => {
     expect(headerBoundaryReached(HEADER)).toBe(true);
     expect(fileSchemaIdentifier(HEADER)).toBe('IFC4');
-    const report = await validateStepText(file(POINTS));
+    const report = await validateStepText(file(POINTS).replace(String.raw`\S\'`, String.raw`\S\d`));
     expect(report).toMatchObject({ schema: 'IFC4_ADD2_TC1', schemaIdentifiers: ['IFC4'], valid: true, findings: [] });
     expect(report.stats.instances).toBe(2);
+    // With an apostrophe as operand the file stays open as a whole.
+    expect(await validateStepText(file(POINTS))).toMatchObject({ schemaIdentifiers: ['IFC4'], valid: false, findings: [], notEvaluated: [{ label: 'content' }] });
   });
 
-  it('reaches the verified programs', async () => {
+  it('reaches the verified programs, unless its operand is an apostrophe', async () => {
     const spawn: DockerSpawnFn = () => { throw new Error('stand-in program started'); };
-    await expect(validateWithRattle(file(POINTS), { dockerImage: 'stand-in', dockerTransport: { spawn } })).rejects.toThrow('stand-in program started');
+    const run = (source: string) => validateWithRattle(source, { dockerImage: 'stand-in', dockerTransport: { spawn } });
+    await expect(run(file(POINTS).replace(String.raw`\S\'`, String.raw`\S\d`))).rejects.toThrow('stand-in program started');
+    expect(await run(file(POINTS))).toMatchObject({ valid: false, findings: [], notEvaluated: [{ label: 'whole file' }] });
   });
 });
 
 describe('the verified adapter on a record holding a PAGE directive', () => {
   it.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('names the dangling reference and compares every record', async () => {
-    const source = file(MATERIAL + POINTS);
+    // With an apostrophe as operand the adapter starts no program.
+    const source = file(MATERIAL + POINTS).replaceAll(String.raw`\S\'`, String.raw`\S\d`);
     const rows = rowsOf(source).map(r => `R ${r.id} ${r.keyword.start} ${r.keyword.end} ${r.record.start} ${r.record.end}`).join('\n');
     const binDir = mkdtempSync(join(tmpdir(), 'rattle-stand-in-'));
     onTestFinished(() => rmSync(binDir, { recursive: true, force: true }));

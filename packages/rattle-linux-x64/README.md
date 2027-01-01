@@ -1,6 +1,6 @@
 # @ifc-lite/rattle-linux-x64
 
-Optional Linux x64 platform package (not published yet) carrying the standalone, formally verified [Rattle](https://github.com/anthropics/rattle) IFC validation binaries, compiled rule bundles (`.wherebin`, `.where.json`, `.typebin`), and `SHA256SUMS` manifest.
+Optional Linux x64 platform package (not published yet) carrying the standalone [Rattle](https://github.com/anthropics/rattle) IFC validation binaries, compiled rule bundles (`.wherebin`, `.where.json`, `.typebin`), and `SHA256SUMS` manifest. “Verified” below means that their checking libraries are proved against our own specifications, but the main programs around them are not.
 
 ## Not published
 

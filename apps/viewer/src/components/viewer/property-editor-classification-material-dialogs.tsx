@@ -27,6 +27,7 @@ import { addClassificationAssociation, addMaterialAssociation } from '@/lib/auth
 import { hasActiveTranslation } from '@/i18n/registry';
 import { MATERIAL_CATEGORIES } from './property-editor-options';
 import { EDIT_TOOL_CLS } from './PropertyEditor';
+import { useDialogOpen, type DialogControl } from './useDialogOpen';
 
 // ============================================================================
 // Classification Dialog
@@ -36,14 +37,15 @@ interface AddClassificationDialogProps {
   modelId: string;
   entityId: number;
   entityType: string;
+  control?: DialogControl;
 }
 
 /** Dialog for adding a classification reference (Uniclass, OmniClass,
  *  MasterFormat, etc.) as a real IfcClassificationReference (#5876). */
-export function AddClassificationDialog({ modelId, entityId, entityType }: AddClassificationDialogProps) {
+export function AddClassificationDialog({ modelId, entityId, entityType, control }: AddClassificationDialogProps) {
   const { t, locale } = useTranslation();
 
-  const [open, setOpen] = useState(false);
+  const { open, setOpen } = useDialogOpen(control);
   const [system, setSystem] = useState('');
   const [customSystem, setCustomSystem] = useState('');
   const [identification, setIdentification] = useState('');
@@ -63,19 +65,19 @@ export function AddClassificationDialog({ modelId, entityId, entityType }: AddCl
     setIdentification('');
     setName('');
     setOpen(false);
-  }, [modelId, entityId, effectiveSystem, identification, name, t]);
+  }, [modelId, entityId, effectiveSystem, identification, name, setOpen, t]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => {
       setOpen(o);
       if (!o) { setSystem(''); setCustomSystem(''); setIdentification(''); setName(''); }
     }}>
-      <DialogTrigger asChild>
+      {!control && <DialogTrigger asChild>
         <IconButton label={t('propertyEditor.classification.trigger')} className={EDIT_TOOL_CLS}>
           <Tag className="h-3.5 w-3.5" />
         </IconButton>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
+      </DialogTrigger>}
+      <DialogContent className="sm:max-w-md" onCloseAutoFocus={control?.onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Tag className="h-4 w-4" />
@@ -164,13 +166,14 @@ interface AddMaterialDialogProps {
   modelId: string;
   entityId: number;
   entityType: string;
+  control?: DialogControl;
 }
 
 /** Dialog for assigning a material as a real IfcMaterial association (#5876). */
-export function AddMaterialDialog({ modelId, entityId, entityType }: AddMaterialDialogProps) {
+export function AddMaterialDialog({ modelId, entityId, entityType, control }: AddMaterialDialogProps) {
   const { t } = useTranslation();
 
-  const [open, setOpen] = useState(false);
+  const { open, setOpen } = useDialogOpen(control);
   const [materialName, setMaterialName] = useState('');
   const [colour, setColour] = useState(DEFAULT_MATERIAL_COLOUR);
   const [category, setCategory] = useState('');
@@ -188,7 +191,7 @@ export function AddMaterialDialog({ modelId, entityId, entityType }: AddMaterial
     setDescription('');
     setColour(DEFAULT_MATERIAL_COLOUR);
     setOpen(false);
-  }, [modelId, entityId, materialName, category, description, colour, t]);
+  }, [modelId, entityId, materialName, category, description, colour, setOpen, t]);
 
   // Common material categories (module-level constant used below)
   const materialCategories = MATERIAL_CATEGORIES;
@@ -198,12 +201,12 @@ export function AddMaterialDialog({ modelId, entityId, entityType }: AddMaterial
       setOpen(o);
       if (!o) { setMaterialName(''); setCategory(''); setDescription(''); setColour(DEFAULT_MATERIAL_COLOUR); }
     }}>
-      <DialogTrigger asChild>
+      {!control && <DialogTrigger asChild>
         <IconButton label={t('propertyEditor.material.trigger')} className={EDIT_TOOL_CLS}>
           <Layers className="h-3.5 w-3.5" />
         </IconButton>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
+      </DialogTrigger>}
+      <DialogContent className="sm:max-w-md" onCloseAutoFocus={control?.onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Layers className="h-4 w-4" />

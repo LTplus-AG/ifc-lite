@@ -1,5 +1,16 @@
 # @ifc-lite/ifcx
 
+## 8.0.1
+
+### Patch Changes
+
+- [#16043](https://github.com/LTplus-AG/ifc-lite/pull/16043) [`e486338`](https://github.com/LTplus-AG/ifc-lite/commit/e4863383b6c854a309ab99531a9daad582258282) Thanks [@louistrue](https://github.com/louistrue)! - Resolve `bsi::ifc::presentation::diffuseColor` and `opacity` from the recorded material node reference for newly-appearing or material-switched evaluated parametric meshes, in both `parseIfcx` and `ParametricScene.evaluate`.
+
+- [#16007](https://github.com/LTplus-AG/ifc-lite/pull/16007) [`4276efe`](https://github.com/LTplus-AG/ifc-lite/commit/4276efe2c494131734a7b36cc440b2d6c57fede2) Thanks [@louistrue](https://github.com/louistrue)! - Allow `bsi::ifc::presentation::diffuseColor` and `bsi::ifc::presentation::opacity` inherited via the `material` edge from a `bsi::ifc::material` node during parametric bake verification, so coloured material nodes pass verification and re-evaluate cleanly on composed layer edits while non-material templates and geometry/transform overrides remain rejected.
+- Updated dependencies [[`031d74d`](https://github.com/LTplus-AG/ifc-lite/commit/031d74d893a945aae34bce88ee2cb49633d906cf), [`72412d3`](https://github.com/LTplus-AG/ifc-lite/commit/72412d36a2323ca228670010aa561a2c55b419dd)]:
+  - @ifc-lite/data@7.6.1
+  - @ifc-lite/encoding@2.7.0
+
 ## 8.0.0
 
 ### Major Changes

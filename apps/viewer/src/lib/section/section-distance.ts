@@ -235,6 +235,25 @@ export function storeyCutElevation(storey: Pick<SectionStorey, 'elevation'>): nu
 }
 
 /**
+ * The storey a new plan cut starts in: the one the user has selected, else the one with the most
+ * doors, because doors stand where there are rooms to see (half the model's height is often a roof or a slab,
+ * and a roof storey can hold more parts than a floor with rooms).
+ * `null` when no storey's floor lies in the range; the cut then starts at half height.
+ */
+export function startStorey(
+  storeys: readonly SectionStorey[],
+  range: AxisRange,
+  isSelected: (storey: SectionStorey) => boolean,
+  doorCount: (storey: SectionStorey) => number,
+): SectionStorey | null {
+  const inside = storeys.filter((s) => storeyInRange(s.elevation, range.min, range.max));
+  const chosen = inside.filter(isSelected);
+  const from = chosen.length > 0 ? chosen : inside;
+  // Top-down list: `>=` lets the lower of two storeys with as many doors win.
+  return from.reduce<SectionStorey | null>((best, s) => (best && doorCount(best) > doorCount(s) ? best : s), null);
+}
+
+/**
  * How far (metres) a storey's floor may sit outside the cut range and still
  * count as inside it. Storey elevations are nominal authored values, while
  * the range comes from f32 mesh positions, so a floor that coincides with the

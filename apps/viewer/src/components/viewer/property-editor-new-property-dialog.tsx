@@ -23,6 +23,7 @@ import { hasActiveTranslation } from '@/i18n/registry';
 import { addToPropertySet, isInheritedOnly, type InheritedSets } from '@/lib/properties/add-to-property-set';
 import { getTypeNameKey, parseValue, PARSE_INVALID } from './PropertyEditor';
 import { SchemaSetMemberDialog } from './property-editor-set-member-dialog';
+import type { DialogControl } from './useDialogOpen';
 
 interface NewPropertyDialogProps {
   modelId: string;
@@ -32,11 +33,12 @@ interface NewPropertyDialogProps {
   schemaVersion?: string;
   /** Sets the element only inherits from its type (#5966). */
   inheritedFrom?: InheritedSets | null;
+  control?: DialogControl;
 }
 
 /** Schema-aware dialog for adding new properties: filters available property
  *  sets by IFC entity type and suggests correctly-typed IFC4 properties. */
-export function NewPropertyDialog({ modelId, entityId, entityType, existingPsets, schemaVersion, inheritedFrom }: NewPropertyDialogProps) {
+export function NewPropertyDialog({ modelId, entityId, entityType, existingPsets, schemaVersion, inheritedFrom, control }: NewPropertyDialogProps) {
   const { t, locale } = useTranslation();
   const bumpMutationVersion = useViewerStore((s) => s.bumpMutationVersion);
   const [valueType, setValueType] = useState<PropertyValueType>(PropertyValueType.String);
@@ -83,6 +85,7 @@ export function NewPropertyDialog({ modelId, entityId, entityType, existingPsets
 
   return (
     <SchemaSetMemberDialog
+      control={control}
       triggerLabel={t('propertyEditor.property.trigger')}
       triggerIcon={<Plus className="h-3.5 w-3.5" />}
       titleIcon={<BookOpen className="h-4 w-4" />}

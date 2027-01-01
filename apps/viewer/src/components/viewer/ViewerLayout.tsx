@@ -75,7 +75,7 @@ import { useBottomPanelFlags } from '@/hooks/useBottomPanelFlags';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { useMobileLayoutMode } from '@/hooks/useMobileLayoutMode';
 import { useThemeDocumentClass } from './useThemeDocumentClass';
-import { EVENT_OPEN_COMMAND_PALETTE } from '@/lib/tours/events';
+import { EVENT_OPEN_COMMAND_PALETTE, paletteQueryOf } from '@/lib/tours/events';
 import { PRODUCT_NAME } from './BrandMark';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 
@@ -131,13 +131,14 @@ export function ViewerLayout() {
   // Command palette state
   const [activityOpen, setActivityOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
 
   // The shared dispatcher owns the Ctrl+K chord and text-entry exception.
   useEffect(() => {
     const unregister = registerKeyboardCommand('ui.commandPalette', () => {
-      setCommandPaletteOpen((prev) => !prev);
+      setPaletteQuery(''); setCommandPaletteOpen((prev) => !prev);
     }, { allowInTextEntry: true });
-    const openCommandPalette = () => setCommandPaletteOpen(true);
+    const openCommandPalette = (event: Event) => { setPaletteQuery(paletteQueryOf(event)); setCommandPaletteOpen(true); };
     window.addEventListener(EVENT_OPEN_COMMAND_PALETTE, openCommandPalette);
     return () => {
       unregister();
@@ -249,7 +250,7 @@ export function ViewerLayout() {
         <Suspense fallback={null}><AgentBridgeHost /></Suspense>
         <ConfirmDialogHost />
         <EntityContextMenuHost />
-        <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen}
+        <CommandPalette initialQuery={paletteQuery} open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen}
           surfaceContext={{ openActivity: () => setActivityOpen(true) }} />
         <ActivityTrayDialog open={activityOpen} onOpenChange={setActivityOpen} announce={false} />
         <SearchModalHost />
@@ -272,7 +273,7 @@ export function ViewerLayout() {
         )}
         {isMobile
           ? <Suspense fallback={null}><MobileSearchInline /></Suspense>
-          : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
+          : <RibbonToolbar />}
         <WorkspaceMigrationNotice />
         <MissingLocationNotice />
         </header>

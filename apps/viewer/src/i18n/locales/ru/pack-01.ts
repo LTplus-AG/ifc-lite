@@ -161,6 +161,7 @@ export const pack01Ru = {
   "analysisPanel.demo.loading": "Загрузка демонстрационных данных…",
   "analysisPanel.demo.failed": "Не удалось загрузить демонстрационные данные.",
   "panelHeader.moreActions": "Другие действия",
+  "panelHeader.options": "Параметры панели",
   "annotations.dropInput.ariaLabel": "Новая аннотация",
   "annotations.dropInput.promptLabel": "Что заслуживает внимания?",
   "annotations.dropInput.placeholder": "Краткое замечание — укажите на дефект, задайте вопрос, укажите контекст…",

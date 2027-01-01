@@ -70,7 +70,7 @@ export const pack21Fr = {
   "ionUpload.phase.create": "Création de la ressource…",
   "ionUpload.phase.upload": "Téléversement de l'IFC…",
   "ionUpload.phase.complete": "Démarrage du tuilage…",
-  "keyboardShortcuts.header.title": "Informations",
+  "keyboardShortcuts.header.title": "Aide",
   "keyboardShortcuts.header.mcpAriaLabel": "Ouvrir IFClite MCP — piloter IFClite depuis n’importe quel LLM",
   "keyboardShortcuts.header.mcpCta": "Piloter depuis n’importe quel LLM",
   "keyboardShortcuts.tabs.about": "À propos",

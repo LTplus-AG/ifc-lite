@@ -135,6 +135,8 @@ export const pack31Fr = {
   "schedule.toolbar.playbackPosition": "Position de lecture",
   "schedule.toolbar.allTasks": "Toutes les tâches",
   "schedule.toolbar.simulationSpeed": "Vitesse de simulation",
+  "schedule.toolbar.workSchedule": "Planning",
+  "schedule.toolbar.timeScale": "Échelle de temps",
   "schedule.toolbar.speedDaysPerSecond": "{value} j/s",
   "schedule.toolbar.speedWeeksPerSecond": "{value} sem/s",
   "schedule.toolbar.speedMonthsPerSecond": "{value} mois/s",

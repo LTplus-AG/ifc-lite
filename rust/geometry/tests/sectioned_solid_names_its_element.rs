@@ -85,6 +85,51 @@ fn every_walk_names_the_shortened_element_and_no_later_one() {
     }
 }
 
+/// The bounds and mesh probes of an opening run inside the host's walk. They
+/// must not put the wall's name on the opening's solid.
+#[test]
+fn a_shortened_solid_in_an_opening_names_the_opening_only() {
+    let source = model(100.0, 110.0, "\
+        #50=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,300.,4.);\n\
+        #51=IFCDIRECTION((0.,0.,1.));\n\
+        #52=IFCEXTRUDEDAREASOLID(#50,#20,#51,3.);\n\
+        #53=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#52));\n\
+        #54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
+        #55=IFCWALL('wall-around-opening---',$,'Wall',$,$,#22,#54,$,$);\n\
+        #56=IFCOPENINGELEMENT('opening-with-solid----',$,'Opening',$,$,#22,#24,$,$);\n\
+        #57=IFCMAPPEDITEM(#27,#58);\n\
+        #58=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,$,$);\n\
+        #59=IFCSHAPEREPRESENTATION(#21,'Body','MappedRepresentation',(#57));\n\
+        #60=IFCPRODUCTDEFINITIONSHAPE($,$,(#59));\n\
+        #61=IFCOPENINGELEMENT('opening-with-mapping--',$,'Opening',$,$,#22,#60,$,$);");
+    for (opening, solid, global_id) in [(56, 15, "opening-with-solid----"), (61, 16, "opening-with-mapping--")] {
+        let openings = FxHashMap::from_iter([(55, vec![opening])]);
+        type Walk = fn(&GeometryRouter, &mut EntityDecoder, &FxHashMap<u32, Vec<u32>>) -> bool;
+        let walks: [(&str, Walk); 3] = [
+            ("one mesh", |router, decoder, openings| {
+                let wall = decoder.decode_by_id(55).unwrap();
+                router.process_element_with_voids(&wall, decoder, openings).is_ok()
+            }),
+            ("parts", |router, decoder, openings| {
+                let wall = decoder.decode_by_id(55).unwrap();
+                router.process_element_with_voids_parts(&wall, decoder, openings).is_ok()
+            }),
+            ("sub-meshes", |router, decoder, openings| {
+                let wall = decoder.decode_by_id(55).unwrap();
+                router.process_element_with_submeshes_and_voids(&wall, decoder, openings).is_ok()
+            }),
+        ];
+        for (name, walk) in walks {
+            let mut decoder = EntityDecoder::with_index(&source, build_entity_index(&source));
+            let router = GeometryRouter::new();
+            assert!(walk(&router, &mut decoder, &openings), "{name}");
+            let (total, entries) = router.take_budget_refusal_report();
+            assert_eq!((total, entries.len()), (1, 1), "{name}: {entries:?}");
+            assert_eq!(owner(&entries[0]), (solid, Some(opening), Some("IfcOpeningElement"), Some(global_id)), "{name}");
+        }
+    }
+}
+
 #[test]
 fn a_type_without_occurrences_is_named_too() {
     let source = model(100.0, 110.0, "");

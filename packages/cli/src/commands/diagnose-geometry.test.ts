@@ -72,7 +72,7 @@ describe('formatGeometryReport', () => {
       classification: { total: 0, rectangular: 0, diagonal: 0, nonRectangular: 0 },
       failuresByReason: [], worstHosts: [],
       rectFast: { fired: 0, openingsCut: 0, deferHostNotBox: 0, deferNotThrough: 0, deferOffFace: 0, deferNearEdge: 0, deferNoOpenings: 0 },
-      totalBudgetRefusals: 2,
+      totalBudgetRefusals: 5,
       budgetRefusals: [
         { ...entry, budget: 'length in mm of a sectioned solid on its line' },
         { ...entry, budget: 'walk Items members' },
@@ -81,6 +81,7 @@ describe('formatGeometryReport', () => {
     const rest = 'limit=5000 reached=5020 product=#25 IfcBeam GlobalId=test source=#22';
     expect(report).toContain(`Drawn to the end of its line: length in mm of a sectioned solid on its line ${rest}`);
     expect(report).toContain(`Work budget refusal: walk Items members ${rest}`);
+    expect(report).toContain('And 3 more not listed (work budget refusals or solids drawn to the end of their line)');
   });
 });
 

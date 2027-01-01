@@ -103,7 +103,7 @@ pub(super) fn console_summary(d: &GeometryDiagnostics) -> Vec<(Level, String)> {
     let more = d.total_budget_refusals.max(d.budget_refusals.len() as u64)
         .saturating_sub(d.budget_refusals.len().min(16) as u64);
     if more > 0 {
-        lines.push((Level::Warn, format!("[IFC-LITE] Work budget refusals: and {more} more")));
+        lines.push((Level::Warn, format!("[IFC-LITE] And {more} more not listed (work budget refusals or solids drawn to the end of their line)")));
     }
     lines
 }

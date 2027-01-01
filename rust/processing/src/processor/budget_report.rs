@@ -11,7 +11,7 @@ use ifc_lite_geometry::GeometryDiagnostics;
 /// The engine's name for a solid whose sections run past the end of its line.
 const LENGTH_ON_LINE: &str = "length in mm of a sectioned solid on its line";
 
-/// One line per kept refusal detail, then `and N more` when the complete
+/// One line per kept refusal detail, then `And N more` when the complete
 /// count exceeds the details: the same lines the wasm console prints.
 pub(super) fn budget_refusal_lines(d: &GeometryDiagnostics) -> Vec<String> {
     let mut lines: Vec<String> = d.budget_refusals.iter().map(|r| format!(
@@ -25,7 +25,7 @@ pub(super) fn budget_refusal_lines(d: &GeometryDiagnostics) -> Vec<String> {
     )).collect();
     let more = d.total_budget_refusals.saturating_sub(d.budget_refusals.len() as u64);
     if more > 0 {
-        lines.push(format!("Work budget refusals: and {more} more"));
+        lines.push(format!("And {more} more not listed (work budget refusals or solids drawn to the end of their line)"));
     }
     lines
 }
@@ -59,7 +59,7 @@ mod tests {
         })).unwrap()];
         assert_eq!(budget_refusal_lines(&d), [
             "Work budget refusal: logical mapped attempts limit=3 reached=4 product=#25 IfcWall GlobalId=unavailable source=#8",
-            "Work budget refusals: and 2 more",
+            "And 2 more not listed (work budget refusals or solids drawn to the end of their line)",
         ]);
     }
 

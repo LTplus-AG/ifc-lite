@@ -284,7 +284,7 @@ it('#9268 caps budget warning details and uses unknown for missing identity', ()
       budgetRefusals: Array.from({ length: 20 }, () => refusal) }));
     assert.equal(calls.length, 17);
     assert.match(String(calls[0][0]), /product=#unknown unknown GlobalId=unavailable/);
-    assert.match(String(calls[16][0]), /and 24 more/);
+    assert.match(String(calls[16][0]), /and 24 more not listed \(work budget refusals or solids drawn to the end of their line\)/);
   } finally { console.warn = original; }
 });
 

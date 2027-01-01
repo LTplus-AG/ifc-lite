@@ -130,7 +130,7 @@ export function warnGeometryDiagnostics(
   const moreRefusals = (diagnostics.totalBudgetRefusals ?? diagnostics.budgetRefusals?.length ?? 0)
     - Math.min(16, diagnostics.budgetRefusals?.length ?? 0);
   if (moreRefusals > 0) {
-    console.warn(`[useIfc] ${fileName}: work budget refusals: and ${moreRefusals} more`);
+    console.warn(`[useIfc] ${fileName}: and ${moreRefusals} more not listed (work budget refusals or solids drawn to the end of their line)`);
   }
   if ((diagnostics.totalUnsupportedItems ?? 0) > 0) {
     console.warn(

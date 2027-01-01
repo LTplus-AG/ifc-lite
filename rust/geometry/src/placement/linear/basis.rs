@@ -147,7 +147,7 @@ pub(crate) fn sample_basis(
 pub(crate) fn polyline_end(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> PlacementResult<Option<f64>> {
     Ok(match &*cached_basis(curve, decoder)? {
         CachedLinearBasis::Polyline { samples, domain } if curve.ifc_type == IfcType::IfcPolyline => {
-            Some(polyline_domain(samples, domain.as_ref()))
+            Some(polyline_domain(polyline_arc_length(samples), domain.as_ref()))
         }
         _ => None,
     })
@@ -343,10 +343,10 @@ fn polyline_arc_length(samples: &[Point3<f64>]) -> f64 {
     total
 }
 
-/// Upper end of a sampled chain's stations: an authored distance on an arc is
+/// Upper end of a sampled chain's stations, `chords` long: an authored distance on an arc is
 /// longer than its chords.
-fn polyline_domain(samples: &[Point3<f64>], domain: Option<&AuthoredDomain>) -> f64 {
-    polyline_arc_length(samples).max(domain.map_or(0.0, |domain| domain.length))
+fn polyline_domain(chords: f64, domain: Option<&AuthoredDomain>) -> f64 {
+    chords.max(domain.map_or(0.0, |domain| domain.length))
 }
 
 /// Walk a bounded polyline-sampled curve and interpolate to `distance` within
@@ -372,7 +372,7 @@ fn sample_polyline_at_distance_bounded(
     if !(poly_len.is_finite() && poly_len > 0.0) {
         return None;
     }
-    let admitted = admit_station(distance, polyline_domain(samples, domain)).ok()?;
+    let admitted = admit_station(distance, polyline_domain(poly_len, domain)).ok()?;
     let d = domain.map_or(admitted, |domain| domain.chord_at(admitted, poly_len));
 
     let mut acc = 0.0;

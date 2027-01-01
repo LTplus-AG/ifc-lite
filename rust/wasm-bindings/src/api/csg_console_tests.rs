@@ -207,5 +207,5 @@ fn issue_9268_console_caps_details_and_handles_unknown_identity() {
     let lines = console_summary(&diag);
     assert_eq!(lines.len(), 17);
     assert!(lines[0].1.contains("product=#unknown unknown GlobalId=unavailable"));
-    assert_eq!(lines[16].1, "[IFC-LITE] Work budget refusals: and 24 more");
+    assert_eq!(lines[16].1, "[IFC-LITE] And 24 more not listed (work budget refusals or solids drawn to the end of their line)");
 }

@@ -64,7 +64,7 @@ export function formatGeometryReport(d: GeometryDiagnostics): string {
   const moreRefusals = (d.totalBudgetRefusals ?? d.budgetRefusals?.length ?? 0)
     - Math.min(16, d.budgetRefusals?.length ?? 0);
   if (moreRefusals > 0) {
-    lines.push(`Work budget refusals: and ${moreRefusals} more`);
+    lines.push(`And ${moreRefusals} more not listed (work budget refusals or solids drawn to the end of their line)`);
   }
   if ((d.totalUnsupportedItems ?? 0) > 0) {
     lines.push('');

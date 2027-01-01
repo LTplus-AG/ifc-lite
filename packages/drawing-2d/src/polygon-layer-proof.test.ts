@@ -112,8 +112,19 @@ describe('LayerProof', () => {
 
   it('thousands of closed shapes are not compared with each other', () => {
     const proof = new LayerProof([LOWER.map((line) => line.map(([x, y]) => ({ x, y })))], 1e-4);
-    expect(proof.affords([new Array(1000)])).toBe(true);
-    expect(proof.affords([new Array(20_000)])).toBe(false);
+    const loops = (count: number, corners: number) => Array.from({ length: count }, () => ({ points: new Array<Point2D>(corners), area: 1 }));
+    expect(proof.affords([loops(500, 4)])).toBe(true);
+    // A few thousand small ones in a corner of one with 50,000 corners: each is looked for along all of it.
+    expect(proof.affords([[...loops(1, 50_000), ...loops(2000, 4)]])).toBe(false);
+  });
+
+  it('fills that each layer closes alone stay where four closing edges meet, two of them of one layer', () => {
+    // Two joints on one line: GREEN ends at RED on the left and at BLUE on the right.
+    const open = (x0: number, x1: number, end: number): XY[] => x0 === end ? [[x0, 0], [x1, 0], [x1, 0.1], [x0, 0.1]] : [[x1, 0], [x0, 0], [x0, 0.1], [x1, 0.1]];
+    const green = [box(0, 1, 0, 0.1), box(-1, 0, 0, 0.1)], red = box(-0.02, 0, 0, 0.1), blue = box(0, 0.02, 0, 0.1);
+    const layers = [{ lines: [open(0, 1, 0), open(-1, 0, 0)], fills: green.map((ring) => [ring]) }, { lines: [open(-0.02, 0, 0)], fills: [[red]] }, { lines: [open(0, 0.02, 0)], fills: [[blue]] }];
+    expect(fits(layers, { joined: false })).toBe(true);
+    expect(fits(layers.slice(0, 1), { joined: false })).toBe(false);
   });
 
   it('gives up on two thousand lines on top of each other', () => {

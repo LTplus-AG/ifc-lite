@@ -10,6 +10,7 @@
  */
 
 import type { DrawingPolygon, Point2D } from './types.js';
+import type { PolygonLoop } from './polygon-open-bands.js';
 import { polygonLocalArea } from './math.js';
 import { pointInPolygon } from './polygon-loop-assembly.js';
 
@@ -30,6 +31,9 @@ const FITS = -1, WRONG = -2;
 
 /** What lies at one piece of a line, for every layer: lines of the cut, outlines drawn, and how many of these have their fill on the left less those on the right. */
 interface Here { cut: number[]; drawn: number[]; net: number[] }
+
+/** minX, maxX, minY, maxY */
+type Box = [number, number, number, number];
 
 /** One cut of a part. `lines`: every layer's cut lines, joined end to end. */
 export class LayerProof {
@@ -87,6 +91,35 @@ export class LayerProof {
     return this.allFit(false) && !this.exhausted;
   }
 
+  /**
+   * The fills to draw: `joined` only for those bodies of which `alone` has an edge that is wrong. The others stay, whatever
+   * else is in the part. Bodies are told apart by their boxes.
+   */
+  mend(alone: readonly (readonly DrawingPolygon[])[], joined: readonly (readonly DrawingPolygon[])[]): DrawingPolygon[] {
+    const bodies: { box: Box; fills: DrawingPolygon[] }[] = [];
+    for (const layers of [alone, joined]) for (const layer of layers) for (const fill of layer) {
+      const box: Box = [Infinity, -Infinity, Infinity, -Infinity], fills = [fill];
+      for (const { x, y } of fill.polygon.outer) grow(box, x, x, y, y);
+      for (let k = 0; k < bodies.length; k++) {
+        if (--this.work < 0) return alone.flat();
+        const other = bodies[k];
+        if (!touch(other.box, box, this.tolerance)) continue;
+        grow(box, ...other.box);
+        fills.push(...other.fills);
+        bodies.splice(k, 1);
+        k = -1; // the box is larger now
+      }
+      bodies.push({ box, fills });
+    }
+    if (bodies.length === 1) return joined.flat();
+    const places: Point2D[] = [];
+    this.draw(alone);
+    this.allFit(false, places);
+    if (this.exhausted) return alone.flat();
+    const wrong = new Set(bodies.filter(({ box }) => places.some(({ x, y }) => touch(box, [x, x, y, y], this.tolerance))).flatMap(({ fills }) => fills));
+    return joined.flatMap((fills, layer) => [...alone[layer].filter((fill) => !wrong.has(fill)), ...fills.filter((fill) => wrong.has(fill))]);
+  }
+
   /** Puts these fills into the table, in place of the last ones. */
   private draw(fills: readonly (readonly DrawingPolygon[])[]): void {
     this.size = this.lines[this.lines.length - 1];
@@ -102,9 +135,9 @@ export class LayerProof {
     });
   }
 
-  /** Whether there is work left to sort these closed shapes into outlines and holes, each compared with every other one. */
-  affords(loops: readonly (readonly unknown[])[]): boolean {
-    for (const { length } of loops) this.work -= length * (length - 1) / 2;
+  /** Whether there is work left to sort these closed shapes into outlines and holes: a corner of each may be looked for along all others. */
+  affords(loops: readonly (readonly PolygonLoop[])[]): boolean {
+    for (const layer of loops) this.work -= (layer.length - 1) * layer.reduce((sum, { points }) => sum + points.length, 0);
     return !this.exhausted;
   }
 
@@ -156,7 +189,8 @@ export class LayerProof {
     return true;
   }
 
-  private allFit(joined: boolean): boolean {
+  /** `wrong`: takes the places where the fills that layers close alone are wrong, all of them. Without it the first one ends the walk. */
+  private allFit(joined: boolean, wrong?: Point2D[]): boolean {
     const { table, size, tolerance } = this, apart = tolerance * 2, least = tolerance * LEAST, rows = size / ROW, layers = this.lines.length - 1;
     const here: Here = { cut: new Array(layers).fill(0), drawn: new Array(layers).fill(0), net: new Array(layers).fill(0) };
     const at: number[] = [], what: number[] = [], within: number[] = [], seen = new Uint8Array(rows);
@@ -204,13 +238,16 @@ export class LayerProof {
         if (joined && wide > tolerance && wide <= least) return false;
         if (wide <= least) continue;
         if ((this.work -= layers) < 0) return false;
-        const found = look(here);
+        const middle = (at[e] + at[e + 1]) / 2;
         if (!joined) {
-          if (found === FITS || here.cut.some((lines) => lines > 0)) continue;
-          return false;
+          if (here.cut.some((lines) => lines > 0) || paired(here)) continue;
+          if (!wrong) return false;
+          wrong.push({ x: ax + middle * ux + this.o.x, y: ay + middle * uy + this.o.y });
+          continue;
         }
+        const found = look(here);
         if (found === WRONG) return false;
-        if (!this.coveredOnce(i, (at[e] + at[e + 1]) / 2, 0, layers)) return false;
+        if (!this.coveredOnce(i, middle, 0, layers)) return false;
         if (found === FITS) {
           before = boundary(here, own);
           if (waiting >= 0 && waiting !== before) return false;
@@ -220,8 +257,8 @@ export class LayerProof {
           // Every edge there sees this, only the next layer's own can tell.
           if (table[i + SIDE] === 0 || here.net[own] === 0) continue;
           // Either layer could claim the place beside it. Empty so far, it stays empty: that shows, a wrong material doesn't.
-          const along = (at[e] + at[e + 1]) / 2, off = 3 * tolerance * here.net[own];
-          if (!this.filledAlone(ax + along * ux - off * uy, ay + along * uy + off * ux)) return false;
+          const off = 3 * tolerance * here.net[own], x = ax + middle * ux - off * uy, y = ay + middle * uy + off * ux;
+          if (!this.filledAlone(found, x, y) && !this.filledAlone(own, x, y)) return false;
           if (before === found) continue;
           if (waiting >= 0 && waiting !== found) return false;
           waiting = found;
@@ -234,12 +271,10 @@ export class LayerProof {
     return true;
   }
 
-  private filledAlone(x: number, y: number): boolean {
+  private filledAlone(layer: number, x: number, y: number): boolean {
     const p = { x: x + this.o.x, y: y + this.o.y };
-    return this.alone.some((polygons) => polygons.some(({ polygon: { outer, holes } }) => {
-      this.work -= outer.length;
-      return pointInPolygon(p, outer) && !holes.some((hole) => pointInPolygon(p, hole));
-    }));
+    const within = (ring: Point2D[]): boolean => (this.work -= ring.length) >= 0 && pointInPolygon(p, ring);
+    return (this.alone[layer] ?? []).some(({ polygon: { outer, holes } }) => within(outer) && !holes.some(within));
   }
 
   /** Whether each of these layers covers both sides of a row, so far along it, once or not at all. */
@@ -292,6 +327,23 @@ function inOrder(at: number[], what: number[], events: number): void {
     for (; k > 0 && at[k - 1] > place; k--) { at[k] = at[k - 1]; what[k] = what[k - 1]; }
     at[k] = place; what[k] = it;
   }
+}
+
+function grow(box: Box, minX: number, maxX: number, minY: number, maxY: number): void {
+  if (minX < box[0]) box[0] = minX;
+  if (maxX > box[1]) box[1] = maxX;
+  if (minY < box[2]) box[2] = minY;
+  if (maxY > box[3]) box[3] = maxY;
+}
+
+function touch(a: Box, b: Box, apart: number): boolean {
+  return a[0] <= b[1] + apart && b[0] <= a[1] + apart && a[2] <= b[3] + apart && b[2] <= a[3] + apart;
+}
+
+/** Whether every outline here has one of another layer that runs the other way. */
+function paired({ drawn, net }: Here): boolean {
+  const met = (k: number, way: number): boolean => drawn[k] + way * net[k] === 0 || drawn.some((n, other) => other !== k && n > way * net[other]);
+  return drawn.every((_, k) => met(k, 1) && met(k, -1));
 }
 
 /** FITS, WRONG, or the layer whose only line has no fill of its own but one of another layer on one side. */

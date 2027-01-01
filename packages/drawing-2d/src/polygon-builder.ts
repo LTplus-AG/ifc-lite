@@ -207,7 +207,7 @@ export class PolygonBuilder {
    *
    * Each layer is first closed on its own. Only when {@link LayerProof} finds an edge that can't be right
    * are they all closed along one direction (#16118), and that is only taken when every layer closes
-   * that way and the result is proved at every place.
+   * that way and the result is proved at every place. Bodies without such an edge stay as they were.
    */
   private buildEntityPolygons(segments: CutSegment[]): DrawingPolygon[] {
     if (segments.length === 0) return [];
@@ -246,7 +246,7 @@ export class PolygonBuilder {
       if (loops.length < groups.length) continue;
       if (!proof.affords(loops)) break;
       const joined = fills(loops);
-      if (proof.fits(joined, separate)) return joined.flat();
+      if (proof.fits(joined, separate)) return proof.mend(separate, joined);
     }
     return separate.flat();
   }

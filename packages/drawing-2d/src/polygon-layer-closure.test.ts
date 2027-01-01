@@ -455,9 +455,11 @@ describe('fills of a part of several colours', () => {
   const tabbed = (slit: number): CutSegment[] => cut(GREEN,
     ...path([0, 0.1], [0, 0], [1.5, 0], [1.5, 0.2], [1, 0.2], [1, 0.3], [0.5, 0.3], [0.5, 0.2], [0, 0.2]), ...path([3, 0.2], [1.5 + slit, 0.2], [1.5 + slit, 0], [3, 0], [3, 0.1]));
 
+  const caps = (color: Color): CutSegment[] => cut(color, ...path([0, 0.2], [-0.02, 0.2], [-0.02, 0.1], [0, 0.1]), ...path([3, 0.1], [3.02, 0.1], [3.02, 0.2], [3, 0.2]));
+
   it.each([0, 0.002])('two touching panels with capped ends stay whole, a body over one cap %s m from the joint', (off) => {
-    const caps = cut(RED, ...path([0, 0.2], [-0.02, 0.2], [-0.02, 0.1], [0, 0.1]), ...path([3, 0.1], [3.02, 0.1], [3.02, 0.2], [3, 0.2])), body = box(off, off + 0.01, 0.12, 0.18);
-    const polygons = new PolygonBuilder().buildPolygons([...tabbed(0), ...caps, ...cut(BLUE, ...path(...body, body[0]))]);
+    const body = box(off, off + 0.01, 0.12, 0.18);
+    const polygons = new PolygonBuilder().buildPolygons([...tabbed(0), ...caps(RED), ...cut(BLUE, ...path(...body, body[0]))]);
     expect(area(polygons, GREEN)).toBeCloseTo(0.65, 6);
     expect(near(polygons, RED, [box(-0.02, 0, 0.1, 0.2), box(3, 3.02, 0.1, 0.2)])).toBe(true);
   });
@@ -469,8 +471,34 @@ describe('fills of a part of several colours', () => {
     expect(polygons).toHaveLength(2);
   });
 
+  const moved = (segments: CutSegment[], dx: number, dy: number): CutSegment[] =>
+    segments.map((s) => ({ ...s, p0_2d: { x: s.p0_2d.x + dx, y: s.p0_2d.y + dy }, p1_2d: { x: s.p1_2d.x + dx, y: s.p1_2d.y + dy } }));
+
+  it.each([-3, -3.05])('the same panels twice, the second ones %s m along and 20 mm higher with other caps: all stay whole', (along) => {
+    const polygons = new PolygonBuilder().buildPolygons([...tabbed(0), ...caps(RED), ...moved([...tabbed(0), ...caps(BLUE)], along, 0.02)]);
+    expect(area(polygons, GREEN)).toBeCloseTo(1.3, 6);
+    for (const color of [RED, BLUE]) expect(area(polygons, color)).toBeCloseTo(0.004, 6);
+  });
+
+  it('what layers close rightly alone stays, though a wall with a door in the same part is closed anew', () => {
+    const jambs = (color: Color, z0: number, z1: number): CutSegment[] => cut(color, ...[20, 24, 26, 30].map((x): [XZ, XZ] => [[x, z0], [x, z1]]));
+    const face = (z: number): CutSegment[] => cut(GREY, [[20, z], [24, z]], [[26, z], [30, z]]);
+    const wall = [...face(0), ...jambs(GREY, 0, 0.1), ...jambs(BLUE, 0.1, 0.3), ...jambs(GREY, 0.3, 0.5), ...jambs(BLUE, 0.5, 0.7), ...jambs(GREY, 0.7, 0.8), ...face(0.8)];
+    const polygons = new PolygonBuilder().buildPolygons([...tabbed(0), ...caps(RED), ...wall]);
+    expect(area(polygons, BLUE)).toBeCloseTo(3.2, 6);
+    expect(area(polygons, GREEN)).toBeCloseTo(0.65, 6);
+    expect(area(polygons, RED)).toBeCloseTo(0.004, 6);
+  });
+
+  it.each([0.19975, 0.1996])('a body close below the back of a niche, up to %s m, does not make the place beside it filled', (top) => {
+    const inserts = [0.24, 1.99].flatMap((x) => { const body = box(x, x + 0.02, 0.15, top); return cut(BLUE, ...path(...body, body[0])); });
+    const polygons = new PolygonBuilder().buildPolygons([...caps(RED), ...inserts,
+      ...cut(GREEN, ...path([0, 0.1], [0, 0], [3, 0], [3, 0.1]), ...path([3, 0.2], [1, 0.2], [1, 0.3], [0.5, 0.3], [0.5, 0.2], [0, 0.2]))]);
+    expect(area(polygons, RED)).toBeCloseTo(0.004, 6);
+  });
+
   it.each(['red', 'without a colour'])('one panel with a tab, which no layer closes rightly alone: what stays empty is not filled with its end faces, %s', (ends) => {
-    const faces = ends === 'red' ? cut(RED, ...path([0, 0.2], [-0.02, 0.2], [-0.02, 0.1], [0, 0.1]), ...path([3, 0.1], [3.02, 0.1], [3.02, 0.2], [3, 0.2]))
+    const faces = ends === 'red' ? caps(RED)
       : cut(GREY, [[0, 0.2], [0, 0.1]], [[3, 0.1], [3, 0.2]]).map(({ color: _, ...s }) => ({ ...s, materialId: 99 })), body = box(0, 0.01, 0.12, 0.18);
     const polygons = new PolygonBuilder().buildPolygons([...faces, ...cut(BLUE, ...path(...body, body[0])),
       ...cut(GREEN, ...path([0, 0.1], [0, 0], [3, 0], [3, 0.1]), ...path([3, 0.2], [1, 0.2], [1, 0.3], [0.5, 0.3], [0.5, 0.2], [0, 0.2]))]);
@@ -478,7 +506,7 @@ describe('fills of a part of several colours', () => {
     expect(polygons.some((p) => p.materialId === 99)).toBe(false);
   });
 
-  it.each<[number, string]>([[300, 'closes along the wall'], [1000, 'stays as each layer closes alone']])('a door wall with %i small squares in the same cut %s', (count, what) => {
+  it.each<[number, string]>([[200, 'closes along the wall'], [1000, 'stays as each layer closes alone']])('a door wall with %i small squares in the same cut %s', (count, what) => {
     // Finish, insulation, core, insulation, finish. Each alone, GREEN is joined through the core.
     const jambs = (color: Color, z0: number, z1: number): CutSegment[] => cut(color, ...[0, 4, 6, 10].map((x): [XZ, XZ] => [[x, z0], [x, z1]]));
     const face = (z: number): CutSegment[] => cut(RED, [[0, z], [4, z]], [[6, z], [10, z]]);

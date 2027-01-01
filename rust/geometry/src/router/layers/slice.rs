@@ -15,7 +15,7 @@ use nalgebra::Point3;
 pub(super) fn touches_interface(mesh: &Mesh, planes: &[Plane], corners: usize) -> bool {
     let clipper = ClippingProcessor::new();
     planes.iter().any(|plane| {
-        let eps = clipper.clip_eps(mesh, plane);
+        let eps = clipper.half_eps(mesh, plane);
         let on_plane = |&index: &u32| {
             let at = index as usize * 3;
             mesh.positions.get(at..at + 3).is_some_and(|p| {

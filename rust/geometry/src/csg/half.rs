@@ -4,9 +4,9 @@
 
 //! Cutting a closed mesh in two along a plane: which half keeps what only touches it.
 
-use super::{ClippingProcessor, Plane, Triangle};
+use super::{add_triangle_to_mesh, record_csg_op, ClippingProcessor, Plane, Triangle, TriangleVec};
 use crate::error::Result;
-use crate::kernel::{predicates::orient3d_explicit, Sign};
+use crate::kernel::{mesh_bridge::SNAP_GRID, predicates::orient3d_explicit, Sign};
 use crate::mesh::Mesh;
 use nalgebra::Point3;
 use rustc_hash::FxHashMap;
@@ -22,8 +22,12 @@ impl ClippingProcessor {
     /// the plane from the other half gives this one nothing. `clip_mesh` keeps the
     /// face and the sliver in both halves and a sliver without area of the
     /// triangle, because each half counts the plane as its own.
+    ///
+    /// The cut runs through every corner within [`Self::half_eps`] of the plane, and
+    /// both halves get the same bits for every other point on it. So the two halves
+    /// of a closed mesh share every corner of the cut.
     pub(crate) fn clip_half(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
-        let eps = self.clip_eps(mesh, plane);
+        let eps = self.half_eps(mesh, plane);
         let triangles: Vec<([u32; 3], Side)> = mesh
             .indices
             .chunks_exact(3)
@@ -33,19 +37,66 @@ impl ClippingProcessor {
             })
             .collect();
         let mut in_front = standing_in_front(mesh, &triangles, plane).into_iter();
-        let mut indices = Vec::with_capacity(mesh.indices.len());
+        record_csg_op(3, mesh.triangle_count(), 0);
+        let mut half = Mesh::new();
         for (triangle, side) in &triangles {
-            let kept = match side {
-                Side::Front | Side::Both => true,
+            let [Some(a), Some(b), Some(c)] = triangle.map(|i| corner(mesh, i)) else { continue };
+            let whole = match side {
+                Side::Front => true,
                 Side::Behind => false,
                 Side::Standing(_) => in_front.next().unwrap_or(true),
+                Side::Both => {
+                    for part in part_in_front([a, b, c], plane, eps) {
+                        add_triangle_to_mesh(&mut half, &part);
+                    }
+                    false
+                }
             };
-            if kept {
-                indices.extend(triangle);
+            if whole {
+                add_triangle_to_mesh(&mut half, &Triangle::new(a, b, c));
             }
         }
-        Ok(self.clip_triangles(mesh, &indices, plane, eps))
+        Ok(half)
     }
+
+    /// How far from `plane` a corner of `mesh`, in metres, still counts as lying on
+    /// it. At least one step of the grid a cut puts its corners on: the floor of a
+    /// recess that ends at a layer boundary is rounded to that grid and the boundary
+    /// is not. Cut between the two, one layer would get a strip of a few micrometres.
+    pub(crate) fn half_eps(&self, mesh: &Mesh, plane: &Plane) -> f64 {
+        self.clip_eps(mesh, plane).max(SNAP_GRID)
+    }
+}
+
+/// The part in front of `plane` of a triangle that reaches past it on both sides.
+fn part_in_front(corners: [Point3<f64>; 3], plane: &Plane, eps: f64) -> TriangleVec {
+    let distances = corners.map(|p| plane.signed_distance(&p));
+    // Start after the one corner that is behind and followed by one that is not.
+    let first = (0..3).find(|&n| distances[(n + 2) % 3] < -eps && distances[n] >= -eps).unwrap_or(0);
+    let mut outline: smallvec::SmallVec<[Point3<f64>; 4]> = smallvec::SmallVec::new();
+    for n in [first, (first + 1) % 3, (first + 2) % 3] {
+        let next = (n + 1) % 3;
+        if distances[n] >= -eps {
+            outline.push(corners[n]);
+        }
+        if distances[n].abs() > eps && distances[next].abs() > eps && (distances[n] > 0.0) != (distances[next] > 0.0) {
+            outline.push(crossing([corners[n], corners[next]], [distances[n], distances[next]]));
+        }
+    }
+    match outline[..] {
+        [a, b, c] => smallvec::smallvec![Triangle::new(a, b, c)],
+        [a, b, c, d] => smallvec::smallvec![Triangle::new(a, b, d), Triangle::new(b, c, d)],
+        _ => TriangleVec::new(),
+    }
+}
+
+/// Where an edge crosses the plane its ends have these distances from. Measured from
+/// the lower end, so that both triangles at the edge get the same point in both halves.
+fn crossing([mut from, mut to]: [Point3<f64>; 2], [mut near, mut far]: [f64; 2]) -> Point3<f64> {
+    if [from.x, from.y, from.z] > [to.x, to.y, to.z] {
+        (from, to, near, far) = (to, from, far, near);
+    }
+    from + (to - from) * (near / (near - far))
 }
 
 /// Which half a triangle belongs to.

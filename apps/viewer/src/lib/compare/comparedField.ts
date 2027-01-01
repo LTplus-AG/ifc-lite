@@ -22,6 +22,8 @@ export interface ComparedField {
   zero: boolean;
   /** The measure of a property as the file writes it, such as IFCREAL. */
   dataType?: string;
+  /** Set for a range, a list and the like, not for a single value. */
+  structure?: string;
   /** The unit of `value`, its own or that of the project. */
   unit?: string;
 }
@@ -34,11 +36,11 @@ const shownNumber = (value: unknown, compared: unknown): unknown =>
 export function propertyField(
   group: string, property: ExtractedPropertySets[number]['properties'][number], units: ProjectUnits, store: IfcDataStore,
 ): ComparedField {
-  const { name, value, dataType, unit } = property;
+  const { name, value, dataType, unit, structure } = property;
   const scaled = (number: unknown): unknown => scaledPropertyValue(number, dataType, units, property, store);
   const compared = scaled(value);
   return {
-    group, name, value: shownNumber(value, compared), compared, dataType,
+    group, name, value: shownNumber(value, compared), compared, dataType, structure,
     zero: JSON.stringify(compared) === JSON.stringify(scaled(0)),
     unit: unit ?? (dataType ? units.unitForMeasure(dataType)?.symbol : undefined),
   };
@@ -79,7 +81,8 @@ const siText = ({ compared }: ComparedField): string =>
 /**
  * The two sides of a changed field, never with the same text. The first way of writing them that tells them apart counts:
  * short, with all digits (1.00001 km against 1.00002 km), with the measure (IFCREAL against IFCMASSMEASURE), with the
- * value in SI (one unit name with two sizes), and at last just as they are compared.
+ * kind (a range that became a single value), with the value in SI (one unit name with two sizes), and at last just as
+ * they are compared.
  */
 export function changedTexts(a: ComparedField, b: ComparedField, short: (field: ComparedField) => string): [string, string] {
   const all = (field: ComparedField) => (typeof field.value === 'number' ? String(field.value) : short(field));
@@ -87,6 +90,7 @@ export function changedTexts(a: ComparedField, b: ComparedField, short: (field: 
     (field, other) => short(field) + unitBeside(field, other),
     (field, other) => all(field) + unitBeside(field, other),
     (field) => (field.dataType ? `${all(field)} (${field.dataType})` : all(field)),
+    (field) => (field.structure ? `${all(field)} (${field.structure === 'bounded' ? 'range' : field.structure})` : all(field)),
     (field) => `${all(field)} (SI: ${siText(field)})`,
     (field) => `${all(field)} (${JSON.stringify(field.compared ?? null)})`,
   ];

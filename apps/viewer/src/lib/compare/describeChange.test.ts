@@ -161,6 +161,28 @@ describe('describeChange — USERDEFINED enum qualifier (#1401)', () => {
   });
 });
 
+describe('describeChange - classification', () => {
+  const classified = (...codes: string[]) => storeFromStep([
+    "#1=IFCWALL('1wall_c_guid_aaaaaaaaa',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCCLASSIFICATION('Uniclass',$,$,'Uniclass',$,$,$);",
+    ...codes.flatMap((code, i) => [
+      `#${10 + i}=IFCCLASSIFICATIONREFERENCE($,'${code}','Wall',#2,$);`,
+      `#${20 + i}=IFCRELASSOCIATESCLASSIFICATION('0relclarelclarelcla${i}',$,$,$,(#1),#${10 + i});`,
+    ]),
+  ].join('\n'));
+  const rows = async (a: string[], b: string[]) =>
+    describeChange(modifiedEntry('IfcWall'), modelsFor(await classified(...a), await classified(...b)))!.data
+      .map(({ name, kind, before, after }) => ({ name, kind, before, after }));
+
+  it('has a row for a changed, a new and a removed classification, and none for another order', async () => {
+    const name = 'Classification', A = 'Uniclass:Ss_25', B = 'Uniclass:Ss_30';
+    assert.deepStrictEqual(await rows(['Ss_25'], ['Ss_30']), [{ name, kind: 'changed', before: A, after: B }]);
+    assert.deepStrictEqual(await rows([], ['Ss_30']), [{ name, kind: 'added', before: undefined, after: B }]);
+    assert.deepStrictEqual(await rows(['Ss_25'], []), [{ name, kind: 'removed', before: A, after: undefined }]);
+    assert.deepStrictEqual(await rows(['Ss_25', 'Ss_30'], ['Ss_30', 'Ss_25']), []);
+  });
+});
+
 describe('describeChange - resolved material', () => {
   /** A proxy whose material arrives through the layer-set-usage indirection.
    *  `base` shifts every express id, modelling a re-save's renumbering. */

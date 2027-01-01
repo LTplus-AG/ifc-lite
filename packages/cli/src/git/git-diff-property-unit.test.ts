@@ -131,3 +131,34 @@ it('shows a quantity whose unit cannot be read, and lists it only when it change
   expect(readable.rows).toEqual([expect.objectContaining({ from: null, fromText: expect.stringMatching(/^4 \?/), to: 4 })]);
   expect(readable.rows[0]).not.toHaveProperty('toText');
 });
+
+it('lists a change of either of two properties, and of two quantities, with one name', async () => {
+  const file = async (name: string, [first, second]: string[], [length1, length2]: string[]) => {
+    const path = join(dir, `${name}.ifc`);
+    await writeFile(path, UNIT_SCALE_COMBINED_METRE_MODEL
+      .replace("'Wall A'", `'Wall ${name}'`)
+      .replace(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(2\.5\),\$\);/, `IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('${first}'),$);\n#501= IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('${second}'),$);`)
+      .replace(/(IFCPROPERTYSET\([^#]*\(#\d+)/, '$1,#501')
+      .replace("'Length',$,$,4.0);", `'Length',$,$,${length1});\n#502= IFCQUANTITYLENGTH('Length',$,$,${length2});`)
+      .replace(/(IFCELEMENTQUANTITY\([^#]*\(#\d+)/, '$1,#502'));
+    return path;
+  };
+  const rows = async (newProps: string[], newLengths: string[]) => {
+    const oldPath = await file('old', ['a', 'b'], ['1.', '2.']), newPath = await file('new', newProps, newLengths);
+    const [wall] = (await runGitDiff({ oldPath, newPath, displayPath: 'model.ifc' })).modified;
+    return [...wall.properties, ...wall.quantities].map(({ kind, from, to }) => [kind, from, to]);
+  };
+  expect(await rows(['c', 'b'], ['3.', '2.'])).toEqual([['changed', 'a', 'c'], ['changed', 1, 3]]);
+  expect(await rows(['b', 'a'], ['2.', '1.'])).toEqual([]);
+});
+
+it('says that a range became a single value', async () => {
+  const file = async (name: string, property: string) => {
+    const path = join(dir, `${name}.ifc`);
+    await writeFile(path, UNIT_SCALE_METRE_MODEL.replace("IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(2.5),$)", property));
+    return path;
+  };
+  const oldPath = await file('range', "IFCPROPERTYBOUNDEDVALUE('Width',$,IFCREAL(20.),$,$,$)"), newPath = await file('single', "IFCPROPERTYSINGLEVALUE('Width',$,IFCREAL(20.),$)");
+  const [wall] = (await runGitDiff({ oldPath, newPath, displayPath: 'model.ifc' })).modified;
+  expect(wall.properties).toEqual([expect.objectContaining({ kind: 'changed', from: '20 (range)', to: '20' })]);
+});

@@ -36,6 +36,7 @@ import {
 } from './element-geometry-diff.js';
 import { extractElementMaterialLabels, materialsDiffer } from './element-materials.js';
 import {
+  addValue,
   diffProperties,
   diffQuantities,
   formatScalarValue,
@@ -186,33 +187,34 @@ export function extractElementSnapshot(
     attributes.set(attrName, normalizeStepToken(raw));
   }
 
-  const propertySets = new Map<string, Map<string, PropertySnapshot>>();
+  const propertySets = new Map<string, Map<string, PropertySnapshot[]>>();
   const rawPsets = isTypeObject
     ? extractTypeEntityOwnProperties(store, expressId)
     : extractPropertiesOnDemand(store, expressId);
   for (const set of rawPsets) {
-    const props = propertySets.get(set.name) ?? new Map<string, PropertySnapshot>();
+    const props = propertySets.get(set.name) ?? new Map<string, PropertySnapshot[]>();
     for (const prop of set.properties) {
       const scaled = scaledPropertyValue(prop.value, prop.dataType, units, prop, store);
       // A number in a unit that cannot be read is compared as a text, `2.5 ?`, and shown as that.
       const value = typeof scaled === 'string' ? scaled : prop.value;
-      props.set(prop.name, {
+      addValue(props, prop.name, {
         scaled,
         value,
         dataType: prop.dataType,
+        structure: prop.structure,
         unit: typeof value === 'number' ? prop.unit ?? (prop.dataType ? units.unitForMeasure(prop.dataType)?.symbol : undefined) : undefined,
       });
     }
     propertySets.set(set.name, props);
   }
 
-  const quantitySets = new Map<string, Map<string, number | string>>();
+  const quantitySets = new Map<string, Map<string, Array<number | string>>>();
   const rawQsets = isTypeObject
     ? extractTypeEntityOwnQuantities(store, expressId)
     : extractQuantitiesOnDemand(store, expressId);
   for (const set of rawQsets) {
-    const qtys = quantitySets.get(set.name) ?? new Map<string, number | string>();
-    for (const qty of set.quantities) qtys.set(qty.name, scaledQuantityValue(qty, units));
+    const qtys = quantitySets.get(set.name) ?? new Map<string, Array<number | string>>();
+    for (const qty of set.quantities) addValue(qtys, qty.name, scaledQuantityValue(qty, units));
     quantitySets.set(set.name, qtys);
   }
 

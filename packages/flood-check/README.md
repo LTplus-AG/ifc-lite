@@ -745,6 +745,8 @@ reserved, so the names follow the repo's own `IfcLite_` sets:
   (origin within 1e-6 m after unit scaling, directions within 1e-6) is
   refused (`world-coordinate-system`): placements are read from the world
   origin.
+- A file with several `IfcProject`s in different length units is refused
+  (`mixed-length-units`): every position is read with one length unit.
 - CRS names are read as `EPSG:<code>`, the OGC URI
   `http(s)://www.opengis.net/def/crs/EPSG/0/<code>`, a WKT `ID`/`AUTHORITY`,
   or a known name.

@@ -44,7 +44,7 @@ pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
 /// different points: give both sides the same points (#14552). Consolidation
 /// can leave this around round openings. Accepted only if every edge is then
 /// paired, at f32 precision and on the audit lattice.
-fn close_split_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
+pub(super) fn close_split_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     let ledgers = |mesh: &Mesh| {
         [VertexKey::BitsZeroFolded, LATTICE].map(|key| EdgeLedger::build(mesh, key, Degenerate::SkipTriangle))
     };

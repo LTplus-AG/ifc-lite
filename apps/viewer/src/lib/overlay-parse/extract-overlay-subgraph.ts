@@ -255,6 +255,12 @@ export function extractOverlaySubgraph(
     }
   };
 
+  // Which project's units an element is written in follows from relationships this closure leaves out (#14634): with
+  // more than one project the overlay reads the whole source.
+  let projects = 0;
+  forEachOfType('IFCPROJECT', () => { projects++; });
+  if (projects > 1) return null;
+
   const head = source.slice(0, Math.min(source.byteLength, HEADER_SCAN_LIMIT));
   const dataEnd = findDataSectionEnd(head);
   if (dataEnd < 0) return null;

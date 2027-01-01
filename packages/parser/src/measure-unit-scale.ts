@@ -8,7 +8,7 @@ import { propertyRecord, propertyReference } from './current-property-record.js'
 import { standardUnit } from './named-units.js';
 import { statedUnitType } from './unit-record-type.js';
 import type { ProjectUnits } from './project-units.js';
-import { measureUnit } from './project-units-symbols.js';
+import { measureUnit, unitSiOffset } from './project-units-symbols.js';
 import type { CollectedQuantity } from './quantity-collect.js';
 import { projectUnitSiScale, QUANTITY_UNIT_TYPE, quantitySiScale } from './quantity-scale.js';
 
@@ -34,7 +34,7 @@ import { projectUnitSiScale, QUANTITY_UNIT_TYPE, quantitySiScale } from './quant
  * no unit and passes through unscaled, same as a value with no `dataType` at
  * all — this function is a no-op for every property it should not touch.
  * A unit with an additive SI offset (`IfcConversionBasedUnitWithOffset`, °F)
- * applies it too, so 68 °F scales to 293.15 K.
+ * and a temperature in °C apply it too, so 68 °F and 20 °C scale to 293.15 K.
  */
 export function scaleMeasureValue(
   value: unknown,
@@ -44,8 +44,9 @@ export function scaleMeasureValue(
   if (typeof value !== 'number' || !dataType) return value;
   const unit = projectUnits.unitForMeasure(dataType);
   if (!unit) return value;
-  if (unit.siOffset !== undefined) return value * unit.siScale + unit.siOffset;
-  return unit.siScale !== 1 ? value * unit.siScale : value;
+  const measure = measureUnit(dataType);
+  const offset = unitSiOffset(unit, measure?.kind === 'typed' ? measure.unitType : undefined);
+  return unit.siScale !== 1 || offset !== 0 ? value * unit.siScale + offset : value;
 }
 
 /**
@@ -78,6 +79,12 @@ function explicitDimension(property: PropertyUnit, store?: IfcDataStore): string
   return property.unit ? standardUnit(property.unit)?.unitType : undefined;
 }
 
+/** What a property's value measures, as a unit type: by its measure, or for a plain number by the property's own unit. */
+export function propertyDimension(property: PropertyUnit & Pick<Property, 'dataType'>, store?: IfcDataStore): string | undefined {
+  const measure = property.dataType ? measureUnit(property.dataType) : undefined;
+  return measure?.kind === 'typed' ? measure.unitType : explicitDimension(property, store);
+}
+
 /**
  * Three arguments give the rounded scalar in SI. For content comparisons,
  * pass the property and its store to retain the dimension alongside the
@@ -94,14 +101,15 @@ export function scaledPropertyValue(
   const measure = dataType ? measureUnit(dataType) : undefined;
   const unitType = measure?.kind === 'typed' ? measure.unitType : undefined;
   if (property?.unit !== undefined) {
-    const { unitSiScale, unitSiOffset = 0 } = property;
+    const { unit, unitSiScale } = property;
     // A dangling STEP reference is local to this file, never a cross-file identity.
     if (unitSiScale === undefined) return inUnknownUnit(value, '');
-    const scaled = roundToScale(value * unitSiScale + unitSiOffset);
     const dimension = unitType ?? explicitDimension(property, store);
+    const offset = unitSiOffset({ symbol: unit, siOffset: property.unitSiOffset }, dimension);
+    const scaled = roundToScale(value * unitSiScale + offset);
     return dimension && dimension !== 'USERDEFINED'
       ? { UnitType: dimension, value: scaled }
-      : { unit: property.unit, value: scaled };
+      : { unit, value: scaled };
   }
   if (unitType && Number.isNaN(projectUnitSiScale(projectUnits, unitType))) {
     return inUnknownUnit(value, unreadUnitText(projectUnits, unitType));

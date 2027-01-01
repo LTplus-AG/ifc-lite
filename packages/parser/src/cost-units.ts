@@ -105,10 +105,19 @@ function dimensionForMeasure(type: string | undefined): CostQuantityDimension | 
   }
 }
 
+/** What one project's `IfcUnitAssignment` states. */
+export interface DeclaredCostUnits {
+  Units: Map<CostQuantityDimension, CostUnitInfo>;
+  Currencies: Set<string>;
+  /** It names no length unit; false when that cannot be told. */
+  LeavesOutLength: boolean;
+}
+
 export class CostUnitResolver {
   readonly Units = new Map<number, CostUnitInfo>();
   readonly MeasuresWithUnit = new Map<number, CostMeasureWithUnitInfo>();
-  readonly ProjectUnits = new Map<CostQuantityDimension, CostUnitInfo>();
+  /** Of the first project in the file; `cost-project-units.ts` reads the later ones. */
+  readonly ProjectUnits: Map<CostQuantityDimension, CostUnitInfo>;
   Currency?: string;
   private conversionScaleWork = 0;
   private conversionScaleBudgetReported = false;
@@ -117,7 +126,9 @@ export class CostUnitResolver {
     private readonly reader: CostEntityReader,
     private readonly diagnostics: CostDiagnostic[],
   ) {
-    this.readProjectUnits();
+    const first = this.readProjectUnits(this.reader.ids('IFCPROJECT')[0]);
+    this.ProjectUnits = first.Units;
+    if (first.Currencies.size === 1) this.Currency = [...first.Currencies][0];
   }
 
   resolve(expressId: number): CostUnitInfo | undefined {
@@ -334,27 +345,30 @@ export class CostUnitResolver {
     return { Value: header.value, Unit: unit, ValueType: header.type, ValueDimension: header.dimension };
   }
 
-  private readProjectUnits(): void {
-    const projectId = this.reader.ids('IFCPROJECT')[0];
+  /** The units of project `projectId` by the measure they are for, and its currencies. */
+  readProjectUnits(projectId: number | undefined, later = false): DeclaredCostUnits {
     const assignmentId = projectId === undefined ? undefined : this.reference(projectId, 8, 'UnitsInContext');
     const assignment = assignmentId === undefined ? undefined : this.reader.get(assignmentId);
     const unitIds = assignment?.type.toUpperCase() === 'IFCUNITASSIGNMENT'
       ? this.references(assignmentId as number, 0, 'Units') ?? []
       : [];
-    const currencies = new Set<string>();
+    const declared: DeclaredCostUnits = { Units: new Map(), Currencies: new Set(),
+      LeavesOutLength: assignmentId === undefined || unitIds.length > 0 };
     for (const unitId of unitIds) {
       const unit = this.resolve(unitId);
+      if (!unit || unit.UnitType === 'LENGTHUNIT') declared.LeavesOutLength = false;
       if (!unit) continue;
-      if (unit.Currency) currencies.add(unit.Currency);
-      if (unit.Dimension && unit.Scale !== undefined && !this.ProjectUnits.has(unit.Dimension)) {
-        this.ProjectUnits.set(unit.Dimension, unit);
+      if (unit.Currency) declared.Currencies.add(unit.Currency);
+      if (unit.Dimension && unit.Scale !== undefined && !declared.Units.has(unit.Dimension)) {
+        declared.Units.set(unit.Dimension, unit);
       }
     }
-    if (currencies.size === 1) this.Currency = [...currencies][0];
-    else if (currencies.size > 1) {
-      this.warn('MIXED_CURRENCY',
-        `IfcUnitAssignment #${assignmentId} declares conflicting project currencies`, assignmentId as number);
+    if (declared.Currencies.size > 1) {
+      this.diagnostics.push({ Code: 'MIXED_CURRENCY', Severity: 'warning', expressId: assignmentId,
+        Message: `IfcUnitAssignment #${assignmentId} declares conflicting project currencies`,
+        ...(later ? { RelatedExpressId: projectId } : {}) });
     }
+    return declared;
   }
 
   private warn(Code: CostDiagnostic['Code'], Message: string, expressId: number): void {

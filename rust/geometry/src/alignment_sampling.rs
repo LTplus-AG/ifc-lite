@@ -6,9 +6,9 @@
 use crate::alignment::station::StationCurve;
 use crate::{locate_axis_curve, AlignmentCurve, Error, GeometryRouter, Result};
 use ifc_lite_core::{
-    build_entity_index, extract_length_unit_scale, keyword_eq, slot, EntityDecoder,
-    EntityScanner, IfcType, ProjectUnits,
+    build_entity_index, keyword_eq, slot, EntityDecoder, EntityScanner, IfcType,
 };
+use crate::alignment_units::{AlignmentScales, AlignmentUnitsOf, NO_LENGTH_UNIT};
 use serde::Serialize;
 
 const MAX_OUTPUT_SAMPLES: usize = 1_000_000;
@@ -108,13 +108,15 @@ impl AlignmentAxis {
     where
         T: AsRef<[u8]> + ?Sized,
     {
+        Self::from_content_by_project(content.as_ref(), express_id, &|_, _| None)
+    }
+    /// [`Self::from_content`] for a file whose projects can use different units
+    /// (#14634). Callers come here through `alignment_axis` in
+    /// `ifc_lite_processing`.
+    #[doc(hidden)]
+    pub fn from_content_by_project(content: &[u8], express_id: u32, units_of: AlignmentUnitsOf) -> Result<Self> {
         let mut decoder = EntityDecoder::with_index(content, build_entity_index(content)).with_strict_reals();
-        let project = decoder.project_id();
-        let scale = resolve_scale(&mut decoder, project).ok_or_else(|| {
-            Error::geometry(
-                "No declared, resolvable LENGTHUNIT matching the canonical geometry scale",
-            )
-        })?;
+        let scale = AlignmentScales::resolve(&[express_id], units_of, &mut decoder).of(0, &mut decoder)?;
         let _budget = crate::curve_segment::budget::scope();
         Self::from_decoder(express_id, &mut decoder, scale)
     }
@@ -219,20 +221,6 @@ impl AlignmentAxis {
     }
 }
 
-fn resolve_scale(decoder: &mut EntityDecoder, project: Option<u32>) -> Option<f64> {
-    let id = project?;
-    let declared = ProjectUnits::resolve(decoder, id)
-        .resolved_for_unit_type("LENGTHUNIT")?
-        .si_scale;
-    let geometry = extract_length_unit_scale(decoder, id).ok()?;
-    (declared.is_finite()
-        && declared > 0.0
-        && geometry.is_finite()
-        && geometry > 0.0
-        && (declared - geometry).abs() <= 1e-12 * declared.abs())
-    .then_some(geometry)
-}
-
 /// Sample every resolvable alignment in source order. Failed axes are reported;
 /// no identity-placement or implicit-metre fallback is permitted. When bounds
 /// coarsen spacing both endpoints remain; exhausted total budgets omit later
@@ -245,6 +233,18 @@ pub fn sample_alignment_axes<T>(
 where
     T: AsRef<[u8]> + ?Sized,
 {
+    sample_alignment_axes_by_project(content.as_ref(), options, &|_, _| None)
+}
+
+/// [`sample_alignment_axes`] for a file whose projects can use different units
+/// (#14634). `units_of` gets the alignments in file order. Callers come here
+/// through `sample_alignment_axes` in `ifc_lite_processing`.
+#[doc(hidden)]
+pub fn sample_alignment_axes_by_project(
+    content: &[u8],
+    options: AlignmentSamplingOptions,
+    units_of: AlignmentUnitsOf,
+) -> Result<AlignmentSamplingReport> {
     if !options.spacing_m.is_finite()
         || options.spacing_m <= 0.0
         || options.max_samples_per_axis < 2
@@ -272,19 +272,18 @@ where
         return Ok(report);
     }
     let mut decoder = EntityDecoder::with_index(content, build_entity_index(content)).with_strict_reals(); // #7678
-    let project = decoder.project_id();
-    let scale = resolve_scale(&mut decoder, project);
-    let Some(unit_scale) = scale else {
-        report.diagnostic(
-            None,
-            AlignmentSamplingDiagnosticCode::UnitResolution,
-            "No declared, resolvable LENGTHUNIT matching the canonical geometry scale",
-        );
+    let scales = AlignmentScales::resolve(&ids, units_of, &mut decoder);
+    if scales.none_readable() {
+        report.diagnostic(None, AlignmentSamplingDiagnosticCode::UnitResolution, NO_LENGTH_UNIT);
         return Ok(report);
-    };
+    }
     let _budget = crate::curve_segment::budget::scope();
     let mut evaluated = 0;
-    for id in ids {
+    for (index, id) in ids.into_iter().enumerate() {
+        let Ok(unit_scale) = scales.of(index, &mut decoder) else {
+            report.diagnostic(Some(id), AlignmentSamplingDiagnosticCode::UnitResolution, NO_LENGTH_UNIT);
+            continue;
+        };
         let remaining = options.max_total_samples - evaluated;
         if remaining < 2 {
             report.diagnostic(

@@ -10,9 +10,12 @@
 //! distinct units do we scan ownership relations and map each element to its
 //! owning project's unit class.
 
-use ifc_lite_core::parser::StepRecord;
-use ifc_lite_core::{slot, EntityDecoder, EntityScanner, IfcType, ProjectUnits, UnitScales};
+use ifc_lite_core::{EntityDecoder, IfcType, ProjectUnits, UnitScales};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+mod ownership;
+pub use ownership::ProjectOwners;
+use ownership::{push_edge, resolve_entity_classes, OwnershipGraph};
 
 /// Compact wire encoding matching `ProjectUnitColumns` in JS/TS consumers.
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +143,12 @@ impl ProjectUnitPlan {
         self.classes.iter().all(shared).then_some(scale)
     }
 
+    /// Whether projects differ in their plane-angle unit.
+    pub(crate) fn mixed_plane_angles(&self) -> bool {
+        let first = self.classes[0].plane_angle_to_radians;
+        self.classes.iter().any(|c| c.plane_angle_to_radians != first)
+    }
+
     /// Number of distinct unit classes (always `>= 1`).
     #[inline]
     pub fn class_count(&self) -> usize { self.classes.len() }
@@ -240,156 +249,4 @@ fn resolve_later_project_scales(decoder: &mut EntityDecoder, project_id: u32, fi
         project_id: Some(project_id),
         length_unit_refused: length.unusable_factor,
     }
-}
-
-#[derive(Default)]
-struct OwnershipGraph {
-    parents: FxHashMap<u32, Vec<u32>>,
-    type_peers: FxHashMap<u32, Vec<u32>>,
-}
-
-impl OwnershipGraph {
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn scan(content: &[u8]) -> Self {
-        let mut graph = Self::default();
-        let mut refs = Vec::new();
-        let mut scanner = EntityScanner::new(content);
-        while let Some((_id, kw, start, end)) = scanner.next_entity() {
-            let raw = &content[start..end];
-            if kw.eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE") {
-                // RelatedElements precedes RelatingStructure, unlike the other lists.
-                use slot::IfcRelContainedInSpatialStructure as R;
-                add_parent_to_list(raw, R::RELATING_STRUCTURE.index(), R::RELATED_ELEMENTS.index(), &mut refs, &mut graph.parents);
-            } else if kw.eq_ignore_ascii_case("IFCRELNESTS") {
-                add_parent_to_list(raw, slot::IfcRelNests::RELATING_OBJECT.index(), slot::IfcRelNests::RELATED_OBJECTS.index(), &mut refs, &mut graph.parents);
-            } else if kw.eq_ignore_ascii_case("IFCRELDECLARES") {
-                add_parent_to_list(raw, slot::IfcRelDeclares::RELATING_CONTEXT.index(), slot::IfcRelDeclares::RELATED_DEFINITIONS.index(), &mut refs, &mut graph.parents);
-            } else if kw.eq_ignore_ascii_case("IFCRELAGGREGATES") {
-                add_parent_to_list(raw, slot::IfcRelAggregates::RELATING_OBJECT.index(), slot::IfcRelAggregates::RELATED_OBJECTS.index(), &mut refs, &mut graph.parents);
-            } else if kw.eq_ignore_ascii_case("IFCRELVOIDSELEMENT") {
-                add_parent_to_single(raw, slot::IfcRelVoidsElement::RELATING_BUILDING_ELEMENT.index(), slot::IfcRelVoidsElement::RELATED_OPENING_ELEMENT.index(), &mut graph.parents);
-            } else if kw.eq_ignore_ascii_case("IFCRELFILLSELEMENT") {
-                add_parent_to_single(raw, slot::IfcRelFillsElement::RELATING_OPENING_ELEMENT.index(), slot::IfcRelFillsElement::RELATED_BUILDING_ELEMENT.index(), &mut graph.parents);
-            } else if kw.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
-                add_type_peers(raw, &mut refs, &mut graph.type_peers);
-            }
-        }
-        graph
-    }
-}
-
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn push_edge(map: &mut FxHashMap<u32, Vec<u32>>, key: u32, val: u32) {
-    map.entry(key).or_default().push(val);
-}
-
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn add_parent_to_list(
-    raw: &[u8],
-    parent_idx: usize,
-    children_idx: usize,
-    refs: &mut Vec<u32>,
-    parents: &mut FxHashMap<u32, Vec<u32>>,
-) {
-    let Some(rec) = StepRecord::parse(raw) else { return };
-    let Some(parent) = rec.ref_at(parent_idx) else { return };
-    refs.clear();
-    if rec.ref_list_at(children_idx, refs).is_some() {
-        for &child in refs.iter() {
-            push_edge(parents, child, parent);
-        }
-    }
-}
-
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn add_parent_to_single(raw: &[u8], parent_idx: usize, child_idx: usize, parents: &mut FxHashMap<u32, Vec<u32>>) {
-    let Some(rec) = StepRecord::parse(raw) else { return };
-    if let (Some(parent), Some(child)) = (rec.ref_at(parent_idx), rec.ref_at(child_idx)) {
-        push_edge(parents, child, parent);
-    }
-}
-
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn add_type_peers(raw: &[u8], refs: &mut Vec<u32>, type_peers: &mut FxHashMap<u32, Vec<u32>>) {
-    let Some(rec) = StepRecord::parse(raw) else { return };
-    let Some(type_id) = rec.ref_at(slot::IfcRelDefinesByType::RELATING_TYPE.index()) else { return };
-    refs.clear();
-    if rec.ref_list_at(slot::IfcRelDefinesByType::RELATED_OBJECTS.index(), refs).is_some() {
-        for &occ_id in refs.iter() {
-            push_edge(type_peers, occ_id, type_id);
-            push_edge(type_peers, type_id, occ_id);
-        }
-    }
-}
-
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn climb_earliest_project(
-    start: u32,
-    parents: &FxHashMap<u32, Vec<u32>>,
-    project_rank: &FxHashMap<u32, u32>,
-    visited: &mut FxHashSet<u32>,
-    stack: &mut Vec<u32>,
-) -> Option<u32> {
-    visited.clear();
-    stack.clear();
-    stack.push(start);
-    let mut best_rank: Option<u32> = None;
-    while let Some(node) = stack.pop() {
-        if !visited.insert(node) {
-            continue;
-        }
-        if let Some(&rank) = project_rank.get(&node) {
-            if best_rank.is_none_or(|best| rank < best) {
-                best_rank = Some(rank);
-            }
-            // Never climb through a project into another project.
-            continue;
-        }
-        if let Some(ps) = parents.get(&node) {
-            for &p in ps {
-                if !visited.contains(&p) {
-                    stack.push(p);
-                }
-            }
-        }
-    }
-    best_rank
-}
-
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn resolve_entity_classes(
-    graph: &OwnershipGraph,
-    project_rank: &FxHashMap<u32, u32>,
-    project_classes: &[u32],
-) -> FxHashMap<u32, u32> {
-    let mut candidates = FxHashSet::default();
-    for &pid in project_rank.keys() {
-        candidates.insert(pid);
-    }
-    for map in [&graph.parents, &graph.type_peers] {
-        for &id in map.keys() {
-            candidates.insert(id);
-        }
-    }
-
-    let mut visited = FxHashSet::default();
-    let mut stack = Vec::new();
-    let mut entity_classes = FxHashMap::default();
-    for id in candidates {
-        let mut best_rank = climb_earliest_project(id, &graph.parents, project_rank, &mut visited, &mut stack);
-        if best_rank.is_none() {
-            // One-hop type fallback: occurrence -> type, or type -> occurrences.
-            for &peer in graph.type_peers.get(&id).into_iter().flatten() {
-                if let Some(rank) = climb_earliest_project(peer, &graph.parents, project_rank, &mut visited, &mut stack)
-                    .filter(|&r| best_rank.is_none_or(|best| r < best))
-                {
-                    best_rank = Some(rank);
-                }
-            }
-        }
-        if let Some(cls) = best_rank.and_then(|r| project_classes.get(r as usize).copied()).filter(|&cls| cls != 0) {
-            entity_classes.insert(id, cls);
-        }
-    }
-    entity_classes
 }

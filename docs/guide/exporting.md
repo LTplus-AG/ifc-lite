@@ -1245,6 +1245,17 @@ own scale and do not show a mixed-unit warning. The viewer picks one local origi
 for the whole file and reads each project's coordinates in that project's own
 units.
 
+The readers beside the 3D view follow the same rule: section and floor plan
+lines, alignment sampling, authored quantities, costs, structural glyphs, the
+section, LOD0 and simplified-mesh exports, the Honeybee, Dragonfly, Rhino and
+Radiance exports, the rebar schedule, the extrusion reader, drawing annotations,
+and the placements, storey heights and layer thicknesses in server data. Merging
+a model into such a file adds nothing to a site, building or storey of a project
+with other units, unless `unitReconciliation` is `'assume-shared'`. Two
+features work in one unit only and refuse instead of guessing: appearance editing
+leaves out elements of a later project with other units, and the flood check
+refuses a file whose projects have different length units.
+
 Read-only streaming of huge files still scouts a single scale from the start or
 end of the file, so the viewer compares all projects when opening a streamed file
 and warns in both the toast and the **Load report** if their length or angle

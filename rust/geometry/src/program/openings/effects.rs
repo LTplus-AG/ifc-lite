@@ -15,6 +15,12 @@ pub(crate) enum Effect {
     Consumed(u32),
     IncompleteCut,
     MeasuredRectangularCut(u32, bool),
+    // A verdict about the returned mesh, not evidence from a kernel attempt.
+    // Neither effect survives cancellation or unwind.
+    ImpossibleOpeningVolume(u32),
+    UncheckedOpeningVolume,
+    /// Like the cut, this cap belongs only to the accepted attempt.
+    ExactVolumeCap { openings: usize, boxes: f64, solids: f64 },
     Cut {
         id: u32,
         before: usize,
@@ -30,7 +36,9 @@ pub(crate) struct EffectSet(Vec<Effect>);
 impl EffectSet {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn complete_cut(&self) -> bool {
-        !self.0.iter().any(|effect| matches!(effect, Effect::Failures(..) | Effect::IncompleteCut))
+        !self.0.iter().any(|effect| matches!(effect,
+            Effect::Failures(..) | Effect::IncompleteCut | Effect::ImpossibleOpeningVolume(_)
+        ))
     }
 
     pub(crate) fn has_failures(&self) -> bool {
@@ -39,6 +47,15 @@ impl EffectSet {
 
     pub(crate) fn incomplete_since(&self, mark: usize) -> bool {
         self.0.iter().skip(mark).any(|effect| matches!(effect, Effect::IncompleteCut))
+    }
+
+    /// An exact residual cannot cap the work already done by a planar,
+    /// sealed or prism prefix. Those routes remove openings from the input.
+    pub(crate) fn exact_volume_cap(&self, total: usize) -> Option<(f64, f64)> {
+        self.0.iter().find_map(|effect| match *effect {
+            Effect::ExactVolumeCap { openings, boxes, solids } if openings == total => Some((boxes, solids)),
+            _ => None,
+        })
     }
 
     pub(crate) fn attempted_rectangular_cut(&self) -> bool {
@@ -102,7 +119,15 @@ impl EffectSet {
                     router.record_host_failure_summary(id, &batch.failures);
                     router.record_csg_failures(id, batch.failures);
                 }
-                Effect::IncompleteCut => {}
+                Effect::UncheckedOpeningVolume => router.record_unchecked_opening_volume(),
+                Effect::ImpossibleOpeningVolume(id) => {
+                    let failure = crate::BoolFailure::new(
+                        crate::BoolOp::Difference, crate::BoolFailureReason::opening_volume(),
+                    );
+                    router.record_host_failure_summary(id, std::slice::from_ref(&failure));
+                    router.record_csg_failures(id, vec![failure]);
+                }
+                Effect::IncompleteCut | Effect::ExactVolumeCap { .. } => {}
                 Effect::Consumed(id) => router.record_void_consumed_host(id),
                 Effect::MeasuredRectangularCut(id, unchanged) => router.record_rectangular_cut_measure(id, unchanged),
                 Effect::Cut {

@@ -189,7 +189,16 @@ pub enum BoolFailureReason {
     },
 }
 
+// Keep the public, exhaustively matched enum intact. Reserve one exact
+// diagnostic string in its existing free-form error channel. A substring
+// match would silently reclassify unrelated kernel errors.
+const OPENING_VOLUME: &str = "opening cut increased the host volume or removed more than its cutters can cover";
+
 impl BoolFailureReason {
+    pub(crate) fn opening_volume() -> Self {
+        Self::KernelError(OPENING_VOLUME.to_owned())
+    }
+
     /// Stable short label for per-reason aggregation. Single home shared by
     /// the wasm console diagnostics and the server tracing summary so the
     /// two surfaces cannot drift (Rust-first).
@@ -208,6 +217,7 @@ impl BoolFailureReason {
             BoolFailureReason::UnknownBooleanOperator(_) => "UnknownBooleanOperator",
             BoolFailureReason::OperandBudgetExhausted => "OperandBudgetExhausted",
             BoolFailureReason::ManifoldOutputDegenerate { .. } => "ManifoldOutputDegenerate",
+            BoolFailureReason::KernelError(message) if message == OPENING_VOLUME => "OpeningVolumeOutOfRange",
             BoolFailureReason::KernelError(_) => "KernelError",
             BoolFailureReason::DifferenceEmptiedHost => "DifferenceEmptiedHost",
             BoolFailureReason::OpenTopologyRejected => "OpenTopologyRejected",
@@ -255,6 +265,7 @@ impl fmt::Display for BoolFailureReason {
                 f,
                 "Manifold difference returned implausibly small result ({result_tris} triangles from {host_tris}-triangle host) — fell back to BSP"
             ),
+            BoolFailureReason::KernelError(msg) if msg == OPENING_VOLUME => f.write_str(msg),
             BoolFailureReason::KernelError(msg) => write!(f, "kernel error: {msg}"),
             BoolFailureReason::OpenTopologyRejected => f.write_str(
                 "CSG kernel output passed validate_mesh but failed the closure audit; rejected under csg_topology_gate (#3440)",

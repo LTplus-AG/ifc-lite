@@ -14,6 +14,10 @@ use super::parse::{
 use super::wire::*;
 use ifc_lite_geometry::placement::Axis2Placement;
 
+// Row index (parent id on replay), partial affine and local first/min/max.
+const PENDING_STRIDE: usize = 1 + 12 + 9;
+const MAX_PENDING_POINTS: usize = 65_536;
+const MAX_REPLAY_BATCH: usize = 16_384;
 const AXIS_FLAG_PLANAR: u32 = 1;
 const AXIS_FLAG_REFUSED: u32 = 2;
 // A replacement keeps its slot reserved while its new dependencies are
@@ -215,34 +219,75 @@ impl UnboundedStreamScannerCore {
         self.shared_slot(pid).is_some()
     }
 
+    /// Continue at the first missing parent without replaying the child chain.
+    #[inline(never)]
+    fn follow_placement(&self, mut cur: u32, acc: &mut [f64; 12]) -> u32 {
+        let mut mat = [0.0; 12];
+        for _ in 0..MAX_PLACEMENT_HOPS {
+            if cur == 0 { break; }
+            let Some(parent) = self.step_placement(cur, &mut mat) else { break; };
+            compose_affine_into(&mat, acc);
+            cur = parent;
+        }
+        cur
+    }
+
+    /// Each request is a missing placement, the partial affine below it and
+    /// the original first point and box. Unknown points never become zeros.
+    pub(super) fn resolve_late_products(&self, requests: &[f64]) -> Vec<f32> {
+        if !requests.len().is_multiple_of(PENDING_STRIDE) || requests.len() / PENDING_STRIDE > MAX_REPLAY_BATCH {
+            return Vec::new();
+        }
+        let mut result = vec![f32::NAN; requests.len() / PENDING_STRIDE * 12];
+        for (input, row) in requests.chunks_exact(PENDING_STRIDE).zip(result.chunks_exact_mut(12)) {
+            let parent = input[0] as u32;
+            if parent == 0 || f64::from(parent) != input[0] { continue; }
+            let mut acc = IDENTITY_AFFINE;
+            acc.copy_from_slice(&input[1..13]);
+            if self.follow_placement(parent, &mut acc) != 0 { continue; }
+            let origin = [acc[3] as f32, acc[7] as f32, acc[11] as f32];
+            if !origin.iter().all(|v| v.is_finite()) { continue; }
+            row[..3].copy_from_slice(&origin);
+            if let Some(points) = input[13..].first_chunk::<9>().filter(|p| p.iter().all(|v| v.is_finite())) {
+                row[3..].copy_from_slice(&Self::placed_points(points, &acc));
+            }
+        }
+        result
+    }
+
     #[inline(never)]
     pub(super) fn resolve_chunk_products(&mut self, out: &mut ChunkOutput) {
         self.promote_shared_placements(out);
-        let mut mat = [0.0f64; 12];
         for p in self.v(V_PRODUCTS).chunks_exact(PROD_STRIDE) {
             let &[pid, rgba, place, rep, s_lo, s_hi, rlen, flags] = p else { continue; };
             // A missing or refused ObjectPlacement has no parent to look up. Keep
             // the product's own id until its mesh supplies bounds (#14994).
-            let (mut cur, mut acc, mut unresolved) = (place, IDENTITY_AFFINE, if place == 0 { pid } else { 0 });
-            if unresolved == 0 {
-                for _ in 0..MAX_PLACEMENT_HOPS {
-                    if cur == 0 { break; }
-                    let Some(parent) = self.step_placement(cur, &mut mat) else { unresolved = cur; break; };
-                    compose_affine_into(&mat, &mut acc);
-                    cur = parent;
-                }
-                if unresolved == 0 && cur != 0 { unresolved = cur; }
-            }
+            let mut acc = IDENTITY_AFFINE;
+            let mut unresolved = if place == 0 { pid } else { self.follow_placement(place, &mut acc) };
             // prodRepMapIds is an optional single-pass hint; missing or evicted
             // representation hints do not lose the product or its block span,
             // and real record defects are already counted when parsed (#15083).
-            let rep_map_id = self.resolve_rep_map_id(rep, flags & PRODUCT_MEMBER != 0).unwrap_or(0);
+            let (rep_map_id, items) = self.resolve_rep_hint(rep, flags & PRODUCT_MEMBER != 0).unwrap_or_default();
             let (mut fx, mut fy, mut fz) = (acc[3] as f32, acc[7] as f32, acc[11] as f32);
             if !(fx.is_finite() && fy.is_finite() && fz.is_finite()) {
                 if unresolved == 0 { unresolved = if place != 0 { place } else { pid }; }
                 (fx, fy, fz) = (0.0, 0.0, 0.0);
             }
-            out.push_product([fx, fy, fz], [pid, rgba, unresolved, rep_map_id, s_lo, s_hi, rlen]);
+            let mut points = [f32::NAN; 9];
+            if let Some(local) = self.local_points(items) {
+                if unresolved == 0 {
+                    points = Self::placed_points(&local, &acc);
+                } else if unresolved != pid && out.pending_points.len() < MAX_PENDING_POINTS * PENDING_STRIDE
+                    && [acc[3], acc[7], acc[11]].iter().all(|&v| (v as f32).is_finite())
+                {
+                    // At most 11 MiB of data per push. The public world-space
+                    // column stays unknown until the missing chain resolves.
+                    extend_f64(&mut out.pending_points, &[(out.prod_world_xyz.len() / 3) as f64]);
+                    extend_f64(&mut out.pending_points, &acc);
+                    extend_f64(&mut out.pending_points, &local);
+                }
+            }
+            out.push_product([fx, fy, fz], points, [pid, rgba, unresolved, rep_map_id, s_lo, s_hi, rlen]);
         }
     }
 }

@@ -13,6 +13,7 @@ const SKIN_MAX: f64 = 1.0e-3;
 
 /// Enumerate the same eight corners in X, Y, Z bit order for both boxes.
 /// Using opposite corners alone fails for axes with mixed signs.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn projected_span(
     lo: Point3<f64>,
     hi: Point3<f64>,
@@ -35,6 +36,7 @@ fn projected_span(
 
 /// Classify whether one end sits on a host face while the opposite end stops
 /// inside the wall, at tolerance `tol`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn flush_recess_side(
     open_min_proj: f64,
     open_max_proj: f64,
@@ -59,6 +61,7 @@ impl crate::program::openings::execute::Execution {
     /// a window that ends short of the wall faces is authored too short, but a
     /// solid inside a floor is a void former, and extending it would open both
     /// faces (#14976).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(in super::super) fn extend_opening_along_direction(
         &self,
         (open_min, open_max): (Point3<f64>, Point3<f64>),
@@ -196,6 +199,7 @@ impl crate::program::openings::execute::Execution {
 
 /// Translate both corners at both ends of the extrusion. For a mixed-sign
 /// direction the furthest X and Y can belong to opposite translations.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn extended_bounds(
     open_min: Point3<f64>,
     open_max: Point3<f64>,

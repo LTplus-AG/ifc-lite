@@ -16,6 +16,8 @@ import { LatePlacements, pick, type ProductColumns } from './unbounded-late-plac
 import { MAX_BLOCKS, MAX_MAPS, MAX_TILES, type ScanCompletePayload, type ScanFrame, type ScanReply, type ScoutResult } from './unbounded-scan-protocol.js';
 import { UnboundedSpatialTreeBuilder } from './unbounded-spatial-tree.js';
 import { hashStripeSample, STRIPE_INTERVAL_BYTES } from './unbounded-stripe-hash.js';
+import { DrawnBoundsTracker, drawnAt, GrowingBox, placementsMislead } from './unbounded-drawn-bounds.js';
+import { MAX_ASIDE, MisplacedProducts } from './unbounded-misplaced-products.js';
 import { SpatialTileBinner } from './unbounded-tile-binning.js';
 
 const WINDOW = 8 * 1024 * 1024;
@@ -62,7 +64,7 @@ async function scoutWindows(file: FileSource) {
 /** A partial head is only for first paint. Never persist it as a full scan. */
 export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   const { head, tail } = await scoutWindows(file);
-  const { scout, joinedBlocks } = scanScoutHead(head, tail);
+  const { scout, joinedBlocks } = await scanScoutHead(head, tail);
   if (scout.blocks.disjoint && !joinedBlocks) {
     if (scout.lengthUnitRefused && head.length === file.size) throw new UnusableLengthUnitError();
     return scout;
@@ -76,7 +78,7 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   }, 'first', joinedBlocks)) ranges.push(range);
   if (!ranges.length) return scout;
   const mask = maskScoutHead(head, ranges);
-  return { ...scanScoutHead(head, tail).scout, shadowedRecords: mask };
+  return { ...(await scanScoutHead(head, tail)).scout, shadowedRecords: mask };
 }
 
 async function* scoutUnitSeeds(file: FileSource): AsyncGenerator<number> {
@@ -96,7 +98,7 @@ export async function replayUnits(
     mask ? async (start, end) => mask.apply(await read(start, end), start) : read);
 }
 
-function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult; joinedBlocks: boolean } {
+async function scanScoutHead(head: Uint8Array, tail: Uint8Array): Promise<{ scout: ScoutResult; joinedBlocks: boolean }> {
   const { lengthUnitRefused, ...units } = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
   const preamble = readStepPreamble(head);
   const index = new EntityBlockIndex(256, MAX_BLOCKS);
@@ -106,9 +108,29 @@ function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult
   const typeKeys: number[] = [], typeVals: number[] = [];
   const matKeys: number[] = [], matVals: number[] = [];
   const sum = [0, 0, 0];
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  let resolved = 0;
+  const placed = new GrowingBox(), drawn = new GrowingBox();
+  let resolved = 0, far = 0;
+  const late = new LatePlacements(async (lo, hi) => head.subarray(lo, hi));
+  function observe(out: ProductColumns) {
+    for (let i = 0; i < out.prodIds.length; i++) {
+      if (out.prodUnresolvedParent[i]) continue;
+      const at = [
+        out.prodWorldXyz[3 * i]! * units.lengthScale,
+        out.prodWorldXyz[3 * i + 1]! * units.lengthScale,
+        out.prodWorldXyz[3 * i + 2]! * units.lengthScale,
+      ];
+      if (resolved < 256) {
+        sum[0] = sum[0]! + at[0]!;
+        sum[1] = sum[1]! + at[1]!;
+        sum[2] = sum[2]! + at[2]!;
+      }
+      placed.add(at);
+      const points = drawnAt(out, i, units.lengthScale);
+      drawn.add(points?.min ?? at, points?.max ?? at);
+      if (points?.far) far++;
+      resolved++;
+    }
+  }
   const scanner = new UnboundedStreamScanner(false);
   try {
     for (let offset = 0; offset < head.length; offset += WINDOW) {
@@ -122,32 +144,28 @@ function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult
       for (const val of out.typeVals) typeVals.push(val);
       for (const key of out.matKeys) matKeys.push(key);
       for (const val of out.matVals) matVals.push(val);
-      for (let i = 0; i < out.prodIds.length; i++) {
-        ids.push(out.prodIds[i]!);
-        if (out.prodUnresolvedParent[i]) continue;
-        for (let axis = 0; axis < 3; axis++) {
-          const coord = out.prodWorldXyz[3 * i + axis]! * units.lengthScale;
-          if (resolved < 256) sum[axis] = sum[axis]! + coord;
-          min[axis] = Math.min(min[axis]!, coord);
-          max[axis] = Math.max(max[axis]!, coord);
-        }
-        resolved++;
-      }
+      for (const id of out.prodIds) ids.push(id);
+      observe(out);
+      late.deferPoints(out);
     }
     appendIndex(index, maps, scanner.finish());
   } finally {
     freeWasmInstanceQuietly(scanner);
   }
+  const blocks = index.finalize();
+  for await (const products of late.rest(index)) observe(products);
   const n = Math.max(1, Math.min(resolved, 256));
   const needsShift = Math.hypot(...sum) / n > 10_000;
   const rtcZup: ScanFrame['rtcZup'] = needsShift ? [sum[0]! / n, sum[1]! / n, sum[2]! / n] : [0, 0, 0];
   const [x, y, z] = rtcZup;
+  // The first view frames drawn points when placements do not reflect where objects sit (#14545).
+  const { min, max } = placementsMislead(far, resolved) ? drawn : placed;
   const count = Math.min(ids.length, FIRST_PRODUCTS);
   const firstProductIds = new Uint32Array(count);
   for (let i = 0; i < count; i++) firstProductIds[i] = ids[Math.floor(i * ids.length / count)]!;
   const scout: ScoutResult = {
     ...units, ...(lengthUnitRefused && { lengthUnitRefused: true as const }),
-    preamble, rtcZup, needsShift, firstProductIds, blocks: index.finalize(),
+    preamble, rtcZup, needsShift, firstProductIds, blocks,
     repMapIds: Uint32Array.from(maps),
     voidKeys: Uint32Array.from(voidKeys), voidVals: Uint32Array.from(voidVals),
     styleKeys: Uint32Array.from(styleKeys), styleVals: Uint32Array.from(styleVals),
@@ -166,6 +184,7 @@ export async function* scanFile(
   maxBlocks = MAX_BLOCKS,
   mask?: ShadowedRecordMask,
   projectIds?: Set<number>,
+  maxAside = MAX_ASIDE,
 ): AsyncGenerator<Batch, ScanCompletePayload, void> {
   const readRaw = fileReader(file);
   const read = mask
@@ -174,19 +193,42 @@ export async function* scanFile(
   const index = new EntityBlockIndex(4096, maxBlocks);
   const maps = new Set<number>();
   const binner = new SpatialTileBinner(file.size);
+  const drawn = new DrawnBoundsTracker(frame), misplaced = new MisplacedProducts(frame, maxAside);
   const firsts = mask ? undefined : new FirstProducts();
   const late = new LatePlacements(read);
   const spatial = new UnboundedSpatialTreeBuilder();
   const [effRtcX, effRtcY, effRtcZ] = frame.needsShift ? frame.rtcZup : [0, 0, 0];
   const stripeHashes: string[] = [];
-  let totalEntities = 0, oversizedIdCount = 0, truncatedRecordCount = 0;
+  let totalEntities = 0, bytesScanned = 0, oversizedIdCount = 0, truncatedRecordCount = 0;
 
-  function assign({ prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent }: ProductColumns) {
-    const tile = binner.assignBatch({
-      prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent, lengthScale: frame.lengthScale, effRtcX, effRtcY, effRtcZ,
-    });
+  function withinBudget<T>(tile: T): T {
     if (binner.tileCount > MAX_TILES) throw new RangeError('IFC tile metadata budget exceeded');
     return tile;
+  }
+
+  function byPlacement({ prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent }: ProductColumns) {
+    return withinBudget(binner.assignBatch({
+      prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent, lengthScale: frame.lengthScale, effRtcX, effRtcY, effRtcZ,
+    }));
+  }
+
+  function assign(products: ProductColumns) {
+    const far = drawn.observe(products);
+    return drawn.misled ? byPlacement(misplaced.take(products, far)) : displacedByPlacement(products, far);
+  }
+
+  function displacedByPlacement(products: ProductColumns, far: Iterable<number>) {
+    const tile = byPlacement(products);
+    for (const row of far) drawn.displace(tile.tileKeys[row]!);
+    return tile;
+  }
+
+  /** The products set aside so far, or at the end of the scan all that are left. */
+  function* assignAside(rest: boolean): Generator<Batch, void, void> {
+    if (!rest && !misplaced.full) return;
+    // Only a few after all: they go where they would have gone without waiting.
+    const tiles = drawn.misled ? [withinBudget(misplaced.group(binner))] : misplaced.release().map(products => displacedByPlacement(products, products.prodIds.keys()));
+    for (const batch of tiles) if (batch.tileKeys.length) yield { kind: 'scanBatch', batch, bytesScanned, totalEntities };
   }
 
   async function consume(out: UnboundedScanChunk, bytes: Uint8Array, start: number) {
@@ -222,25 +264,30 @@ export async function* scanFile(
       if (start % STRIPE_INTERVAL_BYTES === 0) stripeHashes.push(hashStripeSample(bytes));
       if (mask) await mask.apply(bytes, start);
       const batch = await consume(scanner.pushChunk(bytes, start >>> 0, Math.floor(start / 2 ** 32)), bytes, start);
-      yield { kind: 'scanBatch', batch, bytesScanned: end, totalEntities };
+      bytesScanned = end;
+      yield { kind: 'scanBatch', batch, bytesScanned, totalEntities };
+      yield* assignAside(false);
     }
     const tail = scanner.finish();
     if (tail.truncatedEof) throw new Error('Incomplete STEP file at end of scan');
     const batch = await consume(tail, new Uint8Array(), file.size);
     if (Object.values(batch).some(column => column.length)) {
-      yield { kind: 'scanBatch', batch, bytesScanned: file.size, totalEntities };
+      yield { kind: 'scanBatch', batch, bytesScanned, totalEntities };
     }
   } finally {
     freeWasmInstanceQuietly(scanner);
   }
   const blocks = index.finalize();
   for await (const products of late.rest(index)) {
-    yield { kind: 'scanBatch', batch: assign(products), bytesScanned: file.size, totalEntities };
+    yield { kind: 'scanBatch', batch: assign(products), bytesScanned, totalEntities };
+    yield* assignAside(false);
   }
+  yield* assignAside(true);
+  const { tiles, boundsMinYup, boundsMaxYup } = drawn.resolve(binner);
   return {
     totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts: binner.totalProducts,
-    stripeHashes, knownRepMapIds: Uint32Array.from(maps), blocks, tiles: binner.tiles, joinedBlocks: index.mergeCount > 0,
-    boundsMinYup: binner.getBoundsMinYup(), boundsMaxYup: binner.getBoundsMaxYup(),
+    stripeHashes, knownRepMapIds: Uint32Array.from(maps), blocks, tiles, joinedBlocks: index.mergeCount > 0,
+    boundsMinYup, boundsMaxYup,
     spatialTree: spatial.finalize(),
   };
 }

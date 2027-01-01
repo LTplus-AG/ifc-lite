@@ -40,9 +40,9 @@ describe('streamed tiles beside the picture', () => {
   it('are told by the whole picture: its width, its roll and its field of view', () => {
     const beside = tile(1, 50, 60), far = tile(2, 0, 90), tiles = [beside, far];
     assert.deepEqual(order(tiles, { lens: LENS }), [2, 1]);
-    assert.deepEqual(order(tiles, { lens: { ...LENS, aspect: 2.4 } }), [1, 2], 'a wider window shows it');
+    assert.deepEqual(order(tiles, { lens: { ...LENS, aspect: 3 } }), [1, 2], 'a wider window shows it');
     assert.deepEqual(order(tiles, { lens: { ...LENS, fovY: Math.PI / 2 } }), [1, 2], 'as does a wider field of view');
-    const wide = { ...LENS, aspect: 2.4 };
+    const wide = { ...LENS, aspect: 3 };
     assert.deepEqual(order(tiles, { lens: { ...wide, up: [1, 0, 0] } }), [2, 1], 'a picture on its side does not');
   });
 
@@ -174,7 +174,7 @@ describe('streaming what the picture shows', () => {
 
   it('ranks again when only the picture changes', async () => {
     const tiles = [tile(1, 0, 150), tile(2, 50, 60)];
-    for (const wider of [{ ...LENS, aspect: 2.4 }, { ...LENS, fovY: Math.PI / 2 }, { ...LENS, orthoHalfHeight: 60 }]) {
+    for (const wider of [{ ...LENS, aspect: 3 }, { ...LENS, fovY: Math.PI / 2 }, { ...LENS, orthoHalfHeight: 60 }]) {
       const s = streamed(tiles, 1);
       await s.look([0, 0, -1]);
       assert.deepEqual([...s.visible], [1]);

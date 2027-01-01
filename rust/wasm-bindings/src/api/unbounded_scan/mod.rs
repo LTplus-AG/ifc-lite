@@ -12,6 +12,8 @@ mod eviction;
 mod header;
 mod parse;
 mod placement;
+mod point_list_fast;
+mod point_lists;
 mod promotion;
 mod records;
 mod representation;
@@ -69,6 +71,10 @@ export interface UnboundedScanChunk {
     spatialContainIds: Uint32Array;
     spatialContainCounts: Uint32Array;
     prodWorldXyz: Float32Array;
+    /** Nine per product: the first point of its point list, then the box of the list. NaN when it draws none or none is known. */
+    prodPoints: Float32Array;
+    /** Sparse unresolved rows: product row, partial 3x4 affine, local first point, min and max. */
+    pendingPoints: Float64Array;
     sharedPlaceMats: Float64Array;
     spatialNodeKinds: Uint8Array;
     spatialNodeElevations: Float64Array;
@@ -101,6 +107,14 @@ impl UnboundedStreamScanner {
         let base_off = u64::from(offset_lo) | (u64::from(offset_hi) << 32);
         let output = self.inner.process_chunk(chunk, base_off, false).map_err(JsError::new)?;
         Ok(chunk_output_to_js(&output))
+    }
+
+    /// Resume up to 16,384 placements using records in the most recent push.
+    /// A request is [parent id, 12 affine entries, 9 local point entries].
+    /// Returns [origin, first point, min, max] per request, NaN when unknown.
+    #[wasm_bindgen(js_name = resolveLateProducts)]
+    pub fn resolve_late_products(&self, requests: &[f64]) -> Vec<f32> {
+        self.inner.resolve_late_products(requests)
     }
 
     #[wasm_bindgen(js_name = finish, unchecked_return_type = "UnboundedScanChunk")]
@@ -159,6 +173,8 @@ fn chunk_output_to_js(out: &ChunkOutput) -> JsValue {
         col_idx += 1;
     }
     set_prop(&obj, "prodWorldXyz", &JsValue::from(js_sys::Float32Array::from(out.prod_world_xyz.as_slice())));
+    set_prop(&obj, "prodPoints", &JsValue::from(js_sys::Float32Array::from(out.prod_points.as_slice())));
+    set_f64(&obj, "pendingPoints", &out.pending_points);
     set_f64(&obj, "sharedPlaceMats", &out.shared_place_mats);
     set_prop(&obj, "spatialNodeKinds", &JsValue::from(js_sys::Uint8Array::from(out.spatial_node_kinds.as_slice())));
     set_f64(&obj, "spatialNodeElevations", &out.spatial_node_elevations);

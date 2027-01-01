@@ -157,7 +157,7 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             if work > NESTING_WORK_BUDGET {
                 return None;
             }
-            if samples.iter().all(|&p| winding(theirs, tri, p).abs() > INSIDE_WINDING) {
+            if samples.iter().all(|&p| crate::mesh_check::winding(theirs, tri, p).abs() > INSIDE_WINDING) {
                 containers.push(o);
             }
         }
@@ -169,25 +169,4 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             && innermost.is_some_and(|o| spans[o].authored == -span.authored);
     }
     Some(out)
-}
-
-/// Winding number of the closed shell `tris` about `p`.
-fn winding(tris: &[usize], tri: &dyn Fn(usize) -> Tri, p: [f64; 3]) -> f64 {
-    let sub = |a: [f64; 3]| [a[0] - p[0], a[1] - p[1], a[2] - p[2]];
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let norm = |a: [f64; 3]| dot(a, a).sqrt();
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-    };
-    let total: f64 = tris
-        .iter()
-        .map(|&t| {
-            let [a, b, c] = tri(t).map(sub);
-            let (la, lb, lc) = (norm(a), norm(b), norm(c));
-            let denom = la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb;
-            // Van Oosterom-Strackee solid angle of the triangle seen from `p`.
-            2.0 * dot(a, cross(b, c)).atan2(denom)
-        })
-        .sum();
-    total / (4.0 * std::f64::consts::PI)
 }

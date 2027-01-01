@@ -190,27 +190,42 @@ fn an_opening_standard_case_takes_both_opening_fast_paths() {
     }
 }
 
+fn run_far_openings(count: u32) -> (Mesh, usize, usize) {
+    use std::fmt::Write;
+
+    let mut far = SOURCE.replace(
+        "#30=IFCCARTESIANPOINT((3.,-0.2,-1.));",
+        "#30=IFCCARTESIANPOINT((50.,-0.2,-1.));",
+    );
+    let ids: Vec<u32> = (100..100 + count).collect();
+    for id in &ids {
+        write!(far, "\n#{id}=IFCOPENINGELEMENT('block',$,$,$,$,$,#34,$);").unwrap();
+    }
+    let (router, calls) = router(usize::MAX);
+    let mut decoder = EntityDecoder::new(&far);
+    let host = decoder.decode_by_id(10).unwrap();
+    let voids = [(10, ids)].into_iter().collect();
+    let cut = router.process_element_with_voids(&host, &mut decoder, &voids).unwrap();
+    (cut, calls.get(), classified(&router))
+}
+
 /// A slab split into parts gives every part all of the slab's openings
-/// (#14136). Of those whose body lies wholly outside the walked host, only the
-/// first is classified, so the host is still reported (#10510); each further
-/// one is dropped after its body: no bounds or item probe, no classification.
-/// The host comes out as with the first one alone.
+/// (#14136). Above 32, the first miss still appears in diagnostics (#10510)
+/// and later misses skip the probes after their bodies are meshed.
 #[test]
 fn only_the_first_opening_outside_the_host_is_classified_14136() {
-    let far = SOURCE.replace("#30=IFCCARTESIANPOINT((3.,-0.2,-1.));", "#30=IFCCARTESIANPOINT((50.,-0.2,-1.));")
-        + "\n#22=IFCOPENINGELEMENT('block 2',$,$,$,$,$,#34,$);\n#23=IFCOPENINGELEMENT('block 3',$,$,$,$,$,#34,$);";
-    let (mut cost, mut cuts) = (Vec::new(), Vec::new());
-    for ids in [vec![21], vec![21, 22], vec![21, 22, 23]] {
-        let (router, calls) = router(usize::MAX);
-        let mut decoder = EntityDecoder::new(&far);
-        let host = decoder.decode_by_id(10).unwrap();
-        let voids: FxHashMap<u32, Vec<u32>> = [(10, ids)].into_iter().collect();
-        let cut = router.process_element_with_voids(&host, &mut decoder, &voids).unwrap();
-        cost.push(calls.get());
-        assert_eq!(classified(&router), 1);
-        assert_eq!(cut.triangle_count(), 12, "nothing is cut from the box");
-        cuts.push((cut.positions, cut.indices));
-    }
-    assert_eq!((cost[1] - cost[0], cost[2] - cost[1]), (1, 1), "only the body of each further one: {cost:?}");
-    assert!(cuts[1] == cuts[0] && cuts[2] == cuts[0]);
+    let (single, single_cost, _) = run_far_openings(1);
+    let (cut, cost, count) = run_far_openings(33);
+
+    assert_eq!(count, 1);
+    assert_eq!(cost, single_cost + 32, "only the body of each further miss");
+    assert_eq!(cut.triangle_count(), 12, "nothing is cut from the box");
+    assert_eq!((cut.positions, cut.indices), (single.positions, single.indices));
+}
+
+/// Keep every opening in ordinary hosts, even when its bounds miss the wall.
+#[test]
+fn all_openings_are_classified_at_the_limit_14136() {
+    let (_, _, count) = run_far_openings(32);
+    assert_eq!(count, 32);
 }

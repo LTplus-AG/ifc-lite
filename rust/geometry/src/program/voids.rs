@@ -307,7 +307,7 @@ impl<'a> VoidControl<'a> {
                 Phase::Complete(Ok(ProductOutput::Styled(StyledParts::new())))
             }
             Ok(hosts) if ids.is_empty() => Phase::Complete(Ok(hosts)),
-            Ok(hosts) => self.poll_openings(Box::new(OpeningControl::host(self.host, ids).within(&hosts)), hosts),
+            Ok(hosts) => self.poll_openings(Box::new(OpeningControl::for_walked_host(self.host, ids, &hosts)), hosts),
             Err(error) => Phase::Complete(Err(error)),
         }
     }

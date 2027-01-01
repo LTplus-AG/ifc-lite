@@ -109,22 +109,29 @@ impl<'a> OpeningControl<'a> {
         Self(Root::Host(HostOpenings::new(host, ids)))
     }
 
-    /// Skip further misses after one opening body outside the walked host
-    /// has been classified. If the host cannot be measured, classify every
-    /// opening. This includes styled placeholders for instances placed elsewhere.
-    pub(in crate::program) fn within(mut self, hosts: &ProductOutput) -> Self {
+    /// Capture openings for a walked host. Far openings can affect their
+    /// neighbours when cutters merge, so keep the full set on ordinary hosts.
+    pub(super) fn for_walked_host(
+        host: &'a DecodedEntity,
+        ids: &'a [u32],
+        hosts: &ProductOutput,
+    ) -> Self {
+        const MIN_OPENINGS_FOR_HOST_BOUNDS: usize = 33;
+        if ids.len() < MIN_OPENINGS_FOR_HOST_BOUNDS {
+            return Self::host(host, ids);
+        }
         let bounds = match hosts {
             ProductOutput::Parts(parts) => world_bounds(parts),
             ProductOutput::Styled(styled) => {
+                // Empty meshes can stand in for instances placed elsewhere.
                 let meshes = || styled.parts.iter().map(|part| &part.sub.mesh);
                 meshes().all(|mesh| mesh.triangle_count() > 0).then(|| world_bounds(meshes())).flatten()
             }
             ProductOutput::Retained(..) => None,
         };
-        if let Root::Host(control) = &mut self.0 {
-            control.within(bounds);
-        }
-        self
+        let mut control = HostOpenings::new(host, ids);
+        control.within(bounds);
+        Self(Root::Host(control))
     }
 
     /// Classify `ids` for `host`; `recording` publishes statistics and the

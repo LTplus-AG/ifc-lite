@@ -2872,8 +2872,9 @@ receives all openings of the parent slab. Once an opening's body is meshed,
 its bounds can prove it is too far from the part to cut it. Classify the first
 miss so misplaced openings are still reported and the elemented-wall cut path
 is preserved. Skip bounds and item probes for subsequent misses, including
-in the planar residual pass. The win is on slabs with many parts that each
-inherit many openings.
+in the planar residual pass. Apply this only above 32 openings per host so ordinary walls keep the
+existing cutter merges and diagnostics. The win is on slabs with many parts
+that each inherit many openings.
 
 The initial private-model run before #14540 removed empty or sliver output for
 parts fully consumed by their openings and changed nine other sliver parts

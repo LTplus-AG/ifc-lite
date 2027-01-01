@@ -460,6 +460,22 @@ describe('shared IfcPropertySet copy-on-write export (#5794)', () => {
     expect(props.find(p => p.name === 'Strings')).toMatchObject({ dataType: 'IFCTEXT', values: ['short', long] });
   });
 
+  it('counts supplementary Unicode characters once against the 255-character IfcLabel limit', async () => {
+    const fits = '😀'.repeat(255);
+    const over = '😀'.repeat(256);
+    const { store } = await exportEdited(view => {
+      view.setProperty(WALL_A, 'Custom_B', 'DeclaredFits', [fits], PropertyValueType.List, undefined, false, 'IFCLABEL');
+      view.setProperty(WALL_A, 'Custom_B', 'DeclaredOver', [over], PropertyValueType.List, undefined, false, 'IFCLABEL');
+      view.setProperty(WALL_A, 'Custom_B', 'StringsFits', [fits], PropertyValueType.List);
+      view.setProperty(WALL_A, 'Custom_B', 'StringsOver', [over], PropertyValueType.List);
+    });
+    const props = extractPropertiesOnDemand(store, WALL_A).find(p => p.name === 'Custom_B')!.properties;
+    expect(props.find(p => p.name === 'DeclaredFits')).toMatchObject({ dataType: 'IFCLABEL', values: [fits] });
+    expect(props.find(p => p.name === 'DeclaredOver')).toMatchObject({ dataType: 'IFCTEXT', values: [over] });
+    expect(props.find(p => p.name === 'StringsFits')).toMatchObject({ dataType: 'IFCLABEL', values: [fits] });
+    expect(props.find(p => p.name === 'StringsOver')).toMatchObject({ dataType: 'IFCTEXT', values: [over] });
+  });
+
   it('groups repeated list warnings while linking every generated property', async () => {
     const store = await parse(SHARED_PSET_IFC);
     const view = liveView(store);

@@ -496,7 +496,8 @@ Hiding a presentation layer also hides its curve-only IFC annotations. Annotatio
 overlays follow isolation and section clipping. Click an annotation curve, filled
 region or label in 3D to select its owning `IfcAnnotation`, including in large
 models. Thin curves have a four-pixel click tolerance; hidden and clipped portions
-do not select. Grid references remain a separate, unpickable overlay.
+do not select. Where an annotation is drawn over a building part, the first click
+selects the part and a second click on it selects the annotation. Grid references remain a separate, unpickable overlay.
 
 ### Orthophoto backgrounds
 

@@ -314,7 +314,7 @@ export const viewportLightingDe = {
   "solarAnalysis.changes": "Geometrie oder Standort wurden geändert. Flächen erneut prüfen.",
   "solarAnalysis.noFit": "Unter den aktuellen Vorgaben passt kein Modul.",
   "solarAnalysis.zone": "Zeitzone",
-  "solarAnalysis.close": "Schließen",
+  "solarAnalysis.close": "Solaranalyse schließen",
   "solarAnalysis.dismiss": "Ausblenden",
   "solarAnalysis.summary": "Berechnungsannahmen",
   "solarAnalysis.assumptions": "Isotroper Himmel, 20 % Bodenreflexion, 10 % Systemverluste und 96 % Wechselrichterwirkungsgrad. Referenzmodul mit 430 W und 400 W AC-Leistungsgrenze, skaliert mit der Modulnennleistung.",

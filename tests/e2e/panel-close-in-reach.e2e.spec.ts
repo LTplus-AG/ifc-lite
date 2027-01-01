@@ -498,12 +498,12 @@ test.describe('narrowest sidebar', () => {
       await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('lens'));
       await expect(page.locator(PANEL_TOGGLE).first()).toBeVisible({ timeout: 15_000 });
       const lensNameWidth = await page.locator(PANEL_TOGGLE).first().evaluate((btn) => {
-        const nameEl = btn.querySelector<HTMLElement>('.font-bold');
+        const nameEl = btn.querySelector<HTMLElement>('.font-semibold');
         return nameEl ? Math.round(nameEl.getBoundingClientRect().width) : 0;
       });
       if (lensNameWidth < 50) problems.push(`lens: card name squeezed to ${lensNameWidth} px`);
 
-      const lensSplit = await page.locator(`${PANEL_TOGGLE} .font-bold`).evaluateAll(splitWords);
+      const lensSplit = await page.locator(`${PANEL_TOGGLE} .font-semibold`).evaluateAll(splitWords);
       if (lensSplit.length > 0) problems.push(`lens: names split inside a word: ${lensSplit.join(', ')}`);
       await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('solarAnalysis'));
       const solarTitle = page.locator('[data-detach-root] h2');
@@ -764,11 +764,11 @@ test.describe('narrowest sidebar', () => {
       const problems: string[] = [];
 
       // A lens of one's own has all three actions; none may lie over what switches the lens on.
-      const coveredLensTexts = () => page.locator('[data-detach-root] button[aria-pressed]:has(.font-bold)').evaluateAll((toggles) => toggles
+      const coveredLensTexts = () => page.locator('[data-detach-root] button[aria-pressed]:has(.font-semibold)').evaluateAll((toggles) => toggles
         .filter((toggle) => toggle.parentElement?.querySelector('svg.lucide-trash-2'))
         .map((toggle) => {
           toggle.scrollIntoView({ block: 'center' });
-          return [...toggle.querySelectorAll(':scope > span:last-child, .font-bold')].filter((text) => {
+          return [...toggle.querySelectorAll(':scope > span:last-child, .font-semibold')].filter((text) => {
             const range = document.createRange();
             range.selectNodeContents(text);
             return [...range.getClientRects()].some((line) => [line.left + 1, line.left + line.width / 2, line.right - 1]

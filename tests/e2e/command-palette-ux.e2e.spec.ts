@@ -141,7 +141,7 @@ test.describe('#8946 unloaded palette UX', () => {
         await expectWithinViewport(dialog);
         await expectSearchTop(search, initial!.y);
 
-        await search.fill('zzzz-no-palette-command-8946');
+        await search.fill('zzzz-8946-qqqq');
         await expect(options).toHaveCount(0);
         await expect(dialog.getByRole('status')).toHaveText('No results');
         await expect(dialog.getByText('navigate', { exact: false })).toHaveCount(0);
@@ -177,7 +177,7 @@ test.describe('#8946 unloaded palette UX', () => {
       await expect(search).toBeFocused();
     }
 
-    await search.fill('zzzz-no-palette-command-8946');
+    await search.fill('zzzz-8946-qqqq');
     const clear = dialog.getByRole('button', { name: 'Clear search', exact: true });
     await expect(clear).toBeVisible();
     await page.keyboard.press('Tab');
@@ -294,7 +294,7 @@ test('#8946 short viewport: privacy notice stays below palette and survives clos
   await expect.poll(readAcknowledgement, { message: 'the notice hook records that the notice was shown' }).not.toBeNull();
   const acknowledgement = await readAcknowledgement();
   const { dialog, search, options } = await openPalette(page);
-  for (const query of ['', 'annot', 'zzzz-no-palette-command-8946']) {
+  for (const query of ['', 'annot', 'zzzz-8946-qqqq']) {
     await search.fill(query);
     if (query.startsWith('zzzz')) await expect(options).toHaveCount(0);
     else await expect(options.first()).toBeVisible();

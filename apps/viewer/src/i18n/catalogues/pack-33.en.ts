@@ -49,6 +49,11 @@ export const pack33En = {
   'bcf.viewpointCapture.capture2dDefaultTitle': 'Attach the visible annotated 2D section',
   'bcf.viewpointCapture.capture2dAria': 'Capture current 2D section as viewpoint',
   'bcf.viewpointCapture.capture2d': 'Capture 2D',
+  'bcf.viewpointCapture.blocked.customPlane': 'Custom section planes cannot be captured in 2D yet.',
+  'bcf.viewpointCapture.blocked.openSection': 'Open the 2D section panel to capture it.',
+  'bcf.viewpointCapture.blocked.editingText': 'Finish editing text in the 2D section first.',
+  'bcf.viewpointCapture.blocked.failed': 'The 2D section failed to generate.',
+  'bcf.viewpointCapture.blocked.generating': 'The 2D section is still generating.',
   // BCFCreateTopicForm.tsx
   'bcf.createForm.newTopicHeading': 'New issue',
   'bcf.createForm.createTopicSubmitLabel': 'Create issue',

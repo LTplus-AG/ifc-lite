@@ -318,7 +318,7 @@ export const viewportLightingIt = {
   "solarAnalysis.changes": "La geometria o il sito sono cambiati. Verifica di nuovo le superfici.",
   "solarAnalysis.noFit": "Nessun modulo può essere posizionato con i vincoli attuali.",
   "solarAnalysis.zone": "Fuso orario",
-  "solarAnalysis.close": "Chiudi",
+  "solarAnalysis.close": "Chiudi l’analisi solare",
   "solarAnalysis.dismiss": "Ignora",
   "solarAnalysis.summary": "Ipotesi di calcolo",
   "solarAnalysis.assumptions": "Cielo isotropo, riflettanza del suolo del 20%, perdite di sistema del 10% e rendimento dell’inverter del 96%. Modulo di riferimento da 430 W. Limite CA di 400 W, scalato in proporzione alla potenza nominale del modulo.",

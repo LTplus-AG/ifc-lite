@@ -117,7 +117,7 @@ export const solarAnalysisEn = {
   'solarAnalysis.changes': "Geometry or site changed. Review the surfaces again.",
   'solarAnalysis.noFit': "No modules fit the current constraints.",
   'solarAnalysis.zone': "Time zone",
-  'solarAnalysis.close': "Close",
+  'solarAnalysis.close': "Close solar analysis",
   'solarAnalysis.dismiss': "Dismiss",
   'solarAnalysis.summary': "Calculation assumptions",
   'solarAnalysis.assumptions': "Isotropic sky, 20% ground reflectance, 10% system loss and 96% inverter efficiency. Reference module 430 W, AC limit 400 W scaled with module rating.",

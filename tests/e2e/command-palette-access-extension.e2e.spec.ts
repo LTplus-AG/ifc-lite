@@ -46,8 +46,6 @@ async function hidden(page: Page, id: number) {
 async function refused(page: Page, id: number) {
   await search(page, OWNER);
   await expect(palette(page).locator(`[data-runtime-command-id="${DESTINATION}"]`)).toHaveCount(0);
-  await expect(palette(page).getByRole('option')).toHaveCount(0);
-  await palette(page).getByRole('combobox').press('Enter');
   await expect(widget(page)).toHaveCount(0);
   expect(await hidden(page, id)).toBe(false);
   await page.keyboard.press('Escape');

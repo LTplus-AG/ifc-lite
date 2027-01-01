@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useSyncExternalStore } from 'react';
 import type { BCFViewpoint } from '@ifc-lite/bcf';
@@ -42,12 +43,12 @@ export interface SectionCaptureState {
  * on it alone is never seen (#4802). Ordered so the hint names the step the user
  * can act on first: a custom plane cannot be fixed by opening the panel.
  */
-export function sectionCaptureBlockReason(state: SectionCaptureState): string | null {
-  if (state.customPlane) return 'Custom section planes cannot be captured in 2D yet.';
-  if (!state.panelVisible) return 'Open the 2D section panel to capture it.';
-  if (state.editingText) return 'Finish editing text in the 2D section first.';
-  if (state.status === 'error') return 'The 2D section failed to generate.';
-  if (state.status !== 'ready' || !state.hasDrawing || !state.canvasMounted) return 'The 2D section is still generating.';
+export function sectionCaptureBlockReason(state: SectionCaptureState): TranslationKey | null {
+  if (state.customPlane) return 'bcf.viewpointCapture.blocked.customPlane';
+  if (!state.panelVisible) return 'bcf.viewpointCapture.blocked.openSection';
+  if (state.editingText) return 'bcf.viewpointCapture.blocked.editingText';
+  if (state.status === 'error') return 'bcf.viewpointCapture.blocked.failed';
+  if (state.status !== 'ready' || !state.hasDrawing || !state.canvasMounted) return 'bcf.viewpointCapture.blocked.generating';
   return null;
 }
 
@@ -70,7 +71,8 @@ export function useSectionViewpointCapture(createViewpoint: CreateViewpoint): {
     hasActiveDrawingCanvas,
     hasActiveDrawingCanvas,
   );
-  const disabledReason = sectionCaptureBlockReason({
+  const { t } = useTranslation();
+  const blocked = sectionCaptureBlockReason({
     panelVisible,
     status,
     hasDrawing: drawing !== null,
@@ -110,5 +112,5 @@ export function useSectionViewpointCapture(createViewpoint: CreateViewpoint): {
     }
   }, [activeTopicId, addViewpoint, createViewpoint, drawing]);
 
-  return { disabledReason, capture };
+  return { disabledReason: blocked && t(blocked), capture };
 }

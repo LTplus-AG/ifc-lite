@@ -18,7 +18,7 @@ test('#5862 the search box hands a function over to the command palette', async 
   await search.fill('cost');
   // Software WebGPU keeps the viewer canvas repainting on CI; the row's
   // click handler is the behavior under test, independent of that animation.
-  await page.locator('#search-inline-popover').getByRole('option', { name: /Functions: “cost”/ }).click({ force: true });
+  await page.locator('#search-inline-popover').getByRole('option', { name: /^Functions: .*Cost/ }).click({ force: true });
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await expect(palette).toBeVisible();
   await expect(palette.getByPlaceholder('What do you need?')).toHaveValue('cost');

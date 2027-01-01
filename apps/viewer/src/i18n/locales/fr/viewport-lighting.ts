@@ -314,7 +314,7 @@ export const viewportLightingFr = {
   "solarAnalysis.changes": "La géométrie ou le site a changé. Vérifiez à nouveau les surfaces.",
   "solarAnalysis.noFit": "Aucun module ne tient avec les contraintes actuelles.",
   "solarAnalysis.zone": "Fuseau horaire",
-  "solarAnalysis.close": "Fermer",
+  "solarAnalysis.close": "Fermer l’analyse solaire",
   "solarAnalysis.dismiss": "Masquer",
   "solarAnalysis.summary": "Hypothèses de calcul",
   "solarAnalysis.assumptions": "Ciel isotrope, réflectance du sol de 20 %, pertes système de 10 % et rendement de l’onduleur de 96 %. Module de référence de 430 W. Limite AC de 400 W, ajustée proportionnellement à la puissance nominale du module.",

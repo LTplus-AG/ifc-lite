@@ -298,7 +298,9 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
   const handleClearRecents = useCallback(() => {
     clearRecentSearches();
     setRecents([]);
-  }, []);
+    // The pressed button goes away with the list; the keyboard stays in the box.
+    inputRef.current?.focus();
+  }, [inputRef]);
 
   const handlePickRecent = useCallback((q: string) => {
     setSearchQuery(q);

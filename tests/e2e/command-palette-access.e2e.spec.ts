@@ -473,10 +473,11 @@ for (const context of contexts) {
     await expect(input).toHaveValue('wall');
     await input.fill('');
     await recents.getByRole('button', { name: 'Clear', exact: true }).press('Enter');
-    await expect(recents).toBeHidden();
+    // The box keeps its one row that leads to the functions.
+    await expect(recent).toHaveCount(0);
     await run(page, 'search:inline', 'quick search');
     await expect(input).toBeFocused();
-    await expect(recents).toBeHidden();
+    await expect(recents.getByRole('option')).toHaveCount(1);
     await input.press('Tab');
     await page.getByRole('button', { name: 'Advanced filter', exact: true }).press('Enter');
     await expect(page.getByRole('tab', { name: 'Filter', exact: true })).toHaveAttribute('aria-selected', 'true');

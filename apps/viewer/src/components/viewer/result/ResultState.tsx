@@ -52,14 +52,14 @@ export function ResultState({ kind, title, details = [], action, className }: Re
     <div
       role={kind === 'failed' ? 'alert' : 'status'}
       data-result-state={kind}
-      className={cn('flex flex-col items-center justify-center p-8 text-center', className)}
+      className={cn('flex flex-col items-center justify-center p-8 text-center @max-3xs/panel:px-3', className)}
     >
       <Icon className={cn('h-6 w-6 mb-2', iconClass)} aria-hidden="true" />
       <p className="text-sm font-medium">{title ?? t(titleKey)}</p>
       {lines.map((line, index) => (
         <p key={index} className={cn('mt-1.5 max-w-xs text-muted-foreground', index === 0 ? 'text-xs' : 'text-2xs')}>{line}</p>
       ))}
-      {action && <div className="mt-3">{action}</div>}
+      {action && <div className="mt-3 max-w-full">{action}</div>}
     </div>
   );
 }

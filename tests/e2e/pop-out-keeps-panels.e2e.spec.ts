@@ -71,13 +71,13 @@ test('a second popped-out panel leaves the first window open (#14730)', async ({
   const popup = page.waitForEvent('popup', { timeout: 10_000 });
   await popOut(page);
   const second = await popup;
-  await expect(second.getByText('No topics yet')).toBeVisible();
+  await expect(second.getByText('No issues yet')).toBeVisible();
   expect(await firstShowsLens()).toBe(true);
 
   // The sidebar has room for one: BCF, popped out last, returns to it. Lens
   // is closed and opens there again.
   await second.close();
-  await expect(page.getByText('No topics yet')).toBeVisible();
+  await expect(page.getByText('No issues yet')).toBeVisible();
   await first.evaluate((win) => win!.close());
   await expect(page.getByRole('button', { name: /\(popped out\)/ })).toHaveCount(0);
   await show(page, 'lens');
@@ -97,7 +97,7 @@ test('popping out the upper split panel leaves the lower one in the sidebar (#14
   // The lone panel can be split again and stays the upper half.
   await clickPanelWindowCommand(page, 'Show a panel below');
   await page.getByRole('menuitem', { name: 'Issues', exact: true }).click();
-  await expect(page.getByText('No topics yet')).toBeVisible();
+  await expect(page.getByText('No issues yet')).toBeVisible();
   expect(await top(heading(page, 'Color by'))).toBeLessThan(await top(divider(page)));
   expect(await top(heading(page, 'Issues'))).toBeGreaterThan(await top(divider(page)));
 });

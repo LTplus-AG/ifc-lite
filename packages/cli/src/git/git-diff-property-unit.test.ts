@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initDiff } from '@ifc-lite/diff';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { UNIT_SCALE_METRE_MODEL } from '../commands/diff-unit-scale-fixtures.js';
+import { UNIT_SCALE_COMBINED_METRE_MODEL, UNIT_SCALE_METRE_MODEL } from '../commands/diff-unit-scale-fixtures.js';
 import { runGitDiff } from './index.js';
 
 let dir = '';
@@ -64,6 +64,29 @@ it('shows small values that differ with all their digits', async () => {
   expect(await changes([length('3.5'), '$'], [length('3.5000001'), '$'])).toEqual([]);
 });
 
+it('takes a number without a unit below 1e-15 as 0, but not a small one or a tiny one in a measure', async () => {
+  const permeability = (value: string) => `IFCVAPORPERMEABILITYMEASURE(${value})`;
+  expect(await changes(['IFCREAL(-1.E-17)', '$'], ['IFCREAL(0.)', '$'])).toEqual([]);
+  expect(await changes(['IFCREAL(0.000012)', '$'], ['IFCREAL(0.)', '$'])).toEqual([{ kind: 'changed', before: '0.000012', after: '0' }]);
+  expect(await changes(['IFCREAL(2.E-10)', '$'], ['IFCREAL(0.)', '$'])).toEqual([{ kind: 'changed', before: '2e-10', after: '0' }]);
+  expect(await changes([permeability('1.E-16'), '$'], [permeability('0.'), '$'])).toEqual([{ kind: 'changed', before: '1e-16', after: '0' }]);
+});
+
 it('shows a number whose unit cannot be read with a question mark', async () => {
   expect(await changes([length('2.5'), '#999'], [length('2.5'), '$'])).toEqual([{ kind: 'changed', before: '2.5 ?', after: '2.5 m' }]);
+});
+
+it('lists a small quantity that changed, and takes 1e-7 m as 0', async () => {
+  const file = async (name: string, value: string) => {
+    const path = join(dir, `${name}.ifc`);
+    await writeFile(path, UNIT_SCALE_COMBINED_METRE_MODEL.replace("'Wall A'", `'Wall ${name}'`).replace("'Length',$,$,4.0", `'Length',$,$,${value}`));
+    return path;
+  };
+  const quantities = async (from: string, to: string) => {
+    const result = await runGitDiff({ oldPath: await file('old', from), newPath: await file('new', to), displayPath: 'model.ifc' });
+    expect(result.modified).toHaveLength(1);
+    return result.modified[0].quantities.map(({ kind, from: before, to: after }) => ({ kind, before, after }));
+  };
+  expect(await quantities('0.00001', '0.00002')).toEqual([{ kind: 'changed', before: 1e-5, after: 2e-5 }]);
+  expect(await quantities('0.', '1.E-7')).toEqual([]);
 });

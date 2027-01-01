@@ -50,15 +50,36 @@ export function scaleMeasureValue(
 }
 
 /**
- * Round a base-SI-scaled numeric value to 4 decimal places, same precision the
- * `Qto_` quantity path rounds to, so a measure property and a quantity that
- * describe the same physical value hash identically. Non-finite input (NaN,
- * Infinity — a malformed STEP value) passes through unrounded rather than
- * collapsing to 0, so it still hashes as the distinct, non-numeric-looking
- * value it is instead of silently matching every other malformed one.
+ * Below this a value counts as 0, because it can be what is left of computing: coordinates for a length (stored in single
+ * precision too, so 1e-6 m), an area, a volume or an angle, and the zero point of °C or °F for a temperature.
  */
-export function roundToScale(value: number): number {
-  return Number.isFinite(value) ? Math.round(value * 1e4) / 1e4 : value;
+const NEARLY_ZERO: Readonly<Record<string, number | undefined>> = {
+  LENGTHUNIT: 1e-6, AREAUNIT: 1e-9, VOLUMEUNIT: 1e-9, PLANEANGLEUNIT: 1e-9, THERMODYNAMICTEMPERATUREUNIT: 1e-9,
+};
+
+/** The same for a number without a unit, such as an IfcReal or a ratio: 1 - 0.9 - 0.1 leaves -2.8e-17. */
+const NEARLY_ZERO_WITHOUT_UNIT = 1e-15;
+
+/**
+ * Round a value in SI so that computing noise is no difference, but a small value stays apart from another one. A
+ * property and a quantity that describe the same physical value hash identically, in a file in mm and in one in m.
+ *
+ * - From 0.1 upwards: 4 decimals. Below: 4 significant digits, so an expansion coefficient of 1.2e-5 is not 0.
+ * - {@link NEARLY_ZERO} is 0 where noise can arise. Any other value is 0 only when it is 0, because a vapour
+ *   permeability of 2e-10 is real. `unitType` says what the value measures. Without one the value can still have a unit,
+ *   so the limit for a number without a unit is in {@link scaledPropertyValue}, not here.
+ * - 13 significant digits come first. Else 1000.05 mm and 1.00005 m would round to different sides. Not from 1e9
+ *   upwards: there they are fewer than 4 decimals, and would make two large whole numbers one.
+ *
+ * Non-finite input (NaN, Infinity — a malformed STEP value) passes through unrounded rather than collapsing to 0, so it
+ * still hashes as the distinct, non-numeric-looking value it is instead of silently matching every other malformed one.
+ */
+export function roundToScale(value: number, unitType?: string): number {
+  if (!Number.isFinite(value)) return value;
+  const exact = Math.abs(value) < 1e9 ? Number(value.toPrecision(13)) : value;
+  const size = Math.abs(exact);
+  if (size === 0 || size < ((unitType !== undefined && NEARLY_ZERO[unitType]) || 0)) return 0;
+  return size < 0.1 ? Number(exact.toPrecision(4)) : Math.round(exact * 1e4) / 1e4;
 }
 
 type PropertyUnit = Pick<Property, 'unit' | 'unitSiScale' | 'unitSiOffset'>;
@@ -106,7 +127,7 @@ export function scaledPropertyValue(
     if (unitSiScale === undefined) return inUnknownUnit(value, '');
     const dimension = unitType ?? explicitDimension(property, store);
     const offset = unitSiOffset({ symbol: unit, siOffset: property.unitSiOffset }, dimension);
-    const scaled = roundToScale(value * unitSiScale + offset);
+    const scaled = roundToScale(value * unitSiScale + offset, dimension);
     return dimension && dimension !== 'USERDEFINED'
       ? { UnitType: dimension, value: scaled }
       : { unit, value: scaled };
@@ -116,7 +137,7 @@ export function scaledPropertyValue(
   }
   const scaled = scaleMeasureValue(value, dataType, projectUnits);
   if (typeof scaled !== 'number') return scaled;
-  const rounded = roundToScale(scaled);
+  const rounded = unitType === undefined && Math.abs(scaled) < NEARLY_ZERO_WITHOUT_UNIT ? 0 : roundToScale(scaled, unitType);
   return property && unitType ? { UnitType: unitType, value: rounded } : rounded;
 }
 
@@ -127,7 +148,7 @@ export function scaledPropertyValue(
  */
 export function scaledQuantityValue(quantity: CollectedQuantity, projectUnits: ProjectUnits): number | string {
   const scale = quantitySiScale(quantity, projectUnits), unitType = QUANTITY_UNIT_TYPE[quantity.type];
-  if (!Number.isNaN(scale)) return roundToScale(quantity.value * scale);
+  if (!Number.isNaN(scale)) return roundToScale(quantity.value * scale, unitType);
   return inUnknownUnit(quantity.value, quantity.explicitUnitUnresolved || !unitType ? '' : unreadUnitText(projectUnits, unitType));
 }
 

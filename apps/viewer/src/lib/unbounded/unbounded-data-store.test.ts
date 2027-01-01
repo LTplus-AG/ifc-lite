@@ -296,6 +296,9 @@ describe('step-record-decode & unbounded-hydration-extract (#13165, #13194)', ()
       [95, { expressId: 95, upperType: 'IFCMEASUREWITHUNIT', body: '(IFCTHERMODYNAMICTEMPERATUREMEASURE(0.5555555555555556),#96)', localOffset: 0 }],
       [94, { expressId: 94, upperType: 'IFCCONVERSIONBASEDUNITWITHOFFSET', body: "(#1,.THERMODYNAMICTEMPERATUREUNIT.,'DEGREE FAHRENHEIT',#95,-459.67)", localOffset: 0 }],
       [93, { expressId: 93, upperType: 'IFCCONVERSIONBASEDUNITWITHOFFSET', body: "(#1,.THERMODYNAMICTEMPERATUREUNIT.,'BAD FAHRENHEIT',#95,$)", localOffset: 0 }],
+      [92, { expressId: 92, upperType: 'IFCSIUNIT', body: '(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.)', localOffset: 0 }],
+      [91, { expressId: 91, upperType: 'IFCMEASUREWITHUNIT', body: '(IFCTHERMODYNAMICTEMPERATUREMEASURE(0.5555555555555556),#92)', localOffset: 0 }],
+      [90, { expressId: 90, upperType: 'IFCCONVERSIONBASEDUNITWITHOFFSET', body: "(#1,.THERMODYNAMICTEMPERATUREUNIT.,'DEGREE FAHRENHEIT',#91,32.)", localOffset: 0 }],
     ]);
 
     const single = decodePropertyRecord({
@@ -354,6 +357,16 @@ describe('step-record-decode & unbounded-hydration-extract (#13165, #13194)', ()
     assert.equal(singleBadOffset?.unit, '#93');
     assert.equal(singleBadOffset?.unitSiScale, undefined);
     assert.equal(singleBadOffset?.unitSiOffset, undefined);
+
+    // °F over °C would need two offsets: unknown, not 68 °F = 20 K.
+    const overCelsius = decodePropertyRecord({
+      expressId: 19,
+      upperType: 'IFCPROPERTYSINGLEVALUE',
+      body: "('OverCelsius',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(68.),#90)",
+      localOffset: 0,
+    }, unitRecs);
+    assert.equal(overCelsius?.unit, '#90');
+    assert.equal(overCelsius?.unitSiScale, undefined);
 
     // Regression (#13194): IfcComplexProperty must not misread UsageName as a scalar value.
     const complex = decodePropertyRecord({

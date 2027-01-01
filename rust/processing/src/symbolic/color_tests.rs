@@ -9,7 +9,7 @@
 use super::{build_styled_item_index, resolve_color_via_styles};
 use ifc_lite_core::{build_entity_index, EntityDecoder};
 
-fn index(step: &str) -> std::collections::HashMap<u32, Vec<u32>> {
+fn index(step: &str) -> rustc_hash::FxHashMap<u32, Vec<u32>> {
     let content = step.as_bytes();
     let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
     build_styled_item_index(content, &mut decoder)

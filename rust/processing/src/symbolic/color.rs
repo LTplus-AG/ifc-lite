@@ -6,7 +6,6 @@ use super::type_symbols::record_type_assignment;
 use crate::style::fill::{colour_rgba, extract_color_from_fill_area_style};
 use ifc_lite_core::{keyword_eq, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
 use rustc_hash::FxHashMap;
-use std::collections::HashMap;
 
 // ────────────────────────────────────────────────────────────────────────────
 // IfcStyledItem reverse index + colour resolution.
@@ -29,7 +28,7 @@ fn span_selected_by_decoder(
 
 /// The styled-item index alone, for tests that predate the fused pre-pass.
 #[cfg(test)]
-pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecoder) -> HashMap<u32, Vec<u32>> {
+pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecoder) -> FxHashMap<u32, Vec<u32>> {
     build_prepass_indexes(content, decoder).0
 }
 
@@ -38,7 +37,7 @@ pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecode
 pub(super) fn build_prepass_indexes(
     content: &[u8],
     decoder: &mut EntityDecoder,
-) -> (HashMap<u32, Vec<u32>>, FxHashMap<u32, u32>) {
+) -> (FxHashMap<u32, Vec<u32>>, FxHashMap<u32, u32>) {
     // One scan finds every record kind (PROCESSING-SYM-18). Each scanned style
     // record is decoded only at the exact occurrence selected by `decoder`'s
     // active index so overwritten records are skipped and surviving duplicates
@@ -67,7 +66,7 @@ fn index_styled_items(
     decoder: &mut EntityDecoder,
     assignments: Vec<(u32, usize, usize)>,
     styled_items: Vec<(u32, usize, usize)>,
-) -> HashMap<u32, Vec<u32>> {
+) -> FxHashMap<u32, Vec<u32>> {
     // Presentation-style-assignment wrapper map (active-index records only).
     let mut wrappers: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     for (id, start, end) in assignments {
@@ -84,7 +83,7 @@ fn index_styled_items(
     }
 
     // Item → style index, unwrapping active-index wrappers transparently.
-    let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut out: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     for (id, start, end) in styled_items {
         if !span_selected_by_decoder(content, decoder, id, start, end) {
             continue;
@@ -112,7 +111,7 @@ fn index_styled_items(
 
 pub(super) fn resolve_color_via_styles(
     item_id: u32,
-    styled_items: &HashMap<u32, Vec<u32>>,
+    styled_items: &FxHashMap<u32, Vec<u32>>,
     decoder: &mut EntityDecoder,
 ) -> Option<[f32; 4]> {
     let style_refs = styled_items.get(&item_id)?;

@@ -5,7 +5,7 @@
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use super::color::resolve_color_via_styles;
 use super::primitives::{SymbolicText};
@@ -25,7 +25,7 @@ pub(super) fn extract_text_literal(
     unit_scale: f64,
     transform: &Transform2D,
     rebase: RenderFrameRebase,
-    styled_items: &HashMap<u32, Vec<u32>>,
+    styled_items: &FxHashMap<u32, Vec<u32>>,
     out: &mut SymbolicAccumulator,
 ) {
     let content = match item.get(slot::IfcTextLiteral::LITERAL.index()).and_then(|a| a.as_string()) {

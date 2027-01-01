@@ -54,3 +54,21 @@ it('after an edit everybody who is still there keeps the id, also a made-up one;
   expect([ids.record(20), ids.record(50), ids.record(10)]).toEqual([20, null, null]);
   expect(Object.fromEntries(notes.map(({ code, ids: named }) => [code, [...named].sort()]))).toEqual({ 'same-id': ['A~2', 'B~2'], 'not-read': ['#30', '#70'] });
 });
+
+it('after an edit, only what is still wrong is named', () => {
+  const codes = (...[rows, before]: [Parameters<typeof table>[0], ReturnType<typeof readIds>?]) => {
+    const now = readIds(table(rows), before?.ids);
+    return { now, said: Object.fromEntries(now.notes.map(({ code, ids }) => [code, [...ids].sort()])) };
+  };
+  // Ids in the file that only look like made-up ones, and two that are in each other's way.
+  const odd: Parameters<typeof table>[0] = [[1, 'IfcWall', 'A~2', 1], [2, 'IfcWall', '#9', 2], [4, 'IfcWall', '', 4], [5, 'IfcWall', '#4', 5]];
+  const first = codes(odd);
+  expect(first.said).toEqual({ 'not-read': ['#4~2'] });
+  expect(codes(odd, first.now).said).toEqual({ 'not-read': ['#4~2'] });
+  // Three with the same id. The first goes: the other two are still alike. Then only one is left.
+  const three = codes([[10, 'IfcWall', 'A', 10], [20, 'IfcWall', 'A', 20], [30, 'IfcWall', 'A', 30]]);
+  const two = codes([[20, 'IfcWall', 'A', 20], [30, 'IfcWall', 'A', 30]], three.now);
+  const one = codes([[30, 'IfcWall', 'A', 30]], two.now);
+  expect([three.said, two.said, one.said]).toEqual([{ 'same-id': ['A~2', 'A~3'] }, { 'same-id': ['A~2', 'A~3'] }, {}]);
+  expect(one.now.ids.id(30)).toBe('A~3');
+});

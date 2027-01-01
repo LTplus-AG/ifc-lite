@@ -16,7 +16,8 @@ import type { Camera } from '../types/viewer.js';
  */
 export interface Stage {
   /** Draws a part and gives a handle for it. A handle is never used twice, also not after erase: a late answer to a click can't hit another part.
-   *  `place`: only if the part isn't in the shared coordinates yet, for example the older model in compare(). */
+   *  A part has x = x - zero.x, y = height - zero.height, z = zero.y - y. `place` counts for x, y and height, so after that is undone. It can mirror.
+   *  `place`: only if the part isn't in the coordinates of the picture yet, for example the older model in compare(). */
   draw(part: RawPart | Omit<RawPart, 'key'>, place?: Alignment): number;
   erase(handles: readonly number[]): void;
   look(handles: readonly number[], look: { color: string; opacity: number; visible: boolean }): void;

@@ -64,7 +64,7 @@ it('tells who listens about each edit and undo, with what was touched, and about
   await file.goBack(second, first);
   expect(heard).toEqual([[1, [7]], [2, null], [1, null], [0, [7]]]);
   stop();
-  await file.change(async () => edited(first));
+  expect((await file.change(async () => edited(first))).revision).toBe(3);
   expect(heard).toHaveLength(4);
 });
 

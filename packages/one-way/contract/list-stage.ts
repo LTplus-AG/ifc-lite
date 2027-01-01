@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { Alignment } from '../src/core/alignment.js';
 import type { Camera } from '../src/types/viewer.js';
 import type { Stage } from '../src/viewer/stage.js';
 import { ID_OF } from './house.js';
@@ -9,7 +10,7 @@ import { ID_OF } from './house.js';
 type Part = Parameters<Stage['draw']>[0];
 const idOf = (part: Part) => ('key' in part && ID_OF.get(part.key)) || 'from elsewhere';
 
-interface Drawn { part: Part; color: string; opacity: number; visible: boolean }
+interface Drawn { part: Part; place: Alignment | null; color: string; opacity: number; visible: boolean }
 
 /** A picture without a graphics card: a list of what is drawn and how it looks. */
 export class ListStage implements Stage {
@@ -22,9 +23,9 @@ export class ListStage implements Stage {
   #next = 1;
   #camera: Camera = { from: { x: 10, y: 10, height: 10 }, to: { x: 0, y: 0, height: 0 }, scale: null };
 
-  draw(part: Part): number {
+  draw(part: Part, place?: Alignment): number {
     const handle = this.#next++;
-    this.drawn.set(handle, { part, color: part.color, opacity: part.opacity, visible: true });
+    this.drawn.set(handle, { part, place: place ?? null, color: part.color, opacity: part.opacity, visible: true });
     return handle;
   }
   erase(handles: readonly number[]): void { for (const handle of handles) this.drawn.delete(handle); }

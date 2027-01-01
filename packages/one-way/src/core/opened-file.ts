@@ -32,6 +32,7 @@ export interface EditedData extends FileData {
  * makes a new one and undo goes back to an old one. Whoever reads an older one isn't disturbed, and it's a safe key for a WeakMap.
  */
 export interface State extends FileData {
+  /** Never twice in one file, also not after an undo and another edit. */
   readonly revision: number;
   readonly ids: Ids;
   readonly shapes: ShapeSource;
@@ -65,7 +66,7 @@ export interface OpenedFile {
   readonly firstShapes: ShapeSource;
   /** Only for edit(): makes the next state from the edited data. One after the other; if `make` fails, everything stays as it was. */
   change(make: (before: State) => Promise<EditedData>): Promise<State>;
-  /** Only for undo: makes `to` the current state again. Refuses, with false, if the current state isn't `from` any more. */
+  /** Only for undo: makes `to` the current state again. true = it is the current one now, also if it already was. false = something else was edited since, and nothing happened. */
   goBack(from: State, to: State): Promise<boolean>;
   /**
    * Calls `listener` after each edit and each undo, with the new current state and what may look different. Gives back how to
@@ -105,12 +106,12 @@ function kept<T>(work: Promise<T>): Promise<T> {
 /** What was said about the ids when they were read, for the states that take them over. */
 const idNotes = new WeakMap<Ids, readonly Problem[]>();
 
-function makeState(data: FileData, shapes: ShapeSource, before: State | null, sameObjects = false): State {
+function makeState(revision: number, data: FileData, shapes: ShapeSource, before: State | null, sameObjects = false): State {
   const reports = new Reports();
   const { ids, notes } = before && sameObjects ? { ids: before.ids, notes: idNotes.get(before.ids) ?? [] } : readIds(data.store, before?.ids);
   idNotes.set(ids, notes);
   for (const note of notes) reports.add(note);
-  return { ...data, shapes, ids, reports, revision: before ? before.revision + 1 : 0 };
+  return { ...data, shapes, ids, reports, revision };
 }
 
 export function openedFile(parts: OpenedParts): OpenedFile {
@@ -124,9 +125,10 @@ export function openedFile(parts: OpenedParts): OpenedFile {
   /** For each state after an edit: the one before, and what was touched in between. Weak: only whoever can still undo keeps an old state. */
   const edits = new WeakMap<State, { before: WeakRef<State>; touched: ReadonlySet<Key> | null }>();
   let untouched = true;
+  let revisions = 0;
   const tell = (now: State, touched: ReadonlySet<Key> | null) => { for (const listener of [...listeners]) listener(now, touched); };
 
-  let state = kept(parts.data.then((data) => makeState(data, firstShapes, null)));
+  let state = kept(parts.data.then((data) => makeState(0, data, firstShapes, null)));
   /** One after the other. A failure, or the end of the model, leaves the state as it was. */
   const next = (make: (before: State) => Promise<State>): Promise<State> => {
     const before = state;
@@ -149,7 +151,7 @@ export function openedFile(parts: OpenedParts): OpenedFile {
       untouched = false;
       const now = await next(async (old) => {
         const { touched, sameObjects, ...data } = await make(old);
-        const made = makeState(data, shapesOf(data), old, sameObjects);
+        const made = makeState(++revisions, data, shapesOf(data), old, sameObjects);
         edits.set(made, { before: new WeakRef(old), touched });
         return made;
       });

@@ -58,7 +58,7 @@ export function readIds(store: Store, before?: Ids): { ids: Ids; notes: Problem[
   const keys = new Map<string, Key>();
   const names = new Map<Key, string>();
   const nameless: Key[] = [];
-  const stays: [id: string, key: Key][] = [];
+  const stays: [id: string, key: Key, own: string][] = [];
   // @raw-entity-enumeration-ok each state has a store of its own that already holds its edits
   for (let row = 0; row < entities.count; row++) {
     const key = entities.expressId[row];
@@ -67,7 +67,7 @@ export function readIds(store: Store, before?: Ids): { ids: Ids; notes: Problem[
     if (object === false || (object === null && own === '')) continue;
     const had = before?.id(key);
     if (had !== undefined && (had === own || had.startsWith(`${own}~`) || (own === '' && had.startsWith('#')))) {
-      stays.push([had, key]);
+      stays.push([had, key, own]);
       continue;
     }
     if (own === '') {
@@ -98,7 +98,6 @@ export function readIds(store: Store, before?: Ids): { ids: Ids; notes: Problem[
     const other = keys.get(id);
     give(id, key);
     if (other !== undefined) owners.set(id, [key, ...(owners.get(id) ?? [other])]);
-    if (/~\d+$/.test(id)) twice.push(id);
   }
   const old = new Set(stays.map(([, key]) => key));
   for (const [own, all] of owners) {
@@ -110,7 +109,16 @@ export function readIds(store: Store, before?: Ids): { ids: Ids; notes: Problem[
       twice.push(id);
     }
   }
-  const without = stays.filter(([id]) => id.startsWith('#')).map(([id]) => id);
+  // What an element that stays is told depends on the file as it is now: the other one with its id may be gone.
+  const made = new Map<string, string[]>();
+  for (const [id, , own] of stays) {
+    if (own === '' || id === own) continue;
+    const same = made.get(own);
+    if (same) same.push(id);
+    else made.set(own, [id]);
+  }
+  for (const [own, same] of made) if (same.length > 1 || keys.has(own)) twice.push(...same);
+  const without = stays.filter(([, , own]) => own === '').map(([id]) => id);
   for (const key of nameless) {
     const plain = `#${key}`;
     const id = keys.has(plain) ? free(plain, 2) : plain;

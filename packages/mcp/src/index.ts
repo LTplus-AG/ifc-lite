@@ -77,6 +77,7 @@ export function createMCPServer(opts: Partial<MCPServerOptions> = {}): MCPServer
     config: opts.config,
     logger: opts.logger,
     capabilities: opts.capabilities,
+    viewer: opts.viewer,
     sessionId: opts.sessionId,
     instructions: opts.instructions,
     tools: opts.tools ?? buildDefaultToolRegistry(),

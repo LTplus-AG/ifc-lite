@@ -4,7 +4,7 @@
 
 import type { AuthScope } from './auth/scope.js';
 import type { Logger, ModelRegistry, ServerConfig, ToolContext } from './context.js';
-import { ToolErrorCode, ToolExecutionError, toolError } from './errors.js';
+import { ToolErrorCode, ToolExecutionError, describeThrown, toolError } from './errors.js';
 import type { CallToolParams, CallToolResult } from './protocol/index.js';
 import type { ToolCallChannel } from './sdk/protocol-session.js';
 import { missingToolScope } from './tool-catalog.js';
@@ -22,6 +22,11 @@ export interface ToolDispatchDeps {
   getScope: () => AuthScope;
   getLogger: () => Logger;
   syncListedModels: () => void;
+}
+
+function isAbortError(err: unknown): boolean {
+  if (err instanceof Error && err.name === 'AbortError') return true;
+  return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError';
 }
 
 export async function executeToolCall(
@@ -77,6 +82,16 @@ export async function executeToolCall(
     viewer: deps.viewer,
   };
 
+  if (channel.signal.aborted) {
+    const message = (channel.signal.reason !== undefined ? describeThrown(channel.signal.reason) : '')
+      || `Tool '${params.name}' was cancelled.`;
+    log.log('info', `tools/call ${params.name} cancelled`, { message });
+    return toolError({
+      code: ToolErrorCode.CANCELLED,
+      message,
+    });
+  }
+
   const startedAt = Date.now();
   try {
     const result = await tool.handler(validation.value as Record<string, unknown>, ctx);
@@ -86,13 +101,23 @@ export async function executeToolCall(
     });
     return result;
   } catch (err) {
-    log.log('error', `tools/call ${params.name} threw`, {
-      error: err instanceof Error ? err.message : String(err),
-    });
-    if (err instanceof ToolExecutionError) return withScanHint(err, ctx, (validation.value as { model_id?: string }).model_id).toToolResult();
+    if (err instanceof ToolExecutionError) {
+      log.log('error', `tools/call ${params.name} threw`, { error: err.message });
+      return withScanHint(err, ctx, (validation.value as { model_id?: string }).model_id).toToolResult();
+    }
+    if (channel.signal.aborted && (isAbortError(err) || err === channel.signal.reason)) {
+      const message = describeThrown(err) || `Tool '${params.name}' was cancelled.`;
+      log.log('info', `tools/call ${params.name} cancelled`, { error: message });
+      return toolError({
+        code: ToolErrorCode.CANCELLED,
+        message,
+      });
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    log.log('error', `tools/call ${params.name} threw`, { error: message });
     return toolError({
       code: ToolErrorCode.INTERNAL_ERROR,
-      message: err instanceof Error ? err.message : String(err),
+      message,
     });
   } finally {
     if (!deps.registry.onChange) deps.syncListedModels();

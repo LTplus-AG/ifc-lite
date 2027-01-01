@@ -1967,6 +1967,10 @@
     "value": "{name} · {cut}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
   },
+  "ifcClass.plural.IfcAnnotation": {
+    "value": "Annotations",
+    "reason": "French uses the same spelling « Annotations » for this class name in the plural; reviewed against its feature meaning."
+  },
   "section2d.display.ifcAnnotations": {
     "value": "Annotations",
     "reason": "French uses the same spelling « Annotations » for this contextual label; reviewed against its feature meaning."

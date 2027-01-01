@@ -303,6 +303,11 @@ elevation rounded to the nearest half metre. The height beside a row can
 include a geographic offset. Two floors can therefore show the same height
 and name yet occupy separate rows.
 
+To see one kind of element on one floor, point at the floor in the hierarchy and
+click **Show only…** (the funnel), then **Walls**, **Doors** or another kind.
+**Whole storey** shows the floor with everything on it. The chips below the tree
+name what is filtered, and each can be removed by itself.
+
 To isolate floors manually, expand each building in **Models**. Choose
 **Solo storey** on the first floor, then **Add to Solo** on another floor.
 **Remove from Solo** drops one floor and **Stacked** clears the floor filter.

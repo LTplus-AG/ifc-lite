@@ -18,7 +18,8 @@ import { resolveEntityRef, useViewerStore, type FederatedModel, type HierarchyMo
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { EntityRef } from '@/store/types';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
-import { hierarchyRowActions, type HierarchyRowAction } from './HierarchyRowActions';
+import { hierarchyRowActions, isStoreyNode, type HierarchyRowAction } from './HierarchyRowActions';
+import { showOnlyChoices, showOnlyOnStorey } from './storeyShowOnly';
 import {
   hierarchyNodeVisibility,
   hierarchyToggleTargets,
@@ -50,6 +51,11 @@ interface UseHierarchyActionsParams {
 const SELECTED_FLOORS: readonly HierarchyRowAction[] = ['soloSelected', 'solo', 'filter'];
 const ADD_FLOOR: readonly HierarchyRowAction[] = ['addToSolo', 'solo', 'filter'];
 const REMOVE_FLOOR: readonly HierarchyRowAction[] = ['removeFromSolo', 'solo', 'filter'];
+
+/** The storeys a row stands for: one per model it unifies. */
+function storeyRefsOf(node: TreeNode): EntityRef[] {
+  return node.expressIds.map((expressId, index) => ({ modelId: node.modelIds[index] ?? 'legacy', expressId }));
+}
 
 export function useHierarchyActions({
   models,
@@ -238,11 +244,14 @@ export function useHierarchyActions({
     return refs;
   }, [models, selectedIds, unifiedStoreys]);
 
+  const handleShowOnlyChoices = useCallback((node: TreeNode) => showOnlyChoices(getNodeElements(node)), [getNodeElements]);
+  const handleShowOnly = useCallback((node: TreeNode, family: string | null, label: string) => {
+    showOnlyOnStorey(storeyRefsOf(node), getNodeElements(node), family, label);
+  }, [getNodeElements]);
+
   const handleRowAction = useCallback((node: TreeNode, action: HierarchyRowAction) => {
-    const isStorey = node.type === 'unified-storey' || node.type === 'IfcBuildingStorey';
-    const storeyRefs = isStorey
-      ? node.expressIds.map((expressId, index) => ({ modelId: node.modelIds[index] ?? 'legacy', expressId }))
-      : [];
+    const isStorey = isStoreyNode(node);
+    const storeyRefs = isStorey ? storeyRefsOf(node) : [];
     if (action === 'soloSelected') {
       if (selectedFloors.size > 1) applyLevelDisplayMode('solo', [...selectedFloors.values()]);
       return;
@@ -301,6 +310,8 @@ export function useHierarchyActions({
     handleModelHeaderClick,
     handleNodeClick,
     handleRowAction,
+    handleShowOnlyChoices,
+    handleShowOnly,
     rowActions,
   };
 }

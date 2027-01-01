@@ -194,7 +194,7 @@ export function HierarchyPanel() {
     handleSyncSourceModel,
     handleModelHeaderClick,
     handleNodeClick,
-    handleRowAction,
+    handleRowAction, handleShowOnlyChoices, handleShowOnly,
     rowActions,
   } = useHierarchyActions({
     models,
@@ -223,7 +223,7 @@ export function HierarchyPanel() {
   });
 
   // Rows call these through one stable object, so a panel render re-renders only rows whose state changed (#10535).
-  const rowHandlers = useStableRowHandlers({ click: handleNodeClick, onToggleExpand: toggleExpand, onVisibilityToggle: handleVisibilityToggle, onAction: handleRowAction,
+  const rowHandlers = useStableRowHandlers({ click: handleNodeClick, onToggleExpand: toggleExpand, onVisibilityToggle: handleVisibilityToggle, onAction: handleRowAction, showOnlyChoices: handleShowOnlyChoices, onShowOnly: handleShowOnly,
     onModelVisibilityToggle: handleModelVisibilityToggle, onRemoveModel: handleRemoveModel, onSyncSourceModel: handleSyncSourceModel, onModelHeaderClick: handleModelHeaderClick });
 
   const spatialSubtreeOf = useMemo(() => {

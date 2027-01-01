@@ -15,7 +15,8 @@ import { IFC_ICON_CODEPOINTS, IFC_ICON_DEFAULT } from './ifc-icons';
 import { ModelTagGroupRow } from './ModelTagGroupRow';
 import { ModelHeaderRow } from './ModelHeaderRow';
 import { ModelBadge } from '../ModelBadge';
-import { HierarchyRowActions, type HierarchyRowAction } from './HierarchyRowActions';
+import { HierarchyRowActions, isStoreyNode, type HierarchyRowAction } from './HierarchyRowActions';
+import type { ShowOnlyChoice } from './storeyShowOnly';
 import { HierarchyNodeName } from './HierarchyNodeName';
 import type { HierarchyVisibilityAction } from './nodeVisibility';
 
@@ -77,6 +78,9 @@ export interface HierarchyNodeProps extends HierarchyNodeAriaProps {
   onModelHeaderClick: (modelId: string, nodeId: string, hasChildren: boolean) => void;
   actions?: readonly HierarchyRowAction[];
   onAction?: (node: TreeNode, action: HierarchyRowAction) => void;
+  /** Storey rows only: what stands here, and showing just that (`storeyShowOnly.ts`). */
+  showOnlyChoices?: (node: TreeNode) => ShowOnlyChoice[];
+  onShowOnly?: (node: TreeNode, family: string | null, label: string) => void;
   sourceBacked?: boolean;
   sourceSyncing?: boolean;
 }
@@ -101,6 +105,8 @@ export function HierarchyNode({
   onModelHeaderClick,
   actions = [],
   onAction,
+  showOnlyChoices,
+  onShowOnly,
   sourceBacked = false,
   sourceSyncing = false,
   ariaLevel = 1,
@@ -353,6 +359,8 @@ export function HierarchyNode({
             open={actionsOpen}
             onOpenChange={setActionsOpen}
             onAction={(action) => onAction(node, action)}
+            showOnly={showOnlyChoices && onShowOnly && isStoreyNode(node)
+              ? { choices: () => showOnlyChoices(node), onShowOnly: (family, label) => onShowOnly(node, family, label) } : undefined}
           />
         )}
       </div>

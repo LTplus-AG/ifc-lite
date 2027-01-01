@@ -26,6 +26,7 @@ use nalgebra::Matrix3;
 
 const MAX_CUT_VOLUME_CHANGE: f64 = 1.0 / 1000.0;
 const MAX_SHEET_VOLUME_LOSS: f64 = 1.0 / 200.0;
+type WallFrame = ([Vector3<f64>; 3], Vector3<f64>, (Point3<f32>, Point3<f32>));
 
 impl Execution {
     /// Cut a plan-rotated wall's openings in the wall's own axis-aligned,
@@ -50,16 +51,7 @@ impl Execution {
         element_id: u32,
         host_world_bounds: ((f32, f32, f32), (f32, f32, f32)),
     ) -> Option<Mesh> {
-        // Most hosts never need a wall frame. Scan the stored positions on the
-        // first use, then share those bounds with the frame and closure checks.
-        let stored_bounds = std::cell::LazyCell::new(|| mesh.bounds());
-        let axes = self.wall_frame_axes(mesh, ctx, || *stored_bounds)?;
-        let (mn, mx) = *stored_bounds;
-        let center = Vector3::new(
-            ((mn.x + mx.x) * 0.5) as f64,
-            ((mn.y + mx.y) * 0.5) as f64,
-            ((mn.z + mx.z) * 0.5) as f64,
-        );
+        let (axes, center, (mn, mx)) = self.wall_frame(mesh, ctx)?;
         let host_local = mesh_to_frame(mesh, &axes, center);
 
         let local_ctx = openings_in_frame(ctx, &axes, center)?;
@@ -188,10 +180,20 @@ impl Execution {
         let _ = element_id; // Logging compiles out of release builds without tracing.
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(in crate::router::voids) fn wall_frame(&self, mesh: &Mesh, ctx: &VoidContext) -> Option<WallFrame> {
+        let stored_bounds = std::cell::LazyCell::new(|| mesh.bounds());
+        let axes = self.wall_frame_axes(mesh, ctx, || *stored_bounds)?;
+        let (mn, mx) = *stored_bounds;
+        let mid = |a: f32, b: f32| ((a + b) * 0.5) as f64;
+        Some((axes, Vector3::new(mid(mn.x, mx.x), mid(mn.y, mx.y), mid(mn.z, mx.z)), (mn, mx)))
+    }
+
     /// The #1167 wall frame `[run, height, normal]` for a plan-rotated wall
     /// whose openings can all be expressed in it, else `None` (the host keeps
     /// the world path). Translation-invariant, so it gives the same answer for a
     /// world-stored host and a local-frame one (#5739).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn wall_frame_axes(
         &self,
         mesh: &Mesh,
@@ -284,7 +286,8 @@ fn off_axis(dir: &Vector3<f64>) -> f64 {
 /// The merged openings re-expressed in the wall frame `axes` around `center`,
 /// each reclassified there without changing its authored depth. `None` when
 /// an opening has no cutter mesh to carry into the frame.
-fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector3<f64>) -> Option<VoidContext> {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::router::voids) fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector3<f64>) -> Option<VoidContext> {
     let z = Vector3::new(0.0, 0.0, 1.0);
     let mut local_openings: Vec<CutterKind> = Vec::with_capacity(ctx.merged_openings.len());
     for op in &ctx.merged_openings {

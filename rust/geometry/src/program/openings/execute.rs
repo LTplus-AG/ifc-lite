@@ -5,6 +5,7 @@
 //! caller, after the outcome is observed.
 use super::effects::{Effect, EffectSet};
 use crate::csg::ClippingProcessor;
+use crate::router::voids::volume::{self, Verdict};
 use crate::router::voids::VoidContext;
 use crate::{GeometryRouter, Mesh, Result, TessellationQuality};
 use std::cell::RefCell;
@@ -99,6 +100,14 @@ impl Execution {
 
     fn push(&self, effect: Effect) {
         self.effects.borrow_mut().push(effect);
+    }
+
+    pub(crate) fn record_exact_volume_cap(&self, openings: usize, boxes: f64, solids: f64) {
+        self.push(Effect::ExactVolumeCap { openings, boxes, solids });
+    }
+
+    pub(crate) fn exact_volume_cap(&self, openings: usize) -> Option<(f64, f64)> {
+        self.effects.borrow().exact_volume_cap(openings)
     }
 
     pub(crate) fn record_rect_fast(&self, stats: &crate::rect_fast::RectFastStats) {
@@ -196,15 +205,26 @@ pub(crate) fn execute(
     let (result, telemetry) = crate::telemetry_transaction::capture(|| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let had_triangles = mesh.triangle_count() > 0;
-            if !had_triangles || context.is_noop() {
+            let check = had_triangles && !context.is_noop();
+            // Compare the original host and the final answer exactly once,
+            // outside every speculative retry and residual cut (#14997).
+            let measure = if check {
+                volume::before(&execution, &mesh, context)
+            } else {
                 execution.record_incomplete_cut();
-            }
-            let measure = (context.rect_opening_count() > 0)
-                .then(|| CutMeasure::new(&mesh));
+                None
+            };
             let cut = execution.cut_original_host(mesh, context, id);
-            if let Some(measure) = measure.filter(|_| execution.effects.borrow().attempted_rectangular_cut()) {
-                let unchanged = measure.is_some_and(|before| before.matches(&cut));
-                execution.push(Effect::MeasuredRectangularCut(id, unchanged));
+            if check {
+                let (unchanged, verdict) = volume::after(&execution, measure, &cut, context);
+                if context.rect_opening_count() > 0 && execution.effects.borrow().attempted_rectangular_cut() {
+                    execution.push(Effect::MeasuredRectangularCut(id, unchanged));
+                }
+                match verdict {
+                    Verdict::Plausible => {}
+                    Verdict::Impossible => execution.push(Effect::ImpossibleOpeningVolume(id)),
+                    Verdict::Unchecked => execution.push(Effect::UncheckedOpeningVolume),
+                }
             }
             // Every path that can empty a host (analytic rectangle, 2D,
             // prism, engulf) does so only when the openings' union covers
@@ -221,44 +241,6 @@ pub(crate) fn execute(
         result,
         effects: execution.finish(),
         telemetry,
-    }
-}
-
-struct CutMeasure {
-    area: f64,
-    volume: f64,
-    reference: [f64; 3],
-    origin: [f64; 3],
-}
-
-impl CutMeasure {
-    fn new(mesh: &Mesh) -> Option<Self> {
-        use crate::mesh_check::{signed_volume_about, surface_area, volume_reference};
-        let area = surface_area(mesh)?;
-        let reference = volume_reference(mesh);
-        let volume = signed_volume_about(mesh, &reference).abs();
-        (area > 0.0 && volume.is_finite()).then_some(Self {
-            area, volume, reference, origin: mesh.origin,
-        })
-    }
-
-    fn matches(&self, mesh: &Mesh) -> bool {
-        use crate::mesh_check::{signed_volume_about, surface_area};
-        // Allow small geometric changes from placement and cut cleanup.
-        const RELATIVE_TOLERANCE: f64 = 1.0e-3;
-        let within_tolerance = |before: f64, after: f64| {
-            (before - after).abs() <= before * RELATIVE_TOLERANCE
-        };
-        let Some(area) = surface_area(mesh) else { return false };
-        if !within_tolerance(self.area, area) {
-            return false;
-        }
-        // Reuse the same world reference in the result's frame. This keeps the
-        // contribution of an untouched open face stable if the bounds shrink.
-        let reference = std::array::from_fn(|axis| {
-            self.reference[axis] + (self.origin[axis] - mesh.origin[axis])
-        });
-        within_tolerance(self.volume, signed_volume_about(mesh, &reference).abs())
     }
 }
 

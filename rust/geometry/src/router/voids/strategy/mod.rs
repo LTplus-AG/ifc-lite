@@ -25,6 +25,7 @@ mod bool2d;
 mod exact;
 mod idle;
 mod inner;
+pub(super) use inner::HostPose;
 mod param_rect;
 mod partition;
 mod prism;
@@ -32,6 +33,7 @@ mod rect_fast;
 mod sealed;
 mod vertical_recess;
 mod wall_local_frame;
+pub(super) use wall_local_frame::openings_in_frame;
 
 pub(super) use exact::prepare::triangle_intersects_inset_box;
 

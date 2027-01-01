@@ -25,6 +25,7 @@
 //! undecided case counts as work to do, and is cut as before.
 
 use super::super::aligned_bodies::shell as submesh;
+use super::super::flush::flush_band_at;
 use super::super::geom::parity::axis_line_crosses_mesh;
 use super::super::{CutterKind, VoidContext};
 use super::kit::{dot, V2, V3};
@@ -61,24 +62,81 @@ pub(in crate::router::voids) fn idle(host: &Mesh, ctx: &VoidContext) -> Option<V
     Some(flags)
 }
 
-/// Whether there are openings and all of them are [`idle`]. Ends at the first
-/// one that is not: most hosts have one.
+/// Whether there are openings and none of them has anything to remove from this
+/// host, at least one because its hole is already there. The others may miss the
+/// host: every layer of a wall is given all the openings of the wall, also a
+/// groove in the plaster on its other side (#15940).
 #[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 pub(in crate::router::voids) fn all_idle(host: &Mesh, ctx: &VoidContext) -> bool {
-    if !super::enabled() || !indices_in_range(host) || ctx.openings.is_empty() { return false; }
+    if !super::enabled() || !indices_in_range(host) { return false; }
+    // Most hosts have an opening that ends this with one line through its middle.
+    if ctx.openings.iter().any(|o| is_blocked(o, host) && !stops_short(o, host)) { return false; }
+    let mut any = false;
     for opening in &ctx.openings {
-        if !is_idle(opening, host) { return false; }
+        if !is_blocked(opening, host) && leaves_all(opening, host) {
+            any |= reaches(host, opening);
+        } else if !stops_short(opening, host) {
+            return false;
+        }
     }
-    closed_enough_to_emit(host)
+    any && closed_enough_to_emit(host)
 }
 
-#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
 fn is_idle(opening: &CutterKind, host: &Mesh) -> bool {
-    let Some(depth) = opening.cutter().depth() else { return false };
+    !is_blocked(opening, host) && reaches(host, opening) && leaves_all(opening, host)
+}
+
+/// Whether the line through the middle of the opening, along its depth, meets
+/// the host. Nearly every opening with work to do is found here.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn is_blocked(opening: &CutterKind, host: &Mesh) -> bool {
+    let Some(depth) = opening.cutter().depth() else { return true };
     let (lo, hi) = opening.cutter().world_bounds();
     let centre = Point3::from((lo.coords + hi.coords) * 0.5 - Vector3::from(host.origin));
-    // Nearly every opening ends here, with one line through its middle.
-    if axis_line_crosses_mesh(host, centre, &depth) || !reaches(host, lo, hi) { return false; }
+    axis_line_crosses_mesh(host, centre, &depth)
+}
+
+/// Whether the opening ends before the host begins, or begins after it, along
+/// its depth. It is not extended then: only one that ends between the two faces
+/// of a host is (`synthesis::extend`), or one that is flush with a face. The gap
+/// has to be wider than what counts as flush, also where the opening is stored:
+/// moving it into the host's frame does not undo its rounding there.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn stops_short(opening: &CutterKind, host: &Mesh) -> bool {
+    let Some(depth) = opening.cutter().depth() else { return false };
+    let d = V3::from(depth);
+    let shells = shells_of(opening, host.origin);
+    let mut reach = 0.0_f64;
+    if let Some(m) = opening.cutter().mesh() {
+        for &c in &m.positions { reach = reach.max(f64::from(c).abs()); }
+    }
+    let mut span = |mesh: &Mesh| {
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in mesh.positions.chunks_exact(3) {
+            let p = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
+            for c in p { reach = reach.max(c.abs()); }
+            let w = dot(p, d);
+            // A corner without a place can be anywhere.
+            if !w.is_finite() { return (f64::NEG_INFINITY, f64::INFINITY); }
+            lo = lo.min(w);
+            hi = hi.max(w);
+        }
+        (lo, hi)
+    };
+    let (host_lo, host_hi) = span(host);
+    let mut gap = f64::INFINITY;
+    for shell in &shells {
+        let (lo, hi) = span(shell);
+        gap = gap.min((lo - host_hi).max(host_lo - hi));
+    }
+    !shells.is_empty() && gap.is_finite() && gap > flush_band_at(reach)
+}
+
+/// Whether no part of the host lies in front of, inside or behind the opening,
+/// seen along its depth.
+#[cfg_attr(target_arch = "wasm32", cold, inline(never))]
+fn leaves_all(opening: &CutterKind, host: &Mesh) -> bool {
+    let Some(depth) = opening.cutter().depth() else { return false };
     let shells = shells_of(opening, host.origin);
     if shells.is_empty() { return false; }
     let mut stored = rounding(host);
@@ -115,10 +173,11 @@ pub(super) fn rounding(stored: &Mesh) -> f64 {
     4.0 * f64::from(reach) * f64::from(f32::EPSILON)
 }
 
-/// Whether the opening's box meets the host's. One that is clear of the host is
-/// left to the stages, which skip it.
+/// Whether the opening's box meets the host's. A host that no opening meets is
+/// left to the stages, which skip them.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn reaches(host: &Mesh, lo: Point3<f64>, hi: Point3<f64>) -> bool {
+fn reaches(host: &Mesh, opening: &CutterKind) -> bool {
+    let (lo, hi) = opening.cutter().world_bounds();
     let (min, max) = host.bounds();
     for k in 0..3 {
         if !(hi[k] >= f64::from(min[k]) + host.origin[k] && lo[k] <= f64::from(max[k]) + host.origin[k]) {

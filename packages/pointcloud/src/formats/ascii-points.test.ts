@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   decodeAsciiPoints,
+  decodeAsciiPointsFromText,
   probeAsciiPointsLayout,
 } from './ascii-points.js';
 
@@ -102,6 +103,30 @@ describe('decodeAsciiPoints — XYZ', () => {
     expect(Array.from(chunk.positions)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
+  it('warns once with the count and first five physical line numbers of skipped rows', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const input = ['# survey', '0 1 2', 'bad 0 1', '', '// comment', '2 3', '4 NaN 6',
+        '7 8 Infinity', '1', '2 x 4', '5 6 7'].join('\r\n');
+      const chunk = decodeAsciiPoints(enc.encode(input), 'xyz');
+      expect(Array.from(chunk.positions)).toEqual([0, 1, 2, 5, 6, 7]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/skipped 6 .*lines 3, 6, 7, 8, 9\b(?!, 10)/i));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not warn for a PTS count, comments or blank lines', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(decodeAsciiPoints(enc.encode('# survey\n2\n\n1 2 3\n// note\n4 5 6'), 'pts').pointCount).toBe(2);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('rejects file with no recognisable data', () => {
     const buf = enc.encode('# only comments\n# nothing else\n');
     expect(() => decodeAsciiPoints(buf, 'xyz')).toThrow(/does not look like ASCII/);
@@ -139,6 +164,40 @@ describe('decodeAsciiPoints — originOffset (extends #1804 to PTS/XYZ)', () => 
 });
 
 describe('decodeAsciiPoints — PTS', () => {
+  it.each([
+    { text: '3\n1 2 3\n4\n7 8 9', line: 3, positions: [1, 2, 3, 7, 8, 9] },
+    { text: '3\n1 2 3\n4\n7 8 9\n1\n10 11 12', line: 3, positions: [1, 2, 3, 7, 8, 9, 10, 11, 12] },
+    { text: '1 2 3\n1\n4 5 6', line: 2, positions: [1, 2, 3, 4, 5, 6] },
+    { text: '2\n1 2 3\n# note\n\nwrong 8 9\n1\n10 11 12', line: 5, positions: [1, 2, 3, 10, 11, 12] },
+  ])('checks scan boundaries and reports a damaged row at line $line for bytes and text ($#)', ({ text, line, positions }) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const bytes = enc.encode(text);
+      const layout = probeAsciiPointsLayout(bytes, 'pts')!;
+      const fromBytes = decodeAsciiPoints(bytes, 'pts');
+      const fromText = decodeAsciiPointsFromText(text, layout);
+      expect(Array.from(fromBytes.positions)).toEqual(positions);
+      expect(Array.from(fromText.positions)).toEqual(positions);
+      expect(warn).toHaveBeenCalledTimes(2);
+      for (const [message] of warn.mock.calls) {
+        expect(message).toMatch(new RegExp(`skipped 1 .*line ${line}\\b`, 'i'));
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('accepts the count before each scan in a multi-scan PTS file', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const points = decodeAsciiPoints(enc.encode('1\n1 2 3\n2\n4 5 6\n7 8 9\n'), 'pts');
+      expect(Array.from(points.positions)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('respects header count + 7-column layout', () => {
     // Standard PTS: count line, then X Y Z I(0..255) R G B(0..255)
     const buf = enc.encode('2\n1 2 3 100 200 100 50\n4 5 6 200 50 100 200\n');

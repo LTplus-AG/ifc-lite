@@ -325,8 +325,37 @@ async function inProcessWorker(): Promise<() => Worker> {
   return () => worker as unknown as Worker;
 }
 
-describe('large PLY through the real worker (#8777)', () => {
+describe('streaming through the real worker (#8777)', () => {
   beforeEach(() => { __resetSharedSessionForTests(); });
+
+  it('warns once for skipped PTS rows through the worker even when the host reopens for sampling', async () => {
+    const spawn = await inProcessWorker();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const blob = new Blob(['5\n1 2 3\n# note\n4 5\n6 7 8\n9 ? 11\n12 13 14']);
+      let total = 0;
+      const positions: number[] = [];
+      await streamPointCloud({
+        format: 'pts', blob, maxPointsInMemory: 2,
+        createSource: options => createDecodeWorkerSource({ ...options, spawn }),
+        onOpen: info => { total = info.totalPointCount; },
+        onChunk: chunk => positions.push(...chunk.positions),
+      }).done;
+      expect(total).toBe(2);
+      expect(positions).toEqual([1, 2, 3, 12, 13, 14]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/skipped 2 .*lines 4, 6\b/i));
+      // A second, independent opening of the very same Blob warns again.
+      await streamPointCloud({
+        format: 'pts', blob,
+        createSource: options => createDecodeWorkerSource({ ...options, spawn }),
+        onChunk: chunk => { expect(chunk.pointCount).toBe(3); },
+      }).done;
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it('reads a downsampled, auto-origin PLY at most twice: one bounds scan and one decode', async () => {
     const spawn = await inProcessWorker();

@@ -257,16 +257,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
     setSearchModalOpen(true);
   }, [setSearchOpen, setSearchModalTab, setSearchModalOpen]);
 
-  const openFunctionSearch = useFunctionSearch(inputRef);
-
-  useEffect(() => registerKeyboardCommand('search.openAdvancedFromField', (event) => {
-    if (event.isComposing || event.keyCode === 229) return false;
-    openAdvancedSearch();
-  }, {
-    active: () => document.activeElement === inputRef.current,
-    allowInTextEntry: true,
-    layer: 'popover',
-  }), [inputRef, openAdvancedSearch]);
+  const openFunctionSearch = useFunctionSearch(inputRef, openAdvancedSearch);
 
   /** Cycle-context n / N / Esc commands — active only while cycling. */
   useEffect(() => {

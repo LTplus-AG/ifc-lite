@@ -44,6 +44,11 @@ export function emitOpenCommandPalette(query = ''): void {
   window.dispatchEvent(new CustomEvent(EVENT_OPEN_COMMAND_PALETTE, { detail: query }));
 }
 
+/** The words an {@link EVENT_OPEN_COMMAND_PALETTE} event asks to search for. */
+export function paletteQueryOf(event: Event): string {
+  return event instanceof CustomEvent && typeof event.detail === 'string' ? event.detail : '';
+}
+
 export type CameraGestureKind = 'orbit' | 'pan' | 'zoom' | 'preset';
 
 /** Emit helpers keep both sides of a signal on the same name and shape. */

@@ -7,18 +7,28 @@ import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { emitOpenCommandPalette } from '@/lib/tours/events';
 import { useViewerStore } from '@/store';
 
-/** Hands what was typed in the search box to the command search: the box's last row, and Ctrl+K from inside the box. */
-export function useFunctionSearch(inputRef: RefObject<HTMLInputElement | null>): () => void {
+/**
+ * Hands what was typed in the search box to the command search: the box's last row,
+ * and Ctrl+K from inside the box. Ctrl+Enter there opens the advanced search.
+ */
+export function useFunctionSearch(
+  inputRef: RefObject<HTMLInputElement | null>,
+  openAdvancedSearch: () => void,
+): () => void {
   const open = useCallback(() => {
     const { searchQuery, setSearchOpen, setSearchQuery } = useViewerStore.getState();
     setSearchOpen(false);
     setSearchQuery('');
     emitOpenCommandPalette(searchQuery.trim());
   }, []);
-  useEffect(() => registerKeyboardCommand('ui.commandPalette', open, {
-    active: () => document.activeElement === inputRef.current,
-    allowInTextEntry: true,
-    layer: 'popover',
-  }), [inputRef, open]);
+  useEffect(() => {
+    const inField = { active: () => document.activeElement === inputRef.current, allowInTextEntry: true, layer: 'popover' } as const;
+    const removePalette = registerKeyboardCommand('ui.commandPalette', open, inField);
+    const removeAdvanced = registerKeyboardCommand('search.openAdvancedFromField', (event) => {
+      if (event.isComposing || event.keyCode === 229) return false;
+      openAdvancedSearch();
+    }, inField);
+    return () => { removePalette(); removeAdvanced(); };
+  }, [inputRef, open, openAdvancedSearch]);
   return open;
 }

@@ -311,7 +311,7 @@ export class RendererOverlays {
         // The flag belongs to this upload: a later upload without it, or a clear, draws unclipped again.
         if (vertices && options?.sectionClipped === true) this.sectionClippedChannels.add(channel);
         else this.sectionClippedChannels.delete(channel);
-        const hasExtentLine = CHANNEL_EXPANDS_MODEL_BOUNDS[channel] && Boolean(vertices && lineVertexFloatCount(vertices) > 0);
+        const hasExtentLine = CHANNEL_EXPANDS_MODEL_BOUNDS[channel] && Boolean(vertices && (vertices instanceof Float32Array || 'localVertices' in vertices ? lineVertexFloatCount(vertices) > 0 : vertices.some((part) => part.localVertices.length > 0)));
         if (CHANNEL_EXPANDS_MODEL_BOUNDS[channel] && !hasExtentLine) this.extentLineChannels.delete(channel);
         if (CHANNEL_EXPANDS_MODEL_BOUNDS[channel] && vertices) {
             // Mirrors the point-cloud upload path (`addPointClouds`,

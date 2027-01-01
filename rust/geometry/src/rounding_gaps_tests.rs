@@ -182,13 +182,13 @@ fn a_gap_is_found_at_any_place_14824() {
     }
 }
 
-/// The same along every axis and both ways, 56 um being the width of a cell: whichever of
+/// The same along every axis and both ways, 448 um being the width of a cell: whichever of
 /// the two corners is looked at first, it finds the other behind the border.
 #[test]
 fn a_gap_across_the_border_of_a_cell_is_found_14824() {
     for (k, axis) in (0..60).flat_map(|k| [(k, 0), (k, 1), (k, 2)]) {
         let mut size = [0.5, 0.25, 0.5];
-        size[axis] += k as f32 * 1e-6;
+        size[axis] += k as f32 * 8e-6;
         let whole = boxed(size);
         let far = (0..36).find(|i| whole.positions[3 * i + axis] == size[axis]).expect("a corner at the far end");
         for d in [1.2e-5, -1.2e-5] {

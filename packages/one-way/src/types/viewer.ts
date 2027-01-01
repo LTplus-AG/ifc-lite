@@ -14,6 +14,7 @@ export interface Viewer {
   compare(newer: Model, older: Model): Promise<{ newer: Shown; older: Shown; differences: Difference[]; problems: readonly Problem[] }>;
   /** snap: nearest corner or edge, for measuring; `Hit.snapped` says which. null = nothing there. Answers come in the order of the clicks; null too if the model was removed meanwhile. */
   pick(at: { clientX: number; clientY: number }, options?: { snap?: boolean }): Promise<Hit | null>;
+  /** In the coordinates of the model that was added first, of those still here. The same goes for go() and cut(). */
   camera(): Camera;
   /** Moves the camera. With a view from a BCF file: also marks its elements instead of those of the last view, in every model here, also in one you add later. Without a camera it goes to the elements.
    *  Elements that no model here has are named in `problems` and in the picture. A newer call replaces one that is still running. The marks stay until then: 'all' takes them away, also when you load another BCF file. A view without a camera and without elements shows everything, and `problems` says so. */

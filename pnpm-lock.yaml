@@ -2644,6 +2644,9 @@ importers:
       '@ifc-lite/drawing-2d':
         specifier: workspace:^
         version: link:../drawing-2d
+      '@ifc-lite/encoding':
+        specifier: workspace:^
+        version: link:../encoding
       '@ifc-lite/export':
         specifier: workspace:^
         version: link:../export
@@ -2662,6 +2665,9 @@ importers:
       '@ifc-lite/renderer':
         specifier: workspace:^
         version: link:../renderer
+      '@ifc-lite/rhino3dm':
+        specifier: workspace:^
+        version: link:../rhino3dm
       '@ifc-lite/validate':
         specifier: workspace:^
         version: link:../validate

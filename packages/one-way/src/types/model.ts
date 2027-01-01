@@ -51,7 +51,7 @@ export interface Model {
   mapPosition(): Promise<MapPosition | null>;
 
   /** All or nothing. Changes the element itself, never its type or its neighbours. A property set that isn't there yet is added. An empty list changes nothing. Values that couldn't be read
-   *  are never overwritten: then it's an error that names the elements. `added`: one id for each `add`, in the same order. Removing a whole takes its pieces along, nothing else; `removed`: every id that went. `undo` refuses if a later edit builds on this one. */
+   *  are never overwritten: then it's an error that names the elements. `added`: one id for each `add`, in the same order. Removing a whole takes its pieces along, and a wall its openings; a door stays where it is. Nothing else goes; `removed`: every id that went. `undo` refuses if anything was edited since; calling it again does nothing. */
   edit(changes: readonly Change[]): Promise<{ added: string[]; removed: string[]; undo(): Promise<void> }>;
   /** `only` and `without`: classes or ids, understood as in shapes(); `without` counts more, and takes the pieces of a whole along. An empty `only` is an error. `values`: the columns for csv, json and parquet.
    *  `ids`: the elements that really got into the file, each once. `problems`: what this file lacks. An edit that can't be written is an error. */

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { EntityScanReport, IfcDataStore } from '@ifc-lite/parser';
-import type { OpenOptions, Part, Point } from '../types/model.js';
+import type { OpenOptions, Part, Point, Problem } from '../types/model.js';
 import { notMoved, type Alignment } from './alignment.js';
 import { cancelled } from './ending.js';
 import { readIds, type Ids, type Key } from './ids.js';
@@ -15,6 +15,15 @@ export interface FileData {
   readonly store: IfcDataStore;
   readonly scan: EntityScanReport | null;
   readonly messages: readonly string[];
+  /** Only for IFCX: its layers as they came, in the order they were given. Writing needs them. An IFC file has its bytes in `store.source`. */
+  readonly layers?: readonly { readonly name: string; readonly bytes: Uint8Array }[];
+}
+
+/** What an edit gives. `touched`: every element that may look different in list(), read() or in the picture, with added and removed ones. null = it could be any. */
+export interface EditedData extends FileData {
+  readonly touched: ReadonlySet<Key> | null;
+  /** true = no element came or went, and no id changed. Then the ids aren't read again. */
+  readonly sameObjects?: boolean;
 }
 
 /**
@@ -55,9 +64,16 @@ export interface OpenedFile {
   /** The shapes of the first state. For the viewer, which draws them while the data is still being read. */
   readonly firstShapes: ShapeSource;
   /** Only for edit(): makes the next state from the edited data. One after the other; if `make` fails, everything stays as it was. */
-  change(make: (before: State) => Promise<FileData>): Promise<State>;
+  change(make: (before: State) => Promise<EditedData>): Promise<State>;
   /** Only for undo: makes `to` the current state again. Refuses, with false, if the current state isn't `from` any more. */
   goBack(from: State, to: State): Promise<boolean>;
+  /**
+   * Calls `listener` after each edit and each undo, with the new current state and what may look different. Gives back how to
+   * stop that. Not called for an edit that fails or changes nothing.
+   */
+  onChange(listener: (state: State, touched: ReadonlySet<Key> | null) => void): () => void;
+  /** false as soon as the first edit is asked for, also while it's running. `firstShapes` only count as long as this is true. */
+  untouched(): boolean;
   readonly alignment: Promise<Alignment>;
   /** `Part.zero` of all parts, in the shared coordinates. */
   readonly zero: Promise<Point>;
@@ -86,9 +102,13 @@ function kept<T>(work: Promise<T>): Promise<T> {
   return work;
 }
 
-function makeState(data: FileData, shapes: ShapeSource, before: State | null): State {
+/** What was said about the ids when they were read, for the states that take them over. */
+const idNotes = new WeakMap<Ids, readonly Problem[]>();
+
+function makeState(data: FileData, shapes: ShapeSource, before: State | null, sameObjects = false): State {
   const reports = new Reports();
-  const { ids, notes } = readIds(data.store, before?.ids);
+  const { ids, notes } = before && sameObjects ? { ids: before.ids, notes: idNotes.get(before.ids) ?? [] } : readIds(data.store, before?.ids);
+  idNotes.set(ids, notes);
   for (const note of notes) reports.add(note);
   return { ...data, shapes, ids, reports, revision: before ? before.revision + 1 : 0 };
 }
@@ -99,6 +119,12 @@ export function openedFile(parts: OpenedParts): OpenedFile {
   const onCancel = () => ending.abort(cancelled(signal?.reason));
   if (signal?.aborted) onCancel();
   else signal?.addEventListener('abort', onCancel, { once: true });
+
+  const listeners = new Set<(state: State, touched: ReadonlySet<Key> | null) => void>();
+  /** For each state after an edit: the one before, and what was touched in between. */
+  const edits = new WeakMap<State, { before: State; touched: ReadonlySet<Key> | null }>();
+  let untouched = true;
+  const tell = (now: State, touched: ReadonlySet<Key> | null) => { for (const listener of [...listeners]) listener(now, touched); };
 
   let state = kept(parts.data.then((data) => makeState(data, firstShapes, null)));
   /** One after the other. A failure, or the end of the model, leaves the state as it was. */
@@ -119,14 +145,32 @@ export function openedFile(parts: OpenedParts): OpenedFile {
     zero: kept(parts.zero ?? Promise.resolve({ x: 0, y: 0, height: 0 })),
     ended: ending.signal,
     now: () => state,
-    change: (make) => next(async (old) => {
-      const data = await make(old);
-      return makeState(data, shapesOf(data), old);
-    }),
+    async change(make) {
+      untouched = false;
+      const now = await next(async (old) => {
+        const { touched, sameObjects, ...data } = await make(old);
+        const made = makeState(data, shapesOf(data), old, sameObjects);
+        edits.set(made, { before: old, touched });
+        return made;
+      });
+      tell(now, edits.get(now)?.touched ?? null);
+      return now;
+    },
     async goBack(from, to) {
-      const now = await next(async (current) => (current === from ? to : current));
+      let wentBack = false;
+      const now = await next(async (current) => {
+        wentBack = current === from && current !== to;
+        return wentBack ? to : current;
+      });
+      const edit = edits.get(from);
+      if (wentBack) tell(to, edit?.before === to ? edit.touched : null);
       return now === to;
     },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    untouched: () => untouched,
     end(reason) {
       signal?.removeEventListener('abort', onCancel);
       ending.abort(reason);

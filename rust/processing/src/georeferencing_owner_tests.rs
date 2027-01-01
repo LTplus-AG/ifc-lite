@@ -241,6 +241,11 @@ fn a_property_set_named_with_leading_zeros_is_found_14634() {
     let padded = set.replace(&format!("),#{});", LATER + 40), &format!("),#000{});", LATER + 40));
     assert_ne!(padded, set);
     assert_eq!(answer(&[project(0, "m", "none", "none"), padded]).1.length_unit_scale, Some(0.001));
+    for zero in ["#0", "#00"] {
+        let text = set.replace(&format!("#{}=", LATER + 40), "#0=").replace(&format!("),#{});", LATER + 40), &format!("),{zero});"));
+        assert!(text.contains("#0=IFCPROPERTYSET") && text.contains(&format!("),{zero});")));
+        assert_eq!(answer(&[project(0, "m", "none", "none"), text]).1.length_unit_scale, Some(0.001), "{zero}");
+    }
 }
 
 /// The plain set of the first project, in metres, states no northing; the

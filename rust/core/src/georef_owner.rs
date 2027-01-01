@@ -75,10 +75,10 @@ pub(super) fn property_set_project(
 }
 
 /// Whether `bytes` name `#digits` as a whole reference, leading zeros
-/// included (`#000123` is 123).
+/// included (`#000123` is 123, `#00` is 0).
 fn names_reference(bytes: &[u8], digits: &[u8]) -> bool {
     bytes.split(|byte| *byte == b'#').skip(1).any(|rest| {
-        let zeros = rest.iter().take_while(|byte| **byte == b'0').count();
+        let zeros = rest.windows(2).take_while(|pair| pair[0] == b'0' && pair[1].is_ascii_digit()).count();
         rest[zeros..].strip_prefix(digits).is_some_and(|after| !after.first().is_some_and(u8::is_ascii_digit))
     })
 }

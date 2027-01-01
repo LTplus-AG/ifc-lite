@@ -66,12 +66,12 @@ export function contextOwnerProject(store: IfcDataStore, contextId: number | und
   return undefined;
 }
 
-/** Whether `bytes` name `#id` as a whole reference, leading zeros included (`#000123` is 123). */
+/** Whether `bytes` name `#id` as a whole reference, leading zeros included (`#000123` is 123, `#00` is 0). */
 function namesReference(bytes: Uint8Array, id: number): boolean {
   const digits = String(id);
   outer: for (let i = bytes.indexOf(0x23); i >= 0; i = bytes.indexOf(0x23, i + 1)) {
     let at = i + 1;
-    while (bytes[at] === 0x30) at++;
+    while (bytes[at] === 0x30 && bytes[at + 1] >= 0x30 && bytes[at + 1] <= 0x39) at++;
     for (let k = 0; k < digits.length; k++) if (bytes[at + k] !== digits.charCodeAt(k)) continue outer;
     const next = bytes[at + digits.length];
     if (next === undefined || next < 0x30 || next > 0x39) return true;

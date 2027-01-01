@@ -56,6 +56,8 @@ describe('#9480 callers read the anchor in the unit of the georeference (#14634)
   it('globe placement: height, drag deltas and the up scale', () => {
     const height = (c: MapConversion, f: CoordinateInfo) =>
       computeOrthogonalHeightForBaseAltitude({ coordinateInfo: f, projectedCRS: crs, mapConversion: c, lengthUnitScale: GEOREF_UNIT, targetBaseAltitude: 500 });
+    // The target height less the lowest point, 3 m above the anchor.
+    assert.equal(height(conversion, frame), 497);
     assert.equal(height(conversion, frame), height(neutral, unchecked));
     assert.notEqual(height(conversion, unchecked), height(neutral, unchecked), 'the up scale takes part');
     assert.deepEqual(viewerDeltaToProjectedDeltaForGeometry(3, 4, conversion, crs, GEOREF_UNIT, frame), viewerDeltaToProjectedDeltaForGeometry(3, 4, neutral, crs, GEOREF_UNIT, unchecked));
@@ -96,6 +98,10 @@ describe('#9480 callers read the anchor in the unit of the georeference (#14634)
     const own = await createCesiumBridge(conversion, crs, alone, GEOREF_UNIT);
     assert.ok(bridge && own);
     assert.deepEqual([bridge.modelOrigin, bridge.rotationAngle, bridge.viewerRotation], [own.modelOrigin, own.rotationAngle, own.viewerRotation]);
+    // The turned axis of the conversion is not applied to geometry that already carries the anchor.
+    const turned = await createCesiumBridge(conversion, crs, unchecked, GEOREF_UNIT);
+    assert.equal(bridge.rotationAngle, 0);
+    assert.notEqual(turned?.rotationAngle, 0);
   });
 
   it('the globe mapping reads an unstated unit as the globe origin does', async () => {

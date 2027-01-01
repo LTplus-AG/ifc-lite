@@ -84,6 +84,15 @@ describe('the georeference of a later project (#14634)', () => {
     expect((await read(project(0, 'm'), padded)).info?.projectLengthUnitScale).toBe(0.001);
   });
 
+  it('finds the relationship of property set #0', async () => {
+    for (const reference of ['#0', '#00']) {
+      const set = project(1, 'mm', 'epset').replace(`#${LATER + 40}=`, '#0=').replace(`),#${LATER + 40});`, `),${reference});`);
+      const { info } = await read(project(0, 'm'), set);
+      expect(info?.mapConversion?.id).toBe(0);
+      expect(info?.projectLengthUnitScale, reference).toBe(0.001);
+    }
+  });
+
   it('completes the plain property set from a scaled one only in the same length unit', async () => {
     // The plain set of the first project, in metres, states no height; the scaled set of the second one does, in its unit.
     const plain = [

@@ -68,7 +68,7 @@ it('shows a number whose unit cannot be read with a question mark', async () => 
   expect(await changes([length('2.5'), '#999'], [length('2.5'), '$'])).toEqual([{ kind: 'changed', before: '2.5 ?', after: '2.5 m' }]);
 });
 
-it('lists a small quantity that changed, and takes 1e-10 m as 0', async () => {
+it('lists a small quantity that changed, and takes 1e-7 m as 0', async () => {
   const file = async (name: string, value: string) => {
     const path = join(dir, `${name}.ifc`);
     await writeFile(path, UNIT_SCALE_COMBINED_METRE_MODEL.replace("'Wall A'", `'Wall ${name}'`).replace("'Length',$,$,4.0", `'Length',$,$,${value}`));
@@ -80,5 +80,5 @@ it('lists a small quantity that changed, and takes 1e-10 m as 0', async () => {
     return result.modified[0].quantities.map(({ kind, from: before, to: after }) => ({ kind, before, after }));
   };
   expect(await quantities('0.00001', '0.00002')).toEqual([{ kind: 'changed', before: 1e-5, after: 2e-5 }]);
-  expect(await quantities('0.', '1.E-10')).toEqual([]);
+  expect(await quantities('0.', '1.E-7')).toEqual([]);
 });

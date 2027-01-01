@@ -13,7 +13,7 @@ import type { FederatedModel } from '../../store/types.js';
 import { buildEntityFingerprints, type CompareRef } from './buildFingerprints.js';
 import { describeChange } from './describeChange.js';
 
-const WALL = 4, M = '#11', MM = '#12', K = '#13', C = '#14', KM = '#15';
+const WALL = 4, M = '#11', MM = '#12', K = '#13', C = '#14', KM = '#15', FOOT = '#16', US_FOOT = '#17';
 
 function load(value: string, unit = '$', { projectUnits = `${M},${K}`, quantity = "IFCQUANTITYLENGTH('Length',$,$,3.,$)" } = {}): Promise<IfcDataStore> {
   const text = `ISO-10303-21;
@@ -33,6 +33,11 @@ DATA;
 #13=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);
 #14=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);
 #15=IFCSIUNIT(*,.LENGTHUNIT.,.KILO.,.METRE.);
+#16=IFCCONVERSIONBASEDUNIT(#18,.LENGTHUNIT.,'FOOT',#19);
+#17=IFCCONVERSIONBASEDUNIT(#18,.LENGTHUNIT.,'FOOT',#20);
+#18=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#19=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#11);
+#20=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3148),#11);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -102,10 +107,10 @@ describe('the details of a change', () => {
     assert.deepEqual(await size(['-0.00001', KM], ['0.00001', KM]), ['Size: -0.00001 -> 0.00001']);
     assert.deepEqual(await size(['0.00001', KM], ['20.', MM]), ['Size: 0.00001 km -> 20 mm']);
     assert.deepEqual(await size(['0.00001', KM], ['0.', M]), ['Size: 0.00001 km -> 0 m']);
-    assert.deepEqual(await size(['0.00001', KM], ['0.00011', KM]), ['Size: 0.00001 -> 0.0001']);
+    assert.deepEqual(await size(['0.00001', KM], ['0.00011', KM]), ['Size: 0.00001 -> 0.00011']);
     const quantity = (value: string) => load(length('3.'), '$', { quantity: `IFCQUANTITYLENGTH('Length',$,${KM},${value},$)` });
     assert.deepEqual((await compare(quantity('-0.00001'), quantity('0.'))).rows, ['Length: -0.00001 -> 0']);
-    assert.deepEqual((await compare(quantity('0.00001'), quantity('0.00011'))).rows, ['Length: 0.00001 -> 0.0001']);
+    assert.deepEqual((await compare(quantity('0.00001'), quantity('0.00011'))).rows, ['Length: 0.00001 -> 0.00011']);
   });
 
   it('show a value as 0 that the comparison takes as 0', async () => {
@@ -114,11 +119,39 @@ describe('the details of a change', () => {
     assert.deepEqual((await compare(load(temperature('-1.E-17'), C), load(temperature('5.'), C))).rows, ['Size: 0 -> 5']);
     assert.deepEqual((await compare(load(length('0.01'), MM), load(length('5.'), MM))).rows, ['Size: 0.01 -> 5'], 'other rows keep their digits');
     assert.deepEqual(await compare(load(length('-1.E-17')), load(length('0.'))), SAME);
-    assert.deepEqual(await compare(load('IFCREAL(-1.E-17)'), load('IFCREAL(0.)')), SAME);
+    assert.deepEqual((await compare(load('IFCREAL(-1.E-17)'), load('IFCREAL(0.)'))).rows, ['Size: -1e-17 -> 0'], 'a plain number is 0 only when it is 0');
   });
 
   it('list the same number of a quantity in another unit', async () => {
     const mm = { quantity: `IFCQUANTITYLENGTH('Length',$,${MM},3.,$)` };
     assert.deepEqual(await compare(load(length('2.5')), load(length('2.5'), '$', mm)), { changed: true, rows: ['Length: 3 m -> 3 mm'] });
+  });
+
+  it('list small values that differ, with digits that show it', async () => {
+    const area = (value: string) => ({ quantity: `IFCQUANTITYAREA('Area',$,$,${value},$)` });
+    assert.deepEqual(await compare(load('IFCREAL(1.2E-5)'), load('IFCREAL(2.4E-5)')), { changed: true, rows: ['Size: 0.000012 -> 0.000024'] });
+    assert.deepEqual(await compare(load('IFCREAL(1.23456E-5)'), load('IFCREAL(0.5)')), { changed: true, rows: ['Size: 0.00001235 -> 0.5'] });
+    assert.deepEqual(await compare(load(length('0.000012')), load(length('0.000024'))), { changed: true, rows: ['Size: 0.000012 -> 0.000024'] });
+    assert.deepEqual(await compare(load('IFCREAL(2.E-16)'), load('IFCREAL(4.E-16)')), { changed: true, rows: ['Size: 2e-16 -> 4e-16'] });
+    assert.deepEqual(await compare(load('IFCREAL(1.)', '$', area('0.000012')), load('IFCREAL(1.)', '$', area('0.000024'))), { changed: true, rows: ['Area: 0.000012 -> 0.000024'] });
+    assert.deepEqual(await compare(load(length('0.00001'), KM), load(length('20.'), MM)), { changed: true, rows: ['Size: 0.00001 km -> 20 mm'] });
+  });
+
+  it('list large whole numbers that differ', async () => {
+    assert.deepEqual(await compare(load('IFCINTEGER(10012345678901)'), load('IFCINTEGER(10012345678902)')), { changed: true, rows: ['Size: 10012345678901 -> 10012345678902'] });
+  });
+
+  it('do not list noise', async () => {
+    assert.deepEqual(await compare(load('IFCREAL(3.5)'), load('IFCREAL(3.5000001)')), SAME);
+    assert.deepEqual(await compare(load(length('0.')), load(length('0.0000005'))), SAME);
+  });
+
+  it('never show the same text on both sides', async () => {
+    const quantity = (value: string) => ({ quantity: `IFCQUANTITYLENGTH('Length',$,${KM},${value},$)` });
+    assert.deepEqual(await compare(load(length('1.00001'), KM), load(length('1.00002'), KM)), { changed: true, rows: ['Size: 1.00001 -> 1.00002'] });
+    assert.deepEqual(await compare(load('IFCREAL(1.)', '$', quantity('1.00001')), load('IFCREAL(1.)', '$', quantity('1.00002'))), { changed: true, rows: ['Length: 1.00001 -> 1.00002'] });
+    assert.deepEqual(await compare(load('IFCREAL(2.)'), load("IFCLABEL('2')")), { changed: true, rows: ['Size: 2 (IFCREAL) -> 2 (IFCLABEL)'] });
+    const feet = await compare(load(length('3.'), FOOT), load(length('3.'), US_FOOT));
+    assert.deepEqual(feet, { changed: true, rows: ['Size: 3 (SI: 0.9144) -> 3 (SI: 0.9444)'] });
   });
 });

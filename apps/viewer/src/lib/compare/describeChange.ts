@@ -26,7 +26,7 @@ import { lensMaterialNames } from '@ifc-lite/rules';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import type { FederatedModel } from '../../store/types.js';
 import type { CompareRef } from './buildFingerprints.js';
-import { propertyField, quantityField, unitBeside, type ComparedField } from './comparedField.js';
+import { changedTexts, displayValue, propertyField, quantityField, sameCompared, type ComparedField } from './comparedField.js';
 import { projectUnitsByEntity } from '../units/entity-owner-units.js';
 import { isGeometricDataName } from './geometricData.js';
 import { compareProperties, compareQuantities } from './comparePropertySets.js';
@@ -67,16 +67,6 @@ export interface ChangeDetail {
   dataOnlyGeometric: boolean;
 }
 
-function displayValue(value: unknown): string {
-  if (value == null) return '∅';
-  if (typeof value === 'number') {
-    // Trim float noise so "3.5000001" vs "3.5" doesn't read as different.
-    return Number.isInteger(value) ? String(value) : value.toFixed(4).replace(/\.?0+$/, '');
-  }
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  return String(value);
-}
-
 /** The bare enum token IFC emits when a `PredefinedType` (or other enum) is set
  *  to a custom value. On its own it is meaningless; the real label lives in a
  *  companion attribute. */
@@ -88,8 +78,8 @@ const USER_DEFINED_TOKEN = 'USERDEFINED';
  * instead of a meaningless `USERDEFINED` (#1401). `companion` is the resolved
  * user-defined label for the *same* revision (ObjectType on occurrences,
  * ElementType on type objects); a missing or self-referential companion leaves
- * the token unqualified. The raw {@link displayValue} (and the equality check
- * that drives change detection in {@link sameValue}) is untouched; only the
+ * the token unqualified. The raw {@link displayValue} (and the equality checks
+ * {@link sameValue} and {@link sameCompared}) are untouched; only the
  * presentation string gains the qualifier.
  */
 function displayEnumValue(value: unknown, companion: string | undefined): string {
@@ -98,11 +88,9 @@ function displayEnumValue(value: unknown, companion: string | undefined): string
   return `${display} (${companion})`;
 }
 
-/** A property or quantity as its row shows it: a number that 4 decimals cut to 0 or -0 reads 0 only if it is compared as 0. */
+/** A property or quantity as its row shows it: one that is compared as 0, such as -1e-17, reads 0 and not with its digits. */
 function displayField({ value, zero }: ComparedField, companion: string | undefined): string {
-  const display = displayEnumValue(value, companion);
-  if (typeof value !== 'number' || Number(display) !== 0) return display;
-  return zero ? '0' : String(value);
+  return zero && typeof value === 'number' && Number(value.toFixed(4)) === 0 ? '0' : displayEnumValue(value, companion);
 }
 
 /** The user-defined qualifier for one revision: `ObjectType` on occurrences or
@@ -117,7 +105,7 @@ function userDefinedCompanion(data: ExtractedData): string | undefined {
   return label && label !== '∅' ? label : undefined;
 }
 
-/** Are two extracted values equal for display purposes (stable, type-loose). */
+/** Are two attribute values equal for display purposes (stable, type-loose). */
 function sameValue(a: unknown, b: unknown): boolean {
   return displayValue(a) === displayValue(b);
 }
@@ -223,14 +211,8 @@ function diffFieldMap(
     const group = (af ?? bf)!.group;
     const name = (af ?? bf)!.name;
     if (af && bf) {
-      if (sameValue(af.compared, bf.compared)) continue;
-      let before = displayField(af, aCompanion) + unitBeside(af, bf);
-      let after = displayField(bf, bCompanion) + unitBeside(bf, af);
-      // 1.00001 km against 1.00002 km is a change in SI, and both read 1 with 4 decimals: show all digits then.
-      if (before === after && typeof af.value === 'number' && typeof bf.value === 'number') {
-        before = String(af.value) + unitBeside(af, bf);
-        after = String(bf.value) + unitBeside(bf, af);
-      }
+      if (sameCompared(af, bf)) continue;
+      const [before, after] = changedTexts(af, bf, (field) => displayField(field, field === af ? aCompanion : bCompanion));
       out.push({ category, group, name, before, after, kind: 'changed' });
     } else if (bf) {
       out.push({ category, group, name, after: displayField(bf, bCompanion), kind: 'added' });

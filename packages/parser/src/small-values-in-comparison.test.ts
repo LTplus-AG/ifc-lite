@@ -4,7 +4,7 @@
 
 /**
  * Small values in SI are compared with 4 significant digits, not with 4 decimals: an expansion coefficient of
- * 1.2e-5 is not 0. What only comes out of computing, such as 1e-10 m, is still 0.
+ * 1.2e-5 is not 0. What only comes out of computing, such as 1e-7 m, is still 0.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -73,22 +73,36 @@ describe('small values in the comparison', () => {
     expect(await length('1.00005')).toEqual(await length('1000.05', '.MILLI.'));
   });
 
-  it('takes a computed length, area, volume or angle below 1e-9 as 0, but not a small material value', async () => {
-    expect(await length('1.E-10')).toEqual(both(0));
-    expect(await length('-1.E-10')).toEqual(both(0));
-    expect(await length('0.0000001', '.MILLI.')).toEqual(both(0));
-    expect(await length('1.1E-9')).toEqual(both(1.1e-9));
+  it('takes a length below 1e-6 m as 0, in m and in mm', async () => {
+    for (const value of ['9.9E-7', '-9.9E-7', '1.E-10']) expect(await length(value)).toEqual(both(0));
+    expect(await length('0.00099', '.MILLI.')).toEqual(both(0));
+    expect(await length('1.E-6')).toEqual(both(1e-6));
+    expect(await length('0.001', '.MILLI.')).toEqual(both(1e-6));
+  });
+
+  it('takes an area, volume, angle or temperature below 1e-9 as 0, but not a small material value', async () => {
     expect(await area('9.E-10')).toEqual(both(0));
+    expect(await area('1.1E-9')).toEqual(both(1.1e-9));
     expect(await volume('9.E-10')).toEqual(both(0));
     expect(await property('IFCPLANEANGLEMEASURE(9.E-10)')).toBe(0);
+    expect(await property('IFCTHERMODYNAMICTEMPERATUREMEASURE(5.7E-14)')).toBe(0);
     expect(await property('IFCVAPORPERMEABILITYMEASURE(2.E-10)')).toBe(2e-10);
   });
 
-  it('takes any other value below 1e-15 as 0', async () => {
-    expect(await property('IFCREAL(9.E-16)')).toBe(0);
-    expect(await property('IFCREAL(1.1E-15)')).toBe(1.1e-15);
-    expect(await property('IFCREAL(0.)')).toBe(0);
-    expect(Object.is(await property('IFCREAL(-1.E-16)'), 0)).toBe(true);
+  it('takes any other value as 0 only when it is 0', async () => {
+    expect(await property('IFCREAL(2.E-16)')).toBe(2e-16);
+    expect(await property('IFCREAL(4.E-16)')).toBe(4e-16);
+    for (const zero of ['0.', '-0.']) expect(Object.is(await property(`IFCREAL(${zero})`), 0)).toBe(true);
+  });
+
+  it('keeps large numbers apart as before', async () => {
+    expect(await property('IFCINTEGER(10012345678901)')).toBe(10012345678901);
+    expect(await property('IFCREAL(10012345678902.)')).toBe(10012345678902);
+    expect(await property('IFCREAL(999999999.1234)')).toBe(999999999.1234);
+    expect(await property('IFCREAL(999999999.1235)')).toBe(999999999.1235);
+    expect(await property('IFCREAL(1000000000.1234)')).toBe(1000000000.1234);
+    expect(await property('IFCREAL(1000000000.1235)')).toBe(1000000000.1235);
+    expect(await property('IFCREAL(-1000000000.1235)')).toBe(-1000000000.1235);
   });
 
   it('ignores noise beyond the 4th digit, and compares from 0.1 upwards with 4 decimals as before', async () => {

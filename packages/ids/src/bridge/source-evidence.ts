@@ -173,6 +173,37 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
     return gaps;
   }
 
+  // The flat parser can emit Count = 0 for an unrelated entity. Only a
+  // simple quantity can back a delivered measure, even inside a group.
+  function sourceQuantityNames(id: number): Set<string> {
+    const names = new Set<string>();
+    const row = ref(id);
+    if (row?.type !== 'IFCELEMENTQUANTITY') return names;
+
+    const pending = reader.referencesInList(row, 5);
+    const seen = new Set<number>();
+    let remaining = MAX_MEMBER_REFERENCES - pending.length;
+    if (remaining < 0) return names;
+    while (pending.length) {
+      const member = pending.pop()!;
+      if (seen.has(member)) continue;
+      seen.add(member);
+      const item = ref(member);
+      if (!item) continue;
+      if (item.type === 'IFCPHYSICALCOMPLEXQUANTITY') {
+        const children = reader.referencesInList(item, 2);
+        remaining -= children.length;
+        // Discard partial evidence if the walk cannot finish.
+        if (remaining < 0) return new Set<string>();
+        for (const child of children) pending.push(child);
+      } else if (getInheritanceChainAcrossSchemas(item.type).includes('IfcPhysicalSimpleQuantity')) {
+        const name = reader.extractAttribute(item, 0);
+        if (typeof name === 'string' && name) names.add(name);
+      }
+    }
+    return names;
+  }
+
   // Mirror the bridge's occurrence-only readers. The merged accessor already
   // includes type members, which cannot be used as evidence of an override.
   function occurrenceSets(id: number) {
@@ -190,12 +221,12 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
       if (pset.predefined) continue;
       const names = new Set<string>();
       for (const prop of pset.properties) {
-        // On-demand extraction retains the source ID even for a fallback
-        // row from a non-property, or an empty complex property with no value.
+        // An empty complex property can carry its UsageName as a fallback
+        // value even though it has no members.
         if ('expressId' in prop && typeof prop.expressId === 'number') {
           const type = ref(prop.expressId)?.type;
           if (!type || !getInheritanceChainAcrossSchemas(type).includes('IfcProperty')) continue;
-          if (type === 'IFCCOMPLEXPROPERTY' && prop.value == null) continue;
+          if (type === 'IFCCOMPLEXPROPERTY' && (prop.value == null || prop.structure !== 'complex')) continue;
         }
         if (prop.name) names.add(prop.name);
       }
@@ -205,7 +236,13 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
     const storedQuantities = store.quantities?.getForEntity?.(id);
     const quantities = storedQuantities?.length ? storedQuantities : extractQuantitiesOnDemand(store, id);
     for (const qset of quantities) {
-      add(qset.name, new Set(qset.quantities.map(quantity => quantity.name)));
+      const valid = 'expressId' in qset && typeof qset.expressId === 'number'
+        ? sourceQuantityNames(qset.expressId) : undefined;
+      const names = new Set<string>();
+      for (const { name } of qset.quantities) {
+        if (!valid || valid.has(name)) names.add(name);
+      }
+      add(qset.name, names);
     }
     return byName;
   }

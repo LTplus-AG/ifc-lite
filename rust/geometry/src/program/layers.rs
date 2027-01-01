@@ -109,10 +109,10 @@ impl<'a> LayerControl<'a> {
             State::Planes(ready) => LayerReply::Planes(ready.execute()),
             State::Slice(ready) => LayerReply::Sliced(ready.execute()),
             State::Clean(mut collection) => {
-                // Slicing by layer-interface planes can introduce zero-area or
-                // collinear slivers at the cut; the gateway cleans its slices.
+                // Only what the cut rounded to nothing. A thin triangle with area
+                // has its neighbour in the next layer, where it would stay missing.
                 for sub in &mut collection.sub_meshes {
-                    sub.mesh.clean_degenerate();
+                    sub.mesh.drop_collapsed_triangles();
                 }
                 LayerReply::Cleaned(collection)
             }

@@ -91,6 +91,20 @@ impl Mesh {
     /// [`Self::drop_degenerate_triangles_unless_closed`] (#8156).
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn drop_degenerate_triangles(&mut self) {
+        self.drop_collapsed_or_longer_than(MAX_ASPECT);
+    }
+
+    /// Drop the triangles with two corners in one place, and no others. The edges
+    /// left over cancel each other out, so this opens nothing.
+    ///
+    /// For one layer of a wall: a thin triangle beside its open rim has its
+    /// neighbour in the next layer, where it would stay missing (#16109).
+    pub fn drop_collapsed_triangles(&mut self) {
+        self.drop_collapsed_or_longer_than(f64::INFINITY);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn drop_collapsed_or_longer_than(&mut self, max_aspect: f64) {
         if self.indices.len() < 3 {
             return;
         }
@@ -101,7 +115,7 @@ impl Mesh {
         let mut kept = 0;
         for read in (0..original_len / 3 * 3).step_by(3) {
             let tri = [self.indices[read], self.indices[read + 1], self.indices[read + 2]];
-            if self.is_degenerate_triangle(tri) {
+            if self.is_collapsed_or_longer_than(tri, max_aspect) {
                 continue;
             }
             if let Some(ref set) = restored_set {

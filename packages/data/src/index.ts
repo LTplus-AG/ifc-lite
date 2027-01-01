@@ -205,7 +205,7 @@ export { yieldForPaint, yieldToEventLoop, yieldToTask, yieldToTimer } from './yi
 // routes those calls through a thread-local scratch buffer.
 export { safeUtf8Decode, textDecoderAcceptsSab } from './utf8-decode.js';
 
-export { spatialLookups } from './spatial-lookups.js';
+export { spatialLookups, spatialRoots } from './spatial-lookups.js';
 
 // Effective entity enumeration for a live session: source index minus
 // tombstones plus overlay-created entities, retypes applied (#5249). The one

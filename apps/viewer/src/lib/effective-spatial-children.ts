@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isSpatialStructureTypeName, RelationshipType, type SpatialNode } from '@ifc-lite/data';
+import { isSpatialStructureTypeName, RelationshipType, spatialRoots, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
@@ -14,18 +14,19 @@ const { Aggregates, ContainsElements } = RelationshipType;
 
 const nodesByView = new WeakMap<MutablePropertyView, { root: SpatialNode; revision: number; nodes: ReadonlyMap<number, SpatialNode> }>();
 
-/** The parsed tree's nodes by id, indexed once per edit: a room drawn in the
+/** The nodes of the parsed trees of every project by id, indexed once per edit: a room drawn in the
  * app is added to that tree in place, and undo takes it out again. */
-export function parsedSpatialNodes(root: SpatialNode, view: MutablePropertyView): ReadonlyMap<number, SpatialNode> {
+export function parsedSpatialNodes(hierarchy: SpatialHierarchy, view: MutablePropertyView): ReadonlyMap<number, SpatialNode> {
+  const root = hierarchy.project;
   const revision = view.getMutationRevision();
   let known = nodesByView.get(view);
-  if (known?.root !== root || known.revision !== revision) nodesByView.set(view, known = { root, revision, nodes: indexSpatialNodes(root) });
+  if (known?.root !== root || known.revision !== revision) nodesByView.set(view, known = { root, revision, nodes: indexSpatialNodes(spatialRoots(hierarchy)) });
   return known.nodes;
 }
 
-function parsedParents(root: SpatialNode | undefined): Map<number, number> {
+function parsedParents(hierarchy: SpatialHierarchy | undefined): Map<number, number> {
   const parents = new Map<number, number>();
-  const stack = root ? [root] : [];
+  const stack = spatialRoots(hierarchy);
   for (let node = stack.pop(); node; node = stack.pop()) {
     for (const child of node.children ?? []) {
       if (parents.has(child.expressId)) continue;
@@ -60,17 +61,18 @@ export function effectiveSpatialChildren(
     const aggregating = parentsBy(Aggregates);
     const parents = aggregating.length ? aggregating : parentsBy(ContainsElements);
     if (parents.length < 2) return parents[0];
-    parsedParent ??= parsedParents(store.spatialHierarchy?.project);
+    parsedParent ??= parsedParents(store.spatialHierarchy);
     const chosen = parsedParent.get(child);
     return chosen !== undefined && parents.includes(chosen) ? chosen : parents[0];
   };
   const namedInSource = (parent: number, child: number) => [Aggregates, ContainsElements]
     .some(type => store.relationships.inverse.getEdges(child, type).some(edge => edge.target === parent));
 
-  const project = store.spatialHierarchy?.project;
+  const hierarchy = store.spatialHierarchy;
+  const rootIds = new Set(spatialRoots(hierarchy).map(root => root.expressId));
   const isContainer = (child: number) => {
-    if (child === project?.expressId) return false; // The root stays the root, even retyped.
-    if (project && parsedSpatialNodes(project, view).has(child)) return true;
+    if (rootIds.has(child)) return false; // A root stays a root, even retyped.
+    if (hierarchy?.project && parsedSpatialNodes(hierarchy, view).has(child)) return true;
     const type = effectiveContextType(store, view, child);
     return isSpatialStructureTypeName(type) && type !== 'IfcProject';
   };
@@ -96,7 +98,7 @@ const structures = new WeakMap<MutablePropertyView, { root: SpatialNode; graph: 
 
 /**
  * The containers whose spatial children differ from the parsed tree in this
- * session, reachable from the project, with their current children (#14428).
+ * session, reachable from a project of the file, with their current children (#14428).
  * Empty when no edit changed the structure. The walk visits every contained
  * element, so an edit that cannot move a container reuses the last answer.
  */
@@ -105,17 +107,17 @@ export function sessionSpatialStructure(
   view: MutablePropertyView,
 ): SpatialStructure {
   const changed = new Map<number, readonly number[]>();
-  const root = store.spatialHierarchy?.project;
+  const hierarchy = store.spatialHierarchy, root = hierarchy?.project;
   const relationships = ownedAggregationRelationships(store, view);
-  if (!root || !relationships) return changed;
+  if (!hierarchy || !root || !relationships) return changed;
   const key = spatialEditKey(store, view);
   const known = structures.get(view);
   if (known?.root === root && known.graph === store.relationships && known.key === key) return known.changed;
-  const nodes = parsedSpatialNodes(root, view);
+  const nodes = parsedSpatialNodes(hierarchy, view);
   const childrenOf = effectiveSpatialChildren(store, view, relationships);
   // Each container is placed once, so the result is a tree whatever the edits relate.
-  const placed = new Set([root.expressId]);
-  const stack = [root.expressId];
+  const stack = spatialRoots(hierarchy).map(({ expressId }) => expressId);
+  const placed = new Set(stack);
   for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
     const parsed = (nodes.get(id)?.children ?? []).map(child => child.expressId);
     const children = childrenOf(id, parsed).filter(child => !placed.has(child));

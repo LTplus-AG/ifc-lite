@@ -25,7 +25,7 @@ import {
   extractMaterialsOnDemand,
   type IfcDataStore,
 } from '@ifc-lite/parser';
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, spatialRoots } from '@ifc-lite/data';
 import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
 import type { ClassificationRef, ModelSlotRef, StepSeedEntity, StepSeedSource } from '@ifc-lite/collab';
 import { LEGACY_ROOM_SLOT, roomSlotPath } from './model-slot-ref';
@@ -48,7 +48,7 @@ const PROPERTY_TYPE_NAMES: Record<number, string> = {
   [PropertyValueType.List]: 'IfcText',
 };
 
-/** A spatial-tree node as exposed on `IfcDataStore.spatialHierarchy.project`. */
+/** A spatial-tree node as exposed on `IfcDataStore.spatialHierarchy`. */
 interface SpatialNodeLike {
   expressId: number;
   elevation?: number;
@@ -67,8 +67,6 @@ function buildChildrenByPath(
   pathFor: (expressId: number) => string | null,
 ): Map<string, Record<string, string>> {
   const byPath = new Map<string, Record<string, string>>();
-  const root = (store.spatialHierarchy?.project ?? null) as SpatialNodeLike | null;
-  if (!root) return byPath;
 
   const walk = (node: SpatialNodeLike) => {
     const parentPath = pathFor(node.expressId);
@@ -86,7 +84,7 @@ function buildChildrenByPath(
     }
     for (const child of node.children) walk(child);
   };
-  walk(root);
+  for (const root of spatialRoots(store.spatialHierarchy)) walk(root);
   return byPath;
 }
 

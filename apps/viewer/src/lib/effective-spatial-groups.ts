@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, isSpatialStructureTypeName, RelationshipType } from '@ifc-lite/data';
+import { edgeSurvives, isSpatialStructureTypeName, RelationshipType, spatialRoots } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { canonicalEntityType } from '@/lib/canonical-entity-type';
@@ -12,10 +12,8 @@ import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effe
 type ParentIndex = Map<number, number[]>;
 
 function spatialSourceIds(store: IfcDataStore): number[] {
-  const project = store.spatialHierarchy?.project;
-  if (!project) return [];
   const ids: number[] = [];
-  const pending = [project];
+  const pending = spatialRoots(store.spatialHierarchy).reverse();
   const seen = new Set<number>();
   while (pending.length > 0) {
     const node = pending.pop()!;

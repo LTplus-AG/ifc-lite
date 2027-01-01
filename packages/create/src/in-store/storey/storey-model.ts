@@ -13,7 +13,7 @@
  */
 
 import { storeyInventoryCache, validateStoreyInventoryCache } from './storey-inventory-cache.js';
-import { recordSchemaOf } from '@ifc-lite/data';
+import { recordSchemaOf, spatialRoots } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveReferencers } from '@ifc-lite/export';
@@ -168,7 +168,7 @@ function incomingThroughReferencers(
 }
 
 function hierarchyParent(store: IfcDataStore, childId: number): number | null {
-  const stack = store.spatialHierarchy?.project ? [store.spatialHierarchy.project] : [];
+  const stack = spatialRoots(store.spatialHierarchy);
   for (let node = stack.pop(); node; node = stack.pop()) {
     for (const child of node.children) { if (child.expressId === childId) return node.expressId; stack.push(child); }
   }

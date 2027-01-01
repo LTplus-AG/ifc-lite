@@ -11,13 +11,14 @@
 import {
   IfcTypeEnum,
   isBuildingLikeSpatialType,
+  spatialRoots,
   type SpatialHierarchy,
   type SpatialNode,
   type EntityTable,
   type RelationshipGraph,
 } from '@ifc-lite/data';
 import { SpatialHierarchyBuilder } from '@ifc-lite/parser';
-import { findSpatialNode } from './spatialNode';
+import { findHierarchyNode } from './spatialNode';
 
 export { rebuildOnDemandMaps, type OnDemandMaps } from './spatialOnDemandMaps';
 
@@ -71,8 +72,7 @@ export function collectSpatialContainerNames(
   const buildings = new Set<string>();
   const projects = new Set<string>();
   const containers = new Set<string>();
-  const root = hierarchy?.project;
-  if (root) {
+  for (const root of spatialRoots(hierarchy)) {
     const walk = (node: SpatialNode): void => {
       const name = getName(node.expressId);
       if (name) {
@@ -100,10 +100,12 @@ export function collectSpatialContainerNames(
  * Nearest-ancestor spatial identity for an element, resolved from a built
  * spatial hierarchy. `siteOf` / `buildingOf` return the containing IfcSite /
  * IfcBuilding name (or '' when the element is unplaced, or the nearest such
- * container is unnamed); `projectName` is the model's single IfcProject name.
+ * container is unnamed); `projectName` is the name of the model's first IfcProject.
  */
 export interface SpatialAncestryIndex {
   projectName: string;
+  /** Name of the project an element is in, for a file with several (#16085); `projectName` for one in none. */
+  projectOf(elementId: number): string;
   siteOf(elementId: number): string;
   buildingOf(elementId: number): string;
   /**
@@ -144,15 +146,15 @@ export function buildSpatialAncestryIndex(
   getName: (expressId: number) => string,
   getClass?: (expressId: number) => string,
 ): SpatialAncestryIndex {
-  // container node id -> nearest {site, building} name (self-inclusive).
-  const ancestry = new Map<number, { site: string; building: string }>();
+  // container node id -> nearest {project, site, building} name (self-inclusive).
+  const ancestry = new Map<number, { project: string; site: string; building: string }>();
   // element id -> the container node that directly lists it in `elements`.
   const elementToContainer = new Map<number, number>();
   let projectName = '';
 
-  if (hierarchy?.project) {
-    const root = hierarchy.project;
-    projectName = getName(root.expressId) || '';
+  for (const root of spatialRoots(hierarchy)) {
+    const ownProject = getName(root.expressId) || '';
+    if (root === hierarchy?.project) projectName = ownProject;
     const walk = (node: SpatialNode, site: string, building: string): void => {
       // A site / building-like node takes its OWN name (or '' when unnamed). It
       // does NOT inherit the ancestor's name across same-type nesting: an
@@ -162,7 +164,7 @@ export function buildSpatialAncestryIndex(
       const level = spatialContainerLevel(node);
       const nextSite = level === 'site' ? getName(node.expressId) : site;
       const nextBuilding = level === 'building' ? getName(node.expressId) : building;
-      ancestry.set(node.expressId, { site: nextSite, building: nextBuilding });
+      ancestry.set(node.expressId, { project: ownProject, site: nextSite, building: nextBuilding });
       for (const el of node.elements) {
         if (!elementToContainer.has(el)) elementToContainer.set(el, node.expressId);
       }
@@ -198,6 +200,10 @@ export function buildSpatialAncestryIndex(
 
   return {
     projectName,
+    projectOf(elementId: number): string {
+      const c = containerFor(elementId);
+      return (c === undefined ? undefined : ancestry.get(c)?.project) ?? projectName;
+    },
     siteOf(elementId: number): string {
       const c = containerFor(elementId);
       return c === undefined ? '' : (ancestry.get(c)?.site ?? '');
@@ -245,7 +251,7 @@ export function registerAuthoredElement(
   const upper = ifcTypeName.toUpperCase();
   if (upper === 'IFCSPACE' || upper === 'IFCSPATIALZONE') {
     if (!hierarchy.bySpace.has(entityId)) hierarchy.bySpace.set(entityId, []);
-    const storeyNode = findSpatialNode(hierarchy.project, storeyExpressId);
+    const storeyNode = findHierarchyNode(hierarchy, storeyExpressId);
     if (storeyNode && !storeyNode.children.some((c) => c.expressId === entityId)) {
       storeyNode.children.push({
         expressId: entityId,
@@ -268,7 +274,7 @@ export function registerAuthoredElement(
   // isolation, the basket, exports). The parser builds it as the same array as
   // `byStorey`, but a hierarchy that crossed a worker or the cache is a copy,
   // so the element has to be listed there too, or Solo hides it (#6232).
-  const storeyNode = findSpatialNode(hierarchy.project, storeyExpressId);
+  const storeyNode = findHierarchyNode(hierarchy, storeyExpressId);
   if (storeyNode && storeyNode.elements !== hierarchy.byStorey.get(storeyExpressId) && !storeyNode.elements.includes(entityId)) {
     storeyNode.elements.push(entityId);
   }

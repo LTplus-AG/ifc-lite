@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useState } from 'react';
-import { IfcTypeEnum, type SpatialNode } from '@ifc-lite/data';
+import { IfcTypeEnum, spatialRoots, type SpatialNode } from '@ifc-lite/data';
 import { useViewerStore } from '@/store';
 
 /** Shared destination defaults for drawings and captured surfaces. */
@@ -15,7 +15,7 @@ export function useIfcAuthoringTarget() {
   const modelId = eligible.some(model => model.id === chosenModel) ? chosenModel : eligible[0]?.id ?? '';
   const model = models.get(modelId);
   const containers: SpatialNode[] = [];
-  const pendingNodes = model?.ifcDataStore?.spatialHierarchy?.project ? [model.ifcDataStore.spatialHierarchy.project] : [];
+  const pendingNodes = spatialRoots(model?.ifcDataStore?.spatialHierarchy).reverse();
   const visited = new Set<number>();
   while (pendingNodes.length) {
     const node = pendingNodes.pop()!;

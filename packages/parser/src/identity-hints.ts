@@ -17,7 +17,7 @@
  * "what does this property say", which is what a parser is for.
  */
 
-import { IfcTypeEnumToString, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
+import { IfcTypeEnumToString, spatialRoots, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import { extractPropertiesOnDemand, extractPsetsFromIds, type IfcDataStore } from './columnar-parser.js';
 import { isTypeObjectEntity } from './current-property-sets.js';
 import { EntityExtractor } from './entity-extractor.js';
@@ -50,7 +50,7 @@ function pathsOf(hierarchy: SpatialHierarchy): Map<number, string> {
   // (or transported from a worker), so a very deep chain must not exhaust the
   // stack and a cycle must not spin. First visit wins, which also means the
   // first-declared parent names the path for a node reachable twice.
-  const stack: { node: SpatialNode; prefix: string }[] = [{ node: hierarchy.project, prefix: '' }];
+  const stack: { node: SpatialNode; prefix: string }[] = spatialRoots(hierarchy).map((node) => ({ node, prefix: '' })).reverse();
   while (stack.length > 0) {
     const { node, prefix } = stack.pop()!;
     if (paths.has(node.expressId)) continue;

@@ -126,10 +126,10 @@ export interface ListDataProvider {
   /** IfcSite name containing the element, or '' when unplaced. Used by the
    *  `spatial` column at `Site` level. */
   getSiteName?(expressId: number): string;
-  /** IfcProject.Name for this model — constant for every element the provider
-   *  serves (one IfcProject per file). Used by the `spatial` column at
-   *  `Project` level. '' when the model has no named project. */
-  getProjectName?(): string;
+  /** Name of the IfcProject the element is in; a file can hold several
+   *  (#16085). Used by the `spatial` column at `Project` level. '' when that
+   *  project has no name. */
+  getProjectName?(expressId: number): string;
   /** Source model / file display name — constant for every element the
    *  provider serves. Used by the `model` column to identify which federated
    *  file a row comes from. '' when unknown (e.g. single-model legacy path). */

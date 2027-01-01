@@ -13,6 +13,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { entityOwnership, ownedAggregationRelationships } from '../utils/entity-ownership.js';
 import { getLegacySourceMutationView } from '../sdk/adapters/model-compat.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { findHierarchyNode } from '../utils/spatialNode.js';
 import type { EntityRef } from './types.js';
 import { entityRefToString, stringToEntityRef } from './types.js';
 import type { ViewerState } from './index.js';
@@ -47,20 +48,6 @@ export function getEntityTypeName(state: ViewerStateSnapshot, ref: EntityRef): s
   const dataStore = getDataStoreForModel(state, ref.modelId);
   if (!dataStore) return '';
   return dataStore.entities.getTypeName(ref.expressId) || '';
-}
-
-function findSpatialNode(root: SpatialNode, expressId: number): SpatialNode | null {
-  const stack: SpatialNode[] = [root];
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    if (current.expressId === expressId) {
-      return current;
-    }
-    for (const child of current.children || []) {
-      stack.push(child);
-    }
-  }
-  return null;
 }
 
 interface SpatialSubtreeRelationships extends AggregationRelationships {
@@ -301,7 +288,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
 ): number[] | null {
   if (!hierarchy?.project) return null;
 
-  const startNode = findSpatialNode(hierarchy.project, expressId);
+  const startNode = findHierarchyNode(hierarchy, expressId);
   if (!startNode && !relationships?.isAddedContainer?.(expressId)) return null;
 
   const combined: number[] = [];
@@ -341,7 +328,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {
       // A child without a parsed node here was authored or moved this session.
-      stack.push([child, parsed.get(child) ?? findSpatialNode(hierarchy.project, child)]);
+      stack.push([child, parsed.get(child) ?? findHierarchyNode(hierarchy, child)]);
     }
   }
 

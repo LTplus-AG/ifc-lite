@@ -15,6 +15,7 @@ import type { DataModel } from '@ifc-lite/server-client';
 import {
   findStoreyByElevation,
   spatialLookups,
+  spatialRoots,
   IfcTypeEnum,
   IfcTypeEnumFromString,
   isBuildingLikeSpatialType,
@@ -23,6 +24,7 @@ import {
   type SpatialHierarchy,
   type SpatialNode,
 } from '@ifc-lite/data';
+import { hierarchyStoreyHeights } from './localParsingUtils';
 
 /** Server spatial node shape (mirrors SpatialNode from @ifc-lite/server-client) */
 interface ServerSpatialNode {
@@ -164,30 +166,23 @@ export function buildSpatialHierarchy(
     }
   }
 
-  // Fallback: calculate heights from elevation differences
-  if (storeyHeights.size === 0 && storeyElevations.size > 1) {
-    const sortedStoreys = Array.from(storeyElevations.entries()).sort((a, b) => a[1] - b[1]);
-    for (let i = 0; i < sortedStoreys.length - 1; i++) {
-      const [storeyId, elevation] = sortedStoreys[i];
-      const nextElevation = sortedStoreys[i + 1][1];
-      const height = nextElevation - elevation;
-      if (height > 0) {
-        storeyHeights.set(storeyId, height);
-      }
-    }
-    console.log(`[serverDataModel] Calculated ${storeyHeights.size} storey heights from elevation differences`);
-  }
-
-  // Build project node tree
-  const projectNode = buildSpatialNodeTree(dataModel.spatialHierarchy.project_id, nodesMap);
+  // Build the tree of every project: the first one is named, a later one is another IfcProject node (#16085).
+  const firstId = dataModel.spatialHierarchy.project_id;
+  const project = buildSpatialNodeTree(firstId, nodesMap);
+  const laterProjects = dataModel.spatialHierarchy.nodes
+    .filter((node: ServerSpatialNode) => node.entity_id !== firstId && IfcTypeEnumFromString(node.type_name) === IfcTypeEnum.IfcProject)
+    .map((node: ServerSpatialNode) => node.entity_id)
+    .sort((a: number, b: number) => a - b) // the wire does not keep the order of the file
+    .map((id: number) => buildSpatialNodeTree(id, nodesMap));
+  const roots = { project, ...(laterProjects.length > 0 ? { laterProjects } : {}) };
 
   const elementToContainer = new Map<number, number>(dataModel.spatialHierarchy.element_to_space);
   for (const node of nodesMap.values()) {
     for (const id of node.element_ids) elementToContainer.set(id, node.entity_id);
   }
 
-  return {
-    project: projectNode,
+  const hierarchy: SpatialHierarchy = {
+    ...roots,
     byStorey,
     byBuilding,
     bySite,
@@ -202,6 +197,12 @@ export function buildSpatialHierarchy(
     // model came from the server or from wasm.
     getStoreyByElevation: (z: number) => findStoreyByElevation(storeyElevations, z),
     elementToContainer,
-    ...spatialLookups(projectNode, bySpace, elementToContainer),
+    ...spatialLookups(spatialRoots(roots), bySpace, elementToContainer),
   };
+  // Fallback: calculate heights from elevation differences
+  if (storeyHeights.size === 0 && storeyElevations.size > 1) {
+    for (const [storeyId, height] of hierarchyStoreyHeights(hierarchy)) storeyHeights.set(storeyId, height);
+    console.log(`[serverDataModel] Calculated ${storeyHeights.size} storey heights from elevation differences`);
+  }
+  return hierarchy;
 }

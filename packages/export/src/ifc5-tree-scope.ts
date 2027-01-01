@@ -4,7 +4,7 @@
 
 /** Effective IFC5 tree membership and parent selection (#4841). */
 
-import { RelationshipType, createLogger, flattenRelationshipEdges } from '@ifc-lite/data';
+import { RelationshipType, createLogger, flattenRelationshipEdges, spatialRoots } from '@ifc-lite/data';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import type { EffectiveEntityIndex } from './effective-index.js';
@@ -262,10 +262,9 @@ function buildEffectiveTreeGraph(
 }
 
 function seedProjectAndNames(dataStore: IfcDataStore, treeIds: Set<number>, names: Map<number, string>): boolean {
-  const project = dataStore.spatialHierarchy?.project;
-  if (!project) return false;
-  treeIds.add(project.expressId);
-  const stack: SpatialTreeNode[] = [project];
+  const stack: SpatialTreeNode[] = spatialRoots(dataStore.spatialHierarchy);
+  if (stack.length === 0) return false;
+  for (const project of stack) treeIds.add(project.expressId);
   while (stack.length > 0) {
     const node = stack.pop() as SpatialTreeNode;
     if (node.name) names.set(node.expressId, node.name);
@@ -283,16 +282,15 @@ function seedSourcelessSpatialFallback(
   includeContainment: boolean,
 ): boolean {
   const hierarchy = dataStore.spatialHierarchy;
-  if (hierarchy?.project) {
-    const stack: SpatialTreeNode[] = [hierarchy.project];
-    while (stack.length > 0) {
-      const node = stack.pop() as SpatialTreeNode;
-      if (includeDecomposition || node === hierarchy.project) treeIds.add(node.expressId);
-      if (node.name) names.set(node.expressId, node.name);
-      for (const child of node.children) {
-        if (includeDecomposition) parentOf.set(child.expressId, node.expressId);
-        stack.push(child);
-      }
+  const stack: SpatialTreeNode[] = spatialRoots(hierarchy);
+  for (const project of stack) treeIds.add(project.expressId);
+  while (stack.length > 0) {
+    const node = stack.pop() as SpatialTreeNode;
+    if (includeDecomposition) treeIds.add(node.expressId);
+    if (node.name) names.set(node.expressId, node.name);
+    for (const child of node.children) {
+      if (includeDecomposition) parentOf.set(child.expressId, node.expressId);
+      stack.push(child);
     }
   }
   if (hierarchy && includeContainment) {

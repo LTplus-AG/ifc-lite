@@ -61,7 +61,11 @@ export interface SpatialNode {
 }
 
 export interface SpatialHierarchy {
+  /** The file's first `IfcProject`. `spatialRoots` gives it together with the later ones. */
   project: SpatialNode;
+  /** The other projects of a file that holds several, such as two merged models, in file order; absent for one project (#16085).
+   *  The maps below cover the contents of every project. */
+  laterProjects?: SpatialNode[];
   byStorey: Map<number, number[]>;    // storeyId -> element IDs
   byBuilding: Map<number, number[]>;  // buildingId -> element IDs
   bySite: Map<number, number[]>;      // siteId -> element IDs

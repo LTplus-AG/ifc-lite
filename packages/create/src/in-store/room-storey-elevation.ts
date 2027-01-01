@@ -30,7 +30,7 @@ export function effectiveStoreyElevation(
   if (!created && !retype && !positional?.has(9)
     && !named.some(({ name }) => name === 'Elevation')) {
     const parsed = store.spatialHierarchy?.storeyElevations.get(storeyId);
-    // The hierarchy holds the storeys of the file's first project (#14634).
+    // The hierarchy leaves out a storey that no project holds (#14634).
     if (parsed !== undefined || !hasSeveralProjects(store)) return parsed ?? 0;
   }
   // @raw-entity-enumeration-ok point lookup for the already-selected effective storey's source record

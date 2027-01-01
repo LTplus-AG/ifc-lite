@@ -33,13 +33,18 @@ it('states where elements of a later project are in its own length unit (#14634)
   for (const [first, later, perMetre] of [[metres, millimetres, 1000], [millimetres, metres, 1]] as const) {
     const both = await targetOf(joinProjects(first, later)), alone = await targetOf(later);
     const wall = idOf(both.dataStore, 'IFCWALL', LATER);
-    assert.equal(nativePlacementFromTarget(both, wall), null, 'a loaded model knows the storeys of its first project');
-    // A partly loaded one has a stand-in root, and then an edit brings in the storeys of every project.
-    both.dataStore.spatialHierarchy!.project.expressId = 0;
+    const placedAt = (when: string) => {
+      const placed = nativePlacementFromTarget(both, wall);
+      assert.ok(placed && 'origin' in placed, `${when}, ${perMetre} per metre`);
+      assert.deepEqual(placed.origin, [2 / perMetre, 3 / perMetre], when);
+    };
+    placedAt('a loaded model knows the storeys of every project');
     both.view.setAttribute(wall, 'Name', 'Edited');
-    const placed = nativePlacementFromTarget(both, wall);
-    assert.ok(placed && 'origin' in placed, `${perMetre} per metre`);
-    assert.deepEqual(placed.origin, [2 / perMetre, 3 / perMetre]);
+    placedAt('an edited one too');
+    // A partly loaded one has a stand-in root.
+    both.dataStore.spatialHierarchy!.project.expressId = 0;
+    both.view.setAttribute(wall, 'Name', 'Edited again');
+    placedAt('and a partly loaded one');
     const hosted = ({ dataStore, editor }: typeof both, from: number) => readExpectedHostedEdit(dataStore, editor, idOf(dataStore, 'IFCWINDOW', from), 'mm');
     const expected = hosted(alone, 0), actual = hosted(both, LATER);
     assert.deepEqual([actual.offset, actual.sill, actual.location], [expected.offset, expected.sill, expected.location]);

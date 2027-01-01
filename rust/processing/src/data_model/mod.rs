@@ -181,6 +181,7 @@ where
     // `IfcMaterial` by `definition_id` / `material_id`, rows that carry no
     // GlobalId and that nothing else references. See `rooted::metadata_jobs`.
     let Associations {
+        project_ids,
         material_units,
         classifications,
         materials,
@@ -210,6 +211,7 @@ where
         &entities,
         content,
         &entity_index,
+        &project_ids,
         &material_units,
         &refusals,
     );
@@ -262,6 +264,8 @@ where
 /// The `IfcRelAssociates*` tables, with the length-unit scale they resolve
 /// against.
 struct Associations {
+    /// The file's projects, in file order.
+    project_ids: Vec<u32>,
     material_units: MaterialUnitContext,
     classifications: Vec<ClassificationAssociation>,
     materials: Vec<MaterialAssociation>,
@@ -314,6 +318,7 @@ fn extract_associations(
     };
 
     Associations {
+        project_ids,
         material_units,
         classifications,
         materials,

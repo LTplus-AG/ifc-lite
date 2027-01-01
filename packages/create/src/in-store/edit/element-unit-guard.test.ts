@@ -147,7 +147,7 @@ const EDITS: Operation[] = [
     { kind: 'opening', params: { Offset: 1.5, Width: 0.9, Height: 1 } })],
 ];
 
-/** Edits that also need the storey tree, which holds only the first project. */
+/** Edits that also need the storey tree, which holds every project (#16085). */
 const STOREY_EDITS: Operation[] = [
   ['move a selection', (s, { wall }) => transformElementsInStore({ ...target(s), selected: [wall], op: { kind: 'move', delta: [1, 0] } })],
   ['copy', (s, { wall }) => copyProductInStore(createCopyContext(s.store, s.editor), wall, { offset: [1, 0, 0] })],
@@ -162,7 +162,7 @@ describe('geometry edits in a file with several projects (#14634)', () => {
     expect(s.view.hasPendingChanges()).toBe(true);
   });
 
-  it.each(EDITS)('%s: works on a second project with the same length unit, or with none of its own', async (_name, run) => {
+  it.each([...EDITS, ...STOREY_EDITS])('%s: works on a second project with the same length unit, or with none of its own', async (_name, run) => {
     for (const assignment of [METRE, '$']) {
       const s = await model({ assignment, perMetre: 1 });
       expect(() => run(s, SECOND), assignment).not.toThrow();

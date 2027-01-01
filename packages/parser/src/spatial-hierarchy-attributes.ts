@@ -32,7 +32,8 @@ const log = createLogger('SpatialHierarchy');
 export interface AttributeSource {
   source: Uint8Array | IfcSourceBytes;
   entityIndex: { byId: { get(expressId: number): EntityRef | undefined } };
-  lengthUnitScale: number;
+  /** Metres per length unit, of the file or of each project by express id (`projectLengthScales`). */
+  lengthUnitScale: number | ((projectId: number) => number | null);
 }
 
 /**

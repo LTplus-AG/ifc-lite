@@ -37,10 +37,10 @@ function collectDescendantSpaceElements(
   return elementIds;
 }
 
-/** Index a spatial hierarchy once for unified-storey lookups. */
-export function indexSpatialNodes(root: SpatialNode): Map<number, SpatialNode> {
+/** Index the spatial nodes below one or several projects once for unified-storey lookups. */
+export function indexSpatialNodes(roots: SpatialNode | readonly SpatialNode[]): Map<number, SpatialNode> {
   const nodes = new Map<number, SpatialNode>();
-  const pending = [root];
+  const pending: SpatialNode[] = 'expressId' in roots ? [roots] : [...roots].reverse();
   while (pending.length > 0) {
     const node = pending.pop()!;
     nodes.set(node.expressId, node);

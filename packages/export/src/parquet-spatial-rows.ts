@@ -4,7 +4,7 @@
 
 import { effectiveSpatialEdges, normalizeIfcTypeName, type EffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
 import {
-  IfcTypeEnum, IfcTypeEnumFromString, isSpaceLikeSpatialType, isSpatialStructureType, isStoreyLikeSpatialType, type SpatialNode,
+  IfcTypeEnum, IfcTypeEnumFromString, isSpaceLikeSpatialType, isSpatialStructureType, isStoreyLikeSpatialType, spatialRoots, type SpatialNode,
 } from '@ifc-lite/data';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { parquetRelationshipRows } from './parquet-relationship-rows.js';
@@ -97,10 +97,10 @@ export function parquetSpatialRows(
   return rows;
 }
 
-/** The place of every container in the parsed project tree. */
+/** The place of every container in the parsed project trees. */
 function placesInTree(spatialHierarchy: NonNullable<IfcDataStore['spatialHierarchy']>): Map<number, Place> {
   const places = new Map<number, Place>();
-  const stack: Array<[SpatialNode, Place]> = [[spatialHierarchy.project, NOWHERE]];
+  const stack: Array<[SpatialNode, Place]> = spatialRoots(spatialHierarchy).map((root) => [root, NOWHERE]);
   for (let next = stack.pop(); next; next = stack.pop()) {
     const [node, parent] = next;
     const place = placeBelow(parent, node.expressId, node.type);

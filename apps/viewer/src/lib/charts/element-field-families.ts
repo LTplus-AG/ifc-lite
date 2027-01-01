@@ -154,7 +154,7 @@ export function createElementFamilyReader(
       case 'Container': return provider.getContainerName?.(id) || null;
       case 'Building': return provider.getBuildingName?.(id) || null;
       case 'Site': return provider.getSiteName?.(id) || null;
-      case 'Project': return provider.getProjectName?.() || null;
+      case 'Project': return provider.getProjectName?.(id) || null;
     }
   };
 

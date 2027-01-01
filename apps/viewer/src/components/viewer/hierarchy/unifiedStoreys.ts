@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { IfcTypeEnum, isSpaceLikeSpatialType, isStoreyLikeSpatialType, type SpatialNode } from '@ifc-lite/data';
+import { IfcTypeEnum, isSpaceLikeSpatialType, isStoreyLikeSpatialType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
 import { effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
@@ -10,7 +10,7 @@ import { entityOwnership } from '@/utils/entity-ownership';
 import { createStoreyDisplayElevationResolver } from '@/lib/geo/storey-elevation';
 import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 import { activeTreeView, overlayViewFor, type TreeOverlay } from './treeOverlay.js';
-import { effectiveSpatialProject, liveStoreyRows } from './effectiveStoreyNodes.js';
+import { effectiveSpatialRoots, liveStoreyRows } from './effectiveStoreyNodes.js';
 import { mergeObjectCounts, summarizeObjects } from './objectCountSummary';
 import { elementRowType, makeShapeTest } from './elementSubtree';
 import { createTreeGlobalIdResolver } from './productTree';
@@ -102,15 +102,15 @@ export function buildUnifiedStoreys(
 
     const hierarchy = dataStore.spatialHierarchy;
     const view = activeTreeView(overlayViewFor(overlay, modelId));
-    const project = effectiveSpatialProject(dataStore, view);
-    const spatialNodes = project ? indexSpatialNodes(project) : new Map<number, SpatialNode>();
+    const roots = effectiveSpatialRoots(dataStore, view);
+    const spatialNodes = indexSpatialNodes(roots);
     const membersOf = effectiveSpatialMembersReader(dataStore, view);
     const descendantSpaceCache = new Map<number, Set<number>>();
     const displayElevationOf = storeyDisplayElevationFor(modelId, dataStore, model, georefMutations);
     const hasShape = makeShapeTest(dataStore, view, modelId, models, geometricIds, geometryReadyModelIds?.has(modelId));
     const owns = entityOwnership(dataStore, view);
 
-    for (const { storeyId, elements, name, elevation } of liveStoreyRows(dataStore, view, hierarchy, project, spatialNodes)) {
+    for (const { storeyId, elements, name, elevation } of liveStoreyRows(dataStore, view, hierarchy, roots[0], spatialNodes)) {
       const key = elevationKey(elevation);
       const storeyNode = spatialNodes.get(storeyId);
       const directElements = storeyNode

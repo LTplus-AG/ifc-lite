@@ -60,7 +60,8 @@ function mergeInheritedNamedSets<T extends { name: string }, Item extends { name
             continue;
         }
         // A value on ANY occurrence row shadows the type across the whole
-        // group. Include earlier additions so the first type value still wins.
+        // group. Include earlier additions so the first type set that has the
+        // name still wins.
         const ownNames = new Set<string>();
         for (const index of indices) {
             for (const item of getItems(merged[index])) ownNames.add(item.name);

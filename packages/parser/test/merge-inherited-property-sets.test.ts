@@ -58,10 +58,10 @@ describe('mergeInheritedPropertySets', () => {
   });
 
   it('augments EVERY same-named occurrence set, not just the first', () => {
-    // Nothing dedupes occurrence sets by name — `extractPsetsFromIds` emits one
-    // per IfcRelDefinesByProperties — and IDS requires every set matching the
-    // facet's propertySet constraint to satisfy it. Augmenting only the first
-    // would leave its twin bare and reintroduce the false "not found".
+    // Nothing dedupes occurrence sets by name: `extractPsetsFromIds` emits one
+    // per IfcRelDefinesByProperties. A type property that no set of the group
+    // has must reach every one of them, so a reader that looks at any of the
+    // sets finds it.
     const own = [
       set('Pset_CoveringCommon', [['IsExternal', true]]),
       set('Pset_CoveringCommon', [['Reference', 'R1']]),

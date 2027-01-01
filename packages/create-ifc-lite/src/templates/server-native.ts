@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { writeServerNativeExamples } from './server-native-examples.js';
+import { MESH_COUNT_NOTE } from './server-meshes-readme.js';
 import { getPinnedPackageVersion } from '../utils/config-fixers.js';
 
 /**
@@ -184,6 +185,10 @@ npm run server:start
 # In another terminal, run the example
 npm run example ./your-model.ifc
 \`\`\`
+
+${MESH_COUNT_NOTE}
+Leave them out when you draw the model: the [Server Guide](https://ifclite.dev/docs/guide/server/#parseparquetstream)
+shows how.
 
 ## Features
 

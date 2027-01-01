@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "A left-handed scene must fail the Babylon.js example: the building is mirrored.",
+  "key": "examples/babylonjs-viewer/src/model-meshes.ts",
+  "mutation": "tests/evidence/16103-babylon-mirrored/regression.oracle.patch",
+  "test": "examples/babylonjs-viewer/test/every-part-in-place.test.ts"
+}

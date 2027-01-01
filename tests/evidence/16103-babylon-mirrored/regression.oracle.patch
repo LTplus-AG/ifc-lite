@@ -1,0 +1,13 @@
+diff --git b/examples/babylonjs-viewer/src/ifc-to-babylon.ts a/examples/babylonjs-viewer/src/ifc-to-babylon.ts
+index bc252086b36..60e173fbf29 100644
+--- b/examples/babylonjs-viewer/src/ifc-to-babylon.ts
++++ a/examples/babylonjs-viewer/src/ifc-to-babylon.ts
+@@ -49,7 +49,7 @@ export type TriangleMaps = Map<Mesh, TriangleRange[]>;
+  */
+ export function createIfcScene(engine: AbstractEngine): Scene {
+   const scene = new Scene(engine);
+-  scene.useRightHandedSystem = false;
++  scene.useRightHandedSystem = true;
+   return scene;
+ }
+ 

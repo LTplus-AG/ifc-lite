@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Dropping mesh.origin when merging must fail the three.js example: every element lands around the zero point.",
+  "key": "examples/threejs-viewer/src/model-meshes.ts",
+  "mutation": "tests/evidence/16103-three-origin/regression.oracle.patch",
+  "test": "examples/threejs-viewer/test/every-part-in-place.test.ts"
+}

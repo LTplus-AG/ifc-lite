@@ -39,7 +39,7 @@ impl<'a> HostPose<'a> {
         Self::with_world_bounds(host, turned, None, ((mn.x, mn.y, mn.z), (mx.x, mx.y, mx.z)))
     }
 
-    pub(super) fn with_world_bounds(
+    pub(in crate::router::voids) fn with_world_bounds(
         host: &'a Mesh,
         turned: bool,
         wall_axes: Option<[Vector3<f64>; 3]>,
@@ -63,30 +63,43 @@ impl<'a> HostPose<'a> {
                 let (mn, mx) = self.host.bounds();
                 self.world_bounds != ((mn.x, mn.y, mn.z), (mx.x, mx.y, mx.z))
             };
-            if !shifted {
-                return None;
-            }
-            let ((x0, y0, z0), (x1, y1, z1)) = self.world_bounds;
-            let bounds = [
-                Point3::new(f64::from(x0), f64::from(y0), f64::from(z0)),
-                Point3::new(f64::from(x1), f64::from(y1), f64::from(z1)),
-            ];
-            Some(PlaneEps::from_points(&bounds, 0.0))
+            shifted.then(|| self.frame_eps())
         })
+    }
+
+    /// Rotating the bounds can hide a large world coordinate even when the
+    /// original host had zero origin. Keep the per-axis noise for that frame.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(in crate::router::voids) fn frame_eps(&self) -> PlaneEps {
+        let ((x0, y0, z0), (x1, y1, z1)) = self.world_bounds;
+        let bounds = [
+            Point3::new(f64::from(x0), f64::from(y0), f64::from(z0)),
+            Point3::new(f64::from(x1), f64::from(y1), f64::from(z1)),
+        ];
+        PlaneEps::from_points(&bounds, 0.0)
+    }
+
+    pub(in crate::router::voids) fn rounding_in_frame(
+        eps: &PlaneEps,
+        axes: &[Vector3<f64>; 3],
+        dir: &Vector3<f64>,
+    ) -> f64 {
+        let world_dir = axes[0] * dir.x + axes[1] * dir.y + axes[2] * dir.z;
+        eps.for_normal(&world_dir)
     }
 
     /// World-coordinate f32 rounding projected onto `dir` (carrying `dir` back
     /// through `wall_axes` when rotated), matching [`PlaneEps::for_normal`] so
     /// perpendicular shifts cannot widen the tolerance; 0 when unshifted (#14570).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(in crate::router::voids) fn world_rounding_along(&self, dir: &Vector3<f64>) -> f64 {
         let Some(eps) = self.world_eps() else {
             return 0.0;
         };
-        let world_dir = match self.wall_axes {
-            Some(axes) => axes[0] * dir.x + axes[1] * dir.y + axes[2] * dir.z,
-            None => *dir,
-        };
-        eps.for_normal(&world_dir)
+        match &self.wall_axes {
+            Some(axes) => Self::rounding_in_frame(&eps, axes, dir),
+            None => eps.for_normal(dir),
+        }
     }
 
     /// Per-axis cut-frame rounding inherited from pre-shift world f32 storage,
@@ -104,6 +117,7 @@ impl<'a> HostPose<'a> {
     /// Whether the host is a lying plate, such as a floor: its thickness, the
     /// direction most of its surface faces, is vertical. That is read off the
     /// placed body, so neither its class nor its own axes matter.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(in crate::router::voids) fn lies_flat(&self) -> bool {
         *self.lies_flat.get_or_init(|| {
             let up = if self.turned { Vector3::y() } else { Vector3::z() };

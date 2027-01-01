@@ -63,6 +63,7 @@ impl ClosureVerdict {
     /// grid-unit slack) measured in the mesh's own length unit. A mesh still
     /// in millimetre file units read on the metre grid is audited at 0.1 µm,
     /// a thousand times finer than the tolerance this verdict documents (#7982).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn for_mesh_in_units(mesh: &Mesh, length_unit_scale: f64) -> Self {
         let grid = closure_grid_in_units(length_unit_scale);
         let ledger = EdgeLedger::build(mesh, grid, Degenerate::SkipTriangle);
@@ -84,6 +85,7 @@ impl ClosureVerdict {
 /// surfaces (two triangles sharing an edge in the SAME direction), not just
 /// cracks. Triangles that collapse to a degenerate key on the grid are skipped.
 /// An empty mesh is not closed.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn directed_closed(mesh: &Mesh) -> bool {
     let ledger = EdgeLedger::build(mesh, CLOSURE_GRID, Degenerate::SkipTriangle);
     !ledger.is_empty() && ledger.directed_closed()

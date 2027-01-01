@@ -2656,6 +2656,9 @@ importers:
       '@ifc-lite/ids':
         specifier: workspace:^
         version: link:../ids
+      '@ifc-lite/ifcx':
+        specifier: workspace:^
+        version: link:../ifcx
       '@ifc-lite/mutations':
         specifier: workspace:^
         version: link:../mutations

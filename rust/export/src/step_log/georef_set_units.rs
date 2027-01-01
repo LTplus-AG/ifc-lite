@@ -202,12 +202,15 @@ pub(super) fn unit_unreadable(pass: &Pass<'_, '_>, project: Option<u32>) -> bool
 }
 
 /// Whether the file, before this session, declares a length unit for
-/// `project` that cannot be read.
+/// `project` that cannot be read. A list member of no stated kind may be that
+/// unit; the scale reader alone passes over it.
 pub(super) fn file_unit_unreadable(pass: &Pass<'_, '_>, project: u32) -> bool {
-    ifc_lite_core::ProjectUnits::resolve(&mut ifc_lite_core::EntityDecoder::new(pass.src.content), project)
-        .length_unit_or_inherit(ifc_lite_core::LengthUnit { scale: 1.0, unusable_factor: None })
-        .unusable_factor
-        .is_some()
+    let decoder = &mut ifc_lite_core::EntityDecoder::new(pass.src.content);
+    matches!(ifc_lite_core::project_unit_declaration(decoder, project, "LENGTHUNIT"), Some(ifc_lite_core::UnitWire::Unreadable { .. }))
+        || ifc_lite_core::ProjectUnits::resolve(decoder, project)
+            .length_unit_or_inherit(ifc_lite_core::LengthUnit { scale: 1.0, unusable_factor: None })
+            .unusable_factor
+            .is_some()
 }
 
 /// The project whose length unit `project` is in: itself, or the first one

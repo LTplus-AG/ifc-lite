@@ -1475,7 +1475,7 @@ import { Renderer } from '@ifc-lite/renderer';
 import { IfcServerClient, type MeshData as ServerMeshData } from '@ifc-lite/server-client';
 
 // Server meshes use snake_case fields; map them to the renderer's MeshData.
-// Keep `origin`: positions are relative to it (render position = origin + position).
+// Keep `origin`: positions are relative to it (position in the mesh frame = origin + position).
 const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,

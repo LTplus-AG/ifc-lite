@@ -449,7 +449,7 @@ const result = await processor.process(new Uint8Array(buffer));
 // Render-frame -> IFC world translation, in IFC Z-up metres. `world-frame` is
 // the one place that folds in BOTH offsets: `wasmRtcOffset` (Z-up, what the
 // WASM mesh pass removes for a georeferenced model) and `originShift` (Y-up,
-// the JS-side fallback), and performs the axis swap.
+// a further shift by JavaScript), and performs the axis swap.
 //
 // Do NOT gate this on `hasLargeCoordinates` and add back `originShift` alone:
 // that flag tracks only the JS path and is `false` whenever WASM already

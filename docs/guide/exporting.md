@@ -911,6 +911,14 @@ number, and `units` lists `length`, `plane angle`, `area` or `volume`, separated
 differ; its `units` lists those IFC unit types. All other lines have no entry, such as the
 reasons why `normalizeMapGeometry` left a model as it is. Show the English line for them.
 
+If a deleted `IfcProject` leaves contents behind that are now read in another length unit,
+each line about it has an entry: `deletedProjectElements` for elements, `deletedProjectMap`
+for a map conversion, and `deletedProjectUnknownUnit` and `deletedProjectMapUnknownUnit` if one
+of the units cannot be read.
+`project` names the deleted project, `unit` is the unit of the numbers and `readIn` the one
+they are now read in. `factor` is how many times the real size they then have, and `total`
+is the number of elements.
+
 Besides these, lines about single edits and records have an entry: values written rounded
 or left out (`propertyRounded`, `attributeNotWhole`), schedule records IFC4 has no place
 for (`scheduleNotConverted`, `scheduleAsTask`), edits a delta cannot carry

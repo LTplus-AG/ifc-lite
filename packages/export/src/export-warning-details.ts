@@ -78,6 +78,12 @@ const TEXT = {
   quantityShared: (q: OwnedQuantity & { others: number }) => quantityLoss(q, `in ${q.holder} of ${q.owner} and ${q.others} more`),
   // Georeferencing edits the export refused or wrote only in part
   georefNoContext: () => 'Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.',
+  georefDeletedProject: () => 'Cannot create IfcMapConversion: the values are in the length unit of an IfcProject this session deleted, and no IfcGeometricRepresentationContext that is left is known to be in that unit. Save the model, open the saved file and set the georeference there. The IfcProjectedCRS is unaffected.',
+  // Elements and map conversions a deleted IfcProject leaves in another length unit (#16082)
+  deletedProjectElements: ({ project, total, unit, readIn, factor }: LeftBehind & { total: number }) => `IfcProject ${project} was deleted, but its elements stay in the file. Their numbers are in ${unit} and are now read in ${readIn}, so they have ${factor} times their real size (elements affected: ${total}).`,
+  deletedProjectMap: ({ project, unit, readIn, factor }: LeftBehind) => `IfcProject ${project} was deleted, but its map conversion stays in the file. It is meant for lengths in ${unit} and is now used for lengths in ${readIn}, so place and size on the map are wrong (factor ${factor}).`,
+  deletedProjectUnknownUnit: ({ project, total }: { project: string; total: number }) => `IfcProject ${project} was deleted, but its elements stay in the file. The length unit of their numbers or the one they are now read in cannot be read, so sizes may be wrong (elements affected: ${total}).`,
+  deletedProjectMapUnknownUnit: ({ project }: { project: string }) => `IfcProject ${project} was deleted, but its map conversion stays in the file. The length unit it is meant for or the one it is now used for cannot be read, so place and size on the map may be wrong.`,
   georefOtherUnitContext: () => 'Cannot create IfcMapConversion: every IfcGeometricRepresentationContext belongs to an IfcProject whose length unit cannot be read or differs from that of the georeference. Give the IfcProject of the georeference a context of its own. The IfcProjectedCRS is unaffected.',
   // Worded for a file without an IfcProjectedCRS; `georefNoContext` is for one that has it, but no context.
   georefNoCrs: () => 'Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.',
@@ -175,6 +181,9 @@ const TEXT = {
   // Here `units` are IFC unit types such as `MASSUNIT`.
   mergeUnitsNotConverted: ({ count, units }: UnitsOfModels) => `${count} model(s) were merged into the first model's project although these units differ: ${units}. The merge does not convert them, so the values are now read in the first model's units.`,
 };
+
+/** `project` as `#1 "Name"`, the two units as symbols, and what the sizes are multiplied by. */
+interface LeftBehind { project: string; unit: string; readIn: string; factor: string }
 
 interface UnitsOfModels { count: number; units: string }
 

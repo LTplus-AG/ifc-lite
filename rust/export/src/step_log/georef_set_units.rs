@@ -169,9 +169,18 @@ pub(super) fn object_projects<'p>(pass: &'p Pass<'_, '_>, projects: &'p [u32]) -
     }
 }
 
+/// Whether list member `id` is, or may be, a length unit: one that is no
+/// reference, names no record or does not say its kind may be one, as the
+/// reader takes it.
+pub(super) fn may_be_length_unit(pass: &Pass<'_, '_>, id: Option<u32>) -> bool {
+    id.and_then(|id| record(pass, id)).is_none_or(|(ty, attrs)| {
+        ty != "IFCMONETARYUNIT" && matches!(token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())).as_str(), "" | "LENGTHUNIT")
+    })
+}
+
 /// The length unit `project` declares: `None` when it declares none,
 /// `Some(None)` when that cannot be read.
-fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Option<LengthUnit>> {
+pub(super) fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Option<LengthUnit>> {
     let (_, attrs) = record(pass, project?)?;
     let assignment = attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()? as u32;
     let Some((_, units)) = record(pass, assignment).filter(|(ty, _)| ty == "IFCUNITASSIGNMENT") else { return Some(None) };
@@ -182,10 +191,7 @@ fn declared_length_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> Option<Opt
         if let Some(unit) = id.and_then(|id| length_unit(pass, id)) {
             return Some(Some(unit));
         }
-        // A member that is no reference, names no record or does not say its kind may be a length unit, as the reader takes it.
-        declared |= id.and_then(|id| record(pass, id)).is_none_or(|(ty, attrs)| {
-            ty != "IFCMONETARYUNIT" && matches!(token(attrs.get(slot::IfcNamedUnit::UNIT_TYPE.index())).as_str(), "" | "LENGTHUNIT")
-        });
+        declared |= may_be_length_unit(pass, id);
     }
     declared.then_some(None)
 }
@@ -205,16 +211,23 @@ pub(super) fn unit_unreadable(pass: &Pass<'_, '_>, project: Option<u32>) -> bool
 /// Whether a number in the file's length unit means the same for `project`,
 /// as written: the first project, one that declares no readable unit of its
 /// own, or one in the same unit. A georeference that belongs to no later
-/// project in another unit is in that unit.
+/// project in another unit is in that unit, also where this session deleted
+/// the first project, which names it.
 pub(super) fn has_file_unit(pass: &Pass<'_, '_>, project: Option<u32>) -> bool {
     if unit_unreadable(pass, project) {
         return false;
     }
-    let first = pass.of_type("IFCPROJECT").first().copied();
-    let declared = |project| declared_length_unit(pass, project).flatten().map(|unit| unit.metres);
-    let Some(own) = declared(project.filter(|_| project != first)) else { return true };
+    let projects = pass.of_type("IFCPROJECT");
+    let first = pass.src.of_type("IFCPROJECT").first().or(projects.first()).copied();
+    let deleted = project.is_some() && first.is_some_and(|first| !projects.contains(&first));
+    let own = match declared_length_unit(pass, project.filter(|_| project != first)) {
+        Some(Some(unit)) => unit.metres,
+        // Without the first project, one that declares no unit is read in metres.
+        None if deleted => 1.0,
+        declared => return declared.is_none() || !deleted,
+    };
     // The placeholder readers take where the first project's unit cannot be read or is not declared.
-    let file = declared(first).unwrap_or_else(|| {
+    let file = declared_length_unit(pass, first).flatten().map(|unit| unit.metres).unwrap_or_else(|| {
         let decoder = &mut ifc_lite_core::EntityDecoder::new(pass.src.content);
         first.map_or(1.0, |first| ifc_lite_core::ProjectUnits::resolve(decoder, first).length_unit().scale)
     });

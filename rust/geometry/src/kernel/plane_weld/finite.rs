@@ -53,11 +53,18 @@ fn noncollapsed(t: &Tri) -> bool {
 
 impl Edges {
     pub(super) fn new<'a>(tris: impl Iterator<Item = &'a Tri>) -> Result<Self, work::Exhausted> {
+        Self::new_bounded(tris, |units| work::spend(units).is_ok()).ok_or(work::Exhausted)
+    }
+
+    pub(super) fn new_bounded<'a>(
+        tris: impl Iterator<Item = &'a Tri>,
+        mut spend: impl FnMut(usize) -> bool,
+    ) -> Option<Self> {
         let mut edges: FxHashMap<EdgeKey, Edge> = FxHashMap::default();
         let mut order = Vec::new();
         let (mut valid, mut valid_faces, mut unpaired) = (true, true, 0usize);
         for t in tris {
-            work::spend(7)?; // source face, three edges and at most three first-seen appends
+            if !spend(7) { return None; } // source face, three edges and at most three first-seen appends
             valid_faces = valid_faces && noncollapsed(t);
             for i in 0..3 {
                 let (a, b) = (t[i], t[(i + 1) % 3]);
@@ -90,11 +97,22 @@ impl Edges {
             }
         }
         let closed = valid && valid_faces && !edges.is_empty() && unpaired == 0;
-        Ok(Self { edges, order, closed })
+        Some(Self { edges, order, closed })
     }
 
     pub(super) fn closed_edge_incidence(&self) -> bool {
         self.closed
+    }
+
+    /// Follow only paired, exactly coplanar triangles across their shared
+    /// edge. The opposite triangle has the reverse directed edge.
+    pub(super) fn across_diagonal(&self, a: Point, b: Point, third: Point) -> Option<Tri> {
+        if !self.closed { return None; }
+        let (ka, kb) = (key(&a), key(&b));
+        let edge = self.edges.get(&(ka.min(kb), ka.max(kb)))?;
+        let [Some(x), Some(y)] = edge.sides else { return None; };
+        let other = if key(&x.third) == key(&third) { y.third } else { x.third };
+        (geometry_predicates::orient3d(a, b, third, other) == 0.0).then_some([b, a, other])
     }
 
     pub(super) fn is_arris(&self, a: &Point, b: &Point) -> bool {

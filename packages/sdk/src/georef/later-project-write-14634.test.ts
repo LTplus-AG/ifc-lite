@@ -68,6 +68,23 @@ describe('bim.georef and the georeference of a later project (#14634)', () => {
     expect({ eastings, size }).toEqual({ eastings: 2600010, size: 1 });
   });
 
+  it.each([['m', 'mm', 0.001], ['mm', 'm', 1]] as const)('replaces it when the session deleted the first project, %s then %s', async (first, later, scale) => {
+    const files = (['conversion', 'epset'] as const).map((georef) => file(project(0, first), project(1, later, georef)));
+    for (const text of [...files, ifc2x3(files[1])]) {
+      const { eastings, size } = await replace(text, scale, ({ bim }) => { bim.store.removeEntity(at(1)); });
+      expect({ eastings, size }).toEqual({ eastings: 2600010, size: 1 });
+    }
+  });
+
+  it('says so when the session deleted the project whose unit the values are in', async () => {
+    const text = file(project(0, 'm'), project(1, 'mm', 'conversion'));
+    await expect(replace(text, 0.001, ({ bim }) => { bim.store.removeEntity(at(LATER + 1)); }))
+      .rejects.toThrow(new RegExp(`in the length unit of IfcProject #${LATER + 1}, which this session deleted, .*Nothing was written`));
+    // No georeference, and only the context of the project in the other unit is left.
+    await expect(replace(file(project(0, 'm'), project(1, 'mm')), 1, ({ bim }) => { for (const id of [1, 10, 11]) bim.store.removeEntity(at(id)); }))
+      .rejects.toThrow(/in the length unit of IfcProject #1, which this session deleted, .*Nothing was written/);
+  });
+
   it.each([['m', 'mm', 0.001], ['mm', 'm', 1]] as const)('IFC2X3: refuses a site the session moved to a project in another unit, %s then %s', async (first, later, scale) => {
     const moved = (from: number, to: number): Parameters<typeof replace>[2] => ({ bim }) => bim.store.setPositionalAttribute(at(from), 4, `#${to}`);
     const text = ifc2x3(file(project(0, first), project(1, later, 'epset')));

@@ -138,7 +138,7 @@ fn enforce_constraint_reports_audit_needed_when_recovery_fails() {
     // stay requested so `triangulate` runs the conformity audit at all. This is
     // the same reporting channel a post-condition rejection rides on the
     // enforce_constraint path.
-    enforce_constraint(&mut mesh, &it, a, b);
+    enforce_constraint(&mut mesh, &it, a, b, &mut Default::default());
     assert!(!edge_exists(&mesh, a, b));
     assert!(
         mesh.audit_needed,

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RelationshipType } from '@ifc-lite/data';
-import { georefPsetKey, hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, propertyDefinitionRefsOfValue, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
+import { georefPsetKey, hasUnreadableLengthUnit, inferMapUnitScaleFromLabel, laterGeoreferenceProject, propertyDefinitionRefsOfValue, resolveOwningIfcProjectId, type IfcAttributeValue } from '@ifc-lite/parser';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { ExportPass } from './step-exporter.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
@@ -22,10 +22,13 @@ export function finalLine(pass: ExportPass, ctx: PropertySetContext, id: number)
   return nativeSetLine(ctx, id, pass.sourceSchema as IfcSchemaVersion, pass.modifiedAttributes.get(id));
 }
 
-function finalRecord(pass: ExportPass, ctx: PropertySetContext, id: IfcAttributeValue | undefined): WrittenRecord | null {
+export function finalRecord(pass: ExportPass, ctx: PropertySetContext, id: IfcAttributeValue | undefined): WrittenRecord | null {
   if (typeof id !== 'number') return null;
   const line = finalLine(pass, ctx, id);
-  if (line === null) return null;
+  return line === null ? null : recordOf(line, id);
+}
+
+function recordOf(line: string, id: number): WrittenRecord | null {
   try {
     return decodeNativeSetLine(line, id);
   } catch {
@@ -158,7 +161,7 @@ export function propertySetProject(pass: ExportPass, ctx: PropertySetContext, se
 }
 
 /** The project an object is, or is placed in, as written; `undefined` for an object in none. */
-function objectProjects(pass: ExportPass, ctx: PropertySetContext, projects: readonly number[]): (object: number) => number | undefined {
+export function objectProjects(pass: ExportPass, ctx: PropertySetContext, projects: readonly number[]): (object: number) => number | undefined {
   let ownership: Ownership | undefined;
   return (object) => projects.includes(object) ? object
     : resolveOwningIfcProjectId({ ...ctx.dataStore.entityIndex, byType: pass.effective.byType }, ownership ??= ownershipAsWritten(pass, ctx), object);
@@ -185,21 +188,64 @@ export function operationSetProject(pass: ExportPass, ctx: PropertySetContext): 
 }
 
 /** The length unit `project` declares: `undefined` when it declares none, `null` when that cannot be read. */
-function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): LengthUnit | null | undefined {
+export function declaredLengthUnit(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): LengthUnit | null | undefined {
   const units = finalRecord(pass, ctx, project)?.attributes[8];
   if (typeof units !== 'number') return undefined;
   const assignment = finalRecord(pass, ctx, units);
   if (assignment?.type.toUpperCase() !== 'IFCUNITASSIGNMENT') return null;
   const members = Array.isArray(assignment.attributes[0]) ? assignment.attributes[0] : [];
-  // As the readers take it: an empty list, and a member that does not say its kind, may be a length unit.
+  // As the readers take it: an empty list may have been meant to state one.
   let declared = members.length === 0;
   for (const id of members) {
     const unit = typeof id === 'number' ? lengthUnit(pass, ctx, id) : null;
     if (unit) return unit;
-    const member = finalRecord(pass, ctx, id);
-    declared ||= member?.type.toUpperCase() !== 'IFCMONETARYUNIT' && ['', 'LENGTHUNIT'].includes(token(member?.attributes[1]));
+    declared ||= mayBeLengthUnit(finalRecord(pass, ctx, id));
   }
   return declared ? null : undefined;
+}
+
+/** The slot of each record of a length unit that names the next one. */
+const UNIT_REFS: Readonly<Record<string, number>> = { IFCCONVERSIONBASEDUNIT: 3, IFCCONVERSIONBASEDUNITWITHOFFSET: 3, IFCMEASUREWITHUNIT: 1 };
+
+/** Record `id` as the opened file states it. */
+export function sourceRecord(ctx: PropertySetContext, id: IfcAttributeValue | undefined): WrittenRecord | null {
+  const line = typeof id === 'number' ? entityLineText(ctx, id) : null;
+  return line === null ? null : recordOf(line, id as number);
+}
+
+/**
+ * Whether this session changed the length unit of `project` of the opened file, or a record it is made of. Its other
+ * units do not count, unless one of them was or became the length unit.
+ */
+export function isLengthUnitEdited(pass: ExportPass, ctx: PropertySetContext, project: number): boolean {
+  const read = (id: IfcAttributeValue | undefined) => finalRecord(pass, ctx, id);
+  const written = lengthUnitMembers(read, project);
+  const before = lengthUnitMembers((id) => sourceRecord(ctx, id), project);
+  if (written.length !== before.length || written.some((id, at) => id !== before[at])) return true;
+  const seen = new Set<number>();
+  const edited = (id: IfcAttributeValue | undefined): boolean => {
+    if (typeof id !== 'number' || seen.has(id)) return false;
+    seen.add(id);
+    if (finalLine(pass, ctx, id) !== entityLineText(ctx, id)) return true;
+    const record = read(id);
+    const slot = record ? UNIT_REFS[record.type.toUpperCase()] : undefined;
+    return slot !== undefined && edited(record?.attributes[slot]);
+  };
+  return written.some(edited);
+}
+
+/** The members of the unit list of `project` that are, or may be, its length unit; what it names instead of a list. */
+function lengthUnitMembers(read: (id: IfcAttributeValue | undefined) => WrittenRecord | null, project: number): IfcAttributeValue[] {
+  const units = read(project)?.attributes[8] ?? null;
+  const list = read(units);
+  if (list?.type.toUpperCase() !== 'IFCUNITASSIGNMENT') return [units];
+  const members = list.attributes[0];
+  return Array.isArray(members) ? members.filter((id) => mayBeLengthUnit(read(id))) : [];
+}
+
+/** A member that does not say its kind may be a length unit, as the readers take it. */
+function mayBeLengthUnit(member: WrittenRecord | null): boolean {
+  return member?.type.toUpperCase() !== 'IFCMONETARYUNIT' && ['', 'LENGTHUNIT'].includes(token(member?.attributes[1]));
 }
 
 /**
@@ -213,15 +259,34 @@ export function isUnitUnreadable(pass: ExportPass, ctx: PropertySetContext, proj
 
 /**
  * Whether a number in the file's length unit means the same for `project`, as written (`hasFileLengthUnit` in
- * `@ifc-lite/parser`): a georeference that belongs to no later project in another unit is in that unit.
+ * `@ifc-lite/parser`): a georeference that belongs to no later project in another unit is in that unit, also where this
+ * session deleted the first project, which names it.
  */
 export function hasFileUnit(pass: ExportPass, ctx: PropertySetContext, project: number | undefined): boolean {
   if (isUnitUnreadable(pass, ctx, project)) return false;
-  const first = pass.effective.byType.get('IFCPROJECT')?.[0];
-  const own = project === first ? null : declaredLengthUnit(pass, ctx, project);
-  if (!own) return true;
+  const projects = pass.effective.byType.get('IFCPROJECT') ?? [];
+  const first = fileProject(ctx) ?? projects[0];
+  if (project === undefined || project === first) return true;
+  const deleted = first !== undefined && !projects.includes(first);
+  const declared = declaredLengthUnit(pass, ctx, project);
+  if (declared === null) return !deleted;
+  // Without the first project, one that declares no unit is read in metres.
+  const own = declared?.metres ?? (deleted ? 1 : undefined);
+  if (own === undefined) return true;
   const file = declaredLengthUnit(pass, ctx, first)?.metres ?? ctx.dataStore.lengthUnitScale ?? 1;
-  return Math.abs(own.metres - file) <= 1e-9 * Math.max(own.metres, file);
+  return Math.abs(own - file) <= 1e-9 * Math.max(own, file);
+}
+
+/** The first project of the opened file, whatever this session deleted since. */
+function fileProject(ctx: PropertySetContext): number | undefined {
+  // @raw-entity-enumeration-ok the unit of the opened file is the one the values are in
+  return ctx.dataStore.entityIndex.byType.get('IFCPROJECT')?.[0];
+}
+
+/** Whether this session deleted the project whose length unit the values of the georeference are in. */
+export function isUnitProjectDeleted(pass: ExportPass, ctx: PropertySetContext): boolean {
+  const project = laterGeoreferenceProject(ctx.dataStore) ?? fileProject(ctx);
+  return project !== undefined && !(pass.effective.byType.get('IFCPROJECT') ?? []).includes(project);
 }
 
 /**

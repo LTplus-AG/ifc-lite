@@ -179,6 +179,31 @@ Lessons:
   so core geometry never pulls the full multi-schema attribute registries into
   `wasm-core`.
 
+## Reuse inside one exact cut (#16073)
+
+**Shipped: three values the exact kernel worked out again within one cut are
+kept.** `tritri_ends` places each end of a crossing on the line once for all
+five compares; the interner keeps `point_to_f64` per vertex; recovery keeps a
+face's vertex list until a constraint finds an edge missing. Geometry,
+diagnostics and the exact-work count are unchanged. The PR has the figures.
+
+Lessons:
+
+- **Keep the value, never the verdict.** The exact-work count decides where a
+  hard element falls back, so a skipped predicate that would have escalated
+  changes geometry near the cap. None of the three kept values counts. Reusing
+  a constraint's chain across passes would skip counted predicates, so it was
+  left out.
+- **Keep the result of the same function.** The cached lambda looks like a
+  cheaper source for the f64 image, but its positive denominator can give a
+  zero the other sign.
+- **Take the invalidation from a report that already exists.**
+  `recover_subsegment` already reports every missing edge, and only a missing
+  edge lets either recovery touch the triangles.
+- **Two checkouts must not share a target directory.** Their crates get the same
+  symbol hash, so cargo linked the base library into the "changed" probe and
+  the comparison read as no gain. Look for a symbol of the change in the binary.
+
 ## Enclosed voids need no boolean cut (#14136)
 
 **Shipped: `prism_cut::sealed` takes vertical openings that lie wholly inside
@@ -1141,6 +1166,29 @@ checks closure before adopting it.
 
 The native load probe kept byte-identical meshes on FZK-Haus, ISSUE_129 and
 Holter, and the optimized WebAssembly engine shrank.
+
+## Seam conform looks candidates up by position (#15259, #16073)
+
+**Shipped, output-identical.** After boolean cuts, consolidation matches each
+merged face and fallback triangle bucket against seam vertices kept by abutting
+buckets. Previously every ring vertex and every ring edge scanned the bucket's
+entire candidate list, turning faces with many holes or many raw triangles into
+a quadratic pass across `conform_plans`, `snap_near_duplicates`, and
+`conform_ring`. `csg/consolidate/conform/candidates.rs` now sorts a bucket's
+candidates by x and by y once when both the candidate count and ring vertex
+count clear a small threshold, and each lookup reads only the shorter axis
+window around the vertex or edge.
+
+The sort happens once per bucket. Sorting again for every ring or raw triangle
+was tried and made the arc wall in #16073 more than twice as expensive as the
+scan. Sorting by x alone left part of the gain behind on that wall, whose end faces
+stack many regions over the same x.
+
+**Lesson:** preserve the caller's exact acceptance predicate and tie-break by
+the candidate's original list index. A window only drops candidates the exact
+test already refuses (with padding for floating-point subtraction and
+perpendicular tolerance), and non-finite or overflow-prone coordinates fall back
+to the full scan so the output stays bit-identical across native and wasm.
 
 ## Consolidation runs each retention variant once
 

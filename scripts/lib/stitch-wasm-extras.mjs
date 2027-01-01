@@ -25,6 +25,7 @@ import { compareWasmExports } from './wasm-export-parity.mjs';
 
 const INTERNAL_BRIDGE_EXPORTS = new Set(['__ifcLiteSetBlobRasterDecoder', '__ifcLiteDecodeBlobRaster']);
 const BLOB_RASTER_BRIDGE_JS = `let __blobRasterMissingWarned = false;
+let __blobRasterLoadingWarned = false;
 function __decodeBlobRasterBridge(bytes) {
   let mod = __extrasMod;
   if (!mod && !__extrasReady) {
@@ -37,6 +38,13 @@ function __decodeBlobRasterBridge(bytes) {
       }
       return undefined;
     }
+  }
+  if (!mod && __extrasReady) {
+    if (!__blobRasterLoadingWarned) {
+      __blobRasterLoadingWarned = true;
+      console.warn('[ifc-lite] Embedded IfcBlobTexture decoder is still loading; continuing without texture. Await initExtras() before loading a textured model synchronously.');
+    }
+    return undefined;
   }
   if (!mod || typeof mod.__ifcLiteDecodeBlobRaster !== 'function') {
     if (!__blobRasterMissingWarned) {

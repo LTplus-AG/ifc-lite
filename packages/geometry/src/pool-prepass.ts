@@ -225,6 +225,9 @@ export function installPoolPrepass(host: PrepassHost) {
         // prepassDone flips even when totalJobs === 0.
         if (!prepassCompleteSeen) {
           prepassCompleteSeen = true;
+          // Meta describes only the first project. With no jobs, wait for
+          // all project units before restoring the whole-file event (#7678).
+          if (prepassJobsTotal === 0 && refusal?.wholeFileEvent) eventQueue.push(refusal.wholeFileEvent);
           refusal?.report();
           onPrepassComplete();
         }

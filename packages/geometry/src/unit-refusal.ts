@@ -12,15 +12,17 @@ const usable = (scale: number) => Number.isFinite(scale) && scale > 0;
 export function unitRefusal(refused: boolean | undefined, units?: ProjectUnitColumns) {
   if (!refused && !hasRefusedProjectUnitClass(units)) return;
   const total = !units || !units.lengthScales.some(usable);
+  const wholeFileEvent: UnitRefusedEvent | undefined = total ? { type: 'unitRefused' } : undefined;
   const lookup = total ? undefined : buildProjectUnitLookup(units);
   const sample: number[] = [];
   let count = 0;
   return {
+    wholeFileEvent,
     add(jobs: Uint32Array): UnitRefusedEvent | undefined {
       const first = count === 0;
       if (!lookup) {
         count += jobs.length / 3;
-        return first && count ? { type: 'unitRefused' } : undefined;
+        return first && count ? wholeFileEvent : undefined;
       }
       for (let i = 0; i < jobs.length; i += 3) {
         const id = jobs[i]!;
@@ -45,9 +47,9 @@ export function unitRefusal(refused: boolean | undefined, units?: ProjectUnitCol
 }
 
 export function reportUnitRefusal(prePass: ByteStreamingPrePassResult) {
-  if (!prePass.totalJobs || !prePass.jobs) return;
   const refusal = unitRefusal(prePass.unitRefused, prePass.projectUnits);
   if (!refusal) return;
+  if (!prePass.totalJobs || !prePass.jobs) return refusal.wholeFileEvent;
   const event = refusal.add(prePass.jobs);
   refusal.report();
   return event;

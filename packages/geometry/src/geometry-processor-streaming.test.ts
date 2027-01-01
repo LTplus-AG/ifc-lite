@@ -213,6 +213,26 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
 
   // #7678: the pre-pass wire sends `unitRefused: true` (unitScale NaN) for an
   // unusable length unit. The stream must say so, not complete empty and silent.
+  it('keeps the zero-job refusal on the stream but not the small adaptive path (#7678, #16104)', async () => {
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      jobs: new Uint32Array(), totalJobs: 0, unitScale: NaN, unitRefused: true,
+      rtcOffset: new Float64Array(3), needsShift: false,
+    });
+    const processor = new GeometryProcessor();
+    const input = new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCPROJECT();ENDSEC;END-ISO-10303-21;');
+    try {
+      const streamed = [];
+      for await (const event of processor.processStreaming(input)) streamed.push(event.type);
+      expect(streamed).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
+
+      const adaptive = [];
+      for await (const event of processor.processAdaptive(input)) adaptive.push(event.type);
+      expect(adaptive).toEqual(['start', 'model-open', 'batch', 'complete']);
+    } finally {
+      processor.dispose();
+    }
+  });
+
   it('announces a refused length unit instead of completing empty and silent', async () => {
     wasmMocks.buildPrePassOnce.mockReturnValue({
       jobs: Uint32Array.of(1, 0, 1),

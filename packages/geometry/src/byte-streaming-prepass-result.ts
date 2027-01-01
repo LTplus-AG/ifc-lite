@@ -38,7 +38,8 @@ export interface ByteStreamingPrePassResult {
 }
 
 /**
- * Streamed once when at least one project with scheduled products has an unusable length unit.
+ * Streamed once when an unusable length unit affects scheduled products.
+ * Full streams and worker pools also report a whole-file refusal with no jobs.
  * Geometry from other projects with usable units can still follow.
  */
 export interface UnitRefusedEvent {

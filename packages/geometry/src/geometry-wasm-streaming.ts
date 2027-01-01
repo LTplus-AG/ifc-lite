@@ -83,7 +83,8 @@ function collectMeshesFromPrePass(
   prePass: ByteStreamingPrePassResult,
   sharedRtcOffset?: { x: number; y: number; z: number },
 ): CollectedMeshes {
-  const refused = reportUnitRefusal(prePass);
+  // The small adaptive path has always emitted an empty batch for zero jobs.
+  const refused = prePass.totalJobs ? reportUnitRefusal(prePass) : undefined;
   const omittedTypeRecords = readOmittedTypeRecords(api); // F2 #8341: before the next install resets it
   const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
   const meshes: MeshData[] = [];

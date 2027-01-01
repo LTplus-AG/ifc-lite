@@ -407,5 +407,5 @@ fn rings_orders_multiple_loops_and_refuses_broken_graphs() {
 fn rings_refuses_a_point_number_above_32_bits() {
     let last = u32::MAX as usize;
     assert_eq!(rings(&[[last, 1, 2]], &[0]), Some(vec![vec![1, 2, last]]));
-    assert_eq!(rings(&[[last + 1, 1, 2]], &[0]), None);
+    assert_eq!(rings(&[[last + 1, 2, 1]], &[0]), None);
 }

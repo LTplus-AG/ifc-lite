@@ -132,7 +132,7 @@ const written = async (index: number) => (await blobs[index].text()).replace(/FI
 describe('which warnings are asked about', () => {
   const SEVERAL = [{ message: 'x', code: 'mergeSeveralProjects' as const, params: { projects: 2 } }];
   // `mergeFederated` always comes with the sentence that says what it does to other programs.
-  const warning = (code: string, params = code === 'mergeFederated' ? { units: 'length, plane angle' } : {}, also = code === 'mergeFederated' ? SEVERAL : undefined): ExportWarning => exportWarnings({
+  const warning = (code: string, params: Record<string, string> = code === 'mergeFederated' ? { units: 'length, plane angle' } : {}, also = code === 'mergeFederated' ? SEVERAL : undefined): ExportWarning => exportWarnings({
     warnings: [code], warningDetails: [{ message: code, code: code as ExportWarningCode, params: { count: 2, project: '#1', units: 'MASSUNIT', unit: 'm', readIn: 'mm', factor: '0.001', total: 2, ...params }, also }],
   })[0];
   const codes = Object.keys(exportWarningsEn).map((key) => key.slice('exportWarning.'.length)).filter((code) => !code.includes('.'));

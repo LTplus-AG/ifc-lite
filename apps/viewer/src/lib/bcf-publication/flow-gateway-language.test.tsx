@@ -1040,7 +1040,7 @@ test('offline TypeError and HTTP 503 with bearer "server-unreachable" or "server
     const refused = flowRefusalFrom(caught);
     assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
     const detailParam = refused.message?.params?.detail;
-    assert.ok(detailParam && typeof detailParam === 'object' && detailParam.message,
+    assert.ok(detailParam && typeof detailParam === 'object' && 'reason' in detailParam && detailParam.message,
       `bearer "${token}" must carry a localized detail refusal, never scrubbed English`);
     assert.equal(persistedStringValues(detailParam).some(v => v.toLowerCase().includes(token)), false,
       `bearer "${token}" must not appear in detail refusal values`);
@@ -1093,7 +1093,7 @@ test('offline TypeError and HTTP 503 with bearer "server-unreachable" or "server
     const refused = flowRefusalFrom(caught);
     assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
     const detailParam = refused.message?.params?.detail;
-    assert.ok(detailParam && typeof detailParam === 'object' && detailParam.message,
+    assert.ok(detailParam && typeof detailParam === 'object' && 'reason' in detailParam && detailParam.message,
       'HTTP 503 bearer "server" must carry a localized remote-failure detail refusal');
     assert.equal(detailParam.message.labelKey, 'featureRefusal.bcf.remoteFailure');
     assert.equal(persistedStringValues(detailParam).some(v => v.toLowerCase().includes(token)), false,

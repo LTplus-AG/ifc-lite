@@ -84,7 +84,7 @@ describe('parseFederationSetupFile validation (fails loudly on malformed input)'
   it('rejects a wrong format version instead of silently coercing', () => {
     const result = parseFederationSetupFile(JSON.stringify({ formatVersion: 99, slots: [] }));
     assert.strictEqual(result.ok, false);
-    if (!result.ok) assert.match(result.error, /Unsupported federation setup version/);
+    if (!result.ok) assert.match(result.error, /Unsupported project setup version/);
   });
 
   it('rejects zero slots', () => {

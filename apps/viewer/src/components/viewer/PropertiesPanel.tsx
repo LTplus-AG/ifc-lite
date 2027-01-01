@@ -30,6 +30,7 @@ import { EntityPositionSection } from './properties/EntityPositionSection';
 import { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { groupMembersForRef } from './properties/merge-relationship-data';
 import { filterMaterialPropertyGroups, filterPropertySets, filterQuantitySets, matchesPropertySearch, searchTabForHits } from './properties/propertySearch';
+import { EditMarksContext } from './properties/EditMarks';
 import { PropertyFindBox } from './properties/PropertyFindBox';
 import { findAssociationAttributes } from './properties/associationAttributeSearch';
 import { SelectionSummaryPanel } from './properties/SelectionSummaryPanel';
@@ -99,6 +100,8 @@ export function PropertiesPanel() {
 
   const multiSelectionCount = useViewerStore((s) => s.selectedEntitiesSet.size);
   const [find, setFind] = useState('');
+  const [editMarks, setEditMarks] = useState(false); // "Edit" stays on from one element to the next
+  const editMarksState = useMemo(() => ({ shown: editMarks, toggle: () => setEditMarks((on) => !on) }), [editMarks]);
   // The bSDD tab queries buildingSMART's service, a third party (`lib/features`).
   const bsdd = isFeatureEnabled('privacy.third-party');
 
@@ -208,7 +211,9 @@ export function PropertiesPanel() {
 
   // Overlay (authored) entities take precedence over parsed entityNode sentinels.
   const renderedEntityType = overlayEntity?.type ?? entityNode?.type ?? 'Unknown';
-  const renderedEntityName = overlayAttr(2) ?? entityNode?.name ?? undefined;
+  // The title follows a renaming of this session, like the row below it and the tree.
+  const shownName = attributes.find((attribute) => attribute.name === 'Name');
+  const renderedEntityName = (overlayAttr(2) ?? (shownName ? String(shownName.value) : entityNode?.name)) || undefined;
   const renderedEntityGlobalId = overlayAttr(0) ?? entityNode?.globalId;
   const renderedSpatialInfo = spatialInfo;
   const renderedQuantitiesWithInheritedType = inheritedTypeQuantities.quantities;
@@ -344,6 +349,7 @@ export function PropertiesPanel() {
         </output>
       )}
 
+      <EditMarksContext.Provider value={editMarksState}>
       <PropertiesOverviewSections
         findQuery={findQuery}
         editMode={editMode}
@@ -378,6 +384,7 @@ export function PropertiesPanel() {
         visibleDocumentCount={visibleDocumentCount} onSelectRelatedEntity={handleSelectRelatedEntity}
         onIsolateGroupMembers={handleIsolateGroupMembers}
       />
+      </EditMarksContext.Provider>
     </PropertiesScrollLayout>
   );
 }

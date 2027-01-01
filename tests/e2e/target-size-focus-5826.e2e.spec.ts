@@ -19,6 +19,7 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { existsSync } from 'fs';
 import { join } from 'path';
+import { clickPanelWindowCommand } from './panel-header.helpers';
 
 const STORE = '__ifc_lite_viewer_store__';
 const FIXTURE = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
@@ -209,7 +210,7 @@ test.describe('#5826 target size and focus visibility', () => {
     ).toEqual([]);
   });
 
-  test('loaded sidebar Split and Collapse chrome have 24px targets and keep their actions (#6340)', async ({ page }) => {
+  test('the title row of a docked panel has 24px targets, and its menu splits and folds the sidebar (#6340)', async ({ page }) => {
     await page.goto('/?model=/samples/building-architecture.ifc');
     await page.waitForFunction((key) => {
       const store = (globalThis as Record<string, unknown>)[key] as
@@ -220,18 +221,17 @@ test.describe('#5826 target size and focus visibility', () => {
         && [...state.models.values()][0].ifcDataStore != null;
     }, STORE, { timeout: 120000 });
 
-    const split = page.getByRole('button', { name: 'Split panel', exact: true }).first();
-    const collapse = page.getByRole('button', { name: 'Collapse sidebar to icons', exact: true }).first();
-    for (const button of [split, collapse]) {
+    const row = page.locator('[data-panel-title-row]').first();
+    const collapse = row.getByRole('button', { name: 'Collapse sidebar to icons', exact: true });
+    for (const button of [row.locator('[data-panel-overflow]'), collapse]) {
       await expect(button).toBeVisible();
       const rect = await button.boundingBox();
       expect(rect, 'the sidebar button has a rendered hit target').not.toBeNull();
       expect(Math.min(rect!.width, rect!.height), 'sidebar chrome hit target is at least 24px').toBeGreaterThanOrEqual(MIN_TARGET_PX);
     }
 
-    await split.click();
-    await expect(page.getByRole('menuitem').first()).toBeVisible();
-    await page.getByRole('menuitem').first().click();
+    await clickPanelWindowCommand(page, 'Show a panel below');
+    await page.getByRole('menuitem', { name: 'Issues', exact: true }).click();
     await expect.poll(() => page.evaluate((key) => {
       const store = (globalThis as Record<string, unknown>)[key] as
         { getState: () => { sidebarSecondaryPanel: string | null } };

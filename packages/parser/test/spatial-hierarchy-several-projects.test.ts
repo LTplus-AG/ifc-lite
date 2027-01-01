@@ -97,6 +97,23 @@ describe('every IfcProject of a file is in the spatial hierarchy (#16085)', () =
     expect(roots(new SpatialHierarchyBuilder().buildFromCache(store.entities, store.relationships)!)).toEqual(BOTH);
   });
 
+  it.each([['plain scan', false], ['load with a ready index', true]])('gives each project its own unit where the first one has the higher id, in a %s', async (_load, ready) => {
+    // A ready index lists the records by id, so the project named first is then not the first of the file.
+    const text = `ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n${[
+      ...records({ unit: MILLIMETRE, elevation: '4000.', walls: 3 }, 2), ...records(FIRST, 1)].join('\n')}\nENDSEC;\nEND-ISO-10303-21;`;
+    const rows = [...text.matchAll(/^#(\d+)=.*;$/gm)].map((match) => ({ id: Number(match[1]), start: match.index, length: match[0].length }));
+    const { spatialHierarchy } = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, {
+      disableWorkerScan: true,
+      ...(ready ? { preScannedEntityIndex: {
+        ids: Uint32Array.from(rows, (row) => row.id), starts: Uint32Array.from(rows, (row) => row.start),
+        lengths: Uint32Array.from(rows, (row) => row.length), oversizedIdCount: 0, malformedRecordCount: 0,
+      } } : {}),
+    });
+    expect(roots(spatialHierarchy!)).toEqual(ready ? BOTH : [...BOTH].reverse());
+    expect(spatialHierarchy!.storeyElevations.get(104)).toBeCloseTo(3, 9);
+    expect(spatialHierarchy!.storeyElevations.get(204)).toBeCloseTo(4, 9);
+  });
+
   it('lists what a later project aggregates directly', async () => {
     const store = await parse([FIRST, { unit: METRE, elevation: '4.', walls: 1 }], [
       `#300=IFCWALL(${guid(300)},$,'loose',$,$,$,$,$,$);`,

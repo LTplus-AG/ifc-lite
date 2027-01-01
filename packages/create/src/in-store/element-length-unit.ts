@@ -12,11 +12,11 @@
  * another length unit is refused.
  */
 
-import { projectLengthScale, resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
+import { projectLengthUnitScale, resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
 
 type UnitSource = Partial<Pick<IfcDataStore, 'source' | 'entityIndex' | 'relationships'>>;
 
-/** `projectLengthScale` of the later projects asked for, per file. */
+/** `projectLengthUnitScale` of the later projects asked for, per file. */
 const projectScales = new WeakMap<object, Map<number, number | null | undefined>>();
 
 function projectIds(store: UnitSource): readonly number[] {
@@ -43,7 +43,7 @@ export function elementLengthUnitScale(store: UnitSource, expressId: number, fil
   if (owner === undefined || owner === projectIds(store)[0]) return fileScale;
   let known = projectScales.get(entityIndex);
   if (!known) projectScales.set(entityIndex, known = new Map());
-  if (!known.has(owner)) known.set(owner, projectLengthScale(source, entityIndex, owner));
+  if (!known.has(owner)) known.set(owner, projectLengthUnitScale({ source, entityIndex }, owner));
   const scale = known.get(owner);
   return scale === undefined ? fileScale : scale;
 }

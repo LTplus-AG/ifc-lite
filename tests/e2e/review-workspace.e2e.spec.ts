@@ -54,10 +54,10 @@ test('review workspace joins clash findings and a BCF topic into one card with o
   const review = page.getByRole('region', { name: 'Review results', exact: true });
   await expect(review).toBeVisible();
   await expect(review.locator('[data-review-card]').first()).toBeVisible();
-  await expect(review).toContainText('BCF topics');
+  await expect(review).toContainText('issues');
   const sources = await review.locator('[data-review-card]').first().innerText();
   expect(sources).toContain('Clash');
-  expect(sources).toContain('BCF topic');
+  expect(sources).toContain('Issue');
   await page.screenshot({ path: testInfo.outputPath('review-1-cards.png') });
 
   const first = review.locator('[data-review-card]').first();
@@ -83,7 +83,7 @@ test('review workspace joins clash findings and a BCF topic into one card with o
   await modelsReady(page, 2);
   const panel = page.getByRole('region', { name: 'Review results' });
   await page.getByRole('button', { name: 'Refresh from the analyses' }).click();
-  await expect(panel.locator('[data-review-card][data-card-identity="unvalidated"]').filter({ hasText: 'BCF topic' }).first()).toBeVisible();
+  await expect(panel.locator('[data-review-card][data-card-identity="unvalidated"]').filter({ hasText: 'Issue' }).first()).toBeVisible();
   await expect(panel).toContainText('could not be matched to exactly one loaded model and');
   await page.screenshot({ path: testInfo.outputPath('review-4-federation-ambiguous.png') });
 });

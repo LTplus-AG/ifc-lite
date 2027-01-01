@@ -214,7 +214,7 @@ test('#16003 progress is shown, a second press cannot start, and a topic edited 
   press();
   try {
     await waitFor(() => peer.writes.length === 1, 'first write under way');
-    await outcome('Publishing topic 1 of 2');
+    await outcome('Publishing issue 1 of 2');
     assert.equal(publishAll()?.disabled, true);
     edit('b', { title: 'Second, revised' });
   } finally { release(); }

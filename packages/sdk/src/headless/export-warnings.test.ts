@@ -101,3 +101,29 @@ describe('a value saved without its unit (#14672)', () => {
     });
   });
 });
+
+const TWO_PROJECTS = FILE.replace('ENDSEC;\nEND-ISO', `#30=IFCPROJECT('0YvCT2_$X3_xJG3rzD8L_9',$,'Annex',$,$,$,$,$,#31);
+#31=IFCUNITASSIGNMENT((#32));
+#32=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#33=IFCSITE('0SiteGlobalId000000033',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#34=IFCRELAGGREGATES('0RelGlobalId0000000034',$,$,$,#30,(#33));
+ENDSEC;
+END-ISO`);
+const LEFT_BEHIND = 'IfcProject #30 "Annex" was deleted, but its elements stay in the file. Their numbers are in mm and are now read in m, '
+  + 'so they have 1000 times their real size (elements affected: 1).';
+
+it('says what a deleted project leaves in another length unit, to the caller and on the console (#16082)', async () => {
+  const { bim } = await openModel(new TextEncoder().encode(TWO_PROJECTS));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const warnings: string[] = [];
+  const save = () => bim.export.ifc(undefined, { onWarnings: (list) => { warnings.push(...list); } });
+  save();
+  expect(warnings).toEqual([]);
+  const [model] = bim.model.list();
+  bim.store.removeEntity({ modelId: model.id, expressId: 30 });
+  save();
+  expect(warnings).toContain(LEFT_BEHIND);
+  warn.mockClear();
+  bim.export.ifc();
+  expect(warn.mock.calls.flat()).toContain(`[bim.export.ifc] ${LEFT_BEHIND}`);
+});

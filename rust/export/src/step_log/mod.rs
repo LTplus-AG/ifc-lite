@@ -37,6 +37,7 @@ mod collect;
 mod counts;
 mod cow;
 mod created;
+mod deleted_project;
 mod deleted_set_records;
 mod effective;
 mod entities;

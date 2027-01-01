@@ -67,7 +67,7 @@ export { RelationshipExtractor } from './relationship-extractor.js';
 export { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 export { propertyDefinitionsInModel } from './property-definition-members.js';
 export { SpatialHierarchyBuilder } from './spatial-hierarchy-builder.js';
-export { projectLengthScale, projectLengthScales } from './project-length-scales.js';
+export { projectLengthScales } from './project-length-scales.js';
 export {
   CONVERSION_BASED_UNIT_FACTORS,
   SI_PREFIX_MULTIPLIERS, extractLengthUnitScale, declareLengthUnitScale,
@@ -144,7 +144,7 @@ export { relatingValue } from './relation-members.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
 export { inferMapUnitScaleFromLabel, normalizeMapUnitName } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
 export { extractGeoreferenceCandidatesOnDemand, laterGeoreferenceProject } from './on-demand-georeferencing.js';
-export { contextOwnerProject, georeferenceLengthUnitScale, hasFileLengthUnit, hasUnreadableLengthUnit } from './georef-owner.js';
+export { contextOwnerProject, georeferenceLengthUnitScale, hasFileLengthUnit, hasUnreadableLengthUnit, projectLengthUnitScale, propertySetOwnerProject } from './georef-owner.js';
 export { extractGeoreferencing, mapAxisPair, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
 export { buildClassificationUsageTree, type ClassificationEdition, type ClassificationUsageNode } from './classification-usage-tree.js';

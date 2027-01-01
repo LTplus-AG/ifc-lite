@@ -8,9 +8,16 @@
  * toolbar's cold boot does not pull in `selector-to-rules.ts`.
  */
 
+import { Suspense } from 'react';
 import { Search, Clock, X } from 'lucide-react';
+import { CommandPaletteIcon } from '@/icons';
+import { cn } from '@/lib/utils';
+import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { useTranslation } from '@/i18n';
 import { PlainButton } from '@/components/ui/plain-button';
+import { lazyChunk } from '@/lib/lazy-chunk';
+
+const FunctionMatches = lazyChunk(() => import('./FunctionMatches').then((m) => ({ default: m.FunctionMatches })));
 
 interface VimCycleHintProps {
   query: string;
@@ -88,5 +95,42 @@ export function RecentsPopoverBody({ recents, onPick, onClear }: RecentsPopoverP
         </PlainButton>
       ))}
     </div>
+  );
+}
+
+interface FunctionSearchRowProps {
+  query: string;
+  /** Enter picks this row: no part matches what was typed. */
+  highlighted: boolean;
+  onOpen: () => void;
+}
+
+/** The last row of the search box's list: the same words, looked up among the functions. */
+export function FunctionSearchRow({ query, highlighted, onOpen }: FunctionSearchRowProps) {
+  const { t } = useTranslation();
+  const text = query.trim();
+  return (
+    <PlainButton row
+      // WAI-ARIA listbox option inside Radix PopoverContent[role="listbox"].
+      // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
+      role="option"
+      aria-selected={highlighted}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onOpen}
+      className={cn(
+        'flex items-center gap-2 border-t border-border px-3 py-2 text-xs first:border-t-0',
+        highlighted ? 'bg-active-surface' : 'hover:bg-muted',
+      )}
+    >
+      <CommandPaletteIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate">
+        {text ? (
+          <Suspense fallback={t('searchModal.inline.functionsFor', { query: text })}>
+            <FunctionMatches query={text} loose={highlighted} />
+          </Suspense>
+        ) : t('searchModal.inline.functions')}
+      </span>
+      <kbd className="shrink-0 rounded border border-border bg-muted px-1 font-mono text-2xs text-muted-foreground">{shortcutLabel('ui.commandPalette')}</kbd>
+    </PlainButton>
   );
 }

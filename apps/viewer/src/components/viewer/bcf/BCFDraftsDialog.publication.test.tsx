@@ -29,7 +29,7 @@ function button(label: RegExp): HTMLButtonElement {
   return found;
 }
 function topicRegion(title: string): HTMLElement {
-  const region = document.body.querySelector(`section[aria-label="Draft topic ${title}"]`);
+  const region = document.body.querySelector(`section[aria-label="Draft issue ${title}"]`);
   if (!(region instanceof HTMLElement)) throw new Error(`no topic ${title}`);
   return region;
 }
@@ -53,21 +53,21 @@ test('publish shows per-topic receipts, explains an unknown outcome and resolves
   assert.deepEqual([...assignee.options].map(option => option.value), ['', LOCAL_BCF_USER], 'assignees come only from the server user list');
 
   peer.state.loseNextWriteResponse = true;
-  click(button(/^Publish 2 topics$/));
+  click(button(/^Publish 2 issues$/));
   await waitFor(() => /Sent 3: 2 confirmed, 0 refused, 1 unknown, 2 waiting/.test(text()), 'dispatch report');
   assert.match(topicRegion('Riser through core walls').textContent ?? '', /Publication outcome unknown/);
-  assert.match(topicRegion('East wall penetration').textContent ?? '', /Published as server topic [0-9a-f-]{36}/);
+  assert.match(topicRegion('East wall penetration').textContent ?? '', /Published as server issue [0-9a-f-]{36}/);
   const guidance = [...document.body.querySelectorAll('[role="alert"]')].map(node => node.textContent).join(' ');
   assert.match(guidance, /never sent again automatically/);
   assert.equal(peer.state.topics.size, 2, 'the lost create was committed by the server');
 
-  click(button(/^Publish 2 topics$/));
+  click(button(/^Publish 2 issues$/));
   await waitFor(() => /Sent 0:/.test(text()), 'republish sends nothing while the outcome is unknown');
   assert.equal(peer.state.receivedWrites, 3);
 
   click(button(/^Check server$/));
-  await waitFor(() => /Published as server topic/.test(topicRegion('Riser through core walls').textContent ?? ''), 'check recorded the receipt');
-  click(button(/^Publish 2 topics$/));
+  await waitFor(() => /Published as server issue/.test(topicRegion('Riser through core walls').textContent ?? ''), 'check recorded the receipt');
+  click(button(/^Publish 2 issues$/));
   await waitFor(() => /Sent 2:/.test(text()) && /5 of 5 writes confirmed/.test(text()), 'dependents resumed');
   assert.equal(peer.state.topics.size, 2, 'no duplicate topic');
   assert.match(text(), /5 of 5 writes confirmed/);
@@ -85,7 +85,7 @@ test('reviewers split and merge topics in the dialog and every edit is saved dur
   const splitBoxes = [...riser.querySelectorAll('input[type="checkbox"]')].filter(box => /for splitting/.test(box.getAttribute('aria-label') ?? ''));
   assert.equal(splitBoxes.length, 3);
   click(splitBoxes[2]);
-  click(button(/^Split 1 finding into a new topic$/));
+  click(button(/^Split 1 finding into a new issue$/));
   await waitFor(() => useBcfDraftLibrary.getState().entries[0]?.topics.length === 3
     && useBcfDraftLibrary.getState().status.items[batch.id] === 'saved', 'split committed');
   assert.deepEqual(useBcfDraftLibrary.getState().entries[0].topics.map(topic => topic.members.length), [2, 1, 1]);

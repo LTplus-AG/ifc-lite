@@ -19,7 +19,7 @@ import type { TourDefinition } from '../types';
 export const LENS_TOUR: TourDefinition = {
   id: 'lens',
   get title() { return resolve('tours.title.lens'); },
-  description: 'Apply a lens to recolor the model by rules, then isolate one value from its legend.',
+  description: 'Apply a coloring to the model, then isolate one value from its legend.',
   minutes: 2,
   version: 1,
   panel: 'lens',
@@ -33,8 +33,8 @@ export const LENS_TOUR: TourDefinition = {
       kind: 'action',
       anchor: activityAnchor('lens'),
       placement: 'left',
-      title: 'Open Lens rules',
-      body: 'Open the Lens panel from the sidebar rail, or press Alt+5. Lenses recolor the model by rules.',
+      title: 'Open Color by',
+      body: 'Open Color by from the Home tab or the right edge, or press Alt+5. It colors the model by rules.',
       gate: { predicate: (s) => s.lensPanelVisible },
     },
     {
@@ -44,7 +44,7 @@ export const LENS_TOUR: TourDefinition = {
       panel: 'lens',
       placement: 'left',
       title: 'Rules that color your view',
-      body: 'A lens colors, fades, or hides elements that match rules: class, property, material, model, or zone. The built-in lenses are ready to use.',
+      body: 'A coloring colors, fades, or hides elements that match rules: class, property, material, model, or zone. The built-in colorings are ready to use.',
     },
     {
       id: 'apply-lens',
@@ -52,7 +52,7 @@ export const LENS_TOUR: TourDefinition = {
       anchor: lensCardAnchor('lens-by-class'),
       panel: 'lens',
       placement: 'left',
-      title: 'Apply a lens',
+      title: 'Apply a coloring',
       body: 'Click By IFC Class to activate it. The model recolors instantly, one color per IFC class.',
       // colorMap is written after evaluation, so this proves the visible
       // recolor, not just the click. Any lens counts - clicking Structural
@@ -105,7 +105,7 @@ export const LENS_TOUR: TourDefinition = {
       panel: 'lens',
       placement: 'left',
       title: 'Bring everything back',
-      body: 'Click the highlighted row again to clear the isolation. The lens stays active and the whole model returns.',
+      body: 'Click the highlighted row again to clear the isolation. The coloring stays active and the whole model returns.',
       gate: { predicate: (s) => s.isolatedEntities === null && s.activeLensId !== null },
     },
     {
@@ -115,7 +115,7 @@ export const LENS_TOUR: TourDefinition = {
       panel: 'lens',
       placement: 'left',
       title: 'Your view, not your data',
-      body: 'Lenses are view overlays and never modify the model. Clear restores original colors any time; New Rule Lens builds your own.',
+      body: 'Colorings are view overlays and never modify the model. Clear restores original colors any time; New coloring by rules builds your own.',
     },
   ],
 };

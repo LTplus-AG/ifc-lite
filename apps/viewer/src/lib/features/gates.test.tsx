@@ -382,7 +382,7 @@ describe('one tool table, and what follows from it', () => {
     // the separator count rather than reproducing a reachable bug.
     resetFeaturesForTest({ default: 'none' });
     const ribbon = render(<PanelGroupBrowser />);
-    const trigger = ribbon.querySelector<HTMLButtonElement>('button[aria-label="Browse panels"]');
+    const trigger = ribbon.querySelector<HTMLButtonElement>('button[aria-label="All panels"]');
     assert.ok(trigger);
     act(() => {
       trigger.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));

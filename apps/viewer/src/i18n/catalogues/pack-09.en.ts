@@ -131,6 +131,7 @@ export const pack09En = {
   'lists.resultsTable.exportAriaLabel': 'Export',
   'lists.resultsTable.exportEllipsis': 'Export…',
   'lists.resultsTable.exportFailed': 'Export failed: {message}',
+  'lists.resultsTable.saved': 'Saved: {file}',
   'lists.resultsTable.groupedAriaLabel': 'grouped',
   'lists.resultsTable.groupingLevelAriaLabel': 'grouping level {level}',
   'lists.resultsTable.expandGroupAriaLabel': 'Expand {name}',

@@ -79,6 +79,11 @@ export function isTypeVisible(
   return typeVisibility[key];
 }
 
+/** The toggle that hides a class, if it has one. */
+export function typeVisibilityKey(ifcType: string): TypeVisibilityKey | undefined {
+  return IFC_TYPE_TO_VISIBILITY_KEY[ifcType];
+}
+
 /** Whether a whole-class toggle gates `ifcType`: such meshes must stay flat, since an instance record carries no class (#5409). */
 export function isClassToggledType(ifcType: string): boolean {
   return IFC_TYPE_TO_VISIBILITY_KEY[ifcType] !== undefined;

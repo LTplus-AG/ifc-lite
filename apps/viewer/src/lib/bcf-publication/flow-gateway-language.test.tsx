@@ -502,11 +502,11 @@ test('stored legacy outbox entries without a cause code still decode and show th
   const checkButton = actionContainer.querySelector('button');
   assert.ok(checkButton);
   await click(checkButton);
-  await waitFor(() => actionContainer.querySelector('[role="alert"]')?.textContent?.includes('The server topic of this entry is unknown.') ?? false,
+  await waitFor(() => actionContainer.querySelector('[role="alert"]')?.textContent?.includes('The server issue of this entry is unknown.') ?? false,
     'entry action refusal shown in English');
   await act(async () => setLocale('de'));
-  assert.ok(actionContainer.querySelector('[role="alert"]')?.textContent?.includes('Das zugehörige Thema auf dem Server ist unbekannt.'));
-  assert.equal(actionContainer.querySelector('[role="alert"]')?.textContent?.includes('The server topic of this entry is unknown.'), false);
+  assert.ok(actionContainer.querySelector('[role="alert"]')?.textContent?.includes('Das zugehörige Issue auf dem Server ist unbekannt.'));
+  assert.equal(actionContainer.querySelector('[role="alert"]')?.textContent?.includes('The server issue of this entry is unknown.'), false);
 });
 
 test('bearer "receipt" with a missing GUID still settles the entry to uncertain and keeps the receipt refusal', async () => {

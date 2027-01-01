@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { test, expect, type Page } from '@playwright/test';
+import { clickPanelAction, panelHeader } from './panel-header.helpers';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
@@ -109,7 +110,7 @@ test('assistant check drafts are dry-run natively and saved only after review', 
   // IDS draft from the load report.
   await page.evaluate(() => (globalThis as unknown as { __ifc_lite_viewer_store__: { getState(): StoreState } })
     .__ifc_lite_viewer_store__.getState().openPanelInHome('loadReport'));
-  await page.getByRole('region', { name: 'Load report', exact: true }).getByRole('button', { name: 'Discuss with AI', exact: true }).click();
+  await clickPanelAction(page, panelHeader(page, 'Load report'), 'Discuss with AI');
   const updateCacheState = (cacheState: 'writing' | 'none') => page.evaluate(value => {
     const s = (globalThis as unknown as { __ifc_lite_viewer_store__: { getState(): StoreState } }).__ifc_lite_viewer_store__.getState();
     const [modelId] = s.models.keys();
@@ -159,7 +160,7 @@ test('assistant check drafts are dry-run natively and saved only after review', 
   // Information rules from the load report: per-element and set requirements IDS cannot express.
   await page.evaluate(() => (globalThis as unknown as { __ifc_lite_viewer_store__: { getState(): StoreState } })
     .__ifc_lite_viewer_store__.getState().openPanelInHome('loadReport'));
-  await page.getByRole('region', { name: 'Load report', exact: true }).getByRole('button', { name: 'Discuss with AI', exact: true }).click();
+  await clickPanelAction(page, panelHeader(page, 'Load report'), 'Discuss with AI');
   await refreshEvidence();
   await ask('Draft information rules (uniqueness, counts, comparisons) for review: doors need a fire rating, wall names unique.');
   const rules = assistant.getByRole('region', { name: 'Review information rules', exact: true });

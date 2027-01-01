@@ -101,20 +101,20 @@ function curtainWall(storey: number, perMetre: number): string {
 #329=IFCRECTANGLEPROFILEDEF(.AREA.,$,#139,${real(1.5)},${real(0.024)});`;
 }
 
-/** A metre file; `second` adds a project with that unit assignment (`perMetre` native lengths per metre), `extra` more records. */
-async function model(second?: { assignment: string; perMetre: number }, extra = ''): Promise<Session> {
+/** A file in metres, or in `first`; `second` adds a project with that unit assignment (`perMetre` native lengths per metre), `extra` more records. */
+async function model(second?: { assignment: string; perMetre: number }, extra = '', first = { unit: METRE, perMetre: 1 }): Promise<Session> {
   return session(await parse(`ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
 DATA;
 #1=IFCPROJECT('0Unit00000000000000001',$,'P',$,$,$,$,(#10),#2);
 #2=IFCUNITASSIGNMENT((#3));
-#3=${METRE};
+#3=${first.unit};
 #4=IFCCARTESIANPOINT((0.,0.,0.));
 #5=IFCAXIS2PLACEMENT3D(#4,$,$);
 #10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);
 #11=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#10,$,.MODEL_VIEW.,$);
 #13=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Axis','Model',*,*,*,*,#10,$,.GRAPH_VIEW.,$);
-${branch(100, 1, 1)}
+${branch(100, 1, first.perMetre)}
 ${second ? `#6=IFCPROJECT('0Unit00000000000000006',$,'Q',$,$,$,$,(#10),${second.assignment.startsWith('IFC') ? '#7' : second.assignment});
 ${second.assignment.startsWith('IFC') ? `#7=IFCUNITASSIGNMENT((#8));\n#8=${second.assignment};` : ''}
 ${branch(200, 6, second.perMetre)}` : ''}
@@ -176,14 +176,23 @@ describe('geometry edits in a file with several projects (#14634)', () => {
     expect(s.view.hasPendingChanges()).toBe(true);
   });
 
+  it.each(EDITS)('%s: works on the first project, in millimetres, next to one in metres', async (_name, run) => {
+    const s = await model({ assignment: METRE, perMetre: 1 }, '', { unit: MILLIMETRE, perMetre: 1000 });
+    expect(() => run(s, FIRST)).not.toThrow();
+    expect(s.view.hasPendingChanges()).toBe(true);
+  });
+
   it('moves by metres where it moves', async () => {
     const s = await model({ assignment: METRE, perMetre: 1 });
     expect(translateProduct(s.store, s.view, s.editor, SECOND.wall, [1, 0, 0])).toMatchObject({ ok: true, newCoordinates: [2, 0, 0] });
   });
 
   it.each([...EDITS, ...STOREY_EDITS])('%s: is refused on a project in another or an unreadable length unit, and writes nothing', async (_name, run) => {
-    for (const second of [{ assignment: MILLIMETRE, perMetre: 1000 }, { assignment: '#99', perMetre: 1 }]) {
-      const s = await model(second);
+    const inMillimetres = { unit: MILLIMETRE, perMetre: 1000 };
+    for (const [second, first] of [
+      [{ assignment: MILLIMETRE, perMetre: 1000 }, undefined], [{ assignment: '#99', perMetre: 1 }, undefined], [{ assignment: METRE, perMetre: 1 }, inMillimetres],
+    ] as const) {
+      const s = await model(second, '', first);
       const before = s.snapshot();
       expect(() => run(s, SECOND), second.assignment).toThrow(/length unit/);
       expect(s.snapshot()).toEqual(before);

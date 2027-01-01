@@ -140,6 +140,7 @@ export const pack01De = {
   "analysisPanel.demo.loading": "Demodaten werden geladen…",
   "analysisPanel.demo.failed": "Die Demodaten konnten nicht geladen werden.",
   "panelHeader.moreActions": "Weitere Aktionen",
+  "panelHeader.options": "Bereichsoptionen",
   "annotations.dropInput.ariaLabel": "Neue Anmerkung",
   "annotations.dropInput.promptLabel": "Was soll festgehalten werden?",
   "annotations.dropInput.placeholder": "Eine kurze Notiz — einen Mangel markieren, eine Frage stellen, Kontext hinterlassen…",

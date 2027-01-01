@@ -147,7 +147,7 @@ export class UnboundedDataStore implements IfcDataStore {
 
   setSpatialHierarchy(hierarchy: (SpatialHierarchy & { truncated?: boolean }) | undefined): void {
     this.spatialHierarchy = hierarchy;
-    this.spatialMeta = spatialMetadata(hierarchy?.project);
+    this.spatialMeta = spatialMetadata(hierarchy);
   }
 
   updateIndex(blocks: EntityBlockIndex, totalEntities: number, parseTimeMs: number,

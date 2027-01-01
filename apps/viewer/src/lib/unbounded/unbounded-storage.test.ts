@@ -30,6 +30,7 @@ import {
   buildSpatialHierarchyFacade,
   deserializeSpatialTree,
   serializeSpatialTree,
+  spatialMetadata,
   SPATIAL_BUILDING,
   SPATIAL_PROJECT,
   SPATIAL_SITE,
@@ -650,5 +651,33 @@ describe('unbounded external storage primitives', () => {
     assert.equal(capDecoded.truncated, true, 'truncated flag must survive spatial_tree.bin serialization');
     assert.equal(buildSpatialHierarchyFacade(capDecoded, 1).truncated, true);
     assert.equal(decoded.truncated, undefined, 'untruncated tree must stay untruncated after roundtrip');
+  });
+
+  it('a streamed file shows each of its projects as a root of its own (#16085)', () => {
+    const builder = new UnboundedSpatialTreeBuilder();
+    // Two projects, each with a building and two storeys; the first one also aggregates the second.
+    builder.addAggregateEdges(
+      Uint32Array.from([101, 103, 103, 201, 203, 203, 101]),
+      Uint32Array.from([103, 104, 105, 203, 204, 205, 201]),
+    );
+    builder.addNodes(
+      Uint32Array.from([101, 103, 104, 105, 201, 203, 204, 205]),
+      Uint8Array.from([SPATIAL_PROJECT, SPATIAL_BUILDING, SPATIAL_STOREY, SPATIAL_STOREY, SPATIAL_PROJECT, SPATIAL_BUILDING, SPATIAL_STOREY, SPATIAL_STOREY]),
+      Float64Array.from([Number.NaN, Number.NaN, 0, 3, Number.NaN, Number.NaN, 1000, 5000]),
+      ['P1', 'B1', 'S1', 'T1', 'P2', 'B2', 'S2', 'T2'],
+    );
+    const tree = deserializeSpatialTree(serializeSpatialTree(builder.finalize()));
+    assert.ok(tree);
+    const facade = buildSpatialHierarchyFacade(tree, (id) => (id > 200 ? 0.001 : 1));
+
+    assert.deepEqual([facade.project, ...(facade.laterProjects ?? [])].map((root) => root.expressId), [101, 201]);
+    assert.deepEqual(facade.project.children.map((node) => node.expressId), [103]);
+    assert.deepEqual(facade.getPath(204).map((node) => node.expressId), [201, 203, 204]);
+    assert.ok(facade.reachableSpatialNodes?.has(205));
+    // In metres, and a storey ends at the next one of its own project.
+    assert.deepEqual([...facade.storeyElevations], [[104, 0], [105, 3], [204, 1], [205, 5]]);
+    assert.deepEqual([...facade.storeyHeights].sort((a, b) => a[0] - b[0]), [[104, 3], [204, 4]]);
+
+    assert.equal(spatialMetadata(facade).get(203)?.name, 'B2', 'the rows of a later project have their names');
   });
 });

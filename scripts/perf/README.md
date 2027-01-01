@@ -179,6 +179,31 @@ Lessons:
   so core geometry never pulls the full multi-schema attribute registries into
   `wasm-core`.
 
+## Reuse inside one exact cut (#16073)
+
+**Shipped: three values the exact kernel worked out again within one cut are
+kept.** `tritri_ends` places each end of a crossing on the line once for all
+five compares; the interner keeps `point_to_f64` per vertex; recovery keeps a
+face's vertex list until a constraint finds an edge missing. Geometry,
+diagnostics and the exact-work count are unchanged. The PR has the figures.
+
+Lessons:
+
+- **Keep the value, never the verdict.** The exact-work count decides where a
+  hard element falls back, so a skipped predicate that would have escalated
+  changes geometry near the cap. None of the three kept values counts. Reusing
+  a constraint's chain across passes would skip counted predicates, so it was
+  left out.
+- **Keep the result of the same function.** The cached lambda looks like a
+  cheaper source for the f64 image, but its positive denominator can give a
+  zero the other sign.
+- **Take the invalidation from a report that already exists.**
+  `recover_subsegment` already reports every missing edge, and only a missing
+  edge lets either recovery touch the triangles.
+- **Two checkouts must not share a target directory.** Their crates get the same
+  symbol hash, so cargo linked the base library into the "changed" probe and
+  the comparison read as no gain. Look for a symbol of the change in the binary.
+
 ## Enclosed voids need no boolean cut (#14136)
 
 **Shipped: `prism_cut::sealed` takes vertical openings that lie wholly inside

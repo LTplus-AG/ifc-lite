@@ -72,6 +72,7 @@ export const isBatchBranch = isQueueRef;
  * 8 x 5.1, node-tests 4 x 5.7, rust-retained 21.9 (before the matrix split),
  * provenance-tests 3.0; plus scripts-tests (2 x ~6.5) and docs-site (~3.0).
  * viewer-e2e is otherwise PR-only, so in fast mode it moves to `merge_group`.
+ * geometry-census and csg-accept-gates run only for a geometry-path change.
  */
 export const FAST_SKIPPED_JOBS = [
   'viewer-tests',
@@ -82,6 +83,8 @@ export const FAST_SKIPPED_JOBS = [
   'rust-retained',
   'scripts-tests',
   'docs-site',
+  'geometry-census',
+  'csg-accept-gates',
 ];
 
 /** Jobs that still run in fast mode with their heavy steps skipped. */

@@ -52,8 +52,6 @@ pub enum ScanClass {
     Building,
     /// `IFCMATERIALLAYERSET` / `IFCMATERIALLAYERSETUSAGE`.
     MaterialLayerSet,
-    /// `IFCBLOBTEXTURE`.
-    BlobTexture,
     /// `IFCPRESENTATIONLAYERASSIGNMENT`.
     PresentationLayerAssignment,
     /// `IFCPROPERTYSET`.
@@ -64,6 +62,9 @@ pub enum ScanClass {
     Property,
     /// No scan-time reaction by keyword.
     Other,
+    // New variants go last: callers can cast this enum, so a variant's position is public API.
+    /// `IFCBLOBTEXTURE`.
+    BlobTexture,
 }
 
 /// Case-insensitive equality against an uppercase keyword, on bytes.

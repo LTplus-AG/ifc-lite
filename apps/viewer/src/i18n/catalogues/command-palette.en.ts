@@ -58,7 +58,7 @@ export const commandPaletteEn = {
   "commandPalette.view.orientation.right-bottom": "View from right / bottom",
   "commandPalette.view.orientation.left-top": "View from left / top",
   "commandPalette.view.orientation.left-bottom": "View from left / bottom",
-  "commandPalette.paths.panels.bcf": "BCF → server connect review topics viewpoints comments import export",
+  "commandPalette.paths.panels.bcf": "BCF → server connect review issues topics viewpoints comments import export",
   "commandPalette.paths.panels.ids": "Validation → IDS requirements results; IDS Studio → author specifications facets",
   "commandPalette.paths.panels.clash": "Clash → rules matrix clearance run saved reports results",
   "commandPalette.paths.panels.compare": "Compare → models revisions matching tolerances results saved reports",
@@ -84,7 +84,7 @@ export const commandPaletteEn = {
   "commandPalette.paths.sectionAdd": "Section toolbar → Add Down Front Side Face Box Alignment; face pick; alignment chooser",
   "commandPalette.paths.search.filter": "Advanced search → Filter → rules groups properties operators select isolate hide results",
   "commandPalette.paths.search.filterHint": "Advanced search → Filter · rules and groups",
-  "commandPalette.paths.search.libraries": "Advanced search → Libraries → native libraries saved filters lenses IDS BCF reports profiles",
+  "commandPalette.paths.search.libraries": "Advanced search → Libraries → native libraries saved filters colorings IDS BCF reports profiles",
   "commandPalette.paths.basepoints": "Show model basepoints origin coordinates IFC zero",
   "commandPalette.availability.sectionLimit": "Remove a cutting plane to make room for another.",
   "commandPalette.availability.sectionBounds": "Load geometry with bounds, or select geometry with bounds, to fit a section box.",
@@ -152,14 +152,14 @@ export const commandPaletteEn = {
 
   // ── File ──
   'commandPalette.file.open.label': 'Open File',
-  'commandPalette.file.saveFederationSetup.label': 'Save Federation Setup',
-  'commandPalette.file.openFederationSetup.label': 'Open Federation Setup',
+  'commandPalette.file.saveFederationSetup.label': 'Save Project Setup',
+  'commandPalette.file.openFederationSetup.label': 'Open Project Setup',
   'commandPalette.file.modelTags.label': 'Model Tags',
 
   // ── View ──
   'commandPalette.view.home.label': 'Home',
   'commandPalette.view.fit.label': 'Fit All',
-  'commandPalette.view.frame.label': 'Frame Selection',
+  'commandPalette.view.frame.label': 'Zoom to the selection',
   'commandPalette.view.stacked.label': 'Level — Stacked',
   'commandPalette.view.exploded.label': 'Level — Exploded',
   'commandPalette.view.solo.label': 'Level — Solo',

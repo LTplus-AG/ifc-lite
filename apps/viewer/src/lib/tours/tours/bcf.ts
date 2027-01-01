@@ -28,15 +28,15 @@ export const BCF_TOUR: TourDefinition = {
       kind: 'action',
       anchor: activityAnchor('bcf'),
       placement: 'left',
-      title: 'Open BCF topics',
-      body: 'BCF is the open format for sharing topics between BIM tools. Open the BCF panel from the sidebar rail, or press Alt+3.',
+      title: 'Open Issues',
+      body: 'BCF is the open format for sharing issues between BIM tools. Open Issues from the sidebar rail, or press Alt+3.',
       gate: { predicate: (s) => s.bcfPanelVisible },
     },
     {
       id: 'frame-problem',
       kind: 'canvas',
       title: 'Frame the problem',
-      body: 'Click an element to select it and orbit so the topic is in view. The viewpoint you capture next records this selection with the camera.',
+      body: 'Click an element to select it and orbit so the problem is in view. The viewpoint you capture next records this selection with the camera.',
       // A stale selection must not auto-advance the step (same guard as the
       // welcome tour's select step).
       prepare: (store) => {
@@ -51,8 +51,8 @@ export const BCF_TOUR: TourDefinition = {
       anchor: TOUR_ANCHORS.bcfNewTopic,
       panel: 'bcf',
       placement: 'left',
-      title: 'Create a topic',
-      body: 'Click +, give the topic a short title, and click Create Topic. A snapshot of your current view is attached automatically.',
+      title: 'Create an issue',
+      body: 'Click +, give the issue a short title, and click Create issue. A snapshot of your current view is attached automatically.',
       arm: (state, ctx) => {
         ctx.baseline.topics = state.bcfProject ? state.bcfProject.topics.size : 0;
       },

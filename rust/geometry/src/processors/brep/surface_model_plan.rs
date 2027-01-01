@@ -12,7 +12,7 @@
 //! authored face order, exactly as the single-pass walk produced it.
 
 use super::super::advanced_face::{bounded::is_bounded_surface, note_face_refused};
-use super::super::advanced_face::{conform, lower_face, overlap, shared_steps, FacePlan};
+use super::super::advanced_face::{conform, lower_face, shared_steps, FacePlan};
 use super::super::diagnostic_capture;
 use super::super::helpers::FaceData;
 use super::faceted::FacetedBrepProcessor;
@@ -95,7 +95,10 @@ pub(super) fn lower(
             continue;
         };
         let first = plan.faces.len();
-        plan.faces.extend(shared_steps::lower_shell(
+        let round = face_ids.iter().any(|&id| shared_steps::is_on_round_surface(id, decoder));
+        let (faces, even) = shared_steps::lower_shell(
+            round,
+            quality,
             || {
                 let mut lower = |&face_id: &u32| {
                     let (face, source_reports) = diagnostic_capture::capture(|| {
@@ -106,9 +109,9 @@ pub(super) fn lower(
                 face_ids.iter().map(&mut lower).collect()
             },
             FaceEntry::advanced,
-        ));
-        let mut shell: Vec<_> = plan.faces[first..].iter_mut().filter_map(FaceEntry::advanced).collect();
-        if overlap::keep_even_steps(&mut shell, quality) {
+        );
+        plan.faces.extend(faces);
+        if even {
             continue;
         }
         let mut advanced = Vec::new();

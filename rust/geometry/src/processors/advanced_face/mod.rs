@@ -8,11 +8,11 @@
 //! cylindrical surface types. Used by B-rep processors and structural
 //! reference topology.
 
+use crate::trial_counts::{self, Fallback};
 #[cfg(test)]
 use crate::{Result, TessellationQuality};
 #[cfg(test)]
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 mod analytic_plan;
 mod angular;
@@ -85,12 +85,6 @@ pub(crate) fn restore_reports(curve_capped: bool, face_types: &[ifc_lite_core::I
     }
 }
 
-/// Bounded B-spline faces drawn untrimmed since the last
-/// [`take_untrimmed_bspline_faces`]. A process-global relaxed counter, like
-/// `cdt::take_cdt_recovery_fallbacks`: a stale read under concurrency
-/// mis-reports a count, never geometry.
-static UNTRIMMED_BSPLINE_FACES: AtomicU64 = AtomicU64::new(0);
-
 /// Read and reset the count of bounded B-spline faces tessellated over their
 /// whole surface because their bounds could not be applied (a loop off the
 /// surface, on two sheets, wound round it alone, a failed triangulation, a
@@ -98,7 +92,7 @@ static UNTRIMMED_BSPLINE_FACES: AtomicU64 = AtomicU64::new(0);
 /// Only tests read it for now; nothing surfaces it in a per-item report.
 #[cfg(test)]
 pub(crate) fn take_untrimmed_bspline_faces() -> u64 {
-    UNTRIMMED_BSPLINE_FACES.swap(0, Ordering::Relaxed)
+    trial_counts::take(Fallback::Untrimmed)
 }
 
 /// A known approximation, recorded rather than silent (#7687, PROC-S20): a
@@ -110,7 +104,7 @@ fn note_untrimmed_bspline_face(face_id: u32, bound_count: usize) {
     if bound_count == 0 {
         return;
     }
-    UNTRIMMED_BSPLINE_FACES.fetch_add(1, Ordering::Relaxed);
+    trial_counts::note(Fallback::Untrimmed);
     #[cfg(any(
         not(any(feature = "debug_geometry", feature = "observability")),
         all(not(feature = "observability"), target_arch = "wasm32", target_os = "unknown")

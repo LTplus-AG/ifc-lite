@@ -20,6 +20,12 @@ fn overlap(faces: &[&PlanarPlan], room: usize) -> bool {
     any_overlap(&mut regions, room)
 }
 
+/// A circle of 36 corners round the middle of the plate, the first at `turn`.
+fn circle(turn: f64) -> Vec<Point3<f64>> {
+    let at = |i: i32| (f64::from(i) * 10.0 + turn).to_radians();
+    (0..36).map(|i| Point3::new(0.5 + 0.2 * at(i).cos(), 0.5 + 0.2 * at(i).sin(), 0.0)).collect()
+}
+
 const PLATE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
 const OPENING: [f64; 4] = [0.4, 0.4, 0.6, 0.6];
 
@@ -41,6 +47,13 @@ fn issue_14983_only_faces_that_cover_a_common_place_overlap() {
         ("the same face twice", plate(), plate(), true),
         ("faces that cover each other in part", plate(), face(rect([0.5, 0.5, 1.5, 1.4], 0.0, false), vec![]), true),
         ("a ring on a plate", plate(), ring(), true),
+        ("corners that cover each other", plate(), face(rect([0.75, 0.75, 1.75, 1.75], 0.0, false), vec![]), true),
+        ("ends that cover each other", plate(), face(rect([0.75, 0.0, 1.75, 1.0], 0.0, true), vec![]), true),
+        ("a cross", face(rect([0.0, 0.8, 1.0, 1.0], 0.0, false), vec![]), face(rect([0.1, 0.0, 0.2, 1.8], 0.0, false), vec![]), true),
+        ("an inlay that is a little too wide", holed(), face(rect([0.4, 0.4, 0.61, 0.6], 0.0, false), vec![]), true),
+        ("a round inlay with other corners", face(rect(PLATE, 0.0, false), vec![circle(0.0)]), face(circle(5.0), vec![]), false),
+        ("two faces that share a part of an edge", plate(), face(rect([1.0, 0.5, 2.0, 1.5], 0.0, false), vec![]), false),
+        ("two faces with a common corner", plate(), face(rect([1.0, 1.0, 2.0, 2.0], 0.0, false), vec![]), false),
         ("an inlay in a real hole", holed(), filled(0.0, false), false),
         ("an island in a real hole", holed(), face(rect([0.45, 0.45, 0.55, 0.55], 0.0, false), vec![]), false),
         ("an inlay in a ring", ring(), filled(0.0, false), false),

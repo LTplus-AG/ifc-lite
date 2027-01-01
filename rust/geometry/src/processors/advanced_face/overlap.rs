@@ -3,22 +3,28 @@
 //!
 //! No valid solid has such faces. Exporters write them by giving each opening
 //! of a plane face its own filled face instead of a hole (#14983).
-use super::bounds::inside_2d;
+use super::bounds::{edge_distance_2d, inside_2d};
 use super::plan::FaceGeometry;
 use super::{analytic_plan::PlanarPlan, FacePlan};
 use crate::math::tol;
-use crate::{Point3, TessellationQuality};
+use crate::Point3;
 use nalgebra::{Point2, Vector3};
 
 type Ring = Vec<Point2<f64>>;
 
 /// Work one shell may take: a unit per pair of faces whose spans meet along
-/// the sweep, and one per corner of a pair looked at closely.
+/// the sweep, one per corner of a pair looked at closely, and one per corner
+/// that an edge of the other face in the place both may share is held against.
 const MAX_WORK: usize = 1 << 24;
+
+/// How deep an edge has to run inside another face to count, as a part of its
+/// length there. Two polygons of one circle with other corners cut this far
+/// into each other at the steps of a round edge.
+const SHALLOW: f64 = 0.125;
 
 /// One filled region with what every comparison needs, worked out once.
 struct Region<'a> {
-    outer: &'a [Point3<f64>],
+    plan: &'a PlanarPlan,
     /// The outer ring, then the holes, seen along axis `drop`.
     rings: Vec<Ring>,
     drop: usize,
@@ -108,15 +114,67 @@ fn region(plan: &PlanarPlan) -> Option<Region<'_>> {
         p
     });
     let corners = rings.iter().map(Vec::len).sum();
-    Some(Region { outer: &plan.outer, rings, drop, normal, size, low, high, corners, inner })
+    Some(Region { plan, rings, drop, normal, size, low, high, corners, inner })
 }
 
 impl Region<'_> {
     /// Whether a point of the plane is inside the outer ring and in no hole.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn covers(&self, p: &Point3<f64>) -> bool {
-        let p = Point2::new(p[(self.drop + 1) % 3], p[(self.drop + 2) % 3]);
-        inside_2d(&p, &self.rings[0]) && !self.rings[1..].iter().any(|hole| inside_2d(&p, hole))
+        self.covers_flat(&Point2::new(p[(self.drop + 1) % 3], p[(self.drop + 2) % 3]))
+    }
+
+    fn covers_flat(&self, p: &Point2<f64>) -> bool {
+        inside_2d(p, &self.rings[0]) && !self.rings[1..].iter().any(|hole| inside_2d(p, hole))
+    }
+
+    /// Whether an edge of `other`, a region of the same plane, runs inside this
+    /// one and further than `flat` from its edges. `None` once `room` is used up.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn is_entered_by(&self, other: &Self, flat: f64, room: &mut usize) -> Option<bool> {
+        let (low, high) = (self.low.sup(&other.low), self.high.inf(&other.high));
+        let (u, v) = ((self.drop + 1) % 3, (self.drop + 2) % 3);
+        if high[u] - low[u] <= flat || high[v] - low[v] <= flat {
+            return Some(false);
+        }
+        let mut cuts = Vec::new();
+        for ring in rings(other.plan, self.drop) {
+            for (i, p) in ring.iter().enumerate() {
+                let q = &ring[(i + 1) % ring.len()];
+                let (from, to) = (p.inf(q), p.sup(q));
+                if from.x > high[u] || to.x < low[u] || from.y > high[v] || to.y < low[v] {
+                    continue;
+                }
+                *room = room.checked_sub(self.corners)?;
+                // Between two places where it meets this region's edges, the
+                // edge is all inside or all outside.
+                let along = q - p;
+                cuts.clear();
+                cuts.extend([0.0, 1.0]);
+                for own in &self.rings {
+                    for (k, a) in own.iter().enumerate() {
+                        let b = &own[(k + 1) % own.len()];
+                        let (sa, sb) = (along.perp(&(a - p)), along.perp(&(b - p)));
+                        if (sa > 0.0) != (sb > 0.0) || (sa < 0.0) != (sb < 0.0) {
+                            let meet = a + (b - a) * (sa / (sa - sb));
+                            let at = (meet - p).dot(&along) / along.norm_squared();
+                            if at > 0.0 && at < 1.0 {
+                                cuts.push(at);
+                            }
+                        }
+                    }
+                }
+                crate::float_order::sort_nan_last(&mut cuts);
+                for w in cuts.windows(2) {
+                    let middle = p + along * (0.5 * (w[0] + w[1]));
+                    let clear = flat.max((w[1] - w[0]) * along.norm() * SHALLOW);
+                    if self.covers_flat(&middle) && self.rings.iter().all(|own| edge_distance_2d(&middle, own) > clear) {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        Some(false)
     }
 
     /// Whether the boxes round the two regions meet and their planes are parallel.
@@ -125,17 +183,22 @@ impl Region<'_> {
             && self.normal.dot(&other.normal).abs() > 1.0 - tol::ORTHO_EPS
     }
 
-    /// Whether the two regions lie in one plane and cover a common point.
+    /// Whether the two regions lie in one plane and cover a common place.
+    /// `None` once `room` is used up.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn overlaps(&self, other: &Self) -> bool {
+    fn overlaps(&self, other: &Self, room: &mut usize) -> Option<bool> {
         // A small face's own plane is the less exact one.
         if other.size > self.size {
-            return other.overlaps(self);
+            return other.overlaps(self, room);
         }
         let flat = self.size * tol::ANALYTIC_RIM_REL;
-        let in_plane = |p: &Point3<f64>| (p - self.outer[0]).dot(&self.normal).abs() <= flat;
-        other.outer.iter().all(in_plane)
-            && (other.inner.is_some_and(|p| self.covers(&p)) || self.inner.is_some_and(|p| other.covers(&p)))
+        let in_plane = |p: &Point3<f64>| (p - self.plan.outer[0]).dot(&self.normal).abs() <= flat;
+        if !other.plan.outer.iter().all(in_plane) {
+            return Some(false);
+        }
+        // Equal faces have no edge inside each other, but a common inner point.
+        let inner = other.inner.is_some_and(|p| self.covers(&p)) || self.inner.is_some_and(|p| other.covers(&p));
+        Some(inner || self.is_entered_by(other, flat, room)? || other.is_entered_by(self, flat, room)?)
     }
 }
 
@@ -153,7 +216,7 @@ fn any_overlap(regions: &mut [Region<'_>], mut room: usize) -> bool {
     }
     // Sweep along the longest side, so that few spans meet.
     let axis = (high - low).iamax();
-    crate::math::stable_sort_by(regions, |a, b| a.low[axis].total_cmp(&b.low[axis]));
+    crate::math::stable_sort_by(regions, |a, b| crate::float_order::cmp_f64_nan_last(a.low[axis], b.low[axis]));
     for (i, a) in regions.iter().enumerate() {
         for b in regions[i + 1..].iter().take_while(|b| b.low[axis] <= a.high[axis] + slack) {
             let close = a.may_overlap(b, slack);
@@ -162,7 +225,7 @@ fn any_overlap(regions: &mut [Region<'_>], mut room: usize) -> bool {
                 return true;
             };
             room = left;
-            if close && a.overlaps(b) {
+            if close && a.overlaps(b, &mut room).unwrap_or(true) {
                 return true;
             }
         }
@@ -170,8 +233,10 @@ fn any_overlap(regions: &mut [Region<'_>], mut room: usize) -> bool {
     false
 }
 
+/// Whether two plane faces of the shell cover the same place. Closed at its
+/// round seams, such a shell would have those two turned against each other.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn plane_faces_overlap(shell: &[&mut FacePlan]) -> bool {
+pub(super) fn plane_faces_overlap(shell: &[&mut FacePlan]) -> bool {
     let mut regions = Vec::new();
     for face in shell {
         match &face.geometry {
@@ -181,26 +246,6 @@ fn plane_faces_overlap(shell: &[&mut FacePlan]) -> bool {
         }
     }
     any_overlap(&mut regions, MAX_WORK)
-}
-
-/// Whether a shell has round faces and they take the points of their edges.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn follows_edges(shell: &[&mut FacePlan]) -> bool {
-    shell.iter().any(|face| face.geometry.is_round()) && !plane_faces_overlap(shell)
-}
-
-/// Step the round faces of a shell evenly if two of its plane faces cover the
-/// same place. Closed at its round seams, such a shell would have those two
-/// turned against each other. Whether it was one.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(in crate::processors) fn keep_even_steps(shell: &mut [&mut FacePlan], quality: TessellationQuality) -> bool {
-    if !shell.iter().any(|face| face.geometry.is_round()) || !plane_faces_overlap(shell) {
-        return false;
-    }
-    for face in shell {
-        face.geometry.step_evenly(quality);
-    }
-    true
 }
 
 #[cfg(test)]

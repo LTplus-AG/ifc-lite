@@ -3,6 +3,7 @@ use super::super::analytic_plan::strip::{join, push_tri};
 use super::super::angular::wrap;
 use super::flat::{self, PointIndex};
 use super::{aspect, boundary, key, pack, path, Buffers, Edge, Patch, MAX_POINTS, P};
+use crate::float_order::cmp_f64_nan_last;
 use nalgebra::Vector2;
 use std::f64::consts::PI;
 
@@ -247,7 +248,7 @@ fn side_chain(coords: &[[f64; 2]], sides: &[u8], side: usize) -> Option<Vec<usiz
     // Break station ties by ascending ring index, including on split sides.
     let axis = usize::from(side >= 2);
     flat::sort_ids(&mut chain, &|a, b| {
-        coords[a][axis].total_cmp(&coords[b][axis]).then(a.cmp(&b))
+        cmp_f64_nan_last(coords[a][axis], coords[b][axis]).then(a.cmp(&b))
     });
     Some(chain)
 }

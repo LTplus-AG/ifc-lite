@@ -124,7 +124,7 @@ pub(super) fn curve_visits(degree: usize, points: usize) -> u32 {
 // floor already used there for the analogous capped-surface case, #4901
 // review). Thread-local, not global: each rayon worker's element is
 // independent, matching every other per-thread counter in this crate
-// (`kernel::budget::COUNT`, `cdt::RECOVERY_EXHAUSTED`).
+// (`kernel::budget::COUNT`, `trial_counts::TOTALS`).
 thread_local! {
     static CURVE_CAPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

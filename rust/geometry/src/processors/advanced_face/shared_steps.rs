@@ -7,17 +7,24 @@
 //! would lose roundness. The arcs of a shell with such faces therefore take the
 //! finer steps, for both sides of each edge. Every other shell keeps its steps.
 use super::super::diagnostic_capture;
+use super::bounded::is_bounded_surface;
 use super::{overlap, FacePlan};
 use crate::math::tol;
+use crate::trial_counts::Trial;
 use crate::{scale_segments, TessellationQuality};
+use ifc_lite_core::{slot, EntityDecoder, IfcType};
 use std::cell::Cell;
 
 /// Turning angle of one segment of a round face at `Medium`: 10 degrees.
 const ROUND_FACE_ANGLE: f64 = std::f64::consts::PI / 18.0;
 
 /// An arc that turns no more keeps its two steps. More would cut the strips of a
-/// wide, shallow bend into slivers.
-const SHORT_ARC: f64 = tol::EDGE_SEGMENT_ANGLE / 2.0;
+/// wide, shallow bend into slivers. An angle read from points can miss its value
+/// by a hair, and not by the same one on every platform: the limit has a margin.
+const SHORT_ARC: f64 = tol::EDGE_SEGMENT_ANGLE / 2.0 + tol::ANGLE_EPS;
+
+/// The widest gap that stays undivided, with the same margin.
+const SHORT_GAP: f64 = tol::EDGE_SEGMENT_ANGLE + tol::ANGLE_EPS;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Steps {
@@ -47,13 +54,13 @@ impl Drop for Restore {
 /// has fewer than it had.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn round_base(span: f64) -> usize {
-    (span / ROUND_FACE_ANGLE + tol::ANGLE_EPS).floor() as usize + 1
+    ((span / ROUND_FACE_ANGLE + tol::ANGLE_EPS).floor() as usize).saturating_add(1)
 }
 
 /// Segments of an arc edge that turns by `delta`.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn arc_segments(delta: f64, quality: TessellationQuality) -> usize {
-    if STEPS.get() == Steps::Edge || delta <= SHORT_ARC {
+    if STEPS.get() == Steps::Edge || delta <= SHORT_ARC || !delta.is_finite() {
         return scale_segments((delta / tol::EDGE_SEGMENT_ANGLE).ceil() as usize, 2, 32, quality);
     }
     STEPS.set(Steps::Used);
@@ -66,8 +73,11 @@ pub(super) fn arc_segments(delta: f64, quality: TessellationQuality) -> usize {
 /// A gap of up to one edge step stays undivided, as `conform` expects it.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn gap_segments(gap: f64, whole: bool, quality: TessellationQuality) -> usize {
-    if STEPS.get() == Steps::Edge || gap <= tol::EDGE_SEGMENT_ANGLE {
+    if STEPS.get() == Steps::Edge || !gap.is_finite() {
         return scale_segments((gap / tol::EDGE_SEGMENT_ANGLE).ceil() as usize, 1, 32, quality);
+    }
+    if gap <= SHORT_GAP {
+        return scale_segments(1, 1, 32, quality);
     }
     if whole {
         return arc_segments(gap, quality);
@@ -76,25 +86,68 @@ pub(super) fn gap_segments(gap: f64, whole: bool, quality: TessellationQuality) 
     scale_segments(round_base(gap), 1, 48, quality)
 }
 
-/// Lower the faces of one shell, with finer arcs if its round faces follow
-/// their edges. Only the reports of the faces returned are kept.
+/// Whether a face lies on a surface that can give a cylindrical or revolved
+/// face. Reads only records that lowering the face reads as well.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::processors) fn is_on_round_surface(face_id: u32, decoder: &mut EntityDecoder) -> bool {
+    if decoder.is_plain_face(face_id) {
+        return false;
+    }
+    let (mut id, mut attribute) = (face_id, slot::IfcFaceSurface::FACE_SURFACE.index());
+    // A curve-bounded surface may be bounded a second time, by a rectangle.
+    for bounds in 0..3 {
+        let surface = decoder.decode_by_id(id).ok().and_then(|owner| owner.get(attribute)?.as_entity_ref());
+        let Some(surface) = surface.and_then(|id| decoder.decode_by_id(id).ok()) else {
+            return false;
+        };
+        if !is_bounded_surface(&surface.ifc_type) {
+            // A face on a bounded cylinder is meshed in its parameters.
+            return surface.ifc_type == IfcType::IfcSurfaceOfRevolution
+                || bounds == 0 && surface.ifc_type == IfcType::IfcCylindricalSurface;
+        }
+        (id, attribute) = (surface.id, slot::IfcCurveBoundedSurface::BASIS_SURFACE.index());
+    }
+    false
+}
+
+/// Lower the faces of one shell, and whether they took even steps.
+///
+/// The round faces of a `round` shell follow their edges, and its arcs take the
+/// finer steps. If two of its plane faces cover the same place, it keeps the
+/// steps of its edges and its round faces are stepped evenly instead.
+/// Only the faces returned leave reports and counts.
 pub(in crate::processors) fn lower_shell<F>(
+    round: bool,
+    quality: TessellationQuality,
     mut lower: impl FnMut() -> Vec<F>,
     plan: fn(&mut F) -> Option<&mut FacePlan>,
-) -> Vec<F> {
+) -> (Vec<F>, bool) {
+    if !round {
+        return (lower(), false);
+    }
+    let trial = Trial::start();
     let ((mut faces, used), reports) = diagnostic_capture::capture(|| {
         let _restore = Restore(STEPS.replace(Steps::Finer));
         let faces = lower();
         (faces, STEPS.get() == Steps::Used)
     });
-    if used {
-        let shell: Vec<_> = faces.iter_mut().filter_map(plan).collect();
-        if !overlap::follows_edges(&shell) {
-            return lower();
+    let shell: Vec<_> = faces.iter_mut().filter_map(plan).collect();
+    // A face on a round surface may still have come out flat or been refused.
+    let follows = shell.iter().any(|face| face.geometry.is_round());
+    let even = follows && overlap::plane_faces_overlap(&shell);
+    if used && (even || !follows) {
+        trial.discard();
+        faces = lower();
+    } else {
+        diagnostic_capture::restore(&reports);
+        drop(trial);
+    }
+    if even {
+        for face in faces.iter_mut().filter_map(plan) {
+            face.geometry.step_evenly(quality);
         }
     }
-    diagnostic_capture::restore(&reports);
-    faces
+    (faces, even)
 }
 
 #[cfg(test)]

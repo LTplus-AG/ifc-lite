@@ -286,7 +286,7 @@ describe.skipIf(!available)('#16107 openings and the engine', () => {
   const sorted = (skipped: Array<{ expressId: number }>) => [...skipped].sort((a, b) => a.expressId - b.expressId);
 
   it.each([100, 2_600_000])('a cut wall keeps its hole once, site at x = %d', async (x) => {
-    const source = onSite(x);
+    const source = onSite(x, SQUARE);
     const { skipped, renderMeshes, bytes, report } = await run(source, 1);
     expect(skipped).toEqual([]);
     expect(report).toMatchObject({ warnings: [], skipped: [], strippedOpeningCount: 3 });
@@ -348,6 +348,8 @@ describe.skipIf(!available)('#16107 openings and the engine', () => {
   const box = (at: string, x: number, z: number) => model()
     .replace(AT, () => `#23=IFCCARTESIANPOINT((${at}));`).replace(PROFILE, () => `#27=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,${x},0.5);`)
     .replace('#26=IFCEXTRUDEDAREASOLID(#27,#7,#8,1.5);', () => `#26=IFCEXTRUDEDAREASOLID(#27,#7,#8,${z});`);
+  /** The round hole of the model gets fewer corners, which fills its rim. This one stays as it is. */
+  const SQUARE = box('0.5,0.,1.', 1.2, 1.5);
   const TWO = box('-1.,0.,1.', 0.6, 0.8).replace("'SweptSolid',(#26));", () => `'SweptSolid',(#26,#270));
 #270=IFCEXTRUDEDAREASOLID(#27,#272,#8,0.8);
 #272=IFCAXIS2PLACEMENT3D(#273,$,$);
@@ -409,8 +411,88 @@ ENDSEC;\nEND-ISO`))],
     if (source === bytes) expect(await volume(second.bytes, WALL)).toBeCloseTo(2.55, 4);
   });
 
+  const SECOND = 9001, KNOB = 9010;
+  /** A wall with two windows at one height. The simplifier closes the second one to save triangles. */
+  const TWIN = SQUARE.replace('ENDSEC;\nEND-ISO', () => `#9001=IFCOPENINGELEMENT('0open30000000000000000',$,'Second',$,$,#9002,#9005,$,$);
+#9002=IFCLOCALPLACEMENT(#11,#9003);
+#9003=IFCAXIS2PLACEMENT3D(#9004,$,$);
+#9004=IFCCARTESIANPOINT((-1.3,0.,1.));
+#9005=IFCPRODUCTDEFINITIONSHAPE($,$,(#9006));
+#9006=IFCSHAPEREPRESENTATION(#3,'Body','SweptSolid',(#9007));
+#9007=IFCEXTRUDEDAREASOLID(#9008,#7,#8,1.);
+#9008=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.5,0.5);
+#9009=IFCRELVOIDSELEMENT('0void30000000000000000',$,$,$,#10,#9001);
+ENDSEC;\nEND-ISO`);
+  /** With a round knob on top, whose triangles go first: level 1 keeps both windows. */
+  const withKnob = (text: string) => text.replace("'SweptSolid',(#16));", () => `'SweptSolid',(#16,#${KNOB}));
+#${KNOB}=IFCEXTRUDEDAREASOLID(#9013,#9011,#8,0.1);
+#9011=IFCAXIS2PLACEMENT3D(#9012,$,$);
+#9012=IFCCARTESIANPOINT((-1.5,0.,3.));
+#9013=IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.1);`);
+  const inMillimetres = (bytes: Uint8Array) => new TextEncoder().encode(new TextDecoder().decode(bytes)
+    .replace('.LENGTHUNIT.,$', () => '.LENGTHUNIT.,.MILLI.')
+    .replace(/^#\d+=IFC(CARTESIANPOINT|EXTRUDEDAREASOLID|RECTANGLEPROFILEDEF|CIRCLEPROFILEDEF)\(.*$/gm, (line) =>
+      line.replace(/(?<=[(,])-?\d+\.\d*/g, (v) => (Number(v) * 1000).toFixed(3))));
+
+  it.each<[string, Uint8Array]>([
+    ['near the origin', onSite(100, TWIN)], ['2,600 km out', onSite(2_600_000, TWIN)], ['in millimetres', inMillimetres(onSite(2_600, TWIN))],
+  ])('leaves a wall alone when fewer triangles would close a window: %s', async (_name, source) => {
+    const before = await volume(source, WALL);
+    expect(before).toBeCloseTo(2.425, 3);
+    const { meshes, coordinateInfo } = await gross.process(source);
+    const by = [337.123, -3.3, 211.77];
+    const moved = meshes.map(({ origin = [0, 0, 0], ...m }) => ({ ...m, origin: origin.map((v, i) => v - by[i]) as [number, number, number] }));
+    const shift = coordinateInfo.originShift;
+    const supplied = { meshes: moved, coordinateInfo: { ...coordinateInfo, originShift: { x: shift.x + by[0], y: shift.y + by[1], z: shift.z + by[2] } } };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const options of [{}, supplied]) for (const level of [1, 2, 3, 4]) {
+      warn.mockClear();
+      const { skipped, renderMeshes, bytes, report } = await run(source, level, options, [WALL, OPENING, SECOND, WINDOW]);
+      expect(skipped).toEqual(asIs(WALL));
+      expect(warn.mock.calls.flat().filter((text) => String(text).includes('would fill'))).toEqual([expect.stringContaining(`1 element(s) in the shape they have`)]);
+      expect(renderMeshes.map((m) => m.expressId)).not.toContain(WALL);
+      // Its openings were simplified in the same call. They stay with it.
+      expect(report).toMatchObject({ replaced: [WINDOW], skipped: asIs(OPENING, SECOND), strippedOpeningCount: 0 });
+      expect(await volume(bytes, WALL)).toBe(before);
+    }
+    warn.mockRestore();
+    // Level 5 is a box without holes.
+    const solid = await run(source, 5, supplied, [WALL]);
+    expect(solid.skipped).toEqual([]);
+    expect(await volume(solid.bytes, WALL)).toBeCloseTo(SOLID, 3);
+  });
+
+  it('leaves a wall alone when fewer corners would fill the rim of a round hole', async () => {
+    const source = onSite(100);
+    for (const level of [1, 2, 3, 4]) expect((await run(source, level, {}, [WALL, WINDOW])).skipped).toEqual(asIs(WALL));
+  });
+
+  it('keeps the level an element has when the next one would close a window', async () => {
+    const source = onSite(100, withKnob(TWIN));
+    const session = new DemeshSession(source, { geometryProcessor: gp });
+    const first = await session.simplify([WALL, WALL_B]);
+    expect(first.skipped).toEqual([]);
+    const { bytes } = await session.exportIfc();
+    expect(await volume(bytes, WALL)).toBeCloseTo(await volume(source, WALL), 3);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const second = await session.simplify([WALL, WALL_B]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`1 element\\(s\\) in the shape they have.*: #${WALL}$`)));
+    warn.mockRestore();
+    expect(second.skipped).toEqual(asIs(WALL));
+    expect(second.elements.map((el) => [el.expressId, el.level])).toEqual([[WALL_B, 2]]);
+    expect(second.renderMeshes.map((m) => m.expressId)).toEqual([WALL_B]);
+    expect([WALL, WALL_B].map((id) => session.levelOf(id))).toEqual([1, 2]);
+    const wall = session.getSimplifiedGeometry().find((el) => el.expressId === WALL)!;
+    expect(wall.indices.length / 3).toBe(first.elements.find((el) => el.expressId === WALL)!.trisAfter);
+    const again = await session.exportIfc();
+    expect([...again.report.replaced].sort()).toEqual([WALL, WALL_B]);
+    expect(await volume(again.bytes, WALL)).toBe(await volume(bytes, WALL));
+    expect(await volume(again.bytes, SECOND)).toBe(0);
+  });
+
   it('returns the wall of the file in the frame of the supplied meshes, with its own numbers', async () => {
-    const source = onSite(2_600_000);
+    const source = onSite(2_600_000, SQUARE);
     const { meshes, coordinateInfo } = await gross.process(source);
     const by = [337.123, -3.3, 211.77];
     const moved = meshes.map(({ origin = [0, 0, 0], ...m }) => ({ ...m, origin: origin.map((v, i) => v - by[i]) as [number, number, number] }));
@@ -431,11 +513,11 @@ ENDSEC;\nEND-ISO`))],
   it('uses the detail of the processor passed with the meshes, and leaves out what the caller left out', async () => {
     const coarse = new GeometryProcessor({ tessellationQuality: 'lowest' });
     await coarse.init();
-    const source = onSite(100);
+    const source = onSite(100, withKnob(SQUARE));
     const { meshes, coordinateInfo } = await coarse.process(source);
     const session = new DemeshSession(source, { meshes: meshes.filter((m) => m.expressId !== WALL_B), coordinateInfo, geometryProcessor: coarse });
     const { elements, skipped } = await session.simplify([WALL, WALL_B], 1);
-    expect(elements.map((el) => [el.expressId, el.trisBefore])).toEqual([[WALL, meshes.find((m) => m.expressId === WALL)!.indices.length / 3]]);
+    expect(elements.map((el) => [el.expressId, el.trisBefore])).toEqual([[WALL, meshes.filter((m) => m.expressId === WALL).reduce((n, m) => n + m.indices.length / 3, 0)]]);
     expect(skipped).toEqual([{ expressId: WALL_B, reason: 'no-records' }]);
     coarse.dispose();
   });
@@ -479,7 +561,7 @@ ENDSEC;\nEND-ISO`))],
   });
 
   it('answers as a new one when it is used again after destroy(), whenever that came', async () => {
-    const source = onSite(100);
+    const source = onSite(100, SQUARE);
     const uncut = await gross.process(source);
     for (let ticks = 0; ticks < 20; ticks++) {
       const session = new DemeshSession(source, { ...uncut, geometryProcessor: gp });
@@ -493,7 +575,7 @@ ENDSEC;\nEND-ISO`))],
   });
 
   it.each<[number, boolean]>([[100, true], [2_600_000, true], [100, false]])('loads the file once for all checks, site at x = %d, whole frame stated: %s', async (x, stated) => {
-    const source = onSite(x);
+    const source = onSite(x, SQUARE);
     for (const processor of [gp, gross]) {
       const { meshes, coordinateInfo } = await processor.process(source);
       const session = new DemeshSession(source, {
@@ -515,7 +597,7 @@ ENDSEC;\nEND-ISO`))],
   });
 
   it('simplifies its own output again', async () => {
-    const first = await run(onSite(100), 1);
+    const first = await run(onSite(100, SQUARE), 1);
     const second = await run(first.bytes, 2);
     expect(second.skipped).toEqual([]);
     expect([...second.report.replaced].sort()).toEqual([WALL, WINDOW, WALL_B]);

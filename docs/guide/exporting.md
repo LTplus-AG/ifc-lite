@@ -806,10 +806,17 @@ An element with openings needs it at every level, also at level 5.
 Once the file is loaded, an element without openings whose mesh lies elsewhere
 than in the file, or has another size, keeps its original shape.
 
-So does an element with an opening the engine failed to cut. The session looks for material
-inside the opening and does not notice leftovers thinner than 5 mm. At level 5, a
-bounding box without holes, it does not look. All of these are in `skipped` as
-`invalid-geometry`, and a console warning names them.
+So does an element with an opening the engine failed to cut.
+
+Fewer triangles can also close a window or fill the rim of a round hole. If a level from 1 to 4
+would put material into an opening, the element keeps the shape it has: the
+original one, or that of the last level that worked. `session.levelOf(id)` tells which.
+Another level may work, so pass one to `simplify()` to try it.
+
+For both, the session looks for material inside the opening and does not notice
+leftovers thinner than 5 mm. It does not look at level 5, a bounding box without
+holes, and cannot look where an earlier export left an opening without a shape. All of
+these elements are in `skipped` as `invalid-geometry`, and a console warning names them.
 
 An opening keeps its original shape as long as an element it cuts does. This is
 decided when you export, so the order of your `simplify()` calls does not matter.

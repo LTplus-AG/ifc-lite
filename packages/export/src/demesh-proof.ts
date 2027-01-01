@@ -7,13 +7,17 @@
  * replaces its openings too, so it has to come from a mesh that has them cut
  * out. The session's own load of the source has; supplied meshes may not, so
  * they stand only for elements without openings. What lies elsewhere than in
- * the source, or was not cut by the engine, keeps its original shape, with a warning.
+ * the source, was not cut by the engine, or would lose a hole with fewer
+ * triangles keeps the shape it has, with a warning.
  */
 
-import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData, type SimplifiedElementMesh } from '@ifc-lite/geometry';
 import { ifcToViewerAxes, renderFrameWorldOffset, totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { isCut, openingsByHost, type SourceIndex } from './demesh-cuts.js';
 import { demeshWorldOffset, placeGap, placesOf, type Reference, type RenderFrameInfo, type Shift, type StatedFrame } from './demesh-frame.js';
+
+type Skipped = Array<{ expressId: number; reason: string }>;
+const refused = (ids: readonly number[]): Skipped => ids.map((expressId) => ({ expressId, reason: 'invalid-geometry' }));
 
 /** Ids for a message, the first twenty. */
 export const listed = (ids: readonly number[]): string =>
@@ -49,12 +53,12 @@ export class DemeshProof {
   }
 
   /**
-   * The meshes to simplify for `levels`, in the frame of `meshes`, which `offset` describes. Elements that must keep
-   * their original shape are taken from `levels` and returned as `skipped`.
+   * The meshes to simplify for `levels`, in the frame of `meshes`, which `offset` describes, and `cutMeshes` with the
+   * openings in that frame. Elements it refuses are taken from `levels` and returned as `skipped`.
    */
   async select(
     gp: GeometryProcessor, meshes: readonly MeshData[], offset: Readonly<Shift>, levels: Map<number, number>,
-  ): Promise<{ records: MeshData[]; skipped: Array<{ expressId: number; reason: string }> }> {
+  ): Promise<{ records: MeshData[]; cutMeshes: readonly MeshData[]; skipped: Skipped }> {
     const openings = await this.hosts();
     const places = placesOf(meshes, levels);
     const hosts = new Set([...places.keys()].filter((id) => openings.has(id)));
@@ -63,17 +67,14 @@ export class DemeshProof {
     let cutMeshes = meshes;
     if (!this.meshedWithCuts() && (this.load || hosts.size)) {
       const load = await this.reference(gp);
-      cutMeshes = load.meshes;
       const at = ifcToViewerAxes(offset);
       const by = [at.x - load.shift.x, at.y - load.shift.y, at.z - load.shift.z];
       for (const [id, here] of places) {
         const there = load.places.get(id);
         if (!there || (!hosts.has(id) && !placeGap(here, there, by).same)) moved.push(id);
       }
-      records = [...records.filter((m) => !hosts.has(m.expressId)), ...load.meshes.filter((m) => hosts.has(m.expressId)).map((m) => {
-        const [x, y, z] = m.origin ?? [0, 0, 0];
-        return { ...m, origin: [x - by[0], y - by[1], z - by[2]] as [number, number, number] };
-      })];
+      cutMeshes = load.meshes.map(({ origin: [x, y, z] = [0, 0, 0], ...m }) => ({ ...m, origin: [x - by[0], y - by[1], z - by[2]] }));
+      records = [...records.filter((m) => !hosts.has(m.expressId)), ...cutMeshes.filter((m) => hosts.has(m.expressId))];
     }
     // A bounding box (level 5) has no holes anyway.
     const uncut = this.failedCuts(cutMeshes, [...hosts].filter((id) => levels.get(id)! < 5 && !moved.includes(id)), openings);
@@ -85,9 +86,25 @@ export class DemeshProof {
       console.warn(`DemeshSession: left ${uncut.length} element(s) as they are, because the engine did not cut all their `
         + `openings out: ${listed(uncut)}`);
     }
-    const skipped = [...moved, ...uncut].map((expressId) => ({ expressId, reason: 'invalid-geometry' }));
+    const skipped = refused([...moved, ...uncut]);
     for (const { expressId } of skipped) levels.delete(expressId);
-    return { records, skipped };
+    return { records, cutMeshes, skipped };
+  }
+
+  /**
+   * The simplified `elements` whose openings are still empty. Fewer triangles can close a hole, and the opening that
+   * would cut it again leaves the file with the new shape. `cutMeshes` is from {@link select}, where all openings were empty.
+   */
+  keepHoles(elements: readonly SimplifiedElementMesh[], cutMeshes: readonly MeshData[]): { elements: SimplifiedElementMesh[]; skipped: Skipped } {
+    const shapes = new Map<number, MeshData[]>();
+    for (const mesh of cutMeshes) shapes.set(mesh.expressId, [...shapes.get(mesh.expressId) ?? [], mesh]);
+    const filled = new Set(elements.filter(({ expressId, level, render }) => level < 5
+      && this.openings?.get(expressId)?.some((opening) => !isCut([render], shapes.get(opening) ?? []))).map((el) => el.expressId));
+    if (filled.size) {
+      console.warn(`DemeshSession: left ${filled.size} element(s) in the shape they have, because fewer triangles would fill `
+        + `their openings: ${listed([...filled])}`);
+    }
+    return { elements: elements.filter((el) => !filled.has(el.expressId)), skipped: refused([...filled]) };
   }
 
   /** The `hosts` the engine itself failed to cut: it gives no list of them. */

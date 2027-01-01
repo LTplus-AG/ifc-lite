@@ -79,7 +79,7 @@ export interface DemeshSimplifyResult {
     trisAfter: number;
     cavitiesDropped: number;
   }>;
-  /** Elements that could not be simplified (keep their original meshes). */
+  /** Elements this call did not change: they keep the shape and the level they had. */
   skipped: Array<{ expressId: number; reason: string }>;
 }
 
@@ -191,13 +191,11 @@ export class DemeshSession {
     const gp = await this.ensureProcessor();
     this.checkGeneration(generation);
 
-    const levels = new Map<number, number>();
-    for (const id of expressIds) {
-      levels.set(id, Math.min(5, level ?? this.levelOf(id) + 1));
-    }
+    const levels = new Map<number, number>(expressIds.map((id) => [id, Math.min(5, level ?? this.levelOf(id) + 1)]));
     const originShift = meshes.some((m) => levels.has(m.expressId)) ? await this.proof.worldOffset(gp, meshes, this.frame) : undefined;
     this.checkGeneration(generation);
-    const { records, skipped } = originShift ? await this.proof.select(gp, meshes, originShift, levels) : { records: [], skipped: [] };
+    const { records, cutMeshes, skipped } = originShift
+      ? await this.proof.select(gp, meshes, originShift, levels) : { records: [], cutMeshes: [], skipped: [] };
     this.checkGeneration(generation);
     // Always simplify from the ORIGINAL records of the selection, those of one length unit together: the replacements
     // are written in the units of the element's own project (#14634).
@@ -209,16 +207,16 @@ export class DemeshSession {
       group.set(id, elementLevel);
     }
     const outputs = [...levelsByScale].map(([unitScale, group]) => {
-      const out = gp.simplifyMeshes(records.filter((m) => group.has(m.expressId)), group, {
-        originShift,
-        unitScale,
-      });
+      const out = gp.simplifyMeshes(records.filter((m) => group.has(m.expressId)), group, { originShift, unitScale });
       if (!out) throw new Error('DemeshSession.simplify: geometry processor is not initialized');
       return out;
     });
 
-    const result: DemeshSimplifyResult = { renderMeshes: [], elements: [], skipped: [...skipped, ...outputs.flatMap((out) => out.skipped)] };
-    for (const el of outputs.flatMap((out) => out.elements)) {
+    const open = this.proof.keepHoles(outputs.flatMap((out) => out.elements), cutMeshes);
+    const result: DemeshSimplifyResult = {
+      renderMeshes: [], elements: [], skipped: [...skipped, ...open.skipped, ...outputs.flatMap((out) => out.skipped)],
+    };
+    for (const el of open.elements) {
       this.applied.set(el.expressId, el);
       result.renderMeshes.push(el.render);
       const { expressId, level: applied, trisBefore, trisAfter, cavitiesDropped } = el;

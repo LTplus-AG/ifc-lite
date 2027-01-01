@@ -1924,6 +1924,10 @@ imports), but small parametric models can GROW in bytes, since verbose
 explicit tessellation replaces compact swept solids. Check the reported
 `trianglesBefore`/`trianglesAfter` and output size for your workload.
 
+If levels 1-4 would close or partly fill an opening of an element, that element
+keeps its original shape. It is counted as skipped, and a warning names it. Level 5
+is a box without holes.
+
 ### `param` - Catalogues for parametric definitions
 
 For a complete example, see [Parametric products in IFCX](parametric-products.md).

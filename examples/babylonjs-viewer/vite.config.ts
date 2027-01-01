@@ -20,10 +20,12 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
-    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
-    // Keep the parser pre-bundled: its CommonJS dependency jszip otherwise fails to import in
+    // Only the wasm package stays out of pre-bundling (its .wasm is loaded via
+    // import.meta.url). Excluding parser/geometry/data as well would also skip
+    // their CommonJS deps (the parser's jszip), which then fail to import in
     // dev with "does not provide an export named 'default'".
-    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
+    // Enough with Vite 8. Vite 7 also needs '@ifc-lite/geometry' here, or it can't find the workers.
+    exclude: ['@ifc-lite/wasm'],
   },
   server: {
     headers: isolationHeaders,

@@ -30,8 +30,8 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
-    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
+    // Enough with Vite 8. Vite 7 also needs '@ifc-lite/geometry' here, or it can't find the workers.
+    exclude: ['@ifc-lite/wasm'],
   },
   server: {
     headers: isolationHeaders,

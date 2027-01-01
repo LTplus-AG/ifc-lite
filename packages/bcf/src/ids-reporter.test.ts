@@ -1180,3 +1180,17 @@ describe('IDS BCF Reporter', () => {
     });
   });
 });
+
+it.each(['per-entity', 'per-specification', 'per-requirement'] as const)(
+  'groups unreadable IDS checks in one topic per rule with %s grouping (#15686)', topicGrouping => {
+    const report = createMockReport();
+    Object.assign(report.specificationResults[0], {
+      error: 'Specification could not be checked.',
+      notEvaluated: [{ expressId: 100, reason: 'Missing #994' }, { expressId: 200, reason: 'Missing #995' }],
+    });
+    const topics = [...createBCFFromIDSReport(report, { topicGrouping }).topics.values()];
+    expect(topics).toHaveLength(1);
+    expect(topics[0].title).toContain('could not be checked');
+    expect(topics[0].description).toContain('#994');
+    expect(topics[0].description).toContain('#995');
+  });

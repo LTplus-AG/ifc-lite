@@ -85,3 +85,13 @@ describe('estimateIdsBcfTopicCount (#5824)', () => {
   });
 
 });
+
+it('counts a single topic for an unreadable specification even with multiple elements (#15686)', () => {
+  const row = spec('Width', 'fail', [entity(1, 'A', 2), entity(2, 'A', 1)]);
+  const report = { title: 'Test', specificationResults: [{ ...row, error: 'Incomplete',
+    notEvaluated: [{ expressId: 1, reason: 'Missing unit' }, { expressId: 2, reason: 'Missing unit' }] }] };
+  for (const topicGrouping of GROUPINGS) {
+    assert.equal(estimateIdsBcfTopicCount(report, { topicGrouping, includePassingEntities: false }), 1);
+    assert.equal(reporterTopicCount(report, topicGrouping, false), 1);
+  }
+});

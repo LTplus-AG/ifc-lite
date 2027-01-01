@@ -106,7 +106,8 @@ fn join_open(parts: &[ElementPart]) -> Option<Vec<Vec<f32>>> {
         // Against the element as it came, so that two steps do not add up.
         if joined.better_than(&edges)
             && is_as_large(parts, &then, &base)
-            && parts.iter().zip(&then).all(|(a, b)| is_kept(a, b, &base, reach))
+            // A part alone is the whole element, which has just been compared.
+            && parts.iter().zip(&then).all(|(a, b)| if parts.len() == 1 { is_near(a, b, &base, reach) } else { is_kept(a, b, &base, reach) })
         {
             (edges, best) = (joined, Some(next));
         }
@@ -121,14 +122,16 @@ fn view<'a>(joined: Option<&'a [Vec<f32>]>, parts: &[ElementPart<'a>]) -> Vec<El
     }
 }
 
-/// Whether part `b` is no more open than `a` was, as large, and no corner is farther from
-/// where it was than twice its reach.
+/// Whether part `b` is no more open than `a` was, as large, and near it.
 fn is_kept(a: &ElementPart, b: &ElementPart, base: &[f64; 3], reach: f64) -> bool {
-    Edges::of(&[*b]).no_worse_than(&Edges::of(&[*a]))
+    is_near(a, b, base, reach)
+        && Edges::of(&[*b]).no_worse_than(&Edges::of(&[*a]))
         && is_as_large(&[*a], &[*b], base)
-        && a.indices.iter().map(|&i| (a.at(i, base), b.at(i, base))).all(|(a, b)| {
-            key(a) == key(b) || apart(&a, &b) <= 2.0 * reach_at(&a, reach)
-        })
+}
+
+/// Whether no corner of `b` is farther from where `a` has it than twice its reach.
+fn is_near(a: &ElementPart, b: &ElementPart, base: &[f64; 3], reach: f64) -> bool {
+    a.indices.iter().map(|&i| (a.at(i, base), b.at(i, base))).all(|(a, b)| key(a) == key(b) || apart(&a, &b) <= 2.0 * reach_at(&a, reach))
 }
 
 /// See [`SAME_VOLUME_M3`] and [`SAME_VOLUME_REL`]. Asked of all parts together as well: two
@@ -151,21 +154,28 @@ fn volume(parts: &[ElementPart], base: &[f64; 3]) -> f64 {
 }
 
 /// Whether each edge is met by one that runs back, without a table: every directed edge
-/// adds a hash of its ends, taken negative one way round, so a closed element sums to 0.
+/// adds a value of its two ends that is the negative one the other way round, so a closed
+/// element sums to 0. Each vertex is hashed once.
 fn closed(parts: &[ElementPart]) -> bool {
     let Some(base) = parts.first().map(|p| p.origin) else { return true };
-    let mix = |h: u64, x: u64| {
-        let h = (h ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        h ^ (h >> 32)
-    };
-    let sum = parts.iter().flat_map(|p| p.triangles(&base)).fold(0_u64, |sum, t| {
-        let [a, b, c] = t.map(|p| p.iter().fold(0x51_7c_c1_b7, |h, x| mix(h, x.to_bits())));
-        [(a, b), (b, c), (c, a)].into_iter().fold(sum, |sum, (a, b)| match a.cmp(&b) {
-            std::cmp::Ordering::Less => sum.wrapping_add(mix(mix(a, b), a)),
-            std::cmp::Ordering::Equal => sum,
-            std::cmp::Ordering::Greater => sum.wrapping_sub(mix(mix(b, a), b)),
+    let hash = |p: [f64; 3]| {
+        p.iter().fold(0x51_7c_c1_b7_u64, |h, x| {
+            let h = (h ^ x.to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            h ^ (h >> 32)
         })
-    });
+    };
+    let (mut sum, mut hashes) = (0_u64, Vec::new());
+    for part in parts {
+        hashes.clear();
+        hashes.extend((0..part.positions.len() as u32 / 3).map(|i| hash(part.at(i, &base))));
+        let of = |i: u32| hashes.get(i as usize).copied().unwrap_or(1);
+        for t in part.indices.chunks_exact(3) {
+            let [a, b, c] = [of(t[0]), of(t[1]), of(t[2])];
+            for (a, b) in [(a, b), (b, c), (c, a)] {
+                sum = sum.wrapping_add(a.wrapping_mul(b.rotate_left(32))).wrapping_sub(b.wrapping_mul(a.rotate_left(32)));
+            }
+        }
+    }
     sum == 0
 }
 
@@ -236,22 +246,27 @@ impl Edges {
         let mut one = UnionFind::new(self.corners.len());
         let mut cells: FxHashMap<[i64; 3], Vec<u32>> = FxHashMap::default();
         let mut pairs = 0;
+        // Cells four reaches wide, so that few corners have to look into the next one.
+        let cell = |p: &[f64; 3], by: [f64; 3]| [0, 1, 2].map(|i| ((p[i] + by[i]) / (4.0 * widest)).floor() as i64);
         for &id in &ends {
-            let cell = self.corners[id as usize].map(|x| (x / widest).floor() as i64);
-            for k in 0..27 {
-                let step = [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1];
-                let beside = [0, 1, 2].map(|i| cell[i].saturating_add(step[i]));
-                for &other in cells.get(&beside).into_iter().flatten() {
-                    pairs += 1;
-                    if pairs > MAX_PAIRS {
-                        return FxHashMap::default();
-                    }
-                    if apart(at(id), at(other)) <= reach_at(at(id), reach) {
-                        one.union(id, other);
+            let p = at(id);
+            let (low, high) = (cell(p, [-widest; 3]), cell(p, [widest; 3]));
+            for x in low[0]..=high[0] {
+                for y in low[1]..=high[1] {
+                    for z in low[2]..=high[2] {
+                        for &other in cells.get(&[x, y, z]).into_iter().flatten() {
+                            pairs += 1;
+                            if pairs > MAX_PAIRS {
+                                return FxHashMap::default();
+                            }
+                            if apart(p, at(other)) <= reach_at(p, reach) {
+                                one.union(id, other);
+                            }
+                        }
                     }
                 }
             }
-            cells.entry(cell).or_default().push(id);
+            cells.entry(cell(p, [0.0; 3])).or_default().push(id);
         }
 
         let real: FxHashSet<u32> =

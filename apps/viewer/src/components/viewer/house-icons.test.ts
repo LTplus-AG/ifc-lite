@@ -25,3 +25,12 @@ it('shows Section and Measure with the symbol of their ribbon button everywhere'
   assert.notEqual(commandIcon(surfaceCommand('tool:section', 'palette')), surfaceCommand('tool:section', 'palette').icon);
   assert.equal(commandIcon(surfaceCommand('tool:measure', 'palette')), panelIcon('measurements'));
 });
+
+/** Rows of a ribbon menu, where a small lined symbol is enough, and two whose registry entry already is a house symbol. */
+const KEEPS_ITS_OWN = /^(learn:|vis:opacity-\d|vis:structural|view:spacemouse$|tool:walkFromPoint$|model:derive-structural$|view:render$|view:centreline$)/;
+
+it('gives every button of the ribbon a house symbol, never the thicker one of its registry entry', () => {
+  const buttons = SURFACE_COMMANDS.filter(({ id, surfaces }) => surfaces.includes('ribbon') && !KEEPS_ITS_OWN.test(id));
+  assert.ok(buttons.length > 40);
+  assert.deepEqual(buttons.filter((command) => commandIcon(command) === command.icon).map(({ id }) => id), []);
+});

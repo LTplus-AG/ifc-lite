@@ -10,7 +10,7 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import React from 'react';
-import { Loading, OpenFile } from '@/icons';
+import { Loading } from '@/icons';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
@@ -56,7 +56,7 @@ export function FileTab({
       <RibbonGroup label={t('common.model')}>
         <RibbonCommandLargeButton
           commandId="file:open"
-          icon={loading ? Loading : OpenFile}
+          stateIcon={loading ? Loading : undefined}
           disabled={loading}
           className={loading ? '[&_svg]:animate-spin' : undefined}
           commandContext={{ openFiles: () => { void handleOpenClick(); } }}

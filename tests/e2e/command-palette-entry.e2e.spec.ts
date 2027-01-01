@@ -57,13 +57,21 @@ test.describe('mobile command entry', () => {
 
   test('#16081 tapping a named function on a phone keeps the full command list out of the way', async ({ page }) => {
     await page.goto('/');
-    await page.keyboard.press('/');
+    // Follow the phone's touch route. A shortcut sent at navigation can
+    // arrive before the lazy mobile search field registers its handler.
+    await page.getByRole('button', { name: 'More actions' }).tap();
+    await page.getByRole('menuitem', { name: 'Commands…' }).tap();
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await palette.getByRole('combobox').fill('Quick search');
+    await palette.getByRole('option', { name: 'Quick search', exact: true }).tap();
+    await expect(palette).toBeHidden();
     const field = page.getByRole('combobox', { name: 'Search parts and functions', exact: true });
     await field.fill('theme');
     const pick = page.locator('#search-inline-popover').getByRole('option', { name: 'Theme', exact: true });
     await expect(pick).toBeInViewport({ ratio: 1 });
     const dark = await page.locator('html').evaluate(el => el.classList.contains('dark'));
     await pick.tap();
+    await expect(palette).toBeHidden();
     await expect(page.locator('#search-inline-popover')).toBeHidden();
     await expect.poll(() => page.locator('html').evaluate(el => el.classList.contains('dark'))).toBe(!dark);
   });

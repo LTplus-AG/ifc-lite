@@ -32,6 +32,8 @@ export interface HallOptions {
   at?: { x: number; y: number };
   /** Posts 500 m further east, first in the file. Far from zero, they give the model another shift. */
   annexPosts?: number;
+  /** Only rooms, openings and the like, and a type: nothing that a viewer may draw. */
+  nothingBuilt?: boolean;
 }
 
 /** Away from zero, in another direction on each axis, but too near for a shift. */
@@ -43,7 +45,8 @@ const LAST_ATTRIBUTES: Record<string, number> = { IFCSPACE: 4, IFCVIRTUALELEMENT
 /** `processAdaptive()` uses its worker pool from 2 MiB. */
 const POOL_SIZE = 2.1 * 1024 * 1024;
 
-export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0 }: HallOptions = {}): Hall {
+export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0, nothingBuilt = false }: HallOptions = {}): Hall {
+  if (nothingBuilt) posts = beams = 0;
   const lines: string[] = [];
   const places = new Map<number, Box>();
   const ids = new Map<string, number>();
@@ -101,7 +104,7 @@ export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0 }:
     place('IFCCOLUMN', `Annex post ${i + 1}`, block(0.3, 0.3, 3), [500 + i, 0, 0], [0.3, 0.3, 3]);
   }
   guids = hallGuids;
-  place('IFCSLAB', 'Floor', block(42, 32, 0.3), [20, 15, -0.3], [42, 32, 0.3]);
+  if (!nothingBuilt) place('IFCSLAB', 'Floor', block(42, 32, 0.3), [20, 15, -0.3], [42, 32, 0.3]);
   for (let i = 0; i < beams; i++) {
     const length = 20 + i * 1.5;
     place('IFCBEAM', `Beam ${i + 1}`, block(length, 0.3, 0.4), [20, 1 + i * 2.5, 3], [length, 0.3, 0.4]);
@@ -115,7 +118,7 @@ export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0 }:
   }
   const typeShape = add(`IFCREPRESENTATIONMAP(${zero},${block(0.3, 0.3, 3)})`);
   const type = add(`IFCCOLUMNTYPE(${guid()},$,'Post',$,$,$,(${typeShape}),$,$,.COLUMN.)`);
-  add(`IFCRELDEFINESBYTYPE(${guid()},$,$,$,(${columns}),${type})`);
+  if (columns.length > 0) add(`IFCRELDEFINESBYTYPE(${guid()},$,$,$,(${columns}),${type})`);
   // Each of these covers a good part of the hall.
   const notBuilt = ['IFCSPACE', 'IFCSPATIALZONE', 'IFCOPENINGELEMENT', 'IFCOPENINGSTANDARDCASE', 'IFCVIRTUALELEMENT'];
   for (const entity of notBuilt) {
@@ -124,7 +127,7 @@ export function makeHall({ posts = 200, beams = 12, at = NEAR, annexPosts = 0 }:
     ids.delete(entity);
     elements.pop();
   }
-  add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},$,$,$,(${elements}),${storey})`);
+  if (elements.length > 0) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},$,$,$,(${elements}),${storey})`);
 
   // Fill the file up with property records until the worker pool takes it.
   const filler = 'x'.repeat(200);

@@ -344,7 +344,9 @@ const loadFile = latestOnly(async (file: File, signal) => {
       mesh.freezeWorldMatrix();
       mesh.material?.freeze();
     }
-    status.textContent = `${file.name} — ${meshCount} meshes · ${loaded.triangleMaps.size} draw calls`;
+    status.textContent = meshCount === 0
+      ? `${file.name} — no drawable parts`
+      : `${file.name} — ${meshCount} meshes · ${loaded.triangleMaps.size} draw calls`;
 
     // Build property + spatial data store (last async phase — defines TOTAL end time)
     buildDataStore(rawBuffer)

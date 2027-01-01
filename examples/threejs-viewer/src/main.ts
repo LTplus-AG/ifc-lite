@@ -327,7 +327,9 @@ const loadFile = latestOnly(async (file: File, signal) => {
 
     fitCameraToScene();
     renderer.render(scene, camera);
-    status.textContent = `${file.name} — ${meshCount} meshes · ${renderer.info.render.calls} draw calls`;
+    status.textContent = meshCount === 0
+      ? `${file.name} — no drawable parts`
+      : `${file.name} — ${meshCount} meshes · ${renderer.info.render.calls} draw calls`;
 
     // Build property + spatial data store (last async phase — defines TOTAL end time)
     buildDataStore(rawBuffer)

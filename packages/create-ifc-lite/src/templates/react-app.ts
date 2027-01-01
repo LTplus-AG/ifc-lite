@@ -211,6 +211,10 @@ export default function App() {
         setStatus('Loaded ' + loadedMeshes + ' meshes...');
       }
       if (loadId !== loadIdRef.current) return;
+      if (loadedMeshes === 0) {
+        setStatus(file.name + ' has no drawable parts.');
+        return;
+      }
 
       renderer.fitToView();
       setStatus(file.name + ' loaded with ' + loadedMeshes + ' meshes.');

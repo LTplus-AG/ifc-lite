@@ -254,6 +254,10 @@ async function load(file: File, signal: AbortSignal): Promise<void> {
     }
 
     if (signal.aborted) return;
+    if (count === 0) {
+      status.textContent = file.name + ' — no drawable parts';
+      return; // nothing to fit the camera to: it stays as it is
+    }
 
     // Fit camera
     const box = new THREE.Box3().setFromObject(model);

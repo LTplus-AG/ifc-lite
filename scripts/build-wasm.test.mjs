@@ -139,6 +139,7 @@ function retainedFixture(t) {
   write('scripts/lib/stitch-wasm-extras.mjs', '// fixture stitch ok\n');
   write('bin/rustup', `#!/bin/sh
 set -eu
+if [ "$3" = "cargo" ]; then echo "CARGO $*"; exit 0; fi
 features=""
 profile=""
 out=""
@@ -176,6 +177,7 @@ test('SKIP_WASM_PAYLOADS with BUILD_RETAINED builds pkg, pkg-extras and pkg-reta
   const result = run('bash', ['scripts/build-wasm.sh'], { BUILD_RETAINED: '1', SKIP_WASM_PAYLOADS: '1' });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const invocations = result.stdout.split('\n').filter((line) => line.startsWith('INVOCATION '));
+  assert.match(result.stdout, /^CARGO .* ifc-lite-wasm-shrink -- (\S+\/pkg\/ifc-lite_bg\.wasm) \1$/m);
   assert.equal(invocations.length, 3, `expected core + extras + retained only, got:\n${invocations.join('\n')}`);
   assert.match(invocations[0], /name=ifc-lite profile=wasm-core/);
   assert.match(invocations[1], /name=ifc-lite-extras profile=wasm-extras/);

@@ -21,6 +21,7 @@ import { polygonSignedArea } from './math.js';
 
 import { removeCollinearRingVertices } from './polygon-helpers.js';
 import { closeOpenBands, type PolygonLoop } from './polygon-open-bands.js';
+import { LayeredCut } from './polygon-layer-closure.js';
 import { assembleSegmentChains, classifyLoops, type Segment2D } from './polygon-loop-assembly.js';
 
 export { simplifyPolygon, polygonBounds } from './polygon-helpers.js';
@@ -214,22 +215,25 @@ export class PolygonBuilder {
     // Only a genuinely multi-layer cut (≥2 colour/material keys) gets per-layer fills;
     // ordinary elements stay colourless so existing fill rules apply.
     const multiMaterial = byColor.size > 1;
+    const layered = multiMaterial ? new LayeredCut(segments, this.tolerance) : null;
 
     const out: DrawingPolygon[] = [];
     for (const groupSegments of byColor.values()) {
       const layer = groupSegments[0];
-      for (const p of this.buildColorGroupPolygons(groupSegments, multiMaterial ? layer.color : undefined)) out.push({ ...p, ...layerStamp(layer) });
+      for (const p of this.buildColorGroupPolygons(groupSegments, multiMaterial ? layer.color : undefined, layered)) out.push({ ...p, ...layerStamp(layer) });
     }
     return out;
   }
 
   /**
    * Reconstruct closed polygons from one colour group's segments, stamping the
-   * given fill colour (when present) on each result.
+   * given fill colour (when present) on each result. `layered` is the whole cut the
+   * group is one layer of.
    */
   private buildColorGroupPolygons(
     segments: CutSegment[],
     color: [number, number, number, number] | undefined,
+    layered: LayeredCut | null = null,
   ): DrawingPolygon[] {
     const first = segments[0];
     const { entityId, ifcType, modelIndex } = first;
@@ -241,8 +245,9 @@ export class PolygonBuilder {
       used: false,
     }));
 
-    // Build closed loops. Multi-material (per-layer) groups additionally STITCH
-    // disconnected open band segments at the interface chords (see `buildLoops`).
+    // Build closed loops. Multi-material (per-layer) groups close along the interfaces
+    // the whole cut confirms (`LayeredCut`). Where it does not, they STITCH disconnected
+    // open band segments at the interface chords (see `buildLoops`).
     // Tessellation splits (a triangle edge crossing the cut plane) leave
     // collinear vertices on straight faces; drop them so ring vertices are real
     // corners. The tolerance is far below the weld tolerance so finely
@@ -253,7 +258,8 @@ export class PolygonBuilder {
     // floor uses the same LOCAL magnitude as the weld floor, so an element
     // placed far away through its RTC origin is not given a looser one.
     const collinearTolerance = Math.max(this.tolerance * 0.01, this.float32NoiseFloor);
-    const loops = this.buildLoops(segments2D, color !== undefined).map((loop) => ({
+    const checked = color !== undefined ? layered?.loops(segments2D) : null;
+    const loops = (checked ?? this.buildLoops(segments2D, color !== undefined)).map((loop) => ({
       ...loop,
       points: removeCollinearRingVertices(loop.points, collinearTolerance),
     }));

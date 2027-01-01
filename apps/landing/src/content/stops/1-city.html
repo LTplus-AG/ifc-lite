@@ -4,7 +4,7 @@
   <p>The first geometry of Snowdon Towers appeared in <strong>{{tower.first}} ms</strong>. The full structural model loaded in {{tower.load}} s.</p>
 </lead>
 <what>
-  <p>The first geometry appears before the whole model is processed. In the browser a pool of workers does the meshing, so the page stays responsive.</p>
+  <p>The viewer draws geometry as workers finish each batch. The example below waits for all batches so it can distinguish a building from a type library.</p>
   <p>Properties are read when you ask for them.</p>
 </what>
 <how>

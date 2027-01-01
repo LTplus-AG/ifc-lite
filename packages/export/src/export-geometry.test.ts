@@ -194,6 +194,23 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     checkWalls(parseGLBToMeshData(glb));
   });
 
+  it('keeps the original failure instead of writing fallback boxes after unit refusal', async () => {
+    const failure = new Error('Meshing stopped mid-stream');
+    const original = GeometryProcessor.prototype.processAdaptive;
+    vi.spyOn(GeometryProcessor.prototype, 'processAdaptive').mockImplementation(async function* (
+      this: GeometryProcessor, bytes, options,
+    ): AsyncGenerator<StreamingGeometryEvent> {
+      for await (const event of original.call(this, bytes, options)) {
+        yield event;
+        if (event.type === 'batch') throw failure;
+      }
+    });
+    await expect(generateLod1(twoProjects())).rejects.toMatchObject({
+      message: expect.stringMatching(/length unit/i),
+      cause: failure,
+    });
+  });
+
   it('does not report missing meshes when the refused project has no products', async () => {
     const { meta, glb } = await generateLod1(twoProjects(false));
     expect(meta.status).toBe('degraded');
@@ -203,7 +220,7 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     checkWalls(parseGLBToMeshData(glb));
   });
 
-  it('warns once about the two omitted walls even when simplification follows ranking', async () => {
+  it('warns once about the refused project even when simplification follows ranking', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const session = new DemeshSession(twoProjects());
     try {
@@ -214,19 +231,19 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
       expect(result.skipped.map(m => m.expressId)).toEqual([203]);
       const warnings = warn.mock.calls.map(args => args.join(' ')).filter(text => text.includes('DemeshSession'));
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toMatch(/2 elements.*length unit/i);
+      expect(warnings[0]).toMatch(/leaves out elements.*length unit/i);
     } finally {
       session.destroy();
     }
   });
 
-  it('also counts omitted walls when the first project is refused', async () => {
+  it('also warns when the first project is refused', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const session = new DemeshSession(twoProjects(true, true));
     try {
       const ranked = await session.heaviest(20);
       expect(ranked.map(m => m.expressId).sort((a, b) => a - b)).toEqual([203, 204]);
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/DemeshSession.*8 elements.*length unit/i));
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/DemeshSession.*leaves out elements.*length unit/i));
     } finally {
       session.destroy();
     }

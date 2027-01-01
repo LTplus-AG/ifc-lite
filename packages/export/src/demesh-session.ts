@@ -34,7 +34,7 @@ import {
 import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geometry-class';
 import { IfcParser, scanIfcEntities } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { collectExportMeshes, demeshUnitWarning } from './export-geometry.js';
+import { collectExportMeshes } from './export-geometry.js';
 import { elementLengthScales } from './element-length-scales.js';
 import { StepExporter } from './step-exporter.js';
 import {
@@ -356,9 +356,7 @@ export class DemeshSession {
         gp, this.source, () => this.checkGeneration(generation),
       );
       this.checkGeneration(generation);
-      const warning = unitRefused ? await demeshUnitWarning(this.source) : undefined;
-      this.checkGeneration(generation);
-      if (warning) console.warn(warning);
+      if (unitRefused) console.warn('DemeshSession leaves out elements of a project whose length unit is unusable.');
       if (coordinateInfo) this.originShift = coordinateInfo.originShift;
       this.meshes = meshes;
       return meshes;

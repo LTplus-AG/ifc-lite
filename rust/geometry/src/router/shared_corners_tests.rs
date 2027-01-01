@@ -43,6 +43,41 @@ fn only_a_gap_of_a_rounding_step_asks_for_a_second_try_14824() {
     assert!(has_rounding_gaps(&[boxed([1.0, 100.0, 2.7]).split(8e-6).part()]));
 }
 
+/// A rounding step is found wherever it lies: no grid splits it.
+#[test]
+fn a_gap_is_found_at_any_place_14824() {
+    for k in 0..400 {
+        let x = 1.0 + k as f32 * 1.3e-7;
+        let mut shape = boxed([x, 0.1, 2.7]);
+        assert_eq!(shape.positions[6], x, "the third corner lies at the far end");
+        shape.positions[6] = x.next_up();
+        assert!(has_rounding_gaps(&[shape.part()]), "{x}");
+    }
+}
+
+/// A face laid over itself once each way cancels out in the open edges. It still counts
+/// against a second result, in the whole element and in each part.
+#[test]
+fn a_doubled_face_is_never_taken_14824() {
+    let size = [1.0, 0.1, 2.7];
+    let (open, good) = (boxed(size).split(1e-7), boxed(size));
+    let mut doubled = boxed(size);
+    doubled.indices.extend([0, 1, 2, 0, 2, 1]);
+    assert!(closed(&[doubled.part()]));
+    assert!(closes_gaps(&[open.part()], &[good.part()]));
+    assert!(!closes_gaps(&[open.part()], &[doubled.part()]));
+    assert!(!closes_gaps(&[open.part(), open.part()], &[good.part(), doubled.part()]));
+}
+
+#[test]
+fn a_corner_that_is_no_number_is_never_taken_14824() {
+    let size = [1.0, 0.1, 2.7];
+    let (open, mut bad) = (boxed(size).split(1e-7), boxed(size));
+    bad.positions[7] = f32::NAN;
+    assert!(!closes_gaps(&[open.part()], &[bad.part()]));
+    assert!(!lies_on(&bad.part(), &open.part(), &open.part().origin));
+}
+
 #[test]
 fn a_part_that_closes_another_leaves_no_gap_14824() {
     let whole = boxed([1.0, 0.1, 2.7]);
@@ -60,7 +95,7 @@ fn both_ways_to_find_an_open_edge_agree_14824() {
         open.drain(3 * skip..3 * skip + 3);
         let part = ElementPart { indices: &open, ..whole.part() };
         assert!(!closed(&[part]));
-        assert_eq!(open_edges(&[part], None), 3);
+        assert_eq!(Edges::of(&[part]).open.len(), 3);
     }
     let flipped: Vec<u32> = whole.indices.iter().rev().copied().collect();
     assert!(closed(&[ElementPart { indices: &flipped, ..whole.part() }]));
@@ -89,7 +124,7 @@ fn no_part_may_open_although_the_element_gains_14824() {
     for i in [3, 12, 24] {
         worse.positions[i] += 1e-7;
     }
-    let one = |s: &Shape| open_edges(&[s.part()], None);
+    let one = |s: &Shape| Edges::of(&[s.part()]).open.len();
     assert!(one(&worse) > one(&slightly));
     assert!(!closes_gaps(&[worse.part(), good.part()], &[good.part(), slightly.part()]));
 }

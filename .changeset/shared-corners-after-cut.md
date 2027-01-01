@@ -3,4 +3,4 @@
 "@ifc-lite/server-bin": patch
 ---
 
-Two faces that meet after a cut now store their shared corner bit for bit alike. Each face used to work out its corners on its own, so the two could end up a rounding step apart, which left a hairline between them and kept a narrow face beside them open, for example a 0.45 mm step along a steel member. Corners that lie farther off a face than rounding explains stay as they were. Overlapping openings also keep their corners: uniting them could move one by up to 0.12 mm.
+Close hairline gaps between faces that meet after a cut. Each face works out its corners on its own, so two faces could store the same corner a rounding step apart, which left the element open and could lose a narrow face beside them, for example a 0.45 mm step along a steel member. Such an element is now produced a second time with corners its faces share, and that result is used if it has fewer open edges and the same shape: corners within 0.1 mm, and a volume within 0.01 % and 100 cm³. All other elements stay exactly as they were.

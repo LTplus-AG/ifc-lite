@@ -13,7 +13,7 @@
 use super::voids::point_mesh_distance_exceeds;
 use super::GeometryRouter;
 use crate::math::tol::{F32_ULP_SCALE, ROUNDED_APART_M, SAME_SHAPE_M, SAME_VOLUME_M3, SAME_VOLUME_REL};
-use crate::{Mesh, Point3};
+use crate::{Mesh, Point3, UnionFind};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Corner and triangle pairs that may be compared, as for the shard sweep.
@@ -84,20 +84,20 @@ pub fn has_rounding_gaps(parts: &[ElementPart]) -> bool {
         return false;
     }
     let largest = parts.iter().flat_map(|p| p.positions).fold(0.0_f32, |m, x| m.max(x.abs()));
-    open_edges(parts, Some(ROUNDED_APART_M.max(f64::from(largest) * F32_ULP_SCALE))) < open_edges(parts, None)
+    Edges::of(parts).closes_within(ROUNDED_APART_M.max(f64::from(largest) * F32_ULP_SCALE))
 }
 
-/// Whether `second` has fewer open edges than `first`, in no part more, and is the same
-/// shape: see [`SAME_SHAPE_M`], [`SAME_VOLUME_M3`] and [`SAME_VOLUME_REL`].
+/// Whether `second` has fewer open edges than `first`, in no part more, no more doubled
+/// ones, and is the same shape: see [`SAME_SHAPE_M`], [`SAME_VOLUME_M3`] and [`SAME_VOLUME_REL`].
 #[cold]
 #[inline(never)]
 pub fn closes_gaps(first: &[ElementPart], second: &[ElementPart]) -> bool {
     let Some(base) = first.first().map(|p| p.origin) else { return false };
     first.len() == second.len()
-        && open_edges(second, None) < open_edges(first, None)
+        && Edges::of(second).better_than(&Edges::of(first))
         && first.iter().zip(second).all(|(a, b)| {
             let (va, vb) = (a.volume(&base), b.volume(&base));
-            open_edges(&[*b], None) <= open_edges(&[*a], None)
+            Edges::of(&[*b]).no_worse_than(&Edges::of(&[*a]))
                 && (va - vb).abs() <= SAME_VOLUME_M3.min(va.abs() * SAME_VOLUME_REL)
                 && lies_on(a, b, &base)
                 && lies_on(b, a, &base)
@@ -123,27 +123,81 @@ fn closed(parts: &[ElementPart]) -> bool {
     sum == 0
 }
 
-/// Edges of all parts together that are not met by one that runs back. With `grid`,
-/// corners in one cell are one; without, only identical ones.
-#[cold]
-#[inline(never)]
-fn open_edges(parts: &[ElementPart], grid: Option<f64>) -> usize {
-    let Some(base) = parts.first().map(|p| p.origin) else { return 0 };
-    let mut ids: FxHashMap<[i64; 3], u32> = FxHashMap::default();
-    let mut edges: FxHashMap<(u32, u32), i32> = FxHashMap::default();
-    for t in parts.iter().flat_map(|p| p.triangles(&base)) {
-        let [a, b, c] = t.map(|p| {
-            let key = p.map(|x| grid.map_or(x.to_bits() as i64, |grid| (x / grid).round() as i64));
-            let next = ids.len() as u32;
-            *ids.entry(key).or_insert(next)
-        });
-        for (a, b) in [(a, b), (b, c), (c, a)] {
-            if a != b {
-                *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+/// The edges of some parts together that are not met once each way. Only identical
+/// corners are one.
+struct Edges {
+    corners: Vec<[f64; 3]>,
+    /// Both ends and what is left over of one way, as corner numbers.
+    open: Vec<(u32, u32, i32)>,
+    /// Used more than once the same way: a doubled face cancels itself out above.
+    doubled: usize,
+}
+
+impl Edges {
+    #[cold]
+    #[inline(never)]
+    fn of(parts: &[ElementPart]) -> Self {
+        let base = parts.first().map_or([0.0; 3], |p| p.origin);
+        let mut corners = Vec::new();
+        let mut ids: FxHashMap<[i64; 3], u32> = FxHashMap::default();
+        let mut uses: FxHashMap<(u32, u32), [i32; 2]> = FxHashMap::default();
+        for t in parts.iter().flat_map(|p| p.triangles(&base)) {
+            let [a, b, c] = t.map(|p| {
+                *ids.entry(p.map(|x| x.to_bits() as i64)).or_insert_with(|| {
+                    corners.push(p);
+                    corners.len() as u32 - 1
+                })
+            });
+            for (a, b) in [(a, b), (b, c), (c, a)] {
+                if a != b {
+                    uses.entry((a.min(b), a.max(b))).or_default()[usize::from(a > b)] += 1;
+                }
             }
         }
+        let doubled = uses.values().filter(|[there, back]| *there > 1 || *back > 1).count();
+        let left = uses.into_iter().map(|((a, b), [there, back])| (a, b, there - back));
+        let mut open: Vec<_> = left.filter(|edge| edge.2 != 0).collect();
+        // The order of the table is not the same on every target.
+        open.sort_unstable();
+        Self { corners, open, doubled }
     }
-    edges.values().filter(|&&n| n != 0).count()
+
+    fn no_worse_than(&self, other: &Self) -> bool {
+        self.open.len() <= other.open.len() && self.doubled <= other.doubled
+    }
+
+    fn better_than(&self, other: &Self) -> bool {
+        self.open.len() < other.open.len() && self.doubled <= other.doubled
+    }
+
+    /// Whether fewer are open once corners within `reach` of each other are one. Edges
+    /// that are met stay so, and only the ends of the others are looked at.
+    fn closes_within(&self, reach: f64) -> bool {
+        let mut one = UnionFind::new(self.corners.len());
+        let mut cells: FxHashMap<[i64; 3], u32> = FxHashMap::default();
+        for id in self.open.iter().flat_map(|edge| [edge.0, edge.1]) {
+            let p = self.corners[id as usize];
+            let cell = p.map(|x| (x / reach).floor() as i64);
+            for k in 0..27 {
+                let beside = [cell[0] + k % 3 - 1, cell[1] + k / 3 % 3 - 1, cell[2] + k / 9 - 1];
+                let Some(&other) = cells.get(&beside) else { continue };
+                let apart = Point3::from(p) - Point3::from(self.corners[other as usize]);
+                // A cell names only its first corner, up to sqrt(3) from the nearest.
+                if beside == cell || apart.norm() <= 2.0 * reach {
+                    one.union(id, other);
+                }
+            }
+            cells.entry(cell).or_insert(id);
+        }
+        let mut left: FxHashMap<(u32, u32), [i32; 2]> = FxHashMap::default();
+        for &(a, b, over) in &self.open {
+            let (a, b) = (one.find(a), one.find(b));
+            if a != b {
+                left.entry((a.min(b), a.max(b))).or_default()[usize::from(a > b)] += over;
+            }
+        }
+        left.values().filter(|[there, back]| there != back).count() < self.open.len()
+    }
 }
 
 /// Whether every corner of `part` is within [`SAME_SHAPE_M`] of `other`. Nearly all have a
@@ -154,6 +208,9 @@ fn lies_on(part: &ElementPart, other: &ElementPart, base: &[f64; 3]) -> bool {
     let there: FxHashSet<_> = other.triangles(base).flatten().map(cell).collect();
     let mut rest: FxHashMap<_, _> = FxHashMap::default();
     for p in part.triangles(base).flatten() {
+        if p.iter().any(|x| !x.is_finite()) {
+            return false;
+        }
         if !there.contains(&cell(p)) {
             rest.insert(p.map(f64::to_bits), Point3::from(p));
         }

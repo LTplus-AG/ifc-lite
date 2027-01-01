@@ -362,7 +362,7 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
       const corners: number[][] = [], placed: number[][] = [];
       for await (const event of processor.processStreaming(new Uint8Array([65, 66]))) {
         if (event.type !== 'batch') continue;
-        for (const { positions } of event.meshes) corners.push([...positions.slice(0, 3)]);
+        for (const { positions } of event.meshes) corners.push(Array.from(positions.subarray(0, 3)));
         for (const view of (event.gpuParametricBlobs ?? []).map((blob) => new DataView(blob))) for (const item of [12, 12 + 124]) {
           const [x, y, z] = [3, 7, 11].map((k) => view.getFloat64(item + 24 + k * 8, true));
           placed.push([x, z, 0 - y]);

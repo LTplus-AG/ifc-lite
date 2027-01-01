@@ -64,8 +64,8 @@ function model(size: number, extra = '', place = 0): SharedArrayBuffer {
 }
 
 let api: IfcAPI;
-/** The worker whose code runs now; its messages go to the host. */
-let running: RealScanWorker | undefined;
+/* Route replies to the worker currently running the scan. */
+let reply: ((data: unknown) => void) | undefined;
 /** The kinds of scan that the host has asked for. */
 let asked: string[];
 
@@ -85,12 +85,12 @@ class RealScanWorker {
     asked.push(message.type);
     queueMicrotask(() => {
       if (this.ended) return;
-      running = this;
+      reply = data => this.onmessage?.({ data });
       try {
         if (message.type === 'scan-shard') this.prepass.scan(api, message);
         else this.prepass.stream(api, message);
       } finally {
-        running = undefined;
+        reply = undefined;
       }
     });
   }
@@ -148,7 +148,7 @@ describe.skipIf(!built)('a damaged record in the report of a parser that is hand
     asked = [];
     for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {});
     vi.stubGlobal('Worker', RealScanWorker);
-    vi.stubGlobal('self', { postMessage: (data: unknown) => running?.onmessage?.({ data }) });
+    vi.stubGlobal('self', { postMessage: (data: unknown) => reply?.(data) });
   });
   afterEach(() => {
     vi.unstubAllGlobals();

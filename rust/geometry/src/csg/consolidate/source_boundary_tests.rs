@@ -399,3 +399,13 @@ fn rings_orders_multiple_loops_and_refuses_broken_graphs() {
     assert_eq!(rings(&[[0, 0, 1]], &[0]), None);
     assert_eq!(rings(&[[0, 1, 1]], &[0]), None);
 }
+
+/// The sort packs two point numbers into a `u64`. A number above 32 bits has to
+/// be refused: cut to 32 bits it would be another point.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn rings_refuses_a_point_number_above_32_bits() {
+    let last = u32::MAX as usize;
+    assert_eq!(rings(&[[last, 1, 2]], &[0]), Some(vec![vec![1, 2, last]]));
+    assert_eq!(rings(&[[last + 1, 1, 2]], &[0]), None);
+}

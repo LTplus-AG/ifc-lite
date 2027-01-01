@@ -70,15 +70,15 @@ API surfaces, or native hot-loop codegen:
 ## One copy of identical functions in the engine WASM (`perf/wasm-size-jan-10`)
 
 **Shipped: `pkg/ifc-lite_bg.wasm` goes from 5,263,298 B to 5,158,150 B (−105,148 B) with the same browser meshes on five models.** Executed WASM operators: −0.015 % on `AC20`, +0.012 % on `ISSUE_129`. Base `608c05c6`; both engines built on Linux with CI's tools.
-Generic Rust code compiled for several types often ends up as identical functions, and wasm-ld cannot fold them. `rust/wasm-shrink` runs after linking: it keeps one copy, drops wasm-bindgen's `name` section and validates the result. Every table slot stays, so function pointers keep their values. Alone, it turns the base engine into 5,190,900 B (5,900 to 5,610 functions). Three source changes in the same PR save the rest: IFC type names stored once, source-boundary rings sorted by a packed `u64`, and `FxHashMap` for more internal maps.
+Generic Rust code compiled for several types often ends up as identical functions, and wasm-ld cannot fold them. `rust/wasm-shrink` runs after linking: it keeps one copy, drops wasm-bindgen's `name` section and validates the result. Every table slot stays, so function pointers keep their values. Alone, it turns the base engine into 5,190,900 B (5,900 to 5,610 functions). Three source changes in the same PR save the rest: IFC type names stored once, source-boundary rings sorted by a packed `u64`, and `FxHashMap`/`FxHashSet` for more internal maps and sets. One small set in `mesh_compact_weld.rs` became a plain list of at most 64 entries instead. Only the main engine gets `wasm-shrink`; the source changes reach every WASM bundle that contains the code.
 
 The download hardly gets smaller: Brotli-11 goes from 1,500,100 to 1,491,159 B (−0.6 %), and `wasm-shrink` alone makes it 364 B larger. The gain is the uncompressed size the limit counts.
 
 **Rejected:**
 
 - LLVM's `mergefunc` pass: 0 B, the same file.
-- A hand-written sort for three items: only 213 B smaller, and 1.58 M more operators on `ISSUE_129`.
-- Moving `hashbrown`'s table growth out of line: growth runs 1.06 % of all operators on `AC20` and 1.25 % on `ISSUE_129` (counted in a build with function names), so it is hot.
+- A hand-written sort for three items: only 213 B smaller, and 1.58 M more operators on `ISSUE_129` (44,346,612,188 to 44,348,189,954, two local builds on `9a35010a` that differ only in this sort).
+- Moving `hashbrown`'s table growth out of line: growth runs 1.06 % of all operators on `AC20` and 1.25 % on `ISSUE_129`, so it is hot. Counted per function in a local build of `9a35010a` with function names: all `hashbrown` functions with `rehash`, `resize` or `reserve` in their name.
 - Separate copies of `i_overlay`'s sorts: needs a patched crate, and the merge already folds the identical ones.
 
 **Lesson:** Count executed operators for every size change, not only bytes, and look at them per function. These per-commit counts come from local builds on the older base `9a35010a`. The first version of the type-name table saved 17,771 B but ran 1.34 M more operators on `AC20` and 5.95 M more on `ISSUE_129`. Writing the names out took 1.24 M of that, once per engine start; the version that shipped takes 0.13 M and is 347 B larger. Most of the rest on `ISSUE_129` (4.68 M) is the memory allocator, most likely because smaller static data moves the start of the heap. The next change moved it the other way.

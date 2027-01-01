@@ -4,9 +4,10 @@
 
 use super::shrink;
 use wasm_encoder::{
-    CodeSection, CustomSection, ElementSection, Elements, EntityType, ExportKind, ExportSection,
-    Function, FunctionSection, ImportSection, Instruction, Module, NameMap, NameSection, RefType,
-    Section, TableSection, TableType, TypeSection,
+    CodeSection, ConstExpr, CustomSection, ElementSection, Elements, EntityType, ExportKind,
+    ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
+    Instruction, Module, NameMap, NameSection, RefType, Section, StartSection, TableSection,
+    TableType, TypeSection, ValType,
 };
 use wasmparser::{ElementItems, Operator, Parser, Payload};
 
@@ -189,6 +190,153 @@ fn function_pointers_keep_their_values_and_their_slots() {
         2,
         "slot 0 and slot 1 may not become one"
     );
+}
+
+/// Functions with the given type (0 and 1: `() -> ()`, 2: `(i32) -> ()`) and body,
+/// without imports or exports. All are in table 0; table 1 is empty.
+fn with_bodies(
+    bodies: &[(u32, &[Instruction<'_>])],
+    globals: &[u32],
+    start: Option<u32>,
+) -> Vec<u8> {
+    let (mut types, mut functions, mut tables) = (
+        TypeSection::new(),
+        FunctionSection::new(),
+        TableSection::new(),
+    );
+    types.ty().function([], []);
+    types.ty().function([], []);
+    types.ty().function([ValType::I32], []);
+    let mut code = CodeSection::new();
+    for (type_index, instructions) in bodies {
+        functions.function(*type_index);
+        let mut body = Function::new([]);
+        for instruction in *instructions {
+            body.instruction(instruction);
+        }
+        body.instruction(&Instruction::End);
+        code.function(&body);
+    }
+    for minimum in [bodies.len() as u64, 1] {
+        tables.table(TableType {
+            element_type: RefType::FUNCREF,
+            minimum,
+            maximum: None,
+            table64: false,
+            shared: false,
+        });
+    }
+    let mut held = GlobalSection::new();
+    for &function in globals {
+        let global_type = GlobalType {
+            val_type: ValType::FUNCREF,
+            mutable: false,
+            shared: false,
+        };
+        held.global(global_type, &ConstExpr::ref_func(function));
+    }
+    let slots: Vec<u32> = (0..bodies.len() as u32).collect();
+    let mut elements = ElementSection::new();
+    elements.active(
+        None,
+        &ConstExpr::i32_const(0),
+        Elements::Functions(slots.into()),
+    );
+    let mut module = Module::new();
+    module.section(&types).section(&functions).section(&tables);
+    module.section(&held);
+    if let Some(function_index) = start {
+        module.section(&StartSection { function_index });
+    }
+    module.section(&elements).section(&code);
+    module.finish()
+}
+
+/// Nothing calls these directly, so the validator can't notice a wrong merge:
+/// `call_indirect` would trap when the program runs.
+#[test]
+fn equal_bodies_with_different_types_stay_apart() {
+    let input = with_bodies(&[(0, &[]), (2, &[]), (0, &[]), (2, &[])], &[], None);
+    let merged = shrink(&input).unwrap();
+    assert_eq!(read(&merged).1, [0, 1, 0, 1]);
+    let types: Vec<u32> = Parser::new(0)
+        .parse_all(&merged)
+        .filter_map(|payload| match payload.unwrap() {
+            Payload::FunctionSection(section) => Some(section),
+            _ => None,
+        })
+        .flatten()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(types, [0, 2]);
+}
+
+/// The other places that name a function: start, globals and `ref.func`. An
+/// indirect call names a type and a table instead, and both have to match.
+#[test]
+fn start_globals_references_and_indirect_calls_follow_the_merge() {
+    use Instruction::{CallIndirect, Drop, I32Const, RefFunc};
+    let indirect = |type_index, table_index| {
+        [
+            I32Const(0),
+            CallIndirect {
+                type_index,
+                table_index,
+            },
+        ]
+    };
+    let input = with_bodies(
+        &[
+            (0, &[I32Const(7), Drop]), // 0
+            (0, &[I32Const(7), Drop]), // 0 again
+            (0, &[I32Const(9), Drop]), // 1, the start function
+            (0, &[RefFunc(0), Drop]),  // 2
+            (0, &[RefFunc(1), Drop]),  // 2 again, since 0 and 1 are the same
+            (0, &[RefFunc(2), Drop]),  // 3
+            (0, &indirect(0, 0)),      // 4
+            (0, &indirect(0, 1)),      // 5, another table
+            (0, &indirect(1, 0)),      // 6, another type
+            (0, &indirect(0, 0)),      // 4 again
+        ],
+        &[5, 9],
+        Some(2),
+    );
+    let merged = shrink(&input).unwrap();
+    assert_eq!(read(&merged).1, [0, 0, 1, 2, 2, 3, 4, 5, 6, 4]);
+
+    let (mut start, mut globals) = (None, Vec::new());
+    let (mut references, mut indirect_calls) = (Vec::new(), Vec::new());
+    for payload in Parser::new(0).parse_all(&merged) {
+        match payload.unwrap() {
+            Payload::StartSection { func, .. } => start = Some(func),
+            Payload::GlobalSection(section) => {
+                for global in section {
+                    for operator in global.unwrap().init_expr.get_operators_reader() {
+                        if let Operator::RefFunc { function_index } = operator.unwrap() {
+                            globals.push(function_index);
+                        }
+                    }
+                }
+            }
+            Payload::CodeSectionEntry(body) => {
+                for operator in body.get_operators_reader().unwrap() {
+                    match operator.unwrap() {
+                        Operator::RefFunc { function_index } => references.push(function_index),
+                        Operator::CallIndirect {
+                            type_index,
+                            table_index,
+                        } => indirect_calls.push((type_index, table_index)),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(start, Some(1));
+    assert_eq!(globals, [3, 4]);
+    assert_eq!(references, [0, 1]);
+    assert_eq!(indirect_calls, [(0, 0), (0, 1), (1, 0)]);
 }
 
 /// Every export stays under its own name, kind and place in the list.

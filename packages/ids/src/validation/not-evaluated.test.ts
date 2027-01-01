@@ -243,6 +243,29 @@ END-ISO-10303-21;`);
     expect(report.specificationResults[0].notEvaluated).toBeUndefined();
   });
 
+  it.each([
+    "IFCMATERIAL('Code',$,$)",
+    "IFCMATERIAL('Code',$,'Category')",
+    "IFCCOMPLEXPROPERTY('Code',$,$,())",
+  ])('keeps the inherited gap when %s supplies no property', async member => {
+    const ifc = wall.replace(/^#87=.*$/m, () => `#87=${member};`);
+    const report = await run(ifc, spec('', code), spec(code));
+    expect(report.summary.notEvaluatedSpecifications).toBe(2);
+    for (const result of report.specificationResults) {
+      expect(result.notEvaluated).toEqual([{ expressId: 40, reason: expect.stringContaining('#9999') }]);
+    }
+  });
+
+  it('keeps the inherited unit gap when a complex quantity supplies no Length measure', async () => {
+    const ifc = wall.replace(/^#61=.*$/m, "#61=IFCPHYSICALCOMPLEXQUANTITY('Length',$,(),'Layer',$,$);");
+    const length = quantity('Length');
+    const report = await run(ifc, spec('', length), spec(length));
+    expect(report.summary.notEvaluatedSpecifications).toBe(2);
+    for (const result of report.specificationResults) {
+      expect(result.notEvaluated).toEqual([{ expressId: 40, reason: expect.stringContaining('#9998') }]);
+    }
+  });
+
   const duplicate = wall.replace('#88=', () => `#89=IFCPROPERTYSET('0000000000000000000089',$,'Acme_TypeProps',$,(#90));
 #90=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('OWN'),$);
 #91=IFCRELDEFINESBYPROPERTIES('0000000000000000000091',$,$,$,(#40),#89);

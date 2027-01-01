@@ -25,6 +25,7 @@
  */
 
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
+import { viteAssetError } from './wasm-shared-module.js';
 import { postGeometryWorkerInit, acquirePoolWorker, poolWasm, type WorkerWasm } from './geometry-worker-init.js';
 import type { CoordinateHandler } from './coordinate-handler.js';
 import type { StreamingGeometryEvent } from './index.js';
@@ -97,6 +98,8 @@ export async function* processParallel(
   if (handle) handle.getStallPhase = tracker.getStallPhase.bind(tracker);
   try {
     yield* runPool(buffer, coordinator, tracker, sharedRtcOffset, existingSab, options);
+  } catch (error) {
+    throw options?.workerFactory ? error : viteAssetError(error, 'worker');
   } finally {
     if (handle) handle.getStallPhase = frozenStallPhase(tracker.getStallPhase());
   }

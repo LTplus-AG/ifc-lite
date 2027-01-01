@@ -447,3 +447,42 @@ describe('bundled main-init-first shared module ownership #6537', () => {
     expect(await acquireForInit(wasm, moduleUrl)).toBeNull(); expect(requests).toBe(1);
   });
 });
+
+// #16104. The browser test covers real optimizer output. Also exercise the
+// deployment and corrupt-binary cases that must retain their original errors.
+describe('Vite asset diagnostics', () => {
+  const optimized = 'https://app.test/base/node_modules/.vite/deps/geometry.js?v=123';
+  const deployed = 'https://app.test/assets/index-abc.js';
+  const worker = new Error('Geometry worker failed: worker script failed to load (possibly a stale deployment)');
+  const raw = (url: string) => new URL('../../wasm/pkg/ifc-lite_bg.wasm', url);
+  // Before #16104 the original errors went straight to the caller.
+  function diagnose(error: Error, asset: 'wasm' | 'worker', url = optimized, resolved = raw(url)) {
+    return sharedModules.viteAssetError?.(error, asset, url, resolved) ?? error;
+  }
+
+  it('explains an HTML response and a missing optimized worker, preserving the cause', async () => {
+    const html = await WebAssembly.compile(new TextEncoder().encode('<!doctype html>')).catch((error: unknown) => error);
+    expect(html).toBeInstanceOf(WebAssembly.CompileError);
+    if (!(html instanceof Error)) throw new Error('Expected an invalid WASM module');
+    for (const [cause, asset] of [[html, 'wasm'], [worker, 'worker']] as const) {
+      const result = diagnose(cause, asset);
+      expect(result).toBeInstanceOf(Error);
+      if (!(result instanceof Error)) throw new Error('Expected an asset error');
+      expect(result.cause).toBe(cause);
+      expect(result.message).toContain('vite.config.ts');
+      expect(result.message).toContain("optimizeDeps: { exclude: ['@ifc-lite/geometry', '@ifc-lite/wasm'] }");
+      expect(result.message).toContain("worker: { format: 'es' }");
+    }
+  });
+
+  it('leaves production worker failures, rewritten assets, ordinary 404s and corrupt modules alone', () => {
+    expect(diagnose(worker, 'worker', deployed)).toBe(worker);
+    expect(diagnose(worker, 'worker', optimized, new URL('https://app.test/base/node_modules/@ifc-lite/wasm/pkg/ifc-lite_bg.wasm'))).toBe(worker);
+    const missing = new Error('failed to fetch Wasm: 404 Not Found fetching /assets/engine.wasm');
+    const corrupt = new WebAssembly.CompileError('expected magic word 00 61 73 6d, found 01 02 03 04');
+    const crash = new Error('Geometry worker failed: worker terminated unexpectedly');
+    expect(diagnose(missing, 'wasm')).toBe(missing);
+    expect(diagnose(corrupt, 'wasm')).toBe(corrupt);
+    expect(diagnose(crash, 'worker')).toBe(crash);
+  });
+});

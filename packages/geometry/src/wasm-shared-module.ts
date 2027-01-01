@@ -27,6 +27,7 @@
  */
 
 import { ENGINE_BINARY_URL } from '@ifc-lite/wasm';
+import { isWorkerScriptSkewMessage } from './wasm-asset-error.js';
 
 // Keyed by the RESOLVED wasm URL, not a single global slot: federation / version
 // skew can load a DIFFERENT binary in the same session, and returning the first
@@ -56,6 +57,36 @@ function resolveWasmUrl(explicitUrl?: string): string | URL | null {
   } catch {
     return null;
   }
+}
+
+// Vite 7 moves JS into the optimizer cache but leaves its relative asset URLs
+// untouched. Vite 8 also uses this cache, but rewrites the URLs. Never try to
+// reconstruct the user's package layout (hoisting, base paths, pnpm, etc.).
+export function hasUnrewrittenViteAssets(moduleUrl = import.meta.url, resolvedUrl?: URL): boolean {
+  if (!/^https?:\/\/[^?#]*\/\.vite\/deps\//.test(moduleUrl)) return false;
+  const asset = resolvedUrl ?? resolveWasmUrl();
+  return asset instanceof URL && asset.href === new URL('../../wasm/pkg/ifc-lite_bg.wasm', moduleUrl).href;
+}
+
+/** Only annotate a failed default load, after retries and worker teardown. */
+export function viteAssetError(
+  error: unknown, asset: 'wasm' | 'worker', moduleUrl = import.meta.url, resolvedUrl?: URL,
+): unknown {
+  if (!(error instanceof Error)) return error;
+  // Chrome reports the first four bytes of the HTML fallback (<!do or <!DO).
+  const matches = asset === 'wasm'
+    ? error.name === 'CompileError' && /magic word .*found 3c 21 (?:64 6f|44 4f)\b/i.test(error.message)
+    : isWorkerScriptSkewMessage(error);
+  if (!matches || !hasUnrewrittenViteAssets(moduleUrl, resolvedUrl)) return error;
+  const detail = asset === 'wasm'
+    ? 'The browser received HTML instead of ifc-lite_bg.wasm.'
+    : 'The geometry worker script failed to load from Vite’s dependency cache.';
+  return new Error(
+    `${detail} Add these settings to defineConfig in vite.config.ts and restart Vite:\n` +
+    "  optimizeDeps: { exclude: ['@ifc-lite/geometry', '@ifc-lite/wasm'] },\n" +
+    "  worker: { format: 'es' },",
+    { cause: error },
+  );
 }
 
 // Match wasm-bindgen's public loader: a successful ordinary response with the

@@ -516,3 +516,15 @@ fn type_name_normalization_preserves_catalog_and_unknown_unicode_3987() {
         assert_eq!(unknown.id(), crc32(uppercase.as_bytes()), "{input}");
     }
 }
+
+/// The engine WASM keeps no second copy of the names: it writes them out from
+/// the upper-case ones. Natively that code only runs here.
+#[test]
+fn names_written_from_the_upper_case_ones_are_the_declared_names() {
+    let names: String = IfcType::names_from_upper();
+    let mut types: Vec<_> =
+        crate::generated::IFC_TYPES.iter().chain(crate::generated::SUPPLEMENTAL_IFC_TYPES).collect();
+    types.sort_by_key(|ty| ty.known_tag());
+    let declared: String = types.iter().map(|ty| ty.name()).collect();
+    assert_eq!(names, declared);
+}

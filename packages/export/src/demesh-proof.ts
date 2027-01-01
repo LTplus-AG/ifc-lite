@@ -3,17 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * What a {@link DemeshSession} has to prove before it replaces an element
- * (#16107): that it knows how far the meshes were moved, and that the openings
- * of the element are cut out of them, because the new shape replaces the
- * openings too. What it cannot prove keeps its original shape, with a warning.
+ * What a {@link DemeshSession} simplifies (#16107). The new shape of an element
+ * replaces its openings too, so it has to come from a mesh that has them cut
+ * out. The session's own load of the source has; supplied meshes may not, so
+ * they stand only for elements without openings. What lies elsewhere than in
+ * the source, or was not cut by the engine, keeps its original shape, with a warning.
  */
 
-import type { GeometryProcessor, MeshData } from '@ifc-lite/geometry';
-import { ifcToViewerAxes } from '@ifc-lite/geometry/world-frame';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { ifcToViewerAxes, renderFrameWorldOffset, totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { isCut, openingsByHost, type SourceIndex } from './demesh-cuts.js';
-import { demeshWorldOffset, type RenderFrameInfo, type Shift, type StatedFrame } from './demesh-frame.js';
-import { loadReference, measure, placeGap, sameShape, type Reference } from './demesh-reference.js';
+import { demeshWorldOffset, placeGap, placesOf, type Reference, type RenderFrameInfo, type Shift, type StatedFrame } from './demesh-frame.js';
 
 /** Ids for a message, the first twenty. */
 export const listed = (ids: readonly number[]): string =>
@@ -26,13 +26,17 @@ export class DemeshProof {
   /** Host -> whether its openings are cut out of the meshes of this engine. */
   private readonly cut = new Map<number, boolean>();
 
+  /** `supplied`: whether the caller holds the meshes, rather than the session's own load. */
   constructor(
     private readonly source: Uint8Array,
     private readonly options: StatedFrame & { geometryProcessor?: GeometryProcessor },
+    private supplied: boolean,
     private readonly index: () => Promise<SourceIndex>,
   ) {}
 
   release(): void {
+    this.supplied = false;
+    this.openings = null;
     this.load = null;
     this.offset = null;
     this.cut.clear();
@@ -43,75 +47,91 @@ export class DemeshProof {
     return new Set([...this.openings ?? []].flatMap(([host, openings]) => (applied.has(host) ? [] : openings.filter((id) => applied.has(id)))));
   }
 
-  /** How far the meshes were moved, IFC Z-up metres. Throws when that cannot be told. */
-  async worldOffset(gp: GeometryProcessor, frame: RenderFrameInfo): Promise<Shift> {
+  /** How far `meshes` were moved, IFC Z-up metres. Throws when that cannot be told. `frame` is that of the session's own load. */
+  async worldOffset(gp: GeometryProcessor, meshes: readonly MeshData[], frame: RenderFrameInfo): Promise<Shift> {
     await this.hosts();
-    this.offset ??= demeshWorldOffset(gp, this.source, frame, this.options, () => this.reference(gp))
+    if (!this.supplied) return renderFrameWorldOffset(frame);
+    this.offset ??= demeshWorldOffset(gp, this.source, meshes, this.options, () => this.reference(gp))
       .catch((err) => { this.offset = null; throw err; });
     return this.offset;
   }
 
-  /** Take the elements from `levels` that must keep their original shape, and say why. */
-  async refuse(
+  /**
+   * The meshes to simplify for `levels`, in the frame of `meshes`, which `offset` describes. Elements that must keep
+   * their original shape are taken from `levels` and returned as `skipped`.
+   */
+  async select(
     gp: GeometryProcessor, meshes: readonly MeshData[], offset: Readonly<Shift>, levels: Map<number, number>,
-  ): Promise<Array<{ expressId: number; reason: string }>> {
+  ): Promise<{ records: MeshData[]; skipped: Array<{ expressId: number; reason: string }> }> {
     const openings = await this.hosts();
-    const shown = new Set(meshes.filter((m) => levels.has(m.expressId)).map((m) => m.expressId));
-    // A bounding box (level 5) has no holes anyway.
-    const hosts = new Set([...levels].filter(([id, level]) => level < 5 && shown.has(id) && openings.has(id)).map(([id]) => id));
+    const places = placesOf(meshes, levels);
+    const hosts = new Set([...places.keys()].filter((id) => openings.has(id)));
     const moved: number[] = [];
-    let uncut: number[] = [];
+    let records = meshes.filter((m) => levels.has(m.expressId));
     let cutMeshes = meshes;
     if (!this.meshedWithCuts() && (this.load || hosts.size)) {
-      const { elements, shift, meshes: loaded } = await this.reference(gp);
-      cutMeshes = loaded;
-      const by = ifcToViewerAxes(offset);
-      const back = { x: by.x - shift.x, y: by.y - shift.y, z: by.z - shift.z };
-      for (const [id, here] of measure(meshes, shown)) {
-        const there = elements.get(id);
-        if (!there || !placeGap(here, there, back).same) moved.push(id);
-        else if (hosts.has(id) && !sameShape(here, there)) uncut.push(id);
+      const load = await this.reference(gp);
+      cutMeshes = load.meshes;
+      const at = ifcToViewerAxes(offset);
+      const by = [at.x - load.shift.x, at.y - load.shift.y, at.z - load.shift.z];
+      for (const [id, here] of places) {
+        const there = load.places.get(id);
+        if (!there || (!hosts.has(id) && !placeGap(here, there, by).same)) moved.push(id);
       }
-      for (const id of [...moved, ...uncut]) hosts.delete(id);
+      records = [...records.filter((m) => !hosts.has(m.expressId)), ...load.meshes.filter((m) => hosts.has(m.expressId)).map((m) => {
+        const [x, y, z] = m.origin ?? [0, 0, 0];
+        return { ...m, origin: [x - by[0], y - by[1], z - by[2]] as [number, number, number] };
+      })];
     }
-    uncut = [...uncut, ...this.failedCuts(cutMeshes, hosts, openings)];
+    // A bounding box (level 5) has no holes anyway.
+    const uncut = this.failedCuts(cutMeshes, [...hosts].filter((id) => levels.get(id)! < 5 && !moved.includes(id)), openings);
     if (moved.length) {
       console.warn(`DemeshSession: left ${moved.length} element(s) as they are, because their meshes are not where the file `
         + `puts them or have another size: ${listed(moved)}`);
     }
     if (uncut.length) {
-      console.warn(`DemeshSession: left ${uncut.length} element(s) as they are, because their meshes do not match the file `
-        + `with the openings cut out: ${listed(uncut)}`);
+      console.warn(`DemeshSession: left ${uncut.length} element(s) as they are, because the engine did not cut all their `
+        + `openings out: ${listed(uncut)}`);
     }
-    return [...moved, ...uncut].map((expressId) => {
-      levels.delete(expressId);
-      return { expressId, reason: 'invalid-geometry' };
-    });
+    const skipped = [...moved, ...uncut].map((expressId) => ({ expressId, reason: 'invalid-geometry' }));
+    for (const { expressId } of skipped) levels.delete(expressId);
+    return { records, skipped };
   }
 
   /** The `hosts` the engine itself failed to cut: it gives no list of them. */
-  private failedCuts(meshes: readonly MeshData[], hosts: ReadonlySet<number>, openings: ReadonlyMap<number, number[]>): number[] {
-    const unknown = [...hosts].filter((id) => !this.cut.has(id));
+  private failedCuts(meshes: readonly MeshData[], hosts: readonly number[], openings: ReadonlyMap<number, number[]>): number[] {
+    const unknown = hosts.filter((id) => !this.cut.has(id));
     const records = new Map<number, MeshData[]>(unknown.flatMap((id) => [id, ...openings.get(id)!]).map((id) => [id, []]));
     for (const mesh of meshes) records.get(mesh.expressId)?.push(mesh);
     for (const id of unknown) this.cut.set(id, openings.get(id)!.every((opening) => isCut(records.get(id)!, records.get(opening)!)));
-    return [...hosts].filter((id) => !this.cut.get(id));
+    return hosts.filter((id) => !this.cut.get(id));
   }
 
   /** Whether the session meshed the source itself, with a processor that cuts. */
   private meshedWithCuts(): boolean {
-    return !this.options.meshes && !this.options.geometryProcessor?.meshingSettings().skipVoids;
+    return !this.supplied && !this.options.geometryProcessor?.meshingSettings().skipVoids;
   }
 
   private async hosts(): Promise<Map<number, number[]>> {
     return this.openings ??= openingsByHost(this.source, await this.index());
   }
 
-  /** One load for every check of the session. */
+  /** One load for the whole session. */
   private reference(gp: GeometryProcessor): Promise<Reference> {
+    return this.load ??= this.loadSource(gp).catch((err) => { this.load = null; throw err; });
+  }
+
+  /** A processor the caller shares may skip cuts, so one of the session's own does it, at the caller's detail. */
+  private async loadSource(gp: GeometryProcessor): Promise<Reference> {
     const needed = new Set([...this.openings ?? []].flat(2));
-    const { geometryProcessor, coordinateInfo } = this.options;
-    return this.load ??= loadReference(gp, geometryProcessor !== undefined, this.source, needed, coordinateInfo?.wasmRtcOffset)
-      .catch((err) => { this.load = null; throw err; });
+    const load = async (cutting: GeometryProcessor): Promise<Reference> => {
+      const { meshes, coordinateInfo } = await cutting.process(this.source);
+      return { places: placesOf(meshes), shift: totalYupOffset(coordinateInfo), meshes: meshes.filter((m) => needed.has(m.expressId)) };
+    };
+    if (!this.options.geometryProcessor) return load(gp);
+    const { mergeLayers, tessellationQuality } = gp.meshingSettings();
+    using own = new GeometryProcessor({ mergeLayers, tessellationQuality: tessellationQuality ?? undefined });
+    await own.init();
+    return await load(own);
   }
 }

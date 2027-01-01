@@ -784,28 +784,27 @@ meshes that were never moved, pass
 | `originShift` and `coordinateInfo` with different shifts, zero included | error |
 
 A complete `coordinateInfo` is trusted. If it is wrong, for example from another
-load or without a move you made yourself, the elements are written to the wrong place.
-The same applies to a single mesh you moved, unless the session loads the file for the next check.
+load or without a move you made yourself, elements without openings are written to the wrong place.
+The same applies to a single mesh you moved, unless the session has loaded the file.
 
-The simplified shape of an element replaces its openings, so the session checks
-that they are cut out of its mesh. For `meshes` of yours it compares volume and
-surface with its own load of the file, which cuts every opening. Meshes
-from a load with `skipVoids` do not match. The comparison allows for rounding
-only: one micrometre over the whole surface, or 0.1 litres per 100 m², and up to ten
-times that for meshes with stored coordinates beyond 8 m.
-Pass the `geometryProcessor` that made the meshes, because
-another `tessellationQuality` gives curved shapes another volume.
+The simplified shape of an element replaces its openings, so it must have them
+cut out. For elements with openings the session therefore simplifies the mesh of
+its own load of the file, not yours: the result describes the file, not the supplied mesh.
+`renderMeshes` has that shape in the frame of your meshes, and
+`trisBefore` counts its triangles. Pass the `geometryProcessor` that made your
+meshes to get curves in the same `tessellationQuality`. An element that is not in
+your `meshes` is not simplified.
 
-Both checks share one load of the file. It happens in the first `simplify()`
-that needs it and takes as long as `process()`. None is needed with a complete
-`coordinateInfo` while you simplify only elements without openings, or at level 5,
-a bounding box without holes. Once the file is loaded, the session also compares
-where each selected element is. One that lies elsewhere or has another size keeps its original shape.
+The session loads the file at most once for this and for the comparison above, in
+the first `simplify()` that needs it. That takes as long as `process()`. With a complete
+`coordinateInfo` it is not needed while you simplify only elements without openings.
+Once the file is loaded, an element without openings whose mesh lies elsewhere
+than in the file, or has another size, keeps its original shape.
 
-Elements that do not pass are in `skipped` as `invalid-geometry`, and a console
-warning names them. The same happens if the engine failed to cut an opening. The
-session finds that by looking for material inside the opening, where it does not
-notice leftovers thinner than 5 mm.
+So does an element with an opening the engine failed to cut. The session looks for material
+inside the opening and does not notice leftovers thinner than 5 mm. At level 5, a
+bounding box without holes, it does not look. All of these are in `skipped` as
+`invalid-geometry`, and a console warning names them.
 
 An opening keeps its original shape as long as an element it cuts does. This is
 decided when you export, so the order of your `simplify()` calls does not matter.

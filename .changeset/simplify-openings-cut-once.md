@@ -8,12 +8,12 @@ Openings no longer cut a simplified wall a second time. When a wall and its open
 
 An opening that a window, a door or a property set refers to now stays in its wall, with its properties but without a shape, so windows and doors still lead to their wall. What is lost is the opening's own size: it can no longer be read from the simplified file. Before, simplifying only the wall separated such an opening from it.
 
-The original now stays in place where a simplified shape would be wrong or cannot be proved right:
+The original now stays in place where a simplified shape would be wrong:
 
-- An element with openings whose mesh does not have them cut out, for example after a load with `skipVoids` or a cut the engine failed. It lost its holes before. A bounding box (level 5) has no holes either way.
+- An element with an opening the engine failed to cut. It lost the hole before. A bounding box (level 5) has no holes either way.
 - An opening as long as an element it cuts keeps its original shape. Simplified on its own, it changed the hole.
 - An opening with a pending edit to its shape. Its simplified shape replaced the edit.
 
 Such elements are listed as skipped with the reason `invalid-geometry`, and a warning names them. `report.strippedOpeningCount` counts an opening that stays without a shape as one, a removed opening and its relationship as two.
 
-**If you pass your own `meshes` to `DemeshSession`:** the session compares elements with openings by volume and surface with its own load of the file. That is one load per session, also with a complete `coordinateInfo`, and it takes as long as `process()`. Pass the `geometryProcessor` that made the meshes, so that curved shapes are compared at the same `tessellationQuality`. Elements with openings that you changed after loading are no longer simplified.
+**If you pass your own `meshes` to `DemeshSession`:** elements with openings are simplified from the session's own load of the file, which has every opening cut out. The result describes the file, not the supplied mesh. Before, a mesh loaded with `skipVoids` lost its holes, and one from before a window moved kept the old hole. This costs one load per session, which takes as long as `process()`. Pass the `geometryProcessor` that made the meshes to get curves in the same `tessellationQuality`.

@@ -47,7 +47,7 @@ import {
 } from './demesh-writer.js';
 
 export interface DemeshSessionOptions {
-  /** Meshes the caller already holds, with their `coordinateInfo`. When omitted, the session meshes the bytes itself. */
+  /** Meshes the caller already holds, with their `coordinateInfo`. Elements with openings are still simplified as the file has them. When omitted, the session meshes the bytes itself. */
   meshes?: MeshData[];
   /**
    * `coordinateInfo` of that load, from its `complete` event or `process()` result. A complete one is trusted. Without
@@ -91,7 +91,7 @@ export interface DemeshExportResult {
 
 export class DemeshSession {
   private readonly source: Uint8Array;
-  private readonly options: DemeshSessionOptions;
+  private readonly options: Omit<DemeshSessionOptions, 'meshes'>;
   private ownedProcessor: GeometryProcessor | null = null;
   private generation = 0;
   private meshes: MeshData[] | null = null;
@@ -110,10 +110,12 @@ export class DemeshSession {
 
   constructor(source: Uint8Array | ArrayBuffer, options: DemeshSessionOptions = {}) {
     this.source = source instanceof Uint8Array ? source : new Uint8Array(source);
-    this.options = options;
-    this.meshes = options.meshes ?? null;
-    this.frame = options.coordinateInfo ?? { originShift: options.originShift };
-    this.proof = new DemeshProof(this.source, options, () => this.ensureIndex());
+    // Only `meshes` holds the supplied ones, so that destroy() lets go of them.
+    const { meshes, ...rest } = options;
+    this.options = rest;
+    this.meshes = meshes ?? null;
+    this.frame = rest.coordinateInfo ?? { originShift: rest.originShift };
+    this.proof = new DemeshProof(this.source, rest, meshes !== undefined, () => this.ensureIndex());
   }
 
   /** The level currently applied to an element (0 = untouched). */
@@ -190,9 +192,9 @@ export class DemeshSession {
     for (const id of expressIds) {
       levels.set(id, Math.min(5, level ?? this.levelOf(id) + 1));
     }
-    const originShift = meshes.some((m) => levels.has(m.expressId)) ? await this.proof.worldOffset(gp, this.frame) : undefined;
+    const originShift = meshes.some((m) => levels.has(m.expressId)) ? await this.proof.worldOffset(gp, meshes, this.frame) : undefined;
     this.checkGeneration(generation);
-    const refused = originShift ? await this.proof.refuse(gp, meshes, originShift, levels) : [];
+    const { records, skipped } = originShift ? await this.proof.select(gp, meshes, originShift, levels) : { records: [], skipped: [] };
     this.checkGeneration(generation);
     // Always simplify from the ORIGINAL records of the selection, those of one length unit together: the replacements
     // are written in the units of the element's own project (#14634).
@@ -204,7 +206,7 @@ export class DemeshSession {
       group.set(id, elementLevel);
     }
     const outputs = [...levelsByScale].map(([unitScale, group]) => {
-      const out = gp.simplifyMeshes(meshes.filter((m) => group.has(m.expressId)), group, {
+      const out = gp.simplifyMeshes(records.filter((m) => group.has(m.expressId)), group, {
         originShift,
         unitScale,
       });
@@ -212,7 +214,7 @@ export class DemeshSession {
       return out;
     });
 
-    const result: DemeshSimplifyResult = { renderMeshes: [], elements: [], skipped: [...refused, ...outputs.flatMap((out) => out.skipped)] };
+    const result: DemeshSimplifyResult = { renderMeshes: [], elements: [], skipped: [...skipped, ...outputs.flatMap((out) => out.skipped)] };
     for (const el of outputs.flatMap((out) => out.elements)) {
       this.applied.set(el.expressId, el);
       result.renderMeshes.push(el.render);

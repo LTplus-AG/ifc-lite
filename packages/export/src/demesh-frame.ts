@@ -10,14 +10,23 @@
  */
 
 import type { GeometryProcessor, MeshData } from '@ifc-lite/geometry';
+import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from '@ifc-lite/geometry/geometry-class';
 import { ifcToViewerAxes, renderFrameWorldOffset, totalYupOffset, viewerToIfcAxes, type RenderFrameInfo } from '@ifc-lite/geometry/world-frame';
-import { measure, placeGap, type Reference } from './demesh-reference.js';
 export type { RenderFrameInfo };
 
 export type Shift = NonNullable<RenderFrameInfo['originShift']>;
 
+/** The source as the session itself loads it. */
+export interface Reference {
+  /** Bounds per element as min x, y, z, max x, y, z, in the load's own frame. */
+  places: ReadonlyMap<number, number[]>;
+  /** How far the load moved its meshes, Y-up. */
+  shift: Shift;
+  /** The meshes of the elements with openings, and of the openings. */
+  meshes: MeshData[];
+}
+
 export interface StatedFrame {
-  meshes?: readonly MeshData[];
   coordinateInfo?: RenderFrameInfo;
   originShift?: Shift;
 }
@@ -25,6 +34,8 @@ export interface StatedFrame {
 const ZERO: Shift = { x: 0, y: 0, z: 0 };
 /** Two statements of one shift may differ by this much, in metres. */
 const SAME_M = 1e-6;
+/** The same element in two loads may lie this far apart, in metres. */
+const SAME_PLACE_M = 1e-3;
 /** Two readings of one shift closer than this write the same file, in metres. */
 const SAME_READING_M = 1e-5;
 /** One reading is clearly the better one when the other leaves the meshes this many times farther off. */
@@ -51,16 +62,37 @@ async function isComplete(gp: GeometryProcessor, source: Uint8Array, info: Rende
   return 'shiftedBounds' in info && !await engineMoves(gp, source);
 }
 
+/** Bounds of the occurrences in `meshes`, only those in `wanted` when given. */
+export function placesOf(meshes: readonly MeshData[], wanted?: { has(id: number): boolean }): Map<number, number[]> {
+  const places = new Map<number, number[]>();
+  for (const mesh of meshes) {
+    const { expressId, positions, origin = [0, 0, 0] } = mesh;
+    if (geometryClassOf(mesh) !== GEOM_CLASS_OCCURRENCE || (wanted && !wanted.has(expressId))) continue;
+    let box = places.get(expressId);
+    if (!box) places.set(expressId, box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    for (let i = 0; i < positions.length; i++) {
+      const v = positions[i] + origin[i % 3];
+      box[i % 3] = Math.min(box[i % 3], v);
+      box[i % 3 + 3] = Math.max(box[i % 3 + 3], v);
+    }
+  }
+  return places;
+}
+
+/** How far `here`, moved by `by` (x, y, z), lies from `there`, and whether that is the same place. */
+export function placeGap(here: readonly number[], there: readonly number[], by: readonly number[]): { gap: number; same: boolean } {
+  const gap = Math.max(...there.map((v, i) => Math.abs(here[i] + by[i % 3] - v)));
+  return { gap, same: gap <= SAME_PLACE_M };
+}
+
 /**
- * The full shift of the session's meshes as `simplifyMeshes` takes it: IFC
- * Z-up metres, engine and JS part summed. `frame` is the session's own when it
- * meshed the source itself; then there is nothing to check.
+ * The full shift of supplied `meshes` as `simplifyMeshes` takes it: IFC Z-up
+ * metres, engine and JS part summed.
  */
 export async function demeshWorldOffset(
-  gp: GeometryProcessor, source: Uint8Array, frame: RenderFrameInfo, { meshes, coordinateInfo, originShift }: StatedFrame,
+  gp: GeometryProcessor, source: Uint8Array, meshes: readonly MeshData[], { coordinateInfo, originShift }: StatedFrame,
   reference: () => Promise<Reference>,
 ): Promise<Shift> {
-  if (!meshes) return renderFrameWorldOffset(frame);
   if (coordinateInfo) {
     const other = coordinateInfo.originShift ?? ZERO;
     if (originShift && !(['x', 'y', 'z'] as const).every((k) => Math.abs(originShift[k] - other[k]) <= SAME_M)) {
@@ -70,13 +102,13 @@ export async function demeshWorldOffset(
   }
 
   const load = await reference();
-  const pairs = [...measure(meshes, load.elements)].map(([id, here]) => ({ here, there: load.elements.get(id)! }));
+  const pairs = [...placesOf(meshes, load.places)].map(([id, here]) => ({ here, there: load.places.get(id)! }));
   // originShift alone was documented in Y-up axes and worked in Z-up ones, so the meshes decide.
   const readings = coordinateInfo ? [totalYupOffset(coordinateInfo)] : [originShift ?? ZERO, ifcToViewerAxes(originShift ?? ZERO)];
   /** The readings that put most elements where the load has them, as a caller may have changed some, the closest first. */
   const fitting = readings.map((shift) => {
-    const back = { x: shift.x - load.shift.x, y: shift.y - load.shift.y, z: shift.z - load.shift.z };
-    const places = pairs.map(({ here, there }) => placeGap(here, there, back)).sort((m, n) => m.gap - n.gap);
+    const by = [shift.x - load.shift.x, shift.y - load.shift.y, shift.z - load.shift.z];
+    const places = pairs.map(({ here, there }) => placeGap(here, there, by)).sort((m, n) => m.gap - n.gap);
     return { shift, gap: places[places.length >> 1]?.gap ?? Infinity, fits: 2 * places.filter((p) => p.same).length > places.length };
   }).filter((r) => r.fits).sort((m, n) => m.gap - n.gap);
   const [best, other] = fitting;

@@ -151,6 +151,7 @@ export const pack38Ru = {
   "searchModal.filterRun.scannedCount": "отсканировано {count}",
   "searchModal.filterRun.limitedToTitle": "Увеличьте лимит или сузьте правила, чтобы увидеть больше совпадений",
   "searchModal.filterRun.limitedToBadge": "ограничено {limit}",
+  "searchModal.filterRun.outdated": "Правила изменены: строки от прежних правил",
   "searchModal.filterRun.timingSummary": "⏱ {runMs} мс · строк {rows}",
   "searchModal.filterRun.createListTitle": "Сохранить эти результаты в новый список",
   "searchModal.filterRun.createListLabel": "Создать список",

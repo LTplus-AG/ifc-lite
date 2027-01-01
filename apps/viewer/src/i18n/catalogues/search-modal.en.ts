@@ -91,6 +91,7 @@ export const searchModalEn = {
   'searchModal.filterRun.scannedCount': 'scanned {count}',
   'searchModal.filterRun.limitedToTitle': 'Increase the limit or narrow the rules to see more matches',
   'searchModal.filterRun.limitedToBadge': 'limited to {limit}',
+  'searchModal.filterRun.outdated': 'Rules changed: these rows are from before',
   'searchModal.filterRun.timingSummary': '⏱ {runMs} ms · {rows} rows',
   'searchModal.filterRun.createListTitle': 'Freeze these results into a new list',
   'searchModal.filterRun.createListLabel': 'Create list',

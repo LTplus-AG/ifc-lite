@@ -30,6 +30,7 @@ import { after, afterEach, before, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { StringTable, EntityTableBuilder } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { act } from 'react';
 import { render, cleanup, click, activate, advance } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -666,6 +667,52 @@ describe('advanced Filter tab — "Isolate in 3D" button', () => {
       isolateSpy.mock.restore();
       selectSpy.mock.restore();
     }
+  });
+
+  /** A model with one wall and one door, and rules that match by name. */
+  function seedRunnable(): void {
+    const strings = new StringTable();
+    const builder = new EntityTableBuilder(2, strings);
+    builder.add(42, 'IFCWALL', '1abcdefghijklmnopqrstu', 'Wall A', '', '', false, false);
+    builder.add(43, 'IFCDOOR', '2abcdefghijklmnopqrstu', 'Door A', '', '', false, false);
+    const store = {
+      fileSize: 0, schemaVersion: 'IFC4', entityCount: 2, parseTime: 0, source: new Uint8Array(0),
+      entityIndex: { byId: new Map(), byType: new Map([['IFCWALL', [42]], ['IFCDOOR', [43]]]) },
+      strings, entities: builder.build(),
+      properties: { count: 0 }, quantities: { count: 0 }, relationships: { count: 0 },
+    } as unknown as IfcDataStore;
+    seedIsolateStore({
+      columns: [], rows: [], resolveHighlightIds: (ids) => ids,
+      models: {
+        models: new Map([[MODEL_ID, { id: MODEL_ID, name: MODEL_ID, visible: true, idOffset: ID_OFFSET, ifcDataStore: store }]]),
+        activeModelId: MODEL_ID,
+      } as never,
+    });
+    useViewerStore.setState({ searchFilterResult: null, searchFilterRunning: false, searchFilterError: null });
+    setNameRule('Wall');
+  }
+  const setNameRule = (text: string) => useViewerStore.setState({
+    searchFilter: { groups: [{ rules: [Rule.name('contains', text)], combinator: 'AND' }], limit: 500 } as never,
+  });
+
+  it('runs the rules itself when they have no result yet', async () => {
+    seedRunnable();
+    const container = render(<SearchModalFilter />);
+    click(isolateButton(container));
+    await advance(60);
+    assert.deepEqual(useViewerStore.getState().isolatedEntities, new Set([ID_OFFSET + 42]));
+  });
+
+  it('never isolates the rows of rules that have changed since', async () => {
+    seedRunnable();
+    const container = render(<SearchModalFilter />);
+    click([...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Run')!);
+    await advance(60);
+    act(() => setNameRule('Door'));
+    assert.match(container.textContent ?? '', /Rules changed/);
+    click(isolateButton(container));
+    await advance(60);
+    assert.deepEqual(useViewerStore.getState().isolatedEntities, new Set([ID_OFFSET + 43]));
   });
 
   // #4262 / #4292: `compileNameMatcher` now throws on a catastrophic-

@@ -96,8 +96,9 @@ export function SearchModalFilter() {
   const multiModel = models.size > 1;
   const filterRuleCount = totalRuleCount(searchFilter.groups);
 
-  const { progress, limitHit, runFilter, cancelFilter } = useSearchFilterRunner({
+  const { progress, limitHit, outdated, runFilter, withCurrentResult, cancelFilter } = useSearchFilterRunner({
     searchFilter,
+    searchFilterResult,
     searchFilterRunning,
     searchQuery,
     filterRuleCount,
@@ -111,6 +112,7 @@ export function SearchModalFilter() {
   const { selectionKeyIndex, handleRowClick, handleExport, handleCreateList } = useSearchFilterRowActions({
     searchFilter,
     searchFilterResult,
+    withCurrentResult,
     filterRuleCount,
     models,
     activeModelId,
@@ -136,9 +138,8 @@ export function SearchModalFilter() {
    *  assemblies are resolved to their geometry-bearing parts via
    *  `cameraCallbacks.resolveHighlightIds` (#2531) before isolating, or a
    *  result made of assemblies would blank the view. */
-  const handleIsolateResult = useCallback(() => {
-    const result = searchFilterResult;
-    if (!result || result.rows.length === 0) return;
+  const handleIsolateResult = useCallback(() => withCurrentResult(({ result, limitHit: rowLimit }) => {
+    if (result.rows.length === 0) return;
     const defaultModelId = activeModelId ?? 'default';
 
     const globalIds = collectFilterResultGlobalIds(result, defaultModelId, (modelId, expressId) => {
@@ -256,8 +257,8 @@ export function SearchModalFilter() {
     // (#2660 review). The Set dedups the overlap.
     setSelectedEntityIds([...isolationIds, ...globalIds]);
 
-    if (limitHit !== null) {
-      toast.info(t('searchModal.filterRun.isolatingLimited', { limit: limitHit.toLocaleString() }));
+    if (rowLimit !== null) {
+      toast.info(t('searchModal.filterRun.isolatingLimited', { limit: rowLimit.toLocaleString() }));
     }
 
     // frameEntities takes the explicit id set directly rather than reading it
@@ -271,14 +272,13 @@ export function SearchModalFilter() {
     // as handleRowClick above (dialog overlay is `fixed inset-0 bg-scrim/80`,
     // ui/dialog.tsx:23; PR #2396 is the regression this guards against).
     setSearchModalOpen(false);
-  }, [
-    searchFilterResult,
+  }), [
+    withCurrentResult,
     activeModelId,
     models,
     isolatedEntities,
     typeVisibility,
     toggleTypeVisibility,
-    limitHit,
     setSelectedEntityIds,
     isolateEntities,
     cameraCallbacks,
@@ -316,6 +316,7 @@ export function SearchModalFilter() {
         progress={progress}
         limitHit={limitHit}
         result={searchFilterResult}
+        outdated={outdated}
         onCreateList={handleCreateList}
         onIsolateResult={handleIsolateResult}
         onExport={handleExport}

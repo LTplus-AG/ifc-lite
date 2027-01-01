@@ -72,6 +72,7 @@ export const pack35De = {
   "searchModal.filterRun.scannedCount": "{count} durchsucht",
   "searchModal.filterRun.limitedToTitle": "Limit erhöhen oder Regeln eingrenzen, um mehr Treffer zu sehen",
   "searchModal.filterRun.limitedToBadge": "auf {limit} begrenzt",
+  "searchModal.filterRun.outdated": "Regeln geändert: Die Zeilen sind von vorher",
   "searchModal.filterRun.timingSummary": "⏱ {runMs} ms · {rows} Zeilen",
   "searchModal.filterRun.createListTitle": "Diese Ergebnisse in einer neuen Liste festhalten",
   "searchModal.filterRun.createListLabel": "Liste erstellen",

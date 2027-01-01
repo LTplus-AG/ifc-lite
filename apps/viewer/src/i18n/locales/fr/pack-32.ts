@@ -192,6 +192,7 @@ export const pack32Fr = {
   "searchModal.filterRun.scannedCount": "{count} examinés",
   "searchModal.filterRun.limitedToTitle": "Augmentez la limite ou précisez les règles pour voir plus de correspondances",
   "searchModal.filterRun.limitedToBadge": "limité à {limit}",
+  "searchModal.filterRun.outdated": "Règles modifiées : ces lignes datent d’avant",
   "searchModal.filterRun.timingSummary": "⏱ {runMs} ms · {rows} lignes",
   "searchModal.filterRun.createListTitle": "Figer ces résultats dans une nouvelle liste",
   "searchModal.filterRun.createListLabel": "Créer une liste",

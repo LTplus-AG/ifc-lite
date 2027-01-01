@@ -147,6 +147,7 @@ export const pack40It = {
   "searchModal.filterRun.scannedCount": "{count} esaminati",
   "searchModal.filterRun.limitedToTitle": "Aumenta il limite o restringi le regole per vedere più corrispondenze",
   "searchModal.filterRun.limitedToBadge": "limitato a {limit}",
+  "searchModal.filterRun.outdated": "Regole cambiate: queste righe sono di prima",
   "searchModal.filterRun.timingSummary": "⏱ {runMs} ms · {rows} righe",
   "searchModal.filterRun.createListTitle": "Fissa questi risultati in un nuovo elenco",
   "searchModal.filterRun.createListLabel": "Crea elenco",

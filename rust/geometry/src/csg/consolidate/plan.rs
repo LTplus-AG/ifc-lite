@@ -167,11 +167,14 @@ fn plan_one_with_usage(
     }
     let mut subject: Vec<Vec<[f64; 2]>> = Vec::with_capacity(1);
     let mut clip: Vec<Vec<[f64; 2]>> = Vec::with_capacity(tris.len() - 1);
-    let mut corners: Vec<Corner> = Vec::with_capacity(3 * tris.len());
+    let share_corners = crate::csg::shared_corners::enabled();
+    let mut corners: Vec<Corner> = Vec::new();
     let mut plane_area = 0.0_f64;
     for (idx, tri) in tris.iter().enumerate() {
         let at = tri.v.map(|p| (p, project((origin, u_axis, v_axis), &p)));
-        corners.extend_from_slice(&at);
+        if share_corners {
+            corners.extend_from_slice(&at);
+        }
         let pts_2d = at.map(|(_, p)| p);
         // Preserve the established NonZero union: all projected triangles CCW.
         let signed_area = (pts_2d[1].x - pts_2d[0].x) * (pts_2d[2].y - pts_2d[0].y)
@@ -195,7 +198,9 @@ fn plan_one_with_usage(
     let plane_area = original_noise_area.unwrap_or(plane_area);
     // Preserve main's context-aware contour topology guard for every ordinary/retry plan.
     plan.regions = PlanRegion::from_shapes(&shapes, plane_area, length_unit_scale);
-    plan.keep_corners(corners);
+    if share_corners {
+        plan.keep_corners(corners);
+    }
     if original_noise_area.is_none() && retry_possible {
         plan.retry = Some(RetryGeometry {
             subject,

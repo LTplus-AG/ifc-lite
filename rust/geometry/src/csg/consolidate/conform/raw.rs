@@ -13,7 +13,8 @@ use nalgebra::{Point2, Point3};
 /// not insertion targets. A long raw edge opposite two shorter edges therefore
 /// survived phase B as a T-junction. Work on a copy so a rejected conformed
 /// candidate cannot alter the baseline output. `seam` holds the stored positions
-/// behind `candidates`: a split corner is stored where its peer stores it.
+/// behind `candidates`: a split corner is stored where its peer stores it. Without
+/// them, corners are not shared and every split corner stays on the plane.
 pub(super) fn conform_raw_triangles(
     plan: &mut PlanBucket,
     candidates: &[Point2<f64>],
@@ -42,7 +43,10 @@ pub(super) fn conform_raw_triangles(
         return false;
     }
     let frame = plan.frame();
-    let own = plan.raw.iter().flatten().map(|p| (*p, project(frame, p))).collect();
+    let own = match seam {
+        [] => Vec::new(),
+        _ => plan.raw.iter().flatten().map(|p| (*p, project(frame, p))).collect(),
+    };
     let stored = Source::new(frame, own).store(seam, &vertices);
     let mut rest = stored.as_slice();
 

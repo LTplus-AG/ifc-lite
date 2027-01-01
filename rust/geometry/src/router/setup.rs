@@ -38,6 +38,7 @@ impl GeometryRouter {
             length_unit_refused: false,
             config: RouterConfig::default(),
             reference_openings: false,
+            share_corners: false,
             material_layer_index: None,
             cut_frame: transforms::cut_frame::CutFrameSlot::default(),
             #[cfg(not(target_arch = "wasm32"))] cut_cache: None,

@@ -187,6 +187,7 @@ pub(super) fn conform_plans(plans: &mut [PlanBucket], seam: &SeamMap) -> bool {
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_mode: bool) -> bool {
     let mut changed = false;
+    let share_corners = crate::csg::shared_corners::enabled();
     for plan in plans.iter_mut() {
         crate::progress::tick();
         if ulp_mode {
@@ -235,7 +236,9 @@ pub(super) fn conform_plans_inner(plans: &mut [PlanBucket], seam: &SeamMap, ulp_
                 continue;
             }
             let candidate = nalgebra::Point2::new(x, y);
-            seam_corners.push(sv.pos);
+            if share_corners {
+                seam_corners.push(sv.pos);
+            }
             if !ulp_mode && !plan.raw.is_empty() {
                 // A fallback bucket can hold several raw triangles: its own corners must
                 // split sibling edges, with no neighbour to give the asymmetry signal.

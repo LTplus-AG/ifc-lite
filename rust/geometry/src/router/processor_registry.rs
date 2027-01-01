@@ -154,6 +154,10 @@ impl ProcessorRegistry {
             .or_else(|| builtin_family(ifc_type).map(|_| ProcessorOrigin::Builtin))
     }
 
+    pub(super) fn has_custom(&self) -> bool {
+        self.overrides.iter().any(|(_, entry)| entry.origin == ProcessorOrigin::Custom)
+    }
+
     pub(super) fn values(&self) -> impl Iterator<Item = &Rc<dyn GeometryProcessor>> {
         // Draining must not initialize unused processors. Multi-type built-ins
         // share one cell and are drained once; custom aliases share an Rc as

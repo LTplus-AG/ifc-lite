@@ -260,7 +260,7 @@ fn a_corner_won_by_a_changed_region_is_not_emitted_by_an_unchanged_one() {
         assert!(complete);
         assert_eq!(at_c(&before, &plans), [1, 0], "the right region has the nearer vertex");
 
-        assert!(conform_plans(&mut plans, &seam));
+        assert!(crate::csg::shared_corners::with_shared_corners(true, || conform_plans(&mut plans, &seam)));
         let changed: Vec<bool> = plans[0].regions.iter().map(|r| r.changed).collect();
         assert_eq!(changed, [!right_first, right_first], "only the left region changes");
         let (after, complete) = emit_plans(&mut plans, true);

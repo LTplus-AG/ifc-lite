@@ -7,8 +7,8 @@
       "bytes": 1882407
     },
     "IfcOpenHouse_IFC4": {
-      "fnv1a64": "6ffde0b7eb58faaa",
-      "bytes": 139852
+      "fnv1a64": "306891e2c1f71a0a",
+      "bytes": 139855
     },
     "bath_csg_solid": {
       "fnv1a64": "06c81244730d423a",
@@ -31,8 +31,8 @@
       "bytes": 51733
     },
     "wall_two_openings": {
-      "fnv1a64": "f43668c1ea7119ed",
-      "bytes": 8683
+      "fnv1a64": "a40574c7fef6cbdb",
+      "bytes": 10063
     }
   }
 }

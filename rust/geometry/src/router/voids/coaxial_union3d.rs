@@ -56,7 +56,13 @@ fn subtract_union(
         let union = ClippingProcessor::consolidate_coplanar(union);
         (!union.is_empty() && mesh_is_closed_exact(&union)).then_some(union)
     };
-    let mut union = crate::kernel::mesh_bridge::union_many_unshifted(&refs).and_then(usable);
+    // Off unless corners are shared: until then a moved corner is not looked at.
+    let promoted = if crate::csg::shared_corners::enabled() {
+        crate::kernel::mesh_bridge::union_many_unshifted(&refs)
+    } else {
+        Some(crate::kernel::mesh_bridge::union_many(&refs))
+    };
+    let mut union = promoted.and_then(usable);
     if union.is_none() {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.coaxial_promoted_refusals = c.coaxial_promoted_refusals.saturating_add(1));

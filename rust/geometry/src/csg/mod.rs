@@ -22,6 +22,7 @@ mod group_cut;
 mod half;
 mod normals;
 mod open_host;
+pub(crate) mod shared_corners;
 mod single_cut;
 pub(crate) mod plane_eps;
 mod primitives;

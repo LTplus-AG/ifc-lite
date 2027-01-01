@@ -85,6 +85,7 @@ use malformed_opening_repair::{cutter_is_closed_manifold, translate_cutter_mesh,
 #[cfg(test)]
 use malformed_opening_repair::{opening_obb_if_malformed, recut_malformed_openings, OpeningBox};
 mod sweep;
+pub(in crate::router) use sweep::point_mesh_distance_exceeds;
 
 /// Epsilon for normalizing direction vectors (guards against zero-length).
 const NORMALIZE_EPSILON: f64 = crate::math::tol::DIRECTION_MIN_LEN;

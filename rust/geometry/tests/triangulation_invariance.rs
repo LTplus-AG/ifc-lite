@@ -1492,15 +1492,7 @@ fn issue_129_mixed_bool2d_residual_preserves_established_topology() {
     // against IfcOpenShell 0.8.2: #12381 1437.0993 m3 (1437.1123, -0.0009%),
     // #32810 881.2594 m3 (881.3038, -0.005%, as before), closed both ways.
     let expected = if std::env::var("IFC_LITE_PRISM_CUT").as_deref() == Ok("0") {
-        //
-        // Stored corners (#14824): faces that meet store their shared corners
-        // alike. #12381 had 4 open edges at exact positions, hidden by the
-        // 1 mm weld; it has none now. The seam repair of its third cut closes
-        // for the first time (5328 -> 8192 triangles, closed) and the later
-        // cuts start from that: 7252 -> 9980 triangles, 1193 -> 518 of them
-        // past 50:1, area 2905.7545 m2 either way. Strict 1 is the 1 mm weld
-        // again (see #8533 above): at exact positions it is 0.
-        [(12381, 0, 1, 1, 9980), (32810, 0, 0, 0, 3086)]
+        [(12381, 0, 0, 0, 7252), (32810, 0, 0, 0, 3086)]
     } else {
         // #7292: retaining supported finite source cells removes ten signed
         // and strict boundary defects in both triangulators (25/26 -> 15/16).
@@ -1521,11 +1513,7 @@ fn issue_129_mixed_bool2d_residual_preserves_established_topology() {
         //
         // #10381 rejected low-quality bisections: #12381 5884 -> 5756,
         // volume unchanged.
-        //
-        // Stored corners (#14824): #12381 5322 -> 4862, closed at exact
-        // positions before and after, area 2905.7537 m2 either way, triangles
-        // past 50:1 down from 1208 to 746.
-        [(12381, 0, 0, 0, 4862), (32810, 0, 0, 0, 3060)]
+        [(12381, 0, 0, 0, 5322), (32810, 0, 0, 0, 3060)]
     };
     for &alt in triangulators {
         set_alt(alt);
@@ -1536,9 +1524,6 @@ fn issue_129_mixed_bool2d_residual_preserves_established_topology() {
             let strict = if alt { strict_alt } else { strict };
             assert_eq!(stats.open, open, "host #{id}, alt={alt}: signed edge reading");
             assert_eq!(stats.strict, strict, "host #{id}, alt={alt}: strict edge reading");
-            // The 1 mm weld may read a doubled edge that is none (#12381 above).
-            // At exact positions there may be none at all, open or doubled.
-            assert_eq!(edge_stats_exact(&mesh).strict, 0, "host #{id}, alt={alt}: strict at exact positions");
             if !alt {
                 assert_eq!(mesh.triangle_count(), tris, "host #{id}: triangle count");
             }

@@ -27,7 +27,7 @@ ara3d/AC20-FZK-Haus.ifc	31470	SweptSolid	0	52	0	0	0	-	0	6417058
 ara3d/AC20-FZK-Haus.ifc	32407	SweptSolid	0	72	0	0	0	-	0	7317067
 ara3d/AC20-FZK-Haus.ifc	59290	SweptSolid	0	32	0	0	0	-	0	19966808
 ara3d/AC20-FZK-Haus.ifc	60012	Clipping	0	98	0	0	18	-	0	5550380
-ara3d/AC20-FZK-Haus.ifc	67828	Clipping	0	98	0	0	18	-	0	5550380
+ara3d/AC20-FZK-Haus.ifc	67828	Clipping	0	96	0	0	18	-	0	5550382
 ara3d/C20-Institute-Var-2.ifc	31190	SweptSolid	0	252	0	0	0	-	0	9180077
 ara3d/C20-Institute-Var-2.ifc	35819	SweptSolid	0	252	0	0	0	-	0	9180077
 ara3d/C20-Institute-Var-2.ifc	40505	SweptSolid	0	412	0	0	0	-	0	24777211
@@ -147,7 +147,7 @@ ara3d/ISSUE_005_haus.ifc	31470	SweptSolid	0	52	0	0	0	-	0	6417058
 ara3d/ISSUE_005_haus.ifc	32407	SweptSolid	0	72	0	0	0	-	0	7317067
 ara3d/ISSUE_005_haus.ifc	59290	SweptSolid	0	32	0	0	0	-	0	19966808
 ara3d/ISSUE_005_haus.ifc	60012	Clipping	0	98	0	0	18	-	0	5550380
-ara3d/ISSUE_005_haus.ifc	67828	Clipping	0	98	0	0	18	-	0	5550380
+ara3d/ISSUE_005_haus.ifc	67828	Clipping	0	96	0	0	18	-	0	5550382
 ara3d/ISSUE_126_model.ifc	40983	SweptSolid	0	32	0	0	0	-	0	907580
 ara3d/ISSUE_126_model.ifc	43236	SweptSolid	0	20	0	0	0	-	0	201577
 ara3d/ISSUE_126_model.ifc	49197	SweptSolid	0	20	0	0	0	-	0	180119
@@ -178,7 +178,7 @@ ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	8434	Clipping	0	
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	8756	Clipping	0	12	0	0	0	-	0	8077875
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	9094	SweptSolid	0	506	0	0	0	-	0	608575417
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	11115	Clipping	0	72	0	0	0	-	0	6419536
-ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	12381	SweptSolid	0	4862	1	0	0	-	0	1437099467
+ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	12381	SweptSolid	0	5322	1	0	0	-	0	1437099459
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	32810	SweptSolid	0	3060	0	0	0	-	0	881259634
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	34385	SweptSolid	0	716	0	0	0	-	0	1486458232
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	36735	SweptSolid	0	1012	0	0	0	-	0	136222180
@@ -286,7 +286,7 @@ ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	95188	Clipping	0	104	0	0	0	-	0	10613871
 ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	95332	Clipping	0	40	0	0	0	-	0	3444647
 ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	95459	Clipping	0	32	0	0	0	-	0	6406662
 ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	95605	Clipping	0	46	0	0	0	-	0	2427538
-ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	96778	Clipping	0	280	0	0	0	-	0	7417132
+ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	96778	Clipping	0	280	0	0	0	-	0	7416989
 ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	98786	Clipping	0	56	0	0	0	-	0	2126636
 ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	100558	Clipping	0	30	1	0	0	-	0	1298862
 ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	100835	Clipping	0	30	1	0	0	-	0	659909
@@ -318,7 +318,7 @@ ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	134472	SweptSolid	0	48	0	0	0	-	0	1598749
 ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	135938	SweptSolid	0	128	0	0	0	-	0	61493005
 ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	137886	SweptSolid	0	44	0	0	0	-	0	1797352
 ara3d/ISSUE_159_kleine_Wohnung_R22.ifc	139140	SweptSolid	0	28	0	0	0	-	0	440679
-ara3d/ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc	61	SweptSolid	0	56	0	0	0	-	0	3310368
+ara3d/ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc	61	SweptSolid	0	72	0	0	0	-	0	3310372
 ara3d/ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc	528	SweptSolid	0	58	0	0	0	-	0	4276655
 ara3d/ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc	733	SweptSolid	0	32	0	0	0	-	0	1704918
 ara3d/ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc	880	SweptSolid	0	62	0	0	0	-	0	3792155
@@ -1064,7 +1064,7 @@ georeferencer/MiniBIM-3.1-DO_01_VORM.ifc	150794	Tessellation	0	52	0	0	0	-	0	2866
 georeferencer/MiniBIM-3.1-DO_01_VORM.ifc	150890	SweptSolid	0	188	0	0	0	-	0	158302771
 georeferencer/MiniBIM-3.1-DO_01_VORM.ifc	151287	Tessellation	0	28	0	0	0	-	0	191243
 georeferencer/MiniBIM-3.1-DO_01_VORM.ifc	151334	Tessellation	0	28	0	0	0	-	0	5998720
-georeferencer/MiniBIM-3.1-DO_01_VORM.ifc	151425	Tessellation	0	76	0	0	0	-	0	24865547
+georeferencer/MiniBIM-3.1-DO_01_VORM.ifc	151425	Tessellation	0	76	0	0	0	-	0	24865672
 georeferencer/MiniBIM-3.1-DO_01_VORM.ifc	151622	Tessellation	0	68	0	0	0	-	0	14571918
 georeferencer/MiniBIM-3.1-DO_01_VORM.ifc	151760	SweptSolid	0	192	0	0	0	-	0	132176405
 georeferencer/MiniBIM-3.1-DO_01_VORM.ifc	151969	Tessellation	0	36	0	0	0	-	0	3647479
@@ -1509,7 +1509,7 @@ modelling/saved-building.ifc	120	SweptSolid	0	32	0	0	0	-	0	5712346
 structural/ifc_structuralanalysisview/house_basement_floor--Axis-Struc.ifc	367	unknown	0	32	0	0	0	-	0	3187166
 structural/ifc_structuralanalysisview/house_basement_floor--Axis-Struc.ifc	555	unknown	0	52	0	0	0	-	0	3370312
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	430	SweptSolid	0	172	0	0	0	-	0	18269443
-various/01_Snowdon_Towers_Sample_Structural(1).ifc	654	SweptSolid	0	124	0	0	0	-	0	14174385
+various/01_Snowdon_Towers_Sample_Structural(1).ifc	654	SweptSolid	0	156	0	0	0	-	0	14174385
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	857	SweptSolid	0	32	0	0	0	-	0	2982099
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	1029	SweptSolid	0	128	0	0	0	-	0	11792867
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	1183	SweptSolid	0	172	0	0	0	-	0	10606159
@@ -1519,8 +1519,8 @@ various/01_Snowdon_Towers_Sample_Structural(1).ifc	1649	SweptSolid	0	32	0	0	0	-	
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	1691	SweptSolid	0	76	0	0	0	-	0	52218262
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	1789	SweptSolid	0	204	0	0	0	-	0	49389322
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	1992	SweptSolid	0	32	0	0	0	-	0	10751989
-various/01_Snowdon_Towers_Sample_Structural(1).ifc	2036	SweptSolid	0	216	0	0	0	-	0	49426678
-various/01_Snowdon_Towers_Sample_Structural(1).ifc	2411	SweptSolid	0	518	0	0	0	-	0	16172213
+various/01_Snowdon_Towers_Sample_Structural(1).ifc	2036	SweptSolid	0	216	0	0	0	-	0	49426679
+various/01_Snowdon_Towers_Sample_Structural(1).ifc	2411	SweptSolid	0	518	0	0	0	-	0	16172234
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	3051	SweptSolid	0	48	0	0	0	-	0	17064424
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	3110	SweptSolid	0	112	0	0	0	-	0	15343750
 various/01_Snowdon_Towers_Sample_Structural(1).ifc	3394	Clipping	0	32	0	0	0	-	0	23838922
@@ -1579,7 +1579,7 @@ various/02_BIMcollab_Example_STR_random_C_ebkp.ifc	276	SweptSolid	0	72	0	0	0	-	0
 various/issue-604-door.ifc	55	SweptSolid	0	28	0	0	0	-	0	843048
 various/rvt01.ifc	5941	Tessellation	0	168	0	0	0	-	41	4059424
 various/rvt01.ifc	6073	Tessellation	0	108	0	0	0	-	26	557711
-various/rvt01.ifc	6163	SweptSolid	0	72	0	0	0	-	4	1725205
+various/rvt01.ifc	6163	SweptSolid	0	56	0	0	0	-	8	1725273
 various/rvt01.ifc	6243	SweptSolid	0	96	0	0	0	-	32	2617313
 various/rvt01.ifc	6305	SweptSolid	0	80	0	0	0	-	16	5451454
 various/rvt01.ifc	6420	SweptSolid	0	36	0	0	0	-	0	4678548

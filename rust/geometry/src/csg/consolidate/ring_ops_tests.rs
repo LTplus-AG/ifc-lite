@@ -151,7 +151,7 @@ fn tracked_weld_reports_only_merges_from_beyond_the_conform_tolerance() {
     let p = nalgebra::Point2::new;
     // A 4 m ring, so the weld runs at its 244 um cap.
     let corners = [p(0.0, 0.0), p(4.0, 0.0), p(4.0, 4.0), p(0.0, 4.0)];
-    let (a, b, last) = (p(1.5e-4, 0.0), p(4.0 - 5.0e-5, 4.0), p(0.0, 2.0e-4));
+    let (a, b, last) = (p(1.5e-4, 0.0), p(4.0, 4.0 + 5.0e-5), p(0.0, 2.0e-4));
     let ring = [corners[0], a, corners[1], corners[2], b, corners[3], last];
     let (kept, welded, ..) = weld_near_coincident_2d_tracked(&ring);
     assert_eq!(kept, corners);

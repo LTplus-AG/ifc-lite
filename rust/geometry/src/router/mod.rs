@@ -27,6 +27,8 @@ pub(crate) mod processing;
 mod processor;
 mod product_admission;
 mod rtc_offset;
+mod shared_corners;
+pub use shared_corners::{closes_gaps, has_rounding_gaps, ElementPart};
 pub(crate) mod structural;
 pub(crate) mod textured;
 mod topology_bounds;
@@ -163,6 +165,8 @@ pub struct GeometryRouter {
     config: RouterConfig,
     /// See [`Self::set_reference_openings`].
     reference_openings: bool,
+    /// See [`Self::sharing_corners`].
+    share_corners: bool,
     /// Material-layer buildup index. When set, `process_element_with_submeshes`
     /// and `process_element_with_submeshes_and_voids` first attempt to slice
     /// single-solid elements by their `IfcMaterialLayerSetUsage` buildup.

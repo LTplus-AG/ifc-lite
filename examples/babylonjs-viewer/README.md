@@ -23,7 +23,7 @@ walls and doors.
 
 The `ifc-to-babylon.ts` bridge converts engine-agnostic `MeshData` from
 `@ifc-lite/geometry` into Babylon.js meshes. It moves each mesh by its `origin`
-(world position = origin + position) and creates a right-handed scene. Without
+(render position = origin + position) and creates a right-handed scene. Without
 the first, every element ends up around the zero point. Without the second, the
 building is mirrored. The `ifc-data.ts` module wraps
 `@ifc-lite/parser` for entity attribute and property-set lookups.

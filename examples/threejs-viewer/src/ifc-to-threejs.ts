@@ -33,13 +33,13 @@ export type TriangleRange = { expressId: number; start: number; count: number };
 export type TriangleMaps = Map<THREE.Mesh, TriangleRange[]>;
 
 /**
- * Copy the positions of `mesh` into a merged buffer, as world coordinates.
+ * Copy the positions of `mesh` into a merged buffer, as scene coordinates.
  *
  * `positions` are relative to `mesh.origin`. A merged buffer has one transform
  * for all of its elements, so the origin has to go into the vertices. Without
  * it every element ends up around the zero point of the scene.
  */
-export function copyWorldPositions(mesh: MeshData, target: Float32Array, offset: number): void {
+export function copyScenePositions(mesh: MeshData, target: Float32Array, offset: number): void {
   const [ox, oy, oz] = mesh.origin ?? [0, 0, 0];
   const source = mesh.positions;
   for (let i = 0; i < source.length; i += 3) {
@@ -82,7 +82,7 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
   });
 
   const threeMesh = new THREE.Mesh(geometry, material);
-  // `positions` are relative to `origin`: world position = origin + position.
+  // `positions` are relative to `origin`: render position = origin + position.
   if (mesh.origin) threeMesh.position.fromArray(mesh.origin);
   threeMesh.userData.expressId = mesh.expressId;
   threeMesh.userData.ifcType = mesh.ifcType;
@@ -153,7 +153,7 @@ export function geometryResultToBatched(result: GeometryResult): {
     let vertexOffset = 0;
 
     for (const m of meshes) {
-      copyWorldPositions(m, positions, posOffset);
+      copyScenePositions(m, positions, posOffset);
       normals.set(m.normals, posOffset);
 
       for (let i = 0; i < m.indices.length; i++) {
@@ -297,7 +297,7 @@ function mergeWithVertexColors(
     const vertCount = m.positions.length / 3;
     const triCount = m.indices.length / 3;
 
-    copyWorldPositions(m, positions, vOffset * 3);
+    copyScenePositions(m, positions, vOffset * 3);
     normals.set(m.normals, vOffset * 3);
 
     // Three.js expects linear vertex colours; the IFC colour is sRGB.

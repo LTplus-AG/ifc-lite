@@ -58,12 +58,11 @@ interface MeshData {
 
 Two contracts to respect when consuming `MeshData`:
 
-- **`origin`**: when present, `positions` are relative to a per-element local
-  frame and the world position of vertex `i` is `origin + positions[3i..3i+3]`
-  (this preserves f32 precision on building-scale coordinates). Fold it in by
-  translating the mesh (`threeMesh.position.fromArray(mesh.origin)`), or by
-  adding it to the vertices when you merge geometry. Absent means positions are
-  already absolute.
+- **`origin`**: render position (Y-up, metres) = origin + position. This keeps
+  f32 precision on building-scale coordinates. Fold it in by translating the
+  mesh (`threeMesh.position.fromArray(mesh.origin)`), or by adding it to the
+  vertices when you merge geometry. Absent means zero. Real IFC coordinates also
+  need the model's shift: see [Coordinate Handling](../guide/geometry.md#coordinate-handling).
 - **Winding order is unreliable**: IFC triangle winding is not consistently
   outward, so render with `THREE.DoubleSide` even for opaque materials.
 
@@ -118,7 +117,7 @@ function meshDataToThree(mesh: MeshData): THREE.Mesh {
   });
 
   const threeMesh = new THREE.Mesh(geometry, material);
-  // Fold the per-element local-frame origin (world = origin + positions).
+  // Fold the per-element local-frame origin (render position = origin + position).
   if (mesh.origin) threeMesh.position.fromArray(mesh.origin);
   threeMesh.userData.expressId = mesh.expressId;
   return threeMesh;
@@ -645,7 +644,8 @@ export default defineConfig({
     format: 'es',
   },
   optimizeDeps: {
-    exclude: ['@ifc-lite/wasm'],
+    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
+    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
   },
   server: {
     headers: {

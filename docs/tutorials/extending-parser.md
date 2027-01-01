@@ -193,7 +193,7 @@ const result = await gp.process(new Uint8Array(buffer));
 
 // Post-process the produced meshes (custom simplification, tagging, etc.),
 // without type geometry: shapes of IFC type objects that have no place in the building.
-// Positions are relative to `mesh.origin`: world position = origin + position.
+// Positions are relative to `mesh.origin`: render position = origin + position.
 const processed = selectModelMeshes(result.meshes).map((mesh) => transformMesh(mesh));
 ```
 

@@ -61,7 +61,8 @@ const isolationHeaders = {
 
 export default defineConfig({
 ${MODULE_WORKER_CONFIG}  optimizeDeps: {
-    exclude: ['@ifc-lite/wasm'],
+    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
+    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
   },
   server: {
     headers: isolationHeaders,
@@ -142,7 +143,7 @@ export function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
   vertexData.applyToMesh(mesh);
 
   // Fold the per-element local frame: \`positions\` are relative to \`origin\`,
-  // so the world position of vertex i is origin + positions[3i..3i+3]. Most
+  // so the render position of vertex i is origin + positions[3i..3i+3]. Most
   // elements carry one (it is what keeps building-scale coordinates inside f32
   // precision); dropping it scatters every element to its local offset.
   if (meshData.origin) {

@@ -286,7 +286,7 @@ async function loadFile(file: File): Promise<void> {
     const expandStreamBoundsFromMeshes = (meshes: MeshData[]) => {
       for (const m of meshes) {
         const p = m.positions;
-        const [ox, oy, oz] = m.origin ?? [0, 0, 0]; // world = origin + position
+        const [ox, oy, oz] = m.origin ?? [0, 0, 0]; // render position = origin + position
         for (let i = 0; i < p.length; i += 3) {
           const x = p[i] + ox;
           const y = p[i + 1] + oy;

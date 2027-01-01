@@ -15,7 +15,7 @@ interface MeshData {
   normals: Float32Array;    // [nx,ny,nz, ...]
   indices: Uint32Array;     // triangle indices
   color: [number, number, number, number];     // RGBA 0-1
-  origin?: [number, number, number]; // world position = origin + position
+  origin?: [number, number, number]; // render position = origin + position
 }
 ```
 

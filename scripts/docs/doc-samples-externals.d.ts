@@ -29,6 +29,7 @@ declare module 'three' {
   export const Color: any;
   export type Color = any;
   export const DoubleSide: any;
+  export const SRGBColorSpace: any;
   export type DoubleSide = any;
   export const InstancedMesh: any;
   export type InstancedMesh = any;
@@ -64,6 +65,7 @@ declare namespace THREE {
   const Color: any;
   type Color = any;
   const DoubleSide: any;
+  const SRGBColorSpace: any;
   type DoubleSide = any;
   const InstancedMesh: any;
   type InstancedMesh = any;

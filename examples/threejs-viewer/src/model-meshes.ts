@@ -34,7 +34,7 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
  * - Rooms, zones, openings and virtual elements. To draw one of them, take it
  *   off the list `notBuilt`.
  *
- * `positions` are relative to `mesh.origin`: world position = origin + position.
+ * `positions` are relative to `mesh.origin`: render position = origin + position.
  */
 export async function* streamModelMeshes(
   geometry: GeometryProcessor,

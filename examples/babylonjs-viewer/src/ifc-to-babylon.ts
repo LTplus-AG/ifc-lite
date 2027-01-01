@@ -54,13 +54,13 @@ export function createIfcScene(engine: AbstractEngine): Scene {
 }
 
 /**
- * Copy the positions of `mesh` into a merged buffer, as world coordinates.
+ * Copy the positions of `mesh` into a merged buffer, as scene coordinates.
  *
  * `positions` are relative to `mesh.origin`. A merged buffer has one transform
  * for all of its elements, so the origin has to go into the vertices. Without
  * it every element ends up around the zero point of the scene.
  */
-function copyWorldPositions(mesh: MeshData, target: Float32Array, offset: number): void {
+function copyScenePositions(mesh: MeshData, target: Float32Array, offset: number): void {
   const [ox, oy, oz] = mesh.origin ?? [0, 0, 0];
   const source = mesh.positions;
   for (let i = 0; i < source.length; i += 3) {
@@ -82,7 +82,7 @@ export function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
   vertexData.indices = meshData.indices;
   vertexData.applyToMesh(mesh);
 
-  // `positions` are relative to `origin`: world position = origin + position.
+  // `positions` are relative to `origin`: render position = origin + position.
   if (meshData.origin) mesh.position.fromArray(meshData.origin);
 
   const [r, g, b, a] = meshData.color;
@@ -141,7 +141,7 @@ export function geometryResultToBatched(result: GeometryResult, scene: Scene): {
     let vertexOffset = 0;
 
     for (const m of meshes) {
-      copyWorldPositions(m, positions, posOffset);
+      copyScenePositions(m, positions, posOffset);
       normals.set(m.normals, posOffset);
 
       for (let i = 0; i < m.indices.length; i++) {
@@ -280,7 +280,7 @@ function mergeWithVertexColors(
     const vertCount = m.positions.length / 3;
     const triCount = m.indices.length / 3;
 
-    copyWorldPositions(m, positions, vOffset * 3);
+    copyScenePositions(m, positions, vOffset * 3);
     normals.set(m.normals, vOffset * 3);
 
     const [r, g, b] = m.color;

@@ -72,7 +72,8 @@ const isolationHeaders = {
 export default defineConfig({
 ${MODULE_WORKER_CONFIG}  plugins: [react()],
   optimizeDeps: {
-    exclude: ['@ifc-lite/wasm'],
+    // Both packages load files next to their own code. Pre-bundled, Vite 7 no longer finds them.
+    exclude: ['@ifc-lite/wasm', '@ifc-lite/geometry'],
   },
   server: {
     headers: isolationHeaders,

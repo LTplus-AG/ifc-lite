@@ -6,6 +6,7 @@ import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { act } from 'react';
 import { installLayout } from '@/test/dom-layout.js';
 import { CURATED_RAIL_IDS } from '@/lib/panels/registry';
 import { useViewerStore } from '@/store';
@@ -30,7 +31,7 @@ afterEach(() => {
   cleanup();
   restore?.();
   restore = undefined;
-  useViewerStore.setState({ models: new Map(), sidebarPinnedIds: [...CURATED_RAIL_IDS] });
+  useViewerStore.setState({ models: new Map(), sidebarPinnedIds: [...CURATED_RAIL_IDS], sidebarNames: null });
 });
 
 describe('the names on the activity rail', () => {
@@ -57,5 +58,19 @@ describe('the names on the activity rail', () => {
     const ui = render(<ActivityBar />);
     assert.equal(icons(ui).length > CURATED_RAIL_IDS.length, true);
     assert.equal(icons(ui).some((icon) => nameOf(icon) !== null), false);
+  });
+
+  it('follows "Show names" over the height of the window and the arrangement', () => {
+    windowHeight(360);
+    seed(null);
+    const ui = render(<ActivityBar />);
+    act(() => useViewerStore.getState().setSidebarNames(true));
+    assert.ok(icons(ui).length > 0);
+    for (const icon of icons(ui)) assert.equal(nameOf(icon), icon.getAttribute('aria-label'));
+    assert.ok(ui.querySelector('[data-rail-overflow]'), 'what has no room waits under "All panels"');
+    act(() => useViewerStore.getState().setSidebarNames(false));
+    assert.equal(icons(ui).some((icon) => nameOf(icon) !== null), false);
+    act(() => useViewerStore.getState().resetSidebarLayout());
+    assert.equal(useViewerStore.getState().sidebarNames, null);
   });
 });

@@ -76,6 +76,8 @@ export function ActivityBar() {
   const hiddenIds = useViewerStore((s) => s.sidebarHiddenIds);
   const pinnedIds = useViewerStore((s) => s.sidebarPinnedIds);
   const mode = useViewerStore((s) => s.sidebarMode);
+  const namesChosen = useViewerStore((s) => s.sidebarNames);
+  const setSidebarNames = useViewerStore((s) => s.setSidebarNames);
   const customizing = useViewerStore((s) => s.sidebarCustomizing);
   const setSidebarMode = useViewerStore((s) => s.setSidebarMode);
   const setSidebarCustomizing = useViewerStore((s) => s.setSidebarCustomizing);
@@ -139,6 +141,7 @@ export function ActivityBar() {
   const isPinnedMode = pinnedIds !== null;
   // The everyday rail names its icons. The full legacy rail has no room for
   // names, and a window too low for them keeps its icons rather than lose one.
+  // "Show names" in the rail's menu decides over both.
   const { fit, named } = useMemo(
     () => {
       const layout = (itemPx: number) => layoutRail(entries, customizing ? Number.POSITIVE_INFINITY : listHeight, {
@@ -149,11 +152,11 @@ export function ActivityBar() {
         itemPx,
       });
       const plain = layout(RAIL_ITEM_PX);
-      if (pinnedIds === null) return { fit: plain, named: false };
+      if (namesChosen === false || (namesChosen === null && pinnedIds === null)) return { fit: plain, named: false };
       const withNames = layout(RAIL_NAMED_ITEM_PX);
-      return withNames.visible.length < plain.visible.length ? { fit: plain, named: false } : { fit: withNames, named: true };
+      return !namesChosen && withNames.visible.length < plain.visible.length ? { fit: plain, named: false } : { fit: withNames, named: true };
     },
-    [customizing, entries, listHeight, pinnedIds, primaryId, rendered, tourRailAnchor, viewerEmpty],
+    [customizing, entries, listHeight, namesChosen, pinnedIds, primaryId, rendered, tourRailAnchor, viewerEmpty],
   );
 
   const openCustomize = () => {
@@ -300,6 +303,8 @@ export function ActivityBar() {
         customizing={customizing}
         hiddenCount={hiddenIds.length}
         targetPanel={shownPanel ?? activePanel}
+        named={named}
+        onToggleNames={() => setSidebarNames(!named)}
         onDoneCustomizing={closeCustomize}
         onToggleMode={() => setSidebarMode(mode === 'collapsed' ? 'expanded' : 'collapsed')}
         onOpenCustomize={openCustomize}

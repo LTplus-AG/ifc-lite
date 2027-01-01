@@ -361,6 +361,7 @@ export const pack35Fr = {
   "shellChrome.activityBar.moreCaption": "Plus",
   "shellChrome.activityBar.panelsCaption": "Volets",
   "shellChrome.activityBar.allPanelsCaption": "Tous les volets",
+  "shellChrome.activityBar.showNames": "Afficher les noms",
   "shellChrome.activityBar.panelsDirectoryHint": "Parcourir les autres panneaux par catégorie",
   "shellChrome.activityBar.panelsDirectoryWaitingHint": "Parcourir les autres panneaux ; ceux liés au modèle attendent le chargement d’un fichier",
 } satisfies Catalogue;

@@ -35,6 +35,7 @@ import {
 } from '@/lib/panels/layout-migration';
 import { clearLayoutNotice, loadSidebarLayout, queueLayoutChanges, writeSidebarLayout } from '@/lib/panels/layout-persistence';
 import { forgetLayoutPreset } from '../layout-preset-reset.js';
+import { safeStorageGet, safeStorageRemove, safeStorageSet } from '@/utils/safeStorage';
 
 export type { SidebarLayoutSnapshot, SidebarMode } from '@/lib/panels/layout-migration';
 
@@ -63,6 +64,9 @@ export interface SidebarSlice {
   sidebarHiddenIds: WorkspacePanelId[];
   /** Pinned rail icons in display order; `null` keeps the legacy uncurated full rail. Persisted. */
   sidebarPinnedIds: WorkspacePanelId[] | null;
+  /** Names under the rail's icons, as chosen in its menu. `null`: names on the everyday rail where they fit, none on
+   *  a full rail somebody arranged before there were names. Persisted. */
+  sidebarNames: boolean | null;
   /** Customize ("edit the bar") mode — runtime only, never persisted. */
   sidebarCustomizing: boolean;
   /** The panel currently shown in the dock — runtime only; tracked from the
@@ -91,6 +95,7 @@ export interface SidebarSlice {
   /** expanded → collapsed → hidden → expanded. */
   cycleSidebarMode: () => void;
   setSidebarWidthPct: (pct: number) => void;
+  setSidebarNames: (shown: boolean) => void;
   /** Move a panel to a new index within the activity-bar order. */
   reorderSidebarPanel: (id: WorkspacePanelId, toIndex: number) => void;
   /** Show / hide a panel in the activity bar (`properties` always shows). */
@@ -123,6 +128,12 @@ export interface SidebarSlice {
   acknowledgeLayoutMigration: () => void;
 }
 
+const NAMES_KEY = 'ifc-lite:sidebar-names:v1';
+const storedNames = (): boolean | null => {
+  const stored = safeStorageGet(NAMES_KEY);
+  return stored === null ? null : stored === 'true';
+};
+
 export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice> = (set, get) => {
   const { layout: persisted, pending } = loadSidebarLayout();
 
@@ -146,6 +157,7 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
     sidebarOrder: persisted.order,
     sidebarHiddenIds: persisted.hiddenIds,
     sidebarPinnedIds: persisted.pinnedIds ?? null,
+    sidebarNames: storedNames(),
     sidebarPreserved: persisted.preserved,
     layoutMigrationChanges: pending,
     sidebarCustomizing: false,
@@ -159,6 +171,11 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
       // customize popover would be stranded with no UI — exit customize too.
       set({ sidebarMode: mode, sidebarCustomizing: mode === 'expanded' ? get().sidebarCustomizing : false });
       persistCurrent({ mode });
+    },
+
+    setSidebarNames: (shown) => {
+      safeStorageSet(NAMES_KEY, String(shown));
+      set({ sidebarNames: shown });
     },
 
     toggleSidebar: () => {
@@ -252,6 +269,7 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
         sidebarOrder: snap.order,
         sidebarHiddenIds: snap.hiddenIds,
         sidebarPinnedIds: snap.pinnedIds,
+        sidebarNames: null,
         sidebarCustomizing: false,
         // Drop any docked split back to a single panel (#1266).
         sidebarSecondaryPanel: null,
@@ -259,6 +277,7 @@ export const createSidebarSlice: StateCreator<SidebarSlice, [], [], SidebarSlice
         // A reset answers the review notice; preserved placements stay stored.
         layoutMigrationChanges: [],
       });
+      safeStorageRemove(NAMES_KEY);
       clearLayoutNotice();
       writeSidebarLayout({ ...snap, version: SIDEBAR_LAYOUT_VERSION, preserved: get().sidebarPreserved });
     },

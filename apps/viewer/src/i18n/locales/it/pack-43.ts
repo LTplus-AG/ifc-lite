@@ -361,6 +361,7 @@ export const pack43It = {
   "shellChrome.activityBar.moreCaption": "Altro",
   "shellChrome.activityBar.panelsCaption": "Pannelli",
   "shellChrome.activityBar.allPanelsCaption": "Tutti i pannelli",
+  "shellChrome.activityBar.showNames": "Mostra nomi",
   "shellChrome.activityBar.panelsDirectoryHint": "Sfoglia gli altri pannelli per categoria",
   "shellChrome.activityBar.panelsDirectoryWaitingHint": "Sfoglia gli altri pannelli; quelli legati al modello attendono il caricamento di un file",
 } satisfies Catalogue;

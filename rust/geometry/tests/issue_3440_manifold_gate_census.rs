@@ -27,8 +27,12 @@
 
 #![cfg(feature = "csg_manifold_gate")]
 
-use ifc_lite_core::{build_entity_index, EntityDecoder, EntityScanner};
-use ifc_lite_geometry::{propagate_voids_to_parts, BoolFailureReason, GeometryRouter};
+#[path = "corpus/rtc_frame.rs"]
+mod census_rtc;
+
+use census_rtc::ModelFrame;
+use ifc_lite_core::{EntityDecoder, EntityScanner};
+use ifc_lite_geometry::{propagate_voids_to_parts, BoolFailureReason};
 use rustc_hash::FxHashMap;
 use std::path::PathBuf;
 
@@ -106,13 +110,15 @@ fn manifold_gate_census_over_the_fixture_corpus() {
             continue;
         }
         t.models_with_voids += 1;
-        let ei = build_entity_index(&content);
+        // The loader's offset: a model far from the origin (ISSUE_098 is about
+        // 5,000 km out) would otherwise be judged on f32 rounding.
+        let frame = ModelFrame::new(&content);
         for &host_id in voids.keys() {
-            let mut decoder = EntityDecoder::with_index(&content, ei.clone());
+            let mut decoder = frame.decoder();
             let Ok(entity) = decoder.decode_by_id(host_id) else {
                 continue;
             };
-            let router = GeometryRouter::with_units(&content, &mut decoder);
+            let router = frame.router(&mut decoder);
             let cut = router.process_element_with_voids(&entity, &mut decoder, &voids);
             t.hosts_swept += 1;
 
@@ -155,9 +161,10 @@ fn manifold_gate_census_over_the_fixture_corpus() {
                 // the gate can be called an improvement. `un_cut` is the same
                 // element processed with an EMPTY void index: byte-identical
                 // indices mean nothing was subtracted at all.
-                let mut d2 = EntityDecoder::with_index(&content, ei.clone());
+                let mut d2 = frame.decoder();
                 let empty: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-                let un_cut = GeometryRouter::with_units(&content, &mut d2)
+                let un_cut = frame
+                    .router(&mut d2)
                     .process_element_with_voids(&entity, &mut d2, &empty);
                 match (&cut, &un_cut) {
                     (Ok(a), Ok(b)) if a.indices == b.indices => t.rejected_and_left_un_cut += 1,

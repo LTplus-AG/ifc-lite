@@ -24,8 +24,12 @@
 
 #![cfg(feature = "csg_topology_gate")]
 
-use ifc_lite_core::{build_entity_index, EntityDecoder, EntityScanner};
-use ifc_lite_geometry::{propagate_voids_to_parts, BoolFailureReason, GeometryRouter};
+#[path = "corpus/rtc_frame.rs"]
+mod census_rtc;
+
+use census_rtc::ModelFrame;
+use ifc_lite_core::{EntityDecoder, EntityScanner};
+use ifc_lite_geometry::{propagate_voids_to_parts, BoolFailureReason};
 use rustc_hash::FxHashMap;
 use std::path::PathBuf;
 
@@ -88,13 +92,15 @@ fn topology_gate_census_over_the_fixture_corpus() {
         if voids.is_empty() {
             continue;
         }
-        let ei = build_entity_index(&content);
+        // The loader's offset: a model far from the origin (ISSUE_098 is about
+        // 5,000 km out) would otherwise be judged on f32 rounding.
+        let frame = ModelFrame::new(&content);
         for &host_id in voids.keys() {
-            let mut decoder = EntityDecoder::with_index(&content, ei.clone());
+            let mut decoder = frame.decoder();
             let Ok(entity) = decoder.decode_by_id(host_id) else {
                 continue;
             };
-            let router = GeometryRouter::with_units(&content, &mut decoder);
+            let router = frame.router(&mut decoder);
             let _ = router.process_element_with_voids(&entity, &mut decoder, &voids);
             t.hosts_swept += 1;
 

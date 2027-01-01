@@ -4,7 +4,8 @@
 
 import { RelationshipType } from '@ifc-lite/data';
 import {
-  EntityExtractor, getAttributeNamesForSchema, getAttributeTypeForSchema,
+  EntityExtractor, extractPropertiesOnDemand, extractQuantitiesOnDemand,
+  getAttributeNamesForSchema, getAttributeTypeForSchema, getInheritanceChainAcrossSchemas,
   measureUnit, resolveOwningIfcProjectId, type IfcDataStore,
 } from '@ifc-lite/parser';
 import type { IFCDataAccessor, IDSPropertyFacet } from '../types.js';
@@ -172,40 +173,39 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
     return gaps;
   }
 
-  // Only the occurrence's top-level members override type members. The
-  // projected property sets already include inherited values, so inspect
-  // the original definitions lazily when there is a type gap to resolve.
-  const ownMembers = new Map<number, { set: string; names: Set<string> } | null>();
-  function readOwnMembers(id: number) {
-    const known = ownMembers.get(id);
-    if (known !== undefined) return known;
-    const row = ref(id);
-    if (row && (row.type === 'IFCPROPERTYSET' || row.type === 'IFCELEMENTQUANTITY')) {
-      const set = reader.extractAttribute(row, 2);
-      if (typeof set === 'string' && set) {
-        const names = new Set<string>();
-        for (const member of reader.referencesInList(row, row.type === 'IFCPROPERTYSET' ? 4 : 5)) {
-          const item = ref(member);
-          const name = item && reader.extractAttribute(item, 0);
-          if (typeof name === 'string' && name) names.add(name);
-        }
-        const result = { set, names };
-        ownMembers.set(id, result);
-        return result;
-      }
-    }
-    ownMembers.set(id, null);
-    return null;
-  }
-
-  function occurrenceSets(definitions: readonly number[]) {
+  // Mirror the bridge's occurrence-only readers. The merged accessor already
+  // includes type members, which cannot be used as evidence of an override.
+  function occurrenceSets(id: number) {
     const byName = new Map<string, Set<string>[]>();
-    for (const id of definitions) {
-      const own = readOwnMembers(id);
-      if (!own) continue;
-      const sets = byName.get(own.set);
-      if (sets) sets.push(own.names);
-      else byName.set(own.set, [own.names]);
+    function add(set: string, names: Set<string>) {
+      if (!set) return;
+      const sets = byName.get(set);
+      if (sets) sets.push(names);
+      else byName.set(set, [names]);
+    }
+
+    const storedProperties = store.properties?.getForEntity?.(id);
+    const properties = storedProperties?.length ? storedProperties : extractPropertiesOnDemand(store, id);
+    for (const pset of properties) {
+      if (pset.predefined) continue;
+      const names = new Set<string>();
+      for (const prop of pset.properties) {
+        // On-demand extraction retains the source ID even for a fallback
+        // row from a non-property, or an empty complex property with no value.
+        if ('expressId' in prop && typeof prop.expressId === 'number') {
+          const type = ref(prop.expressId)?.type;
+          if (!type || !getInheritanceChainAcrossSchemas(type).includes('IfcProperty')) continue;
+          if (type === 'IFCCOMPLEXPROPERTY' && prop.value == null) continue;
+        }
+        if (prop.name) names.add(prop.name);
+      }
+      add(pset.name, names);
+    }
+
+    const storedQuantities = store.quantities?.getForEntity?.(id);
+    const quantities = storedQuantities?.length ? storedQuantities : extractQuantitiesOnDemand(store, id);
+    for (const qset of quantities) {
+      add(qset.name, new Set(qset.quantities.map(quantity => quantity.name)));
     }
     return byName;
   }
@@ -221,7 +221,7 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
       for (const gap of readType(type)) {
         const { set, name } = gap;
         if (set && name) {
-          own ??= occurrenceSets(definitions);
+          own ??= occurrenceSets(id);
           // Each same-named occurrence set inherits independently. Even one
           // without this exact member still exposes the broken type value.
           if (own.get(set)?.every(names => names.has(name))) continue;

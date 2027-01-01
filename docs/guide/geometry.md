@@ -246,15 +246,18 @@ function ifcVertex(mesh: MeshData, i: number, info: CoordinateInfo, scale = info
 }
 ```
 
-For a single project, `ifcVertex(mesh, 0, info)` returns the first vertex.
+For a single project, `ifcVertex(mesh, 0, info)` uses `info.lengthUnitScale`
+directly. The ownership lookup returns `undefined` for single-project files.
+
 For example, a Y-up render point `(2, 0, 1)` becomes `(2, −1, 0)` in Z-up.
 With a combined IFC offset of `(2600123.456, 1200345.678, 432.1)` metres, the
 result is `(2600125.456, 1200344.678, 432.1)` metres. For a millimetre project,
 divide the **whole point** by 0.001 to get `(2600125456, 1200344678, 432100)` mm.
 If the scale is missing or invalid, `projectUnits` is `undefined`.
 
-For projects with different units in one file, the load reports only one scale.
-First check `resolveOwningIfcProjectId(store.entityIndex, store.relationships, mesh.expressId)`
+Check ownership **only for files with several projects**. The load reports
+one scale even when their units differ. Call
+`resolveOwningIfcProjectId(store.entityIndex, store.relationships, mesh.expressId)`
 from `@ifc-lite/parser`. If it returns `undefined`, use only `metres`.
 The scale alone cannot confirm ownership because `resolveEntityLengthUnitScale`
 silently falls back to the first project's scale when the owner is unknown.

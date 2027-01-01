@@ -91,12 +91,14 @@ export function SectionToolbar() {
 
   // With no plane, row 1 holds only the heading, Views and close, so it never needs to step down.
   const row1 = (withCaption: boolean, compact: boolean) => (
-    <span className={GROUP}>
-      {(withCaption || empty) && caption}
-      {withCaption && !empty && <HudDivider />}
-      {planes}
-      {close(compact && !empty)}
-    </span>
+    <>
+      <span className={GROUP}>
+        {(withCaption || empty) && caption}
+        {withCaption && !empty && <HudDivider />}
+        {planes}
+      </span>
+      <span className={GROUP}>{close(compact && !empty)}</span>
+    </>
   );
   /** One offscreen copy of the whole bar in a given form, to measure how wide that form is. */
   const measured = (form: number, withCaption: boolean) => (

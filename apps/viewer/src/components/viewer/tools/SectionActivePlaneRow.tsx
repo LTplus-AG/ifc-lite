@@ -145,7 +145,7 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
       ) : (
       <>
       <span className={GROUP}>
-      <HudDivider />
+      {!compact && <HudDivider />}
       {!compact && <span className="px-0.5 text-2xs uppercase tracking-wide text-muted-foreground">{t('sectionPlanes.offset.label')}</span>}
       <IconButton size="icon-xs" className={STEPPER} onClick={() => nudge(-1)} disabled={alignmentBusy} label={t('sectionPlanes.offset.dec')}>
         <Minus aria-hidden className="h-3 w-3" />
@@ -166,12 +166,15 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
         onScrubEnd={handleScrubEnd}
         aria-label={t(distance.kind === 'alignment' ? 'alignmentSection.distance' : isCustom ? 'sectionTool.distance.customAria' : 'sectionTool.distance.aria')}
         title={t('sectionPlanes.offset.fieldTitle')}
-        className="min-w-20 justify-end border border-input bg-background"
+        className={cn('justify-end border border-input bg-background', compact ? 'min-w-16' : 'min-w-20')}
       />
       <IconButton size="icon-xs" className={STEPPER} onClick={() => nudge(1)} disabled={alignmentBusy} label={t('sectionPlanes.offset.inc')}>
         <Plus aria-hidden className="h-3 w-3" />
       </IconButton>
       {offset.datum !== 'percent' && <span className="whitespace-nowrap text-2xs text-muted-foreground" data-testid={datumTestId}>{t(`sectionPlanes.offset.datum.${offset.datum}`)}</span>}
+      </span>
+      {/* Its own run: in the split view of a 1280 px window the lane can be narrower than both together. */}
+      <span className={GROUP}>
       <SectionStepMenu />
       {showStoreys && <SectionStoreyMenu targets={distance.storeys} cut={distance.value} onSelect={distance.cutAtStorey} />}
       </span>

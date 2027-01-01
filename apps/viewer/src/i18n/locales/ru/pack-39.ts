@@ -206,6 +206,7 @@ export const pack39Ru = {
   "sectionPlanes.offset.datum.alignment": "пикет",
   "sectionPlanes.offset.dec": "Сдвинуть плоскость назад на один шаг",
   "sectionPlanes.offset.inc": "Сдвинуть плоскость вперёд на один шаг",
+  "sectionPlanes.offset.fieldTitle": "Нажмите, чтобы ввести значение, или перетащите, чтобы сдвинуть плоскость",
   "sectionPlanes.views.label": "Виды",
   "sectionPlanes.views.title": "Сохранить плоскости, масштаб и камеру под именем или восстановить сохранённый вид",
   "sectionPlanes.views.nameAria": "Имя сохраняемого вида",

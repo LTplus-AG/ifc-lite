@@ -180,6 +180,7 @@ export const pack33Fr = {
   'sectionPlanes.offset.datum.alignment': 'station',
   'sectionPlanes.offset.dec': 'Reculer le plan d’un pas',
   'sectionPlanes.offset.inc': 'Avancer le plan d’un pas',
+  'sectionPlanes.offset.fieldTitle': 'Cliquer pour saisir une valeur, glisser pour déplacer le plan',
   'sectionPlanes.views.label': 'Vues',
   'sectionPlanes.views.title': 'Enregistrer les plans, le zoom et la caméra sous un nom, ou rappeler une vue enregistrée',
   'sectionPlanes.views.nameAria': 'Nom de la vue enregistrée',

@@ -277,6 +277,7 @@ export const pack04En = {
   'sectionPlanes.offset.datum.alignment': 'station',
   'sectionPlanes.offset.dec': 'Move the plane back by one step',
   'sectionPlanes.offset.inc': 'Move the plane forward by one step',
+  'sectionPlanes.offset.fieldTitle': 'Click to type a value, drag to move the plane',
   'sectionPlanes.views.label': 'Views',
   'sectionPlanes.views.title': 'Save the planes, the zoom and the camera under a name, or bring a saved view back',
   'sectionPlanes.views.nameAria': 'Name for the saved view',

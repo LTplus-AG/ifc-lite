@@ -165,7 +165,8 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
         onScrubStart={handleScrubStart}
         onScrubEnd={handleScrubEnd}
         aria-label={t(distance.kind === 'alignment' ? 'alignmentSection.distance' : isCustom ? 'sectionTool.distance.customAria' : 'sectionTool.distance.aria')}
-        className="min-w-20 justify-end"
+        title={t('sectionPlanes.offset.fieldTitle')}
+        className="min-w-20 justify-end border border-input bg-background"
       />
       <IconButton size="icon-xs" className={STEPPER} onClick={() => nudge(1)} disabled={alignmentBusy} label={t('sectionPlanes.offset.inc')}>
         <Plus aria-hidden className="h-3 w-3" />

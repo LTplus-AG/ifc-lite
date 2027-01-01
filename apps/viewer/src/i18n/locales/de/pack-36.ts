@@ -198,6 +198,7 @@ export const pack36De = {
   'sectionPlanes.offset.datum.alignment': 'Station',
   'sectionPlanes.offset.dec': 'Ebene um einen Schritt zurückbewegen',
   'sectionPlanes.offset.inc': 'Ebene um einen Schritt vorwärtsbewegen',
+  'sectionPlanes.offset.fieldTitle': 'Klicken und Wert eintippen oder ziehen, um die Ebene zu verschieben',
   'sectionPlanes.views.label': 'Ansichten',
   'sectionPlanes.views.title': 'Ebenen, Zoom und Kamera unter einem Namen speichern oder eine gespeicherte Ansicht wiederherstellen',
   'sectionPlanes.views.nameAria': 'Name der gespeicherten Ansicht',

@@ -4,13 +4,26 @@
 
 import { useCallback } from 'react';
 import { useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import { sectionBoxFromBounds } from '@/lib/section/section-box';
 import { chooseAlignmentModeLazy, leaveAlignmentModeIfLoaded } from '@/lib/section/alignment-bridge';
 import type { SectionPlaneAxis } from '@/store/types';
+import { sectionAxisRange, startStorey, type SectionStorey } from '@/lib/section/section-distance';
 import { useSectionDistance } from './useSectionDistance';
 
 // Shared by the command palette and the lazy toolbar. Keep menu markup in the toolbar.
 export type AddKind = SectionPlaneAxis | 'face' | 'box' | 'alignment';
+
+/** How many doors a storey holds, from its own model's spatial tree. */
+function storeyDoorCount(storey: SectionStorey): number {
+  const { models, ifcDataStore } = useViewerStore.getState();
+  const data = models.get(storey.modelId)?.ifcDataStore ?? ifcDataStore;
+  const storeyOf = data?.spatialHierarchy?.elementToStorey;
+  if (!data || !storeyOf) return 0;
+  return ['IFCDOOR', 'IFCDOORSTANDARDCASE']
+    .flatMap((type) => data.entityIndex.byType.get(type) ?? [])
+    .filter((id) => storeyOf.get(id) === storey.expressId).length;
+}
 
 /** Add a plane of `kind`; false when the set is full. One place, so the menu and the empty state cannot differ. */
 export function useAddSectionPlane(): (kind: AddKind) => boolean {
@@ -18,7 +31,14 @@ export function useAddSectionPlane(): (kind: AddKind) => boolean {
   return useCallback((kind) => {
     const store = useViewerStore.getState();
     leaveAlignmentModeIfLoaded();
-    if (kind === 'down' || kind === 'front' || kind === 'side') return store.addSectionPlane(kind) !== null;
+    if (kind === 'down' || kind === 'front' || kind === 'side') {
+      if (store.addSectionPlane(kind) === null) return false;
+      const range = kind === 'down' ? sectionAxisRange(distance.bounds, 'down') : null;
+      const storey = range && startStorey(distance.storeys, range,
+        (s) => store.selectedStoreys.has(toGlobalIdFromModels(store.models, s.modelId, s.expressId)), storeyDoorCount);
+      if (storey) distance.cutAtStorey(storey);
+      return true;
+    }
     if (kind === 'face') return store.armSectionFacePickForNewPlane();
     if (kind === 'alignment') {
       if (!store.prepareNewSectionPlane()) return false;
@@ -32,7 +52,7 @@ export function useAddSectionPlane(): (kind: AddKind) => boolean {
     if (!box || !store.prepareNewSectionPlane()) return false;
     useViewerStore.getState().setSectionBox(box);
     return true;
-  }, [distance.bounds]);
+  }, [distance]);
 }
 
 type AddLabelKey = 'sectionPlanes.addDown' | 'sectionPlanes.addFront' | 'sectionPlanes.addSide' | 'sectionPlanes.addFace' | 'sectionPlanes.addBox' | 'sectionPlanes.addAlignment';

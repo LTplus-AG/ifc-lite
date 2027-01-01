@@ -204,6 +204,7 @@ export const pack41It = {
   'sectionPlanes.offset.datum.alignment': 'progressiva',
   'sectionPlanes.offset.dec': 'Sposta il piano indietro di un passo',
   'sectionPlanes.offset.inc': 'Sposta il piano avanti di un passo',
+  'sectionPlanes.offset.fieldTitle': 'Fare clic per inserire un valore, trascinare per spostare il piano',
   'sectionPlanes.views.label': 'Viste',
   'sectionPlanes.views.title': 'Salva con un nome i piani, lo zoom e la telecamera, oppure richiama una vista salvata',
   'sectionPlanes.views.nameAria': 'Nome della vista salvata',

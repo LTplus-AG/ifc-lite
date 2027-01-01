@@ -5,9 +5,11 @@ The viewer's **Section** tool cuts the model with up to eight planes at once. Wh
 ## Cut through a building and measure inside it
 
 1. With a model open, press `X` in the viewport to open **Section**. For a
-   first cut choose **Down (Z)**. If you already have a plane, use **Add plane**
-   to add another or select its chip to edit it.
-2. Move **Offset** with `−` or `+` until you can see the room. Use **Flip** if
+   first cut choose **Down (Z)**. It starts 1.2 m above the floor of the
+   selected storey, or of the storey with the most doors, so you look into
+   rooms. If you already have a plane, use **Add plane** to add another or
+   select its chip to edit it.
+2. Move **Offset** with `−` or `+`, or click the number and type a value. Use **Flip** if
    the part you want to inspect disappears. With several planes, turn off
    **Cut** in the other planes' **⋯** menus to check one cut at a time.
 3. Close the Section bar and switch to **Measure**. The cut stays in place

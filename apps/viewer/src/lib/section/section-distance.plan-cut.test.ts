@@ -16,6 +16,7 @@ import {
   clampSectionPercent,
   percentToWorld,
   restoredCutPosition,
+  startStorey,
   storeyCutPosition,
   worldToPercent,
   worldToPosition,
@@ -92,5 +93,28 @@ describe('restoredCutPosition (#8162)', () => {
     assert.equal(restoredCutPosition(5, 5, 5), 50);
     assert.equal(restoredCutPosition(NaN, 0, 10), 50);
     assert.equal(restoredCutPosition(Infinity, 0, 10), 50);
+  });
+});
+
+describe('startStorey: where a new plan cut begins', () => {
+  const storey = (expressId: number, elevation: number) => ({ expressId, modelId: 'm', name: `S${expressId}`, elevation });
+  const roof = storey(4, 6); const upper = storey(3, 3); const ground = storey(2, 0); const footing = storey(1, -1);
+  const doors = new Map([[4, 0], [3, 4], [2, 9]]);
+  const range = { min: -1.2, max: 9 };
+  const count = (s: { expressId: number }) => doors.get(s.expressId) ?? 0;
+  const none = () => false;
+
+  it('takes the storey with the most doors, not the roof or the footing', () => {
+    assert.equal(startStorey([roof, upper, ground, footing], range, none, count), ground);
+  });
+  it('takes the selected storey first', () => {
+    assert.equal(startStorey([roof, upper, ground, footing], range, (s) => s.expressId === 3, count), upper);
+  });
+  it('takes the lower of two storeys with as many doors', () => {
+    assert.equal(startStorey([upper, ground], range, none, () => 7), ground);
+  });
+  it('gives nothing when no floor lies in the model range', () => {
+    assert.equal(startStorey([storey(9, 400)], range, () => true, count), null);
+    assert.equal(startStorey([], range, none, count), null);
   });
 });

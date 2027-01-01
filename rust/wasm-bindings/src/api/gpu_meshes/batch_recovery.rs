@@ -24,6 +24,7 @@ pub(super) fn recover(
             outputs.iter().flat_map(|out| out.meshes.iter()),
             |_, m| super::instancing::TemplateInfo {
                 eligible: is_instancing_candidate(m),
+                indices: m.indices.len(),
                 // `index_templates_by_rep` offers only meshes that have it.
                 world_transform: m
                     .instance

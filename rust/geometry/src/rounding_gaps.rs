@@ -19,7 +19,10 @@
 //! neighbour drops a corner it keeps, 25 to 70 um from the next one: see
 //! `csg::consolidate::conform::needle_gaps` for when its thin triangle stays out.
 
-use crate::math::tol::{F32_ULP_SCALE, GRID_APART_M, JOINED_MOVE_M, ROUNDED_APART_M, SAME_VOLUME_M3, SAME_VOLUME_REL};
+use crate::math::tol::{
+    APART_GROWS_UNTIL_M, F32_ULP_SCALE, GRID_APART_M, JOINED_MOVE_M, JOINED_MOVE_REACHES, ROUNDED_APART_M,
+    SAME_VOLUME_M3, SAME_VOLUME_REL,
+};
 use crate::{Point3, UnionFind};
 
 mod close_pairs;
@@ -39,15 +42,14 @@ pub struct ElementPart<'a> {
 }
 
 /// How far a corner at `p` may lie from its other copies: `reach`, or a few `f32` steps
-/// where it is so far out that those are longer. Past 512 m it grows no more (0.12 mm):
-/// coarse coordinates must not turn real holes into gaps.
+/// where it is so far out that those are longer, up to [`APART_GROWS_UNTIL_M`].
 fn reach_at(p: &[f64; 3], reach: f64) -> f64 {
-    reach.max(p.iter().fold(0.0_f64, |m, x| m.max(x.abs())).min(512.0) * F32_ULP_SCALE)
+    reach.max(p.iter().fold(0.0_f64, |m, x| m.max(x.abs())).min(APART_GROWS_UNTIL_M) * F32_ULP_SCALE)
 }
 
 /// How far a corner at `p` may go: see [`JOINED_MOVE_M`].
 fn farthest(p: &[f64; 3], reach: f64) -> f64 {
-    (2.0 * reach_at(p, reach)).min(JOINED_MOVE_M)
+    (JOINED_MOVE_REACHES * reach_at(p, reach)).min(JOINED_MOVE_M)
 }
 
 fn apart(a: &[f64; 3], b: &[f64; 3]) -> f64 {
@@ -80,6 +82,12 @@ impl ElementPart<'_> {
         let by = self.by(base);
         self.indices.chunks_exact(3).map(move |t| [t[0], t[1], t[2]].map(|i| placed(&self.positions[3 * i as usize..][..3], &by)))
     }
+}
+
+/// Whether an edge of the element is not met by one that runs back, bit for bit. Only then
+/// can [`join_rounding_gaps`] change it, here or wherever all its corners are placed alike.
+pub fn has_open_edges(parts: &[ElementPart]) -> bool {
+    open_hashes(parts).is_some()
 }
 
 /// New positions for the `parts` of one element, with corners joined, if that closes gaps.
@@ -148,8 +156,7 @@ fn is_as_large(a: &[ElementPart], b: &[ElementPart], base: &[f64; 3]) -> bool {
             }
         }
     }
-    let most = SAME_VOLUME_M3.min(va.abs() * SAME_VOLUME_REL);
-    (va - vb).abs() <= most && sum.abs() <= most
+    [va - vb, sum].iter().all(|change| change.abs() < SAME_VOLUME_M3 && change.abs() <= va.abs() * SAME_VOLUME_REL)
 }
 
 /// The volume between a face and where it goes, and a limit that holds however the element

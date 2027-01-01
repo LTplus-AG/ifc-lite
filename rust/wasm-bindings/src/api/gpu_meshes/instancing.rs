@@ -45,6 +45,8 @@ use rustc_hash::FxHashMap;
 pub(super) struct TemplateInfo {
     pub eligible: bool,
     pub world_transform: [f64; 16],
+    /// How many indices its mesh has.
+    pub indices: usize,
 }
 
 impl TemplateInfo {
@@ -57,6 +59,32 @@ impl TemplateInfo {
         ifc_lite_geometry::instance_rel_row_major_f32(world, &self.world_transform, rtc)
             .and_then(|rel| ifc_lite_geometry::is_mirroring_f32(&rel))
             == Some(is_mirrored(world) != is_mirrored(&self.world_transform))
+    }
+}
+
+/// The copies larger than their template (#14824): joining corners may have changed the
+/// template, and a larger copy changes by more.
+struct LargerCopies<'a> {
+    template: &'a TemplateInfo,
+    scale: ifc_lite_geometry::TemplateScale,
+    rep: u128,
+    cache: &'a SharedMappedItemCache,
+    /// Asked when the first larger copy comes.
+    changed: std::cell::OnceCell<bool>,
+}
+
+impl<'a> LargerCopies<'a> {
+    fn new(template: &'a TemplateInfo, rep: u128, cache: &'a SharedMappedItemCache) -> Self {
+        let scale = ifc_lite_geometry::TemplateScale::new(&template.world_transform);
+        Self { template, scale, rep, cache, changed: std::cell::OnceCell::new() }
+    }
+
+    fn may_exceed(&self, world: &[f64; 16]) -> bool {
+        self.scale.is_smaller_than(world)
+            && *self.changed.get_or_init(|| {
+                let source = self.cache.lock().unwrap_or_else(|e| e.into_inner()).get(&(self.rep as u32)).cloned();
+                source.is_some_and(|source| ifc_lite_processing::element::may_exceed(&source, self.template.indices))
+            })
     }
 }
 
@@ -120,13 +148,16 @@ pub(super) fn resolve_batch_occurrences(
             continue;
         }
         // Nor does one whose stored transform would not say which way round its
-        // triangles go: its own bake does.
+        // triangles go, or one that could be off by more than a mesh may: its own
+        // bake does.
         let template = template_by_rep.get(&rep).filter(|t| t.eligible);
-        let (occs, unclear): (Vec<_>, Vec<_>) = occs
-            .into_iter()
-            .partition(|(occ, _)| template.is_none_or(|t| t.gives_triangle_order(&occ.world_transform, rtc)));
-        if !unclear.is_empty() {
-            recover_paired_flat(rep, &unclear, mapped_item_cache, rtc, recovered_flats);
+        let larger = template.map(|t| LargerCopies::new(t, rep, mapped_item_cache));
+        let (occs, own): (Vec<_>, Vec<_>) = occs.into_iter().partition(|(occ, _)| {
+            template.is_none_or(|t| t.gives_triangle_order(&occ.world_transform, rtc))
+                && !larger.as_ref().is_some_and(|l| l.may_exceed(&occ.world_transform))
+        });
+        if !own.is_empty() {
+            recover_paired_flat(rep, &own, mapped_item_cache, rtc, recovered_flats);
         }
         // Keep as shard instances only when a shard-eligible in-batch template exists
         // (batch-local mode materializes one per source, so it normally does) AND the

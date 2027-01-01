@@ -31,7 +31,7 @@ const REP: u128 = 42;
 const IDENTITY: [f64; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 
 fn template(eligible: bool) -> TemplateInfo {
-    TemplateInfo { eligible, world_transform: IDENTITY }
+    TemplateInfo { eligible, world_transform: IDENTITY, indices: 3 }
 }
 
 fn make_occ(express_id: u32) -> RawInstanceOccurrence {
@@ -253,4 +253,35 @@ fn a_copy_whose_stored_transform_loses_its_side_is_baked() {
     let shard = resolve_batch_occurrences(paired(raw), &templates, &cache, [0.0; 3], MIN_OCCURRENCES, &mut flats);
     assert_eq!(shard.iter().map(|o| o.entity_id).collect::<Vec<_>>(), vec![0, 1, 2]);
     assert!(flats.is_empty(), "non-finite f32 translation must not publish an +Inf flat mesh");
+}
+
+/// #14824: joining corners may have changed a template whose cut shape has open edges. A
+/// larger copy would change by more, so it is baked from the cut shape; the others share.
+/// Where that shape is closed they all share.
+#[test]
+fn a_larger_copy_of_a_shape_with_open_edges_is_baked_from_the_cut_shape_14824() {
+    for (indices, baked) in [(vec![0, 1, 2], vec![1]), (vec![0, 1, 2, 0, 2, 1], vec![])] {
+        let mut source = ifc_lite_geometry::Mesh::new();
+        source.positions = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        source.normals = [0.0, 0.0, 1.0].repeat(3);
+        source.indices = indices.clone();
+        let cache: SharedMappedItemCache = Arc::new(Mutex::new(FxHashMap::default()));
+        cache.lock().unwrap().insert(REP as u32, Arc::new(source));
+        let mut raw: Vec<RawInstanceOccurrence> = (0..6).map(make_occ).collect();
+        for (occ, size) in raw.iter_mut().zip([1.0, 2.0, 0.5]) {
+            [0, 5, 10].iter().for_each(|&k| occ.world_transform[k] = size);
+        }
+        let template = TemplateInfo { indices: indices.len(), ..template(true) };
+        let mut flats = Vec::new();
+        let shard = resolve_batch_occurrences(
+            paired(raw),
+            &[(REP, template)].into_iter().collect(),
+            &cache,
+            [0.0; 3],
+            MIN_OCCURRENCES,
+            &mut flats,
+        );
+        assert_eq!(flats.iter().map(|(m, _)| m.express_id).collect::<Vec<_>>(), baked, "{indices:?}");
+        assert_eq!(shard.len() + baked.len(), 6);
+    }
 }

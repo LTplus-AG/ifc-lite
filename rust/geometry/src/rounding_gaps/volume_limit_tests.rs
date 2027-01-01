@@ -74,3 +74,17 @@ fn far_out_the_same_volume_counts_14824() {
         assert_eq!(shape.joined(), joins.then_some(whole.positions), "{size}");
     }
 }
+
+/// The volume of an open element, seen from its first corner, can change though no face
+/// leaves its plane: a corner of a wall of 1 m2 is 10 um off along the wall.
+/// Seen from 4 m that is more than 1 cm3.
+#[test]
+fn the_volume_of_an_open_element_counts_as_it_is_seen_14824() {
+    for (from, joins) in [(0.25, true), (4.0, false)] {
+        let wall = [[1.0, 0.0, from], [0.0, 1.0, from], [0.0, 0.0, from], [1.0, 1.0, from]];
+        let mut positions = [[0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], wall[2], wall[0], wall[1], wall[0], wall[3], wall[1]].concat();
+        positions[19] -= 1e-5;
+        let sheet = Shape { positions, indices: (0..9).collect() };
+        assert_eq!(sheet.joined().is_some(), joins, "seen from {from} m");
+    }
+}

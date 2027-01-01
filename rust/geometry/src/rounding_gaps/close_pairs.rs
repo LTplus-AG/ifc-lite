@@ -6,6 +6,10 @@
 
 use super::edges::{mixed, Chains};
 use super::{placed, reach_at, same, ElementPart, GRID_APART_M, NONE};
+use crate::math::tol::{CELL_BORDER, CELL_REACHES, SQUARED_REACH_MARGIN};
+
+// No corner within the widest reach of a border may miss the next cell.
+const _: () = assert!(CELL_BORDER * CELL_REACHES > 1.0);
 
 /// Comparisons of two corners in one element; past this it stays as it is.
 const MAX_COMPARED: usize = 4_000_000;
@@ -53,8 +57,7 @@ pub(super) fn open_ends(parts: &[ElementPart], base: &[f64; 3], balance: &mut [[
 /// `None` if there are none.
 pub(super) fn close_pairs(at: &[[f64; 3]], ends: &[u32]) -> Option<Vec<(u32, u32)>> {
     let widest = ends.iter().fold(GRID_APART_M, |m, &id| m.max(reach_at(&at[id as usize], GRID_APART_M)));
-    // Cells 32 reaches wide: few corners have to look into the next one.
-    let per_m = 1.0 / (32.0 * widest);
+    let per_m = 1.0 / (CELL_REACHES * widest);
     let (mut pairs, mut compared) = (Vec::new(), 0);
     let mut cells = Chains::new(ends.len());
     for &id in ends {
@@ -65,7 +68,7 @@ pub(super) fn close_pairs(at: &[[f64; 3]], ends: &[u32]) -> Option<Vec<(u32, u32
         let (mut axes, mut next) = (0_usize, own);
         for k in 0..3 {
             let into = scaled[k] - own[k] as f64;
-            if !(0.032..=0.968).contains(&into) {
+            if !(CELL_BORDER..=1.0 - CELL_BORDER).contains(&into) {
                 axes |= 1 << k;
                 next[k] = own[k].wrapping_add(if into < 0.5 { -1 } else { 1 });
             }
@@ -79,8 +82,7 @@ pub(super) fn close_pairs(at: &[[f64; 3]], ends: &[u32]) -> Option<Vec<(u32, u32
                 compared += 1;
                 let other = ends[other as usize];
                 let q = &at[other as usize];
-                // A little more than the reach: the exact distance decides later.
-                if (0..3).map(|k| (p[k] - q[k]) * (p[k] - q[k])).sum::<f64>() <= widest * widest * 1.001 {
+                if (0..3).map(|k| (p[k] - q[k]) * (p[k] - q[k])).sum::<f64>() <= widest * widest * SQUARED_REACH_MARGIN {
                     pairs.push((id, other));
                 }
             }

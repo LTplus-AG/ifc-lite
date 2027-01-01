@@ -243,7 +243,9 @@ pub use contour_bool2d::{
 pub use clash_solid::{intersection_solid, DegenerateReason, IntersectionSolid};
 pub use union_find::UnionFind;
 #[doc(hidden)] // shared with `ifc-lite-processing`
-pub use rounding_gaps::{join_rounding_gaps, ElementPart};
+pub use rounding_gaps::{has_open_edges, join_rounding_gaps, ElementPart};
+#[doc(hidden)] // shared with `ifc-lite-processing` and the browser batch
+pub use instancing::TemplateScale;
 pub use csg::{calculate_normals, ClippingProcessor, GroupCut, GroupReject, Plane, Triangle};
 pub use diagnostics::{BoolFailure, BoolFailureReason, BoolOp, PendingDiagnosticState};
 pub use error::{Error, Result};

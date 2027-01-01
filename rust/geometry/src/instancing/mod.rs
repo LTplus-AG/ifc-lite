@@ -160,6 +160,7 @@ mod compensated;
 mod dont_bake;
 mod group;
 mod rel_anchor;
+mod scale;
 mod verify;
 mod wire;
 mod wire_decode;
@@ -175,6 +176,7 @@ pub use collate::{
 };
 pub use group::{collate_refs, collate_refs_in_basis, collate_refs_verified_in};
 pub use rel_anchor::RelAnchor;
+pub use scale::TemplateScale;
 pub use wire::{
     collate_and_encode, encode_instanced, encode_refs, encode_refs_with_finishes, encode_refs_with_styles, DecodedInstance,
     append_own_order_mark, DecodedInstanced, DecodedTemplate, INSTANCED_MAGIC, INSTANCED_VERSION, OWN_ORDER_MAGIC,

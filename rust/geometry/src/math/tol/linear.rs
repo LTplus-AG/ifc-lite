@@ -115,3 +115,28 @@ pub(crate) const SAME_VOLUME_M3: f64 = 1e-6;
 
 /// The same as a share of that volume; the smaller of the two counts. Unit: relative.
 pub(crate) const SAME_VOLUME_REL: f64 = 1e-4;
+
+/// How far from the origin the distance two copies of a corner may have stops growing with
+/// the steps of an `f32`. Unit: metres. It is 0.12 mm there: coarse coordinates must not
+/// turn real holes into gaps.
+pub(crate) const APART_GROWS_UNTIL_M: f64 = 512.0;
+
+/// How many times that distance a corner may move: one that lies between two others can
+/// join either. Unit: relative.
+pub(crate) const JOINED_MOVE_REACHES: f64 = 2.0;
+
+/// Width of a cell in the search for close corners, in widest distances two copies may
+/// have: few corners have to look into the next cell. Unit: relative.
+pub(crate) const CELL_REACHES: f64 = 32.0;
+
+/// How close to the border of its cell a corner has to look into the next one: a little
+/// more than one such distance. Unit: cells.
+pub(crate) const CELL_BORDER: f64 = 0.032;
+
+/// A little more than the square of that distance, so that rounding loses no pair: the
+/// exact distance decides later. Unit: relative.
+pub(crate) const SQUARED_REACH_MARGIN: f64 = 1.001;
+
+/// By how much a turned or mirrored copy may seem longer than its template, squared. Only
+/// rounding makes it so. Unit: relative.
+pub(crate) const SAME_SCALE_REL: f64 = 1e-9;

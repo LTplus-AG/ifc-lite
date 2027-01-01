@@ -266,6 +266,25 @@ fn far_out_a_step_is_no_gap_14824() {
     assert!(shape.joined().is_none());
 }
 
+/// 1 km out an `f32` step is 61 um. A side one step off is closed, and a corner three steps
+/// off, which more triangles use, belongs to something else: the reach has stopped growing.
+#[test]
+fn far_out_the_reach_stops_growing_14824() {
+    let whole = boxed([5.0, 0.1, 0.1]).shifted(1000.0);
+    let mut shape = boxed([5.0, 0.1, 0.1]).shifted(1000.0);
+    shape.positions[72..90].iter_mut().step_by(3).for_each(|x| *x = x.next_down());
+    let near = [72, 73, 74].map(|k| shape.positions[k]);
+    for k in 1..20 {
+        let d = k as f32;
+        shape.positions.extend([near[0].next_up().next_up().next_up().next_up(), near[1], near[2]]);
+        shape.positions.extend([1010.0, d, 0.0, 1010.0, d, 1.0]);
+    }
+    shape.indices = (0..shape.positions.len() as u32 / 3).collect();
+    let joined = shape.joined().expect("the side is closed");
+    assert_eq!(joined[..whole.positions.len()], whole.positions);
+    assert_eq!(joined[whole.positions.len()..], shape.positions[whole.positions.len()..]);
+}
+
 /// The wide step starts where the first one ended, but is judged by where the corner was.
 #[test]
 fn a_part_may_not_drift_in_two_steps_14824() {

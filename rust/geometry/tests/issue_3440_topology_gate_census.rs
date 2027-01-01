@@ -24,42 +24,23 @@
 
 #![cfg(feature = "csg_topology_gate")]
 
-use ifc_lite_core::{build_entity_index, EntityDecoder, EntityScanner};
-use ifc_lite_geometry::{propagate_voids_to_parts, BoolFailureReason, GeometryRouter};
+#[path = "corpus/rtc_frame.rs"]
+mod census_rtc;
+
+use census_rtc::ModelFrame;
+use ifc_lite_core::{EntityDecoder, EntityScanner};
+use ifc_lite_geometry::{propagate_voids_to_parts, BoolFailureReason};
 use rustc_hash::FxHashMap;
 use std::path::PathBuf;
 
-fn crate_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// Every `.ifc` fixture in the manifest, INCLUDING ones over
+/// Every IFC model in the manifest (`.ifc` in any casing), INCLUDING ones over
 /// `MAX_FIXTURE_BYTES` (unlike `triangulation_invariance.rs`'s
 /// `discover_models`) — the issue's own cited host, `IFCWALLSTANDARDCASE
 /// #43810` in `ISSUE_068_ARK_NUS_skolebygg.ifc`, lives in a fixture over that
 /// filter, and excluding it would silently drop the one host the issue names.
 fn discover_all_models() -> Vec<(String, PathBuf)> {
-    let models = crate_dir().join("..").join("..").join("tests/models");
-    let Ok(raw) = std::fs::read_to_string(models.join("manifest.json")) else {
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, PathBuf)> = json["files"]
-        .as_array()
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|f| f["path"].as_str())
-                .filter(|p| p.ends_with(".ifc"))
-                .map(|rel| (rel.to_string(), models.join(rel)))
-                .filter(|(_, p)| std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false))
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort();
-    out
+    let models = ifc_lite_testkit::catalogued_ifc_models().into_iter();
+    models.filter(|m| m.path.is_file()).map(|m| (m.rel, m.path)).collect()
 }
 
 /// `IfcRelVoidsElement` host -> opening ids, plus part propagation. Same
@@ -111,13 +92,15 @@ fn topology_gate_census_over_the_fixture_corpus() {
         if voids.is_empty() {
             continue;
         }
-        let ei = build_entity_index(&content);
+        // The loader's offset: a model far from the origin (ISSUE_098 is about
+        // 5,000 km out) would otherwise be judged on f32 rounding.
+        let frame = ModelFrame::new(&content);
         for &host_id in voids.keys() {
-            let mut decoder = EntityDecoder::with_index(&content, ei.clone());
+            let mut decoder = frame.decoder();
             let Ok(entity) = decoder.decode_by_id(host_id) else {
                 continue;
             };
-            let router = GeometryRouter::with_units(&content, &mut decoder);
+            let router = frame.router(&mut decoder);
             let _ = router.process_element_with_voids(&entity, &mut decoder, &voids);
             t.hosts_swept += 1;
 

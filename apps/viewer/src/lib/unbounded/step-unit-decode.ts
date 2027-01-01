@@ -8,7 +8,7 @@
  * STEP hydration.
  */
 
-import { EntityExtractor } from '@ifc-lite/parser';
+import { EntityExtractor, unitSiOffset } from '@ifc-lite/parser';
 import {
   scanStepRecordsBytes,
   scanStepRecordsBytesWithState,
@@ -161,6 +161,9 @@ export function resolveExplicitUnit(
     const baseId = parseExplicitUnitRef(mArgs[1]).refId;
     const base = baseId ? resolveExplicitUnit(baseId, unitRecs, depth + 1) : null;
     if (factor === null || factor <= 0 || !base || base.siScale === undefined) return null;
+    // A unit over one with its own zero (°C, °F) would need both offsets: unknown, as in the parser.
+    const zero = unitSiOffset({ symbol: base.symbol, siOffset: base.siOffset }, 'THERMODYNAMICTEMPERATUREUNIT');
+    if (base.siOffset || (zero && rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET')) return null;
     const symbol = conversionUnitSymbol(args[2]) || base.symbol;
     const siScale = factor * base.siScale;
     if (rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {

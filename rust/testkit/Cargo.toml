@@ -18,6 +18,8 @@ publish = false
 # dev-depends on this crate); cargo allows it, and only raw slices cross it.
 [dependencies]
 ifc-lite-geometry = { workspace = true, features = ["test-support"] }
+# Reads the fixture manifest.
+serde_json.workspace = true
 
 [lints]
 workspace = true

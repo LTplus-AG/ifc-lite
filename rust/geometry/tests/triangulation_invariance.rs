@@ -53,7 +53,8 @@
 //!
 //! [`MAX_FIXTURE_BYTES`] filters `discover_models()` BEFORE any file is opened,
 //! so an oversized fixture is not merely un-pinned in the golden above — the
-//! sweep never reads it at all. Two `ara3d` fixtures are excluded that way:
+//! sweep never reads it at all. [`OVER_THE_SIZE_LIMIT`] names every model that
+//! is excluded that way. This lane covers two of them:
 //! `ISSUE_053_20181220Holter_Tower_10.ifc` (169 MB) and
 //! `ISSUE_068_ARK_NUS_skolebygg.ifc` (54 MB). AGENTS.md's perf section already
 //! names this exact class as the one where "every shipped regression has
@@ -138,7 +139,7 @@ use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// The gated corpus: every `.ifc` in `tests/models/manifest.json` up to
+/// The gated corpus: every IFC model in `tests/models/manifest.json` up to
 /// `MAX_FIXTURE_BYTES`, resolved on disk.
 ///
 /// Driven by the MANIFEST, not by walking the filesystem. No fixture is tracked in
@@ -180,34 +181,35 @@ fn crate_dir() -> PathBuf {
 /// repeat across the manifest under different vendor directories, and keying on
 /// them would let one model's hosts answer for another's.
 fn discover_models() -> Vec<(String, PathBuf)> {
-    let models = crate_dir().join("..").join("..").join("tests/models");
-    let Ok(raw) = std::fs::read_to_string(models.join("manifest.json")) else {
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, PathBuf)> = json["files"]
-        .as_array()
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|f| f["path"].as_str())
-                .filter(|p| p.ends_with(".ifc"))
-                .map(|rel| (rel.to_string(), models.join(rel)))
-                // Size checked against the file ON DISK, not the manifest's recorded
-                // `size`: a stale manifest or a replaced fetch would otherwise let an
-                // oversized fixture through and silently change the swept population.
-                .filter(|(_, p)| {
-                    std::fs::metadata(p)
-                        .map(|m| m.is_file() && m.len() <= MAX_FIXTURE_BYTES)
-                        .unwrap_or(false)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort();
-    out
+    ifc_lite_testkit::catalogued_ifc_models()
+        .into_iter()
+        // Size checked against the file ON DISK, not the manifest's recorded
+        // `size`: a stale manifest or a replaced fetch would otherwise let an
+        // oversized fixture through and silently change the swept population.
+        .filter(|m| std::fs::metadata(&m.path).is_ok_and(|f| f.is_file() && f.len() <= MAX_FIXTURE_BYTES))
+        .map(|m| (m.rel, m.path))
+        .collect()
+}
+
+/// The models the default sweep leaves out for their size. The first two have
+/// the heavy lane below; nothing sweeps the other two.
+const OVER_THE_SIZE_LIMIT: [&str; 4] = [
+    ISSUE_053_MODEL,
+    ISSUE_068_MODEL,
+    "ara3d/ISSUE_098_R8_F1_MAB_AR_M3_XX_XXX_MO_7000.IFC",
+    "various/O-S1-BWK-BIM architectural - BIM bouwkundig.ifc",
+];
+
+/// A model over the limit drops out of the sweep without failing anything, so
+/// each one has to be named above. Needs only the manifest, no fixture.
+#[test]
+fn every_model_over_the_size_limit_is_named() {
+    let over: Vec<String> = ifc_lite_testkit::catalogued_ifc_models()
+        .into_iter()
+        .filter(|m| m.size > MAX_FIXTURE_BYTES)
+        .map(|m| m.rel)
+        .collect();
+    assert_eq!(over, OVER_THE_SIZE_LIMIT, "the models the default sweep leaves out changed");
 }
 
 /// Corpus floor. Every other check here is an upper bound or a per-host

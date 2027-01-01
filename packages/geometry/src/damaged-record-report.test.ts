@@ -22,6 +22,7 @@ import { CoordinateHandler } from './coordinate-handler.js';
 import { processParallel } from './geometry-parallel.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 import type { GeometryWorkerRequest } from './geometry-worker-protocol.js';
+import { collectMeshesViaPrePass } from './geometry-wasm-streaming.js';
 import { WorkerPrepass } from './worker-prepass.js';
 
 const WASM = fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url));
@@ -155,13 +156,33 @@ describe.skipIf(!built)('a damaged record in the report of a parser that is hand
     vi.restoreAllMocks();
   });
 
+  it.each([false, true])('zero length conversion with a scheduled, unshaped wall = %s (#16104)', wall => {
+    const bytes = new TextEncoder().encode(HEADER + `
+#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#8=IFCUNITASSIGNMENT((#800));
+#9=IFCPROJECT('0000000000000000000009',$,'Project',$,$,$,$,$,#8);
+#800=IFCCONVERSIONBASEDUNIT(#803,.LENGTHUNIT.,'CUSTOM',#801);
+#801=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.),#7);
+#803=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+${wall ? "#100=IFCWALL('0000000000000000000100',$,'No shape',$,$,$,$,$,.NOTDEFINED.);" : ''}
+ENDSEC;
+END-ISO-10303-21;`);
+    const bridge = { getApi: () => api, retireTrappedApi: () => false };
+    const result = collectMeshesViaPrePass(bridge as never, new CoordinateHandler(), bytes);
+    expect(result.meshes).toEqual([]);
+    // WASM schedules IfcWall even without a shape. A bare project has no jobs.
+    expect(vi.mocked(console.warn).mock.calls.map(String)).toEqual(wall
+      ? [expect.stringMatching(/length unit.*no geometry/i)] : []);
+  });
+
   it.each([
     ['', /empty/i],
     ['<html>not a model</html>', /IFC.*STEP/],
     ['PK\x03\x04', /IFCZIP.*unwrap/i],
-  ] as const)('refuses an empty scan of a wrong container in the real worker pre-pass (#16104) %s', (text, reason) => {
+  ] as const)('warns once after an empty scan of a wrong container in the real worker pre-pass (#16104) %s', (text, reason) => {
     const sharedBuffer = new TextEncoder().encode(text).buffer;
-    expect(() => new WorkerPrepass().stream(api, { type: 'prepass-streaming', sharedBuffer })).toThrow(reason);
+    new WorkerPrepass().stream(api, { type: 'prepass-streaming', sharedBuffer });
+    expect(vi.mocked(console.warn).mock.calls.map(String)).toEqual([expect.stringMatching(reason)]);
   });
 
   describe('a file read whole', () => {

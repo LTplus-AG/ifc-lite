@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result.js';
+import type { ByteStreamingPrePassResult, UnitRefusedEvent } from './byte-streaming-prepass-result.js';
 import { buildProjectUnitLookup, hasRefusedProjectUnitClass, type ProjectUnitColumns } from './project-unit-batches.js';
 
 const usable = (scale: number) => Number.isFinite(scale) && scale > 0;
@@ -16,33 +16,39 @@ export function unitRefusal(refused: boolean | undefined, units?: ProjectUnitCol
   const sample: number[] = [];
   let count = 0;
   return {
-    add(jobs: Uint32Array) {
-      if (!lookup) return;
+    add(jobs: Uint32Array): UnitRefusedEvent | undefined {
+      const first = count === 0;
+      if (!lookup) {
+        count += jobs.length / 3;
+        return first && count ? { type: 'unitRefused' } : undefined;
+      }
       for (let i = 0; i < jobs.length; i += 3) {
         const id = jobs[i]!;
         if (usable(lookup.lengthScales[lookup.classOf.get(id) ?? 0]!)) continue;
         count++;
         if (sample.length < 10) sample.push(id);
       }
+      return first && count ? { type: 'unitRefused', partial: true } : undefined;
     },
-    report(stream: boolean) {
+    report() {
+      if (!count) return;
+      const advice = ' Check the project length unit and its conversion to metres.';
       if (total) {
-        const message = 'IFC length unit has no usable conversion to metres. No geometry can be produced.';
-        if (!stream) throw new Error(message);
-        console.error(message);
+        console.warn('Unusable IFC length unit. No geometry from this file can be drawn.' + advice);
         return;
       }
       const ids = sample.map(id => '#' + id).join(', ');
-      const detail = ids ? ' (' + ids + (count > sample.length ? ', …' : '') + ')' : '';
-      console.warn('Unusable IFC length unit. Skipped ' + count + ' product' + (count === 1 ? '' : 's') + detail + '.');
+      const detail = ' (' + ids + (count > sample.length ? ', …' : '') + ')';
+      console.warn('Unusable IFC length unit. Skipped geometry processing for ' + count + ' product' + (count === 1 ? '' : 's') + detail + '.' + advice);
     },
   };
 }
 
-export function reportUnitRefusal(prePass: ByteStreamingPrePassResult, stream: boolean): boolean {
+export function reportUnitRefusal(prePass: ByteStreamingPrePassResult) {
+  if (!prePass.totalJobs || !prePass.jobs) return;
   const refusal = unitRefusal(prePass.unitRefused, prePass.projectUnits);
-  if (!refusal) return false;
-  if (prePass.jobs) refusal.add(prePass.jobs);
-  refusal.report(stream);
-  return true;
+  if (!refusal) return;
+  const event = refusal.add(prePass.jobs);
+  refusal.report();
+  return event;
 }

@@ -41,4 +41,8 @@ export interface ByteStreamingPrePassResult {
  * Streamed once when at least one project has an unusable length unit.
  * Geometry from other projects with usable units can still follow.
  */
-export interface UnitRefusedEvent { type: 'unitRefused' }
+export interface UnitRefusedEvent {
+  type: 'unitRefused';
+  /** Other projects have usable length units. */
+  partial?: boolean;
+}

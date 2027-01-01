@@ -56,7 +56,6 @@ export function installPoolPrepass(host: PrepassHost) {
     fileSource, snapshot, ensureSharedBuffer, broadcastSetup, wholeFileFallback } = host;
   // Pre-pass worker drives the entire pipeline via streaming events.
   let prepassMeta: PrepassMeta | null = null;
-  let unitRefusedEmitted = false;
   let refusal: ReturnType<typeof unitRefusal>;
   let prepassJobsTotal = 0;
   let omittedTypeRecords: number | undefined;
@@ -146,14 +145,17 @@ export function installPoolPrepass(host: PrepassHost) {
           buildingRotation: (evt.buildingRotation as number | null | undefined) ?? null, siteOrigin: (evt.siteOrigin as Float64Array | null | undefined) ?? null,
         };
         refusal = unitRefusal(prepassMeta.unitRefused);
-        if (prepassMeta.unitRefused) unitRefusedEmitted = true;
         console.log(`[stream] meta @ ${elapsed()}ms unitScale=${prepassMeta.unitScale} rtc=[${(prepassMeta.rtcOffset[0]).toFixed(0)},${(prepassMeta.rtcOffset[1]).toFixed(0)},${(prepassMeta.rtcOffset[2]).toFixed(0)}]`);
         shardPrepass.maybeDispatchFinalize();
         dispatch.start(prepassMeta);
         wake();
       } else if (evt.type === 'jobs') {
         const jobsArr = evt.jobs as Uint32Array;
-        refusal?.add(jobsArr);
+        const event = refusal?.add(jobsArr);
+        if (event) {
+          eventQueue.push(event);
+          wake();
+        }
         // Parallel per-job affinity keys (#1130 follow-up). Absent on older
         // pre-pass builds → dispatcher falls back to interleaving.
         const affinityArr = (evt.affinity as Uint32Array | undefined) ?? null;
@@ -180,11 +182,6 @@ export function installPoolPrepass(host: PrepassHost) {
           planeAngles: evt.planeAngles as Float64Array,
         };
         refusal = unitRefusal(prepassMeta?.unitRefused, projectUnits);
-        if (!unitRefusedEmitted && refusal) {
-          unitRefusedEmitted = true;
-          eventQueue.push({ type: 'unitRefused' });
-          wake();
-        }
         broadcastSetup((w) => w.postMessage({ type: 'set-project-units', projectUnits }));
       } else if (evt.type === 'entity-index') {
         if (evt.hasBlobTexture === true) setup.noteBlobTexture();
@@ -228,7 +225,7 @@ export function installPoolPrepass(host: PrepassHost) {
         // prepassDone flips even when totalJobs === 0.
         if (!prepassCompleteSeen) {
           prepassCompleteSeen = true;
-          refusal?.report(true);
+          refusal?.report();
           onPrepassComplete();
         }
       }

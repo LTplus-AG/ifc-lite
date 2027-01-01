@@ -215,8 +215,8 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
   // unusable length unit. The stream must say so, not complete empty and silent.
   it('announces a refused length unit instead of completing empty and silent', async () => {
     wasmMocks.buildPrePassOnce.mockReturnValue({
-      jobs: new Uint32Array(),
-      totalJobs: 0,
+      jobs: Uint32Array.of(1, 0, 1),
+      totalJobs: 1,
       unitScale: Number.NaN,
       unitRefused: true,
       rtcOffset: new Float64Array(3),
@@ -227,7 +227,7 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
       styleIds: new Uint32Array(),
       styleColors: new Uint8Array(),
     });
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const events: Array<{ type: string }> = [];
     for await (const event of new GeometryProcessor().processStreaming(new Uint8Array([65]))) {
       events.push(event as { type: string });
@@ -235,29 +235,32 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
     expect(events.map((event) => event.type)).toEqual([
       'start', 'model-open', 'rtcOffset', 'unitRefused', 'complete',
     ]);
-    expect(error.mock.calls.map(String)).toEqual([expect.stringMatching(/length unit.*no geometry/i)]);
-    error.mockRestore();
+    expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/length unit.*no geometry/i)]);
+    warn.mockRestore();
   });
 
   it('reports a total refusal identically above and below the adaptive threshold (#16104)', async () => {
     wasmMocks.buildPrePassOnce.mockReturnValue({
-      jobs: new Uint32Array(), totalJobs: 0, unitScale: NaN, unitRefused: true,
+      jobs: Uint32Array.of(1, 0, 1), totalJobs: 1, unitScale: NaN, unitRefused: true,
       rtcOffset: new Float64Array(3), needsShift: false,
     });
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const processor = new GeometryProcessor();
     const input = new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCPROJECT();ENDSEC;END-ISO-10303-21;');
     try {
       for (const sizeThreshold of [1024, 0]) {
         const events = [];
-        for await (const event of processor.processAdaptive(input, { sizeThreshold })) events.push(event.type);
+        for await (const event of processor.processAdaptive(input, { sizeThreshold })) {
+          events.push(event.type);
+          if (event.type === 'unitRefused') expect(event.partial).toBeUndefined();
+        }
         expect(events).toEqual(['start', 'model-open', 'rtcOffset', 'unitRefused', 'complete']);
       }
-      await expect(processor.process(input)).rejects.toThrow(/length unit.*no geometry/i);
-      expect(error).toHaveBeenCalledTimes(2);
+      expect((await processor.process(input)).meshes).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(3);
     } finally {
       processor.dispose();
-      error.mockRestore();
+      warn.mockRestore();
     }
   });
 
@@ -275,9 +278,11 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
     try {
       vi.stubGlobal('Worker', undefined);
       await drain(processor.processAdaptive(input));
-      vi.stubGlobal('document', { documentElement: { hasAttribute: (name: string) => name === 'data-ifc-lite-viewer' } });
-      await drain(processor.processAdaptive(input));
-      vi.stubGlobal('document', { documentElement: { hasAttribute: () => false } });
+      vi.stubGlobal('document', {});
+      const hostOptions = { preferNative: false, reportsGeometryRoute: true };
+      const viewer = new GeometryProcessor(hostOptions);
+      try { await drain(viewer.processAdaptive(input)); }
+      finally { viewer.dispose(); }
       await drain(processor.processAdaptive(input.subarray(0, 100)));
       const messages = () => warn.mock.calls.map(String).filter(line => line.includes('ifclite.dev'));
       expect(messages()).toEqual([]);

@@ -284,6 +284,7 @@ export const pack25Fr = {
   },
   "loadReportPanel.unreadableLength": "Impossible de lire l’unité de longueur de « {name} ». La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
   "loadReportPanel.invalidLengthFactor": "Le facteur de conversion des longueurs de « {name} » est invalide. La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
+  "loadReportPanel.partialLength": "Dans « {name} », un ou plusieurs projets ont une unité de longueur inutilisable. Leur géométrie est ignorée. Les autres projets peuvent toujours être affichés.",
   "loadReportPanel.refusedLength": "L’unité de longueur de « {name} » est illisible ou son facteur de conversion est invalide. La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
   "loadReportPanel.unreadableProjectLength": "Impossible de lire l’unité de longueur du projet nº {id} dans « {name} ». Vérifiez les dimensions avant d’utiliser le modèle.",
   'loadReportPanel.mixedLengthUnits':

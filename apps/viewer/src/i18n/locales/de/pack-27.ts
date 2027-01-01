@@ -273,6 +273,7 @@ export const pack27De = {
   },
   "loadReportPanel.unreadableLength": "Die Längeneinheit in „{name}“ kann nicht gelesen werden. Die 3D-Geometrie wird nicht angezeigt. Eigenschaften und Hierarchie bleiben verfügbar.",
   "loadReportPanel.invalidLengthFactor": "Der Umrechnungsfaktor für Längen in „{name}“ ist ungültig. Die 3D-Geometrie wird nicht angezeigt. Eigenschaften und Hierarchie bleiben verfügbar.",
+  "loadReportPanel.partialLength": "Ein oder mehrere Projekte in „{name}“ haben eine ungültige Längeneinheit. Ihre Geometrie wird ausgelassen. Andere Projekte können weiterhin angezeigt werden.",
   "loadReportPanel.refusedLength": "Die Längeneinheit in „{name}“ ist unlesbar oder ihr Umrechnungsfaktor ist ungültig. Die 3D-Geometrie wird nicht angezeigt. Eigenschaften und Hierarchie bleiben verfügbar.",
   "loadReportPanel.unreadableProjectLength": "Die Längeneinheit für Projekt #{id} in „{name}“ kann nicht gelesen werden. Maße vor der Verwendung des Modells prüfen.",
   'loadReportPanel.mixedLengthUnits':

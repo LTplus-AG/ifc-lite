@@ -166,6 +166,7 @@ export const pack31It = {
   },
   "loadReportPanel.unreadableLength": "Impossibile leggere l’unità di lunghezza di «{name}». La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
   "loadReportPanel.invalidLengthFactor": "Il fattore di conversione delle lunghezze di «{name}» non è valido. La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
+  "loadReportPanel.partialLength": "Uno o più progetti in «{name}» hanno un’unità di lunghezza non valida. La loro geometria viene omessa. Gli altri progetti possono comunque essere visualizzati.",
   "loadReportPanel.refusedLength": "L’unità di lunghezza di «{name}» è illeggibile o il fattore di conversione non è valido. La geometria 3D non viene visualizzata. Le proprietà e la gerarchia restano disponibili.",
   "loadReportPanel.unreadableProjectLength": "Impossibile leggere l’unità di lunghezza del progetto n. {id} in «{name}». Verifica le dimensioni prima di usare il modello.",
   'loadReportPanel.mixedLengthUnits':

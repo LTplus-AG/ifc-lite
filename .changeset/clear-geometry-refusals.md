@@ -1,11 +1,11 @@
 ---
-"@ifc-lite/geometry": patch
+"@ifc-lite/geometry": minor
 ---
 
 Report unusable IFC length units on the main thread and in worker loads. When other projects remain usable, the warning includes the number of omitted products and up to ten express IDs.
 
-A synchronous load now throws when all length units are unusable. Streams retain the refusal and completion events.
+Loads keep their existing results and warn when a project with scheduled products has no usable conversion to metres. Streams emit `unitRefused` once and set `partial` when other projects have usable units. The engine can schedule products with no shape. Projects with no scheduled jobs stay quiet.
 
-A jobless geometry scan now rejects empty bytes, ZIP archives and non-STEP input with guidance on what to supply.
+A jobless geometry scan now warns about empty bytes, ZIP archives and non-STEP input with guidance on what to supply.
 
 Large browser loads now explain main-thread processing or private worker copies once and link to worker setup guidance.

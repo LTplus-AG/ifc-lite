@@ -159,6 +159,20 @@ afterEach(() => {
 });
 
 describe('whole-file multi-worker demand-driven work queue', () => {
+  it.each([0, 1])('skips no products for an unscheduled unit class with %i valid jobs (#16104)', async count => {
+    installWholeFilePool({
+      chunks: count ? [{ jobs: makeJobs(count, 10) }] : [],
+      projectUnits: {
+        jobIds: Uint32Array.of(11), jobClasses: Uint32Array.of(1),
+        lengthScales: Float64Array.of(1, NaN), planeAngles: Float64Array.of(1, 1),
+      },
+    });
+    const sab = new SharedArrayBuffer(64 * 1024);
+    for await (const event of processParallel(new Uint8Array(sab), new CoordinateHandler(), undefined, sab,
+      { workerCountOverride: 2, outOfCore: false })) expect(event.type).not.toBe('unitRefused');
+    expect(vi.mocked(console.warn).mock.calls.map(String).filter(line => /length unit/i.test(line))).toEqual([]);
+  });
+
   it('reports one partial length unit refusal over multiple job chunks (#16104)', async () => {
     installWholeFilePool({
       chunks: [{ jobs: makeJobs(2, 10) }, { jobs: makeJobs(2, 20) }],
@@ -170,7 +184,10 @@ describe('whole-file multi-worker demand-driven work queue', () => {
     const sab = new SharedArrayBuffer(64 * 1024);
     const events = [];
     for await (const event of processParallel(new Uint8Array(sab), new CoordinateHandler(), undefined, sab,
-      { workerCountOverride: 2, outOfCore: false })) events.push(event.type);
+      { workerCountOverride: 2, outOfCore: false })) {
+      events.push(event.type);
+      if (event.type === 'unitRefused') expect(event.partial).toBe(true);
+    }
     expect(events.filter(type => type === 'unitRefused')).toHaveLength(1);
     expect(events).toContain('complete');
     expect(vi.mocked(console.warn).mock.calls.map(String).filter(line => /length unit/i.test(line)))

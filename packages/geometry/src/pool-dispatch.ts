@@ -125,7 +125,6 @@ export function createPoolDispatch(host: DispatchHost) {
     wasmFrameResolved = true;
 
     eventQueue.push({ type: 'rtcOffset', rtcOffset: { x: rtcX, y: rtcY, z: rtcZ }, hasRtc: effectiveNeedsShift });
-    if (prepassMeta.unitRefused && !correction) eventQueue.push({ type: 'unitRefused' });
     wake();
 
     const emptyU32 = new Uint32Array(0);

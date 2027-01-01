@@ -207,6 +207,7 @@ describe('multi-project unit batching (#14634)', () => {
       50,
     )) {
       eventTypes.push(ev.type);
+      if (ev.type === 'unitRefused') expect(ev.partial).toBe(true);
       if (ev.type === 'batch') emitted.push(...ev.meshes.map((m) => m.expressId));
     }
 
@@ -220,7 +221,7 @@ describe('multi-project unit batching (#14634)', () => {
     warn.mockRestore();
   });
 
-  it('refuses a synchronous result when every length unit is unusable (#16104)', () => {
+  it('warns on a synchronous result when every length unit is unusable (#16104)', () => {
     const api = {
       buildPrePassOnce: () => ({
         ...makeMultiProjectPrePass(Float64Array.of(NaN, NaN, NaN), Float64Array.of(1, 1, 1)),
@@ -229,8 +230,10 @@ describe('multi-project unit batching (#14634)', () => {
       clearPrePassCache: vi.fn(),
     };
     const bridge = { getApi: () => api, retireTrappedApi: () => false };
-    expect(() => collectMeshesViaPrePass(bridge as never, new CoordinateHandler(), Uint8Array.of(1)))
-      .toThrow(/length unit.*no geometry/i);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(collectMeshesViaPrePass(bridge as never, new CoordinateHandler(), Uint8Array.of(1)).meshes).toEqual([]);
+    expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/length unit.*no geometry/i)]);
+    warn.mockRestore();
     expect(api.clearPrePassCache).toHaveBeenCalledOnce();
   });
 

@@ -26,8 +26,8 @@ const M = 'IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)';
 const UNREADABLE = 'IFCSIUNIT(*,.LENGTHUNIT.,$,.CUBIT.)';
 const STOREY = 26, WALL = 28;
 
-/** A storey at 4 m in the first project. The second has `unit`, and its storey, wall width and heights are `per` as large. */
-async function load(unit: string, per: number, { width = 0.2, storeyZ = 3 } = {}): Promise<IfcDataStore> {
+/** A storey at 4, in metres unless `first` says otherwise, in the first project. The second has `unit`, and its storey, wall width and heights are `per` as large. */
+async function load(unit: string, per: number, { width = 0.2, storeyZ = 3, first = M } = {}): Promise<IfcDataStore> {
   const text = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -37,7 +37,7 @@ ENDSEC;
 DATA;
 #1=IFCPROJECT('0Project1aaaaaaaaaaaaa',$,'P1',$,$,$,$,$,#2);
 #2=IFCUNITASSIGNMENT((#3));
-#3=${M};
+#3=${first};
 #4=IFCBUILDINGSTOREY('0Storey1aaaaaaaaaaaaaa',$,'L1',$,$,$,$,$,.ELEMENT.,4.);
 #5=IFCRELAGGREGATES('0Aggreg1aaaaaaaaaaaaaa',$,$,$,#1,(#4));
 #20=IFCPROJECT('0Project2aaaaaaaaaaaaa',$,'P2',$,$,$,$,$,#21);
@@ -88,6 +88,15 @@ describe('compare reads the units of the owning project (#14634)', () => {
     const mm = await load(MM, 1000), unread = await load(UNREADABLE, 1000);
     assert.notEqual(await wallHash(unread), await wallHash(mm));
     assert.deepEqual(detail(mm, unread, WALL, 'data')?.data.map((row) => row.name), ['Width']);
+  });
+
+  it('does so with the millimetre project first', async () => {
+    const hash = await wallHash(await load(M, 1));
+    assert.equal(await wallHash(await load(M, 1, { first: MM })), hash);
+    assert.notEqual(await wallHash(await load(M, 1, { first: MM, width: 200 })), hash);
+    const [m, higher] = [await load(M, 1, { first: MM }), await load(M, 1, { first: MM, storeyZ: 5 })];
+    assert.equal(worldPlacementFingerprint(m, STOREY), worldPlacementFingerprint(await load(M, 1), STOREY));
+    assert.ok(Math.abs((detail(m, higher, STOREY, 'geometry')?.geometry?.movedDistance ?? 0) - 2) < 1e-9);
   });
 
   it('compares and measures placements in metres', async () => {

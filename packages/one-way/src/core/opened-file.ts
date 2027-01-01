@@ -15,6 +15,8 @@ export interface FileData {
   readonly store: IfcDataStore;
   readonly scan: EntityScanReport | null;
   readonly messages: readonly string[];
+  /** What the reader couldn't read or follow, with the elements it knows. Each state puts it into its `reports`. */
+  readonly notRead?: readonly { readonly keys: readonly Key[]; readonly message: string }[];
   /** Only for IFCX: its layers as they came, in the order they were given. Writing needs them. An IFC file has its bytes in `store.source`. */
   readonly layers?: readonly { readonly name: string; readonly bytes: Uint8Array }[];
 }
@@ -116,6 +118,9 @@ function makeState(revision: number, data: FileData, shapes: ShapeSource, before
   const { ids, notes } = before && sameObjects ? { ids: before.ids, notes: idNotes.get(before.ids) ?? [] } : readIds(data.store, before?.ids);
   idNotes.set(ids, notes);
   for (const note of notes) reports.add(note);
+  for (const { keys, message } of data.notRead ?? []) {
+    reports.add({ code: 'not-read', message, ids: keys.map((key) => ids.id(key)).filter((id) => id !== undefined) });
+  }
   return { ...data, shapes, ids, reports, revision };
 }
 

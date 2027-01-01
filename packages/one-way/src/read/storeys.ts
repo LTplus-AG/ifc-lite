@@ -35,7 +35,9 @@ function placedHeight(state: State, start: number): number | null {
     }
     if (up !== null) {
       const direction = typeof up === 'number' ? store.getEntity(up)?.attributes[0] : null;
-      if (!Array.isArray(direction) || direction[0] !== 0 || direction[1] !== 0 || !(Number(direction[2]) > 0)) {
+      const [x, y, z] = Array.isArray(direction) ? direction.map(Number) : [];
+      const tolerance = 1e-9 * Math.hypot(x, y, z);
+      if (!(z > 0 && Math.abs(x) < tolerance && Math.abs(y) < tolerance)) {
         height = NaN;
         return null;
       }

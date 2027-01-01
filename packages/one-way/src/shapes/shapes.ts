@@ -21,13 +21,19 @@ function report(state: State, problem: Problem): void {
   state.reports.add(problem);
 }
 
-/** Nothing came without an argument. If that's because the file is only a collection of types, say how to see them. */
-async function onlyTypes(state: State, signal: AbortSignal): Promise<Problem | null> {
+/** All types of a file that has no building, only a collection of types. null = it has one, or at least a room. */
+export function onlyTypeKeys(state: State): ReadonlySet<Key> | null {
   for (const key of classMembers(state, 'IfcProduct').keys) {
     const name = state.store.entities.getTypeName(key);
     if (name === 'IfcSpace' || !isSpatialStructureTypeName(name)) return null;
   }
-  const { keys } = classMembers(state, 'IfcTypeProduct');
+  return classMembers(state, 'IfcTypeProduct').keys;
+}
+
+/** Nothing came without an argument. If that's because the file is only a collection of types, say how to see them. */
+async function onlyTypes(state: State, signal: AbortSignal): Promise<Problem | null> {
+  const keys = onlyTypeKeys(state);
+  if (!keys) return null;
   for await (const part of state.shapes.parts(keys, { detail: 'full', signal })) {
     void part;
     return { code: 'unclear', ids: [], message: "This file has only types, no building. Ask for 'IfcTypeProduct' to see them." };

@@ -5,7 +5,7 @@
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { expect, it } from 'vitest';
-import { houseFile } from '../../contract/house.js';
+import { houseFile, ID } from '../../contract/house.js';
 import { open } from '../index.js';
 import { fileOf } from '../model.js';
 import type { FileData } from './opened-file.js';
@@ -92,6 +92,16 @@ it('old states go as soon as nobody can undo to them any more', async () => {
   collect();
   expect(old.map((ref) => ref.deref() === undefined)).toEqual([true, true, true, true, true, true]);
   expect((await file.now()).revision).toBe(3);
+});
+
+it('what the reader could not follow is named with its elements, in each state anew', async () => {
+  const file = await opened();
+  const first = await file.now();
+  const message = 'A child is missing.';
+  const second = await file.change(async () => ({ ...edited(first), notRead: [{ keys: [first.ids.key(ID.wall)!, 999_999], message }, { keys: [], message }] }));
+  expect(second.reports.soFar().filter((p) => p.message === message).map(({ code, ids }) => [code, ids])).toEqual([['not-read', [ID.wall]], ['not-read', []]]);
+  const third = await file.change(async () => edited(first));
+  expect(third.reports.soFar().some((p) => p.message === message)).toBe(false);
 });
 
 it('a model that is closed during a change does not change any more', async () => {

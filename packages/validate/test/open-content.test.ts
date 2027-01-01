@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { OPEN_FILE_REASONS, type Ambiguity } from '@ifc-lite/encoding';
-import { validateDataStore, validateStepText } from '../src/index.js';
+import { loadSchema, Model, validateDataStore, validateModel, validateStepText } from '../src/index.js';
 
 const file = (data: string) => `ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('x.ifc','2026-01-01T00:00:00',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
 #1=IFCDIRECTION((0.,0.,0.));
@@ -21,6 +21,24 @@ describe('a file with characters that the checks do not support yet', () => {
     for (const report of [await validateStepText(text), await validateDataStore(store)]) {
       expect(report).toMatchObject({ schema: 'IFC4_ADD2_TC1', schemaIdentifiers: ['IFC4'], valid: false, findings: [], stats: { instances: 0 } });
       expect(report.notEvaluated).toEqual([{ scope: 'schema', owner: 'file', label: 'content', reason: OPEN_FILE_REASONS[name] }]);
+    }
+  });
+
+  for (const input of ['text', 'store'] as const) it(`keeps the result on a model from ${input}`, async () => {
+    const text = file('/*/ a */');
+    const schema = await loadSchema('IFC4');
+    const model = input === 'text' ? Model.fromStepText(text, schema)
+      : Model.fromDataStore(await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer), schema);
+    const report = validateModel(model, { categories: [] });
+    expect(report).toMatchObject({ schema: schema.name, valid: false, findings: [], stats: { instances: 0 } });
+    expect(report.notEvaluated).toEqual([{ scope: 'schema', owner: 'file', label: 'content', reason: OPEN_FILE_REASONS.slashes }]);
+  });
+
+  it('reports the file before a missing or unknown schema', async () => {
+    for (const header of ['', "FILE_SCHEMA(('OTHER'));"]) {
+      const report = await validateStepText(file('/*/ a */').replace("FILE_SCHEMA(('IFC4'));", header));
+      expect(report).toMatchObject({ schema: 'unsupported', valid: false, findings: [] });
+      expect(report.notEvaluated).toEqual([{ scope: 'schema', owner: 'file', label: 'content', reason: OPEN_FILE_REASONS.slashes }]);
     }
   });
 

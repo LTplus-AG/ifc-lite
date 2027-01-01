@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { crc32, deflateRawSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OPEN_FILE_REASONS, type Ambiguity } from '@ifc-lite/encoding';
@@ -38,10 +39,10 @@ const clean = `#1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
 `;
 const step = (data: string) => file('').replace(/\n#2=.*\n/, `\n${data}`);
 
-async function run(content: string, ...flags: string[]): Promise<{ code: unknown; out: string }> {
+async function run(content: string | Buffer, ...flags: string[]): Promise<{ code: unknown; out: string }> {
   const dir = mkdtempSync(join(tmpdir(), 'validate-open-'));
   dirs.push(dir);
-  const path = join(dir, 'model.ifc');
+  const path = join(dir, typeof content === 'string' ? 'model.ifc' : 'model.ifczip');
   writeFileSync(path, content, 'latin1');
   let out = '';
   const write = (chunk: unknown) => { out += String(chunk); return true; };
@@ -54,6 +55,30 @@ async function run(content: string, ...flags: string[]): Promise<{ code: unknown
   const code = process.exitCode;
   vi.restoreAllMocks();
   return { code, out };
+}
+
+// A deflated entry so only the unwrapped bytes contain the STEP text.
+function archive(text: string): Buffer {
+  const data = Buffer.from(text), compressed = deflateRawSync(data), name = Buffer.from('model.ifc');
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(crc32(data), 14);
+  local.writeUInt32LE(compressed.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50);
+  central.writeUInt16LE(20, 4);
+  local.copy(central, 6, 4);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + name.length, 12);
+  end.writeUInt32LE(local.length + name.length + compressed.length, 16);
+  return Buffer.concat([local, name, compressed, central, name, end]);
 }
 
 const OPEN: Array<[Ambiguity, string]> = [
@@ -81,6 +106,24 @@ describe('validate: a file with characters that the checks do not support yet', 
       expect(summary.issues[0].message).toContain(OPEN_FILE_REASONS[name]);
     });
   }
+
+  it('reports the verified status when the file cannot be parsed', async () => {
+    const { out, code } = await run('ISO-10303-21;/*/ a */', '--verified', '--json');
+    expect(code).toBe(2);
+    expect(JSON.parse(out)).toMatchObject({ valid: false, status: 'not-evaluated', entityCount: null });
+  });
+
+  it('reads the STEP entry of an archive even when parsing stops', async () => {
+    for (const flags of [[], ['--express'], ['--verified']]) {
+      const { out, code } = await run(archive('ISO-10303-21;/*/ a */'), ...flags, '--json');
+      expect(code).toBe(2);
+      expect(JSON.parse(out)).toMatchObject({ valid: false, entityCount: null, issues: [{ message: OPEN_FILE_REASONS.slashes }] });
+    }
+    expect((await run(archive(step(clean)))).code).toBe(0);
+    for (const bad of [archive('ISO-10303-21;'), Buffer.from('PK\x03\x04\0')]) {
+      expect(await run(bad, '--express', '--json')).toEqual({ code: 2, out: '' });
+    }
+  });
 
   it('leaves ordinary comments and letters to the other rules', async () => {
     for (const flags of [[], ['--express']]) {
@@ -155,8 +198,8 @@ describe('delivery: a file with characters that the structural check does not su
     const json = await deliver(url, '--json');
     const { verdict, checks } = JSON.parse(json.out);
     expect([json.code, verdict]).toEqual([1, 'fail']);
-    expect(checks).toEqual([expect.objectContaining({ type: 'structural', status: 'error', errorCount: 0, issues: [], error: OPEN_FILE_REASONS.slashes })]);
-    expect(json.html).toContain(`<td>${OPEN_FILE_REASONS.slashes}</td>`);
+    expect(checks).toEqual([expect.objectContaining({ type: 'structural', status: 'error', errorCount: 0, issues: [], error: expect.stringContaining(OPEN_FILE_REASONS.slashes) })]);
+    expect(json.html).toContain(OPEN_FILE_REASONS.slashes);
     const text = await deliver(url);
     expect(text.out).toContain(OPEN_FILE_REASONS.slashes);
     expect(text.out).toContain('0 pass, 0 fail, 1 error (of 1)');

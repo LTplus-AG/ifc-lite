@@ -9,12 +9,12 @@
  */
 
 import { headerBoundaryReached, headerRecords } from './runtime/step-reader.js';
-import { OPEN_FILE_REASONS, ambiguityOf, sourceAmbiguity, type Ambiguity } from '@ifc-lite/encoding';
-import { Model, type StepRecordSource } from './runtime/model.js';
+import { ambiguityOf, sourceAmbiguity, type Ambiguity } from '@ifc-lite/encoding';
+import { Model, dataStoreRecords, stepTextRecords, type StepRecordSource } from './runtime/model.js';
 import type { SchemaRuntime } from './runtime/schema-runtime.js';
 import type { ValidationReport } from './engine/findings.js';
 import { checkHeader } from './engine/header.js';
-import { validateModel, type ValidateOptions } from './engine/validate.js';
+import { openReport, validateModel, type ValidateOptions } from './engine/validate.js';
 
 export { validateModel, type ValidateOptions } from './engine/validate.js';
 export type { FindingCategory, NotEvaluated, SchemaCheck, ValidationFinding, ValidationReport } from './engine/findings.js';
@@ -50,20 +50,12 @@ export function fileSchemaIdentifier(stepText: string): string | undefined {
   return fileSchemaIdentifiers(stepText)[0];
 }
 
-/** The answer for a file that stays open as a whole: no finding, and not valid. */
-function openReport(schema: SchemaRuntime, ambiguity: Ambiguity): ValidationReport {
-  return {
-    schema: schema.name, valid: false, findings: [],
-    notEvaluated: [{ scope: 'schema', owner: 'file', label: 'content', reason: OPEN_FILE_REASONS[ambiguity] }],
-    stats: { instances: 0, entityRuleEvaluations: 0, typeRuleEvaluations: 0, milliseconds: 0 },
-  };
-}
-
 async function validateInput(schemaIdentifiers: string[], header: string, options: ValidateInput, ambiguity: Ambiguity | undefined, run: (schema: SchemaRuntime) => ValidationReport): Promise<ValidationReport> {
   const override = options.schema;
   const requested = schemaIdentifiers.find(id => releaseFor(id) !== undefined);
   const release = requested && releaseFor(requested);
   const schema = override ?? (release ? await loadSchema(release) : undefined);
+  if (ambiguity) return { ...openReport(schema?.name ?? 'unsupported', ambiguity), schemaIdentifiers };
   if (!schema) {
     const findings: ValidationReport['findings'] = [{ category: 'schema', rule: 'schema-not-supported', message: `No generated validator for FILE_SCHEMA ${schemaIdentifiers.join(', ') || '(missing)'}` }];
     if (!options.categories || options.categories.includes('header')) checkHeader(header, findings);
@@ -73,7 +65,7 @@ async function validateInput(schemaIdentifiers: string[], header: string, option
       notEvaluated: [], stats: { instances: 0, entityRuleEvaluations: 0, typeRuleEvaluations: 0, milliseconds: 0 },
     };
   }
-  const report = ambiguity ? openReport(schema, ambiguity) : run(schema);
+  const report = run(schema);
   report.schemaIdentifiers = schemaIdentifiers;
   if (override && schemaIdentifiers.length && !schemaIdentifiers.some(id => id.toUpperCase() === schema.upperName)) {
     report.schemaNote = `Explicit schema override uses ${schema.name}.`;
@@ -91,7 +83,7 @@ export interface ValidateInput extends ValidateOptions {
 /** Validate an IFC-SPF (STEP) text. */
 export async function validateStepText(text: string, options: ValidateInput = {}): Promise<ValidationReport> {
   return validateInput(fileSchemaIdentifiers(text), options.headerText ?? text, options, ambiguityOf(text), schema =>
-    validateModel(Model.fromStepText(text, schema), { headerText: text, ...options }));
+    validateModel(new Model(schema, stepTextRecords(text)), { headerText: text, ...options }));
 }
 
 export interface DataStoreLike extends StepRecordSource {
@@ -118,5 +110,5 @@ export async function validateDataStore(store: DataStoreLike, options: ValidateI
   const declared = fileSchemaIdentifiers(headerText);
   const identifiers = declared.length ? declared : store.sourceHeader?.schemaIdentifiers ?? [];
   return validateInput(identifiers, headerText, options, sourceAmbiguity(store.source), schema =>
-    validateModel(Model.fromDataStore(store, schema), { ...options, headerText }));
+    validateModel(new Model(schema, dataStoreRecords(store)), { ...options, headerText }));
 }

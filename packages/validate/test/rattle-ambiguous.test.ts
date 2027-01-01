@@ -54,7 +54,7 @@ describe.skipIf(!linux)('a file with an ambiguous text', () => {
       expect(report).toMatchObject({ valid: false, findings: [], attestation: { binariesUsed: [], counts: { findings: 0, records: 0 }, sourceBytes: typeof source === 'string' ? Buffer.byteLength(source) : text.length } });
       // The same for every file, whether or not the header names a schema that can be read.
       expect(report).toMatchObject({ schema: 'unsupported', schemaIdentifiers: ['not read, because the file was not checked'], attestation: { schemaFamily: null } });
-      expect(report.notEvaluated).toEqual([{ scope: 'schema', owner: 'rattle', label: 'whole file', reason: expect.stringMatching(/^This file (writes a special character|contains (a comment whose closing `\*\/` is split|the characters `\/\*\/`|a zero byte))[,. ].* and check the (file again|new file)\.$/) }]);
+      expect(report.notEvaluated).toEqual([{ scope: 'schema', owner: 'rattle', label: 'whole file', reason: expect.stringMatching(/^This file (writes a special character|contains (`\*` and `\/`|the characters `\/\*\/`|a zero byte))[,. ].* and check the (file again|new file)\.$/) }]);
       expect(new Set(Object.values(report.attestation.checks))).toEqual(new Set(['refused']));
     }
     expect(started()).toBe(false);
@@ -84,7 +84,7 @@ describe.skipIf(!linux)('a file with an ambiguous text', () => {
   it.each([['one byte', '\n'], ['several bytes', '\r\n\x80\t']])('runs the programs after the advice about comments was followed: %s inside', async (_label, inside) => {
     const { binDir, started } = standIns('E 46');
     const [{ reason }] = (await validateWithRattle(file('IFC4', { comment: `/* a *${inside}/` }), { binDir })).notEvaluated;
-    expect(reason).toContain('Write `*/` without anything in between');
+    expect(reason).toContain('If they close a comment, write `*/` without anything in between');
     expect(started()).toBe(false);
     expect((await validateWithRattle(file('IFC4', { comment: '/* a */' }), { binDir })).notEvaluated.map(({ label }) => label)).not.toContain('whole file');
     expect(started()).toBe(true);

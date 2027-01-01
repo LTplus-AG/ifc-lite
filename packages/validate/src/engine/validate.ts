@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { withValidationMemo } from '../runtime/access.js';
-import type { Model } from '../runtime/model.js';
+import { OPEN_FILE_REASONS, type Ambiguity } from '@ifc-lite/encoding';
+import { modelAmbiguities, type Model } from '../runtime/model.js';
 import type { FindingCategory, ValidationFinding, ValidationReport } from './findings.js';
 import { checkHeader } from './header.js';
 import { checkInstance, type InstanceCheckCounters } from './instance-checks.js';
@@ -20,7 +21,18 @@ export interface ValidateOptions {
 
 const now = (): number => Date.now();
 
+/** The answer for a file that stays open as a whole: no finding, and not valid. */
+export function openReport(schema: string, ambiguity: Ambiguity): ValidationReport {
+  return {
+    schema, valid: false, findings: [],
+    notEvaluated: [{ scope: 'schema', owner: 'file', label: 'content', reason: OPEN_FILE_REASONS[ambiguity] }],
+    stats: { instances: 0, entityRuleEvaluations: 0, typeRuleEvaluations: 0, milliseconds: 0 },
+  };
+}
+
 export function validateModel(m: Model, options: ValidateOptions = {}): ValidationReport {
+  const ambiguity = modelAmbiguities.get(m);
+  if (ambiguity) return openReport(m.schema.name, ambiguity);
   return withValidationMemo(m, () => evaluateModel(m, options));
 }
 

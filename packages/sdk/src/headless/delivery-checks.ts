@@ -31,6 +31,7 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
+import { ambiguityOf, OPEN_FILE_REASONS } from '@ifc-lite/encoding';
 import { IfcParser, assertParsedEntities, unwrapIfcZipView, type IfcDataStore } from '@ifc-lite/parser';
 import { readTextFile, type ReadText } from './delivery-recipe.js';
 import { computeValidationIssues } from './compute-validation-issues.js';
@@ -86,6 +87,9 @@ export async function loadModelForDelivery(
     return { path, error: `could not be unwrapped: ${(err as Error).message}` };
   }
 
+  const ambiguity = ambiguityOf(bytes);
+  if (ambiguity) return { path, error: `could not be checked. ${OPEN_FILE_REASONS[ambiguity]}` };
+
   const headerSnippet = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.byteLength, 256)));
   if (!headerSnippet.includes('ISO-10303-21')) {
     return { path, error: 'is not a valid IFC/STEP file' };
@@ -98,7 +102,14 @@ export async function loadModelForDelivery(
   const parser = new IfcParser();
   try {
     const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    const store = await parser.parseColumnar(arrayBuffer, {});
+    // Match validate's scanCompletenessWarnings. Schema notices alone are harmless.
+    const unread: string[] = [];
+    const store = await parser.parseColumnar(arrayBuffer, {
+      onDiagnostic(message) {
+        if (message.startsWith('scan: ')) unread.push(message.slice(6));
+      },
+    });
+    if (unread.length) return { path, error: `could not be read completely: ${unread.join(' ')}` };
     assertParsedEntities(store, bytes, name); // an unreadable DATA section is an error entry, not a clean model
     store.fileSize = bytes.byteLength;
     return { path, sha256, sourceFingerprint, store };

@@ -31,6 +31,25 @@ describe('sourceAmbiguity', () => {
     }
   });
 
+  it.each(['iso-10303-21;', '/*' + ' '.repeat(1100) + '*/ISO-10303-21;', 'DATA;'])('reads STEP source %#', prefix => {
+    expect(sourceAmbiguity(bytes(prefix + '/*/'))).toBe('slashes');
+  });
+
+  it('reads decoded blocks as one source, with or without a byte count', () => {
+    const text = ' '.repeat((1 << 20) - 1) + '*\n/';
+    const decodeUtf8 = (start: number, end: number) => {
+      expect(end - start).toBeLessThanOrEqual(1 << 20);
+      return text.slice(start, end);
+    };
+    expect(sourceAmbiguity({ byteLength: text.length, decodeUtf8 })).toBe('comment');
+    expect(sourceAmbiguity({ decodeUtf8 })).toBe('comment');
+  });
+
+  it.each(['\ufeff  {', 'glTF', 'PK\x03\x04', '3D Geometry File Format 70'])('leaves other formats to their readers (%s)', prefix => {
+    const source = new TextEncoder().encode(prefix + '"data": "ISO-10303-21;/*/"}');
+    expect(sourceAmbiguity(source)).toBeUndefined();
+  });
+
   it('looks only at STEP files', () => {
     for (const [pattern] of CASES) expect(sourceAmbiguity(bytes(`{"data": "${pattern}"}`))).toBeUndefined();
     expect(sourceAmbiguity(new Uint8Array())).toBeUndefined();

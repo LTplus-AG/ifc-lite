@@ -1522,7 +1522,7 @@ The verified programs do not check everything. They leave out several `WHERE` ru
 With `--verified`, a file is valid only when every check and every rule that applies to it gave an answer:
 
 1. A confirmed error gives exit code `1`: a finding of the verified programs, a structural error, or a finding of `--express` when that flag is given too. This also holds when other checks stayed open.
-2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A file with characters that the check does not support yet stays open as a whole, and no program starts. A malformed string in the DATA section is a confirmed error (`string-syntax`). A string there whose only fault is a line break, a tab or another control character is an open check (`STEP strings`). The verified programs do not read the strings in the file header. Ordinary code reads them, so a malformed string there is an open check (`STEP header strings`) and not an error. The same check stays open when that code does not find the end of the header.
+2. Without a confirmed error, a check that is missing, incomplete or without an answer gives exit code `2`. The text says `not fully checked` and names each open check and rule in a `verified-not-evaluated` line, for example a rule whose result is UNKNOWN, a rule that only the ordinary checker finds broken, a program or rule table that is not in the folder, or a number that STEP does not allow. A file with characters that the check does not support yet stays open as a whole, and no program starts. This search is ordinary code in the CLI and in `@ifc-lite/validate`, not part of the programs. Run the programs through `ifc-lite validate --verified`, not directly. Only then does this search run first. A malformed string in the DATA section is a confirmed error (`string-syntax`). A string there whose only fault is a line break, a tab or another control character is an open check (`STEP strings`). The verified programs do not read the strings in the file header. Ordinary code reads them, so a malformed string there is an open check (`STEP header strings`) and not an error. The same check stays open when that code does not find the end of the header.
 3. Only a file without an error whose checks all gave an answer gives exit code `0`.
 
 A character outside ASCII can stand in a string directly, in UTF-8, or as an escape such as `\X2\00E9\X0\` for `é`. An escape is accepted in every file. A direct character alone is not reported as an error. A string in the DATA section that is also malformed in another way still is. In the file header, the result depends on the level in `FILE_DESCRIPTION`, such as `2;1`:
@@ -2088,11 +2088,15 @@ Every check reports one of three outcomes, never folded together:
 - **`fail`** — the check ran and found a violation (a structural error, a
   failed IDS specification, or a `.rules.json` rule).
 - **`error`** — the check could **not** be run: an unreadable/empty/corrupt
-  model, a model with characters that the structural check does not support
-  yet, an unreadable or unparsable IDS/rules file, an IDS document
+  model, a model with unsupported characters or skipped records, an unreadable
+  or unparsable IDS/rules file, an IDS document
   declaring zero specifications, a rule set declaring zero rules, or a rule
   or IDS specification the engine itself could not evaluate. An unevaluable
   check is never counted as a pass, nor as a violation.
+
+If the reader skips records or finds characters the checks do not support
+yet, every declared check on that model reports `error`. This includes IDS
+and rule sets even with `structural: false`.
 
 The overall **verdict** is `pass` only when every declared check on every
 declared model passed. An unreadable model, an empty IDS ruleset/rule set,

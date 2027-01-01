@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { OPEN_FILE_REASONS, sourceAmbiguity } from '@ifc-lite/encoding';
-import { validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
+import { unwrapIfcZipView, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
 import { computeValidationIssuesAsync, type ValidationIssue } from '@ifc-lite/sdk/headless/read';
 import { parseIfcBytes, scanCompletenessWarnings } from '../loader.js';
 import { openModelInput, readModelInput } from '../model-input.js';
@@ -25,10 +25,12 @@ export async function loadForValidation(
     // The STEP text itself, which for an .ifczip is not the file on disk.
     return { store, stepBytes: options.stepBytes ? await validateStepInput(bytes, input.label) : undefined };
   } catch (error) {
-    const ambiguity = bytes && sourceAmbiguity(bytes);
+    // Scan the STEP entry only.
+    const entry = bytes && await unwrapIfcZipView(bytes).catch(() => /* swallow-ok: keep the original load error below */ undefined);
+    const ambiguity = entry && sourceAmbiguity(new Uint8Array(entry));
     if (ambiguity) {
       const message = OPEN_FILE_REASONS[ambiguity], rule = 'file-not-evaluated';
-      if (json) printJson({ file: filePath, schema: null, entityCount: null, valid: false, errors: 1, warnings: 0, info: 0, issues: [{ severity: 'error', rule, message }] });
+      if (json) printJson({ file: filePath, ...(options.stepBytes ? { status: 'not-evaluated' } : {}), schema: null, entityCount: null, valid: false, errors: 1, warnings: 0, info: 0, issues: [{ severity: 'error', rule, message }] });
       else process.stdout.write(`\n  NOT EVALUATED: ${filePath}\n  Schema: unknown\n  Entities: unknown\n\n  [ERR] ${rule}: ${message}\n\n  1 error(s), 0 warning(s), 0 info\n\n`);
       process.exitCode = 2;
       return undefined;

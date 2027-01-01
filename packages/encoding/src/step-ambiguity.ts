@@ -11,9 +11,9 @@ export const AMBIGUITY_REASONS: Record<Ambiguity, string> = {
   text: 'This file writes a special character, such as "§", in a form of the old spelling (`\\S\\`) that this check does not support yet. '
     + 'The file was therefore not fully checked. That says nothing about its quality. '
     + 'Write the character in the newer spelling, for example `\\X2\\00A7\\X0\\` for "§", and check the file again.',
-  comment: 'This file contains a comment whose closing `*/` is split, for example by a line break. '
+  comment: 'This file contains `*` and `/` with only line breaks or special characters between them. '
     + 'This check does not support that yet. The file was therefore not fully checked. That says nothing about its quality. '
-    + 'Write `*/` without anything in between, and check the file again.',
+    + 'If they close a comment, write `*/` without anything in between. Otherwise add a space between them, and check the file again.',
   slashes: 'This file contains the characters `/*/`. This check does not support them yet. '
     + 'The file was therefore not fully checked. That says nothing about its quality. '
     + 'If they start a comment, put a space after `/*`, and check the file again.',
@@ -58,12 +58,32 @@ export function ambiguityOf(source: string | Uint8Array | Iterable<Uint8Array>):
 
 const BLOCK_BYTES = 1 << 20;
 
-/** {@link ambiguityOf} for a parsed model. Bytes that are not a STEP file, such as IFCX, never stay open here. */
-export function sourceAmbiguity(source: { readonly byteLength?: number; slice?(start: number, end: number): Uint8Array }): Ambiguity | undefined {
-  const size = source.byteLength ?? 0;
-  if (!source.slice || !new TextDecoder('latin1').decode(source.slice(0, Math.min(size, 1024))).includes('ISO-10303-21')) return undefined;
+interface Source {
+  readonly byteLength?: number;
+  slice?(start: number, end: number): Uint8Array;
+  decodeUtf8?(start: number, end: number): string;
+}
+
+// Match the parser's ZIP magic and @ifc-lite/ifcx detectFormat. Unknown
+// prefixes still need checking, including STEP after long leading comments.
+function otherFormat(bytes: Uint8Array): boolean {
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) return true;
+  if (bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46) return true;
+  const start = new TextDecoder().decode(bytes.slice(0, 100)).trim();
+  return start.startsWith('{') || start.startsWith('3D Geometry File Format ');
+}
+
+/** Check a parsed STEP source, including readers that only provide decoded blocks. */
+export function sourceAmbiguity(source: Source): Ambiguity | undefined {
+  const size = source.byteLength ?? Infinity;
   const blocks = function* () {
-    for (let start = 0; start < size; start += BLOCK_BYTES) yield source.slice!(start, Math.min(start + BLOCK_BYTES, size));
+    const encoder = new TextEncoder();
+    for (let start = 0; start < size; start += BLOCK_BYTES) {
+      const end = Math.min(start + BLOCK_BYTES, size);
+      const bytes = source.slice?.(start, end) ?? encoder.encode(source.decodeUtf8?.(start, end));
+      if (!bytes.length || (start === 0 && otherFormat(bytes))) return;
+      yield bytes;
+    }
   };
   return ambiguityOf(blocks());
 }

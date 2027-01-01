@@ -101,7 +101,7 @@ describe.skipIf(!linux)('a file with an ambiguous text', () => {
     expect(findings).toEqual([]);
     expect(body).toMatchObject({ verdict: 'incomplete', findingsTotal: 0, findings: [], model: { schema: null, declaredSchema: [NOT_READ], headerViewDefinition: NOT_READ }, coverage: { records: 0, whereTotal: 0, skippedRules: [] }, verifier: { binarySha256s: {} } });
     // The whole text fits: a receipt cuts longer ones.
-    expect(body.coverage.notEvaluated).toEqual([expect.stringMatching(/^whole file: This file (writes a special character|contains (a comment whose closing `\*\/` is split|the characters `\/\*\/`|a zero byte))[,. ].* and check the (file again|new file)\.$/)]);
+    expect(body.coverage.notEvaluated).toEqual([expect.stringMatching(/^whole file: This file (writes a special character|contains (`\*` and `\/`|the characters `\/\*\/`|a zero byte))[,. ].* and check the (file again|new file)\.$/)]);
     const receipt = parseReceipt({ ...body, signature: { alg: 'Ed25519', keyId: 'k', value: 'v' } });
     const lines = printed(await renderCertificate(receipt));
     expect(lines.join(' ')).toContain('INCOMPLETE. No check program ran, so this file was not checked. This is not a pass, and it says nothing about the quality of the file. Issued by');

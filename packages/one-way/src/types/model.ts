@@ -45,7 +45,8 @@ export interface Model {
   shapes(what?: string | readonly string[]): AsyncIterable<Part>;
   /** `what`: a class, or a list of classes or ids. `total` is the whole volume in m³, nothing counted twice. It is null as soon as anything
    *  that belongs to it, or could belong to it, is missing or can't be proved; `problems` then says what. A number means: complete, and `problems` is empty. Nothing of that kind in the building = 0. Adding up `rows` yourself doesn't tell you that.
-   *  One row for each element that list() gives, or for each id. */
+   *  One row for each element that list() gives, or for each id.
+   *  The volume is that of the drawn shape in full detail, after cuts: round surfaces are made of flat pieces, so it is calculated, not exact. Far from `zero` the numbers get coarser. */
   measure(what: string | readonly string[]): Promise<{ total: number | null; rows: Measures[]; problems: readonly Problem[] }>;
   /** Where the project's 0,0,0 lies on the map. null = the file doesn't say. */
   mapPosition(): Promise<MapPosition | null>;

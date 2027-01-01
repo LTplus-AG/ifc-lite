@@ -35,6 +35,7 @@ function installWholeFilePool(script: {
   chunks: Array<{ jobs: Uint32Array; affinity?: Uint32Array }>;
   /** Worker indices that hold their first slice until released manually. */
   stallWorker?: number;
+  projectUnits?: import('./project-unit-batches.js').ProjectUnitColumns;
   /** Keep first wave in flight on worker 0 until chunk 2 arrives. */
   holdFirstWave?: boolean;
 }) {
@@ -82,6 +83,7 @@ function installWholeFilePool(script: {
               styleIds: new Uint32Array(0), styleColors: new Uint8Array(0),
               voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0),
             });
+            if (script.projectUnits) emit({ type: 'project-units', ...script.projectUnits });
             let totalJobs = 0;
             for (const c of script.chunks) {
               totalJobs += Math.floor(c.jobs.length / 3);
@@ -157,6 +159,24 @@ afterEach(() => {
 });
 
 describe('whole-file multi-worker demand-driven work queue', () => {
+  it('reports one partial length unit refusal over multiple job chunks (#16104)', async () => {
+    installWholeFilePool({
+      chunks: [{ jobs: makeJobs(2, 10) }, { jobs: makeJobs(2, 20) }],
+      projectUnits: {
+        jobIds: Uint32Array.of(11, 21), jobClasses: Uint32Array.of(1, 1),
+        lengthScales: Float64Array.of(1, NaN), planeAngles: Float64Array.of(1, 1),
+      },
+    });
+    const sab = new SharedArrayBuffer(64 * 1024);
+    const events = [];
+    for await (const event of processParallel(new Uint8Array(sab), new CoordinateHandler(), undefined, sab,
+      { workerCountOverride: 2, outOfCore: false })) events.push(event.type);
+    expect(events.filter(type => type === 'unitRefused')).toHaveLength(1);
+    expect(events).toContain('complete');
+    expect(vi.mocked(console.warn).mock.calls.map(String).filter(line => /length unit/i.test(line)))
+      .toEqual([expect.stringMatching(/2 products.*#11.*#21/)]);
+  });
+
   it('lets fast workers steal unique-job slices around a slow straggler while capping in-flight slices at <=2', async () => {
     const total = 4096;
     const jobs = makeJobs(total, 1);

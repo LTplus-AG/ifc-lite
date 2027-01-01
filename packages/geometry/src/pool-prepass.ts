@@ -16,7 +16,7 @@ import { parseOmittedTypeRecords } from './omitted-type-records.js';
 import { forwardKeyPlan } from './global-instance-plan.js';
 import { launchSparsePrepass, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
 import { postStreamingPrepass } from './pool-setup.js';
-import { hasRefusedProjectUnitClass } from './project-unit-batches.js';
+import { unitRefusal } from './unit-refusal.js';
 import { hasPrepassClass, PREPASS_CLASS_BLOB_TEXTURE } from './prepass-routing.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
 import type { SharedSourceBacking } from './blocked-source-types.js';
@@ -57,6 +57,7 @@ export function installPoolPrepass(host: PrepassHost) {
   // Pre-pass worker drives the entire pipeline via streaming events.
   let prepassMeta: PrepassMeta | null = null;
   let unitRefusedEmitted = false;
+  let refusal: ReturnType<typeof unitRefusal>;
   let prepassJobsTotal = 0;
   let omittedTypeRecords: number | undefined;
   let prepassDone = false;
@@ -144,6 +145,7 @@ export function installPoolPrepass(host: PrepassHost) {
           needsShift: evt.needsShift as boolean,
           buildingRotation: (evt.buildingRotation as number | null | undefined) ?? null, siteOrigin: (evt.siteOrigin as Float64Array | null | undefined) ?? null,
         };
+        refusal = unitRefusal(prepassMeta.unitRefused);
         if (prepassMeta.unitRefused) unitRefusedEmitted = true;
         console.log(`[stream] meta @ ${elapsed()}ms unitScale=${prepassMeta.unitScale} rtc=[${(prepassMeta.rtcOffset[0]).toFixed(0)},${(prepassMeta.rtcOffset[1]).toFixed(0)},${(prepassMeta.rtcOffset[2]).toFixed(0)}]`);
         shardPrepass.maybeDispatchFinalize();
@@ -151,6 +153,7 @@ export function installPoolPrepass(host: PrepassHost) {
         wake();
       } else if (evt.type === 'jobs') {
         const jobsArr = evt.jobs as Uint32Array;
+        refusal?.add(jobsArr);
         // Parallel per-job affinity keys (#1130 follow-up). Absent on older
         // pre-pass builds → dispatcher falls back to interleaving.
         const affinityArr = (evt.affinity as Uint32Array | undefined) ?? null;
@@ -176,7 +179,8 @@ export function installPoolPrepass(host: PrepassHost) {
           lengthScales: evt.lengthScales as Float64Array,
           planeAngles: evt.planeAngles as Float64Array,
         };
-        if (!unitRefusedEmitted && hasRefusedProjectUnitClass(projectUnits)) {
+        refusal = unitRefusal(prepassMeta?.unitRefused, projectUnits);
+        if (!unitRefusedEmitted && refusal) {
           unitRefusedEmitted = true;
           eventQueue.push({ type: 'unitRefused' });
           wake();
@@ -224,6 +228,7 @@ export function installPoolPrepass(host: PrepassHost) {
         // prepassDone flips even when totalJobs === 0.
         if (!prepassCompleteSeen) {
           prepassCompleteSeen = true;
+          refusal?.report();
           onPrepassComplete();
         }
       }

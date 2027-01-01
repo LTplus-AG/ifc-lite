@@ -20,9 +20,9 @@ import { resolveRtcFrame, type RtcFrame } from './rtc-frame.js';
 import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result.js';
 import {
   buildProjectUnitLookup,
-  hasRefusedProjectUnitClass,
   splitJobsByProjectUnits,
 } from './project-unit-batches.js';
+import { reportUnitRefusal } from './unit-refusal.js';
 import { buildPrePassWithFinishes, forgetAppliedFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
@@ -212,7 +212,7 @@ export async function* processStreamingBytes(
 
     // Always publish the selected frame, including authoritative false/zero.
     yield { type: 'rtcOffset', rtcOffset: { x: rtc.x, y: rtc.y, z: rtc.z }, hasRtc: rtc.needsShift };
-    if (prePass.unitRefused || hasRefusedProjectUnitClass(prePass.projectUnits)) yield { type: 'unitRefused' };
+    if (reportUnitRefusal(prePass)) yield { type: 'unitRefused' };
 
     const buildingRotation = prePass.buildingRotation ?? undefined;
     if (!prePass.jobs || prePass.totalJobs === 0) {

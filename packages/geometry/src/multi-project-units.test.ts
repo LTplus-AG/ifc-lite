@@ -196,6 +196,7 @@ describe('multi-project unit batching (#14634)', () => {
       retireTrappedApi: () => false,
     };
 
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const eventTypes: string[] = [];
     const emitted: number[] = [];
     for await (const ev of processStreamingBytes(
@@ -209,12 +210,14 @@ describe('multi-project unit batching (#14634)', () => {
       if (ev.type === 'batch') emitted.push(...ev.meshes.map((m) => m.expressId));
     }
 
-    expect(eventTypes).toContain('unitRefused');
+    expect(eventTypes.filter(type => type === 'unitRefused')).toHaveLength(1);
     expect(calls).toEqual([
       { ids: [10], unitScale: 1.0, angle: 1.0 },
       { ids: [30], unitScale: 0.001, angle: Math.PI / 180 },
     ]);
     expect(emitted).toEqual([10, 30]);
+    expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(/length unit.*1 product.*#20/i)]);
+    warn.mockRestore();
   });
 
   it('remeshOnApi splits target jobs by project unit class', () => {

@@ -225,6 +225,7 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
       styleIds: new Uint32Array(),
       styleColors: new Uint8Array(),
     });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const events: Array<{ type: string }> = [];
     for await (const event of new GeometryProcessor().processStreaming(new Uint8Array([65]))) {
       events.push(event as { type: string });
@@ -232,6 +233,8 @@ describe('GeometryProcessor byte streaming (processStreaming, mocked WASM)', () 
     expect(events.map((event) => event.type)).toEqual([
       'start', 'model-open', 'rtcOffset', 'unitRefused', 'complete',
     ]);
+    expect(error.mock.calls.map(String)).toEqual([expect.stringMatching(/length unit.*no geometry/i)]);
+    error.mockRestore();
   });
 
   it('rejects overlapping WASM streaming runs before re-entering the processor', async () => {

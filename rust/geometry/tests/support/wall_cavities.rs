@@ -784,7 +784,8 @@ pub fn a_window_in_parts_whose_merging_a_cavity_could_change() -> Vec<Case> {
 /// A cavity 1.1 mm wide, and a slot of half a millimetre that ends 45 um before both
 /// faces, 0.2 mm beside it. Both pass the top of the wall, and their centres lie less
 /// than a millimetre apart, or two grid steps further on a little more. The slot goes
-/// through. Its films are far too thin for the volume, so a line through it counts.
+/// through, and the cavity stays. Both are far too thin for the volume, so a line
+/// through each of them counts.
 pub fn a_slot_close_beside_a_cavity() -> Vec<Case> {
     let step = 1.0 / 65536.0;
     let slot = |aside: f64| [[1.0 + (85.0 + aside) * step, 1.0 + (117.0 + aside) * step], [3.0 * step, 0.25 - 3.0 * step], [2.0, 3.125]];
@@ -794,9 +795,32 @@ pub fn a_slot_close_beside_a_cavity() -> Vec<Case> {
         .into_iter()
         .flat_map(|aside| {
             let case = Case { turns: &[0.0], ..extruded_upwards(cut_as(3.0, 0.25, &[cavity, slot(aside)], &holes(aside)), 0.25) };
-            let lines = vec![([1.0 + (101.0 + aside) * step, 2.43], vec![])];
+            let lines = vec![
+                ([1.0 + 36.0 * step, 2.43], vec![0.0, 0.0625, 0.1875, 0.25]),
+                ([1.0 + (101.0 + aside) * step, 2.43], vec![]),
+            ];
             both_ways(Case { lines, ..case })
         })
+        .collect()
+}
+
+/// A window past the top of the wall that ends 45 um before both faces, whole or in
+/// two halves, and an opening over just the same area that ends inside the wall.
+/// Main joins them into one box, so nothing of the wall is left there to keep. A
+/// second window overlaps the first, so that no opening is cut by itself.
+pub fn a_cavity_as_wide_as_a_window_past_the_top_in_every_order() -> Vec<Case> {
+    let short = 3.0 / 65536.0;
+    let depth = [short, 0.25 - short];
+    let window = |x: [f64; 2], top: f64| [x, depth, [2.0, top]];
+    let beside = |top: f64| [[1.75, 2.75], depth, [2.25, top]];
+    let cavity = [[1.0, 2.0], [0.0625, 0.1875], [2.0, 3.125]];
+    let whole = [cavity, window([1.0, 2.0], 3.125), beside(3.125)];
+    let halves = [cavity, window([1.0, 1.5], 3.125), window([1.5, 2.0], 3.125), beside(3.125)];
+    let holes = [window([1.0, 2.0], 3.0), beside(3.0)].map(|o| through(o, 0.25));
+    [in_every_order(&whole, &holes), in_every_order(&halves, &holes)]
+        .concat()
+        .into_iter()
+        .map(|case| Case { turns: &[0.0], ..extruded_upwards(case, 0.25) })
         .collect()
 }
 
@@ -1012,6 +1036,7 @@ macro_rules! test_each_cavity {
             a_vent_beside_a_seam_that_a_cavity_keeps,
             a_window_in_parts_whose_merging_a_cavity_could_change,
             a_slot_close_beside_a_cavity,
+            a_cavity_as_wide_as_a_window_past_the_top_in_every_order,
         }
     };
 }

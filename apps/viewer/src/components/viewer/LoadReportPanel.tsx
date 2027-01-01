@@ -28,6 +28,7 @@ import { buildLoadReports, downloadLoadReportJSON, DRAWN_TO_LINE_END, hasOmitted
 import { mixedProjectUnitMessages } from '@/lib/units/mixed-project-units';
 import { cn } from '@/lib/utils';
 import { useAssistantAction } from './assistant/AssistantAction';
+import { formatAnalyticLength } from './properties/SweptDiskInspection';
 
 interface LoadReportPanelProps {
   onClose?: () => void;
@@ -52,6 +53,7 @@ function AffectedEntityRow({
   onSelect: (entity: LoadReportAffectedEntity) => void;
 }) {
   const { t } = useTranslation();
+  const unitDisplayOverrides = useViewerStore((s) => s.unitDisplayOverrides);
   const label = t('loadReportPanel.entitySummary', {
     productId: entity.productId,
     ifcType: entity.ifcType,
@@ -63,7 +65,13 @@ function AffectedEntityRow({
   const refusals = entity.budgetRefusals?.length ? (
     <div id={refusalsId} className="pl-6 text-2xs text-muted-foreground">
       {entity.budgetRefusals.map((refusal) => {
-        const line = t(refusal.budget === DRAWN_TO_LINE_END ? 'loadReportPanel.drawnShorterEntity' : 'loadReportPanel.budgetRefusal', refusal);
+        const line = refusal.budget === DRAWN_TO_LINE_END
+          ? t('loadReportPanel.drawnShorterEntity', {
+            drawn: formatAnalyticLength(refusal.limit / 1_000, unitDisplayOverrides),
+            written: formatAnalyticLength(refusal.reached / 1_000, unitDisplayOverrides),
+            sourceId: refusal.sourceId,
+          })
+          : t('loadReportPanel.budgetRefusal', refusal);
         return <span key={`${refusal.sourceId}:${refusal.budget}:${refusal.limit}:${refusal.reached}`} className="block truncate" title={line}>{line}</span>;
       })}
     </div>

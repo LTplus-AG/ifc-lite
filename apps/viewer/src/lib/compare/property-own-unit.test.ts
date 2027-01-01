@@ -119,7 +119,9 @@ describe('the details of a change', () => {
     assert.deepEqual((await compare(load(temperature('-1.E-17'), C), load(temperature('5.'), C))).rows, ['Size: 0 -> 5']);
     assert.deepEqual((await compare(load(length('0.01'), MM), load(length('5.'), MM))).rows, ['Size: 0.01 -> 5'], 'other rows keep their digits');
     assert.deepEqual(await compare(load(length('-1.E-17')), load(length('0.'))), SAME);
-    assert.deepEqual((await compare(load('IFCREAL(-1.E-17)'), load('IFCREAL(0.)'))).rows, ['Size: -1e-17 -> 0'], 'a plain number is 0 only when it is 0');
+    assert.deepEqual(await compare(load('IFCREAL(-1.E-17)'), load('IFCREAL(0.)')), SAME);
+    assert.deepEqual(await compare(load('IFCREAL(2.E-16)'), load('IFCREAL(4.E-16)')), SAME);
+    assert.deepEqual((await compare(load('IFCREAL(-1.E-17)'), load('IFCREAL(5.)'))).rows, ['Size: 0 -> 5']);
   });
 
   it('list the same number of a quantity in another unit', async () => {
@@ -132,7 +134,7 @@ describe('the details of a change', () => {
     assert.deepEqual(await compare(load('IFCREAL(1.2E-5)'), load('IFCREAL(2.4E-5)')), { changed: true, rows: ['Size: 0.000012 -> 0.000024'] });
     assert.deepEqual(await compare(load('IFCREAL(1.23456E-5)'), load('IFCREAL(0.5)')), { changed: true, rows: ['Size: 0.00001235 -> 0.5'] });
     assert.deepEqual(await compare(load(length('0.000012')), load(length('0.000024'))), { changed: true, rows: ['Size: 0.000012 -> 0.000024'] });
-    assert.deepEqual(await compare(load('IFCREAL(2.E-16)'), load('IFCREAL(4.E-16)')), { changed: true, rows: ['Size: 2e-16 -> 4e-16'] });
+    assert.deepEqual(await compare(load('IFCREAL(2.E-15)'), load('IFCREAL(4.E-15)')), { changed: true, rows: ['Size: 2e-15 -> 4e-15'] });
     assert.deepEqual(await compare(load('IFCREAL(1.)', '$', area('0.000012')), load('IFCREAL(1.)', '$', area('0.000024'))), { changed: true, rows: ['Area: 0.000012 -> 0.000024'] });
     assert.deepEqual(await compare(load(length('0.00001'), KM), load(length('20.'), MM)), { changed: true, rows: ['Size: 0.00001 km -> 20 mm'] });
   });

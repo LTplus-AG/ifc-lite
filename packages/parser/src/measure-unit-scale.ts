@@ -57,13 +57,17 @@ const NEARLY_ZERO: Readonly<Record<string, number | undefined>> = {
   LENGTHUNIT: 1e-6, AREAUNIT: 1e-9, VOLUMEUNIT: 1e-9, PLANEANGLEUNIT: 1e-9, THERMODYNAMICTEMPERATUREUNIT: 1e-9,
 };
 
+/** The same for a number without a unit, such as an IfcReal or a ratio: 1 - 0.9 - 0.1 leaves -2.8e-17. */
+const NEARLY_ZERO_WITHOUT_UNIT = 1e-15;
+
 /**
  * Round a value in SI so that computing noise is no difference, but a small value stays apart from another one. A
  * property and a quantity that describe the same physical value hash identically, in a file in mm and in one in m.
  *
  * - From 0.1 upwards: 4 decimals. Below: 4 significant digits, so an expansion coefficient of 1.2e-5 is not 0.
  * - {@link NEARLY_ZERO} is 0 where noise can arise. Any other value is 0 only when it is 0, because a vapour
- *   permeability of 2e-10 is real. `unitType` says what the value measures.
+ *   permeability of 2e-10 is real. `unitType` says what the value measures. Without one the value can still have a unit,
+ *   so the limit for a number without a unit is in {@link scaledPropertyValue}, not here.
  * - 13 significant digits come first. Else 1000.05 mm and 1.00005 m would round to different sides. Not from 1e9
  *   upwards: there they are fewer than 4 decimals, and would make two large whole numbers one.
  *
@@ -133,7 +137,7 @@ export function scaledPropertyValue(
   }
   const scaled = scaleMeasureValue(value, dataType, projectUnits);
   if (typeof scaled !== 'number') return scaled;
-  const rounded = roundToScale(scaled, unitType);
+  const rounded = unitType === undefined && Math.abs(scaled) < NEARLY_ZERO_WITHOUT_UNIT ? 0 : roundToScale(scaled, unitType);
   return property && unitType ? { UnitType: unitType, value: rounded } : rounded;
 }
 

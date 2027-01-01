@@ -31,7 +31,10 @@ export type CrsDatumShift = 'as-defined' | 'helmert-approximation' | 'grid-unava
 /** A proj4 definition together with how its datum shift was obtained. */
 export interface ResolvedDefinition {
   definition: string;
+  /** Whether the projection lost a required grid or used a substitute. */
   datumShift: CrsDatumShift;
+  /** Additional uncertainty for map positions and derived site writes. */
+  mapDatumShift?: CrsDatumShift;
 }
 
 interface GridState {

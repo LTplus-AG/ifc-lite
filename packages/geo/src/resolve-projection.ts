@@ -190,18 +190,20 @@ export async function resolveDefinition(crs: CrsDescriptor, state: EngineState):
       reportCrsDiagnostic(`[reproject] precision grid resolution failed for EPSG:${code}, falling back`, error);
     }
   }
-  // A regional Helmert, a missing grid and an unverified shift all
-  // permit a map preview. None certifies a position for an automatic write.
+  // Placement still requires every grid the definition or grid table asks
+  // for. Regional coverage and offline verification are separate evidence
+  // for a map position, not missing projection parameters (#16114).
   const offline = (resolved: ResolvedDefinition, unverified = false): ResolvedDefinition => {
     if (resolved.datumShift !== 'as-defined') return resolved;
+    if (gridRequired) return { ...resolved, datumShift: 'helmert-approximation' };
     if (!unverified && ZERO_TRANSLATION.has(Number(code))) {
-      return { definition: resolved.definition, datumShift: 'helmert-approximation' };
+      return { ...resolved, mapDatumShift: 'helmert-approximation' };
     }
-    if (!unverified && !gridRequired && (!code || !UNCERTAIN_DATUM.has(Number(code)))) return resolved;
+    if (!unverified && !UNCERTAIN_DATUM.has(Number(code))) return resolved;
     const helmert = /\+towgs84=([^\s]+)/.exec(resolved.definition)?.[1];
     return {
-      definition: resolved.definition,
-      datumShift: helmert && helmert.split(',').some(value => Number(value) !== 0)
+      ...resolved,
+      mapDatumShift: helmert && helmert.split(',').some(value => Number(value) !== 0)
         ? 'helmert-approximation' : 'grid-unavailable',
     };
   };

@@ -80,17 +80,17 @@ type Lv95ProjectionResult =
 async function projectToLv95(crs: string, e: number, n: number): Promise<Lv95ProjectionResult> {
   if (crs === 'EPSG:2056') return { kind: 'lv95', point: { x: e, y: n } };
   let proj4: typeof import('proj4');
-  let resolveProjectionId: typeof import('@/lib/geo/reproject').resolveProjectionId;
+  let contextProjection: typeof import('./context-projection').contextProjection;
   try {
-    [{ default: proj4 }, { resolveProjectionId }] = await Promise.all([
+    [{ default: proj4 }, { contextProjection }] = await Promise.all([
       import('proj4'),
-      import('@/lib/geo/reproject'),
+      import('./context-projection'),
     ]);
   } catch (error) {
     console.warn(`[site-context] projection runtime unavailable for ${crs}:`, error);
     return { kind: 'position-unknown' };
   }
-  const [from, to] = await Promise.all([resolveProjectionId(crs), resolveProjectionId('EPSG:2056')]);
+  const [from, to] = await Promise.all([contextProjection(crs), contextProjection('EPSG:2056')]);
   if (!from || !to) return { kind: 'position-unknown' };
   try {
     const [x, y] = proj4(from, to, [e, n]);

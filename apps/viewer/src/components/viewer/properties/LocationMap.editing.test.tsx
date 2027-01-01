@@ -205,6 +205,20 @@ describe('LocationMap — editing, search, and picked position bar', () => {
 
 // Independent PROJ 9.8.1 samples, 1 January 2027 (#16114).
 describe('a picked position before writing the map conversion', () => {
+  for (const [name, code, reason] of [
+    ['Island grid', 2000, 'EPSG:1447'],
+    ['EPSG:2000', 9311, 'sphere radius'],
+  ] as const) {
+    it(`explains the refusal for WKT EPSG:${code} before the display name ${name}`, async () => {
+      markMapWebglUnsupported('probe_no_context');
+      const wellKnownText = `PROJCRS["Grid",BASEGEOGCRS["Base",ID["EPSG",4326]],ID["EPSG",${code}]]`;
+      const ui = render(<LocationMap mapConversion={CONVERSION} editable startPicking
+        projectedCRS={{ ...EPSG_32632, name, wellKnownText }} />);
+      await waitFor(() => ui.textContent?.includes(reason) === true, 'the horizontal WKT operation is explained');
+      if (code === 9311) assert.doesNotMatch(ui.textContent ?? '', /EPSG:1447/);
+    });
+  }
+
   for (const [code, lat, lon, expected] of [
     [2000, 18.215, -63.06878, 'EPSG:1447'],
     [9311, 45.13479, -129.02136, 'sphere radius'],

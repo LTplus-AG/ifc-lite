@@ -143,7 +143,7 @@ async function resolveCrsWith(state: EngineState, input: CrsInput): Promise<CrsT
   const resolved = await resolveDefinition(descriptor, state);
   if (!resolved) return null;
 
-  const { definition, datumShift } = resolved;
+  const { definition } = resolved;
   const code = declaredEpsgCode(descriptor);
   const geographic = isGeographicProj4(definition);
   const reprojector = createPointReprojector(definition);
@@ -152,7 +152,7 @@ async function resolveCrsWith(state: EngineState, input: CrsInput): Promise<CrsT
     kind: geographic ? 'geographic' : 'projected',
     linearUnit: geographic ? null : projectedLinearUnit(definition),
     epsg: code === null ? null : Number(code),
-    datumShift,
+    datumShift: resolved.mapDatumShift ?? resolved.datumShift,
     toWgs84([x, y, z]) {
       if (z !== undefined && !Number.isFinite(z)) return null;
       const position = reprojector.toLatLon(x, y);

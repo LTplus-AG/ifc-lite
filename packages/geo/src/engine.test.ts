@@ -21,6 +21,7 @@ import {
   resolveCrs,
   type GridFileLoader,
 } from './index.js';
+import { resolveProjectionId } from './resolve-projection.js';
 import { hasFailedPrecisionGrid, hasLoadedPrecisionGrid } from './precision-grids.js';
 
 const UTM32 = '+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs';
@@ -277,6 +278,19 @@ describe('offline datum evidence (#16114)', () => {
       assert.ok(transformer?.toWgs84([x, y]), `EPSG:${epsg}`);
       assert.notEqual(transformer?.datumShift, 'as-defined');
       assert.equal((await engine.resolveCrs({ epsg }))?.datumShift, transformer?.datumShift);
+    }
+  });
+
+  it('keeps defined projections usable without bypassing required grids or certifying a map write', async () => {
+    for (const epsg of [2229, 2263]) {
+      const projection = await resolveProjectionId(`EPSG:${epsg}`);
+      const map = await resolveCrs({ epsg });
+      assert.ok(projection && map);
+      assert.equal(map.definition, projection);
+      assert.equal(map.datumShift, 'helmert-approximation');
+    }
+    for (const epsg of [2000, 9311, 28992, 27700]) {
+      assert.equal(await resolveProjectionId(`EPSG:${epsg}`), null);
     }
   });
 

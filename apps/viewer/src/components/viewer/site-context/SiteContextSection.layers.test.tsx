@@ -306,6 +306,18 @@ test('a height reference is named with its code; one the index lacks keeps the c
   await waitFor(() => root.textContent?.includes('EPSG:32618 / EPSG:3855') === true, 'the planned site shows the code it has');
 });
 
+test('the New York surroundings preview warns about the offline NAD83 shift (#16114)', async () => {
+  // EPSG:2263 control (1,000,000 and 200,000 US survey feet) in renderer metres.
+  const ny = georeferencedModel('ny', 'EPSG:2263', 304800.609601, 60960.121920, 5, 'NAVD88');
+  useViewerStore.setState({ models: new Map([[ny.id, ny]]) });
+  const root = render(<SiteContextSection modelId={ny.id} editable />);
+  const preview = () => root.querySelector('[data-testid="worldwide-context-section"]');
+  await waitFor(() => preview()?.textContent?.includes('EPSG:2263') === true, 'the surroundings are offered');
+  assert.match(preview()?.textContent ?? '', /40\.715.*-73\.94/);
+  const warning = resolve('properties.locationMap.operationAccuracy', { accuracy: 4 });
+  await waitFor(() => preview()?.textContent?.includes(warning) === true, 'the preview explains the approximation');
+});
+
 test('a known coordinate system whose definition did not arrive only offers another try', async (t) => {
   const loaders = configureCrsLoaders({ epsgDefinition: async () => null });
   t.after(() => { configureCrsLoaders(loaders); });

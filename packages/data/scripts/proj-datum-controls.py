@@ -81,6 +81,7 @@ def transformations(transform):
 def collect():
     import pyproj
     from pyproj.aoi import AreaOfInterest
+    from pyproj.crs import CoordinateOperation
     from pyproj.database import query_crs_info, get_database_metadata
     from pyproj.enums import PJType
     from pyproj.transformer import TransformerGroup
@@ -131,7 +132,10 @@ def collect():
             points.append(dict(x=x, y=y, lon=u, lat=v, op=ids[key], acc=transform.accuracy,
                                best=group.best_available, ball="allpark" in transform.description))
         system["points"] = points
-    return dict(systems=systems, operations=operations, proj=pyproj.proj_version_str,
+    codes = {step.lstrip("-") for op in operations if op for step in op["operations"]}
+    areas = {code: CoordinateOperation.from_authority("EPSG", code).area_of_use.bounds
+             for code in sorted(codes, key=int)}
+    return dict(systems=systems, operations=operations, areas=areas, proj=pyproj.proj_version_str,
                 epsg=get_database_metadata("EPSG.VERSION"))
 
 

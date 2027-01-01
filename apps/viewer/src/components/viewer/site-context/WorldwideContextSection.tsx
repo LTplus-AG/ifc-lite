@@ -11,6 +11,7 @@
 import { Fragment, useCallback, useSyncExternalStore } from 'react';
 import { Mountain, Scissors } from 'lucide-react';
 import { FOOTPRINT_PREVIEW_ADAPTER_ID, streetscapeCredits } from '@ifc-lite/site-context';
+import { DatumNotice } from '../properties/DatumNotice';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -153,6 +154,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
           <p className="text-xs text-muted-foreground">
             {plan.lat.toFixed(4)}°, {plan.lon.toFixed(4)}° · {plan.crs}{plan.verticalCrs && ` / ${crsLabel(epsg, heightLabel(plan.verticalCrs))}`}
           </p>
+          <DatumNotice crs={{ name: plan.crs }} />
           {!plan.verticalCrs && <p className="text-xs text-warn">{t('siteContext.worldwide.heightRequired')}</p>}
           {onConfirmVerticalDatum && !!plan.heightReferences?.length && (
             <div className="space-y-1" data-testid="worldwide-confirm-height">

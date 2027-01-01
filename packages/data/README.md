@@ -156,7 +156,10 @@ the longitude rotation from the operation.
 
 For each candidate we compare the largest distance from PROJ across the
 samples. We keep the current definition if it does better. We exclude ballpark
-operations and the neighbouring operation 9143 in the north-west corner of
+operations and points outside the EPSG bounds of any step in a candidate
+operation. For example, two Atlantic samples of EPSG:3035 selected the
+Estonian operations 1331 and 1333. The remaining samples use EPSG:1149,
+as does Vienna. We also exclude the neighbouring operation 9143 in the north-west corner of
 North Macedonia's bounding box (6204 and 9945). We keep the different island
 operations in 2978 because all three islands belong to the system. Agreement
 with an offline operation does not establish survey accuracy. In particular,

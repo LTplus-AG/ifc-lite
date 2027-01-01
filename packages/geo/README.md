@@ -270,6 +270,11 @@ compound CRS (`extractWktHorizontalCrs`) and its declared extent
   The viewer warns before applying an approximate position. `georef fix`
   requires `--accept-approximate-datum` to derive a site from one.
 
+  A warning about the offline comparison does not remove a projection from
+  the renderer. For example, the New York survey-foot grid still uses the
+  zero translation of EPSG:1188. A missing required grid still prevents
+  strict placement.
+
 - **Regional frames are treated as WGS84.** ETRS89, NAD83, GDA94 and similar
   frames are taken to coincide with WGS84. There is no coordinate epoch and no
   plate-motion model, so this is not a sub-decimetre transformation to a

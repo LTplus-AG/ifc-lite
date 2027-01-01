@@ -86,3 +86,12 @@ test('a projected box is the same cell in the metres of the source, widened by t
     }
   }
 });
+
+test('New York request bounds use renderer metres on a US survey foot grid (#16114)', async () => {
+  const cell = requestCell(-73.943184956478, 40.715615886299);
+  const [west, south, east, north] = await projectedBox(cell, 0, 'EPSG:2263');
+  // Independent NAD83 control in packages/geo/src/__fixtures__/operation-controls.json.
+  assert.ok(west <= 304800.609601 && east >= 304800.609601);
+  assert.ok(south <= 60960.121920 && north >= 60960.121920);
+  assert.ok(east - west < 125 && north - south < 125);
+});

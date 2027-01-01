@@ -4,13 +4,14 @@
 
 import { useEffect, useState } from 'react';
 import { resolveCrs } from '@ifc-lite/geo';
+import { extractWktHorizontalCrs, extractWktSpatialMetadata } from '@ifc-lite/geo/wkt';
 import type { ProjectedCRS } from '@ifc-lite/parser';
 import { useTranslation } from '@/i18n';
 import { OPERATION_ACCURACY, SAMPLE_ERROR } from '@/lib/geo/datum-errors.generated';
 import '@/lib/geo/crs-network';
 
 /** Show the verdict of the active engine, including a loaded grid or a WKT override. */
-export function DatumNotice({ crs }: { crs: ProjectedCRS }) {
+export function DatumNotice({ crs }: { crs: Pick<ProjectedCRS, 'name' | 'wellKnownText'> }) {
   const { t } = useTranslation();
   const { name, wellKnownText: wkt } = crs;
   const [result, setResult] = useState<{ name?: string; wkt?: string; code: number }>();
@@ -18,7 +19,11 @@ export function DatumNotice({ crs }: { crs: ProjectedCRS }) {
     let active = true;
     void resolveCrs({ name, wkt }).then(transform => {
       if (!active) return;
-      const code = transform?.epsg ?? Number(name?.match(/EPSG[:\s]*(\d+)/i)?.[1]);
+      // A refusal has no transformer. Read the horizontal authority just
+      // as the engine does, before falling back to the IFC display name.
+      const horizontal = !transform && wkt ? extractWktHorizontalCrs(wkt) : undefined;
+      const id = horizontal ? extractWktSpatialMetadata(horizontal).horizontalId : undefined;
+      const code = transform?.epsg ?? Number((id ?? name)?.match(/EPSG[:\s]*(\d+)/i)?.[1]);
       const warn = transform ? transform.datumShift !== 'as-defined' : code === 2000 || code === 9311;
       setResult(warn ? { name, wkt, code } : undefined);
     }).catch(error => console.warn('[georeference] Could not check the datum shift', error));
@@ -33,5 +38,5 @@ export function DatumNotice({ crs }: { crs: ProjectedCRS }) {
     : error ? t('properties.locationMap.sampleError', { error })
     : accuracy ? t('properties.locationMap.operationAccuracy', { accuracy })
     : t('properties.locationMap.unverifiedDatum');
-  return <p role="alert" className="px-3 py-1 text-xs text-amber-700 dark:text-amber-300">{message}</p>;
+  return <p role="alert" className="px-3 py-1 text-xs text-warn">{message}</p>;
 }

@@ -18,8 +18,21 @@ interface Reference {
   points?: { x: number; y: number; lon: number; lat: number; best: boolean; ball: boolean; op: number; acc: number }[];
 }
 
-const { systems, operations }: { systems: Reference[]; operations: (Shift | null)[] } =
-  JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const { systems, operations, areas }: {
+  systems: Reference[];
+  operations: (Shift | null)[];
+  areas: Record<string, [west: number, south: number, east: number, north: number]>;
+} = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+
+// PROJ can select a chain whose intermediate datum is local to another
+// country. Check every step at the reference position, including inverse
+// operations and areas crossing the antimeridian.
+function withinOperation(lon: number, lat: number, step: string): boolean {
+  const [west, south, east, north] = areas[step.replace(/^-/, '')];
+  return lat >= south && lat <= north && (west <= east
+    ? lon >= west && lon <= east : lon >= west || lon <= east);
+}
+
 const index = new Map(EPSG_INDEX.map(entry => [entry.code, entry]));
 const shiftPath = new URL('../../../scripts/epsg-datum.generated.json', import.meta.url);
 const previous: Record<string, Shift> = JSON.parse(readFileSync(shiftPath, 'utf8'));
@@ -45,9 +58,12 @@ for (const system of systems) {
   if (status === 'axis order') continue;
   // The north-west sample of the North Macedonia box selects a neighbouring
   // operation. Keep all three islands for IGN72 Nuku Hiva, all are in scope.
-  const samples = all.filter(p => !p.ball && !(
-    (code === '6204' || code === '9945') && operations[p.op]?.operations.includes('9143')
-  ));
+  const samples = all.filter(p => {
+    if (p.ball) return false;
+    const steps = operations[p.op]?.operations ?? [];
+    if ((code === '6204' || code === '9945') && steps.includes('9143')) return false;
+    return steps.every(step => withinOperation(p.lon, p.lat, step));
+  });
   if (!samples.length) continue;
   const points: Point[] = samples.map(p => [p.x * system.unit, p.y * system.unit, p.lon, p.lat]);
   const candidates = new Set(samples.map(p => p.op));

@@ -139,12 +139,24 @@ function emitUnits(
   currency: string | undefined,
   emit: EmitEntity,
 ): { unitAssignmentId: number; lengthUnitId: number } {
-  emit('IFCDIMENSIONALEXPONENTS', '0,0,0,0,0,0,0');
+  // Only the documented non-metre spellings change the physical scale.
+  // Other text has always meant metres, including misspelled units.
+  if (lengthUnit !== 'MILLIMETRE' && lengthUnit !== 'FOOT'
+      && !['M', 'METRE', 'METRES', 'METER', 'METERS'].includes(String(lengthUnit).trim().toUpperCase())) {
+    console.warn(`[ifc-lite/create] Unknown LengthUnit "${lengthUnit}". Using METRE. Choose METRE, MILLIMETRE or FOOT.`);
+  }
+
+  const dimensions = emit('IFCDIMENSIONALEXPONENTS', lengthUnit === 'FOOT' ? '1,0,0,0,0,0,0' : '0,0,0,0,0,0,0');
   const siLengthId = emit('IFCSIUNIT', `*,.LENGTHUNIT.,$,.METRE.`);
 
   let lengthUnitId = siLengthId;
   if (lengthUnit === 'MILLIMETRE') {
     lengthUnitId = emit('IFCSIUNIT', `*,.LENGTHUNIT.,.MILLI.,.METRE.`);
+  } else if (lengthUnit === 'FOOT') {
+    // Coordinates are already in project units. The conversion belongs on
+    // the assigned unit, with the metre as its base.
+    const factor = emit('IFCMEASUREWITHUNIT', `IFCLENGTHMEASURE(0.3048),#${siLengthId}`);
+    lengthUnitId = emit('IFCCONVERSIONBASEDUNIT', `#${dimensions},.LENGTHUNIT.,'FOOT',#${factor}`);
   }
 
   const siAreaId = emit('IFCSIUNIT', `*,.AREAUNIT.,$,.SQUARE_METRE.`);

@@ -8,6 +8,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import { act } from 'react';
+import * as collab from '@ifc-lite/collab';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { ExportWarningCode } from '@ifc-lite/export';
 import { MutablePropertyView } from '@ifc-lite/mutations';
@@ -18,11 +19,13 @@ import { toast } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { exportWarningsEn } from '@/i18n/catalogues/export-warnings.en';
 import { registerLocale, resolve, setLocale } from '@/i18n/registry';
+import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { exportWarnings, warningOfModel } from '@/lib/export/export-warnings';
 import { shownWarning, type ExportWarning } from '@/lib/export/shown-warning';
 import { useViewerStore } from '@/store';
 import { markGap } from '@/store/slices/mutation-history-gap';
 import { fileBytes, parseStep } from '@/test/agent-tools-fixture';
+import { joiner, ownerShare } from '@/test/collab-room-harness';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { advance, cleanup, click, press, render, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -45,7 +48,7 @@ const ASKED: Partial<Record<ExportWarningCode, string>> = {
 type MapConversion = NonNullable<NonNullable<ReturnType<ReturnType<typeof useViewerStore.getState>['georefMutations']['get']>>['mapConversion']>;
 interface Fixture { /** The prefix of the metre of each project. */ projects?: readonly string[]; /** The prefix of the gram. */ mass?: string; schema?: 'IFC2X3' | 'IFC4'; /** More units of the first project. */ units?: readonly number[]; /** More records. */ more?: string }
 /** Projects A, B, ... each with a wall: A has #1 and #12, B #101 and #112, and so on. */
-const file = ({ projects = ['$', '.MILLI.'], mass = '.KILO.', schema = 'IFC4', units = [], more = '' }: Fixture = {}) => parseStep(new TextEncoder().encode(`ISO-10303-21;
+const step = ({ projects = ['$', '.MILLI.'], mass = '.KILO.', schema = 'IFC4', units = [], more = '' }: Fixture = {}) => new TextEncoder().encode(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('m.ifc','',(''),(''),'','','');
@@ -68,7 +71,8 @@ ${projects.map((prefix, index) => {
 ${more}
 ENDSEC;
 END-ISO-10303-21;
-`));
+`);
+const file = (fixture?: Fixture) => parseStep(step(fixture));
 
 const question = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
 const questionLines = () => [...question()?.querySelectorAll('li') ?? []].map((line) => line.textContent ?? '');
@@ -271,6 +275,20 @@ describe('Export IFC', () => {
     click(exportButton());
     await waitFor(() => downloadedNames().length === 1, 'no file');
     assert.equal(question(), null);
+  });
+
+  it('needs no other numbers for Undo in a shared model that was joined: no project of it can be deleted', async () => {
+    const bytes = step(), doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+    await ownerShare(doc, blobs, [{ modelId: 'owner', name: 'shared.ifc', fileName: 'shared.ifc', store: await parseStep(bytes), isIfcx: false, meshes: [], idOffset: 0, schemaVersion: 'IFC4', portableStepSource: bytes }],
+      new Map([['owner', collab.modelSlotRef('m0')]]));
+    const guest = joiner(doc, blobs, 'left the room');
+    await guest.reconstructor.reconstruct();
+    const room = [...guest.store.state().models.values()][0].ifcDataStore!;
+    const inRoom = roomSymbolicSource(room)!.ownerIds.get(101)!;
+    assert.ok(inRoom && inRoom !== 101, `setup: project B has another number: ${inRoom}`);
+    await open(() => {}, ['room', room]);
+    // If this changes, `canUndo` has to translate the number in the warning into that of the room.
+    for (const mirror of [true, false]) assert.equal(useViewerStore.getState().removeEntity('room', inRoom, { mirror }), false);
   });
 
   it('speaks of Undo only for the deleted project of the line, and only in the model the line is about', async () => {
@@ -480,30 +498,51 @@ describe('Export modified IFC', () => {
     assert.deepEqual(downloadedNames(), []);
   });
 
-  // The review counts these edits, but does not show their values.
+  // The review does not show all of an edit, such as a coordinate or the values in a new property set.
   const MAP = { more: "#20=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#3);\n#21=IFCMAPCONVERSION(#6,#20,1.,2.,3.,$,$,$);" };
   const task = { expressId: 0, globalId: 'task', name: 'Cast', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+  const schedule = () => useViewerStore.setState({ scheduleData: { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] }, scheduleSourceModelId: 'annex.ifc' });
   const store = () => useViewerStore.getState();
   const eastings = (value: number) => assert.equal(store().setGeorefField('annex.ifc', 'mapConversion', 'eastings', value), null, 'setup: the edit is made');
-  const unseen: [string, edit: () => void, change: () => void, before: RegExp][] = [
+  const member = (value: number) => assert.ok(store().setProperty('annex.ifc', 12, 'Pset_New', 'B', value, PropertyValueType.Real), 'setup: the edit is made');
+  const type = (predefined: string) => assert.ok(store().setEntityType('annex.ifc', 12, 'IfcWall', predefined), 'setup: the type is changed');
+  const measure = () => useViewerStore.setState({ measure2DResults: [{ id: 'late', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, distance: 1 }] });
+  const plane = (position = 1) => useViewerStore.setState({ drawing2DPlane: { axis: 'down', position, flipped: false } });
+  const nothing = () => {};
+  const unseen: [string, edit: () => void, change: () => void, saved: RegExp][] = [
     ['a coordinate of the map conversion', () => eastings(5), () => eastings(9), /IFCMAPCONVERSION\(#6,#20,5\./],
-    ['the name of a new task', () => useViewerStore.setState({ scheduleData: { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] }, scheduleSourceModelId: 'annex.ifc' }),
-      () => store().updateTask('task', { name: 'Pour' }), /IFCTASK\([^;]*'Cast'/],
+    ['the name of a new task', schedule, () => store().updateTask('task', { name: 'Pour' }), /IFCTASK\([^;]*'Cast'/],
+    ['the way the schedule is written', schedule, () => store().updateTask('task', { name: 'Cast' }), /IFCTASK\([^;]*'Cast'/],
+    ['a value in a new property set', () => member(5), () => member(9), /IFCPROPERTYSINGLEVALUE\('B',\$,IFCREAL\(5\./],
+    ['the predefined type of a wall', () => type('SHEAR'), () => type('PARTITIONING'), /#12=IFCWALL\([^;]*\.SHEAR\./],
+    ['a dimension in the drawing', plane, measure, /IFCWALL/],
+    ['the place of the drawing with a dimension', () => { plane(); measure(); }, () => plane(2), /IFCWALL/],
   ];
-  for (const [what, edit, change, before] of unseen) for (const changed of [true, false]) {
-    it(`${changed ? 'refuses' : 'saves'} a file when ${what} was ${changed ? '' : 'not '}changed while the question was open`, async () => {
-      await open(noUnit, ['annex.ifc', MAP]);
-      act(edit);
-      const error = mock.method(toast, 'error', () => {});
-      await start();
-      if (changed) act(change);
-      choose('Export anyway');
-      await waitFor(() => error.mock.callCount() + downloadedNames().length > 0, 'neither a refusal nor a file');
-      assert.deepEqual(error.mock.calls.map((call) => call.arguments[0]), changed ? [resolve('notices.export.changedMeanwhile')] : []);
-      assert.equal(downloadedNames().length, changed ? 0 : 1);
-      if (!changed) assert.match(await written(0), before);
+  const late = async (edit: () => void, change: () => void, ...models: Opened[]) => {
+    await open((id) => { if (id === 'annex.ifc') noUnit(id); }, ...models);
+    act(edit);
+    const error = mock.method(toast, 'error', nothing);
+    await start();
+    act(change);
+    choose('Export anyway');
+    await waitFor(() => error.mock.callCount() + downloadedNames().length > 0, 'neither a refusal nor a file');
+    return [error.mock.calls.map((call) => call.arguments[0]), downloadedNames().length];
+  };
+  for (const [what, edit, change, saved] of unseen) {
+    it(`refuses a file when ${what} was changed while the question was open`, async () => {
+      assert.deepEqual(await late(edit, change, ['annex.ifc', MAP]), [[resolve('notices.export.changedMeanwhile')], 0]);
+    });
+    it(`saves a file when ${what} was not changed`, async () => {
+      assert.deepEqual(await late(edit, nothing, ['annex.ifc', MAP]), [[], 1]);
+      assert.match(await written(0), saved);
     });
   }
+  it('saves a file when only a drawing without dimensions was changed while the question was open', async () => {
+    assert.deepEqual(await late(plane, () => plane(2), ['annex.ifc', MAP]), [[], 1]);
+  });
+  it('saves a file when the drawing of another model was changed while the question was open', async () => {
+    assert.deepEqual(await late(plane, measure, ['house.ifc'], ['annex.ifc']), [[], 1]);
+  });
 });
 
 describe('an ordinary save', () => {

@@ -30,8 +30,9 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
 import { hasChangesToReview } from '@/lib/export/model-changes';
-import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, georefReviewNotes, unseenEdits, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
+import { buildChangedArtifacts, collectExportableModels, exportableChangeCount, exportedEdits, georefReviewNotes, withGeorefNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
 import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
+import { drawingEdits } from '@/lib/export/viewer-drawing-annotations';
 import { askBeforeExport } from './ask-before-export';
 import { reportChangesExport } from './ExportChangesWarnings';
 import {
@@ -61,6 +62,8 @@ function formatDate(): string {
   const day = String(now.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+const sameEdits = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((edit, index) => edit === b[index]);
 
 /**
  * Structural equality for two `buildReviewGroups()` outputs (issue: review
@@ -216,6 +219,9 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
 
     try {
       const exported = useViewerStore.getState();
+      const modelIds = reviewedGroups.map(({ modelId }) => modelId);
+      const editsOf = (state: typeof exported) => [...exportedEdits(state, modelIds), ...drawingEdits(state, modelIds)];
+      const edits = editsOf(exported);
       const { files, skipped, scheduleRefused } = await buildChangedArtifacts(exported, defaultBuildArtifactsDeps);
       // `buildChangedArtifacts` is async and yields to the event loop while it
       // runs (`StepExporter.exportAsync` pauses with `setTimeout(0)` between
@@ -236,7 +242,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
           return true;
         }
         const postGroups = buildReviewGroups(postState.mutationViews, collectExportableModels(postState));
-        if (reviewGroupsEqual(reviewedGroups, postGroups) && unseenEdits(exported) === unseenEdits(postState)) return false;
+        if (reviewGroupsEqual(reviewedGroups, postGroups) && sameEdits(edits, editsOf(postState))) return false;
         flashStatus('error', 3000);
         toast.error(t('notices.export.changedMeanwhile'));
         setGroups(postGroups);

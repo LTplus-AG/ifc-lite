@@ -81,9 +81,17 @@ export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExpo
 
 export const collectExportableModels = (state: ChangesExportState): ExportableModelsResult => withGeorefNotes(collectChangedModels(state), state);
 
-/** The edits that the review counts without their values, georeferencing and schedule, to compare what was exported with what is there now. */
-export const unseenEdits = ({ georefMutations, scheduleData, scheduleIsEdited }: ChangesExportState): string =>
-  JSON.stringify([[...georefMutations], hasScheduleChanges(scheduleData, scheduleIsEdited) ? scheduleData : null]);
+/**
+ * The edits that the files of `modelIds` are made from, as they are now; any edit of them gives another list. The review
+ * cannot tell that: it does not show coordinates, values in a new property set or a schedule (#16106).
+ */
+export function exportedEdits(state: ChangesExportState, modelIds: readonly string[]): readonly unknown[] {
+  const { scheduleData, scheduleIsEdited, scheduleSourceModelId } = state;
+  return [
+    ...modelIds.flatMap((id) => [state.mutationViews.get(id), state.mutationViews.get(id)?.getMutationRevision(), state.georefMutations.get(id)]),
+    ...(hasScheduleChanges(scheduleData, scheduleIsEdited) ? [scheduleData, scheduleIsEdited, scheduleSourceModelId] : []),
+  ];
+}
 
 /** The pending changes of one model that its exported file holds: the badge number, summed over the models. */
 export function exportableChangeCount(entry: ExportableModel): number {

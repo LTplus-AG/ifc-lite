@@ -92,6 +92,7 @@ export const pack35De = {
   "searchModal.inline.searchAriaLabel": "Bauteile und Funktionen suchen",
   "searchModal.inline.functions": "Funktion suchen",
   "searchModal.inline.functionsFor": "Funktionen: „{query}“",
+  "searchModal.inline.functionsFound": "Funktionen: {names}",
   "searchModal.inline.clearFiltersAriaLabel": "Filter leeren",
   "searchModal.inline.advancedFilter": "Erweiterter Filter",
   "searchModal.inline.advancedFilterActiveAriaLabel": "Erweiterter Filter — {count} aktiv",
@@ -107,7 +108,7 @@ export const pack35De = {
     "other": "{count} Modelle werden indiziert… Ergebnisse erscheinen, sobald Zeilen durchsuchbar sind."
   },
   "searchModal.inline.selectorSyntaxHint": "Das sieht nach Selektorsyntax aus. Dieses Feld sucht Namen, IFC-Typen und GlobalIds — Selektoren im Filter-Tab ausführen (unten unter Erweitert).",
-  "searchModal.inline.noResultsHint": "Keine Ergebnisse — einen Namen, IFC-Typ oder eine vollständige GlobalId versuchen.",
+  "searchModal.inline.noResultsHint": "Kein Bauteil mit diesem Namen, Typ oder dieser GlobalId.",
   "searchModal.inline.unnamed": "unbenannt",
   "searchModal.inline.resultCountHint": {
     "one": "{count} Ergebnis · ↑↓ · ↵ · ⇧↵ · Esc",

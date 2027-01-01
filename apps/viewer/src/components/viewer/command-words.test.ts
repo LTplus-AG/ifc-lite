@@ -43,6 +43,7 @@ describe('words people type for a command', () => {
     setLocale('de');
     assert.equal(found('Hintergrund')[0], 'view:lighting');
     assert.ok(found('Grundfläche').includes('measure-panel:quantities'));
+    assert.equal(found('wande')[0], 'tool:wall');
     assert.ok(found('Kollisionen finden').includes('panel:clash'));
   });
 

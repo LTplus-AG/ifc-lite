@@ -134,10 +134,13 @@ export function browseCommands(commands: readonly Command[], recentIds: readonly
 
 // ── Search scoring ─────────────────────────────────────────────────────
 
+/** Lower case without accents: "wand" finds "Wände", "eclate" finds "Éclaté". */
+const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+
 /** Semantic tiers leave recency to break ties, never to outrank a better match. */
 export function score(query: string, text: string): number {
-  const q = query.trim().toLowerCase();
-  const t = text.toLowerCase();
+  const q = fold(query.trim());
+  const t = fold(text);
   if (!q) return 0;
   if (t === q) return 800;
   if (t.startsWith(q)) return 700;
@@ -167,13 +170,13 @@ export function score(query: string, text: string): number {
   return avgGap > 5 ? 0 : Math.max(1, 25 - Math.round(avgGap * 3));
 }
 
-const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const wordsOf = (text: string) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
 /** A whole phrase from the command's own word list beats every label but a leading one; part of one beats metadata. */
 function scoreWords(query: string, words: string | undefined): number {
-  const q = query.trim().toLowerCase();
+  const q = fold(query.trim());
   if (!words || !q) return 0;
-  const phrases = words.toLowerCase().split(',').map(phrase => phrase.trim());
+  const phrases = fold(words).split(',').map(phrase => phrase.trim());
   if (phrases.includes(q)) return 650;
   if (q.length < 3) return 0;
   return phrases.some(phrase => phrase.startsWith(q) || wordsOf(phrase).some(word => word.startsWith(q))) ? 450 : 0;
@@ -223,6 +226,18 @@ export function rankCommand(cmd: Command, query: string, displayLabel?: string, 
     scoreWords(query, cmd.words));
 }
 
+interface RankedCommand { cmd: Command; index: number; rank: number }
+
+function rankAll(
+  commands: readonly Command[], query: string,
+  displayLabel: (command: Command) => string, displayCategory: (command: Command) => string,
+): RankedCommand[] {
+  const byWords = rankByWords(query, commands.map(cmd => `${cmd.label} ${displayLabel(cmd)} ${cmd.words ?? ''} ${cmd.keywords}`));
+  return commands.map((cmd, index) => ({
+    cmd, index, rank: Math.max(rankCommand(cmd, query, displayLabel(cmd), displayCategory(cmd)), byWords[index]),
+  }));
+}
+
 /** Equal matches use most-recent usage, then the original registry order. */
 export function searchCommands(
   commands: readonly Command[], query: string, recentIds: readonly string[],
@@ -230,10 +245,7 @@ export function searchCommands(
   displayCategory: (command: Command) => string = command => command.category,
 ): Command[] {
   const recent = new Map(recentIds.map((id, index) => [id, index]));
-  const byWords = rankByWords(query, commands.map(cmd => `${cmd.label} ${displayLabel(cmd)} ${cmd.words ?? ''} ${cmd.keywords}`));
-  const ranked = commands.map((cmd, index) => ({
-    cmd, index, rank: Math.max(rankCommand(cmd, query, displayLabel(cmd), displayCategory(cmd)), byWords[index]),
-  }));
+  const ranked = rankAll(commands, query, displayLabel, displayCategory);
   // Direct label/metadata hits answer the query; loose subsequences only help
   // recover a typo when there are no direct hits (#8946). Category hits start at 200.
   const minimumRank = ranked.some(item => item.rank >= 200) ? 200 : 1;
@@ -242,6 +254,14 @@ export function searchCommands(
     || (recent.get(a.cmd.id) ?? Infinity) - (recent.get(b.cmd.id) ?? Infinity)
     || a.index - b.index,
   ).map(item => item.cmd);
+}
+
+/** The commands a query names outright: no typo guesses and no whole categories. `loose` also takes single words of a longer query. */
+export function namedCommands(
+  commands: readonly Command[], query: string, loose: boolean, displayLabel: (command: Command) => string,
+): Command[] {
+  return rankAll(commands, query, displayLabel, () => '').filter(item => item.rank >= (loose ? 201 : 300))
+    .sort((a, b) => b.rank - a.rank || a.index - b.index).map(item => item.cmd);
 }
 
 // ── Recent usage ───────────────────────────────────────────────────────

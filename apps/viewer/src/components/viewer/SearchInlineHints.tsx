@@ -8,12 +8,16 @@
  * toolbar's cold boot does not pull in `selector-to-rules.ts`.
  */
 
+import { Suspense } from 'react';
 import { Search, Clock, X } from 'lucide-react';
 import { CommandPaletteIcon } from '@/icons';
 import { cn } from '@/lib/utils';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { useTranslation } from '@/i18n';
 import { PlainButton } from '@/components/ui/plain-button';
+import { lazyChunk } from '@/lib/lazy-chunk';
+
+const FunctionMatches = lazyChunk(() => import('./FunctionMatches').then((m) => ({ default: m.FunctionMatches })));
 
 interface VimCycleHintProps {
   query: string;
@@ -120,7 +124,11 @@ export function FunctionSearchRow({ query, highlighted, onOpen }: FunctionSearch
     >
       <CommandPaletteIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate">
-        {text ? t('searchModal.inline.functionsFor', { query: text }) : t('searchModal.inline.functions')}
+        {text ? (
+          <Suspense fallback={t('searchModal.inline.functionsFor', { query: text })}>
+            <FunctionMatches query={text} loose={highlighted} />
+          </Suspense>
+        ) : t('searchModal.inline.functions')}
       </span>
       <kbd className="shrink-0 rounded border border-border bg-muted px-1 font-mono text-2xs text-muted-foreground">{shortcutLabel('ui.commandPalette')}</kbd>
     </PlainButton>

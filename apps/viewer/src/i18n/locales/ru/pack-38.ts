@@ -171,6 +171,7 @@ export const pack38Ru = {
   "searchModal.inline.searchAriaLabel": "Поиск элементов и функций",
   "searchModal.inline.functions": "Найти функцию",
   "searchModal.inline.functionsFor": "Функции: «{query}»",
+  "searchModal.inline.functionsFound": "Функции: {names}",
   "searchModal.inline.clearFiltersAriaLabel": "Очистить фильтры",
   "searchModal.inline.advancedFilter": "Расширенный фильтр",
   "searchModal.inline.advancedFilterActiveAriaLabel": "Расширенный фильтр — активно {count}",
@@ -187,7 +188,7 @@ export const pack38Ru = {
     other: "Индексация {count} модели… результаты появляются по мере готовности строк к поиску.",
   },
   "searchModal.inline.selectorSyntaxHint": "Похоже на синтаксис селектора. Это поле ищет по именам, типам IFC и GlobalIds — запустите селектор на вкладке Фильтр (Дополнительно, ниже).",
-  "searchModal.inline.noResultsHint": "Результаты отсутствуют — попробуйте ввести имя, тип IFC или полный GlobalId.",
+  "searchModal.inline.noResultsHint": "Нет элемента с таким именем, типом или GlobalId.",
   "searchModal.inline.unnamed": "безымянный",
   "searchModal.inline.resultCountHint": {
     one: "{count} результат · ↑↓ · ↵ · ⇧↵ · Esc",

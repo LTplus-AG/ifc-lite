@@ -167,6 +167,7 @@ export const pack40It = {
   "searchModal.inline.searchAriaLabel": "Cerca elementi e funzioni",
   "searchModal.inline.functions": "Trova una funzione",
   "searchModal.inline.functionsFor": "Funzioni: «{query}»",
+  "searchModal.inline.functionsFound": "Funzioni: {names}",
   "searchModal.inline.clearFiltersAriaLabel": "Cancella filtri",
   "searchModal.inline.advancedFilter": "Filtro avanzato",
   "searchModal.inline.advancedFilterActiveAriaLabel": "Filtro avanzato — {count} attivi",
@@ -183,7 +184,7 @@ export const pack40It = {
     "many": "Indicizzazione di {count} modelli… i risultati appaiono man mano che le righe diventano ricercabili."
   },
   "searchModal.inline.selectorSyntaxHint": "Sembra una sintassi di selettore. Questo campo cerca nomi, tipi IFC e GlobalId: esegui un selettore dalla scheda Filtro (Avanzate, sotto).",
-  "searchModal.inline.noResultsHint": "Nessun risultato: prova un nome, un tipo IFC o un GlobalId completo.",
+  "searchModal.inline.noResultsHint": "Nessun elemento con questo nome, tipo o GlobalId.",
   "searchModal.inline.unnamed": "senza nome",
   "searchModal.inline.resultCountHint": {
     "one": "{count} risultato · ↑↓ · ↵ · ⇧↵ · Esc",

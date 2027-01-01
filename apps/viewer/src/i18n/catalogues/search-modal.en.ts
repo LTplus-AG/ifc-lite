@@ -114,6 +114,7 @@ export const searchModalEn = {
   'searchModal.inline.searchAriaLabel': 'Search parts and functions',
   'searchModal.inline.functions': 'Find a function',
   'searchModal.inline.functionsFor': 'Functions: “{query}”',
+  'searchModal.inline.functionsFound': 'Functions: {names}',
   'searchModal.inline.clearFiltersAriaLabel': 'Clear filters',
   'searchModal.inline.advancedFilter': 'Advanced filter',
   'searchModal.inline.advancedFilterActiveAriaLabel': 'Advanced filter — {count} active',
@@ -130,7 +131,7 @@ export const searchModalEn = {
   },
   'searchModal.inline.selectorSyntaxHint':
     'That reads as selector syntax. This box searches names, IFC types and GlobalIds — run a selector from the Filter tab (Advanced, below).',
-  'searchModal.inline.noResultsHint': 'No results — try a name, IFC type, or full GlobalId.',
+  'searchModal.inline.noResultsHint': 'No part with this name, type or GlobalId.',
   'searchModal.inline.unnamed': 'unnamed',
   'searchModal.inline.resultCountHint': {
     one: '{count} result · ↑↓ · ↵ · ⇧↵ · Esc',

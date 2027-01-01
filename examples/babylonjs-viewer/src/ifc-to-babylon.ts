@@ -26,9 +26,6 @@ import {
 import type { AbstractEngine } from '@babylonjs/core';
 import type { MeshData, GeometryResult } from '@ifc-lite/geometry';
 
-/** Map from expressId → Babylon.js mesh, for picking / highlighting */
-export type ExpressIdMap = Map<number, Mesh>;
-
 /**
  * Maps a contiguous triangle range within a merged mesh back to an expressId.
  * `start` and `count` are in triangle units (i.e. faceId from scene.pick).
@@ -101,16 +98,13 @@ export function meshDataToBabylon(meshData: MeshData, scene: Scene): Mesh {
 }
 
 /**
- * Convert an entire GeometryResult into a Babylon.js TransformNode tree.
- *
- * Returns the root node and an expressId→Mesh map for picking.
+ * Convert an entire GeometryResult into a Babylon.js TransformNode tree, with one mesh per color.
  */
-export function geometryResultToBatched(result: GeometryResult, scene: Scene): {
-  root: TransformNode;
-  expressIdMap: ExpressIdMap;
-} {
+export function geometryResultToBatched(
+  result: Pick<GeometryResult, 'meshes'>,
+  scene: Scene,
+): { root: TransformNode } {
   const root = new TransformNode('model-root', scene);
-  const expressIdMap: ExpressIdMap = new Map();
 
   const colorBuckets = new Map<string, MeshData[]>();
   for (const mesh of result.meshes) {
@@ -169,13 +163,9 @@ export function geometryResultToBatched(result: GeometryResult, scene: Scene): {
 
     batchedMesh.material = material;
     batchedMesh.parent = root;
-
-    for (const m of meshes) {
-      expressIdMap.set(m.expressId, batchedMesh);
-    }
   }
 
-  return { root, expressIdMap };
+  return { root };
 }
 
 /**
@@ -189,11 +179,9 @@ export function geometryResultToBatched(result: GeometryResult, scene: Scene): {
  */
 export function batchWithVertexColors(meshes: MeshData[], scene: Scene): {
   root: TransformNode;
-  expressIdMap: ExpressIdMap;
   triangleMaps: TriangleMaps;
 } {
   const root = new TransformNode('batch-root', scene);
-  const expressIdMap: ExpressIdMap = new Map();
   const triangleMaps: TriangleMaps = new Map();
 
   const opaque = meshes.filter((m) => m.color[3] >= 1);
@@ -203,7 +191,6 @@ export function batchWithVertexColors(meshes: MeshData[], scene: Scene): {
     const { mesh, triangleRanges } = mergeWithVertexColors(opaque, scene, false);
     mesh.parent = root;
     triangleMaps.set(mesh, triangleRanges);
-    for (const m of opaque) expressIdMap.set(m.expressId, mesh);
   }
 
   if (transparent.length > 0) {
@@ -221,11 +208,10 @@ export function batchWithVertexColors(meshes: MeshData[], scene: Scene): {
       const { mesh, triangleRanges } = mergeWithVertexColors(group, scene, true, alpha);
       mesh.parent = root;
       triangleMaps.set(mesh, triangleRanges);
-      for (const m of group) expressIdMap.set(m.expressId, mesh);
     }
   }
 
-  return { root, expressIdMap, triangleMaps };
+  return { root, triangleMaps };
 }
 
 /**

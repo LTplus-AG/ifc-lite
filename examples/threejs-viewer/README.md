@@ -76,10 +76,12 @@ For large files it then starts fewer workers, or loads on the main thread.
 | File | Purpose |
 |------|---------|
 | `src/main.ts` | Three.js scene setup, streaming loader, picking, panel wiring |
+| `src/load-model.ts` | Shows a model batch by batch; a second file stops the load of the first one |
 | `src/model-meshes.ts` | Loads the model: every built part, without type geometry |
 | `src/ifc-to-threejs.ts` | MeshData → Three.js conversion + triangle-map for picking |
 | `src/ifc-data.ts` | `@ifc-lite/parser` wrapper — data store + entity attribute/pset queries |
 | `compare.html`, `src/compare.ts` | Second page (`/compare.html`): loads two versions of a model and colours added, changed and deleted elements |
+| `src/compare-geometry.ts` | Brings two models into one frame and compares the shape and place of an element |
 | `src/data-fingerprint.ts` | Local copy of the `@ifc-lite/diff` data fingerprint used by the compare page |
 | `src/federation-registry.ts` | Local copy of `@ifc-lite/renderer`'s multi-model ID offsets used by the compare page |
 
@@ -101,17 +103,22 @@ for await (const meshes of streamModelMeshes(geometry, new Uint8Array(rawBuffer)
 ### 2. Batched by color (fewer draw calls)
 
 ```typescript
+import type { MeshData } from '@ifc-lite/geometry';
 import { geometryResultToBatched } from './ifc-to-threejs';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { createGeometryProcessor, streamModelMeshes } from './model-meshes';
 
-const { group, expressIdMap } = geometryResultToBatched({
-  ...geometryResult,
-  meshes: selectModelMeshes(geometryResult.meshes), // without type geometry
-});
-scene.add(group);
+const geometry = createGeometryProcessor();
+await geometry.init();
+const allMeshes: MeshData[] = [];
+for await (const meshes of streamModelMeshes(geometry, new Uint8Array(rawBuffer))) {
+  allMeshes.push(...meshes);
+}
+scene.add(geometryResultToBatched({ meshes: allMeshes }).group);
 ```
 
 ### 3. Vertex-color batching with picking (best performance)
+
+`allMeshes` comes from the same loop as in pattern 2.
 
 ```typescript
 import { batchWithVertexColors, findEntityByFace } from './ifc-to-threejs';

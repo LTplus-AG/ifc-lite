@@ -14,9 +14,9 @@ import { FreeCamera, Matrix, NullEngine, Vector3, type AbstractEngine, type Abst
 import type { GeometryProcessor, MeshData } from '@ifc-lite/geometry';
 import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { makeHall } from './support/hall.js';
+import { FAR, makeHall } from './support/hall.js';
 import { installNodeWorkers } from './support/node-worker.js';
-import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces } from './support/places.js';
+import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces, movedLike } from './support/places.js';
 
 vi.mock('../src/utils/config-fixers.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/utils/config-fixers.js')>();
@@ -58,14 +58,14 @@ async function sourceOf<T>(dir: string, file: string): Promise<T> {
 }
 
 /** Load the hall with the project's own code. */
-async function load(dir: string): Promise<MeshData[]> {
+async function load(dir: string, bytes = hall.bytes): Promise<MeshData[]> {
   const { createGeometryProcessor, streamModelMeshes } = await sourceOf<ModelMeshes>(dir, 'model-meshes.ts');
   const geometry = createGeometryProcessor();
   const before = workers.started();
   const all: MeshData[] = [];
   try {
     await geometry.init();
-    for await (const meshes of streamModelMeshes(geometry, hall.bytes)) all.push(...meshes);
+    for await (const meshes of streamModelMeshes(geometry, bytes)) all.push(...meshes);
   } finally {
     geometry.dispose();
   }
@@ -81,6 +81,7 @@ describe('browser starters show every part in its place, and nothing else', () =
     const meshes = await load(dir);
     for (const mesh of meshes) {
       const object = meshDataToThree(mesh);
+      drawn.addTriangles(object.userData.expressId, object.geometry.getIndex()!.count / 3);
       const { min, max } = new THREE.Box3().setFromObject(object);
       drawn.add(object.userData.expressId, min.x, min.y, min.z);
       drawn.add(object.userData.expressId, max.x, max.y, max.z);
@@ -104,6 +105,7 @@ describe('browser starters show every part in its place, and nothing else', () =
     for (const data of await load(dir)) {
       const mesh = meshDataToBabylon(data, scene);
       mesh.computeWorldMatrix(true);
+      drawn.addTriangles(mesh.metadata.expressId, mesh.getTotalIndices() / 3);
       const { minimumWorld: min, maximumWorld: max } = mesh.getBoundingInfo().boundingBox;
       drawn.add(mesh.metadata.expressId, min.x, min.y, min.z);
       drawn.add(mesh.metadata.expressId, max.x, max.y, max.z);
@@ -125,11 +127,21 @@ describe('browser starters show every part in its place, and nothing else', () =
     for (const mesh of await load(create(createReactTemplate))) addToBoxes(drawn, mesh);
     expect(compareWithPlaces(drawn.boxes, hall.places)).toEqual(ALL_IN_PLACE);
   });
+
+  it('far from zero: the engine moves the hall as a whole, and every element keeps its place in it', async () => {
+    const far = makeHall({ at: FAR });
+    const drawn = new ElementBoxes();
+    for (const mesh of await load(create(createThreejsTemplate), far.bytes)) addToBoxes(drawn, mesh);
+    const near = movedLike(drawn.boxes, far.places);
+    expect(Math.hypot(...near.by), 'the shift has to happen').toBeGreaterThan(2_000_000);
+    expect(compareWithPlaces(drawn.boxes, near.places)).toEqual(ALL_IN_PLACE);
+  });
 });
 
 /** The renderer package adds `origin` itself, so the hand-over is checked with it. */
 function addToBoxes(drawn: ElementBoxes, mesh: MeshData): void {
   const [ox, oy, oz] = mesh.origin ?? [0, 0, 0];
+  drawn.addTriangles(mesh.expressId, mesh.indices.length / 3);
   for (let i = 0; i < mesh.positions.length; i += 3) {
     drawn.add(mesh.expressId, mesh.positions[i] + ox, mesh.positions[i + 1] + oy, mesh.positions[i + 2] + oz);
   }

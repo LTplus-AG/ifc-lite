@@ -10,10 +10,10 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import * as THREE from 'three';
-import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
-import { makeHall } from '../../../packages/create-ifc-lite/test/support/hall.js';
+import type { MeshData } from '@ifc-lite/geometry';
+import { FAR, makeHall } from '../../../packages/create-ifc-lite/test/support/hall.js';
 import { installNodeWorkers } from '../../../packages/create-ifc-lite/test/support/node-worker.js';
-import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces, loadHouse, skipHouse } from '../../../packages/create-ifc-lite/test/support/places.js';
+import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces, loadHouse, movedLike, skipHouse } from '../../../packages/create-ifc-lite/test/support/places.js';
 import {
   addStreamingBatchToScene, batchWithVertexColors, geometryResultToBatched, geometryResultToThree, type TriangleMaps,
 } from '../src/ifc-to-threejs.js';
@@ -43,6 +43,7 @@ function boxesOfMerged(triangleMaps: TriangleMaps): ElementBoxes['boxes'] {
     assert.ok(index);
     assert.equal(ranges.reduce((sum, range) => sum + range.count, 0), index.count / 3, 'every triangle belongs to an element');
     for (const { expressId, start, count } of ranges) {
+      found.addTriangles(expressId, count);
       for (let i = start * 3; i < (start + count) * 3; i++) {
         point.fromBufferAttribute(position, index.getX(i)).applyMatrix4(mesh.matrixWorld);
         found.add(expressId, point.x, point.y, point.z);
@@ -59,6 +60,7 @@ function boxesOfObjects(root: THREE.Object3D): ElementBoxes['boxes'] {
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     const box = new THREE.Box3().setFromObject(object);
+    found.addTriangles(object.userData.expressId, object.geometry.getIndex()!.count / 3);
     found.add(object.userData.expressId, box.min.x, box.min.y, box.min.z);
     found.add(object.userData.expressId, box.max.x, box.max.y, box.max.z);
   });
@@ -71,7 +73,7 @@ test('the hall: 213 elements where the file puts them, 200 of them equal posts, 
   assert.equal(hall.places.size, 213);
   assert.deepEqual(compareWithPlaces(boxesOfMerged(batchWithVertexColors(meshes).triangleMaps), hall.places), ALL_IN_PLACE);
 
-  const result = { meshes } as GeometryResult;
+  const result = { meshes };
   assert.deepEqual(compareWithPlaces(boxesOfObjects(geometryResultToThree(result).group), hall.places), ALL_IN_PLACE);
   const streamed = addStreamingBatchToScene(meshes, new THREE.Scene(), new Map());
   assert.deepEqual(compareWithPlaces(boxesOfObjects(streamed), hall.places), ALL_IN_PLACE);
@@ -82,6 +84,14 @@ test('the hall: 213 elements where the file puts them, 200 of them equal posts, 
   assert.ok(merged.min.distanceTo(single.min) < 0.001 && merged.max.distanceTo(single.max) < 0.001);
 });
 
+test('a hall far from zero: the engine moves it as a whole, and every element keeps its place in it', async () => {
+  const hall = makeHall({ at: FAR });
+  const drawn = boxesOfMerged(batchWithVertexColors(await load(hall.bytes)).triangleMaps);
+  const near = movedLike(drawn, hall.places);
+  assert.ok(Math.hypot(...near.by) > 2_000_000, 'the shift has to happen, otherwise this proves nothing');
+  assert.deepEqual(compareWithPlaces(drawn, near.places), ALL_IN_PLACE);
+});
+
 test('the FZK house: 83 of 83 elements in place, and nothing extra', { skip: skipHouse }, async () => {
   const house = await loadHouse((bytes) => geometry.process(bytes));
   assert.ok(house);
@@ -90,7 +100,7 @@ test('the FZK house: 83 of 83 elements in place, and nothing extra', { skip: ski
   const { triangleMaps } = batchWithVertexColors(meshes);
   assert.deepEqual(compareWithPlaces(boxesOfMerged(triangleMaps), house.places), ALL_IN_PLACE);
 
-  const roof = geometryResultToThree({ meshes: meshes.filter((mesh) => mesh.expressId === 59553) } as GeometryResult);
+  const roof = geometryResultToThree({ meshes: meshes.filter((mesh) => mesh.expressId === 59553) });
   assert.deepEqual(shownColours(roof.group), [[0.745, 0.337, 0.094, 1]], 'the roof tiles are rgb(190, 86, 24)');
 });
 
@@ -117,7 +127,7 @@ test('on the screen, colours are the ones from the file, and glass stays see-thr
     { ...triangle, expressId: 2, color: [0.6, 0.7, 0.8, 0.3] },
   ];
   const expected = meshes.map((mesh) => [...mesh.color]);
-  assert.deepEqual(shownColours(geometryResultToThree({ meshes } as GeometryResult).group), expected);
-  assert.deepEqual(shownColours(geometryResultToBatched({ meshes } as GeometryResult).group), expected);
+  assert.deepEqual(shownColours(geometryResultToThree({ meshes }).group), expected);
+  assert.deepEqual(shownColours(geometryResultToBatched({ meshes }).group), expected);
   assert.deepEqual(shownColours(batchWithVertexColors(meshes).group), expected);
 });

@@ -212,32 +212,42 @@ window.addEventListener('resize', () => engine.resize());
 engine.runRenderLoop(() => scene.render());
 
 // File loading
-fileInput.addEventListener('change', async () => {
+// One load at a time. A new file stops the load before it, or the parts of both
+// models end up in one scene.
+let current = new AbortController();
+let running: Promise<void> = Promise.resolve();
+fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
   if (!file) return;
+  current.abort();
+  const { signal } = (current = new AbortController());
+  running = running.then(() => load(file, signal));
+});
 
+async function load(file: File, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
   status.textContent = 'Loading ' + file.name + '...';
 
   try {
     await geometry.init();
     const buffer = new Uint8Array(await file.arrayBuffer());
+    if (signal.aborted) return;
 
     // Clear previous model
-    const toDispose = scene.meshes.slice();
-    for (const mesh of toDispose) {
-      if (mesh.material) mesh.material.dispose();
-      mesh.dispose();
-    }
+    for (const mesh of scene.meshes.slice()) mesh.dispose(false, true); // with its material
 
     // Stream geometry
     let count = 0;
-    for await (const meshes of streamModelMeshes(geometry, buffer)) {
+    for await (const meshes of streamModelMeshes(geometry, buffer, { signal })) {
+      if (signal.aborted) return;
       for (const mesh of meshes) {
         meshDataToBabylon(mesh, scene);
       }
       count += meshes.length;
       status.textContent = 'Loaded ' + count + ' meshes...';
     }
+
+    if (signal.aborted) return;
 
     // Fit camera
     let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -263,10 +273,11 @@ fileInput.addEventListener('change', async () => {
 
     status.textContent = file.name + ' — ' + count + ' meshes';
   } catch (err) {
+    if (signal.aborted) return;
     status.textContent = 'Error: ' + (err instanceof Error ? err.message : String(err));
     console.error(err);
   }
-});
+}
 `);
 
   writeGitignore(targetDir);

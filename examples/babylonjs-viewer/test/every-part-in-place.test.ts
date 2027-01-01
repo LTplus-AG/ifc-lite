@@ -12,10 +12,10 @@ import { after, before, test } from 'node:test';
 import {
   FreeCamera, Matrix, Mesh, NullEngine, StandardMaterial, Vector3, VertexBuffer, type AbstractMesh, type TransformNode,
 } from '@babylonjs/core';
-import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
-import { makeHall } from '../../../packages/create-ifc-lite/test/support/hall.js';
+import type { MeshData } from '@ifc-lite/geometry';
+import { FAR, makeHall } from '../../../packages/create-ifc-lite/test/support/hall.js';
 import { installNodeWorkers } from '../../../packages/create-ifc-lite/test/support/node-worker.js';
-import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces, loadHouse, skipHouse } from '../../../packages/create-ifc-lite/test/support/places.js';
+import { ALL_IN_PLACE, ElementBoxes, compareWithPlaces, loadHouse, movedLike, skipHouse } from '../../../packages/create-ifc-lite/test/support/places.js';
 import {
   batchWithVertexColors, computeBounds, createIfcScene, geometryResultToBatched, meshDataToBabylon, type TriangleMaps,
 } from '../src/ifc-to-babylon.js';
@@ -41,6 +41,7 @@ function addTriangles(found: ElementBoxes, id: number, mesh: AbstractMesh, start
   const indices = mesh.getIndices();
   assert.ok(positions && indices);
   const end = count === undefined ? indices.length : (start + count) * 3;
+  found.addTriangles(id, end / 3 - start);
   for (let i = start * 3; i < end; i++) {
     const at = Vector3.TransformCoordinates(Vector3.FromArray(positions, indices[i] * 3), world);
     found.add(id, at.x, at.y, at.z);
@@ -70,9 +71,19 @@ test('the hall: 213 elements where the file puts them, 200 of them equal posts, 
   assert.deepEqual(compareWithPlaces(single.boxes, hall.places), ALL_IN_PLACE);
 
   // Merged by colour there is no table of elements, but the whole has to fill the same space.
-  const byColour = computeBounds(geometryResultToBatched({ meshes } as GeometryResult, scene).root);
+  const byColour = computeBounds(geometryResultToBatched({ meshes }, scene).root);
   const whole = computeBounds(merged.root);
   assert.ok(Vector3.Distance(byColour.center, whole.center) < 0.001 && Vector3.Distance(byColour.size, whole.size) < 0.001);
+  scene.dispose();
+});
+
+test('a hall far from zero: the engine moves it as a whole, and every element keeps its place in it', async () => {
+  const hall = makeHall({ at: FAR });
+  const scene = createIfcScene(engine);
+  const drawn = boxesOfMerged(batchWithVertexColors(await load(hall.bytes), scene).triangleMaps);
+  const near = movedLike(drawn, hall.places);
+  assert.ok(Math.hypot(...near.by) > 2_000_000, 'the shift has to happen, otherwise this proves nothing');
+  assert.deepEqual(compareWithPlaces(drawn, near.places), ALL_IN_PLACE);
   scene.dispose();
 });
 
@@ -121,7 +132,7 @@ test('on the screen, colours are the ones from the file, and glass stays see-thr
   const scene = createIfcScene(engine);
   assert.deepEqual(meshes.map((mesh) => shownColour(meshDataToBabylon(mesh, scene))), expected);
   const inGroup = (root: TransformNode) => root.getChildMeshes(false, (node): node is Mesh => node instanceof Mesh).map(shownColour);
-  assert.deepEqual(inGroup(geometryResultToBatched({ meshes } as GeometryResult, scene).root), expected);
+  assert.deepEqual(inGroup(geometryResultToBatched({ meshes }, scene).root), expected);
   assert.deepEqual(inGroup(batchWithVertexColors(meshes, scene).root), expected);
   scene.dispose();
 });

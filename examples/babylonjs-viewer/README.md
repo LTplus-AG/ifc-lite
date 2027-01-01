@@ -67,6 +67,7 @@ For large files it then starts fewer workers, or loads on the main thread.
 | File | Purpose |
 |------|---------|
 | `src/main.ts` | Babylon.js scene setup, streaming loader, picking, panel wiring |
+| `src/load-model.ts` | Shows a model batch by batch; a second file stops the load of the first one |
 | `src/model-meshes.ts` | Loads the model: every built part, without type geometry |
 | `src/ifc-to-babylon.ts` | `MeshData` -> Babylon.js conversion + triangle-map for picking |
 | `src/ifc-data.ts` | `@ifc-lite/parser` wrapper - data store + entity attribute/pset queries |

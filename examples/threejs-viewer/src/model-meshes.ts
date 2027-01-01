@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { GeometryProcessor, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
 import {
   geometryClassOf,
   isPlacedGeometryClass,
@@ -24,6 +24,12 @@ export function createGeometryProcessor(): GeometryProcessor {
 /** Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors. */
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
 
+export interface StreamOptions {
+  signal?: AbortSignal;
+  /** Gets the frame of the model at the end: how far it was moved towards zero. */
+  onCoordinateInfo?: (info: CoordinateInfo) => void;
+}
+
 /**
  * Stream the meshes of the model, ready to draw, in batches.
  *
@@ -34,16 +40,20 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
  * - Rooms, zones, openings and virtual elements. To draw one of them, take it
  *   off the list `notBuilt`.
  *
+ * `signal` stops the load and its workers.
+ *
  * `positions` are relative to `mesh.origin`: render position = origin + position.
  */
 export async function* streamModelMeshes(
   geometry: GeometryProcessor,
   bytes: Uint8Array,
+  { signal, onCoordinateInfo }: StreamOptions = {},
 ): AsyncGenerator<MeshData[], void, undefined> {
   const typeGeometry: MeshData[] = [];
   let hasPlacedGeometry = false;
 
-  for await (const event of geometry.processAdaptive(bytes)) {
+  for await (const event of geometry.processAdaptive(bytes, { signal })) {
+    if (event.type === 'complete') onCoordinateInfo?.(event.coordinateInfo);
     if (event.type !== 'batch') continue;
     const visible: MeshData[] = [];
     for (const mesh of event.meshes) {
@@ -57,7 +67,7 @@ export async function* streamModelMeshes(
     if (visible.length > 0) yield visible;
   }
 
-  if (hasPlacedGeometry) return;
+  if (hasPlacedGeometry || signal?.aborted) return;
   const library = selectModelMeshes(typeGeometry);
   if (library.length > 0) yield library;
 }

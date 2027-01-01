@@ -34,16 +34,19 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
  * - Rooms, zones, openings and virtual elements. To draw one of them, take it
  *   off the list `notBuilt`.
  *
+ * `signal` stops the load and its workers.
+ *
  * `positions` are relative to `mesh.origin`: render position = origin + position.
  */
 export async function* streamModelMeshes(
   geometry: GeometryProcessor,
   bytes: Uint8Array,
+  { signal }: { signal?: AbortSignal } = {},
 ): AsyncGenerator<MeshData[], void, undefined> {
   const typeGeometry: MeshData[] = [];
   let hasPlacedGeometry = false;
 
-  for await (const event of geometry.processAdaptive(bytes)) {
+  for await (const event of geometry.processAdaptive(bytes, { signal })) {
     if (event.type !== 'batch') continue;
     const visible: MeshData[] = [];
     for (const mesh of event.meshes) {
@@ -57,7 +60,7 @@ export async function* streamModelMeshes(
     if (visible.length > 0) yield visible;
   }
 
-  if (hasPlacedGeometry) return;
+  if (hasPlacedGeometry || signal?.aborted) return;
   const library = selectModelMeshes(typeGeometry);
   if (library.length > 0) yield library;
 }

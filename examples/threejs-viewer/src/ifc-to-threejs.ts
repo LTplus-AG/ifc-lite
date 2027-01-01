@@ -17,8 +17,14 @@
 import * as THREE from 'three';
 import type { MeshData, GeometryResult } from '@ifc-lite/geometry';
 
-/** Map from expressId → Three.js mesh, for picking / highlighting */
-export type ExpressIdMap = Map<number, THREE.Mesh>;
+/** All Three.js meshes of an element, by expressId. One element can have several, for example one per material. */
+export type ExpressIdMap = Map<number, THREE.Mesh[]>;
+
+function addToMap(map: ExpressIdMap, expressId: number, mesh: THREE.Mesh): void {
+  const known = map.get(expressId);
+  if (known) known.push(mesh);
+  else map.set(expressId, [mesh]);
+}
 
 /**
  * Maps a contiguous triangle range within a merged mesh back to an expressId.
@@ -93,9 +99,9 @@ export function meshDataToThree(mesh: MeshData): THREE.Mesh {
 /**
  * Convert an entire GeometryResult into a Three.js Group.
  *
- * Returns the group and an expressId→Mesh map for picking.
+ * Returns the group and an expressId→meshes map for highlighting.
  */
-export function geometryResultToThree(result: GeometryResult): {
+export function geometryResultToThree(result: Pick<GeometryResult, 'meshes'>): {
   group: THREE.Group;
   expressIdMap: ExpressIdMap;
 } {
@@ -105,7 +111,7 @@ export function geometryResultToThree(result: GeometryResult): {
   for (const mesh of result.meshes) {
     const threeMesh = meshDataToThree(mesh);
     group.add(threeMesh);
-    expressIdMap.set(mesh.expressId, threeMesh);
+    addToMap(expressIdMap, mesh.expressId, threeMesh);
   }
 
   return { group, expressIdMap };
@@ -118,12 +124,8 @@ export function geometryResultToThree(result: GeometryResult): {
  * BufferGeometry objects. For large models this reduces draw calls
  * from thousands to dozens.
  */
-export function geometryResultToBatched(result: GeometryResult): {
-  group: THREE.Group;
-  expressIdMap: ExpressIdMap;
-} {
+export function geometryResultToBatched(result: Pick<GeometryResult, 'meshes'>): { group: THREE.Group } {
   const group = new THREE.Group();
-  const expressIdMap: ExpressIdMap = new Map();
 
   const colorBuckets = new Map<string, MeshData[]>();
   for (const mesh of result.meshes) {
@@ -184,13 +186,9 @@ export function geometryResultToBatched(result: GeometryResult): {
 
     const batchedMesh = new THREE.Mesh(geometry, material);
     group.add(batchedMesh);
-
-    for (const m of meshes) {
-      expressIdMap.set(m.expressId, batchedMesh);
-    }
   }
 
-  return { group, expressIdMap };
+  return { group };
 }
 
 /**
@@ -207,11 +205,9 @@ export function geometryResultToBatched(result: GeometryResult): {
  */
 export function batchWithVertexColors(meshes: MeshData[]): {
   group: THREE.Group;
-  expressIdMap: ExpressIdMap;
   triangleMaps: TriangleMaps;
 } {
   const group = new THREE.Group();
-  const expressIdMap: ExpressIdMap = new Map();
   const triangleMaps: TriangleMaps = new Map();
 
   const opaque = meshes.filter((m) => m.color[3] >= 1);
@@ -221,7 +217,6 @@ export function batchWithVertexColors(meshes: MeshData[]): {
     const { mesh, triangleRanges } = mergeWithVertexColors(opaque, false);
     group.add(mesh);
     triangleMaps.set(mesh, triangleRanges);
-    for (const m of opaque) expressIdMap.set(m.expressId, mesh);
   }
 
   if (transparent.length > 0) {
@@ -239,11 +234,10 @@ export function batchWithVertexColors(meshes: MeshData[]): {
       const { mesh, triangleRanges } = mergeWithVertexColors(group_, true, alpha);
       group.add(mesh);
       triangleMaps.set(mesh, triangleRanges);
-      for (const m of group_) expressIdMap.set(m.expressId, mesh);
     }
   }
 
-  return { group, expressIdMap, triangleMaps };
+  return { group, triangleMaps };
 }
 
 /**
@@ -269,6 +263,15 @@ export function findEntityByFace(
     }
   }
   return null;
+}
+
+/** Free the GPU memory of everything in a group. */
+export function disposeGroup(group: THREE.Object3D): void {
+  group.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    child.geometry.dispose();
+    for (const material of [child.material].flat()) material.dispose();
+  });
 }
 
 /** Merge an array of MeshData into one Mesh with per-vertex RGB colors. */
@@ -354,7 +357,7 @@ export function addStreamingBatchToScene(
   for (const mesh of meshes) {
     const threeMesh = meshDataToThree(mesh);
     batchGroup.add(threeMesh);
-    expressIdMap.set(mesh.expressId, threeMesh);
+    addToMap(expressIdMap, mesh.expressId, threeMesh);
   }
   scene.add(batchGroup);
   return batchGroup;

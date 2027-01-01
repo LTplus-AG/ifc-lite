@@ -183,8 +183,8 @@ const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = false;
 
 // Lighting
-scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+scene.add(new THREE.AmbientLight(0xffffff, 1.4));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.8);
 dirLight.position.set(50, 80, 50);
 scene.add(dirLight);
 
@@ -209,46 +209,54 @@ resize();
 })();
 
 // File loading
-fileInput.addEventListener('change', async () => {
+// One load at a time. A new file stops the load before it, or the parts of both
+// models end up in one scene.
+let current = new AbortController();
+let running: Promise<void> = Promise.resolve();
+fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
   if (!file) return;
+  current.abort();
+  const { signal } = (current = new AbortController());
+  running = running.then(() => load(file, signal));
+});
 
+let model = new THREE.Group();
+
+async function load(file: File, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
   status.textContent = 'Loading ' + file.name + '...';
 
   try {
     await geometry.init();
     const buffer = new Uint8Array(await file.arrayBuffer());
+    if (signal.aborted) return;
 
     // Clear previous model and release GPU resources
-    const toRemove = scene.children.filter(
-      (c) => c instanceof THREE.Mesh || c instanceof THREE.Group
-    );
-    for (const obj of toRemove) {
-      scene.remove(obj);
-      obj.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) {
-            child.material.forEach((m) => m.dispose());
-          } else {
-            child.material.dispose();
-          }
-        }
-      });
-    }
+    scene.remove(model);
+    model.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.geometry.dispose();
+      child.material.dispose();
+    });
+    model = new THREE.Group();
+    scene.add(model);
 
     // Stream geometry
     let count = 0;
-    for await (const meshes of streamModelMeshes(geometry, buffer)) {
+    for await (const meshes of streamModelMeshes(geometry, buffer, { signal })) {
+      if (signal.aborted) return;
       for (const mesh of meshes) {
-        scene.add(meshDataToThree(mesh));
+        model.add(meshDataToThree(mesh));
       }
       count += meshes.length;
       status.textContent = 'Loaded ' + count + ' meshes...';
     }
 
+    if (signal.aborted) return;
+
     // Fit camera
-    const box = new THREE.Box3().setFromObject(scene);
+    const box = new THREE.Box3().setFromObject(model);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const d = Math.max(size.x, size.y, size.z) * 1.5;
@@ -261,10 +269,11 @@ fileInput.addEventListener('change', async () => {
 
     status.textContent = file.name + ' — ' + count + ' meshes';
   } catch (err) {
+    if (signal.aborted) return;
     status.textContent = 'Error: ' + (err instanceof Error ? err.message : String(err));
     console.error(err);
   }
-});
+}
 `);
 
   writeGitignore(targetDir);

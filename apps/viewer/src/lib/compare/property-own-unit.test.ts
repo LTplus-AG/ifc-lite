@@ -167,6 +167,19 @@ describe('the details of a change', () => {
     assert.deepEqual(await compare(pressure('1234567890123456.', Pa), pressure('1234567890123457.', Pa)), { changed: true, rows: ['Size: 1234567890123456 -> 1234567890123457'] });
   });
 
+  it('take a length up to 1e11 m in m and in mm as one, and keep real differences of any size', async () => {
+    const same = (metres: string, millimetres: string) => compare(load(length(metres)), load(length(millimetres), MM));
+    for (const [metres, millimetres] of [['5264868310.31035', '5264868310310.35'], ['10000000000.125', '10000000000125.'], ['99999999999.1257', '99999999999125.7']]) {
+      assert.deepEqual(await same(metres, millimetres), SAME, metres);
+    }
+    assert.deepEqual(await compare(load('IFCPRESSUREMEASURE(559512755.23345)', '#22'), load('IFCPRESSUREMEASURE(559.51275523345)', '#24')), SAME);
+    assert.equal((await same('99999999999.1257', '99999999999125.8')).changed, true);
+    assert.deepEqual(await same('1000000000000.125', '1000000000000125.'), SAME);
+    assert.deepEqual(await compare(load(length('1000000000000.125')), load(length('1000000000000.126'))), { changed: true, rows: ['Size: 1000000000000.125 -> 1000000000000.126'] });
+    assert.deepEqual(await compare(load(length('1000000000000125.'), MM), load(length('1000000000000126.'), MM)), { changed: true, rows: ['Size: 1000000000000125 -> 1000000000000126'] });
+    assert.equal((await same('1000000000000.125', '1000000000000126.')).changed, true);
+  });
+
   it('list a change of either of two properties with one name', async () => {
     const two = (first: string, second: string) => load(`IFCLABEL('${first}')`, '$', { second: `IFCLABEL('${second}')` });
     assert.deepEqual(await compare(two('a', 'b'), two('c', 'b')), { changed: true, rows: ['Size: a -> c'] });

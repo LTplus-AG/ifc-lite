@@ -68,27 +68,23 @@ const NEARLY_ZERO_WITHOUT_UNIT = 1e-15;
  * - {@link NEARLY_ZERO} is 0 where noise can arise. Any other value is 0 only when it is 0, because a vapour
  *   permeability of 2e-10 is real. `unitType` says what the value measures. Without one the value can still have a unit,
  *   so the limit for a number without a unit is in {@link scaledPropertyValue}, not here.
- * - 13 significant digits come first. Else 1000.05 mm and 1.00005 m would round to different sides. Not from 1e9
- *   upwards: there they are fewer than 4 decimals, and would make two large whole numbers one. A converted value loses
- *   its noise there in {@link roundConverted}.
+ * - Below 1e10, 13 or 15 significant digits come first. Else 1000.05 mm and 1.00005 m would round to different sides.
+ *   They always leave 4 decimals. From 1e10 upwards they would not help, and soon make two different values one.
+ * - From about 2.7e11 upwards a double no longer holds the fourth decimal reliably after a conversion. One value in two
+ *   units can then count as two, and a difference in the last decimals can be missed.
  *
  * Non-finite input (NaN, Infinity — a malformed STEP value) passes through unrounded rather than collapsing to 0, so it
  * still hashes as the distinct, non-numeric-looking value it is instead of silently matching every other malformed one.
  */
 export function roundToScale(value: number, unitType?: string): number {
   if (!Number.isFinite(value)) return value;
-  const exact = Math.abs(value) < 1e9 ? Number(value.toPrecision(13)) : value;
+  const given = Math.abs(value);
+  const exact = given < 1e10 ? Number(value.toPrecision(given < 1e8 ? 13 : 15)) : value;
   const size = Math.abs(exact);
   if (size === 0 || size < ((unitType !== undefined && NEARLY_ZERO[unitType]) || 0)) return 0;
-  return size < 0.1 ? Number(exact.toPrecision(4)) : Math.round(exact * 1e4) / 1e4;
-}
-
-/**
- * {@link roundToScale} for `value` converted to `si`. From 1e9 upwards a conversion leaves noise in the 4 decimals
- * (260.958 GPa is not exactly 260958000000 Pa), so 15 digits come first. A number that needs no conversion keeps them all.
- */
-function roundConverted(value: number, si: number, unitType?: string): number {
-  return roundToScale(si !== value && Math.abs(si) >= 1e9 ? Number(si.toPrecision(15)) : si, unitType);
+  if (size < 0.1) return Number(exact.toPrecision(4));
+  // Multiplying a large number by 1e4 is not exact, and would turn the noise of 260.958 GPa in Pa into 0.0001.
+  return size < 1e9 ? Math.round(exact * 1e4) / 1e4 : Number(exact.toFixed(4));
 }
 
 type PropertyUnit = Pick<Property, 'unit' | 'unitSiScale' | 'unitSiOffset'>;
@@ -136,7 +132,7 @@ export function scaledPropertyValue(
     if (unitSiScale === undefined) return inUnknownUnit(value, '');
     const dimension = unitType ?? explicitDimension(property, store);
     const offset = unitSiOffset({ symbol: unit, siOffset: property.unitSiOffset }, dimension);
-    const scaled = roundConverted(value, value * unitSiScale + offset, dimension);
+    const scaled = roundToScale(value * unitSiScale + offset, dimension);
     return dimension && dimension !== 'USERDEFINED'
       ? { UnitType: dimension, value: scaled }
       : { unit, value: scaled };
@@ -146,7 +142,7 @@ export function scaledPropertyValue(
   }
   const scaled = scaleMeasureValue(value, dataType, projectUnits);
   if (typeof scaled !== 'number') return scaled;
-  const rounded = unitType === undefined && Math.abs(scaled) < NEARLY_ZERO_WITHOUT_UNIT ? 0 : roundConverted(value, scaled, unitType);
+  const rounded = unitType === undefined && Math.abs(scaled) < NEARLY_ZERO_WITHOUT_UNIT ? 0 : roundToScale(scaled, unitType);
   return property && unitType ? { UnitType: unitType, value: rounded } : rounded;
 }
 
@@ -157,7 +153,7 @@ export function scaledPropertyValue(
  */
 export function scaledQuantityValue(quantity: CollectedQuantity, projectUnits: ProjectUnits): number | string {
   const scale = quantitySiScale(quantity, projectUnits), unitType = QUANTITY_UNIT_TYPE[quantity.type];
-  if (!Number.isNaN(scale)) return roundConverted(quantity.value, quantity.value * scale, unitType);
+  if (!Number.isNaN(scale)) return roundToScale(quantity.value * scale, unitType);
   return inUnknownUnit(quantity.value, quantity.explicitUnitUnresolved || !unitType ? '' : unreadUnitText(projectUnits, unitType));
 }
 

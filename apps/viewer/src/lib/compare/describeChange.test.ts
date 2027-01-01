@@ -181,6 +181,34 @@ describe('describeChange - classification', () => {
     assert.deepStrictEqual(await rows(['Ss_25'], []), [{ name, kind: 'removed', before: A, after: undefined }]);
     assert.deepStrictEqual(await rows(['Ss_25', 'Ss_30'], ['Ss_30', 'Ss_25']), []);
   });
+
+  it('has a row when two classifications read like a single one with a comma', async () => {
+    assert.deepStrictEqual(await rows(['A', 'B'], ['A, Uniclass:B']),
+      [{ name: 'Classification', kind: 'changed', before: '"Uniclass:A", "Uniclass:B"', after: '"Uniclass:A, Uniclass:B"' }]);
+  });
+});
+
+describe('describeChange - assigned type', () => {
+  const typed = (type: string) => storeFromStep([
+    "#1=IFCDOOR('1door_c_guid_aaaaaaaaa',$,'Door',$,$,$,$,$,$,$,$,$,$);",
+    `#2=${type};`,
+    "#3=IFCRELDEFINESBYTYPE('0reltypereltypereltype',$,$,$,(#1),#2);",
+  ].join('\n'));
+  const style = (name: string, guid = '0') => `IFCDOORSTYLE('${guid}typetypetypetypetype0',$,${name},$,$,$,$,$,.NOTDEFINED.,.NOTDEFINED.,$,$)`;
+  const type = (name: string) => `IFCDOORTYPE('0typetypetypetypetype0',$,${name},$,$,$,$,$,$,.DOOR.,.NOTDEFINED.,$,$)`;
+  const rows = async (a: string, b: string) =>
+    describeChange(modifiedEntry('IfcDoor'), modelsFor(await typed(a), await typed(b)))!.data.map(({ name, before, after }) => ({ name, before, after }));
+
+  it('has a row for another name, and for another class with the same name', async () => {
+    const name = 'Type assignment';
+    assert.deepStrictEqual(await rows(style("'X'"), type("'Y'")), [{ name, before: 'X', after: 'Y' }]);
+    assert.deepStrictEqual(await rows(style("'X'"), type("'X'")), [{ name, before: 'X (IfcDoorStyle)', after: 'X (IfcDoorType)' }]);
+    assert.deepStrictEqual(await rows(style('$'), type('$')), [{ name, before: 'IfcDoorStyle', after: 'IfcDoorType' }]);
+  });
+
+  it('has no row when a type without a name only got a new GlobalId, as the fingerprint ignores that', async () => {
+    assert.deepStrictEqual(await rows(style('$'), style('$', '1')), []);
+  });
 });
 
 describe('describeChange - resolved material', () => {

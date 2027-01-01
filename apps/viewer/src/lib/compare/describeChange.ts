@@ -240,43 +240,49 @@ function diffFieldMap(
   }
 }
 
-/** The assigned type's stable label (DefinesByType), or '' when untyped.
- *  Mirrors the typeAssignments that go into the data fingerprint. */
-function typeAssignmentLabel(store: IfcDataStore, localId: number): string {
-  const ids = store.relationships.getRelated(localId, RelationshipType.DefinesByType, 'inverse');
-  return ids
-    .map((typeId) => store.entities.getName(typeId) || store.entities.getGlobalId(typeId) || '')
-    .filter(Boolean)
-    .sort()
-    .join(', ');
+/** The assigned types (DefinesByType) by name and class, as the data fingerprint has them. It ignores their GlobalIds. */
+function assignedTypes(store: IfcDataStore, localId: number): Array<{ name: string; type: string }> {
+  return store.relationships.getRelated(localId, RelationshipType.DefinesByType, 'inverse')
+    .map((typeId) => ({ name: store.entities.getName(typeId), type: store.entities.getTypeName(typeId) }));
+}
+
+/** A row for the assigned types: by name, and with the class where the names are the same. Without a name, the class stands alone. */
+function addTypeRow(out: FieldDelta[], a: ReturnType<typeof assignedTypes>, b: ReturnType<typeof assignedTypes>): void {
+  const names = (types: typeof a) => types.map(({ name, type }) => name || type);
+  const full = (types: typeof a) => types.map(({ name, type }) => (name ? `${name} (${type})` : type));
+  if (!addLabelRow(out, 'Type assignment', names(a), names(b))) addLabelRow(out, 'Type assignment', full(a), full(b));
 }
 
 /**
- * The element's resolved material names as one display label, or `''` when it
- * names none.
+ * The element's resolved material names.
  *
  * Mirrors the `materials` slice of the data fingerprint
  * (`buildFingerprints.ts`) so the panel explains exactly the thing that moved
- * the hash. Sorted, because the fingerprint sorts: a label that reordered
- * between revisions would read as a change the diff did not make.
+ * the hash.
  */
-function materialLabel(store: IfcDataStore, localId: number): string {
-  return extractAllMaterialsOnDemand(store, localId)
-    .flatMap(lensMaterialNames)
-    .sort()
-    .join(', ');
+function materialLabels(store: IfcDataStore, localId: number): string[] {
+  return extractAllMaterialsOnDemand(store, localId).flatMap(lensMaterialNames);
 }
 
-/** The element's classifications as one label, sorted and without blank ones like in the data fingerprint. */
-function classificationLabels(store: IfcDataStore, localId: number): string {
-  return extractClassificationsOnDemand(store, localId).map(classificationLabel).filter(Boolean).sort().join(', ');
+/** The element's classifications, without blank ones like in the data fingerprint. */
+function classificationLabels(store: IfcDataStore, localId: number): string[] {
+  return extractClassificationsOnDemand(store, localId).map(classificationLabel).filter(Boolean);
 }
 
-/** A row for a label that differs. `''` means that the side has none. */
-function addLabelRow(out: FieldDelta[], name: string, before: string, after: string): void {
-  if (before === after) return;
-  const kind = before && after ? 'changed' : after ? 'added' : 'removed';
-  out.push({ category: 'attribute', name, before: before || undefined, after: after || undefined, kind });
+/**
+ * A row for labels that differ, whatever their order, as the fingerprint sorts them too. They are compared one by one: a
+ * label can hold a comma, so 'A' and 'B' can read like the single label 'A, B'. Then each one stands in quotes.
+ * Returns whether they differ.
+ */
+function addLabelRow(out: FieldDelta[], name: string, a: readonly string[], b: readonly string[]): boolean {
+  const quoted = (labels: readonly string[]) => labels.map((label) => JSON.stringify(label)).join(', ');
+  const before = [...a].sort(), after = [...b].sort();
+  if (quoted(before) === quoted(after)) return false;
+  const plain = (labels: readonly string[]) => labels.join(', ');
+  const text = plain(before) === plain(after) ? quoted : plain;
+  const kind = a.length && b.length ? 'changed' : b.length ? 'added' : 'removed';
+  out.push({ category: 'attribute', name, before: a.length ? text(before) : undefined, after: b.length ? text(after) : undefined, kind });
+  return true;
 }
 
 /** An element's absolute box: from its meshes, or from the stored copy a reopened model left them in (#14770). */
@@ -345,9 +351,9 @@ export function describeChange(
     if (aStore && bStore) {
       data.push(...diffData(extractData(aStore, aRef.localId), extractData(bStore, bRef.localId)));
       // These three are in the data fingerprint, so a change of one has to be explained.
-      addLabelRow(data, 'Type assignment', typeAssignmentLabel(aStore, aRef.localId), typeAssignmentLabel(bStore, bRef.localId));
+      addTypeRow(data, assignedTypes(aStore, aRef.localId), assignedTypes(bStore, bRef.localId));
       // Compared as resolved NAMES, so a re-save that only renumbered the `IfcMaterial` produces no row.
-      addLabelRow(data, 'Material', materialLabel(aStore, aRef.localId), materialLabel(bStore, bRef.localId));
+      addLabelRow(data, 'Material', materialLabels(aStore, aRef.localId), materialLabels(bStore, bRef.localId));
       addLabelRow(data, 'Classification', classificationLabels(aStore, aRef.localId), classificationLabels(bStore, bRef.localId));
     }
   }

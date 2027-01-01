@@ -138,13 +138,14 @@ export function saveUnitClasses({ scales, starts, classes }: ProjectUnitClasses)
   return { scales, starts: Array.from(starts), classes: Array.from(classes) };
 }
 
-/** `null` when a saved index holds something else here. */
-export function restoreUnitClasses(saved: unknown): ProjectUnitClasses | null {
+/** `null` when a saved index holds something else here. Class 0 has the units of its `frame`. */
+export function restoreUnitClasses(saved: unknown, frame: UnitScales): ProjectUnitClasses | null {
   if (typeof saved !== 'object' || saved === null) return null;
   const { scales, starts, classes } = saved as Partial<SavedUnitClasses>;
   if (!Array.isArray(scales) || !Array.isArray(starts) || !Array.isArray(classes) || starts.length !== classes.length ||
-    starts.length > MAX_UNIT_RUNS + 2 * MAX_UNOWNED || !scales.length ||
+    starts.length > MAX_UNIT_RUNS + 2 * MAX_UNOWNED || !scales.length || scales.length > 2 ** 16 ||
     !scales.every(unit => [unit?.lengthScale, unit?.planeAngleToRadians].every(x => typeof x === 'number' && x > 0 && Number.isFinite(x))) ||
+    scales[0]!.lengthScale !== frame.lengthScale || scales[0]!.planeAngleToRadians !== frame.planeAngleToRadians ||
     !starts.every((id, i) => id === (id >>> 0) && (i === 0 || id > starts[i - 1]!)) ||
     !classes.every(unit => Number.isInteger(unit) && unit >= 0 && unit < scales.length)) return null;
   return { scales, starts: Uint32Array.from(starts), classes: Uint16Array.from(classes) };

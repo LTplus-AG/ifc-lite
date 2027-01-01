@@ -152,6 +152,9 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
       if (replaying || scanned !== file.size) throw new Error('Unexpected IFC duplicate replay');
       restarting = true;
       replaying = true;
+      // The worker waits for the storage now, whose own limits apply.
+      const watched = watchdogArmed;
+      clearWatchdog();
       if (reply.projectUnits) replayText = 'unboundedStreaming.progress.projectUnits';
       // Appends and the reset are serialized in the storage worker. It holds
       // the same handles throughout, and none of these runs are committed.
@@ -161,6 +164,7 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
         scanned = entities = 0;
         lastPercent = -1;
         restarting = false;
+        if (watched) armWatchdog(STEP_LIMIT_MS, fail);
         worker.postMessage({ kind: 'replayReady' });
       }).catch(fail);
       return;
@@ -232,12 +236,12 @@ function coldPayload({ file, fingerprint, scout }: ScanOptions, result: ScanComp
   const { lengthScale, planeAngleToRadians, unitReports, projectUnits } = result.replayUnits ?? { ...scout, projectUnits: undefined };
   const { rtcZup, needsShift } = { ...scout, ...result.replayUnits };
   const { totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
-    stripeHashes, boundsMinYup, boundsMaxYup, shadowedRecords, unresolvedDuplicates } = result;
+    stripeHashes, boundsMinYup, boundsMaxYup, shadowedRecords, unresolvedDuplicates, projectIds } = result;
   return {
     manifestBase: {
       fingerprint, fileName: file.name, fileSize: file.size, lastModified: file.lastModified,
       schema, lengthScale, planeAngleToRadians, unitReports, rtcZup, needsShift, stripeHashes,
-      ...(projectUnits && { projectUnits: saveUnitClasses(projectUnits) }),
+      ...(projectUnits && { projectUnits: saveUnitClasses(projectUnits) }), ...(projectIds && { projectIds }),
       totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
       ...(shadowedRecords && { shadowedRecordBytes: shadowedRecords.size }),
       ...(unresolvedDuplicates && { unresolvedDuplicates: true }),

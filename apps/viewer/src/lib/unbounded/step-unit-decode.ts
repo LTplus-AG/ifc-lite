@@ -269,8 +269,12 @@ function scanTailUnitRecords(
 export function detectUnitsFromHeadTail(
   headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array = new Uint8Array(),
 ): ScoutUnitScales & { schema: string } {
-  const { unitRecs, schema } = collectUnitRecords(headBytes, tailBytes, precedingBytes);
-  return { ...scoutUnitScales(unitRecs, tailBytes.byteLength === 0 ? 'whole' : 'windows'), schema };
+  return unitsOfRecords(collectUnitRecords(headBytes, tailBytes, precedingBytes), tailBytes.byteLength === 0);
+}
+
+/** The same from records that were collected before. `whole` says that they are from the whole file. */
+export function unitsOfRecords({ unitRecs, schema }: ReturnType<typeof collectUnitRecords>, whole: boolean): ScoutUnitScales & { schema: string } {
+  return { ...scoutUnitScales(unitRecs, whole ? 'whole' : 'windows'), schema };
 }
 
 export function collectUnitRecords(headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array) {

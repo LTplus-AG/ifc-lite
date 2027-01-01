@@ -84,6 +84,8 @@ export interface UnboundedManifest {
   unitReports?: string[];
   /** The unit of each element, for a file whose projects do not share one. */
   projectUnits?: SavedUnitClasses;
+  /** The projects of a file with several. */
+  projectIds?: number[];
   rtcZup: [number, number, number];
   needsShift: boolean;
   totalEntities: number;

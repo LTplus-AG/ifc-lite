@@ -54,11 +54,13 @@ describe('the unit of each element of a streamed file (#14634)', () => {
   it('takes from a saved index only what it can have written', async () => {
     const { restoreUnitClasses, saveUnitClasses } = await classes(), table = (await units())!.table();
     const saved = JSON.parse(JSON.stringify(saveUnitClasses(table))) as ReturnType<typeof saveUnitClasses>;
-    assert.deepEqual(restoreUnitClasses(saved), table);
+    assert.deepEqual(restoreUnitClasses(saved, METRES), table);
     for (const damaged of [null, 7, {}, { ...saved, scales: [] }, { ...saved, scales: [METRES, { lengthScale: 0, planeAngleToRadians: 1 }] },
       { ...saved, scales: [METRES] }, { ...saved, starts: saved.starts.slice(1) }, { ...saved, starts: [...saved.starts].reverse() },
-      { ...saved, starts: saved.starts.map(id => id - 20.5) }, { ...saved, classes: saved.classes.map(() => -1) }]) {
-      assert.equal(restoreUnitClasses(damaged), null, JSON.stringify(damaged));
+      { ...saved, starts: saved.starts.map(id => id - 20.5) }, { ...saved, classes: saved.classes.map(() => -1) },
+      { ...saved, scales: [METRES, ...Array<typeof METRES>(2 ** 16).fill(MILLIMETRES)] }]) {
+      assert.ok(restoreUnitClasses(damaged, METRES) === null, JSON.stringify(damaged).slice(0, 300));
     }
+    assert.equal(restoreUnitClasses(saved, MILLIMETRES), null, 'the first project has the units of the frame');
   });
 });

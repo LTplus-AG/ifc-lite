@@ -23,6 +23,9 @@ export async function scanWithDuplicateReplay(
   let openedDir: OpfsDirLike | undefined;
   const projectIds = new Set<number>();
   let first: ScanCompletePayload | undefined = await consume(scanFile(file, frame, maxBlocks, undefined, projectIds));
+  // The spatial tree of a large file is cut short, and may lack some. The report on their units needs all.
+  const several = projectIds.size > 1 && { projectIds: [...projectIds] };
+  Object.assign(first, several);
   let shadowedRecords: File | undefined;
   if (!first.blocks.disjoint || first.joinedBlocks) {
     const read = fileReader(file, onDuplicateRead);
@@ -68,11 +71,8 @@ export async function scanWithDuplicateReplay(
     return { ...first, unresolvedDuplicates: true };
   }
   const { lengthUnitRefused, lengthUnitPending, ...units } = resolvedUnits;
-  if (lengthUnitRefused || lengthUnitPending) {
-    if (again) throw new UnusableLengthUnitError();
-    // The unit of the first project cannot be used, and the scan has drawn it in another one.
-    units.lengthScale = frame.lengthScale;
-  }
+  // As when the scout finds the first project, which is only a matter of where in the file it stands.
+  if (lengthUnitRefused || lengthUnitPending) throw new UnusableLengthUnitError();
   const projects = projectIds.size > 1
     ? await unitsOfProjects(file, frame, shadowedRecords, first.blocks, projectIds, units, onDuplicateRead) : undefined;
   if (!again && !projects) return first;
@@ -86,7 +86,7 @@ export async function scanWithDuplicateReplay(
     throw new Error('IFC file changed during duplicate replay');
   }
   return {
-    ...result, shadowedRecords,
+    ...result, ...several, shadowedRecords,
     replayUnits: { ...units, ...origin, ...(projects?.products && { projectUnits: projects.products.table() }) },
   };
 }

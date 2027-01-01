@@ -20,7 +20,7 @@ import { driveFullBackgroundScan, runHeadTailScout } from './unbounded-scan-driv
 import type { ScanCompletePayload } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
 import { addPlacementElevations } from './storey-placement-elevation.js';
-import { buildSpatialHierarchyFacade, projectIdsOf } from './unbounded-spatial-tree.js';
+import { buildSpatialHierarchyFacade } from './unbounded-spatial-tree.js';
 import {
   bindTileLayerIndex, buildTileFrame, captureCameraPose, meshPreviewTile, restoreCameraPose,
   UnboundedPreAdmissionError, uploadPreviewTile,
@@ -370,7 +370,7 @@ export class UnboundedSessionCoordinator {
       throw new Error('The active WebGPU tile layer was detached before indexing finished');
     }
     cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates,
-      boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs, projectIds: projectIdsOf(spatialTree), frame });
+      boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs, projectIds: result.projectIds ?? [], frame });
   }
 
   private detach(): void {

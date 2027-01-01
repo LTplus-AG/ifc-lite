@@ -11,7 +11,7 @@
 
 import { RelationshipType } from '@ifc-lite/data';
 import { extractRelFast, REL_TYPE_MAP, resolveOwningIfcProjectId, type RelatedLookup } from '@ifc-lite/parser';
-import { scanStepRecordsBytes } from './step-record-decode.js';
+import { scanStepRecordsBytesWithState } from './step-record-decode.js';
 import type { UnboundedFileReader } from './step-record-fetch.js';
 import { skipStepTriviaBytes } from './step-record-lexing.js';
 
@@ -91,11 +91,37 @@ function relationKeyword(bytes: Uint8Array, start: number, end: number): string 
   return keyword;
 }
 
+class EdgeCollector {
+  private readonly followed = followedRelations();
+  private readonly byType = new Map([...this.followed.directions.keys()].map(type => [type, new IdPairs()]));
+  count = 0;
+
+  /** The record at `from`, if it is a relation that the rule follows. */
+  add(bytes: Uint8Array, from: number, to: number): void {
+    const keyword = relationKeyword(bytes, from, to);
+    const type = keyword === undefined ? undefined : REL_TYPE_MAP[keyword];
+    const direction = type === undefined ? undefined : this.followed.directions.get(type);
+    if (keyword === undefined || type === undefined || !direction) return;
+    const relation = extractRelFast(bytes, from, to - from, keyword);
+    if (!relation) return;
+    const pairs = this.byType.get(type)!, towardsRelated = direction === 'forward' && type !== RelationshipType.DefinesByType;
+    for (const related of relation.relatedObjects) {
+      if (towardsRelated) pairs.add(relation.relatingObject, related);
+      else pairs.add(related, relation.relatingObject);
+    }
+    this.count += relation.relatedObjects.length;
+  }
+
+  finish(): OwnershipEdges {
+    for (const pairs of this.byType.values()) pairs.sort();
+    return { byType: this.byType, placing: this.followed.placing };
+  }
+}
+
 /** Read the whole of `file` once. `null` when it has more relations, or a longer record, than can be kept. */
 export async function readOwnershipEdges(file: UnboundedFileReader, maxEdges = MAX_OWNERSHIP_EDGES): Promise<OwnershipEdges | null> {
-  const { directions, placing } = followedRelations();
-  const byType = new Map([...directions.keys()].map(type => [type, new IdPairs()]));
-  let count = 0, open: Uint8Array = new Uint8Array(), inData = false;
+  const edges = new EdgeCollector();
+  let open: Uint8Array = new Uint8Array(), started = false, inData = false, inComment = false;
   for (let start = 0; start < file.size; start += WINDOW) {
     const read = new Uint8Array(await file.slice(start, Math.min(start + WINDOW, file.size)).arrayBuffer());
     let bytes = read;
@@ -104,40 +130,53 @@ export async function readOwnershipEdges(file: UnboundedFileReader, maxEdges = M
       bytes.set(open);
       bytes.set(read, open.length);
     }
-    let done = 0;
-    scanStepRecordsBytes(bytes, {
-      captureHeaderSchema: !inData, initialInData: inData,
+    const { resume } = scanStepRecordsBytesWithState(bytes, {
+      captureHeaderSchema: !started, initialInData: inData, initialInComment: inComment, initialAtRecordBoundary: true,
       onSpan(_id, from, to) {
-        done = to;
-        const keyword = relationKeyword(bytes, from, to);
-        const type = keyword === undefined ? undefined : REL_TYPE_MAP[keyword];
-        const direction = type === undefined ? undefined : directions.get(type);
-        if (keyword === undefined || type === undefined || !direction) return false;
-        const relation = extractRelFast(bytes, from, to - from, keyword);
-        if (!relation) return false;
-        const pairs = byType.get(type)!, towardsRelated = direction === 'forward' && type !== RelationshipType.DefinesByType;
-        for (const related of relation.relatedObjects) {
-          if (towardsRelated) pairs.add(relation.relatingObject, related);
-          else pairs.add(related, relation.relatingObject);
-        }
-        count += relation.relatedObjects.length;
-        return count > maxEdges;
+        edges.add(bytes, from, to);
+        return edges.count > maxEdges;
       },
     });
-    if (count > maxEdges) return null;
-    inData ||= done > 0;
-    open = bytes.slice(done);
+    if (edges.count > maxEdges) return null;
+    started ||= resume.inData;
+    // Until DATA, the whole header is read again.
+    if (started) ({ inData, inComment } = resume);
+    open = bytes.slice(started ? resume.at : 0);
     if (open.length > MAX_OPEN_BYTES) return null;
   }
-  for (const pairs of byType.values()) pairs.sort();
-  return { byType, placing };
+  return edges.finish();
+}
+
+/** What the start and the end of a file tell. `preceding` are the three bytes before `tail`, which can begin anywhere. */
+export function readPartialEdges(head: Uint8Array, tail: Uint8Array, preceding: Uint8Array): OwnershipEdges {
+  const edges = new EdgeCollector();
+  scanStepRecordsBytesWithState(head, { captureHeaderSchema: true, onSpan(_id, from, to) { edges.add(head, from, to); return false; } });
+  // It may begin inside a text, and then what looks like a relation may be one: with its first line, or without it, the
+  // quotes have to work out to the end.
+  for (const from of [0, tail.indexOf(0x0a) + 1]) {
+    const bytes = tail.subarray(from), spans: number[] = [];
+    const { endedInQuote, endedInComment, unquotedPageOperand, strayQuotes } = scanStepRecordsBytesWithState(bytes, {
+      initialPagePrefix: from ? undefined : preceding, onSpan(_id, start, end) { spans.push(start, end); return false; },
+    });
+    if (endedInQuote || endedInComment || unquotedPageOperand || strayQuotes) continue;
+    for (let i = 0; i < spans.length; i += 2) edges.add(bytes, spans[i]!, spans[i + 1]!);
+    break;
+  }
+  return edges.finish();
 }
 
 /** `ids` are the projects and every entity that a relation leads from, ascending. Any other entity belongs to the first project. */
 export interface OwnedEntities { ids: Uint32Array; classes: Uint16Array }
 
-/** The class of each entity's project. `projects` are in the order of the file, and `classes` has one entry for each. */
-export function classifyOwners({ byType, placing }: OwnershipEdges, projects: readonly number[], classes: readonly number[]): OwnedEntities {
+/**
+ * The class of each entity's project. `projects` are in the order of the file, and `classes` has one entry for each.
+ * `partial` leaves out what the relations at hand do not place in a project, or in one without a class: more of the file
+ * may. `onProgress` is called now and then, as a large file takes a while.
+ */
+export function classifyOwners(
+  { byType, placing }: OwnershipEdges, projects: readonly number[], classes: readonly (number | undefined)[],
+  { partial = false, onProgress }: { partial?: boolean; onProgress?: () => void } = {},
+): OwnedEntities {
   const all = new Uint32Array([...byType.values()].reduce((sum, pairs) => sum + pairs.length, projects.length));
   all.set(projects);
   let count = projects.length;
@@ -164,8 +203,10 @@ export function classifyOwners({ byType, placing }: OwnershipEdges, projects: re
     placed.set(id, owner);
     return owner;
   };
+  let kept = 0;
   for (let i = 0; i < count; i++) {
     const id = start = ids[i]!;
+    if (i % 65_536 === 0) onProgress?.();
     let parent: number | undefined, several = false;
     for (const type of placing) {
       for (const next of byType.get(type)!.valuesOf(id)) {
@@ -176,7 +217,10 @@ export function classifyOwners({ byType, placing }: OwnershipEdges, projects: re
     // Most elements have one place, which they share with many others.
     const owner = classByProject.has(id) ? id
       : (parent !== undefined && !several ? ownerOfPlace(parent) : undefined) ?? resolveOwningIfcProjectId(index, related, id);
-    owned[i] = owner === undefined ? 0 : classByProject.get(owner)!;
+    const unit = owner === undefined ? undefined : classByProject.get(owner);
+    if (partial && unit === undefined) continue;
+    ids[kept] = id;
+    owned[kept++] = unit ?? 0;
   }
-  return { ids, classes: owned };
+  return kept === count ? { ids, classes: owned } : { ids: ids.slice(0, kept), classes: owned.slice(0, kept) };
 }

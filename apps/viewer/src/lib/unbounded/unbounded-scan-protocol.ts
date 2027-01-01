@@ -63,6 +63,8 @@ export interface ScanCompletePayload {
   shadowedRecords?: File;
   unresolvedDuplicates?: true;
   joinedBlocks?: boolean;
+  /** With more than one, in the order of the file. */
+  projectIds?: number[];
   /** What the second scan was made with, in place of what the scout said. */
   replayUnits?: Pick<ScoutResult, 'lengthScale' | 'planeAngleToRadians' | 'unitReports' | 'projectUnits'>
     & Partial<Pick<ScanFrame, 'rtcZup' | 'needsShift'>>;

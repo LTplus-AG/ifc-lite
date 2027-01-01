@@ -214,6 +214,39 @@ describe('a streamed file with projects in different units (#14634)', { skip, co
     }
   });
 
+  it('does not take the size of a unit from its name when the normal loader refuses it', async () => {
+    const models: Project[] = [metres, { base: 3000, length: 'paces', angle: 'rad', x: 400 }];
+    const second = project(models[1]!).flatMap(record => !record.startsWith('#3003=') ? [record] : [
+      "#3003=IFCCONVERSIONBASEDUNIT(#3007,.LENGTHUNIT.,'US SURVEY FOOT',#3090);", '#3090=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.),#3091);', '#3091=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);']);
+    await withStreamed(merged(project(metres), second, project(millimetres)), new MemoryOpfs(), async session => {
+      await checkModels(session, models);
+      assert.match(session.messages().join(), /the length unit of at least one of them cannot be read\. The 3D view draws that project in m,/);
+    });
+  });
+
+  it('puts a storey that no relation names in the unit of the first project, like an object', async () => {
+    const storey = "#2015=IFCBUILDINGSTOREY('0000000000000000002015',$,'Alone',$,$,$,$,$,.ELEMENT.,7.);";
+    const opfs = new MemoryOpfs(), file = merged(project(metres), project(millimetres), [storey]);
+    for (const warm of [false, true]) {
+      await withStreamed(file, opfs, async session => {
+        assert.equal(session.warm, warm);
+        const { storeyElevations } = session.store.spatialHierarchy!;
+        assert.deepEqual([1011, 2011, 2015].map(id => storeyElevations.get(id)), [3, 3, 7]);
+      });
+    }
+  });
+
+  it('names a project whose unit cannot be read behind more storeys than the tree shows', async () => {
+    const storeys = Array.from({ length: 16_500 }, (_, i) => `#${10_000 + i}=IFCBUILDINGSTOREY('s',$,'S',$,$,$,$,$,.ELEMENT.,1.);`);
+    const opfs = new MemoryOpfs(), file = merged(project(metres), project(millimetres), storeys, project({ base: 90_000, length: 'paces', angle: 'rad', x: 400 }));
+    for (const warm of [false, true]) {
+      await withStreamed(file, opfs, async session => {
+        assert.equal(session.warm, warm);
+        assert.match(session.messages().join(), /the length unit of at least one of them cannot be read/);
+      });
+    }
+  });
+
   it('reads a project without a length unit in the one of the first project', async () => {
     const models: Project[] = [millimetres, { base: 3000, length: 'none', written: 0.001, angle: 'rad', x: 400 }, metres];
     await withStreamed(merged(...models.map(project)), new MemoryOpfs(), async session => {
@@ -296,13 +329,56 @@ describe('a streamed file with projects in different units (#14634)', { skip, co
       return lines;
     };
 
+    const all = [-2, -0.5, -0.5, 292, 0.5, 9], onlyFirst = [-2, -0.5, -0.5, 92, 0.5, 9];
+    /** The records of the second model whose number ends in one of `parts` stand apart, as some programs write them. */
+    const apart = (parts: number[]) => {
+      const records = project(millimetres), moved = (record: string) => parts.some(part => record.startsWith(`#${2000 + part}=`));
+      return [records.filter(record => !moved(record)), records.filter(moved)] as const;
+    };
+    const firstPictureOf = (...records: string[][]) => withStreamed(merged(...records), new MemoryOpfs(), async session => {
+      await checkModels(session, [metres, millimetres]);
+      return rounded(session.preview);
+    });
+
     it('shows no object of unknown size first, and all of them in the end', async () => {
       const models = [metres, millimetres].map(model => ({ ...model, relations: [] as string[] }));
-      const objects = models.map(project);
-      await withStreamed(merged(...objects, filler(1_000_000, 21), models.flatMap(({ relations }) => relations)), new MemoryOpfs(), async session => {
-        assert.equal(session.preview, null, 'the start does not tell to which project an object belongs');
-        await checkModels(session, models);
-      });
+      const objects = models.map(project), relations = models.flatMap(model => model.relations);
+      assert.equal(await firstPictureOf(...objects, filler(1_000_000, 17), relations, filler(2_000_000, 5)), null,
+        'neither the start nor the end tells to which project an object belongs');
+      const { scoutFile } = await import('@/lib/unbounded/unbounded-file-scan.js');
+      const scout = await scoutFile(merged(...objects, filler(1_000_000, 17), relations, filler(2_000_000, 5)));
+      assert.ok(Math.max(...scout.window0BoundsMax) < 300, `the camera does not go to a wrong place either: ${scout.window0BoundsMax.join()}`);
+      assert.deepEqual(await firstPictureOf(...objects, filler(1_000_000, 21), relations), all, 'the end tells it');
+    });
+
+    it('knows first of a project or its units that only the end of the file holds', async () => {
+      for (const parts of [[1, 2, 3, 4], [2, 3, 4], [3]]) {
+        const [objects, rest] = apart(parts);
+        assert.deepEqual(await firstPictureOf(project(metres), objects, filler(1_000_000, 21), rest), all, `records ${parts.join()} at the end`);
+      }
+    });
+
+    it('leaves the objects out of the first picture whose units stand in the middle', async () => {
+      for (const parts of [[2, 3, 4], [3]]) {
+        const [objects, rest] = apart(parts);
+        assert.deepEqual(await firstPictureOf(project(metres), objects, filler(1_000_000, 17), rest, filler(2_000_000, 5)), onlyFirst, `records ${parts.join()} in the middle`);
+      }
+    });
+
+    it('reads the end of the file only once before it scans', async () => {
+      const file = merged(project(metres), project(millimetres), filler(1_000_000, 21)), slice = file.slice.bind(file), ends: number[] = [];
+      Object.defineProperty(file, 'slice', { value: (start = 0, end = file.size) => { if (end === file.size) ends.push(file.size - start); return slice(start, end); } });
+      await withStreamed(file, new MemoryOpfs(), async () => {});
+      assert.equal(ends.filter(length => length === 4 * 1024 * 1024 + 3).length, 1);
+    });
+
+    it('refuses a file whose first project has no usable length unit, wherever that project stands', async () => {
+      const first = project({ ...metres, length: 'paces' }), second = project(millimetres);
+      const refusals: string[] = [];
+      for (const records of [[first, second], [first, second, filler(1_000_000, 21)], [filler(1_000_000, 17), first, filler(2_000_000, 5), second]]) {
+        await assert.rejects(withStreamed(merged(...records), new MemoryOpfs(), async () => {}), (error: Error) => { refusals.push(error.message); return true; });
+      }
+      assert.equal(new Set(refusals).size, 1, refusals.join('\n'));
     });
 
     it('draws a first picture of the objects that the start can tell, in their own units', async () => {

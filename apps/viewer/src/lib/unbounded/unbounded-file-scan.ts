@@ -9,11 +9,11 @@ import { EntityBlockIndex, type SerializedEntityBlocks } from './entity-block-in
 import { FirstProducts } from './first-products.js';
 import { UnusableLengthUnitError } from './length-unit-refusal.js';
 import { type ProductUnits, type UnitScales } from './project-unit-classes.js';
-import { planProductUnits } from './project-unit-plan.js';
+import { planScoutedUnits } from './project-unit-plan.js';
 import { MAX_REPLAY_UNIT_IDS, resolveReplayUnits } from './replay-unit-decode.js';
 import { maskScoutHead, type ShadowedRecordMask } from './shadowed-record-file.js';
 import { readStepPreamble } from './step-record-decode.js';
-import { collectUnitRecords, detectUnitsFromHeadTail } from './step-unit-decode.js';
+import { collectUnitRecords, unitsOfRecords } from './step-unit-decode.js';
 import { LatePlacements, pick, type ProductColumns } from './unbounded-late-placements.js';
 import { MAX_BLOCKS, MAX_MAPS, MAX_TILES, type ScanCompletePayload, type ScanFrame, type ScanReply, type ScoutResult } from './unbounded-scan-protocol.js';
 import { UnboundedSpatialTreeBuilder } from './unbounded-spatial-tree.js';
@@ -69,7 +69,7 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   const first = await scanScoutHead(head, tail), { scout, joinedBlocks } = first;
   if (scout.blocks.disjoint && !joinedBlocks) {
     if (scout.lengthUnitRefused && head.length === file.size) throw new UnusableLengthUnitError();
-    return scoutProjects(head, tail, first, head.length === file.size);
+    return scoutProjects(head, tail, first);
   }
   const seen = new Set<number>();
   const ranges: RecordRange[] = [];
@@ -78,40 +78,42 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
     seen.add(id);
     return true;
   }, 'first', joinedBlocks)) ranges.push(range);
-  if (!ranges.length) return scoutProjects(head, tail, first, head.length === file.size);
+  if (!ranges.length) return scoutProjects(head, tail, first);
   const mask = maskScoutHead(head, ranges);
-  return { ...await scoutProjects(head, tail, await scanScoutHead(head, tail), head.length === file.size), shadowedRecords: mask };
+  return { ...await scoutProjects(head, tail, await scanScoutHead(head, tail)), shadowedRecords: mask };
 }
 
 type ScoutScan = Awaited<ReturnType<typeof scanScoutHead>>;
 
 /**
- * With projects in different units in the head (#14634), only the products whose project the head tells are measured and
- * shown: of a product without its relations, nobody knows yet how large it is. Anything else costs one comparison.
+ * With projects in different units (#14634), only products that the start and the end of the file place in one of them are
+ * measured and shown: of any other, nobody knows yet how large it is. A file with one project costs one comparison.
  */
-async function scoutProjects(head: Uint8Array, tail: Uint8Array, { scout, projectIds }: ScoutScan, whole: boolean): Promise<ScoutResult> {
+async function scoutProjects(head: Uint8Array, tail: Uint8Array, { scout, projectIds, found }: ScoutScan): Promise<ScoutResult> {
   if (projectIds.size < 2 || projectIds.size > MAX_REPLAY_UNIT_IDS || scout.lengthUnitRefused || scout.lengthUnitPending) return scout;
+  const nothing: ScoutResult = { ...scout, firstProductIds: new Uint32Array(), window0BoundsMin: [-50, -50, -50], window0BoundsMax: [50, 50, 50] };
   let units: ProductUnits | null | undefined;
   try {
-    units = await planProductUnits({
-      size: head.length, slice: (start = 0, end = head.length) => ({ arrayBuffer: async () => head.slice(start, end).buffer }),
-    }, scout.blocks, [...projectIds], scout);
+    units = await planScoutedUnits({
+      head, tail: tail.subarray(3), preceding: tail.subarray(0, 3), blocks: scout.blocks, unitRecords: found.unitRecs,
+    }, [...projectIds], scout);
   } catch (error) {
     console.warn('[unbounded-scan] could not tell the projects of the preview apart; the full scan tries again:', error);
+    return nothing;
   }
   if (!units) return scout;
   const { schema, lengthScale, planeAngleToRadians, unitReports = [] } = scout;
   const own = await scanScoutHead(head, tail, {
-    products: units, whole, units: { schema, lengthScale, planeAngleToRadians, unitReports, lengthUnitRefused: false },
+    products: units, whole: !tail.length, units: { schema, lengthScale, planeAngleToRadians, unitReports, lengthUnitRefused: false },
   });
-  return own.resolved ? { ...own.scout, projectUnits: units.table() } : { ...scout, firstProductIds: new Uint32Array() };
+  return own.resolved ? { ...own.scout, projectUnits: units.table() } : nothing;
 }
 
 /** The origin for a scan with these units: the one of the scout is the mean of places that were read in the unit of one project. */
 export async function originForUnits(file: FileSource, mask: ShadowedRecordMask | undefined, products: ProductUnits | undefined, scales: UnitScales) {
-  const { head, tail } = await scoutWindows(file);
+  const head = await fileReader(file)(0, Math.min(SCOUT_HEAD, file.size));
   if (mask) await mask.apply(head, 0);
-  const { scout: { rtcZup, needsShift } } = await scanScoutHead(head, tail, {
+  const { scout: { rtcZup, needsShift } } = await scanScoutHead(head, new Uint8Array(), {
     products, whole: true, units: { ...scales, schema: '', unitReports: [], lengthUnitRefused: false },
   });
   return { rtcZup, needsShift };
@@ -136,15 +138,17 @@ export async function replayUnits(
 
 /** `own` has the unit of each product, and with `whole` also for those that no relation names. */
 async function scanScoutHead(
-  head: Uint8Array, tail: Uint8Array, own?: { products?: ProductUnits; whole: boolean; units: ReturnType<typeof detectUnitsFromHeadTail> },
-): Promise<{ scout: ScoutResult; joinedBlocks: boolean; projectIds: Set<number>; resolved: number }> {
-  const { lengthUnitRefused, ...units } = own?.units ?? detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
+  head: Uint8Array, tail: Uint8Array, own?: { products?: ProductUnits; whole: boolean; units: ReturnType<typeof unitsOfRecords> },
+) {
+  const found = own ? { unitRecs: new Map(), schema: '' } : collectUnitRecords(head, tail.subarray(3), tail.subarray(0, 3));
+  const { lengthUnitRefused, ...units } = own?.units ?? unitsOfRecords(found, tail.length <= 3);
   const known = (id: number) => !own?.products || own.whole || own.products.isOwned(id);
   const preamble = readStepPreamble(head);
   const index = new EntityBlockIndex(256, MAX_BLOCKS);
   const maps = new Set<number>();
   const ids: number[] = [];
-  const projectIds = new Set<number>();
+  // Those at the end of the file count too.
+  const projectIds = new Set<number>([...found.unitRecs.values()].flatMap(({ upperType, expressId }) => upperType === 'IFCPROJECT' ? expressId : []));
   const voidKeys: number[] = [], voidVals: number[] = [], styleKeys: number[] = [], styleVals: number[] = [];
   const typeKeys: number[] = [], typeVals: number[] = [];
   const matKeys: number[] = [], matVals: number[] = [];
@@ -193,7 +197,7 @@ async function scanScoutHead(
     }
     const last = scanner.finish();
     appendIndex(index, maps, last);
-    for (const id of last.projectIds) projectIds.add(id);
+    for (const id of last.projectIds) if (projectIds.size <= MAX_REPLAY_UNIT_IDS) projectIds.add(id);
   } finally {
     freeWasmInstanceQuietly(scanner);
   }
@@ -219,7 +223,7 @@ async function scanScoutHead(
     window0BoundsMin: resolved ? [min[0]! - x, min[2]! - z, y - max[1]!] : [-50, -50, -50],
     window0BoundsMax: resolved ? [max[0]! - x, max[2]! - z, y - min[1]!] : [50, 50, 50],
   };
-  return { scout, joinedBlocks: index.mergeCount > 0, projectIds, resolved };
+  return { scout, joinedBlocks: index.mergeCount > 0, projectIds, found, resolved };
 }
 
 /** Each next() permits at most one window, and the placements it refers to. The caller owns the yielded arrays. */
@@ -290,6 +294,8 @@ export async function* scanFile(
       if (projectIds.size > MAX_REPLAY_UNIT_IDS) break;
       projectIds.add(id);
     }
+    // A storey that no relation names is in the units of the first project, like a product.
+    if (units) for (const id of out.spatialNodeIds) units.classOf(id);
     spatial.addNodes(out.spatialNodeIds, out.spatialNodeKinds, out.spatialNodeElevations, out.spatialNodeNames);
     spatial.addAggregateEdges(out.aggParents, out.aggChildren);
     spatial.addStoreyCounts(out.spatialContainIds, out.spatialContainCounts);

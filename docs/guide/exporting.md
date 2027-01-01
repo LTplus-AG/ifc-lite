@@ -1264,6 +1264,10 @@ a length or angle unit of a project cannot be read, so that project is drawn in
 the units of the first one, or the file has more relationships or projects than
 the viewer can tell apart, so everything is drawn in one unit.
 
+While such a file opens, the first picture leaves out elements whose unit is not
+known yet; they appear with the full scan. A file whose first project has no
+usable length unit is refused, as a file with one project is.
+
 #### Spatial matching strategy
 
 By default, `IfcSite`/`IfcBuilding` are matched by Name (case-insensitive),

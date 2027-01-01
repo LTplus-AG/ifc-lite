@@ -13,7 +13,7 @@ import type { LocatedStepRecord } from './step-record-fetch.js';
 import { collectNextUnitHopRefs, conversionUnitSymbol, parseExplicitUnitRef, resolveExplicitUnit } from './step-unit-decode.js';
 import type { UnitFrame, UnitScales } from './project-unit-classes.js';
 
-interface StepRecordReader {
+export interface StepRecordReader {
   fetchStepRecordsBatch(ids: readonly number[]): Promise<Map<number, LocatedStepRecord>>;
 }
 
@@ -29,7 +29,7 @@ function drawnUnits({ lengthScale, planeAngleToRadians }: UnitScales): ProjectDr
 }
 
 /** The size of the project's unit of one kind when it has the units `ids`, read by the rules of the geometry. */
-function scaleOf(ids: readonly number[], kind: DrawnUnitKind, records: ReadonlyMap<number, UnitRecord>): number | undefined {
+function scaleOf(ids: readonly number[], kind: DrawnUnitKind, records: ReadonlyMap<number, UnitRecord>): ReturnType<typeof declaredUnitScale> {
   const found = new Map<number, UnitRecord>();
   for (const unit of ids) {
     for (let id: number | undefined = unit; id !== undefined && !found.has(id);) {
@@ -47,33 +47,43 @@ function scaleOf(ids: readonly number[], kind: DrawnUnitKind, records: ReadonlyM
   return declaredUnitScale(found, project, kind);
 }
 
-function projectUnit(kind: DrawnUnitKind, assignment: UnitRecord, records: ReadonlyMap<number, DecodedStepRecord>): ProjectUnit {
+/**
+ * What the units are read for. `draw`: the size the geometry takes, and `null` where it refuses the unit, whatever its
+ * name says. `compare`: with everything in one unit, a size that the file only suggests still tells whether that is right.
+ */
+type UnitUse = 'draw' | 'compare';
+
+function projectUnit(kind: DrawnUnitKind, assignment: UnitRecord, records: ReadonlyMap<number, DecodedStepRecord>, use: UnitUse): ProjectUnit {
   const type = kind === 'length' ? '.LENGTHUNIT.' : '.PLANEANGLEUNIT.';
-  const ids = parseRefList(splitStepArgs(assignment.body)[0])
+  const assigned = parseRefList(splitStepArgs(assignment.body)[0]);
+  const ids = assigned
     .filter((id) => stripStepComments(splitStepArgs(records.get(id)?.body ?? '()')[1] ?? '').toUpperCase() === type);
-  if (ids.length === 0) return undefined;
-  const read = scaleOf(ids, kind, records);
-  // Of several, the one that was taken. With none that can be used, one whose name tells its size.
-  const used = read === undefined ? ids.find((id) => sizeByName(records.get(id)!))
-    : ids.length === 1 ? ids[0] : ids.find((id) => scaleOf([id], kind, records) === read);
+  // A unit that the file lacks can be the length. The geometry passes over such an angle.
+  if (ids.length === 0) return kind === 'length' && assigned.some((id) => !records.has(id)) ? null : undefined;
+  const found = scaleOf(ids, kind, records);
+  const read = found && (use === 'draw' || !found.guessed) ? found.scale : undefined;
+  // Of several, the one that was taken. With none that can be used, one whose name tells its size, for a comparison.
+  const used = read === undefined ? (use === 'compare' ? ids.find((id) => sizeByName(records.get(id)!)) : undefined)
+    : ids.length === 1 ? ids[0] : ids.find((id) => scaleOf([id], kind, records)?.scale === read);
   if (used === undefined) return null;
   const record = records.get(used)!, siScale = read ?? sizeByName(record)!.size;
   const symbol = record.upperType === 'IFCSIUNIT' ? resolveExplicitUnit(used, records)?.symbol : conversionUnitSymbol(splitStepArgs(record.body)[2]);
   return { symbol: symbol || `${Number(siScale.toPrecision(7))} ${kind === 'length' ? 'm' : 'rad'}`, siScale };
 }
 
-function projectUnits(assignment: DecodedStepRecord | undefined, records: ReadonlyMap<number, DecodedStepRecord>): ProjectDrawnUnits {
-  if (assignment?.upperType !== 'IFCUNITASSIGNMENT') return { length: undefined, angle: undefined };
-  return { length: projectUnit('length', assignment, records), angle: projectUnit('angle', assignment, records) };
+/** A project and the units it declares. */
+export interface ProjectWithUnits extends ProjectDrawnUnits {
+  id: number;
+  /** A record of its units was not found, so there may be more to them. */
+  incomplete: boolean;
 }
 
-/** A project and the units it declares. */
-export interface ProjectWithUnits extends ProjectDrawnUnits { id: number }
-
 /** The projects the index found with the units each one declares, in the order of the file. */
-export async function readProjectUnits(store: StepRecordReader, projectIds: readonly number[]): Promise<ProjectWithUnits[]> {
+export async function readProjectUnits(store: StepRecordReader, projectIds: readonly number[], use: UnitUse): Promise<ProjectWithUnits[]> {
   // As one batch: a file can hold thousands of projects, many in one block.
   const projects = [...(await store.fetchStepRecordsBatch(projectIds)).values()]
+    // A repeated record can have put something else in the place of one.
+    .filter((record) => record.upperType === 'IFCPROJECT')
     .sort((a, b) => a.byteOffset - b.byteOffset)
     .map((record) => ({ id: record.expressId, assignment: parseExplicitUnitRef(splitStepArgs(record.body)[8]).refId }));
   const assignments = await store.fetchStepRecordsBatch(projects.flatMap(({ assignment }) => assignment ?? []));
@@ -88,7 +98,16 @@ export async function readProjectUnits(store: StepRecordReader, projectIds: read
     for (const id of next) asked.add(id);
     for (const [id, record] of await store.fetchStepRecordsBatch(next)) records.set(id, record);
   }
-  return projects.map(({ id, assignment }) => ({ id, ...projectUnits(assignment === null ? undefined : assignments.get(assignment), records) }));
+  return projects.map(({ id, assignment: ref }): ProjectWithUnits => {
+    if (ref === null) return { id, length: undefined, angle: undefined, incomplete: false };
+    const assignment = assignments.get(ref);
+    // Declared, but nobody knows what.
+    if (assignment?.upperType !== 'IFCUNITASSIGNMENT') return { id, length: null, angle: undefined, incomplete: !assignment };
+    return {
+      id, length: projectUnit('length', assignment, records, use), angle: projectUnit('angle', assignment, records, use),
+      incomplete: parseRefList(splitStepArgs(assignment.body)[0]).some((unit) => !records.has(unit)),
+    };
+  });
 }
 
 /**
@@ -101,7 +120,7 @@ export async function readMixedProjectUnits(
   store: StepRecordReader, projectIds: readonly number[], drawn: UnitFrame,
 ): Promise<MixedProjectUnits[]> {
   if (projectIds.length < 2) return [];
-  const projects = await readProjectUnits(store, projectIds), scales = drawnUnits(drawn);
+  const projects = await readProjectUnits(store, projectIds, drawn.projectUnits ? 'draw' : 'compare'), scales = drawnUnits(drawn);
   if (!drawn.projectUnits) return findMixedProjectUnits(projects, scales);
   return (['length', 'angle'] as const).filter((kind) => projects.some((project) => project[kind] === null)).map((kind) => {
     const named = projects.find((project) => project[kind]?.siScale === scales[kind]!.siScale)?.[kind] ?? scales[kind]!;

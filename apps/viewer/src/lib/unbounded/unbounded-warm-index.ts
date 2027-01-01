@@ -83,8 +83,9 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
     ![m.lengthScale, m.planeAngleToRadians].every(x => x > 0 && Number.isFinite(x)) ||
     !validBounds(m.boundsMinYup, m.boundsMaxYup) || m.stripeHashes.length !== expectedStripeCount(m.fileSize) ||
     typeof m.preambleBase64 !== 'string' || m.preambleBase64.length > 4 * Math.ceil((16 * 1024 * 1024) / 3)) return null;
-  const projectUnits = m.projectUnits === undefined ? undefined : restoreUnitClasses(m.projectUnits);
-  if (projectUnits === null) return null;
+  const projectUnits = m.projectUnits === undefined ? undefined : restoreUnitClasses(m.projectUnits, m);
+  const { projectIds } = m;
+  if (projectUnits === null || (projectIds !== undefined && !(Array.isArray(projectIds) && projectIds.every(id => id === (id >>> 0))))) return null;
   const blocks = deserializeBlocksFromBuffer(blocksBuf);
   const tiles = deserializeTilesMeta(tilesMetaBuf);
   const spatialTree = deserializeSpatialTree(spatialTreeBuf);
@@ -112,7 +113,7 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
     schema,
     frame: { preamble, lengthScale, planeAngleToRadians, rtcZup, needsShift, repMapIds: knownRepMapIds, ...(projectUnits && { projectUnits }) },
     result: { totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts, stripeHashes, knownRepMapIds,
-      shadowedRecords: warm.shadowedRecords, ...(m.unresolvedDuplicates && { unresolvedDuplicates: true as const }),
+      shadowedRecords: warm.shadowedRecords, ...(projectIds && { projectIds }), ...(m.unresolvedDuplicates && { unresolvedDuplicates: true as const }),
       blocks, tiles, boundsMinYup, boundsMaxYup, spatialTree },
   };
 }

@@ -172,17 +172,64 @@ export function registerSourceEvidence(store: IfcDataStore, accessor: IFCDataAcc
     return gaps;
   }
 
+  // Only the occurrence's top-level members override type members. The
+  // projected property sets already include inherited values, so inspect
+  // the original definitions lazily when there is a type gap to resolve.
+  const ownMembers = new Map<number, { set: string; names: Set<string> } | null>();
+  function readOwnMembers(id: number) {
+    const known = ownMembers.get(id);
+    if (known !== undefined) return known;
+    const row = ref(id);
+    if (row && (row.type === 'IFCPROPERTYSET' || row.type === 'IFCELEMENTQUANTITY')) {
+      const set = reader.extractAttribute(row, 2);
+      if (typeof set === 'string' && set) {
+        const names = new Set<string>();
+        for (const member of reader.referencesInList(row, row.type === 'IFCPROPERTYSET' ? 4 : 5)) {
+          const item = ref(member);
+          const name = item && reader.extractAttribute(item, 0);
+          if (typeof name === 'string' && name) names.add(name);
+        }
+        const result = { set, names };
+        ownMembers.set(id, result);
+        return result;
+      }
+    }
+    ownMembers.set(id, null);
+    return null;
+  }
+
+  function occurrenceSets(definitions: readonly number[]) {
+    const byName = new Map<string, Set<string>[]>();
+    for (const id of definitions) {
+      const own = readOwnMembers(id);
+      if (!own) continue;
+      const sets = byName.get(own.set);
+      if (sets) sets.push(own.names);
+      else byName.set(own.set, [own.names]);
+    }
+    return byName;
+  }
+
   const risks = new Map<number, PropertyGap[]>();
   function propertyGaps(id: number) {
-    let gaps = risks.get(id);
-    if (!gaps) {
-      const definitions = related(id, RelationshipType.DefinesByProperties);
-      gaps = definitions.flatMap(readSet);
-      for (const type of related(id, RelationshipType.DefinesByType)) {
-        for (const gap of readType(type)) gaps.push(gap);
+    const known = risks.get(id);
+    if (known) return known;
+    const definitions = related(id, RelationshipType.DefinesByProperties);
+    const gaps = definitions.flatMap(readSet);
+    let own: ReturnType<typeof occurrenceSets> | undefined;
+    for (const type of related(id, RelationshipType.DefinesByType)) {
+      for (const gap of readType(type)) {
+        const { set, name } = gap;
+        if (set && name) {
+          own ??= occurrenceSets(definitions);
+          // Each same-named occurrence set inherits independently. Even one
+          // without this exact member still exposes the broken type value.
+          if (own.get(set)?.every(names => names.has(name))) continue;
+        }
+        gaps.push(gap);
       }
-      risks.set(id, gaps);
     }
+    risks.set(id, gaps);
     return gaps;
   }
 

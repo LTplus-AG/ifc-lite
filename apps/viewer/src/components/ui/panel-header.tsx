@@ -115,7 +115,7 @@ export function PanelHeader({
   const present = toured ? [toured, ...listed.filter((action) => action !== toured)] : listed;
   const budget = Math.max(0, MAX_INLINE - (leading ? 1 : 0));
   const inlineCount = useInlineCount(budget, present.length, {
-    close: closable || Boolean(frame?.corner), menu: Boolean(frame?.menu), title, icon: titled && Boolean(symbol),
+    close: closable || Boolean(frame?.corner), menu: Boolean(frame?.menu), title, icon: titled && Boolean(symbol), host: claimed?.slot,
   });
   const inlineShown = toured ? Math.max(inlineCount.count, Math.min(1, budget)) : inlineCount.count;
   const inline = present.slice(0, inlineShown);
@@ -212,8 +212,10 @@ function PanelHeaderOverflow({ actions, menu, label }: { actions: readonly Panel
  * on its own line and the actions have the next one to themselves.
  * Without layout (a unit test, a hidden dock) the full budget applies.
  */
-function useInlineCount(budget: number, actionCount: number, { close: hasClose, menu: hasMenu, title, icon: hasIcon }: {
+function useInlineCount(budget: number, actionCount: number, { close: hasClose, menu: hasMenu, title, icon: hasIcon, host }: {
   close: boolean; menu: boolean; title: string; icon: boolean;
+  /** Where the row is drawn. Another place is another element, to be observed anew. */
+  host: HTMLElement | null | undefined;
 }) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const titleGroupRef = React.useRef<HTMLDivElement>(null);
@@ -264,7 +266,7 @@ function useInlineCount(budget: number, actionCount: number, { close: hasClose, 
       content?.disconnect();
       resize?.disconnect();
     };
-  }, [wanted, actionCount, hasClose, hasMenu, title, hasIcon]);
+  }, [wanted, actionCount, hasClose, hasMenu, title, hasIcon, host]);
 
   return { count: Math.min(count, wanted), stacked, rootRef, titleGroupRef, actionsRef };
 }

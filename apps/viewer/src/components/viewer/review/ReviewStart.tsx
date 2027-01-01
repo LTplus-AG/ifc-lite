@@ -11,6 +11,7 @@
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { usePanelControls } from '@/hooks/usePanelControls';
+import { isPanelAvailable } from '@/lib/panels/availability';
 import type { WorkspacePanelId } from '@/lib/panels/registry';
 import { panelIcon } from '../house-icons';
 
@@ -25,7 +26,7 @@ export function ReviewStart() {
   const { openInHome } = usePanelControls();
   return (
     <div className="flex w-56 max-w-full flex-col gap-2">
-      {CHECKS.map(({ panel, labelKey }) => {
+      {CHECKS.filter(({ panel }) => isPanelAvailable(panel)).map(({ panel, labelKey }) => {
         const Icon = panelIcon(panel);
         return (
           <Button key={panel} variant="outline" size="sm" className="justify-start gap-2" onClick={() => openInHome(panel, 'context')}>

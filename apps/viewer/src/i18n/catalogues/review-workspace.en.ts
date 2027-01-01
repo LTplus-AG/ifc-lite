@@ -18,7 +18,10 @@ export const reviewWorkspaceEn = {
   'reviewWorkspace.showing': { one: 'Showing {count} card', other: 'Showing {count} cards' },
   'reviewWorkspace.empty.title': 'No analysis results to review',
   'reviewWorkspace.empty.noModels': 'Load a model first. Cards join findings on validated model elements.',
-  'reviewWorkspace.empty.noResults': 'Run clash detection, validation or a comparison, or open a BCF file. Their findings gather here as cards.',
+  'reviewWorkspace.empty.noResults': 'Start with one of these checks. What they find gathers here as cards, together with topics from BCF files.',
+  'reviewWorkspace.start.validation': 'Check requirements',
+  'reviewWorkspace.start.clash': 'Find clashes',
+  'reviewWorkspace.start.compare': 'Compare two models',
   'reviewWorkspace.filtered.detail': 'The current filters hide every card.',
   'reviewWorkspace.clearFilters': 'Clear filters',
 

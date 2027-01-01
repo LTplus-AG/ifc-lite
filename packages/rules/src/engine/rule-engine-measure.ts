@@ -24,7 +24,7 @@ export interface AggregateAccumulator {
   hasUnitless: boolean;
   unreadableUnit: boolean;
   dimensions: Set<string>;
-  /** Scale and zero point of each unit: two units can have one name. */
+  /** Scale and zero point of each unit, to 12 digits: two units can have one name, and two files can write one unit with different digits. */
   conversions: Set<string>;
   ambiguous: boolean;
   skipped: number;
@@ -57,7 +57,7 @@ export function recordAggregateSample(acc: AggregateAccumulator, sample: ScalarS
   if (sample.value > acc.max) acc.max = sample.value;
   const { scale, offset } = sample.offsetUnit ?? { scale: sample.siScale, offset: 0 };
   if (Number.isNaN(scale)) acc.unreadableUnit = true;
-  else if (Number.isFinite(scale)) acc.conversions.add(`${scale} ${offset}`);
+  else if (scale !== undefined && Number.isFinite(scale)) acc.conversions.add(`${scale.toPrecision(12)} ${offset.toPrecision(12)}`);
   if (sample.unit !== undefined) acc.units.add(sample.unit);
   else acc.hasUnitless = true;
   if (sample.dimension !== undefined) acc.dimensions.add(sample.dimension);

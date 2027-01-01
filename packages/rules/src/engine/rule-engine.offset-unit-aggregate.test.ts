@@ -12,7 +12,10 @@ import { Rule, runRuleSet } from '../index.js';
 /** °F with its offset, the same without one (as IFC2X3 writes it), and one with another offset. */
 const WITH = '#45', WITHOUT = '#46', OTHER = '#47', CELSIUS = '#42';
 
-async function aggregate(fn: 'sum' | 'avg' | 'min' | 'max', first: string, second: string) {
+type Fn = 'sum' | 'avg' | 'min' | 'max';
+
+/** Two walls with 60 and 80 degrees, each in its unit. `factor` is how the file writes 5/9. */
+function load(first: string, second: string, factor = '0.5555555555555556') {
   const text = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
 DATA;
@@ -21,7 +24,7 @@ DATA;
 #40= IFCDIMENSIONALEXPONENTS(0,0,0,0,1,0,0);
 #41= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);
 #42= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);
-#44= IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE(0.5555555555555556),#41);
+#44= IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE(${factor}),#41);
 #45= IFCCONVERSIONBASEDUNITWITHOFFSET(#40,.THERMODYNAMICTEMPERATUREUNIT.,'Fahrenheit',#44,-459.67);
 #46= IFCCONVERSIONBASEDUNIT(#40,.THERMODYNAMICTEMPERATUREUNIT.,'Fahrenheit',#44);
 #47= IFCCONVERSIONBASEDUNITWITHOFFSET(#40,.THERMODYNAMICTEMPERATUREUNIT.,'Fahrenheit',#44,-400.);
@@ -36,8 +39,12 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `;
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
-  const result = await runRuleSet({ models: [{ id: 'm', store }], ruleSet: { version: 1, name: 't', rules: [{
+  return new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
+}
+
+async function run(fn: Fn, ...files: ReturnType<typeof load>[]) {
+  const models = (await Promise.all(files)).map((store, i) => ({ id: `m${i}`, store }));
+  const result = await runRuleSet({ models, ruleSet: { version: 1, name: 't', rules: [{
     id: 'r', name: 'r',
     applicability: { groups: [{ rules: [Rule.ifcType(['IfcWall'])], combinator: 'AND' }], authoredAs: 'chips' },
     requirement: { kind: 'aggregate', fn, subject: { kind: 'property', setName: 'Temps', propertyName: 'T' }, op: 'gte', value: 1 },
@@ -45,6 +52,8 @@ END-ISO-10303-21;
   const { passed, actual } = result.specificationResults[0].setResults![0];
   return { passed, actual };
 }
+
+const aggregate = (fn: Fn, first: string, second: string) => run(fn, load(first, second));
 
 it.each(['sum', 'avg', 'min', 'max'] as const)('%s refuses one unit name with and without a zero point', async (fn) => {
   const refused = { passed: false, actual: 'mixed units: Fahrenheit' };
@@ -57,4 +66,13 @@ it('takes temperatures in one unit', async () => {
   assert.deepEqual(await aggregate('avg', WITH, WITH), { passed: true, actual: '70 Fahrenheit' });
   assert.deepEqual(await aggregate('avg', WITHOUT, WITHOUT), { passed: true, actual: '70 Fahrenheit' });
   assert.deepEqual(await aggregate('avg', CELSIUS, CELSIUS), { passed: true, actual: '70 °C' });
+});
+
+it('takes one unit that two models write with different digits', async () => {
+  const short = '0.555555555555556';
+  assert.deepEqual(await run('avg', load(WITH, WITH), load(WITH, WITH, short)), { passed: true, actual: '70 Fahrenheit' });
+  assert.deepEqual(await run('avg', load(WITHOUT, WITHOUT), load(WITHOUT, WITHOUT, short)), { passed: true, actual: '70 Fahrenheit' });
+  const refused = { passed: false, actual: 'mixed units: Fahrenheit' };
+  assert.deepEqual(await run('avg', load(WITH, WITH), load(OTHER, OTHER, short)), refused);
+  assert.deepEqual(await run('avg', load(WITH, WITH), load(WITH, WITH, '0.5556')), refused);
 });

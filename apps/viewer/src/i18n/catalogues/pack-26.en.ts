@@ -13,7 +13,7 @@ export const pack26En = {
   'validationPanel.entry.newRuleSet': 'New rule set',
   'validationPanel.entry.openRuleSet': 'Open rule set',
   'validationPanel.entry.recent': 'Recent rule sets',
-  'validationPanel.entry.importIds': 'Import IDS',
+  'validationPanel.entry.importIds': 'Import IDS as rules',
   'validationPanel.toggle.ids': 'IDS validation',
   'validationPanel.toggle.rules': 'Information validation',
   'validationPanel.toggle.manual': 'Manual validation',

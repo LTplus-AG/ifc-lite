@@ -25,7 +25,7 @@ export const pack47It = {
   'visibilityChips.hiddenCount': 'Elementi nascosti · {count}',
   'visibilityChips.isolationCount': 'Elementi isolati · {count}',
   'visibilityChips.ghostCount': 'Contesto a raggi X · {count}',
-  'visibilityChips.classFilterCount': 'Filtro per classe · {count}',
+  'visibilityChips.classFilterName': 'Filtro per classe · {name}',
   'visibilityChips.storeyCount': 'Filtro per piano · {count}',
   'visibilityChips.soloCount': 'Solo · {count} piano',
   'visibilityChips.soloCountPlural': 'Solo · {count} piani',

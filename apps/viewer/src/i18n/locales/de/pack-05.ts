@@ -183,7 +183,7 @@ export const pack05De = {
   "bcf.panel.busy": "BCF-Datei wird verarbeitet…",
   "bcf.panel.captureViewpointFailed": "Kein Ansichtspunkt konnte erfasst werden. Bitte warten, bis das Modell vollständig geladen ist, und erneut versuchen.",
   "bcf.autosave.pending": "BCF-Projekt wird in diesem Browser gespeichert …",
-  "bcf.autosave.saved": "BCF-Projekt wurde in diesem Browser gespeichert.",
+  "bcf.autosave.saved": "Nur in diesem Browser gespeichert. Zum Weitergeben „BCF exportieren“ verwenden.",
   "bcf.autosave.tooLarge": "Die automatische BCF-Speicherung ist auf 32 MiB einschließlich Bildern begrenzt. Das Projekt als BCF exportieren oder Schnappschüsse entfernen.",
   "bcf.autosave.unreadable": "Das gespeicherte BCF-Projekt konnte nicht gelesen werden und bleibt erhalten. Neue Änderungen als BCF exportieren.",
   "bcf.autosave.invalid": "Die BCF-Änderung konnte nicht automatisch gespeichert werden. Das Projekt als BCF exportieren, um die Arbeit zu sichern.",

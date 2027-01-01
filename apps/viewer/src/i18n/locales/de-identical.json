@@ -935,10 +935,6 @@
     "value": "v{version}",
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
   },
-  "keyboardShortcuts.header.title": {
-    "value": "Info",
-    "reason": "Same-spelling German label or established UI term (Info); placeholders retain runtime content."
-  },
   "keyboardShortcuts.privacy.verifyKey": {
     "value": "F12",
     "reason": "Preserved technical syntax/identifier or proper name: F12. Required for exact control, schema, format, shortcut or product recognition."

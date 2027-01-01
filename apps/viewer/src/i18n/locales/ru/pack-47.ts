@@ -25,7 +25,7 @@ export const pack47Ru = {
   "visibilityChips.hiddenCount": "Скрытые элементы · {count}",
   "visibilityChips.isolationCount": "Изолированные элементы · {count}",
   "visibilityChips.ghostCount": "Контекст X-ray · {count}",
-  "visibilityChips.classFilterCount": "Фильтр по классам · {count}",
+  "visibilityChips.classFilterName": "Фильтр по классам · {name}",
   "visibilityChips.storeyCount": "Фильтр этажа · {count}",
   "visibilityChips.soloCount": {
     one: "Только · {count} этаж",

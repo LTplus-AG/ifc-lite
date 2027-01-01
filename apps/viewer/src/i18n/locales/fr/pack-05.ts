@@ -164,7 +164,7 @@ export const pack05Fr = {
   "bcf.topicList.emptyDescription": "Un signalement consigne un problème avec un point de vue, des commentaires et un statut.",
   "bcf.topicList.authorNotSet": "Non renseigné",
   "bcf.autosave.pending": "Enregistrement du projet BCF dans ce navigateur…",
-  "bcf.autosave.saved": "Projet BCF enregistré dans ce navigateur.",
+  "bcf.autosave.saved": "Enregistré uniquement dans ce navigateur. Pour transmettre le projet, utilisez « Exporter un BCF ».",
   "bcf.autosave.tooLarge": "L’enregistrement automatique du projet BCF est limité à 32 Mio, images comprises. Exportez le projet au format BCF ou supprimez des captures.",
   "bcf.autosave.unreadable": "Le projet BCF enregistré est illisible et a été conservé. Exportez vos nouveaux travaux au format BCF.",
   "bcf.autosave.invalid": "La modification BCF n’a pas pu être enregistrée automatiquement. Exportez le projet au format BCF pour conserver votre travail.",

@@ -73,7 +73,7 @@ export const pack23De = {
   "ionUpload.phase.create": "Asset wird erstellt…",
   "ionUpload.phase.upload": "IFC wird hochgeladen…",
   "ionUpload.phase.complete": "Kachelerstellung wird gestartet…",
-  "keyboardShortcuts.header.title": "Info",
+  "keyboardShortcuts.header.title": "Hilfe",
   "keyboardShortcuts.header.mcpAriaLabel": "IFClite MCP öffnen – IFClite von jedem LLM aus steuern",
   "keyboardShortcuts.header.mcpCta": "Mit beliebigem LLM steuern",
   "keyboardShortcuts.tabs.about": "Über",

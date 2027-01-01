@@ -232,7 +232,7 @@ export const pack33En = {
   'bcf.panel.busy': 'Processing BCF file…',
   'bcf.panel.captureViewpointFailed': 'Could not capture a viewpoint. Wait for the model to finish loading, then try again.',
   'bcf.autosave.pending': 'Saving BCF project to this browser…',
-  'bcf.autosave.saved': 'BCF project saved to this browser.',
+  'bcf.autosave.saved': 'Saved in this browser only. To send the issues to someone, use Export BCF.',
   'bcf.autosave.tooLarge': 'BCF autosave is limited to 32 MiB including images. Export the project as BCF or remove snapshots to resume autosave.',
   'bcf.autosave.unreadable': 'The saved BCF project could not be read and has been preserved. Export new work as BCF.',
   'bcf.autosave.invalid': 'The BCF change could not be autosaved. Export the project as BCF to keep your work.',

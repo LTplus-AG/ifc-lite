@@ -192,7 +192,7 @@ export const pack36De = {
   'sectionPlanes.parked.count': 'Schnitte: {count}',
   'sectionPlanes.offset.label': 'Versatz',
   'sectionPlanes.offset.datum.face': 'ab Fläche',
-  'sectionPlanes.offset.datum.level': 'Höhe',
+  'sectionPlanes.offset.datum.level': 'ab ±0',
   'sectionPlanes.offset.datum.x': 'bei X',
   'sectionPlanes.offset.datum.y': 'bei Y',
   'sectionPlanes.offset.datum.alignment': 'Station',

@@ -25,7 +25,7 @@ export const pack42De = {
   'visibilityChips.hiddenCount': 'Ausgeblendete Bauteile · {count}',
   'visibilityChips.isolationCount': 'Isolierte Bauteile · {count}',
   'visibilityChips.ghostCount': 'Röntgen-Kontext · {count}',
-  'visibilityChips.classFilterCount': 'Klassenfilter · {count}',
+  'visibilityChips.classFilterName': 'Klassenfilter · {name}',
   'visibilityChips.storeyCount': 'Geschossfilter · {count}',
   'visibilityChips.soloCount': 'Solo · {count} Geschoss',
   'visibilityChips.soloCountPlural': 'Solo · {count} Geschosse',

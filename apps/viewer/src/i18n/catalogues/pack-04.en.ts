@@ -271,7 +271,7 @@ export const pack04En = {
   'sectionPlanes.parked.count': '{count} cuts',
   'sectionPlanes.offset.label': 'Offset',
   'sectionPlanes.offset.datum.face': 'from face',
-  'sectionPlanes.offset.datum.level': 'level',
+  'sectionPlanes.offset.datum.level': 'from ±0',
   'sectionPlanes.offset.datum.x': 'at X',
   'sectionPlanes.offset.datum.y': 'at Y',
   'sectionPlanes.offset.datum.alignment': 'station',

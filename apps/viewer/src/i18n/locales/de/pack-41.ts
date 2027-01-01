@@ -183,7 +183,7 @@ export const pack41De = {
   "validationPanel.entry.newRuleSet": "Neuer Regelsatz",
   "validationPanel.entry.openRuleSet": "Regelsatz öffnen",
   "validationPanel.entry.recent": "Aktuelle Regelsätze",
-  "validationPanel.entry.importIds": "IDS importieren",
+  "validationPanel.entry.importIds": "IDS als Regeln importieren",
   "validationPanel.toggle.ids": "IDS-Validierung",
   "validationPanel.toggle.rules": "Informationsvalidierung",
   "validationPanel.toggle.manual": "Manuelle Validierung",

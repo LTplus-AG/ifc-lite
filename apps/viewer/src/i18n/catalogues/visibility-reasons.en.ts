@@ -26,7 +26,7 @@ export const visibilityReasonsEn = {
   'visibilityChips.hiddenCount': 'Hidden elements · {count}',
   'visibilityChips.isolationCount': 'Isolated elements · {count}',
   'visibilityChips.ghostCount': 'X-ray context · {count}',
-  'visibilityChips.classFilterCount': 'Class filter · {count}',
+  'visibilityChips.classFilterName': 'Class filter · {name}',
   'visibilityChips.storeyCount': 'Storey filter · {count}',
   'visibilityChips.soloCount': 'Solo · {count} storey',
   'visibilityChips.soloCountPlural': 'Solo · {count} storeys',

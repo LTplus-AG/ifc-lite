@@ -198,7 +198,7 @@ export const pack41It = {
   'sectionPlanes.parked.count': 'Tagli: {count}',
   'sectionPlanes.offset.label': 'Scostamento',
   'sectionPlanes.offset.datum.face': 'dalla faccia',
-  'sectionPlanes.offset.datum.level': 'quota',
+  'sectionPlanes.offset.datum.level': 'da ±0',
   'sectionPlanes.offset.datum.x': 'a X',
   'sectionPlanes.offset.datum.y': 'a Y',
   'sectionPlanes.offset.datum.alignment': 'progressiva',

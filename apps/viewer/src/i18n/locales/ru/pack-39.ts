@@ -200,7 +200,7 @@ export const pack39Ru = {
   },
   "sectionPlanes.offset.label": "Смещение",
   "sectionPlanes.offset.datum.face": "от грани",
-  "sectionPlanes.offset.datum.level": "уровень",
+  "sectionPlanes.offset.datum.level": "от ±0",
   "sectionPlanes.offset.datum.x": "по X",
   "sectionPlanes.offset.datum.y": "по Y",
   "sectionPlanes.offset.datum.alignment": "пикет",

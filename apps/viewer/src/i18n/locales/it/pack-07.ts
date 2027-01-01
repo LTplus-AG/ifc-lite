@@ -190,7 +190,7 @@ export const pack07It = {
   "bcf.topicList.emptyDescription": "Un problema si registra con un punto di vista, commenti e uno stato.",
   "bcf.topicList.authorNotSet": "Non impostato",
   "bcf.autosave.pending": "Salvataggio del progetto BCF in questo browser…",
-  "bcf.autosave.saved": "Progetto BCF salvato in questo browser.",
+  "bcf.autosave.saved": "Salvato solo in questo browser. Per inviarlo ad altri, usa «Esporta BCF».",
   "bcf.autosave.tooLarge": "Il salvataggio automatico del progetto BCF è limitato a 32 MiB, immagini comprese. Esporta il progetto come BCF o rimuovi le istantanee.",
   "bcf.autosave.unreadable": "Il progetto BCF salvato non è leggibile ed è stato conservato. Esporta il nuovo lavoro come BCF.",
   "bcf.autosave.invalid": "Impossibile salvare automaticamente la modifica BCF. Esporta il progetto come BCF per conservare il lavoro.",

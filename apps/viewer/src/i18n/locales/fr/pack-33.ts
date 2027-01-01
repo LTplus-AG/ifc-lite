@@ -174,7 +174,7 @@ export const pack33Fr = {
   "sectionPlanes.parked.count": {"one": "{count} coupe", "many": "{count} coupes", "other": "{count} coupes"},
   'sectionPlanes.offset.label': 'Décalage',
   'sectionPlanes.offset.datum.face': 'depuis la face',
-  'sectionPlanes.offset.datum.level': 'niveau',
+  'sectionPlanes.offset.datum.level': 'depuis ±0',
   'sectionPlanes.offset.datum.x': 'en X',
   'sectionPlanes.offset.datum.y': 'en Y',
   'sectionPlanes.offset.datum.alignment': 'station',

@@ -25,7 +25,7 @@ export const pack39Fr = {
   'visibilityChips.hiddenCount': 'Éléments masqués · {count}',
   'visibilityChips.isolationCount': 'Éléments isolés · {count}',
   'visibilityChips.ghostCount': 'Contexte rayons X · {count}',
-  'visibilityChips.classFilterCount': 'Filtre de classes · {count}',
+  'visibilityChips.classFilterName': 'Filtre de classes · {name}',
   'visibilityChips.storeyCount': 'Filtre d’étages · {count}',
   'visibilityChips.soloCount': 'Solo · {count} étage',
   'visibilityChips.soloCountPlural': 'Solo · {count} étages',

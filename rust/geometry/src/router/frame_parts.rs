@@ -125,40 +125,54 @@ pub(crate) fn union_bounds(accumulator: &mut Option<[f32; 6]>, incoming: [f32; 6
     }
 }
 
-/// Items that could not join the element's primary accumulator, grouped by
-/// frame. Each entry keeps the object-frame bounds of the items it holds.
+/// Eligibility belongs to the frame that actually received the Boolean (#14671).
+#[derive(Default)]
+pub(crate) struct FramePart {
+    pub(crate) mesh: Mesh,
+    boolean: bool,
+}
+
+impl FramePart {
+    pub(crate) fn merge(&mut self, mesh: &Mesh, bounds: [f32; 6], boolean: bool) -> bool {
+        if !merge_admitted(&mut self.mesh, mesh) {
+            return false;
+        }
+        union_bounds(&mut self.mesh.local_bounds, bounds);
+        self.boolean |= boolean;
+        true
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn into_output(mut self, hygiene: SourceHygiene) -> Mesh {
+        // A void operand must keep its triangulation until after the cut.
+        if self.boolean && hygiene == SourceHygiene::Watertight {
+            crate::csg::ClippingProcessor::separate_uncut_skin_edges(&mut self.mesh);
+        }
+        self.mesh
+    }
+}
+
+/// Items that could not join the element's primary accumulator, grouped by frame.
 #[derive(Default)]
 pub(crate) struct FrameParts {
-    parts: Vec<(Mesh, Option<[f32; 6]>)>,
+    parts: Vec<FramePart>,
 }
 
 impl FrameParts {
-    /// Merge a non-empty `mesh` into the first part sharing its frame, or
-    /// open a new part.
-    pub(crate) fn merge(&mut self, mesh: &Mesh, bounds: [f32; 6]) {
-        let index = match matching_frame(self.parts.iter().map(|(part, _)| part.origin), mesh.origin) {
-            Ok(index) => index,
-            Err(_) => return,
-        };
-        match index.map(|index| &mut self.parts[index]) {
-            Some((part, part_bounds)) => {
-                if !merge_admitted(part, mesh) {
-                    return;
-                }
-                union_bounds(part_bounds, bounds);
+    /// Merge a non-empty mesh into the first part sharing its frame, or open a new part.
+    pub(crate) fn merge(&mut self, mesh: &Mesh, bounds: [f32; 6], boolean: bool) {
+        match matching_frame(self.parts.iter().map(|part| part.mesh.origin), mesh.origin) {
+            Ok(Some(index)) => {
+                self.parts[index].merge(mesh, bounds, boolean);
             }
-            None => {
-                let mut part = Mesh::new();
-                if !merge_admitted(&mut part, mesh) || !reserve_part(&mut self.parts) {
-                    return;
+            Ok(None) => {
+                let mut part = FramePart::default();
+                if part.merge(mesh, bounds, boolean) && reserve_part(&mut self.parts) {
+                    self.parts.push(part);
                 }
-                self.parts.push((part, Some(bounds)));
             }
+            Err(_) => {} // The account's sticky stop surfaces at finish.
         }
-    }
-
-    pub(crate) fn into_parts(self) -> impl Iterator<Item = (Mesh, Option<[f32; 6]>)> {
-        self.parts.into_iter()
     }
 }
 
@@ -257,63 +271,63 @@ impl GeometryRouter {
         &self,
         placement: &ObjectPlacement,
         hygiene: SourceHygiene,
-        primary: Mesh,
-        far_parts: FrameParts,
-        (mut rebased, rebased_bounds): (Mesh, Option<[f32; 6]>),
+        mut primary: FramePart,
+        mut far_parts: FrameParts,
+        mut rebased: FramePart,
     ) -> Result<Vec<Mesh>> {
         let accounted = crate::resource::is_active();
+        let count = 1 + far_parts.parts.len();
         let mut parts = if accounted {
             crate::resource::check_current()?;
             let mut parts = Vec::new();
-            crate::resource::reserve_headers(&mut parts, 1)?.retain();
-            parts.push(primary);
+            crate::resource::reserve_headers(&mut parts, count)?.retain();
             parts
         } else {
-            vec![primary]
+            Vec::with_capacity(count)
         };
-        for (mut part, bounds) in far_parts.into_parts() {
-            part.local_bounds = bounds;
-            part.drop_duplicate_restored_needles();
-            hygiene.for_router(self).apply(&mut part);
-            self.place_mesh(&mut part, placement);
+        let hygiene = hygiene.for_router(self);
+        for part in &mut far_parts.parts {
+            part.mesh.drop_duplicate_restored_needles();
+            hygiene.apply(&mut part.mesh);
+            self.place_mesh(&mut part.mesh, placement);
+        }
+        if !rebased.mesh.is_empty() {
+            // Keep the RTC bucket's object bounds out of world placement (#5684).
+            let bounds = rebased.mesh.local_bounds.take();
+            rebased.mesh.drop_duplicate_restored_needles();
+            hygiene.apply(&mut rebased.mesh);
+            self.place_mesh(&mut rebased.mesh, placement);
+            rebased.mesh.local_bounds = bounds;
+
+            // Keep the local bucket's origin so a distant raw item cannot
+            // quantize it early. The first matching frame absorbs the RTC item.
+            let origins = std::iter::once(primary.mesh.origin)
+                .chain(far_parts.parts.iter().map(|part| part.mesh.origin));
+            if let Some(index) = matching_frame(origins, rebased.mesh.origin)? {
+                let target = if index == 0 { &mut primary } else { &mut far_parts.parts[index - 1] };
+                if accounted {
+                    crate::resource::mesh::merge_mesh(&mut target.mesh, &rebased.mesh)?.retain();
+                } else {
+                    target.mesh.merge(&rebased.mesh);
+                }
+                target.mesh.drop_duplicate_restored_needles();
+                if let Some(bounds) = bounds {
+                    union_bounds(&mut target.mesh.local_bounds, bounds);
+                }
+                target.boolean |= rebased.boolean;
+                rebased = FramePart::default();
+            }
+        }
+        // Test the stored coordinates only once the last rebase is complete.
+        parts.push(primary.into_output(hygiene));
+        for part in far_parts.parts {
+            parts.push(part.into_output(hygiene));
+        }
+        if !rebased.mesh.is_empty() {
             if accounted {
                 crate::resource::reserve_headers(&mut parts, 1)?.retain();
             }
-            parts.push(part);
-        }
-        if rebased.positions.is_empty() {
-            return Ok(parts);
-        }
-        rebased.drop_duplicate_restored_needles();
-        hygiene.for_router(self).apply(&mut rebased);
-        self.place_mesh(&mut rebased, placement);
-        // Mesh::merge accounts for each mesh's f64 origin. Keep the local
-        // bucket's origin so a distant raw item cannot quantize it early;
-        // a raw item too far from every part stays its own part (#6349).
-        let index = if accounted {
-            matching_frame(parts.iter().map(|part| part.origin), rebased.origin)?
-        } else {
-            parts.iter().position(|p| frames_mergeable(p.origin, rebased.origin))
-        };
-        match index.map(|index| &mut parts[index]) {
-            Some(part) => {
-                if accounted {
-                    crate::resource::mesh::merge_mesh(part, &rebased)?.retain();
-                } else {
-                    part.merge(&rebased);
-                }
-                part.drop_duplicate_restored_needles();
-                if let Some(bounds) = rebased_bounds {
-                    union_bounds(&mut part.local_bounds, bounds);
-                }
-            }
-            None => {
-                rebased.local_bounds = rebased_bounds;
-                if accounted {
-                    crate::resource::reserve_headers(&mut parts, 1)?.retain();
-                }
-                parts.push(rebased);
-            }
+            parts.push(rebased.into_output(hygiene));
         }
         Ok(parts)
     }

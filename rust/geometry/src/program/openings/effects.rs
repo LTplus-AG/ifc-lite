@@ -78,6 +78,10 @@ impl EffectSet {
         self.failures_only().publish(router);
     }
 
+    pub(crate) fn append_failures(&mut self, trial: Self) {
+        self.append(trial.failures_only());
+    }
+
     /// Name the work limits that refused cuts of `host`. They are evidence
     /// like the failures: an unaccepted result does not take them back.
     pub(crate) fn publish_refusals(&self, router: &GeometryRouter, host: &DecodedEntity) {

@@ -182,7 +182,7 @@ ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	12381	SweptSolid
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	32810	SweptSolid	0	3060	0	0	0	-	0	881259634
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	34385	SweptSolid	0	716	0	0	0	-	0	1486458232
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	36735	SweptSolid	0	1012	0	0	0	-	0	136222180
-ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	57084	SweptSolid	0	54	1	0	0	-	0	7719690
+ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	57084	SweptSolid	0	36	0	0	0	-	0	7719626
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	57776	SweptSolid	0	52	0	0	0	-	0	6569304
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	57944	Clipping	0	64	0	0	0	-	0	7092627
 ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc	58297	Clipping	0	76	0	0	0	-	0	5854624
@@ -410,7 +410,7 @@ ara3d/S_Office_Integrated Design Archi.ifc	89624	SweptSolid	0	232	0	0	0	-	0	9674
 ara3d/S_Office_Integrated Design Archi.ifc	90617	Curve2D	0	0	0	0	0	-	0	0
 ara3d/S_Office_Integrated Design Archi.ifc	91291	CSG	0	44	0	0	0	-	0	75770
 ara3d/S_Office_Integrated Design Archi.ifc	91968	CSG	0	44	0	0	0	-	0	76182
-ara3d/S_Office_Integrated Design Archi.ifc	92642	CSG	0	70	1	0	0	-	4	117266
+ara3d/S_Office_Integrated Design Archi.ifc	92642	CSG	0	88	1	0	0	-	0	117266
 ara3d/S_Office_Integrated Design Archi.ifc	93316	CSG	0	32	0	0	0	-	0	1124166
 ara3d/S_Office_Integrated Design Archi.ifc	93990	CSG	0	32	0	0	0	-	0	124089
 ara3d/S_Office_Integrated Design Archi.ifc	94664	CSG	0	36	0	0	0	-	0	122959

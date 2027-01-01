@@ -24,8 +24,8 @@ const IDENTITY: [f64; 16] = [
 type Products = BTreeMap<u32, Vec<Triangle>>;
 
 /// Every product meshed on its own, without instancing.
-fn flat_reference() -> Products {
-    let flat = process(FIXTURE.as_bytes(), &ProcessingRequest::full_pass(), &mut ());
+fn flat_reference(model: &str) -> Products {
+    let flat = process(model.as_bytes(), &ProcessingRequest::full_pass(), &mut ());
     let triangles = |m: &ifc_lite_processing::MeshData| {
         let soup = (&m.positions[..], &m.normals[..], &m.indices[..]);
         oriented_triangles(soup, by_matrix(IDENTITY, m.origin), "flat")
@@ -56,12 +56,28 @@ fn oct_normal(bytes: &[u8], at: usize) -> [f32; 3] {
 
 #[test]
 fn tiles_expand_mirrored_copies_to_their_flat_meshes_14582() {
-    let expected = flat_reference();
+    let drawn = check_tile(FIXTURE);
+    oriented::assert_map_40(&drawn);
+}
+
+#[test]
+fn tile_prototypes_repair_inward_faces_before_mirroring() {
+    // #14582. Maps #40 and #41 share this source on both sides of a mirror.
+    for mixed in [true, false] {
+        let drawn = check_tile(&oriented::inward_tetrahedron(FIXTURE, mixed));
+        for id in [106, 116, 126] {
+            oriented::assert_tetrahedron_volume(&drawn[&id], 1.);
+        }
+    }
+}
+
+fn check_tile(model: &str) -> Products {
+    let expected = flat_reference(model);
     let products: Vec<u32> = expected.keys().copied().collect();
     let api = IfcAPI::new();
     api.sparse_begin(Vec::new(), 128 * 1024);
     let ids: Vec<u32> = (1..600).collect();
-    api.sparse_install_filtered_raw(FIXTURE.as_bytes(), &ids, 0)
+    api.sparse_install_filtered_raw(model.as_bytes(), &ids, 0)
         .unwrap();
     let tile = api
         .mesh_unbounded_tile_sparse_raw(
@@ -121,8 +137,8 @@ fn tiles_expand_mirrored_copies_to_their_flat_meshes_14582() {
             assert!(drawn.insert(id, triangles).is_none(), "#{id} is drawn once");
         }
     }
-    oriented::assert_map_40(&drawn);
-    assert_eq!(drawn, expected);
+    assert_eq!(drawn, expected, "tile prototypes must match flat faces and normals");
+    drawn
 }
 
 /// A placement this flat mirrors in `f64` but not in the `f32` rows its instance

@@ -62,11 +62,7 @@ pub(super) fn submeshes(
         // Consistently outward-wind each sub-body; a flip invalidates baked
         // normals. The verdict is per SUB-BODY, the hasher's segment
         // granularity. This MUST precede direct/mapped source admission.
-        let verdict = orient_mesh_outward_verdict(&mut mesh);
-        let normals = recompute_reason(&mesh, verdict.flipped);
-        if normals != NormalProvenance::Producer {
-            calculate_normals(&mut mesh);
-        }
+        let (verdict, normals) = orient_submesh(&mut mesh);
         if ctx.geometry_style_index.is_empty() && ids_are_materials {
             decoder.check_id_refusal(sub.geometry_id);
         }
@@ -133,16 +129,21 @@ fn face_correspondence(geometry_id: u32, decoder: &mut EntityDecoder) -> FaceCor
     }
 }
 
-/// Why the submesh funnel must recompute normals, if it must: a winding flip
-/// invalidates the producer's normals, and a missing channel has none.
-fn recompute_reason(mesh: &Mesh, flipped: bool) -> NormalProvenance {
-    if flipped {
+/// Finish a placed submesh, including one recovered from a mapped source.
+/// A winding flip invalidates the producer's normals.
+pub(crate) fn orient_submesh(mesh: &mut Mesh) -> (ifc_lite_geometry::OrientVerdict, NormalProvenance) {
+    let verdict = orient_mesh_outward_verdict(mesh);
+    let normals = if verdict.flipped {
         NormalProvenance::RecomputedAfterWindingRepair
     } else if mesh.normals.len() != mesh.positions.len() {
         NormalProvenance::RecomputedMissing
     } else {
         NormalProvenance::Producer
+    };
+    if normals != NormalProvenance::Producer {
+        calculate_normals(mesh);
     }
+    (verdict, normals)
 }
 
 /// Direct style wins, including a style inherited privately from a boolean's

@@ -134,3 +134,32 @@ pub fn assert_map_40(products: &std::collections::BTreeMap<u32, Vec<Triangle>>) 
     check(116, [0, 45, 89], [[6, 1, 0], [10, 1, 0], [9, -1, 1], [6, -1, 1]], true);
     check(126, [0, -45, 89], [[12, 2, 0], [16, 2, 0], [15, 4, 1], [12, 4, 1]], false);
 }
+
+/// Replace the sheet on map #40 with a 1 m³ tetrahedron. Leave Closed
+/// unspecified so a whole-shell correction cannot mask an inward source.
+pub(super) fn inward_tetrahedron(model: &str, mixed: bool) -> String {
+    let faces = if mixed {
+        "(1,2,3),(1,2,4),(1,4,3),(2,3,4)" // just the base faces inward
+    } else {
+        "(1,2,3),(1,4,2),(1,3,4),(2,4,3)"
+    };
+    let mut model = model.to_owned();
+    let start = model.find("#30=IFCCARTESIANPOINTLIST3D").expect("point list");
+    let end = model.find("#32=IFCSHAPEREPRESENTATION").expect("sheet representation");
+    model.replace_range(start..end, &format!(
+        "#30=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(3.,0.,0.),(0.,2.,0.),(0.,0.,1.)));\n\
+         #31=IFCTRIANGULATEDFACESET(#30,$,$,({faces}),$);\n"
+    ));
+    model
+}
+
+/// These test placements give integer millimetres. The signed volume must
+/// also be right if both paths happen to reverse the same triangles.
+pub(super) fn assert_tetrahedron_volume(triangles: &[Triangle], expected_m3: f64) {
+    assert_eq!(triangles.len(), 4);
+    let six_mm3: f64 = triangles.iter().map(|t| {
+        let [a, b, c] = t.map(|v| [v[0] as f64, v[1] as f64, v[2] as f64]);
+        dot(a, cross(b, c))
+    }).sum();
+    assert!((six_mm3 / 6e9 - expected_m3).abs() < 1e-6, "signed volume {}", six_mm3 / 6e9);
+}

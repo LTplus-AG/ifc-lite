@@ -299,7 +299,8 @@ export function BCFCreateTopicForm({
         />
       </div>
 
-      <div className="flex gap-2 justify-end pt-2">
+      {/* The form is longer than the panel; its actions stay in sight while the fields scroll. */}
+      <div className="sticky bottom-0 -mx-3 -mb-3 flex justify-end gap-2 border-t border-border bg-background px-3 py-2.5">
         <Button variant="outline" type="button" onClick={onCancel}>
           {t('common.cancel')}
         </Button>

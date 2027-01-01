@@ -210,3 +210,72 @@ describe('dangling property and quantity references', () => {
     for (const result of report.specificationResults) expect(result.notEvaluated).toBeUndefined();
   });
 });
+
+// #16153: an unreadable type member matters only where it is inherited.
+// Each ordinary set on the occurrence inherits independently (#1913).
+describe('occurrence overrides of unreadable type members', () => {
+  const code = property('Code', 'Acme_TypeProps', `<value>${sv('OWN')}</value>`);
+  const wall = readable.replace("'Length',$,$,5.", "'Length',$,$,5000.")
+    .replace('ENDSEC;\nEND-ISO-10303-21;', () => `#80=IFCWALLTYPE('0000000000000000000080',$,'T',$,$,(#82,#84),$,$,$,.STANDARD.);
+#81=IFCRELDEFINESBYTYPE('0000000000000000000081',$,$,$,(#40),#80);
+#82=IFCPROPERTYSET('0000000000000000000082',$,'Acme_TypeProps',$,(#83));
+#83=IFCPROPERTYSINGLEVALUE('Code',$,#9999,$);
+#84=IFCELEMENTQUANTITY('0000000000000000000084',$,'Qto_WallBaseQuantities',$,$,(#85));
+#85=IFCQUANTITYLENGTH('Length',$,#9998,1.,$);
+#86=IFCPROPERTYSET('0000000000000000000086',$,'Acme_TypeProps',$,(#87));
+#87=IFCPROPERTYSINGLEVALUE('Code',$,IFCLABEL('OWN'),$);
+#88=IFCRELDEFINESBYPROPERTIES('0000000000000000000088',$,$,$,(#40),#86);
+ENDSEC;
+END-ISO-10303-21;`);
+
+  it('uses the wall Code for both requirements and applicability', async () => {
+    const report = await run(wall, spec('', code), spec(code, property('IsExternal')));
+    expect(report.summary.passedSpecifications).toBe(2);
+    for (const result of report.specificationResults) {
+      expect(result).toMatchObject({ status: 'pass', applicableCount: 1 });
+      expect(result.notEvaluated).toBeUndefined();
+    }
+  });
+
+  it('uses the wall Length in project units despite a dangling type unit', async () => {
+    const report = await run(wall, spec('', quantity('Length')));
+    expect(report.specificationResults[0].status).toBe('pass');
+    expect(report.specificationResults[0].notEvaluated).toBeUndefined();
+  });
+
+  const duplicate = wall.replace('#88=', () => `#89=IFCPROPERTYSET('0000000000000000000089',$,'Acme_TypeProps',$,(#90));
+#90=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('OWN'),$);
+#91=IFCRELDEFINESBYPROPERTIES('0000000000000000000091',$,$,$,(#40),#89);
+#88=`);
+
+  it('suppresses a type gap when both same-named sets override Code', async () => {
+    const report = await run(duplicate.replace("'Other'", "'Code'"), spec('', code));
+    expect(report.specificationResults[0].status).toBe('pass');
+    expect(report.specificationResults[0].notEvaluated).toBeUndefined();
+  });
+
+  it('keeps an unknown type member for a property the wall does not supply', async () => {
+    const ifc = wall.replace('(#83)', '(#9996)');
+    const report = await run(ifc, spec('', property('Other', 'Acme_TypeProps')));
+    expect(report.specificationResults[0].notEvaluated).toEqual([
+      { expressId: 40, reason: expect.stringContaining('#9996') },
+    ]);
+  });
+
+  const ownCode = "'Code',$,IFCLABEL('OWN')";
+  it.each([
+    ['another member', wall.replace(ownCode, "'Other',$,IFCLABEL('OWN')"), '#9999'],
+    ['different case', wall.replace(ownCode, "'code',$,IFCLABEL('OWN')"), '#9999'],
+    ['another set', wall.replace("'Acme_TypeProps',$,(#87)", "'Other',$,(#87)"), '#9999'],
+    ['a second set without Code', duplicate, '#9999'],
+    ['a broken override', wall.replace("IFCLABEL('OWN')", '#9997'), '#9997'],
+  ])('keeps the relevant gap for %s', async (_scenario, ifc, target) => {
+    const report = await run(ifc, spec('', code), spec(code));
+    expect(report.summary.notEvaluatedSpecifications).toBe(2);
+    for (const result of report.specificationResults) {
+      expect(result).toMatchObject({
+        status: 'fail', notEvaluated: [{ expressId: 40, reason: expect.stringContaining(target) }],
+      });
+    }
+  });
+});

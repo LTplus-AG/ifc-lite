@@ -13,6 +13,7 @@
  */
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { clickPanelAction, panelHeader } from './panel-header.helpers';
 import type { ViewerState } from '../../apps/viewer/src/store';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
 import { loadThroughViewer } from './federation-control-triplet.helpers';
@@ -77,7 +78,7 @@ test('assistant artifact proposals are reviewed by the native engines and saved 
   await page.locator('[data-toast-seq]').filter({ has: page.getByRole('button', { name: 'Privacy settings', exact: true }) })
     .getByRole('button', { name: 'Dismiss notification', exact: true }).click();
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().openPanelInHome('loadReport'));
-  await page.getByRole('region', { name: 'Load report', exact: true }).getByRole('button', { name: 'Discuss with AI', exact: true }).click();
+  await clickPanelAction(page, panelHeader(page, 'Load report'), 'Discuss with AI');
   const assistant = page.getByRole('region', { name: 'Assistant', exact: true });
 
   // 1. List: the suggestion fills the prompt; the unknown property waits for a pick, made with the keyboard.

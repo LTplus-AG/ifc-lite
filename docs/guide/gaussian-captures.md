@@ -20,7 +20,7 @@ A `.glb` is read as a capture when it has splat primitives (`KHR_gaussian_splatt
 
 Captures are enabled by default. A self-hosted build can switch them off with `VITE_GAUSSIAN_SPLATS=disabled` at build time: every entry point below then refuses a capture before decoding it, and the file picker stops listing `.splat`. Any other nonempty value (besides `enabled` and the presenter build's `internal-unqualified`) also disables them, so a mistyped value fails closed. An empty or unset value uses the committed default.
 
-Use any of the usual entry points: **Open**, drag and drop onto the window, **Add model** in the model list, a `?model=` link, or a saved federation setup. All of them go through the same loader and the same checks. The capture is decoded in a background worker and appears in the model list with its splat count.
+Use any of the usual entry points: **Open**, drag and drop onto the window, **Add model** in the model list, a `?model=` link, or a saved project setup. All of them go through the same loader and the same checks. The capture is decoded in a background worker and appears in the model list with its splat count.
 
 Select the capture in the model list to see its details in the properties panel: format, file size, splat count, spherical-harmonics degree, placement, calibration, renderer state and the limitations below.
 
@@ -57,7 +57,7 @@ The scene limit bounds **logical scene splats**: one share per capture, loaded o
 - **No measurement or snapping.** The measure and snapping tools ignore captures. Captures publish no geometry to the pick path.
 - **Not included in IFC/mesh exports.** IFC, glTF/GLB, USD, KMZ, energy model, PDF, Cesium ion exports leave capture data out; a capture is never offered as an IFC/mesh export source, and a merged IFC export skips it. While a capture is loaded, the export dialogs say that captures are not included. BCF viewpoints keep the camera and clipping but do not embed capture data; their snapshot images can show visible captures. Screenshots show what is on screen, captures included.
 
-A saved federation setup records a capture's slot, visibility, source up-axis and an explicitly chosen placement, but not its contents: reopen the setup and select the capture file again.
+A saved project setup records a capture's slot, visibility, source up-axis and an explicitly chosen placement, but not its contents: reopen the setup and select the capture file again.
 
 ## When the graphics device is lost
 

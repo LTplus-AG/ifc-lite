@@ -5,11 +5,11 @@
 import type { Catalogue } from '../../registry';
 
 export const pack31It = {
-  'federationSetupControls.saved': 'Configurazione della federazione salvata.',
-  'federationSetupControls.invalid': 'Non è un file di configurazione della federazione valido: {reason}',
+  'federationSetupControls.saved': 'Configurazione del progetto salvata.',
+  'federationSetupControls.invalid': 'Non è un file di configurazione del progetto valido: {reason}',
   'federationSetupControls.chooseSources': 'Scegli file di origine',
   'federationSetupControls.readFailed': 'Impossibile leggere la selezione. Scegli di nuovo i file.',
-  'federationSetupControls.restoreFailed': 'Impossibile completare il ripristino della federazione. I modelli già caricati rimangono aperti. {reason}',
+  'federationSetupControls.restoreFailed': 'Impossibile completare il ripristino del progetto. I modelli già caricati rimangono aperti. {reason}',
   'federationSetupControls.pickSources': 'Caricata una configurazione con {count} slot di modello: ora scegli i file di origine corrispondenti.',
   'federationSetupControls.result.restored': 'Ripristinati {restored}/{total} modelli',
   'federationSetupControls.result.missing': 'file di origine mancanti: {names}',
@@ -82,11 +82,11 @@ export const pack31It = {
     many: '{count} etichette di questa regola non esistono più: la regola non trova nulla finché non viene corretta.',
     other: '{count} etichette di questa regola non esistono più: la regola non trova nulla finché non viene corretta.',
   },
-  'federationSetupControls.reopenTitle': 'Riapri la configurazione della federazione',
+  'federationSetupControls.reopenTitle': 'Riapri la configurazione del progetto',
   'federationSetupControls.reopenDescription':
     'Verifica come ogni slot di modello salvato corrisponde ai tuoi file locali prima del ripristino.',
   'federationSetupControls.restoringButton': 'Ripristino in corso…',
-  'federationSetupControls.restoreButton': 'Ripristina la federazione',
+  'federationSetupControls.restoreButton': 'Ripristina il progetto',
   'federationSetupControls.confidence.content': 'Corrispondente',
   'federationSetupControls.confidence.nameSize': 'Corrispondente (per nome)',
   'federationSetupControls.confidence.nameOnly': 'Stesso nome, file diverso',
@@ -206,7 +206,6 @@ export const pack31It = {
   'entityContextMenu.duplicateDefaultTitle': 'Duplica a una larghezza del riquadro di delimitazione lungo +X (predefinito)',
   'entityContextMenu.duplicateLabel': 'Duplica',
   'entityContextMenu.duplicateDirectionLabel': 'Duplica in direzione',
-  'entityContextMenu.frameSelection': 'Inquadra la selezione',
   'entityContextMenu.hide': 'Nascondi',
   'entityContextMenu.setBasket': 'Imposta la raccolta',
   'entityContextMenu.addToBasket': 'Aggiungi alla raccolta',

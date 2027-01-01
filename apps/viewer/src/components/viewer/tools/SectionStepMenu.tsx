@@ -69,7 +69,7 @@ export function SectionStepMenu() {
                 onClick={() => setStepM(m)}
                 className={cn(
                   'h-6 w-full justify-start rounded-sm px-2 text-left font-normal tabular-nums',
-                  Math.abs(m - stepM) < 1e-9 ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground',
+                  Math.abs(m - stepM) < 1e-9 ? 'bg-active-surface text-active hover:bg-active-surface-hover hover:text-active' : 'hover:bg-accent hover:text-accent-foreground',
                 )}
               >
                 {formatStep(m)}

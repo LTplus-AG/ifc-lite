@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { useTranslation } from '@/i18n';
-import { VimCycleHint, RecentsPopoverBody } from './SearchInlineHints';
+import { VimCycleHint, RecentsPopoverBody, FunctionSearchRow } from './SearchInlineHints';
 import { useInlineSearchController } from './useInlineSearchController';
 
 const SearchPopoverBody = lazyChunk(() =>
@@ -56,6 +56,7 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
     results,
     recents,
     showPopover,
+    showResults,
     showRecents,
     setSearchQuery,
     setSearchOpen,
@@ -66,6 +67,7 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
     handleInputKeyDown,
     openAdvancedFilter,
     openAdvancedSearch,
+    openFunctionSearch,
     handleClearRecents,
     handlePickRecent,
   } = useInlineSearchController(inputRef);
@@ -166,7 +168,7 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
         // Search results contain actions and rich previews that a native select cannot render.
         // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
         role="listbox"
-        align="start"
+        align="end"
         sideOffset={4}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
@@ -181,16 +183,18 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
           const target = e.detail.originalEvent.target as Node | null;
           if (target && containerRef.current?.contains(target)) e.preventDefault();
         }}
-        style={{ width: 'var(--radix-popper-anchor-width)' }}
-        className="w-72 rounded-md border border-border bg-popover p-0 shadow-lg"
+        // Wider than the field: the part's name has room beside its class and id.
+        style={{ width: 'max(var(--radix-popper-anchor-width), 26rem)' }}
+        className="max-w-(--radix-popper-available-width) rounded-md border border-border bg-popover p-0 shadow-lg"
       >
-        {showRecents ? (
+        {showRecents && (
           <RecentsPopoverBody
             recents={recents}
             onPick={handlePickRecent}
             onClear={handleClearRecents}
           />
-        ) : showPopover ? (
+        )}
+        {showResults && (
           <Suspense fallback={null}>
             <SearchPopoverBody
               results={results}
@@ -203,7 +207,12 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
               onOpenAdvanced={openAdvancedSearch}
             />
           </Suspense>
-        ) : null}
+        )}
+        <FunctionSearchRow
+          query={searchQuery}
+          highlighted={showResults && results.length === 0}
+          onOpen={openFunctionSearch}
+        />
       </PopoverContent>
     </Popover>
   );

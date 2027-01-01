@@ -12,16 +12,16 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('#5862 ribbon Commands button opens the command palette', async ({ page }) => {
+test('#5862 the search box hands a function over to the command palette', async ({ page }) => {
   await page.goto('/');
-  const entry = page.getByRole('button', { name: /Commands… Ctrl\+K/ });
-  await expect(entry).toBeVisible();
-  // Software WebGPU keeps the viewer canvas repainting on CI; the button's
+  const search = page.getByRole('combobox', { name: 'Search parts and functions', exact: true });
+  await search.fill('cost');
+  // Software WebGPU keeps the viewer canvas repainting on CI; the row's
   // click handler is the behavior under test, independent of that animation.
-  await entry.click({ force: true });
+  await page.locator('#search-inline-popover').getByRole('option', { name: /^Functions: .*Cost/ }).click({ force: true });
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await expect(palette).toBeVisible();
-  await palette.getByPlaceholder('What do you need?').fill('cost');
+  await expect(palette.getByPlaceholder('What do you need?')).toHaveValue('cost');
   await expect(palette.getByRole('option', { name: 'Cost', exact: true })).toBeVisible();
 });
 

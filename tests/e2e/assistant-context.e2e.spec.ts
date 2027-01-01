@@ -171,7 +171,7 @@ test('native clash evidence reaches the assistant without executing model output
   });
   const loadReport = page.getByRole('region', { name: 'Load report', exact: true });
   await expect(loadReport).toBeVisible();
-  await loadReport.getByRole('button', { name: 'Discuss with AI', exact: true }).click();
+  await clickPanelAction(page, panelHeader(page, 'Load report'), 'Discuss with AI');
   await assistant.getByText('Evidence details', { exact: true }).click();
   await assistant.getByText('Inspect evidence sent to the model', { exact: true }).click();
   await expect(assistant.locator('pre')).toContainText('"source":"loadReport"');

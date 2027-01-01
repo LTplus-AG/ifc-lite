@@ -11,6 +11,8 @@ import { effectiveTreeEntityName } from '../hierarchy/effectiveTypeEntities';
 import { effectiveListTypeName } from '@/lib/lists/effective-provider-entities';
 import { entityName } from '@/lib/commands/modeling/authored-kinds';
 import { Button } from '@/components/ui/button';
+import { PanelHeader } from '@/components/ui/panel-header';
+import { EditElement } from '@/icons';
 import { CommitField } from './InspectorControls';
 import { runInspectorEdit } from './inspector-edits';
 
@@ -46,10 +48,7 @@ export function MultiSelectionInspector({ onClose }: { onClose?: () => void }) {
   // notification without rebuilding all rows when only the pointer moved.
   const denied = useViewerStore(s => refusedSelection || items.length === 0 || mutationDenial(s, items[0].modelId) !== null);
   return <div data-multi-selection-inspector className="flex h-full min-h-0 flex-col">
-    <div className="flex items-center gap-2 border-b border-border p-3">
-      <h2 className="flex-1 text-xs font-medium">{t('modelInspector.multiple', { count: selection.length })}</h2>
-      {onClose && <Button size="sm" variant="ghost" onClick={onClose}>{t('modelInspector.close')}</Button>}
-    </div>
+    <PanelHeader icon={<EditElement />} title={t('modelInspector.multiple', { count: selection.length })} showHostedTitle onClose={onClose} />
     <div className="space-y-2 border-b border-border p-3">
       <CommitField value={common} ariaLabel={t('modelInspector.name.label')} readOnly={denied}
         onCommit={name => !denied && runInspectorEdit(items[0].modelId, tx => {

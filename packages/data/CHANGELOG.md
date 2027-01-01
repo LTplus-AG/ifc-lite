@@ -1,5 +1,13 @@
 # @ifc-lite/data
 
+## 7.6.1
+
+### Patch Changes
+
+- [#16059](https://github.com/LTplus-AG/ifc-lite/pull/16059) [`031d74d`](https://github.com/LTplus-AG/ifc-lite/commit/031d74d893a945aae34bce88ee2cb49633d906cf) Thanks [@louistrue](https://github.com/louistrue)! - Exported IFC files keep a valid header when the source file had an empty author or organization list. The list is now written as `('')` instead of `()`, which the STEP standard does not allow. The Rust exporter also no longer writes an empty time stamp when the source has none or when models are merged; it writes `1970-01-01T00:00:00`, the value the exports from IFCX already use for an unknown time. Exports that keep the source text (`preserveSource`) still keep its header lists.
+- Updated dependencies [[`72412d3`](https://github.com/LTplus-AG/ifc-lite/commit/72412d36a2323ca228670010aa561a2c55b419dd)]:
+  - @ifc-lite/encoding@2.7.0
+
 ## 7.6.0
 
 ### Minor Changes

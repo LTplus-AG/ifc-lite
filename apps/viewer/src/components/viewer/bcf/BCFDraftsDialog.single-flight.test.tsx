@@ -46,7 +46,7 @@ test('C-2 drafts: a double-pressed Publish sends each write once', async t => {
   const peer = await connectPeer(t);
   await openDialog(await reviewedBatch());
   await waitFor(() => document.body.querySelectorAll('section[aria-label="Publish to the BCF server"] option').length === 1, 'server projects listed');
-  const publish = button(/^Publish 2 topics$/);
+  const publish = button(/^Publish 2 issues$/);
   pressTogether(publish, publish);
   await waitFor(() => /5 of 5 writes confirmed/.test(text()), 'the batch is published');
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
@@ -71,7 +71,7 @@ test('C-2 drafts: two asynchronous edits pressed together land once, and the edi
   const batch = await reviewedBatch();
   await openDialog(batch);
   const removes = [...document.body.querySelectorAll('button')]
-    .filter(node => /^Remove .* from this topic$/.test(node.getAttribute('aria-label') ?? ''));
+    .filter(node => /^Remove .* from this issue$/.test(node.getAttribute('aria-label') ?? ''));
   assert.ok(removes.length >= 2, 'the first topic offers removing each member');
   const landed = new Set<object>();
   const unsubscribe = useBcfDraftLibrary.subscribe(state => {

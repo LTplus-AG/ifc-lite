@@ -15,6 +15,7 @@ import { filterResultToSearchResults } from '@/lib/search/filter-result-to-searc
 import { selectionKeyColumnIndex } from '@/lib/search/selection-key-column';
 import type { ListDefinition } from '@/lib/lists';
 import { memberKey } from './properties/memberKey';
+import type { EvaluatedFilter } from './search-filter-evaluation';
 
 type StoreState = ReturnType<typeof useViewerStore.getState>;
 
@@ -82,6 +83,7 @@ export function buildFilterListDraft(
 export interface UseSearchFilterRowActionsParams {
   searchFilter: StoreState['searchFilter'];
   searchFilterResult: StoreState['searchFilterResult'];
+  withCurrentResult: (act: (evaluated: EvaluatedFilter) => void) => void;
   filterRuleCount: number;
   models: StoreState['models'];
   activeModelId: StoreState['activeModelId'];
@@ -98,6 +100,7 @@ export interface UseSearchFilterRowActionsParams {
 export function useSearchFilterRowActions({
   searchFilter,
   searchFilterResult,
+  withCurrentResult,
   filterRuleCount,
   models,
   activeModelId,
@@ -170,20 +173,19 @@ export function useSearchFilterRowActions({
     setSelectedEntityIds,
   ]);
 
-  const handleExport = useCallback((format: 'csv' | 'json') => {
-    if (!searchFilterResult || searchFilterResult.rows.length === 0) return;
-    downloadResult(searchFilterResult, format);
-  }, [searchFilterResult]);
+  const handleExport = useCallback((format: 'csv' | 'json') => withCurrentResult(({ result }) => {
+    if (result.rows.length === 0) return;
+    downloadResult(result, format);
+  }), [withCurrentResult]);
 
-  const handleCreateList = useCallback(() => {
-    const result = searchFilterResult;
-    if (!result || result.rows.length === 0) return;
+  const handleCreateList = useCallback(() => withCurrentResult(({ result }) => {
+    if (result.rows.length === 0) return;
     const draft = buildFilterListDraft(result, searchFilter.groups, activeModelId ?? 'default');
     if (!draft) return;
     setPendingListDraft(draft);
     setListPanelVisible(true);
     setSearchModalOpen(false);
-  }, [searchFilterResult, searchFilter.groups, activeModelId, setPendingListDraft, setListPanelVisible, setSearchModalOpen]);
+  }), [withCurrentResult, searchFilter.groups, activeModelId, setPendingListDraft, setListPanelVisible, setSearchModalOpen]);
 
   return { selectionKeyIndex, handleRowClick, handleExport, handleCreateList };
 }

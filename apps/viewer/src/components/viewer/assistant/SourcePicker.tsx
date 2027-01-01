@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useReducer, useState } from 'react';
-import { ArrowUpRight, MessageSquare, Play } from 'lucide-react';
+import { ArrowUpRight, Bot, Play } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
@@ -88,7 +88,7 @@ export function SourcePicker({ current, onAttach, onCancel }: {
               <p className="break-words text-muted-foreground">{t(adapter.descriptionKey)}</p>
               <div className="flex flex-wrap gap-1">
                 {state.actions.discuss && <Button size="sm" className="h-7" aria-label={t('assistant.pickDiscussLabel', { source: title })} onClick={() => onAttach(source)}>
-                  <MessageSquare className="h-3 w-3 mr-1" />{t('assistant.pickDiscuss')}
+                  <Bot className="h-3 w-3 mr-1" />{t('assistant.pickDiscuss')}
                 </Button>}
                 {adapter.actions.run.kind === 'native' && (!state.ready || state.running) && <Button size="sm" className="h-7"
                   disabled={!state.actions.run.available} title={state.actions.run.reasonKey ? t(state.actions.run.reasonKey) : undefined} onClick={() => void runClash()}>

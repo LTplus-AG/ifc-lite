@@ -49,7 +49,7 @@ async function start(page: Page, loaded = false, context: (typeof contexts)[numb
   // Handled here so a failed load reports its own error, not a stray rejection.
   if (admitted) admitted.catch(() => {});
   await page.goto(loaded ? '/?lang=en&model=/samples/building-architecture.ifc' : '/?lang=en');
-  await expect(page.getByRole('button', { name: /Commands…|More actions/ }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Settings|More actions/ }).first()).toBeVisible();
   if (context.theme === 'dark') await expect(page.locator('html')).toHaveClass(/\bdark\b/);
   else await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
   if (loaded) await page.waitForFunction(() => {
@@ -172,17 +172,17 @@ async function downloadBytes(file: Download): Promise<Buffer> {
 test('palette saved federation opens both real pickers and reaches cancellable source review (#8947)', async ({ page }, info) => {
   await start(page, true);
   const downloaded = page.waitForEvent('download');
-  await run(page, 'file:save-federation-setup', 'save federation setup');
+  await run(page, 'file:save-federation-setup', 'save project setup');
   const saved = await downloaded;
   expect(saved.suggestedFilename()).toMatch(/\.federation\.json$/);
   const setupBytes = await downloadBytes(saved);
   await info.attach('saved-federation.json', { body: setupBytes, contentType: 'application/json' });
   const firstPicker = page.waitForEvent('filechooser');
-  await run(page, 'file:open-federation-setup', 'open federation setup');
+  await run(page, 'file:open-federation-setup', 'open project setup');
   const setupPicker = await firstPicker;
   expect(setupPicker.isMultiple()).toBe(false);
   await setupPicker.setFiles({ name: saved.suggestedFilename(), mimeType: 'application/json', buffer: setupBytes });
-  const review = page.getByRole('dialog', { name: 'Reopen federation setup', exact: true });
+  const review = page.getByRole('dialog', { name: 'Reopen project setup', exact: true });
   await expect(review.getByText('building-architecture.ifc', { exact: true })).toBeVisible();
   const [sources] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -195,7 +195,7 @@ test('palette saved federation opens both real pickers and reaches cancellable s
   await expect(review).toBeVisible();
   await expect(review.getByText('building-architecture.ifc', { exact: true })).toBeVisible();
   await expect(review.getByText('Matched', { exact: true })).toBeVisible();
-  await expect(review.getByRole('button', { name: 'Restore federation', exact: true })).toBeEnabled();
+  await expect(review.getByRole('button', { name: 'Restore project', exact: true })).toBeEnabled();
   await review.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(review).toBeHidden();
   expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().models.size)).toBe(1);
@@ -427,7 +427,7 @@ for (const context of contexts) {
     // #8947: keep the search field clear of its touch close control at 320px.
     if (context.name === 'narrow-dark') await page.setViewportSize({ width: 320, height: 844 });
     await run(page, 'search:inline', 'recent queries');
-    const input = page.getByRole('combobox', { name: 'Search entities', exact: true });
+    const input = page.getByRole('combobox', { name: 'Search parts and functions', exact: true });
     await expect(input).toBeVisible();
     await expect(input).toBeFocused();
     if (context.name === 'narrow-dark') {
@@ -473,10 +473,11 @@ for (const context of contexts) {
     await expect(input).toHaveValue('wall');
     await input.fill('');
     await recents.getByRole('button', { name: 'Clear', exact: true }).press('Enter');
-    await expect(recents).toBeHidden();
+    // The box keeps its one row that leads to the functions.
+    await expect(recent).toHaveCount(0);
     await run(page, 'search:inline', 'quick search');
     await expect(input).toBeFocused();
-    await expect(recents).toBeHidden();
+    await expect(recents.getByRole('option')).toHaveCount(1);
     await input.press('Tab');
     await page.getByRole('button', { name: 'Advanced filter', exact: true }).press('Enter');
     await expect(page.getByRole('tab', { name: 'Filter', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -518,7 +519,7 @@ for (const context of contexts) {
 
 test('loaded unselected → selected → hidden wall reaches renderer; author/class hosts and measurement tabs (#8947)', async ({ page }, info) => {
   await start(page, true);
-  const launcher = page.getByRole('button', { name: /Commands…/ }).first();
+  const launcher = page.getByRole('button', { name: 'Settings', exact: true });
   await launcher.focus();
   await expect(launcher).toBeFocused();
   const { row } = await find(page, 'vis:hide', 'hide');

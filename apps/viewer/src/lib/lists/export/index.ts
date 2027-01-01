@@ -40,7 +40,8 @@ export async function createListArtifact(
   return { blob: await toPdf(model), filename: `${name}.pdf` };
 }
 
-export async function exportList(format: ExportFormat, model: ExportModel): Promise<void> {
+/** Saves the list as a file and returns the name of the file. */
+export async function exportList(format: ExportFormat, model: ExportModel): Promise<string> {
   const artifact = await createListArtifact(format, model, { csvBom: true });
   downloadBlob(artifact.blob, artifact.filename);
   // The results table is this exporter's only UI caller. Count the file once,
@@ -48,6 +49,7 @@ export async function exportList(format: ExportFormat, model: ExportModel): Prom
   trackExportCompleted({
     format, surface: 'list_results', row_count: model.totals.count, column_count: model.columns.length,
   });
+  return artifact.filename;
 }
 
 export { buildExportModel } from './model';

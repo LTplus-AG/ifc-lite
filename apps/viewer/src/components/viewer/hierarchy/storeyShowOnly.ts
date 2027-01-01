@@ -12,6 +12,7 @@ import type { EntityRef } from '@/store/types';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
+import { typeVisibilityKey } from '@/store/typeVisibilityFilter';
 import { classFamily, compareClassFamilies } from '@/lib/ifc-class-plural';
 import { effectiveRowType } from './treeOverlay';
 
@@ -58,11 +59,14 @@ function familyMembers(family: string, elements: readonly number[]): number[] {
   return [...ids];
 }
 
-/** Show this storey and nothing else; with a `family`, of it only that class. An older isolation would hide part of it, so it goes. */
+/** Show this storey and nothing else; with a `family`, of it only that class. An older isolation would hide part of it, so it goes; a class that is switched off (rooms, by default) is switched on. */
 export function showOnlyOnStorey(storeys: readonly EntityRef[], elements: readonly number[], family: string | null, label: string): void {
   applyLevelDisplayMode('solo', storeys);
   const state = useViewerStore.getState();
   state.clearIsolation();
   state.clearClassFilter();
-  if (family) state.setClassFilter(familyMembers(family, elements), label);
+  if (!family) return;
+  const toggle = typeVisibilityKey(family);
+  if (toggle && !state.typeVisibility[toggle]) state.toggleTypeVisibility(toggle);
+  state.setClassFilter(familyMembers(family, elements), label);
 }

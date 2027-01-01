@@ -45,9 +45,9 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`;
 
-async function openTree() {
+async function openTree(file = IFC) {
   const idOffset = federationRegistry.registerModel('House', 23);
-  const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer as ArrayBuffer);
+  const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer as ArrayBuffer);
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('House', { idOffset }), maxExpressId: 23, ifcDataStore }), hierarchyMode: 'spatial' });
   await settle();
   const ui = render(<SourceHostProvider><HierarchyPanel /></SourceHostProvider>);
@@ -82,6 +82,23 @@ it('shows only the walls of a storey in one choice, whatever wall class they hav
 
   useViewerStore.getState().clearStoreySelection();
   assert.deepEqual(visible(), ids(10, 11, 13), 'without the storey, all walls of the model');
+});
+
+it('shows rooms, which are switched off at first, and finds a class without a plain name on every storey', async () => {
+  const ui = await openTree(IFC
+    .replace('#20=', `#14=IFCSPACE('${guid(14)}',$,'Room',$,$,$,$,$,$,$,$);\n#15=IFCPIPESEGMENT('${guid(15)}',$,'Pipe A',$,$,$,$,$,$);\n#16=IFCPIPESEGMENT('${guid(16)}',$,'Pipe B',$,$,$,$,$,$);\n#20=`)
+    .replace('(#10,#11,#12)', '(#10,#11,#12,#14,#15)').replace('(#13),#4', '(#13,#16),#4'));
+  assert.equal(useViewerStore.getState().typeVisibility.spaces, false);
+  click((await openFunnel(ui, 'Show only parts of Ground')).find((item) => item.textContent?.startsWith('Spaces'))!);
+  await settle();
+  assert.deepEqual(visible(), ids(14));
+  assert.equal(useViewerStore.getState().typeVisibility.spaces, true);
+
+  click((await openFunnel(ui, 'Show only parts of Ground')).find((item) => item.textContent?.startsWith('IfcPipeSegment'))!);
+  await settle();
+  assert.deepEqual(visible(), ids(15));
+  useViewerStore.getState().clearStoreySelection();
+  assert.deepEqual(visible(), ids(15, 16), 'without the storey, all pipes of the model');
 });
 
 it('goes back to the whole storey, and choosing the same class twice keeps it', async () => {

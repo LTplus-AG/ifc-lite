@@ -58,10 +58,14 @@ function storeyRefsOf(node: TreeNode): EntityRef[] {
 }
 
 /** With one floor in Solo, choosing another floor shows that one. A set of floors put together by hand stays. */
-function followSolo(node: TreeNode): void {
-  const { levelDisplayMode, selectedStoreys } = useViewerStore.getState();
+function followSolo(node: TreeNode, unifiedStoreys: readonly UnifiedStorey[]): void {
+  const { levelDisplayMode, selectedStoreys, models } = useViewerStore.getState();
   if (levelDisplayMode !== 'solo' || !isStoreyNode(node) || node.globalIds.some((id) => selectedStoreys.has(id))) return;
-  if (node.type !== 'unified-storey' && selectedStoreys.size > 1) return;
+  // One floor of several models is one row, and several ids.
+  if (selectedStoreys.size > 1 && !unifiedStoreys.some(({ storeys }) => {
+    const floor = new Set(storeys.map(({ modelId, storeyId }) => toGlobalIdFromModels(models, modelId, storeyId)));
+    return [...selectedStoreys].every((id) => floor.has(id));
+  })) return;
   applyLevelDisplayMode('solo', storeyRefsOf(node));
 }
 
@@ -231,11 +235,11 @@ export function useHierarchyActions({
       if (singleOwner && firstModelId !== 'legacy') {
         setActiveModel(firstModelId);
       }
-      if (!event.ctrlKey && !event.metaKey && !event.shiftKey) followSolo(node);
+      if (!event.ctrlKey && !event.metaKey && !event.shiftKey) followSolo(node, unifiedStoreys);
     } finally {
       markFromTreeClick();
     }
-  }, [sectionNodes, getRowSelection, groupingMode, selectGroupFromSource, setMultiSelectAnchor, setHierarchyBasketSelection, setSelectedEntities, setActiveModel, markFromTreeClick]);
+  }, [sectionNodes, getRowSelection, groupingMode, selectGroupFromSource, setMultiSelectAnchor, setHierarchyBasketSelection, setSelectedEntities, setActiveModel, markFromTreeClick, unifiedStoreys]);
 
   // Use the full inventory so collapsing or filtering a branch doesn't lose
   // a chosen floor. Names, displayed elevations and local ids can all repeat.

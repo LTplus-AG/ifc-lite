@@ -8,6 +8,7 @@
  */
 
 import type { TranslationKey } from '@/i18n';
+import { canonicalEntityType } from './canonical-entity-type';
 
 /** The familiar classes, in the order a list of them is shown. */
 const NAMED = [
@@ -22,7 +23,7 @@ BY_UPPER.set('IFCFURNISHINGELEMENT', 'IfcFurniture');
 /** The class a variant belongs to: `IfcWallStandardCase` → `IfcWall`. Accepts either spelling (`IFCWALL`). */
 export function classFamily(type: string): string {
   const base = type.replace(/(StandardCase|ElementedCase|Flight)$/i, '');
-  return BY_UPPER.get(base.toUpperCase()) ?? type;
+  return BY_UPPER.get(base.toUpperCase()) ?? canonicalEntityType(type);
 }
 
 /** The translation key of a family's plain name, or null: then the class name itself is shown. */

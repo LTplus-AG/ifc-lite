@@ -183,8 +183,14 @@ for (const federated of [false, true]) {
     assert.deepEqual(visible(), new Set([wall('A')]));
     await press('model-B-1-2-3-8', 'Add to Solo');
     assert.deepEqual(visible(), new Set([wall('A'), wall('B', 13)]));
+    click(row('unified-4.00'));
+    await settle();
+    assert.deepEqual(visible(), new Set([wall('A'), wall('B', 13)]), 'floors put together by hand stay when another row is clicked');
     await press('unified-4.00', 'Solo storey');
     assert.deepEqual(visible(), new Set([wall('A', 13), wall('B', 13)]));
+    click(row('unified-0.00'));
+    await settle();
+    assert.deepEqual(visible(), new Set([wall('A')]), 'one floor of two models follows the click');
     await press('model-A-1-2-3-8', 'Solo storey');
     assert.deepEqual(visible(), new Set([wall('A', 13)]));
     await press('model-A-1-2-3-8', 'Remove from Solo');

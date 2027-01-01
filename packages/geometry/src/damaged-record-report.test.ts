@@ -155,6 +155,15 @@ describe.skipIf(!built)('a damaged record in the report of a parser that is hand
     vi.restoreAllMocks();
   });
 
+  it.each([
+    ['', /empty/i],
+    ['<html>not a model</html>', /IFC.*STEP/],
+    ['PK\x03\x04', /IFCZIP.*unwrap/i],
+  ] as const)('refuses an empty scan of a wrong container in the real worker pre-pass (#16104) %s', (text, reason) => {
+    const sharedBuffer = new TextEncoder().encode(text).buffer;
+    expect(() => new WorkerPrepass().stream(api, { type: 'prepass-streaming', sharedBuffer })).toThrow(reason);
+  });
+
   describe('a file read whole', () => {
     it.each([
       ['with a damaged record', model(SMALL, DAMAGED, SMALL / 2), true],

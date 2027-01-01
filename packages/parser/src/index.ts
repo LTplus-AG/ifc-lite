@@ -250,9 +250,9 @@ export { getAttributeNames, getAttributeNamesAcrossSchemas, getAttributeNamesFor
 export * from './native-metadata-public.js';
 export { readPredefinedPropertySet, type PredefinedPropertyValue } from './predefined-property-set.js';
 export { IfcParser, type ParseOptions } from './ifc-parser.js';
-import { IfcParser, type ParseOptions } from './ifc-parser.js';
+import { parseColumnarSource, type ParseOptions } from './ifc-parser.js';
 import type { IfcDataStore } from './columnar-parser.js';
-import { assertParsedEntities } from './parse-model.js';
+import { IfcInputError } from './ifc-input-error.js';
 
 // Import for auto-parser
 import { parseIfcx, detectFormat, type IfcxParseResult, type MeshData as IfcxMeshData } from '@ifc-lite/ifcx';
@@ -281,7 +281,12 @@ export async function parseAuto(
   // Transparent .ifcZIP unwrap (issue #1494): a no-op for every ordinary
   // IFC/IFCX/GLB buffer (cheap magic-byte check), so this is safe to run
   // unconditionally.
-  buffer = await unwrapIfcZip(buffer);
+  if (!buffer.byteLength) throw new IfcInputError('EMPTY_INPUT', 'input is empty (0 bytes)');
+  try {
+    buffer = await unwrapIfcZip(buffer);
+  } catch (cause) {
+    throw new IfcInputError('INVALID_ARCHIVE', 'Invalid IFCZIP archive: ' + String(cause), { cause });
+  }
   const format = detectFormat(buffer);
 
   if (format === 'ifcx') {
@@ -294,16 +299,14 @@ export async function parseAuto(
   }
 
   if (format === 'ifc') {
-    const parser = new IfcParser();
-    const data = await parser.parseColumnar(buffer, options);
-    assertParsedEntities(data, new Uint8Array(buffer)); // a DATA section of only unreadable records is not a model
+    const data = await parseColumnarSource(buffer, options, 'input');
     return {
       format: 'ifc',
       data,
     };
   }
 
-  throw new Error('Unknown file format. Expected IFC (STEP) or IFCX (JSON).');
+  throw new IfcInputError('INVALID_STEP', 'Unknown file format. Expected IFC (STEP) or IFCX (JSON).');
 }
 
 export { findSourceProjectLengthUnit } from './source-project-length-unit.js';

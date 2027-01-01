@@ -166,13 +166,34 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
     }
   });
 
+  it.each([
+    [new Uint8Array(), /empty/i],
+    [new TextEncoder().encode('<html>not a model</html>'), /IFC.*STEP/],
+    [Uint8Array.of(80, 75, 3, 4), /IFCZIP.*unwrap/i],
+  ] as const)('rejects a wrong container after an empty scan on every local route (#16104) %s', async (bytes, reason) => {
+    wasmMocks.buildPrePassOnce.mockImplementation(() => makePrePass(0));
+    const processor = new GeometryProcessor({ preferNative: false });
+    const drain = async (events: AsyncIterable<unknown>) => {
+      for await (const _ of events) { /* consume through completion */ }
+    };
+    try {
+      await expect(processor.process(bytes)).rejects.toThrow(reason);
+      await expect(drain(processor.processStreaming(bytes))).rejects.toThrow(reason);
+      for (const sizeThreshold of [1024, 0]) {
+        await expect(drain(processor.processAdaptive(bytes, { sizeThreshold }))).rejects.toThrow(reason);
+      }
+    } finally {
+      processor.dispose();
+    }
+  });
+
   it('clears the pre-pass cache on processStreaming() early return and abandonment', async () => {
     wasmMocks.buildPrePassOnce.mockImplementation(() => makePrePass(0));
 
     const processor = new GeometryProcessor({ preferNative: false });
     try {
       const zeroEvents: string[] = [];
-      for await (const event of processor.processStreaming(new Uint8Array([65, 66]))) {
+      for await (const event of processor.processStreaming(new TextEncoder().encode('ISO-10303-21;HEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;'))) {
         zeroEvents.push(event.type);
       }
       expect(zeroEvents).toEqual(['start', 'model-open', 'rtcOffset', 'complete']);

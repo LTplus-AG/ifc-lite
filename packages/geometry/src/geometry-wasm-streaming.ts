@@ -22,6 +22,7 @@ import {
   buildProjectUnitLookup,
   splitJobsByProjectUnits,
 } from './project-unit-batches.js';
+import { checkEmptyGeometryInput } from './empty-geometry-input.js';
 import { reportUnitRefusal } from './unit-refusal.js';
 import { buildPrePassWithFinishes, forgetAppliedFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
@@ -77,6 +78,7 @@ function collectMeshesFromPrePass(
   const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
   const meshes: MeshData[] = [];
   const totalJobs = prePass.totalJobs ?? 0;
+  if (!totalJobs && !refused) checkEmptyGeometryInput(buffer);
 
   if (prePass.jobs && totalJobs > 0) {
     for (const unitBatch of splitJobsByProjectUnits(
@@ -224,6 +226,7 @@ export async function* processStreamingBytes(
     // Always publish the selected frame, including authoritative false/zero.
     yield { type: 'rtcOffset', rtcOffset: { x: rtc.x, y: rtc.y, z: rtc.z }, hasRtc: rtc.needsShift };
     if (reportUnitRefusal(prePass, true)) yield { type: 'unitRefused' };
+    else if (prePass.totalJobs === 0) checkEmptyGeometryInput(buffer);
 
     const buildingRotation = prePass.buildingRotation ?? undefined;
     if (!prePass.jobs || prePass.totalJobs === 0) {

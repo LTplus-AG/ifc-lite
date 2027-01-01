@@ -4,7 +4,7 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { zipSync } from 'fflate';
 import { parseAuto, parseModel, IfcInputError, IfcParser, scanIfcEntities } from './index.js';
 
@@ -141,6 +141,44 @@ describe('developer loading contract (DX1)', () => {
   it('keeps an empty DATA section (comments and whitespace only) as an empty model (#12226 follow-up)', async () => {
     const { store } = await parseModel(withData('  /* #1=IFCWALL(); */  '), { disableWorkerScan: true });
     expect(store.entityCount).toBe(0);
+  });
+
+  it.each([
+    [text(''), /empty/i],
+    [text('not a model'), /STEP/],
+    [Uint8Array.of(80, 75, 3, 4), /ZIP/],
+    [withData('#1=garbage;'), /no record/],
+  ] as const)('explains an empty recovery result once (#16104) case %#', async (input, reason) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const parser = new IfcParser();
+      const bytes = Uint8Array.from(input).buffer;
+      for (const parse of [() => parser.parseColumnar(bytes), () => parser.parse(bytes)]) {
+        expect((await parse()).entityCount).toBe(0);
+        expect(warn.mock.calls.map(String)).toEqual([expect.stringMatching(reason)]);
+        expect(String(warn.mock.calls[0])).toContain('parseModel');
+        warn.mockClear();
+      }
+      await expect(parseModel(input)).rejects.toBeInstanceOf(IfcInputError);
+      await expect(parseAuto(bytes)).rejects.toBeInstanceOf(IfcInputError);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps empty DATA silent during recovery and after IFCZIP unwrapping (#16104)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const input = withData(' /* #1=IFCWALL(); */ ');
+      expect((await new IfcParser().parseColumnar(input.buffer)).entityCount).toBe(0);
+      const archive = zipSync({ 'empty.ifc': input });
+      expect((await parseModel(archive)).store.entityCount).toBe(0);
+      expect((await parseAuto(Uint8Array.from(archive).buffer)).format).toBe('ifc');
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('retains tolerant low-level parsing', async () => {

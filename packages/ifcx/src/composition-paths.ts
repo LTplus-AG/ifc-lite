@@ -173,25 +173,171 @@ function compositionTarget(
   return result;
 }
 
+function activeInherits(node: ChildSource): string[] {
+  const parents: string[] = [];
+  for (const name in node.inherits) {
+    if (!Object.hasOwn(node.inherits, name)) continue;
+    const target = node.inherits[name];
+    if (target) parents.push(target);
+  }
+  return parents;
+}
+
+/** Effective target of child edge `name` on `path`: own opinion wins, then last-listed inherit. */
+function effectiveChild(
+  nodes: ReadonlyMap<string, ChildSource>,
+  path: string,
+  name: string,
+  seen = new Set<string>(),
+): string | null | undefined {
+  if (seen.has(path)) return undefined;
+  seen.add(path);
+  const node = nodes.get(path);
+  if (!node) return undefined;
+  if (Object.hasOwn(node.children, name)) return node.children[name];
+  const parents = activeInherits(node);
+  for (let i = parents.length - 1; i >= 0; i--) {
+    const found = effectiveChild(nodes, parents[i], name, seen);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** Count or find the first effective missing child on `path` without retaining per-occurrence copies. */
+function walkMissingChildren(
+  nodes: ReadonlyMap<string, ChildSource>,
+  path: string,
+  stopAtFirst: boolean,
+): { count: number; example: string } {
+  const seenNames = new Set<string>();
+  const seenNodes = new Set<string>();
+  let count = 0;
+  let example = '';
+  const visit = (at: string): boolean => {
+    if (seenNodes.has(at)) return false;
+    seenNodes.add(at);
+    const node = nodes.get(at);
+    if (!node) return false;
+    for (const name in node.children) {
+      if (!Object.hasOwn(node.children, name) || seenNames.has(name)) continue;
+      seenNames.add(name);
+      const target = node.children[name];
+      if (target !== null && !nodes.has(target)) {
+        if (count++ === 0) example = `“${path}” refers to “${target}” through “${name}”`;
+        if (stopAtFirst) return true;
+      }
+    }
+    const parents = activeInherits(node);
+    for (let i = parents.length - 1; i >= 0; i--) {
+      if (visit(parents[i])) return true;
+    }
+    return false;
+  };
+  visit(path);
+  return { count, example };
+}
+
+function countOwnMissingReferences(
+  nodes: ReadonlyMap<string, ChildSource>,
+  composed: ReadonlyMap<string, unknown>,
+  field: 'children' | 'inherits',
+): { missing: number; example: string } {
+  let missing = 0;
+  let example = '';
+  for (const [path, node] of nodes) {
+    if (!composed.has(path)) continue;
+    const links = node[field];
+    for (const name in links) {
+      if (!Object.hasOwn(links, name)) continue;
+      const target = links[name];
+      if (target === null || nodes.has(target)) continue;
+      if (missing++ === 0) example = `“${path}” refers to “${target}” through “${name}”`;
+    }
+  }
+  return { missing, example };
+}
+
+function countInheritedMissingChildren(
+  nodes: ReadonlyMap<string, ChildSource>,
+  composed: ReadonlyMap<string, unknown>,
+): { missing: number; example: string } {
+  // Memoize one integer per inherited template so N occurrences of a template
+  // with M missing children add no per-occurrence entries to memory.
+  const templates = new Set<string>();
+  for (const node of nodes.values()) {
+    for (const parent of activeInherits(node)) templates.add(parent);
+  }
+  const counts = new Map<string, number>();
+  const active = new Set<string>();
+
+  const countFor = (path: string): { count: number; cyclic: boolean } => {
+    const cached = counts.get(path);
+    if (cached !== undefined) return { count: cached, cyclic: false };
+    const node = nodes.get(path);
+    if (!node) return { count: 0, cyclic: false };
+    if (active.has(path)) return { count: 0, cyclic: true };
+    const parents = activeInherits(node);
+    let count = 0;
+    let cyclic = false;
+    if (parents.length === 0) {
+      for (const name in node.children) {
+        if (!Object.hasOwn(node.children, name)) continue;
+        const target = node.children[name];
+        if (target !== null && !nodes.has(target)) count++;
+      }
+    } else if (parents.length === 1) {
+      active.add(path);
+      const base = countFor(parents[0]);
+      active.delete(path);
+      if (base.cyclic) {
+        cyclic = true;
+        count = walkMissingChildren(nodes, path, false).count;
+      } else {
+        count = base.count;
+        for (const name in node.children) {
+          if (!Object.hasOwn(node.children, name)) continue;
+          const inherited = effectiveChild(nodes, parents[0], name);
+          if (typeof inherited === 'string' && !nodes.has(inherited)) count--;
+          const target = node.children[name];
+          if (target !== null && !nodes.has(target)) count++;
+        }
+      }
+    } else {
+      count = walkMissingChildren(nodes, path, false).count;
+    }
+    if (!cyclic && templates.has(path)) counts.set(path, count);
+    return { count, cyclic };
+  };
+
+  let missing = 0;
+  let example = '';
+  for (const path of nodes.keys()) {
+    if (!composed.has(path)) continue;
+    const { count } = countFor(path);
+    if (count > 0 && !example) example = walkMissingChildren(nodes, path, true).example;
+    missing += count;
+  }
+  return { missing, example };
+}
+
 /**
  * Check the winning links only after resolving aliases and removing subtrees.
  * A deleted target was defined in the input. Conversely, a single-file reader
  * can put an empty placeholder in the output for a target that never existed.
  */
-export function warnMissingReferences(nodes: ReadonlyMap<string, ChildSource>, composed: ReadonlyMap<string, unknown>): void {
-  for (const field of ['children', 'inherits'] as const) {
-    let missing = 0;
-    let example = '';
-    for (const [path, node] of nodes) {
-      if (!composed.has(path)) continue;
-      const links = node[field];
-      for (const name in links) {
-        if (!Object.hasOwn(links, name)) continue;
-        const target = links[name];
-        if (target === null || nodes.has(target)) continue;
-        if (missing++ === 0) example = `“${path}” refers to “${target}” through “${name}”`;
-      }
-    }
-    if (missing) console.warn(`[ifcx] ${missing} reference(s) in ${field} unresolved in the active layers. For example, ${example}.`);
+export function warnMissingReferences(
+  nodes: ReadonlyMap<string, ChildSource>,
+  composed: ReadonlyMap<string, unknown>,
+  includeInheritedChildren = false,
+): void {
+  const children = includeInheritedChildren
+    ? countInheritedMissingChildren(nodes, composed)
+    : countOwnMissingReferences(nodes, composed, 'children');
+  if (children.missing) {
+    console.warn(`[ifcx] ${children.missing} reference(s) in children unresolved in the active layers. For example, ${children.example}.`);
+  }
+  const inherits = countOwnMissingReferences(nodes, composed, 'inherits');
+  if (inherits.missing) {
+    console.warn(`[ifcx] ${inherits.missing} reference(s) in inherits unresolved in the active layers. For example, ${inherits.example}.`);
   }
 }

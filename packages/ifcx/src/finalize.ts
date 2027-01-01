@@ -339,7 +339,7 @@ function buildQuantities(
   strings: StringTable
 ): QuantityTable {
   const builder = new QuantityTableBuilder(strings);
-  let unsafeCounts = 0;
+  let unsafeNumbers = 0;
   let example = '';
 
   for (const node of composed.values()) {
@@ -362,10 +362,11 @@ function buildQuantities(
       const propName = (v5a ?? parseUserKey(key))?.name ?? key.split('::').pop() ?? '';
       const effective = (isTypedPropertyValue(value) ? value.value : value) as number;
       const quantityType = (v5a ? quantityTypeOf(value) : undefined) ?? guessQuantityType(propName, v5a?.setName ?? 'Qto_');
-      // Counts stay numeric. Beyond the safe integer range the original
-      // decimal digits may already have changed during JSON decoding.
+      // Unitless quantities (counts and custom numbers) stay numeric. Beyond
+      // the safe integer range the original decimal digits may already have
+      // changed during JSON decoding.
       if (quantityType === QuantityType.Count && Math.abs(effective) > Number.MAX_SAFE_INTEGER) {
-        if (unsafeCounts++ === 0) example = `“${propName}” on “${node.path}”`;
+        if (unsafeNumbers++ === 0) example = `“${propName}” on “${node.path}”`;
       }
 
       builder.add({
@@ -381,8 +382,8 @@ function buildQuantities(
     }
   }
 
-  if (unsafeCounts) {
-    console.warn(`[ifcx] ${unsafeCounts} count(s) may have lost digits, for example ${example}.`);
+  if (unsafeNumbers) {
+    console.warn(`[ifcx] ${unsafeNumbers} numeric quantity value(s) may have lost digits, for example ${example}.`);
   }
   return builder.build();
 }

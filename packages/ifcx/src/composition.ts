@@ -79,7 +79,7 @@ export function composeNodes(data: readonly IfcxNode[], maxDepth?: number): Map<
   // Phase 4: Apply deletion overlays, then removed child edges
   applyTombstones(composed);
   dropRemovedChildren(composed, lostEdges);
-  warnMissingReferences(preComposed, composed);
+  warnMissingReferences(preComposed, composed, true);
   return composed;
 }
 
@@ -228,14 +228,6 @@ function composeNode(
       }
     }
 
-    // A tombstone on a template later strips its placeholder children from
-    // every occurrence. Remember only links that survived the local overrides
-    // so the warning can still name the occurrence that lost them.
-    if (links.inherits) {
-      for (const [name, child] of node.children) {
-        if (missingReferences.has(child)) pre.children[name] = child.path;
-      }
-    }
     transferOwn(pre, node, pre.removedAttributes);
     Object.assign(node, links);
 

@@ -4,11 +4,15 @@
 
 import assert from 'node:assert/strict';
 import { it, type TestContext } from 'node:test';
+import { QuantityType } from '@ifc-lite/data';
 import { ATTR, composeFederated, parseFederatedIfcx, parseIfcx, type IfcxNode } from './index.js';
 
+// Regression coverage for #16137 read warnings.
 const wall = { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' } };
 const triangle = { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] };
 const count = 'bsi::ifc::prop::Count';
+const explicitCount = 'bsi::ifc::v5a::Qto_WallBaseQuantities::Panels';
+const customFrequency = 'bsi::ifc::v5a::Custom::Frequency';
 
 function file(data: IfcxNode[]): ArrayBuffer {
   const text = JSON.stringify({ header: { ifcxVersion: 'ifcx_alpha' }, imports: [], schemas: {}, data });
@@ -47,7 +51,37 @@ for (const layered of [false, true]) {
     });
   }
 
-  it(`${mode} warns about a potentially rounded Count and keeps the numeric quantity`, async t => {
+  it(`${mode} warns neutrally about a large custom number and an explicit IfcQuantityCount (#16137)`, async t => {
+    const customWarnings = capture(t);
+    const customOnly = await read([{ path: 'panel', attributes: { ...wall, [customFrequency]: 1e20 } }]);
+    const customQuantities = customOnly.quantities.getForEntity(customOnly.pathToId.get('panel')!).flatMap(set => set.quantities);
+    assert.deepEqual(customQuantities.map(q => [q.name, q.type, q.value]), [['Frequency', QuantityType.Count, 1e20]]);
+    assert.equal(customWarnings.length, 1);
+    assert.match(customWarnings[0], /panel/);
+    assert.match(customWarnings[0], /Frequency/);
+    assert.match(customWarnings[0], /precision|round|digits/i);
+    assert.doesNotMatch(customWarnings[0], /\bcount\b/i);
+
+    customWarnings.length = 0;
+    const combined = await read([{
+      path: 'panel',
+      attributes: {
+        ...wall,
+        [customFrequency]: 1e20,
+        [explicitCount]: { type: 'IfcQuantityCount', value: 'large-integer' },
+      },
+    }]);
+    const combinedQuantities = combined.quantities.getForEntity(combined.pathToId.get('panel')!).flatMap(set => set.quantities);
+    assert.deepEqual(combinedQuantities.map(q => [q.name, q.type, q.value]), [
+      ['Frequency', QuantityType.Count, 1e20],
+      ['Panels', QuantityType.Count, Number('9007199254740993')],
+    ]);
+    assert.equal(customWarnings.length, 1);
+    assert.match(customWarnings[0], /\b2\b.*digits/i);
+    assert.doesNotMatch(customWarnings[0], /\bcount\b/i);
+  });
+
+  it(`${mode} warns about a potentially rounded Count and keeps the numeric quantity (#16137)`, async t => {
     const warnings = capture(t);
     const result = await read([{ path: 'panel', attributes: { ...wall, [count]: 'large-integer' } }]);
     const quantities = result.quantities.getForEntity(result.pathToId.get('panel')!).flatMap(set => set.quantities);
@@ -87,7 +121,7 @@ it('names the active layers when the layer containing the target is switched off
   assert.equal(warnings.length, 1);
 });
 
-it('reports an inherited missing child on the surviving occurrence of a deleted template', async t => {
+it('reports an inherited missing child on the surviving occurrence of a deleted template (#16137)', async t => {
   const warnings = capture(t);
   const data: IfcxNode[] = [
     { path: 'template', children: { part: 'absent' }, attributes: { 'ifclite::deleted': true } },
@@ -100,4 +134,19 @@ it('reports an inherited missing child on the surviving occurrence of a deleted 
   warnings.length = 0;
   await parseIfcx(file([...data, { path: 'wall', children: { part: null } }]));
   assert.deepEqual(warnings, []);
+});
+
+it('counts inherited missing children across many occurrences without losing overrides (#16137)', async t => {
+  const warnings = capture(t);
+  const data: IfcxNode[] = [
+    { path: 'real', attributes: wall },
+    { path: 'template', children: { a: 'missing-a', b: 'missing-b', c: 'missing-c' }, attributes: { 'ifclite::deleted': true } },
+    { path: 'wall-1', attributes: wall, inherits: { base: 'template' } },
+    { path: 'wall-2', attributes: wall, inherits: { base: 'template' } },
+    { path: 'wall-3', attributes: wall, inherits: { base: 'template' }, children: { a: null } },
+    { path: 'wall-4', attributes: wall, inherits: { base: 'template' }, children: { b: 'real' } },
+  ];
+  await parseIfcx(file(data));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /10 reference\(s\) in children.*wall-1.*missing-a/);
 });

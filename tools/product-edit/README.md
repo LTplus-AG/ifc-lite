@@ -6,7 +6,7 @@ The fixture is synthetic. `original.json` comes from ifcx-param docs/examples/sp
 
 ## Reproduce
 
-The isolated Cargo workspace pins upstream ifcx-param at `1ee575c3e50d5cedf569e8ca566411409a4eedfc`, the 0.6.0 release, for the examples the published crate leaves out. Cargo fetches the source on the first build. The comparison reads the examples from that same checkout. Install the project prerequisites and use Node 24, wasm-bindgen CLI 0.2.129, Chrome and Python 3. Run from the IFC-Lite root with OUT pointing at a scratch directory. No remote resolver is needed for model data.
+The isolated Cargo workspace pins upstream ifcx-param at `aed7ded52803f5535fdd95b1c5cd040f9b1ccb0f`, the 0.6.1 release, for the examples the published crate leaves out. Cargo fetches the source on the first build. The comparison reads the examples from that same checkout. Install the project prerequisites and use Node 24, wasm-bindgen CLI 0.2.129, Chrome and Python 3. Run from the IFC-Lite root with OUT pointing at a scratch directory. No remote resolver is needed for model data.
 
 ```sh
 pnpm install --frozen-lockfile

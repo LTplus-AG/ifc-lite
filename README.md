@@ -124,7 +124,7 @@ if (hit) console.log(`Picked expressId ${hit.expressId}`);
 
 Two details in this example keep the picture complete and correct:
 
-- **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats then need more memory and draw calls.
+- **Repeated parts:** for larger files a worker pool packs opaque parts that repeat often into `event.instancedShards`, and they are then missing from `event.meshes`. `enableInstancing: false` delivers every part in `event.meshes`. Models with many repeats can then need more memory and draw calls.
 - **Type geometry:** IFC type objects such as door or window types can carry a shape of their own that has no place in the building. `selectModelMeshes()` leaves these shapes out. Only when a file has no placed geometry at all (a type library) does it keep the types that no element uses.
 
 On Vite 7, this needs the [worker and WASM config from the Quick Start](https://ifclite.dev/docs/guide/quickstart/#2-or-add-to-existing-project).
@@ -208,8 +208,8 @@ import { exportToStep, ParquetExporter, Ifc5Exporter } from '@ifc-lite/export';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
 
-// Assumes `store`, `meshes` and `arrayBuffer` from the steps above, with
-// `bytes` = new Uint8Array(arrayBuffer) and, for IFC5, `geometryResult` = await gp.process(bytes).
+// Assumes `store`, `meshes` and `arrayBuffer` from the steps above.
+const bytes = new Uint8Array(arrayBuffer);
 
 // IFC STEP, applies any pending mutations
 const stepText = exportToStep(store, { schema: 'IFC4', applyMutations: true });
@@ -227,6 +227,7 @@ const jsonld = gp.exportJsonld(bytes);
 const parquet = await new ParquetExporter(store).exportTable('entities');
 
 // IFC5 / IFCX: JSON + USD geometry
+const geometryResult = await gp.process(bytes);
 const ifcx = new Ifc5Exporter(store, geometryResult).export({ includeGeometry: true });
 ```
 

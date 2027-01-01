@@ -47,7 +47,7 @@ for await (const event of processor.processStreaming(buffer)) {
 
 IFC type objects such as door or window types can carry a shape of their own that has no place in the building. The filter above leaves these shapes out. A file without any placed geometry (a type library) then draws nothing. For such a file, collect all meshes first and call `selectModelMeshes()` from the same module once on the whole list: it then keeps the types that no element uses.
 
-`processAdaptive()` and `processParallel()` can use a worker pool that packs opaque parts that repeat often into `event.instancedShards`; they are then missing from `event.meshes`. If you read only `event.meshes`, construct the processor with `new GeometryProcessor({ enableInstancing: false })`. Every part then arrives as an ordinary mesh. Models with many repeats then need more memory and draw calls.
+`processAdaptive()` and `processParallel()` can use a worker pool that packs opaque parts that repeat often into `event.instancedShards`; they are then missing from `event.meshes`. If you read only `event.meshes`, construct the processor with `new GeometryProcessor({ enableInstancing: false })`. Every part then arrives as an ordinary mesh. Models with many repeats can then need more memory and draw calls.
 
 ## Tessellation quality
 

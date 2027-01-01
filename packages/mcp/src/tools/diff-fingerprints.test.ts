@@ -377,6 +377,22 @@ describe('fingerprint parity with the CLI copy', () => {
     expect(wall('explicit-metres')).toBe(base);
   });
 
+  it('compares temperatures in kelvin, so 20 °C is 293.15 K and not 20 K', async () => {
+    const inUnit = (value: string, projectUnit: string, ownUnit = '$') => UNIT_SCALE_METRE_MODEL
+      .replace('#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#31= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);\n#32= IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);')
+      .replace('IFCUNITASSIGNMENT((#31))', `IFCUNITASSIGNMENT((${projectUnit}))`)
+      .replace("'Width',$,IFCLENGTHMEASURE(2.5),$", `'Temperature',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(${value}),${ownUnit}`);
+    await load('project-celsius', inUnit('20.', '#32'));
+    await load('own-celsius', inUnit('20.', '#31', '#32'));
+    await load('kelvin', inUnit('293.15', '#31'));
+    await load('20-kelvin', inUnit('20.', '#31'));
+    const wall = (id: string) => buildModelFingerprints(store(id)).find(f => f.key === guid('WALL'))?.dataHash;
+    expect(wall('kelvin')).toBeTruthy();
+    expect(wall('project-celsius')).toBe(wall('kelvin'));
+    expect(wall('own-celsius')).toBe(wall('kelvin'));
+    expect(wall('20-kelvin')).not.toBe(wall('kelvin'));
+  });
+
   // `packages/cli/src/commands/diff-engine.ts` + `diff-scope.ts` compute the
   // same answer for `ifc-lite diff`. A fingerprint means nothing unless both
   // producers compute it over the same entities AND hash them identically, and

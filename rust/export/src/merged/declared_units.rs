@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, HashSet},
 };
 
-use ifc_lite_core::{resolve_unit_by_ref, slot, DecodedEntity, EntityDecoder, EntityScanner};
+use ifc_lite_core::{resolve_unit_by_ref, slot, DecodedEntity, EntityDecoder};
 
 use super::guid::content_key::{content_key_normalized, MemberLookup};
 
@@ -46,19 +46,19 @@ impl DeclaredUnits {
     /// The units of each project of the model: an already merged file can have
     /// several. The first is the one its length scale comes from.
     pub(super) fn read(content: &[u8]) -> Vec<Self> {
+        Self::by_project(content).into_iter().map(|(_, units)| units).collect()
+    }
+
+    /// [`Self::read`] with the id of each project; `None` for a model without one.
+    pub(super) fn by_project(content: &[u8]) -> Vec<(Option<u32>, Self)> {
         let mut decoder = EntityDecoder::new(content);
         let first = decoder.project_id();
         let mut projects: Vec<u32> = first.into_iter().collect();
-        let mut scanner = EntityScanner::new(content);
-        while let Some((id, keyword, ..)) = scanner.next_entity() {
-            if keyword.eq_ignore_ascii_case("IFCPROJECT") && first != Some(id) {
-                projects.push(id);
-            }
-        }
+        projects.extend(decoder.project_ids().into_iter().filter(|&id| first != Some(id)));
         if projects.is_empty() {
-            return vec![Self(BTreeMap::new())];
+            return vec![(None, Self(BTreeMap::new()))];
         }
-        projects.into_iter().map(|project| Self::of_project(&mut decoder, project)).collect()
+        projects.into_iter().map(|project| (Some(project), Self::of_project(&mut decoder, project))).collect()
     }
 
     fn of_project(decoder: &mut EntityDecoder, project: u32) -> Self {

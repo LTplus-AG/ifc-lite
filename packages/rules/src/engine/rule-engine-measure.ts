@@ -10,6 +10,7 @@
 import type { FailureReasonCode } from '@ifc-lite/ids';
 import type { NumericOp } from '../filter/filter-operator-types.js';
 import { numericOpMatches } from '../filter/filter-ops.js';
+import { offsetToSi } from '../filter/offset-unit.js';
 import type { SubjectValue } from '../filter/read-subject.js';
 import type { AggregateRequirement } from '../rule-set/rule-set.js';
 import type { ValidationOpts } from './rule-engine-requirements.js';
@@ -133,6 +134,8 @@ export function compareNumericSubjects(
   const rightUnit = right.valueUnits?.[0] ?? right.unit;
   const leftScale = left.valueSiScales?.[0];
   const rightScale = right.valueSiScales?.[0];
+  const leftOffset = left.valueOffsetUnits?.[0];
+  const rightOffset = right.valueOffsetUnits?.[0];
   const leftDim = left.valueDimensions?.[0];
   const rightDim = right.valueDimensions?.[0];
 
@@ -151,13 +154,15 @@ export function compareNumericSubjects(
   }
 
   if (leftUnit !== undefined && rightUnit !== undefined) {
-    if (leftUnit === rightUnit && leftScale === rightScale) {
+    if (leftUnit === rightUnit && leftScale === rightScale
+      && leftOffset?.scale === rightOffset?.scale && leftOffset?.offset === rightOffset?.offset) {
       const passed = numericOpMatches(op, lv, rv, opts);
       return { passed, reason: passed ? undefined : 'mismatch', actual };
     }
-    if (typeof leftScale === 'number' && Number.isFinite(leftScale)
-      && typeof rightScale === 'number' && Number.isFinite(rightScale)) {
-      const passed = numericOpMatches(op, lv * leftScale, rv * rightScale, opts);
+    const leftSi = leftOffset ? offsetToSi(lv, leftOffset) : lv * (leftScale ?? NaN);
+    const rightSi = rightOffset ? offsetToSi(rv, rightOffset) : rv * (rightScale ?? NaN);
+    if (Number.isFinite(leftSi) && Number.isFinite(rightSi)) {
+      const passed = numericOpMatches(op, leftSi, rightSi, opts);
       return { passed, reason: passed ? undefined : 'mismatch', actual };
     }
     return { passed: false, reason: 'mismatch', actual };

@@ -18,7 +18,8 @@ import { mutationViewForStore } from '@/lib/collab/room-drawing-symbolic';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { buildRenderPointTransform, overlayAlignmentMap, overlaySourceCoordinateInfo } from '@/lib/model-placement/render-point-transform';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
-import { resolveEffectiveWorldPlacement } from '@/lib/model-placement/symbolic-placement-transform';
+import { resolveEffectiveWorldPlacement, sourceIdForRoom } from '@/lib/model-placement/symbolic-placement-transform';
+import { entityLengthScale } from '@/lib/units/entity-owner-units';
 import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
 import { drawingEntityOf } from './drawing-geometry-context';
 import { orderPanelOperations, readTypeWindowPanels, type RawWindowPanel } from './window-panel-operations';
@@ -82,7 +83,9 @@ export function resolvePlacementLocalToWorld(
   const overlay = view === undefined && !roomSource ? mutationViewForStore(store) : view;
   const placed = resolveEffectiveWorldPlacement(store, expressId, overlay, roomSource, cache);
   if (!placed) return undefined;
-  const unitScale = (roomSource ? roomSource.dataStore.lengthUnitScale : store.lengthUnitScale) ?? 1;
+  const unitScale = roomSource
+    ? entityLengthScale(roomSource.dataStore, sourceIdForRoom(roomSource, expressId) ?? expressId)
+    : entityLengthScale(store, expressId);
   return applyModelPlacementToRowMajor(conjugateZupToYup(placed, unitScale), store, modelId);
 }
 

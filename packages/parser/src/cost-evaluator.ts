@@ -250,7 +250,7 @@ export function evaluateCostValue(extraction: CostGraphExtraction, expressId: nu
   options?: CostEvaluationOptions): CostEvaluationResult {
   const refused = unsupportedCostEvaluation(extraction, expressId);
   if (refused) return refused;
-  const context = createContext(extraction, options);
+  const context = createContext(extraction, expressId, options);
   if (context.invalidOptions) return costEvaluationResult(expressId, { invalid: true }, context.diagnostics);
   return costEvaluationResult(expressId, evaluateValueGraph(expressId, context, [], false), context.diagnostics);
 }
@@ -260,7 +260,7 @@ export function evaluateCostItem(extraction: CostGraphExtraction, expressId: num
   options?: CostEvaluationOptions): CostEvaluationResult {
   const refused = unsupportedCostEvaluation(extraction, expressId);
   if (refused) return refused;
-  const context = createContext(extraction, options);
+  const context = createContext(extraction, expressId, options);
   if (context.invalidOptions) return costEvaluationResult(expressId, { invalid: true }, context.diagnostics);
   const items = new Map(extraction.CostItems.map(item => [item.expressId, item]));
   const children = new Map<number, number[]>();

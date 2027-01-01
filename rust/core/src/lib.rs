@@ -82,6 +82,8 @@ pub mod model_bounds;
 pub mod parser;
 pub mod project_locator;
 pub mod project_units;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod rank_index;
 pub mod schema_family;
 pub mod schema_gen;
 pub mod typed_value;
@@ -130,6 +132,8 @@ pub use project_units::{
     project_unit_declaration, resolve_unit_by_ref, resolve_unit_wire, ProjectUnits, ResolvedUnit,
     UnitScales, UnitWire,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use rank_index::RankEntityIndex;
 pub use schema_family::SchemaFamily;
 pub use schema_gen::{AttributeValue, DecodedEntity, GeometryCategory, IfcSchema, ProfileCategory};
 pub use typed_value::Logical;

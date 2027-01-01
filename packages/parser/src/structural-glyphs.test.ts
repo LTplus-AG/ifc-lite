@@ -19,6 +19,7 @@ import type { ItemShape } from './structural-item-geometry.js';
 import { structuralSupportKind } from './structural-support-kind.js';
 import { shapeCentre, shapeStations } from './structural-glyph-stations.js';
 import { varyingParts } from './structural-glyph-varying.js';
+import { inMetres, joinProjects, LATER, ownIds } from '../test/support/joined-projects.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
@@ -950,5 +951,29 @@ ENDSEC;END-ISO-10303-21;`;
     const drawn = bySource(glyphs, 20);
     expect(drawn.map((g) => g.kind === 'force' && g.magnitude)).toEqual([1, 1.5, 2, 2.5, 3]);
     expect(bySource(glyphs, 21)).toEqual([]);
+  });
+});
+
+describe('glyphs in a file with several projects (#14634)', () => {
+  it('puts each support and load where its own project has it', async () => {
+    // The analysis model is all that ties the node, the member and the load on it to the project.
+    const model = `#900=IFCSTRUCTURALANALYSISMODEL(${id(900)},$,'All',$,$,.LOADING_3D.,$,$,$,$);
+#901=IFCRELASSIGNSTOGROUP(${id(901)},$,$,$,(#53,#68),$,#900);
+#902=IFCRELDECLARES(${id(902)},$,$,$,#1,(#900));
+`;
+    const millimetres = SYNTHETIC.replace('ENDSEC;END-ISO', `${model}ENDSEC;END-ISO`);
+    const metres = inMetres(millimetres);
+    // The joined file gives the later project other GlobalIds.
+    const read = async (text: string) => (await glyphsOf(new TextEncoder().encode(text))).glyphs
+      .map((glyph) => ({ ...glyph, source: { ...glyph.source, globalId: '' } }));
+    for (const [first, later] of [[millimetres, metres], [metres, millimetres]]) {
+      const alone = await read(later);
+      const both = await read(joinProjects(first, later));
+      for (const source of [53, 81, 91]) {
+        const expected = bySource(alone, source);
+        expect(expected.length, `#${source}`).toBeGreaterThan(0);
+        expect(ownIds(bySource(both, source + LATER)), `#${source}`).toEqual(ownIds(expected));
+      }
+    }
   });
 });

@@ -235,7 +235,7 @@ impl GeometryRouter {
         // `pad` is needed by the gate: the veto probes the interval the push
         // would sweep, which is pad-sized.
         let pad = (open_span * 0.30).max(0.01);
-        let caps = exit_cap::detect(host_mesh, &frame, pad);
+        let caps = exit_cap::detect(host_mesh, &deseamed, &frame, pad);
         if !caps.any_moves() {
             return deseamed; // no coincident cap => already transversal
         }

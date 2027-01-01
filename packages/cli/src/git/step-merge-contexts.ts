@@ -43,22 +43,38 @@ export function geometricContextKey(record: StepRecord): string | null {
   return `ctx:${ident}|${ctxType}`;
 }
 
-/** Refuse a merge whose sides declare different units of any kind (area, volume, angle, ...). */
+/** The units each unit assignment declares, and those of each project by its GlobalId. */
+function declaredUnits(parsed: ParsedStep): { all: string; byProject: Map<string, string> } {
+  const unitsOf = (assignment: StepRecord): string[] =>
+    refsInStepText(assignment.body).map((id) => canonicalSubgraphHash([id], parsed, new Map(), new Map()));
+  const signature = (units: Iterable<string>): string => [...new Set(units)].sort().join('\n');
+  const all: string[] = [];
+  const byProject = new Map<string, string>();
+  const unitsSlot = cachedAttributeNames('IfcProject').indexOf('UnitsInContext');
+  for (const record of parsed.instances.values()) {
+    if (record.type === 'IFCUNITASSIGNMENT') all.push(...unitsOf(record));
+    if (record.type !== 'IFCPROJECT') continue;
+    const slots = parseStepRecordSlots(record);
+    const assignment = parsed.instances.get(refsInStepText(slots[unitsSlot] ?? '')[0] ?? -1);
+    byProject.set(decodeSlotString(slots[0] ?? '') ?? '', signature(assignment ? unitsOf(assignment) : []));
+  }
+  return { all: signature(all), byProject };
+}
+
+/**
+ * Refuse a merge whose sides declare different units of any kind (area, volume, angle, ...),
+ * in the file or in one of its projects: two projects can trade units (#14634).
+ */
 export function assertSameUnits(base: ParsedStep, ours: ParsedStep, theirs: ParsedStep): void {
-  const signature = (parsed: ParsedStep): string => {
-    const units = new Set<string>();
-    for (const record of parsed.instances.values()) {
-      if (record.type !== 'IFCUNITASSIGNMENT') continue;
-      for (const id of refsInStepText(record.body)) {
-        units.add(canonicalSubgraphHash([id], parsed, new Map(), new Map()));
-      }
-    }
-    return [...units].sort().join('\n');
+  const expected = declaredUnits(base);
+  const differs = (side: ParsedStep): boolean => {
+    const { all, byProject } = declaredUnits(side);
+    return all !== expected.all
+      || [...byProject].some(([id, units]) => (expected.byProject.get(id) ?? units) !== units);
   };
-  const expected = signature(base);
   const changed = [
-    ...(signature(ours) === expected ? [] : ['ours']),
-    ...(signature(theirs) === expected ? [] : ['theirs']),
+    ...(differs(ours) ? ['ours'] : []),
+    ...(differs(theirs) ? ['theirs'] : []),
   ];
   if (changed.length === 0) return;
   throw new GitIfcInputError(

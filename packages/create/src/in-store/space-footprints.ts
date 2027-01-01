@@ -25,6 +25,7 @@
 
 import { EntityExtractor, type IfcAttributeValue, type IfcDataStore } from '@ifc-lite/parser';
 import type { Vec2 } from './auto-space-detect.js';
+import { elementLengthUnitScale } from './element-length-unit.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 import {
   applyFrame,
@@ -218,8 +219,9 @@ function bodyFootprintRing(
 
 /**
  * Every existing IfcSpace's footprint ring, per storey expressId, with its
- * id. Storeys without one are omitted. Refuses the whole store (empty map)
- * when the length-unit scale can't be trusted — the same refusal
+ * id. Storeys without one are omitted, and so are those of a project whose
+ * length unit cannot be read. Refuses the whole store (empty map) when the
+ * file's length-unit scale can't be trusted — the same refusal
  * `storeyPlanFrame` makes on the write side, so the two never disagree.
  */
 export function existingSpaceFootprintEntriesByStorey(
@@ -229,13 +231,15 @@ export function existingSpaceFootprintEntriesByStorey(
   const out = new Map<number, SpaceFootprint[]>();
   if (!store.source) return out;
   const extractor = new EntityExtractor(store.source);
-  const scale = safeLengthUnitScale(store.source, store.entityIndex, 'existingSpaceFootprintsByStorey');
-  if (scale === null) return out;
+  const file = safeLengthUnitScale(store.source, store.entityIndex, 'existingSpaceFootprintsByStorey');
+  if (file === null) return out;
   // Spaces authored this session count as existing (#5249).
   const lookup = createOverlayLookup(overlay);
   const aggregated = buildRelatingChildrenIndex(store, extractor, lookup, 'IFCRELAGGREGATES', 4, 5);
   const contained = buildRelatingChildrenIndex(store, extractor, lookup, 'IFCRELCONTAINEDINSPATIALSTRUCTURE', 5, 4);
   for (const storeyId of effectiveStoreyIds(store, lookup)) {
+    const scale = elementLengthUnitScale(store, storeyId, file);
+    if (scale === null) continue;
     const kids = [...(aggregated.get(storeyId) ?? []), ...(contained.get(storeyId) ?? [])];
     const storeyChain = storeyPlacementChain(store, extractor, overlay, storeyId);
     const entries: SpaceFootprint[] = [];

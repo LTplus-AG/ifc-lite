@@ -18,6 +18,7 @@ import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/m
 import { effectiveMetadataRecord, getAttributeNamesForSchema, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveListStringAttribute } from '@/lib/lists/effective-provider-entities';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
+import { layerSetLengthScale } from '../../../../../../packages/create/src/in-store/layer-set-unit.js';
 import type { AuthoredElementKind, AuthoringDefaults } from '@/store/slices/authoringDefaultsSlice';
 
 export interface AuthoredKindInfo {
@@ -178,12 +179,14 @@ export interface LiveLayerSet {
   readonly via: 'element' | 'type';
 }
 
-/** The layers of an IfcMaterialLayerSet, outermost first, in metres. */
+/** The layers of an IfcMaterialLayerSet, outermost first, in metres; null when they, or their length unit, cannot be read. */
 export function readLayerSet(model: LiveModel, layerSetId: number): LayerRow[] | null {
   if (!liveEntityConforms(model.dataStore, layerSetId, 'IfcMaterialLayerSet', model.view)) return null;
   const refs = liveAttributes(model, layerSetId)?.[0];
   if (!Array.isArray(refs)) return null;
-  const unit = { lengthUnitScale: getModelLengthUnitScale(model.dataStore) };
+  const lengthUnitScale = layerSetLengthScale(model.dataStore, model.view, layerSetId, getModelLengthUnitScale(model.dataStore));
+  if (lengthUnitScale === null) return null;
+  const unit = { lengthUnitScale };
   const layers: LayerRow[] = [];
   for (const ref of refs) {
     const layerId = refId(ref);

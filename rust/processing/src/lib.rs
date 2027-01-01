@@ -65,6 +65,10 @@ mod georeferencing;
 mod ifczip;
 #[cfg(all(feature = "ifczip", not(target_arch = "wasm32")))]
 pub use ifczip::{unwrap_ifczip, IfcZipError, IFCZIP_MAX_MODEL_BYTES};
+#[cfg(not(target_arch = "wasm32"))]
+mod mapped_source;
+#[cfg(not(target_arch = "wasm32"))]
+pub use mapped_source::{process_path, MappedSource};
 pub mod pipeline_diagnostics;
 pub mod prepass;
 pub mod project_units;
@@ -92,6 +96,9 @@ mod mesh_frame;
 pub use mesh_frame::{MeshCoordinateSpace, MeshFrame};
 pub mod stream_meta;
 mod unit_routers;
+pub use unit_routers::{with_project_routers, UnitRouters};
+mod project_readers;
+pub use project_readers::{alignment_axis, extract_profiles, extract_profiles_with_diagnostics, sample_alignment_axes};
 pub mod style;
 mod symbolic;
 mod types;

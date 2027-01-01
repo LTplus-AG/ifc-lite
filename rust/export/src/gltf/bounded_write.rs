@@ -1,7 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-//! Bounded single-GLB write plan structures, shape retention cache, and pass-2 container writer.
+//! Bounded single-GLB write plan structures and pass-2 container writer.
 
 use std::sync::Arc;
 
@@ -13,6 +13,7 @@ use ifc_lite_processing::{process, OnBatch};
 use super::build::geometry_ok;
 use super::material::geom_color_key;
 use super::options::{GltfOptions, GltfStats, VisibilityFilter};
+use super::retention::{RetainedMesh, ShapeArena};
 use super::streaming::streamed_request;
 
 /// Per-mesh record from the metadata streaming pass: everything the glTF JSON
@@ -79,80 +80,8 @@ pub(super) struct BoundedGlbPlan {
     /// Pass 1's shapes by content key, when they fit the single-pass budget.
     /// `None` means pass 2 meshes the model again.
     pub(super) retained: Option<FxHashMap<u128, RetainedMesh>>,
-}
-
-/// One distinct shape as pass 1 computed it, Y-up and before baking.
-pub(super) struct RetainedMesh {
-    pub(super) positions: Vec<f32>,
-    pub(super) normals: Vec<f32>,
-    pub(super) indices: Vec<u32>,
-}
-
-/// Pass 1's shapes by content key, kept while they fit a budget. The key
-/// hashes the exact Y-up geometry and colour, and pass 2 already treats it as
-/// a mesh's identity, so meshes sharing a key share one kept shape.
-pub(super) struct Retention {
-    pub(super) kept: Option<FxHashMap<u128, RetainedMesh>>,
-    pub(super) bytes: u64,
-    pub(super) budget: u64,
-}
-
-impl Retention {
-    pub(super) fn new(budget: u64) -> Self {
-        Self { kept: (budget > 0).then(FxHashMap::default), bytes: 0, budget }
-    }
-
-    /// Keep the shape of a planned mesh unless its key is already kept. Each
-    /// shape is charged its vertex data plus three map entries for the table;
-    /// the first shape that would pass the budget drops everything instead of
-    /// being copied. A resize of the table, and the move in `finish`, briefly
-    /// hold more than that.
-    pub(super) fn keep_parts(
-        &mut self,
-        key: u128,
-        positions: &[f32],
-        normals: &[f32],
-        indices: &[u32],
-    ) {
-        let Some(kept) = &mut self.kept else { return };
-        if kept.contains_key(&key) {
-            return;
-        }
-        let cost = 4 * (positions.len() + normals.len() + indices.len()) as u64
-            + 3 * std::mem::size_of::<(u128, RetainedMesh)>() as u64;
-        if self.bytes + cost > self.budget {
-            self.kept = None;
-            return;
-        }
-        self.bytes += cost;
-        kept.insert(
-            key,
-            RetainedMesh {
-                positions: positions.to_vec(),
-                normals: normals.to_vec(),
-                indices: indices.to_vec(),
-            },
-        );
-    }
-
-    #[cfg(test)]
-    pub(super) fn keep(&mut self, key: u128, y: &crate::frame::YUpScratch) {
-        self.keep_parts(key, &y.positions, &y.normals, &y.indices);
-    }
-
-    /// The shapes writing meshes use, moved out so the rest are freed before
-    /// pass 2 allocates the output. `None` when nothing was kept or a writing
-    /// mesh has no shape, so pass 2 meshes again.
-    pub(super) fn finish(self, metas: &[StreamedMeshMeta]) -> Option<FxHashMap<u128, RetainedMesh>> {
-        let mut kept = self.kept?;
-        let mut written = FxHashMap::default();
-        for meta in metas.iter().filter(|m| m.write.is_some()) {
-            if let std::collections::hash_map::Entry::Vacant(slot) = written.entry(meta.key) {
-                slot.insert(kept.remove(&meta.key)?);
-            }
-        }
-        Some(written)
-    }
+    /// The vertex data of `retained`.
+    pub(super) arena: ShapeArena,
 }
 
 /// Preallocate the exact GLB container (`header + padded JSON + zeroed BIN`) and
@@ -185,6 +114,7 @@ fn write_retained_shapes(
     bases: [usize; 3],
     metas: &[StreamedMeshMeta],
     shapes: &FxHashMap<u128, RetainedMesh>,
+    arena: &ShapeArena,
 ) {
     let mut ticks = 0u32;
     for meta in metas {
@@ -197,7 +127,8 @@ fn write_retained_shapes(
                 "GLB single pass: kept shape for #{} does not match its plan",
                 meta.express_id,
             );
-            bake_mesh(out, bases, w, &mesh.positions, &mesh.normals, &mesh.indices);
+            let (positions, normals, indices) = arena.parts(mesh);
+            bake_mesh(out, bases, w, positions, normals, indices);
         }
     }
 }
@@ -213,14 +144,15 @@ pub(super) fn write_bounded_glb(
     index: Option<Arc<EntityIndex>>,
     plan: BoundedGlbPlan,
 ) -> (Vec<u8>, GltfStats) {
-    // Re-stream with the same (optionally shared) index so pass 2 never re-scans
-    // for its entity index either (#1516).
-    let stream_request = || streamed_request(opts, &index);
-    let BoundedGlbPlan { metas, json, pos_len, norm_len, bin_total, total, stats, retained, .. } = plan;
+    let BoundedGlbPlan { metas, json, pos_len, norm_len, bin_total, total, stats, retained, arena, .. } = plan;
+    // Only a second meshing pass reads the index: free it before the output is
+    // allocated when there is none.
+    let index = index.filter(|_| retained.is_none());
 
     // Safe to narrow to usize here: the caller validated `total`/`bin_total` fit
     // the 4 GiB glTF limit, so every value below is < u32::MAX on any target.
     let (mut out, bin_base) = preallocate_glb_container(&json, bin_total, total as usize);
+    drop(json);
     let bases = [
         bin_base,
         bin_base + pos_len as usize,
@@ -230,7 +162,7 @@ pub(super) fn write_bounded_glb(
     // Pass 1 kept every shape: write them from memory and skip meshing the
     // model a second time.
     if let Some(shapes) = retained {
-        write_retained_shapes(&mut out, bases, &metas, &shapes);
+        write_retained_shapes(&mut out, bases, &metas, &shapes, &arena);
         return (out, stats);
     }
 
@@ -239,7 +171,9 @@ pub(super) fn write_bounded_glb(
     let mut cursor = 0usize;
     process(
         content,
-        &stream_request(),
+        // The same (optionally shared) index, so pass 2 never re-scans for it
+        // either (#1516).
+        &streamed_request(opts, &index),
         &mut OnBatch::new(|batch, _, _| {
             for m in batch {
                 if !filter.visible(m) || !geometry_ok(&m.positions, &m.normals, &m.indices) {

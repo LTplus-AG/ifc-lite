@@ -111,9 +111,9 @@ const BYTES_PER_COORD: usize = 8;
 pub(super) struct SymbolicAccumulator {
     data: SymbolicData,
     fill_items: Vec<Option<u32>>,
-    /// Source-local, lazy canonical target resolver. Every item in this
-    /// extraction uses the same source length unit.
-    mapping_router: Option<ifc_lite_geometry::GeometryRouter>,
+    /// Lazy canonical target resolvers by the bits of their length scale, one
+    /// for each length unit the file's projects use.
+    mapping_routers: Vec<(u64, ifc_lite_geometry::GeometryRouter)>,
     /// Cap for this extraction. Injectable so a test can use 500 rather than
     /// building a fixture that emits two million primitives.
     pub(super) limit: usize,
@@ -147,7 +147,7 @@ impl SymbolicAccumulator {
         Self {
             data: SymbolicData::default(),
             fill_items: Vec::new(),
-            mapping_router: None,
+            mapping_routers: Vec::new(),
             limit: MAX_SYMBOLIC_ELEMENTS,
             bytes: 0,
             byte_limit: MAX_SYMBOLIC_BYTES,
@@ -161,10 +161,14 @@ impl SymbolicAccumulator {
         }
     }
 
-    /// Allocate the router once per extraction, only if mapped symbols occur.
+    /// The router for symbols in `unit_scale`, made once and only if mapped symbols occur.
     pub(super) fn mapping_router(&mut self, unit_scale: f64) -> &ifc_lite_geometry::GeometryRouter {
-        self.mapping_router
-            .get_or_insert_with(|| ifc_lite_geometry::GeometryRouter::with_scale(unit_scale))
+        let (bits, routers) = (unit_scale.to_bits(), &mut self.mapping_routers);
+        let known = routers.iter().position(|(scale, _)| *scale == bits).unwrap_or_else(|| {
+            routers.push((bits, ifc_lite_geometry::GeometryRouter::with_scale(unit_scale)));
+            routers.len() - 1
+        });
+        &self.mapping_routers[known].1
     }
 
     /// Is the accumulator full, or its execution terminal? The walk and scan

@@ -57,6 +57,7 @@ fn exact_cut_keeps_edges_that_canonicalization_would_join_10511() {
             wall_max: Point3::new(5.0, 1.0, 1.0),
             original_host: &cut,
             host_mutated: false,
+            pocket_host: false,
         },
     );
     assert_eq!(result.positions, cut.positions);
@@ -153,6 +154,7 @@ fn ulp_scattered_exact_cut_closes_without_sliver_15128() {
             wall_max: Point3::new(f64::from(mx.x), f64::from(mx.y), f64::from(mx.z)),
             original_host: &host,
             host_mutated: true,
+            pocket_host: false,
         },
     );
     assert!(strict_closed_mesh(&result));
@@ -260,6 +262,7 @@ fn exact_cut_keeps_a_thin_plate_beside_a_cube_even_when_its_flattened_faces_pair
             wall_max: Point3::new(3.0, 1.0, 1.0),
             original_host: &cut,
             host_mutated: true,
+            pocket_host: false,
         },
     );
     assert!(strict_closed_mesh(&result));
@@ -318,6 +321,7 @@ fn exact_cut_welds_short_seams_without_flattening_the_solid_14988() {
             wall_max: Point3::new(4.0, 1.0, 0.2),
             original_host: &cut,
             host_mutated: false,
+            pocket_host: false,
         },
     );
     assert_eq!(collapsed_uses(&result), 0);
@@ -342,6 +346,7 @@ fn finish_closed_cut(cut: &Mesh) -> Mesh {
             wall_max: Point3::new(5.0, 2.0, 1.0),
             original_host: cut,
             host_mutated: false,
+            pocket_host: false,
         },
     )
 }

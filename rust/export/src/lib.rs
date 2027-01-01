@@ -230,7 +230,7 @@ pub use step_log::{
 pub use usd::{export_usd, UsdOptions};
 pub use rhino::{build_rhino_scene, RhinoScene, RhinoSceneOptions};
 
-use ifc_lite_geometry::extract_profiles;
+use ifc_lite_processing::extract_profiles;
 
 /// The Model `identifier` for `name` (the Ladybug grammar, see [`ident`]); the
 /// unrestricted `display_name` keeps `name` itself.

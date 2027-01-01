@@ -9,7 +9,6 @@ import {
   extractTypeEntityOwnProperties,
   extractMaterialPropertiesForMaterialId,
   getInheritanceChainAcrossSchemas,
-  mergeInheritedPropertySets,
 } from '@ifc-lite/parser';
 import { RelationshipType, exactTypeName } from '@ifc-lite/data';
 
@@ -226,17 +225,44 @@ function inheritedPropertySetSources(
 }
 
 /**
- * A type object's property sets and quantity sets as one list (#7542). A
- * quantity set named like one of the type's property sets adds the quantities
- * that set lacks, and the property set keeps a same-named item: the per-item
- * rule `mergeInheritedPropertySets` applies between an occurrence and its type.
- * Listed separately, the property set would fail every requirement on the
+ * A type object's property sets and quantity sets as one list (#7542). Each
+ * property set named like a quantity set on the same type gets every quantity
+ * that individual property set lacks, while keeping any same-named property of
+ * its own. Listed separately, the property set would fail a requirement on the
  * quantity set's items and the other way round, since IDS requires every set
- * matching the facet's `propertySet` to satisfy it. A quantity set with no such
- * property set is kept as its own set, so two same-named quantity sets stay two.
+ * matching the facet's `propertySet` to satisfy it. Merging per property set
+ * (not shadowing across all same-named sets on the type) keeps quantities
+ * available on a twin set that does not define that name itself. A quantity set
+ * with no matching property set stays its own set, so two same-named quantity
+ * sets stay two.
  */
 function typeObjectSets(psets: PropertySetInfo[], qsets: PropertySetInfo[]): PropertySetInfo[] {
-  return mergeInheritedPropertySets(psets, qsets);
+  if (qsets.length === 0) return psets.slice();
+
+  const merged = psets.slice();
+  const indicesByName = new Map<string, number[]>();
+  for (let i = 0; i < merged.length; i++) {
+    const bucket = indicesByName.get(merged[i].name);
+    if (bucket) bucket.push(i);
+    else indicesByName.set(merged[i].name, [i]);
+  }
+
+  for (const qset of qsets) {
+    const indices = qset.name ? indicesByName.get(qset.name) : undefined;
+    if (!indices) {
+      merged.push(qset);
+      continue;
+    }
+    for (const index of indices) {
+      const own = merged[index];
+      const ownNames = new Set(own.properties.map((p) => p.name));
+      const additions = qset.properties.filter((p) => !ownNames.has(p.name));
+      if (additions.length === 0) continue;
+      merged[index] = { ...own, properties: [...own.properties, ...additions] };
+    }
+  }
+
+  return merged;
 }
 
 /** Server-parsed stores (no `source`) only: the element's IfcTypeProduct, via

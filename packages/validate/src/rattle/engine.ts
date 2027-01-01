@@ -3,14 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Collects the raw reports for one file. `ifc-certify` decides every check in
- * one process and is preferred. The single-check programs are used when it is
- * not installed, for a caller-supplied schema, and when it gives no report:
- * except for WR11, it refuses a file as a whole, while they can still decide
- * the other checks.
+ * Collects the raw reports for one file. `ifc-schema-check` (or `ifc-certify`
+ * from earlier releases) decides every check in one process and is preferred.
+ * The single-check programs are used when it is not installed, for a
+ * caller-supplied schema, and when it gives no report: except for WR11, it
+ * refuses a file as a whole, while they can still decide the other checks.
  */
 
-import type { RattleBinaries, RattleBinaryName } from './locate.js';
+import { unifiedBinaryName, type RattleBinaries, type RattleBinaryName } from './locate.js';
 import { WR11_REFUSAL, type SourceSpan } from './protocol.js';
 import { RattleExecutionError, RattleTimeoutError, runProgram, type ProgramResult, type ProgramRunner } from './run.js';
 
@@ -35,10 +35,12 @@ export interface EngineReports extends CheckReports {
   /** Entity WHERE rules and attribute types. Status 1 is a refusal. */
   where: CheckResult;
   types: CheckResult;
-  /** The summary row of `ifc-certify`, to compare with the rows below it. A WR11 refusal is no violation in it. */
+  /** The summary row of `ifc-schema-check` / `ifc-certify`, to compare with the rows below it. A WR11 refusal is no violation in it. */
   summary?: number[];
-  /** The compact report of `ifc-certify`, read only for malformed strings. Undefined when its full report accepts the file. The single-check programs do not look at strings. */
+  /** The compact report of `ifc-schema-check` / `ifc-certify`, read only for malformed strings. Undefined when its full report accepts the file. The single-check programs do not look at strings. */
   strings?: CheckResult | 'no-schema';
+  /** Name of the unified binary found in this installation, if any. */
+  unifiedName?: 'ifc-schema-check' | 'ifc-certify';
 }
 
 /** `4` for IFC4, `3` for IFC4X3: the programs carry compiled tables for these two. */
@@ -62,9 +64,12 @@ const ROWS: Record<string, ReportName | undefined> = {
   R: 'ledger', I: 'relations', U: 'relations', N: 'relations', W: 'shapes', P: 'placements', Q: 'placements', E: 'placements',
 };
 
-/** Sorts the rows of a full `ifc-certify` report into the reports of the single-check programs. */
-function splitCertificate({ stdout }: ProgramResult): CheckReports & { summary: number[] } {
-  const bad = (line: string): never => { throw new RattleExecutionError(`ifc-certify wrote an unexpected line: ${line.slice(0, 80)}`); };
+/** Exit status used by ifc-rattle v0.3.0+ when an input holds an unsupported STEP pattern. */
+export const UNSUPPORTED_INPUT_STATUS = 65;
+
+/** Sorts the rows of a full `ifc-schema-check` / `ifc-certify` report into the reports of the single-check programs. */
+function splitCertificate({ stdout }: ProgramResult, program: string): CheckReports & { summary: number[] } {
+  const bad = (line: string): never => { throw new RattleExecutionError(`${program} wrote an unexpected line: ${line.slice(0, 80)}`); };
   const parts: Record<ReportName, Buffer[]> = { ledger: [], shapes: [], relations: [], placements: [] };
   let summary: number[] | undefined;
   let wr11Refused = false;
@@ -105,14 +110,14 @@ function splitCertificate({ stdout }: ProgramResult): CheckReports & { summary: 
   };
 }
 
-/** The malformed strings in the compact report of `ifc-certify`. Its other rows repeat what the other reports say. */
-export function malformedStrings({ status, stdout }: ProgramResult): { rows: Array<SourceSpan & { id: number }>; unnamed: boolean } {
+/** The malformed strings in the compact report of `ifc-schema-check` / `ifc-certify`. Its other rows repeat what the other reports say. */
+export function malformedStrings({ status, stdout }: ProgramResult, program = 'ifc-schema-check'): { rows: Array<SourceSpan & { id: number }>; unnamed: boolean } {
   const text = stdout.toString('latin1');
   const summary = /^CERTIFY 1\nS((?: \d+)+)\n/.exec(text)?.[1].trim().split(' ').map(Number);
-  if (summary?.length !== SUMMARY_FIELDS || !text.endsWith('\n')) throw new RattleExecutionError('ifc-certify wrote an unexpected or incomplete compact report');
+  if (summary?.length !== SUMMARY_FIELDS || !text.endsWith('\n')) throw new RattleExecutionError(`${program} wrote an unexpected or incomplete compact report`);
   const rows = Array.from(text.matchAll(/^X.*$/gm), ([line]) => {
     const [, id, start, end] = /^X (\d+) (\d+) (\d+)$/.exec(line)?.map(Number) ?? [];
-    if (end === undefined || status !== 1) throw new RattleExecutionError(`ifc-certify wrote an unexpected line: ${line.slice(0, 80)}`);
+    if (end === undefined || status !== 1) throw new RattleExecutionError(`${program} wrote an unexpected line: ${line.slice(0, 80)}`);
     return { id, start, end };
   });
   return { rows, unnamed: rows.length === 0 && status === 1 && countsNoViolation(summary) };
@@ -151,42 +156,53 @@ export class Engine {
 
   private async single(mode: CompiledMode | undefined, express: Uint8Array | undefined): Promise<CheckReports> {
     const [ledger, shapes, relations, project, placements] = await Promise.all([
-      express ? this.attempt('ifc-exp', [0, 1], `L\n${express.byteLength}\n`, express) : mode && this.attempt('ifc-bind', [0, 1], `${mode}\n`),
-      mode && this.attempt('ifc-bind', [0, 1], `W${mode}\n`),
-      mode && this.attempt('ifc-rel', [0, 1], `${mode}\n`),
+      express ? this.attempt('ifc-exp', [0, 1, UNSUPPORTED_INPUT_STATUS], `L\n${express.byteLength}\n`, express) : mode && this.attempt('ifc-bind', [0, 1, UNSUPPORTED_INPUT_STATUS], `${mode}\n`),
+      mode && this.attempt('ifc-bind', [0, 1, UNSUPPORTED_INPUT_STATUS], `W${mode}\n`),
+      mode && this.attempt('ifc-rel', [0, 1, UNSUPPORTED_INPUT_STATUS], `${mode}\n`),
       // Status 3 is a graph error, which the integrity check reports.
-      this.attempt('ifc-project', [0, 1, 2, 3]),
-      this.attempt('ifc-place', [0, 1, 2], 'ALL\n'),
+      this.attempt('ifc-project', [0, 1, 2, 3, UNSUPPORTED_INPUT_STATUS]),
+      this.attempt('ifc-place', [0, 1, 2, UNSUPPORTED_INPUT_STATUS], 'ALL\n'),
     ]);
     return { ledger, shapes, relations, project, placements };
   }
 
   /** `mode` is undefined when the programs have no compiled tables for the schema. */
   async collect(mode: CompiledMode | undefined, express: Uint8Array | undefined, bundles: RuleBundles): Promise<EngineReports> {
-    const optional = async (name: 'ifc-where' | 'ifc-type', bundle: Uint8Array | undefined): Promise<CheckResult> =>
-      mode && (bundle ? this.attempt(name, [0, 1], bundle) : 'not-installed');
-    const [checks, where, types] = await Promise.all([
-      this.collectChecks(mode, express), optional('ifc-where', bundles.where), optional('ifc-type', bundles.types),
-    ]);
-    return { ...checks, where, types };
-  }
-
-  private async collectChecks(mode: CompiledMode | undefined, express: Uint8Array | undefined): Promise<Omit<EngineReports, 'where' | 'types'>> {
-    // The compact report of `ifc-certify` for a raw schema omits passing fields, so ifc-exp provides that ledger.
-    const unified = mode && !express && this.programs['ifc-certify'];
-    const checks = unified ? this.attempt('ifc-certify', [0, 1, 2], `F${mode}\n`) : this.single(mode, express);
+    const unifiedName = unifiedBinaryName(this.programs);
+    // The compact report of `ifc-schema-check` / `ifc-certify` for a raw schema omits passing fields, so ifc-exp provides that ledger.
+    const unified = mode && !express ? unifiedName : undefined;
+    const checks = unified ? this.attempt(unified, [0, 1, 2, UNSUPPORTED_INPUT_STATUS], `F${mode}\n`) : this.single(mode, express);
     // Without the raw schema, only the full certificate looks at strings.
     const compact: Promise<CheckResult> | EngineReports['strings'] = unified ? undefined
-      : express ? this.attempt('ifc-certify', [0, 1, 2], `E\n${express.byteLength}\n`, express) : mode ? 'not-installed' : 'no-schema';
-    const [parse, integrity, result, strings] = await Promise.all([this.run('ifc-parse', [0]), this.run('ifc-check', [0, 1, 2, 3]), checks, compact]);
-    if (typeof result === 'object' && 'ledger' in result) return { parse, integrity, strings, ...result };
+      : express ? (unifiedName ? this.attempt(unifiedName, [0, 1, 2, UNSUPPORTED_INPUT_STATUS], `E\n${express.byteLength}\n`, express) : 'not-installed')
+      : mode ? 'not-installed' : 'no-schema';
+    const optional = async (name: 'ifc-where' | 'ifc-type', bundle: Uint8Array | undefined): Promise<CheckResult> =>
+      mode && (bundle ? this.attempt(name, [0, 1, UNSUPPORTED_INPUT_STATUS], bundle) : 'not-installed');
+    const [parse, integrity, result, strings, where, types] = await Promise.all([
+      this.run('ifc-parse', [0, UNSUPPORTED_INPUT_STATUS]),
+      this.run('ifc-check', [0, 1, 2, 3, UNSUPPORTED_INPUT_STATUS]),
+      checks,
+      compact,
+      optional('ifc-where', bundles.where),
+      optional('ifc-type', bundles.types),
+    ]);
+    if (typeof result === 'object' && 'ledger' in result) return { parse, integrity, strings, unifiedName, where, types, ...result };
+    const isUnsupported = (r: CheckResult): boolean => typeof r === 'object' && r.status === UNSUPPORTED_INPUT_STATUS;
+    if (isUnsupported(parse) || isUnsupported(integrity) || isUnsupported(result) || isUnsupported(where) || isUnsupported(types)) {
+      const none: CheckResult = typeof result === 'object'
+        ? (result.status === UNSUPPORTED_INPUT_STATUS ? result : { status: 1, stdout: Buffer.alloc(0) })
+        : result;
+      return { parse, integrity, strings: result, unifiedName, where, types, ledger: none, shapes: none, relations: none, project: none, placements: none };
+    }
     if (typeof result === 'object' && result.status !== 2) {
       // A full report exits with 1 for a malformed string but does not name it. The compact one does.
-      const named = result.status === 1 ? await this.attempt('ifc-certify', [0, 1, 2], `C${mode}\n`) : undefined;
-      return { parse, integrity, strings: named, ...splitCertificate(result) };
+      const named = result.status === 1 && unified ? await this.attempt(unified, [0, 1, 2, UNSUPPORTED_INPUT_STATUS], `C${mode}\n`) : undefined;
+      return { parse, integrity, strings: named, unifiedName, where, types, ...splitCertificate(result, unified!) };
     }
-    if (integrity.status === 0 && this.programs['ifc-bind']) return { parse, integrity, strings: result, ...await this.single(mode, express) };
+    if (integrity.status === 0 && this.programs['ifc-bind']) {
+      return { parse, integrity, strings: result, unifiedName, where, types, ...await this.single(mode, express) };
+    }
     const none: CheckResult = typeof result === 'object' ? { status: 1, stdout: Buffer.alloc(0) } : result;
-    return { parse, integrity, strings: result, ledger: none, shapes: none, relations: none, project: none, placements: none };
+    return { parse, integrity, strings: result, unifiedName, where, types, ledger: none, shapes: none, relations: none, project: none, placements: none };
   }
 }

@@ -83,7 +83,7 @@ async function run(args: string[], deps?: Deps) {
 afterEach(() => { process.exitCode = 0; });
 
 const installed = locateRattleBinaries();
-const complete = Boolean(installed.binaries['ifc-certify'] && installed.binaries['ifc-exp']) && Object.keys(installed.bundles).length === 6;
+const complete = Boolean((installed.binaries['ifc-schema-check'] || installed.binaries['ifc-certify']) && installed.binaries['ifc-exp']) && Object.keys(installed.bundles).length === 6;
 
 describe.skipIf(!complete)('validate --verified with the verified programs', () => {
   const NEVER_VALID = /^ {2}VALID\b|Verified: valid/m;
@@ -248,9 +248,9 @@ describe.skipIf(!complete)('validate --verified on rules that no verified progra
 describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('validate --verified on a latitude with 99 minutes', () => {
   const recorded = JSON.parse(readFileSync(path('../../test/fixtures/rattle-latitude.json'), 'utf8')) as Record<'source' | 'parse' | 'certify' | 'type' | 'where', string[]> & { rules: unknown };
   const site = (name: string, minutes: '09' | '99') => write(`${name}-${minutes}.ifc`, `${recorded.source.join('\n').replace('(47,09,10)', `(47,${minutes},10)`)}\n`);
-  function programs(): string {
+  function programs(unified: 'ifc-schema-check' | 'ifc-certify' = 'ifc-schema-check'): string {
     const folder = mkdtempSync(join(directory, 'recorded-'));
-    const answers = { 'ifc-parse': recorded.parse, 'ifc-certify': recorded.certify, 'ifc-type': recorded.type, 'ifc-where': recorded.where, 'ifc-check': [], 'ifc-bind': [], 'ifc-rel': [], 'ifc-project': [], 'ifc-place': [] };
+    const answers = { 'ifc-parse': recorded.parse, [unified]: recorded.certify, 'ifc-type': recorded.type, 'ifc-where': recorded.where, 'ifc-check': [], 'ifc-bind': [], 'ifc-rel': [], 'ifc-project': [], 'ifc-place': [] };
     for (const [name, lines] of Object.entries(answers)) {
       writeFileSync(join(folder, name), `#!/bin/sh\n/bin/cat > /dev/null\n${lines.length ? `/bin/cat <<'END'\n${lines.join('\n')}\nEND\n` : ''}`);
       chmodSync(join(folder, name), 0o755);
@@ -267,8 +267,8 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('validat
     expect(result.stdout).toContain('verified-not-evaluated: IfcCompoundPlaneAngleMeasure.MinutesInRange is open: ');
   });
 
-  it('exits 0 with 9 minutes, so nothing else in the file is open', async () => {
-    expect(await run([site('recorded', '09'), '--verified', '--rattle-bin', programs()])).toMatchObject({ exitCode: 0, banner: 'VALID (not everything proved)' });
+  it.each(['ifc-schema-check', 'ifc-certify'] as const)('exits 0 with 9 minutes (%s), so nothing else in the file is open', async unified => {
+    expect(await run([site('recorded', '09'), '--verified', '--rattle-bin', programs(unified)])).toMatchObject({ exitCode: 0, banner: 'VALID (not everything proved)' });
   });
 
   it.skipIf(!complete)('has the same answers from the real programs', async () => {
@@ -352,6 +352,23 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('a file 
       expect(stdout).toMatch(/verified-not-evaluated: whole file was not evaluated: This file writes a special character, .* and check the file again\.\n/);
       expect(stdout).not.toContain('record-syntax');
       expect(exitCode).toBe(2);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it('distinguishes a v0.3.0 exit-65 refusal from the pre-execution ambiguity guard', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'validate-exit65-'));
+    for (const name of ['ifc-parse', 'ifc-check', 'ifc-schema-check']) {
+      writeFileSync(join(bin, name), '#!/bin/sh\n/bin/cat > /dev/null\necho "NOT SUPPORTED"\nexit 65\n', { mode: 0o755 });
+    }
+    try {
+      const { exitCode, stdout } = await run([VALID, '--verified', '--rattle-bin', bin]);
+      expect(exitCode).toBe(2);
+      expect(stdout).toContain('NOT EVALUATED:');
+      expect(stdout).toMatch(/^ {2}Verified: not checked, the verified programs refused this file as unsupported$/m);
+      expect(stdout).not.toContain('no program ran on this file');
+      expect(stdout).toContain('verified-not-evaluated: whole file was not evaluated: The verified programs do not support this file (NOT SUPPORTED).');
     } finally {
       rmSync(bin, { recursive: true, force: true });
     }

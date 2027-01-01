@@ -66,8 +66,9 @@ live('verified engine on AC20-FZK-Haus', () => {
     expect(report.valid).toBe(false);
     expect(report.notEvaluated).toEqual([]);
     for (const finding of report.findings.filter(f => f.check === 'shape-wr11')) expect(at(source, finding)).toMatch(new RegExp(`^#${finding.instance}\\s*=`));
-    expect(attestation.binariesUsed.map(b => b.name).sort()).toEqual(installed.binaries['ifc-certify']
-      ? ['ifc-certify', 'ifc-check', 'ifc-parse', 'ifc-type', 'ifc-where']
+    const unifiedBinary = installed.binaries['ifc-schema-check'] ? 'ifc-schema-check' : installed.binaries['ifc-certify'] ? 'ifc-certify' : undefined;
+    expect(attestation.binariesUsed.map(b => b.name).sort()).toEqual(unifiedBinary
+      ? ['ifc-check', 'ifc-parse', unifiedBinary, 'ifc-type', 'ifc-where'].sort()
       : ['ifc-bind', 'ifc-check', 'ifc-parse', 'ifc-place', 'ifc-project', 'ifc-rel', 'ifc-type', 'ifc-where']);
     expect(attestation.bundlesUsed.map(b => b.name).sort()).toEqual(['ifc4.typebin', 'ifc4.where.json', 'ifc4.wherebin']);
     for (const { name, sha256 } of attestation.bundlesUsed) {
@@ -89,7 +90,9 @@ function installedWithout(...without: string[]): string {
   return dir;
 }
 
-describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-bind'])('ifc-certify and the single-check programs', () => {
+const installedUnified = installed.binaries['ifc-schema-check'] ? 'ifc-schema-check' : installed.binaries['ifc-certify'] ? 'ifc-certify' : undefined;
+
+describe.skipIf(!installedUnified || !installed.binaries['ifc-bind'])('ifc-schema-check / ifc-certify and the single-check programs', () => {
   const singleChecks = ['ifc-bind', 'ifc-rel', 'ifc-project', 'ifc-place'];
   const strip = ({ attestation: { binariesUsed: _used, ...attestation }, stats: { milliseconds: _ms, ...stats }, ordinary, ...report }: RattleValidationReport) =>
     ({ ...report, attestation, stats, ordinary: { ...ordinary, milliseconds: 0 } });
@@ -102,18 +105,18 @@ describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-b
     const source = readFileSync(file);
     const [unified, single] = await Promise.all([
       validateWithRattle(source, { binDir: installedWithout(...singleChecks) }),
-      validateWithRattle(source, { binDir: installedWithout('ifc-certify') }),
+      validateWithRattle(source, { binDir: installedWithout('ifc-schema-check', 'ifc-certify') }),
     ]);
-    expect(unified.attestation.binariesUsed.map(b => b.name)).toContain('ifc-certify');
-    expect(single.attestation.binariesUsed.map(b => b.name)).not.toContain('ifc-certify');
-    // Only ifc-certify checks the strings, so without it they stay open.
+    expect(unified.attestation.binariesUsed.map(b => b.name)).toContain(installedUnified);
+    expect(single.attestation.binariesUsed.map(b => b.name)).not.toContain(installedUnified);
+    // Only ifc-schema-check / ifc-certify checks the strings, so without it they stay open.
     const strings = single.notEvaluated.filter(({ label }) => label === 'STEP strings');
     expect(strings).toMatchObject([{ reason: expect.stringContaining('not installed') }]);
     expect(strip(unified)).toEqual({ ...strip(single), notEvaluated: single.notEvaluated.filter(entry => !strings.includes(entry)) });
   }, 60_000);
 
-  it('keep a sound file open without ifc-certify, and still agree with the generated validator', async () => {
-    const { agrees, rattle } = await compareWithJsValidator(corpus('base-ifc4.ifc'), { binDir: installedWithout('ifc-certify') });
+  it('keep a sound file open without the unified binary, and still agree with the generated validator', async () => {
+    const { agrees, rattle } = await compareWithJsValidator(corpus('base-ifc4.ifc'), { binDir: installedWithout('ifc-schema-check', 'ifc-certify') });
     expect({ agrees, valid: rattle.valid, open: rattle.notEvaluated.map(({ label }) => label) }).toEqual({ agrees: true, valid: false, open: ['STEP strings'] });
   }, 60_000);
 
@@ -389,8 +392,8 @@ describe('openChecks', () => {
   });
 });
 
-// The programs of ifc-rattle v0.1.0 and v0.2.0 accept these numbers. When a later release refuses them, this expectation changes to a finding.
-describe.skipIf(!installed.binaries['ifc-certify'])('malformed numbers with the real programs', () => {
+// The programs of ifc-rattle v0.1.0 to v0.3.0 accept these numbers. When a later release refuses them, this expectation changes to a finding.
+describe.skipIf(!installedUnified)('malformed numbers with the real programs', () => {
   const file = (value: string) => Buffer.from(readFileSync(path('../../../apps/certify-web/public/samples/clean-ifc4.ifc'), 'latin1').replace(/ENDSEC;\s*END-ISO/, `#9001=IFCCARTESIANPOINT((${value},0.,0.));\n$&`), 'latin1');
   it.each([['5E-05', 'no decimal point'], ['5e-05', 'no decimal point'], ['.5', 'no digit before the decimal point'], ['1.e2', 'a lower-case e']])('keep a file with %s from passing', async (value, fault) => {
     const source = file(value), start = source.indexOf(`((${value},`) + 2;
@@ -409,7 +412,7 @@ describe.skipIf(!installed.binaries['ifc-certify'])('malformed numbers with the 
   }, 60_000);
 });
 
-describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-exp'])('malformed strings and numbers with the real programs', () => {
+describe.skipIf(!installedUnified || !installed.binaries['ifc-exp'])('malformed strings and numbers with the real programs', () => {
   const schemas = path('../../codegen/schemas/');
   it.each([
     ['IFC2X3', 'IFC2X3_TC1.exp', ''], ['IFC4', 'IFC4_ADD2_TC1.exp', ',$,$'], ['IFC4X3', 'IFC4X3.exp', ',$,$'],
@@ -497,7 +500,7 @@ describe('locating the verified programs', () => {
 });
 
 const PROGRAMS = ['ifc-parse', 'ifc-check', 'ifc-bind', 'ifc-rel', 'ifc-project', 'ifc-place'] as const;
-const OPTIONAL_PROGRAMS = ['ifc-certify', 'ifc-exp'] as const;
+const OPTIONAL_PROGRAMS = ['ifc-schema-check', 'ifc-certify', 'ifc-exp', 'ifc-where', 'ifc-type'] as const;
 
 /** A directory of stand-ins that drain stdin and give a fixed answer. */
 function standIns(answers: Partial<Record<(typeof PROGRAMS)[number] | (typeof OPTIONAL_PROGRAMS)[number], string>>): string {
@@ -690,6 +693,92 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
 
     it.each([['a named string in an accepted file', `${clean}; echo "X 1 71 76"`], ['a broken row', `${clean}; echo "X 1 71"; exit 1`], ['no summary', 'echo "CERTIFY 1"'], ['a string of an unknown record', `${clean}; echo "X 2 71 76"; exit 1`]])('reject %s', async (_name, certify) => {
       await expect(validate(certify)).rejects.toBeInstanceOf(RattleExecutionError);
+    });
+  });
+
+  describe('v0.3.0 program name (ifc-schema-check) and exit status 65 (NOT SUPPORTED)', () => {
+    const cleanStep = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;#1=IFCDIRECTION((1.,0.));ENDSEC;END-ISO-10303-21;";
+    const okCertify = 'echo "CERTIFY 1"; echo "S 1 0 0 0 0 0 0 0 0 0 0 0 0 0"; echo "R 1 174 1 0 70 77 48 0"';
+    const parseRow = 'echo "R 1 57 69 54 78"';
+
+    it('uses ifc-schema-check when present and prefers it over ifc-certify', async () => {
+      const binOnlyNew = standIns({ 'ifc-parse': parseRow, 'ifc-schema-check': okCertify });
+      const reportNew = await validateWithRattle(cleanStep, { binDir: binOnlyNew, ordinaryChecks: false });
+      expect(reportNew.attestation.binariesUsed.map(b => b.name).sort()).toEqual(['ifc-check', 'ifc-parse', 'ifc-schema-check']);
+      expect(reportNew.attestation.checks).toMatchObject({ 'field-ledger': 'complete', placement: 'complete' });
+
+      const binBoth = standIns({ 'ifc-parse': parseRow, 'ifc-schema-check': okCertify, 'ifc-certify': 'exit 99' });
+      const reportBoth = await validateWithRattle(cleanStep, { binDir: binBoth, ordinaryChecks: false });
+      expect(reportBoth.attestation.binariesUsed.map(b => b.name).sort()).toEqual(['ifc-check', 'ifc-parse', 'ifc-schema-check']);
+    });
+
+    it('reports NOT EVALUATED when a v0.3.0 program exits 65 with NOT SUPPORTED', async () => {
+      const binDir = standIns({
+        'ifc-parse': 'echo "NOT SUPPORTED"; exit 65',
+        'ifc-check': 'echo "NOT SUPPORTED"; exit 65',
+        'ifc-schema-check': 'echo "NOT SUPPORTED"; exit 65',
+      });
+      const report = await validateWithRattle(cleanStep, { binDir, ordinaryChecks: false });
+      expect(report).toMatchObject({
+        schema: 'unsupported',
+        valid: false,
+        findings: [],
+        notEvaluated: [{ scope: 'schema', owner: 'rattle', label: 'whole file', reason: expect.stringContaining('NOT SUPPORTED') }],
+      });
+      expect(Object.values(report.attestation.checks).every(status => status === 'refused')).toBe(true);
+    });
+
+    it('stops before single-check fallback when ifc-parse exits 65 even if ifc-check exits 0 and unified exits 2', async () => {
+      const binDir = standIns({
+        'ifc-parse': 'echo "NOT SUPPORTED"; exit 65',
+        'ifc-check': 'exit 0',
+        'ifc-schema-check': 'exit 2',
+        'ifc-bind': 'exit 99',
+        'ifc-rel': 'exit 99',
+        'ifc-project': 'exit 99',
+        'ifc-place': 'exit 99',
+      });
+      const report = await validateWithRattle(cleanStep, { binDir, ordinaryChecks: false });
+      expect(report).toMatchObject({
+        schema: 'unsupported',
+        valid: false,
+        findings: [],
+        notEvaluated: [{ scope: 'schema', owner: 'rattle', label: 'whole file', reason: expect.stringContaining('NOT SUPPORTED') }],
+      });
+      expect(report.attestation.binariesUsed.map(b => b.name).sort()).toEqual(['ifc-check', 'ifc-parse', 'ifc-schema-check']);
+    });
+
+    it('stops before single-check fallback when ifc-where exits 65 even if ifc-parse/ifc-check exit 0 and unified exits 2', async () => {
+      const binDir = standIns({
+        'ifc-parse': parseRow,
+        'ifc-check': 'exit 0',
+        'ifc-schema-check': 'exit 2',
+        'ifc-where': 'echo "NOT SUPPORTED"; exit 65',
+        'ifc-bind': 'exit 99',
+        'ifc-rel': 'exit 99',
+        'ifc-project': 'exit 99',
+        'ifc-place': 'exit 99',
+      });
+      writeFileSync(join(binDir, 'ifc4.wherebin'), 'bundle');
+      writeFileSync(join(binDir, 'ifc4.where.json'), JSON.stringify({ schema: 'IFC4_ADD2_TC1', compiled: 0, total: 0, rules: [] }));
+      const report = await validateWithRattle(cleanStep, { binDir, ordinaryChecks: false });
+      expect(report).toMatchObject({
+        schema: 'unsupported',
+        valid: false,
+        findings: [],
+        notEvaluated: [{ scope: 'schema', owner: 'rattle', label: 'whole file', reason: expect.stringContaining('NOT SUPPORTED') }],
+      });
+      expect(report.attestation.binariesUsed.map(b => b.name).sort()).toEqual(['ifc-check', 'ifc-parse', 'ifc-schema-check', 'ifc-where']);
+    });
+
+    it('fails closed with RattleExecutionError if exit 65 writes unexpected output', async () => {
+      const binDir = standIns({ 'ifc-parse': 'echo "GARBAGE"; exit 65', 'ifc-schema-check': okCertify });
+      await expect(validateWithRattle(cleanStep, { binDir, ordinaryChecks: false })).rejects.toBeInstanceOf(RattleExecutionError);
+
+      const whereBad = standIns({ 'ifc-parse': parseRow, 'ifc-schema-check': 'exit 2', 'ifc-where': 'echo "GARBAGE"; exit 65' });
+      writeFileSync(join(whereBad, 'ifc4.wherebin'), 'bundle');
+      writeFileSync(join(whereBad, 'ifc4.where.json'), JSON.stringify({ schema: 'IFC4_ADD2_TC1', compiled: 0, total: 0, rules: [] }));
+      await expect(validateWithRattle(cleanStep, { binDir: whereBad, ordinaryChecks: false })).rejects.toBeInstanceOf(RattleExecutionError);
     });
   });
 

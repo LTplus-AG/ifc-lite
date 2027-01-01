@@ -30,7 +30,7 @@ it('ports no digest can be written for fail as a digest', () => {
 
 const digest = `sha256-${'0'.repeat(64)}`;
 const record = {
-  inputsHash: digest, sourceHash: digest, bakeProfileDigest: digest, outputDigest: { Body: digest }, evaluator: 'ifcx-param@0.6.1',
+  inputsHash: digest, sourceHash: digest, bakeProfileDigest: digest, outputDigest: { Body: digest }, evaluator: 'ifcx-param@0.6.0',
   language: 'ifcx-param/1.0', dependencies: { definition: digest, uses: {}, packages: { 'example.org/a@1.0.0': digest } },
 };
 

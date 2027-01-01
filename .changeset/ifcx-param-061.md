@@ -1,8 +1,6 @@
 ---
 "@ifc-lite/cli": patch
-"@ifc-lite/ifcx": patch
 "@ifc-lite/mcp": patch
-"@ifc-lite/param-runtime": patch
 "@ifc-lite/wasm": patch
 ---
 

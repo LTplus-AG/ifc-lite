@@ -19,7 +19,8 @@ function fits(layers: Layer[], { at: [dx, dy] = [0, 0], joined = true, empty = f
   const at = (points: XY[]): Point2D[] => points.map(([x, y]) => ({ x: x + dx, y: y + dy }));
   const proof = new LayerProof(layers.map(({ lines }) => lines.map(at)), 1e-4), all = layers.map(({ fills }) => fills.map(([outer, ...holes]): DrawingPolygon =>
     ({ polygon: { outer: at(outer), holes: holes.map(at) }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, isCut: true })));
-  return joined ? proof.fits(all, empty ? [] : all) : proof.mayStay(all);
+  const may = proof.mayStay(empty ? [] : all);
+  return joined ? proof.fits(all) : may;
 }
 
 /** A wall of two layers, 4 m long: the cut of each is open where they meet, at y = 0.1. */
@@ -127,13 +128,27 @@ describe('LayerProof', () => {
     expect(fits(layers.slice(0, 1), { joined: false })).toBe(false);
   });
 
+  it('a ring that was right has to be in the new fills, whichever corner it starts at; a wrong one need not', () => {
+    const layers = wall([], []).map(({ lines }) => lines.map((line) => line.map(([x, y]) => ({ x, y }))));
+    const fills = (...rings: XY[][]): DrawingPolygon[][] => rings.map((ring) => [{ polygon: { outer: ring.map(([x, y]) => ({ x, y })), holes: [] }, entityId: 1, ifcType: 'IfcWall', modelIndex: 0, isCut: true }]);
+    const lower = box(0, 4, 0, 0.1), upper = box(0, 4, 0.1, 0.2), joint: XY[] = [[3, 0.1], [3, 0.12], [2, 0.12], [2, 0.1]];
+    const after = (alone: XY[][], now: XY[][]): boolean => { const proof = new LayerProof(layers, 1e-4); proof.mayStay(fills(...alone)); return proof.fits(fills(...now)); };
+    expect(after([lower, upper], [[...lower.slice(1), lower[0]].reverse(), upper])).toBe(true);
+    // The same two layers with a step in their joint fit the lines just as well.
+    const stepped: XY[][] = [[[0, 0], [4, 0], [4, 0.1], ...joint, [0, 0.1]], [[0, 0.1], ...[...joint].reverse(), [4, 0.1], [4, 0.2], [0, 0.2]]];
+    expect(after([], stepped)).toBe(true);
+    expect(after([lower, upper], stepped)).toBe(false);
+    // Here the lower one is wrong: nothing of another layer lies along its closing edge.
+    expect(after([lower, [[0, 0.1], [0, 0.2], [4, 0.2]]], stepped)).toBe(true);
+  });
+
   it('gives up on two thousand lines on top of each other', () => {
     // Each begins where the others do and ends 0.05 mm farther on, so that no piece is long enough to be refused.
     const lines = (count: number): Point2D[][][] => Array.from({ length: count }, (_, i) => [[{ x: 0, y: 0 }, { x: 0.00005 * (i + 1), y: 0 }]]);
     const few = new LayerProof(lines(20), 1e-4), many = new LayerProof(lines(1999), 1e-4);
-    expect(few.fits(lines(20).map(() => []), [])).toBe(true);
+    expect(few.fits(lines(20).map(() => []))).toBe(true);
     expect(few.exhausted).toBe(false);
-    expect(many.fits(lines(1999).map(() => []), [])).toBe(false);
+    expect(many.fits(lines(1999).map(() => []))).toBe(false);
     expect(many.exhausted).toBe(true);
   });
 });

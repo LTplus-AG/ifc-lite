@@ -480,14 +480,16 @@ describe('fills of a part of several colours', () => {
     for (const color of [RED, BLUE]) expect(area(polygons, color)).toBeCloseTo(0.004, 6);
   });
 
-  it('what layers close rightly alone stays, though a wall with a door in the same part is closed anew', () => {
-    const jambs = (color: Color, z0: number, z1: number): CutSegment[] => cut(color, ...[20, 24, 26, 30].map((x): [XZ, XZ] => [[x, z0], [x, z1]]));
-    const face = (z: number): CutSegment[] => cut(GREY, [[20, z], [24, z]], [[26, z], [30, z]]);
-    const wall = [...face(0), ...jambs(GREY, 0, 0.1), ...jambs(BLUE, 0.1, 0.3), ...jambs(GREY, 0.3, 0.5), ...jambs(BLUE, 0.5, 0.7), ...jambs(GREY, 0.7, 0.8), ...face(0.8)];
-    const polygons = new PolygonBuilder().buildPolygons([...tabbed(0), ...caps(RED), ...wall]);
-    expect(area(polygons, BLUE)).toBeCloseTo(3.2, 6);
+  it.each([0.25, 0.35])('panels that are right stay, though a beam %s m up in the same part is not; on its own the beam is closed anew', (z) => {
+    const beam = [...cut(GREY, ...path([1.2, z + 0.1], [1.2, z], [2.2, z], [2.2, z + 0.1])),
+      ...cut(undefined, [[1.2, z + 0.1], [1.2, z + 0.2]], [[2.2, z + 0.1], [2.2, z + 0.2]]).map((s) => ({ ...s, materialId: 99 })),
+      ...cut(BLUE, ...path([1.2, z + 0.2], [1.2, z + 0.3], [2.2, z + 0.3], [2.2, z + 0.2]))];
+    const core = (polygons: DrawingPolygon[]): number => polygons.filter((p) => p.materialId === 99).length;
+    const polygons = new PolygonBuilder().buildPolygons([...tabbed(0), ...caps(RED), ...beam]);
     expect(area(polygons, GREEN)).toBeCloseTo(0.65, 6);
     expect(area(polygons, RED)).toBeCloseTo(0.004, 6);
+    expect(core(polygons)).toBe(0);
+    expect(core(new PolygonBuilder().buildPolygons(beam))).toBe(1);
   });
 
   it.each([0.19975, 0.1996])('a body close below the back of a niche, up to %s m, does not make the place beside it filled', (top) => {

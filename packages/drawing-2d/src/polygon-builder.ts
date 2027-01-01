@@ -31,6 +31,7 @@ export { simplifyPolygon, polygonBounds } from './polygon-helpers.js';
 interface LayerSegments {
   segments: CutSegment[];
   chains?: SegmentChain[];
+  toClose?: SegmentChain[];
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -207,7 +208,7 @@ export class PolygonBuilder {
    *
    * Each layer is first closed on its own. Only when {@link LayerProof} finds an edge that can't be right
    * are they all closed along one direction (#16118), and that is only taken when every layer closes
-   * that way and the result is proved at every place. Bodies without such an edge stay as they were.
+   * that way, the result is proved at every place, and everything that was right before is in it unchanged.
    */
   private buildEntityPolygons(segments: CutSegment[]): DrawingPolygon[] {
     if (segments.length === 0) return [];
@@ -246,7 +247,7 @@ export class PolygonBuilder {
       if (loops.length < groups.length) continue;
       if (!proof.affords(loops)) break;
       const joined = fills(loops);
-      if (proof.fits(joined, separate)) return proof.mend(separate, joined);
+      if (proof.fits(joined)) return joined.flat();
     }
     return separate.flat();
   }
@@ -301,7 +302,7 @@ export class PolygonBuilder {
 
   /** The same for {@link layerClosings}: segments too short for a plain assembly are joined with more care. */
   private chainsToClose(group: LayerSegments): SegmentChain[] {
-    return this.hasShort(group) ? this.assemble(group.segments, true) : this.chainsOf(group);
+    return (group.toClose ??= this.hasShort(group) ? this.assemble(group.segments, true) : this.chainsOf(group));
   }
 
   private hasShort({ segments }: LayerSegments): boolean {

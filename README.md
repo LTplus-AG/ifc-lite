@@ -136,6 +136,8 @@ On Vite 7, this needs the [worker and WASM config from the Quick Start](https://
 
 For Three.js or Babylon.js, parse and extract geometry the same way, feed `model` to your engine, and move every mesh by `mesh.origin ?? [0, 0, 0]`: positions are relative to it. See [Three.js integration](https://ifclite.dev/docs/tutorials/threejs-integration/) and [Babylon.js integration](https://ifclite.dev/docs/tutorials/babylonjs-integration/).
 
+For measurements or export, [convert a mesh vertex to IFC world coordinates](https://ifclite.dev/docs/guide/geometry/#from-a-mesh-vertex-to-ifc-coordinates) using the model’s `coordinateInfo`.
+
 ## Query entities
 
 ```typescript

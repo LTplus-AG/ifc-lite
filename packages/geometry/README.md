@@ -71,22 +71,13 @@ Unset / `'medium'` reproduces the engine's historical densities byte-for-byte. L
 
 ## Coordinate handling
 
-```typescript
-const buffer = new Uint8Array(await file.arrayBuffer());
-const result = await processor.process(buffer);
-
-// Models with large world coordinates (geo-referenced) get auto-shifted
-// to keep float precision inside the renderer.
-if (result.coordinateInfo?.hasLargeCoordinates) {
-  const { x, y, z } = result.coordinateInfo.originShift;
-  console.log(`Origin shifted by [${x}, ${y}, ${z}] for renderer precision`);
-}
-```
+To [recover IFC world coordinates from a mesh vertex](https://ifclite.dev/docs/guide/geometry/#from-a-mesh-vertex-to-ifc-coordinates), add the mesh origin, rotate to IFC Z-up with `viewerToIfcAxes`, then add `renderFrameWorldOffset(result.coordinateInfo)`.
 
 The mesh pre-pass also publishes its exact IFC Z-up, metre-based `RtcFrame` as
 `coordinateInfo.wasmRtcFrame`. Pass that frame to auxiliary parsers for the
-same loaded model so grids, alignments, and symbolic geometry use the mesh
-origin exactly:
+same loaded model so grids, alignments, and symbolic geometry use the same
+RTC offset. If `originShift` is nonzero, also subtract it from the resulting
+Y-up points to align them with the meshes.
 
 ```typescript
 const bytes = new Uint8Array(await file.arrayBuffer());

@@ -16,16 +16,17 @@ export interface AABB {
 }
 
 export interface CoordinateInfo {
+  /** Y-up translation in metres subtracted by JavaScript after any WASM shift. */
   originShift: Vec3;
+  /** Y-up bounds before the JavaScript shift, already relative to any WASM RTC. */
   originalBounds: AABB;
+  /** Y-up bounds in the final render frame. */
   shiftedBounds: AABB;
   /**
-   * True only when the JS-side `originShift` fired: the geometry reaching
-   * `CoordinateHandler` was still beyond `NORMAL_COORD_THRESHOLD_M`, which in
-   * practice means WASM did not re-base it. Stays `false` when WASM applied
-   * `wasmRtcOffset` instead, and `wasmRtcOffset` is absent when only
-   * `originShift` fired, so neither field alone answers "was this model
-   * shifted?". Use `hasLargeCoordinates || wasmRtcOffset !== undefined`.
+   * True when the JavaScript shift ran. WASM RTC is recorded separately in
+   * `wasmRtcOffset`. Whole-model processing can apply both shifts. Use
+   * `renderFrameWorldOffset` from `@ifc-lite/geometry/world-frame` for their
+   * combined translation in IFC Z-up metres.
    */
   hasLargeCoordinates: boolean;
   /**
@@ -37,7 +38,7 @@ export interface CoordinateInfo {
    * shard that could not be read, are not counted.
    */
   boundsRecoveryFallbackCount?: number;
-  /** RTC offset applied by WASM in IFC coordinates (Z-up). */
+  /** RTC offset subtracted by WASM in IFC Z-up metres, absent when unapplied. */
   wasmRtcOffset?: Vec3;
   /**
    * Exact RTC frame selected by the WASM mesh producer, in IFC Z-up metres.

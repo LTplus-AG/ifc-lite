@@ -13,7 +13,7 @@
      "instance": 42,
      "instanceText": "#42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.)",
      "attribute": "IfcWall.CorrectPredefinedType",
-     "message": "(not exists(predefinedtype) or predefinedtype != IfcWallTypeEnum.USERDEFINED or (predefinedtype == IfcWallTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcWallTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcWallTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x111ff4980>)\n     +    where <indeterminate_type object at 0x111ff4980> = #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.).ObjectType\n\nOn instance:\n    #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.)\n"
+     "message": "(not exists(predefinedtype) or predefinedtype != IfcWallTypeEnum.USERDEFINED or (predefinedtype == IfcWallTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcWallTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcWallTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x115be40b0>)\n     +    where <indeterminate_type object at 0x115be40b0> = #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.).ObjectType\n\nOn instance:\n    #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.)\n"
     }
    ]
   },
@@ -25,7 +25,7 @@
      "instance": 88,
      "instanceText": "#88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.)",
      "attribute": "IfcSlab.CorrectPredefinedType",
-     "message": "(not exists(predefinedtype) or predefinedtype != IfcSlabTypeEnum.USERDEFINED or (predefinedtype == IfcSlabTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcSlabTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcSlabTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x1120e4080>)\n     +    where <indeterminate_type object at 0x1120e4080> = #88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.).ObjectType\n\nOn instance:\n    #88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.)\n"
+     "message": "(not exists(predefinedtype) or predefinedtype != IfcSlabTypeEnum.USERDEFINED or (predefinedtype == IfcSlabTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcSlabTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcSlabTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x1109ea390>)\n     +    where <indeterminate_type object at 0x1109ea390> = #88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.).ObjectType\n\nOn instance:\n    #88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.)\n"
     }
    ]
   },
@@ -37,7 +37,7 @@
      "instance": 101,
      "instanceText": "#101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$)",
      "attribute": "IfcSpace.CorrectPredefinedType",
-     "message": "(not exists(predefinedtype) or predefinedtype != IfcSpaceTypeEnum.USERDEFINED or (predefinedtype == IfcSpaceTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcSpaceTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcSpaceTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x111b281a0>)\n     +    where <indeterminate_type object at 0x111b281a0> = #101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$).ObjectType\n\nOn instance:\n    #101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$)\n"
+     "message": "(not exists(predefinedtype) or predefinedtype != IfcSpaceTypeEnum.USERDEFINED or (predefinedtype == IfcSpaceTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcSpaceTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcSpaceTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x1144549e0>)\n     +    where <indeterminate_type object at 0x1144549e0> = #101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$).ObjectType\n\nOn instance:\n    #101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$)\n"
     }
    ]
   },
@@ -49,14 +49,14 @@
      "instance": 42,
      "instanceText": "#42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.)",
      "attribute": "IfcWall.CorrectTypeAssigned",
-     "message": "(sizeof(istypedby) == 0 or 'ifc4.ifcwalltype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4.ifcwalltype' in {'ifc4.ifctypeobject', 'ifc4.ifcslabtype', 'ifc4.ifcroot', 'ifc4.ifcelementtype', 'ifc4.ifcobjectdefinition', 'ifc4.ifcbuildingelementtype', 'ifc4.ifctypeproduct'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),))\n     +  and   {'ifc4.ifctypeobject', 'ifc4.ifcslabtype', 'ifc4.ifcroot', 'ifc4.ifcelementtype', 'ifc4.ifcobjectdefinition', 'ifc4.ifcbuildingelementtype', 'ifc4.ifctypeproduct'} = typeof(#48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.))\n     +    where #48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),) = #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.).IsTypedBy\n\nOn instance:\n    #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.)\n"
+     "message": "(sizeof(istypedby) == 0 or 'ifc4.ifcwalltype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4.ifcwalltype' in {'ifc4.ifcelementtype', 'ifc4.ifcroot', 'ifc4.ifcobjectdefinition', 'ifc4.ifcslabtype', 'ifc4.ifctypeobject', 'ifc4.ifctypeproduct', 'ifc4.ifcbuildingelementtype'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),))\n     +  and   {'ifc4.ifcelementtype', 'ifc4.ifcroot', 'ifc4.ifcobjectdefinition', 'ifc4.ifcslabtype', 'ifc4.ifctypeobject', 'ifc4.ifctypeproduct', 'ifc4.ifcbuildingelementtype'} = typeof(#48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.))\n     +    where #48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),) = #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.).IsTypedBy\n\nOn instance:\n    #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.)\n"
     },
     {
      "type": "entity_rule",
      "instance": 60,
      "instanceText": "#60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.)",
      "attribute": "IfcWall.CorrectTypeAssigned",
-     "message": "(sizeof(istypedby) == 0 or 'ifc4.ifcwalltype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4.ifcwalltype' in {'ifc4.ifctypeobject', 'ifc4.ifcslabtype', 'ifc4.ifcroot', 'ifc4.ifcelementtype', 'ifc4.ifcobjectdefinition', 'ifc4.ifcbuildingelementtype', 'ifc4.ifctypeproduct'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),))\n     +  and   {'ifc4.ifctypeobject', 'ifc4.ifcslabtype', 'ifc4.ifcroot', 'ifc4.ifcelementtype', 'ifc4.ifcobjectdefinition', 'ifc4.ifcbuildingelementtype', 'ifc4.ifctypeproduct'} = typeof(#48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.))\n     +    where #48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),) = #60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.).IsTypedBy\n\nOn instance:\n    #60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.)\n"
+     "message": "(sizeof(istypedby) == 0 or 'ifc4.ifcwalltype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4.ifcwalltype' in {'ifc4.ifcelementtype', 'ifc4.ifcroot', 'ifc4.ifcobjectdefinition', 'ifc4.ifcslabtype', 'ifc4.ifctypeobject', 'ifc4.ifctypeproduct', 'ifc4.ifcbuildingelementtype'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),))\n     +  and   {'ifc4.ifcelementtype', 'ifc4.ifcroot', 'ifc4.ifcobjectdefinition', 'ifc4.ifcslabtype', 'ifc4.ifctypeobject', 'ifc4.ifctypeproduct', 'ifc4.ifcbuildingelementtype'} = typeof(#48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.))\n     +    where #48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),) = #60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.).IsTypedBy\n\nOn instance:\n    #60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.)\n"
     }
    ]
   },
@@ -68,7 +68,7 @@
      "instance": 48,
      "instanceText": "#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.)",
      "attribute": "IfcTypeObject.NameRequired",
-     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x110308860>)\n     +    where <indeterminate_type object at 0x110308860> = #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.).Name\n\nOn instance:\n    #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.)\n"
+     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x114409100>)\n     +    where <indeterminate_type object at 0x114409100> = #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.).Name\n\nOn instance:\n    #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.)\n"
     }
    ]
   },
@@ -130,7 +130,7 @@
      "instance": 20,
      "instanceText": "#20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10)",
      "attribute": "IfcProject.HasName",
-     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x112059970>)\n     +    where <indeterminate_type object at 0x112059970> = #20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10).Name\n\nOn instance:\n    #20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10)\n"
+     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x1142fb0e0>)\n     +    where <indeterminate_type object at 0x1142fb0e0> = #20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10).Name\n\nOn instance:\n    #20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10)\n"
     }
    ]
   },
@@ -166,7 +166,7 @@
      "instance": 14,
      "instanceText": "#14=IfcAxis2Placement3D(#11,#12,$)",
      "attribute": "IfcAxis2Placement3D.AxisAndRefDirProvision",
-     "message": "(not exists(axis) ^ exists(refdirection))\n\nViolated by:\n    not (True ^ False)\n     +  where True = exists(#12=IfcDirection((0.,0.,1.)))\n     +  and   False = exists(<indeterminate_type object at 0x111f8c980>)\n\nOn instance:\n    #14=IfcAxis2Placement3D(#11,#12,$)\n"
+     "message": "(not exists(axis) ^ exists(refdirection))\n\nViolated by:\n    not (True ^ False)\n     +  where True = exists(#12=IfcDirection((0.,0.,1.)))\n     +  and   False = exists(<indeterminate_type object at 0x113f24da0>)\n\nOn instance:\n    #14=IfcAxis2Placement3D(#11,#12,$)\n"
     }
    ]
   },
@@ -279,7 +279,7 @@
      "instance": 85,
      "instanceText": "#85=IfcShapeRepresentation(#16,'Body',$,(#84))",
      "attribute": "IfcShapeRepresentation.HasRepresentationType",
-     "message": "exists(SELF.RepresentationType)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x111f52e10>)\n     +    where <indeterminate_type object at 0x111f52e10> = #85=IfcShapeRepresentation(#16,'Body',$,(#84)).RepresentationType\n\nOn instance:\n    #85=IfcShapeRepresentation(#16,'Body',$,(#84))\n"
+     "message": "exists(SELF.RepresentationType)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x113efc4d0>)\n     +    where <indeterminate_type object at 0x113efc4d0> = #85=IfcShapeRepresentation(#16,'Body',$,(#84)).RepresentationType\n\nOn instance:\n    #85=IfcShapeRepresentation(#16,'Body',$,(#84))\n"
     },
     {
      "type": "entity_rule",
@@ -348,7 +348,7 @@
      "instance": 16,
      "instanceText": "#16=IfcGeometricRepresentationSubContext('Body','Model',*,*,*,*,#15,$,.USERDEFINED.,$)",
      "attribute": "IfcGeometricRepresentationSubContext.UserTargetProvided",
-     "message": "(targetview != IfcGeometricProjectionEnum.USERDEFINED or (targetview == IfcGeometricProjectionEnum.USERDEFINED and exists(userdefinedtargetview)))\n\nViolated by:\n    (('USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where 'USERDEFINED' = IfcGeometricProjectionEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcGeometricProjectionEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x11205a7e0>)\n\nOn instance:\n    #16=IfcGeometricRepresentationSubContext('Body','Model',*,*,*,*,#15,$,.USERDEFINED.,$)\n"
+     "message": "(targetview != IfcGeometricProjectionEnum.USERDEFINED or (targetview == IfcGeometricProjectionEnum.USERDEFINED and exists(userdefinedtargetview)))\n\nViolated by:\n    (('USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where 'USERDEFINED' = IfcGeometricProjectionEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcGeometricProjectionEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x1144513a0>)\n\nOn instance:\n    #16=IfcGeometricRepresentationSubContext('Body','Model',*,*,*,*,#15,$,.USERDEFINED.,$)\n"
     }
    ]
   },
@@ -371,7 +371,7 @@
      "instance": 132,
      "instanceText": "#132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131))",
      "attribute": "IfcPropertySet.ExistsName",
-     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x10e2ee4e0>)\n     +    where <indeterminate_type object at 0x10e2ee4e0> = #132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131)).Name\n\nOn instance:\n    #132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131))\n"
+     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x114289220>)\n     +    where <indeterminate_type object at 0x114289220> = #132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131)).Name\n\nOn instance:\n    #132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131))\n"
     }
    ]
   },
@@ -419,7 +419,7 @@
      "instance": 7,
      "instanceText": "#7=IfcSIUnit(*,.AREAUNIT.,$,.METRE.)",
      "attribute": "IfcNamedUnit.WR1",
-     "message": "IfcCorrectDimensions(SELF.UnitType, SELF.Dimensions)\n\nViolated by:\n    False\n     +  where False = IfcCorrectDimensions('AREAUNIT', #4490=IfcDimensionalExponents(1,0,0,0,0,0,0))\n     +    where 'AREAUNIT' = #7=IfcSIUnit(*,.AREAUNIT.,$,.METRE.).UnitType\n     +    and   #4490=IfcDimensionalExponents(1,0,0,0,0,0,0) = #7=IfcSIUnit(*,.AREAUNIT.,$,.METRE.).Dimensions\n\nOn instance:\n    #7=IfcSIUnit(*,.AREAUNIT.,$,.METRE.)\n"
+     "message": "IfcCorrectDimensions(SELF.UnitType, SELF.Dimensions)\n\nViolated by:\n    False\n     +  where False = IfcCorrectDimensions('AREAUNIT', #4629=IfcDimensionalExponents(1,0,0,0,0,0,0))\n     +    where 'AREAUNIT' = #7=IfcSIUnit(*,.AREAUNIT.,$,.METRE.).UnitType\n     +    and   #4629=IfcDimensionalExponents(1,0,0,0,0,0,0) = #7=IfcSIUnit(*,.AREAUNIT.,$,.METRE.).Dimensions\n\nOn instance:\n    #7=IfcSIUnit(*,.AREAUNIT.,$,.METRE.)\n"
     }
    ]
   },
@@ -443,7 +443,7 @@
      "instance": 5,
      "instanceText": "#5=IfcOwnerHistory(#3,#4,$,.ADDED.,$,$,$,1700000000)",
      "attribute": "IfcOwnerHistory.CorrectChangeAction",
-     "message": "(exists(lastmodifieddate) or (not exists(lastmodifieddate) and (not exists(changeaction))) or (not exists(lastmodifieddate) and exists(changeaction) and (changeaction == IfcChangeActionEnum.NOTDEFINED or changeaction == IfcChangeActionEnum.NOCHANGE)))\n\nViolated by:\n    ((False or (not False and not True) or (not False and True and ('ADDED' == 'NOTDEFINED' or 'ADDED' == 'NOCHANGE'))))\n     +  where False = exists(<indeterminate_type object at 0x111b3e2d0>)\n     +  and   False = exists(<indeterminate_type object at 0x111b3e2d0>)\n     +  and   True = exists('ADDED')\n     +  and   False = exists(<indeterminate_type object at 0x111b3e2d0>)\n     +  and   True = exists('ADDED')\n     +  and   'NOTDEFINED' = IfcChangeActionEnum.NOTDEFINED\n     +  and   'NOCHANGE' = IfcChangeActionEnum.NOCHANGE\n\nOn instance:\n    #5=IfcOwnerHistory(#3,#4,$,.ADDED.,$,$,$,1700000000)\n"
+     "message": "(exists(lastmodifieddate) or (not exists(lastmodifieddate) and (not exists(changeaction))) or (not exists(lastmodifieddate) and exists(changeaction) and (changeaction == IfcChangeActionEnum.NOTDEFINED or changeaction == IfcChangeActionEnum.NOCHANGE)))\n\nViolated by:\n    ((False or (not False and not True) or (not False and True and ('ADDED' == 'NOTDEFINED' or 'ADDED' == 'NOCHANGE'))))\n     +  where False = exists(<indeterminate_type object at 0x114444a70>)\n     +  and   False = exists(<indeterminate_type object at 0x114444a70>)\n     +  and   True = exists('ADDED')\n     +  and   False = exists(<indeterminate_type object at 0x114444a70>)\n     +  and   True = exists('ADDED')\n     +  and   'NOTDEFINED' = IfcChangeActionEnum.NOTDEFINED\n     +  and   'NOCHANGE' = IfcChangeActionEnum.NOCHANGE\n\nOn instance:\n    #5=IfcOwnerHistory(#3,#4,$,.ADDED.,$,$,$,1700000000)\n"
     }
    ]
   },
@@ -455,7 +455,7 @@
      "instance": 1,
      "instanceText": "#1=IfcPerson($,$,$,$,$,$,$,$)",
      "attribute": "IfcPerson.IdentifiablePerson",
-     "message": "(exists(identification) or exists(familyname) or exists(givenname))\n\nViolated by:\n    ((False or False or False))\n     +  where False = exists(<indeterminate_type object at 0x1120f31d0>)\n     +  and   False = exists(<indeterminate_type object at 0x1120f31d0>)\n     +  and   False = exists(<indeterminate_type object at 0x1120f31d0>)\n\nOn instance:\n    #1=IfcPerson($,$,$,$,$,$,$,$)\n"
+     "message": "(exists(identification) or exists(familyname) or exists(givenname))\n\nViolated by:\n    ((False or False or False))\n     +  where False = exists(<indeterminate_type object at 0x113d8c800>)\n     +  and   False = exists(<indeterminate_type object at 0x113d8c800>)\n     +  and   False = exists(<indeterminate_type object at 0x113d8c800>)\n\nOn instance:\n    #1=IfcPerson($,$,$,$,$,$,$,$)\n"
     }
    ]
   },
@@ -467,7 +467,7 @@
      "instance": 119,
      "instanceText": "#119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.)",
      "attribute": "IfcGrid.HasPlacement",
-     "message": "exists(SELF.ObjectPlacement)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x111b335c0>)\n     +    where <indeterminate_type object at 0x111b335c0> = #119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.).ObjectPlacement\n\nOn instance:\n    #119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.)\n"
+     "message": "exists(SELF.ObjectPlacement)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x11445ef00>)\n     +    where <indeterminate_type object at 0x11445ef00> = #119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.).ObjectPlacement\n\nOn instance:\n    #119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.)\n"
     }
    ]
   },
@@ -837,7 +837,7 @@
      "instance": 12,
      "instanceText": "#12=IfcOwnerHistory(#7,#11,$,.ADDED.,$,$,$,1482339244)",
      "attribute": "IfcOwnerHistory.CorrectChangeAction",
-     "message": "(exists(lastmodifieddate) or (not exists(lastmodifieddate) and (not exists(changeaction))) or (not exists(lastmodifieddate) and exists(changeaction) and (changeaction == IfcChangeActionEnum.NOTDEFINED or changeaction == IfcChangeActionEnum.NOCHANGE)))\n\nViolated by:\n    ((False or (not False and not True) or (not False and True and ('ADDED' == 'NOTDEFINED' or 'ADDED' == 'NOCHANGE'))))\n     +  where False = exists(<indeterminate_type object at 0x113ef8440>)\n     +  and   False = exists(<indeterminate_type object at 0x113ef8440>)\n     +  and   True = exists('ADDED')\n     +  and   False = exists(<indeterminate_type object at 0x113ef8440>)\n     +  and   True = exists('ADDED')\n     +  and   'NOTDEFINED' = IfcChangeActionEnum.NOTDEFINED\n     +  and   'NOCHANGE' = IfcChangeActionEnum.NOCHANGE\n\nOn instance:\n    #12=IfcOwnerHistory(#7,#11,$,.ADDED.,$,$,$,1482339244)\n"
+     "message": "(exists(lastmodifieddate) or (not exists(lastmodifieddate) and (not exists(changeaction))) or (not exists(lastmodifieddate) and exists(changeaction) and (changeaction == IfcChangeActionEnum.NOTDEFINED or changeaction == IfcChangeActionEnum.NOCHANGE)))\n\nViolated by:\n    ((False or (not False and not True) or (not False and True and ('ADDED' == 'NOTDEFINED' or 'ADDED' == 'NOCHANGE'))))\n     +  where False = exists(<indeterminate_type object at 0x11448ca10>)\n     +  and   False = exists(<indeterminate_type object at 0x11448ca10>)\n     +  and   True = exists('ADDED')\n     +  and   False = exists(<indeterminate_type object at 0x11448ca10>)\n     +  and   True = exists('ADDED')\n     +  and   'NOTDEFINED' = IfcChangeActionEnum.NOTDEFINED\n     +  and   'NOCHANGE' = IfcChangeActionEnum.NOCHANGE\n\nOn instance:\n    #12=IfcOwnerHistory(#7,#11,$,.ADDED.,$,$,$,1482339244)\n"
     },
     {
      "type": "entity_rule",
@@ -907,35 +907,35 @@
      "instance": 77426,
      "instanceText": "#77426=IfcRelSpaceBoundary('2IcFpKExJ7L0xqSikQ$RMc',#12,'2ndLevel','2a',#33774,$,#77425,.VIRTUAL.,.EXTERNAL.)",
      "attribute": "IfcRelSpaceBoundary.CorrectPhysOrVirt",
-     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #77426=IfcRelSpaceBoundary('2IcFpKExJ7L0xqSikQ$RMc',#12,'2ndLevel','2a',#33774,$,#77425,.VIRTUAL.,.EXTERNAL.)\n"
+     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #77426=IfcRelSpaceBoundary('2IcFpKExJ7L0xqSikQ$RMc',#12,'2ndLevel','2a',#33774,$,#77425,.VIRTUAL.,.EXTERNAL.)\n"
     },
     {
      "type": "entity_rule",
      "instance": 77953,
      "instanceText": "#77953=IfcRelSpaceBoundary('3ajGAdZJqM2TVCk7YhD3JS',#12,'2ndLevel','2a',#34191,$,#77952,.VIRTUAL.,.EXTERNAL.)",
      "attribute": "IfcRelSpaceBoundary.CorrectPhysOrVirt",
-     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #77953=IfcRelSpaceBoundary('3ajGAdZJqM2TVCk7YhD3JS',#12,'2ndLevel','2a',#34191,$,#77952,.VIRTUAL.,.EXTERNAL.)\n"
+     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #77953=IfcRelSpaceBoundary('3ajGAdZJqM2TVCk7YhD3JS',#12,'2ndLevel','2a',#34191,$,#77952,.VIRTUAL.,.EXTERNAL.)\n"
     },
     {
      "type": "entity_rule",
      "instance": 77981,
      "instanceText": "#77981=IfcRelSpaceBoundary('2vfaTwq4m5$ujNRFPaGpdU',#12,'2ndLevel','2a',#34191,$,#77980,.VIRTUAL.,.EXTERNAL.)",
      "attribute": "IfcRelSpaceBoundary.CorrectPhysOrVirt",
-     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #77981=IfcRelSpaceBoundary('2vfaTwq4m5$ujNRFPaGpdU',#12,'2ndLevel','2a',#34191,$,#77980,.VIRTUAL.,.EXTERNAL.)\n"
+     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #77981=IfcRelSpaceBoundary('2vfaTwq4m5$ujNRFPaGpdU',#12,'2ndLevel','2a',#34191,$,#77980,.VIRTUAL.,.EXTERNAL.)\n"
     },
     {
      "type": "entity_rule",
      "instance": 78009,
      "instanceText": "#78009=IfcRelSpaceBoundary('1$5LZayB5FfW_ApqaofJ6x',#12,'2ndLevel','2a',#34191,$,#78008,.VIRTUAL.,.EXTERNAL.)",
      "attribute": "IfcRelSpaceBoundary.CorrectPhysOrVirt",
-     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #78009=IfcRelSpaceBoundary('1$5LZayB5FfW_ApqaofJ6x',#12,'2ndLevel','2a',#34191,$,#78008,.VIRTUAL.,.EXTERNAL.)\n"
+     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #78009=IfcRelSpaceBoundary('1$5LZayB5FfW_ApqaofJ6x',#12,'2ndLevel','2a',#34191,$,#78008,.VIRTUAL.,.EXTERNAL.)\n"
     },
     {
      "type": "entity_rule",
      "instance": 78592,
      "instanceText": "#78592=IfcRelSpaceBoundary('2GnYVfNeYR6NOPkw4t5oDJ',#12,'2ndLevel','2a',#76214,$,#78591,.VIRTUAL.,.EXTERNAL.)",
      "attribute": "IfcRelSpaceBoundary.CorrectPhysOrVirt",
-     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   set() = typeof(<indeterminate_type object at 0x113ef8440>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #78592=IfcRelSpaceBoundary('2GnYVfNeYR6NOPkw4t5oDJ',#12,'2ndLevel','2a',#76214,$,#78591,.VIRTUAL.,.EXTERNAL.)\n"
+     "message": "(physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Physical and (not 'ifc4.ifcvirtualelement' in typeof(relatedbuildingelement)) or (physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.Virtual and ('ifc4.ifcvirtualelement' in typeof(relatedbuildingelement) or 'ifc4.ifcopeningelement' in typeof(relatedbuildingelement))) or physicalorvirtualboundary == IfcPhysicalOrVirtualEnum.NotDefined)\n\nViolated by:\n    ((('VIRTUAL' == 'PHYSICAL') or ('VIRTUAL' == 'VIRTUAL' and ('ifc4.ifcvirtualelement' in set() or 'ifc4.ifcopeningelement' in set())) or 'VIRTUAL' == 'NOTDEFINED'))\n     +  where 'PHYSICAL' = IfcPhysicalOrVirtualEnum.Physical\n     +  and   'VIRTUAL' = IfcPhysicalOrVirtualEnum.Virtual\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   set() = typeof(<indeterminate_type object at 0x11448ca10>)\n     +  and   'NOTDEFINED' = IfcPhysicalOrVirtualEnum.NotDefined\n\nOn instance:\n    #78592=IfcRelSpaceBoundary('2GnYVfNeYR6NOPkw4t5oDJ',#12,'2ndLevel','2a',#76214,$,#78591,.VIRTUAL.,.EXTERNAL.)\n"
     },
     {
      "type": "entity_rule",
@@ -1922,14 +1922,14 @@
      "instance": 37671,
      "instanceText": "#37671=IfcBeamType('3sgJ7WltQ0Z2M$pcct8y0M',#12,$,$,$,$,(#37563,#37679,#40512,#40635),'F6A931E0-BF76-808C-25BF-CE69B723C016',$,.NOTDEFINED.)",
      "attribute": "IfcTypeObject.NameRequired",
-     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x113ef8440>)\n     +    where <indeterminate_type object at 0x113ef8440> = #37671=IfcBeamType('3sgJ7WltQ0Z2M$pcct8y0M',#12,$,$,$,$,(#37563,#37679,#40512,#40635),'F6A931E0-BF76-808C-25BF-CE69B723C016',$,.NOTDEFINED.).Name\n\nOn instance:\n    #37671=IfcBeamType('3sgJ7WltQ0Z2M$pcct8y0M',#12,$,$,$,$,(#37563,#37679,#40512,#40635),'F6A931E0-BF76-808C-25BF-CE69B723C016',$,.NOTDEFINED.)\n"
+     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x11448ca10>)\n     +    where <indeterminate_type object at 0x11448ca10> = #37671=IfcBeamType('3sgJ7WltQ0Z2M$pcct8y0M',#12,$,$,$,$,(#37563,#37679,#40512,#40635),'F6A931E0-BF76-808C-25BF-CE69B723C016',$,.NOTDEFINED.).Name\n\nOn instance:\n    #37671=IfcBeamType('3sgJ7WltQ0Z2M$pcct8y0M',#12,$,$,$,$,(#37563,#37679,#40512,#40635),'F6A931E0-BF76-808C-25BF-CE69B723C016',$,.NOTDEFINED.)\n"
     },
     {
      "type": "entity_rule",
      "instance": 35265,
      "instanceText": "#35265=IfcMemberType('3dWcOYsfulUBQwunDLiZK6',#12,$,$,$,$,(#35148,#35273,#35400,#35523,#35646,#35769,#35892,#36015,#36138,#36261,#36384,#36507,#36630,#36753,#36876,#36999,#37122,#37245,#37368,#37491,#",
      "attribute": "IfcTypeObject.NameRequired",
-     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x113ef8440>)\n     +    where <indeterminate_type object at 0x113ef8440> = #35265=IfcMemberType('3dWcOYsfulUBQwunDLiZK6',#12,$,$,$,$,(#35148,#35273,#35400,#35523,#35646,#35769,#35892,#36015,#36...,#39528,#39651,#39774,#39897,#40020,#40143,#40266,#40389,#40758),'E7826622-DA9E-2F78-B6BA-E31355B23506',$,.NOTDEFINED.).Name\n\nOn instance:\n    #35265=IfcMemberType('3dWcOYsfulUBQwunDLiZK6',#12,$,$,$,$,(#35148,#35273,#35400,#35523,#35646,#35769,#35892,#36015,#36138,#36261,#36384,#36507,#36630,#36753,#36876,#36999,#37122,#37245,#37368,#37491,#37806,#37929,#38052,#38175,#38298,#38421,#38544,#38667,#38790,#38913,#39036,#39159,#39282,#39405,#39528,#39651,#39774,#39897,#40020,#40143,#40266,#40389,#40758),'E7826622-DA9E-2F78-B6BA-E31355B23506',$,.NOTDEFINED.)\n"
+     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x11448ca10>)\n     +    where <indeterminate_type object at 0x11448ca10> = #35265=IfcMemberType('3dWcOYsfulUBQwunDLiZK6',#12,$,$,$,$,(#35148,#35273,#35400,#35523,#35646,#35769,#35892,#36015,#36...,#39528,#39651,#39774,#39897,#40020,#40143,#40266,#40389,#40758),'E7826622-DA9E-2F78-B6BA-E31355B23506',$,.NOTDEFINED.).Name\n\nOn instance:\n    #35265=IfcMemberType('3dWcOYsfulUBQwunDLiZK6',#12,$,$,$,$,(#35148,#35273,#35400,#35523,#35646,#35769,#35892,#36015,#36138,#36261,#36384,#36507,#36630,#36753,#36876,#36999,#37122,#37245,#37368,#37491,#37806,#37929,#38052,#38175,#38298,#38421,#38544,#38667,#38790,#38913,#39036,#39159,#39282,#39405,#39528,#39651,#39774,#39897,#40020,#40143,#40266,#40389,#40758),'E7826622-DA9E-2F78-B6BA-E31355B23506',$,.NOTDEFINED.)\n"
     }
    ]
   },
@@ -2011,23 +2011,8 @@
    "findings": []
   },
   "apps/viewer/public/samples/hello-wall.ifc": {
-   "sha256": "0ab20f4ea355ea9aa4fade7264b97ee9f9929addfa3961b2437c4381bd674014",
-   "findings": [
-    {
-     "type": "schema",
-     "instance": null,
-     "instanceText": null,
-     "attribute": null,
-     "message": "For instance:\n    FILE_NAME('hello-wall.ifc','2024-09-23T20:57:12+02:00',$,$,'IfcOpenShell 0.8.0','Bonsai 0.8.0','Nobody')\n                                                           ^                                                \nAttribute 'author' has invalid type:\n    Expected: LIST [ 1 : ? ] OF STRING (256)\n    Current value type: NoneType\n"
-    },
-    {
-     "type": "schema",
-     "instance": null,
-     "instanceText": null,
-     "attribute": null,
-     "message": "For instance:\n    FILE_NAME('hello-wall.ifc','2024-09-23T20:57:12+02:00',$,$,'IfcOpenShell 0.8.0','Bonsai 0.8.0','Nobody')\n                                                             ^                                              \nAttribute 'organization' has invalid type:\n    Expected: LIST [ 1 : ? ] OF STRING (256)\n    Current value type: NoneType\n"
-    }
-   ]
+   "sha256": "4ba771de224920505060e098dc4cfc4dc77cb1053f0bb3190482125ac8f70db7",
+   "findings": []
   },
   "apps/viewer/public/samples/building-architecture-rev-b.ifc": {
    "sha256": "0dfb7152db0a845747d2f35ee5ba9ba3772744072cb23040353c469c2a05f366",
@@ -2049,7 +2034,7 @@
      "instance": 62,
      "instanceText": "#62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$)",
      "attribute": "IfcDoor.CorrectStyleAssigned",
-     "message": "(sizeof(istypedby) == 0 or 'ifc4.ifcdoortype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4.ifcdoortype' in {'ifc4.ifctypeobject', 'ifc4.ifcwalltype', 'ifc4.ifcroot', 'ifc4.ifcelementtype', 'ifc4.ifcobjectdefinition', 'ifc4.ifcbuildingelementtype', 'ifc4.ifctypeproduct'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),))\n     +  and   {'ifc4.ifctypeobject', 'ifc4.ifcwalltype', 'ifc4.ifcroot', 'ifc4.ifcelementtype', 'ifc4.ifcobjectdefinition', 'ifc4.ifcbuildingelementtype', 'ifc4.ifctypeproduct'} = typeof(#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.))\n     +    where #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),) = #62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$).IsTypedBy\n\nOn instance:\n    #62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$)\n"
+     "message": "(sizeof(istypedby) == 0 or 'ifc4.ifcdoortype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4.ifcdoortype' in {'ifc4.ifcelementtype', 'ifc4.ifcroot', 'ifc4.ifcobjectdefinition', 'ifc4.ifctypeobject', 'ifc4.ifctypeproduct', 'ifc4.ifcbuildingelementtype', 'ifc4.ifcwalltype'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),))\n     +  and   {'ifc4.ifcelementtype', 'ifc4.ifcroot', 'ifc4.ifcobjectdefinition', 'ifc4.ifctypeobject', 'ifc4.ifctypeproduct', 'ifc4.ifcbuildingelementtype', 'ifc4.ifcwalltype'} = typeof(#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.))\n     +    where #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),) = #62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$).IsTypedBy\n\nOn instance:\n    #62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$)\n"
     }
    ]
   },
@@ -2061,7 +2046,7 @@
      "instance": 73,
      "instanceText": "#73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$)",
      "attribute": "IfcWindow.CorrectStyleAssigned",
-     "message": "(sizeof(istypedby) == 0 or 'ifc4.ifcwindowtype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4.ifcwindowtype' in {'ifc4.ifctypeobject', 'ifc4.ifcwalltype', 'ifc4.ifcroot', 'ifc4.ifcelementtype', 'ifc4.ifcobjectdefinition', 'ifc4.ifcbuildingelementtype', 'ifc4.ifctypeproduct'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),))\n     +  and   {'ifc4.ifctypeobject', 'ifc4.ifcwalltype', 'ifc4.ifcroot', 'ifc4.ifcelementtype', 'ifc4.ifcobjectdefinition', 'ifc4.ifcbuildingelementtype', 'ifc4.ifctypeproduct'} = typeof(#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.))\n     +    where #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),) = #73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$).IsTypedBy\n\nOn instance:\n    #73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$)\n"
+     "message": "(sizeof(istypedby) == 0 or 'ifc4.ifcwindowtype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4.ifcwindowtype' in {'ifc4.ifcelementtype', 'ifc4.ifcroot', 'ifc4.ifcobjectdefinition', 'ifc4.ifctypeobject', 'ifc4.ifctypeproduct', 'ifc4.ifcbuildingelementtype', 'ifc4.ifcwalltype'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),))\n     +  and   {'ifc4.ifcelementtype', 'ifc4.ifcroot', 'ifc4.ifcobjectdefinition', 'ifc4.ifctypeobject', 'ifc4.ifctypeproduct', 'ifc4.ifcbuildingelementtype', 'ifc4.ifcwalltype'} = typeof(#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.))\n     +    where #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),) = #73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$).IsTypedBy\n\nOn instance:\n    #73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$)\n"
     }
    ]
   },
@@ -2089,7 +2074,7 @@
      "instance": 42,
      "instanceText": "#42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.)",
      "attribute": "IfcWall.CorrectPredefinedType",
-     "message": "(not exists(predefinedtype) or predefinedtype != IfcWallTypeEnum.USERDEFINED or (predefinedtype == IfcWallTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcWallTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcWallTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x10bc8f590>)\n     +    where <indeterminate_type object at 0x10bc8f590> = #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.).ObjectType\n\nOn instance:\n    #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.)\n"
+     "message": "(not exists(predefinedtype) or predefinedtype != IfcWallTypeEnum.USERDEFINED or (predefinedtype == IfcWallTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcWallTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcWallTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x11433dcd0>)\n     +    where <indeterminate_type object at 0x11433dcd0> = #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.).ObjectType\n\nOn instance:\n    #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.USERDEFINED.)\n"
     }
    ]
   },
@@ -2101,7 +2086,7 @@
      "instance": 62,
      "instanceText": "#62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$)",
      "attribute": "IfcDoor.CorrectTypeAssigned",
-     "message": "(sizeof(istypedby) == 0 or 'ifc4x3_add2.ifcdoortype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4x3_add2.ifcdoortype' in {'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcbuiltelementtype', 'ifc4x3_add2.ifcwalltype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),))\n     +  and   {'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcbuiltelementtype', 'ifc4x3_add2.ifcwalltype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition'} = typeof(#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.))\n     +    where #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),) = #62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$).IsTypedBy\n\nOn instance:\n    #62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$)\n"
+     "message": "(sizeof(istypedby) == 0 or 'ifc4x3_add2.ifcdoortype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4x3_add2.ifcdoortype' in {'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcwalltype', 'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition', 'ifc4x3_add2.ifcbuiltelementtype'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),))\n     +  and   {'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcwalltype', 'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition', 'ifc4x3_add2.ifcbuiltelementtype'} = typeof(#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.))\n     +    where #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#62),#48),) = #62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$).IsTypedBy\n\nOn instance:\n    #62=IfcDoor('2xxxxxxxxxxxxxxxxxxxxF',#5,'Door',$,$,#63,$,$,2.1,1.,.DOOR.,.SINGLE_SWING_LEFT.,$)\n"
     }
    ]
   },
@@ -2113,7 +2098,7 @@
      "instance": 73,
      "instanceText": "#73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$)",
      "attribute": "IfcWindow.CorrectTypeAssigned",
-     "message": "(sizeof(istypedby) == 0 or 'ifc4x3_add2.ifcwindowtype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4x3_add2.ifcwindowtype' in {'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcbuiltelementtype', 'ifc4x3_add2.ifcwalltype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),))\n     +  and   {'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcbuiltelementtype', 'ifc4x3_add2.ifcwalltype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition'} = typeof(#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.))\n     +    where #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),) = #73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$).IsTypedBy\n\nOn instance:\n    #73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$)\n"
+     "message": "(sizeof(istypedby) == 0 or 'ifc4x3_add2.ifcwindowtype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4x3_add2.ifcwindowtype' in {'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcwalltype', 'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition', 'ifc4x3_add2.ifcbuiltelementtype'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),))\n     +  and   {'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcwalltype', 'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition', 'ifc4x3_add2.ifcbuiltelementtype'} = typeof(#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.))\n     +    where #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.STANDARD.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60,#73),#48),) = #73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$).IsTypedBy\n\nOn instance:\n    #73=IfcWindow('2xxxxxxxxxxxxxxxxxxxxJ',#5,'Window',$,$,#74,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$)\n"
     }
    ]
   },
@@ -2125,7 +2110,7 @@
      "instance": 88,
      "instanceText": "#88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.)",
      "attribute": "IfcSlab.CorrectPredefinedType",
-     "message": "(not exists(predefinedtype) or predefinedtype != IfcSlabTypeEnum.USERDEFINED or (predefinedtype == IfcSlabTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcSlabTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcSlabTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x111f1a7e0>)\n     +    where <indeterminate_type object at 0x111f1a7e0> = #88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.).ObjectType\n\nOn instance:\n    #88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.)\n"
+     "message": "(not exists(predefinedtype) or predefinedtype != IfcSlabTypeEnum.USERDEFINED or (predefinedtype == IfcSlabTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcSlabTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcSlabTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x113e5b7d0>)\n     +    where <indeterminate_type object at 0x113e5b7d0> = #88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.).ObjectType\n\nOn instance:\n    #88=IfcSlab('2xxxxxxxxxxxxxxxxxxxxL',#5,'Slab',$,$,#87,#86,$,.USERDEFINED.)\n"
     }
    ]
   },
@@ -2137,7 +2122,7 @@
      "instance": 101,
      "instanceText": "#101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$)",
      "attribute": "IfcSpace.CorrectPredefinedType",
-     "message": "(not exists(predefinedtype) or predefinedtype != IfcSpaceTypeEnum.USERDEFINED or (predefinedtype == IfcSpaceTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcSpaceTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcSpaceTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x10b8e4d70>)\n     +    where <indeterminate_type object at 0x10b8e4d70> = #101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$).ObjectType\n\nOn instance:\n    #101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$)\n"
+     "message": "(not exists(predefinedtype) or predefinedtype != IfcSpaceTypeEnum.USERDEFINED or (predefinedtype == IfcSpaceTypeEnum.USERDEFINED and exists(SELF.ObjectType)))\n\nViolated by:\n    ((not True or 'USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where True = exists('USERDEFINED')\n     +  and   'USERDEFINED' = IfcSpaceTypeEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcSpaceTypeEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x113db5ca0>)\n     +    where <indeterminate_type object at 0x113db5ca0> = #101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$).ObjectType\n\nOn instance:\n    #101=IfcSpace('2xxxxxxxxxxxxxxxxxxxxM',#5,'Room 1',$,$,#100,#86,'Living',.ELEMENT.,.USERDEFINED.,$)\n"
     }
    ]
   },
@@ -2149,14 +2134,14 @@
      "instance": 42,
      "instanceText": "#42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.)",
      "attribute": "IfcWall.CorrectTypeAssigned",
-     "message": "(sizeof(istypedby) == 0 or 'ifc4x3_add2.ifcwalltype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4x3_add2.ifcwalltype' in {'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcslabtype', 'ifc4x3_add2.ifcbuiltelementtype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),))\n     +  and   {'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcslabtype', 'ifc4x3_add2.ifcbuiltelementtype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition'} = typeof(#48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.))\n     +    where #48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),) = #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.).IsTypedBy\n\nOn instance:\n    #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.)\n"
+     "message": "(sizeof(istypedby) == 0 or 'ifc4x3_add2.ifcwalltype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4x3_add2.ifcwalltype' in {'ifc4x3_add2.ifcslabtype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition', 'ifc4x3_add2.ifcbuiltelementtype'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),))\n     +  and   {'ifc4x3_add2.ifcslabtype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition', 'ifc4x3_add2.ifcbuiltelementtype'} = typeof(#48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.))\n     +    where #48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),) = #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.).IsTypedBy\n\nOn instance:\n    #42=IfcWall('2xxxxxxxxxxxxxxxxxxxx8',#5,'Wall A',$,$,#30,#41,$,.STANDARD.)\n"
     },
     {
      "type": "entity_rule",
      "instance": 60,
      "instanceText": "#60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.)",
      "attribute": "IfcWall.CorrectTypeAssigned",
-     "message": "(sizeof(istypedby) == 0 or 'ifc4x3_add2.ifcwalltype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4x3_add2.ifcwalltype' in {'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcslabtype', 'ifc4x3_add2.ifcbuiltelementtype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),))\n     +  and   {'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifcslabtype', 'ifc4x3_add2.ifcbuiltelementtype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition'} = typeof(#48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.))\n     +    where #48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),) = #60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.).IsTypedBy\n\nOn instance:\n    #60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.)\n"
+     "message": "(sizeof(istypedby) == 0 or 'ifc4x3_add2.ifcwalltype' in typeof(SELF.IsTypedBy[1].RelatingType))\n\nViolated by:\n    ((1 == 0 or 'ifc4x3_add2.ifcwalltype' in {'ifc4x3_add2.ifcslabtype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition', 'ifc4x3_add2.ifcbuiltelementtype'}))\n     +  where 1 = sizeof((#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),))\n     +  and   {'ifc4x3_add2.ifcslabtype', 'ifc4x3_add2.ifcroot', 'ifc4x3_add2.ifctypeobject', 'ifc4x3_add2.ifctypeproduct', 'ifc4x3_add2.ifcelementtype', 'ifc4x3_add2.ifcobjectdefinition', 'ifc4x3_add2.ifcbuiltelementtype'} = typeof(#48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.))\n     +    where #48=IfcSlabType('2xxxxxxxxxxxxxxxxxxxxA',#5,'Wall 200',$,$,$,$,$,$,.FLOOR.) = #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48).RelatingType\n     +      where #49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48) = (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),)[(1 - 1)]\n     +        where (#49=IfcRelDefinesByType('2xxxxxxxxxxxxxxxxxxxxB',#5,$,$,(#42,#60),#48),) = #60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.).IsTypedBy\n\nOn instance:\n    #60=IfcWallStandardCase('2xxxxxxxxxxxxxxxxxxxxD',#5,'Wall B',$,$,#90,#91,$,.STANDARD.)\n"
     }
    ]
   },
@@ -2168,7 +2153,7 @@
      "instance": 48,
      "instanceText": "#48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.)",
      "attribute": "IfcTypeObject.NameRequired",
-     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x10b89f470>)\n     +    where <indeterminate_type object at 0x10b89f470> = #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.).Name\n\nOn instance:\n    #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.)\n"
+     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x113d8b3b0>)\n     +    where <indeterminate_type object at 0x113d8b3b0> = #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.).Name\n\nOn instance:\n    #48=IfcWallType('2xxxxxxxxxxxxxxxxxxxxA',#5,$,$,$,$,$,$,$,.STANDARD.)\n"
     }
    ]
   },
@@ -2230,7 +2215,7 @@
      "instance": 20,
      "instanceText": "#20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10)",
      "attribute": "IfcProject.HasName",
-     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x10b8f5850>)\n     +    where <indeterminate_type object at 0x10b8f5850> = #20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10).Name\n\nOn instance:\n    #20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10)\n"
+     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x113f27e60>)\n     +    where <indeterminate_type object at 0x113f27e60> = #20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10).Name\n\nOn instance:\n    #20=IfcProject('2xxxxxxxxxxxxxxxxxxxx1',#5,$,$,$,$,$,(#15),#10)\n"
     }
    ]
   },
@@ -2266,7 +2251,7 @@
      "instance": 14,
      "instanceText": "#14=IfcAxis2Placement3D(#11,#12,$)",
      "attribute": "IfcAxis2Placement3D.AxisAndRefDirProvision",
-     "message": "(not exists(axis) ^ exists(refdirection))\n\nViolated by:\n    not (True ^ False)\n     +  where True = exists(#12=IfcDirection((0.,0.,1.)))\n     +  and   False = exists(<indeterminate_type object at 0x11357be90>)\n\nOn instance:\n    #14=IfcAxis2Placement3D(#11,#12,$)\n"
+     "message": "(not exists(axis) ^ exists(refdirection))\n\nViolated by:\n    not (True ^ False)\n     +  where True = exists(#12=IfcDirection((0.,0.,1.)))\n     +  and   False = exists(<indeterminate_type object at 0x113e5bb30>)\n\nOn instance:\n    #14=IfcAxis2Placement3D(#11,#12,$)\n"
     }
    ]
   },
@@ -2386,7 +2371,7 @@
      "instance": 85,
      "instanceText": "#85=IfcShapeRepresentation(#16,'Body',$,(#84))",
      "attribute": "IfcShapeRepresentation.HasRepresentationType",
-     "message": "exists(SELF.RepresentationType)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x112073ce0>)\n     +    where <indeterminate_type object at 0x112073ce0> = #85=IfcShapeRepresentation(#16,'Body',$,(#84)).RepresentationType\n\nOn instance:\n    #85=IfcShapeRepresentation(#16,'Body',$,(#84))\n"
+     "message": "exists(SELF.RepresentationType)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x114283620>)\n     +    where <indeterminate_type object at 0x114283620> = #85=IfcShapeRepresentation(#16,'Body',$,(#84)).RepresentationType\n\nOn instance:\n    #85=IfcShapeRepresentation(#16,'Body',$,(#84))\n"
     }
    ]
   },
@@ -2460,7 +2445,7 @@
      "instance": 16,
      "instanceText": "#16=IfcGeometricRepresentationSubContext('Body','Model',*,*,*,*,#15,$,.USERDEFINED.,$)",
      "attribute": "IfcGeometricRepresentationSubContext.UserTargetProvided",
-     "message": "(targetview != IfcGeometricProjectionEnum.USERDEFINED or (targetview == IfcGeometricProjectionEnum.USERDEFINED and exists(userdefinedtargetview)))\n\nViolated by:\n    (('USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where 'USERDEFINED' = IfcGeometricProjectionEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcGeometricProjectionEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x10b82fe90>)\n\nOn instance:\n    #16=IfcGeometricRepresentationSubContext('Body','Model',*,*,*,*,#15,$,.USERDEFINED.,$)\n"
+     "message": "(targetview != IfcGeometricProjectionEnum.USERDEFINED or (targetview == IfcGeometricProjectionEnum.USERDEFINED and exists(userdefinedtargetview)))\n\nViolated by:\n    (('USERDEFINED' != 'USERDEFINED' or ('USERDEFINED' == 'USERDEFINED' and False)))\n     +  where 'USERDEFINED' = IfcGeometricProjectionEnum.USERDEFINED\n     +  and   'USERDEFINED' = IfcGeometricProjectionEnum.USERDEFINED\n     +  and   False = exists(<indeterminate_type object at 0x114a0cd10>)\n\nOn instance:\n    #16=IfcGeometricRepresentationSubContext('Body','Model',*,*,*,*,#15,$,.USERDEFINED.,$)\n"
     }
    ]
   },
@@ -2483,7 +2468,7 @@
      "instance": 132,
      "instanceText": "#132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131))",
      "attribute": "IfcPropertySet.ExistsName",
-     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x10b86be30>)\n     +    where <indeterminate_type object at 0x10b86be30> = #132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131)).Name\n\nOn instance:\n    #132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131))\n"
+     "message": "exists(SELF.Name)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x1142e34a0>)\n     +    where <indeterminate_type object at 0x1142e34a0> = #132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131)).Name\n\nOn instance:\n    #132=IfcPropertySet('2xxxxxxxxxxxxxxxxxxxxQ',#5,$,$,(#130,#131))\n"
     }
    ]
   },
@@ -2555,7 +2540,7 @@
      "instance": 5,
      "instanceText": "#5=IfcOwnerHistory(#3,#4,$,.ADDED.,$,$,$,1700000000)",
      "attribute": "IfcOwnerHistory.CorrectChangeAction",
-     "message": "(exists(lastmodifieddate) or (not exists(lastmodifieddate) and (not exists(changeaction))) or (not exists(lastmodifieddate) and exists(changeaction) and (changeaction == IfcChangeActionEnum.NOTDEFINED or changeaction == IfcChangeActionEnum.NOCHANGE)))\n\nViolated by:\n    ((False or (not False and not True) or (not False and True and ('ADDED' == 'NOTDEFINED' or 'ADDED' == 'NOCHANGE'))))\n     +  where False = exists(<indeterminate_type object at 0x1127f0140>)\n     +  and   False = exists(<indeterminate_type object at 0x1127f0140>)\n     +  and   True = exists('ADDED')\n     +  and   False = exists(<indeterminate_type object at 0x1127f0140>)\n     +  and   True = exists('ADDED')\n     +  and   'NOTDEFINED' = IfcChangeActionEnum.NOTDEFINED\n     +  and   'NOCHANGE' = IfcChangeActionEnum.NOCHANGE\n\nOn instance:\n    #5=IfcOwnerHistory(#3,#4,$,.ADDED.,$,$,$,1700000000)\n"
+     "message": "(exists(lastmodifieddate) or (not exists(lastmodifieddate) and (not exists(changeaction))) or (not exists(lastmodifieddate) and exists(changeaction) and (changeaction == IfcChangeActionEnum.NOTDEFINED or changeaction == IfcChangeActionEnum.NOCHANGE)))\n\nViolated by:\n    ((False or (not False and not True) or (not False and True and ('ADDED' == 'NOTDEFINED' or 'ADDED' == 'NOCHANGE'))))\n     +  where False = exists(<indeterminate_type object at 0x1143a4a40>)\n     +  and   False = exists(<indeterminate_type object at 0x1143a4a40>)\n     +  and   True = exists('ADDED')\n     +  and   False = exists(<indeterminate_type object at 0x1143a4a40>)\n     +  and   True = exists('ADDED')\n     +  and   'NOTDEFINED' = IfcChangeActionEnum.NOTDEFINED\n     +  and   'NOCHANGE' = IfcChangeActionEnum.NOCHANGE\n\nOn instance:\n    #5=IfcOwnerHistory(#3,#4,$,.ADDED.,$,$,$,1700000000)\n"
     }
    ]
   },
@@ -2567,7 +2552,7 @@
      "instance": 1,
      "instanceText": "#1=IfcPerson($,$,$,$,$,$,$,$)",
      "attribute": "IfcPerson.IdentifiablePerson",
-     "message": "(exists(identification) or exists(familyname) or exists(givenname))\n\nViolated by:\n    ((False or False or False))\n     +  where False = exists(<indeterminate_type object at 0x113208320>)\n     +  and   False = exists(<indeterminate_type object at 0x113208320>)\n     +  and   False = exists(<indeterminate_type object at 0x113208320>)\n\nOn instance:\n    #1=IfcPerson($,$,$,$,$,$,$,$)\n"
+     "message": "(exists(identification) or exists(familyname) or exists(givenname))\n\nViolated by:\n    ((False or False or False))\n     +  where False = exists(<indeterminate_type object at 0x1143f7aa0>)\n     +  and   False = exists(<indeterminate_type object at 0x1143f7aa0>)\n     +  and   False = exists(<indeterminate_type object at 0x1143f7aa0>)\n\nOn instance:\n    #1=IfcPerson($,$,$,$,$,$,$,$)\n"
     }
    ]
   },
@@ -2579,7 +2564,7 @@
      "instance": 119,
      "instanceText": "#119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.)",
      "attribute": "IfcPositioningElement.HasPlacement",
-     "message": "exists(SELF.ObjectPlacement)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x113223890>)\n     +    where <indeterminate_type object at 0x113223890> = #119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.).ObjectPlacement\n\nOn instance:\n    #119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.)\n"
+     "message": "exists(SELF.ObjectPlacement)\n\nViolated by:\n    False\n     +  where False = exists(<indeterminate_type object at 0x114397cb0>)\n     +    where <indeterminate_type object at 0x114397cb0> = #119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.).ObjectPlacement\n\nOn instance:\n    #119=IfcGrid('2xxxxxxxxxxxxxxxxxxxxO',#5,'Grid',$,$,$,$,(#113),(#117),$,.RECTANGULAR.)\n"
     }
    ]
   },

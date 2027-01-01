@@ -85,7 +85,7 @@
     },
     {
       "name": "commas, parentheses and doubled apostrophes inside quoted values",
-      "why": "Part 21 6.3.2.4 writes a literal apostrophe doubled, so a splitter blind to quote state cuts 'CoordinateReference [Origin (0,0,0), Site]' into three items and loses O'Brien. The empty organization list is load-bearing too: a list the source stated as empty is not the same as one it never stated, and only the latter is back-filled with ('').",
+      "why": "Part 21 6.3.2.4 writes a literal apostrophe doubled, so a splitter blind to quote state cuts 'CoordinateReference [Origin (0,0,0), Site]' into three items and loses O'Brien. The source's empty organization list is not a valid value (LIST [1:?]), so it is written as ('').",
       "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CoordinateReference [Origin (0,0,0), Site]','O''Brien''s view'),'3;1');\nFILE_NAME('a.ifc','ts',('O''Brien'),(),'pp','Tekla Structures','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Proj',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n",
       "schema": "IFC2X3",
       "options": { "timeStamp": "20240301T091500" },
@@ -93,14 +93,14 @@
         "ISO-10303-21;",
         "HEADER;",
         "FILE_DESCRIPTION(('CoordinateReference [Origin (0,0,0), Site]','O''Brien''s view'),'3;1');",
-        "FILE_NAME('export.ifc','20240301T091500',('O''Brien'),(),'ifc-lite','Tekla Structures','');",
+        "FILE_NAME('export.ifc','20240301T091500',('O''Brien'),(''),'ifc-lite','Tekla Structures','');",
         "FILE_SCHEMA(('IFC2X3'));",
         "ENDSEC;"
       ]
     },
     {
       "name": "an unset ($) author and organization are absent, not empty",
-      "why": "IfcOpenShell and Bonsai write FILE_NAME's author and organization as $ (#5470). Both are LIST [1:?] OF STRING, so () is not a valid value for them; $ says the source never stated a list, and only a list the source never stated is back-filled with (''). The case above keeps a literal () as (); this one is its counterpart.",
+      "why": "IfcOpenShell and Bonsai write FILE_NAME's author and organization as $ (#5470). Both are LIST [1:?] OF STRING, so () is not a valid value for them; $ says the source never stated a list, and the header is written with ('').",
       "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition[DesignTransferView]'),'2;1');\nFILE_NAME('hello-wall.ifc','2024-09-23T20:57:12+02:00',$,$,'IfcOpenShell 0.8.0','Bonsai 0.8.0','Nobody');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Proj',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n",
       "schema": "IFC4",
       "options": { "timeStamp": "20240301T091500" },
@@ -109,6 +109,36 @@
         "HEADER;",
         "FILE_DESCRIPTION(('ViewDefinition[DesignTransferView]'),'2;1');",
         "FILE_NAME('export.ifc','20240301T091500',(''),(''),'ifc-lite','Bonsai 0.8.0','Nobody');",
+        "FILE_SCHEMA(('IFC4'));",
+        "ENDSEC;"
+      ]
+    },
+    {
+      "name": "empty lists for description, author and organization",
+      "why": "All three are LIST [1:?] OF STRING, so a source's () must not be passed on. The description falls back to its default, the other two to ('').",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((),'2;1');\nFILE_NAME('a.ifc','2024-03-01T09:15:00',(),(),'pp','Some CAD','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Proj',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "schema": "IFC4",
+      "options": { "timeStamp": "20240301T091500" },
+      "expectedHeader": [
+        "ISO-10303-21;",
+        "HEADER;",
+        "FILE_DESCRIPTION(('Exported from ifc-lite'),'2;1');",
+        "FILE_NAME('export.ifc','20240301T091500',(''),(''),'ifc-lite','Some CAD','');",
+        "FILE_SCHEMA(('IFC4'));",
+        "ENDSEC;"
+      ]
+    },
+    {
+      "name": "a bare text where a list belongs is written as a list of one",
+      "why": "Some files write 'Jane' instead of ('Jane'). The text is kept and the list is written as the standard declares it.",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION('A view','2;1');\nFILE_NAME('a.ifc','2024-03-01T09:15:00','Jane','Acme','pp','Some CAD','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Proj',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "schema": "IFC4",
+      "options": { "timeStamp": "20240301T091500" },
+      "expectedHeader": [
+        "ISO-10303-21;",
+        "HEADER;",
+        "FILE_DESCRIPTION(('A view'),'2;1');",
+        "FILE_NAME('export.ifc','20240301T091500',('Jane'),('Acme'),'ifc-lite','Some CAD','');",
         "FILE_SCHEMA(('IFC4'));",
         "ENDSEC;"
       ]

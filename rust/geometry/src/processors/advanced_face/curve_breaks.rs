@@ -140,7 +140,7 @@ fn settle(
 // Share the crate's NaN-last, -0.0 == +0.0 float ordering.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn order(points: &mut Vec<f64>) {
-    crate::stable_sort_by(points, |a, b| crate::cmp_f64_nan_last(*a, *b));
+    crate::float_order::sort_nan_last(points);
     points.dedup();
 }
 

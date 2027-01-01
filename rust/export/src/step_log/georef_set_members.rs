@@ -128,8 +128,8 @@ pub(super) fn text(token: Option<&String>, name: &str) -> String {
     }
 }
 
-/// `conversionValues`: `factor` project units to the map unit (1 keeps every token as it is).
-pub(super) fn conversion_values(slots: &[String], factor: f64) -> Result<Wanted, Unwritable> {
+/// `conversionValues`: times `set_factors` (1 keeps every token as it is).
+pub(super) fn conversion_values(slots: &[String], (offsets, scale): (f64, f64)) -> Result<Wanted, Unwritable> {
     let value = |measure: &str, at: usize, by: f64| -> Result<Option<String>, Unwritable> {
         let Some((token, number)) = slots.get(at).and_then(|s| Some((s, num(s)?))).filter(|(_, n)| n.is_finite()) else {
             return Ok(None);
@@ -140,10 +140,10 @@ pub(super) fn conversion_values(slots: &[String], factor: f64) -> Result<Wanted,
     let unset = || "$".to_string();
     let mut out = Wanted::new();
     for (i, name) in OFFSETS.iter().enumerate() {
-        out.push((*name, value("IFCLENGTHMEASURE", 2 + i, factor)?.unwrap_or_else(unset)));
+        out.push((*name, value("IFCLENGTHMEASURE", 2 + i, offsets)?.unwrap_or_else(unset)));
     }
     for (i, name) in RATIOS.iter().enumerate() {
-        let by = if *name == "Scale" { factor } else { 1.0 };
+        let by = if *name == "Scale" { scale } else { 1.0 };
         let token = match value("IFCREAL", 5 + i, by)? {
             Some(token) => token,
             // An absent Scale is 1, which a change of unit makes a number of its own.

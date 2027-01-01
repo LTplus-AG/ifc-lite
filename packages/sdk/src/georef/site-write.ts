@@ -15,8 +15,10 @@
  * mutation, so a refusal changes nothing and one undo takes it back.
  */
 
-import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, hasUnreadableLengthUnit, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { createOwningProjectResolver } from '../headless/project-units-data.js';
+import { effectiveEntities } from './effective-entities.js';
 import { fromCompoundPlaneAngle, toCompoundPlaneAngle } from './site-angle.js';
 import { rejectUnknownKeys, requireNumber } from './validate-primitives.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeoreferencingState } from './types.js';
@@ -103,6 +105,11 @@ export function planSiteWrite(store: IfcDataStore, view: MutablePropertyView | n
     throw new GeoreferencingError('INVALID_INPUT', `RefLongitude must be within -180..180 degrees, got ${values.RefLongitude}.`, ['RefLongitude']);
   }
   const siteId = chooseSite(store, view, input.siteId);
+  // Latitude and longitude are degrees in every project; the elevation is in the unit of the project the saved site is in (#14634).
+  const ownerOf = (id: number) => createOwningProjectResolver(store, view, effectiveEntities(store, view).idsOf('IFCPROJECT'))(id, id);
+  if (values.RefElevation !== undefined && hasUnreadableLengthUnit(store, ownerOf(siteId))) {
+    throw new GeoreferencingError('UNSUPPORTED_RECORD', `IfcSite #${siteId} belongs to an IfcProject whose length unit cannot be read, so RefElevation would be in an unknown unit. Correct the IfcUnitAssignment of that project in the authoring tool, or pass RefLatitude and RefLongitude only. Nothing was written.`, ['RefElevation']);
+  }
   const changes = view?.getEffectiveChanges() ?? [];
   if (changes.some((c) => (c.kind === 'type' && (liveSites(store, view).includes(c.entityId) || c.newValue?.toUpperCase() === 'IFCSITE'))
     || (c.kind === 'entity-added' && c.newValue?.toUpperCase() === 'IFCSITE')

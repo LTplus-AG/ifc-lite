@@ -1244,6 +1244,23 @@ test('measured layers carry no such caveat, and come from the national source', 
   assert.deepEqual(loader.calls, [{ kind: 'terrain', provider: 'ign-france' }, { kind: 'buildings', provider: 'ign-france' }]);
 });
 
+for (const [datasetId, official, worldwide, other] of [
+  ['gsi-dem10b', 'siteContext.source.terrainOfficial', 'siteContext.source.terrainWorldwide', 'siteContext.source.buildingsWorldwide'],
+  ['5zhs-2jue', 'siteContext.source.buildingsOfficial', 'siteContext.source.buildingsWorldwide', 'siteContext.source.terrainWorldwide'],
+] as const) {
+  test(`only the layer that ${datasetId} supplies is labelled official, and only once loaded`, async () => {
+    const { root, loader } = await openReady(await projectAt(BERLIN));
+    await choose(root, 500);
+    assert.ok(says(root, worldwide), 'the plan names the worldwide source');
+    assert.equal(says(root, official), false);
+    loader.credit = { datasetId, text: 'Official source' };
+    await loadAll(root);
+    assert.ok(says(root, official));
+    assert.equal(says(root, worldwide), false);
+    assert.ok(says(root, other), 'the other layer keeps its label');
+  });
+}
+
 test('beyond the reach of the detailed sources the panel names the radius that brings them', async () => {
   const { root, loader } = await openReady(await projectAt(BERLIN));
   const lines = () => (['terrain', 'buildings'] as const).map(kind => root.querySelector(`[data-testid="worldwide-detailed-within-${kind}"]`)?.textContent);

@@ -41,7 +41,7 @@ full = ["core", "extras"]
 # Without either bundle selector, keep the original geometry and authoring
 # surface available to Rust consumers that disable default features.
 core = []
-extras = ["export", "landxml", "city-model", "clash", "scan", "pdf-vector", "appearance", "tools"]
+extras = ["export", "landxml", "city-model", "clash", "scan", "pdf-vector", "appearance", "tools", "ifc-lite-geometry/raster-decode"]
 # Standalone browser payload for the M0.5 evaluator. The main engine omits it.
 ifcx-param-slice = ["dep:ifcx-param", "dep:ifc-lite-ifcx-kernel"]
 # Domain-format exporters (`export*` methods): glTF/GLB, OBJ, STEP, IFC5,
@@ -59,7 +59,7 @@ scan = []
 # PDF vector underlay import.
 pdf-vector = []
 # Appearance planning, calibration, transfer, annotation planes, captured meshes.
-appearance = []
+appearance = ["ifc-lite-geometry/raster-decode", "ifc-lite-processing/appearance-png"]
 # On-demand tools: door topology, diagnose, space-plate rooms, mesh simplify,
 # 2D booleans/outlines, zone split, analytic descriptions.
 tools = []

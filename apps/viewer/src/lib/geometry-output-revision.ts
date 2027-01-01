@@ -38,5 +38,7 @@
 // 14: retire meshes and 2D symbols from before the geometry and per-project unit fixes (including #15961, #15839, #15963, #15985, #16032, #15967, #15969, #15918).
 // 15: retire meshes and 2D symbols from before the post-rev-14 geometry fixes (including #16026).
 // 16: retire meshes and 2D symbols from before the post-rev-15 geometry fixes.
+// 17: retire stored georeferences of a later project that were read in the first project's units (#14634). The meshes are
+// those of 16; snapshots, tile manifests and cached answers keep the georeference beside them, so it needs this number too.
 // A change to the meshes that lands after the newest number here needs the next one.
-export const GEOMETRY_OUTPUT_REVISION = 16;
+export const GEOMETRY_OUTPUT_REVISION = 17;

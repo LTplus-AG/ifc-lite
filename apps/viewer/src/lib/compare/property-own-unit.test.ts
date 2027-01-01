@@ -15,15 +15,16 @@ import { describeChange } from './describeChange.js';
 
 const WALL = 4, M = '#11', MM = '#12', K = '#13', C = '#14', KM = '#15', FOOT = '#16', US_FOOT = '#17';
 
-function load(value: string, unit = '$', { projectUnits = `${M},${K}`, quantity = "IFCQUANTITYLENGTH('Length',$,$,3.,$)" } = {}): Promise<IfcDataStore> {
+function load(value: string, unit = '$', { projectUnits = `${M},${K}`, quantity = "IFCQUANTITYLENGTH('Length',$,$,3.,$)", property = `IFCPROPERTYSINGLEVALUE('Size',$,${value},${unit})`, second = '$' } = {}): Promise<IfcDataStore> {
   const text = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
 DATA;
 #1=IFCPROJECT('0Project1aaaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);
 #2=IFCUNITASSIGNMENT((${projectUnits}));
 #${WALL}=IFCWALL('0Wall1aaaaaaaaaaaaaaaa',$,'W',$,$,$,$,$,$);
-#5=IFCPROPERTYSINGLEVALUE('Size',$,${value},${unit});
-#6=IFCPROPERTYSET('0Pset1aaaaaaaaaaaaaaaa',$,'Pset_X',$,(#5));
+#5=${property};
+#6=IFCPROPERTYSET('0Pset1aaaaaaaaaaaaaaaa',$,'Pset_X',$,(#5,#21));
+#21=IFCPROPERTYSINGLEVALUE('${second === '$' ? 'Other' : 'Size'}',$,${second},$);
 #7=IFCRELDEFINESBYPROPERTIES('0RelPs1aaaaaaaaaaaaaaa',$,$,$,(#${WALL}),#6);
 #8=${quantity};
 #9=IFCELEMENTQUANTITY('0Qset1aaaaaaaaaaaaaaaa',$,'Qto_WallBaseQuantities',$,$,(#8));
@@ -38,6 +39,9 @@ DATA;
 #18=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
 #19=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#11);
 #20=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3148),#11);
+#22=IFCSIUNIT(*,.PRESSUREUNIT.,$,.PASCAL.);
+#23=IFCSIUNIT(*,.PRESSUREUNIT.,.GIGA.,.PASCAL.);
+#24=IFCSIUNIT(*,.PRESSUREUNIT.,.MEGA.,.PASCAL.);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -152,6 +156,42 @@ describe('the details of a change', () => {
   it('do not list noise', async () => {
     assert.deepEqual(await compare(load('IFCREAL(3.5)'), load('IFCREAL(3.5000001)')), SAME);
     assert.deepEqual(await compare(load(length('0.')), load(length('0.0000005'))), SAME);
+  });
+
+  it('do not list a large value that only changed its unit', async () => {
+    const Pa = '#22', GPa = '#23', MPa = '#24';
+    const pressure = (value: string, unit: string) => load(`IFCPRESSUREMEASURE(${value})`, unit, { projectUnits: '#22' });
+    assert.deepEqual(await compare(pressure('260.958', GPa), pressure('260958000000.', Pa)), SAME);
+    assert.deepEqual(await compare(pressure('260958.', MPa), pressure('260.958', GPa)), SAME);
+    assert.deepEqual(await compare(pressure('260.958', GPa), pressure('260958000001.', Pa)), { changed: true, rows: ['Size: 260.958 GPa -> 260958000001 Pa'] });
+    assert.deepEqual(await compare(pressure('1234567890123456.', Pa), pressure('1234567890123457.', Pa)), { changed: true, rows: ['Size: 1234567890123456 -> 1234567890123457'] });
+  });
+
+  it('take a length up to 1e11 m in m and in mm as one, and keep real differences of any size', async () => {
+    const same = (metres: string, millimetres: string) => compare(load(length(metres)), load(length(millimetres), MM));
+    for (const [metres, millimetres] of [['5264868310.31035', '5264868310310.35'], ['10000000000.125', '10000000000125.'], ['99999999999.1257', '99999999999125.7']]) {
+      assert.deepEqual(await same(metres, millimetres), SAME, metres);
+    }
+    assert.deepEqual(await compare(load('IFCPRESSUREMEASURE(559512755.23345)', '#22'), load('IFCPRESSUREMEASURE(559.51275523345)', '#24')), SAME);
+    assert.equal((await same('99999999999.1257', '99999999999125.8')).changed, true);
+    assert.deepEqual(await same('1000000000000.125', '1000000000000125.'), SAME);
+    assert.deepEqual(await compare(load(length('1000000000000.125')), load(length('1000000000000.126'))), { changed: true, rows: ['Size: 1000000000000.125 -> 1000000000000.126'] });
+    assert.deepEqual(await compare(load(length('1000000000000125.'), MM), load(length('1000000000000126.'), MM)), { changed: true, rows: ['Size: 1000000000000125 -> 1000000000000126'] });
+    assert.equal((await same('1000000000000.125', '1000000000000126.')).changed, true);
+  });
+
+  it('list a change of either of two properties with one name', async () => {
+    const two = (first: string, second: string) => load(`IFCLABEL('${first}')`, '$', { second: `IFCLABEL('${second}')` });
+    assert.deepEqual(await compare(two('a', 'b'), two('c', 'b')), { changed: true, rows: ['Size: a -> c'] });
+    assert.deepEqual(await compare(two('a', 'b'), two('b', 'c')), { changed: true, rows: ['Size: a -> c'] });
+    assert.deepEqual(await compare(two('a', 'b'), two('b', 'a')), SAME);
+    assert.deepEqual(await compare(two('a', 'a'), load("IFCLABEL('a')", '$', { second: '$' })), { changed: true, rows: ['Other: undefined -> ∅', 'Size: a -> undefined'] });
+  });
+
+  it('say that a range or a list became a single value', async () => {
+    const as = (property: string) => load('', '$', { property });
+    assert.deepEqual(await compare(as("IFCPROPERTYBOUNDEDVALUE('Size',$,IFCREAL(20.),$,$,$)"), load('IFCREAL(20.)')), { changed: true, rows: ['Size: 20 (range) -> 20'] });
+    assert.deepEqual(await compare(as("IFCPROPERTYLISTVALUE('Size',$,(IFCREAL(20.)),$)"), load('IFCREAL(20.)')), { changed: true, rows: ['Size: 20 (list) -> 20'] });
   });
 
   it('never show the same text on both sides', async () => {

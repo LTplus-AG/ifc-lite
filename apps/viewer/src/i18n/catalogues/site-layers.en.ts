@@ -26,6 +26,8 @@ export const siteLayersEn = {
   'siteContext.worldwide.heightsRaised': 'Heights were converted from Wiener Null to EPSG:5778 by adding the defined 156.68 m.',
   'siteContext.worldwide.blocksOnly': 'Blocks with flat tops at the eaves. Real roof shapes are not shown.',
   'siteContext.source.buildingsBlocks': 'Buildings of this region as blocks, without roof shapes',
+  'siteContext.source.terrainOfficial': 'Official terrain of this region, approximate heights',
+  'siteContext.source.buildingsOfficial': 'Official building footprints of this city, simplified shapes',
   'siteContext.worldwide.hideContextBuilding': 'Hide context building',
   'siteContext.worldwide.hideContextBuildingHint': 'Select an overlapping context building in 3D, then choose Hide context building in Properties.',
   'siteContext.worldwide.restoreContextBuildings': 'Restore hidden context buildings ({count})',

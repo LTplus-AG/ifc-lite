@@ -32,6 +32,7 @@ pub(super) struct PrepassOnceData {
     pub material_element_ids: Vec<u32>,
     pub material_color_counts: Vec<u32>,
     pub material_colors: Vec<u8>,
+    pub has_blob_texture: bool,
     pub project_units: Option<ifc_lite_processing::project_units::ProjectUnitWire>,
 }
 
@@ -130,6 +131,7 @@ impl IfcAPI {
             material_element_ids,
             material_color_counts,
             material_colors,
+            has_blob_texture: pre_pass.has_blob_texture,
             project_units,
         }
     }
@@ -193,6 +195,9 @@ impl PrepassOnceData {
         crate::api::set_js_prop(&result, "materialElementIds", &material_element_ids);
         crate::api::set_js_prop(&result, "materialColorCounts", &material_color_counts);
         crate::api::set_js_prop(&result, "materialColors", &material_colors);
+        if self.has_blob_texture {
+            crate::api::set_js_prop(&result, "hasBlobTexture", &true.into());
+        }
         if let Some(units) = self.project_units {
             let pu = super::prepass_events::project_units_to_js(&units, None);
             crate::api::set_js_prop(&result, "projectUnits", &pu);

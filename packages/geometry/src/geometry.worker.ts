@@ -13,6 +13,7 @@ import init, { initSync, IfcAPI } from '@ifc-lite/wasm';
 import * as wasmBindings from '@ifc-lite/wasm';
 import { createInCallHeartbeat, installInCallHeartbeat, postWorkerHeartbeat } from './in-call-heartbeat.js';
 import { initWasmWithRetry } from './wasm-init-retry.js';
+import { ensureOptionalBlobRasterDecoder } from './blob-raster-extras.js';
 import { largeFilePrepassError } from './huge-file-error.js';
 import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
@@ -292,6 +293,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       if (activeSession) activeSession.projectUnits = buildProjectUnitLookup(e.data.projectUnits);
       return;
     }
+    if (e.data.type === 'ensure-blob-raster') { await ensureOptionalBlobRasterDecoder(); return; }
 
     if (e.data.type === 'set-styles') {
       // Update the active session in place. The streaming pre-pass posts

@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+#![cfg(any(not(target_arch = "wasm32"), feature = "raster-decode"))]
+
 //! Checks an embedded image against its data before memory is reserved for it.
 
 /// The most bytes one byte of deflate data can stand for: a match of 258 bytes

@@ -8,7 +8,7 @@ use super::super::entity_index::ProcessingIndex;
 use super::super::jobs::{WorkerDecoderCaches, WorkerPointCaches};
 use super::super::pass::Spent;
 use super::super::resolve::{Facts, Times};
-use crate::georeferencing::Georeferencing;
+use crate::georeferencing::{Georeferencing, GeoreferencingUnits};
 use crate::mesh_frame::MeshFrame;
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::{ItemDedupCache, SharedBrepSignatureCache, SharedMappedItemCache};
@@ -34,7 +34,7 @@ pub(super) struct FinalizedFacts {
     pub(super) building_transform: Option<Vec<f64>>,
     pub(super) frame: MeshFrame,
     pub(super) times: Times,
-    pub(super) georeferencing: Option<Georeferencing>,
+    pub(super) georeferencing: Option<(Georeferencing, GeoreferencingUnits)>,
 }
 
 /// Extract georeferencing metadata and dispose warm caches before returning.
@@ -67,6 +67,7 @@ pub(super) fn extract_and_dispose<C: Send>(
             None
         } else {
             crate::georeferencing::extract_georeferencing_from_candidates(
+                content,
                 &mut entity_index.decoder(content),
                 &georeferencing_candidates,
             )

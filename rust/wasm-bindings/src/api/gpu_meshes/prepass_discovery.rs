@@ -24,6 +24,7 @@ pub(super) struct ColumnsDiscovery {
     pub mapped_item_spans: Vec<(u32, usize, usize)>,
     pub type_candidate_spans: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     pub has_layer_set: bool,
+    pub has_blob_texture: bool,
     /// Out-of-core ingest: collected only when the host asked for it.
     pub sparse: Option<super::sparse_facts::SparseFacts>,
 }
@@ -71,6 +72,9 @@ impl ColumnsDiscovery {
         }
         if class == ScanClass::MaterialLayerSet {
             self.has_layer_set = true;
+        }
+        if class == ScanClass::BlobTexture {
+            self.has_blob_texture = true;
         }
         if let Some(ty) = ifc_lite_core::type_product_ifc_type(kw).filter(|_| !is_disabled(disabled, kw)) {
             self.type_candidate_spans.push((id, start, end, ty));
@@ -174,6 +178,7 @@ pub(super) fn discover_from_columns(
             ScanClass::Site => { d.site_position.get_or_insert((id, start, end)); }
             ScanClass::MappedItem => d.mapped_item_spans.push((id, start, end)),
             ScanClass::MaterialLayerSet => d.has_layer_set = true,
+            ScanClass::BlobTexture => d.has_blob_texture = true,
             _ => {}
         }
         let site = kind == ScanClass::Site;

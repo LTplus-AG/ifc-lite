@@ -35,6 +35,16 @@ export const PREPASS_CLASS_REL_FILLS = 9;
 export const PREPASS_CLASS_REL_AGGREGATES = 10;
 /** `IFCRELDEFINESBYTYPE`. */
 export const PREPASS_CLASS_REL_DEFINES_BY_TYPE = 12;
+/** `IFCBLOBTEXTURE`. */
+export const PREPASS_CLASS_BLOB_TEXTURE = 14;
+
+/** True when any record in `classes` carries the given masked prepass class code. */
+export function hasPrepassClass(classes: Uint8Array, code: number): boolean {
+  for (let i = 0; i < classes.length; i++) {
+    if ((classes[i] & PREPASS_CLASS_CODE_MASK) === code) return true;
+  }
+  return false;
+}
 
 /** The classes the host builds span lists for (every other code is ignored). */
 const HOST_SPAN_CLASSES = [

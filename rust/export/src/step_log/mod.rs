@@ -48,6 +48,7 @@ mod extract;
 mod finished;
 mod generate;
 mod georef;
+mod georef_context;
 mod georef_set_members;
 mod georef_set_units;
 mod georef_sets;

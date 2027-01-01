@@ -128,6 +128,10 @@ sources:
   models are open. The 30 m data can include trees and buildings in the ground height.
 - **Buildings** use Overture Maps footprints, with a local source for 3D in New York City.
 
+Once loaded, terrain from GSI and buildings from New York City are labelled **Official terrain
+of this region, approximate heights** and **Official building footprints of this city,
+simplified shapes**.
+
 #### New York City
 
 When the project's height reference is **NAVD88 (EPSG:5703)** and the area fits inside
@@ -165,7 +169,8 @@ configured footprint service still takes precedence.
 #### Prague
 
 The `@ifc-lite/site-context` package includes bounded library-only adapters for IPR Praha
-(`ipr-praha`): `prague-lod2` (128 SM5 CityGML 2.0 building sheets with photogrammetric
+(`ipr-praha`). The viewer does not offer or request them; a Prague site gets the worldwide
+sources. The adapters are `prague-lod2` (128 SM5 CityGML 2.0 building sheets with photogrammetric
 `lod3MultiSurface` pitched roofs) and `prague-dtm` (132 SM5 single-GML ZIP bare-earth LiDAR
 `TINRelief` sheets). Both use S-JTSK / Krovak East North (`EPSG:5514`) and preserve statutory
 Czech Baltic 1957 (`Bpv`, `EPSG:8357`) heights unchanged. Credit is `data base © IPR Praha`
@@ -705,12 +710,16 @@ required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
 `fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
-`fetchMontrealLod2`, `fetchMontrealMnt`,
 `fetchViennaBlocks`, `loadEnglandContext`, `loadEnglandSurface` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
-has the frames and limits of these readers. Montréal reads Ville de Montréal's 2020 CityGML 2.0
-LoD2 buildings (Outremont, Ville-Marie and Côte-des-Neiges–Notre-Dame-de-Grâce) and 2015
+has the frames and limits of these readers.
+
+`fetchMontrealLod2` and `fetchMontrealMnt` are not among them: the Site context panel does not
+offer or request the two Montréal sources, and a Montréal site gets the worldwide ones. Only a
+context source file that names one makes the viewer ask `donnees.montreal.ca`. The two readers
+take Ville de Montréal's 2020 CityGML 2.0 LoD2 buildings (Outremont, Ville-Marie and
+Côte-des-Neiges–Notre-Dame-de-Grâce) and 2015
 bare-earth MNT TIN archives from Données Québec (`donnees.montreal.ca`, CC BY 4.0) in
 NAD83(CSRS) MTM zone 8 (`EPSG:2950`) with CGVD28 heights (`EPSG:5713`); other datums such as
 CGVD2013 (`EPSG:6647`) are refused without conversion and uncovered boroughs report partial

@@ -16,7 +16,7 @@ import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { useState, useCallback, useMemo } from 'react';
 import { Globe, Search } from 'lucide-react';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
-import { computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
+import { computeAngleToGridNorth, georeferenceLengthUnitScale, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { posthog } from '@/lib/analytics';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
@@ -74,7 +74,8 @@ export interface GeoreferencingPanelProps {
   coordinateInfo?: CoordinateInfo;
   /** GeometryResult for KMZ export */
   geometryResult?: GeometryResult | null;
-  /** IFC project length unit → metres (e.g. 0.001 for mm models). Default 1. */
+  /** IFC project length unit → metres (e.g. 0.001 for mm models), the file's. Default 1. The georeference of a later
+   *  project in another unit is read in that project's unit (#14634). */
   lengthUnitScale?: number;
   /** IfcBuildingStorey elevations (express id → metres, viewer-Y aligned).
    *  Used to anchor the model's ground floor to terrain. */
@@ -83,7 +84,8 @@ export interface GeoreferencingPanelProps {
   showSurroundings?: boolean;
 }
 
-export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVersion, coordinateInfo, geometryResult, lengthUnitScale, storeyElevations, showSurroundings = true }: GeoreferencingPanelProps) {
+export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVersion, coordinateInfo, geometryResult, lengthUnitScale: fileLengthUnitScale, storeyElevations, showSurroundings = true }: GeoreferencingPanelProps) {
+  const lengthUnitScale = fileLengthUnitScale === undefined ? georef?.projectLengthUnitScale ?? undefined : georeferenceLengthUnitScale(georef, fileLengthUnitScale);
   const { t, locale } = useTranslation();
   const georefMutations = useViewerStore(s => s.georefMutations);
   const cesiumEnabled = useViewerStore(s => s.cesiumEnabled);
@@ -140,7 +142,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
       mergedConversion,
       mergedCRS,
       coordinateInfo,
-      lengthUnitScale ?? 1,
+      lengthUnitScale,
     );
   }, [mergedConversion, mergedCRS, coordinateInfo, lengthUnitScale]);
 

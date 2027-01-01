@@ -155,6 +155,14 @@ rotation, and a local→map 4×4 matrix) — matching `@ifc-lite/parser`. For th
 JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
 `X-IFC-Metadata` header.
 
+In a file with several projects, the georeference may belong to a later project
+with another length unit than `length_unit_scale`, the first project's. Then
+`metadata.georeferencing_length_unit_scale` states that project's unit: read the
+map conversion with it. When that project's units cannot be read,
+`metadata.georeferencing_units_refused` names it, and the coordinate operation is
+left out with only the CRS kept (for the `IfcSite` fallback, the elevation is
+left at 0).
+
 If the server cannot read the first `IfcProject` record or its unit assignment,
 it reports the project ID in `length_unit_refused`, omits the length scale
 and produces no geometry. The data model remains available. Affected
@@ -212,7 +220,7 @@ owner cannot be resolved, the status is `unknown`.
     `layer_slicing=true`, e.g. `71c9…34c9-default` or `71c9…34c9-ignore_all-qhigh`.
     Both resolve it through the same function, so a key one accepts the other
     accepts, and anything else (a bare SHA-256, an internal storage key with a
-    `-json-v20` or `-parquet-v28` suffix) is a `400 BAD_REQUEST` from both.
+    `-json-v21` or `-parquet-v30` suffix) is a `400 BAD_REQUEST` from both.
     `GET` returns the entry for that exact variant. `DELETE` removes every
     variant of that source file (all opening filters, quality levels and
     transports), since they are all derived from one file. Before #5750
@@ -556,8 +564,8 @@ the server's resident memory and finishes materially sooner than the default
 variant; the table it produces is the same one either way, byte for byte. The
 harness and the measured deltas are in `scripts/perf/README.md` under #9582.
 
-The two variants are separate cache entries (`-datamodel-v24` and
-`-datamodel-rooted-v24`), and each is served only to a request that names it, so
+The two variants are separate cache entries (`-datamodel-v25` and
+`-datamodel-rooted-v25`), and each is served only to a request that names it, so
 send the SAME value to the parse route, to `/cache/check`, and to
 `GET /api/v1/parse/data-model/{key}`. A rooted parse writes only the rooted
 table; fetching without the parameter afterwards asks for the full one and
@@ -796,7 +804,7 @@ Two further consequences:
   more out. Under `shared-shapes` it carries the placement of every shared shape.
 - **Send the same parameter to `/cache/check/{hash}` and
   `/cache/geometry/{hash}`.** The two layouts are cached separately
-  (`-parquet-v28` / `-parquet-v29`) and never cross-serve, so a check that omits
+  (`-parquet-v30` / `-parquet-v31`) and never cross-serve, so a check that omits
   it answers about the other entry. `@ifc-lite/server-client` does this for you.
 
 #### Sharing across stream batches (opt-in)
@@ -835,7 +843,7 @@ reordered batch.
 - **Requires `parquet_layout=shared-shapes`.** Without the rotation columns
   nothing can be placed, so `stream_shapes=cross-batch` on the default layout
   answers `400`. Every other route ignores the parameter.
-- **Cache.** Both stream modes fill the same `-parquet-v29` entry, a whole-model
+- **Cache.** Both stream modes fill the same `-parquet-v31` entry, a whole-model
   blob with one row group per batch, which `/cache/geometry/{hash}` serves and
   `decodeParquetGeometry` decodes either way. A cache hit replays to a
   cross-batch client batch by batch, bases included. A batch-local client
@@ -895,20 +903,20 @@ Cache keys are derived from file content:
 # {filter} is the opening filter (e.g. "default"); a non-default tessellation
 # quality appends a "-q{level}" suffix after it, and layer_slicing=true a
 # "-layers" suffix after that
-{SHA256}-{filter}-json-v20            # POST /parse JSON response
-{SHA256}-{filter}-parquet-v28         # Geometry (default layout)
-{SHA256}-{filter}-parquet-v29         # Geometry (parquet_layout=shared-shapes)
-{SHA256}-{filter}-parquet-metadata-v17 # Metadata header
-{SHA256}-{filter}-parquet-progress-v11 # Stream progress checkpoints
-{SHA256}-{filter}-datamodel-v24       # Properties & hierarchy
-{SHA256}-{filter}-datamodel-rooted-v24 # Same, rooted-only entities table (data_model_entities=rooted)
-{SHA256}-{filter}-symbolic-v15        # 2D symbol stream
+{SHA256}-{filter}-json-v21            # POST /parse JSON response
+{SHA256}-{filter}-parquet-v30         # Geometry (default layout)
+{SHA256}-{filter}-parquet-v31         # Geometry (parquet_layout=shared-shapes)
+{SHA256}-{filter}-parquet-metadata-v18 # Metadata header
+{SHA256}-{filter}-parquet-progress-v12 # Stream progress checkpoints
+{SHA256}-{filter}-datamodel-v25       # Properties & hierarchy
+{SHA256}-{filter}-datamodel-rooted-v25 # Same, rooted-only entities table (data_model_entities=rooted)
+{SHA256}-{filter}-symbolic-v16        # 2D symbol stream
 
 # POST /parse/parquet/optimized has its own pair (issue #3889): the optimized
 # payload is quantized and deduplicated, so a hit on one route must never
 # satisfy the other. Both pairs are built from the same geometry pipeline, so
-# a bump of -parquet-v28 almost always needs a bump of -parquet-optimized-v13.
-# It shares the flat route's -datamodel-v24 above rather than having a data
+# a bump of -parquet-v30 almost always needs a bump of -parquet-optimized-v14.
+# It shares the flat route's -datamodel-v25 above rather than having a data
 # model of its own: since #5129 this route writes one too, gated on
 # has_current_data_model before a replay (the same #3869 rule the flat route
 # already applied, now also checked by the ?sha256= probe below) so a hit
@@ -916,11 +924,11 @@ Cache keys are derived from file content:
 # entry with no data model behind it.
 # The optimized key ignores parquet_layout: this route has only ever emitted
 # one payload shape, so there is no second namespace to select between.
-{SHA256}-{filter}-parquet-optimized-v13           # Optimized geometry
-{SHA256}-{filter}-parquet-optimized-metadata-v15 # Optimized metadata header (v3: data_model_stats, #5129; v4: header-only schema_version, #7691; v5 to v10, v12 to v15: move with the geometry; v11: #15311)
+{SHA256}-{filter}-parquet-optimized-v14           # Optimized geometry
+{SHA256}-{filter}-parquet-optimized-metadata-v16 # Optimized metadata header (v3: data_model_stats, #5129; v4: header-only schema_version, #7691; v5 to v10, v12 to v15: move with the geometry; v16: #14634; v11: #15311)
 ```
 
-After the revision 16 geometry update, upload the original file once to rebuild
+After the revision 17 update, upload the original file once to rebuild
 its cached entries before using a hash-only request.
 
 The two geometry keys coexist. A request
@@ -1447,8 +1455,8 @@ try {
 - [API Reference](../api/typescript.md) - Complete API documentation
 - [Architecture](../architecture/overview.md) - System design details
 
-Symbolic sidecars are cached under `-symbolic-v15` and full JSON responses under
-`-json-v20`, which carry direct fill provenance, each fill's authored `style` and lower-first
+Symbolic sidecars are cached under `-symbolic-v16` and full JSON responses under
+`-json-v21`, which carry direct fill provenance, each fill's authored `style` and lower-first
 space/zone bounded ranges with labelled reference values (#13749). The Parquet geometry keys are versioned separately;
 a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
 Older symbol JSON remains decodable with unknown item provenance.

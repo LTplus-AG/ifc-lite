@@ -17,6 +17,7 @@ import { forwardKeyPlan } from './global-instance-plan.js';
 import { launchSparsePrepass, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
 import { postStreamingPrepass } from './pool-setup.js';
 import { hasRefusedProjectUnitClass } from './project-unit-batches.js';
+import { hasPrepassClass, PREPASS_CLASS_BLOB_TEXTURE } from './prepass-routing.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
 import type { SharedSourceBacking } from './blocked-source-types.js';
 
@@ -80,6 +81,7 @@ export function installPoolPrepass(host: PrepassHost) {
   // A sparse launch needs the pool's source and index gates. Otherwise deliver
   // the index early and fan out styles before starting the sharded pre-pass.
   const onStitched: ShardedPrepassHost['onStitched'] = (stitched, pieces) => {
+    if (hasPrepassClass(stitched.classes, PREPASS_CLASS_BLOB_TEXTURE)) setup.noteBlobTexture();
     const ids = stitched.ids, starts = stitched.starts, lengths = stitched.lengths;
     const sharedBuffer = host.sharedBuffer();
     entityIndexDeliveredEarly = true;
@@ -165,6 +167,7 @@ export function installPoolPrepass(host: PrepassHost) {
         forwardKeyPlan(broadcastSetup, jobsArr, evt.planIndex); // global instance plan: before the chunk, FIFO
         dispatch.enqueue(jobsArr, affinityArr);
       } else if (evt.type === 'styles') {
+        if (evt.hasBlobTexture === true) setup.noteBlobTexture();
         setup.styles(evt);
       } else if (evt.type === 'project-units') {
         const projectUnits = {
@@ -180,6 +183,7 @@ export function installPoolPrepass(host: PrepassHost) {
         }
         broadcastSetup((w) => w.postMessage({ type: 'set-project-units', projectUnits }));
       } else if (evt.type === 'entity-index') {
+        if (evt.hasBlobTexture === true) setup.noteBlobTexture();
         // Pre-pass exported its built entity_index. In the SPIKE sharded path
         // the stitched index was already delivered early — here we only run the
         // byte-identical assertion against the pre-pass's single-scan columns

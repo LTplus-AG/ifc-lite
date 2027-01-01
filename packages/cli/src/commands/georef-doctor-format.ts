@@ -95,6 +95,7 @@ export function describeReport(file: string, report: GeorefCheckReport, plan: Ge
     lines.push(`  CRS:      EPSG:${crs.epsg} ${crs.resolved ? `resolved, datum shift ${crs.datumShift}` : 'not resolved'}${crs.note ? ` — ${crs.note}` : ''}`);
   }
   lines.push(`  Network:  ${report.capabilities.network ? 'allowed' : 'off (--allow-network to fetch EPSG definitions and datum grids)'}`);
+  if (report.notJudged) lines.push(`  Not judged: ${report.notJudged}`);
   lines.push(`  Findings: ${count('error')} error, ${count('warning')} warning, ${count('info')} info`);
   const byFinding = new Map<string, GeorefPlannedFix[]>();
   for (const fix of plan.fixes) {

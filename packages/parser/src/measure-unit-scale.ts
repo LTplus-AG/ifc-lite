@@ -68,18 +68,23 @@ const NEARLY_ZERO_WITHOUT_UNIT = 1e-15;
  * - {@link NEARLY_ZERO} is 0 where noise can arise. Any other value is 0 only when it is 0, because a vapour
  *   permeability of 2e-10 is real. `unitType` says what the value measures. Without one the value can still have a unit,
  *   so the limit for a number without a unit is in {@link scaledPropertyValue}, not here.
- * - 13 significant digits come first. Else 1000.05 mm and 1.00005 m would round to different sides. Not from 1e9
- *   upwards: there they are fewer than 4 decimals, and would make two large whole numbers one.
+ * - Below 1e10, 13 or 15 significant digits come first. Else 1000.05 mm and 1.00005 m would round to different sides.
+ *   They always leave 4 decimals. From 1e10 upwards they would not help, and soon make two different values one.
+ * - From about 2.7e11 upwards a double no longer holds the fourth decimal reliably after a conversion. One value in two
+ *   units can then count as two, and a difference in the last decimals can be missed.
  *
  * Non-finite input (NaN, Infinity — a malformed STEP value) passes through unrounded rather than collapsing to 0, so it
  * still hashes as the distinct, non-numeric-looking value it is instead of silently matching every other malformed one.
  */
 export function roundToScale(value: number, unitType?: string): number {
   if (!Number.isFinite(value)) return value;
-  const exact = Math.abs(value) < 1e9 ? Number(value.toPrecision(13)) : value;
+  const given = Math.abs(value);
+  const exact = given < 1e10 ? Number(value.toPrecision(given < 1e8 ? 13 : 15)) : value;
   const size = Math.abs(exact);
   if (size === 0 || size < ((unitType !== undefined && NEARLY_ZERO[unitType]) || 0)) return 0;
-  return size < 0.1 ? Number(exact.toPrecision(4)) : Math.round(exact * 1e4) / 1e4;
+  if (size < 0.1) return Number(exact.toPrecision(4));
+  // Multiplying a large number by 1e4 is not exact, and would turn the noise of 260.958 GPa in Pa into 0.0001.
+  return size < 1e9 ? Math.round(exact * 1e4) / 1e4 : Number(exact.toFixed(4));
 }
 
 type PropertyUnit = Pick<Property, 'unit' | 'unitSiScale' | 'unitSiOffset'>;

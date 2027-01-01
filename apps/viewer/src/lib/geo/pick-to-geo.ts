@@ -80,6 +80,7 @@ export function viewerPointToProjected(
     eff.mapConversion,
     mapUnitScale,
     eff.coordinateInfo,
+    lengthUnitScale,
   );
   const dx = point.x - originViewer.x;
   const dy = point.y - originViewer.y;

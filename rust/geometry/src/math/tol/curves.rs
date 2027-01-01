@@ -30,6 +30,15 @@ pub(crate) const SURFACE_RECTANGLE_REL: f64 = 1e-6;
 /// an edge ending there does not cross it. Unit: polyline parameter (one per segment).
 pub(crate) const SURFACE_CREASE_EPS: f64 = 1e-9;
 
+/// Assign boundary samples to a rim within this fraction of the cylinder height
+/// or the separation between revolved profile ends. This absorbs projection error.
+/// Unit: relative.
+pub(crate) const ANALYTIC_RIM_REL: f64 = 1e-6;
+
+/// Below this fraction of the cylinder radius, an axial point has no reliable angle.
+/// Unit: relative.
+pub(crate) const CYLINDER_AXIS_REL: f64 = 1e-12;
+
 /// Two consecutive composite-curve segment end points closer than this (per
 /// axis) are the same joint and the repeat is dropped. Unit: model units.
 pub const SEAM_EPS: f64 = 1e-9;

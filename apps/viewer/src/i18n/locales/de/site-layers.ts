@@ -24,6 +24,8 @@ export const siteLayersDe = {
   "siteContext.worldwide.heightsRaised": "Die Höhen wurden von Wiener Null in EPSG:5778 umgerechnet: plus die festgelegten 156,68 m.",
   "siteContext.worldwide.blocksOnly": "Blöcke, die auf Traufhöhe flach enden. Echte Dachformen sind nicht dargestellt.",
   "siteContext.source.buildingsBlocks": "Gebäude dieser Region als Blöcke, ohne Dachformen",
+  "siteContext.source.terrainOfficial": "Amtliches Gelände dieser Region, ungefähre Höhen",
+  "siteContext.source.buildingsOfficial": "Amtliche Gebäudegrundrisse dieser Stadt, vereinfachte Formen",
   "siteContext.worldwide.hideContextBuilding": "Umgebungsgebäude ausblenden",
   "siteContext.worldwide.hideContextBuildingHint": "Überlappendes Umgebungsgebäude in 3D auswählen und in den Eigenschaften ausblenden.",
   "siteContext.worldwide.restoreContextBuildings": "Ausgeblendete Umgebungsgebäude einblenden ({count})",

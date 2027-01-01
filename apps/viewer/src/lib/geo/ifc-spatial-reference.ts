@@ -85,6 +85,7 @@ export function spatialReferenceFromIfc(input: IfcSpatialReferenceInput): ModelS
     input.mapConversion,
     mapUnitScale,
     input.coordinateInfo,
+    input.lengthUnitScale > 0 ? input.lengthUnitScale : undefined,
   );
   const scale = getEffectiveAxisScales(conversion, mapUnitScale, lengthUnitScale);
   const epsg = declaredEpsg(input.projectedCRS.name);

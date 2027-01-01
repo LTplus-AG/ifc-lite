@@ -9,8 +9,9 @@
 
 use super::georef_operation::{
     parse_geographic_crs, parse_rigid_operation, plane_angle_unit_to_degrees,
-    project_plane_angle_unit_to_degrees, well_known_text_for, RigidTarget,
+    typed_measure, well_known_text_for, RigidTarget,
 };
+use super::georef_owner::{context_project, owner_plane_angle_to_degrees};
 use super::georef_site::site_ref_location;
 use super::projected_crs::parse_projected_crs;
 use super::{CoordinateOperationKind, GeoRefExtractor, GeoRefSource, GeoReference, GeoReferenceDetails};
@@ -28,6 +29,8 @@ struct GeoRefCandidates {
     projected_crs: Option<u32>,
     geographic_crs: Option<u32>,
     project: Option<u32>,
+    /// Every `IfcProject`, in file order (#14634).
+    projects: Vec<u32>,
     well_known_texts: Vec<u32>,
 }
 
@@ -44,10 +47,13 @@ impl GeoRefCandidates {
                 IfcType::IfcRigidOperation => &mut out.rigid_operation,
                 IfcType::IfcProjectedCRS => &mut out.projected_crs,
                 IfcType::IfcGeographicCRS => &mut out.geographic_crs,
-                IfcType::IfcProject => &mut out.project,
                 IfcType::IfcWellKnownText => {
                     out.well_known_texts.push(id);
                     continue;
+                }
+                IfcType::IfcProject => {
+                    out.projects.push(id);
+                    &mut out.project
                 }
                 _ => continue,
             };
@@ -93,13 +99,27 @@ impl GeoRefExtractor {
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],
     ) -> Result<Option<(GeoReference, GeoReferenceDetails)>> {
-        Self::extract_details(decoder, entity_types, true)
+        Self::extract_details(decoder, entity_types, true, &|_| None)
+    }
+
+    /// [`Self::extract_with_details`] for a file with several `IfcProject`s:
+    /// `owner_of` names the project an object (a site, the host of a property
+    /// set) belongs to, so `details.owner_project` can name the project the
+    /// georeference belongs to, and a rigid operation is read in that
+    /// project's plane-angle unit (#14634).
+    pub fn extract_with_owners(
+        decoder: &mut EntityDecoder,
+        entity_types: &[(u32, IfcType)],
+        owner_of: &dyn Fn(u32) -> Option<u32>,
+    ) -> Result<Option<(GeoReference, GeoReferenceDetails)>> {
+        Self::extract_details(decoder, entity_types, true, owner_of)
     }
 
     pub(super) fn extract_details(
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],
         property_sets: bool,
+        owner_of: &dyn Fn(u32) -> Option<u32>,
     ) -> Result<Option<(GeoReference, GeoReferenceDetails)>> {
         // FIRST of each kind wins (same pick as the TS parser, which reads
         // `mapConversionIds[0]`) — last-wins silently flipped the served
@@ -151,10 +171,24 @@ impl GeoRefExtractor {
             details.well_known_text = well_known_text_for(decoder, entity.id, &candidates.well_known_texts);
         }
 
+        // The project the operation belongs to, by its SourceCRS (#14634).
+        let owner = operation.as_ref().and_then(|op| {
+            context_project(decoder, &candidates.projects, op.ref_at(slot::IfcCoordinateOperation::SOURCE_CRS))
+        });
+        details.owner_project = owner.filter(|owner| Some(*owner) != candidates.project);
         if let Some(rigid) = &rigid {
-            let target = Self::rigid_target(decoder, crs.as_ref(), candidates.project);
+            let (project_degrees, refused) = owner_plane_angle_to_degrees(decoder, candidates.project, owner);
+            let target = Self::rigid_target(decoder, crs.as_ref(), project_degrees);
             if parse_rigid_operation(rigid, &target, &mut georef) {
                 details.operation = Some(CoordinateOperationKind::RigidOperation);
+            } else if refused
+                && target.geographic
+                && crs.as_ref().is_some_and(|crs| crs.ref_at(slot::IfcGeographicCRS::ANGLE_UNIT).is_none())
+                && typed_measure(rigid.attr(slot::IfcRigidOperation::FIRST_COORDINATE)).is_some_and(|(ty, _)| ty.eq_ignore_ascii_case("IFCPLANEANGLEMEASURE"))
+            {
+                // The later project's plane-angle unit cannot be read: nothing is placed, and nothing else is taken.
+                details.owner_angle_unit_refused = true;
+                return Ok(Some((georef, details)));
             }
         }
 
@@ -165,7 +199,7 @@ impl GeoRefExtractor {
         // with the ePSet placement unless the set brings its own (#12421).
         if !georef.has_georef() {
             let pset = if property_sets {
-                Self::extract_from_pset(decoder, entity_types, &mut details.well_known_text)?
+                Self::extract_from_pset(decoder, entity_types, &mut details, &candidates.projects, owner_of)?
             } else {
                 None
             };
@@ -176,8 +210,12 @@ impl GeoRefExtractor {
             // The site answers in its own `EPSG:4326` degrees, so a native
             // CRS's WKT or MapUnit reading would describe a CRS it is not in
             // (the TS twin's site fallback carries neither).
-            return Self::extract_from_site(decoder, entity_types)
-                .map(|result| result.map(|georef| (georef, GeoReferenceDetails::default())));
+            return Self::extract_from_site(decoder, entity_types).map(|result| {
+                result.map(|(georef, site)| {
+                    let owner_project = owner_of(site).filter(|owner| Some(*owner) != candidates.project);
+                    (georef, GeoReferenceDetails { owner_project, ..GeoReferenceDetails::default() })
+                })
+            });
         }
 
         georef.sanitize_transform();
@@ -206,19 +244,19 @@ impl GeoRefExtractor {
     }
 
     /// What a rigid operation is read against: a geographic target and its
-    /// angle unit (`AngleUnit`, else the project's plane-angle unit when no
-    /// AngleUnit is authored, else radians).
+    /// angle unit (`AngleUnit`, else `project_degrees`, the plane-angle unit
+    /// of its project, when no AngleUnit is authored).
     fn rigid_target(
         decoder: &mut EntityDecoder,
         crs: Option<&DecodedEntity>,
-        project: Option<u32>,
+        project_degrees: Option<f64>,
     ) -> RigidTarget {
         let Some(crs) = crs.filter(|crs| crs.ifc_type == IfcType::IfcGeographicCRS) else {
             return RigidTarget { geographic: false, angle_unit_to_degrees: None };
         };
         let angle_unit_to_degrees = match crs.ref_at(slot::IfcGeographicCRS::ANGLE_UNIT) {
             Some(unit) => plane_angle_unit_to_degrees(decoder, unit),
-            None => project_plane_angle_unit_to_degrees(decoder, project),
+            None => project_degrees,
         };
         RigidTarget { geographic: true, angle_unit_to_degrees }
     }
@@ -290,7 +328,7 @@ impl GeoRefExtractor {
     fn extract_from_site(
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],
-    ) -> Result<Option<GeoReference>> {
+    ) -> Result<Option<(GeoReference, u32)>> {
         for (id, ifc_type) in entity_types {
             if *ifc_type != IfcType::IfcSite {
                 continue;
@@ -308,7 +346,7 @@ impl GeoRefExtractor {
             georef.eastings = site.longitude;
             georef.northings = site.latitude;
             georef.orthogonal_height = site.elevation;
-            return Ok(Some(georef));
+            return Ok(Some((georef, *id)));
         }
         Ok(None)
     }

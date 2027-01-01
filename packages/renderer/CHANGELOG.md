@@ -1,5 +1,30 @@
 # @ifc-lite/renderer
 
+## 9.8.0
+
+### Minor Changes
+
+- [#15999](https://github.com/LTplus-AG/ifc-lite/pull/15999) [`a4dbc0b`](https://github.com/LTplus-AG/ifc-lite/commit/a4dbc0b2ef74f338e75b545810fcc839a8dad720) Thanks [@louistrue](https://github.com/louistrue)! - Show individual tree locations from the worldwide site plan on loaded terrain as switchable 3D symbols. The Site panel identifies symbolic dimensions, assumed ground levels and missing coverage.
+  
+  `Renderer.setLineOverlay` accepts a separate `trees` channel. It uses the overlay line colour and leaves the scene bounds unchanged.
+
+- [#15819](https://github.com/LTplus-AG/ifc-lite/pull/15819) [`c24b060`](https://github.com/LTplus-AG/ifc-lite/commit/c24b0604d3542818f722e7f42ef3edd8d3bfb255) Thanks [@louistrue](https://github.com/louistrue)! - A very large IFC file whose placements do not reflect where its geometry sits, such as a city model with every object at the origin, now opens framed on the whole model, responds to Home, and shows the detailed objects around the camera. Until now it opened to an empty view around the origin and always loaded the same tiles.
+  
+  The streaming scanner reads the point lists of `IfcTriangulatedFaceSet`, `IfcTriangulatedIrregularNetwork` and `IfcPolygonalFaceSet` and transforms their bounds through each product's placement. When more than one in ten resolved products has a bounding box that extends over 16 m from its placement, the opening view and Home use the drawn bounds, and neighbouring products share a tile that has the bounds of what it draws. Other models keep their bounds and tiles.
+  
+  When the graphics memory cannot hold every detailed tile, the tiles in the picture now come before all others, and each counts by the part of it that the picture shows. Until now a tile that is kilometres long could keep out small ones that were entirely in the picture. Tiles outside the picture only use memory that is left, so they no longer take turns while the camera moves.
+  
+  The coarse preview stays visible until a detailed tile can be drawn in its place when there is room for both. All files cached for streaming are scanned once more when they are opened again (manifest version 12).
+  
+  `UnboundedStreamScanner` exposes a new `prodPoints` column (`first, min, max` per product in file units, `NaN` when unavailable). The `pendingPoints` column and `resolveLateProducts()` preserve the first point and bounds when a parent placement is found in a different scan window. `UnboundedTileLayer.setHlodBoxes()` accepts an optional `modelBounds` argument included by `getBounds()` and preserved across stand-in proxy updates.
+
+### Patch Changes
+
+- [#16105](https://github.com/LTplus-AG/ifc-lite/pull/16105) [`b07b81c`](https://github.com/LTplus-AG/ifc-lite/commit/b07b81c1ada1c768e4b305f9f9a03915f72caa7b) Thanks [@louistrue](https://github.com/louistrue)! - Correct the first examples in the READMEs: they now receive every part of the model (`enableInstancing: false`) and leave out type geometry, the shapes of IFC type objects that have no place in the building.
+- Updated dependencies [[`71ae2a1`](https://github.com/LTplus-AG/ifc-lite/commit/71ae2a14acd7365e2a4a470e3e63813f273d41c5), [`b07b81c`](https://github.com/LTplus-AG/ifc-lite/commit/b07b81c1ada1c768e4b305f9f9a03915f72caa7b), [`608c05c`](https://github.com/LTplus-AG/ifc-lite/commit/608c05c6b13836d316f04b45daa7919609c1e2c3), [`41f00ae`](https://github.com/LTplus-AG/ifc-lite/commit/41f00aee7dd9d397c16e2eaa100d23b7aa2a4a05), [`dce6287`](https://github.com/LTplus-AG/ifc-lite/commit/dce6287519cdd1755c572fa77dfbece559ac9f04), [`031d74d`](https://github.com/LTplus-AG/ifc-lite/commit/031d74d893a945aae34bce88ee2cb49633d906cf)]:
+  - @ifc-lite/geometry@12.1.4
+  - @ifc-lite/data@7.6.1
+
 ## 9.7.0
 
 ### Minor Changes

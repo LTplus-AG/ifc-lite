@@ -1,5 +1,43 @@
 # @ifc-lite/create
 
+## 12.0.0
+
+### Major Changes
+
+- [#15986](https://github.com/LTplus-AG/ifc-lite/pull/15986) [`4e66832`](https://github.com/LTplus-AG/ifc-lite/commit/4e66832f9e68fc57843e3bbb94977b1887a69c87) Thanks [@louistrue](https://github.com/louistrue)! - `addIfcElementQuantity` (and `ifc-lite create --qset`) now refuses a negative length, area, volume, count, weight or time, which the IFC schemas forbid. On refusal it throws before adding the set, so nothing of the set stays in the file; IFC4X3 `IfcQuantityNumber` may still be negative.
+  
+  Error message: `Quantity 'NetVolume': -1 is negative, and IfcQuantityVolume must be at least 0`
+  
+  Migration (`@ifc-lite/create` 11 → 12): validate physical quantities are `>= 0` and omit unknown/sentinel values instead of passing `-1` (or use `IfcQuantityNumber` in IFC4X3 for signed dimensionless values):
+  
+  ```ts
+  const quantities = raw.filter((q) => q.Kind === 'IfcQuantityNumber' || q.Value >= 0);
+  if (quantities.length > 0) {
+    creator.addIfcElementQuantity(wallId, { Name: 'BaseQuantities', Quantities: quantities });
+  }
+  ```
+
+- [#16058](https://github.com/LTplus-AG/ifc-lite/pull/16058) [`37f1b7e`](https://github.com/LTplus-AG/ifc-lite/commit/37f1b7e72da511a3d2342b0c695031618b4cf5e5) Thanks [@louistrue](https://github.com/louistrue)! - Files that hold projects in different units are read in each project's own units outside the 3D view too: section and floor plan lines, mapped plan symbols, door and window frames in drawings, grid lines and annotations of files opened out of core, alignment sampling, extrusion definitions, authored quantities, costs, structural glyphs and derivation, storey levels, walls and rooms read by the authoring tools, the site elevation used for sun position, section, LOD0, simplified-mesh, Honeybee, Dragonfly, Rhino and Radiance exports, the rebar schedule, and the placements, storey heights and material layer thicknesses in data rows. Before, a later project in millimetres after a first one in metres came out 1000 times too large. Drawing annotations are written in the unit of the project that has the storey. Merging another model into such a file no longer puts its elements on a storey of a project with other units. A material layer set or type is assigned only to elements whose project has the same length unit. Appearance editing leaves out elements of a later project with other units and says so, and the flood check refuses a file with different length units (`mixed-length-units`). Files with one project are unchanged.
+  
+  For files with projects in different length units only, these calls now refuse where they returned a value:
+  
+  - `@ifc-lite/sdk`: assigning a type or a material layer set, and adding a layer set usage, throws `ProjectUnitRefusalError` when the thicknesses are in another unit than the element.
+  - `@ifc-lite/create`: fitting a wall or column to a storey throws when the length unit of that storey cannot be read, and window sizes and stair dimensions of an element in another unit are not returned.
+  - `@ifc-lite/flood-check`: the check throws `mixed-length-units`.
+
+### Patch Changes
+
+- [#15961](https://github.com/LTplus-AG/ifc-lite/pull/15961) [`dce6287`](https://github.com/LTplus-AG/ifc-lite/commit/dce6287519cdd1755c572fa77dfbece559ac9f04) Thanks [@louistrue](https://github.com/louistrue)! - Add an internal helper for resolving a product's placement scale from its owning IFC project.
+
+- [#16065](https://github.com/LTplus-AG/ifc-lite/pull/16065) [`fc760b2`](https://github.com/LTplus-AG/ifc-lite/commit/fc760b2cbc374b6d159eb8fae57de431d1439c48) Thanks [@louistrue](https://github.com/louistrue)! - A material layer set usage that names no layer set no longer takes its length unit from the elements of another usage without one.
+- Updated dependencies [[`71ae2a1`](https://github.com/LTplus-AG/ifc-lite/commit/71ae2a14acd7365e2a4a470e3e63813f273d41c5), [`ed0a93f`](https://github.com/LTplus-AG/ifc-lite/commit/ed0a93f3c66a5a07df3071337a1adbeb5db3ec09), [`0029001`](https://github.com/LTplus-AG/ifc-lite/commit/00290016c2ac661d411d499709830c548c3d44d5), [`31189e7`](https://github.com/LTplus-AG/ifc-lite/commit/31189e713cddb08f074b8486e9868da3f17c761b), [`4e66832`](https://github.com/LTplus-AG/ifc-lite/commit/4e66832f9e68fc57843e3bbb94977b1887a69c87), [`b07b81c`](https://github.com/LTplus-AG/ifc-lite/commit/b07b81c1ada1c768e4b305f9f9a03915f72caa7b), [`aed9b8a`](https://github.com/LTplus-AG/ifc-lite/commit/aed9b8a3cf0bf7aae3d95cdcfc5270fac4f302d9), [`e486338`](https://github.com/LTplus-AG/ifc-lite/commit/e4863383b6c854a309ab99531a9daad582258282), [`4276efe`](https://github.com/LTplus-AG/ifc-lite/commit/4276efe2c494131734a7b36cc440b2d6c57fede2), [`82846b8`](https://github.com/LTplus-AG/ifc-lite/commit/82846b80a24a5cfb0a22c89440635627ebecc538), [`c071f02`](https://github.com/LTplus-AG/ifc-lite/commit/c071f020384cb04e8e9fdcd35f1425c09bb0d58a), [`608c05c`](https://github.com/LTplus-AG/ifc-lite/commit/608c05c6b13836d316f04b45daa7919609c1e2c3), [`41f00ae`](https://github.com/LTplus-AG/ifc-lite/commit/41f00aee7dd9d397c16e2eaa100d23b7aa2a4a05), [`37f1b7e`](https://github.com/LTplus-AG/ifc-lite/commit/37f1b7e72da511a3d2342b0c695031618b4cf5e5), [`dce6287`](https://github.com/LTplus-AG/ifc-lite/commit/dce6287519cdd1755c572fa77dfbece559ac9f04), [`fc760b2`](https://github.com/LTplus-AG/ifc-lite/commit/fc760b2cbc374b6d159eb8fae57de431d1439c48), [`3f310c6`](https://github.com/LTplus-AG/ifc-lite/commit/3f310c69ac7d00b31ef5343ee2732c79f4009323), [`fdc6fa8`](https://github.com/LTplus-AG/ifc-lite/commit/fdc6fa859a7f44808203b6037f50f0db4b37ddb8), [`2c9236a`](https://github.com/LTplus-AG/ifc-lite/commit/2c9236a9a81a3866e8e0a0634fc73dc5d718544a), [`031d74d`](https://github.com/LTplus-AG/ifc-lite/commit/031d74d893a945aae34bce88ee2cb49633d906cf), [`72412d3`](https://github.com/LTplus-AG/ifc-lite/commit/72412d36a2323ca228670010aa561a2c55b419dd)]:
+  - @ifc-lite/geometry@12.1.4
+  - @ifc-lite/parser@11.10.0
+  - @ifc-lite/export@13.0.0
+  - @ifc-lite/ifcx@8.0.1
+  - @ifc-lite/data@7.6.1
+  - @ifc-lite/encoding@2.7.0
+
 ## 11.1.0
 
 ### Minor Changes

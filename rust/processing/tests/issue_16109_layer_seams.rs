@@ -103,6 +103,29 @@ fn a_needle_beside_the_seam_stays_in_its_layer() {
     check_closed(&wall);
 }
 
+/// Walls that end close to the boundary, in one layer but for the tip of a rib or of a
+/// relief, or half of a loose piece, a few um past it. Every triangle there is lower than
+/// a step of the grid. That makes no layer of its own, but the wall needs it to close.
+#[test]
+fn what_is_too_thin_for_a_layer_stays_with_the_one_beside_it() {
+    for (name, wall) in [
+        ("ribs", include_str!("fixtures/issue_16112_ribs.ifc")),
+        ("reliefs", include_str!("fixtures/issue_16112_reliefs.ifc")),
+        ("loose piece", include_str!("fixtures/issue_16112_loose_piece.ifc")),
+    ] {
+        assert_eq!(open_edges(&draw(wall.as_bytes(), false)), 0, "{name}, not in layers");
+        // The wall is in the first layer, or in the second one if they run the other way.
+        for (layers, material) in [(".POSITIVE.,-0.125", 101), (".NEGATIVE.,0.125", 102)] {
+            let wall = wall.replace(".POSITIVE.,-0.125", layers);
+            assert!(wall.contains(layers));
+            let drawn = draw(wall.as_bytes(), true);
+            let materials: Vec<_> = drawn.iter().map(|mesh| mesh.material_id).collect();
+            assert_eq!(materials, [Some(material)], "{name}, {layers}");
+            assert_eq!(open_edges(&drawn), 0, "{name}, {layers}");
+        }
+    }
+}
+
 /// A real wall of 90 mm brick, 50 mm air and 90 mm brick with plaster. The sills of its
 /// four windows are cut 90 mm deep from one side, and one of them from the other side
 /// too. So the air space is behind each of these recesses.

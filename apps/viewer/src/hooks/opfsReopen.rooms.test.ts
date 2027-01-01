@@ -29,6 +29,7 @@ import { tryOpfsFastReopen } from './opfsReopen.js';
 import { setGlobalRendererRef } from './useBCF.js';
 import { buildStoreyWorkplane } from '../lib/commands/modeling/workplane.js';
 import { assertBoundInPlace, bindStoredModels, ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
+import { storedFlatElements } from '../lib/geometry-backing/stored-flat-evidence.js';
 import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
 import { modelIndices } from '../lib/model-placement/model-indices.js';
@@ -63,7 +64,7 @@ type InstanceAlignment = NonNullable<FederatedModel['instanceAlignment']>;
 const STOREY = 10;
 const BOUNDS = { min: { x: -1, y: 0, z: -6 }, max: { x: 9, y: 3, z: 1 } };
 const frame = { x: 0, y: 0, z: 0, needsShift: false };
-const coordinateInfo = { wasmRtcFrame: frame, originShift: { x: 0, y: 0, z: 0 }, originalBounds: BOUNDS, shiftedBounds: BOUNDS, hasLargeCoordinates: false };
+const defaultCoordinates = { wasmRtcFrame: frame, originShift: { x: 0, y: 0, z: 0 }, originalBounds: BOUNDS, shiftedBounds: BOUNDS, hasLargeCoordinates: false };
 const COMMAND = { action: 'auto', weld: 0.05, minArea: 0.3, boundary: 'inner', height: 3, z: 0, namePattern: 'Room {n}' } as const;
 const device = {
   limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28 },
@@ -178,7 +179,8 @@ const repeatedWalls = (walls: readonly MeshData[], idOffset = 0) => encodeInstan
   })),
 );
 
-async function openFirstTime(opts: { ifcText?: string; flatCount?: number; wallTypes?: readonly string[] } = {}): Promise<void> {
+async function openFirstTime(opts: { ifcText?: string; flatCount?: number; wallTypes?: readonly string[]; frameInfo?: GeometryResult['coordinateInfo'] } = {}): Promise<void> {
+  const coordinateInfo = opts.frameInfo ?? defaultCoordinates;
   const ifcText = opts.ifcText ?? IFC_TEXT;
   const flatCount = opts.flatCount ?? 3;
   file = new File([ifcText], 'rooms-reopen.ifc');
@@ -272,6 +274,48 @@ beforeEach(() => {
   clearStoreyRoomsCache();
   setRemeshClientFactory(null);
   useViewerStore.setState({ appliedEntityLevelOffsets: new Map() });
+});
+
+it('#16113 reopened spanning wall uses its stored world height, including both offsets', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  // The fourth wall has no containment on this floor. Its stored placement
+  // box is the only evidence that it crosses the floor at world Z = 430.
+  const ifcText = IFC_TEXT.replace('#21,#22,#23,#24', '#21,#22,#23')
+    .replace('#6=IFCCARTESIANPOINT((0.,0.,0.))', '#6=IFCCARTESIANPOINT((0.,0.,430.))');
+  const rtc = { x: 0, y: 0, z: 400 };
+  await openFirstTime({ ifcText, flatCount: 4, frameInfo: {
+    ...defaultCoordinates, wasmRtcOffset: rtc, wasmRtcFrame: { ...rtc, needsShift: true },
+    originShift: { x: 0, y: 30, z: 0 }, hasLargeCoordinates: true,
+  } });
+  await reopenFromOpfs();
+  clearStoreyRoomsCache();
+  const state = useViewerStore.getState;
+  const model = state().models.get(MODEL)!;
+  assert.ok(model.ifcDataStore && model.geometryResult);
+  assert.equal(model.geometryResult.meshes.length, 0);
+  assert.ok(!model.geometryResult.instancedGeometryAabbs?.size);
+  const stored = [...storedFlatElements(state(), model)].find(row => row.globalId === 24);
+  assert.equal(stored?.worldBox?.min[1], 430);
+  assert.equal(stored?.worldBox?.max[1], 433);
+  const ids = () => {
+    const plane = buildStoreyWorkplane(state(), MODEL, STOREY, 0);
+    assert.ok(!('refused' in plane));
+    return storeyRoomGeometryIds(state(), MODEL, STOREY, plane).sort((a, b) => a - b);
+  };
+  assert.deepEqual(ids(), [21, 22, 23, 24]);
+  const prepared = await prepareNativeRoomCommand(useViewerStore, MODEL, STOREY, COMMAND);
+  try {
+    assert.equal(prepared.result.candidates.length, 1);
+    assert.deepEqual(corners(prepared.result.candidates[0].inner), ['0.1,0.1', '0.1,4.9', '7.9,0.1', '7.9,4.9']);
+  } finally {
+    prepared.dispose();
+  }
+  const edits = new MutablePropertyView(null, MODEL);
+  configureMutationView(edits, model.ifcDataStore);
+  assert.ok(edits.deleteEntity(24));
+  const other = fixtureModel(OTHER, { idOffset: 100, entities: [{ expressId: 24, type: 'IfcWall' }] });
+  useViewerStore.setState({ ...fixtureModels(model, other), mutationViews: new Map([[MODEL, edits]]) });
+  assert.deepEqual(ids(), [21, 22, 23], 'the other model’s wall 24 cannot replace a deleted wall');
 });
 
 it('#14770 assistant rooms find the same room on a reopened model without remeshing or keeping flat meshes in memory', async (t) => {
@@ -667,7 +711,7 @@ async function twoTurnedModels() {
   federationRegistry.registerModel(MODEL, 25);
   const idOffset = federationRegistry.registerModel(OTHER, 25);
   const other = { ...fixtureModel(OTHER, { idOffset }), ifcDataStore: { ...first.ifcDataStore! }, maxExpressId: 25,
-    geometryResult: { meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: 0 } };
+    geometryResult: { meshes: [], coordinateInfo: defaultCoordinates, totalVertices: 0, totalTriangles: 0 } };
   useViewerStore.setState({ models: new Map(models).set(OTHER, other) });
   scene.addInstancedShard(device, decodeInstancedShard(repeatedWalls(allWalls(), idOffset)), modelIndices(useViewerStore.getState().models).get(OTHER)!);
   await turnModel(MODEL, Math.PI / 2, [2, 1, 0]);

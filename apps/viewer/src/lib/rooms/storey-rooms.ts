@@ -24,6 +24,7 @@
  */
 
 import { CoordinateHandler, type MeshData } from '@ifc-lite/geometry';
+import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import { liveStoreyMembers } from '@/lib/visibility/storey-context';
 import { existingSpaceFootprintEntriesByStorey, liveEntityConforms, type SpaceFootprint } from '@ifc-lite/create';
@@ -141,9 +142,9 @@ export function storeyRoomGeometryIds(s: ViewerState, modelId: string, storeyId:
     const local = s.resolveGlobalIdFromModels(mesh.expressId);
     if (local?.modelId === modelId) ids.add(local.expressId);
   }
-  // Native instanced-only products may have no flat CPU mesh yet. These
-  // authoritative absolute Y-up boxes use the same band before JS shifting.
-  const shiftY = at.coord?.originShift?.y ?? 0;
+  // Instanced and stored boxes are absolute Y-up. Restore both shifts to
+  // the render band, keeping workspace placement out of the comparison.
+  const shiftY = totalYupOffset(at.coord).y;
   const model = s.models.get(modelId);
   for (const [globalId, bounds] of model?.geometryResult?.instancedGeometryAabbs ?? []) {
     if (!(bounds.max[1] > at.band.lo + shiftY && bounds.min[1] < at.band.hi + shiftY)) continue;

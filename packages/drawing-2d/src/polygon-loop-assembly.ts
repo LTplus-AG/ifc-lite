@@ -17,6 +17,12 @@ export interface Segment2D {
   used: boolean;
 }
 
+/** Segments joined end to end: a closed ring, or open at both ends. */
+export interface SegmentChain {
+  points: Point2D[];
+  closed: boolean;
+}
+
 /** Spatial hash grid threshold — below this segment count a direct scan is faster. */
 const GRID_THRESHOLD = 16;
 /** Max safe cell coordinate before falling back to linear scan to avoid integer precision loss. */
@@ -124,16 +130,18 @@ function canUseGrid(segments: Segment2D[], tolerance: number): boolean {
  * Assemble all chains from `segments` using a monotonic unused-segment cursor
  * and an endpoint spatial hash grid (O(M) instead of O(M²)).
  *
- * `nearerEnd` decides a segment shorter than the weld tolerance, both ends of which are
- * within reach of the chain: it is entered by the nearer one. Otherwise by its start, which
- * can lead the chain back to where it came from and close it on the spot.
+ * `nearerEnd` is for segments shorter than the weld tolerance, both ends of which are within
+ * reach of the chain: each is entered by its nearer end, a chain goes on where the next segment
+ * is nearest, and it only closes once it has been farther away than the tolerance. Otherwise such
+ * a segment is entered by its start, which can lead the chain back to where it came from, a few
+ * of them in a row close on the spot, and a real corner next to one is passed by.
  */
 export function assembleSegmentChains(
   segments: Segment2D[],
   tolerance: number,
   nearerEnd = false,
-): Array<{ points: Point2D[]; closed: boolean }> {
-  const chains: Array<{ points: Point2D[]; closed: boolean }> = [];
+): SegmentChain[] {
+  const chains: SegmentChain[] = [];
   const grid = canUseGrid(segments, tolerance)
     ? new SegmentEndpointGrid(segments, tolerance)
     : null;
@@ -161,12 +169,16 @@ function buildSingleChain(
   tolerance: number,
   grid: SegmentEndpointGrid | null,
   nearerEnd: boolean,
-): { points: Point2D[]; closed: boolean } | null {
+): SegmentChain | null {
   const startSeg = segments[startIdx];
   startSeg.used = true;
 
   const headPoints: Point2D[] = [];
   const tailPoints: Point2D[] = [startSeg.start, startSeg.end];
+
+  let hasLeft = !nearerEnd || point2DDistance(startSeg.start, startSeg.end) >= tolerance;
+
+  const connecting = (point: Point2D): number => (grid ? grid.findConnecting(point) : findConnectingSegment(segments, point, tolerance));
 
   const maxIterations = segments.length;
   let iterations = 0;
@@ -180,30 +192,26 @@ function buildSingleChain(
 
     // Closed ring: the tail has come back to the head. Drop the duplicate
     // endpoint and return the closed loop (the pre-existing behaviour).
-    if (totalLen >= 3 && point2DDistance(tail, head) < tolerance) {
+    if (hasLeft && totalLen >= 3 && point2DDistance(tail, head) < tolerance) {
       tailPoints.pop();
       return { points: combineEndpoints(headPoints, tailPoints), closed: true };
     }
 
-    // Prefer extending the tail forward.
-    const tailIdx = grid
-      ? grid.findConnecting(tail)
-      : findConnectingSegment(segments, tail, tolerance);
-    if (tailIdx !== -1) {
-      const seg = segments[tailIdx];
-      seg.used = true;
-      tailPoints.push(farEnd(seg, tail, tolerance, nearerEnd));
-      continue;
+    // Prefer extending the tail forward, otherwise the head backward.
+    let found = connecting(tail), atTail = found !== -1;
+    if (found === -1 || (nearerEnd && gap(segments[found], tail) > 0)) {
+      const atHead = connecting(head);
+      if (atHead !== -1 && (found === -1 || gap(segments[atHead], head) < gap(segments[found], tail))) {
+        found = atHead;
+        atTail = false;
+      }
     }
-
-    // Otherwise extend the head backward.
-    const headIdx = grid
-      ? grid.findConnecting(head)
-      : findConnectingSegment(segments, head, tolerance);
-    if (headIdx !== -1) {
-      const seg = segments[headIdx];
+    if (found !== -1) {
+      const seg = segments[found];
       seg.used = true;
-      headPoints.push(farEnd(seg, head, tolerance, nearerEnd));
+      const next = farEnd(seg, atTail ? tail : head, tolerance, nearerEnd);
+      (atTail ? tailPoints : headPoints).push(next);
+      hasLeft ||= point2DDistance(next, atTail ? head : tail) >= tolerance;
       continue;
     }
 
@@ -215,6 +223,9 @@ function buildSingleChain(
   const points = combineEndpoints(headPoints, tailPoints);
   return points.length >= 2 ? { points, closed: false } : null;
 }
+
+/** How far the nearer end of `seg` is from `point`. */
+const gap = (seg: Segment2D, point: Point2D): number => Math.min(point2DDistance(seg.start, point), point2DDistance(seg.end, point));
 
 /** The end of `seg` that a chain arriving at `from` leaves by (`nearerEnd`: see {@link assembleSegmentChains}). */
 function farEnd(seg: Segment2D, from: Point2D, tolerance: number, nearerEnd: boolean): Point2D {

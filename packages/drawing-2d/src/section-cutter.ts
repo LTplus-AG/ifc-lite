@@ -260,6 +260,7 @@ export class SectionCutter {
           entityId: expressId,
           ifcType: resolvedType,
           modelIndex: resolvedModel,
+          reversed: intersection.reversed,
           color,
           ...(materialId !== undefined ? { materialId } : {}),
           localMaxCoord: cutPointNoiseCoord(

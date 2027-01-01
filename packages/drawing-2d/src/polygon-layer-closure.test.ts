@@ -4,7 +4,8 @@
 
 /**
  * Parts of several colours through the real cutter (#16118): where the corners of every fill lie.
- * The meshes are open where two layers meet, as the slicer leaves them.
+ * The meshes are open where two layers meet, as the slicer leaves them. Lines of a plan run with
+ * the body on their left, so that the faces over them are wound as a closed body's are.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -47,7 +48,7 @@ const box = (x0: number, x1: number, z0: number, z1: number): XZ[] => [[x0, z0],
 /** Cut lines of one colour as they are, for what the cutter would sort out as an open surface. */
 const cut = (color: Color, ...lines: Array<[XZ, XZ]>): CutSegment[] => lines.map(([a, b]) => ({
   p0: { x: a[0], y: 0, z: a[1] }, p1: { x: b[0], y: 0, z: b[1] },
-  p0_2d: { x: a[0], y: a[1] }, p1_2d: { x: b[0], y: b[1] }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, color,
+  p0_2d: { x: a[0], y: a[1] }, p1_2d: { x: b[0], y: b[1] }, entityId: 7, ifcType: 'IfcWall', modelIndex: 0, color, reversed: false,
 }));
 
 const cutAt = (position: number, ...meshes: MeshData[]): DrawingPolygon[] =>
@@ -129,14 +130,15 @@ describe('fills of a part of several colours', () => {
     const z = [0, 0.1, 0.26, 0.36];
     const reveal = (depth: number): XZ => [0.27 - 0.2 * depth, depth];
     const ends = (i: number): Array<[XZ, XZ]> => [
-      [[0, z[i]], [0, z[i + 1]]], [[0.05, z[i]], [0.05, z[i + 1]]],
-      [reveal(z[i]), reveal(z[i + 1])], [[0.3, z[i]], [0.3, z[i + 1]]],
+      [[0, z[i + 1]], [0, z[i]]], [[0.05, z[i]], [0.05, z[i + 1]]],
+      [reveal(z[i + 1]), reveal(z[i])], [[0.3, z[i]], [0.3, z[i + 1]]],
     ];
-    const face = (depth: number): Array<[XZ, XZ]> => [[[0, depth], [0.05, depth]], [reveal(depth), [0.3, depth]]];
+    const front: Array<[XZ, XZ]> = [[[0, 0], [0.05, 0]], [reveal(0), [0.3, 0]]];
+    const back: Array<[XZ, XZ]> = [[[0.05, 0.36], [0, 0.36]], [[0.3, 0.36], reveal(0.36)]];
     const polygons = cutAt(1,
-      mesh(RED, upright(...ends(0), ...face(0))),
+      mesh(RED, upright(...ends(0), ...front)),
       mesh(GREEN, upright(...ends(1))),
-      mesh(BLUE, upright(...ends(2), ...face(0.36))));
+      mesh(BLUE, upright(...ends(2), ...back)));
 
     for (const [i, color] of [RED, GREEN, BLUE].entries()) {
       expect(corners(polygons, color)).toEqual(rings(
@@ -148,8 +150,8 @@ describe('fills of a part of several colours', () => {
 
   it('two blocks with a painted end face between two boards stay two blocks', () => {
     const polygons = cutAt(1,
-      mesh(GREY, upright(...path([1, 0], [0, 0], [0, 0.5], [1, 0.5]), ...path([5, 0], [6, 0], [6, 0.5], [5, 0.5]))),
-      mesh(RED, upright([[1, 0], [1, 0.5]], [[5, 0], [5, 0.5]])),
+      mesh(GREY, upright(...path([1, 0.5], [0, 0.5], [0, 0], [1, 0]), ...path([5, 0], [6, 0], [6, 0.5], [5, 0.5]))),
+      mesh(RED, upright([[1, 0], [1, 0.5]], [[5, 0.5], [5, 0]])),
       mesh(BLUE, upright(...[[-0.1, 0], [0.5, 0.6]].flatMap(([a, b]) => path(...box(-1, 7, a, b), [-1, a])))));
 
     expect(corners(polygons, GREY)).toEqual(rings(box(0, 1, 0, 0.5), box(5, 6, 0, 0.5)));
@@ -158,11 +160,11 @@ describe('fills of a part of several colours', () => {
 
   it('a strip missing from one layer leaves the other pieces of its colour where they are', () => {
     // RED twice, as the outer layer and inside; the outer one has no end strip at x = 4.
-    const strips = (a: number, b: number): Array<[XZ, XZ]> => [0, 4, 6, 10].map((x) => [[x, a], [x, b]]);
+    const strips = (a: number, b: number): Array<[XZ, XZ]> => [0, 4, 6, 10].map((x, i) => (i % 2 ? [[x, a], [x, b]] : [[x, b], [x, a]]));
     const polygons = new PolygonBuilder().buildPolygons([
       ...cut(RED, ...strips(0, 0.2).filter(([p]) => p[0] !== 4), [[0, 0], [4, 0]], [[6, 0], [10, 0]], ...strips(0.4, 0.6)),
       ...cut(GREEN, ...strips(0.2, 0.4)),
-      ...cut(BLUE, ...strips(0.6, 0.8), [[0, 0.8], [4, 0.8]], [[6, 0.8], [10, 0.8]]),
+      ...cut(BLUE, ...strips(0.6, 0.8), [[4, 0.8], [0, 0.8]], [[10, 0.8], [6, 0.8]]),
     ]);
 
     const red = corners(polygons, RED);
@@ -173,18 +175,120 @@ describe('fills of a part of several colours', () => {
 
   it('a niche as deep as two layers: its back belongs to the third one, whichever layer the cut gives it to', () => {
     // duplex #4465. GREEN stops at the niche, and the back of the niche comes with its mesh.
-    const strips = (a: number, b: number): Array<[XZ, XZ]> => [0, 1, 3, 4].map((x) => [[x, a], [x, b]]);
-    const ends = (a: number, b: number): Array<[XZ, XZ]> => [[[0, a], [0, b]], [[4, a], [4, b]]];
+    const strips = (a: number, b: number): Array<[XZ, XZ]> => [0, 1, 3, 4].map((x, i) => (i % 2 ? [[x, a], [x, b]] : [[x, b], [x, a]]));
+    const ends = (a: number, b: number): Array<[XZ, XZ]> => [[[0, b], [0, a]], [[4, a], [4, b]]];
     const polygons = cutAt(1,
-      mesh(RED, upright(...strips(0, 0.02), [[0, 0], [1, 0]], [[3, 0], [4, 0]], ...ends(0.2, 0.25), [[0, 0.25], [4, 0.25]])),
+      mesh(RED, upright(...strips(0, 0.02), [[0, 0], [1, 0]], [[3, 0], [4, 0]], ...ends(0.2, 0.25), [[4, 0.25], [0, 0.25]])),
       mesh(GREEN, upright(...strips(0.02, 0.06), [[1, 0.06], [3, 0.06]])),
       mesh(BLUE, upright(...ends(0.06, 0.1), ...ends(0.15, 0.2))),
       mesh(GREY, upright(...ends(0.1, 0.15))));
 
     expect(corners(polygons, RED)).toEqual(rings(box(0, 1, 0, 0.02), box(3, 4, 0, 0.02), box(0, 4, 0.2, 0.25)));
-    expect(corners(polygons, GREEN)).toEqual(rings(box(0, 1, 0.02, 0.06), box(3, 4, 0.02, 0.06)));
+    // Two pieces, drawn as one outline that follows the back of the niche from one to the other.
+    expect(corners(polygons, GREEN)).toEqual(rings([[0, 0.02], [1, 0.02], [1, 0.06], [3, 0.06], [3, 0.02], [4, 0.02], [4, 0.06], [0, 0.06]]));
+    expect(area(polygons, GREEN)).toBeCloseTo(0.08, 6);
     expect(corners(polygons, BLUE)).toEqual(rings(box(0, 4, 0.06, 0.1), box(0, 4, 0.15, 0.2)));
     expect(corners(polygons, GREY)).toEqual(rings(box(0, 4, 0.1, 0.15)));
+  });
+
+  it('a door that ends exactly on an interface, which draws no line across its mouth', () => {
+    // dental_clinic #424. RED stops at the door, GREEN has a recess there down to its other side.
+    const strips = (a: number, b: number): Array<[XZ, XZ]> => [0, 1, 3, 4].map((x, i) => (i % 2 ? [[x, a], [x, b]] : [[x, b], [x, a]]));
+    const polygons = cutAt(1,
+      mesh(RED, upright(...strips(0, 0.02), [[0, 0], [1, 0]], [[3, 0], [4, 0]])),
+      mesh(GREEN, upright([[0, 0.1], [0, 0.02]], [[4, 0.02], [4, 0.1]], ...path([1, 0.02], [1, 0.08], [3, 0.08], [3, 0.02]))),
+      mesh(BLUE, upright(...path([4, 0.1], [4, 0.12], [0, 0.12], [0, 0.1]))));
+
+    expect(corners(polygons, RED)).toEqual(rings(box(0, 1, 0, 0.02), box(3, 4, 0, 0.02)));
+    expect(corners(polygons, GREEN)).toEqual(rings([[0, 0.02], [1, 0.02], [1, 0.08], [3, 0.08], [3, 0.02], [4, 0.02], [4, 0.1], [0, 0.1]]));
+    expect(corners(polygons, BLUE)).toEqual(rings(box(0, 4, 0.1, 0.12)));
+  });
+
+  it.each([0.2, 0.6, 1.4])('a deeper panel between two rails leaves them two rails, %d mm between it and them', (millimetres) => {
+    const gap = millimetres / 1000;
+    const rails: Array<[XZ, XZ]> = [...path([0.1, 0.08], [0, 0.08], [0, 0], [0.1, 0]), ...path([1.1, 0], [1.2, 0], [1.2, 0.08], [1.1, 0.08])];
+    const panel = box(0.1 + gap, 1.1 - gap, -0.02, 0.1);
+    const polygons = cutAt(1,
+      mesh(GREEN, upright(...path(...panel, panel[0]))),
+      mesh(GREY, upright(...rails)),
+      mesh(RED, upright([[0.1, 0], [0.1, 0.08]])),
+      mesh(BLUE, upright([[1.1, 0.08], [1.1, 0]])));
+
+    expect(corners(polygons, GREY)).toEqual(rings(box(0, 0.1, 0, 0.08), box(1.1, 1.2, 0, 0.08)));
+    expect(corners(polygons, GREEN)).toEqual(rings(panel));
+    expect(area(polygons, RED) + area(polygons, BLUE)).toBeCloseTo(0, 6);
+  });
+
+  it.each([4.9, 5.1, 8])('a core of %d mm between two skins of one material, upright members at both ends', (millimetres) => {
+    const inner = 0.05 + millimetres / 1000, outer = inner + 0.05;
+    const member = (x: number): XZ[] => box(x, x + 0.04, -0.45, 0.55);
+    const polygons = cutAt(1,
+      mesh(BLUE, upright(...[-0.04, 1].flatMap((x) => path(...member(x), member(x)[0])))),
+      mesh(GREEN, upright([[0, inner], [0, 0.05]], [[1, 0.05], [1, inner]])),
+      mesh(RED, upright(...path([0, 0.05], [0, 0], [1, 0], [1, 0.05]), ...path([1, inner], [1, outer], [0, outer], [0, inner]))));
+
+    expect(corners(polygons, RED)).toEqual(rings(box(0, 1, 0, 0.05), box(0, 1, inner, outer)));
+    expect(corners(polygons, GREEN)).toEqual(rings(box(0, 1, 0.05, inner)));
+    expect(corners(polygons, BLUE)).toEqual(rings(member(-0.04), member(1)));
+  });
+
+  it.each([false, true])('keeps the corner behind a split 0.09 mm before it, with and without a door (%s) to repair', (door) => {
+    // A 20 m wall: taking the split for the corner loses 9 cm² of the thin layer.
+    const pieces: Array<[number, number]> = door ? [[0, 8], [9, 20]] : [[0, 20]];
+    const layer = (from: number, to: number, faces: 'front' | 'back' | 'none'): Array<[XZ, XZ]> => pieces.flatMap(([a, b]): Array<[XZ, XZ]> => [
+      ...path([a, to], ...(faces === 'front' ? [[a, to - 9e-5] as XZ] : []), [a, from]),
+      ...path([b, from], ...(faces === 'front' ? [[b, to - 9e-5] as XZ] : []), [b, to]),
+      ...(faces === 'front' ? path([a, from], [b, from]) : faces === 'back' ? path([b, to], [a, to]) : []),
+    ]);
+    const polygons = cutAt(1,
+      mesh(RED, upright(...layer(0, 0.02, 'front'), ...layer(0.1, 0.12, 'none'))),
+      mesh(GREEN, upright(...layer(0.02, 0.1, 'none'))),
+      mesh(BLUE, upright(...layer(0.12, 0.14, 'back'))));
+
+    const shapes = (from: number, to: number): XZ[][] => pieces.map(([a, b]) => box(a, b, from, to));
+    expect(near(polygons, RED, [...shapes(0, 0.02), ...shapes(0.1, 0.12)])).toBe(true);
+    expect(near(polygons, GREEN, shapes(0.02, 0.1))).toBe(true);
+    expect(near(polygons, BLUE, shapes(0.12, 0.14))).toBe(true);
+    expect(area(polygons, RED)).toBeCloseTo(door ? 0.76 : 0.8, 5);
+  });
+
+  it('a tilted cut, in which the two ends of the wall and its top are longer than the line between two layers', () => {
+    // A level cut shows two of a wall's three pairs of faces, a tilted one all three. The plane is
+    // nearly the wall's own, so it leaves the wall at both ends and meets its front only near the top.
+    const length = 0.25, height = 2, slope = { x: 0.35, y: 0.05 }, front = 0.48 * slope.x;
+    const size = Math.hypot(slope.x, slope.y, 1), flat = Math.hypot(slope.x, 1);
+    const normal = { x: slope.x / size, y: slope.y / size, z: 1 / size };
+    const tangent = { x: 1 / flat, y: 0, z: -slope.x / flat };
+    const bitangent = {
+      x: normal.y * tangent.z - normal.z * tangent.y, y: normal.z * tangent.x - normal.x * tangent.z, z: normal.x * tangent.y - normal.y * tangent.x,
+    };
+    /** Where the plane is over a point of the wall's front, and that point in the drawing. */
+    const depth = (x: number, y: number): number => front - slope.x * x - slope.y * y;
+    const drawn = ([x, y]: XZ): XZ => {
+      const z = depth(x, y);
+      return [x * tangent.x + z * tangent.z, x * bitangent.x + y * bitangent.y + z * bitangent.z];
+    };
+    /** The point at height `y` where the plane is `z` deep, and the one at `x`. */
+    const atHeight = (y: number, z: number): XZ => [(front - z - slope.y * y) / slope.x, y];
+    const atEnd = (x: number, z: number): XZ => [x, (front - z - slope.x * x) / slope.y];
+
+    const walls = [[RED, 0, 0.05], [GREEN, 0.05, 0.1], [RED, 0.1, 0.2]] as const;
+    const faces = ([, from, to]: (typeof walls)[number]): XYZ[][] => [
+      [[0, 0, to], [0, 0, from], [0, height, from], [0, height, to]], [[length, 0, from], [length, 0, to], [length, height, to], [length, height, from]],
+      [[0, 0, to], [length, 0, to], [length, 0, from], [0, 0, from]], [[0, height, from], [length, height, from], [length, height, to], [0, height, to]],
+      ...(from === 0 ? [[[0, 0, 0], [length, 0, 0], [length, height, 0], [0, height, 0]] as XYZ[]] : []),
+      ...(to === 0.2 ? [[[length, 0, to], [0, 0, to], [0, height, to], [length, height, to]] as XYZ[]] : []),
+    ];
+    const { polygons } = new SectionCutter({
+      axis: 'z', position: 0, flipped: false, customPlane: { normal, tangent, bitangent, origin: { x: 0, y: 0, z: 0 }, distance: front / size },
+    }).cutMeshes([mesh(RED, [...faces(walls[0]), ...faces(walls[2])]), mesh(GREEN, faces(walls[1]))]);
+
+    // Corner by corner, on the lines where the plane is 0, 50 and 100 mm deep.
+    const thin: XZ[] = [atEnd(length, 0.05), atEnd(length, 0), atHeight(height, 0), atHeight(height, 0.05)];
+    const middle: XZ[] = [atHeight(0, 0.1), [length, 0], atEnd(length, 0.05), atHeight(height, 0.05), [0, height], atEnd(0, 0.1)];
+    const behind: XZ[] = [[0, 0], atHeight(0, 0.1), atEnd(0, 0.1)];
+    expect(near(polygons, GREEN, [middle.map(drawn)])).toBe(true);
+    expect(near(polygons, RED, [thin.map(drawn), behind.map(drawn)])).toBe(true);
   });
 
   it.each([1, 20, 77])('painted end faces of two blocks enclose nothing, the part turned by %d degrees', (degrees) => {
@@ -195,7 +299,7 @@ describe('fills of a part of several colours', () => {
     });
     const turn = turned(degrees, [3.3, 1.7]);
     const polygons = cutAt(0.7,
-      mesh(GREY, upright(...turn(halves(...path([1, 0], [0, 0], [0, 0.5], [1, 0.5]), ...path([6, 0], [5, 0], [5, 0.5], [6, 0.5]))))),
+      mesh(GREY, upright(...turn(halves(...path([1, 0.5], [0, 0.5], [0, 0], [1, 0]), ...path([6, 0.5], [5, 0.5], [5, 0], [6, 0]))))),
       mesh(RED, upright(...turn(halves([[1, 0], [1, 0.5]], [[6, 0], [6, 0.5]])))));
 
     expect(area(polygons, GREY)).toBeCloseTo(1, 4);
@@ -206,8 +310,8 @@ describe('fills of a part of several colours', () => {
     const turn = turned(degrees, [0, 0]);
     const shut = (x0: number, x1: number, z0: number, z1: number): Array<[XZ, XZ]> => path(...box(x0, x1, z0, z1), [x0, z0]);
     const polygons = cutAt(0.7,
-      mesh(GREY, upright(...turn([...path([1, 0], [0, 0], [0, 0.5], [1, 0.5]), ...path([5, 0], [6, 0], [6, 0.5], [5, 0.5])]))),
-      mesh(RED, upright(...turn([[[1, 0], [1, 0.5]], [[5, 0], [5, 0.5]]]))),
+      mesh(GREY, upright(...turn([...path([1, 0.5], [0, 0.5], [0, 0], [1, 0]), ...path([5, 0], [6, 0], [6, 0.5], [5, 0.5])]))),
+      mesh(RED, upright(...turn([[[1, 0], [1, 0.5]], [[5, 0.5], [5, 0]]]))),
       mesh(GREEN, upright(...turn(shut(1, 5, 0, 0.5)))),
       mesh(BLUE, upright(...turn([...shut(-1, 7, -0.1, 0), ...shut(-1, 7, 0.5, 0.6)]))));
 
@@ -219,10 +323,10 @@ describe('fills of a part of several colours', () => {
   it('a stripe of paint opposite a gap in the paint is not joined through the bodies between them', () => {
     // Three bodies in a stack. The top of BLUE is painted RED from 1 to 3, the bottom of GREY is painted BLUE there.
     const polygons = cutAt(1,
-      mesh(GREY, upright([[1, 0], [0, 0]], ...path([0, 0], [0, 0.09], [4, 0.09], [4, 0], [3, 0]))),
+      mesh(GREY, upright([[0, 0], [1, 0]], ...path([3, 0], [4, 0], [4, 0.09], [0, 0.09], [0, 0]))),
       mesh(GREEN, upright(...path(...box(0, 4, 0.09, 0.17), [0, 0.09]))),
       mesh(BLUE, upright(...path([1, 0.18], [0, 0.18], [0, 0.17], [4, 0.17], [4, 0.18], [3, 0.18]), [[1, 0], [3, 0]])),
-      mesh(RED, upright([[1, 0.18], [3, 0.18]])));
+      mesh(RED, upright([[3, 0.18], [1, 0.18]])));
 
     expect(corners(polygons, GREY)).toEqual(rings(box(0, 4, 0, 0.09)));
     expect(corners(polygons, GREEN)).toEqual(rings(box(0, 4, 0.09, 0.17)));
@@ -231,7 +335,8 @@ describe('fills of a part of several colours', () => {
 
   it.each(['up', 'down'])('a block without its lower edge is not joined through the body below it, the cut lines running %s', (way) => {
     // From below: BLUE, GREEN on it, a gap, and a second BLUE block whose lower edge at 0.54 is missing.
-    const lines = (color: Color, ...points: XZ[]): CutSegment[] => cut(color, ...path(...(way === 'up' ? points : points.reverse())));
+    const lines = (color: Color, ...points: XZ[]): CutSegment[] =>
+      cut(color, ...path(...(way === 'up' ? points : points.reverse()))).map((s) => ({ ...s, reversed: (points.length === 2) === (way === 'up') }));
     const polygons = new PolygonBuilder().buildPolygons([
       ...lines(BLUE, [0, 0], [0, 0.22]), ...lines(BLUE, [0, 0], [1, 0], [1, 0.22]),
       ...lines(BLUE, [0, 0.54], [0, 0.83]), ...lines(BLUE, [1, 0.54], [1, 0.83], [0, 0.83]),

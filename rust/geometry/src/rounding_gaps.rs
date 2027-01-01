@@ -167,7 +167,8 @@ fn closed(parts: &[ElementPart]) -> bool {
     let (mut sum, mut hashes) = (0_u64, Vec::new());
     for part in parts {
         hashes.clear();
-        hashes.extend((0..part.positions.len() as u32 / 3).map(|i| hash(part.at(i, &base))));
+        let by = [0, 1, 2].map(|k| part.origin[k] - base[k]);
+        hashes.extend(part.positions.chunks_exact(3).map(|p| hash([0, 1, 2].map(|k| f64::from(p[k]) + by[k] + 0.0))));
         let of = |i: u32| hashes.get(i as usize).copied().unwrap_or(1);
         for t in part.indices.chunks_exact(3) {
             let [a, b, c] = [of(t[0]), of(t[1]), of(t[2])];

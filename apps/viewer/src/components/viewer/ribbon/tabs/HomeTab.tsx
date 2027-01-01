@@ -5,7 +5,7 @@
 /**
  * Ribbon · Home tab — the everyday 80% BIM loop:
  * Select & Walk (with Walk-from-point in its split menu), Measure / Section /
- * Annotate, and the everyday Scene controls (Home, Fit all, Show all, Color by).
+ * Floor plan / Annotate, and the everyday Scene controls (Home, Fit all, Show all, Color by).
  */
 
 import { Select, Walk, Annotate, Measure, Section, Home, FitAll, DisplayAll, Coloring } from '@/icons';
@@ -35,6 +35,7 @@ import {
   RibbonGroupDivider,
 } from '../primitives';
 import { RibbonCommandLargeButton } from '../command-button';
+import { FloorPlanButton } from '../FloorPlanButton';
 import { useWorkspacePanelControls } from '../../toolbar/useWorkspacePanelControls';
 
 /** The Measure & Mark group's commands; the group goes when a host switched all of them off. */
@@ -151,6 +152,7 @@ export function HomeTab() {
               active={activeTool === 'section'}
               {...tourAnchor(toolAnchor('section'))}
             />
+            {isSurfaceCommandAvailable(surfaceCommand('panel:drawing', 'ribbon')) && <FloorPlanButton />}
             <RibbonCommandLargeButton
               commandId="tool:annotate"
               icon={Annotate}

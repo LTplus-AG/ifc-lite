@@ -22,6 +22,7 @@ export { default as FilePdf } from '~icons/viewer/file-pdf';
 export { default as Annotate } from '~icons/viewer/annotate';
 export { default as Measure } from '~icons/viewer/measure';
 export { default as Section } from '~icons/viewer/section';
+export { default as FloorPlan } from '~icons/viewer/floor-plan';
 export { default as Drawing } from '~icons/viewer/drawing';
 export { default as Select } from '~icons/viewer/select';
 export { default as Walk } from '~icons/viewer/walk';

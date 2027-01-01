@@ -35,11 +35,11 @@ import { SectionStepMenu } from './SectionStepMenu';
 import { SectionSetViewButton } from './SectionSetViewButton';
 import { SectionZoomMenu } from './SectionZoomMenu';
 import { useLiveTestId } from './SectionBarMeasure';
-import { createStoreyDisplayElevationResolver } from '@/lib/geo/storey-elevation';
 import { storeyCutElevation, type SectionStorey } from '@/lib/section/section-distance';
 import { sectionBoxFromBounds, sectionBoxSize } from '@/lib/section/section-box';
 import { AlignmentSectionControls } from './AlignmentSectionControls';
 import { useAlignmentToolState } from '@/lib/section/alignment-controller';
+import { useStoreyDisplayElevations } from './useStoreyDisplayElevations';
 
 /** One unbreakable run of controls on the bar. */
 const GROUP = 'flex items-center gap-1';
@@ -246,37 +246,13 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
   );
 }
 
-
-// Keep projected labels with the Section toolbar, which loads on first use.
-// The eager distance hook supplies physical cut positions to other consumers.
 function SectionStoreyMenu({ targets, cut, onSelect }: {
   targets: readonly SectionStorey[];
   cut: number;
   onSelect: (storey: SectionStorey) => void;
 }) {
   const { t } = useTranslation();
-  const models = useViewerStore((state) => state.models);
-  const ifcDataStore = useViewerStore((state) => state.ifcDataStore);
-  const geometryResult = useViewerStore((state) => state.geometryResult);
-  const georefMutations = useViewerStore((s) => s.georefMutations);
-  const storeys = useMemo(
-    () => {
-      const resolvers = new Map<string, ReturnType<typeof createStoreyDisplayElevationResolver>>();
-      return targets.map((storey) => {
-        const model = models.get(storey.modelId);
-        const data = model ? model.ifcDataStore : ifcDataStore;
-        let resolve = resolvers.get(storey.modelId);
-        if (!resolve) {
-          resolve = createStoreyDisplayElevationResolver(data, (model ? model.geometryResult : geometryResult)?.coordinateInfo,
-            georefMutations.get(model ? storey.modelId : '__legacy__'));
-          resolvers.set(storey.modelId, resolve);
-        }
-        const relative = data?.spatialHierarchy?.storeyElevations.get(storey.expressId) ?? 0;
-        return { ...storey, displayElevation: resolve(storey.expressId, relative, storey.sharedPlacementRise) };
-      });
-    },
-    [targets, models, ifcDataStore, geometryResult, georefMutations],
-  );
+  const storeys = useStoreyDisplayElevations(targets);
   return (
     <HudPopover>
       <HudPopoverTrigger asChild>

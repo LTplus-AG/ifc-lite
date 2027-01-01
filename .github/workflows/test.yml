@@ -210,10 +210,6 @@ jobs:
       # It runs what `merge_group` runs (viewer-e2e) and skips what it skips.
       queue_push: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && 'true' || 'false' }}
       batch: ${{ steps.lane.outputs.batch || (((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))) && 'true' || 'false') }}
-      # `true` on a PR that is not a merge-queue batch: there the measuring steps
-      # of geometry-census and csg-accept-gates are NOT REQUIRED yet, so a
-      # failure is a warning. Absent or anything else: a failure fails the job.
-      pr_advisory: ${{ github.event_name == 'pull_request' && steps.lane.outputs.batch != 'true' && !startsWith(github.head_ref, 'mergify/merge-queue/') && !startsWith(github.head_ref, 'queue/') }}
       # On a batch, `false` only when its diff touches none of the native
       # adapter's trigger paths; anything else (empty included) runs it.
       native_adapter: ${{ steps.nativeadapter.outputs.native_adapter }}
@@ -4420,7 +4416,8 @@ jobs:
     # batch. Measured at 6.6 min on a hosted runner; it stays in the
     # aggregate's `needs:`, so in the queue a moved baseline fails the required
     # check and dequeues the batch. On a PR it is NOT REQUIRED yet: a failed
-    # measurement is a warning on a green job (`changes.outputs.pr_advisory`).
+    # measurement is a warning on a green job. Only the exact string `false` in
+    # `batch` allows that: with any other value, or none, a failure fails the job.
     # The heavy-fixture variant is weekly (geometry-census-heavy.yml).
     if: needs.changes.outputs.geometry == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.batch == 'true' || needs.changes.outputs.lane != 'fast') && needs.changes.outputs.replay_queue != 'true'
     # This lane must not consume metered runner minutes.
@@ -4482,7 +4479,7 @@ jobs:
         run: node scripts/ci-assert-runnable-cargo-tests.mjs --package ifc-lite-geometry --features triangulation-alt --test triangulation_invariance
       - name: Census
         id: census
-        continue-on-error: ${{ needs.changes.outputs.pr_advisory == 'true' }}
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         run: cargo test -p ifc-lite-geometry --features triangulation-alt --test triangulation_invariance -- --nocapture
       # The ISSUE_129 mixed-opening oracle pins its own readings with the prism
       # route off, and nothing ran that mode, so a strict count moved there
@@ -4490,7 +4487,7 @@ jobs:
       # Grep the count so a renamed test cannot turn this into a no-op.
       - name: Census, prism route off (ISSUE_129 oracle)
         id: census_prism_off
-        continue-on-error: ${{ needs.changes.outputs.pr_advisory == 'true' }}
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         env:
           IFC_LITE_PRISM_CUT: '0'
         run: |
@@ -4505,14 +4502,14 @@ jobs:
       # A census that crashes writes no rows; on a PR that must not turn the job red.
       - name: Upload the census rows
         if: always()
-        continue-on-error: ${{ needs.changes.outputs.pr_advisory == 'true' }}
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: watertightness-census-rows
           path: target/watertightness_census.run.tsv
           if-no-files-found: error
       - name: Warn about a failure that is not required yet
-        if: always() && needs.changes.outputs.pr_advisory == 'true' && (steps.census.outcome == 'failure' || steps.census_prism_off.outcome == 'failure')
+        if: always() && github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' && (steps.census.outcome == 'failure' || steps.census_prism_off.outcome == 'failure')
         run: |
           msg="The census FAILED. Not required on a PR yet, but the merge queue will refuse this change. See the Census step."
           echo "::warning title=Geometry watertightness census::$msg"
@@ -4637,7 +4634,7 @@ jobs:
       # then run.
       - name: Clippy
         id: clippy
-        continue-on-error: ${{ needs.changes.outputs.pr_advisory == 'true' }}
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         env:
           RUST_CI_CACHE_HIT: ${{ steps.csg_cache.outputs.cache-hit }}
         run: node scripts/ci-rust-metrics.mjs csg-ifc-lite-geometry-native-${{ matrix.features }} clippy -p ifc-lite-geometry --features ${{ matrix.features }} --all-targets -- -D warnings
@@ -4645,7 +4642,7 @@ jobs:
       # Fixtures were verified above; missing fixtures must fail the pin tests.
       - name: Rust tests
         id: tests
-        continue-on-error: ${{ needs.changes.outputs.pr_advisory == 'true' }}
+        continue-on-error: ${{ github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' }}
         env:
           IFC_LITE_REQUIRE_FIXTURES: "1"
           RUST_CI_CACHE_HIT: ${{ steps.csg_cache.outputs.cache-hit }}
@@ -4662,7 +4659,7 @@ jobs:
         if: always()
         run: df -h .
       - name: Warn about a failure that is not required yet
-        if: always() && needs.changes.outputs.pr_advisory == 'true' && (steps.clippy.outcome == 'failure' || steps.tests.outcome == 'failure')
+        if: always() && github.event_name == 'pull_request' && needs.changes.outputs.batch == 'false' && (steps.clippy.outcome == 'failure' || steps.tests.outcome == 'failure')
         run: |
           msg="The accept gates FAILED. Not required on a PR yet, but the merge queue will refuse this change. See the Clippy and Rust tests steps."
           echo "::warning title=CSG accept gates::$msg"

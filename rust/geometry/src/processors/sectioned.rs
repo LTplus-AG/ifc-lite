@@ -63,6 +63,9 @@ mod sectioned_mesh;
 mod sectioned_positions;
 use crate::alignment_arc_length::ArcLengthMap;
 use sectioned_positions::PositionAlongDirectrix;
+#[path = "sectioned_line_end.rs"]
+mod sectioned_line_end;
+pub(crate) use sectioned_line_end::{note_line_cuts, take_line_cuts, LineCut};
 
 #[path = "sectioned_plan.rs"]
 pub(crate) mod plan;
@@ -168,6 +171,19 @@ impl Directrix<'_, '_> {
             .try_normalize(tol::AXIS_MIN_LEN)
             .ok_or_else(|| Error::geometry("Vertical Directrix has no horizontal heading"))?;
         Ok(AlignmentFrame { origin, right, up, tangent })
+    }
+
+    /// End of an `IfcPolyline` line in the measure its stations use: the spatial
+    /// length, or the horizontal one for `AlongHorizontal`. `None` for another
+    /// curve, and for an alignment whose stations mix both measures.
+    fn polyline_end(&mut self) -> Result<Option<f64>> {
+        if self.entity.ifc_type != IfcType::IfcPolyline {
+            return Ok(None);
+        }
+        match self.alignment {
+            Some(curve) => Ok(self.projected.then(|| curve.domain_length())),
+            None => Ok(crate::placement::linear::polyline_end(self.entity, self.decoder)?),
+        }
     }
 }
 

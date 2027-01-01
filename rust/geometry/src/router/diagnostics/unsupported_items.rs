@@ -33,6 +33,11 @@ pub(crate) struct UnsupportedItemState {
 }
 
 impl UnsupportedItemState {
+    /// Whether the innermost open scope records; `true` outside any scope.
+    pub(super) fn records(&self) -> bool {
+        self.scope.last() != Some(&false)
+    }
+
     /// Forget which sources and openings have been counted, so a re-walk
     /// counts them again.
     pub(crate) fn forget_sources(&mut self) {
@@ -132,7 +137,7 @@ impl GeometryRouter {
     /// [`enter_unsupported_policy`]: Self::enter_unsupported_policy
     pub(crate) fn record_unsupported_item(&self, ifc_type: ifc_lite_core::IfcType) {
         let mut state = self.unsupported.borrow_mut();
-        if state.scope.last() == Some(&false) {
+        if !state.records() {
             return;
         }
         // `name()` is `&'static str` and `entry` takes the key BY VALUE, so

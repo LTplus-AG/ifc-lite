@@ -149,6 +149,9 @@ impl ItemControl {
                 }
             }
         }
+        // Noted by the step that lowered the source, recorded under this
+        // item's reporting policy.
+        crate::processors::take_line_cuts().iter().for_each(|cut| router.record_line_cut(cut));
         if let ItemStep::Complete(value) = &mut step {
             let reports = std::mem::take(&mut value.reports);
             if reports.curve_capped {
@@ -209,6 +212,7 @@ fn execute_source(
         // thread: the captures below must count THIS item only (#7687).
         let _ = crate::processors::take_curve_capped();
         let _ = crate::processors::take_face_refused();
+        let _ = crate::processors::take_line_cuts();
     }
     let quality = router.tessellation_quality();
     let ((lowered, mut reports), reached) = diagnostic_capture::capture(|| {

@@ -1,0 +1,96 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Sections authored past an end of an `IfcPolyline` directrix. IFC 4.3.2.0
+//! gives such a station no point (`IfcPolyline` §8.9.3.51 ends at its last
+//! point), so nothing is drawn there. What lies between the sections and on the
+//! line is still certain when the section does not change across the end: that
+//! part is kept and the rest is reported. A changing section stays refused,
+//! because its shape at the end of the line is not in the file.
+
+use super::sectioned_mesh::Section;
+use super::sectioned_positions::PositionAlongDirectrix;
+use crate::{alignment::station::admit_station, Error, Result};
+
+type Authored = (Section, PositionAlongDirectrix);
+
+/// What was drawn of a solid whose sections run past its line, in file units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LineCut {
+    pub(crate) source_id: u32,
+    pub(crate) drawn: f64,
+    pub(crate) missing: f64,
+}
+
+thread_local! {
+    /// Set while a source is lowered, recorded when `ItemControl` accepts that
+    /// step. `ConstructionReports` can't carry it: a new field there breaks
+    /// callers that build one.
+    static LINE_CUTS: std::cell::RefCell<Vec<LineCut>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn note_line_cuts(cuts: &[LineCut]) {
+    LINE_CUTS.with(|pending| pending.borrow_mut().extend_from_slice(cuts));
+}
+
+pub(crate) fn take_line_cuts() -> Vec<LineCut> {
+    LINE_CUTS.with(|pending| std::mem::take(&mut *pending.borrow_mut()))
+}
+
+/// Move the outer sections of `authored` (sorted by station) onto the line
+/// `[0, end]`. `None` when every station is on the line already.
+pub(super) fn keep_part_on_line(authored: &mut Vec<Authored>, end: f64, solid: u32) -> Result<Option<LineCut>> {
+    let station = |(_, pos): &Authored| pos.distance_along;
+    let before = authored.partition_point(|a| station(a) < 0.0);
+    let inside = authored.partition_point(|a| admit_station(station(a).max(0.0), end).is_ok());
+    if before == 0 && inside == authored.len() {
+        return Ok(None);
+    }
+    let (first, last) = (station(&authored[0]), station(&authored[authored.len() - 1]));
+    let refuse = |why: &str| {
+        Err(Error::geometry(format!(
+            "#{solid}: sections from {first} to {last} along a line that runs from 0 to {end}: {why}"
+        )))
+    };
+    if before == authored.len() || inside == 0 {
+        return refuse("no part of it is on the line");
+    }
+    if inside < authored.len() {
+        if station(&authored[inside - 1]) < end {
+            if !same_section(&authored[inside - 1], &authored[inside]) {
+                return refuse("the section changes across the end of the line");
+            }
+            authored.truncate(inside + 1);
+            authored[inside].1.distance_along = end;
+        } else {
+            authored.truncate(inside);
+        }
+    }
+    if before > 0 {
+        if station(&authored[before]) > 0.0 {
+            if !same_section(&authored[before - 1], &authored[before]) {
+                return refuse("the section changes across the start of the line");
+            }
+            authored[before - 1].1.distance_along = 0.0;
+            authored.drain(..before - 1);
+        } else {
+            authored.drain(..before);
+        }
+    }
+    if authored.len() < 2 {
+        return refuse("no part of it is on the line");
+    }
+    let drawn = station(&authored[authored.len() - 1]) - station(&authored[0]);
+    Ok(Some(LineCut { source_id: solid, drawn, missing: (last - first) - drawn }))
+}
+
+/// Same outline, offsets and orientation: only the station differs.
+fn same_section((a, at): &Authored, (b, to): &Authored) -> bool {
+    let same_place = PositionAlongDirectrix { distance_along: to.distance_along, ..*at } == *to;
+    same_place && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.outer == y.outer && x.holes == y.holes)
+}
+
+#[cfg(test)]
+#[path = "sectioned_line_end_tests.rs"]
+mod tests;

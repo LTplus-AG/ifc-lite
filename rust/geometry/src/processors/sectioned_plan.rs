@@ -6,6 +6,7 @@ use super::sectioned_mesh::{
     clean_region, emit_caps, emit_side_walls, interpolate_section, place_section, same_topology,
     Section,
 };
+use super::sectioned_line_end::{keep_part_on_line, note_line_cuts};
 use super::sectioned_positions::PositionAlongDirectrix;
 use super::{compute_frame, is_proper, lerp_position, subdivisions, Directrix};
 use crate::{
@@ -148,7 +149,14 @@ fn sample(
     // Preserve the canonical NaN-last station order.
     crate::stable_sort_by(&mut authored, |a, b| crate::cmp_f64_nan_last(a.1.distance_along, b.1.distance_along));
 
-    // Refuse out-of-range authored stations before probing or allocating (#15022).
+    // No point exists past the line, so only the part on it is drawn.
+    let line_cut = match directrix.polyline_end()? {
+        Some(end) if authored.iter().all(|(_, pos)| pos.along_horizontal == directrix.projected) => {
+            keep_part_on_line(&mut authored, end, source_id)?
+        }
+        _ => None,
+    };
+    // Refuse other out-of-range stations before probing or allocating (#15022).
     for (_, pos) in &authored {
         let station = pos.checked_horizontal_station(arc_map.as_ref())?;
         directrix.evaluate_checked(station)?;
@@ -205,6 +213,7 @@ fn sample(
         frames.push(frame);
     }
 
+    note_line_cuts(line_cut.as_slice());
     Ok(SectionedPlan {
         sections: samples.into_iter().map(|(section, _)| section).collect(),
         rings_3d,

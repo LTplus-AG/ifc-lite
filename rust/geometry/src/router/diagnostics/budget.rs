@@ -46,7 +46,37 @@ pub(super) struct BudgetRefusalLog {
     seen: rustc_hash::FxHashSet<(Option<u32>, u32, &'static str, u32, u64)>,
 }
 
+/// `limit` and `reached` of a solid drawn only up to the end of its line: the
+/// drawn and the authored length. Not a work budget: it uses this list because
+/// the list already names the product and its `GlobalId`.
+const LENGTH_ON_LINE_MM: &str = "length in mm of a sectioned solid on its line";
+
 impl GeometryRouter {
+    /// The product is filled in by [`Self::name_line_cuts`]; the item step does
+    /// not know it. Silent inside a source scope that does not record.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn record_line_cut(&self, cut: &crate::processors::LineCut) {
+        if self.unsupported.borrow().records() {
+            let mm = |length: f64| (length * self.unit_scale() * 1000.0).round();
+            self.record_budget_refusal(cut.source_id, LENGTH_ON_LINE_MM, mm(cut.drawn) as u32,
+                mm(cut.drawn + cut.missing) as u64, None);
+        }
+    }
+
+    /// Give line cuts without a product to `product`. Called after every
+    /// accepted step, so it is one check while nothing was refused.
+    pub(crate) fn name_line_cuts(&self, product: &DecodedEntity) {
+        let mut state = self.unsupported.borrow_mut();
+        let Some(log) = state.budget_refusals.as_mut() else { return };
+        for entry in log.entries.iter_mut().filter(|e| e.product_id.is_none() && e.budget == LENGTH_ON_LINE_MM) {
+            let owner = BudgetProductIdentity::from_product(product);
+            entry.product_id = Some(owner.id);
+            entry.product_type = Some(owner.ifc_type.to_string());
+            entry.global_id = owner.global_id;
+        }
+    }
+
     #[cold]
     #[inline(never)]
     pub(crate) fn record_budget_refusal(&self, source_id: u32, budget: &'static str, limit: u32,

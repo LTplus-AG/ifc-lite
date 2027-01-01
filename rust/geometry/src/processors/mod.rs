@@ -69,6 +69,7 @@ pub use csg_primitive::{BlockProcessor, CsgSolidProcessor};
 pub use sphere::SphereProcessor;
 pub use extrusion::ExtrudedAreaSolidProcessor;
 pub use extrusion_tapered::ExtrudedAreaSolidTaperedProcessor;
+pub(crate) use sectioned::{note_line_cuts, take_line_cuts, LineCut};
 pub use sectioned::SectionedSolidHorizontalProcessor;
 pub use structural_edge::IfcEdgeProcessor;
 pub use structural_face::IfcFaceSurfaceProcessor;

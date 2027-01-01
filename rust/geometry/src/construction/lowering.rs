@@ -35,6 +35,8 @@ impl ConstructionBatch {
         }
         let (mut batch, mut reports) = crate::processors::diagnostic_capture::capture(||
             Self::compile_admitted(router, schema, decoder, roots));
+        // A batch reports no shortened solid; don't leave one for the next caller.
+        let _ = crate::processors::take_line_cuts();
         reports.decoder_refused_record_ids = decoder.refused_record_ids();
         reports.decoder_refused_record_ids.sort_unstable();
         batch.reports = reports;

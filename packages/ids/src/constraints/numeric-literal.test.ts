@@ -383,7 +383,8 @@ describe('the same shape elsewhere in @ifc-lite/ids', () => {
 
     it('leaves the other XSD casts alone', () => {
       expect(literalCastsUnder('42', 'xs:integer')).toBe(true);
-      expect(literalCastsUnder('42.0', 'xs:integer')).toBe(false);
+      expect(literalCastsUnder('42.0', 'xs:integer')).toBe(true);
+      expect(literalCastsUnder('42.5', 'xs:integer')).toBe(false);
       expect(literalCastsUnder('2022-01-01', 'xs:date')).toBe(true);
       expect(literalCastsUnder('true', 'xs:boolean')).toBe(true);
       expect(literalCastsUnder('anything', 'xs:string')).toBe(true);

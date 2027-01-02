@@ -6,10 +6,17 @@
  * Attribute facet checker
  */
 
-import type { IDSAttributeFacet, IFCDataAccessor } from '../types.js';
+import type { IDSAttributeFacet, IDSConstraint, IFCDataAccessor } from '../types.js';
 import type { FacetCheckResult } from './index.js';
 import { matchConstraint, formatConstraint, constraintName, type MatchOptions } from '../constraints/index.js';
-import { literalCastsUnderAnyType } from '../constraints/xsd-cast.js';
+import { matchConstraintWithMode, type InternalMatchOptions } from '../constraints/internal-match.js';
+import {
+  isBooleanXsdBase,
+  isNumericXsdBase,
+  literalCastsUnderAnyType,
+  numericModeFromXsdBase,
+  numericModeFromXsdTypes,
+} from '../constraints/xsd-cast.js';
 
 /** Attribute name matching is case-insensitive (IFC schema-defined names) */
 const ATTR_NAME_OPTS: MatchOptions = { caseInsensitive: true };
@@ -148,8 +155,8 @@ function checkSingleAttribute(
   // equal. The accessor returns `undefined` when type info is missing,
   // in which case we skip the gate and fall back to permissive
   // comparison (back-compat for accessors that don't surface schema).
+  const xsdTypes = accessor.getAttributeXsdTypes?.(expressId, attrName);
   if (facet.value.type === 'simpleValue') {
-    const xsdTypes = accessor.getAttributeXsdTypes?.(expressId, attrName);
     if (xsdTypes && !literalCastsUnderAnyType(facet.value.value, xsdTypes)) {
       return {
         passed: false,
@@ -167,8 +174,9 @@ function checkSingleAttribute(
 
   // A reference can satisfy an existence check, but its STEP id is just
   // an address in the file and cannot satisfy an IDS value restriction.
+  const matchOptions = attributeMatchOptions(facet.value, attrValue, xsdTypes);
   const isReference = accessor.isEntityReferenceAttribute?.(expressId, attrName);
-  if (isReference || !matchConstraint(facet.value, attrValue)) {
+  if (isReference || !matchConstraintWithMode(facet.value, attrValue, matchOptions)) {
     const actual = isReference && typeof attrValue === 'number' ? `#${attrValue}` : String(attrValue);
     return {
       passed: false,
@@ -191,6 +199,42 @@ function checkSingleAttribute(
     actualValue: String(attrValue),
     expectedValue: formatConstraint(facet.value),
   };
+}
+
+function attributeMatchOptions(
+  valueConstraint: IDSConstraint,
+  attrValue: string | number | boolean,
+  xsdTypes: readonly string[] | undefined
+): InternalMatchOptions {
+  const numericMode =
+    ('base' in valueConstraint ? numericModeFromXsdBase(valueConstraint.base) : undefined) ??
+    numericModeFromXsdTypes(xsdTypes);
+  return {
+    stringOnly: isAttributeStringOnly(valueConstraint, attrValue, xsdTypes),
+    numericMode,
+  };
+}
+
+/**
+ * String-flavoured attributes (IfcLabel, IfcText, IfcIdentifier, …) compare as
+ * exact text unless an explicit numeric/boolean restriction base is specified
+ * (e.g. `xs:integer` / `xs:decimal`), preventing `"001"` from matching `"1"`.
+ */
+function isAttributeStringOnly(
+  valueConstraint: IDSConstraint,
+  attrValue: string | number | boolean,
+  xsdTypes: readonly string[] | undefined
+): boolean {
+  if (
+    'base' in valueConstraint &&
+    (isNumericXsdBase(valueConstraint.base) || isBooleanXsdBase(valueConstraint.base))
+  ) {
+    return false;
+  }
+  if (xsdTypes && xsdTypes.length > 0) {
+    return !xsdTypes.some((t) => isNumericXsdBase(t) || isBooleanXsdBase(t));
+  }
+  return typeof attrValue === 'string';
 }
 
 /**

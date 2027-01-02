@@ -117,10 +117,11 @@ export function resolveMaterial(
     switch (typeUpper) {
         case 'IFCMATERIAL': {
             // IfcMaterial: [Name, Description, Category]
+            const tabular = attrs.length === 0 && store.sourceKind === 'tabular';
             return {
                 type: 'Material',
-                name: typeof attrs[0] === 'string' ? attrs[0] : undefined,
-                description: typeof attrs[1] === 'string' ? attrs[1] : undefined,
+                name: typeof attrs[0] === 'string' ? attrs[0] : (tabular ? store.entities?.getName(materialId) || undefined : undefined),
+                description: typeof attrs[1] === 'string' ? attrs[1] : (tabular ? store.entities?.getDescription(materialId) || undefined : undefined),
                 category: typeof attrs[2] === 'string' ? attrs[2] : undefined,
             };
         }

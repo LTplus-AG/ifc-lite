@@ -14,6 +14,7 @@
 import { isWhollyNumeric } from '@ifc-lite/encoding';
 import type { IDS11ToleranceRule } from '../preview/types.js';
 import { equalsWithIds11Tolerance } from '../preview/tolerance.js';
+import { compareExactInteger, isExactIntegerLiteral } from './canonical-integer.js';
 import { xsdBooleanValue } from './xsd-cast.js';
 
 /**
@@ -65,6 +66,80 @@ function numericEpsilon(castValue: number, actual?: number): number {
   return relative + ulp;
 }
 
+/** Datatype-derived numeric comparison mode for `compareNumeric`. */
+export type NumericCompareMode = 'integer' | 'float';
+
+export { isExactIntegerLiteral };
+
+const NON_FINITE_NUMERIC_LITERALS = new Set([
+  'nan',
+  'inf',
+  '+inf',
+  '-inf',
+  'infinity',
+  '+infinity',
+  '-infinity',
+]);
+
+/**
+ * True when `value` is a finite numeric literal compatible with `mode`:
+ *   - `'integer'`: finite strict numeric literal denoting an exact integer
+ *   - `'float'`: finite strict numeric literal (`Number.isFinite(parseFloat(value))`)
+ */
+function isFiniteNumericLiteral(
+  value: string,
+  mode: NumericCompareMode
+): boolean {
+  if (!isWhollyNumeric(value)) return false;
+  if (!Number.isFinite(parseFloat(value))) return false;
+  return mode === 'integer' ? isExactIntegerLiteral(value) : true;
+}
+
+/**
+ * True when `actualValue` is a non-finite or datatype-incompatible numeric
+ * value that must be rejected before exact-string shortcuts or restriction
+ * evaluation run.
+ *
+ * - Non-finite JS `number` values (`Infinity`, `-Infinity`, `NaN`) are always
+ *   rejected, even for untyped or `xs:string` constraints.
+ * - Under an explicit numeric XSD restriction base (`xs:integer`, `xs:decimal`,
+ *   `xs:double`, `xs:float`), string actuals (trimmed) must be finite numeric
+ *   literals compatible with `effectiveNumericMode`.
+ * - Under a facet-derived `effectiveNumericMode` without an explicit numeric
+ *   restriction base (e.g. union slots such as `IfcTimeStamp` or untyped
+ *   restrictions on `IFCREAL`/`IFCINTEGER`), trimmed numeric-looking strings
+ *   must be finite (and integral for `'integer'`), and non-finite special
+ *   tokens (`+INF`, `-INF`, `INF`, `NaN`, `Infinity`, `-Infinity`) are
+ *   rejected.
+ */
+export function isRejectedNumericActual(
+  actualValue: string | number | boolean,
+  effectiveNumericMode: NumericCompareMode | undefined,
+  hasExplicitNumericBase: boolean
+): boolean {
+  if (typeof actualValue === 'number') {
+    if (!Number.isFinite(actualValue)) return true;
+    if (effectiveNumericMode === 'integer' && !isExactIntegerLiteral(String(actualValue))) {
+      return true;
+    }
+    return false;
+  }
+  if (typeof actualValue !== 'string' || effectiveNumericMode === undefined) {
+    return false;
+  }
+  const trimmed = actualValue.trim();
+  if (hasExplicitNumericBase) {
+    return !isFiniteNumericLiteral(trimmed, effectiveNumericMode);
+  }
+  if (NON_FINITE_NUMERIC_LITERALS.has(trimmed.toLowerCase())) {
+    return true;
+  }
+  if (isWhollyNumeric(trimmed)) {
+    return !isFiniteNumericLiteral(trimmed, effectiveNumericMode);
+  }
+  return false;
+}
+
 /**
  * Compare an IDS literal `expected` (always a string from the XML) to
  * `actual` as numbers. Returns:
@@ -76,22 +151,38 @@ function numericEpsilon(castValue: number, actual?: number): number {
  * Strictness is the whole point: `parseFloat('2022-01-01')` returns
  * `2022`, which would silently equate dates with their year. Requiring
  * `isWhollyNumeric(...)` on both sides keeps date-like strings opaque.
+ *
+ * Selection between exact integer comparison and floating-point tolerance is
+ * driven by datatype context (`numericMode`), never solely by lexical form:
+ *   - `'integer'`: exact arbitrary-precision (`BigInt`) integer equality across
+ *     plain, integral decimal (`"1000000.0"`), scientific (`"1e6"`), and `> 2^53`
+ *     forms, rejecting non-integral values like `"1.5"`.
+ *   - `'float'` / omitted: standard IDS floating-point tolerance regardless of
+ *     whether the literal includes a decimal point (`"1000000"` vs `"1000000.0"`).
  */
 export function compareNumeric(
   expected: string,
   actual: string | number | boolean,
   /** IDS 1.1 PREVIEW (#418) rule from the constraint; unset is the IDS 1.0 comparison. */
-  toleranceRule?: IDS11ToleranceRule
+  toleranceRule?: IDS11ToleranceRule,
+  /** Datatype-derived comparison mode: exact integer vs floating-point tolerance. */
+  numericMode?: NumericCompareMode
 ): boolean | undefined {
   const actualStr = String(actual);
   const expectedIsNumeric = isWhollyNumeric(expected);
   const actualIsNumeric =
-    typeof actual === 'number' || isWhollyNumeric(actualStr);
+    typeof actual === 'number'
+      ? Number.isFinite(actual)
+      : isWhollyNumeric(actualStr);
   if (!expectedIsNumeric || !actualIsNumeric) return undefined;
 
   const expectedNum = parseFloat(expected);
   const actualNum = typeof actual === 'number' ? actual : parseFloat(actualStr);
-  if (Number.isNaN(expectedNum) || Number.isNaN(actualNum)) return undefined;
+  if (!Number.isFinite(expectedNum) || !Number.isFinite(actualNum)) return false;
+
+  if (numericMode === 'integer') {
+    return compareExactInteger(expected, actualStr);
+  }
 
   if (toleranceRule === 'ids11-418') return equalsWithIds11Tolerance(expectedNum, actualNum);
   return Math.abs(expectedNum - actualNum) <= numericEpsilon(expectedNum, actualNum);

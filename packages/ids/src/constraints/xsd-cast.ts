@@ -25,6 +25,7 @@
  */
 
 import { isWhollyNumeric } from '@ifc-lite/encoding';
+import { isExactIntegerLiteral } from './canonical-integer.js';
 
 import {
   isValidXsdDateTimeLiteral,
@@ -62,7 +63,6 @@ export function xsdBooleanValue(literal: string): boolean | undefined {
   return XSD_BOOLEAN_LITERALS.get(literal);
 }
 
-const INTEGER_RE = /^[+-]?\d+$/;
 const DURATION_RE =
   /^-?P(?:\d+Y)?(?:\d+M)?(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)?$/;
 
@@ -89,7 +89,7 @@ export function literalCastsUnder(value: string, xsdType: string): boolean {
   if (isXsdDateTimeBase(xsdType)) return isValidXsdDateTimeLiteral(value, xsdType);
   switch (xsdType) {
     case 'xs:integer':
-      return INTEGER_RE.test(value);
+      return isExactIntegerLiteral(value);
     case 'xs:double':
       // The finite part goes through the shared linear scan, not a regex: the
       // natural pattern `/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/` is the
@@ -134,10 +134,7 @@ export function literalCastsUnder(value: string, xsdType: string): boolean {
  * type-compatible with a restriction's declared `@base` before its
  * lexical form is pattern-matched.
  */
-const NUMERIC_BASE_LOCALS = new Set([
-  'decimal',
-  'double',
-  'float',
+const INTEGER_BASE_LOCALS = new Set([
   'integer',
   'long',
   'int',
@@ -153,6 +150,13 @@ const NUMERIC_BASE_LOCALS = new Set([
   'unsignedbyte',
 ]);
 
+const NUMERIC_BASE_LOCALS = new Set([
+  'decimal',
+  'double',
+  'float',
+  ...INTEGER_BASE_LOCALS,
+]);
+
 /** Strip any namespace prefix (`xs:`, `xsd:`) and lower-case the base. */
 function baseLocalName(base: string | undefined): string {
   if (!base) return '';
@@ -165,9 +169,45 @@ export function isNumericXsdBase(base: string | undefined): boolean {
   return NUMERIC_BASE_LOCALS.has(baseLocalName(base));
 }
 
+/**
+ * Derive exact-integer vs floating-point comparison mode from a single XSD
+ * datatype name (`xs:integer`, `xs:double`, `xs:decimal`, …).
+ */
+export function numericModeFromXsdBase(
+  base: string | undefined
+): 'integer' | 'float' | undefined {
+  const local = baseLocalName(base);
+  if (INTEGER_BASE_LOCALS.has(local)) return 'integer';
+  if (NUMERIC_BASE_LOCALS.has(local)) return 'float';
+  return undefined;
+}
+
+/**
+ * Derive exact-integer vs floating-point comparison mode from a slot's XSD
+ * datatype list. A slot admitting floating-point/decimal values preserves
+ * float tolerance; a slot whose only numeric type is integer compares exact.
+ */
+export function numericModeFromXsdTypes(
+  xsdTypes: readonly string[] | undefined
+): 'integer' | 'float' | undefined {
+  if (!xsdTypes || xsdTypes.length === 0) return undefined;
+  let hasInteger = false;
+  for (const t of xsdTypes) {
+    const mode = numericModeFromXsdBase(t);
+    if (mode === 'float') return 'float';
+    if (mode === 'integer') hasInteger = true;
+  }
+  return hasInteger ? 'integer' : undefined;
+}
+
 /** True iff the restriction `@base` declares the boolean value space. */
 export function isBooleanXsdBase(base: string | undefined): boolean {
   return baseLocalName(base) === 'boolean';
+}
+
+/** True iff the restriction `@base` declares the string value space. */
+export function isStringXsdBase(base: string | undefined): boolean {
+  return baseLocalName(base) === 'string';
 }
 
 /**

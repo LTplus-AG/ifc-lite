@@ -22,9 +22,9 @@ import {
   matchDigitFacets,
   countDecimalDigits,
 } from './digit-facets.js';
-import { isStrictNumericLiteral } from './comparators.js';
+import { isExactIntegerLiteral, isStrictNumericLiteral } from './comparators.js';
 import { firstUnsafeIntegerBound, numericValueOf, unicodeCharLength } from './match-bounds.js';
-import { compareOrdered, isOrderedValue } from './xsd-order.js';
+import { compareOrdered, isIntegerBase, isOrderedValue } from './xsd-order.js';
 
 /**
  * Cap enumeration rendering. These strings are embedded in per-entity
@@ -120,8 +120,11 @@ function getBoundsMismatchReason(
 
   const num = numericValueOf(actualValue);
 
-  if (num === undefined) {
+  if (num === undefined || !Number.isFinite(num)) {
     return `"${actualValue}" is not a valid number`;
+  }
+  if (isIntegerBase(constraint.base) && !isExactIntegerLiteral(String(actualValue).trim())) {
+    return `"${actualValue}" is not a valid ${constraint.base} value`;
   }
 
   const violations: string[] = [];

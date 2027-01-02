@@ -12,6 +12,7 @@ import { EntityExtractor } from './entity-extractor.js';
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { classificationEdges, classificationRecord, classificationSystemIds, type ClassificationReadView } from './classification-overlay.js';
+import { ifcxClassificationSystemNames } from './ifcx-classification-marker.js';
 
 export interface ClassificationInfo {
     system?: string;
@@ -47,6 +48,9 @@ export interface AssociatedClassificationIds {
     unresolvedSource: boolean;
 }
 
+/** True only when `store.source` holds STEP bytes decodable by `EntityExtractor`. */
+const hasStepSource = (store: IfcDataStore): boolean => Boolean(store.source?.length) && store.sourceKind !== 'tabular';
+
 /**
  * The `IfcRelAssociatesClassification` targets that apply to one entity.
  * The per-entity reader and the model-wide usage tree (#14504) share it, so
@@ -60,7 +64,7 @@ export function associatedClassificationIds(
 ): AssociatedClassificationIds {
     if (view?.isDeleted(entityId)) return { references: [], authored: [], authoredOnLoadedType: [], unresolvedSource: false };
     const overlayEdges = view ? classificationEdges(store, view, entityId) : null;
-    const effectiveEdges = store.source?.length ? overlayEdges : null;
+    const effectiveEdges = hasStepSource(store) ? overlayEdges : null;
     const baseId = view?.resolveBaseEntityId?.(entityId) ?? entityId;
     const subjects = baseId === entityId ? [entityId] : [entityId, baseId];
     let classRefIds: number[] | undefined;
@@ -94,12 +98,12 @@ export function associatedClassificationIds(
         }
     }
 
-    const authoredRefIds = !store.source?.length && overlayEdges
+    const authoredRefIds = !hasStepSource(store) && overlayEdges
         ? subjects.flatMap(id => [...(overlayEdges.references.get(id) ?? []),
             ...(includeTypes ? overlayEdges.types.get(id) ?? [] : []).flatMap(typeId => overlayEdges.references.get(typeId) ?? [])])
         : [];
     // Without source bytes the loaded type relations are only in the graph, not among the session's edges.
-    const authoredOnLoadedType = includeTypes && !store.source?.length && overlayEdges
+    const authoredOnLoadedType = includeTypes && !hasStepSource(store) && overlayEdges
         ? (store.relationships?.getRelated(baseId, RelationshipType.DefinesByType, 'inverse') ?? [])
             .filter(typeId => !subjects.some(id => overlayEdges.types.get(id)?.includes(typeId)))
             .flatMap(typeId => overlayEdges.references.get(typeId) ?? [])
@@ -137,7 +141,7 @@ export function readClassifications(
     // An edited source relation may have taken the element off its type; its bytes are not here to tell.
     if (unresolvedSource) authored.push(...authoredOnLoadedType.map((): ClassificationInfo => ({ unresolved: true })));
     if (classRefIds.length === 0) return authored;
-    if (!store.source?.length) {
+    if (!hasStepSource(store)) {
         // Server-parsed / source-empty store: no source bytes to decode the
         // classification reference's own attributes. The relationship graph
         // above already proved this entity (or its type) IS classified — the
@@ -210,7 +214,7 @@ function decodeClassificationInfo(store: IfcDataStore, classRefId: number, view?
     if (!entity) return { unresolved: true };
     const typeUpper = entity.type.toUpperCase();
     const attrs = entity.attributes || [];
-    const unreadableSource = !store.source?.length && !view?.getNewEntity(classRefId);
+    const unreadableSource = !hasStepSource(store) && !view?.getNewEntity(classRefId);
 
     if (typeUpper === 'IFCCLASSIFICATIONREFERENCE') {
         // IfcClassificationReference: [Location, Identification, Name, ReferencedSource, Description, Sort]
@@ -294,8 +298,10 @@ export interface ClassificationSystemNames {
 export function extractClassificationSystemsOnDemand(store: IfcDataStore, view?: ClassificationReadView): ClassificationSystemNames {
     // @raw-entity-enumeration-ok this parser API enumerates systems in the parsed source; live viewer sessions use effectiveClassificationSystems
     const ids = view ? classificationSystemIds(store, view) : store.entityIndex.byType.get('IFCCLASSIFICATION');
-    if (!ids || ids.length === 0) return { names: [], unresolved: false };
-    if (!store.source?.length && !view) {
+    if (!ids || ids.length === 0) {
+        return { names: ifcxClassificationSystemNames(store, view), unresolved: false };
+    }
+    if (!hasStepSource(store) && !view) {
         // The model has classification systems (confirmed by the byType
         // index), but reading their Name needs raw STEP bytes this
         // server-parsed store doesn't carry. `[]` alone would be
@@ -304,7 +310,7 @@ export function extractClassificationSystemsOnDemand(store: IfcDataStore, view?:
     }
 
     const extractor = new EntityExtractor(store.source);
-    const names = new Set<string>();
+    const names = new Set<string>(ifcxClassificationSystemNames(store, view));
     let unresolved = false;
 
     for (const id of ids) {
@@ -318,7 +324,7 @@ export function extractClassificationSystemsOnDemand(store: IfcDataStore, view?:
         // IfcClassification: [Source, Edition, EditionDate, Name, ...]
         const name = entity.attributes?.[3];
         if (typeof name === 'string' && name.length > 0) names.add(name);
-        else if (!store.source?.length && name === undefined) unresolved = true;
+        else if (!hasStepSource(store) && name === undefined) unresolved = true;
     }
 
     return { names: Array.from(names).sort(), unresolved };
@@ -370,11 +376,11 @@ function walkClassificationChain(
         if (typeUpper === 'IFCCLASSIFICATION') {
             // Root: IfcClassification [Source, Edition, EditionDate, Name, ...]
             const systemName = typeof attrs[3] === 'string' ? attrs[3] : undefined;
-            return { systemName, codes, chainUnresolved: unreadableSourceReference || (!store.source?.length && systemName === undefined && !view?.getNewEntity(currentId)) };
+            return { systemName, codes, chainUnresolved: unreadableSourceReference || (!hasStepSource(store) && systemName === undefined && !view?.getNewEntity(currentId)) };
         }
 
         if (typeUpper === 'IFCCLASSIFICATIONREFERENCE') {
-            unreadableSourceReference ||= !store.source?.length && !view?.getNewEntity(currentId);
+            unreadableSourceReference ||= !hasStepSource(store) && !view?.getNewEntity(currentId);
             // IfcClassificationReference [Location, Identification, Name, ReferencedSource, ...]
             const code = typeof attrs[1] === 'string' ? attrs[1] :
                          typeof attrs[2] === 'string' ? attrs[2] : undefined;

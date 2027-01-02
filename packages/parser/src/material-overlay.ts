@@ -33,6 +33,21 @@ function writtenMarker(value: unknown): unknown {
   return typeof value === 'string' ? positionalMetadataValue(value) : value;
 }
 
+/** Tabular stores (IFCX) leave `getEntity().attributes` empty and keep `IfcMaterial` identity in the entity table. */
+function tabularMaterialAttributes(
+  store: IfcDataStore,
+  id: number,
+  type: string,
+  attributes: readonly unknown[],
+): readonly unknown[] {
+  if (attributes.length > 0 || store.sourceKind !== 'tabular' || type.toUpperCase() !== 'IFCMATERIAL') {
+    return attributes;
+  }
+  const name = store.entities?.getName(id);
+  const description = store.entities?.getDescription(id);
+  return name || description ? [name || null, description || null] : attributes;
+}
+
 /** Source-empty accessors may retain closures over bytes the transport did not supply. */
 export function materialRecordReader(store: IfcDataStore, view?: MaterialReadView | null): MaterialRecordReader {
   const extractor = new EntityExtractor(store.source);
@@ -65,13 +80,16 @@ export function materialRecordReader(store: IfcDataStore, view?: MaterialReadVie
     // Old source-backed store facades expose indexed bytes without a getEntity accessor.
     // @raw-entity-enumeration-ok point lookup of one requested material/property record
     const ref = store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id);
-    const source = !store.source?.length ? null : typeof store.getEntity === 'function'
+    const source = !store.source?.length && store.sourceKind !== 'tabular' ? null : typeof store.getEntity === 'function'
       ? store.getEntity(id) : ref ? extractor.extractEntity(ref) : null;
     const base = created ?? source;
     if (!base?.attributes) return null;
     const named = view?.getAttributeMutationsForEntity?.(id).map(edit => [edit.name, edit.value === '$' ? null : edit.value] as const) ?? [];
     const positional = [...(view?.getPositionalMutationsForEntity?.(id) ?? [])].map(([index, value]) => [index, writtenMarker(value)] as const);
-    const row = resolveEffectiveEntityRecord({ type: base.type, attributes: created ? base.attributes.map(writtenMarker) : base.attributes }, {
+    const attributes = created
+      ? base.attributes.map(writtenMarker)
+      : tabularMaterialAttributes(store, id, base.type, base.attributes);
+    const row = resolveEffectiveEntityRecord({ type: base.type, attributes }, {
       retype: view?.getTypeMutations?.().get(id)?.newType, named, positional,
     }, store.schemaVersion);
     row.attributes = row.attributes.map(value => Array.isArray(value) ? value.map(member => parsedWriteValue(member as IfcAttributeValue)) : parsedWriteValue(value as IfcAttributeValue));

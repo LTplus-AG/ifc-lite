@@ -277,7 +277,7 @@ describe('checkAttributeFacet', () => {
 // ============================================================================
 
 describe('checkAttributeFacet — XSD strict-cast gate', () => {
-  it('rejects integer-typed attribute when IDS literal carries a decimal', () => {
+  it('rejects integer-typed attribute when IDS literal carries a non-integral decimal while accepting canonical integral forms', () => {
     const accessor = createMockAccessor([
       {
         expressId: 1,
@@ -286,7 +286,19 @@ describe('checkAttributeFacet — XSD strict-cast gate', () => {
         attributeXsdTypes: { NumberOfRisers: ['xs:integer'] },
       },
     ]);
-    const result = checkAttributeFacet(
+    const nonIntegral = checkAttributeFacet(
+      {
+        type: 'attribute',
+        name: { type: 'simpleValue', value: 'NumberOfRisers' },
+        value: { type: 'simpleValue', value: '42.5' },
+      },
+      1,
+      accessor
+    );
+    expect(nonIntegral.passed).toBe(false);
+    expect(nonIntegral.failure?.type).toBe('ATTRIBUTE_VALUE_MISMATCH');
+
+    const integralDecimal = checkAttributeFacet(
       {
         type: 'attribute',
         name: { type: 'simpleValue', value: 'NumberOfRisers' },
@@ -295,8 +307,7 @@ describe('checkAttributeFacet — XSD strict-cast gate', () => {
       1,
       accessor
     );
-    expect(result.passed).toBe(false);
-    expect(result.failure?.type).toBe('ATTRIBUTE_VALUE_MISMATCH');
+    expect(integralDecimal.passed).toBe(true);
   });
 
   it('passes integer-typed attribute when IDS literal is an integer', () => {
@@ -503,8 +514,9 @@ describe('checkPropertyFacet — XSD strict-cast gate follows the EXPRESS base',
     expect(result.failure?.type).toBe('PROPERTY_VALUE_MISMATCH');
   });
 
-  it('rejects a decimal literal for IfcIntegerCountRateMeasure — EXPRESS says INTEGER', () => {
-    expect(check('Rate', '3.0').passed).toBe(false);
+  it('rejects a non-integral decimal literal for IfcIntegerCountRateMeasure — EXPRESS says INTEGER', () => {
+    expect(check('Rate', '3.5').passed).toBe(false);
+    expect(check('Rate', '3.0').passed).toBe(true);
   });
 
   it('accepts an integer literal for IfcIntegerCountRateMeasure', () => {

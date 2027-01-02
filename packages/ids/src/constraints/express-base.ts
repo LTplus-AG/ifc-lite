@@ -45,6 +45,31 @@ function resolveVersion(schemaVersion: string | undefined): SchemaVersionWithReg
 const PRIMITIVE_BASE = /^(STRING|REAL|INTEGER|NUMBER|BOOLEAN|LOGICAL|BINARY)\b/;
 
 /**
+ * Resolve an IFC measure/type name to its terminal EXPRESS primitive base
+ * (`STRING`, `REAL`, `INTEGER`, `NUMBER`, `BOOLEAN`, `LOGICAL`, `BINARY`),
+ * following chained `TYPE` definitions, or `undefined` when unresolved or an
+ * aggregate.
+ */
+export function expressPrimitiveBase(
+  measure: string,
+  schemaVersion?: string
+): string | undefined {
+  const bases = typeBasesFor(resolveVersion(schemaVersion));
+  let current = measure.toUpperCase();
+  // Bounded: a chain longer than the deepest real defined-type nesting
+  // (observed max 2) would mean a cycle or a codegen anomaly, not a
+  // legitimate schema — fail safe rather than loop.
+  for (let i = 0; i < 8; i++) {
+    const underlying = bases.get(current);
+    if (underlying === undefined) return undefined;
+    const primitive = PRIMITIVE_BASE.exec(underlying)?.[1];
+    if (primitive) return primitive;
+    current = underlying.toUpperCase(); // chained defined type — follow it
+  }
+  return undefined;
+}
+
+/**
  * True iff `measure`'s EXPRESS base must never be numeric/boolean
  * coerced: STRING, an unresolved/unknown name, or (defensively) an
  * aggregate — an IDS property scalar value is never a LIST/SET/ARRAY, so
@@ -52,20 +77,12 @@ const PRIMITIVE_BASE = /^(STRING|REAL|INTEGER|NUMBER|BOOLEAN|LOGICAL|BINARY)\b/;
  * resolves cleanly to REAL/INTEGER/NUMBER/BOOLEAN/LOGICAL returns false.
  */
 export function isExpressStringOnlyMeasure(measure: string, schemaVersion?: string): boolean {
-  const bases = typeBasesFor(resolveVersion(schemaVersion));
-  let current = measure.toUpperCase();
-  // Bounded: a chain longer than the deepest real defined-type nesting
-  // (observed max 2) would mean a cycle or a codegen anomaly, not a
-  // legitimate schema — fail safe (string-only) rather than loop.
-  for (let i = 0; i < 8; i++) {
-    const underlying = bases.get(current);
-    if (underlying === undefined) return true;
-    const primitive = PRIMITIVE_BASE.exec(underlying)?.[1];
-    if (primitive) {
-      return primitive !== 'REAL' && primitive !== 'INTEGER' && primitive !== 'NUMBER' &&
-        primitive !== 'BOOLEAN' && primitive !== 'LOGICAL';
-    }
-    current = underlying.toUpperCase(); // chained defined type — follow it
-  }
-  return true;
+  const primitive = expressPrimitiveBase(measure, schemaVersion);
+  return (
+    primitive !== 'REAL' &&
+    primitive !== 'INTEGER' &&
+    primitive !== 'NUMBER' &&
+    primitive !== 'BOOLEAN' &&
+    primitive !== 'LOGICAL'
+  );
 }

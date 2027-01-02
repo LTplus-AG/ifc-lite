@@ -13,8 +13,16 @@ import type {
   PropertySetInfo,
 } from '../types.js';
 import { matchConstraint } from '../constraints/index.js';
-import { ifcMeasureToXsdTypes, literalCastsUnderAnyType } from '../constraints/xsd-cast.js';
-import { isExpressStringOnlyMeasure } from '../constraints/express-base.js';
+import { matchConstraintWithMode, type InternalMatchOptions } from '../constraints/internal-match.js';
+import type { NumericCompareMode } from '../constraints/comparators.js';
+import {
+  ifcMeasureToXsdTypes,
+  isNumericXsdBase,
+  literalCastsUnderAnyType,
+  numericModeFromXsdBase,
+  numericModeFromXsdTypes,
+} from '../constraints/xsd-cast.js';
+import { expressPrimitiveBase, isExpressStringOnlyMeasure } from '../constraints/express-base.js';
 import { dataTypePasses } from './property-datatype.js';
 
 /**
@@ -93,8 +101,11 @@ export function isAbsentPropertyValue(
     (value === 'UNKNOWN' && dataType?.toUpperCase() === 'IFCLOGICAL');
 }
 
-// The property's dataType decides `stringOnly` when known, else the
-// requirement's `dataType` facet, else — conservatively — exact string.
+// An explicit numeric restriction base (xs:integer, xs:decimal, xs:double,
+// xs:float) takes precedence so e.g. IFCLABEL('001') matches xs:integer "1"
+// (matching attribute-facet.ts and material-facet.ts). Otherwise the property's
+// dataType decides `stringOnly` when known, else the requirement's `dataType`
+// facet, else — conservatively — exact string.
 // `isExpressStringOnlyMeasure` classifies by EXPRESS base, not the XSD
 // backing type: IfcDate/IfcDateTime/IfcDuration are EXPRESS STRING under
 // an xs:date/xs:dateTime/xs:duration backing type (#6153 review).
@@ -103,9 +114,43 @@ export function isStringOnlyValue(
   prop: PropertySetInfo['properties'][number],
   schemaVersion: string | undefined
 ): boolean {
+  if (facet.value && 'base' in facet.value && isNumericXsdBase(facet.value.base)) return false;
   if (prop.dataType !== undefined) return isExpressStringOnlyMeasure(prop.dataType, schemaVersion);
   if (facet.dataType?.type === 'simpleValue') return isExpressStringOnlyMeasure(facet.dataType.value, schemaVersion);
   return true;
+}
+
+function propertyNumericMode(
+  facet: IDSPropertyFacet,
+  prop: PropertySetInfo['properties'][number],
+  schemaVersion: string | undefined
+): NumericCompareMode | undefined {
+  if (facet.value && 'base' in facet.value) {
+    const fromBase = numericModeFromXsdBase(facet.value.base);
+    if (fromBase !== undefined) return fromBase;
+  }
+  const measure =
+    prop.dataType ??
+    (facet.dataType?.type === 'simpleValue' ? facet.dataType.value : undefined);
+  if (measure === undefined) return undefined;
+  const fromXsd = numericModeFromXsdTypes(ifcMeasureToXsdTypes(measure, schemaVersion));
+  if (fromXsd !== undefined) return fromXsd;
+  const base = expressPrimitiveBase(measure, schemaVersion);
+  if (base === 'INTEGER') return 'integer';
+  if (base === 'REAL' || base === 'NUMBER') return 'float';
+  return undefined;
+}
+
+/** Shared match options for `singlePropertyPasses` and `checkSingleProperty`. */
+export function propertyValueMatchOptions(
+  facet: IDSPropertyFacet,
+  prop: PropertySetInfo['properties'][number],
+  schemaVersion: string | undefined
+): InternalMatchOptions {
+  return {
+    stringOnly: isStringOnlyValue(facet, prop, schemaVersion),
+    numericMode: propertyNumericMode(facet, prop, schemaVersion),
+  };
 }
 
 /**
@@ -127,8 +172,8 @@ function singlePropertyPasses(
       if (!passesCastGate(facet.value, prop.dataType, schemaVersion)) return false;
     }
     const candidateValues = prop.values && prop.values.length > 0 ? prop.values : [prop.value];
-    const stringOnly = isStringOnlyValue(facet, prop, schemaVersion);
-    return candidateValues.some((v) => matchConstraint(facet.value!, v, { stringOnly }));
+    const matchOptions = propertyValueMatchOptions(facet, prop, schemaVersion);
+    return candidateValues.some((v) => matchConstraintWithMode(facet.value!, v, matchOptions));
   }
 
   return true;

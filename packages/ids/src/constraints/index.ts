@@ -8,7 +8,7 @@
 
 import type { IDSConstraint } from '../types.js';
 
-import { conjunctiveFacetsOf, matchOneFamily } from './match-family.js';
+import { matchConstraintWithMode } from './internal-match.js';
 
 /** Options for constraint matching */
 export interface MatchOptions {
@@ -37,26 +37,7 @@ export function matchConstraint(
   actualValue: string | number | boolean | null | undefined,
   options?: MatchOptions
 ): boolean {
-  if (actualValue === null || actualValue === undefined) {
-    return false;
-  }
-
-  const ci = options?.caseInsensitive ?? false;
-  const stringOnly = options?.stringOnly ?? false;
-
-  if (!matchOneFamily(constraint, actualValue, ci, stringOnly)) return false;
-
-  // XSD facets declared in the same `<xs:restriction>` are conjunctive.
-  // `parseRestriction` keeps the first family as the constraint itself
-  // and hangs the others here; a value has to satisfy all of them. The
-  // overwhelmingly common restriction declares one family and leaves
-  // `and` undefined, so this costs one property read.
-  const siblings = conjunctiveFacetsOf(constraint);
-  if (siblings === undefined) return true;
-  for (const sibling of siblings) {
-    if (!matchOneFamily(sibling, actualValue, ci, stringOnly)) return false;
-  }
-  return true;
+  return matchConstraintWithMode(constraint, actualValue, options);
 }
 
 

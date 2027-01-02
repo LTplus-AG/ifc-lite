@@ -29,12 +29,19 @@ import {
   compareBoolean,
   compareNumeric,
   compareString,
+  isRejectedNumericActual,
   isStrictNumericLiteral,
   isBooleanLiteral,
+  type NumericCompareMode,
 } from './comparators.js';
-import { isNumericXsdBase, isBooleanXsdBase } from './xsd-cast.js';
+import {
+  isNumericXsdBase,
+  isBooleanXsdBase,
+  isStringXsdBase,
+  numericModeFromXsdBase,
+} from './xsd-cast.js';
 import { translateXsdRegex } from './xsd-regex.js';
-import { matchBounds } from './match-bounds.js';
+import { matchBoundsWithMode } from './bounds-integer.js';
 import { assertGuardedRegexPattern, UnsafeRegexPatternError } from '@ifc-lite/regex-guard';
 
 /**
@@ -53,17 +60,29 @@ export function matchOneFamily(
   constraint: IDSConstraint,
   actualValue: string | number | boolean,
   ci: boolean,
-  stringOnly = false
+  stringOnly?: boolean,
+  numericMode?: NumericCompareMode
 ): boolean {
+  if (typeof actualValue === 'number' && !Number.isFinite(actualValue)) {
+    return false;
+  }
+  const base = constraint.type === 'simpleValue' ? undefined : constraint.base;
+  const hasExplicitNumericBase = isNumericXsdBase(base);
+  const effectiveNumericMode = isStringXsdBase(base)
+    ? undefined
+    : (hasExplicitNumericBase ? numericModeFromXsdBase(base) : undefined) ?? numericMode;
+  if (isRejectedNumericActual(actualValue, effectiveNumericMode, hasExplicitNumericBase)) {
+    return false;
+  }
   switch (constraint.type) {
     case 'simpleValue':
-      return matchSimpleValue(constraint, actualValue, ci, stringOnly);
+      return matchSimpleValue(constraint, actualValue, ci, stringOnly, effectiveNumericMode);
     case 'pattern':
       return matchPattern(constraint, actualValue, ci);
     case 'enumeration':
-      return matchEnumeration(constraint, actualValue, ci, stringOnly);
+      return matchEnumeration(constraint, actualValue, ci, stringOnly, effectiveNumericMode);
     case 'bounds':
-      return matchBounds(constraint, actualValue);
+      return matchBoundsWithMode(constraint, actualValue, effectiveNumericMode);
     default:
       return false;
   }
@@ -90,6 +109,25 @@ function isCoercibleSimpleValue(constraint: IDSSimpleValue): boolean {
   return coercible;
 }
 
+const LEADING_ZERO_NUMERIC_RE = /^[+-]?0\d/;
+
+/**
+ * True when two plain strings would only match by stripping leading zeros
+ * (e.g. `"001"` vs `"1"`) and neither the caller (`stringOnly === false`)
+ * nor the restriction base (`xs:integer`, `xs:decimal`, …) declares a
+ * numeric datatype.
+ */
+function blockLeadingZeroStringCoercion(
+  expected: string,
+  actualValue: string | number | boolean,
+  stringOnly: boolean | undefined,
+  constraintBase?: string
+): boolean {
+  if (stringOnly === false || isNumericXsdBase(constraintBase)) return false;
+  if (typeof actualValue !== 'string') return false;
+  return LEADING_ZERO_NUMERIC_RE.test(actualValue) || LEADING_ZERO_NUMERIC_RE.test(expected);
+}
+
 /**
  * Match against a simple value. Tries each comparator in order:
  * string → numeric → boolean. The first decisive result wins;
@@ -99,7 +137,8 @@ function matchSimpleValue(
   constraint: IDSSimpleValue,
   actualValue: string | number | boolean,
   caseInsensitive: boolean,
-  stringOnly = false
+  stringOnly?: boolean,
+  numericMode?: NumericCompareMode
 ): boolean {
   const expected = constraint.value;
   const stringResult = compareString(expected, actualValue, caseInsensitive);
@@ -109,8 +148,10 @@ function matchSimpleValue(
   // A non-numeric, non-boolean literal can only match through string
   // equality — skip the comparators that would return undefined anyway.
   if (!isCoercibleSimpleValue(constraint)) return false;
-  const numericResult = compareNumeric(expected, actualValue, constraint.toleranceRule);
-  if (numericResult !== undefined) return numericResult;
+  if (!blockLeadingZeroStringCoercion(expected, actualValue, stringOnly)) {
+    const numericResult = compareNumeric(expected, actualValue, constraint.toleranceRule, numericMode);
+    if (numericResult !== undefined) return numericResult;
+  }
   const booleanResult = compareBoolean(expected, actualValue);
   if (booleanResult !== undefined) return booleanResult;
   return false;
@@ -293,14 +334,17 @@ function matchEnumeration(
   constraint: IDSEnumerationConstraint,
   actualValue: string | number | boolean,
   caseInsensitive: boolean,
-  stringOnly = false
+  stringOnly?: boolean,
+  numericMode?: NumericCompareMode
 ): boolean {
+  const effectiveNumericMode =
+    numericModeFromXsdBase(constraint.base) ?? numericMode;
+  const actualStr = String(actualValue);
   // O(1) fast path: a set hit is exactly the condition under which
   // `compareString` would have returned true for some value, so this
   // never changes the outcome — misses fall through to the full
   // comparator walk for numeric / boolean semantics.
   const sets = getEnumValueSets(constraint);
-  const actualStr = String(actualValue);
   if (sets.exact.has(actualStr)) return true;
   if (caseInsensitive && sets.upper.has(actualStr.toUpperCase())) return true;
   // Same string-only rule as `matchSimpleValue` (#6117).
@@ -309,11 +353,22 @@ function matchEnumeration(
   // only numeric/boolean literals can still match in the slow walk.
   if (!sets.anyCoercible) return false;
 
+  const isExplicitStringBase = isStringXsdBase(constraint.base);
   return constraint.values.some((v) => {
     const stringResult = compareString(v, actualValue, caseInsensitive);
     if (stringResult !== undefined) return stringResult;
-    const numericResult = compareNumeric(v, actualValue, constraint.toleranceRule);
-    if (numericResult !== undefined) return numericResult;
+    if (
+      !isExplicitStringBase &&
+      !blockLeadingZeroStringCoercion(v, actualValue, stringOnly, constraint.base)
+    ) {
+      const numericResult = compareNumeric(
+        v,
+        actualValue,
+        constraint.toleranceRule,
+        effectiveNumericMode
+      );
+      if (numericResult !== undefined) return numericResult;
+    }
     const booleanResult = compareBoolean(v, actualValue);
     if (booleanResult !== undefined) return booleanResult;
     return false;

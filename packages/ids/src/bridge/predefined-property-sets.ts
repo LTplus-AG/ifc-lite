@@ -238,6 +238,22 @@ function appendMissingProperties(
   }
 }
 
+function appendGroupInherited(
+  targets: ReadonlyArray<{ ownProps: PropertySetInfo['properties']; inheritedProps: PropertySetInfo['properties'] }>,
+  source: readonly PropertySetInfo['properties'][number][]
+): void {
+  const shadowed = new Set<string>();
+  for (const t of targets) {
+    for (const p of t.ownProps) shadowed.add(p.name);
+    for (const p of t.inheritedProps) shadowed.add(p.name);
+  }
+  const additions: PropertySetInfo['properties'] = [];
+  for (const p of source) {
+    if (!shadowed.has(p.name)) { shadowed.add(p.name); additions.push(p); }
+  }
+  if (additions.length > 0) for (const t of targets) t.inheritedProps.push(...additions);
+}
+
 interface ComposedOrdinary {
   name: string;
   ownProps: PropertySetInfo['properties'];
@@ -255,7 +271,8 @@ interface ComposedPredefined {
 /**
  * Compose occurrence and type property sources into final `PropertySetInfo[]`
  * views:
- *  - independent same-named ordinary sets stay separate;
+ *  - independent same-named ordinary sets stay separate; a property on any
+ *    same-named occurrence set shadows the type across the whole group (#16136);
  *  - distinct predefined records sharing an ordinary set's name fan out into
  *    separate views, each carrying that ordinary set's properties;
  *  - same-identity predefined records deduplicate across occurrence and type;
@@ -285,14 +302,7 @@ export function combineOwnAndInheritedSources(
       composedOrdinary.push({ name: inh.name, ownProps: [], inheritedProps: [...inh.properties] });
       continue;
     }
-    for (const index of indices) {
-      const target = composedOrdinary[index];
-      for (const prop of inh.properties) {
-        if (!target.ownProps.some((p) => p.name === prop.name) && !target.inheritedProps.some((p) => p.name === prop.name)) {
-          target.inheritedProps.push(prop);
-        }
-      }
-    }
+    appendGroupInherited(indices.map((index) => composedOrdinary[index]), inh.properties);
   }
 
   const composedPredefined: ComposedPredefined[] = own.predefined
@@ -315,10 +325,8 @@ export function combineOwnAndInheritedSources(
     if (inh.identity) {
       const same = composedPredefined.filter((r) => r.identity === inh.identity);
       if (same.length > 0) {
-        for (const target of same) {
-          if (inh.kind && !target.kind) target.kind = inh.kind;
-          appendMissingProperties(target.inheritedProps, inh.properties);
-        }
+        for (const target of same) if (inh.kind && !target.kind) target.kind = inh.kind;
+        appendGroupInherited(same, inh.properties);
         continue;
       }
     }
@@ -329,7 +337,7 @@ export function combineOwnAndInheritedSources(
         (target) => target.name === inh.name && target.ownProps.length > 0 && target.kind === 'lining'
       );
       if (ownTargets.length > 0) {
-        for (const target of ownTargets) appendMissingProperties(target.inheritedProps, inh.properties);
+        appendGroupInherited(ownTargets, inh.properties);
         continue;
       }
     }
@@ -361,12 +369,16 @@ export function combineOwnAndInheritedSources(
       continue;
     }
     matchedPredefinedNames.add(ord.name);
+    const ownIndices = ownIndicesByName.get(ord.name);
+    const groupOwnNames = ownIndices && ownIndices.length > 1
+      ? new Set(ownIndices.flatMap((i) => composedOrdinary[i].ownProps.map((p) => p.name)))
+      : undefined;
     const group = preList.length > 1 ? Symbol(ord.name) : undefined;
     for (const pre of preList) {
       const properties = [...ord.ownProps];
       appendMissingProperties(properties, pre.ownProps);
       appendMissingProperties(properties, ord.inheritedProps);
-      appendMissingProperties(properties, pre.inheritedProps);
+      appendMissingProperties(properties, groupOwnNames ? pre.inheritedProps.filter((p) => !groupOwnNames.has(p.name)) : pre.inheritedProps);
       const entry: PropertySetInfo = { name: ord.name, properties };
       if (group) ordinaryViewGroup.set(entry, group);
       out.push(entry);

@@ -131,6 +131,8 @@ export function executeImportedGraph(
     }
   }
   const handle = open.run().u32();
+  // A source can be reached through many placements and in both passes.
+  const invalidMeshes = mode === 2 ? undefined : new Set<string>();
   const meshes: MeshData[] = [];
   const displayOnlyMeshes: MeshData[] = [];
   const pointClouds: PointCloudExtraction[] = [];
@@ -154,7 +156,7 @@ export function executeImportedGraph(
       if (kind === 1) {
         ({ frame, transforms } = readFrame(event, nodes));
         const reply = new ImportWriter(102).u32(handle).u32(sequence);
-        writeNodeSource(reply, frame, pathToId, types, evaluated?.meshes.has(node));
+        writeNodeSource(reply, frame, pathToId, types, evaluated?.meshes.has(node), invalidMeshes);
         reply.run();
         continue;
       }
@@ -239,6 +241,9 @@ export function executeImportedGraph(
       } else {
         throw new Error(`Imported geometry: invalid operation ${kind}`);
       }
+    }
+    if (invalidMeshes?.size) {
+      console.warn(`[ifcx] Skipped ${invalidMeshes.size} malformed mesh(es), for example at “${invalidMeshes.values().next().value}”.`);
     }
     retainImportedSource(meshes, source); retainImportedSource(pointClouds, source);
     return { meshes, displayOnlyMeshes, pointClouds };

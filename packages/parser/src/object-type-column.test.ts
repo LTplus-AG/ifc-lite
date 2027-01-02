@@ -47,7 +47,7 @@ function bytesOf(text = STEP): Uint8Array {
 
 function bufferOf(text = STEP): ArrayBuffer {
   const bytes = bytesOf(text);
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  return new Uint8Array(bytes).buffer;
 }
 
 async function parseMain(text = STEP) {

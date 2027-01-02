@@ -13,6 +13,7 @@ import { buildGeometrySectionV13, readGeometryV13 } from './geometry-chunks.js';
 import { BinaryCacheWriter } from '../writer.js';
 import { BinaryCacheReader } from '../reader.js';
 import { toCacheDataStore } from '../adapt.js';
+import { FORMAT_VERSION } from '../types.js';
 
 // #7239: native fresh-load C20 snapshot, retained with source/capture provenance.
 // This is a metadata transport invariant; no meshes or rendered parity are claimed.
@@ -66,7 +67,7 @@ describe('complete CoordinateInfo cache transport (#7239)', () => {
       meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo: capturedInfo,
     }, source);
     const reader = new BinaryCacheReader();
-    expect(reader.readHeader(cache).version).toBe(31);
+    expect(reader.readHeader(cache).version).toBe(FORMAT_VERSION);
     expect(reader.validate(cache, source)).toBe(true);
     const restored = await reader.read(cache);
     expect(restored.geometry?.coordinateInfo).toEqual(capturedInfo);

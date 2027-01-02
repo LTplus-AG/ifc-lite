@@ -259,17 +259,19 @@ describe('MCP geometry and diff tools exclude missing ($) quantities while keepi
 
     const resources = buildDefaultResourceRegistry();
     const missingUri = `ifc-lite://model/qty-missing/entity/${guid(41)}`;
-    const missingProvider = resources.matchProvider(missingUri)!;
-    const missingItem = (await missingProvider.read(missingUri, ctx))[0];
-    if (!missingItem || !('text' in missingItem)) throw new Error('expected text resource for qty-missing');
-    const missingPayload = JSON.parse(missingItem.text) as { quantities: QtySetRow[] };
+    const missingProvider = resources.matchProvider(missingUri);
+    if (!missingProvider) throw new Error('expected entity resource provider for qty-missing');
+    const missingText = (await missingProvider.read(missingUri, ctx))[0]?.text;
+    if (typeof missingText !== 'string') throw new Error('expected text resource for qty-missing');
+    const missingPayload = JSON.parse(missingText) as { quantities: QtySetRow[] };
     expect(missingPayload.quantities[0].quantities.find((q) => q.name === 'GrossVolume')?.value).toBeNull();
 
     const zeroUri = `ifc-lite://model/qty-zero/entity/${guid(41)}`;
-    const zeroProvider = resources.matchProvider(zeroUri)!;
-    const zeroItem = (await zeroProvider.read(zeroUri, ctx))[0];
-    if (!zeroItem || !('text' in zeroItem)) throw new Error('expected text resource for qty-zero');
-    const zeroPayload = JSON.parse(zeroItem.text) as { quantities: QtySetRow[] };
+    const zeroProvider = resources.matchProvider(zeroUri);
+    if (!zeroProvider) throw new Error('expected entity resource provider for qty-zero');
+    const zeroText = (await zeroProvider.read(zeroUri, ctx))[0]?.text;
+    if (typeof zeroText !== 'string') throw new Error('expected text resource for qty-zero');
+    const zeroPayload = JSON.parse(zeroText) as { quantities: QtySetRow[] };
     expect(zeroPayload.quantities[0].quantities.find((q) => q.name === 'GrossVolume')?.value).toBe(0);
   });
 

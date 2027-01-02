@@ -19,25 +19,26 @@ export function worldPoints(part: RetainedShapePart): number[][] {
 }
 
 export function partVolume(part: RetainedShapePart): number | null {
-  worldPoints(part);
+  const points = worldPoints(part);
   if (part.layer) {
     const volume = part.cappedVolumeM3;
     if (volume === undefined || !Number.isFinite(volume) || volume <= 0) throw new Error('Missing closed band volume');
     return volume;
   }
-  return closedOutwardVolume(part.positions, part.indices, part.worldFromObject);
+  if (closedOutwardVolume(part.positions, part.indices, part.worldFromObject) === null) return null;
+  return Math.abs(signedVolume(points, part.indices, points[0]));
 }
 
 /** Open material parts close only as an assembly, with one shared origin. */
 export function productVolume(parts: RetainedShapePart[]): number | null {
   if (!parts.length) return null;
-  const layered: RetainedShapePart[] = [];
   let plainTotal = 0;
+  let hasLayer = false;
   let invalid = false;
   for (const part of parts) {
     const volume = partVolume(part);
     if (part.layer) {
-      layered.push(part);
+      hasLayer = true;
     } else if (volume === null) {
       invalid = true;
     } else {
@@ -45,15 +46,14 @@ export function productVolume(parts: RetainedShapePart[]): number | null {
     }
   }
   if (invalid) return null;
-  let total = plainTotal;
-  if (layered.length) {
-    const origin = worldPoints(layered[0])[0];
-    const assembled = layered.reduce((sum, part) => sum + signedVolume(worldPoints(part), part.indices, origin), 0);
-    if (!Number.isFinite(assembled)) throw new Error('Nonfinite retained volume');
-    total += Math.abs(assembled);
+  if (!hasLayer) {
+    if (!Number.isFinite(plainTotal)) throw new Error('Nonfinite retained volume');
+    return plainTotal;
   }
-  if (!Number.isFinite(total)) throw new Error('Nonfinite retained volume');
-  return total;
+  const origin = worldPoints(parts[0])[0];
+  const assembled = parts.reduce((sum, part) => sum + signedVolume(worldPoints(part), part.indices, origin), 0);
+  if (!Number.isFinite(assembled)) throw new Error('Nonfinite retained volume');
+  return Math.abs(assembled);
 }
 
 /** Normal finite range in file units (metres); coordinates, affine entries, or det(M) outside this return null. */

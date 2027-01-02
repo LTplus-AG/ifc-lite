@@ -97,27 +97,24 @@ function faceReport(part: import('../../../wasm/pkg-retained/ifc-lite.js').Retai
 }
 
 function productVolumeFromParts(
-  rawParts: ReadonlyArray<import('../../../wasm/pkg-retained/ifc-lite.js').RetainedShapePart>,
+  rawParts: import('../../../wasm/pkg-retained/ifc-lite.js').RetainedShapePart[],
   parts: ReadonlyArray<{ volumeM3: number | null }>,
 ): number | null {
   if (!rawParts.length) return null;
-  const layered: import('../../../wasm/pkg-retained/ifc-lite.js').RetainedShapePart[] = [];
   let plainTotal = 0;
+  let hasLayer = false;
   for (let i = 0; i < rawParts.length; i++) {
     if (rawParts[i].layer) {
-      layered.push(rawParts[i]);
+      hasLayer = true;
     } else {
       const volume = parts[i].volumeM3;
       if (volume === null) return null;
       plainTotal += volume;
     }
   }
-  let total = plainTotal;
-  if (layered.length) {
-    const layeredVolume = productVolume(layered);
-    if (layeredVolume === null) return null;
-    total += layeredVolume;
+  if (!hasLayer) {
+    if (!Number.isFinite(plainTotal)) throw new Error('Nonfinite retained volume');
+    return plainTotal;
   }
-  if (!Number.isFinite(total)) throw new Error('Nonfinite retained volume');
-  return total;
+  return productVolume(rawParts);
 }

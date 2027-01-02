@@ -10,7 +10,7 @@ import { exportKernel, retainedArtifacts as artifacts, writeArtifact } from './e
 import { requireRetainedNode, validateEngine, type RetainedEngine } from '../retained/engine.js';
 import { runRetained } from '../retained/run.js';
 import { retainedReport, reportJson } from '../retained/report.js';
-import { ARTIFACT_CHUNK_CHARS, partVolume, productVolume } from '../retained/obj.js';
+import { ARTIFACT_CHUNK_CHARS, partVolume, productVolume, worldPoints } from '../retained/obj.js';
 import { buildHelp, buildCommandHelp } from '../help.js';
 import type { RetainedShapeProduct } from '../../../wasm/pkg-retained/ifc-lite.js';
 
@@ -294,8 +294,18 @@ it.each([
   ['paired edges used twice', shell([...tetra, ...tetra])],
   ['one inward component', shell(tetra, inward)],
 ] as const)('#16171 retained OBJ remains available but reports null for a %s', (_, invalid) => {
-  const { obj, json } = retainedArtifacts(engine, 8, [{ ...shape, parts: [shell(tetra), invalid] }], () => null);
-  expect(obj).toMatch(/^f /m);
+  const validPart = shell(tetra);
+  const { obj, json } = retainedArtifacts(engine, 8, [{ ...shape, parts: [validPart, invalid] }], () => null);
+  const objLines = obj.split('\n');
+  const vLines = objLines.filter(line => line.startsWith('v '));
+  const fLines = objLines.filter(line => line.startsWith('f '));
+  const validVerts = validPart.positions.length / 3;
+  const validFaces = validPart.indices.length / 3;
+  expect(vLines).toHaveLength(validVerts + invalid.positions.length / 3);
+  expect(fLines).toHaveLength(validFaces + invalid.indices.length / 3);
+  expect(fLines.slice(validFaces).every(line =>
+    line.slice(2).split(' ').every(tok => Number(tok.split('/')[0]) > validVerts)
+  )).toBe(true);
   expect(JSON.parse(json).products[0]).toMatchObject({
     status: 'published', volumeM3: null,
     parts: [{ volumeM3: expect.closeTo(1 / 6, 14) }, { volumeM3: null }],
@@ -518,7 +528,8 @@ it('#16171 retained volume accepts separate outward shells, unwelded -0/+0 corne
     indices: Uint32Array.from(tetra.keys()),
     worldFromObject: Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
   };
-  // Two distant outward components in one part verify per-component origin subtraction.
+  // Two distant outward components in one part stay certified as closed outward
+  // and keep main's world-coordinate volume formula to the bit.
   const farOffset = [2_600_000, 1_200_000, 500];
   const baseVerts = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
   const farVerts = baseVerts.map((v, i) => v + farOffset[i % 3]);
@@ -530,14 +541,13 @@ it('#16171 retained volume accepts separate outward shells, unwelded -0/+0 corne
   };
   const parts = [shell(tetra, tetra), unweldedPart, distantTwo];
   const { json } = retainedArtifacts(engine, 8, [{ ...shape, parts }], () => null);
-  expect(JSON.parse(json).products[0]).toMatchObject({
-    volumeM3: expect.closeTo(5 / 6, 14),
-    parts: [
-      { volumeM3: expect.closeTo(1 / 3, 14) },
-      { volumeM3: expect.closeTo(1 / 6, 14) },
-      { volumeM3: expect.closeTo(1 / 3, 14) },
-    ],
-  });
+  const distantPts = worldPoints(distantTwo);
+  const distantMain = Math.abs(mainSignedVolume(distantPts, distantTwo.indices, distantPts[0]));
+  const parsedMulti = JSON.parse(json).products[0];
+  expect(parsedMulti.parts[0].volumeM3).toBeCloseTo(1 / 3, 14);
+  expect(parsedMulti.parts[1].volumeM3).toBeCloseTo(1 / 6, 14);
+  expect(Object.is(parsedMulti.parts[2].volumeM3, distantMain)).toBe(true);
+  expect(Object.is(parsedMulti.volumeM3, parsedMulti.parts[0].volumeM3 + parsedMulti.parts[1].volumeM3 + distantMain)).toBe(true);
 });
 
 it('#16171 subtracts enclosed hollows and handles rotated map coordinates, inner solids and invalid cavities', () => {
@@ -576,7 +586,9 @@ it('#16171 subtracts enclosed hollows and handles rotated map coordinates, inner
   // Same hollow cube turned (37 deg around Z) and placed at map coordinates.
   const ang = (37 * Math.PI) / 180, ca = Math.cos(ang), sa = Math.sin(ang);
   const mapMatrix = Float64Array.of(ca, sa, 0, 0, -sa, ca, 0, 0, 0, 0, 1, 0, 2_600_000, 1_200_000, 500, 1);
-  expect(partVolume({ ...hollowCube, worldFromObject: mapMatrix })).toBeCloseTo(56, 12);
+  const rotatedHollow = { ...hollowCube, worldFromObject: mapMatrix };
+  expect(partVolume(rotatedHollow)).toBeCloseTo(56, 6);
+  expect(Object.is(partVolume(rotatedHollow), mainPartVolume(rotatedHollow))).toBe(true);
 
   // Solid standing free inside a hollow: [0,4]^3 (64) - [1,3]^3 (8) + [1.5,2.5]^3 (1) = 57.
   const nestedSolid = combineBoxes([
@@ -605,4 +617,89 @@ it('#16171 subtracts enclosed hollows and handles rotated map coordinates, inner
     expect(partVolume(invalid)).toBeNull();
     expect(productVolume([hollowCube, invalid])).toBeNull();
   }
+});
+
+function mainSignedVolume(points: number[][], indices: Uint32Array, origin: number[]): number {
+  let volume = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = Array.from(indices.subarray(i, i + 3), index => points[index].map((v, j) => v - origin[j]));
+    volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+  }
+  return volume;
+}
+
+function mainPartVolume(part: RetainedShapeProduct['parts'][number]): number {
+  const pts = worldPoints(part);
+  return Math.abs(mainSignedVolume(pts, part.indices, pts[0]));
+}
+
+it('#16218 closed outward volumes match main world-coordinate formula to the bit at map coordinates', () => {
+  const boxFaces = [
+    0, 2, 1, 0, 3, 2,
+    4, 5, 6, 4, 6, 7,
+    0, 1, 5, 0, 5, 4,
+    2, 3, 7, 2, 7, 6,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5,
+  ];
+  const flipFaces = (f: number[]) => {
+    const out: number[] = [];
+    for (let i = 0; i < f.length; i += 3) out.push(f[i], f[i + 2], f[i + 1]);
+    return out;
+  };
+  const boxVerts = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => [
+    x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0,
+    x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
+  ];
+  const ang = (37 * Math.PI) / 180, ca = Math.cos(ang), sa = Math.sin(ang);
+  const v5cMatrix = Float64Array.of(ca, sa, 0, 0, -sa, ca, 0, 0, 0, 0, 1, 0, 1_508_050.69, 5_039_449.46, 0, 1);
+
+  // 1. Turned thin wall at issue_098_wall_V5C map coordinates (10 m x 0.2 m x 3 m).
+  const turnedWall = {
+    ...shape.parts[0],
+    positions: Float64Array.from(boxVerts(0, 0, 0, 10, 0.2, 3)),
+    indices: Uint32Array.from(boxFaces),
+    worldFromObject: v5cMatrix,
+  };
+  const wallMain = mainPartVolume(turnedWall);
+  expect(Object.is(partVolume(turnedWall), wallMain)).toBe(true);
+  expect(Object.is(productVolume([turnedWall]), wallMain)).toBe(true);
+  expect(Object.is(retainedReport(engine, 8, [{ ...shape, parts: [turnedWall] }], () => null).products[0].volumeM3, wallMain)).toBe(true);
+
+  // 2. Solid with an enclosed hollow at the same map coordinates.
+  const hollowWall = {
+    ...shape.parts[0],
+    positions: Float64Array.from([...boxVerts(0, 0, 0, 4, 4, 4), ...boxVerts(1, 1, 1, 3, 3, 3)]),
+    indices: Uint32Array.from([...boxFaces, ...flipFaces(boxFaces).map(i => i + 8)]),
+    worldFromObject: v5cMatrix,
+  };
+  const hollowMain = mainPartVolume(hollowWall);
+  expect(Object.is(partVolume(hollowWall), hollowMain)).toBe(true);
+
+  // 3. Two non-layer parts summed in main's exact order.
+  const twoParts = [turnedWall, hollowWall];
+  const twoMain = wallMain + hollowMain;
+  expect(Object.is(productVolume(twoParts), twoMain)).toBe(true);
+  expect(Object.is(retainedReport(engine, 8, [{ ...shape, parts: twoParts }], () => null).products[0].volumeM3, twoMain)).toBe(true);
+
+  // 4. Layered + mixed product at map coordinates uses one shared origin (parts[0][0]) as on main.
+  const bandA = {
+    ...shape.parts[0],
+    layer: { index: 0, materialId: 16 },
+    cappedVolumeM3: 3,
+    positions: Float64Array.from(boxVerts(0, 0, 0, 10, 0.1, 3)),
+    indices: Uint32Array.from(boxFaces.slice(0, 18)),
+    worldFromObject: v5cMatrix,
+  };
+  const bandB = {
+    ...bandA,
+    layer: { index: 1, materialId: 20 },
+    positions: Float64Array.from(boxVerts(0, 0.1, 0, 10, 0.2, 3)),
+    indices: Uint32Array.from(boxFaces.slice(18)),
+  };
+  const mixed = [bandA, bandB, turnedWall];
+  const origin = worldPoints(mixed[0])[0];
+  const mixedMain = Math.abs(mixed.reduce((s, p) => s + mainSignedVolume(worldPoints(p), p.indices, origin), 0));
+  expect(Object.is(productVolume(mixed), mixedMain)).toBe(true);
+  expect(Object.is(retainedReport(engine, 8, [{ ...shape, parts: mixed }], () => null).products[0].volumeM3, mixedMain)).toBe(true);
 });

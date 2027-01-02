@@ -171,11 +171,14 @@ import { openModel } from '@ifc-lite/sdk/headless';
 
 const model = await openModel(await readFile('model.ifc'));
 try {
+  if (model.report.completeness !== 'complete') throw new Error('Incomplete or unknown record scan');
   const report = await model.bim.georef.check();
   const plan = model.bim.georef.planFixes(report, { values: { 'ProjectedCRS.MapUnit': 'METRE' } });
   for (const fix of plan.fixes) console.log(fix.id, fix.status, fix.reason);
   const result = model.bim.georef.fix(plan); // only the `ready` fixes
-  if (result.applied.length > 0) await writeFile('fixed.ifc', model.bim.export.ifc());
+  if (result.applied.length > 0) {
+    await writeFile('fixed.ifc', model.bim.export.ifc(), { flag: 'wx' });
+  }
 } finally {
   model.close();
 }

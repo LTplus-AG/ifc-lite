@@ -87,17 +87,31 @@ approximated with straight segments. The detail level is selectable per
 | `'highest'` | ×4 | 36 (never finer) | Close-up curved detail |
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 
 // At construction…
-const geometry = new GeometryProcessor({ tessellationQuality: 'high' });
-await geometry.init();
+const geometry = new GeometryProcessor({
+  enableInstancing: false,
+  tessellationQuality: 'high',
+});
+const meshes: MeshData[] = [];
+try {
+  await geometry.init();
 
-// …or at runtime, BEFORE processing (already-emitted meshes are not
-// regenerated — reload the model to apply a new level):
-geometry.setTessellationQuality('low');
+  // …or at runtime, BEFORE processing (already-emitted meshes are not
+  // regenerated — reload the model to apply a new level):
+  geometry.setTessellationQuality('low');
 
-const result = await geometry.process(new Uint8Array(buffer));
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete' && event.skippedHungElements) {
+      throw new Error('Geometry skipped some elements');
+    }
+  }
+} finally {
+  geometry.dispose();
+}
 ```
 
 The same knob exists on the raw WASM API for consumers driving
@@ -177,15 +191,27 @@ classDiagram
 ### Accessing Mesh Data
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
 
-const geometry = new GeometryProcessor();
-await geometry.init();
-
-const result = await geometry.process(new Uint8Array(buffer));
+const geometry = new GeometryProcessor({ enableInstancing: false });
+const meshes: MeshData[] = [];
+let coordinateInfo: CoordinateInfo | undefined;
+try {
+  await geometry.init();
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete') {
+      if (event.skippedHungElements) throw new Error('Geometry skipped some elements');
+      coordinateInfo = event.coordinateInfo;
+    }
+  }
+} finally {
+  geometry.dispose();
+}
 
 // Get all meshes, also type geometry, rooms and openings (see "Batching" to draw only the building)
-for (const mesh of result.meshes) {
+for (const mesh of meshes) {
   console.log(`Entity #${mesh.expressId}:`);
   console.log(`  Vertices: ${mesh.positions.length / 3}`);
   console.log(`  Triangles: ${mesh.indices.length / 3}`);
@@ -193,10 +219,10 @@ for (const mesh of result.meshes) {
 }
 
 // Find mesh by entity ID
-const wallMesh = result.meshes.find(m => m.expressId === wallId);
+const wallMesh = meshes.find(m => m.expressId === wallId);
 
-// Precomputed model bounds (from coordinate info on the result)
-const bounds = result.coordinateInfo.shiftedBounds;
+// Precomputed model bounds (from coordinate info on the complete event)
+const bounds = coordinateInfo?.shiftedBounds;
 console.log(`Model bounds:`, bounds);
 ```
 
@@ -366,10 +392,7 @@ import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geome
 import { Renderer } from '@ifc-lite/renderer';
 
 const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
-await geometry.init();
-
 const renderer = new Renderer(canvas);
-await renderer.init();
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
@@ -377,29 +400,42 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
 const isBuilt = (mesh: MeshData) =>
   isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
-// Stream geometry progressively
-for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
-  switch (event.type) {
-    case 'start':
-      console.log('Starting geometry extraction');
-      break;
+try {
+  await geometry.init();
+  await renderer.init();
 
-    case 'batch':
-      // Upload meshes to GPU as they arrive
-      renderer.addMeshes(event.meshes.filter(isBuilt), true);  // isStreaming = true
+  // Stream geometry progressively
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    switch (event.type) {
+      case 'start':
+        console.log('Starting geometry extraction');
+        break;
 
-      // Render current state
-      renderer.render();
-      console.log(`Meshes so far: ${event.totalSoFar}`);
-      break;
+      case 'unitRefused':
+        throw new Error('Unusable length unit');
 
-    case 'complete':
-      // Finalize rendering
-      renderer.fitToView();
-      renderer.render();
-      console.log(`Complete: ${event.totalMeshes} meshes`);
-      break;
+      case 'batch':
+        // Upload meshes to GPU as they arrive
+        if (!renderer.addMeshes(event.meshes.filter(isBuilt), true).ok) {
+          throw new Error('GPU upload failed');
+        }
+
+        // Render current state
+        renderer.render();
+        console.log(`Meshes so far: ${event.totalSoFar}`);
+        break;
+
+      case 'complete':
+        if (event.skippedHungElements) throw new Error('Geometry skipped some elements');
+        // Finalize rendering
+        renderer.fitToView();
+        renderer.render();
+        console.log(`Complete: ${event.totalMeshes} meshes`);
+        break;
+    }
   }
+} finally {
+  geometry.dispose();
 }
 ```
 
@@ -425,11 +461,15 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
 
 // Explicit worker-pool streaming
 for await (const event of geometry.processParallel(new Uint8Array(buffer))) {
+  if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+  if (event.type === 'complete' && event.skippedHungElements) {
+    throw new Error('Geometry skipped some elements');
+  }
   if (event.type !== 'batch') continue;
   const placed = event.meshes.filter(
     (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
   );
-  renderer.addMeshes(placed, true);
+  if (!renderer.addMeshes(placed, true).ok) throw new Error('GPU upload failed');
 }
 ```
 
@@ -446,17 +486,20 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
 
 for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
   switch (event.type) {
+    case 'unitRefused':
+      throw new Error('Unusable length unit');
     case 'batch':
       // Note: multiple meshes may share an expressId (one per material/part);
       // group by expressId for per-element rendering or picking.
-      renderer.addMeshes(
+      if (!renderer.addMeshes(
         event.meshes.filter(
           (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
         ),
         true,
-      );
+      ).ok) throw new Error('GPU upload failed');
       break;
     case 'complete':
+      if (event.skippedHungElements) throw new Error('Geometry skipped some elements');
       renderer.fitToView();
       renderer.render();
       break;
@@ -472,6 +515,8 @@ even if a later batch succeeds. A pool can report the refusal after
 `rtcOffset`, when it encounters the first affected jobs. A refused load
 can reach `complete` with zero meshes and no `batch` event, even on the
 small-file path. Treat the result as incomplete when presenting totals.
+
+Other ways: `process` when you want one awaited `GeometryResult`; `processStreaming` when you must stay on the main thread.
 
 Use `canRunWorkerPool()` from `@ifc-lite/geometry` to check worker support.
 Pass the uncompressed source size in bytes to `canRunWorkerPool(byteLength)`
@@ -635,11 +680,12 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer), {
   signal: controller.signal,
   hungJobTimeoutMs: DEFAULT_HUNG_JOB_TIMEOUT_MS,
 })) {
+  if (event.type === 'unitRefused') throw new Error('Unusable length unit');
   if (event.type === 'batch') {
     const placed = event.meshes.filter(
       (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
     );
-    renderer.addMeshes(placed, true);
+    if (!renderer.addMeshes(placed, true).ok) throw new Error('GPU upload failed');
   }
   if (event.type === 'complete' && event.skippedHungElements) {
     const { expressIds, byType } = event.skippedHungElements;
@@ -841,21 +887,32 @@ batched draw calls (one `BatchedMesh` per colour group), so a model with many
 repeated elements still renders in a handful of draws — no manual step:
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
-const geometry = new GeometryProcessor();
-await geometry.init();
-
-const result = await geometry.process(new Uint8Array(buffer));
+const geometry = new GeometryProcessor({ enableInstancing: false });
+const meshes: MeshData[] = [];
+try {
+  await geometry.init();
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete' && event.skippedHungElements) {
+      throw new Error('Geometry skipped some elements');
+    }
+  }
+} finally {
+  geometry.dispose();
+}
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-const model = selectModelMeshes(result.meshes) // without type geometry
-  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+const model = meshes.filter(
+  (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+);
 
 // The renderer batches by colour when you load the meshes.
-renderer.loadGeometry(model);
+if (!renderer.loadGeometry(model).ok) throw new Error('GPU upload failed');
 ```
 
 In addition, repeated opaque geometry (e.g. Tekla-style bolt/part repetition)
@@ -963,8 +1020,7 @@ Use streaming for large files:
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
-const geometry = new GeometryProcessor();
-await geometry.init();
+const geometry = new GeometryProcessor({ enableInstancing: false });
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
@@ -972,12 +1028,23 @@ const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpening
 const isBuilt = (mesh: MeshData) =>
   isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
 
-// Stream geometry in batches
-for await (const event of geometry.processStreaming(new Uint8Array(buffer), undefined, 50)) {
-  if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes.filter(isBuilt), true);
-    console.log(`Meshes so far: ${event.totalSoFar}`);
+try {
+  await geometry.init();
+  // Stream geometry in batches
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') {
+      if (!renderer.addMeshes(event.meshes.filter(isBuilt), true).ok) {
+        throw new Error('GPU upload failed');
+      }
+      console.log(`Meshes so far: ${event.totalSoFar}`);
+    }
+    if (event.type === 'complete' && event.skippedHungElements) {
+      throw new Error('Geometry skipped some elements');
+    }
   }
+} finally {
+  geometry.dispose();
 }
 ```
 
@@ -986,11 +1053,13 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer), unde
 To only render specific entity types, filter the meshes after processing:
 
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { parseModel } from '@ifc-lite/parser';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 
-const parser = new IfcParser();
-const store = await parser.parseColumnar(buffer);
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan (${report.completeness})`);
+}
 
 // Get expressIds for types you want
 const wantedIds = new Set([
@@ -1001,13 +1070,24 @@ const wantedIds = new Set([
 ]);
 
 // Process all geometry
-const geometry = new GeometryProcessor();
-await geometry.init();
-const result = await geometry.process(new Uint8Array(buffer));
+const geometry = new GeometryProcessor({ enableInstancing: false });
+const meshes: MeshData[] = [];
+try {
+  await geometry.init();
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete' && event.skippedHungElements) {
+      throw new Error('Geometry skipped some elements');
+    }
+  }
+} finally {
+  geometry.dispose();
+}
 
 // Filter meshes
-const filteredMeshes = result.meshes.filter(m => wantedIds.has(m.expressId));
-renderer.loadGeometry(filteredMeshes);
+const filteredMeshes = meshes.filter(m => wantedIds.has(m.expressId));
+if (!renderer.loadGeometry(filteredMeshes).ok) throw new Error('GPU upload failed');
 ```
 
 ## Geometry Statistics

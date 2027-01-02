@@ -87,7 +87,7 @@ const member = bim.structural.members()[0];
 if (!member) throw new Error('This example needs a structural member');
 bim.store.editStructuralEntity(modelId, member.expressId, { Name: 'Reviewed member' });
 const { writeFile } = await import('node:fs/promises');
-await writeFile('edited.ifc', bim.export.ifc());
+await writeFile('edited.ifc', bim.export.ifc(), { flag: 'wx' });
 ```
 
 Run `ifc-lite run save.js model.ifc` on a file with a structural member.
@@ -124,7 +124,7 @@ ifc-lite derive-structural model.ifc --dry-run --json
 ifc-lite derive-structural model.ifc --out analytical.ifc
 ```
 
-The default refuses a file that already has an analysis model. Use
+The default refuses a file that already has an analysis model. Running the command again on a file it derived itself writes nothing, because the elements already have counterparts, and isn't an error. Use
 `--analysis-model-exists add` only when you intend to add missing counterparts.
 Run `ifc-lite derive-structural --help` for tolerance and support options.
 

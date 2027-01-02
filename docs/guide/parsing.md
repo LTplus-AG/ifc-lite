@@ -96,12 +96,14 @@ Use `parseModel` for a validated STEP or IFCZIP input and a structured record-sc
 ```typescript
 import { parseModel, IfcInputError } from '@ifc-lite/parser';
 
-const bytes = await fetch('model.ifc').then(response => response.arrayBuffer());
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const bytes = await response.arrayBuffer();
 try {
   const { store, report } = await parseModel(bytes, { label: 'model.ifc' });
   console.log(store.schemaVersion, store.entityCount);
   if (report.completeness !== 'complete') {
-    console.warn(report.completeness, report.diagnostics);
+    throw new Error(`Incomplete record scan: ${report.completeness}`);
   }
 } catch (error) {
   if (!(error instanceof IfcInputError)) throw error;
@@ -132,33 +134,23 @@ Existing tolerant `IfcParser.parseColumnar` behavior is unchanged. Its optional 
 
 ## Client-Side Parsing
 
-### Basic Parsing
+<a id="basic-parsing"></a>
+### Recommended: `parseModel`
 
-Start with [parseModel](#load-step-data-without-a-viewer). It validates the
-envelope and uses `parseColumnar` internally (`parseColumnar` centralizes scan
-selection across pre-scanned indexes, the browser worker scanner, the WASM byte
-scanner, and the TypeScript tokenizer fallback). Reserve the lower-level
-`parseColumnar` examples below for intentional recovery when you have already
-checked the envelope and inspect `onScanReport`.
-
-For schema detection without building the entity store, pass the STEP bytes and
-their parsed header to `detectSchemaVersion(bytes, parseSourceHeader(bytes))`.
-`schemaFromIdentifier(identifier)` maps one `FILE_SCHEMA` identifier to its
-family (`IFC4X3_ADD2` -> `IFC4X3`). IFC 4.4 drafts (`IFC4X4_DEV_*`,
-`IFC4X4_PREVIEW_*`) read as `IFC4X3`, which 4.4 extends, and the parser reports
-a `schema:` line on `onDiagnostic` for them. All three are exported by
-`@ifc-lite/parser`.
-
-### Columnar Parsing (Recommended)
-
-The columnar parser returns an `IfcDataStore` with memory-efficient data structures:
+Start with [`parseModel`](#load-step-data-without-a-viewer) and check
+`report.completeness` before using the returned store:
 
 ```typescript
-const store = await parser.parseColumnar(buffer, {
+import { parseModel } from '@ifc-lite/parser';
+
+const { store, report } = await parseModel(buffer, {
   onProgress: ({ phase, percent }) => {
     console.log(`${phase}: ${percent}%`);
-  }
+  },
 });
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan (${report.completeness})`);
+}
 
 // Access entities by type
 const wallIds = store.entityIndex.byType.get('IFCWALL') ?? [];
@@ -173,7 +165,46 @@ console.log(`Entities: ${store.entityCount}`);
 console.log(`Parse time: ${store.parseTime}ms`);
 ```
 
-### Browser Worker Mode
+For schema detection without building the entity store, pass the STEP bytes and
+their parsed header to `detectSchemaVersion(bytes, parseSourceHeader(bytes))`.
+`schemaFromIdentifier(identifier)` maps one `FILE_SCHEMA` identifier to its
+family (`IFC4X3_ADD2` -> `IFC4X3`). IFC 4.4 drafts (`IFC4X4_DEV_*`,
+`IFC4X4_PREVIEW_*`) read as `IFC4X3`, which 4.4 extends, and the parser reports
+a `schema:` line on `onDiagnostic` for them. All three are exported by
+`@ifc-lite/parser`.
+
+### Other ways
+
+Use these alternatives only when you need their specific behavior:
+
+- **`IfcParser.parseColumnar`** — read a damaged file on purpose without envelope checks (`parseModel` validates the envelope and calls `parseColumnar` internally, which centralizes scan selection across pre-scanned indexes, the browser worker scanner, the WASM byte scanner, and the TypeScript tokenizer fallback).
+- **`WorkerParser`** (from `@ifc-lite/parser/browser`) — run columnar parsing in a Web Worker when a browser page must stay responsive. Like `parseColumnar` it does not check the file and returns no scan report: check the bytes with `validateStepInput` first, the store with `assertParsedEntities`, and watch `onDiagnostic` for refused records.
+- **`parseAuto`** — accept mixed STEP and IFC5 (IFCX) files (see [IFC5 (IFCX) Parsing](#ifc5-ifcx-parsing)).
+
+<a id="columnar-parsing-recommended"></a>
+#### Damaged-file recovery: `parseColumnar`
+
+Reserve `IfcParser.parseColumnar` for intentional recovery when you have already
+checked the envelope and inspect `onScanReport`:
+
+```typescript
+import { IfcParser } from '@ifc-lite/parser';
+
+const parser = new IfcParser();
+const store = await parser.parseColumnar(buffer, {
+  onProgress: ({ phase, percent }) => {
+    console.log(`${phase}: ${percent}%`);
+  },
+  onScanReport: (report) => {
+    if (report.completeness !== 'complete') {
+      console.warn(report.completeness, report.diagnostics);
+    }
+  },
+});
+```
+
+<a id="browser-worker-mode"></a>
+#### Browser Worker Mode (`WorkerParser`)
 
 For non-blocking parsing in the browser, `WorkerParser` runs the columnar
 parser in a Web Worker. It takes a `SharedArrayBuffer` (so the same bytes can
@@ -182,22 +213,26 @@ cross-origin-isolated page:
 
 ```typescript
 import { WorkerParser } from '@ifc-lite/parser/browser';
+import { assertParsedEntities, parseModel, validateStepInput } from '@ifc-lite/parser';
 
 if (WorkerParser.isSupported()) {
-  // Copy the file bytes into a SharedArrayBuffer
-  const sab = new SharedArrayBuffer(buffer.byteLength);
-  new Uint8Array(sab).set(new Uint8Array(buffer));
+  // The worker parses tolerantly and sends no scan report, so check the file here.
+  // validateStepInput also unwraps IFCZIP: copy its result, not the raw file.
+  const bytes = await validateStepInput(new Uint8Array(buffer), 'model.ifc');
+  const sab = new SharedArrayBuffer(bytes.byteLength);
+  new Uint8Array(sab).set(bytes);
 
   const parser = new WorkerParser();
   const controller = new AbortController();
   try {
     const store = await parser.parseColumnar(sab, {
       signal: controller.signal,
+      onDiagnostic: (message) => console.warn(message), // refused records are reported here
       onProgress: ({ phase, percent }) => {
-        // Updates from worker thread
         updateProgressUI(phase, percent);
       }
     });
+    assertParsedEntities(store, bytes, 'model.ifc');
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       // Cancelled — see below.
@@ -216,7 +251,10 @@ if (WorkerParser.isSupported()) {
   // cancels only that parse, while `terminate()` cancels every in-flight parse.
 } else {
   // Fall back to the in-process parser (no SAB / not cross-origin isolated)
-  const store = await new IfcParser().parseColumnar(buffer);
+  const { store, report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') {
+    throw new Error(`Incomplete record scan: ${report.completeness}`);
+  }
 }
 ```
 
@@ -244,46 +282,64 @@ To use a custom worker script, pass `new WorkerParser({ workerUrl })`, or
 `releaseSpareParserWorker`. A prepared spare worker is taken by the next
 `WorkerParser.parseColumnar` call that has no custom `workerUrl`.
 
-### Streaming Geometry
+<a id="streaming-geometry"></a>
+### Loading Geometry Alongside Data
 
-For large files, stream geometry progressively using `GeometryProcessor.processStreaming()`:
+Use `new GeometryProcessor({ enableInstancing: false })` with `processAdaptive`,
+keep placed building parts only (`isPlacedGeometryClass`), and upload once with
+`renderer.loadGeometry`:
 
 ```typescript
-import { IfcParser } from '@ifc-lite/parser';
+import { parseModel } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
-const parser = new IfcParser();
-const geometry = new GeometryProcessor();
-await geometry.init();
-
-// Parse first (fast, metadata only)
-const store = await parser.parseColumnar(buffer);
+const bytes = new Uint8Array(buffer);
+const { store, report } = await parseModel(bytes);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan (${report.completeness})`);
+}
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
-const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building
-const isBuilt = (mesh: MeshData) =>
-  isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '');
+const notBuilt = new Set([
+  'IFCSPACE',
+  'IFCSPATIALZONE',
+  'IFCOPENINGELEMENT',
+  'IFCOPENINGSTANDARDCASE',
+  'IFCVIRTUALELEMENT',
+]);
+const isBuilt = (mesh: MeshData) => {
+  const typeName = (mesh.ifcType || store.entities.getTypeName(mesh.expressId)).toUpperCase();
+  return isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.has(typeName);
+};
 
-// Stream geometry progressively
-for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
-  switch (event.type) {
-    case 'start':
-      console.log(`Starting geometry extraction`);
-      break;
-    case 'batch':
-      // Add meshes to renderer as they arrive
-      renderer.addMeshes(event.meshes.filter(isBuilt), true);  // isStreaming = true
-      progressBar.value = event.totalSoFar;  // cumulative mesh count (no percentage on batch events)
-      break;
-    case 'complete':
+const meshes: MeshData[] = [];
+const geometry = new GeometryProcessor({ enableInstancing: false });
+try {
+  await geometry.init();
+  for await (const event of geometry.processAdaptive(bytes)) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') {
+      meshes.push(...event.meshes.filter(isBuilt));
+      progressBar.value = event.totalSoFar;  // cumulative mesh count
+    } else if (event.type === 'complete') {
       console.log(`Done: ${event.totalMeshes} meshes`);
-      renderer.fitToView();
-      break;
+    }
   }
+} finally {
+  geometry.dispose();
 }
+
+if (!renderer.loadGeometry(meshes).ok) throw new Error('GPU upload failed');
+renderer.fitToView();
+renderer.render();
 ```
+
+To show a first picture while a large file loads, call
+`renderer.addMeshes(event.meshes.filter(isBuilt), true)` inside each `'batch'`
+event instead of collecting into `meshes` first, and stop when its `.ok` is false.
+`processAdaptive` works without `SharedArrayBuffer` too. Use `selectModelMeshes` instead of
+`isPlacedGeometryClass` only when explicitly showing a type library.
 
 ## On-Demand Property Extraction
 
@@ -291,13 +347,17 @@ Properties and quantities are extracted lazily for better performance with large
 
 ```typescript
 import {
+  parseModel,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
   extractEntityAttributesOnDemand
 } from '@ifc-lite/parser';
 
 // Parse without pre-loading properties
-const store = await parser.parseColumnar(buffer);
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan (${report.completeness})`);
+}
 
 // Extract properties only when needed
 const wallId = wallIds[0];
@@ -365,8 +425,11 @@ for (const id of wallIds) {
 `extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
 includes populated attributes such as `GlobalId`, `OwnerHistory`,
 `ObjectPlacement`, and `Representation` in the named attribute list. Entity
-references are returned as numeric STEP IDs. Omit the option to use the
-default display list.
+references are returned as numeric STEP IDs. Lists, such as the
+`RelatedObjects` of a relationship, are not returned; to get from a part to its
+type, use
+`store.relationships.getRelated(id, RelationshipType.DefinesByType, 'inverse')[0]`.
+Omit the option to use the default display list.
 
 ### Type-Inherited Properties
 
@@ -404,13 +467,13 @@ sequenceDiagram
     participant Store
     participant Source
 
-    App->>Parser: parseColumnar(buffer)
+    App->>Parser: parseModel(buffer)
     Parser->>Store: Build entity index
     Parser->>Store: Build on-demand maps
     Note over Store: entityId -> [psetIds]
-    Parser-->>App: IfcDataStore (no properties yet)
+    Parser-->>App: { store, report } (no properties yet)
 
-    App->>Store: extractPropertiesOnDemand(wallId)
+    App->>Store: extractPropertiesOnDemand(store, wallId)
     Store->>Store: Lookup psetIds for wallId
     Store->>Source: Parse pset entities from buffer
     Store-->>App: PropertySet[]
@@ -901,8 +964,9 @@ For production deployments, use the server for parallel processing and caching:
 ```typescript
 import { IfcServerClient } from '@ifc-lite/server-client';
 
+// The native binary listens on 8080 unless PORT is set. Port 3001 is the Docker host mapping (`-p 3001:8080`) or an explicit PORT=3001.
 const client = new IfcServerClient({
-  baseUrl: 'http://localhost:3001'
+  baseUrl: 'http://localhost:8080'
 });
 
 // Parquet format (much smaller than JSON; see the Performance guide)
@@ -935,6 +999,13 @@ controls scratch-vector lifetime; reuse does not promise physical memory release
 ## Parse Options
 
 ```typescript
+import type {
+  EntityScanReport,
+  IfcDataStore,
+  PreScannedEntityIndex,
+  WasmScanApi,
+} from '@ifc-lite/parser';
+
 interface ParseOptions {
   // Progress callback
   onProgress?: (progress: { phase: string; percent: number }) => void;
@@ -943,7 +1014,7 @@ interface ParseOptions {
   onDiagnostic?: (message: string) => void;
 
   // Record-scan coverage report (the same report parseModel returns)
-  onScanReport?: (report: import('@ifc-lite/parser').EntityScanReport) => void;
+  onScanReport?: (report: EntityScanReport) => void;
 
   // Optional IfcAPI instance for WASM-accelerated entity scanning
   wasmApi?: WasmScanApi;
@@ -968,15 +1039,22 @@ interface ParseOptions {
   // Pre-built entity index from another worker (e.g. the streaming geometry pre-pass)
   preScannedEntityIndex?: PreScannedEntityIndex;
 }
+```
 
-const store = await parser.parseColumnar(buffer, {
+```typescript
+import { parseModel } from '@ifc-lite/parser';
+
+const { store, report } = await parseModel(buffer, {
   deferPropertyAtomIndex: true,
   onProgress: ({ phase, percent }) => console.log(`${phase}: ${percent}%`)
 });
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete record scan: ${report.completeness}`);
+}
 ```
 
 Tessellation and geometry quality are configured on the `GeometryProcessor`,
-not on `parseColumnar()`.
+not on `parseModel()` or `parseColumnar()`.
 
 ## IfcDataStore Structure
 
@@ -1015,6 +1093,26 @@ interface IfcDataStore {
 ```
 
 Source-empty server stores can provide `resolvedClassifications`, an optional map from entity express IDs to `ClassificationInfo[]`. `extractClassificationsOnDemand` combines the entity's rows with those inherited through `IfcRelDefinesByType`, using the relationship graph to confirm classification associations. The server derives classifications and relationships from the same immutable IFC input. Repeated relationships may produce multiple resolved rows for one deduplicated graph edge. When resolved rows are absent, the parser returns unresolved markers instead of certifying classification attributes. Source-bearing stores decode classification references from their IFC bytes and memoize each shared reference per store and overlay revision. Replacing source bytes or editing the overlay invalidates the decoded-reference cache; callers still receive independent result objects.
+
+`IfcDataStore.lengthUnitSource` says where `lengthUnitScale` came from:
+`'declared'` when the first `IFCPROJECT`'s `IFCUNITASSIGNMENT` declares a
+`LENGTHUNIT` that resolves, and `'default'` when the scale is the unconfirmed
+`1.0` (metres) assumed otherwise, for example with no `IFCPROJECT`, no
+`UnitsInContext` or no `LENGTHUNIT`, or with a conversion-based unit whose chain
+of units is broken, loops or is too long. An SI prefix IFC does not define, such as
+`.BANANA.`, is left out and also gives `'default'`; if a conversion factor is
+stated in such a unit, `lengthUnitScale` is that factor rather than `1.0`.
+Prefixes and unit types are read in any case. A defaulted unit is also reported once per
+parse through `onDiagnostic`, as a line starting with `units: `. A caller that
+compares lengths, areas or volumes, such as an IDS check, can use it to
+qualify or withhold a result. The worker transport carries the field; it is
+absent on stores not parsed from STEP here.
+
+### Borrowing compact entity columns
+
+`CompactEntityIndex.getColumns()` exposes the four numeric backing arrays (`expressIds`, `byteOffsets`, `byteLengths`, `typeIndices`) and a copy of the `typeStrings` list. This supports column-aware consumers such as binary cache serialization without creating a reference object for every entity.
+
+The numeric arrays are borrowed and must not be mutated. They remain valid until their owner detaches them. A transport may transfer the arrays when retiring the owning index; cache consumers must not detach them. Changing the returned string list does not change the index. Generic map-compatible indexes remain supported by the parser and cache interfaces.
 
 ### Native Rust owned index columns
 
@@ -1070,6 +1168,10 @@ relationship names. An element that is both contained and aggregated is
 listed once, under the container that contains it. An aggregated container, such as
 a building under a site, is a child node instead.
 
+Parsed, worker-hydrated and server-loaded spatial hierarchies use the shared
+`spatialLookups` helper from `@ifc-lite/data`. `getPath` accepts both a spatial
+node and a contained object; containing-space queries follow live membership.
+
 ## Schema Support
 
 IFC2X3, IFC4 and IFC4X3 are parsed with the same pipeline. `SCHEMA_REGISTRY`
@@ -1118,58 +1220,57 @@ if (isKnownEntity('IFCWALL')) {
 }
 ```
 
+### Canonical names in a schema registry
+
+`getCanonicalEntityName(registry, type)` resolves an exact EXPRESS entity name from one schema registry, case-insensitively. It returns `undefined` for an unknown name. Registries remain mutable: adding, deleting or reordering entity keys updates the next lookup, and case-colliding keys retain the first own-key match. Definitions are read from the current registry rather than cached metadata. Bundled registries are plain data. You can pass a registry directly to `structuredClone` or `postMessage`. A copy has independent definitions and lookups.
+
+```ts
+import { getCanonicalEntityName, getSchemaRegistryForVersion } from '@ifc-lite/parser';
+const registry = getSchemaRegistryForVersion('IFC4X3');
+const entityName = getCanonicalEntityName(registry, 'IFCRAILWAY');
+```
+
+For a finite synchronous operation that resolves many records, `createSchemaEntityNameSnapshot(registry)` captures ordered entity keys once. Pass the snapshot as the optional final argument to `getCanonicalEntityName`, `getAttributeNamesForSchema`, or `resolveEffectiveEntityRecord`. Metadata definitions remain live; keys added or reordered after capture are observed by a fresh snapshot or a normal public lookup. A snapshot from another registry is ignored. Native Group operations create a fresh snapshot for each graph; they do not freeze the public registry.
+
+```ts
+import { createSchemaEntityNameSnapshot, getAttributeNamesForSchema, getSchemaRegistryForVersion } from '@ifc-lite/parser';
+const registry = getSchemaRegistryForVersion('IFC4X3');
+const names = createSchemaEntityNameSnapshot(registry);
+const attributes = getAttributeNamesForSchema('IFCRAILWAY', 'IFC4X3', names);
+```
+
 ## Advanced Extractors
 
 ### Materials
 
 ```typescript
-import {
-  extractMaterials,
-  getMaterialForElement,
-  getMaterialNameForElement
-} from '@ifc-lite/parser';
+import { extractMaterialsOnDemand } from '@ifc-lite/parser';
 
-// The batch extractors read the legacy Map representation from a
-// ParseResult (`parser.parse`), so pass its entity maps, not the store.
-const materials = extractMaterials(parseResult.entities, parseResult.entityIndex.byType);
+const material = extractMaterialsOnDemand(store, wallId);
+if (material) {
+  console.log(`Material (${material.type}): ${material.name ?? '(unnamed)'}`);
 
-// Get material for an element
-// getMaterialForElement returns a material express id (or undefined)
-const materialId = getMaterialForElement(wallId, materials);
-if (materialId !== undefined) {
-  const material = materials.materials.get(materialId);
-  if (material) {
-    console.log(`Material: ${material.name}`);
-  }
-
-  // Layered materials resolve to a MaterialLayerSet of layer ids
-  const layerSet = materials.materialLayerSets.get(materialId);
-  if (layerSet) {
-    for (const layerId of layerSet.layers) {
-      const layer = materials.materialLayers.get(layerId);
-      if (!layer) continue;
-      const layerMat = materials.materials.get(layer.material);
-      // layer.thickness is in the file's length unit
-      console.log(`  Layer: ${layerMat?.name ?? layer.material} (${layer.thickness})`);
-    }
+  // Layered materials carry resolved layer entries (thickness is in metres)
+  for (const layer of material.layers ?? []) {
+    console.log(`  Layer: ${layer.materialName ?? '(unnamed)'} (${layer.thickness})`);
   }
 }
 ```
+
+Use `extractAllMaterialsOnDemand(store, wallId, view?)` when an element may carry
+more than one material association.
 
 ### Georeferencing
 
 ```typescript
 import {
-  extractGeoreferencing,
-  transformToWorld,
-  transformToLocal
+  extractGeoreferencingOnDemand,
+  transformToWorld
 } from '@ifc-lite/parser';
 
-// Pass a ParseResult's entity maps (`parser.parse`), not the columnar store.
-// It always returns an object; hasGeoreference says whether the model has one.
-const georef = extractGeoreferencing(parseResult.entities, parseResult.entityIndex.byType);
+const georef = extractGeoreferencingOnDemand(store);
 
-if (georef.hasGeoreference) {
+if (georef?.hasGeoreference) {
   console.log(`CRS: ${georef.projectedCRS?.name}`);
   console.log(`Eastings: ${georef.mapConversion?.eastings}`);
   console.log(`Northings: ${georef.mapConversion?.northings}`);
@@ -1182,33 +1283,46 @@ if (georef.hasGeoreference) {
 }
 ```
 
+Stores reconstructed without STEP resource rows can supply immutable
+`IfcDataStore.georeferencing` (`GeoreferenceInfo` or `null`) alongside
+`lengthUnitScale`. `extractGeoreferencingOnDemand` uses this pre-extracted
+fact before scanning STEP bytes. An absent field retains ordinary source
+extraction; `null` explicitly records that no georeference was supplied. The
+worker transport preserves these fields when reconstructing a store.
+
+`computeTransformMatrix(MapConversion)` derives the canonical 4×4 matrix
+from the current conversion, including its optional axis scale factors.
+
+`mapAxisPair(xAxisAbscissa, xAxisOrdinate)` returns the direction a map
+conversion states as `[abscissa, ordinate]`. The two attributes are a direction
+only together: with one missing it returns `[1, 0]`, no rotation, the same
+reading `computeTransformMatrix` uses.
+
 ### Classifications
 
 ```typescript
 import {
-  extractClassifications,
-  getClassificationsForElement,
-  groupElementsByClassification
+  extractClassificationsOnDemand,
+  buildClassificationUsageTree
 } from '@ifc-lite/parser';
 
-// Pass a ParseResult's entity maps (`parser.parse`), not the columnar store.
-const classifications = extractClassifications(parseResult.entities, parseResult.entityIndex.byType);
-
-// Get classifications for an element
-const codes = getClassificationsForElement(wallId, classifications);
+// Get classifications for one element (including inherited type classifications)
+const codes = extractClassificationsOnDemand(store, wallId);
 for (const code of codes) {
   console.log(`${code.identification} - ${code.name}`);
-  // e.g., "Pr_60_10_32 - External walls". code.referencedSource is the parent
-  // classification or reference; getClassificationPath(code.id, classifications)
-  // walks up to the owning system.
+  // e.g., "Pr_60_10_32 - External walls"; code.path walks up the reference chain
 }
 
-// Group elements by classification
-const groups = groupElementsByClassification(classifications);
-groups.forEach((elementIds, code) => {
-  console.log(`${code}: ${elementIds.length} elements`);
-});
+// Group elements by classification across the model
+const tree = buildClassificationUsageTree(store);
+for (const system of tree) {
+  console.log(`${system.Name ?? system.kind}: ${system.children.length} references`);
+}
 ```
+
+The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
+
+`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. By default a reference on a type is listed under the type's occurrences. Pass `buildClassificationUsageTree(store, mutationView, 'direct')` to keep each reference on its assigned entity, including types. Direct mode also includes unassigned systems declared in the STEP file. To browse direct assignments to elements only, intersect each node's `elementIds` with the model's `IfcElement` occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
 
 ### Volume by material member
 
@@ -1263,6 +1377,16 @@ so `complete` is false. Server-parsed stores without source bytes provide
 raw quantity values without the unit references needed to convert them.
 Their volumes are `null` and `complete` is false.
 
+### Material occurrence precedence
+
+`extractAllMaterialsOnDemand(store, entityId, view)` returns every occurrence assignment, falling back to the entity's type only when the occurrence has none. The optional native mutation view applies current relationship retargeting, deletions, aliases, material edits and newly authored assignment shapes through the same effective readers used for STEP export.
+
+`extractMaterialPropertiesOnDemand(store, entityId, view, revision)` uses the same current assignments for generic material property groups. The newest edit wins across named and positional spellings for the same slot, matching exported records. An unset layer `IsVentilated` remains undefined rather than becoming an explicit false value.
+
+Measure can use a common density across all materials without knowing their proportions. Different densities require a complete set of volume fractions or layer thicknesses. An explicitly declared density unit must identify mass per volume.
+
+`materialAssignmentsAvailable(store, entityId, view)` reports whether the supplied graph and current edits can prove the complete selected material membership. Source-empty transport without membership data, or with relevant edits to unavailable source relationship records, yields `false`; retained source markers and authored records do not establish a complete count. The Assistant reports null totals and unverified source markers in those cases.
+
 ### Other on-demand readers
 
 `@ifc-lite/parser` exports more store readers than this page walks through.
@@ -1288,133 +1412,6 @@ Most read one entity from an `IfcDataStore`. The table lists the common ones;
 | `declaredPlaneAngleToRadians(source, entityIndex, projectId, onDiagnostic?)` | The size of the project's angle unit in radians as geometry reads it, or `undefined` when it declares none that can be used, where the radian applies |
 | `extractCostOnDemand(store, options?)` | The 5D cost graph (`CostGraphExtraction`) |
 
-## Error Handling
-
-```typescript
-import { IfcParser } from '@ifc-lite/parser';
-
-const parser = new IfcParser();
-
-try {
-  const store = await parser.parseColumnar(buffer);
-} catch (error) {
-  // parseColumnar is tolerant: a file whose schema does not resolve is read as
-  // IFC4, and malformed records are dropped and reported through onDiagnostic /
-  // onScanReport rather than thrown. parseModel() adds an input check first: it
-  // throws IfcInputError for empty input, a bad IFCZIP archive, a file with no
-  // STEP header, a truncated file (no END-ISO-10303-21;), no DATA section, or a DATA section whose content holds
-  // no readable record. Records inside a valid envelope are still parsed tolerantly; read the returned scan report to judge coverage.
-  if (error instanceof Error) {
-    console.error(`Parse failed: ${error.message}`);
-  } else {
-    throw error;
-  }
-}
-```
-
-## Performance Comparison
-
-| Mode | Use Case | Memory | Speed |
-|------|----------|--------|-------|
-| `parse()` | Small files, full object access | High | Moderate |
-| `parseColumnar()` | Most use cases | Low | Fast |
-| `GeometryProcessor.processStreaming()` | Large files | Very Low | Progressive |
-| Server | Production, caching | Server-side | Fastest (cached) |
-
-For measured numbers, see the [Performance guide](performance.md).
-
-### Performance Tips
-
-1. **Use columnar parsing** - `parseColumnar()` for best memory efficiency
-2. **Use on-demand properties** - Don't pre-load all properties
-3. **Use workers** - Import from `@ifc-lite/parser/browser` for non-blocking
-4. **Use server for large files** - Parallel processing and caching
-
-## Multi-Model Loading
-
-When working with multiple IFC files (e.g., architectural, structural, and MEP models), use the federation system to load and coordinate them with unified selection and visibility. Each model receives an ID offset to prevent express ID collisions across files. See the [Federation Guide](federation.md) for details on multi-model loading, global ID resolution, and coordinated visibility control.
-
-## Next Steps
-
-- [Server Guide](server.md) - Server-based parsing with caching
-- [Geometry Guide](geometry.md) - Process geometry
-- [Query Guide](querying.md) - Query parsed data
-- [Federation Guide](federation.md) - Load and coordinate multiple models
-- [API Reference](../api/typescript.md) - Complete API docs
-
-### Borrowing compact entity columns
-
-`CompactEntityIndex.getColumns()` exposes the four numeric backing arrays (`expressIds`, `byteOffsets`, `byteLengths`, `typeIndices`) and a copy of the `typeStrings` list. This supports column-aware consumers such as binary cache serialization without creating a reference object for every entity.
-
-The numeric arrays are borrowed and must not be mutated. They remain valid until their owner detaches them. A transport may transfer the arrays when retiring the owning index; cache consumers must not detach them. Changing the returned string list does not change the index. Generic map-compatible indexes remain supported by the parser and cache interfaces.
-
-Parsed, worker-hydrated and server-loaded spatial hierarchies use the shared
-`spatialLookups` helper from `@ifc-lite/data`. `getPath` accepts both a spatial
-node and a contained object; containing-space queries follow live membership.
-
-Stores reconstructed without STEP resource rows can supply immutable
-`IfcDataStore.georeferencing` (`GeoreferenceInfo` or `null`) alongside
-`lengthUnitScale`. `extractGeoreferencingOnDemand` uses this pre-extracted
-fact before scanning STEP bytes. An absent field retains ordinary source
-extraction; `null` explicitly records that no georeference was supplied. The
-worker transport preserves these fields when reconstructing a store.
-
-`IfcDataStore.lengthUnitSource` says where `lengthUnitScale` came from:
-`'declared'` when the first `IFCPROJECT`'s `IFCUNITASSIGNMENT` declares a
-`LENGTHUNIT` that resolves, and `'default'` when the scale is the unconfirmed
-`1.0` (metres) assumed otherwise, for example with no `IFCPROJECT`, no
-`UnitsInContext` or no `LENGTHUNIT`, or with a conversion-based unit whose chain
-of units is broken, loops or is too long. An SI prefix IFC does not define, such as
-`.BANANA.`, is left out and also gives `'default'`; if a conversion factor is
-stated in such a unit, `lengthUnitScale` is that factor rather than `1.0`.
-Prefixes and unit types are read in any case. A defaulted unit is also reported once per
-parse through `onDiagnostic`, as a line starting with `units: `. A caller that
-compares lengths, areas or volumes, such as an IDS check, can use it to
-qualify or withhold a result. The worker transport carries the field; it is
-absent on stores not parsed from STEP here.
-
-`computeTransformMatrix(MapConversion)` derives the canonical 4×4 matrix
-from the current conversion, including its optional axis scale factors.
-
-`mapAxisPair(xAxisAbscissa, xAxisOrdinate)` returns the direction a map
-conversion states as `[abscissa, ordinate]`. The two attributes are a direction
-only together: with one missing it returns `[1, 0]`, no rotation, the same
-reading `computeTransformMatrix` uses.
-
-The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
-
-`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. By default a reference on a type is listed under the type's occurrences. Pass `buildClassificationUsageTree(store, mutationView, 'direct')` to keep each reference on its assigned entity, including types. Direct mode also includes unassigned systems declared in the STEP file. To browse direct assignments to elements only, intersect each node's `elementIds` with the model's `IfcElement` occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
-
-## Material occurrence precedence
-
-`extractAllMaterialsOnDemand(store, entityId, view)` returns every occurrence assignment, falling back to the entity's type only when the occurrence has none. The optional native mutation view applies current relationship retargeting, deletions, aliases, material edits and newly authored assignment shapes through the same effective readers used for STEP export.
-
-`extractMaterialPropertiesOnDemand(store, entityId, view, revision)` uses the same current assignments for generic material property groups. The newest edit wins across named and positional spellings for the same slot, matching exported records. An unset layer `IsVentilated` remains undefined rather than becoming an explicit false value.
-
-Measure can use a common density across all materials without knowing their proportions. Different densities require a complete set of volume fractions or layer thicknesses. An explicitly declared density unit must identify mass per volume.
-
-`materialAssignmentsAvailable(store, entityId, view)` reports whether the supplied graph and current edits can prove the complete selected material membership. Source-empty transport without membership data, or with relevant edits to unavailable source relationship records, yields `false`; retained source markers and authored records do not establish a complete count. The Assistant reports null totals and unverified source markers in those cases.
-
-### Canonical names in a schema registry
-
-`getCanonicalEntityName(registry, type)` resolves an exact EXPRESS entity name from one schema registry, case-insensitively. It returns `undefined` for an unknown name. Registries remain mutable: adding, deleting or reordering entity keys updates the next lookup, and case-colliding keys retain the first own-key match. Definitions are read from the current registry rather than cached metadata. Bundled registries are plain data. You can pass a registry directly to `structuredClone` or `postMessage`. A copy has independent definitions and lookups.
-
-```ts
-import { getCanonicalEntityName, getSchemaRegistryForVersion } from '@ifc-lite/parser';
-const registry = getSchemaRegistryForVersion('IFC4X3');
-const entityName = getCanonicalEntityName(registry, 'IFCRAILWAY');
-```
-
-For a finite synchronous operation that resolves many records, `createSchemaEntityNameSnapshot(registry)` captures ordered entity keys once. Pass the snapshot as the optional final argument to `getCanonicalEntityName`, `getAttributeNamesForSchema`, or `resolveEffectiveEntityRecord`. Metadata definitions remain live; keys added or reordered after capture are observed by a fresh snapshot or a normal public lookup. A snapshot from another registry is ignored. Native Group operations create a fresh snapshot for each graph; they do not freeze the public registry.
-
-```ts
-import { createSchemaEntityNameSnapshot, getAttributeNamesForSchema, getSchemaRegistryForVersion } from '@ifc-lite/parser';
-const registry = getSchemaRegistryForVersion('IFC4X3');
-const names = createSchemaEntityNameSnapshot(registry);
-const attributes = getAttributeNamesForSchema('IFCRAILWAY', 'IFC4X3', names);
-```
-
-
 ## Current inherited type quantities
 
 `extractTypeQuantitiesOnDemand(store, expressId)` reads the parsed source snapshot.
@@ -1434,7 +1431,6 @@ function currentTypeQuantities(store: IfcDataStore, expressId: number, view: Mut
   return extractTypeQuantitiesOnDemand(store, expressId, view)?.quantities ?? null;
 }
 ```
-
 
 For current reads that need completeness, `readCurrentTypeQuantities(store,
 expressId, view)` returns `{ status, reason, value }`. Unavailable coverage means
@@ -1529,7 +1525,6 @@ and 512 unit dependency reads. The two-argument source reader is unchanged.
 
 The optional current native view of `extractTypeEntityOwnQuantities` also reports `explicitUnitType` for resolved explicit quantity units. The type-owned writer uses this canonical IFC unit category to refuse a dimension-changing edit that would retain an incompatible native unit; the two-argument source-only output is unchanged.
 
-
 Current occurrence-facing type quantity reads also project canonical quantity-journal
 claims when the view exposes them and the export's mutation history nominates that
 type/set. A default-history type write is visible in the live reader and the
@@ -1566,7 +1561,6 @@ retyped projects with the canonical `iterateEffectiveEntities` inventory. The
 `isDeleted` callback filters assignment and unit references; it does not filter
 the project inventory supplied by the caller.
 
-
 Declared quantity units take precedence over project units. The canonical
 `quantitySiScale` uses a resolved member `Unit` before the project assignment.
 If an explicit native unit is present but cannot be resolved, the collected
@@ -1591,3 +1585,64 @@ references (`CausedBy`, `VaryingAppliedLoadLocation`, ordered
 model-local express ids; attributes the schema does not declare are
 `undefined`. Repeated subsequent-load references remain repeated, in station
 order.
+
+## Error Handling
+
+```typescript
+import { parseModel, IfcInputError } from '@ifc-lite/parser';
+
+try {
+  const { store, report } = await parseModel(buffer);
+  if (report.completeness !== 'complete') {
+    throw new Error(`Incomplete record scan: ${report.completeness}`);
+  }
+  console.log(`Parsed ${store.entityCount} entities`);
+} catch (error) {
+  // parseModel() throws IfcInputError for empty input, a bad IFCZIP archive,
+  // a file with no STEP header, a truncated file (no END-ISO-10303-21;), no
+  // DATA section, or a DATA section whose content holds no readable record.
+  // Records inside a valid envelope are still parsed tolerantly; read the
+  // returned scan report to judge coverage.
+  //
+  // Lower-level parseColumnar() skips envelope validation (an unresolved schema
+  // falls back to IFC4, and malformed records are reported via onDiagnostic /
+  // onScanReport rather than thrown).
+  if (error instanceof IfcInputError) {
+    console.error(`Invalid input (${error.code}): ${error.message}`);
+  } else if (error instanceof Error) {
+    console.error(`Parse failed: ${error.message}`);
+  } else {
+    throw error;
+  }
+}
+```
+
+## Performance Comparison
+
+| Mode | Use Case |
+|------|----------|
+| `parseModel()` | Default: checked columnar parse with a scan report |
+| `parseColumnar()` | Deliberate recovery of damaged files |
+| `GeometryProcessor.processAdaptive()` | Geometry: one batch for small files, streamed batches for large ones |
+| Server | Production, caching |
+
+For measured numbers, see the [Performance guide](performance.md).
+
+### Performance Tips
+
+1. **Use `parseModel()`** - checked columnar parsing (reserve `parseColumnar()` for damaged-file recovery)
+2. **Use on-demand properties** - Don't pre-load all properties
+3. **Use workers** - Import `WorkerParser` from `@ifc-lite/parser/browser` for non-blocking parsing
+4. **Use server for large files** - Parallel processing and caching
+
+## Multi-Model Loading
+
+When working with multiple IFC files (e.g., architectural, structural, and MEP models), use the federation system to load and coordinate them with unified selection and visibility. Each model receives an ID offset to prevent express ID collisions across files. See the [Federation Guide](federation.md) for details on multi-model loading, global ID resolution, and coordinated visibility control.
+
+## Next Steps
+
+- [Server Guide](server.md) - Server-based parsing with caching
+- [Geometry Guide](geometry.md) - Process geometry
+- [Query Guide](querying.md) - Query parsed data
+- [Federation Guide](federation.md) - Load and coordinate multiple models
+- [API Reference](../api/typescript.md) - Complete API docs

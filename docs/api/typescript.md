@@ -90,13 +90,31 @@ ifc-lite ships its public npm packages under the `@ifc-lite/*` scope, plus the `
 
 ## @ifc-lite/parser
 
-IFC/STEP parser producing a columnar `IfcDataStore`.
+IFC/STEP parser producing a columnar `IfcDataStore`. For Node scripts that read,
+query, or edit a file, prefer `openModel` from `@ifc-lite/sdk/headless`. In your
+own viewer or pipeline, start with `parseModel` and check `report.completeness`:
+
+```typescript
+import { parseModel } from '@ifc-lite/parser';
+
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan (${report.completeness})`);
+}
+```
+
+### Other ways
+
+- `new IfcParser().parseColumnar(buffer, options?)` — read a damaged file on purpose without envelope checks.
+- `WorkerParser` (from `@ifc-lite/parser/browser`) — parse in a Web Worker when the page must stay responsive.
+- `parseAuto(buffer)` — handle mixed STEP and IFC5 (IFCX) inputs.
+- `IfcParser.parse(buffer, options?)` — deprecated legacy adapter; do not use in new code.
 
 ### IfcParser
 
 ```typescript
 class IfcParser {
-  // Columnar parse (recommended). Accepts ArrayBuffer, SharedArrayBuffer, or IfcSourceBytes.
+  // Tolerant columnar parse (for damaged-file recovery). Accepts ArrayBuffer, SharedArrayBuffer, or IfcSourceBytes.
   parseColumnar(buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes, options?: ParseOptions): Promise<IfcDataStore>;
 
   // Legacy eager parse into a ParseResult (deprecated, kept as a compatibility adapter)
@@ -351,6 +369,10 @@ source without STEP type buckets, such as IFCX.
 
 ## @ifc-lite/query
 
+In scripts and apps, open the model with `openModel` from `@ifc-lite/sdk/headless`
+and query with `bim.query()` (`bim.query.byType()` is only for the QuickJS
+sandbox). Use `IfcQuery` directly when you already hold an `IfcDataStore`.
+
 ### IfcQuery
 
 Fluent query builder over an `IfcDataStore`.
@@ -384,7 +406,7 @@ class IfcQuery {
   get project(): EntityNode | null;
   get hierarchy(): SpatialHierarchy | null;
 
-  // SQL (DuckDB-WASM, lazily initialized on first call)
+  // SQL (DuckDB-WASM, browser-only, lazily initialized on first call; STEP files leave properties and quantities tables empty)
   sql(query: string): Promise<SQLResult>;
 }
 ```
@@ -462,26 +484,38 @@ function buildSpatialIndex(meshes: MeshData[]): SpatialIndex;
 **Example:**
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { buildSpatialIndex } from '@ifc-lite/spatial';
 import { Renderer } from '@ifc-lite/renderer';
 
-const geometry = new GeometryProcessor();
-await geometry.init();
-const result = await geometry.process(new Uint8Array(buffer));
+const geometry = new GeometryProcessor({ enableInstancing: false });
+const meshes: MeshData[] = [];
+try {
+  await geometry.init();
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete' && event.skippedHungElements) {
+      throw new Error('Geometry skipped some elements');
+    }
+  }
+} finally {
+  geometry.dispose();
+}
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-const model = selectModelMeshes(result.meshes) // without type geometry
-  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+const model = meshes.filter(
+  (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+);
 
 // Build spatial index for frustum culling, from the same meshes the renderer gets
 const spatialIndex = buildSpatialIndex(model);
 
 const renderer = new Renderer(canvas);
 await renderer.init();
-renderer.loadGeometry(model);
+if (!renderer.loadGeometry(model).ok) throw new Error('GPU upload failed');
 
 // Render with frustum culling
 renderer.render({
@@ -592,7 +626,20 @@ Client-side exporters that operate on a parsed `IfcDataStore`.
 
 ### StepExporter
 
-Export IFC models back to STEP, with optional visible-only filtering and mutation baking.
+Export IFC models back to STEP, with optional visible-only filtering and mutation baking. In your own pipeline, pass the store and mutation view and set `applyMutations: true`:
+
+```typescript
+import { StepExporter } from '@ifc-lite/export';
+
+// view: the MutablePropertyView that holds your edits
+const exported = new StepExporter(store, view).export({
+  schema: store.schemaVersion, // keep the file's own schema; name another one only to convert
+  applyMutations: true,
+});
+// exported.content is a Uint8Array
+```
+
+**Other ways:** in scripts use `bim.export.ifc()`. `exportToStep(store, options?)` is only for unedited stores (it constructs `StepExporter` with no mutation view and returns a string). `GeometryProcessor.exportStepWithWarnings(...)` from `@ifc-lite/geometry` is `exportStep` plus the list of warnings (takes raw source bytes and serialized mutations, not a `MutablePropertyView`).
 
 ```typescript
 class StepExporter {
@@ -715,7 +762,7 @@ The standalone `GltfExporter` and `CsvExporter` classes were removed. glTF/GLB a
 
 ## @ifc-lite/mutations
 
-Property editing with bidirectional change tracking. Nothing mutates the parsed buffer; edits accumulate in an overlay and materialise during `StepExporter.export({ applyMutations: true })`.
+Property editing with bidirectional change tracking. Nothing mutates the parsed buffer; edits accumulate in an overlay and materialise during `new StepExporter(dataStore, view).export({ schema: dataStore.schemaVersion, applyMutations: true })`.
 
 `iterateEffectiveEntityIds(dataStore, view, types?, sourceIds?)` enumerates the live entity
 set for a model: parsed entities minus tombstones, plus overlay creations, with
@@ -1219,7 +1266,7 @@ Model Context Protocol server for ifc-lite: agent-native BIM via MCP over stdio 
 
 ## @ifc-lite/cli
 
-CLI toolkit for IFC files (binary name `ifc-lite`): query, validate (IDS), export (CSV/JSON/IFC/glTF/GeoParquet/Parquet), create, merge, convert, diff, clash-check, and script the SDK.
+CLI toolkit for IFC files (binary name `ifc-lite`): query, validate (IDS), export (CSV/JSON/IFC/glTF/USDZ/Radiance/GeoParquet), create, merge, convert, diff, clash-check, and script the SDK.
 
 ## @ifc-lite/collab
 
@@ -1232,6 +1279,15 @@ Reference websocket sync server for `@ifc-lite/collab`.
 ## @ifc-lite/embed-sdk
 
 SDK for embedding the IFC-Lite 3D viewer in any web page via iframe. Main export: the `IFCLiteEmbed` class with typed commands and an `EventMap` for viewer events.
+
+Choose the viewer integration that fits your page:
+
+| Package | When to use |
+|---------|-------------|
+| `@ifc-lite/embed-sdk` | Small read-only 3D view embedded via iframe |
+| `@ifc-lite/host-protocol` | Embed and drive the whole viewer app |
+| `@ifc-lite/renderer` | Build your own WebGPU viewer |
+| `@ifc-lite/viewer-core` | Lightweight WebGL 2 viewer opened from the CLI |
 
 ## @ifc-lite/embed-protocol
 

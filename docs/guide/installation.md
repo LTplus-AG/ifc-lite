@@ -205,7 +205,7 @@ npm install -g @ifc-lite/server-bin
 ifc-lite-server
 ```
 
-For environment variables (`PORT`, `RUST_LOG`, `MAX_FILE_SIZE_MB`, `WORKER_THREADS`, `CACHE_DIR`, `REQUEST_TIMEOUT_SECS`, `INITIAL_BATCH_SIZE`, `MAX_BATCH_SIZE`, `CACHE_MAX_AGE_DAYS`, `CORS_ORIGINS`, `IFC_SERVER_API_TOKEN`, memory/admission settings) and Docker Compose setup, see the [Server guide](server.md#environment-variables).
+The native binary listens on 8080 unless `PORT` is set. Port 3001 is the Docker host mapping (`-p 3001:8080`) or an explicit `PORT=3001`. For environment variables (`PORT`, `RUST_LOG`, `MAX_FILE_SIZE_MB`, `WORKER_THREADS`, `CACHE_DIR`, `REQUEST_TIMEOUT_SECS`, `INITIAL_BATCH_SIZE`, `MAX_BATCH_SIZE`, `CACHE_MAX_AGE_DAYS`, `CORS_ORIGINS`, `IFC_SERVER_API_TOKEN`, memory/admission settings) and Docker Compose setup, see the [Server guide](server.md#environment-variables).
 
 ### Option 3: Build from Source
 
@@ -374,7 +374,7 @@ console.log('Entities:', store.entityCount);
 ```typescript
 import { IfcServerClient } from '@ifc-lite/server-client';
 
-const client = new IfcServerClient({ baseUrl: 'http://localhost:3001' });
+const client = new IfcServerClient({ baseUrl: 'http://localhost:8080' });
 const health = await client.health();
 
 console.log('Server status:', health.status);

@@ -2,6 +2,19 @@
 
 Guide to exporting IFC data in various formats.
 
+## Choose Your Export Path
+
+| Job | Recommended way | Other ways (only when needed) |
+|-----|-----------------|-------------------------------|
+| Save IFC (scripts) | `bim.export.ifc()` via `openModel` from `@ifc-lite/sdk/headless` | |
+| Save IFC (your own pipeline) | `new StepExporter(store, changes).export({ schema: store.schemaVersion, applyMutations: true })` from `@ifc-lite/export` | `exportToStep(store)` only without changes; `GeometryProcessor.exportStepWithWarnings(...)` is `exportStep` plus the list of warnings |
+| Save other formats | Use `ifc-lite export <file> --format <format>` for GLB, OBJ, 3DM, GeoParquet, USDZ or Radiance. Scripts with a geometry-capable backend can use `bim.export.usdz()` or `bim.export.radiance()` for those two formats. | For Apache Parquet tables use `ParquetExporter` from `@ifc-lite/export`. |
+| Tables and spreadsheets | `ifc-lite schedule` for lists people read; `ifc-lite export --format csv` for raw data | `bim.export.csv(...)`, `tableToCsv` from `@ifc-lite/export` |
+| STEP to IFC5 (IFCX) | `ifc-lite convert model.ifc --schema IFC5 --out model.ifcx` | `Ifc5Exporter` from `@ifc-lite/export` for your own pipeline. `GeometryProcessor.exportIfcx(...)` is a low-level fallback that omits georeferencing and unit normalization |
+| IFC5 to STEP | `exportIfcxToStep` from `@ifc-lite/export` | `exportParametricIfcx` from `@ifc-lite/create` for parametric products |
+
+CLI `export` (`--out`) and `convert` (`--out`) replace any existing non-input file at that path, so choose a new output name.
+
 ## Textured IFC in the web viewer
 
 Normal IFC exports, visible subsets, and Export modified IFC… package retained image
@@ -157,39 +170,45 @@ Export IFC to GLB directly in the browser with zero setup:
     <div id="status"></div>
 
     <script type="module">
-        import { GeometryProcessor } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry/+esm";
-        import { selectModelMeshes } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry/geometry-class/+esm";
-        import { renderFrameWorldMatrix } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry/world-frame/+esm";
-        import initWasm from "https://cdn.jsdelivr.net/npm/@ifc-lite/wasm/+esm";
+        import { parseModel } from "https://cdn.jsdelivr.net/npm/@ifc-lite/parser@11.10.0/+esm";
+        import { GeometryProcessor } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry@12.1.4/+esm";
+        import { geometryClassOf, isPlacedGeometryClass } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry@12.1.4/geometry-class/+esm";
+        import { renderFrameWorldMatrix } from "https://cdn.jsdelivr.net/npm/@ifc-lite/geometry@12.1.4/world-frame/+esm";
+        import initWasm from "https://cdn.jsdelivr.net/npm/@ifc-lite/wasm@20.1.0/+esm";
 
         // Initialize WASM with explicit path for CDN
-        const wasmUrl = "https://cdn.jsdelivr.net/npm/@ifc-lite/wasm/pkg/ifc-lite_bg.wasm";
+        const wasmUrl = "https://cdn.jsdelivr.net/npm/@ifc-lite/wasm@20.1.0/pkg/ifc-lite_bg.wasm";
         await initWasm({ module_or_path: wasmUrl });
 
         document.getElementById("file").addEventListener("change", async (e) => {
             const file = e.target.files[0];
             if (!file) return;
 
-            const processor = new GeometryProcessor();
+            const processor = new GeometryProcessor({ enableInstancing: false });
+            const meshes = [];
+            let coordinateInfo;
             try {
-                await processor.init();
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const { report } = await parseModel(bytes);
+                if (report.completeness !== "complete") throw new Error("Incomplete record scan: " + report.completeness);
 
-                const buffer = new Uint8Array(await file.arrayBuffer());
-                const result = await processor.process(buffer);
-
-                // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
                 const notBuilt = ["IfcSpace", "IfcSpatialZone", "IfcOpeningElement", "IfcOpeningStandardCase", "IfcVirtualElement"];
-                const model = selectModelMeshes(result.meshes) // without type geometry
-                  .filter((m) => !notBuilt.includes(m.ifcType ?? ""));
-
-                // GLB is assembled in Rust (ifc-lite-export) over the meshes the
-                // processor already produced — no re-meshing. Load the lazy extras
-                // WASM module once before calling Rust exporters in the browser.
+                await processor.init();
+                for await (const event of processor.processAdaptive(bytes)) {
+                    if (event.type === "unitRefused") throw new Error("Unsupported length unit");
+                    if (event.type === "batch") {
+                        for (const mesh of event.meshes) {
+                            if (isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? "")) meshes.push(mesh);
+                        }
+                    } else if (event.type === "complete") {
+                        if (event.skippedHungElements) throw new Error("Geometry incomplete");
+                        coordinateInfo = event.coordinateInfo;
+                    }
+                }
+                if (!meshes.length) throw new Error("No placed parts");
                 await processor.ensureExtras();
-                // Meshes of a model far from zero arrive moved close to it. The matrix puts the GLB back in its place.
-                const toWorld = renderFrameWorldMatrix(result.coordinateInfo);
-                // The three switches: metadata, lit materials, self-illumination.
-                const glb = processor.exportGlbFromMeshes(model, false, true, false, toWorld);
+                const glb = processor.exportGlbFromMeshes(meshes, true, true, false, renderFrameWorldMatrix(coordinateInfo));
+                if (!glb) throw new Error("GLB export failed");
 
                 // Download the GLB file
                 const blob = new Blob([glb], { type: "model/gltf-binary" });
@@ -262,40 +281,52 @@ GLB is assembled in Rust (`ifc-lite-export`) and reached through `GeometryProces
 in `@ifc-lite/geometry`. (The old `GLTFExporter` class was retired.)
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { readFile, writeFile } from 'node:fs/promises';
+import { parseModel } from '@ifc-lite/parser';
+import { GeometryProcessor, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 
-const gp = new GeometryProcessor();
-await gp.init();
-await gp.ensureExtras();
+const bytes = new Uint8Array(await readFile(process.argv[2] ?? 'model.ifc'));
+const { report } = await parseModel(bytes);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete record scan: ${report.completeness}`);
+}
 
-// From IFC bytes (meshes internally):
-const glb = gp.exportGlb(
-  bytes,                 // Uint8Array of the .ifc
-  true,                  // includeMetadata: expressId/ifcType/GlobalId in node extras
-  new Uint32Array(),     // hidden  express-ids (empty = none hidden)
-  undefined,             // isolated: undefined = no filter; a Uint32Array = keep ONLY these (empty = keep nothing)
-  // hidden IFC types: not built parts that can cover walls and doors ('' = none hidden)
-  'IfcSpace,IfcSpatialZone,IfcOpeningElement,IfcOpeningStandardCase,IfcVirtualElement',
-  true,                  // lit: PBR materials; false = flat KHR_materials_unlit
-);
-await saveFile('model.glb', glb);
-
-// Or, if you already meshed the model, skip the re-mesh:
-const result = await gp.process(bytes);
-// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-const model = selectModelMeshes(result.meshes) // without type geometry
-  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
-const glb2 = gp.exportGlbFromMeshes(
-  model,
-  /* includeMetadata */ true,
-  /* lit */ true,
-  /* emissive */ false,
-  // The frame the meshes sit in, so a georeferenced model lands at its world position.
-  renderFrameWorldMatrix(result.coordinateInfo),
-);
+const processor = new GeometryProcessor({ enableInstancing: false });
+const meshes: MeshData[] = [];
+let coordinateInfo: CoordinateInfo | undefined;
+
+try {
+  await processor.init();
+  for await (const event of processor.processAdaptive(bytes)) {
+    if (event.type === 'unitRefused') throw new Error('Unsupported length unit');
+    if (event.type === 'batch') {
+      for (const mesh of event.meshes) {
+        if (isPlacedGeometryClass(geometryClassOf(mesh)) && !notBuilt.includes(mesh.ifcType ?? '')) {
+          meshes.push(mesh);
+        }
+      }
+    } else if (event.type === 'complete') {
+      if (event.skippedHungElements) throw new Error('Geometry incomplete');
+      coordinateInfo = event.coordinateInfo;
+    }
+  }
+  if (!meshes.length) throw new Error('No placed parts');
+  await processor.ensureExtras();
+  const glb = processor.exportGlbFromMeshes(
+    meshes,
+    /* includeMetadata */ true,
+    /* lit */ true,
+    /* emissive */ false,
+    renderFrameWorldMatrix(coordinateInfo),
+  );
+  if (!glb) throw new Error('GLB export failed');
+  await writeFile('model.glb', glb, { flag: 'wx' });
+} finally {
+  processor.dispose();
+}
 ```
 
 `exportGlb` always emits a single binary **GLB** (`model/gltf-binary`). Per-element
@@ -717,15 +748,17 @@ Export back to IFC format for roundtrip workflows and interoperability with othe
 ```typescript
 import { StepExporter } from '@ifc-lite/export';
 
-const exporter = new StepExporter(dataStore);
-
-// Full export (schema is required; conversion runs when it differs from the source)
-const result = exporter.export({ schema: 'IFC4' });
+// dataStore from parseModel(); mutationView holds any edits (omit the view only when the store is unedited)
+const result = new StepExporter(dataStore, mutationView).export({
+  schema: dataStore.schemaVersion,
+  applyMutations: true,
+});
 await saveFile('model.ifc', result.content);  // result.content is a Uint8Array
 
 // Visible-only export (exclude hidden entities)
-const visibleResult = exporter.export({
-  schema: 'IFC4',
+const visibleResult = new StepExporter(dataStore, mutationView).export({
+  schema: dataStore.schemaVersion,
+  applyMutations: true,
   visibleOnly: true,
   hiddenEntityIds: hiddenSet,       // Set<number> of local expressIds
   isolatedEntityIds: isolatedSet,   // Set<number> | null
@@ -733,13 +766,15 @@ const visibleResult = exporter.export({
 await saveFile('visible_only.ifc', visibleResult.content);
 ```
 
+Other ways: `exportToStep(dataStore)` only without changes.
+
 To bake in pending property edits, pass the `MutablePropertyView` from
 `@ifc-lite/mutations` to the constructor; `applyMutations` defaults to true
 when a view is provided (see the [Property Editing guide](mutations.md)):
 
 ```typescript
 const edited = new StepExporter(dataStore, mutationView)
-  .export({ schema: 'IFC4', applyMutations: true });
+  .export({ schema: dataStore.schemaVersion, applyMutations: true });
 ```
 
 `exportAsync(options)` yields while writing large files. It captures the edits
@@ -841,7 +876,7 @@ written as `5` is no change, `"1.00000000000000001"` written as `1` is one:
 ```typescript
 import { StepExporter } from '@ifc-lite/export';
 
-const edited = new StepExporter(dataStore, mutationView).export({ schema: 'IFC4' });
+const edited = new StepExporter(dataStore, mutationView).export({ schema: dataStore.schemaVersion });
 for (const { entityId, message } of edited.stats.changedValues ?? []) console.warn(entityId, message);
 // 10 Property 'Layers' in 'Pset_A' of #10 (2Z2BGIG3j5fRzbeoRb82Lt): 2.5 was written as 3, because this property holds whole numbers only.
 ```
@@ -990,7 +1025,7 @@ IFC4 or IFC4X3 export using the source schema:
 
 ```typescript
 const metreMap = new StepExporter(dataStore, mutationView).export({
-  schema: 'IFC4',
+  schema: dataStore.schemaVersion,
   normalizeMapUnitsToMetres: true,
 });
 if (metreMap.stats.warnings.length) {
@@ -1022,7 +1057,7 @@ map unit. Enable unit normalization first when the authored map unit differs:
 
 ```typescript
 const compatibleMap = await new StepExporter(dataStore, mutationView).exportAsync({
-  schema: 'IFC4',
+  schema: dataStore.schemaVersion,
   normalizeMapUnitsToMetres: true,
   normalizeMapGeometry: true,
 });
@@ -1213,7 +1248,7 @@ const exporter = new MergedExporter([
   { id: 'struct', name: 'Structure', dataStore: store2 },
 ]);
 const result = await exporter.exportAsync({
-  schema: 'IFC4',
+  schema: store1.schemaVersion,
   unitReconciliation: 'normalize',
   visibleOnly: true,
 });
@@ -1311,7 +1346,7 @@ const exporter = new MergedExporter([
 ]);
 
 const result = exporter.export({
-  schema: 'IFC4',
+  schema: store1.schemaVersion,
   mergeSites: 'single',              // 'single' | 'by-name'
   mergeBuildings: 'by-name',         // 'single' | 'by-name'
   mergeStoreys: 'by-name-then-elevation', // 'by-name' | 'by-elevation' | 'by-name-then-elevation'
@@ -1364,7 +1399,7 @@ const exporter = new MergedExporter([
   { id: 'struct', name: 'Structure', dataStore: store2 },
 ]);
 
-const result = exporter.export({ schema: 'IFC4', dropEmptyContainers: true });
+const result = exporter.export({ schema: store1.schemaVersion, dropEmptyContainers: true });
 console.log(result.stats.droppedContainerCount);
 ```
 
@@ -1638,9 +1673,8 @@ A bounded numeric property with a lower and an upper bound is written as text,
 for example `9 [1 – 9]`, also under an official key. With a single bound it is a
 number.
 
-A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
-It does not write georeferencing, and its numbers are in the units of the IFC file.
-It has no `result.stats`. When property sets of one element give an official
+A low-level Rust-side fallback is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
+It omits georeferencing and unit normalization (its numbers stay in the units of the IFC file), and it has no `result.stats`. When property sets of one element give an official
 property different values, it writes each value under its pset-qualified key as
 well, also with `onlyKnownProperties: true`. A second set of the same name with
 other values is written as `<Pset> (2)`.
@@ -2254,30 +2288,16 @@ Each returns a `Uint8Array` (UTF-8 for the text formats; decode with `TextDecode
 when you need a string), except `exportDfjson`, which returns a string. Methods
 return `null` if the processor is not initialized.
 
-## GLB Import
-
-Load existing GLB files for viewing alongside IFC models:
-
-```typescript
-import { parseGLBToMeshData } from '@ifc-lite/export';
-
-const glbBuffer = await fetch('model.glb').then(r => r.arrayBuffer());
-const meshes = parseGLBToMeshData(new Uint8Array(glbBuffer)); // MeshData[]
-
-// Add imported meshes to the renderer
-renderer.addMeshes(meshes);
-```
+<a id="glb-import"></a>
+For importing an existing GLB back into `MeshData[]` with `parseGLBToMeshData`, see [GLB Import in the `@ifc-lite/export` README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/export/README.md#glb-import).
 
 ## Custom Export
 
-Create custom export formats:
+Build a custom export format using `openModel` from `@ifc-lite/sdk/headless` and `bim.query()` (avoid calling `extract*OnDemand` in per-entity loops):
 
 ```typescript
-import {
-  extractEntityAttributesOnDemand,
-  extractPropertiesOnDemand,
-  extractQuantitiesOnDemand,
-} from '@ifc-lite/parser';
+import { readFile } from 'node:fs/promises';
+import { openModel } from '@ifc-lite/sdk/headless';
 
 // Shape of the format you are exporting to
 interface CustomFormat {
@@ -2285,78 +2305,89 @@ interface CustomFormat {
   elements: Array<Record<string, unknown>>;
 }
 
-// Define custom exporter
-class CustomExporter {
-  export(store: IfcDataStore): CustomFormat {
-    const output: CustomFormat = {
-      metadata: {
-        schema: store.schemaVersion,
-        timestamp: new Date().toISOString()
-      },
-      elements: []
-    };
-
-    // Get all wall expressIds
-    const wallIds = store.entityIndex.byType.get('IFCWALL') ?? [];
-
-    for (const expressId of wallIds) {
-      const entityRef = store.entityIndex.byId.get(expressId);
-      if (entityRef) {
-        // EntityRef has no name; resolve it from the store on demand.
-        output.elements.push({
-          id: expressId,
-          name: extractEntityAttributesOnDemand(store, expressId).name,
-          properties: extractPropertiesOnDemand(store, expressId),
-          quantities: extractQuantitiesOnDemand(store, expressId)
-        });
-      }
+export async function exportCustomWalls(path: string): Promise<CustomFormat> {
+  const model = await openModel(await readFile(path));
+  try {
+    if (model.report.completeness !== 'complete') {
+      throw new Error('Incomplete or unknown record scan');
     }
-
-    return output;
+    const walls = model.bim.query().byType('IfcWall').toArray();
+    return {
+      metadata: {
+        schema: model.store.schemaVersion,
+        timestamp: new Date().toISOString(),
+      },
+      elements: walls.map((wall) => ({
+        id: wall.ref.expressId,
+        name: wall.name,
+        properties: model.bim.properties(wall.ref),
+        quantities: model.bim.quantities(wall.ref),
+      })),
+    };
+  } finally {
+    model.close();
   }
 }
-
-// Use custom exporter
-const exporter = new CustomExporter();
-const custom = exporter.export(store);
 ```
 
 ## Filtered Export
 
 Export only specific entities:
 
-The Rust exporters take an express-id **isolation set** (`isolated`) and write only
-those elements. `undefined` means no filter. An empty set writes nothing. Build it
-from a query and pass it through:
+The Rust exporters take an optional express-id **isolation set** (`isolated`):
+pass `undefined` for "no isolation filter" (export everything not hidden), or a
+`Uint32Array` allowlist. An empty `Uint32Array` means the filter is active and
+matched nothing — it exports nothing (and throws `NO_RENDER_GEOMETRY` for GLB).
+Build the allowlist from `openModel()` and `bim.query()`, guard against an empty
+match, and pass it through:
 
 ```typescript
+import { readFile } from 'node:fs/promises';
+import { openModel } from '@ifc-lite/sdk/headless';
 import { GeometryProcessor } from '@ifc-lite/geometry';
-import { IfcQuery } from '@ifc-lite/query';
 
-// Filter entities with query
-const query = new IfcQuery(store); // store from parseColumnar()
-const externalWalls = query
-  .walls()
-  .whereProperty('Pset_WallCommon', 'IsExternal', '=', true)
-  .execute();
+const fileBytes = new Uint8Array(await readFile('model.ifc'));
+if (fileBytes[0] === 80 && fileBytes[1] === 75) throw new Error('Unzip the IFC first');
 
-const isolated = new Uint32Array(externalWalls.map((w) => w.expressId));
+const model = await openModel(fileBytes);
+let gp: GeometryProcessor | undefined;
+try {
+  if (model.report.completeness !== 'complete') {
+    throw new Error('Incomplete or unknown record scan');
+  }
+  const externalWalls = model.bim.query()
+    .byType('IfcWall')
+    .where('Pset_WallCommon', 'IsExternal', '=', true)
+    .toArray();
+  if (externalWalls.length === 0) {
+    throw new Error('No external IfcWall occurrences matched');
+  }
+  const isolated = new Uint32Array(externalWalls.map((w) => w.ref.expressId));
 
-const gp = new GeometryProcessor();
-await gp.init();
-await gp.ensureExtras();
+  gp = new GeometryProcessor();
+  await gp.init();
+  await gp.ensureExtras();
 
-// GLB of just the matched walls …
-const glb = gp.exportGlb(bytes, true, new Uint32Array(), isolated, '');
-// … the same `isolated` set also filters OBJ, STEP and JSON-LD:
-const jsonld = gp.exportJsonld(bytes, '', true, false, true, isolated);
-const step = gp.exportStep(bytes, '', isolated);
+  // GLB of just the matched walls …
+  const glb = gp.exportGlb(fileBytes, true, new Uint32Array(), isolated, '');
+  // … the same `isolated` set also filters OBJ, STEP and JSON-LD:
+  const jsonld = gp.exportJsonld(fileBytes, '', true, false, true, isolated);
+  const step = gp.exportStep(fileBytes, '', isolated);
+  console.log(glb?.byteLength, jsonld?.byteLength, step?.byteLength);
+} finally {
+  gp?.dispose();
+  model.close();
+}
 ```
 
 All four take `undefined` for "no isolation filter" and an empty
 `Uint32Array` for "the filter is active and matched nothing" — the latter
 exports nothing rather than everything. Pass `undefined`, not
 `new Uint32Array()`, when you do not want to filter.
+
+**Other ways:** If you already hold a parsed `IfcDataStore` from `parseModel()`
+without an SDK session, you can query it with `new IfcQuery(store)` from
+`@ifc-lite/query`.
 
 ## Saving Edits Through the Rust Writer
 
@@ -2459,27 +2490,12 @@ await saveFile('entities.parquet', entitiesParquet);
 await saveFile('entities.csv', csv);
 ```
 
-## Next Steps
-
-- [Query Guide](querying.md) - Filter data before export
-- [API Reference](../api/typescript.md) - Complete API docs
-
 STEP exports from an IFCXML archive keep the model entry’s directory but use an
 `.ifc` suffix, so archive filenames agree with the serialized format.
 
-### Cleaning up authored appearance resources
-
-`planAuthoredResourceCleanup(dataStore, mutationView, candidateIds, protectedValues)` returns `{ entityIds, retainedImageUris }`: a deletion plan for explicitly owned, overlay-created appearance resource entities plus the effective image URLs that survive it. It follows the same effective positional and named reference overrides as STEP export. Source-backed resources, entities outside the candidate set, and live inverse style/texture bindings are retained. The URI set includes independent/source image entities that copy an authored URL, even after its original image entity is removed. Values and references use the existing STEP serializers, retype and attribute-override helpers, with positional overrides taking precedence as they do in the exported file. The optional `protectedValues` iterable carries entity references and saved attribute values needed by Undo/Redo; these references keep the corresponding resource graph alive.
-
-The helper is pure: apply `entityIds` through an atomic mutation transaction, then release image bytes only after that transaction succeeds. Reconcile outside history publication and advance the model revision after deletion. It refuses oversized candidate/reference walks without returning a partial plan. This is authored-resource housekeeping, not a general imported-model cleanup pass. Non-candidate entities establish roots first; only reachable candidate payloads are read. Thus a large unreachable history-only UV array can be omitted without consuming the live-reference budget. A reached payload still receives the same depth, value, reference and byte checks. For serialization, callers can omit history protection and apply the resulting deletions to a detached atomic view without committing it; image packaging must preserve originals and include authored URLs from `retainedImageUris`, without releasing any live leases.
-
-### Validating appearance dependencies before replay
-
-`captureAppearanceDependencies(dataStore, mutationView, rootEntityIds)` returns a guard with `validate(currentMutationView)`. Capture the before/after views while preparing an appearance command, then validate the corresponding expected state before Undo/Redo changes IFC or GPU resources. The guard compares effective STEP records reached through geometry, placement and appearance references, including overlay-created chains and inverse `IfcStyledItem`/texture-map attachments. It uses the existing STEP writers and reference scanner, so positional overrides retain the same precedence as export. Unrelated property-set edits do not invalidate the command.
-
-Validation is synchronous, bounded and conservative: a changed record, dependency set, or exceeded work/byte budget throws before replay. Formatting-equivalent rewrites may also require refreshing the command. Source data is assumed immutable within a model; replacement models require new guards. Capture once per command state, not during rendering. Viewer preview planning additionally needs a snapshot-time overlay checkpoint across its asynchronous export/worker interval; a replay dependency guard is not a replacement for that checkpoint.
-
-The guard caps the source index at 200,000 entities before constructing its effective index, authored overlay entities at 100,000, traversed records at 100,000, references at two million and authored values at eight million. Exact UTF-8 accounting uses a fixed scratch buffer before allocating each encoded row. Its 192 MiB effective-row budget covers the planner's bounded 128 MiB source plus 64 MiB output, including higher-precision newly authored UVs. Immutable source records retain identity markers rather than duplicate large source strings in every history checkpoint. Material/type inheritance and material-definition representations are included; sharing a type or material does not pull peer products' geometry into the guard.
+<a id="cleaning-up-authored-appearance-resources"></a>
+<a id="validating-appearance-dependencies-before-replay"></a>
+For internal appearance resource cleanup (`planAuthoredResourceCleanup`) and replay dependency guards (`captureAppearanceDependencies`), see [Coordinated appearance assignments](../architecture/appearance-assignments.md#cleaning-up-authored-appearance-resources).
 
 ### Serializing an element subgraph for re-meshing
 
@@ -2638,56 +2654,10 @@ model loading or ordinary IFC export.
 
 Native export options expose `layer_slicing` (GLB: `with_layer_slicing(true)`); it defaults to false for GLB, OBJ, USD and BOS. Native callers can use `ProcessingRequest::layer_slicing(true)` directly.
 
-## Reading `.xlsx` workbooks
+<a id="reading-xlsx-workbooks"></a>
+For reading `.xlsx` workbooks (`readXlsxWorkbook` and `selectXlsxHeaderRow`), see [Reading `.xlsx` workbooks in the `@ifc-lite/export` README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/export/README.md#reading-xlsx-workbooks) and [Flow spreadsheet connectors](flow.md#spreadsheet-connectors).
 
-`@ifc-lite/export` provides a bounded OOXML `.xlsx` reader (`readXlsxWorkbook`
-and `selectXlsxHeaderRow`). The Flow nodes
-read workbooks with their own `readXlsxTable`. It inflates only the selected worksheet, preserves cell
-types, dates, shared and rich text, number formats, alignment indentation,
-merged ranges, and sheet visibility state, and refuses files over the configured
-limits with a structured `XlsxReadError`. A limit you pass must be a whole number
-of 0 or more; `undefined` keeps the default.
+## Next Steps
 
-The reader takes the files that spreadsheet programs write. No value it understands
-is returned wrong or left out without a message: it either refuses the file with the
-code `INVALID_XLSX` or adds a line to `warnings`.
-
-| Part | Read | Refused | Read with a warning |
-| --- | --- | --- | --- |
-| Workbook | Transitional and Strict form, sheets in any order, hidden sheets; chart, dialog and macro sheets are skipped | A sheet, string or format file that is declared but missing, a sheet that points to another kind of file, two sheets with one name or one file | |
-| XML | Any prefix, CDATA, comments; elements of other namespaces and `extLst` are skipped, and `mc:Fallback` is used | A part that is cut off or has tags that do not match, a document type, an unknown entity in a text the reader uses, a row, cell, value or format without the namespace of the file | |
-| Rows and cells | Any order, missing references | A row or cell that is given twice, a reference to another row, two values in one cell, a value that does not match the cell type | Values and formulas hidden behind merged cells, merged ranges that overlap, errors, formulas without a result |
-| Numbers and dates | Built-in formats, also the East Asian and Thai ones, sections and conditions of a format | A cell format the workbook does not define, a number whose format it does not define, an invalid number or date | Numbers no date can stand for, 29 February 1900, built-in formats whose meaning depends on the language |
-| Text | Shared, rich and inline text, `_xHHHH_` escapes | A string number the workbook does not have | An escape in a cell that names no character |
-
-It is no validator: XML that is broken in ways no program writes can still be read
-when the table itself is not affected.
-
-Reading is synchronous. A sheet near the limits can take a few seconds, so call the
-reader in a worker when the files may be large and a page must stay responsive.
-
-A number outside the dates of Excel (day 0 to 31 December 9999) in a cell with a
-date format is read as a number, with a warning. A cell with a time-only format
-gives the time as `value` and the stored number as `rawNumber`, because that
-number can hold a date as well.
-
-Cells and rows without content count against a limit of their own
-(`maxEmptyCells`, 1,000,000 by default), so a sheet with large formatted blank
-areas can still be read. A workbook can hold 1,000,000 shared strings
-(`maxSharedStrings`). `escapeXlsxCellText` prepares text for a cell of a
-workbook you write yourself: without it, a literal `_x0041_` is read back as `A`.
-Some programs write such a text without that preparation, also in sheet names; the
-format then says `A`, and the reader gives `A` without a warning.
-
-```typescript
-import { readXlsxWorkbook, selectXlsxHeaderRow } from '@ifc-lite/export';
-
-// Reads the first visible sheet. Pass `sheet: 'Name'` for another one.
-const workbook = readXlsxWorkbook(bytes, {
-  visibleOnlyDefault: true,
-  mergeMode: 'master-only',
-});
-console.log(workbook.sheets.map((sheet) => `${sheet.name} (${sheet.state})`));
-const { headers, dataRows } = selectXlsxHeaderRow(workbook);
-console.log(headers, dataRows.length);
-```
+- [Query Guide](querying.md) - Filter data before export
+- [API Reference](../api/typescript.md) - Complete API docs

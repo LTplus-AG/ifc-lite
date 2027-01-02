@@ -207,24 +207,59 @@ before loading a large file. If a link opens inside another app, copy it into
 the browser and repeat the check there.
 
 !!! tip "Mobile Performance"
-    For mobile devices, keep parsing columnar and stream geometry in batches:
+    For the full browser setup (WASM loading, cancellation, and uploading once
+    with `loadGeometry`), see [Quick Start](quickstart.md#2-or-add-to-existing-project).
+    To show a first picture while a larger file is still loading on mobile,
+    validate the input with `parseModel` and stream placed parts batch by batch
+    with `renderer.addMeshes(..., true)` (see also
+    [Streaming Geometry](geometry.md#streaming-geometry)). Pass a fresh
+    initialized renderer for each file; the picture may be partial until
+    `streamPlacedParts` returns, and the caller clears or destroys its view on
+    failure:
+
     ```typescript
+    import { parseModel } from '@ifc-lite/parser';
     import { GeometryProcessor } from '@ifc-lite/geometry';
     import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
+    import type { Renderer } from '@ifc-lite/renderer';
 
     // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors
-    const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+    const notBuilt = new Set([
+      'IFCSPACE', 'IFCSPATIALZONE', 'IFCOPENINGELEMENT',
+      'IFCOPENINGSTANDARDCASE', 'IFCVIRTUALELEMENT',
+    ]);
 
-    const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
-    await geometry.init();
+    export async function streamPlacedParts(bytes: Uint8Array, renderer: Renderer) {
+      if (bytes[0] === 80 && bytes[1] === 75) throw new Error('Unzip the IFC first');
+      const { store, report } = await parseModel(bytes);
+      if (report.completeness !== 'complete') throw new Error('Incomplete or unknown record scan');
 
-    const store = await parser.parseColumnar(buffer);
-    for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
-      if (event.type !== 'batch') continue;
-      // Without type geometry: shapes of IFC type objects that have no place in the building
-      renderer.addMeshes(event.meshes.filter(
-        (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
-      ));
+      const geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
+      try {
+        await geometry.init();
+        let placedCount = 0;
+        for await (const event of geometry.processAdaptive(bytes)) {
+          if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+          if (event.type === 'batch') {
+            // Without type geometry: shapes of IFC type objects that have no place in the building
+            const placed = event.meshes.filter((m) =>
+              isPlacedGeometryClass(geometryClassOf(m))
+              && !notBuilt.has((m.ifcType || store.entities.getTypeName(m.expressId)).toUpperCase()),
+            );
+            if (placed.length > 0) {
+              if (!renderer.addMeshes(placed, true).ok) throw new Error('GPU upload failed');
+              placedCount += placed.length;
+            }
+          }
+          if (event.type === 'complete' && event.skippedHungElements) {
+            throw new Error('Geometry skipped some elements');
+          }
+        }
+        if (placedCount === 0) throw new Error('No placed parts to show');
+        return store;
+      } finally {
+        geometry.dispose();
+      }
     }
     ```
     With this filter, a file that holds only types (a type library) draws nothing. The

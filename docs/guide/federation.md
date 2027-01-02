@@ -328,19 +328,9 @@ Model B: expressIds 1-3000    -> globalIds 1,005,002-1,008,001     (offset: 1,00
 Model C: expressIds 1-2000    -> globalIds 2,008,003-2,010,002     (offset: 2,008,002)
 ```
 
-### Server properties and authored IDs
-
-Server-loaded geometry can arrive before its properties. `FederationRegistry.extendModel(modelId, maxExpressId, firstRetainedExpressId = 0)` publishes additional source IDs without moving the offset and returns the published ownership bound. Pass `view.getCreatedExpressIdBounds().lowest` as the first retained creation. These bounds count only entities the overlay created: live, forgotten (created then deleted), and stashed/undoable creations. Source-entity deletions and source-only allocator floors never block growth. Growth is refused if a retained creation overlaps the registered or incoming source range, or if the range is partly published or already carries published overlay ownership. When another reservation follows, source growth stops at the model's overlay headroom; source IDs beyond that bound remain unresolvable.
-
-Retained creations above the new source maximum remain unpublished. If a reload leaves a gap before the first retained creation, the registry publishes that gap as reserved-unused ownership in the same notification as source growth. For example, reload with source max `990` and retained creations `1001..1005` publishes ownership through `1000`, so those creations can subsequently publish contiguously. The returned ownership bound includes the gap; it does not imply source entities exist there. Gap IDs cannot be allocated again. Registration accepts the first retained ID as the optional third argument to `registerModel`; the viewer supplies it from any retained mutation view. Fresh registration and progressive LandXML finalization use the same gap check. If the loaded source overlaps retained creations, the viewer discards those retained edits with a console warning on reload and on the first server hydration, since they would otherwise shadow source entities with the same IDs on read and export. A server re-hydration refuses overlapping creations before changing ownership, keeping the edits made against the loaded source. If the first retained ID cannot fit in overlay headroom or the safe global ID limit, the source still loads (clamped when necessary), the creations remain unpublishable, and editing stays blocked with `id-space-exhausted`. Refreshing a reserved gap is idempotent until an overlay is actually published. Existing stores and edits survive a refused refresh. This preserves retained IDs without aliasing another model or publishing a creation prematurely.
-
-Use `hasOverlayCapacity(modelId, nextLocalId, count = 1)` before allocation, with the allocator's actual next ID and batch size. Earlier authored entities may still await lazy publication, so this query permits a gap between published ownership and the next allocation. Every model, including the newest reservation, stops at its reserved overlay headroom or global ID 2,000,000,000, whichever comes first. `subscribe(listener)` observes reservation and ownership changes; the listener receives the changed model ID, or `undefined` for a registry reset. The viewer uses these notifications and allocator callbacks to keep its reactive `hasOverlayCapacity` field current.
-
-Use `canPublishOverlayFrom(modelId, firstLocalId, count = 1)` for the **next contiguous publication**, starting immediately after the published end. It is not an edit-permission check: after one lazy `addEntity`, the allocator has advanced while publication has not. `publishOverlayRange` and `previewOverlayGlobalId` validate this same predicate and throw `OverlayIdSpaceExhaustedError` with reason `id-space-exhausted` for capacity refusal; a contiguity error takes precedence. Queries and previews never publish ownership. Unknown models return `false`; callers handle the unregistered single-model fallback themselves.
-
-`highestExistingExpressId(store)` reads the compact index maximum and deferred IDs without scanning redundant entity columns. In `packages/parser/src/columnar-parser.ts`, every table row comes from the prepared primary reference buckets; `columnar-entity-preparation.ts` excludes only property atoms into the separate deferred index. In `apps/viewer/src/utils/serverEntityTable.ts`, the same loop writes each table ID and adds it to the compact index. Transport/cache restoration preserves those paired columns. Therefore compact-store entity tables cannot raise the source maximum; map/indexless IFCX and collaboration stores still require the table scan.
-
-The viewer constructs every allocating model view with an allocation floor above both `highestExistingExpressId(store)` from `@ifc-lite/mutations` and the registry's published ownership. A view retains its own allocator watermark, including deleted entities; clearing it still respects permanent published ownership. Hydration commits source data, ownership bounds and capacity together. Read-only facades do not configure an allocator. Full model clear drops unchanged views and their cached editors, while retaining pending edits for reload. Properties loading or initial failure also blocks authoring to prevent collisions with incoming source entities. A refresh failure before ownership changes (including network, decode and registry refusal) keeps the previous properties store and restores its previous settled run directly in one store commit. A superseded running record settles to idle, preserving loaded-store permission without claiming success. Failure without a previous store, or an error after ownership may have changed, fails the properties run and blocks editing. Success settles only after the model update and deferred capacity refreshers finish. Run-slot explicitly separates the failed activity row from the restored record through `lease.fail(error, { record })`; the activity tray retains the failure detail. The exported `ModelRange` type is unchanged.
+<a id="server-properties-and-authored-ids"></a>
+For internal viewer store, allocator, headroom, and server-hydration rules, see
+[Server properties and authored IDs](../architecture/federation.md#server-properties-and-authored-ids).
 
 ## Coordinates in a Federation
 
@@ -452,15 +442,22 @@ part keeps its one transform.
 - **Global ID**: `expressId + model.idOffset` - unique across all loaded models
 - **EntityRef**: `{ modelId: string, expressId: number }` - unambiguous reference to any entity
 
+In the IFClite web viewer (and any code with overlay edits), resolve a `globalId` back to `{ modelId, expressId }` through `resolveEntityRef` (`modelSlice.resolveGlobalIdFromModels`). `FederationRegistry` does not know overlay-allocated `StoreEditor` IDs and can be stale right after a model swap.
+
+Use `federationRegistry` directly only in your own read-only `@ifc-lite/renderer` app:
+
 ```typescript
 import { federationRegistry } from '@ifc-lite/renderer';
 
-// Convert local to global
-const globalId = federationRegistry.toGlobalId('arch-model', expressId);
-
-// Convert global to local
-const lookup = federationRegistry.fromGlobalId(globalId);
-// { modelId: 'arch-model', expressId: 42 }
+// The read-only app has already registered this model and its source ID range.
+export function lookupPart(modelId: string, expressId: number) {
+  const globalId = federationRegistry.toGlobalId(modelId, expressId);
+  const ref = federationRegistry.fromGlobalId(globalId);
+  if (ref?.modelId !== modelId || ref.expressId !== expressId) {
+    throw new Error('ID is outside the registered model range');
+  }
+  return ref;
+}
 ```
 
 ### Ids Carried on Geometry
@@ -470,9 +467,9 @@ resolved through the registry must be in the same space. When the viewer loads a
 federated model it re-homes the mesh's `geometryItemId` (the
 `IfcRepresentationItem` the mesh was tessellated from, see the
 [Geometry Guide](geometry.md)) by the same `idOffset` as `expressId`, on the flat
-path and on the instanced shards alike. So a `geometryItemId` you read off a
-loaded mesh is a **global id**: pass it to `fromGlobalId` like any other, and
-subtract the offset before comparing it to raw ids in the source file.
+path and on the instanced shards alike. In the viewer, pass the global
+`geometryItemId` to `resolveEntityRef` and compare the returned `expressId` with
+the source file's local ID.
 
 This matters more than it looks. Resolution back to a model is **range-based**:
 `fromGlobalId` and `getModelForGlobalId` ask which model's id range contains the
@@ -498,7 +495,7 @@ fewer source entities.
 
 For a custom read-only app, `FederationRegistry` only keeps entity IDs separate
 inside `@ifc-lite/renderer` (in the viewer app, use `resolveEntityRef` so
-overlay-created IDs resolve too); it does not align coordinates. For multi-file
+overlay-allocated `StoreEditor` IDs resolve and model swaps stay current); it does not align coordinates. For multi-file
 placement, follow [Draw several files in one scene](#draw-several-files-in-one-scene).
 Load both files into `archBuffer` and `structBuffer`, and replace 42 with an ID
 from the structural model: the registry maps ID ranges and doesn't check that an
@@ -797,28 +794,19 @@ repositioning cannot recover detail already rounded in the source file.
 ## Merging to a Single File (CLI)
 
 In-viewer federation keeps each model as a separate file with an ID offset. When
-you instead want to bake several models into one physical IFC file, use the
-`ifc-lite merge` command:
+you instead want to bake several models into one physical IFC file (defaulting
+to `IFC4`), use `ifc-lite merge`:
 
 ```bash
 ifc-lite merge a.ifc b.ifc --out fed.ifc
 ```
 
-Pass two or more input files (positional args) and one `--out` target. The
-spatial hierarchy (sites, buildings, storeys) is unified by name and elevation by
-default so the merged file has one coherent tree rather than duplicated
-containers.
-
-| Flag | Values | Default | Effect |
-|------|--------|---------|--------|
-| `--out <file>` | path | required | Output file path |
-| `--schema` | `IFC2X3` / `IFC4` / `IFC4X3` | `IFC4` | Output schema version |
-| `--unit-reconciliation` | `auto` / `normalize` / `assume-shared` | `auto` | How to handle models whose length unit differs from the first file, or that hold values in another plane angle, area or volume unit. `auto` federates them as separate projects; `normalize` rescales models with another length unit into the first file's units and converts no angles; `assume-shared` forces one project without rescaling. Other units, such as mass or currency, are never converted; a warning names those that differ |
-| `--merge-sites` | `single` / `by-name` | combined heuristic | How `IfcSite` records are matched across models |
-| `--merge-buildings` | `single` / `by-name` | combined heuristic | How `IfcBuilding` records are matched |
-| `--merge-storeys` | `by-name` / `by-elevation` / `by-name-then-elevation` | combined heuristic | How `IfcBuildingStorey` records are matched |
-| `--drop-empty-containers` | flag | off | Leave out sites, buildings, storeys and spaces the merged model leaves holding nothing (the "Merge Projects" recipe step matching alone does not cover) |
-| `--json` | flag | off | Emit machine-readable stats (entity counts, warnings) to stdout |
+Pass two or more input files and `--out`. `merge` replaces any existing
+non-input file at `--out`, so choose a new name. The spatial hierarchy (sites,
+buildings, storeys) is unified by name and elevation by default. For all flags
+(`--schema`, `--unit-reconciliation`, `--merge-sites`, `--merge-buildings`,
+`--merge-storeys`, `--drop-empty-containers`, `--json`), see
+[CLI `merge`](cli.md#merge-merge-ifc-files).
 
 ## FederatedModel Type
 

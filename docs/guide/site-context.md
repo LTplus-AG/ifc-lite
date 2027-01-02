@@ -923,8 +923,10 @@ companion flag noted below):
 - **Neighborhood solar and shadow occlusion** (`--solar-shadow request.json --out report.json [--json]`):
   Runs headless Context-on-BIM and Right-to-Light occlusion checks on explicit input meshes
   and solar vectors, writing deterministic sun-hour and occlusion reports. Analysis
-  is limited to the supplied mesh geometry and solar sampling schedule. For interactive
-  viewer PV/irradiance and sun-study analysis, see [Solar Analysis](solar.md#solar-analysis-in-the-viewer).
+  is limited to the supplied mesh geometry and solar sampling schedule (see
+  [Neighborhood solar and shadow occlusion](#neighborhood-solar-and-shadow-occlusion) below).
+  For interactive viewer PV/irradiance and sun-study analysis, see
+  [Solar Analysis](solar.md#solar-analysis-in-the-viewer).
 - **Survey control residual certification** (`--certify-controls request.json --out receipt.json [--json]`):
   Certifies independent XY/Z survey control residuals against declared horizontal and
   vertical tolerances and `IFCG` geoid grid SHA-256 digests, writing a deterministic
@@ -935,6 +937,48 @@ companion flag noted below):
 - **Offline elevation materialization** (`--materialize-elevation request.json --out new-package-directory [--elevation-service URL] [--json]`):
   Fetches a finite elevation region/overview into a verified new frozen package
   directory (see [Finite elevation materialization](#finite-elevation-materialization) below).
+
+### Neighborhood solar and shadow occlusion
+
+Run `ifc-lite site-context --solar-shadow request.json --out report.json` with a
+request containing `meshes`, at least one sample in `samples`, and at least one
+step in `sun_steps` (all coordinates in metres in one shared ENU frame):
+
+```json
+{
+  "meshes": [
+    {
+      "id": "wall",
+      "role": "subject",
+      "positions": [-5, -5, 0, 5, -5, 0, 5, -5, 15, -5, -5, 15],
+      "indices": [0, 1, 2, 0, 2, 3]
+    }
+  ],
+  "samples": [
+    {
+      "id": "s1",
+      "owner_id": "neighbor-1",
+      "owner_role": "neighbor",
+      "position": [0, 0, 2],
+      "normal": [0, -1, 0]
+    }
+  ],
+  "sun_steps": [
+    {
+      "label": "2026-06-21T12:00:00Z",
+      "direction_enu": [0, -0.5, 0.866],
+      "weight_hours": 1
+    }
+  ]
+}
+```
+
+`role` and `owner_role` accept `"subject"`, `"terrain"`, or `"neighbor"`.
+`direction_enu` points from the ground toward the sun (`[east, north, up]`).
+In the CLI, you can omit `sun_steps` and supply `ephemeris`
+(`date`, `latitude`, `longitude`, optional `step_minutes`, default `30`) to
+generate a day's steps automatically. Optional `max_allowed_neighbor_loss_hours`
+flags neighbors whose lost sun hours exceed the threshold.
 
 ### Finite camera replay
 

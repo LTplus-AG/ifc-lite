@@ -20,7 +20,7 @@ npx @ifc-lite/cli info model.ifc
 
 ## Choosing output files
 
-Give each report, model and sidecar its own path. A model pulled from an `oci://` reference has no local input path. The CLI still checks local files and sidecars against each other. The CLI refuses an output that would overwrite an input, including through a symlink or hard link. This includes implicit outputs such as LOD1 metadata and the orphan rows from `rekey`. Choose a separate destination even when editing a model with `mutate`, `storey`, `georef` or `flow run`. Saving writes a new model and can change the original encoding or discard data from an IFCZIP archive.
+Give each report, model and sidecar its own path. Writing with `--out` (in `export`, `convert`, and `merge`), `--bcf` or `--csv` (in `clash`), or `--retained-report` replaces any existing non-input file at that path, so choose a new name. A model pulled from an `oci://` reference has no local input path. The CLI still checks local files and sidecars against each other. The CLI refuses an output that would overwrite an input, including through a symlink or hard link. This includes implicit outputs such as LOD1 metadata and the orphan rows from `rekey`. Choose a separate destination even when editing a model with `mutate`, `storey`, `georef` or `flow run`. Saving writes a new model and can change the original encoding or discard data from an IFCZIP archive.
 
 On volumes that generate DOS short names, avoid output names such as `LONGFI~1.IFC` alongside long filenames with matching DOS extensions. The CLI refuses ambiguous pairs because the short name assigned at creation depends on other directory entries.
 
@@ -77,6 +77,17 @@ ifc-lite eval model.ifc "bim.query().byType('IfcWall').count()"
 ifc-lite lod model.ifc --level 0 --out model.lod0.json
 ifc-lite lod model.ifc --level 1 --out model.glb --meta model.lod1.json
 ```
+
+### Choosing a validation command
+
+| What you are checking | Command |
+|---|---|
+| IFC file structure and (with `--express`) EXPRESS schema rules | `ifc-lite validate model.ifc` (add `--express` for EXPRESS checks) |
+| Model against a buildingSMART IDS XML file | `ifc-lite ids model.ifc rules.ids` |
+| Model against your own `.rules.json` rule set | `ifc-lite check model.ifc --rules file.rules.json` |
+| An IDS file itself while writing it | `ifc-lite ids lint rules.ids` (46 rules available, 44 enabled by default; `IDSL-ENT-003` and `IDSL-SPEC-008` are opt-in) and `ifc-lite ids audit rules.ids` (IDS 1.0 conformance) |
+
+For tabular output, use `ifc-lite schedule` for human-readable schedules and `ifc-lite export --format csv` for raw data. To convert STEP to IFC5, use `ifc-lite convert model.ifc --schema IFC5 --out model.ifcx`.
 
 ### Global Flags
 
@@ -511,7 +522,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--storey <name>` | Filter to elements in a storey |
 | `--columns <cols>` | Comma-separated columns (supports `PsetName.PropName`) |
 | `--separator <sep>` | CSV separator: one character (default: `,`); `\t` for tab |
-| `--schema <ver>` | IFC schema for STEP export (`IFC2X3`, `IFC4`, `IFC4X3`) |
+| `--schema <ver>` | IFC schema for STEP export. Accepts `IFC2X3`, `IFC4`, `IFC4X1`, `IFC4X2`, `IFC4X3`, `IFC5` and recognized revisions such as `IFC4X3_ADD2`. For IFCX use `ifc-lite convert --schema IFC5`. |
 | `--name <str>` | Model name for geometry exports |
 | `--limit <N>` | Limit result count |
 | `--diagnostics` | Print a geometry summary after mesh-based exports |
@@ -832,7 +843,7 @@ lint). No model is needed.
 ifc-lite ids audit requirements.ids
 ifc-lite ids audit requirements.ids --json
 
-# Does it mean what the author intends? (43 IDSL-* rules)
+# Does it mean what the author intends? (46 rules available, 44 enabled by default; IDSL-ENT-003 and IDSL-SPEC-008 are opt-in)
 ifc-lite ids lint requirements.ids
 ifc-lite ids lint requirements.ids --rules IDSL-PROP-001,IDSL-VAL-001
 ifc-lite ids lint requirements.ids --severity IDSL-SPEC-008=off --fail-on warning
@@ -917,7 +928,7 @@ ifc-lite clash model.ifc --matrix --json
 ifc-lite clash model.ifc --a "IfcDuct*|IfcPipe*" --b "IfcWall*" --mode clearance --clearance 0.05
 
 # Export clashes as BCF topics
-ifc-lite clash model.ifc --matrix --bcf clashes.bcfzip
+ifc-lite clash model.ifc --matrix --bcf clashes.bcf
 
 # Export every clash as one CSV row (GlobalIds when the elements have them, plus types, names, storey, distance, review) for Excel / Power BI
 ifc-lite clash model.ifc --matrix --csv clashes.csv
@@ -1008,10 +1019,10 @@ echo '{"Start":[0,0,0],"End":[10,0,0],"Height":3,"Thickness":0.2}' \
 | Columns | `column`, `circular-column`, `hollow-circular-column` |
 | Beams | `beam`, `i-shape-beam`, `rectangle-hollow-beam` |
 | Members | `member`, `l-shape-member`, `t-shape-member`, `u-shape-member` |
-| Openings | `door`, `window`, `wall-door`, `wall-window` |
+| Openings | `door`, `window` (`wall-door`, `wall-window` fail in single-element CLI `create` — create the host wall first with `IfcCreator` from `@ifc-lite/create`, then call `addIfcWallDoor` or `addIfcWallWindow`) |
 | Circulation | `stair`, `ramp`, `railing` |
 | Foundation | `footing`, `pile` |
-| Other | `space`, `plate`, `furnishing`, `proxy` |
+| Other | `space`, `plate`, `furnishing`, `proxy`, `storey` (bare project skeleton) |
 
 **Common Flags:**
 
@@ -1221,14 +1232,14 @@ The merger unifies spatial hierarchy (sites, buildings, storeys) by name and ele
 
 | Flag | Description |
 |------|-------------|
-| `--schema <ver>` | Target schema (`IFC2X3`, `IFC4`, `IFC4X3`) |
+| `--schema <ver>` | Target STEP schema (default `IFC4`). Accepts `IFC2X3`, `IFC4`, `IFC4X1`, `IFC4X2`, `IFC4X3`, `IFC5` and recognized revisions such as `IFC4X3_ADD2` |
 | `--unit-reconciliation <mode>` | Mixed-unit handling: `auto` (default, federate differing units), `normalize` (rescale models with another length unit into the first file's units; angles are not converted), `assume-shared` (force one project without rescaling) |
 | `--merge-sites <mode>` | IfcSite matching across models: `single` (unify iff each model has exactly one site, Name ignored) or `by-name` (Name match only, no single-instance fallback). Omitted: Name match, else single-instance fallback |
 | `--merge-buildings <mode>` | Same modes as `--merge-sites`, applied to IfcBuilding |
 | `--merge-storeys <mode>` | IfcBuildingStorey matching within the matched building: `by-name`, `by-elevation` (nearest, at most 0.5 m apart), or `by-name-then-elevation` (default) |
 | `--drop-empty-containers` | Leave out spatial containers (site, building, storey, space) the merge finds holding nothing — the "Merge Projects" recipe step matching alone does not cover. Off by default |
 | `--out <file>` | Output file (required) |
-| `--json` | Output merge stats as JSON |
+| `--json` | Print merge statistics, including entity counts and warnings, as JSON on stdout |
 
 ---
 
@@ -1764,14 +1775,16 @@ ifc-lite eval model.ifc "bim.query().byType('IfcWall').count()"
 ifc-lite eval model.ifc "bim.storeys().map(s => s.name)"
 
 # Get properties of a specific entity
-ifc-lite eval model.ifc "bim.properties({modelId:'default', expressId:42})"
+ifc-lite eval model.ifc "bim.properties({modelId: bim.model.activeId(), expressId:42})"
 
 # Evaluate an IfcCostItem; amounts are decimal strings
-ifc-lite eval tests/models/cost/buildingsmart-cost-composition.ifc "bim.cost.evaluateItem({modelId:'default',expressId:42})" --json
+ifc-lite eval tests/models/cost/buildingsmart-cost-composition.ifc "bim.cost.evaluateItem({modelId: bim.model.activeId(), expressId:42})" --json
 
 # Complex query
 ifc-lite eval model.ifc "bim.query().byType('IfcDoor').toArray().filter(d => d.name.includes('Fire'))"
 ```
+
+Read the active id with `bim.model.activeId()` and stop if it is `null`. The CLI also accepts `'default'` for a single loaded file; that alias is not a model id in `openModel` or a federation.
 
 | Flag | Description |
 |------|-------------|
@@ -1780,8 +1793,8 @@ ifc-lite eval model.ifc "bim.query().byType('IfcDoor').toArray().filter(d => d.n
 | `--viewer <port>` | Forward `bim.viewer.*` calls to a running viewer (`ifc-lite view`) |
 | `--json` | Machine-readable output |
 
-Cost reads use the loaded IFC source snapshot; pending generic mutation overlays
-are not included until the source is replaced or reloaded.
+Cost reads include pending edits by default; pass `{ includeMutations: false }`
+to read the cost data as the file on disk states it.
 
 !!! tip "Power Move for LLMs"
     The `eval` command is the most flexible tool. LLMs can write arbitrary SDK code and execute it without needing dedicated subcommands. The full API is discoverable via `ifc-lite schema`.
@@ -1846,7 +1859,7 @@ ifc-lite schema              # Full schema with params and return types
 ifc-lite schema --compact    # Minimal: names and descriptions only
 ```
 
-The dump matches the `bim` object `run`/`eval` hand to scripts: a root `bim` namespace with its top-level methods (`entity`, `properties`, `contains`, `on`, …), plus the runtime SDK namespaces `model`, `query`, `viewer`, `mutate`, `store`, `lens`, `create`, `files`, `schedule`, `clash`, `export` — where `query` is the builder chain reached via `bim.query()` (`.byType(...).where(...).toArray()`), not a flat namespace — and their methods with parameter names, return types, and LLM semantic hints.
+The full `ifc-lite schema` dump lists the root `bim` methods and 14 entries for `model`, `query`, `viewer`, `mutate`, `store`, `lens`, `create`, `files`, `schedule`, `structural`, `cost`, `clash`, `ids` and `export`. It includes parameters, return types and usage hints where available. The root and `bim.query().byType('IfcWall').toArray()` reflect the direct SDK. Other entries use sandbox signatures. Check the SDK before using them in `eval` or `run`. For IDS XML use `await bim.ids.validateModel(xml)` there and `await bim.ids.validate(xml)` in the sandbox. The dump omits sandbox-only `ui`, `network` and `semantic`. If the full schema cannot load, the CLI warns, prints a reduced schema and exits with code 1.
 
 ---
 
@@ -2281,7 +2294,7 @@ is a new write, not reconciliation.
 (the lane yields `null`) and are listed under `errors` in the summary. Secrets are resolved from
 environment variables; a node that requires one the host lacks is reported as `unavailable`.
 
-AI nodes (`ai.classify`, `ai.summarize`, `ai.extract`) run only when the environment names an
+AI nodes (`ai.classify`, `ai.summarize`, `ai.extract`, `ai.propose`) run only when the environment names an
 OpenAI-compatible provider: `IFC_LITE_AI_MODEL` and `IFC_LITE_AI_API_KEY` (and optionally
 `IFC_LITE_AI_BASE_URL`, default OpenRouter). `IFC_LITE_AI_STRUCTURED_OUTPUT=true`
 enables JSON Schema requests for a compatible upstream model; `false` disables
@@ -2384,29 +2397,37 @@ Add this to your project's `CLAUDE.md` to help Claude Code use ifc-lite:
 ## IFC Analysis
 
 Use `ifc-lite` CLI for BIM/IFC file operations:
+- `ifc-lite doctor --json` - check CLI runtime, package versions, and WASM binary
 - `ifc-lite info <file>` - model summary
 - `ifc-lite stats <file>` - model KPIs and health check
 - `ifc-lite lca <file> --json` - life cycle assessment (KBOB from lcadata.ch, default edition 2009-1-2022-v9.0; `--dataset <file>` offline)
-- `ifc-lite query <file> --type <T> --json` - query entities
-- `ifc-lite query <file> --type <T> --all --json` - full entity data
+- `ifc-lite query <file> --type <T> --json` - query entities (`--all` for full entity data, `--select` for selector syntax)
 - `ifc-lite props <file> --id <N>` - single entity details
-- `ifc-lite export <file> --format csv --type <T>` - export data
+- `ifc-lite schedule <file> --preset <door|window|space|wall|material-takeoff>` - human-readable tabular schedules
+- `ifc-lite export <file> --format csv --type <T>` - raw data and geometry exports (`csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `step`, `ifcx`, `usdz`, `radiance`, `3dm`, etc.)
 - `ifc-lite lod <file> --level 0|1 --out <file>` - generate LOD0/LOD1 artifacts
-- `ifc-lite create <type> --out <file>` - create IFC elements (29 types)
-- `ifc-lite mutate <file> --id <N> --set P=V --out <file>` - edit properties
+- `ifc-lite create <type> --out <file>` - create IFC elements
+- `ifc-lite mutate <file> --id <N> --set P=V --out <file>` - edit properties or attributes
+- `ifc-lite storey <file> list|add|rename|edit|delete|constrain|copy` - author building storeys
+- `ifc-lite georef show|set|update|remove|check|fix <file>` - read, write, check, and fix georeferencing
 - `ifc-lite merge <files...> --out <file>` - merge IFC files
-- `ifc-lite convert <file> --schema <VER> --out <file>` - convert schema
+- `ifc-lite convert <file> --schema <VER> --out <file>` - convert schema (`IFC2X3`, `IFC4`, `IFC4X3`, `IFC5`)
 - `ifc-lite diff <file1> <file2>` - compare IFC files
-- `ifc-lite validate <file> [--express]` - structural validation (add `--express` for IFC EXPRESS schema rules)
-- `ifc-lite clash <file> --matrix --json` - clash detection
+- `ifc-lite validate <file> [--express]` - check IFC structure (add `--express` for EXPRESS schema rules)
+- `ifc-lite ids <file> <rules.ids>` - validate a model against IDS XML (`ids lint` / `ids audit` to check an IDS file while authoring)
+- `ifc-lite check <file> --rules <file.rules.json>` - run a custom `.rules.json` rule set
+- `ifc-lite bcf <create|list|add-comment>` - work with `.bcf` collaboration files
+- `ifc-lite clash <file> --matrix --json` - clash detection (`--bcf clashes.bcf` or `--csv clashes.csv`)
 - `ifc-lite extract-entities <file> --product <GUID> --out <file>` - isolate entities into a small IFC
 - `ifc-lite bsdd class <IfcType>` - bSDD class info
+- `ifc-lite flow run <graph.flow.json> [<file.ifc>]` - evaluate a node graph headlessly
+- `ifc-lite oci push <oci://host/repo:tag> <file>` - publish an IFC file to an OCI registry
 - `ifc-lite view <file> --port <N>` - launch 3D viewer with REST API
 - `ifc-lite analyze <file> --viewer <port> --type <T>` - visual analysis overlay
 - `ifc-lite eval <file> "<expr>"` - evaluate SDK expressions
 - `ifc-lite ask <file> "<question>"` - natural language queries
 - `ifc-lite schema` - discover all SDK methods
-- `ifc-lite mcp [files…]` - start an MCP server (files load over stdio; HTTP sessions start empty)
+- `ifc-lite mcp [files…]` - start an MCP server (`ifc-lite mcp install --client <client>` to configure a client)
 
 Always use `--json` for machine-readable output.
 Run `ifc-lite schema` to see the full API before writing eval expressions.

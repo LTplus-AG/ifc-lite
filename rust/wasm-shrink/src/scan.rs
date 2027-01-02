@@ -5,7 +5,8 @@
 //! Scans a core WebAssembly module to extract function shapes and the set of
 //! function indices whose identity may be externally observable (exports,
 //! imported/exported/`table.get`-read/transitively `table.copy`-fed function
-//! tables, `funcref` global initializers, and `ref.func` instructions).
+//! tables, passive element segments, `funcref` global initializers, and
+//! `ref.func` instructions).
 
 use std::collections::HashSet;
 use std::convert::Infallible;
@@ -13,7 +14,7 @@ use wasm_encoder::reencode::{self, Reencode};
 use wasm_encoder::{CodeSection, Encode, Instruction};
 use wasmparser::{
     BinaryReaderError, ConstExpr, ElementItems, ElementKind, ExternalKind, Operator, Parser,
-    Payload, RefType, TableInit, TypeRef,
+    Payload, TableInit, TypeRef,
 };
 
 type EncodeError = reencode::Error<Infallible>;
@@ -59,10 +60,6 @@ pub(crate) struct ParsedModule {
     pub(crate) pinned: HashSet<u32>,
 }
 
-fn can_hold_func(ty: RefType) -> bool {
-    ty.is_func_ref() || ty.is_concrete_type_ref()
-}
-
 fn const_expr_funcs(expr: ConstExpr<'_>, out: &mut Vec<u32>) -> Result<(), BinaryReaderError> {
     for op in expr.get_operators_reader() {
         if let Operator::RefFunc { function_index } = op? {
@@ -92,12 +89,11 @@ fn element_funcs(items: ElementItems<'_>) -> Result<Vec<u32>, BinaryReaderError>
 #[derive(Default)]
 struct ObservableScan {
     pinned: HashSet<u32>,
-    table_types: Vec<RefType>,
+    table_count: u32,
     observable_tables: HashSet<u32>,
     table_init_funcs: Vec<(u32, Vec<u32>)>,
     global_init_funcs: Vec<u32>,
     active_elements: Vec<(u32, Vec<u32>)>,
-    passive_elements: Vec<u32>,
 }
 
 impl ObservableScan {
@@ -124,14 +120,6 @@ impl ObservableScan {
         }
         self.pinned.extend(self.global_init_funcs);
         self.pinned.extend(body_ref_funcs);
-        let has_func_table = self.observable_tables.iter().any(|&idx| {
-            self.table_types
-                .get(idx as usize)
-                .is_some_and(|&ty| can_hold_func(ty))
-        });
-        if has_func_table {
-            self.pinned.extend(self.passive_elements);
-        }
         self.pinned
     }
 }
@@ -149,9 +137,9 @@ pub(crate) fn parse_module(wasm: &[u8]) -> Result<ParsedModule, Box<dyn std::err
                 for import in section.into_imports() {
                     match import?.ty {
                         TypeRef::Func(_) | TypeRef::FuncExact(_) => imports += 1,
-                        TypeRef::Table(table) => {
-                            let idx = obs.table_types.len() as u32;
-                            obs.table_types.push(table.element_type);
+                        TypeRef::Table(_) => {
+                            let idx = obs.table_count;
+                            obs.table_count += 1;
                             obs.observable_tables.insert(idx);
                         }
                         _ => {}
@@ -164,8 +152,8 @@ pub(crate) fn parse_module(wasm: &[u8]) -> Result<ParsedModule, Box<dyn std::err
             Payload::TableSection(section) => {
                 for table in section {
                     let table = table?;
-                    let idx = obs.table_types.len() as u32;
-                    obs.table_types.push(table.ty.element_type);
+                    let idx = obs.table_count;
+                    obs.table_count += 1;
                     if let TableInit::Expr(expr) = table.init {
                         let mut funcs = Vec::new();
                         const_expr_funcs(expr, &mut funcs)?;
@@ -204,7 +192,10 @@ pub(crate) fn parse_module(wasm: &[u8]) -> Result<ParsedModule, Box<dyn std::err
                             obs.active_elements.push((target, element_funcs(element.items)?));
                         }
                         ElementKind::Passive => {
-                            obs.passive_elements.extend(element_funcs(element.items)?);
+                            // Conservatively pin passive element targets: they can flow into
+                            // observable tables via `table.init` or escape without any table
+                            // via Wasm GC `array.new_elem` / `array.init_elem`.
+                            obs.pinned.extend(element_funcs(element.items)?);
                         }
                         ElementKind::Declared => {}
                     }

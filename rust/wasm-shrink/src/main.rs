@@ -12,8 +12,9 @@
 //! themselves are found too. Functions whose identity may be externally
 //! observable (exported functions, elements of imported, exported,
 //! `table.get`-read, or transitively `table.copy`-fed function tables,
-//! `funcref` global initializers, and `ref.func` targets) keep distinct
-//! function indices so JavaScript reference equality (`===`) is preserved.
+//! passive element segments, `funcref` global initializers, and `ref.func`
+//! targets) keep distinct function indices so JavaScript reference equality
+//! (`===`) is preserved.
 //! Nothing else is rewritten: the kept
 //! bodies differ only in function numbers, and every table slot stays, so
 //! function pointers keep their values and compare as before. The result is

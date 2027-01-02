@@ -6,8 +6,8 @@ use super::shrink;
 use wasm_encoder::{
     CodeSection, ConstExpr, CustomSection, ElementSection, Elements, EntityType, ExportKind,
     ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
-    Instruction, Module, NameMap, NameSection, RefType, Section, StartSection, TableSection,
-    TableType, TypeSection, ValType,
+    Instruction, Module, NameMap, NameSection, RefType, Section, StartSection, StorageType,
+    TableSection, TableType, TypeSection, ValType,
 };
 use wasmparser::{ElementItems, Operator, Parser, Payload};
 
@@ -794,6 +794,95 @@ fn private_funcref_globals_read_via_global_get_preserve_identities() {
         [0, 1],
         "private funcref globals read via global.get must keep distinct targets"
     );
+}
+
+/// Passive element segments can escape without any tables via Wasm GC
+/// `array.new_elem` / `array.init_elem` + `array.get`, so identical private
+/// functions in passive segments must keep distinct indices.
+#[test]
+fn passive_elements_escaping_via_gc_array_without_tables_preserve_identities() {
+    let build = |use_init_elem: bool| -> Vec<u8> {
+        let (mut types, mut functions, mut code) = (
+            TypeSection::new(),
+            FunctionSection::new(),
+            CodeSection::new(),
+        );
+        types.ty().function([], []); // type 0: private copies
+        types.ty().array(&StorageType::Val(ValType::FUNCREF), true); // type 1: (array (mut funcref))
+        types.ty().function([ValType::I32], [ValType::FUNCREF]); // type 2: getter(i) -> funcref
+
+        // Functions 0 and 1: identical private copies.
+        for _ in 0..2 {
+            functions.function(0);
+            let mut body = Function::new([]);
+            body.instruction(&Instruction::End);
+            code.function(&body);
+        }
+
+        // Function 2: exported getter creating a GC array from passive segment 0
+        // (with NO tables in the module) and returning element `i`.
+        functions.function(2);
+        let mut getter = if use_init_elem {
+            Function::new([(
+                1,
+                ValType::Ref(RefType {
+                    nullable: true,
+                    heap_type: wasm_encoder::HeapType::Concrete(1),
+                }),
+            )])
+        } else {
+            Function::new([])
+        };
+        if use_init_elem {
+            getter.instruction(&Instruction::I32Const(2));
+            getter.instruction(&Instruction::ArrayNewDefault(1));
+            getter.instruction(&Instruction::LocalTee(1));
+            getter.instruction(&Instruction::I32Const(0)); // array dst offset
+            getter.instruction(&Instruction::I32Const(0)); // elem src offset
+            getter.instruction(&Instruction::I32Const(2)); // length
+            getter.instruction(&Instruction::ArrayInitElem {
+                array_type_index: 1,
+                array_elem_index: 0,
+            });
+            getter.instruction(&Instruction::LocalGet(1));
+        } else {
+            getter.instruction(&Instruction::I32Const(0)); // elem offset
+            getter.instruction(&Instruction::I32Const(2)); // length
+            getter.instruction(&Instruction::ArrayNewElem {
+                array_type_index: 1,
+                array_elem_index: 0,
+            });
+        }
+        getter.instruction(&Instruction::LocalGet(0));
+        getter.instruction(&Instruction::ArrayGet(1));
+        getter.instruction(&Instruction::End);
+        code.function(&getter);
+
+        let mut exports = ExportSection::new();
+        exports.export("get", ExportKind::Func, 2);
+        let mut elements = ElementSection::new();
+        elements.passive(Elements::Functions(vec![0, 1].into()));
+
+        let mut module = Module::new();
+        module
+            .section(&types)
+            .section(&functions)
+            .section(&exports)
+            .section(&elements)
+            .section(&code);
+        module.finish()
+    };
+
+    for use_init_elem in [false, true] {
+        let merged = shrink(&build(use_init_elem)).unwrap();
+        let (_, slots, calls) = read(&merged);
+        assert_eq!(
+            slots,
+            [0, 1],
+            "passive GC array escape (use_init_elem={use_init_elem}) must keep distinct indices"
+        );
+        assert_eq!(calls.len(), 3);
+    }
 }
 
 /// Positive control: two identical private functions placed only in unexported

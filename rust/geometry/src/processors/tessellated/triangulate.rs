@@ -36,16 +36,21 @@ impl PolygonalFaceSetProcessor {
             return;
         }
 
+        // A hole-free triangle is already triangulated in its authored order;
+        // every corner was validated above.
+        if inner_indices.is_empty() && outer_indices.len() == 3 {
+            output.extend_from_slice(&[
+                outer_indices[0] - 1,
+                outer_indices[1] - 1,
+                outer_indices[2] - 1,
+            ]);
+            return;
+        }
+
         let Some(normal) = points.outer_normal(outer_indices) else { return };
         let mut push_oriented_triangle = |a, b, c| {
             points.emit([a, b, c], normal, output);
         };
-
-        // For triangles, no triangulation needed (but still enforce orientation)
-        if inner_indices.is_empty() && outer_indices.len() == 3 {
-            push_oriented_triangle(outer_indices[0], outer_indices[1], outer_indices[2]);
-            return;
-        }
 
         // Everything past a triangle goes through the ONE planar-face home
         // (`triangulation::quad_split_3d` / `triangulate_planar_face`, shared with

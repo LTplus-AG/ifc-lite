@@ -254,7 +254,8 @@ describe.each([
   }, 40_000);
 
   it('combines a partial length-unit refusal with skipped shapes (#16246)', async () => {
-    skip.report = { expressIds: [partialHall.ids.get('Floor')!], byType: [{ ifcType: 'IFCSLAB', count: 1 }] };
+    // Express id outside `partialHall.places` so the skipped shape is not also asserted as drawn.
+    skip.report = { expressIds: [999_999], byType: [{ ifcType: 'IFCSLAB', count: 1 }] };
     await startPage(template);
     const start = camera();
     choose(partialFile);

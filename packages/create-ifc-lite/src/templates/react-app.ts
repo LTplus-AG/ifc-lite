@@ -10,7 +10,7 @@ export function writeReactAppSource(targetDir: string, projectName: string): voi
   writeFileSync(join(targetDir, 'src/App.tsx'), `import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import type { GeometryProcessor } from '@ifc-lite/geometry';
 import { Renderer } from '@ifc-lite/renderer';
-import { createGeometryProcessor, describeMissing, streamModelMeshes, uploadMeshes } from './model-meshes.js';
+import { createGeometryProcessor, createModelLoader } from './model-meshes.js';
 
 type ViewerSession = {
   renderer: Renderer;
@@ -119,23 +119,28 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const processorRef = useRef<GeometryProcessor | null>(null);
-  const viewerRef = useRef<ViewerSession | null>(null);
-  const loadIdRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
-  const busyRef = useRef(true);
+  const loaderRef = useRef<ReturnType<typeof createModelLoader<ViewerSession>> | null>(null);
   const [status, setStatus] = useState('Initializing WebGPU viewer...');
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    const initId = ++loadIdRef.current;
+    const loader = createModelLoader<ViewerSession>({
+      getProcessor: () => processorRef.current,
+      createViewer: () => {
+        if (!canvasRef.current) throw new Error('Viewer canvas is not available.');
+        return createViewer(canvasRef.current);
+      },
+      onStatus: setStatus,
+      onBusy: setBusy,
+    });
+    loaderRef.current = loader;
 
     const init = async () => {
       if (!canvasRef.current) return;
       if (!('gpu' in navigator)) {
         setStatus('WebGPU is not available in this browser. Try a recent Chromium-based browser.');
-        busyRef.current = false;
         setBusy(false);
         return;
       }
@@ -143,26 +148,24 @@ export default function App() {
       try {
         const processor = createGeometryProcessor();
         await processor.init();
-        if (cancelled || initId !== loadIdRef.current) {
+        if (cancelled) {
           processor.dispose();
           return;
         }
 
         processorRef.current = processor;
         const viewer = await createViewer(canvasRef.current);
-        if (cancelled || initId !== loadIdRef.current) {
+        if (cancelled) {
           viewer.destroy();
           return;
         }
 
-        viewerRef.current = viewer;
+        loader.setViewer(viewer);
         setReady(true);
-        busyRef.current = false;
         setBusy(false);
         setStatus('Drop an IFC file or choose one to start rendering.');
       } catch (error) {
         console.error(error);
-        busyRef.current = false;
         setBusy(false);
         setStatus(error instanceof Error ? error.message : 'Failed to initialize viewer.');
       }
@@ -172,87 +175,16 @@ export default function App() {
 
     return () => {
       cancelled = true;
-      loadIdRef.current += 1;
-      abortRef.current?.abort();
-      abortRef.current = null;
-      viewerRef.current?.destroy();
-      viewerRef.current = null;
+      loader.abort();
+      loaderRef.current = null;
       processorRef.current?.dispose();
       processorRef.current = null;
     };
   }, []);
 
   const loadFile = useCallback(async (file: File) => {
-    if (!canvasRef.current || !processorRef.current || !ready || busyRef.current) return;
-    const loadId = ++loadIdRef.current;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    busyRef.current = true;
-    setBusy(true);
-    setStatus('Preparing renderer...');
-
-    try {
-      const previousViewer = viewerRef.current;
-      const viewer = await createViewer(canvasRef.current);
-      if (loadId !== loadIdRef.current) {
-        viewer.destroy();
-        return;
-      }
-
-      previousViewer?.destroy();
-      viewerRef.current = viewer;
-      const renderer = viewer.renderer;
-      const processor = processorRef.current;
-      if (!processor) {
-        throw new Error('Geometry processor is no longer available.');
-      }
-
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      if (controller.signal.aborted) return;
-
-      let loadedMeshes = 0;
-      let skipped = 0;
-      let partialUnitRefused = false;
-      setStatus('Streaming geometry...');
-
-      for await (const meshes of streamModelMeshes(processor, bytes, {
-        signal: controller.signal,
-        onSkipped: (n) => { skipped = n; },
-        onPartialUnitRefused: () => { partialUnitRefused = true; },
-      })) {
-        if (loadId !== loadIdRef.current) return;
-
-        uploadMeshes(renderer, meshes);
-        loadedMeshes += meshes.length;
-        setStatus('Loaded ' + loadedMeshes + ' meshes...');
-      }
-      if (loadId !== loadIdRef.current || controller.signal.aborted) return;
-      const missing = describeMissing(skipped, partialUnitRefused);
-      if (loadedMeshes === 0) {
-        setStatus(missing
-          ? file.name + ': ' + missing + '; nothing left to show.'
-          : file.name + ' has no drawable parts. An unsupported length unit can also leave nothing to show.');
-        return;
-      }
-
-      renderer.fitToView();
-      setStatus(missing
-        ? file.name + ' loaded with ' + loadedMeshes + ' meshes (' + missing + ').'
-        : file.name + ' loaded with ' + loadedMeshes + ' meshes.');
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      console.error(error);
-      if (loadId === loadIdRef.current) {
-        setStatus(error instanceof Error ? error.message : 'Failed to load IFC file.');
-      }
-    } finally {
-      if (loadId === loadIdRef.current) {
-        busyRef.current = false;
-        setBusy(false);
-      }
-    }
+    if (!ready || !loaderRef.current) return;
+    await loaderRef.current.loadFile(file);
   }, [ready]);
 
   const onFileChange = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {

@@ -151,6 +151,8 @@ export function makeHall({
   }
   if (elements.length > 0) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},$,$,$,(${elements}),${storey})`);
 
+  // Intentionally nonconforming: IFC4 allows only one IfcProject per file,
+  // but real exports can emit several and the engine handles units per project (#14634).
   if (extraRefusedProject) {
     const badUnits = add(`IFCUNITASSIGNMENT((${overflowingLengthUnit()}))`);
     const badContext = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${zero},$)`);

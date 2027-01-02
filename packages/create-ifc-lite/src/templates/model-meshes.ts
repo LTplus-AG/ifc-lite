@@ -118,6 +118,7 @@ export async function* streamModelMeshes(
     const library = selectModelMeshes(typeGeometry);
     if (library.length > 0) yield library;
   }
+  if (signal?.aborted) return;
   if (skippedCount > 0) onSkipped?.(skippedCount);
   if (partialUnitRefused) onPartialUnitRefused?.();
 }
@@ -143,6 +144,112 @@ export function uploadMeshes(
   }
   const detail = upload.error instanceof Error ? upload.error.message : String(upload.error);
   throw new Error('The graphics card refused the upload: ' + detail);
+}
+
+/** Minimal renderer surface needed to upload meshes and fit the view. */
+type ModelRenderer = {
+  addMeshes(meshes: MeshData[], streaming?: boolean): GpuUploadOutcome;
+  fitToView(): void;
+};
+
+/**
+ * Run one model load at a time: ignore a second drop while loading, upload each
+ * batch, report missing parts in plain words, and cancel cleanly on \`abort()\`.
+ */
+export function createModelLoader<V extends { renderer: ModelRenderer; destroy(): void }>(options: {
+  getProcessor(): GeometryProcessor | null;
+  createViewer(): Promise<V>;
+  onStatus(status: string): void;
+  onBusy(busy: boolean): void;
+}) {
+  let viewer: V | null = null;
+  let loadId = 0;
+  let busy = false;
+  let controller: AbortController | null = null;
+
+  const setViewer = (next: V | null) => {
+    viewer = next;
+  };
+
+  const abort = () => {
+    loadId += 1;
+    controller?.abort();
+    controller = null;
+    busy = false;
+    viewer?.destroy();
+    viewer = null;
+  };
+
+  const loadFile = async (file: File): Promise<void> => {
+    const processor = options.getProcessor();
+    if (!processor || busy) return;
+    const currentId = ++loadId;
+    controller?.abort();
+    const active = new AbortController();
+    controller = active;
+
+    busy = true;
+    options.onBusy(true);
+    options.onStatus('Preparing renderer...');
+
+    try {
+      const nextViewer = await options.createViewer();
+      if (currentId !== loadId || active.signal.aborted) {
+        nextViewer.destroy();
+        return;
+      }
+
+      viewer?.destroy();
+      viewer = nextViewer;
+      const renderer = nextViewer.renderer;
+
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (currentId !== loadId || active.signal.aborted) return;
+
+      let loadedMeshes = 0;
+      let skipped = 0;
+      let partialUnitRefused = false;
+      options.onStatus('Streaming geometry...');
+
+      for await (const meshes of streamModelMeshes(processor, bytes, {
+        signal: active.signal,
+        onSkipped: (n) => { skipped = n; },
+        onPartialUnitRefused: () => { partialUnitRefused = true; },
+      })) {
+        if (currentId !== loadId || active.signal.aborted) return;
+
+        uploadMeshes(renderer, meshes);
+        loadedMeshes += meshes.length;
+        options.onStatus('Loaded ' + loadedMeshes + ' meshes...');
+      }
+      if (currentId !== loadId || active.signal.aborted) return;
+      const missing = describeMissing(skipped, partialUnitRefused);
+      if (loadedMeshes === 0) {
+        options.onStatus(missing
+          ? file.name + ': ' + missing + '; nothing left to show.'
+          : file.name + ' has no drawable parts. An unsupported length unit can also leave nothing to show.');
+        return;
+      }
+
+      renderer.fitToView();
+      options.onStatus(missing
+        ? file.name + ' loaded with ' + loadedMeshes + ' meshes (' + missing + ').'
+        : file.name + ' loaded with ' + loadedMeshes + ' meshes.');
+    } catch (error) {
+      if (active.signal.aborted) return;
+      console.error(error);
+      if (currentId === loadId) {
+        options.onStatus(error instanceof Error ? error.message : 'Failed to load IFC file.');
+      }
+    } finally {
+      if (currentId === loadId) {
+        busy = false;
+        options.onBusy(false);
+      }
+    }
+  };
+
+  return { loadFile, abort, setViewer };
 }
 `);
 }

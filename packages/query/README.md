@@ -1,12 +1,21 @@
 # @ifc-lite/query
 
-Query system for IFClite. Fluent type-safe filtering of an `IfcDataStore`, plus full SQL via DuckDB-WASM. Filters by IFC type, property values, and relationships across multi-model federations.
+Install this package to filter an `IfcDataStore` you already hold. In scripts and apps use `bim.query()` from [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk). `IfcQuery` is the store-only API. Query system for IFClite. Fluent type-safe filtering of an `IfcDataStore`, plus full SQL via DuckDB-WASM. Filters by IFC type, property values, and relationships across multi-model federations.
 
 ## Installation
 
 ```bash
 npm install @ifc-lite/query
 ```
+
+## Which package for reading and querying?
+
+| Package | Entry point | Job |
+|---|---|---|
+| [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk) | `openModel` (`@ifc-lite/sdk/headless`) + `bim.query()` | Open a file in a script, read values, change it, check or export in one session |
+| [`@ifc-lite/parser`](https://www.npmjs.com/package/@ifc-lite/parser) | `parseModel` | Open STEP or IFCZIP in your own pipeline. Check `report.completeness` before using the store. |
+| [`@ifc-lite/query`](https://www.npmjs.com/package/@ifc-lite/query) | `new IfcQuery(store)` | Run fluent or browser SQL queries when you already have an `IfcDataStore` |
+| [`@ifc-lite/ifcx`](https://www.npmjs.com/package/@ifc-lite/ifcx) | `parseIfcx` for one file, `parseFederatedIfcx` for several | Read one IFCX file or compose an ordered layer stack. |
 
 ## Fluent queries
 
@@ -32,7 +41,7 @@ for (const wall of walls) {
 }
 ```
 
-Convenience methods for the common building elements:
+Convenience methods for the common building elements. `walls()` means `IfcWall` and `IfcWallStandardCase`. `ofType('IfcWall')` alone leaves the second one out:
 
 ```typescript
 query.walls().execute();
@@ -48,7 +57,7 @@ query.spaces().execute();
 
 ```typescript
 query
-  .ofType('IfcWall')
+  .walls()
   .whereProperty('Qto_WallBaseQuantities', 'NetVolume', '>', 5.0)
   .whereProperty('Pset_WallCommon', 'FireRating', 'startsWith', 'REI')
   .execute();
@@ -173,7 +182,7 @@ function isPropertyValue(v: unknown): v is PropertyValue {
 
 if (isPropertyValue(input)) {
   const walls = query
-    .ofType('IfcWall')
+    .walls()
     .whereProperty('Pset_WallCommon', 'FireRating', '=', input)
     .execute();
 }

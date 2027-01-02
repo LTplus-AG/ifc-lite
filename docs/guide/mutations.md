@@ -2,6 +2,10 @@
 
 IFClite supports editing IFC properties in-place with full change tracking, undo/redo, and export. The `@ifc-lite/mutations` package provides the mutation infrastructure, while the viewer integrates it with a property editor UI.
 
+- **Scripts:** open with `openModel` from `@ifc-lite/sdk/headless`, edit via `bim.mutate.*` and `bim.store.*`, and save with `bim.export.ifc()` (see [Scripting SDK](scripting-sdk.md)).
+- **Your own TypeScript pipeline:** edit with `MutablePropertyView`, `StoreEditor`, and `@ifc-lite/create`, and save with `new StepExporter(dataStore, view).export({ schema: dataStore.schemaVersion })`. Pass the same `view` that holds the edits: `exportToStep(store)` does not take a mutation view and writes the file without the edits. `GeometryProcessor.exportStepWithWarnings` is `exportStep` plus the list of warnings. It takes source bytes and serialized mutations, and does not accept a `MutablePropertyView`.
+- **Web viewer:** edit directly in the Properties panel or Model workspace, or review batches as described in [Viewer Assistant](viewer-assistant.md#reviewed-model-changes).
+
 Authored `NewEntity` records carry native `creationId` provenance matching the
 original `CREATE_ENTITY` mutation UUID. It is not an IFC attribute. Preserve
 the original record's token through clone, undo and recovery; a tokenless body
@@ -230,6 +234,8 @@ by set name and property name together (`SetName.PropertyName`) in
 `stats.warnings`, and `stats.recordWarnings` links the message to each
 generated property record. Downstream section-cut warning filtering and merged
 exports do not guarantee per-record associations for grouped list warnings.
+
+From the next release, the STEP exporter leaves out unsupported list edits in the plain case described below and reports a warning. Do not rely on this safeguard in 20.1.0.
 
 In the plain case (a property keeping its name in the only set with that name on
 the element, or a wholly new property), unsupported list edits are left out with
@@ -725,6 +731,18 @@ editor.removeEntity(unwantedExpressId);
 
 Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. They land in the exported file when you export with `new StepExporter(store, view).export({ schema: store.schemaVersion })` from `@ifc-lite/export`. Pass the same `view` that holds the edits: `exportToStep(store)` doesn't take one and writes the file without the edits.
 
+Continue with the STEP `dataStore` and the same `view` you edited above. The returned `content` is a `Uint8Array` of STEP bytes:
+
+```typescript
+import { StepExporter } from '@ifc-lite/export';
+
+const { content } = new StepExporter(dataStore, view).export({
+  schema: dataStore.schemaVersion,
+});
+```
+
+`StoreEditor.getSourceEntityData(id)` exposes one source record's bytes and its rebased entity index span for builders that need to verify source-backed relationships; it returns `null` when that entity has no source span. `StoreEditor.getSharedEntityRecord(id)` exposes one rebuilt room record from the bound store's `sharedFile.records` for the same read-only relationship integrity checks when no source span exists, returning `null` otherwise.
+
 ### Reading and writing STEP edit values
 
 `@ifc-lite/parser` provides two decoders for pending edits. Use `namedMetadataValue(value, type, name, schema)` for a named string edit. It uses the declared attribute type to decode enums and numeric values. Use `positionalMetadataValue(value)` for a positional edit or a created attribute. It reads `$` as an omission, converts reference tokens to IDs and keeps explicit literal markers until the effective record unwraps them.
@@ -794,6 +812,8 @@ import { extractPropertiesOnDemand } from '@ifc-lite/parser';
 
 view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
 ```
+
+Property extractor callbacks receive `(sourceEntityId, currentView, occurrenceId)`. Existing callbacks taking only the source id remain supported. Forward the view to the parser's property extractor to read raw property-set records in the same atomic draft; use the occurrence id when resolving a copied entity's live relationships. This keeps raw STEP authoring and high-level property edits readable before export.
 
 The STEP, IFCX and Parquet exporters read the other properties of the model from their own store when the view has no reader, so none is lost, and leave the view as it is. Some edits still need the reader:
 
@@ -1069,6 +1089,8 @@ Grid-relative mini exports include the owning `IfcGrid`, whose inverse axis memb
 
 Generic viewer position and rotation edits refuse products whose local placement descends from an `IfcGridPlacement`: the child's own zero is not an editable storey position. This avoids presenting grid-relative coordinates as directly writable storey coordinates.
 
+Hosted door and window types are reused only when their resolved IFC operation or partitioning and user-defined text match. An enumeration and free text with the same display label remain distinct types. Raw authored doors or windows with nonpositive or nonfinite numeric `OverallWidth` or `OverallHeight` report a quantity diagnostic and keep an empty derived quantity result; existing third-party quantity sets are preserved.
+
 #### Joining existing walls
 
 `joinWallsInStore(editor, dataStore, resolveWallJoinAnchor(dataStore, view), aId, bId, options)` joins straight walls in the same placement frame. It atomically rewrites bodies and axes and creates `IfcRelConnectsPathElements`, replacing an existing relationship for the same pair. Readable hosted openings keep their placement; a cut outside either joined end face, or unreadable opening geometry, refuses the whole operation. IFC2X3, IFC4 and IFC4X3 use their own relationship layouts. Existing geometric options remain `WallJoinApplyOptions`.
@@ -1076,6 +1098,8 @@ Generic viewer position and rotation edits refuse products whose local placement
 The SDK and sandbox expose `bim.store.joinWalls(modelId, aExpressId, bExpressId, options?)`; MCP exposes `join_walls`. The viewer remeshes both walls and records one undo. MCP's compound recording restores earlier profiles, axes, positional references and replaced relationships in one `mutation_undo`, including records created earlier in the session.
 
 `recordCompoundMutation(view, draft => ...)` and `undoRecordedMutationOperations(view, count, revertRaw)` from `@ifc-lite/mutations` provide this shared compound history. Write through the supplied draft; the undo dispatcher handles unrecorded journal entries through `revertRaw`. Each compound is one operation, and a failed inverse publishes no partial undo. Retained inverses contain changed overlay entries and removed journal records, without a copy of each unchanged graph or journal prefix. Both callbacks must be synchronous. The journal and earlier overlay graph are restored together; allocated express IDs remain monotonic.
+
+Walls added through `bim.store.addWall` join coincident, non-parallel chain endpoints automatically. Crossings and T junctions still use `joinWalls`. Implicit joins are best-effort: if a join is refused (for example, a loaded wall has unreadable hosted-opening geometry), the new wall is still added without that join. The returned entity ref includes `notices?: string[]` with the skipped pair and reason. Explicit `joinWalls` requests still refuse atomically. Low-level `addOrdinaryElementInStore` callers can collect the same notices through `options.notices`; otherwise they are logged. Candidate discovery uses a session endpoint index, partitioned by parent placement and elevation. It reads the new wall once and checks full geometry only for matching endpoints. Other edits (including Undo/Redo) invalidate the index. Hosts wrapping creation in their own atomic transaction use `withWallAutojoinIndex` around that committed transaction and pass its staged index through `createOrdinaryStoreBackend` (or `options.wallIndex`); failed transactions do not publish candidate entries. The wall endpoint index also follows public raw `addEntity` creation. Incomplete forward-reference graphs and intervening geometry edits invalidate it; ordinary wall creation then reads the completed effective graph.
 
 #### Connecting two elements
 
@@ -1240,20 +1264,34 @@ tracked updates and preserves the previous tracking entry on failure.
 
 ### `bim.store.*` — Scripting & SDK
 
-The viewer's QuickJS sandbox and the TypeScript SDK expose the core mutation surface as `bim.store`:
+The viewer's QuickJS sandbox and the TypeScript SDK expose the core mutation surface as `bim.store`.
+
+For low-level STEP records, use the active model's ID. This example assumes that `#34` is an existing `IfcAxis2Placement2D` in the active model and that `unwantedRef` is an `EntityRef` for a record you have checked is safe to remove from that model:
 
 ```typescript
-// SDK (TypeScript app)
-const profile = bim.store.addEntity('default', {
+// Low-level STEP record edits (SDK / TypeScript app)
+const activeModelId = bim.model.activeId();
+if (!activeModelId) throw new Error('No active model');
+
+const profile = bim.store.addEntity(activeModelId, {
   type: 'IfcRectangleProfileDef',
   attributes: ['.AREA.', null, '#34', 0.6, 0.4],
 });
 bim.store.setPositionalAttribute(profile, 3, 0.7);
 bim.store.removeEntity(unwantedRef);
+```
 
-// High-level builder
-const storey = bim.query().byType('IfcBuildingStorey').refs()[0].expressId;
-const col = bim.store.addColumn('default', storey, {
+For high-level building elements, find a storey in the active model before calling `bim.store.addColumn`:
+
+```typescript
+// High-level rectangular column builder
+const activeModelId = bim.model.activeId();
+if (!activeModelId) throw new Error('No active model');
+const storey = bim.query().byType('IfcBuildingStorey').refs()
+  .find(ref => ref.modelId === activeModelId);
+if (!storey) throw new Error('The active model needs a building storey');
+
+const col = bim.store.addColumn(activeModelId, storey.expressId, {
   Position: [1, 1, 0],
   Width: 0.3, Depth: 0.4, Height: 3,
   Name: 'Column 1',
@@ -1269,8 +1307,13 @@ The SDK, viewer adapter and loaded-model MCP backend use the same
 builders and validation. For example:
 
 ```typescript
-const storeyId = bim.query().byType('IfcBuildingStorey').refs()[0].expressId;
-const sectionColumn = bim.store.addColumn('default', storeyId, {
+const activeModelId = bim.model.activeId();
+if (!activeModelId) throw new Error('No active model');
+const storey = bim.query().byType('IfcBuildingStorey').refs()
+  .find(ref => ref.modelId === activeModelId);
+if (!storey) throw new Error('The active model needs a building storey');
+
+const sectionColumn = bim.store.addColumn(activeModelId, storey.expressId, {
   Position: [2, 1, 0], Height: 3, RefDirection: [0, 1, 0],
   Profile: {
     Type: 'I', OverallWidth: 0.4, OverallDepth: 0.6,
@@ -1285,6 +1328,8 @@ const sectionColumn = bim.store.addColumn('default', storeyId, {
 **Removing an assembly (`IfcRelAggregates` / `IfcRelNests`):** `bim.store.removeEntity(ref)` removes that element along with its uniquely hosted features (`IfcOpeningElement`, `IfcProjectionElement`, `IfcSurfaceFeature` and their tie relationships) and uniquely owned shapes, placements and material usages; it leaves shared records, filling doors/windows and decomposed parts (`IfcRelAggregates` / `IfcRelNests`) in the model. To delete the parts too, collect them level by level with `bim.decomposes(ref)` **before** deleting the parent (after removal `bim.decomposes(ref)` returns `[]`; nested assemblies need walking each level) and call `bim.store.removeEntity(part.ref)` on each; if the parent is already deleted, undo the deletion or reopen the file first. In the **headless SDK without a viewer** (`openModel`, `HeadlessBackend`, CLI scripts under `ifc-lite eval` / `ifc-lite run`, and MCP `script_run_mutate`), removing a product (an assembly, or an alignment with its segments; not a storey, building or other spatial element) whose parts remain in the model without a living parent logs one `console.warn` naming the element, how many parts stay behind (up to 10 ids), and how to remove them. Only deletions, reparenting, or undo/rollback performed before the next timer turn (`setTimeout(0)`) or session close suppress the warning; a later async delete, reparent, or undo cannot retract a warning that has already been printed. The check reads the live decomposition relations when it flushes, so the `IfcRelAggregates` / `IfcRelNests` relationship must still name those parts at that point (if the relationship itself was deleted or reassigned before flush, no warning is logged). The browser viewer, MCP `entity_delete`, and direct `@ifc-lite/create` / `StoreEditor` calls (`removeProductInStore`, `removeProductRecorded`, `StoreEditor.removeEntity`) do not emit this warning.
 
 The sandbox gates `bim.store.*` behind a `store: true` permission (default `false`, mirrors the existing `mutate` permission). The viewer opts in.
+
+`bim.store.addClassification(modelId, { System: 'Uniclass 2015', Identification: 'EF_25_10', Name: 'Walls', objects: ids })` returns a classification reference, reusing a system of the same name and edition. An omitted edition only matches a system without an edition. Assign more objects with `bim.store.assignClassification(modelId, reference.expressId, ids)`. An object can retain several classifications.
 
 **Cost / 5D authoring (#4857)** — `addCostSchedule`, `addCostItem`, `addCostValue`, `addCostQuantity`, `nestCostItems`, `assignCostItemsToSchedule`, `assignToCostItem`, `setCostItemValues`, `removeCostEntity` — is available through the CLI/headless and viewer SDK adapters and is registered in the viewer's QuickJS `bim.store` bridge (subject to the existing `store` permission). The viewer's cost panel stays read-only by design (see [Cost Panel → Authoring from scripts](cost-panel.md#authoring-from-scripts)). An authored `IfcCostItem`/`IfcCostValue` is visible to `bim.cost.data()` immediately, before export.
 
@@ -1318,6 +1363,8 @@ All paths route through the same `mutationSlice` actions that wrap `StoreEditor`
 `copyProductInStore` returns `copiedFrom`, a map from each new product id to its source id, including openings, fillings and assembly parts. Its optional fourth argument, `{ Name, shape }`, overrides the root product’s Name and preserves its parts’ names. Set `shape: 'own'` to copy a file element’s representation records instead of sharing its shape. `copyBatchInStore` accepts the same `shape` option. Representation contexts and representation maps remain shared; the element, its openings and fillings receive their own copied shape records. This adds those records to the exported file, increasing its size. A shape exceeding 50,000 records is refused atomically rather than silently shared. The default `shape: 'shared'` preserves the existing behaviour for file shapes and keeps copying session-created shapes. The map lets consumers mirror source geometry and property reads without reconstructing the copied relationships. The viewer records the complete copied subgraph as one undo step and re-meshes the copies through wasm. A part or hosted filling cannot be copied alone, and a placement disconnected from its storey is refused.
 
 A copy of an element on a grid (one whose placement reaches an `IfcGridPlacement`) binds to the grid crossing it lands on, within a millimetre, among the crossings of the grids on its storey or its spatial ancestors. It gets a new `IfcGridPlacement` in the model's schema, with a local placement under it holding its height, heading and any offset. Landing on no crossing, it comes free as a plain storey-placed element. `CopyProductResult.boundToGrid` and `cameFree` list which is which, including a part on the grid in its own right. A part placed under a copied placement follows that copy and isn't listed. The viewer tells the person how many came free.
+
+Low-level `duplicateInStore` callers supplying an `IfcRelDefinesByType` association's `relId` must also supply a nonempty `relatedIds` list containing its current `RelatedObjects`. Missing or empty lists are refused before any records are written. A parsed relationship without a live overlay list is checked against its source `RelatedObjects`; incomplete or extra members are refused atomically. Later copies preserve the current overlay list, including earlier copies. Material associations retain their `relId`-only input form.
 
 ## Key Types
 
@@ -1493,11 +1540,11 @@ history after the shared IFC operation commits.
   or explicit finite boundary segment, with the same shape and host refusals as
   the viewer.
 
-Each operation records one logical Undo batch. A refusal preserves the graph,
-mutation journal and allocation state. Edits resolve current overlay entities;
-geometry shared with unrelated occurrences is refused when writing it would
-change those occurrences. Backend capabilities are optional: a custom backend
-must implement a method before its namespace can execute it.
+Each operation records one logical Undo batch. A refusal preserves the graph, mutation journal and allocation state. Edits resolve current overlay entities; geometry shared with unrelated occurrences is refused when writing it would change those occurrences. Backend capabilities are optional: a custom backend must implement a method before its namespace can execute it.
+
+Moving an `IfcGrid` with `transformElements` carries its grid-bound products. Products placed directly with `IfcGridPlacement` are included in the remesh result. Hosted openings and fillings placed independently on the storey move with a grid-bound host as separate roots. A move that would separate a carried wall from a stationary wall linked by `IfcRelConnectsPathElements` refuses atomically with a reason; include the other joined wall in the move or remove the join first. Joined walls carried together remain connected. The headless CLI supports `alignElements` using current native mesh bounds, including hosted cuts, rather than uncut parametric bounding boxes.
+
+Mirror upright local products with `bim.store.mirrorElements(modelId, ids, { axis: [[0, 0], [0, 10]], copy: true })`. The axis uses storey-local IFC XY metres; omit `copy` to edit in place. Hosted openings and fillings travel with their host. The reflected representation retains its handedness and door operation names swap left and right. Shared door styles (IFC2X3) and types are cloned for the mirrored doors, preserving unselected users. Grids are refused atomically. In-place selections must include both sides of any wall join; shared placements, shape aspects and additional representation owners (such as presentation layers) are refused before writing.
 
 ### Native Room commands
 
@@ -1701,6 +1748,10 @@ inside their transaction and remesh the returned product ids.
 
 Walls fitted to pitched roofs retain their editable base extrusion beneath the roof cuts. Their derived quantities retain length, width and floor footprint; prism height, side area and volume are omitted until the quantity reader can measure the finished CSG body. Loaded files retain their original quantity sets under the normal opt-in refresh policy.
 
+Retargeting a roof-cut wall to a planar roof or storey restores a planar top and updates its existing prism quantities from their pre-cut baseline. Repeated refits preserve declared quantity units, including a net area in mm² beside a gross area in m².
+
+Direct placement translations return the final local coordinates after fitting an attached top; a level beam or member can therefore keep its original Z under a slab despite a requested vertical move. A storey with a present but unreadable placement cannot supply a floor from its Elevation metadata: fitting a top refuses atomically until that placement is repaired. An invalid storey-delete move destination returns an `invalidTarget` refusal before planning relative attachments. A deletion preview returns an `unreadablePlacement` refusal when a target floor has an explicit missing reference or an unreadable placement chain. Attachment notices identify the element kind so a column, beam, member or curtain wall is described in its own terms.
+
 Cyclic or unreadable session-created shape graphs are refused atomically in both copy modes. Valid shapes retain the default sharing policy.
 
 The `IfcAttributeValue` typed marker accepts `number[]` for IFC4 indexed segments:
@@ -1838,86 +1889,6 @@ For asynchronous work on a fork, use
 `const fork = view.prepareAtomic(draft => draft).result` and leave that
 transaction uncommitted. Later asynchronous code can edit, snapshot or export
 the detached fork without publishing it to the original view.
-
-Walls added through `bim.store.addWall` join coincident, non-parallel chain
-endpoints automatically. Crossings and T junctions still use `joinWalls`.
-Implicit joins are best-effort: if a join is refused (for example, a loaded
-wall has unreadable hosted-opening geometry), the new wall is still added
-without that join. The returned entity ref includes `notices?: string[]`
-with the skipped pair and reason. Explicit `joinWalls` requests still refuse
-atomically. Low-level `addOrdinaryElementInStore` callers can collect the
-same notices through `options.notices`; otherwise they are logged.
-Candidate discovery uses a session endpoint index, partitioned by parent
-placement and elevation. It reads the new wall once and checks full geometry
-only for matching endpoints. Other edits (including Undo/Redo) invalidate the
-index. Hosts wrapping creation in their own atomic transaction use
-`withWallAutojoinIndex` around that committed transaction and pass its staged
-index through `createOrdinaryStoreBackend` (or `options.wallIndex`); failed
-transactions do not publish candidate entries.
-Moving an `IfcGrid` with `transformElements` carries its grid-bound products.
-Products placed directly with `IfcGridPlacement` are included in the remesh
-result. Hosted openings and fillings placed independently on the storey move
-with a grid-bound host as separate roots. A move that would separate a carried
-wall from a stationary wall linked by `IfcRelConnectsPathElements` refuses
-atomically with a reason; include the other joined wall in the move or remove
-the join first. Joined walls carried together remain connected.
-The headless CLI supports `alignElements` using current native mesh bounds,
-including hosted cuts, rather than uncut parametric bounding boxes.
-
-The wall endpoint index also follows public raw `addEntity` creation. Incomplete
-forward-reference graphs and intervening geometry edits invalidate it; ordinary
-wall creation then reads the completed effective graph.
-Mirror upright local products with `bim.store.mirrorElements(modelId, ids,
-{ axis: [[0, 0], [0, 10]], copy: true })`. The axis uses storey-local IFC XY
-metres; omit `copy` to edit in place. Hosted openings and fillings travel with
-their host. The reflected representation retains its handedness and door
-operation names swap left and right. Shared door styles (IFC2X3) and types
-are cloned for the mirrored doors, preserving unselected users. Grids are
-refused atomically. In-place selections must include both
-sides of any wall join; shared placements, shape aspects and additional
-representation owners (such as presentation layers) are refused before writing.
-
-`bim.store.addClassification(modelId, { System: 'Uniclass 2015',
-Identification: 'EF_25_10', Name: 'Walls', objects: ids })` returns a classification
-reference, reusing a system of the same name and edition. An omitted edition
-only matches a system without an edition. Assign more objects
-with `bim.store.assignClassification(modelId, reference.expressId, ids)`.
-An object can retain several classifications.
-
-
-Property extractor callbacks receive `(sourceEntityId, currentView, occurrenceId)`.
-Existing callbacks taking only the source id remain supported. Forward the view
-to the parser's property extractor to read raw property-set records in the same
-atomic draft; use the occurrence id when resolving a copied entity's live
-relationships. This keeps raw STEP authoring and high-level property edits
-readable before export.
-
-Retargeting a roof-cut wall to a planar roof or storey restores a planar top and updates its existing prism quantities from their pre-cut baseline. Repeated refits preserve declared quantity units, including a net area in mm² beside a gross area in m².
-
-Direct placement translations return the final local coordinates after fitting an attached top; a level beam or member can therefore keep its original Z under a slab despite a requested vertical move. A storey with a present but unreadable placement cannot supply a floor from its Elevation metadata: fitting a top refuses atomically until that placement is repaired. An invalid storey-delete move destination returns an `invalidTarget` refusal before planning relative attachments. A deletion preview returns an `unreadablePlacement` refusal when a target floor has an explicit missing reference or an unreadable placement chain.
-
-Hosted door and window types are reused only when their resolved IFC operation
-or partitioning and user-defined text match. An enumeration and free text with
-the same display label remain distinct types. Low-level `duplicateInStore`
-callers supplying an `IfcRelDefinesByType` association's `relId` must also
-supply a nonempty `relatedIds` list containing its current `RelatedObjects`.
-Missing or empty lists are refused before any records are written. A parsed
-relationship without a live overlay list is checked against its source
-`RelatedObjects`; incomplete or extra members are refused atomically. Later
-copies preserve the current overlay list, including earlier copies. Material
-associations retain their `relId`-only input form.
-
-`StoreEditor.getSourceEntityData(id)` exposes one source record's bytes and its
-rebased entity index span for builders that need to verify source-backed relationships;
-it returns `null` when that entity has no source span. `StoreEditor.getSharedEntityRecord(id)`
-exposes one rebuilt room record from the bound store's `sharedFile.records` for the same
-read-only relationship integrity checks when no source span exists, returning `null` otherwise.
-
-Attachment notices identify the element kind so a column, beam, member or
-curtain wall is described in its own terms. Raw authored doors or windows with
-nonpositive or nonfinite numeric `OverallWidth` or `OverallHeight` report a quantity diagnostic and keep
-an empty derived quantity result; existing third-party quantity sets are
-preserved.
 
 ### Ordering a bounded set of authored records
 

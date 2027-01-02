@@ -76,7 +76,7 @@ const renderer = new Renderer(canvas);
 await renderer.init();
 
 // Add meshes. The Quick Start shows how to get them from a file and which ones to leave out.
-renderer.addMeshes(meshes);
+if (!renderer.loadGeometry(meshes).ok) throw new Error('GPU upload failed');
 
 // Fit camera to model
 renderer.fitToView();
@@ -88,6 +88,10 @@ function animate() {
 }
 animate();
 ```
+
+Call `loadGeometry` once per `Renderer`, and create a new `Renderer` to load
+another file. Use `renderer.addMeshes(batch, true)` per batch only when showing
+a first picture while a large file loads.
 
 Renderer integrations can opt into the experimental floating-point scene target
 with `new Renderer(canvas, { rasterHdr: true })`. It resolves scene colour to
@@ -278,7 +282,17 @@ frozen CPU mesh wrappers for before/after history, never GPU handles. Retain
 the images and arrays as long as history needs them, and request a render after
 the application publishes the completed command.
 
+Preview cancellation rejoins only partitions of the same original flat batch,
+after every related draft closes. Committed textured owners remain separate;
+undoing them can rejoin their original cohort. Restoration respects original
+vertex/index allocation bounds and current colors. If replacement allocation
+fails, split batches remain drawable and the renderer reports a warning.
+Cohort metadata is cleared when its entities or scene are removed.
+
 ## Camera Controls
+
+For pointer, trackpad, and keyboard navigation in the first-party viewer app,
+see [Web Viewer Controls](web-viewer-controls.md).
 
 ### Configuration
 
@@ -345,7 +359,8 @@ the count; only new moves raise it.
 
 ## Section Planes
 
-Interactive model slicing with semantic axis names.
+Interactive model slicing with semantic axis names. For the first-party viewer's
+interactive Section tool, see [Cutting Planes](section-planes.md).
 
 ### Section Plane Types
 
@@ -543,6 +558,8 @@ in either direction.
 
 ### Basic Snap Detection
 
+Use `screenSnapRadius` (in pixels) to control the snap threshold; the legacy `snapRadius` option is deprecated and ignored.
+
 ```typescript
 // Raycast with snap detection
 canvas.addEventListener('mousemove', (e) => {
@@ -555,7 +572,6 @@ canvas.addEventListener('mousemove', (e) => {
       snapToVertices: true,
       snapToEdges: true,
       snapToFaces: true,
-      snapRadius: 0.1,           // deprecated: ignored, screenSnapRadius is what is read
       screenSnapRadius: 20       // 20 pixels
     }
   });
@@ -589,7 +605,6 @@ canvas.addEventListener('mousemove', (e) => {
     snapOptions: {
       snapToVertices: true,
       snapToEdges: true,
-      snapRadius: 0.1,          // deprecated: ignored
       screenSnapRadius: 20
     }
   });
@@ -1002,6 +1017,12 @@ if (result) {
 expansion and textured/retained mask partitions. The key is absent when that
 mapping or the representation-item identity cannot be proved.
 
+Points returned by `raycastScene` and `probeSurface` are in renderer Y-up
+metres. To turn them back into IFC Z-up world coordinates, use
+`viewerToIfcAxes` with `renderFrameWorldOffset(coordinateInfo)` from
+`@ifc-lite/geometry/world-frame` (never `hasLargeCoordinates` / `originShift`
+alone; see [Geometry -> Auto Origin Shift](geometry.md#auto-origin-shift)).
+
 ## Visibility Control
 
 Visibility is controlled through `render()` options:
@@ -1049,7 +1070,7 @@ subsets hold only visible entities.
 
 ### Basket Isolation (Viewer App)
 
-The viewer app provides a **collection** (the "basket" in code) — an incremental isolation set that lets you build up a working set of entities interactively. Unlike simple isolation which replaces the set each time, the collection supports add/remove operations. Set, Add, Remove, Save view and Show All are also in the command palette:
+The viewer app provides a **collection** (the "basket" in code) — an incremental isolation set that lets you build up a working set of entities interactively. See [Web Viewer Controls](web-viewer-controls.md) for the full set of viewer shortcuts. Unlike simple isolation which replaces the set each time, the collection supports add/remove operations. Set, Add, Remove, Save view and Show All are also in the command palette:
 
 | Operation | Keyboard | Ribbon | Context Menu | Description |
 |-----------|----------|--------|--------------|-------------|
@@ -1115,7 +1136,6 @@ interface RenderOptions {
 
   // Performance
   maxPixelRatio?: number;           // This frame only, bounded by the configured cap
-  enableDepthTest?: boolean;        // deprecated: declared but never read
   enableFrustumCulling?: boolean;
   spatialIndex?: SpatialIndex;
 
@@ -1147,20 +1167,28 @@ renderer.render({
 });
 ```
 
-The interface above is an excerpt. `RenderOptions` in `packages/renderer/src/types.ts` also carries, among others, `environment`, `extraSectionPlanes`, `clipBox`, `selectedItemId`, `hoverOutline`, `transparencyOverrides`, `ghostExceptIds`, `isInteracting`, `visualEnhancement`, `lod` and `sunShadows`.
+The interface above is an excerpt. `RenderOptions` in `packages/renderer/src/types.ts` also carries, among others, `environment`, `extraSectionPlanes`, `clipBox`, `selectedItemId`, `hoverOutline`, `transparencyOverrides`, `ghostExceptIds`, `isInteracting`, `visualEnhancement`, `lod` and `sunShadows`; `enableDepthTest` is declared on `RenderOptions` for compatibility but ignored.
 
 ## Materials and Colors
 
 IFClite uses colors from the IFC file. Mesh colors are determined during geometry processing based on IFC styles and material definitions.
 
 ```typescript
-// Colors are set when loading geometry
-// Each mesh has a color property: [r, g, b, a] (0-1 range)
-const geometryResult = await geometry.process(new Uint8Array(buffer));
+import { GeometryProcessor } from '@ifc-lite/geometry';
 
-// Meshes include colors from IFC materials/styles
-for (const mesh of geometryResult.meshes) {
-  console.log(`Entity #${mesh.expressId} color:`, mesh.color);
+// Colors are set when loading geometry; each mesh carries [r, g, b, a] (0-1 range)
+const geometry = new GeometryProcessor({ enableInstancing: false });
+try {
+  await geometry.init();
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'batch') {
+      for (const mesh of event.meshes) {
+        console.log(`Entity #${mesh.expressId} color:`, mesh.color);
+      }
+    }
+  }
+} finally {
+  geometry.dispose();
 }
 ```
 
@@ -1226,21 +1254,32 @@ const index: SpatialIndex = buildSpatialIndex([]);
 **Usage Example:**
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { buildSpatialIndex } from '@ifc-lite/spatial';
 import { Renderer } from '@ifc-lite/renderer';
 
-const geometry = new GeometryProcessor();
-await geometry.init();
-
-// Process geometry
-const geometryResult = await geometry.process(new Uint8Array(buffer));
+const geometry = new GeometryProcessor({ enableInstancing: false });
+const meshes: MeshData[] = [];
+try {
+  await geometry.init();
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete' && event.skippedHungElements) {
+      throw new Error('Geometry skipped some elements');
+    }
+  }
+} finally {
+  geometry.dispose();
+}
 
 // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
 const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-const model = selectModelMeshes(geometryResult.meshes) // without type geometry
-  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+const model = meshes.filter(
+  (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
+);
+if (!model.length) throw new Error('No placed building geometry');
 
 // Build spatial index for frustum culling, from the same meshes the renderer gets
 const spatialIndex = buildSpatialIndex(model);
@@ -1248,7 +1287,7 @@ const spatialIndex = buildSpatialIndex(model);
 // Load geometry into renderer
 const renderer = new Renderer(canvas);
 await renderer.init();
-renderer.loadGeometry(model);
+if (!renderer.loadGeometry(model).ok) throw new Error('GPU upload failed');
 
 // Render with frustum culling enabled
 renderer.render({
@@ -1336,7 +1375,7 @@ Meshes are automatically grouped by color for efficient rendering:
 // Multiple meshes with the same color = single draw call
 
 // For streaming, use isStreaming flag to throttle batch rebuilding
-renderer.addMeshes(meshes, true);  // isStreaming = true
+if (!renderer.addMeshes(meshes, true).ok) throw new Error('GPU upload failed');  // isStreaming = true
 ```
 
 ### GPU Instancing
@@ -1365,7 +1404,7 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
     const placed = event.meshes.filter(
       (m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''),
     );
-    renderer.addMeshes(placed, true);
+    if (!renderer.addMeshes(placed, true).ok) throw new Error('GPU upload failed');
     for (const bytes of event.instancedShards ?? []) {
       const shard = decodeInstancedShard(new Uint8Array(bytes));
       if (shard && device) renderer.getScene().addInstancedShard(device, shard);
@@ -1471,7 +1510,7 @@ later upload without it draws unclipped again.
 
 ```typescript
 import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
-import { Renderer } from '@ifc-lite/renderer';
+import { Renderer, type EdgeLockInput } from '@ifc-lite/renderer';
 import { IfcServerClient, type MeshData as ServerMeshData } from '@ifc-lite/server-client';
 
 // Server meshes use snake_case fields; map them to the renderer's MeshData.
@@ -1502,11 +1541,14 @@ export async function createViewer(file: File) {
   const renderer = new Renderer(canvas);
   await renderer.init();
 
-  // Load from server
-  const client = new IfcServerClient({ baseUrl: 'http://localhost:3001' });
+  // Load from server. The native binary listens on 8080 unless PORT is set.
+  // Port 3001 is the Docker host mapping (`-p 3001:8080`) or an explicit PORT=3001.
+  const client = new IfcServerClient({ baseUrl: 'http://localhost:8080' });
   const result = await client.parseParquet(file);
 
-  renderer.addMeshes(result.meshes.filter(isBuilt).map(toRendererMesh));
+  if (!renderer.loadGeometry(result.meshes.filter(isBuilt).map(toRendererMesh)).ok) {
+    throw new Error('GPU upload failed');
+  }
   renderer.fitToView();
 
   // Visibility and selection state
@@ -1515,7 +1557,7 @@ export async function createViewer(file: File) {
   let sectionPlane: { axis: 'down' | 'front' | 'side'; position: number; enabled: boolean } | undefined;
 
   // Edge lock state for magnetic snapping
-  let edgeLock = { edge: null, meshExpressId: null, lockStrength: 0 };
+  let edgeLock: EdgeLockInput = { edge: null, meshExpressId: null, lockStrength: 0 };
 
   // Click handler with picking
   canvas.addEventListener('click', async (e) => {
@@ -1599,21 +1641,6 @@ the rest of a host's lifecycle:
 | `getFrameStats()`, `getDiagnostics()` | Statistics of the last frame and renderer diagnostics |
 | `setGpuInstancing(enabled, minOccurrences?)` | Turn GPU instancing on or off. With no threshold it engages immediately. Pass a minimum occurrence count to delay engagement. Returns `false` if instanced geometry is already loaded |
 | `destroy()` | Release GPU resources |
-
-## Next Steps
-
-- [Geometry Guide](geometry.md) - Geometry processing
-- [Query Guide](querying.md) - Query entity data
-- [Server Guide](server.md) - Server-based rendering
-- [2D Drawing Guide](drawing-2d.md) - Generate 2D plans and elevations
-- [API Reference](../api/typescript.md) - Complete API docs
-
-Preview cancellation rejoins only partitions of the same original flat batch,
-after every related draft closes. Committed textured owners remain separate;
-undoing them can rejoin their original cohort. Restoration respects original
-vertex/index allocation bounds and current colors. If replacement allocation
-fails, split batches remain drawable and the renderer reports a warning.
-Cohort metadata is cleared when its entities or scene are removed.
 
 ## Retrying entity moves
 
@@ -1892,3 +1919,13 @@ The dialog refuses sizes the Render worker's GPU device cannot hold: a side abov
 **File → Export → Export rendered video (MP4)**, the command palette and the Presentation panel's video button open the same dialog with a frame rate (24, 30 or 60 fps) in place of the transparency option. It samples the saved presentation views offline, one camera per frame, with the player's rules: each view lasts its transition plus 180 ms, the camera eases and snaps projection as the real camera does, the first saved camera is on screen from the first frame, and the last frame shows the final view landed. Only the cameras come from the views; the model is traced as it is shown when the export starts.
 
 Each frame is traced and denoised like a still, in one fixed-size MuTracer render reused for every frame, from the same start of the sample sequence, so the noise the denoiser leaves stays in place instead of crawling. Frames are encoded in the Render worker as they finish with WebCodecs through Mediabunny, which loads with the first video; only the MP4 being written grows with the video's length. The dialog picks H.264 when the browser can encode it at the chosen size, then HEVC, VP9 or AV1. A browser without WebCodecs, or without an encoder for the size, gets a message before anything is traced. Odd sizes lose one pixel, since video encoders take even sides. A video is always opaque. Stop cancels the frame being traced and discards the file.
+
+## Next Steps
+
+- [Cutting Planes](section-planes.md) - Viewer section plane controls
+- [Web Viewer Controls](web-viewer-controls.md) - Pointer, keyboard, and visibility shortcuts
+- [Geometry Guide](geometry.md) - Geometry processing
+- [Query Guide](querying.md) - Query entity data
+- [Server Guide](server.md) - Server-based rendering
+- [2D Drawing Guide](drawing-2d.md) - Generate 2D plans and elevations
+- [API Reference](../api/typescript.md) - Complete API docs

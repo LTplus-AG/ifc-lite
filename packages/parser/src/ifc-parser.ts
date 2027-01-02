@@ -63,8 +63,7 @@ export class IfcParser {
   /**
    * Parse IFC file into the legacy eager ParseResult shape.
    *
-   * @deprecated Prefer parseColumnar() for new code. This method is kept as a
-   * compatibility adapter and reuses the shared scanner before eager extraction.
+   * @deprecated Prefer parseModel() and check report.completeness for STEP or IFCZIP input. This compatibility adapter uses the shared scanner before eager extraction. Use parseColumnar() for best-effort recovery or lower-level inputs such as SharedArrayBuffer and IfcSourceBytes.
    */
   async parse(buffer: ArrayBuffer, options: ParseOptions = {}): Promise<ParseResult> {
     const uint8Buffer = new Uint8Array(buffer);
@@ -124,7 +123,8 @@ export class IfcParser {
   }
   
   /**
-   * Parse IFC file into columnar data store
+   * Parse IFC file into columnar data store.
+   * For a normal STEP or IFCZIP file use parseModel and check report.completeness.
    *
    * Uses fast scan + on-demand property extraction for all files.
    * Properties are extracted lazily when accessed, not upfront.

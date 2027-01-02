@@ -4,11 +4,11 @@
 
 /**
  * Browser-side wrapper around `parser.worker.ts`.
+ * For a normal STEP or IFCZIP file use parseModel and check report.completeness.
  *
  * Lifecycle:
- *   1. Caller allocates a SharedArrayBuffer for the IFC bytes (so that the
- *      same memory can also be handed to the geometry workers without a
- *      copy).
+ *   1. Caller allocates a SharedArrayBuffer for the IFC bytes (so that the same
+ *      memory can also be handed to the geometry workers without a copy).
  *   2. Caller constructs a `WorkerParser` and calls `parseColumnar(sab, …)`.
  *   3. The worker emits `progress`, `diagnostic`, optional `partial-store`,
  *      then `complete` (or `error`). This wrapper resolves the returned

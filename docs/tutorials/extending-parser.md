@@ -37,6 +37,7 @@ views, because it re-parses the STEP source buffer on every call.
 import {
   type IfcDataStore,
   type EntityRef,
+  expandTypes,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
 } from '@ifc-lite/parser';
@@ -85,7 +86,9 @@ class DoorDecoder {
   }
 
   decodeAll(): CustomDoorData[] {
-    const doorIds = this.store.entityIndex.byType.get('IFCDOOR') ?? [];
+    // The index lists exact types only; expandTypes adds subtypes such as IFCDOORSTANDARDCASE
+    const doorIds = expandTypes(['IfcDoor'], this.store.schemaVersion)
+      .flatMap(type => this.store.entityIndex.byType.get(type) ?? []);
     return doorIds.map(id => {
       const ref = this.store.entityIndex.byId.get(id)!;
       return this.decode(ref);
@@ -126,6 +129,9 @@ class StreamingDecoder<T> {
     // One entity can emit several meshes (one per material or part)
     const seen = new Set<number>();
     for await (const event of geometry.processAdaptive(buffer)) {
+      if (event.type === 'unitRefused') {
+        throw new Error('Unusable length unit');
+      }
       if (event.type === 'batch') {
         for (const mesh of event.meshes) {
           if (seen.has(mesh.expressId)) continue;
@@ -138,6 +144,8 @@ class StreamingDecoder<T> {
             }
           }
         }
+      } else if (event.type === 'complete' && event.skippedHungElements) {
+        throw new Error('Geometry skipped some elements');
       }
     }
   }
@@ -193,17 +201,32 @@ streaming iterators `processStreaming(buffer)` and
 and transform the `MeshData[]` yourself:
 
 ```typescript
-import { GeometryProcessor } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 
-const gp = new GeometryProcessor();
-await gp.init();
-const result = await gp.process(new Uint8Array(buffer));
+const gp = new GeometryProcessor({ enableInstancing: false });
+const meshes: MeshData[] = [];
+try {
+  await gp.init();
+  for await (const event of gp.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'unitRefused') throw new Error('Unusable length unit');
+    if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete' && event.skippedHungElements) {
+      throw new Error('Geometry skipped some elements');
+    }
+  }
+} finally {
+  gp.dispose();
+}
 
 // Post-process the produced meshes (custom simplification, tagging, etc.),
 // without type geometry: shapes of IFC type objects that have no place in the building.
 // Positions are relative to `mesh.origin`: render position = origin + position.
-const processed = selectModelMeshes(result.meshes).map((mesh) => transformMesh(mesh));
+// For a type library, selectModelMeshes keeps unused types when the file has no placed parts.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const processed = meshes
+  .filter((m) => isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''))
+  .map((mesh) => transformMesh(mesh));
 ```
 
 ## Schema Extensions

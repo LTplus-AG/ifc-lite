@@ -1,8 +1,6 @@
 # @ifc-lite/flow-nodes
 
-The standard node library for [`@ifc-lite/flow`](https://www.npmjs.com/package/@ifc-lite/flow),
-built on the ifc-lite SDK (`BimContext`). Portable nodes run in the viewer and in the headless CLI. Nodes requiring
-viewer session services report unavailable on hosts that do not supply them.
+The viewer and CLI already include this package; install it with [`@ifc-lite/flow`](https://www.npmjs.com/package/@ifc-lite/flow) only to run the standard BIM nodes in a custom host. The standard node library for `@ifc-lite/flow`, built on the ifc-lite SDK (`BimContext`). Portable nodes run in the viewer and in the headless CLI. Nodes requiring viewer session services report unavailable on hosts that do not supply them.
 
 ## Install
 
@@ -36,7 +34,9 @@ import { runFlow, parseFlowDocument } from '@ifc-lite/flow';
 import { createStandardRegistry, BROWSER_FEATURES } from '@ifc-lite/flow-nodes';
 
 const registry = createStandardRegistry();
-const doc = parseFlowDocument(await (await fetch('/flows/audit.flow.json')).text());
+const flowResponse = await fetch('/flows/audit.flow.json');
+if (!flowResponse.ok) throw new Error(flowResponse.statusText);
+const doc = parseFlowDocument(await flowResponse.text());
 const result = await runFlow(doc, { host: { bim }, registry, features: BROWSER_FEATURES });
 ```
 
@@ -96,10 +96,6 @@ retention warnings, document preparation, Blob lifetime and explicit download.
 Importing completed comparison evidence preserves its original date and does
 not rerun a comparison against the loaded models.
 
-## License
-
-MPL-2.0
-
 ## AI nodes
 
 The separate `@ifc-lite/flow-nodes/ai` entry exports `aiNodes` (`ai.classify`, `ai.extract`, `ai.summarize`, `ai.propose`). `ai.propose` is a bounded,
@@ -107,7 +103,7 @@ review-required draft over selected finding columns and explicit native
 field/value constraints. Its portable `model.changes` output cites captured
 rows and expected values, and performs no writes. Current-state validation and
 mutation approval remain native host responsibilities. See the
-[AI node and checkpoint contract](../../docs/guide/flow.md#ai-nodes-and-review-checkpoints).
+[AI node and checkpoint contract](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/flow.md#ai-nodes-and-review-checkpoints).
 
 ## BCF write response boundary
 
@@ -140,7 +136,7 @@ its bounded `snapshot` contains actual facts, coverage and producer provenance.
 Hosts without a native capture service report the missing
 `review` backend capability explicitly. This node does not rerun analysis or
 write models, artifacts, publications or decisions. See
-[the native Review read contract](../../docs/guide/flow.md#reading-captured-native-review).
+[the native Review read contract](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/flow.md#reading-captured-native-review).
 
 ## Durable native BCF publication
 
@@ -235,3 +231,7 @@ strings (or the string `keyOf` returns, such as a `Name`) and preserves both mul
 
 The viewer's Experimental panel calls these adapters directly. It does not run
 a secret-bearing Flow graph: `BROWSER_FEATURES.secrets` remains empty.
+
+## License
+
+MPL-2.0

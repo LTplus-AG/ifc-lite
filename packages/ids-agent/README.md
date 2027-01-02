@@ -1,7 +1,7 @@
 # @ifc-lite/ids-agent
 
 The IDS authoring agent of ifc-lite: a tool-calling loop over the operation
-vocabulary of [`@ifc-lite/ids-authoring`](../ids-authoring/README.md). It
+vocabulary of [`@ifc-lite/ids-authoring`](https://www.npmjs.com/package/@ifc-lite/ids-authoring). It
 drafts, edits, explains, repairs, reviews, infers and translates IDS
 (buildingSMART Information Delivery Specification) documents.
 

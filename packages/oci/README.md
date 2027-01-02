@@ -35,7 +35,9 @@ import { buildImageManifest, OciClient, parseReference } from '@ifc-lite/oci';
 
 const ref = parseReference('oci://ghcr.io/acme/tower-model:rev-c');
 const client = new OciClient({ credentials: { token: process.env.GHCR_TOKEN ?? '' } });
-const file = new Uint8Array(await (await fetch('/models/tower.ifc')).arrayBuffer());
+const modelResponse = await fetch('/models/tower.ifc');
+if (!modelResponse.ok) throw new Error(modelResponse.statusText);
+const file = new Uint8Array(await modelResponse.arrayBuffer());
 
 const config = await client.pushEmptyConfig(ref);
 const layer = await client.pushBlob(ref, file);

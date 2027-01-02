@@ -2,7 +2,10 @@
 
 Shared WASM initialization retry, panic-location forwarding, single-flight
 init lifetime and the worker RPC dead latch used by the ifc-lite engine and
-worker clients. This TypeScript package has
+worker clients. You normally don't install this yourself:
+[`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry) and
+worker clients use it internally. For IFC geometry processing, install
+`@ifc-lite/geometry` instead. This TypeScript package has
 no runtime dependencies and does not load or ship a WASM binary; callers supply
 their own initialization function, worker and message protocol.
 

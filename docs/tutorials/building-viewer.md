@@ -21,7 +21,7 @@ flowchart LR
     end
 
     subgraph Core["Core Components"]
-        Parser["IfcParser"]
+        Parser["parseModel"]
         Renderer["Renderer"]
         Query["Query"]
     end
@@ -180,19 +180,19 @@ Create the main viewer class:
 
 ```typescript
 // src/viewer.ts
-import { IfcParser, type IfcDataStore, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { parseModel, type IfcDataStore, extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
-import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { geometryClassOf, isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
 import { Renderer, type RenderOptions } from '@ifc-lite/renderer';
 
 export class IfcViewer {
   private canvas: HTMLCanvasElement;
-  private parser: IfcParser;
   private geometry: GeometryProcessor;
   private renderer: Renderer;
   private dataStore: IfcDataStore | null = null;
   private buffer: Uint8Array | null = null;
   private animationId: number | null = null;
+  private listeners = new AbortController();
   // Visibility and selection state. RenderOptions apply to one render() call,
   // so the loop passes them on every frame.
   renderOptions: RenderOptions = {};
@@ -201,7 +201,6 @@ export class IfcViewer {
   // Vite template enables `erasableSyntaxOnly`, which rejects those.
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.parser = new IfcParser();
     this.geometry = new GeometryProcessor({ enableInstancing: false }); // repeated parts arrive as ordinary meshes
     this.renderer = new Renderer(canvas);
   }
@@ -216,27 +215,36 @@ export class IfcViewer {
     const arrayBuffer = await file.arrayBuffer();
     this.buffer = new Uint8Array(arrayBuffer);
 
-    // Parse data model (entities, properties, relationships)
-    this.dataStore = await this.parser.parseColumnar(arrayBuffer, {
+    // Parse data model (entities, properties, relationships) and check scan completeness
+    const { store, report } = await parseModel(this.buffer, {
       onProgress: ({ phase, percent }) => {
         this.onProgress?.(`${phase}: ${percent}%`);
       }
     });
+    if (report.completeness !== 'complete') {
+      throw new Error(`Incomplete IFC scan (${report.completeness})`);
+    }
+    this.dataStore = store;
 
     // Process geometry. To show it while it loads, filter each batch and call
     // this.renderer.addMeshes(batch, true) inside the loop instead.
     const meshes: MeshData[] = [];
     for await (const event of this.geometry.processAdaptive(this.buffer)) {
+      if (event.type === 'unitRefused') throw new Error('Unusable length unit');
       if (event.type === 'batch') meshes.push(...event.meshes);
+      if (event.type === 'complete' && event.skippedHungElements) {
+        throw new Error('Geometry skipped some elements');
+      }
     }
 
     // Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
     const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-    const model = selectModelMeshes(meshes) // without type geometry
-      .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+    const model = meshes.filter((m) => // placed building parts only, without type geometry
+      isPlacedGeometryClass(geometryClassOf(m)) && !notBuilt.includes(m.ifcType ?? ''));
+    if (model.length === 0) throw new Error('No placed building geometry');
 
     // Load into renderer
-    this.renderer.loadGeometry(model);
+    if (!this.renderer.loadGeometry(model).ok) throw new Error('GPU upload failed');
     this.renderer.fitToView();
     
     // Start render loop
@@ -260,7 +268,7 @@ export class IfcViewer {
     this.canvas.addEventListener('pointerdown', (e) => {
       drag = { x: e.clientX, y: e.clientY, button: e.button };
     });
-    window.addEventListener('pointerup', () => { drag = null; });
+    window.addEventListener('pointerup', () => { drag = null; }, { signal: this.listeners.signal });
     this.canvas.addEventListener('pointermove', (e) => {
       if (!drag) return;
       const dx = e.clientX - drag.x;
@@ -334,12 +342,18 @@ export class IfcViewer {
   }
 
   dispose(): void {
+    this.listeners.abort();
     if (this.animationId !== null) {
       cancelAnimationFrame(this.animationId);
+      this.animationId = null;
     }
+    this.geometry.dispose();
+    this.renderer.destroy();
   }
 }
 ```
+
+Call `loadGeometry` once per `Renderer`. To open another file, call `viewer.dispose()`, replace the `<canvas>`, and create a new `IfcViewer` (see [Quick Start](../guide/quickstart.md#2-or-add-to-existing-project) for a full replace-and-cancel example).
 
 ### Step 2: UI Components
 
@@ -425,30 +439,43 @@ import './style.css';
 
 async function main() {
   // Get elements
-  const canvas = document.getElementById('viewer') as HTMLCanvasElement;
+  let canvas = document.getElementById('viewer') as HTMLCanvasElement;
   const fileInput = document.getElementById('file-input') as HTMLInputElement;
   const propertiesPanel = document.getElementById('properties') as HTMLElement;
 
-  // Create viewer
-  const viewer = new IfcViewer(canvas);
+  let viewer: IfcViewer | null = null;
+  let used = false;
 
-  // Set up callbacks
-  viewer.onProgress = updateStatus; // onProgress delivers a "phase: percent%" string
-  viewer.onSelect = (expressId) => {
-    if (expressId) {
-      const entity = viewer.getEntity(expressId);
-      const props = viewer.getProperties(expressId);
-      if (entity) {
-        renderProperties(propertiesPanel, expressId, entity, props || []);
-      }
-    } else {
-      propertiesPanel.innerHTML = '<p>Click an element to view properties</p>';
+  async function createViewer(): Promise<IfcViewer> {
+    if (viewer) {
+      viewer.dispose();
+      viewer = null;
+      const fresh = document.createElement('canvas');
+      fresh.id = 'viewer';
+      canvas.replaceWith(fresh);
+      canvas = fresh;
     }
-  };
+    const next = new IfcViewer(canvas);
+    next.onProgress = updateStatus; // onProgress delivers a "phase: percent%" string
+    next.onSelect = (expressId) => {
+      if (expressId) {
+        const entity = next.getEntity(expressId);
+        const props = next.getProperties(expressId);
+        if (entity) {
+          renderProperties(propertiesPanel, expressId, entity, props || []);
+        }
+      } else {
+        propertiesPanel.innerHTML = '<p>Click an element to view properties</p>';
+      }
+    };
+    await next.init();
+    viewer = next;
+    return next;
+  }
 
   // Initialize
   try {
-    await viewer.init();
+    await createViewer();
     updateStatus('Ready - Drop an IFC file');
   } catch (error) {
     updateStatus('WebGPU not supported');
@@ -456,19 +483,25 @@ async function main() {
     return;
   }
 
-  // File input handler
+  // File input handler: replace the viewer and canvas for each new file
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
 
+    fileInput.disabled = true;
     updateStatus(`Loading ${file.name}...`);
+    propertiesPanel.innerHTML = '<p>Click an element to view properties</p>';
 
     try {
-      const result = await viewer.loadFile(file);
+      const active = used || !viewer ? await createViewer() : viewer;
+      used = true;
+      const result = await active.loadFile(file);
       updateStatus(`Loaded ${result.entityCount} entities`);
     } catch (error) {
       updateStatus('Error loading file');
       console.error(error);
+    } finally {
+      fileInput.disabled = false;
     }
   });
 }
@@ -568,7 +601,7 @@ private setupKeyboardShortcuts(): void {
         this.render();
         break;
     }
-  });
+  }, { signal: this.listeners.signal });
 }
 
 // The render loop from Step 1 reads renderOptions on every frame.
@@ -585,7 +618,7 @@ private render(): void {
 
 <!-- docs-check: skip -->
 ```typescript
-// Add toolbar buttons: in main.ts, inside main(), after viewer.init()
+// Add toolbar buttons: in main.ts, inside main(), after `await createViewer()`
 const toolbar = document.querySelector('header')!;
 const presets = ['front', 'back', 'left', 'right', 'top'] as const;
 
@@ -593,6 +626,7 @@ presets.forEach(preset => {
   const button = document.createElement('button');
   button.textContent = preset;
   button.onclick = () => {
+    if (!viewer) return;
     const camera = viewer.getRenderer().getCamera();
     camera.setPresetView(preset, viewer.getModelBounds() ?? undefined);
   };

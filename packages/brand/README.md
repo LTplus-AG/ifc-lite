@@ -1,6 +1,6 @@
 # @ifc-lite/brand
 
-The IFClite visual identity as plain files: design tokens (CSS custom properties and JSON), the two self-hosted type faces, the mark in SVG/PNG/ICO, and framework-free base component CSS. No JavaScript, no build step, no framework.
+The IFClite visual identity as plain files: design tokens (CSS custom properties and JSON), the two self-hosted type faces, the mark in SVG/PNG/ICO, and framework-free base component CSS. You normally don't install this yourself: this is IFClite's own visual identity for first-party apps (viewer, landing, embed), not a general BIM library. No JavaScript, no build step, no framework.
 
 ```sh
 npm install @ifc-lite/brand

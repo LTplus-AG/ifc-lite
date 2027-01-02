@@ -1,6 +1,6 @@
 # @ifc-lite/mutations
 
-Property editing and mutation tracking for IFClite. Edit IFC properties, quantities, and attributes in-place via an overlay pattern — original data stays read-only, changes export back to STEP. Supports undo / redo, change-set sharing, bulk updates, and CSV import.
+In scripts use `bim.mutate` from `@ifc-lite/sdk/headless`. This package is the overlay for your own pipeline. Property editing and mutation tracking for IFClite. Edit IFC properties, quantities, and attributes in-place via an overlay pattern — original data stays read-only, changes export back to STEP. Supports undo / redo, change-set sharing, bulk updates, and CSV import.
 
 `MutablePropertyView.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`. It returns `undefined` when no override exists. Use this live state when retaining a source unit: an explicit removal must stay removed, including after an edit which omits its unit. A view without a quantity reader does not know which sets the file has, so after `createQuantitySet` over a set added in the session it finds only the new members. If you read the sets of the file yourself, pass `{ includeReplaced: true }` as the last argument to get the replaced edits too. The append-only mutation journal is unsuitable for current-state reads after Undo or `skipHistory` writes.
 
@@ -14,11 +14,36 @@ npm install @ifc-lite/mutations
 
 ### Property edits
 
+In a script, `openModel` is the shortest path:
+
+```typescript
+import { openModel } from '@ifc-lite/sdk/headless';
+
+const model = await openModel(bytes);
+try {
+  if (model.report.completeness !== 'complete') {
+    throw new Error(`Incomplete IFC scan (${model.report.completeness})`);
+  }
+  const wall = model.bim.query().byType('IfcWall').toArray()[0];
+  if (!wall) throw new Error('No IfcWall');
+  model.bim.mutate.setProperty(wall.ref, 'Pset_WallCommon', 'FireRating', 'REI 120');
+} finally {
+  model.close();
+}
+```
+
+For your own pipeline, attach the file's property reader before the first edit. A store from `parseModel` reads properties on demand, so without the reader `oldValue` is `null`:
+
 ```typescript
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
 
+// Start from a store returned by parseModel after report.completeness === 'complete'.
 const view = new MutablePropertyView(store.properties, 'arch-model');
+view.setOnDemandExtractor((id, current = view, occurrenceId = id) =>
+  extractPropertiesOnDemand(store, id, current, occurrenceId),
+);
 
 const mutation = view.setProperty(
   wallExpressId,
@@ -30,7 +55,7 @@ const mutation = view.setProperty(
 
 console.log(`${mutation.oldValue} → ${mutation.newValue}`);
 
-// Reads return the new value transparently
+// Reads return the new value transparently alongside untouched file properties
 view.getPropertyValue(wallExpressId, 'Pset_WallCommon', 'FireRating'); // 'REI 120'
 ```
 
@@ -75,7 +100,7 @@ editor.removeEntity(unwantedExpressId);
 
 Edits accumulate in the same overlay used by `setProperty` / `setAttribute`
 and materialise when you export through an exporter that holds the view:
-`new StepExporter(dataStore, view).export({ schema: 'IFC4', applyMutations: true })`
+`new StepExporter(dataStore, view).export({ schema: dataStore.schemaVersion, applyMutations: true })`
 (`StepExporter` is in `@ifc-lite/export`).
 
 For a query that needs to revisit source entities whose attributes changed,
@@ -355,7 +380,7 @@ const json = manager.exportChangeSet(changeSet.id);
 const restored = manager.importChangeSet(json);
 ```
 
-To write a real `.ifc` file with the changes baked in, pass the view to `StepExporter` from `@ifc-lite/export`: `new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true })`. The `exportToStep(store, options)` shortcut takes no mutation view, so it writes the source data without these edits.
+To write a real `.ifc` file with the changes baked in, pass the view to `StepExporter` from `@ifc-lite/export`: `new StepExporter(store, view).export({ schema: store.schemaVersion, applyMutations: true })`. `schema` may also name another version (for example `'IFC4'` or `'IFC4X3'`) for a deliberate conversion (see the [Exporting Guide](https://ifclite.dev/docs/guide/exporting/)). The `exportToStep(store, options)` shortcut takes no mutation view, so it writes the source data without these edits.
 
 ## Features
 
@@ -374,4 +399,4 @@ See the [Property Editing Guide](https://ifclite.dev/docs/guide/mutations/) and 
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

@@ -515,7 +515,9 @@ import { runFlow, parseFlowDocument, MemoCache } from '@ifc-lite/flow';
 import { createStandardRegistry, BROWSER_FEATURES } from '@ifc-lite/flow-nodes';
 
 const registry = createStandardRegistry();
-const doc = parseFlowDocument(await (await fetch('/flows/audit.flow.json')).text());
+const response = await fetch('/flows/audit.flow.json');
+if (!response.ok) throw new Error(response.statusText);
+const doc = parseFlowDocument(await response.text());
 const cache = new MemoCache();
 const result = await runFlow(doc, { host: { bim }, registry, features: BROWSER_FEATURES, cache });
 for (const o of result.graphOutputs) console.log(o.label, o.data);

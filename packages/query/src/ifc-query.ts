@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Main query interface - provides multiple access patterns
+ * Main query interface - provides multiple access patterns.
+ * In scripts and apps use bim.query() from @ifc-lite/sdk. IfcQuery is for when you only have a store.
  */
 
 import { isKnownType, resolveEntityNameAlias, type IfcDataStore } from '@ifc-lite/parser';

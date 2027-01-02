@@ -1,6 +1,6 @@
 # @ifc-lite/sandbox
 
-QuickJS-in-WASM sandboxed script execution for ifc-lite. Runs user or LLM-generated scripts in a secure, isolated interpreter with only the `bim.*` API exposed: no DOM and no global `fetch`. Outbound HTTPS is available only through `bim.network`, which is off by default (`permissions.network`) and checks each call against the host's `network.fetch` grants. Permissions and resource limits (timeout, memory) are configurable per sandbox, and TypeScript input is transpiled on the fly (with limits under Node.js, see [TypeScript input](#typescript-input)).
+Install this package to run user or LLM `bim.*` scripts in a QuickJS sandbox. To open and query a model in a normal Node script, use `openModel` from [`@ifc-lite/sdk/headless`](https://www.npmjs.com/package/@ifc-lite/sdk). QuickJS-in-WASM sandboxed script execution for ifc-lite. Runs user or LLM-generated scripts in a secure, isolated interpreter with only the `bim.*` API exposed: no DOM and no global `fetch`. Outbound HTTPS is available only through `bim.network`, which is off by default (`permissions.network`) and checks each call against the host's `network.fetch` grants. Permissions and resource limits (timeout, memory) are configurable per sandbox, and TypeScript input is transpiled on the fly (with limits under Node.js, see [TypeScript input](#typescript-input)).
 
 ## Install
 
@@ -120,14 +120,7 @@ one message batch per successful call, in call order. The sandbox allows up to
 A call that exceeds a limit throws a script error. Disable the namespace with
 `permissions: { ui: false }`.
 
-## Links
-
-- Docs: https://ifclite.dev/docs/
-- Source: https://github.com/LTplus-AG/ifc-lite
-
-## License
-
-MPL-2.0
+## Network requests (`@ifc-lite/sandbox/network`)
 
 The `@ifc-lite/sandbox/network` entry point exposes the same capability-gated
 `coreNetworkRequest` and `FetchTransport` types for hosts that need network
@@ -143,3 +136,12 @@ The shared `@ifc-lite/sandbox/network` request core defaults to HTTPS. Trusted h
 (`false`) from a redirect received after dispatch (`true`). An omitted value
 is unqualified. A POST followed by a refused redirect may already have
 committed; durable write hosts must keep that outcome uncertain.
+
+## Links
+
+- Docs: https://ifclite.dev/docs/
+- Source: https://github.com/LTplus-AG/ifc-lite
+
+## License
+
+MPL-2.0

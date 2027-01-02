@@ -1,6 +1,6 @@
 # Search the TypeScript API
 
-[Open the searchable API reference](generated/index.html).
+[Open the searchable API reference](generated/index.html). From a checkout, run `pnpm docs:api` to generate `docs/api/generated/index.html`. The [TypeScript package guide](typescript.md) is available without generation.
 
 The reference is generated from every published package declaration entry point,
 including subpath imports such as `@ifc-lite/sdk/headless`. Search for `openModel`,

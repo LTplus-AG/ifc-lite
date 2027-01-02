@@ -2,6 +2,49 @@
 
 The `@ifc-lite/sdk` package is the scriptable BIM API behind `ifc-lite eval`, `ifc-lite run`, the viewer's script console, and the extension system. Everything hangs off a single `bim` object: query entities, read properties and quantities, walk the spatial tree, edit properties, run clashes, and export, all through one typed surface.
 
+## Quick Start
+
+The example below is for Node (`node:fs/promises`); web pages using Vite should also see [Web pages: what Vite needs](#web-pages-what-vite-needs). Open a file with `openModel` from `@ifc-lite/sdk/headless`, check `report.completeness`, target the active model with `bim.model.activeId()` (never hardcode `'default'`), query with `bim.query()`, and save with `bim.export.ifc()`:
+
+```typescript
+import { readFile, writeFile } from 'node:fs/promises';
+import { openModel } from '@ifc-lite/sdk/headless';
+
+const model = await openModel(await readFile('model.ifc'));
+try {
+  if (model.report.completeness !== 'complete') {
+    throw new Error('Incomplete or unknown record scan');
+  }
+  const activeModelId = model.bim.model.activeId();
+  if (!activeModelId) throw new Error('No active model');
+
+  const wall = model.bim.query().byType('IfcWall').toArray()
+    .find((e) => e.ref.modelId === activeModelId);
+  if (!wall) throw new Error('The active model has no IfcWall');
+
+  model.bim.mutate.setProperty(wall.ref, 'Pset_WallCommon', 'FireRating', 'REI 120');
+  await writeFile('edited.ifc', model.bim.export.ifc(), { flag: 'wx' });
+} finally {
+  model.close();
+}
+```
+
+For full edit-and-verify scripts, see [Edit a copy and verify it](developer-workflows.md#edit-a-copy-and-verify-it). For mutation rules and undo/export behavior, see [Mutations](mutations.md). For running scripts from the terminal, see [CLI Toolkit](cli.md).
+
+## SDK vs. QuickJS Sandbox
+
+Scripts run in two environments with different `bim` shapes. Pick the calls that match where your code runs:
+
+| Task | Direct SDK (`openModel`, CLI `eval`/`run`, host `BimContext`) | QuickJS Sandbox (viewer script editor, extensions, `@ifc-lite/sandbox`) |
+|------|---------------------------------------------------------------|------------------------------------------------------------------------|
+| Query elements | Fluent builder: `bim.query().byType('IfcWall').toArray()` | Direct lookup: `bim.query.byType('IfcWall')` (returns array directly) |
+| Read properties and quantities | Top-level helpers: `bim.properties(ref)`, `bim.quantities(ref)` | Under `bim.query`: `bim.query.properties(entity)`, `bim.query.quantities(entity)` |
+| Validate IDS against active model | `await bim.ids.validateModel(idsXml)` | `await bim.ids.validate(idsXml)` |
+| Explicit IFC property type | 5th arg: `bim.mutate.setProperty(ref, pset, prop, val, dataType)` | 4 args only: `bim.mutate.setProperty(entity, pset, prop, val)` |
+| Export warnings (`ifc`, `csv`) | Pass `onWarnings` for both formats. Headless IFC logs warnings to the console by default. CSV drops warnings without a callback. | Logged automatically at `warn` level and passed to host `onExportWarnings` |
+| Active model ID | `bim.model.activeId()` (check for `null`; never hardcode `'default'`) | `bim.model.activeId()` (check for `null`; never hardcode `'default'`) |
+| Host-specific namespaces | `bim.style` needs direct store access, available with `openModel`, CLI and MCP. The direct SDK also provides `bim.create.fromAgs4` and `bim.create.parseAgs4`. | `bim.ui`, `bim.network`, `bim.semantic` (host-granted only) |
+
 ## The `bim` API surface
 
 The `bim` object (a `BimContext`) groups its capabilities into namespaces, plus a set of top-level helpers for the common query paths. The main namespaces:
@@ -11,18 +54,18 @@ The `bim` object (a `BimContext`) groups its capabilities into namespaces, plus 
 | `bim.model` | Loaded-model management (list, active model) |
 | `bim.query()` | Start a fluent entity query chain |
 | `bim.viewer` | Colorize, isolate, hide/show, section, fly-to (drives a running viewer) |
-| `bim.mutate` | Property and attribute edits |
-| `bim.store` | Document-level edits (add/remove entities, positional attributes) |
+| `bim.mutate` | Property and attribute edits — see [Mutations](mutations.md) |
+| `bim.store` | Document-level edits (add/remove entities, positional attributes) — see [Mutations](mutations.md) |
 | `bim.lens` | Lens visualization presets |
 | `bim.create` | Create IFC elements from scratch |
-| `bim.export` | Export to CSV, JSON, IFC/STEP, HBJSON, DFJSON |
+| `bim.export` | Export to CSV, JSON, IFC/STEP, HBJSON, DFJSON — see [Exporting](exporting.md) |
 | `bim.clash` | Run clash rules and the discipline matrix |
 | `bim.georef` | Read and write georeferencing (IfcProjectedCRS + IfcMapConversion; IFC2X3 ePSet convention), fail-closed — see [Georeferencing](#georeferencing) |
 | `bim.cost` | Read and evaluate IFC 5D cost schedules, items, values, and quantities |
 | `bim.structural` | Read-only access to IFC structural analysis data (analysis models, members, connections, activities, load/result groups) |
 | `bim.ids` | IDS validation; `bim.ids.authoring` opens, edits (through grounded operations), lints and writes IDS documents |
 | `bim.bcf` | BCF topics, comments, viewpoints |
-| `bim.style` | Persistent colour: writes `IfcSurfaceStyle` / `IfcStyledItem` into the model so the exported file opens coloured. Headless contexts (CLI, MCP) only; a backend without store access, including the browser viewer's, throws |
+| `bim.style` | Persistent colour: writes `IfcSurfaceStyle` / `IfcStyledItem` into the model so the exported file opens coloured. Headless contexts (`openModel`, CLI, MCP) only; a backend without store access, including the browser viewer's, throws |
 | `bim.files`, `bim.schedule`, `bim.spatial`, `bim.spaces`, `bim.drawing`, `bim.list`, `bim.bsdd`, `bim.events`, `bim.sandbox` | Supporting namespaces (file access, scheduling, spatial ops, space program, 2D drawings, entity tables, bSDD lookups, events, sandboxed sub-scripts) |
 
 With a viewer backend, `await bim.model.bounds(ref)` reads an element's
@@ -103,30 +146,42 @@ undone with `doc.undo()` and reapplied with `doc.redo()`. `bim.ids.authoring.cre
 starts an empty document.
 
 ```ts
-declare const xml: string;
-const doc = await bim.ids.authoring.open(xml);
-const specId = doc.doc.nodes.specs[0].id;
+import { readFile } from 'node:fs/promises';
+import { openModel } from '@ifc-lite/sdk/headless';
 
-const res = doc.apply([
-  {
-    kind: 'facet.add',
-    opId: crypto.randomUUID(),
-    payload: {
-      specId,
-      section: 'requirements',
-      facetId: crypto.randomUUID(),
-      facet: {
-        type: 'property',
-        propertySet: { kind: 'equals', value: 'Pset_DoorCommon' },
-        baseName: { kind: 'equals', value: 'FireRatng' },
+const model = await openModel(await readFile('model.ifc'));
+try {
+  if (model.report.completeness !== 'complete') throw new Error('Incomplete record scan');
+  const { bim } = model;
+  const xml = await readFile('rules.ids', 'utf8');
+  const doc = await bim.ids.authoring.open(xml);
+  const spec = doc.doc.nodes.specs[0];
+  if (!spec) throw new Error('IDS document has no specification');
+
+  const res = doc.apply([
+    {
+      kind: 'facet.add',
+      opId: crypto.randomUUID(),
+      payload: {
+        specId: spec.id,
+        section: 'requirements',
+        facetId: crypto.randomUUID(),
+        facet: {
+          type: 'property',
+          propertySet: { kind: 'equals', value: 'Pset_DoorCommon' },
+          baseName: { kind: 'equals', value: 'FireRatng' },
+        },
       },
     },
-  },
-]);
-if (!res.ok) console.log(res.errors[0].code, res.errors[0].candidates[0]?.value); // GATE-PROP-001 FireRating
+  ]);
+  if (!res.ok) console.log(res.errors[0].code, res.errors[0].candidates[0]?.value); // GATE-PROP-001 FireRating
 
-for (const d of doc.lint()) console.log(d.code, doc.pathOf(d.nodeId), d.message);
-const updated: string = doc.write(); // throws, with the reason, if the writer refuses the document
+  for (const d of doc.lint()) console.log(d.code, doc.pathOf(d.nodeId), d.message);
+  const updated: string = doc.write(); // throws, with the reason, if the writer refuses the document
+  console.log(updated.length);
+} finally {
+  model.close();
+}
 ```
 
 ## Explicit property declarations
@@ -212,6 +267,8 @@ are not proof of source-byte identity or portable captured-run provenance.
 
 ## Running scripts from the CLI
 
+See [CLI `eval`](cli.md#eval-evaluate-expressions) and [CLI `run`](cli.md#run-execute-scripts) for the full command reference.
+
 ### `eval` — one-liners
 
 `ifc-lite eval` evaluates a single JavaScript expression with `bim` in scope:
@@ -266,27 +323,37 @@ ifc-lite schema              # full schema with params and return types
 ifc-lite schema --compact    # names and descriptions only
 ```
 
-`ifc-lite schema` documents the `bim` object `eval`/`run` actually hand your script — a root `bim` namespace of top-level methods, plus the scriptable namespaces `model`, `query`, `viewer`, `mutate`, `store`, `lens`, `create`, `files`, `schedule`, `structural`, `cost`, `clash`, and `export` — and includes each method's parameter names, return type, and LLM semantic hints (`useWhen`, task tags). There `query` is the chain reached via `bim.query()` (`.byType(...).toArray()`), not a namespace of standalone lookups. That differs from the sandbox's own bridge schema shown below, where `bim.query.byType(...)` runs and returns data in one call — the sandbox and `eval`/`run` hand scripts different `bim` shapes, so pick the one matching where the script will run. Running `ifc-lite schema` first is the recommended way to author correct `eval`/`run` code. See [Using with LLM Terminals](cli.md#using-with-llm-terminals) for the wider agent workflow.
+See [CLI `schema`](cli.md#schema-api-schema) for the full namespace list, how direct SDK entries differ from sandbox signatures, and the LLM usage hints (`useWhen` and `taskTags`) that `ifc-lite schema` emits. See [Using with LLM Terminals](cli.md#using-with-llm-terminals) for the wider agent workflow.
 
 ### IFC 5D cost data
 
-`bim.cost` reads the canonical cost graph from the loaded IFC source snapshot.
+`bim.cost` reads the canonical cost graph, including pending edits in the session's mutation overlay by default (pass `{ includeMutations: false }` to read the file on disk as-is).
 References are model-qualified and evaluated amounts remain decimal strings:
 
 The example below uses the canonical fixture at
 `tests/models/cost/buildingsmart-cost-composition.ifc` (fetch it with
 `pnpm fixtures`), which contains the `External wall total` item.
 
-```js
-const graph = bim.cost.data();
-const total = graph.CostItems.find(item => item.Name === 'External wall total');
-const result = bim.cost.evaluateItem(total.ref, { Precision: 34 });
-console.log(result.Amount, result.Currency, result.Diagnostics);
+```ts
+import { readFile } from 'node:fs/promises';
+import { openModel } from '@ifc-lite/sdk/headless';
+
+const model = await openModel(await readFile('tests/models/cost/buildingsmart-cost-composition.ifc'));
+try {
+  if (model.report.completeness !== 'complete') throw new Error('Incomplete record scan');
+  const graph = model.bim.cost.data();
+  const total = graph.CostItems.find(item => item.Name === 'External wall total');
+  if (!total) throw new Error('Expected cost item "External wall total"');
+  const result = model.bim.cost.evaluateItem(total.ref, { Precision: 34 });
+  console.log(result.Amount, result.Currency, result.Diagnostics);
+} finally {
+  model.close();
+}
 ```
 
 `CostValues`, `CostQuantities`, relationships, and diagnostic references all
-use `{ modelId, expressId }`. Generic mutation overlays are not folded into
-this read model; replacing or reloading the IFC source refreshes it.
+use `{ modelId, expressId }`. Pending edits are applied by default; pass
+`{ includeMutations: false }` to read the source as on disk.
 
 ## The sandbox
 
@@ -355,6 +422,7 @@ Search every matching occurrence set before consulting the type.
 
 The returned `store` is the parsed source snapshot; use `bim` for reads that include pending edits. References carry the session's `modelId` and a model-local `expressId`; IFC `GlobalId` values have a different identity role. Backend reads, edits and explicit query scopes reject a different model ID, even when two sessions contain the same EXPRESS IDs. [`parseModel`](parsing.md#load-step-data-without-a-viewer) documents the scan report: complete record scanning is not schema or geometry validation.
 
+<a id="web-pages-what-vite-needs"></a>
 !!! note "Web pages: what Vite needs"
     - **Vite 8:** also run `npm install @ifc-lite/sandbox`. Releases up to SDK 16.0.0 refer to that package without declaring it, so without it the development server and `vite build` stop with `failed to resolve import "@ifc-lite/sandbox"`. This applies to `@ifc-lite/sdk` and `@ifc-lite/sdk/headless`.
     - **Vite 7:** use the `vite.config.ts` from the [quick start](quickstart.md#2-or-add-to-existing-project). Without `worker: { format: 'es' }`, `vite build` stops with `Invalid value "iife" for option "worker.format"`.
@@ -462,7 +530,6 @@ headless SDK, pass `onWarnings` to receive those messages:
 
 ```ts
 bim.export.ifc(undefined, {
-  schema: 'IFC4',
   onWarnings: (warnings) => console.log(warnings.join('\n')),
 });
 ```

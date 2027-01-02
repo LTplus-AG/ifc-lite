@@ -10,7 +10,7 @@ Export formats for IFClite. Writes Apache Parquet (Arrow-based internally), IFC 
 |---|---|
 | Command line / CI | `ifc-lite export model.ifc --format csv` (or `ifc-lite schedule model.ifc --type IfcDoor --columns "Name=Name" --format md` for human-readable tables, `ifc-lite convert model.ifc --schema IFC5 --out model.ifcx` for STEP → IFC5) |
 | Scripts ([`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk)) | `bim.export.ifc()`. For tables, set `const refs = bim.query().byType('IfcWall').refs();` and call `bim.export.csv(refs, { columns: ['Name'] })` or `bim.export.json(refs, ['Name'])`. |
-| Your own pipeline (data store) | `@ifc-lite/export`: `new StepExporter(store, mutationView).export({ schema: 'IFC4', applyMutations: true })`, `ParquetExporter`, `Ifc5Exporter`, `exportIfcxToStep` |
+| Your own pipeline (data store) | `@ifc-lite/export`: `new StepExporter(store, mutationView).export({ schema: store.schemaVersion, applyMutations: true })`, `ParquetExporter`, `Ifc5Exporter`, `exportIfcxToStep` |
 | Your own pipeline (WASM geometry) | [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry): `GeometryProcessor` instance methods `exportGlbFromMeshes` and `exportStepWithWarnings`; named exports `exportRhinoScene`, `exportCityJson`, `exportGeoParquet` |
 
 ## Installation
@@ -62,12 +62,15 @@ const bytes = new Uint8Array(await file.arrayBuffer()); // raw IFC bytes
 
 // CSV: mode is one of entities | properties | quantities | spatial
 const csv = gp.exportCsv(bytes, 'properties');
+if (!csv) throw new Error('CSV export failed');
 
 // JSON-LD knowledge graph
 const jsonld = gp.exportJsonld(bytes);
+if (!jsonld) throw new Error('JSON-LD export failed');
 
 // HBJSON (Honeybee JSON for energy simulation)
 const hbjson = gp.exportHbjson(bytes, 'model');
+if (!hbjson) throw new Error('HBJSON export failed');
 // Each returns Uint8Array | null (null until the processor is initialized)
 ```
 
@@ -75,25 +78,28 @@ const hbjson = gp.exportHbjson(bytes, 'model');
 
 ## IFC STEP — with mutations
 
-Use the parsed `store` and its edited `MutablePropertyView`, named `mutationView` below. Make edits with `@ifc-lite/mutations`. This example targets IFC4 and wraps the exported bytes in a `Blob` for download (creating a `Blob` does not save it).
+Use the parsed `store` and its edited `MutablePropertyView`, named `mutationView` below. Make edits with `@ifc-lite/mutations`. This example keeps the loaded schema and wraps the exported bytes in a `Blob` for download (creating a `Blob` does not save it).
 
 ```typescript
 import { StepExporter } from '@ifc-lite/export';
 
 const result = new StepExporter(store, mutationView).export({
-  schema: 'IFC4',           // 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5'
+  schema: store.schemaVersion,
   applyMutations: true,     // default true when a view is supplied
 });
+for (const warning of result.stats.warnings) console.warn(warning);
 
 // Wrap as a Blob for download or upload
 const blob = new Blob([new Uint8Array(result.content)], { type: 'application/x-step' });
 ```
 
+Review `result.stats.warnings` before saving. An edit that cannot be written can be left out. `schema` may also name another version (for example `'IFC4'` or `'IFC4X3'`) for a deliberate conversion (see the [Exporting Guide](https://ifclite.dev/docs/guide/exporting/)). The whole-file WebAssembly writer requires inputs smaller than 2 GiB (2,147,483,648 bytes), and smaller inputs can still exhaust memory.
+
 ### Other ways
 
 - **In scripts:** Use `bim.export.ifc()` from [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk).
 - **Without overlay edits:** Import `exportToStep` from `@ifc-lite/export`. `exportToStep(store)` returns text and defaults to the source schema. `visibleOnly` defaults to `false`. To restrict the output, pass `visibleOnly: true` and `hiddenEntityIds` with local EXPRESS IDs. `exportToStep` takes no mutation view, so it writes the parsed model without overlay edits.
-- **Large inputs below the wasm32 limit:** Initialize a `GeometryProcessor` from [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry), call `processor.exportStepWithWarnings(bytes)`, check for `null`, inspect `warnings` and dispose the processor in `finally`. Inputs must be smaller than 2³¹ bytes and can still exhaust memory.
+- **Warnings from the Rust writer:** Initialize a `GeometryProcessor` from [`@ifc-lite/geometry`](https://www.npmjs.com/package/@ifc-lite/geometry) (and call `await processor.ensureExtras()` in a browser), call `processor.exportStepWithWarnings(bytes)`, check for `null`, inspect `warnings` and dispose the processor in `finally`. It is `exportStep` plus the list of warnings.
 
 ## Anonymized isolated export — for bug reports
 
@@ -224,6 +230,81 @@ const lod1 = await generateLod1(bytes);
 - `collectRelatedEntities` / `exportAnonymizedSubset` - anonymized isolated export (see above)
 - `convertEntityType` / `convertStepLine` / `needsConversion` - IFC2X3 / IFC4 / IFC4X3 schema conversion helpers
 - `parseGLB` / `parseGLBToMeshData` / `extractGlbMapping` - GLB round-trip readers
+
+## GLB Import
+
+Load an existing GLB file into a fresh initialized renderer. On failure, the caller clears or destroys its view:
+
+```typescript
+import { parseGLBToMeshData } from '@ifc-lite/export';
+import type { Renderer } from '@ifc-lite/renderer';
+
+export async function showGlb(renderer: Renderer) {
+  const response = await fetch('model.glb');
+  if (!response.ok) throw new Error(`GLB download failed (${response.status})`);
+  const meshes = parseGLBToMeshData(new Uint8Array(await response.arrayBuffer()));
+  if (!meshes.length) throw new Error('No meshes in GLB');
+  if (!renderer.loadGeometry(meshes).ok) throw new Error('GPU upload failed');
+}
+```
+
+## Reading `.xlsx` workbooks
+
+`@ifc-lite/export` provides a bounded OOXML `.xlsx` reader (`readXlsxWorkbook`
+and `selectXlsxHeaderRow`). `readXlsxWorkbook` inflates only the selected worksheet.
+It preserves cell types, dates, shared and rich text, number formats, alignment
+indentation, merged ranges and sheet visibility, and refuses files over the
+configured limits with a structured `XlsxReadError`. A limit you pass must be a
+whole number of 0 or more; `undefined` keeps the default. Flow nodes use a
+separate ExcelJS-based `readXlsxTable` reader.
+
+The reader takes the files that spreadsheet programs write. No value it understands
+is returned wrong or left out without a message: it either refuses the file with the
+code `INVALID_XLSX` or adds a line to `warnings`.
+
+| Part | Read | Refused | Read with a warning |
+| --- | --- | --- | --- |
+| Workbook | Transitional and Strict form, sheets in any order, hidden sheets; chart, dialog and macro sheets are skipped | A sheet, string or format file that is declared but missing, a sheet that points to another kind of file, two sheets with one name or one file | |
+| XML | Any prefix, CDATA, comments; elements of other namespaces and `extLst` are skipped, and `mc:Fallback` is used | A part that is cut off or has tags that do not match, a document type, an unknown entity in a text the reader uses, a row, cell, value or format without the namespace of the file | |
+| Rows and cells | Any order, missing references | A row or cell that is given twice, a reference to another row, two values in one cell, a value that does not match the cell type | Values and formulas hidden behind merged cells, merged ranges that overlap, errors, formulas without a result |
+| Numbers and dates | Built-in formats, also the East Asian and Thai ones, sections and conditions of a format | A cell format the workbook does not define, a number whose format it does not define, an invalid number or date | Numbers no date can stand for, 29 February 1900, built-in formats whose meaning depends on the language |
+| Text | Shared, rich and inline text, `_xHHHH_` escapes | A string number the workbook does not have | An escape in a cell that names no character |
+
+It is no validator: XML that is broken in ways no program writes can still be read
+when the table itself is not affected.
+
+Reading is synchronous. A workbook near the limits can take several seconds and
+block the page, so call the reader in a worker when files may be large and a
+page must stay responsive.
+
+A number outside the dates of Excel (day 0 to 31 December 9999) in a cell with a
+date format is read as a number, with a warning. A cell with a time-only format
+gives the time as `value` and the stored number as `rawNumber`, because that
+number can hold a date as well.
+
+Cells and rows without content count against a limit of their own
+(`maxEmptyCells`, 1,000,000 by default), so a sheet with large formatted blank
+areas can still be read. A workbook can hold 1,000,000 shared strings
+(`maxSharedStrings`). `escapeXlsxCellText` prepares text for a cell of a
+workbook you write yourself: without it, a literal `_x0041_` is read back as `A`.
+Some programs write such a text without that preparation, also in sheet names; the
+format then says `A`, and the reader gives `A` without a warning.
+
+```typescript
+import { readFile } from 'node:fs/promises';
+import { readXlsxWorkbook, selectXlsxHeaderRow } from '@ifc-lite/export';
+
+const bytes = await readFile('model.xlsx');
+// Reads the first visible sheet. Pass `sheet: 'Name'` for another one.
+const workbook = readXlsxWorkbook(bytes, {
+  visibleOnlyDefault: true,
+  mergeMode: 'master-only',
+});
+for (const warning of workbook.warnings) console.warn(warning);
+console.log(workbook.sheets.map((sheet) => `${sheet.name} (${sheet.state})`));
+const { headers, dataRows } = selectXlsxHeaderRow(workbook);
+console.log(headers, dataRows.length);
+```
 
 ## API
 

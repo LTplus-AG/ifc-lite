@@ -45,12 +45,46 @@ await Promise.all([processor.init(), renderer.init()]);
 
 export function prepareExamples() {
   const guide = 'docs/guide/quickstart.md';
+  // The README hands over the parts; only the upload is added here.
+  const geometryReadme = snippet('packages/geometry/README.md', '## Load placed geometry');
+  const streamGuide = snippet('docs/guide/geometry.md', '### Streaming Example');
+  assert.ok(streamGuide.includes('.processAdaptive('), 'The geometry guide streaming example no longer calls processAdaptive');
+  const upload = "import { Renderer } from '@ifc-lite/renderer';\n" +
+    'const renderer = new Renderer(canvas);\nawait renderer.init();\nrenderer.loadGeometry(meshes);\n';
+  const typeLibrary = canvas + buffer + `import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { Renderer } from '@ifc-lite/renderer';
+
+const geometry = new GeometryProcessor({ enableInstancing: false });
+const renderer = new Renderer(canvas);
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+try {
+  await Promise.all([geometry.init(), renderer.init()]);
+  const meshes: MeshData[] = [];
+  for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
+    if (event.type === 'unitRefused') throw new Error('Unsupported length unit');
+    if (event.type === 'batch') meshes.push(...event.meshes);
+    if (event.type === 'complete' && event.skippedHungElements) throw new Error('Geometry incomplete');
+  }
+  const model = selectModelMeshes(meshes).filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+  if (!model.length) throw new Error('No geometry');
+  const upload = renderer.loadGeometry(model);
+  if (upload.ok === false) throw new Error(upload.reason);
+  renderer.fitToView();
+  if (!renderer.renderWithResult()) throw new Error('The picture was not drawn');
+} finally {
+  geometry.dispose();
+}
+`;
   const sources = {
     index: canvas + buffer + snippet('docs/index.md', '=== "3D viewer (WebGPU)"'),
     quickstart: quickstartDom + snippet(guide, '### 2. Or Add to Existing Project', '// main.ts') + quickstartRun,
     renderer: snippet('packages/renderer/README.md', '## Render an IFC model'),
-    streaming: canvas + file + streaming + snippet('packages/geometry/README.md', '## Stream geometry'),
-    streamGuide: canvas + buffer + snippet('docs/guide/geometry.md', '### Streaming Example'),
+    streaming: canvas + geometryReadme + upload,
+    // The streaming guide on the main thread: no guide example calls processStreaming any more.
+    mainThread: canvas + buffer + streamGuide.replace('.processAdaptive(', '.processStreaming('),
+    streamGuide: canvas + buffer + streamGuide,
+    typeLibrary,
     // Negative control: an upload and a render request alone leave a blank canvas.
     blank: canvas + file + streaming + `const meshes = [];
 for await (const event of processor.processAdaptive(new Uint8Array(await file.arrayBuffer()))) {

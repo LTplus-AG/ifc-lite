@@ -46,8 +46,9 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
   }
 
   /**
-   * Process IFC file with streaming output for progressive rendering
-   * Uses native Rust in Tauri, WASM in browser
+   * Process IFC file with streaming output for progressive rendering.
+   * This async generator starts meshing when consumed. In a browser it runs on the main thread. Under Tauri it uses the native bridge.
+   * Construct `new GeometryProcessor({ enableInstancing: false })` when you read only event.meshes. Draw placed parts only (isPlacedGeometryClass), without rooms, openings and virtual elements.
    * @param buffer IFC file buffer
    * @param entityIndex Optional entity index for priority-based loading
    * @param batchConfig Dynamic batch configuration or fixed batch size
@@ -289,6 +290,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
 
   /**
    * Adaptive processing: load small files in one batch and stream larger files for a fast first frame.
+   * Construct `new GeometryProcessor({ enableInstancing: false })` when you read only event.meshes. Draw placed parts only (isPlacedGeometryClass), without rooms, openings and virtual elements.
    * @param buffer IFC file buffer
    * @param options Configuration options
    * @param options.sizeThreshold File size threshold in bytes (default: 2MB)

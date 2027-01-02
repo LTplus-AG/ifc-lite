@@ -271,7 +271,8 @@ export type AutoParseResult = {
 
 /**
  * Auto-detect file format and parse accordingly.
- * Returns unified result with format indicator.
+ * For a normal STEP or IFCZIP file use parseModel and check report.completeness.
+ * Use this only when STEP and IFCX inputs are mixed.
  */
 export async function parseAuto(
   buffer: ArrayBuffer,

@@ -642,32 +642,7 @@ to 5 s after the hello while someone is guessing codes, and HTTP 429 on
 connect for as long as a local program keeps every unpaired slot busy; a dropped
 over-limit unpaired connection closes without an error frame (1006).
 
-## Roadmap
-
-Shipped: stdio + Streamable HTTP transports, MCP 2026-07-28 (`server/discover`,
-per-request `_meta`) next to the 2025 revisions; query, geometry (bbox, volume,
-area), clash, IDS validation, mutation, BCF, bSDD, diff, export (IFC, CSV, JSON,
-GLB, OBJ, IFCX), and live viewer control.
-
-Planned: mesh geometry (`geometry_get`), `raycast`, and the IDS model-loop /
-test-suite tools (`ids_preview`, `ids_infer`, `ids_coverage`, `ids_test`).
-`geometry_get` and `raycast` are hidden from `tools/list` until the mesh/ray
-geometry pipeline is available (direct calls return `UNSUPPORTED_OPERATION`);
-the four IDS tools are registered and currently return `UNSUPPORTED_OPERATION`
-(use `ids_validate` for model checks and `ids_lint` for static checks). For
-2026-07-28 clients, planned: the
-`subscriptions/listen` protocol method (until then they get no change
-notifications) and log forwarding (the per-request
-`io.modelcontextprotocol/logLevel` is ignored for now). Also planned: OAuth
-2.1 with PKCE and hosted multi-tenant deployment, sampling for
-natural-language descriptions, and public registry listing.
-
-## Docs
-
-See the [ifc-lite docs](https://ifclite.dev/docs/) for the full
-platform documentation.
-
-Licensed under MPL-2.0.
+## Physical edits and room commands
 
 Loaded-model physical edits use the same command cores as the viewer and typed
 SDK. `edit_element_geometry` handles Move/Rotate, Size, Wall Endpoints, Split and
@@ -688,6 +663,8 @@ retained native layout handles. Unsupported schema/storey planes return
 `UNSUPPORTED_OPERATION`. Unexpected export, parse, processing or runtime
 import failures return `INTERNAL_ERROR`; state conflicts return the retryable
 `STATE_CHANGED`, and a cancelled request gets no response (MCP cancellation).
+
+## AI Flow nodes and review findings
 
 AI Flow nodes use explicit host environment configuration (`IFC_LITE_AI_MODEL`,
 `IFC_LITE_AI_API_KEY`, optional `IFC_LITE_AI_BASE_URL`). Review-capable runs require
@@ -718,7 +695,6 @@ multi-model envelope. No editor, artifact or decision is created. Unsupported
 sources, incomplete overlays and bounded output stay explicit. See
 [the captured native Review contract](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/mcp.md#captured-native-review-reads).
 
-
 `review_findings` can read supplied `saved_analysis_runs` or
 `saved_validation_reports` using the canonical portable codecs and full-source,
 duplicate-preserving identity binding. This is a separate historical read mode;
@@ -726,6 +702,8 @@ without either input the existing captured native read remains. Imported
 provenance never attests execution or complete native coverage. Read scope,
 current permissions/ownership and known-credential guards still apply. See
 [the supplied-input contract](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/mcp.md#supplied-historical-review-inputs).
+
+## Durable native BCF publication
 
 Native Flow `bcf.createTopic` and `bcf.addComment` writes use a durable,
 credential-free publication journal. Local MCP and CLI share
@@ -779,3 +757,32 @@ or incomparable reads cannot safely release a write; old persisted absence
 records without the confirmation marker remain readable but cannot authorize
 release. Only a caller who knows the original write’s complete access scope
 should make this assertion; live vendor authorization is not qualified.
+
+## Roadmap
+
+Shipped: stdio + Streamable HTTP transports, MCP 2026-07-28 (`server/discover`,
+per-request `_meta`) next to the 2025 revisions; query, geometry (bbox, volume,
+area), clash, IDS validation, mutation, BCF, bSDD, diff, export (IFC, CSV, JSON,
+GLB, OBJ, IFCX), and live viewer control.
+
+Planned: mesh geometry (`geometry_get`), `raycast`, and the IDS model-loop /
+test-suite tools (`ids_preview`, `ids_infer`, `ids_coverage`, `ids_test`).
+`geometry_get` and `raycast` are hidden from `tools/list` until the mesh/ray
+geometry pipeline is available (direct calls return `UNSUPPORTED_OPERATION`);
+the four IDS tools are registered and currently return `UNSUPPORTED_OPERATION`
+(use `ids_validate` for model checks and `ids_lint` for static checks). For
+2026-07-28 clients, planned: the
+`subscriptions/listen` protocol method (until then they get no change
+notifications) and log forwarding (the per-request
+`io.modelcontextprotocol/logLevel` is ignored for now). Also planned: OAuth
+2.1 with PKCE and hosted multi-tenant deployment, sampling for
+natural-language descriptions, and public registry listing.
+
+## Docs
+
+See the [ifc-lite docs](https://ifclite.dev/docs/) for the full
+platform documentation.
+
+## License
+
+MPL-2.0.

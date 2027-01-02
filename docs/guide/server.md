@@ -72,7 +72,15 @@ flowchart TB
 ### 1. Start the Server
 
 <!-- markdownlint-disable MD046 -->
-=== "Docker (Recommended)"
+=== "Native Binary (Quick & Local)"
+
+    ```bash
+    PORT=3001 npx @ifc-lite/server-bin
+    ```
+
+    Downloads the pre-built binary on first use.
+
+=== "Docker (Production)"
 
     ```bash
     docker run -p 3001:8080 \
@@ -83,21 +91,15 @@ flowchart TB
     This runs `latest`, the newest release. See [Image tags](#image-tags) for
     the others.
 
-=== "Native Binary"
-
-    ```bash
-    PORT=3001 npx @ifc-lite/server-bin
-    ```
-
 === "From Source"
 
     ```bash
-    cd apps/server
-    PORT=3001 cargo run --profile server-release
+    cargo build --profile server-release -p ifc-lite-server
+    PORT=3001 cargo run --profile server-release -p ifc-lite-server
     ```
 
 The server listens on port 8080 unless `PORT` is set; the commands above use
-3001 so the client below reaches all three. Build from source with
+3001 so the client below reaches all three. Always build from source with
 `--profile server-release`: the workspace's plain `release` profile aborts on
 panic, so one malformed upload would stop the whole server instead of failing
 one request.
@@ -146,6 +148,9 @@ All parse endpoints that return geometry also surface the 2D symbol stream
 responses carry it inline as `symbolic_data` (in the `complete` event for the
 streaming variants); the binary Parquet transports expose it by cache key via
 `/api/v1/parse/symbolic/{key}` (see below).
+
+Parse endpoints accept `?layer_slicing=true` to opt into material-layer wall
+slicing; omitted or false preserves unsliced geometry and its cache entries.
 
 Every geometry endpoint's `ModelMetadata` carries `length_unit_scale` (factor to
 convert model length values to metres, e.g. `0.001` for millimetres) and, when
@@ -388,9 +393,10 @@ import type { MeshData as ServerMeshData } from '@ifc-lite/server-client';
 const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,
-  positions: m.positions,
-  normals: m.normals,
-  indices: m.indices,
+  // parseStream() and parse() deliver plain number lists in 20.1.0, the renderer needs typed ones
+  positions: m.positions instanceof Float32Array ? m.positions : new Float32Array(m.positions),
+  normals: m.normals instanceof Float32Array ? m.normals : new Float32Array(m.normals),
+  indices: m.indices instanceof Uint32Array ? m.indices : new Uint32Array(m.indices),
   color: m.color,
   origin: m.origin,
   geometryClass: m.geometry_class,
@@ -407,7 +413,9 @@ const isBuilt = (m: ServerMeshData) =>
 
 const streamResult = await client.parseParquetStream(file, (batch) => {
   // Called for each geometry batch
-  renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh));
+  if (!renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh), true).ok) {
+    throw new Error('GPU upload failed');
+  }
 });
 ```
 
@@ -421,7 +429,9 @@ for await (const event of client.parseStream(file)) {
       console.log(`Processing ~${event.total_estimate} entities`);
       break;
     case 'batch':
-      renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));
+      if (!renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh), true).ok) {
+        throw new Error('GPU upload failed');
+      }
       break;
     case 'progress':
       console.log(`${event.processed}/${event.total}`);
@@ -429,6 +439,8 @@ for await (const event of client.parseStream(file)) {
     case 'complete':
       console.log(`Done in ${event.stats.total_time_ms}ms`);
       break;
+    case 'error':
+      throw new Error(event.code ? `${event.code}: ${event.message}` : event.message);
   }
 }
 ```
@@ -616,6 +628,11 @@ if (symbols) {
   console.log(`Annotations: ${symbols.polylines.length} polylines, ${symbols.texts.length} labels`);
 }
 ```
+
+Release 20.1.0 uses `-symbolic-v16` and `-json-v21`. From the next release, symbolic sidecars use `-symbolic-v17` and full JSON responses use `-json-v22`, which carry direct fill provenance, each fill's authored `style` and lower-first
+space/zone bounded ranges with labelled reference values (#13749). The Parquet geometry keys are versioned separately;
+a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
+Older symbol JSON remains decodable with unknown item provenance.
 
 ### Utility Methods
 
@@ -946,6 +963,11 @@ Cache keys are derived from file content:
 
 Revision 18 retires meshes cached before the geometry fixes after 20.1.0.
 Upload the original file once to rebuild its cached entries before using a hash-only request.
+In release 20.1.0 (revision 17), the suffixes above are `-json-v21`,
+`-parquet-v30` / `-parquet-v31`, `-parquet-metadata-v18`,
+`-parquet-progress-v12`, `-datamodel-v25` / `-datamodel-rooted-v25`,
+`-symbolic-v16`, `-parquet-optimized-v14`, and
+`-parquet-optimized-metadata-v16`.
 
 The two geometry keys coexist. A request
 reaches one or the other according to its `parquet_layout` parameter (below).
@@ -1251,8 +1273,11 @@ from the server alone: no IFC is requested, and there is no local fallback.
 If a page URL contains both `?processed=` and `?model=`, the viewer uses the
 processed entry and skips the `?model=` request. A malformed processed hash
 still shows its link error.
-A host that builds its own entry does the same without a URL, and can name the
-server at runtime instead of at build time:
+A host that builds its own entry inside `apps/viewer` does the same without a
+URL, and can name the server at runtime instead of at build time. Note that
+`@/bootstrap` is an internal Vite alias inside `apps/viewer`, not a published
+npm import; for stock viewer deployments without rebuilding the app, see
+[Viewer Deployment Config](viewer-deployment-config.md):
 
 ```typescript
 import { mountViewer, type ProcessedModelRequest } from '@/bootstrap';
@@ -1286,50 +1311,10 @@ disk. `VITE_USE_SERVER` still decides whether such uploads happen at all.
 The hash selects a result; it is not a credential. Decide who may read a result
 where the server is served, with its token or the proxy in front of it.
 
-### Client-Side Streaming
-
-```typescript
-import { isPlacedGeometryClass } from '@ifc-lite/geometry/geometry-class';
-import type { MeshData as ServerMeshData } from '@ifc-lite/server-client';
-
-// Server meshes use snake_case fields; map them to the renderer's MeshData.
-// Keep `origin`: positions are relative to it (position in the mesh frame = origin + position).
-const toRendererMesh = (m: ServerMeshData) => ({
-  expressId: m.express_id,
-  ifcType: m.ifc_type,
-  positions: m.positions,
-  normals: m.normals,
-  indices: m.indices,
-  color: m.color,
-  origin: m.origin,
-  geometryClass: m.geometry_class,
-  geometryItemId: m.geometry_item_id,
-  materialId: m.material_id,
-  material: { metallic: m.metallic, roughness: m.roughness },
-});
-
-// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
-const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
-// Leaves these out, and type geometry: shapes of IFC type objects that have no place in the building.
-const isBuilt = (m: ServerMeshData) =>
-  isPlacedGeometryClass(m.geometry_class ?? 0) && !notBuilt.includes(m.ifc_type);
-
-await client.parseParquetStream(file, (batch) => {
-  // batch.meshes are already decoded server MeshData
-  renderer.addMeshes(batch.meshes.filter(isBuilt).map(toRendererMesh));
-});
-```
-
-Or use the async iterator **instead** of the callback, with the same helpers. Both
-together would draw the building twice.
-
-```typescript
-for await (const event of client.parseStream(file)) {
-  if (event.type === 'batch') {
-    renderer.addMeshes(event.meshes.filter(isBuilt).map(toRendererMesh));
-  }
-}
-```
+<a id="client-side-streaming"></a>
+For client-side streaming (`parseParquetStream` and `parseStream`) with
+placed-part filtering and `MeshData` mapping, see
+[`parseParquetStream`](#parseparquetstream).
 
 ## Performance Optimization
 
@@ -1431,8 +1416,7 @@ before the stream started (`PARSE_MEMORY_LIMIT`, `PARSE_WORKER_DIED`, ...):
 ```typescript
 for await (const event of client.parseStream(file)) {
   if (event.type === 'error') {
-    console.error('Stream error:', event.message);
-    break;
+    throw new Error(event.code ? `${event.code}: ${event.message}` : event.message);
   }
 }
 ```
@@ -1446,8 +1430,7 @@ terminal event. Handle both:
 try {
   for await (const event of client.parseStream(file)) {
     if (event.type === 'error') {
-      console.error('Stream error:', event.message);
-      break;
+      throw new Error(event.code ? `${event.code}: ${event.message}` : event.message);
     }
   }
 } catch (error) {
@@ -1479,21 +1462,6 @@ try {
   }
 }
 ```
-
-## Next Steps
-
-- [Parsing Guide](parsing.md) - Client-side parsing details
-- [Rendering Guide](rendering.md) - WebGPU rendering features
-- [API Reference](../api/typescript.md) - Complete API documentation
-- [Architecture](../architecture/overview.md) - System design details
-
-Symbolic sidecars are cached under `-symbolic-v17` and full JSON responses under
-`-json-v22`, which carry direct fill provenance, each fill's authored `style` and lower-first
-space/zone bounded ranges with labelled reference values (#13749). The Parquet geometry keys are versioned separately;
-a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
-Older symbol JSON remains decodable with unknown item provenance.
-
-Parse endpoints accept `?layer_slicing=true` to opt into material-layer wall slicing; omitted or false preserves unsliced geometry and its cache entries.
 
 ## Pinned elevation catalog preparation
 
@@ -1547,6 +1515,13 @@ IFC_LITE_FOOTPRINT_SERVICE=1 \
 IFC_LITE_FOOTPRINT_MANIFEST=/absolute/path/to/manifest.json \
 IFC_LITE_FOOTPRINT_CACHE=/absolute/path/to/context-artifacts \
 cargo run -p ifc-lite-server --profile server-release
+```
+
+To run the local footprint preparation step directly from the command line
+without starting the HTTP server:
+
+```sh
+cargo run -p ifc-lite-server -- --context-pilot ./manifest.json 7.222,46.776,7.225,46.778 ./context-artifacts
 ```
 
 `GET /api/context/footprints?west=8&south=47&east=8.01&north=47.01`
@@ -1624,3 +1599,11 @@ cargo run -p ifc-lite-server -- context-catalog-ops rollback /var/lib/ifc-contex
   `ifc_context_egress_bytes_total`, `ifc_context_inflight_requests`,
   `ifc_context_prep_cache_total`, `ifc_context_prep_scan_bytes_total`,
   `ifc_context_prep_wall_ms_total`, and `ifc_context_catalog_info`).
+
+## Next Steps
+
+- [Parsing Guide](parsing.md) - Client-side parsing details
+- [Rendering Guide](rendering.md) - WebGPU rendering features
+- [Viewer Deployment Config](viewer-deployment-config.md) - Configuring a stock viewer deployment
+- [API Reference](../api/typescript.md) - Complete API documentation
+- [Architecture](../architecture/overview.md) - System design details

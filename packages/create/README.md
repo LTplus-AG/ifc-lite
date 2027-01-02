@@ -1,5 +1,7 @@
 # @ifc-lite/create
 
+Install this package to author new IFC STEP files or emit elements into an existing store; in scripts use `bim.create` or `bim.store` from [`@ifc-lite/sdk`](https://www.npmjs.com/package/@ifc-lite/sdk).
+
 Create IFC STEP files from scratch, programmatically. `IfcCreator` writes IFC4 by default; pass `Schema: 'IFC2X3' | 'IFC4' | 'IFC4X3'` in the project parameters to pick another release. It builds a complete spatial structure (project, site, building, storeys) and adds building elements with real geometry, property sets, quantities, and materials.
 
 `IfcCreator` takes lengths and coordinates in the project's `LengthUnit`. Choose `METRE` (default), `MILLIMETRE` or `FOOT`. A wall of length 10 in a foot project measures 3.048 metres. The file keeps the value 10 and assigns a foot equal to 0.3048 metres. Area and volume units remain square and cubic metres. For metres you can also write `m`, `metres`, `meter` or `meters`, ignoring case and surrounding spaces. Use the exact spellings `MILLIMETRE` and `FOOT` for the other units. Unrecognised text keeps the metre default and produces one warning per project.
@@ -71,15 +73,7 @@ const { content } = creator.toIfc(); // IFC STEP text
 - Space generation: `generateSpacesFromWalls` and `detectEnclosedAreas` derive IfcSpace footprints from wall layouts; `polygonArea` and `pointInPolygon` measure and test those outlines with the same rules
 - Fully typed parameter objects for every element
 
-## Links
-
-- Docs: https://ifclite.dev/docs/
-- Source: https://github.com/LTplus-AG/ifc-lite
-
-## License
-
-MPL-2.0. The table of standard property sets is made from another project, whose licence is in
-`THIRD_PARTY_NOTICES.txt`.
+### Linear profile frames
 
 `linearProfileFrame(Start, End)` returns the existing native beam/member extrusion frame (`origin`, `u`, `v`, `along`, `length`) in the coordinates and units supplied. The in-store beam/member builders and reviewed viewer section ghosts share it, including the near-vertical reference-axis fallback. Non-finite or coincident endpoints are refused.
 
@@ -109,3 +103,13 @@ assignments with distinct OwnerHistory, Name or Description; a single complete
 member list cannot express their separate semantics. Reads and safe deletion
 remain available, and refusal preserves the entire graph and allocator.
 Native hosts provide their history publisher; the viewer publishes one Undo.
+
+## Links
+
+- Docs: https://ifclite.dev/docs/
+- Source: https://github.com/LTplus-AG/ifc-lite
+
+## License
+
+MPL-2.0. The table of standard property sets is made from another project, whose licence is in
+`THIRD_PARTY_NOTICES.txt`.

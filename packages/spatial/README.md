@@ -1,6 +1,6 @@
 # @ifc-lite/spatial
 
-Spatial indexing for IFClite. Builds a BVH (Bounding Volume Hierarchy) over your meshes and serves three query primitives: AABB intersection, raycast, and frustum culling.
+Spatial indexing for IFClite. You normally don't install this yourself for GPU picking or culling (which [`@ifc-lite/renderer`](https://www.npmjs.com/package/@ifc-lite/renderer) handles). Install this package to build a bounding volume hierarchy over meshes for box, ray or frustum queries. `IfcQuery.inBounds` and `raycast` in [`@ifc-lite/query`](https://www.npmjs.com/package/@ifc-lite/query) require an existing `store.spatialIndex` and throw when it is absent.
 
 ## Installation
 
@@ -99,4 +99,4 @@ See the [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-litespatial
 
 ## License
 
-[MPL-2.0](../../LICENSE)
+[MPL-2.0](https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE)

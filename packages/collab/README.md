@@ -29,7 +29,9 @@ import { createCollabSession } from '@ifc-lite/collab';
 import { seedFromIfcx, snapshotToIfcx } from '@ifc-lite/collab/snapshot';
 
 // 1. Seed a Y.Doc from an existing .ifcx file.
-const buffer = await fetch('/model.ifcx').then((r) => r.arrayBuffer());
+const response = await fetch('/model.ifcx');
+if (!response.ok) throw new Error(response.statusText);
+const buffer = await response.arrayBuffer();
 const session = await createCollabSession({
   roomId: 'project-abc/model.ifcx',
   user: { id: 'louis', name: 'Louis Trümpler', color: '#5b8def' },

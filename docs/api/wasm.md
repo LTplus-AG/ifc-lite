@@ -222,10 +222,19 @@ scanGeometryEntitiesFast(content: string): any; // only entities that carry geom
 
 **Example:**
 ```typescript
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const text = await response.text();
 const api = new IfcAPI();
-const text = await fetch('model.ifc').then(r => r.text());
-const entities = api.scanEntitiesFast(text);
+try {
+  const entities = api.scanEntitiesFast(text);
+  console.log(entities.length);
+} finally {
+  api.free();
+}
 ```
+
+This scan does not validate the STEP envelope. For a store you will query, use `parseModel` and check `report.completeness`.
 
 #### Geometry Pipeline
 

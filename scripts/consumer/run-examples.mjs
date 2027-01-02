@@ -47,9 +47,10 @@ async function runPage(browser, url, example, fixture) {
     assert.deepEqual(errors, []);
     assert.ok(wasm, 'No successful WASM response');
     const geometryWorkers = workers.filter(w => w.includes('geometry.worker')).length;
-    const streaming = example === 'streaming' || example === 'streamGuide';
-    if (fixture.name === 'doors' && !streaming) {
-      assert.ok(geometryWorkers > 0, 'No geometry worker');
+    const uploadOnly = example === 'streaming';
+    const streaming = uploadOnly || example === 'streamGuide' || example === 'mainThread';
+    if (fixture.name === 'doors') {
+      assert.equal(geometryWorkers > 0, example !== 'mainThread', `${geometryWorkers} geometry workers`);
     }
     assert.ok(receipt.shift, 'No complete geometry event');
     const types = fixture.name === 'doors' ? [[13, 1], [18, 2]] : fixture.name === 'catalogue' ? [[13, 1]] : [];
@@ -62,8 +63,8 @@ async function runPage(browser, url, example, fixture) {
       assert.throws(() => requireFrame(receipt), /No submitted frame/);
       return;
     }
-    // Only the geometry README stops at upload. The guide draws a frame.
-    if (expected.length && example !== 'streaming') requireFrame(receipt);
+    // The geometry README stops at the parts. The guide draws a frame.
+    if (expected.length && !uploadOnly) requireFrame(receipt);
     if (fixture.name === 'doors') {
       assert.ok(receipt.origins > 0, 'Did not exercise a mesh origin');
       assert.ok(receipt.shift[0] > 100000, 'Did not exercise a distant scene origin');
@@ -90,10 +91,11 @@ export async function runExamples(url, examples) {
     const controls = await runPage(browser, url, 'original', doors);
     const tiny = model('tiny');
     await runPage(browser, url, 'blank', tiny);
-    // Quickstart and renderer README filter placed geometry and reject type-only files.
-    const placedOnly = new Set(['quickstart', 'renderer']);
+    // These filter placed geometry and reject type-only files.
+    const placedOnly = new Set(['index', 'streaming', 'quickstart', 'renderer']);
     for (const fixture of [doors, tiny, model('catalogue')]) {
       for (const name of examples) {
+        if (name === 'typeLibrary' && fixture.name !== 'catalogue') continue;
         if (fixture.name === 'catalogue' && placedOnly.has(name)) continue;
         cases.push(await runPage(browser, url, name, fixture));
       }

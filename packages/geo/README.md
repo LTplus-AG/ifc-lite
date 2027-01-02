@@ -1,5 +1,7 @@
 # @ifc-lite/geo
 
+Install this package to resolve coordinate reference systems and convert points in your own code. To check or fix a model's georeferencing, use `ifc-lite georef check` / `fix` or [`@ifc-lite/georef-check`](https://www.npmjs.com/package/@ifc-lite/georef-check).
+
 Headless CRS engine for IFC-Lite. Resolve a coordinate reference system from
 an EPSG code, a name or a WKT, convert points to and from WGS84, read the grid
 convergence and point scale factor at a point, and look up the EGM96 geoid
@@ -317,10 +319,6 @@ additions:
 WKT1 parameter names inside WKT2 (`central_meridian`, `latitude_of_origin`,
 `scale_factor`) are read by `wkt-parser` itself since 1.7.0.
 
-## License
-
-MPL-2.0
-
 ## Source-to-target operations
 
 `resolveTransformOperation(request, engine?)` uses the existing engine for a
@@ -381,7 +379,7 @@ optional `sourceAccuracyMetres`; neither it nor conversion error estimates
 resolve unknown vertical uncertainty.
 
 The W03 Stage A control matrix is in
-[`src/__fixtures__/operation-controls.json`](src/__fixtures__/operation-controls.json).
+[`src/__fixtures__/operation-controls.json`](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/geo/src/__fixtures__/operation-controls.json).
 Its expected values come from independent native PROJ 9.9.0 `cs2cs` runs with
 network disabled, rather than proj4js. Swiss LV95, German ETRS89 UTM32 and US
 NAD83 survey-foot samples are checked at 1 m, 1 mm and 1 m respectively; the Dutch
@@ -393,7 +391,11 @@ unknown or mismatched vertical references have explicit refusal tests.
 
 The bounded W03 Stage B comparison and additional southern, polar, dateline and
 grid-dependent point controls are recorded in
-[`worldwide-context.md`](../../docs/architecture/worldwide-context.md).
+[`worldwide-context.md`](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/architecture/worldwide-context.md).
 Those samples do not establish operation-wide accuracy, regional model coverage
 or vertical conversion. Positive grid coverage requires the pinned local grid
 and reports SKIPPED when that optional asset is absent.
+
+## License
+
+MPL-2.0

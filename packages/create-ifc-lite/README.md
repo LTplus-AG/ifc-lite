@@ -38,7 +38,7 @@ npx create-ifc-lite my-backend --template server-native
 
 | Template | What you get | Stack |
 |---|---|---|
-| `basic` (default) | Minimal CLI parser | TypeScript + `@ifc-lite/parser` |
+| `basic` (default) | Minimal CLI parser. From the next release, the starter uses `parseModel` and checks `report.completeness`. Version 1.16.5 uses `IfcParser.parseColumnar()`. | TypeScript + `@ifc-lite/parser` |
 | `react` | WebGPU 3D viewer with file picker and drag-and-drop | React + Vite + WebGPU |
 | `threejs` | Three.js (WebGL) viewer | Three.js + Vite |
 | `babylonjs` | Babylon.js (WebGL) viewer | Babylon.js + Vite |

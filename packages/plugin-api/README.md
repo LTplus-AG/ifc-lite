@@ -1,6 +1,9 @@
 # @ifc-lite/plugin-api
 
 Dependency-free type surface for ifc-lite file-source plugins (CDE integrations).
+You normally don't install this yourself: use an existing `@ifc-lite/source-*`
+package to connect a supported provider. Install `@ifc-lite/plugin-api` when
+implementing a provider or its host.
 
 Plugins implement `FileSourceProvider` and declare a `PluginManifest`. The host
 (the ifc-lite viewer) loads providers, auto-generates settings UI from the

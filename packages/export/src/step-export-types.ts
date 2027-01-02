@@ -169,7 +169,9 @@ export interface StepExportResult {
      * happen on a plain full export with no options set at all, so it is
      * reported rather than left to be discovered by a diff.
      */
-    warnings: string[]; /** One structured detail per line of `warnings` (#14777). */ warningDetails?: ExportWarningDetail[];
+    warnings: string[];
+    /** Structured details for `warnings` (#14777). Every warning produced by ifc-lite has a matching detail; if a line ever lacks one, the save still succeeds, the text stays in `warnings`, and only the missing detail is omitted here. */
+    warningDetails?: ExportWarningDetail[];
     /** The `warnings` the georefMutations phase raised: an edit it refused or wrote only in part. */ georeferencingWarnings?: string[]; /** The `warnings` about values saved without their unit (#14672). */ unitWarnings?: string[];
     /** The `warnings` for a value written rounded, or left out, where only whole numbers can stand (#14819). */ changedValues?: ChangedValue[]; /** The other `warnings` that are about single records, with their ids (#14968). A line in neither list is about the whole file, or counts records. */ recordWarnings?: RecordWarning[];
   };

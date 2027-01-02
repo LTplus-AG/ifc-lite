@@ -22,6 +22,9 @@ import {
   type ExportWarningDetail,
   type StepExportOptions,
 } from './index.js';
+import { assembleExportResult } from './step-header.js';
+import { buildExportPass } from './step-pass-builder.js';
+import { finishStepWork } from './step-work.js';
 
 const guid = (key: string) => key.padEnd(22, '0');
 const TIME = '2026-01-01T00:00:00';
@@ -631,5 +634,49 @@ describe('step3/export-warnings: onWarnings, positive-list routine, optional sch
     const mixedStyledWarn = mixedMergeDetails.find((d) => d.code === 'styleWithheld' && d.params?.id === 28);
     expect(mixedStyledWarn).toBeDefined();
     expect('routine' in mixedStyledWarn!).toBe(false);
+  });
+
+  it('never fails a save when an invented warning line has no detail, never repeats another detail, and lets a real loss win on coalescing', async () => {
+    const { store } = await parseStore([`#20=IFCWALL('${guid('wallD')}',$,'W1',$,$,$,$,$,.STANDARD.);`]);
+    const pass = buildExportPass({
+      dataStore: store,
+      mutationView: null,
+      isGeometryEntity: () => false,
+      options: { schema: 'IFC4', timeStamp: TIME },
+      schema: 'IFC4',
+      sourceSchema: 'IFC4',
+      converting: false,
+      applyMutations: false,
+      excludeGeometry: false,
+      sourceHeader: store.sourceHeader,
+      schemaToken: 'IFC4',
+    });
+    const dupMsg = 'entity #20: attribute Fake not written - refused';
+    const coalescedMsg = 'Entity #28 (IfcStyledRepresentation) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted).';
+    const dupDetail: ExportWarningDetail = {
+      message: dupMsg,
+      code: 'attributeEditRefused',
+      params: { id: 20, attribute: 'Fake', reason: 'refused' },
+    };
+    const routineDetail: ExportWarningDetail = {
+      message: coalescedMsg,
+      code: 'styleWithheld',
+      params: { id: 28, type: 'IfcStyledRepresentation' },
+      routine: true,
+    };
+    const realLossDetail: ExportWarningDetail = {
+      message: coalescedMsg,
+      code: 'styleWithheld',
+      params: { id: 28, type: 'IfcStyledRepresentation' },
+    };
+
+    pass.warnings.push('invented line without detail', dupMsg, dupMsg, coalescedMsg);
+    pass.warningDetails.push(dupDetail, routineDetail, realLossDetail);
+
+    const result = finishStepWork(assembleExportResult(pass));
+    expect(dec(result.content)).toContain('ISO-10303-21;');
+    expect(result.stats.warnings).toEqual(['invented line without detail', dupMsg, dupMsg, coalescedMsg]);
+    expect(result.stats.warningDetails).toEqual([dupDetail, realLossDetail]);
+    expect('routine' in result.stats.warningDetails![1]).toBe(false);
   });
 });

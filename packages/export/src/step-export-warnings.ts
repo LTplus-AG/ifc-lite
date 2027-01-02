@@ -319,10 +319,11 @@ export function isRoutineMergedStyleWithheld(
 }
 
 /**
- * Align `details` 1-to-1 with `warnings` in O(n).
- * - Throws if any warning lacks a matching detail or has fewer details than occurrences
- *   (never skips a warning and never repeats another occurrence's detail).
- * - Preserves distinct details for repeated identical texts when counts match.
+ * Align `details` with `warnings` in O(n) without ever failing a save.
+ * - Preserves distinct details 1-to-1 for repeated identical texts when counts match.
+ * - Never repeats another occurrence's detail: if a warning line has no detail
+ *   (or fewer details than occurrences), the missing detail is simply omitted
+ *   from `warningDetails` while the text stays in `stats.warnings`.
  * - When multiple causes were coalesced into fewer warning lines (e.g. Set<string>
  *   deduplication in `MergedExporter`), any real loss wins over `routine: true`.
  */
@@ -330,7 +331,7 @@ export function alignWarningDetails(
   warnings: readonly string[],
   details: readonly ExportWarningDetail[],
 ): ExportWarningDetail[] {
-  if (warnings.length === 0) return [];
+  if (warnings.length === 0 || details.length === 0) return [];
   const needed = new Map<string, number>();
   for (const message of warnings) needed.set(message, (needed.get(message) ?? 0) + 1);
   const byMessage = new Map<string, ExportWarningDetail[]>();
@@ -342,12 +343,8 @@ export function alignWarningDetails(
   const queues = new Map<string, { list: ExportWarningDetail[]; next: number }>();
   for (const [message, count] of needed) {
     const group = byMessage.get(message);
-    if (!group || group.length < count) {
-      throw new Error(
-        `Internal error: export warning detail mismatch for ${JSON.stringify(message)} (have ${group?.length ?? 0}, need ${count})`,
-      );
-    }
-    if (group.length === count) {
+    if (!group || group.length === 0) continue;
+    if (group.length <= count) {
       queues.set(message, { list: group, next: 0 });
     } else {
       const realLosses = group.filter((detail) => !detail.routine);
@@ -359,7 +356,8 @@ export function alignWarningDetails(
   }
   const aligned: ExportWarningDetail[] = [];
   for (const message of warnings) {
-    const queue = queues.get(message)!;
+    const queue = queues.get(message);
+    if (!queue || queue.next >= queue.list.length) continue;
     aligned.push(queue.list[queue.next++]);
   }
   return aligned;

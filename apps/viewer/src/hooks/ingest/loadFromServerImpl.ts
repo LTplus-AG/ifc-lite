@@ -41,6 +41,13 @@ import {
 import { convertServerDataModel, type ServerParseResult } from '../../utils/serverDataModel.js';
 import { convertServerMesh } from '../../utils/serverMesh.js';
 import { serverOriginShift } from '../../utils/serverOriginShift.js';
+import {
+  restoreMeshSiteRotation,
+  restoreSharedShapesSiteRotation,
+  siteHeadingAboutZ,
+  siteOriginFromTransform,
+  siteRotationYup,
+} from '../../utils/serverSiteFrame.js';
 import { mergeBounds } from '../../utils/serverInstancing.js';
 import { loadPhase } from '@/lib/file-opening-text';
 import { toast } from '../../components/ui/toast.js';
@@ -74,8 +81,14 @@ export interface LoadFromServerArgs {
   sink?: import('./processedModelLoad.js').ServedModelSink;
 }
 
-function serverCoordinates(bounds: Bounds3D, metadata: ModelMetadata): CoordinateInfo {
+function serverCoordinates(
+  bounds: Bounds3D,
+  metadata: ModelMetadata,
+  siteTransform?: readonly number[],
+): CoordinateInfo {
   const originShift = serverOriginShift(metadata?.coordinate_info?.origin_shift);
+  const buildingRotation = siteHeadingAboutZ(siteTransform);
+  const siteOrigin = siteOriginFromTransform(siteTransform);
   return {
     originShift,
     originalBounds: {
@@ -92,6 +105,8 @@ function serverCoordinates(bounds: Bounds3D, metadata: ModelMetadata): Coordinat
     },
     shiftedBounds: bounds,
     hasLargeCoordinates: metadata?.coordinate_info?.is_geo_referenced ?? false,
+    ...(buildingRotation !== undefined ? { buildingRotation } : {}),
+    ...(siteOrigin !== undefined ? { siteOrigin } : {}),
   };
 }
 
@@ -256,7 +271,15 @@ export async function loadFromServerImpl({
 
       setProgress({ ...loadPhase('convertingMeshes'), percent: 70 });
 
-      allMeshes = [...parquetResult.meshes, ...instancing.add(parquetResult.shared_shapes, sharedBounds)].map(convertServerMesh);
+      const siteRot = siteRotationYup(parquetResult.mesh_coordinate_space, parquetResult.site_transform);
+      const flatMeshes = parquetResult.meshes.map((m) => {
+        const mesh = convertServerMesh(m);
+        return siteRot ? restoreMeshSiteRotation(mesh, siteRot) : mesh;
+      });
+      const sharedShapes = siteRot
+        ? restoreSharedShapesSiteRotation(parquetResult.shared_shapes, siteRot)
+        : parquetResult.shared_shapes;
+      allMeshes = [...flatMeshes, ...instancing.add(sharedShapes, sharedBounds).map(convertServerMesh)];
     } else {
       if (processed) throw new ProcessedModelUnavailable('parquet-init');
       result = await client.parse(file, { signal });
@@ -265,14 +288,19 @@ export async function loadFromServerImpl({
       setProgress({ ...loadPhase('convertingMeshes'), percent: 70 });
 
       const jsonResult = result as ParseResponse;
-      allMeshes = jsonResult.meshes.map(convertServerMesh);
+      const siteRot = siteRotationYup(jsonResult.mesh_coordinate_space, jsonResult.site_transform);
+      allMeshes = jsonResult.meshes.map((m) => {
+        const mesh = convertServerMesh(m);
+        return siteRot ? restoreMeshSiteRotation(mesh, siteRot) : mesh;
+      });
     }
 
     if (!streaming) {
       const { bounds } = calculateMeshBounds(allMeshes);
       mergeBounds(bounds, sharedBounds);
 
-      const coordinateInfo = serverCoordinates(bounds, result.metadata);
+      const siteTransform = 'site_transform' in result ? result.site_transform : undefined;
+      const coordinateInfo = serverCoordinates(bounds, result.metadata, siteTransform);
       const { originShift } = coordinateInfo;
       setProgress({ ...loadPhase('renderingGeometry'), percent: 80 });
       const instancedGeometryAabbs = instancing.aabbs(new Set(allMeshes.map((m) => m.expressId)), originShift);

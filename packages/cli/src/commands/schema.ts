@@ -86,7 +86,7 @@ const RUNTIME_METHOD_SIGNATURES: { bim: Record<string, MethodSignature>; query: 
     containedIn: { paramNames: ['ref'], tsReturn: 'EntityData | null' },
     contains: { paramNames: ['ref'], tsReturn: 'EntityData[]' },
     decomposedBy: { paramNames: ['ref'], tsReturn: 'EntityData | null' },
-    decomposes: { paramNames: ['ref'], tsReturn: 'EntityData[]' },
+    decomposes: { paramNames: ['ref', 'options?'], tsReturn: 'EntityData[]' },
     storey: { paramNames: ['ref'], tsReturn: 'EntityData | null' },
     path: { paramNames: ['ref'], tsReturn: 'EntityData[]' },
     storeys: { tsReturn: 'EntityData[]' },

@@ -132,6 +132,8 @@ export class QueryBuilder {
   }
 }
 
+const DECOMPOSITION_REL_TYPES = ['IfcRelAggregates', 'IfcRelNests'] as const;
+
 /**
  * Everything of `bim.query` but the two readers that take name patterns: those
  * need `@ifc-lite/lists`, which a read-only command should not have to load.
@@ -211,7 +213,7 @@ export class QueryReader {
   private decompositionRefs(ref: EntityRef, direction: 'forward' | 'inverse'): EntityRef[] {
     const result: EntityRef[] = [];
     const seen = new Set<string>();
-    for (const relType of ['IfcRelAggregates', 'IfcRelNests']) {
+    for (const relType of DECOMPOSITION_REL_TYPES) {
       for (const related of this.backend.query.related(ref, relType, direction)) {
         const key = `${related.modelId}:${related.expressId}`;
         if (seen.has(key)) continue;
@@ -241,13 +243,58 @@ export class QueryReader {
     return this.backend.query.entityData(refs[0]);
   }
 
-  /** IfcRelAggregates / IfcRelNests (forward) — parts of this entity */
-  decomposes(ref: EntityRef): EntityData[] {
-    const result: EntityData[] = [];
-    for (const related of this.decompositionRefs(ref, 'forward')) {
-      const data = this.backend.query.entityData(related);
-      if (data) result.push(data);
+  /**
+   * Parts of `ref` via `IfcRelAggregates` and `IfcRelNests`, reflecting the
+   * current state including unsaved edits.
+   *
+   * Returns `EntityData[]` of direct parts when called without options. With
+   * `{ transitive: true }`, walks every level breadth-first (nearest level
+   * first), returning each descendant once and ending cycles quietly.
+   *
+   * Does not include `ref` itself, and does not follow spatial containment
+   * (`IfcRelContainedInSpatialStructure` — use `contains`) or openings/voids
+   * (`IfcRelVoidsElement` — use `related`).
+   *
+   * ```ts
+   * const all = [ref, ...bim.decomposes(ref, { transitive: true }).map((e) => e.ref)];
+   * bim.viewer.colorize(all, '#ff0000'); // or hide(all), isolate(all), select(all), flyTo(all)
+   * ```
+   */
+  decomposes(ref: EntityRef, options?: { transitive?: boolean }): EntityData[] {
+    const transitive =
+      options !== null &&
+      typeof options === 'object' &&
+      !Array.isArray(options) &&
+      options.transitive === true;
+
+    if (!transitive) {
+      const result: EntityData[] = [];
+      for (const related of this.decompositionRefs(ref, 'forward')) {
+        const data = this.backend.query.entityData(related);
+        if (data) result.push(data);
+      }
+      return result;
     }
+
+    const visited = new Set<string>([`${ref.modelId}:${ref.expressId}`]);
+    const queue: EntityRef[] = [ref];
+    const result: EntityData[] = [];
+    let head = 0;
+
+    while (head < queue.length) {
+      const current = queue[head++];
+      for (const relType of DECOMPOSITION_REL_TYPES) {
+        for (const related of this.backend.query.related(current, relType, 'forward')) {
+          const key = `${related.modelId}:${related.expressId}`;
+          if (visited.has(key)) continue;
+          visited.add(key);
+          const data = this.backend.query.entityData(related);
+          if (data) result.push(data);
+          queue.push(related);
+        }
+      }
+    }
+
     return result;
   }
 

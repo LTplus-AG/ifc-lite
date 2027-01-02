@@ -63,12 +63,6 @@ export function isInertPath(path) {
  * `host-preconditions` and the xmatch `build-output-guard` (#7030) compute the
  * `skip` value script tests pass to `node:test` when a tool or build output is
  * missing; only test files import them.
- *
- * `scripts/docs/doc-samples-externals.d.ts` holds empty type placeholders for
- * `scripts/docs/check-doc-samples.mjs`, which type-checks documentation
- * snippets. It is not product code: a docs PR that adds one placeholder is
- * otherwise UNOBSERVED. Exact path only — the sibling globals file and the
- * checker itself stay production.
  */
 const TEST_SUPPORT_EXACT = new Set([
   'scripts/lib/shard-refusal-boundary.mjs',
@@ -77,8 +71,6 @@ const TEST_SUPPORT_EXACT = new Set([
   'scripts/lib/wasm-rtc-precision-contracts.mjs',
   'scripts/lib/host-preconditions.mjs',
   'scripts/xmatch/build-output-guard.mjs',
-  // Ambient stubs for the docs typecheck lane, not shipped API.
-  'scripts/docs/doc-samples-externals.d.ts',
 ]);
 
 export function isTestSupportPath(path) {

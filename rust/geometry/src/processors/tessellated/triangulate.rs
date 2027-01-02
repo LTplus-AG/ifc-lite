@@ -195,4 +195,167 @@ mod tests {
         PolygonalFaceSetProcessor::triangulate_polygon(&ifc_lite_core::IfcType::IfcIndexedPolygonalFace, &outer4, &[], &positions4, &mut output4);
         assert_eq!(output4, vec![0, 1, 2, 0, 2, 3]);
     }
+
+    #[test]
+    fn authored_triangles_retain_their_indices_across_scales() {
+        // Viadotto_Acerno #24016, face #25169. Power-of-two scaling leaves
+        // the same significands, with a much larger offset and area.
+        let source: [f64; 9] = [
+            -9.46603775024414, 294.947814941406, -25.4796630859375,
+            -9.94501876831055, 294.837921142578, -25.3828937530518,
+            -9.50961017608643, 294.937866210937, -25.4708511352539,
+        ];
+        let mut cases = vec![source.map(|v| v as f32), source.map(|v| (v * 16384.) as f32)];
+        // Residuals at the top of both wide surfaces (face #104 in the native
+        // frame and face #103 in the browser frame), plus Swiss and 5,000 km.
+        for (x, y, length, rise) in [
+            (240., 8192., 64., 1. / 1024.),
+            (6600., 32768., 3200., 1. / 256.),
+            (-32., 4096., 80., 1. / 2048.),
+            (-4780., 16384., 6400., 1. / 512.),
+            (2_600_000., 1_200_000., 100., 0.125),
+            (0., 5_000_000., 100., 0.5),
+        ] {
+            cases.push([
+                x,
+                y,
+                0.,
+                x + length,
+                y + 4. * rise,
+                0.,
+                x + length / 8.,
+                y + rise,
+                0.,
+            ]);
+        }
+        for points in cases {
+            for (outer, expected) in [([1, 2, 3], [0, 1, 2]), ([1, 3, 2], [0, 2, 1])] {
+                let mut out = vec![];
+                PolygonalFaceSetProcessor::triangulate_polygon(
+                    &ifc_lite_core::IfcType::IfcIndexedPolygonalFace,
+                    &outer,
+                    &[],
+                    &points,
+                    &mut out,
+                );
+                assert_eq!(out, expected, "outer={outer:?} points={points:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn far_thin_polygons_and_holed_faces_keep_their_authored_winding() {
+        let check = |face_type: &ifc_lite_core::IfcType,
+                     outer: &[u32],
+                     holes: &[Vec<u32>],
+                     points: &[f32],
+                     axis: [f64; 3],
+                     expected_area: f64| {
+            let mut out = vec![];
+            PolygonalFaceSetProcessor::triangulate_polygon(face_type, outer, holes, points, &mut out);
+            assert!(!out.is_empty() && out.len().is_multiple_of(3));
+            let pt = |idx: u32| {
+                let k = idx as usize * 3;
+                [
+                    f64::from(points[k]),
+                    f64::from(points[k + 1]),
+                    f64::from(points[k + 2]),
+                ]
+            };
+            let mut area = 0.0;
+            for tri in out.chunks_exact(3) {
+                let [a, b, c] = [pt(tri[0]), pt(tri[1]), pt(tri[2])];
+                let [x, y, z] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let [u, v, w] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let dot = (y * w - z * v) * axis[0]
+                    + (z * u - x * w) * axis[1]
+                    + (x * v - y * u) * axis[2];
+                assert!(dot > 0.0, "flipped triangle {tri:?} ({dot}) for outer {outer:?}");
+                area += 0.5 * dot;
+            }
+            assert!(
+                (area - expected_area).abs() < 1e-9,
+                "area {area} != {expected_area} for outer {outer:?}"
+            );
+        };
+
+        // Swiss thin convex quad (area 3.875 m²): old f32 Newell sums flip to -4.25.
+        let quad = [
+            2_600_000.0f32, 1_200_000.0, 0.0,
+            2_600_100.0, 1_200_000.5, 0.0,
+            2_600_096.0, 1_200_000.5, 0.0,
+            2_600_012.5, 1_200_000.125, 0.0,
+        ];
+        check(
+            &ifc_lite_core::IfcType::IfcIndexedPolygonalFace,
+            &[1, 2, 3, 4],
+            &[],
+            &quad,
+            [0., 0., 1.],
+            3.875,
+        );
+        check(
+            &ifc_lite_core::IfcType::IfcIndexedPolygonalFace,
+            &[4, 3, 2, 1],
+            &[],
+            &quad,
+            [0., 0., -1.],
+            3.875,
+        );
+
+        // Swiss thin convex 5-gon (area 5.125 m²): old f32 Newell sums flip to -14.25.
+        let pent = [
+            2_600_000.0f32, 1_200_000.0, 0.0,
+            2_600_080.0, 1_200_000.375, 0.0,
+            2_600_100.0, 1_200_000.5, 0.0,
+            2_600_096.0, 1_200_000.5, 0.0,
+            2_600_012.5, 1_200_000.125, 0.0,
+        ];
+        check(
+            &ifc_lite_core::IfcType::IfcIndexedPolygonalFace,
+            &[1, 2, 3, 4, 5],
+            &[],
+            &pent,
+            [0., 0., 1.],
+            5.125,
+        );
+        check(
+            &ifc_lite_core::IfcType::IfcIndexedPolygonalFace,
+            &[5, 4, 3, 2, 1],
+            &[],
+            &pent,
+            [0., 0., -1.],
+            5.125,
+        );
+
+        // Swiss thin vertical XZ quad with a hole (net area 7.0 m²): old f32
+        // Newell sums flip +Y/-Y (+8.5 instead of -15.5).
+        let holed = [
+            2_600_000.0f32, 0.0, 0.0,
+            2_600_000.25, 0.0, 12.5,
+            2_600_001.0, 0.0, 96.0,
+            2_600_001.0, 0.0, 100.0,
+            2_600_000.5, 0.0, 44.0,
+            2_600_000.75, 0.0, 70.0,
+            2_600_000.75, 0.0, 72.0,
+            2_600_000.5, 0.0, 48.0,
+        ];
+        let holes = vec![vec![5, 6, 7, 8]];
+        check(
+            &ifc_lite_core::IfcType::IfcIndexedPolygonalFaceWithVoids,
+            &[1, 2, 3, 4],
+            &holes,
+            &holed,
+            [0., -1., 0.],
+            7.0,
+        );
+        check(
+            &ifc_lite_core::IfcType::IfcIndexedPolygonalFaceWithVoids,
+            &[4, 3, 2, 1],
+            &holes,
+            &holed,
+            [0., 1., 0.],
+            7.0,
+        );
+    }
 }

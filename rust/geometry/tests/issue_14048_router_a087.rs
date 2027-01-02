@@ -97,20 +97,23 @@ fn concave_annotation_fill_normals_face_their_triangles() {
     }
 }
 
-/// The #7781 small solid-solid cut: removing it takes 0.0625 off 1000.
-const SMALL_CUT: &str = "#1=IFCBLOCK($,10.,10.,10.);\
-    #2=IFCCARTESIANPOINT((9.75,4.,4.));#3=IFCAXIS2PLACEMENT3D(#2,$,$);\
-    #4=IFCBLOCK(#3,0.5,0.5,0.5);\
-    #5=IFCBOOLEANRESULT(.DIFFERENCE.,#1,#4);";
+/// The #7781 small solid-solid cut, a pocket in the end of a beam of 8 m3.
+const SMALL_CUT: &str = "#1=IFCBLOCK($,12.5,0.8,0.8);\
+    #2=IFCCARTESIANPOINT((12.375,0.2,0.2));#3=IFCAXIS2PLACEMENT3D(#2,$,$);\
+    #4=IFCBLOCK(#3,0.25,0.125,0.125);\
+    #5=IFCBOOLEANRESULT(.DIFFERENCE.,#1,#4);\
+    #6=IFCCARTESIANPOINT((0.,0.,0.));#7=IFCAXIS2PLACEMENT3D(#6,$,$);#8=IFCLOCALPLACEMENT($,#7);\
+    #9=IFCSHAPEREPRESENTATION($,'Body','CSG',(#5));#10=IFCPRODUCTDEFINITIONSHAPE($,$,(#9));\
+    #11=IFCBEAM('0000000000000000000011',$,'beam',$,$,#8,#10,$,$);";
 
 fn expected_volume(skip_small_cuts: bool) -> f64 {
-    if skip_small_cuts { 1000.0 } else { 999.9375 }
+    if skip_small_cuts { 8.0 } else { 7.998_046_875 }
 }
 
 fn boolean_volume(router: &GeometryRouter) -> f64 {
     let mut decoder = EntityDecoder::new(SMALL_CUT);
-    let item = decoder.decode_by_id(5).unwrap();
-    mesh_volume(&router.process_representation_item(&item, &mut decoder).unwrap())
+    let beam = decoder.decode_by_id(11).unwrap();
+    mesh_volume(&router.process_element_with_voids(&beam, &mut decoder, &FxHashMap::default()).unwrap())
 }
 
 /// #14048: the shared item-dedup key folded quality, scale, RTC and frame
@@ -131,7 +134,7 @@ fn shared_item_dedup_keeps_small_cut_policies_apart() {
             router.enable_content_dedup_shared(cache.clone());
             let actual = boolean_volume(&router);
             assert!(
-                (actual - expected_volume(skip_small_cuts)).abs() < 1e-3,
+                (actual - expected_volume(skip_small_cuts)).abs() < 1e-4,
                 "shared cache, first={first}, skip_small_cuts={skip_small_cuts}: volume {actual}"
             );
         }
@@ -146,7 +149,7 @@ fn shared_item_dedup_keeps_small_cut_policies_apart() {
             router.set_skip_small_cuts(skip_small_cuts);
             let actual = boolean_volume(&router);
             assert!(
-                (actual - expected_volume(skip_small_cuts)).abs() < 1e-3,
+                (actual - expected_volume(skip_small_cuts)).abs() < 1e-4,
                 "toggled router, first={first}, skip_small_cuts={skip_small_cuts}: volume {actual}"
             );
         }

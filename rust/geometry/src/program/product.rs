@@ -27,6 +27,7 @@ mod admission;
 mod precise;
 mod retained;
 mod retained_structure;
+mod small_cuts;
 use super::item::{ItemControl, ItemStep};
 use super::retained::{RetainedSelection, LogicalRetainedValue};
 mod merged;
@@ -178,6 +179,10 @@ pub(super) struct ProductControl<'a> {
     styled: Option<Styled<'a>>,
     plan: Option<AdmittedProduct>,
     direct_coordinates: Option<u32>,
+    /// See [`Self::without_openings`].
+    no_openings: bool,
+    /// See `small_cuts`.
+    leaves_small_cuts_out: Option<u32>,
     allowance: u32,
     fallback: Option<Box<crate::representation::ProductFallback>>,
     /// The next representation index the cursor examines.
@@ -211,6 +216,8 @@ impl<'a> ProductControl<'a> {
             styled,
             plan: None,
             direct_coordinates: None,
+            no_openings: false,
+            leaves_small_cuts_out: None,
             allowance: crate::representation::MAX_WALK_LEVELS,
             fallback: None,
             next_rep: 0,
@@ -231,6 +238,13 @@ impl<'a> ProductControl<'a> {
     pub(super) fn styled(element: &'a DecodedEntity, allow_instancing: bool, textures: Textures<'a>,
         hygiene: SourceHygiene) -> Self {
         Self::new(element, hygiene, Some(Styled { allow_instancing, textures }))
+    }
+
+    /// Whether the caller draws this product as one without openings: it has none, or they
+    /// are switched off or not known. Only then may fast loading leave small cuts out (#16101).
+    pub(super) fn without_openings(mut self, no_openings: bool) -> Self {
+        self.no_openings = no_openings;
+        self
     }
 
     pub(super) fn stage(&self) -> std::result::Result<Option<ProgramStage>, ProgramError> {

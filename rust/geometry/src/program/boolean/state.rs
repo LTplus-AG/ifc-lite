@@ -2,6 +2,8 @@
 //! Owned control frames. A suspended operand owns its host and remaining spine.
 use super::bound::Bound;
 use super::lost::Operand;
+use super::chain::Chain;
+use super::held::Held;
 use crate::processors::boolean::solid_execution::SolidBooleanPlan;
 use crate::processors::boolean::{BoundedPrismPlan, HalfSpacePlan};
 use crate::processors::BooleanClippingProcessor;
@@ -55,6 +57,7 @@ impl Walk {
             everything,
             bound,
             exact,
+            chain: None,
             retained: None,
         }
     }
@@ -81,6 +84,8 @@ pub(super) struct Steps {
     /// Per-axis bitmask (`1 << k`): set when `mesh` came straight from a leaf
     /// whose coordinates narrowed from `f64` to `f32` without rounding.
     pub exact: u8,
+    /// The steps so far, while all of them were solid cuts from one base.
+    pub chain: Option<Box<Chain>>,
     pub retained: Option<Box<crate::program::retained::LogicalRetainedValue>>,
 }
 
@@ -98,6 +103,7 @@ impl Steps {
         self.mesh = mesh;
         self.stepped = true;
         self.exact = 0;
+        self.chain = None;
     }
 }
 
@@ -150,6 +156,9 @@ pub(super) enum Frame {
     AfterStep { steps: Steps, operator: BoolOp, host: Mesh, mark: usize },
     /// The solid/solid boolean over the meshed host and operand.
     Solid { steps: Steps, plan: SolidBooleanPlan, host: Mesh, second: Value, exact: u8 },
+    /// The small cuts of a spine, until the others are made (`held.rs`): right below it, or at
+    /// the bottom of the stack for an item that may leave some of them out.
+    Held(Box<Held>),
     /// A DIFFERENCE by a plane half-space: the clip.
     HalfSpace { cut: Cut, plan: HalfSpacePlan },
     /// A polygonal-bounded cutter: does the host reach the removed side?
@@ -182,7 +191,7 @@ impl Frame {
     pub(super) fn is_numerical(&self) -> bool {
         matches!(
             self,
-            Self::RetainedReady { .. } | Self::Solid { .. } | Self::HalfSpace { .. } | Self::Polygonal { .. } | Self::PolygonalCut { .. }
+            Self::RetainedReady { .. } | Self::Solid { .. } | Self::Held(_) | Self::HalfSpace { .. } | Self::Polygonal { .. } | Self::PolygonalCut { .. }
                 | Self::BatchBuild(..) | Self::BatchGroup(_)
         )
     }

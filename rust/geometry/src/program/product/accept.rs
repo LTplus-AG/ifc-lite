@@ -162,6 +162,8 @@ impl<'a> ProductControl<'a> {
             }));
         }
         self.direct_coordinates = super::precise::direct_coordinates(&plan, router);
+        self.leaves_small_cuts_out = self.no_openings
+            .then(|| super::small_cuts::may_leave_small_cuts_out(&plan, router)).flatten();
         self.plan = Some(plan.into_admitted());
         self.advance()
     }
@@ -246,6 +248,7 @@ impl<'a> ProductControl<'a> {
         let mapped = item.ifc_type == IfcType::IfcMappedItem;
         // A structural member's edge or face takes the member rule (#9668).
         let member = router.structural_member_item(&item, self.element);
+        let may_leave_out = self.leaves_small_cuts_out == Some(item.id);
         // As in `source_mesh`: no other cleanup needs straight edges folded first.
         let fold = self.hygiene.for_router(router) == SourceHygiene::Watertight;
         match (offset, self.styled) {
@@ -256,7 +259,7 @@ impl<'a> ProductControl<'a> {
                 Action::Mapping { role: Role::Single(id) }
             }
             (Some(offset), _) => {
-                self.child = Child::Cache(CacheControl::new(offset).member(member));
+                self.child = Child::Cache(CacheControl::new(offset).member(member).small_cuts(may_leave_out));
                 Action::Cache { item, raw: true }
             }
             (None, None) if mapped => {
@@ -265,11 +268,11 @@ impl<'a> ProductControl<'a> {
                 Action::Mapping { role: Role::Parts }
             }
             (None, None) => {
-                self.child = Child::Cache(CacheControl::new(router.rtc_offset()).member(member));
+                self.child = Child::Cache(CacheControl::new(router.rtc_offset()).member(member).small_cuts(may_leave_out));
                 Action::Cache { item, raw: false }
             }
             (None, Some(styled)) if !mapped && !styled.textures.is_some_and(|index| index.contains_key(&item.id)) => {
-                self.child = Child::Cache(CacheControl::new(router.rtc_offset()).member(member));
+                self.child = Child::Cache(CacheControl::new(router.rtc_offset()).member(member).small_cuts(may_leave_out));
                 Action::StyledCache { item }
             }
             // Per-item sub-meshes, following MappedItem references through the

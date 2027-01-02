@@ -39,7 +39,7 @@
 
 pub(crate) mod incidence_work;
 mod second_try;
-pub(crate) use second_try::second_try;
+pub(crate) use second_try::{cut_refused, in_second_cut, recut_chain, second_try, shared_corners_free, small_cuts, small_cuts_if};
 #[cfg(test)]
 mod test_profile;
 #[cfg(test)]
@@ -193,7 +193,8 @@ pub fn element_cap() -> Option<u64> {
 
 /// Begin a boolean operation: reset the per-op escalation counter and snapshot
 /// the cap. Call once at every public boolean entry in [`crate::csg`].
-#[inline]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub fn begin() {
     incidence_work::begin();
     crate::progress::tick();

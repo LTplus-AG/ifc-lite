@@ -222,7 +222,7 @@ impl GeometryRouter {
         };
         if parts.len() == 1
             && !parts[0].positions.is_empty()
-            && !crate::kernel::budget::tripped()
+            && !crate::kernel::budget::cut_refused()
         {
             // The moved mesh is published as is: under accounting its merges
             // were already admitted, so only the cache owner must be retained.

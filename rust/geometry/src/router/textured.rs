@@ -56,6 +56,8 @@ impl GeometryRouter {
         self.styled_submeshes_textured(element, decoder, texture_index).map(crate::StyledSubMeshes::new)
     }
 
+    /// Draws an element as one without openings: where openings are cut, it takes the void
+    /// path. If they are switched off or not known, it comes here too (#16101).
     fn styled_submeshes_textured(
         &self,
         element: &DecodedEntity,
@@ -63,7 +65,7 @@ impl GeometryRouter {
         texture_index: &rustc_hash::FxHashMap<u32, crate::processors::texture::ResolvedTextureMap>,
     ) -> Result<crate::styled_parts::StyledParts> {
         let textures = if texture_index.is_empty() { None } else { Some(texture_index) };
-        self.process_element_with_submeshes_impl(element, decoder, true, textures, super::processing::SourceHygiene::Watertight)
+        self.process_element_with_submeshes_impl(element, decoder, true, textures, super::processing::SourceHygiene::Watertight, true)
     }
 
     /// Tessellate an `IfcRepresentationMap`'s `MappedRepresentation` and bake

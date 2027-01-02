@@ -80,10 +80,11 @@ pub(super) struct VoidControl<'a> {
 
 impl<'a> VoidControl<'a> {
     /// `host`'s frame parts cut by the openings `ids`. With no openings it
-    /// is the host's plain product walk, under output hygiene.
-    pub(super) fn merged(host: &'a DecodedEntity, ids: &'a [u32]) -> Self {
+    /// is the host's plain product walk, under output hygiene. `no_openings`: see
+    /// [`ProductControl::without_openings`].
+    pub(super) fn merged(host: &'a DecodedEntity, ids: &'a [u32], no_openings: bool) -> Self {
         let hygiene = if ids.is_empty() { SourceHygiene::Watertight } else { SourceHygiene::VoidHost };
-        let product = ProductControl::merged(host, hygiene);
+        let product = ProductControl::merged(host, hygiene).without_openings(no_openings);
         Self {
             host,
             styled: false,

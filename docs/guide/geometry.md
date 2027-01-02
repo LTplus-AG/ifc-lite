@@ -1346,6 +1346,21 @@ cut also counts as a CSG failure.
 
 Representation work-budget diagnostics carry `totalBudgetRefusals` and at most sixteen `budgetRefusals` details. Each detail names its budget, limit, reached demand, source id and owning product (including type products and GlobalId where available). Identical refusals are counted once per router drain; suppressed representation policies remain suppressed. Retained transactions return their refusal directly rather than adding a second model-lifetime log. The Load Report marks budget-only loads as incomplete and lists known affected products.
 
+### Cuts left out on purpose
+
+The `low` and `lowest` tessellation levels, and `setSkipSmallCuts(true)` at any level, may leave out an `IfcBooleanResult` difference whose cutter's longest side is under 10 % of the host's (the default; native callers can set another share with `IFC_LITE_FAST_CUT_RATIO`). They do so only if it is certain that the cut is small and does not go through the part:
+
+- In a slender part, whose second-longest side is under 0.899 m: cuts of up to 2 litres, no more than 4 litres together.
+- In any other part, such as a wall or a slab: recesses of less than a litre, together no more than 3 litres and no more than 0.5 % of the part.
+
+The size is measured on bounding boxes, so a cut may count as larger than it is. Cuts that meet count as one. If a part has more of them than that, all are made.
+
+Every cut is made in an element whose openings are cut, that is sliced into its material layers, has more than one boolean item, or has a mapped item that is or stands beside a boolean one. So it is in a cutter and before a union or an intersection. An element with material layers that is not sliced is treated like any other.
+
+If its openings are not cut (switched off, or only references) or not known, an element is treated as one without openings. In Rust, `process_element`, `process_element_parts` and `process_element_with_submeshes` leave no cut out of any element.
+
+The element keeps the material of a cut that is left out, so its volume is too large. This is not a failure, and no failure counter includes it. A small cutter that lies apart from the part may be recorded as `NoBoundsOverlap`; nothing is missing then. Openings (`IfcRelVoidsElement`) are never left out by this rule.
+
 ## Next Steps
 
 - [Rendering Guide](rendering.md) - Display geometry with WebGPU

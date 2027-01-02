@@ -5,12 +5,12 @@
 //! Cut-skip heuristics for boolean DIFFERENCE operations: preview-tier
 //! small-cut dropping (#1286).
 
-use crate::{Mesh, TessellationQuality};
+use crate::TessellationQuality;
 
 /// Whether this tessellation tier drops sub-threshold boolean cuts (preview
 /// tiers only). `Medium` (the default) and finer keep every cut, so their
 /// geometry is byte-identical to before this optimization.
-pub(super) fn quality_skips_small_cuts(quality: TessellationQuality) -> bool {
+pub(crate) fn quality_skips_small_cuts(quality: TessellationQuality) -> bool {
     matches!(quality, TessellationQuality::Lowest | TessellationQuality::Low)
 }
 
@@ -30,17 +30,13 @@ pub(crate) fn fast_cut_skip_ratio() -> f64 {
     })
 }
 
-/// True when `cutter`'s largest bounding-box dimension is below
-/// [`fast_cut_skip_ratio`] of `host`'s — i.e. a small local cut worth skipping in
-/// the preview tiers. Degenerate (zero-extent) hosts never skip.
-pub(super) fn cutter_below_skip_ratio(host: &Mesh, cutter: &Mesh) -> bool {
-    let max_dim = |m: &Mesh| -> f64 {
-        let (mn, mx) = m.bounds();
-        (((mx.x - mn.x) as f64).max((mx.y - mn.y) as f64)).max((mx.z - mn.z) as f64)
-    };
-    let h = max_dim(host);
+/// True when `cutter`'s longest side is below [`fast_cut_skip_ratio`] of `host`'s, both
+/// given as the sides of a bounding box: a small local cut. A host without extent has none.
+pub(super) fn cutter_below_skip_ratio(host: [f64; 3], cutter: [f64; 3]) -> bool {
+    let longest = |sides: [f64; 3]| sides[0].max(sides[1]).max(sides[2]);
+    let h = longest(host);
     if h <= 0.0 {
         return false;
     }
-    max_dim(cutter) / h < fast_cut_skip_ratio()
+    longest(cutter) / h < fast_cut_skip_ratio()
 }

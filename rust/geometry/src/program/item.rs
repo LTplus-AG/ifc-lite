@@ -86,13 +86,15 @@ pub(super) struct ItemControl {
     /// `StructuralMemberProcessor` (#9668). Callers must not set it any other
     /// way; nothing here re-checks it.
     member: Option<StructuralMemberItem>,
+    /// `product::small_cuts` for this item (#16101).
+    may_leave_out: bool,
     step: Option<ItemStep>,
 }
 
 impl ItemControl {
     pub(super) fn new(offset: (f64, f64, f64)) -> Self {
         let reports = ConstructionReports::default();
-        Self { retained: None, offset, own_anchor: false, member: None, step: Some(ItemStep::Source { phase: ItemPhase::LowerRtc, reports }) }
+        Self { retained: None, offset, own_anchor: false, member: None, may_leave_out: false, step: Some(ItemStep::Source { phase: ItemPhase::LowerRtc, reports }) }
     }
 
     /// A mapped source's item: see the `own_anchor` field.
@@ -104,6 +106,12 @@ impl ItemControl {
     /// See the `member` field.
     pub(super) fn member(mut self, member: Option<StructuralMemberItem>) -> Self {
         self.member = member;
+        self
+    }
+
+    /// See the `may_leave_out` field.
+    pub(super) fn small_cuts(mut self, may_leave_out: bool) -> Self {
+        self.may_leave_out = may_leave_out;
         self
     }
 
@@ -130,7 +138,13 @@ impl ItemControl {
             ItemStep::Source { phase, reports } => {
                 if let Some(selection) = &self.retained {
                     selection.execute(item, router, decoder)
-                } else { execute_source(item, self.offset, self.own_anchor, self.member, phase, reports, router, decoder) }
+                } else {
+                    let mut step = execute_source(item, self.offset, self.own_anchor, self.member, phase, reports, router, decoder);
+                    if let (true, ItemStep::Boolean { machine, .. }) = (self.may_leave_out, &mut step) {
+                        machine.may_leave_small_cuts_out();
+                    }
+                    step
+                }
             }
             ItemStep::Ready(ready) => ItemStep::Complete(ready.execute()),
             ItemStep::Boolean { machine, reports } => execute_boolean(item, machine, reports, router, decoder),

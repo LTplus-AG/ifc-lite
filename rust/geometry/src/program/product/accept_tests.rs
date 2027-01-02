@@ -56,7 +56,7 @@ fn issue_14833_only_a_mapped_boolean_for_the_watertight_cleanup_is_folded() {
     let beam = decoder.decode_by_id(15).expect("the beam");
     let mut triangles = |styled: bool, hygiene| {
         if styled {
-            let program = GeometryProgram::styled_product(&beam, false, None, hygiene);
+            let program = GeometryProgram::styled_product(&beam, false, None, hygiene, false);
             let parts = program.drain_styled(&router, &mut decoder).expect("the beam meshes");
             parts.sub_meshes.iter().map(|sub| sub.mesh.triangle_count()).sum::<usize>()
         } else {

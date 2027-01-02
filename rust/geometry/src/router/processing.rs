@@ -130,7 +130,7 @@ impl GeometryRouter {
         // (`process_element_with_submeshes_and_voids`) calls the impl below with
         // `allow_instancing = false` — a voided occurrence must materialize its cut
         // geometry, never instance an un-cut shared template.
-        self.process_element_with_submeshes_impl(element, decoder, true, None, SourceHygiene::Watertight)
+        self.process_element_with_submeshes_impl(element, decoder, true, None, SourceHygiene::Watertight, false)
             .map(crate::styled_parts::StyledParts::into_collection)
     }
 
@@ -140,6 +140,7 @@ impl GeometryRouter {
     /// additionally requires an armed [`GeometryRouter::enable_output_instancing`]
     /// plan, so with no plan this is byte-identical to the historical flat path.
     /// `texture_index` is `Some` only on the textured non-void path (#1781).
+    /// `no_openings`: the element is drawn as one without openings (#16101).
     pub(super) fn process_element_with_submeshes_impl(
         &self,
         element: &DecodedEntity,
@@ -149,6 +150,7 @@ impl GeometryRouter {
             &rustc_hash::FxHashMap<u32, crate::processors::texture::ResolvedTextureMap>,
         >,
         hygiene: SourceHygiene,
+        no_openings: bool,
     ) -> Result<crate::styled_parts::StyledParts> {
         // If a material-layer buildup is attached, the common program's layer
         // control first tries slicing single-solid elements (walls / slabs
@@ -159,7 +161,7 @@ impl GeometryRouter {
         // in their element frame and the styled mapping walk, whose
         // `allow_instancing` enables the #1623 don't-bake decision), their
         // source hygiene and placement: the product control.
-        crate::program::GeometryProgram::styled_product(element, allow_instancing, texture_index, hygiene)
+        crate::program::GeometryProgram::styled_product(element, allow_instancing, texture_index, hygiene, no_openings)
             .drain_styled_parts(self, decoder)
     }
 

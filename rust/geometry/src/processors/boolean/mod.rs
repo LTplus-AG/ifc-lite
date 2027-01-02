@@ -30,6 +30,7 @@ mod halfspace_section_weld;
 mod polygonal_boundary;
 mod polygonal_prism;
 mod single_cutter_gate;
+pub(crate) mod small_cuts;
 mod polygonal_union;
 mod polygonal_removal;
 #[cfg(test)]
@@ -88,8 +89,8 @@ pub struct BooleanClippingProcessor {
     /// See [`Self::doubt`].
     doubts: Cell<usize>,
     /// Per-build small-cut skip (#1286). When set, a solid-solid DIFFERENCE
-    /// whose cutter is far smaller than its host is dropped (host rendered
-    /// un-cut) even at a full tessellation tier. Scoped to this processor
+    /// whose cutter is far smaller than its host may be left out even at a
+    /// full tessellation tier, as `small_cuts` says. Scoped to this processor
     /// instance — injected by the [`crate::router::GeometryRouter`] that
     /// constructs it — so concurrent native builds never bleed the flag into
     /// each other (was a process-wide static). `false` ⇒ every cut runs,

@@ -92,6 +92,17 @@ fn validate(t: &Tri, segments: &[Supported]) -> Vec<Validated> {
     out
 }
 
+/// Do two segments end in the same input corner? Then they can't cross properly:
+/// one of the four orientations `segments_cross` needs has that corner twice and
+/// is exactly zero. A flush triangle hands over its three edges, so many pairs of
+/// a flush face are of this kind.
+fn share_an_end(a: &Constraint, b: &Constraint) -> bool {
+    let same = |p: &ImplicitPoint, q: &ImplicitPoint| {
+        matches!((p, q), (ImplicitPoint::Explicit(p), ImplicitPoint::Explicit(q)) if p == q)
+    };
+    same(&a.a, &b.a) || same(&a.a, &b.b) || same(&a.b, &b.a) || same(&a.b, &b.b)
+}
+
 // Share this function item with raw splitting so both stable sorts instantiate
 // the same exact comparator, including its predicate-budget side effects.
 pub(super) fn order(p: &ImplicitPoint, q: &ImplicitPoint) -> Ordering {
@@ -198,9 +209,11 @@ pub(super) fn build(tris: &[Tri], raw: &[Vec<RawSeg>], cop: &[Vec<SupportedClip>
             // Interval boxes need no exact predicates. Unknown or undefined
             // endpoint intervals retain candidates for full support validation.
             let candidates = broadphase::Candidates::unvalidated(&segments);
+            let corners_free = budget::shared_corners_free();
             for k in 0..segments.len() {
                 for l in candidates.after(k) {
                     if k < raw_count && l < raw_count { continue; }
+                    if corners_free && share_an_end(&segments[k].constraint, &segments[l].constraint) { continue; }
                     if !charge() { break; }
                     if valid[k].is_none() { valid[k] = validate_one(t, &segments[k]); }
                     if budget::tripped() { break; }
@@ -328,3 +341,7 @@ mod tests;
 #[cfg(test)]
 #[path = "mixed_lazy_tests.rs"]
 mod lazy_tests;
+
+#[cfg(test)]
+#[path = "mixed_shared_end_tests.rs"]
+mod shared_end_tests;

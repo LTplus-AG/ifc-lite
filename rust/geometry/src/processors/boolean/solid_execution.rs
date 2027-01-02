@@ -13,6 +13,7 @@
 
 use super::authored_emptiness::leaves_nothing;
 use super::cut_heuristics::{cutter_below_skip_ratio, quality_skips_small_cuts};
+use super::small_cuts::sides;
 use super::BooleanClippingProcessor;
 use crate::diagnostics::BoolOp;
 use crate::{ClippingProcessor, Mesh, Result, TessellationQuality};
@@ -28,6 +29,22 @@ pub(crate) struct SolidBooleanPlan {
 }
 
 impl SolidBooleanPlan {
+    /// Whether this cut is small beside its host and a preview tier or the per-build
+    /// switch treats such cuts apart (`small_cuts`, #1286).
+    ///
+    /// A cutter far smaller than its host (a steel cope/notch, a small detail
+    /// recess) costs a full exact subtract -- the dominant load-time cost on
+    /// boolean-heavy steel -- for a barely-visible change. Enabled either by a
+    /// preview tessellation tier (Lowest/Low) OR by the per-build `skip_small_cuts`
+    /// field, which the viewer turns on WITHOUT dropping to a preview tier so curves
+    /// stay full-density. With neither set (the default), no cut is treated apart.
+    pub(crate) fn is_small(&self, first: &Mesh, second: &Mesh) -> bool {
+        self.operator == BoolOp::Difference
+            && (quality_skips_small_cuts(self.quality) || self.skip_small_cuts)
+            && !first.is_empty() && !second.is_empty()
+            && cutter_below_skip_ratio(sides(&first.bounds()), sides(&second.bounds()))
+    }
+
     /// Apply the step to `first` (the host so far) and `second` (the meshed
     /// operand). `certain`: nothing was lost or in doubt while either was
     /// meshed; asked only about an empty result, as it may read a long log.
@@ -55,21 +72,6 @@ impl SolidBooleanPlan {
             } else {
                 (first, false)
             });
-        }
-        // Small-cut skip: a cutter far smaller than its host (a steel
-        // cope/notch, a small detail recess) costs a full exact subtract --
-        // the dominant load-time cost on boolean-heavy steel -- for a
-        // barely-visible change. Dropping it renders the host un-cut and
-        // recovers Manifold-class load times. Enabled either by a preview
-        // tessellation tier (Lowest/Low) OR by the per-build `skip_small_cuts`
-        // field, which the viewer turns on WITHOUT dropping to a preview tier
-        // so curves stay full-density while the tiny cuts are skipped (#1286).
-        // With neither set (the default), EVERY cut runs.
-        if self.operator == BoolOp::Difference
-            && (quality_skips_small_cuts(self.quality) || self.skip_small_cuts)
-            && cutter_below_skip_ratio(&first, &second)
-        {
-            return Ok((first, false));
         }
         let clipper = ClippingProcessor::with_unit_scale(self.length_unit_scale);
         let mark = recorder.failure_mark();

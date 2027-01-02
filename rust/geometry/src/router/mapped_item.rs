@@ -214,9 +214,9 @@ impl GeometryRouter {
                 // source MODEL-WIDE would serve the wrong (uncut) mesh to a later
                 // occurrence in a fresh-budget element that would otherwise get the
                 // full exact cut. Skip the shared insert on a trip (or empty mesh) —
-                // the next occurrence re-meshes and a clean element caches it. The
-                // RefCell fallback arm below stays UNGUARDED: it is per-element
-                // (consistent budget within the element), reproducing main exactly.
+                // the next occurrence re-meshes and a clean element caches it. So does
+                // the RefCell fallback arm below: a router may draw several elements,
+                // and each has a budget of its own (#16101).
                 //
                 // `truncated` is the same shape for the nesting bounds of the walk:
                 // the depth cap and the cycle check depend on where in the walk the
@@ -225,7 +225,7 @@ impl GeometryRouter {
                 // model-wide would serve the short mesh to a later occurrence reached
                 // at depth 0, which would otherwise walk the whole chain. Non-empty
                 // and budget-clean, so only this catches it.
-                if !source.positions.is_empty() && !crate::kernel::budget::tripped() && !truncated {
+                if !source.positions.is_empty() && !crate::kernel::budget::cut_refused() && !truncated {
                     let source_arc = self.clone_source_for_cache(source)?;
                     shared
                         .lock()
@@ -233,7 +233,7 @@ impl GeometryRouter {
                         .insert(source_id, source_arc);
                 }
             }
-            (None, [source]) => {
+            (None, [source]) if !crate::kernel::budget::cut_refused() => {
                 let source_arc = self.clone_source_for_cache(source)?;
                 self.mapped_item_cache.borrow_mut().insert(source_id, source_arc);
             }

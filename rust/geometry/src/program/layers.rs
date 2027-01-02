@@ -232,7 +232,8 @@ impl<'a> LayerControl<'a> {
             Err(error) => return State::Complete(Err(error)),
         };
         match admitted {
-            Some(Ok(Some(program))) => State::Host(program, VoidControl::merged(self.element, self.ids)),
+            // The uncut host of an element with openings comes here without them too.
+            Some(Ok(Some(program))) => State::Host(program, VoidControl::merged(self.element, self.ids, false)),
             Some(Err(skip)) => self.skip(skip, router),
             None | Some(Ok(None)) => State::Complete(Ok(None)),
         }

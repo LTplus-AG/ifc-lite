@@ -21,7 +21,7 @@ use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 enum Next<'a> {
     /// The per-item walk.
-    Walk { allow_instancing: bool, textures: Option<&'a FxHashMap<u32, ResolvedTextureMap>>, hygiene: SourceHygiene },
+    Walk { allow_instancing: bool, textures: Option<&'a FxHashMap<u32, ResolvedTextureMap>>, hygiene: SourceHygiene, no_openings: bool },
     /// The cut-host attempt declined: try the uncut host.
     Uncut,
     /// The uncut-host attempt declined: walk and cut the host.
@@ -61,9 +61,10 @@ pub(super) struct StyledControl<'a> {
 impl<'a> StyledControl<'a> {
     /// The layered slices, or one sub-mesh per item; `allow_instancing`
     /// gates the #1623 don't-bake decision, `textures` keeps UVs (#1781).
+    /// `no_openings`: see [`ProductControl::without_openings`].
     pub(super) fn product(element: &'a DecodedEntity, allow_instancing: bool,
-        textures: Option<&'a FxHashMap<u32, ResolvedTextureMap>>, hygiene: SourceHygiene) -> Self {
-        let next = Next::Walk { allow_instancing, textures, hygiene };
+        textures: Option<&'a FxHashMap<u32, ResolvedTextureMap>>, hygiene: SourceHygiene, no_openings: bool) -> Self {
+        let next = Next::Walk { allow_instancing, textures, hygiene, no_openings };
         Self { element, ids: &[], phase: Phase::Layers(LayerControl::index(element, &[]), next) }
     }
 
@@ -170,8 +171,8 @@ impl<'a> StyledControl<'a> {
             (Ok(Some(layered)), Next::Walk { .. } | Next::Uncut) => Phase::Complete(Ok(layered)),
             // Each uncut slice is cut by the openings.
             (Ok(Some(layered)), Next::Cut) => Phase::Voids(VoidControl::styled(element, ids, Some(layered))),
-            (Ok(None), Next::Walk { allow_instancing, textures, hygiene }) => {
-                Phase::Walk(ProductControl::styled(element, allow_instancing, textures, hygiene))
+            (Ok(None), Next::Walk { allow_instancing, textures, hygiene, no_openings }) => {
+                Phase::Walk(ProductControl::styled(element, allow_instancing, textures, hygiene).without_openings(no_openings))
             }
             (Ok(None), Next::Uncut) if ids.is_empty() => Phase::Complete(Ok(StyledParts::new())),
             (Ok(None), Next::Uncut) => Phase::Layers(LayerControl::index(element, &[]), Next::Cut),

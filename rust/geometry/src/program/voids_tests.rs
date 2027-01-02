@@ -18,7 +18,7 @@ fn cut(interrupt: Option<usize>) -> (usize, usize) {
     let mut decoder = EntityDecoder::new(VOIDED_WALL);
     let wall = decoder.decode_by_id(20).unwrap();
     let ids = [30];
-    let mut control = VoidControl::merged(&wall, &ids);
+    let mut control = VoidControl::merged(&wall, &ids, false);
     let mut steps = 0;
     for _ in 0..10_000 {
         if control.stage().unwrap().is_none() {

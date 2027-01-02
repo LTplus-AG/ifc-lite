@@ -55,12 +55,20 @@ pub(crate) fn stable_sort_by<T>(items: &mut [T], cmp: impl Fn(&T, &T) -> Orderin
     }
 }
 
+/// The places below `count` in the order of `cmp`. Apart from [`sort_by_permutation`], so that
+/// the WASM engine has it once and not for every type.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn sorted_places(count: usize, cmp: &dyn Fn(usize, usize) -> Ordering) -> Vec<usize> {
+    let mut order: Vec<_> = (0..count).collect();
+    sort_indices(&mut order, cmp);
+    order
+}
+
 fn sort_by_permutation<T>(items: &mut [T], cmp: impl Fn(&T, &T) -> Ordering) {
     if items.len() < 2 {
         return;
     }
-    let mut order: Vec<_> = (0..items.len()).collect();
-    sort_indices(&mut order, &|i, j| {
+    let mut order = sorted_places(items.len(), &|i, j| {
         cmp(&items[i], &items[j]).then(i.cmp(&j))
     });
 

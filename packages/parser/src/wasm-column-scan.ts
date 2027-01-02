@@ -12,7 +12,8 @@
  * returns null and the caller's own scan runs, with its own counts and
  * messages. What the Rust and the TypeScript scan read differently without a
  * report is refused here: a damaged header, a record that is not
- * `#id=KEYWORD(`, and a `'` or `#` between records.
+ * `#id=KEYWORD(`, a trailing comment before `;`, and a `'` or `#` between
+ * records.
  *
  * The file goes to wasm in blocks, so the engine's memory, which never shrinks,
  * does not grow by the size of the file.
@@ -20,7 +21,7 @@
 
 import type { ScannedEntityColumns } from './entity-refs-from-index.js';
 import { readHeader } from './step-header-quotes.js';
-import { skipGap } from './step-lexing.js';
+import { isKeywordLeadByte, isSpaceByte, skipGap } from './step-lexing.js';
 import { StepTokenizer } from './tokenizer.js';
 
 /** What `scanEntityIndexShard` returns; offsets count from the start of the block. */
@@ -51,6 +52,7 @@ const QUOTE = 0x27;
 const HASH = 0x23;
 const EQUALS = 0x3d;
 const LPAREN = 0x28;
+const RPAREN = 0x29;
 
 export function scanColumnsWithWasm(
   api: object | undefined, bytes: Uint8Array, blockBytes = BLOCK_BYTES, marginBytes = MARGIN_BYTES,
@@ -117,7 +119,7 @@ function firstRecordAgrees(bytes: Uint8Array, block: BlockColumns): boolean {
     && found[0].length === block.lengths[0] && tokenizer.oversizedIdCount + tokenizer.malformedRecordCount === 0;
 }
 
-/** Check each record's head and what stands before it. Returns the end of the last record, or -1. */
+/** Check each record's head, tail, and what stands before it. Returns the end of the last record, or -1. */
 function acceptRecords(bytes: Uint8Array, base: number, recordEnd: number, first: boolean, block: BlockColumns): number {
   const { starts, lengths, typeIndices, typeStrings } = block;
   // UNKNOWN is the scanner's name for a keyword that is not UTF-8.
@@ -128,13 +130,26 @@ function acceptRecords(bytes: Uint8Array, base: number, recordEnd: number, first
     const start = base + starts[i];
     if (!(first && i === 0) && holdsQuoteOrHash(bytes, end, start)) return -1;
     end = start + lengths[i];
+    if (lengths[i] < 2 || end > bytes.length) return -1;
     let p = start + 1;
-    while (bytes[p] >= 0x30 && bytes[p] <= 0x39) p++;
+    while (p < end && bytes[p] >= 0x30 && bytes[p] <= 0x39) p++;
     const nameLength = nameLengths[typeIndices[i]];
-    if (bytes[p] === EQUALS && bytes[p + 1 + nameLength] === LPAREN) continue;
-    p = skipGap(bytes, p, end); // white space or comments in the head: the scanner has found its `=`
-    p = skipGap(bytes, p + 1, end);
-    if (bytes[skipGap(bytes, p + nameLength, end)] !== LPAREN) return -1;
+    if (p + 1 + nameLength < end && bytes[p] === EQUALS && isKeywordLeadByte(bytes[p + 1]) && bytes[p + 1 + nameLength] === LPAREN) {
+      p += 1 + nameLength;
+    } else {
+      p = skipGap(bytes, p, end); // white space or comments in the head: the scanner has found its `=`
+      if (p < 0 || p >= end || bytes[p] !== EQUALS) return -1;
+      p = skipGap(bytes, p + 1, end);
+      if (p < 0 || p + nameLength >= end || !isKeywordLeadByte(bytes[p])) return -1;
+      p = skipGap(bytes, p + nameLength, end);
+      if (p < 0 || p >= end || bytes[p] !== LPAREN) return -1;
+    }
+    let q = end - 2;
+    if (bytes[q] !== RPAREN) {
+      while (q > p && isSpaceByte(bytes[q])) q--;
+      if (bytes[q] !== RPAREN) return -1;
+    }
+    if (q <= p) return -1;
   }
   return end;
 }

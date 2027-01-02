@@ -42,7 +42,8 @@ function standIn(change: (block: Record<string, unknown>) => unknown = (block) =
   return {
     scanEntityIndexShard(data: Uint8Array, from: number, to: number): unknown {
       const text = new TextDecoder('latin1').decode(data);
-      const found = [...text.matchAll(/#(\d+)=(\w+)\(.*\);/g)].map((m) => ({ id: Number(m[1]), name: m[2], start: m.index, length: m[0].length }));
+      const found = [...text.matchAll(/#(\d+)=\s*(?:\/\*[\s\S]*?\*\/\s*)*(\w+)[^\n]*;/g)]
+        .map((m) => ({ id: Number(m[1]), name: m[2], start: m.index, length: m[0].length }));
       const own = found.filter((r) => r.start >= from && r.start < to);
       const typeStrings = [...new Set(own.map((r) => r.name))];
       return change({
@@ -109,6 +110,52 @@ describe('parseColumnar column scan with stand-in engine', () => {
     expect(thrown.path).toBe('tokenizer');
     expect(thrown.facts).toEqual(withoutApi.facts);
     expect(thrown.said.filter((line) => line.includes('WASM column scan failed'))).toHaveLength(1);
+  });
+
+  it.each<[string, string, number[], boolean]>([
+    [
+      "a comment with '(' after '=' followed by non-'(' after the keyword",
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);\n#1=/*(*/AB x($);",
+      [10, 1],
+      false,
+    ],
+    [
+      "an unbalanced record with a trailing comment before ';'",
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);\n#2=IFCWALL((1) /* c */ ;",
+      [10, 2],
+      true,
+    ],
+    [
+      "a multi-group record with a trailing comment before ';'",
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);\n#2=IFCWALL(1)(2) /* c */ ;",
+      [10, 2],
+      true,
+    ],
+  ])('falls back to the tokenizer on record 2+ for %s', async (_, body, mockedIds, expectsScanDiag) => {
+    const text = HEAD + body + TAIL;
+    const api = standIn();
+    const scan = vi.spyOn(api, 'scanEntityIndexShard');
+    const old = await read(text);
+    const fast = await read(text, api as WasmScanApi);
+    expect(scan).toHaveBeenCalled();
+    expect([...(scan.mock.results[0].value as { ids: Uint32Array }).ids]).toEqual(mockedIds);
+    expect(fast).toEqual(old);
+    expect(fast.path).toBe('tokenizer');
+    expect(fast.facts.count).toBe(1);
+    expect(fast.facts.table).toEqual([10]);
+    expect(fast.said.some((line) => line.startsWith('scan: '))).toBe(expectsScanDiag);
+  });
+
+  it("keeps the fast path for whitespace between ')' and ';'", async () => {
+    const text = fileOf([
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);",
+      "#2=IFCWALL('0000000000000000000002',$,'W2',$,$,$,$,$,$)   ;",
+    ]);
+    const old = await read(text);
+    const fast = await read(text, standIn() as WasmScanApi);
+    expect(fast.path).toBe('wasm');
+    expect(fast.facts).toEqual(old.facts);
+    expect(fast.said).toEqual(old.said);
   });
 });
 
@@ -207,6 +254,9 @@ describe.skipIf(!WASM_BUILT)('parseColumnar reads columns from the real engine',
     ['a user-defined keyword', fileOf([...RECORDS, "#5=!MYWALL('x');"])],
     ['a record inside the header', fileOf(RECORDS).replace('ENDSEC;\nDATA;', "#7=IFCLABEL('x');\nENDSEC;\nDATA;")],
     ['a header that never ends', fileOf(RECORDS).replace("'2;1'", "'2;1")],
+    ["a comment with '(' after '=' and text before '(' on record 2+", fileOf(["#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);", '#1=/*(*/AB x($);'])],
+    ["an unbalanced record with a trailing comment before ';' on record 2+", fileOf(["#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);", '#2=IFCWALL((1) /* c */ ;'])],
+    ["a multi-group record with a trailing comment before ';' on record 2+", fileOf(["#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);", '#2=IFCWALL(1)(2) /* c */ ;'])],
   ])('leaves %s to the record scan, with its messages', async (_, text) => {
     const { columnsOnly, both, recordsOnly, records } = await engine();
     const old = await read(text);
@@ -225,6 +275,15 @@ describe.skipIf(!WASM_BUILT)('parseColumnar reads columns from the real engine',
 
   it('takes comments without a quote or a number sign', async () => {
     const text = fileOf(RECORDS).replace('DATA;\n', 'DATA;\n/* walls */\n').replace('#71=', '/* next */ #71 /* id */ = ');
+    const { columnsOnly } = await engine();
+    expect(await read(text, columnsOnly)).toEqual({ ...(await read(text)), path: 'wasm' });
+  });
+
+  it("keeps the fast path for whitespace between ')' and ';'", async () => {
+    const text = fileOf([
+      "#10=IFCWALL('0000000000000000000010',$,'W',$,$,$,$,$,$);",
+      "#2=IFCWALL('0000000000000000000002',$,'W2',$,$,$,$,$,$)   ;",
+    ]);
     const { columnsOnly } = await engine();
     expect(await read(text, columnsOnly)).toEqual({ ...(await read(text)), path: 'wasm' });
   });

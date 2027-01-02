@@ -174,10 +174,11 @@ ifc-lite view --empty --port 3456                 # Empty scene for live creatio
 
 Refresh the page to see edits saved in place. If your editor replaces the file when saving, stop the viewer and run `ifc-lite view` again to open the new file.
 
-While running, type interactive commands (`colorize IfcWall red`, `isolate IfcSlab`, `view top`, `reset`) or send commands from another terminal:
+While running, type interactive commands (`colorize IfcWall red`, `colorize IfcWallStandardCase red`, `isolate IfcSlab IfcSlabStandardCase`, `view top`, `reset`) or send commands from another terminal. Type-level viewer commands match exact IFC class names without expanding subtypes, so include `*StandardCase` classes when your model uses them:
 
 ```bash
 ifc-lite view --port 3456 --send '{"action":"colorize","type":"IfcWall","color":[1,0,0,1]}'
+ifc-lite view --port 3456 --send '{"action":"colorize","type":"IfcWallStandardCase","color":[1,0,0,1]}'
 ```
 
 The viewer exposes a REST API for external tool integration (`/api/command`, `/api/create`, `/api/export`, `/api/status`). See the full [3D Viewer & Analysis](viewer-api.md) guide for details.

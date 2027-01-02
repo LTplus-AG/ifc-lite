@@ -55,7 +55,7 @@ export function createBasicTemplate(targetDir: string, projectName: string) {
 
   // src/index.ts
   mkdirSync(join(targetDir, 'src'));
-  writeFileSync(join(targetDir, 'src', 'index.ts'), `import { IfcParser } from '@ifc-lite/parser';
+  writeFileSync(join(targetDir, 'src', 'index.ts'), `import { parseModel } from '@ifc-lite/parser';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import { existsSync, readFileSync } from 'fs';
 
@@ -83,17 +83,12 @@ const buffer = nodeBuffer.buffer.slice(
   nodeBuffer.byteOffset + nodeBuffer.byteLength,
 ) as ArrayBuffer;
 
-const parser = new IfcParser();
-
 console.log('Parsing IFC file...');
 
 try {
-  const store = await parser.parseColumnar(buffer);
-
-  // parseColumnar tolerates garbage input rather than throwing, so an empty
-  // store is how "that wasn't an IFC file" actually arrives.
-  if (store.entityCount === 0) {
-    throw new Error(\`No IFC entities found in \${ifcPath} — is it a STEP/IFC file?\`);
+  const { store, report } = await parseModel(buffer, { label: ifcPath });
+  if (report.completeness !== 'complete') {
+    throw new Error(\`Incomplete IFC scan (\${report.completeness}) in \${ifcPath}\`);
   }
 
   console.log('\\nFile parsed successfully!');

@@ -23,20 +23,35 @@ npm install @ifc-lite/export
 
 ```typescript
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { selectModelMeshes } from '@ifc-lite/geometry/geometry-class';
+import { renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
 
-const gp = new GeometryProcessor();
+const gp = new GeometryProcessor({ enableInstancing: false });
 await gp.init();
 await gp.ensureExtras();
 
-// From already-produced meshes (no re-mesh) …
-const glb = gp.exportGlbFromMeshes(result.meshes, /* includeMetadata */ true);
+// From already-produced meshes (no re-mesh):
+// Rooms, zones, openings and virtual elements are not built parts and can cover walls and doors.
+const notBuilt = ['IfcSpace', 'IfcSpatialZone', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVirtualElement'];
+const model = selectModelMeshes(result.meshes) // without type geometry
+  .filter((m) => !notBuilt.includes(m.ifcType ?? ''));
+// Meshes of a model far from zero arrive moved close to it. The matrix puts the GLB back in its place.
+const glb = gp.exportGlbFromMeshes(
+  model,
+  /* includeMetadata */ true,
+  /* lit */ true,
+  /* emissive */ false,
+  renderFrameWorldMatrix(result.coordinateInfo),
+);
 // … or straight from IFC bytes (meshes internally):
-//   gp.exportGlb(bytes, true)
+//   gp.exportGlb(bytes, true, new Uint32Array(), undefined, notBuilt.join(','))
 // Omit `isolated` to disable isolation. An empty Uint32Array excludes all
 // meshes and causes exportGlb to throw NO_RENDER_GEOMETRY.
 
 // Download
-const url = URL.createObjectURL(new Blob([new Uint8Array(glb)], { type: 'model/gltf-binary' }));
+if (glb) {
+  const url = URL.createObjectURL(new Blob([new Uint8Array(glb)], { type: 'model/gltf-binary' }));
+}
 ```
 
 ## CSV / JSON-LD / HBJSON - also via GeometryProcessor

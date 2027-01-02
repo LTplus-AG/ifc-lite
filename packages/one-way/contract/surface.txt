@@ -1,0 +1,359 @@
+== .
+-- Body (type only)
+export type Body = {
+    from: Point;
+    to: Point;
+    width: number;
+    height: number;
+} | {
+    outline: readonly Point[];
+    height: number;
+} | {
+    along: number;
+    sill: number;
+    width: number;
+    height: number;
+} | {
+    points: readonly Point[];
+    triangles: readonly number[];
+};
+-- Change (type only)
+export type Change = {
+    set: string;
+    values: Record<string, Value>;
+} | {
+    add: string;
+    name: string;
+    in: string;
+    body?: Body;
+    values?: Record<string, Value>;
+} | {
+    remove: string;
+};
+-- CheckResult (type only)
+export interface CheckResult {
+    result: Verdict;
+    rules: {
+        name: string;
+        result: Verdict;
+        checked: number;
+        failed: {
+            id: string | null;
+            reason: string;
+        }[];
+        notChecked: {
+            id: string | null;
+            reason: string;
+        }[];
+    }[];
+}
+-- Clash (type only)
+export interface Clash {
+    a: string;
+    b: string;
+    at: Point;
+    distance: number;
+}
+-- Details (type only)
+export interface Details extends Element {
+    record: number | null;
+    attributes: Record<string, Value>;
+    sets: {
+        name: string;
+        from: 'element' | 'type';
+        values: Record<string, {
+            value: Value;
+            unit: string | null;
+            text: string;
+        }>;
+    }[];
+    materials: {
+        name: string;
+        thickness: number | null;
+    }[];
+    classifications: {
+        system: string;
+        code: string;
+        name: string | null;
+    }[];
+    links: {
+        relation: string;
+        ids: string[];
+    }[];
+}
+-- Difference (type only)
+export interface Difference {
+    id: string;
+    name: string | null;
+    change: 'added' | 'removed' | 'changed' | 'not-compared';
+    text: string;
+    moved: boolean;
+    shape: boolean;
+    values: {
+        name: string;
+        before: Value;
+        after: Value;
+    }[];
+}
+-- Element (type only)
+export interface Element {
+    id: string;
+    ifcClass: string;
+    name: string | null;
+    type: {
+        id: string;
+        name: string | null;
+    } | null;
+    parent: string | null;
+    storey: Storey | null;
+    values: Record<string, Value>;
+    unread: readonly string[];
+}
+-- Format (type only)
+export type Format = 'ifc' | 'ifcx' | 'glb' | 'obj' | 'usd' | 'usdz' | 'rhino' | 'landxml' | 'cityjson' | 'geoparquet' | 'kmz' | 'jsonld' | 'hbjson' | 'dfjson' | 'radiance' | 'csv' | 'json' | 'parquet';
+-- IfcError
+export class IfcError extends Error {
+    readonly code: 'not-found' | 'wrong-file' | 'damaged' | 'no-unit' | 'nothing-to-show' | 'unknown-name' | 'bad-change' | 'too-large' | 'not-possible' | 'no-graphics' | 'no-engine' | 'closed';
+    constructor(code: IfcError['code'], message: string, options?: ErrorOptions);
+}
+-- MapPosition (type only)
+export interface MapPosition {
+    system: string | null;
+    east: number;
+    north: number;
+    height: number;
+    rotation: number;
+    scale: {
+        x: number;
+        y: number;
+        height: number;
+    };
+}
+-- Measures (type only)
+export interface Measures {
+    id: string;
+    volume: number | null;
+    box: {
+        min: Point;
+        max: Point;
+    } | null;
+}
+-- Model (type only)
+export interface Model {
+    readonly name: string;
+    readonly schema: string;
+    problems(): Promise<readonly Problem[]>;
+    list(ifcClass: string, values?: readonly string[]): Promise<Element[] & {
+        readonly problems: readonly Problem[];
+    }>;
+    read(id: string): Promise<Details>;
+    storeys(): Promise<Storey[] & {
+        readonly problems: readonly Problem[];
+    }>;
+    sum(what: string | readonly string[], value: string): Promise<{
+        total: number | null;
+        known: number;
+        problems: readonly Problem[];
+    }>;
+    record(number: number): Promise<RawRecord>;
+    shapes(what?: string | readonly string[]): AsyncIterable<Part>;
+    measure(what: string | readonly string[]): Promise<{
+        total: number | null;
+        rows: Measures[];
+        problems: readonly Problem[];
+    }>;
+    mapPosition(): Promise<MapPosition | null>;
+    edit(changes: readonly Change[]): Promise<{
+        added: string[];
+        removed: string[];
+        undo(): Promise<void>;
+    }>;
+    write(format: Format, options?: {
+        only?: readonly string[];
+        without?: readonly string[];
+        values?: readonly string[];
+    }): Promise<{
+        file: Blob;
+        ids: readonly string[];
+        problems: readonly Problem[];
+    }>;
+    check(ids: Source): Promise<CheckResult>;
+    checkSchema(): Promise<CheckResult>;
+    compare(older: Model): Promise<{
+        differences: Difference[];
+        problems: readonly Problem[];
+    }>;
+    clash(between: string | readonly string[], and: string | readonly string[], options?: {
+        gap?: number;
+        other?: Model;
+    }): Promise<{
+        clashes: Clash[];
+        problems: readonly Problem[];
+    }>;
+    close(): void;
+}
+-- OpenOptions (type only)
+export interface OpenOptions {
+    shapes?: 'full' | 'quick' | 'none';
+    signal?: AbortSignal;
+    onProgress?: (p: {
+        stage: 'read' | 'data' | 'shapes';
+        done: number;
+    }) => void;
+    alignTo?: Model;
+}
+-- Part (type only)
+export interface Part {
+    id: string;
+    partOf: readonly string[];
+    positions: Float32Array;
+    normals: Float32Array;
+    indices: Uint32Array;
+    color: string;
+    opacity: number;
+    zero: Point;
+    record?: number;
+}
+-- Point (type only)
+export interface Point {
+    x: number;
+    y: number;
+    height: number;
+}
+-- Problem (type only)
+export interface Problem {
+    code: 'not-read' | 'not-written' | 'not-compared' | 'not-checked' | 'not-drawn' | 'cut-missing' | 'no-volume' | 'shapes-not-checked' | 'same-id' | 'unknown-name' | 'not-aligned' | 'far-away' | 'unclear';
+    message: string;
+    ids: string[];
+}
+-- RawRecord (type only)
+export interface RawRecord {
+    number: number;
+    ifcClass: string;
+    text: string;
+    attributes: Record<string, unknown>;
+    references: number[];
+}
+-- Source (type only)
+export type Source = Blob | Uint8Array | URL | string;
+-- Storey (type only)
+export interface Storey {
+    id: string;
+    name: string;
+    height: number | null;
+}
+-- Value (type only)
+export type Value = string | number | boolean | null | readonly (string | number | boolean)[];
+-- Verdict (type only)
+export type Verdict = 'passed' | 'failed' | 'incomplete' | 'nothing-to-check';
+-- create
+export function create(name: string): Promise<Model>;
+-- open
+export function open(source: Source | readonly Source[], options?: OpenOptions): Promise<Model>;
+-- prepare
+export function prepare(options?: {
+    engine?: URL | ArrayBuffer;
+}): Promise<void>;
+== ./viewer
+-- Camera (type only)
+export interface Camera {
+    from: Point;
+    to: Point;
+    up?: Point;
+    fieldOfView?: number;
+    scale: number | null;
+}
+-- Hit (type only)
+export interface Hit {
+    id: string;
+    element: Element | null;
+    changes: readonly Difference[] | null;
+    shown: Shown;
+    point: Point;
+    snapped: 'corner' | 'edge' | null;
+}
+-- Shown (type only)
+export interface Shown {
+    readonly model: Model | null;
+    readonly problems: readonly Problem[];
+    style(ids: readonly string[] | 'all', look: {
+        color?: string;
+        opacity?: number;
+        visible?: boolean;
+    } | null): void;
+    zoomTo(ids: readonly string[] | 'all'): Promise<void>;
+    remove(): void;
+}
+-- Viewer (type only)
+export interface Viewer {
+    add(what: Model | AsyncIterable<Part> | Iterable<Part>): Promise<Shown>;
+    compare(newer: Model, older: Model): Promise<{
+        newer: Shown;
+        older: Shown;
+        differences: Difference[];
+        problems: readonly Problem[];
+    }>;
+    pick(at: {
+        clientX: number;
+        clientY: number;
+    }, options?: {
+        snap?: boolean;
+    }): Promise<Hit | null>;
+    camera(): Camera;
+    go(to: 'all' | Camera | View): Promise<{
+        problems: readonly Problem[];
+    }>;
+    cut(planes: readonly {
+        point: Point;
+        normal: Point;
+    }[]): void;
+    image(): Promise<Blob>;
+    close(): void;
+}
+-- createViewer
+export function createViewer(canvas: HTMLCanvasElement, options?: {
+    notice?: boolean;
+}): Promise<Viewer>;
+== ./drawing
+-- Drawing (type only)
+export interface Drawing {
+    readonly problems: readonly Problem[];
+    svg(): string;
+    dxf(): string;
+}
+-- floorPlan
+export function floorPlan(of: Model | AsyncIterable<Part> | Iterable<Part>, height: number): Promise<Drawing>;
+-- section
+export function section(of: Model | AsyncIterable<Part> | Iterable<Part>, plane: {
+    point: Point;
+    normal: Point;
+}): Promise<Drawing>;
+== ./bcf
+-- Topic (type only)
+export interface Topic {
+    id: string;
+    title: string;
+    status: string | null;
+    text: string | null;
+    comments: {
+        author: string | null;
+        date: string | null;
+        text: string;
+    }[];
+    views: View[];
+    other?: unknown;
+}
+-- View (type only)
+export interface View {
+    camera: Camera | null;
+    ids: string[];
+    image: Blob | null;
+    other?: unknown;
+}
+-- readBcf
+export function readBcf(source: Source): Promise<{
+    topics: Topic[];
+    problems: readonly Problem[];
+}>;
+-- writeBcf
+export function writeBcf(topics: readonly Topic[]): Promise<Blob>;

@@ -1,6 +1,8 @@
 # Custom Queries
 
-Learn to build powerful queries with IFClite.
+Learn to query IFC models with IFClite.
+
+In scripts and apps, start with `bim.query()` (from `openModel` in `@ifc-lite/sdk/headless`; `bim.query.byType()` is only inside the viewer sandbox). Use `IfcQuery` (this tutorial) when you already hold an `IfcDataStore` from `parseModel()`, and `@ifc-lite/rules` when you want reusable `.rules.json` checks.
 
 ## Query Basics
 
@@ -22,7 +24,7 @@ flowchart LR
 ```typescript
 import { IfcQuery } from '@ifc-lite/query';
 
-const query = new IfcQuery(store); // store from parseColumnar()
+const query = new IfcQuery(store); // store from parseModel()
 
 // Get all walls
 const walls = query.walls().execute();
@@ -225,41 +227,67 @@ const physicalElements = query
 
 ## SQL Queries
 
-For complex analytics, use SQL:
+For browser-side analytics, use `sql()`:
 
 !!! warning "Where `sql()` can start"
 
-    `sql()` imports the bare specifier `@duckdb/duckdb-wasm` at runtime, which
-    bundlers do not rewrite, and needs a global `Worker`. In a plain Vite app it
-    throws "DuckDB-WASM is not available" even with the package installed (the
-    browser needs to resolve the specifier, for example through an import map),
-    and in Node it fails with `Worker is not defined`.
+    `sql()` runs in the browser only. It imports the bare specifier
+    `@duckdb/duckdb-wasm` at runtime, which bundlers do not rewrite, and needs
+    a global `Worker`. In a plain Vite app it throws "DuckDB-WASM is not
+    available" even with the package installed (the browser needs to resolve
+    the specifier, for example through an import map), and in Node it fails
+    with `Worker is not defined`.
 
 !!! warning "`properties` and `quantities` are empty for `.ifc` input"
 
-    A STEP parse deliberately leaves those two tables at zero rows and routes
-    reads through the on-demand maps instead (issue #577, and
-    `packages/query/src/entity-query.ts` says so at the `findByProperty`
-    docstring). Any SQL that joins them returns nothing for a `.ifc` file.
+    STEP leaves both SQL tables empty (issue #577). An inner join to either
+    drops all rows. Use `query.walls().whereProperty(...)` to filter,
+    `store.getProperties(id)` for properties and `query.entity(id).quantities()`
+    for quantities.
 
-    They carry rows for an **IFCX** store, which builds them through
-    `PropertyTableBuilder`, and for a cache written from one. For STEP, read
-    properties through `IfcQuery`'s `whereProperty` / `store.getProperties()`,
-    which go through the on-demand maps.
+    They carry rows for an **IFCX** store (which builds them through
+    `PropertyTableBuilder`) and for a cache written from one.
+
+### STEP and IFCX stores (`entities` and `relationships`)
+
+These queries use only `entities` and `relationships`, so they run on both STEP
+and IFCX stores once DuckDB is available in the browser:
 
 ```typescript
 // sql() lazily initializes DuckDB on the first call - no enable step needed,
 // but @duckdb/duckdb-wasm must be installed or sql() throws.
-// Simple aggregation
 const wallCounts = await query.sql(`
-  SELECT type, COUNT(*) as count
-  FROM entities
-  WHERE type LIKE 'IfcWall%'
-  GROUP BY type
+  SELECT type, COUNT(*) AS wall_count FROM entities
+  WHERE type IN ('IfcWall', 'IfcWallStandardCase') GROUP BY type
 `);
 
-// Join with properties. FireRating is an IfcLabel, so its value sits in
-// value_string (value_real holds only numeric property values).
+const spacesByStorey = await query.sql(`
+  SELECT s.express_id AS storey_id, s.name AS storey_name,
+         COUNT(DISTINCT e.express_id) AS space_count
+  FROM entities s
+  LEFT JOIN relationships r ON r.source_id = s.express_id
+    AND r.rel_type IN ('IfcRelAggregates', 'IfcRelContainedInSpatialStructure')
+  LEFT JOIN entities e ON e.express_id = r.target_id AND e.type = 'IfcSpace'
+  WHERE s.type = 'IfcBuildingStorey'
+  GROUP BY s.express_id, s.name ORDER BY space_count DESC, storey_id
+`);
+
+console.table(wallCounts.toJSON());
+console.table(spacesByStorey.toJSON());
+```
+
+Only direct links count. No storeys means no rows. A storey with no directly
+linked space counts as zero. Check the source relationships before interpreting
+zero.
+
+### IFCX stores with populated property and quantity tables
+
+On an IFCX store (or a cache written from one), `properties` and `quantities`
+are populated. `FireRating` is an `IfcLabel`: read `value_string` for text and
+`value_real` for numeric properties.
+
+```typescript
+// IFCX only: join with properties
 const wallsWithFireRating = await query.sql(`
   SELECT
     e.express_id,
@@ -267,15 +295,15 @@ const wallsWithFireRating = await query.sql(`
     p.value_string as fire_rating
   FROM entities e
   JOIN properties p ON e.express_id = p.entity_id
-  WHERE e.type LIKE 'IfcWall%'
+  WHERE e.type IN ('IfcWall', 'IfcWallStandardCase')
     AND p.pset_name = 'Pset_WallCommon'
     AND p.prop_name = 'FireRating'
 `);
 
-// Complex analysis
+// IFCX only: sum recorded space areas per storey
 const floorAreaByStorey = await query.sql(`
   WITH storey_spaces AS (
-    SELECT
+    SELECT DISTINCT
       s.express_id as storey_id,
       s.name as storey_name,
       e.express_id as space_id
@@ -287,15 +315,19 @@ const floorAreaByStorey = await query.sql(`
       AND r.rel_type IN ('IfcRelAggregates', 'IfcRelContainedInSpatialStructure')
   )
   SELECT
+    ss.storey_id,
     ss.storey_name,
     SUM(q.value) as total_area
   FROM storey_spaces ss
   JOIN quantities q ON ss.space_id = q.entity_id
   WHERE q.quantity_name = 'NetFloorArea'
-  GROUP BY ss.storey_name
-  ORDER BY total_area DESC
+  GROUP BY ss.storey_id, ss.storey_name
+  ORDER BY total_area DESC, ss.storey_id
 `);
 ```
+
+This sums recorded quantities in the source area unit. Missing quantities
+contribute no row.
 
 ## Visualization Integration
 
@@ -311,19 +343,23 @@ const floorAreaByStorey = await query.sql(`
     call. `clearColorOverrides()` removes the overrides.
 
 ```typescript
-import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { parseModel, extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { IfcQuery, findPropertyInSets } from '@ifc-lite/query';
 
-// First, parse the IFC file to get store and buffer
-const parser = new IfcParser();
+// First, parse the IFC file and check scan completeness
 const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
 const buffer = new Uint8Array(await response.arrayBuffer());
-const store = await parser.parseColumnar(buffer.buffer);
+const { store, report } = await parseModel(buffer);
+if (report.completeness !== 'complete') {
+  throw new Error(`Incomplete IFC scan: ${report.completeness}`);
+}
 
 // Create query from parsed store
 const query = new IfcQuery(store);
 
-// Get walls and their fire ratings
+// Narrow by type first: extractPropertiesOnDemand reads from the STEP source
+// buffer per entity, so avoid calling it across every entity in the model.
 const walls = query.walls().execute();
 
 // Create color map based on fire rating
@@ -335,9 +371,10 @@ for (const wall of walls) {
   // More than one Pset_WallCommon can exist. Use the first one with FireRating.
   const fireRatingProp = findPropertyInSets(psets, 'Pset_WallCommon', 'FireRating');
   // `FireRating` is an IfcLabel, so the value is a string such as 'REI90'.
-  // Reading it as a number leaves every wall at 0 and colours nothing; pull the
-  // digits out instead.
-  const fireRating = Number(String(fireRatingProp?.value ?? '').match(/\d+/)?.[0] ?? 0);
+  // Only match simple minute labels; skip missing or unsupported labels.
+  const match = String(fireRatingProp?.value ?? '').trim().match(/^(?:REI|EI|R)?\s*(\d+)$/i);
+  if (!match) continue;
+  const fireRating = Number(match[1]);
 
   if (fireRating >= 90) {
     colorMap.set(wall.expressId, 'red');
@@ -350,6 +387,9 @@ for (const wall of walls) {
 
 console.log('Fire rating analysis:', colorMap);
 ```
+
+Only simple minute labels are coloured. Missing, unsupported and below-30 values
+stay uncoloured. An empty map is valid.
 
 ### Isolate Query Results
 

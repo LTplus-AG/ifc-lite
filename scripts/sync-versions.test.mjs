@@ -234,3 +234,38 @@ test('#13017 the checker flags every stale workspace dependency and sync repairs
   const after = run(GATE, root);
   assert.equal(after.code, 0, after.out);
 });
+
+test('advancing the Rust crate version bumps rust/python/Cargo.toml by one patch and stays idempotent', (t) => {
+  const root = makeTree(t, { npmVersion: '6.1.0', stale: '6.0.1', offsetFile: OFFSET_1 });
+  const pyTomlBefore = `[package]\nname = "ifc-lite-python"\nkeywords = ["ifc", "bim"]\nversion = "4.16.0"\nrust-version = "1.80"\n\n[dependencies]\nifc-lite-core = { path = "../core" }\n`;
+  const pyLockBefore =
+    `[[package]]\nname = "ifc-lite-python"\nversion = "4.16.0"\n\n` +
+    MEMBERS.map((m) => `[[package]]\nname = "ifc-lite-${m}"\nversion = "6.0.1"\n`).join('\n');
+  writeFileSync(join(root, 'rust', 'python', 'Cargo.toml'), pyTomlBefore);
+  writeFileSync(join(root, 'rust', 'python', 'Cargo.lock'), pyLockBefore);
+
+  const first = run(SYNC, root);
+  assert.equal(first.code, 0, first.out);
+  const expectedPyToml = pyTomlBefore.replace('version = "4.16.0"', 'version = "4.16.1"');
+  const expectedPyLock = pyLockBefore.replaceAll('"4.16.0"', '"4.16.1"').replaceAll('"6.0.1"', '"7.1.0"');
+  assert.equal(readTree(root, 'rust/python/Cargo.toml'), expectedPyToml);
+  assert.equal(readTree(root, 'rust/python/Cargo.lock'), expectedPyLock);
+
+  // Re-running on an already-synced tree (or a TS-only release where Cargo.toml
+  // does not advance) must leave rust/python/Cargo.toml at 4.16.1.
+  const second = run(SYNC, root);
+  assert.equal(second.code, 0, second.out);
+  assert.equal(readTree(root, 'rust/python/Cargo.toml'), expectedPyToml);
+  assert.equal(readTree(root, 'rust/python/Cargo.lock'), expectedPyLock);
+});
+
+test('a rust/python/Cargo.toml with no [package] version literal fails closed', (t) => {
+  const root = makeTree(t, { npmVersion: '6.1.0', stale: '6.0.1', offsetFile: OFFSET_1 });
+  writeFileSync(
+    join(root, 'rust', 'python', 'Cargo.toml'),
+    `[package]\nname = "ifc-lite-python"\nrust-version = "1.80"\n\n[dependencies]\npyo3 = { version = "0.29" }\n`
+  );
+  const { code, out } = run(SYNC, root);
+  assert.equal(code, 1, `expected NO_PYTHON_VERSION refusal, got:\n${out}`);
+  assert.match(out, /NO_PYTHON_VERSION/);
+});

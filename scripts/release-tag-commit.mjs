@@ -82,9 +82,13 @@ function git(repo, args) {
   return execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
+const CARGO_PACKAGE_VERSION_PATTERN =
+  /(\[package\][^\n]*\n(?:(?![ \t]*\[)[^\n]*\n)*?[ \t]*version\s*=\s*")([^"]+)(")/;
+
 /**
  * The `version` field of `manifest` as of `rev`, or `null` when the file did
- * not exist there or does not parse.
+ * not exist there or does not parse. Supports JSON (`package.json`) and Cargo
+ * `[package]` manifests (`Cargo.toml`).
  *
  * `null` rather than a throw: an unreadable manifest at some ancestor commit
  * only means that commit is not the bump, and the walk must keep going. The
@@ -101,6 +105,10 @@ export function versionAtRev(repo, rev, manifest) {
     });
   } catch {
     return null;
+  }
+  if (manifest.endsWith('.toml')) {
+    const match = CARGO_PACKAGE_VERSION_PATTERN.exec(text);
+    return match ? match[2] : null;
   }
   try {
     const parsed = JSON.parse(text);

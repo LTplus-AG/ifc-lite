@@ -245,6 +245,14 @@ jobs:
         run: |
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
           echo "sb_version=$(node -p "require('./packages/server-bin/package.json').version")" >> "$GITHUB_OUTPUT"
+          PY_VERSION=$(node -e '
+            const fs = require("fs");
+            const text = fs.readFileSync("rust/python/Cargo.toml", "utf8");
+            const match = /(\[package\][^\n]*\n(?:(?![ \t]*\[)[^\n]*\n)*?[ \t]*version\s*=\s*")([^"]+)(")/.exec(text);
+            if (!match) process.exit(1);
+            process.stdout.write(match[2]);
+          ') || PY_VERSION=""
+          echo "py_version=${PY_VERSION}" >> "$GITHUB_OUTPUT"
           # Does THIS commit carry a version bump?
           #
           # This is what gates the publish verifiers below, and it answers a
@@ -436,8 +444,6 @@ jobs:
         id: release-gate
         if: ${{ !cancelled() && steps.changesets.outputs.published == 'true' }}
         run: |
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "sb_version=${SB_VERSION}" >> "$GITHUB_OUTPUT"
           ROOT_PKG=$(node -e '
             const fs = require("fs");
             const paths = fs.readdirSync("packages").filter(d => fs.existsSync("packages/" + d + "/package.json"));
@@ -447,17 +453,27 @@ jobs:
           ')
           root=false
           server=false
+          python=false
           if [ -n "$ROOT_PKG" ] &&
              npm view "${ROOT_PKG}@${VERSION}" version > /dev/null &&
              ! gh release view "v${VERSION}" > /dev/null 2>&1; then root=true; fi
           if npm view "@ifc-lite/server-bin@${SB_VERSION}" version > /dev/null &&
              ! gh release view "server-v${SB_VERSION}" > /dev/null 2>&1; then server=true; fi
-          echo "run_root=${root}" >> "$GITHUB_OUTPUT"
-          echo "run_server=${server}" >> "$GITHUB_OUTPUT"
+          if [ -n "$PY_VERSION" ] &&
+             ! git ls-remote --exit-code --tags origin "refs/tags/ifclite-geom-v${PY_VERSION}" > /dev/null 2>&1; then python=true; fi
+          {
+            echo "version=${VERSION}"
+            echo "sb_version=${SB_VERSION}"
+            echo "py_version=${PY_VERSION}"
+            echo "run_root=${root}"
+            echo "run_server=${server}"
+            echo "run_python=${python}"
+          } >> "$GITHUB_OUTPUT"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.pre.outputs.version }}
           SB_VERSION: ${{ steps.pre.outputs.sb_version }}
+          PY_VERSION: ${{ steps.pre.outputs.py_version }}
 
       - name: Get Version
         id: get-version
@@ -572,6 +588,25 @@ jobs:
           # identity, so the event fires and binaries build + upload to this tag.
           GITHUB_TOKEN: ${{ secrets.RELEASE_PAT }}
           SB_VERSION: ${{ steps.release-gate.outputs.sb_version }}
+
+      # Trigger `.github/workflows/python-wheels.yml` for the Python wheel
+      # (`ifclite-geom`, rust/python) whenever a stable release advances its
+      # version. `Checkout Repo` configures `origin` with `RELEASE_PAT`, so
+      # pushing `ifclite-geom-v<version>` starts the five-target wheel build
+      # and pauses at the protected `pypi` environment for maintainer approval.
+      - name: Tag ifclite-geom PyPI release
+        if: ${{ !cancelled() && steps.release-gate.outputs.run_python == 'true' }}
+        run: |
+          TAG="ifclite-geom-v${PY_VERSION}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null 2>&1; then
+            echo "Tag $TAG already exists on origin, skipping (Python wheel workflow already triggered)"
+          else
+            PY_COMMIT=$(node scripts/release-tag-commit.mjs rust/python/Cargo.toml "${PY_VERSION}" "$TAG")
+            git tag "$TAG" "${PY_COMMIT}" || true
+            git push origin "$TAG"
+          fi
+        env:
+          PY_VERSION: ${{ steps.release-gate.outputs.py_version }}
 
   # ── Publish verification ────────────────────────────────────────────────
   #

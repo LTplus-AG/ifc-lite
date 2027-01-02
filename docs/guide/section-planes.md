@@ -47,6 +47,26 @@ before entering a distance.
 
 Planes tell themselves apart by state, never by colour: the active plane's tag is filled, the others are plain, a plane that is not cutting is hollow.
 
+## Alignment sections
+
+Open **Section → Alignment**, select the model and its `IfcAlignment`, then
+change **Horizontal distance from start** to move the cut along that axis.
+The cut follows the evaluated 3D tangent, including grade and curvature.
+Distance is geometric horizontal metres from the physical start; it is neither
+authored chainage nor 3D arc length. Approximate supported curves are labelled.
+Unresolvable units, invalid placements and unsupported curves report an error
+instead of substituting a straight line.
+
+The plane uses the selected model's frame and workspace placement. Moving that
+model updates the cut; pending IFC edits rebuild the selected evaluator. Removing
+the owner disables its bound cut. Closing the tool releases its worker and detaches the cut into an ordinary
+custom plane. Select the alignment again to resume station control.
+
+Dragging the plane handle makes it an ordinary custom cut and detaches it from
+the alignment. Choose **Alignment** and select the axis again to resume station
+control. Flip, cut visibility, cap style, cardinal cuts, face picks and section
+boxes retain their ordinary behavior.
+
 ## Cut surface
 
 **Fill** paints the cut surface a solid colour; turning it off brings back the hatch you had (diagonal if you never chose one). **Cap** sets the colour and pattern; the look is one preference shared by every plane, and each plane that is cutting draws its own cap, so the cut surface is closed wherever a plane meets the model.

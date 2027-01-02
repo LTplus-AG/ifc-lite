@@ -1,19 +1,6 @@
 # Contextual viewer assistant
 
-For models that require your own credentials, open **Settings → API keys**, select the provider and
-paste a key from the provider's API console. Anthropic keys are recognized by
-the `sk-ant-` prefix; the viewer does not require a particular key version.
-Personal and service-account keys scoped to one workspace need only the key.
-For an unscoped key, also enter its **Workspace ID** from the Claude Console's
-**Settings → Workspaces**. Save commits both fields together. The provider
-checks the key's permissions, expiration, and workspace access when you send
-a message. See [Anthropic authentication](https://platform.claude.com/docs/en/manage-claude/authentication).
-
-OpenAI project and service-account API keys use the existing API-key flow.
-They need access to the selected model and inference endpoint, and available
-API billing. The viewer currently supports API keys; ChatGPT account sign-in
-and ChatGPT plan usage require a separate OAuth integration. See
-[OpenAI API authentication](https://developers.openai.com/api/reference/overview#authentication).
+For models that require your own credentials, configure provider keys in **Settings → API keys** — see [API keys](web-viewer-controls.md#api-keys) for Anthropic, OpenAI, and workspace-ID setup.
 
 The current Anthropic choices are Claude Opus 5.5, Fable 5.1, Sonnet 5.5,
 and Haiku 4.5. The current OpenAI choices are GPT-6 Astra, GPT-6.1 Sol, and
@@ -393,6 +380,7 @@ The **Review** panel (Coordinate group, command palette: Review) joins findings 
 - **Actions.** Draft issues creates one draft BCF topic per card (a clash card carries its live clash as the exact member); cards that already have a topic or only historical evidence are left out and listed. Nothing is published from here. Add to report creates a new document with literal text for the chosen cards, their decisions and the totals. Ask about this card attaches that one card to the assistant.
 
 Saved IDS and information-validation reports also contribute bounded historical failed/warning element evidence: original GlobalIds, model names, check severity and native requirement details. Older count-only reports contribute no invented element rows. Historical absence stays not evaluated; it cannot confirm resolution. When the current IDS or information-validation run checked exactly the same definition (the same IDS document, or the same rule-set content), over the same model files (name and source fingerprint), and has not been made stale by edits, Review re-examines each saved row against that run: a row the run still fails reads *Still in the current run*, or *Still in the current run, with different failures* when different requirements or values fail, and a row the run explicitly passes is *No longer observed*, a resolution candidate, only when every check of that run evaluated its whole population. The saved native status and the saved report never change. A different or edited definition, a different model source, a run of unknown freshness, duplicate or missing GlobalIds or model names, an element the run did not evaluate, a check error or a capped run leaves the row not re-checked and says why in a plain sentence. Reports saved before this definition was recorded cannot be re-examined. Open original reaches the exact saved failure row in Validation history and never installs old entity identifiers in the current scene. Reconciling runs across revisions uses each analysis' own comparison.
+
 ## Task recipes and project preferences
 
 **Task recipes** walks through native checks, evidence capture, questions and proposal review. Starting a recipe shows its step card; **Do this step** opens the native tool or attaches evidence and prefills a question. Sending a request, running a check, applying changes and publishing BCF topics remain separate native actions. Availability names the models, results, saved graphs or connections a step needs. Replacing an unsent question requires confirmation. Saved graph shortcuts wait until the current graph is saved and no run is active.
@@ -439,11 +427,15 @@ Split and Hosted expected lengths use metres; Stair dimensions follow the native
 Reviewed evaluated-zone emission uses an explicit existing zone-set ID, loaded model and current storey. Recompute in the native Zones panel before attaching selection or discussing the Zones source. Both selection routes and the Zones source publish bounded `nativeZoneEmission` choices from that actual evaluation; missing, stale or incomplete choices cannot authorize emission. `zones.emit` proposals supply the whole native expected snapshot and never supply memberships or replacement geometry.
 
 **Prepare native zone emission** previews native record counts, evaluated members, replacement ownership and the file frame. **Emit reviewed zones** approves the whole set in that one model and records a grouped native Undo receipt. Other loaded models remain untouched. Only this-session outputs belonging to the set are replaced; imported source zones remain, and externally referenced prior outputs refuse replacement. A later edit, set change, geometry-bound change, source replacement or fresh evaluation requires new evidence and approval. The review does not display the resulting solids, attest geometric validity, or provide a federation-wide Undo transaction. Undeclared units, rebased federation frames and native writer refusals remain unavailable.
+
+### Grids and grid-bound columns
+
 Reviewed loaded-model authoring can propose a grid and columns bound to its actual native intersections. Grid proposals state explicit model, storey, straight axis tags/endpoints, position and rotation; a batch creates at most 200 grid axes and does not inherit the interactive tool's remembered settings. Lengths use the batch's declared metres or millimetres; grid `Direction` is radians. Grid axes are non-root IFC objects: their current express IDs and axis tags identify them within the pinned model, and they have no GlobalId.
 
 Selected grid evidence and an explicitly attached selection can supply `nativeGrid`: full declared axis count, availability, and a current expected snapshot of axes and placement in SI metres. Unavailable evidence is unknown. A column on an existing grid must pin this snapshot and the two actual axis references. Its target name preserves the current native `Name`: `null` when absent, and the exact string (including an explicit empty string) when present. A column using an earlier proposed grid instead names that proposal and two unique axis tags; approving the column requires approving its grid too. Applying preserves `IfcGridPlacement` and `IfcVirtualGridIntersection`, rather than merely copying coordinates. Native crossing, ownership, source freshness and unit checks can refuse a proposal.
 
 The grid preview draws native axis strips. The column preview draws its section at the native crossing; unsupported section headings or a workplane whose current placement differs from the readable saved frame have an unavailable preview. Apply still uses the native builder. These actions edit a loaded model through grouped native Undo/Redo; generating a separate IFC file is a different operation. No geometry or structural-engineering suitability is inferred from a proposal.
+
 Compact large-selection summaries omit complete Replacement pins, units and per-row availability to preserve the existing metadata budget. Their summary discloses `nativeReplacementCapture: "unavailable-selection-budget"`. Select fewer elements or attach an explicit target for the complete native replacement expected state; a summary cannot authorize replacement.
 
 Supplied analytical IFC graphs can be proposed with the separate `structural.graph` review card. It uses the existing native factories for analytical models, straight curve members, point connections, load groups, point and linear actions, and their three relationship routes. Supply every endpoint, restraint and load component explicitly; the assistant does not calculate a design, load, analysis result or compliance verdict.
@@ -475,12 +467,6 @@ With **Models and new IFC files**, an empty viewer can discuss the native new-fi
 A reviewed `ifc.create` answer creates only a standalone project scaffold. **Prepare new IFC file** calls the existing native builder and parses its actual output before displaying the exact bytes, units, names and generated identities. The native Site and Building names remain `Site` and `Building`. No product geometry or design requirements are inferred. **Download reviewed IFC** publishes those prepared bytes through the native download action. Replacing the answer invalidates the old review.
 
 **Request viewer load (replace session)** dispatches the native File request to the existing primary load owner. It refuses a busy, edited, shared or changed workspace. The request does not confirm loading: follow native Activity and Load reports for the actual outcome. File publication and session replacement have no model-edit Undo. Browser loading acceptance and human evaluation remain separate from native scaffold evidence.
-
-Comparison’s **Impact on other analyses** rows offer **Open original** for the current native clash, failed IDS element/specification, list aggregate or BCF topic. Changed-element chips select the exact compared base or head model in 3D; opening a BCF topic does not guess a model from its component GUIDs. A list opens its recorded aggregate without claiming its unstamped result is current. Links require source ownership recorded by the native comparison producer. Imported/manual comparisons, replaced model sources, direct overlay edits, stale or replaced findings and removed elements keep readable facts but cannot acquire navigation authority by mounting the panel; refresh the comparison and analysis when a link is unavailable.
-
-Zone declared-volume evidence uses the current native type quantities and project units when a mutation view exists. An unreadable type quantity graph is explicitly unavailable and does not fall back to the source type; occurrence quantities remain first. Each quantity’s explicit Unit takes precedence over project units. An unreadable current project unit withholds implicit declared physical magnitudes; an independently resolvable explicit quantity Unit remains usable. Cached mesh shares stay in native SI units and capture never recomputes clipping. When source is intact, source-only reads retain the native source convention for undeclared project units. If no native model store is available, or source has been released and no readable mutation view survives, project unit context is explicitly unavailable; cached native mesh shares remain unchanged. Selected whole-element home assignments expose the same declared magnitudes as Zones without requiring a split cache. Source-free empty type facts do not certify occurrence quantity coverage.
-
-Current native type-quantity reads accept the public StoreEditor `#id` reference tokens in relationship members, type quantity-set references and quantity members, matching their independently exported STEP references. Invalid reference tokens and existing read-limit violations remain explicitly unavailable.
 
 ### Reassign an existing product to another storey
 

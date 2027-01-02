@@ -59,7 +59,7 @@ MCP's headless backend does not implement these nine methods (each throws `<meth
 
 Run this example in the viewer script editor or the CLI with an active IFC4 or IFC4X3 model. Use `bim.model.activeId()` to target that model. The standalone SDK’s `openModel()` defaults to the ID `'model'` and supports cost reads, but its nine cost-authoring methods throw.
 
-```typescript
+```javascript
 const activeModelId = bim.model.activeId()
 if (!activeModelId) throw new Error('No active model loaded')
 

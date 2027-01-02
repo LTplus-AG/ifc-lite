@@ -60,4 +60,20 @@ describe('clash runners on a shape-only model (#12605)', () => {
       assert.equal(state.clashRunning, false);
     });
   }
+
+  it('refuses unreadable STEP input with validation.modelInput while allowing unread-record models past the gate', async () => {
+    const { IfcParser } = await import('@ifc-lite/parser');
+    const badBytes = new TextEncoder().encode("ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n#1=IFCWALL('0Wall0000000000000000a',$,'W',$,$,$,$,$,$);\n/*\0*/\nENDSEC;\nEND-ISO-10303-21;");
+    const badStore = await new IfcParser().parseColumnar(badBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    useViewerStore.setState({ models: new Map([['m', { ifcDataStore: badStore }]]) as never });
+    await rerunClashRequest({ kind: 'all' }, newRunner());
+    assert.match(useViewerStore.getState().clashError ?? '', /Model not evaluated/);
+
+    const unreadBytes = new TextEncoder().encode("ISO-10303-21;\nHEADER;FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n#1=IFCWALL('0Wall0000000000000000a',$,'W',$,$,$,$,$,$);\n#999999999999=IFCDOOR('0Door0000000000000000a',$,'D',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;");
+    const unreadStore = await new IfcParser().parseColumnar(unreadBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    useViewerStore.setState({ models: new Map([['m', { ifcDataStore: unreadStore }]]) as never });
+    await rerunClashRequest({ kind: 'all' }, newRunner());
+    // Passes the input gate and stops at the fixture's lack of meshes instead of hard-refusing.
+    assert.match(useViewerStore.getState().clashError ?? '', /No model geometry/);
+  });
 });

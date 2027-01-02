@@ -138,4 +138,33 @@ describe('check_rules', () => {
     };
     await expect(checkRules.handler({ rules_json: JSON.stringify(NAMED_RULE_SET) }, ctx)).rejects.toThrow(/No models loaded/);
   });
+
+  it('refuses unreadable STEP models with PARSE_FAILED and returns notEvaluated gently for unread records', async () => {
+    const clean = await readFile(join(tmp, 'wall.ifc'), 'utf8');
+    const badPath = join(tmp, 'bad-rules.ifc');
+    await writeFile(badPath, clean.replace('DATA;', 'DATA;\n/*\0*/'));
+    const badRegistry = new InMemoryModelRegistry();
+    badRegistry.add(await loadIfcModel(badPath, { modelId: 'bad' }));
+    const badCtx: ToolContext = {
+      registry: badRegistry, scope: fullScope(), progress: NOOP_PROGRESS, log: SILENT_LOGGER,
+      signal: new AbortController().signal, config: { ...DEFAULT_CONFIG, allowedPaths: [tmp] },
+    };
+    await expect(checkRules.handler({ rules_json: JSON.stringify(NAMED_RULE_SET) }, badCtx)).rejects.toMatchObject({ code: 'PARSE_FAILED' });
+
+    const unreadPath = join(tmp, 'unread-rules.ifc');
+    await writeFile(
+      unreadPath,
+      clean
+        .replace(",$,$,$,$,#40,$,'tagB'", ",$,'Wall B',$,$,#40,$,'tagB'")
+        .replace('DATA;', "DATA;\n#999999999999=IFCWALL('0Wall0000000000000000z',$,'Oversized',$,$,$,$,$,$);"),
+    );
+    const unreadRegistry = new InMemoryModelRegistry();
+    unreadRegistry.add(await loadIfcModel(unreadPath, { modelId: 'unread' }));
+    const unreadCtx: ToolContext = {
+      registry: unreadRegistry, scope: fullScope(), progress: NOOP_PROGRESS, log: SILENT_LOGGER,
+      signal: new AbortController().signal, config: { ...DEFAULT_CONFIG, allowedPaths: [tmp] },
+    };
+    const out = await checkRules.handler({ rules_json: JSON.stringify(NAMED_RULE_SET) }, unreadCtx);
+    expect(out.content[0]).toMatchObject({ text: expect.stringMatching(/1 not evaluated/) });
+  });
 });

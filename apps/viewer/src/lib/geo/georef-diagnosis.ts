@@ -39,7 +39,7 @@ import {
   type Severity,
 } from '@ifc-lite/sdk/georef-doctor';
 import { getEpsgAreaOfUse, type EpsgAreaOfUse } from '@ifc-lite/data';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { assertParsedEntities, getModelNotEvaluated, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 
@@ -248,10 +248,13 @@ export async function diagnoseModelGeoreference(
   mapUnitScale?: number,
   view: MutablePropertyView | null = null,
 ): Promise<GeorefDiagnosis | null> {
+  assertParsedEntities(store, 'check');
   const fileFacts = factsOf(store);
   if (!fileFacts) return null;
   const facts = overlaySiteEdits(overlayGeorefEdits(fileFacts, edits, mapUnitScale), editedSiteLocation(store, view));
-  const report = await checkGeorefFacts(facts, {}, facts !== fileFacts);
+  const rawReport = await checkGeorefFacts(facts, {}, facts !== fileFacts);
+  const notEvaluated = getModelNotEvaluated(store);
+  const report = notEvaluated.length > 0 ? { ...rawReport, notEvaluated } : rawReport;
   const plan = planGeorefFixes(report);
   // The plan lists each finding's fixes in report order, so they are read off in step.
   let cursor = 0;

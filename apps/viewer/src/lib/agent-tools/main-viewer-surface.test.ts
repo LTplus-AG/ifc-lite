@@ -234,6 +234,23 @@ describe('main viewer tools leave the viewer\'s state alone (#9523)', () => {
     assert.equal(view.getMutationCount(), mutationsBefore);
     assert.equal(view.hasPendingChanges(), false);
   });
+
+  it('returns PARSE_FAILED for unreadable STEP models and attaches notEvaluated gently in model_audit', async () => {
+    const base = new TextDecoder().decode(await readFile(HELLO_WALL));
+    const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+
+    await seedMainViewer(new TextEncoder().encode(base.replace('DATA;', 'DATA;\n/*\0*/')));
+    const refused = await dispatchMainViewerTool(host, 'model_audit', {});
+    assert.equal(refused.isError, true);
+    assert.equal(refused.errorCode, 'PARSE_FAILED');
+
+    await seedMainViewer(new TextEncoder().encode(base.replace('DATA;', "DATA;\n#999999999999=IFCDOOR('0Door0000000000000000a',$,'D',$,$,$,$,$,$);")));
+    const gentle = await dispatchMainViewerTool(host, 'model_audit', {});
+    assert.equal(gentle.isError, false);
+    assert.match(gentle.text, /Could not be checked completely/);
+    const structured = gentle.structured as { notEvaluated?: Array<{ expressId: number | null }> };
+    assert.equal(structured.notEvaluated?.[0]?.expressId, 999999999999);
+  });
 });
 
 describe('cost tools on the main viewer host match the playground (#9523)', () => {

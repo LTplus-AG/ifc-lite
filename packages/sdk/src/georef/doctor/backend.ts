@@ -9,7 +9,7 @@
  * is what the saved file will say.
  */
 
-import { parseModel, type IfcDataStore } from '@ifc-lite/parser';
+import { assertParsedEntities, getModelNotEvaluated, parseModel, type IfcDataStore } from '@ifc-lite/parser';
 import type { GeoreferencingSession } from '../session.js';
 import type { GeoreferencingBackendMethods } from '../types.js';
 import { applyGeorefFixPlan } from './apply.js';
@@ -33,9 +33,14 @@ export function createGeorefBackendMethods(deps: GeorefBackendDeps): Georeferenc
     writeSite: (input, m) => { assert(m); return session.writeSite(input); },
     async check(options, m) {
       assert(m);
+      assertParsedEntities(deps.store, 'check');
       if (!deps.hasPendingChanges()) return checkGeoreferencing(deps.store, options);
       const { store } = await parseModel(new TextEncoder().encode(deps.exportIfc()), { disableWorkerScan: true });
-      return checkGeoreferencing(store, options, true);
+      const report = await checkGeoreferencing(store, options, true);
+      const baseNotEvaluated = getModelNotEvaluated(deps.store);
+      if (baseNotEvaluated.length === 0) return report;
+      const merged = [...baseNotEvaluated, ...(report.notEvaluated ?? [])];
+      return { ...report, notEvaluated: merged };
     },
     fix: (plan, m) => {
       assert(m);

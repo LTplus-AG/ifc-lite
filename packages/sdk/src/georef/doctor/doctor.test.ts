@@ -237,3 +237,27 @@ it('derives the site from a rotated scaled conversion without exchanging the axi
     expect(derived.latitude).toBeCloseTo(expected[1], 6);
   } finally { model.close(); }
 });
+
+it('attaches optional notEvaluated on unread records and throws on unreadable STEP input', async () => {
+  const cleanBytes = fixture('clean-lv95-mm');
+  const cleanText = new TextDecoder().decode(cleanBytes);
+  const clean = await open(cleanBytes);
+  try {
+    const cleanReport = await clean.bim.georef.check();
+    expect(cleanReport.notEvaluated).toBeUndefined();
+  } finally { clean.close(); }
+
+  const unread = await open(new TextEncoder().encode(cleanText.replace('DATA;', "DATA;\n#999999999999=IFCDOOR('0Door00000000000000001',$,'D',$,$,$,$,$,$);")));
+  try {
+    const unreadReport = await unread.bim.georef.check();
+    expect(unreadReport.level).toBeGreaterThanOrEqual(0);
+    expect(unreadReport.notEvaluated).toEqual([
+      expect.objectContaining({ expressId: 999999999999 }),
+    ]);
+  } finally { unread.close(); }
+
+  const unreadable = await open(new TextEncoder().encode(cleanText.replace('DATA;', 'DATA;\n/*\0*/')));
+  try {
+    await expect(unreadable.bim.georef.check()).rejects.toThrow(/NOT EVALUATED/);
+  } finally { unreadable.close(); }
+});

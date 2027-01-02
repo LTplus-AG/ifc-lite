@@ -11,7 +11,7 @@
  * domain tool families to sibling `playground-dispatch-*.ts` modules.
  */
 
-import { IfcParser } from '@ifc-lite/parser';
+import { IfcInputError, IfcParser } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
 import { HeadlessLikeBackend, ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { GeometryProcessor } from '@ifc-lite/geometry';
@@ -187,6 +187,9 @@ export async function dispatch(
     };
   } catch (caught) {
     const err = isAbortError(caught) ? cancelledDispatch() : caught;
+    if (err instanceof IfcInputError) {
+      return { text: err.message, structured: null, isError: true, errorCode: ToolErrorCode.PARSE_FAILED };
+    }
     if (err instanceof ToolExecutionError) {
       const webglUnavailable = err.details?.webglUnavailable === true;
       return {

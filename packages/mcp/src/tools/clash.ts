@@ -19,6 +19,7 @@
  * stated explicitly so output never silently truncates.
  */
 
+import { assertParsedEntities, getModelNotEvaluated, IfcInputError } from '@ifc-lite/parser';
 import { rereadModelSource } from '../loaded-source.js';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import {
@@ -58,6 +59,19 @@ async function meshModel(m: LoadedModel, ctx: ToolContext): Promise<MeshData[]> 
   if (cached) return cached;
 
   return withIfcBytes(m, async (bytes) => {
+    try {
+      assertParsedEntities({
+        entityCount: m.store.entityCount,
+        source: bytes,
+        sourceKind: m.store.sourceKind,
+        scanWarnings: m.store.scanWarnings,
+      }, 'check');
+    } catch (error) {
+      if (error instanceof IfcInputError) {
+        throw new ToolExecutionError({ code: ToolErrorCode.PARSE_FAILED, message: error.message });
+      }
+      throw error;
+    }
     ctx.progress.report(0.1, 'Tessellating model geometry', 1);
     const gp = new GeometryProcessor();
     try {
@@ -100,7 +114,7 @@ async function runRules(m: LoadedModel, rules: ClashRule[], ctx: ToolContext): P
   const meshes = await meshModel(m, ctx);
   const { elements, exclusions } = elementsFromStep({ store: m.store, meshes, modelId: m.id });
   const engine = createClashEngine({ backend: 'ts' });
-  return engine.run(elements, rules, {
+  const result = await engine.run(elements, rules, {
     exclusions,
     signal: ctx.signal,
     onProgress: (p) => {
@@ -108,6 +122,8 @@ async function runRules(m: LoadedModel, rules: ClashRule[], ctx: ToolContext): P
       ctx.progress.report(0.2 + ratio * 0.8, `Clash ${p.phase}: ${p.rule} (${p.done}/${p.total})`, 1);
     },
   });
+  const notEvaluated = getModelNotEvaluated(m.store);
+  return notEvaluated.length > 0 ? { ...result, notEvaluated } : result;
 }
 
 /** Project a `Clash` down to a compact, JSON-friendly display row. */
@@ -207,8 +223,11 @@ export const clashCheck = {
     const capNote = truncated
       ? ` Showing top ${truncated.shown} by distance; ${truncated.dropped} more not shown.`
       : '';
+    const incompleteNote = result.notEvaluated?.length
+      ? ` Could not be checked completely: ${result.notEvaluated[0].reason}`
+      : '';
     return okResult(
-      `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}`,
+      `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}${incompleteNote}`,
       {
         summary: result.summary,
         settings,
@@ -216,6 +235,7 @@ export const clashCheck = {
         truncated: result.truncated ?? null,
         clashes: rows,
         clashesTruncated: truncated,
+        ...(result.notEvaluated ? { notEvaluated: result.notEvaluated } : {}),
       },
     );
   },
@@ -249,8 +269,11 @@ const clashMatrix: Tool = {
     const capNote = truncated
       ? ` Sampling top ${truncated.shown} by distance; ${truncated.dropped} more not shown.`
       : '';
+    const incompleteNote = result.notEvaluated?.length
+      ? ` Could not be checked completely: ${result.notEvaluated[0].reason}`
+      : '';
     return okResult(
-      `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}`,
+      `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}${incompleteNote}`,
       {
         mode,
         ruleCount: rules.length,
@@ -262,6 +285,7 @@ const clashMatrix: Tool = {
         truncated: result.truncated ?? null,
         sampleClashes: rows,
         sampleTruncated: truncated,
+        ...(result.notEvaluated ? { notEvaluated: result.notEvaluated } : {}),
       },
     );
   },

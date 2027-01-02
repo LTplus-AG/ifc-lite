@@ -20,7 +20,7 @@ import { createHeadlessContext } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, routeConsoleDiagnosticsToStderr, positionals } from '../output.js';
 import { GeometryProcessor, type CoordinateInfo, type MeshData } from '@ifc-lite/geometry';
 import { renderFrameWorldOffset } from '@ifc-lite/geometry/world-frame';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { assertParsedEntities, getModelNotEvaluated, IfcInputError, type IfcDataStore } from '@ifc-lite/parser';
 import {
   createClashEngine,
   groupClashes,
@@ -202,6 +202,14 @@ function printHumanSummary(result: ClashResult, isMatrix: boolean): void {
     process.stdout.write(`  Truncated:     ${result.truncated.reason} (${result.truncated.droppedPairs} pairs dropped)\n`);
   }
 
+  if (result.notEvaluated?.length) {
+    process.stdout.write(`  Could not be checked completely:\n`);
+    for (const entry of result.notEvaluated) {
+      const target = entry.expressId === null ? '' : `#${entry.expressId}: `;
+      process.stdout.write(`    - ${target}${entry.reason}\n`);
+    }
+  }
+
   printCoverageWarning(result, isMatrix);
 
   if (summary.total > 0) {
@@ -258,7 +266,18 @@ export async function clashCommand(args: string[]): Promise<void> {
   const bcfStatus = getFlag(args, '--bcf-status');
   const maxTopics = parseNumberFlag(getFlag(args, '--max-topics'), '--max-topics');
 
-  const { store } = await createHeadlessContext(filePath);
+  let store: IfcDataStore;
+  try {
+    ({ store } = await createHeadlessContext(filePath, { throwOnInputError: true }));
+    assertParsedEntities(store, 'check');
+  } catch (error: unknown) {
+    if (!(error instanceof IfcInputError)) throw error;
+    const message = error.message.startsWith('NOT EVALUATED:') ? error.message : `NOT EVALUATED: ${error.message}`;
+    if (jsonOutput) printJson({ error: message });
+    else process.stdout.write(`${message}\n`);
+    process.exitCode = 2;
+    return;
+  }
 
   // `getProcessor()` (called from `meshModel` below) lazily creates and caches
   // `sharedProcessor` at module scope, session-scoped for this one `clash`
@@ -276,7 +295,7 @@ export async function clashCommand(args: string[]): Promise<void> {
     const rules = buildRules(args, mode, tolerance, clearance);
 
     const engine = createClashEngine({ backend: 'ts' });
-    const result = await engine.run(elements, rules, {
+    const rawResult = await engine.run(elements, rules, {
       exclusions,
       tolerance,
       onProgress: (p) => {
@@ -285,6 +304,8 @@ export async function clashCommand(args: string[]): Promise<void> {
         }
       },
     });
+    const notEvaluated = getModelNotEvaluated(store);
+    const result: ClashResult = notEvaluated.length > 0 ? { ...rawResult, notEvaluated } : rawResult;
     if (!jsonOutput) process.stderr.write('\n');
 
     if (bcfPath) {
@@ -337,11 +358,14 @@ export async function clashCommand(args: string[]): Promise<void> {
         ruleCoverageOutcome: classifyRuleCoverage(result),
         ruleCoverage: result.ruleCoverage?.map(({ matchedElements: _objects, ...coverage }) => coverage) ?? null,
         clashes,
+        ...(notEvaluated.length > 0 ? { notEvaluated } : {}),
       });
+      if (notEvaluated.length > 0) process.exitCode = result.summary.total > 0 ? 1 : 2;
       return;
     }
 
     printHumanSummary(result, isMatrix);
+    if (notEvaluated.length > 0) process.exitCode = result.summary.total > 0 ? 1 : 2;
   } finally {
     // Reset BEFORE disposing, and never let a cleanup failure escape.
     //

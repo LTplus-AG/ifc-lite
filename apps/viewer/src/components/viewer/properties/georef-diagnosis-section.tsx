@@ -32,7 +32,7 @@ import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { posthog } from '@/lib/analytics';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { diagnoseModelGeoreference, editedSiteLocation, type DiagnosisItem, type GeorefDiagnosis } from '@/lib/geo/georef-diagnosis';
-import { LazyByTypeMap } from '@ifc-lite/parser';
+import { IfcInputError, LazyByTypeMap } from '@ifc-lite/parser';
 import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { shownRefusal } from '@/lib/refusal';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
@@ -85,7 +85,11 @@ const SEVERITY_STYLE: Record<Severity, { icon: typeof Info; className: string; l
 };
 
 /** `previous` keeps the last result on screen while an edit is re-checked, so the warning and the open list do not blink. */
-type CheckState = { status: 'running'; previous?: GeorefDiagnosis | null } | { status: 'failed' } | { status: 'done'; diagnosis: GeorefDiagnosis | null };
+type CheckState =
+  | { status: 'running'; previous?: GeorefDiagnosis | null }
+  | { status: 'failed' }
+  | { status: 'unreadable'; reason: string }
+  | { status: 'done'; diagnosis: GeorefDiagnosis | null };
 
 /** Which panel notice already explains a finding, if any. */
 function panelNotice(code: GeorefFindingCode, shown: GeorefDiagnosisSectionProps['shownInPanel']): TranslationKey | undefined {
@@ -167,7 +171,12 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
         (diagnosis) => { if (isCurrent()) setState({ status: 'done', diagnosis }); },
         (error) => {
           console.warn('[georef check] diagnosis failed', error);
-          if (isCurrent()) setState({ status: 'failed' });
+          if (!isCurrent()) return;
+          if (error instanceof IfcInputError) {
+            setState({ status: 'unreadable', reason: error.message.replace(/^NOT EVALUATED: /, '') });
+          } else {
+            setState({ status: 'failed' });
+          }
         },
       );
     };
@@ -226,15 +235,20 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   // A georeference of a later project in another unit is not judged (#14634).
   const notJudged: TranslationKey | undefined = !diagnosis?.report.notJudged ? undefined
     : diagnosis.report.facts.georeferenceLengthUnitScale === null ? 'properties.georef.check.notJudgedUnreadable' : 'properties.georef.check.notJudgedOtherUnit';
+  const notEvaluated = diagnosis?.report.notEvaluated;
+  const unreadableReason = state.status === 'unreadable' ? state.reason : undefined;
   const summary = state.status === 'running' ? t('properties.georef.check.running')
+    : state.status === 'unreadable' ? t('idsPanel.status.couldNotCheck')
     : state.status === 'failed' ? t('properties.georef.check.failed')
     : notJudged ? t('properties.georef.check.notJudged')
-    : diagnosis?.items.length === 0 ? t('properties.georef.check.clean')
-    : [
-        counts.error && t('properties.georef.check.errors', { count: counts.error }),
-        counts.warning && t('properties.georef.check.warnings', { count: counts.warning }),
-        counts.info && t('properties.georef.check.notes', { count: counts.info }),
-      ].filter(Boolean).join(', ');
+    : diagnosis?.items.length === 0
+      ? (notEvaluated?.length ? t('idsPanel.status.couldNotCheck') : t('properties.georef.check.clean'))
+      : [
+          counts.error && t('properties.georef.check.errors', { count: counts.error }),
+          counts.warning && t('properties.georef.check.warnings', { count: counts.warning }),
+          counts.info && t('properties.georef.check.notes', { count: counts.info }),
+          notEvaluated?.length && t('idsPanel.status.couldNotCheck'),
+        ].filter(Boolean).join(', ');
   const applyFor = (item: DiagnosisItem, notice?: TranslationKey) =>
     editable && item.fix && notice !== 'properties.georef.check.shownInPanelDouble' ? () => apply(item) : undefined;
 
@@ -270,6 +284,11 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
         </CollapsibleContent>
       </Collapsible>
       {notJudged && <p className="px-3 pb-2 text-xs text-muted-foreground" data-testid="georef-check-not-judged">{t(notJudged)}</p>}
+      {(unreadableReason || notEvaluated?.length) && (
+        <p className="px-3 pb-2 text-xs text-muted-foreground" data-testid="georef-check-not-evaluated">
+          {unreadableReason ?? notEvaluated?.[0]?.reason}
+        </p>
+      )}
     </div>
   );
 }

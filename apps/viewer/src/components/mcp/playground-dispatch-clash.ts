@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { assertParsedEntities, getModelNotEvaluated, type IfcDataStore } from '@ifc-lite/parser';
 import { writeBCF } from '@ifc-lite/bcf';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { renderFrameWorldOffset } from '@ifc-lite/geometry/world-frame';
@@ -84,14 +84,17 @@ export function createClashTools(
     rules: ClashRule[],
     signal?: AbortSignal,
   ): Promise<ClashResult> {
+    assertParsedEntities(m.store, 'check');
     const { meshes, coordinateInfo, store } = await meshForClash(m, signal);
     const { elements, exclusions } = elementsFromStep({ store, meshes, modelId: m.id });
     const engine = createClashEngine({ backend: 'ts' });
-    const result = await engine.run(elements, rules, {
+    const rawResult = await engine.run(elements, rules, {
       exclusions,
       maxCandidatePairs: CLASH_MAX_CANDIDATE_PAIRS,
       signal,
     });
+    const notEvaluated = getModelNotEvaluated(store);
+    const result: ClashResult = notEvaluated.length > 0 ? { ...rawResult, notEvaluated } : rawResult;
     lastClashResult.set(meshCacheKey(m), { result, coordinateInfo });
     return result;
   }
@@ -120,8 +123,11 @@ export function createClashTools(
       const capNote = truncated
         ? ` Showing top ${truncated.shown} by penetration depth; ${truncated.dropped} more not shown.`
         : '';
+      const incompleteNote = result.notEvaluated?.length
+        ? ` Could not be checked completely: ${result.notEvaluated[0].reason}`
+        : '';
       return {
-        text: `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}${clashCapNote(result)}`,
+        text: `Found ${result.summary.total} clash(es) for ${label} (mode=${mode}).${capNote}${clashCapNote(result)}${incompleteNote}`,
         structured: {
           summary: result.summary,
           settings: { a, b: b ?? null, mode, tolerance: tolerance ?? null, clearance: clearance ?? null },
@@ -129,6 +135,7 @@ export function createClashTools(
           truncated: result.truncated ?? null,
           clashes: rows,
           clashesTruncated: truncated,
+          ...(result.notEvaluated ? { notEvaluated: result.notEvaluated } : {}),
         },
       };
     },
@@ -143,8 +150,11 @@ export function createClashTools(
       const capNote = truncated
         ? ` Sampling top ${truncated.shown} by penetration depth; ${truncated.dropped} more not shown.`
         : '';
+      const incompleteNote = result.notEvaluated?.length
+        ? ` Could not be checked completely: ${result.notEvaluated[0].reason}`
+        : '';
       return {
-        text: `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}${clashCapNote(result)}`,
+        text: `Discipline matrix (mode=${mode}, ${rules.length} rules): ${result.summary.total} clash(es).${capNote}${clashCapNote(result)}${incompleteNote}`,
         structured: {
           mode,
           ruleCount: rules.length,
@@ -156,6 +166,7 @@ export function createClashTools(
           truncated: result.truncated ?? null,
           sampleClashes: rows,
           sampleTruncated: truncated,
+          ...(result.notEvaluated ? { notEvaluated: result.notEvaluated } : {}),
         },
       };
     },

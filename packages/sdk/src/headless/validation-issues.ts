@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EntityNode } from '@ifc-lite/query';
-import { assertParsedEntities, expandTypes, getInheritanceChainAcrossSchemas, IfcInputError, structuralConsistencyReport, type IfcDataStore, type StructuralLine, type StructuralSkipReason, type StructuralSkippedMember } from '@ifc-lite/parser';
+import { assertParsedEntities, expandTypes, getInheritanceChainAcrossSchemas, getModelNotEvaluated, IfcInputError, structuralConsistencyReport, type IfcDataStore, type StructuralLine, type StructuralSkipReason, type StructuralSkippedMember } from '@ifc-lite/parser';
 import { resolvedTypeName } from '@ifc-lite/data';
 import { collectDanglingReferences } from './validate-references.js';
 
@@ -125,6 +125,9 @@ export function validationIssuesWith(
   }
 
   const issues: ValidationIssue[] = [];
+  for (const entry of getModelNotEvaluated(store)) {
+    issues.push({ severity: 'error', rule: 'records-not-read', message: entry.reason });
+  }
 
   // 1. Check required spatial entities
   const requiredTypes = ['IFCPROJECT', 'IFCSITE', 'IFCBUILDING'];

@@ -9,6 +9,7 @@
  * allows. No second evaluator, no parity fixture.
  */
 
+import { IfcInputError } from '@ifc-lite/parser';
 import { parseRuleSetFile, runRuleSet, type EvaluatorModel } from '@ifc-lite/rules';
 import type { Tool } from './types.js';
 import { okResult } from './util.js';
@@ -78,12 +79,18 @@ const checkRules: Tool = {
       const report = await runRuleSet({ ruleSet: parsed.file, models, signal: ctx.signal });
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
       read.keep(retainedReport(ctx, capture, report));
+      const notEval = report.summary.notEvaluatedSpecifications ?? 0;
       return okResult(
-        `Rules: ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} rules passed.`,
+        notEval > 0
+          ? `Rules: ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} rules passed, ${notEval} not evaluated.`
+          : `Rules: ${report.summary.passedSpecifications}/${report.summary.totalSpecifications} rules passed.`,
         { report },
       );
     } catch (error) {
       captures.abandon(capture, ctx.signal.aborted ? 'aborted' : 'producer-failed');
+      if (error instanceof IfcInputError) {
+        throw new ToolExecutionError({ code: ToolErrorCode.PARSE_FAILED, message: error.message });
+      }
       throw error;
     }
   }),

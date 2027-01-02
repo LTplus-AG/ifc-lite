@@ -11,7 +11,7 @@
 
 import { auditIDSStructure, parseIDS, validateIDS, createTranslationService, type IDSValidationReport, type SupportedLocale } from '@ifc-lite/ids';
 import { IFC_ENTITY_NAMES, iterateEffectiveEntities } from '@ifc-lite/data';
-import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+import { assertParsedEntities, getInheritanceChainAcrossSchemas, getModelNotEvaluated, IfcInputError } from '@ifc-lite/parser';
 import { foldedTypeCounts, pendingMutationsField, pendingOverlay, stepText, effectiveSourceIds, pendingEntityMembership, isProductType } from '@ifc-lite/sdk/headless';
 import { EntityNode } from '@ifc-lite/query';
 import type { Tool } from './types.js';
@@ -81,6 +81,9 @@ export const idsValidate = {
       );
     } catch (error) {
       captures.abandon(capture, ctx.signal.aborted ? 'aborted' : 'producer-failed');
+      if (error instanceof IfcInputError) {
+        throw new ToolExecutionError({ code: ToolErrorCode.PARSE_FAILED, message: error.message });
+      }
       throw error;
     }
   }),
@@ -191,6 +194,15 @@ const modelAudit: Tool = {
   },
   handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
+    try {
+      assertParsedEntities(m.store, 'check');
+    } catch (error) {
+      if (error instanceof IfcInputError) {
+        throw new ToolExecutionError({ code: ToolErrorCode.PARSE_FAILED, message: error.message });
+      }
+      throw error;
+    }
+    const notEvaluated = getModelNotEvaluated(m.store);
     const issues: Array<{ severity: 'error' | 'warning' | 'info'; category: string; rule: string; message: string; entityCount?: number }> = [];
     // The audit answers about the session, not about the file as parsed (#2014).
     // It is the tool an agent is most likely to trust, so scoring a model clean
@@ -310,14 +322,18 @@ const modelAudit: Tool = {
       dataQuality: totalProducts === 0 ? 100 : Math.round(((totalProducts - unnamed) / totalProducts) * 100),
     };
     const overall = Math.round((scores.structure + scores.identity + scores.dataQuality) / 3);
+    const incompleteNote = notEvaluated.length > 0
+      ? ` Could not be checked completely: ${notEvaluated[0].reason}`
+      : '';
     return okResult(
-      `Audit score: ${overall}/100 (${issues.length} issue${issues.length === 1 ? '' : 's'}).`,
+      `Audit score: ${overall}/100 (${issues.length} issue${issues.length === 1 ? '' : 's'}).${incompleteNote}`,
       {
         overall,
         scores,
         issues,
         totals: { products: totalProducts, unnamed, duplicateGlobalIds: duplicates },
         dropCensus: dropCensusJson(dropCensus),
+        ...(notEvaluated.length > 0 ? { notEvaluated } : {}),
         ...pendingMutationsField(overlay),
       },
     );

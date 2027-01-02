@@ -8,6 +8,7 @@
  * overlay, and every entity query is pinned to `model.id`.
  */
 
+import { assertParsedEntities, getModelNotEvaluated } from '@ifc-lite/parser';
 import { ToolErrorCode, ToolExecutionError, firstNonBlank } from '@ifc-lite/mcp/browser';
 import { lensMaterialNames } from '@ifc-lite/rules';
 import { createGlobalIdResolver, effectiveEntities, effectiveEntityCount, effectiveTypeCounts } from './effective.js';
@@ -323,6 +324,8 @@ export const readTools: Record<string, AgentTool> = {
   model_audit: {
     needs: 'source',
     async run(_host, m) {
+      assertParsedEntities(m.store, 'check');
+      const notEvaluated = getModelNotEvaluated(m.store);
       const products = modelQuery(m).toArray();
       let missingGid = 0, missingName = 0;
       for (const e of products) {
@@ -331,9 +334,16 @@ export const readTools: Record<string, AgentTool> = {
       }
       const issues = missingGid + (missingName > products.length / 2 ? 1 : 0);
       const score = Math.max(0, 100 - issues * 5);
+      const incompleteNote = notEvaluated.length > 0
+        ? ` Could not be checked completely: ${notEvaluated[0].reason}`
+        : '';
       return {
-        text: `Audit score: ${score}/100${issues > 0 ? ` (${issues} issue${issues === 1 ? '' : 's'}).` : '. Clean.'}`,
-        structured: { overall: score, issues: { missingGlobalIds: missingGid, missingNamesRatio: missingName / Math.max(1, products.length) } },
+        text: `Audit score: ${score}/100${issues > 0 ? ` (${issues} issue${issues === 1 ? '' : 's'}).` : '. Clean.'}${incompleteNote}`,
+        structured: {
+          overall: score,
+          issues: { missingGlobalIds: missingGid, missingNamesRatio: missingName / Math.max(1, products.length) },
+          ...(notEvaluated.length > 0 ? { notEvaluated } : {}),
+        },
       };
     },
   },

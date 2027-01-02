@@ -333,6 +333,8 @@ export interface ClashResult {
    * optional only so hand-built `ClashResult` fixtures in tests don't need it.
    */
   ruleCoverage?: ClashRuleCoverage[];
+  /** Unread/skipped/refused source records that prevent certifying a clean result. Omitted when clean. */
+  notEvaluated?: ReadonlyArray<{ expressId: number | null; reason: string }>;
   settings: { tolerance: number; excludeVoidsAndHosts: boolean };
 }
 

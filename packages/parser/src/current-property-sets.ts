@@ -223,7 +223,6 @@ export function readTypeProperties(store: IfcDataStore, id: number, view: Proper
   const properties = view.getForEntity
     ? view.getForEntity(typeId, baseId => baseSets(readPropertySets(store, baseId, view, typeId)))
     : readPropertySets(store, typeId, view);
-  if (properties.length === 0) return null;
   return { typeId, typeName: typeof type.attributes[2] === 'string' ? type.attributes[2] : type.type.toUpperCase(), properties };
 }
 

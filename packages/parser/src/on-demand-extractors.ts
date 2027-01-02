@@ -10,7 +10,7 @@
  * rather than pre-building all data upfront during initial parse.
  */
 
-import { readPropertySets, readTypeProperties, typeOwnPropertySetIds, typeRelatedPropertyIds } from './current-property-sets.js';
+import { isTypeObjectEntity, readPropertySets, readTypeProperties, typeOwnPropertySetIds, typeRelatedPropertyIds } from './current-property-sets.js';
 import { propertyRecord, propertyReference } from './current-property-record.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -233,7 +233,8 @@ export function extractPsetsFromIds(
  * Finds the element's type via IfcRelDefinesByType, then extracts property sets from:
  * 1. The type entity's HasPropertySets attribute (IFC2X3/IFC4: index 5 on IfcTypeObject)
  * 2. The onDemandPropertyMap for the type entity (IFC4 IFCRELDEFINESBYPROPERTIES → type)
- * Returns null if no type relationship exists.
+ * Returns null when no type can be resolved. A type that owns no
+ * property sets still returns its name and id with an empty `properties` list.
  */
 export function extractTypePropertiesOnDemand(
     store: IfcDataStore,
@@ -244,8 +245,7 @@ export function extractTypePropertiesOnDemand(
     if (view) {
         const info = readTypeProperties(store, entityId, view);
         if (!info || includePredefined) return info;
-        const properties = info.properties.filter((s) => !s.predefined);
-        return properties.length > 0 ? { ...info, properties } : null;
+        return { ...info, properties: info.properties.filter((s) => !s.predefined) };
     }
     if (!store.relationships) return null;
 
@@ -291,7 +291,10 @@ export function extractTypePropertiesOnDemand(
             (ids) => extractPsetsFromIds(store, extractor, ids, undefined, includePredefined));
     }
 
-    if (allPsets.length === 0) return null;
+    // A relationship can name a non-type. Keep returning that target's sets
+    // when it has any, matching the previous source read; only the new empty
+    // answer is limited to a real IfcTypeObject.
+    if (allPsets.length === 0 && !isTypeObjectEntity(store, typeId)) return null;
 
     return {
         typeName,

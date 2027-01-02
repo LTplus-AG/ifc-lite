@@ -102,11 +102,11 @@ describe('live session readback of authored relationships', () => {
       const parsed = { type: 'MaterialLayerSet', layers: [{ materialName: 'CONCRETE', thickness: 0.1 }] };
       // Read-only: the store path.
       expect(bim.materials(wall)).toEqual(parsed);
-      expect(bim.typeProperties(wall)).toBeNull();
+      expect(bim.typeProperties(wall)).toMatchObject({ typeName: 'WAL100', typeId: 388, properties: [] });
       // An unrelated edit routes every read through the live view; the parsed wall must not change.
       S.addWall('m', storey, { Start: [0, 5, 0], End: [5, 5, 0], Thickness: 0.2, Height: 3 });
       expect(bim.materials(wall)).toEqual(parsed);
-      expect(bim.typeProperties(wall)).toBeNull();
+      expect(bim.typeProperties(wall)).toMatchObject({ typeName: 'WAL100', typeId: 388, properties: [] });
     } finally { model.close(); }
   });
 });

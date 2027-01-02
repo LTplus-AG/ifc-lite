@@ -19,7 +19,7 @@ import { parsedSpatialNodes, sessionSpatialStructure } from '@/lib/effective-spa
 import { effectiveSpatialMembers, effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
 import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-ownership';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
-import { IfcTypeEnum, IfcTypeEnumFromString, RelationshipType, isSpaceLikeSpatialType, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
+import { IfcTypeEnum, IfcTypeEnumFromString, RelationshipType, isSpaceLikeSpatialType, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, spatialRoots, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveStoreyElevation } from '@ifc-lite/create';
@@ -28,23 +28,29 @@ import { isMutationRuntimeBridgeLoaded, readEffectiveStoreyInventory } from '@/s
 import { effectiveTreeEntityName } from './effectiveTreeEntityName.js';
 import { indexSpatialNodes } from './spatialElements.js';
 
-export function effectiveSpatialProject(store: IfcDataStore, view: MutablePropertyView | null | undefined): SpatialNode | undefined {
-  const project = store.spatialHierarchy?.project;
-  if (!project || !view?.hasPendingChanges()) return project;
+/** The live tree of every project of the file, the first one first (#16085). */
+export function effectiveSpatialRoots(store: IfcDataStore, view: MutablePropertyView | null | undefined): readonly SpatialNode[] {
+  const hierarchy = store.spatialHierarchy, parsed = spatialRoots(hierarchy);
+  if (!hierarchy || parsed.length === 0 || !view?.hasPendingChanges()) return parsed;
   // Do not enter `derivedState` before the mutation bridge is hydrated:
   // reading unhydrated storey inventory / overlay relationships would drop
   // storeys and cache a stale tree for the unchanged mutation revision.
   if (!isMutationRuntimeBridgeLoaded()) {
     readEffectiveStoreyInventory(store, view);
-    return project;
+    return parsed;
   }
-  const nodes = parsedSpatialNodes(project, view);
-  return derivedState(store, view, project,
-    (tracked, { structure, members }) => rebuildSpatialProject(store, tracked, project, nodes, structure, members),
+  const nodes = parsedSpatialNodes(hierarchy, view);
+  return derivedState(store, view, hierarchy.project,
+    (tracked, { structure, members }) => rebuildSpatialRoots(store, tracked, parsed, nodes, structure, members),
     () => {
       const structure = sessionSpatialStructure(store, view);
       return { structure, members: sessionSpatialMembers(store, view, nodes, structure) };
     });
+}
+
+/** The live tree of the first project of the file. */
+export function effectiveSpatialProject(store: IfcDataStore, view: MutablePropertyView | null | undefined): SpatialNode | undefined {
+  return effectiveSpatialRoots(store, view)[0];
 }
 
 /**
@@ -79,13 +85,14 @@ function sessionSpatialMembers(
   return changed;
 }
 
-function rebuildSpatialProject(
-  store: IfcDataStore, view: MutablePropertyView, project: SpatialNode,
+function rebuildSpatialRoots(
+  store: IfcDataStore, view: MutablePropertyView, roots: readonly SpatialNode[],
   parsedNodes: ReadonlyMap<number, SpatialNode>, structure: ReadonlyMap<number, readonly number[]>,
   members: ReadonlyMap<number, readonly number[]>,
-): SpatialNode {
+): readonly SpatialNode[] {
   const inventory = readEffectiveStoreyInventory(store, view);
-  if (!inventory) return project;
+  if (!inventory) return roots;
+  const rootIds = new Set(roots.map(({ expressId }) => expressId));
   const live = new Map(inventory.storeys.map((storey) => [storey.expressId, storey]));
 
   /** A container created this session, which the parsed tree cannot hold. */
@@ -102,7 +109,7 @@ function rebuildSpatialProject(
   // several models are open.
   const retyped = new Map([...view.getTypeMutations()].map(([id, { newType }]) => [id, canonicalEntityType(newType)]));
   const typeOf = ({ expressId, type }: SpatialNode, holdsContainers: boolean): IfcTypeEnum => {
-    const now = expressId === project.expressId ? undefined : retyped.get(expressId);
+    const now = rootIds.has(expressId) ? undefined : retyped.get(expressId);
     if (now === 'IfcBuildingStorey' && (holdsContainers || isSpaceLikeSpatialType(type))) return type;
     return now && isSpatialStructureTypeName(now) && !isSpaceLikeSpatialTypeName(now) && now !== 'IfcProject'
       ? IfcTypeEnumFromString(now) : type;
@@ -133,7 +140,8 @@ function rebuildSpatialProject(
     return { ...node, children, name, elevation, elements };
   };
 
-  return rebuild(project) ?? project;
+  // The first project stays, as it does in the rest of the app; a later one can be deleted.
+  return roots.filter((root, i) => i === 0 || !view.isDeleted(root.expressId)).map((root) => rebuild(root) ?? root);
 }
 
 /**
@@ -144,10 +152,11 @@ function rebuildSpatialProject(
 export function effectiveStoreyRows(
   hierarchy: SpatialHierarchy, project: SpatialNode | undefined, index: ReadonlyMap<number, SpatialNode>,
 ): Array<[number, readonly number[], SpatialNode | undefined]> {
-  if (!project || project === hierarchy.project) return [...hierarchy.byStorey.entries()].map(([id, elements]) => [id, elements, undefined]);
+  const roots = spatialRoots(hierarchy);
+  if (!project || roots.every((root) => index.get(root.expressId) === root)) return [...hierarchy.byStorey.entries()].map(([id, elements]) => [id, elements, undefined]);
   // Every level the parsed rows had (IFC4.3 facility parts included), plus storeys added this session.
   // A storey retyped to a Building is a row of the tree instead (#14441).
-  const parsed = indexSpatialNodes(hierarchy.project);
+  const parsed = indexSpatialNodes(roots);
   const wasStorey = (id: number) => parsed.get(id)?.type === IfcTypeEnum.IfcBuildingStorey;
   const rows: Array<[number, readonly number[], SpatialNode | undefined]> = [...index.values()]
     .filter((node) => node.type === IfcTypeEnum.IfcBuildingStorey || (hierarchy.byStorey.has(node.expressId) && !wasStorey(node.expressId)))

@@ -9,6 +9,7 @@
  * Extracted from useIfc.ts for reusability and testability
  */
 
+import type { SpatialHierarchy } from '@ifc-lite/data';
 import { NORMAL_COORD_THRESHOLD_M } from '@ifc-lite/geometry';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 
@@ -259,6 +260,32 @@ export function calculateStoreyHeights(storeyElevations: Map<number, number>): M
     }
   }
 
+  return heights;
+}
+
+/**
+ * Storey heights of a hierarchy from its elevations. Each project of the file
+ * is worked out on its own: a storey does not end at one of another project (#16085).
+ */
+export function hierarchyStoreyHeights(hierarchy: SpatialHierarchy): Map<number, number> {
+  const { laterProjects, storeyElevations } = hierarchy;
+  if (!laterProjects) return calculateStoreyHeights(storeyElevations);
+  const rest = new Map(storeyElevations);
+  const heights = new Map<number, number>();
+  const add = (elevations: Map<number, number>) => {
+    for (const [storeyId, height] of calculateStoreyHeights(elevations)) heights.set(storeyId, height);
+  };
+  for (const root of laterProjects) {
+    const own = new Map<number, number>();
+    const pending = [root];
+    for (let node = pending.pop(); node; node = pending.pop()) {
+      const elevation = rest.get(node.expressId);
+      if (elevation !== undefined && rest.delete(node.expressId)) own.set(node.expressId, elevation);
+      for (const child of node.children) pending.push(child);
+    }
+    add(own);
+  }
+  add(rest);
   return heights;
 }
 

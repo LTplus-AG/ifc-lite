@@ -95,8 +95,8 @@ export function getZoneValue(
  * genuinely unrecognised level still falls back to `Storey`, so level-less
  * lists authored before the level existed keep resolving the storey name.
  * `Container` is the element's IMMEDIATE container (nearest
- * IfcRelContainedInSpatialStructure parent, any level); `Project` is constant
- * per model.
+ * IfcRelContainedInSpatialStructure parent, any level); `Project` is
+ * the project of the file the element is in.
  */
 export function getSpatialValue(
   entityId: number,
@@ -111,7 +111,7 @@ export function getSpatialValue(
     case 'site':
       return provider.getSiteName?.(entityId) || null;
     case 'project':
-      return provider.getProjectName?.() || null;
+      return provider.getProjectName?.(entityId) || null;
     case 'storey':
     default:
       return provider.getStoreyName?.(entityId) || null;

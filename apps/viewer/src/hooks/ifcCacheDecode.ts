@@ -21,6 +21,7 @@ import {
 import {
   contiguousSourceBytes,
   SpatialHierarchyBuilder,
+  projectLengthScales,
   StepTokenizer,
   CompactEntityIndexBuilder,
   extractLengthUnitScale,
@@ -33,7 +34,7 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import { deleteCached, writeOfHit, type CacheResult } from '../services/cacheService.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { rebuildSpatialHierarchy, type OnDemandMaps } from '../utils/spatialHierarchy.js';
-import { calculateStoreyHeights } from '../utils/localParsingUtils.js';
+import { hierarchyStoreyHeights } from '../utils/localParsingUtils.js';
 import { assertCachedInOwnFrame } from './ingest/cachedModelFrame.js';
 import { buildEntityIndexFromCachedColumns, defineLazyOnDemandMaps, lazyOnDemandMapsBuilder, ON_DEMAND_KEYS } from './ifcCacheDecodeStore.js';
 
@@ -226,12 +227,12 @@ export async function decodeCachedMetadata(
           dataStore.strings,
           dataStore.source,
           dataStore.entityIndex,
-          lengthUnitScale
+          projectLengthScales(dataStore.source, dataStore.entityIndex, lengthUnitScale)
         );
 
         // Calculate storey heights from elevation differences (fallback if no property data)
         if (dataStore.spatialHierarchy.storeyHeights.size === 0 && dataStore.spatialHierarchy.storeyElevations.size > 1) {
-          const calculatedHeights = calculateStoreyHeights(dataStore.spatialHierarchy.storeyElevations);
+          const calculatedHeights = hierarchyStoreyHeights(dataStore.spatialHierarchy);
           for (const [storeyId, height] of calculatedHeights) {
             dataStore.spatialHierarchy.storeyHeights.set(storeyId, height);
           }

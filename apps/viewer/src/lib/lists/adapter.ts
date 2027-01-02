@@ -282,8 +282,8 @@ export function createListDataProvider(
       return ancestry().siteOf(entityId);
     },
 
-    getProjectName(): string {
-      return ancestry().projectName;
+    getProjectName(entityId?: number): string {
+      return entityId === undefined ? ancestry().projectName : ancestry().projectOf(entityId);
     },
 
     getModelName: () => modelName,

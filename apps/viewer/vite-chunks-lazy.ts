@@ -52,7 +52,7 @@ export const parserCoreModules = [
   'ifc-input-error', 'ifcx-data-store', 'ifczip',
   'lazy-by-type-map', 'length-unit-source', 'lz4-block', 'map-unit-label',
   'on-demand-cache', 'on-demand-georeferencing', 'owning-project',
-  'project-unit-set', 'project-unit-walk', 'project-units-symbols', 'project-units',
+  'project-length-scales', 'project-unit-set', 'project-unit-walk', 'project-units-symbols', 'project-units',
   'property-definition-value',
   'quantity-scale', 'record-width',
   'schedule-task-products', 'schedule-types',

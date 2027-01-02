@@ -6,9 +6,9 @@
  * The storey elevations a format states, for a hierarchy rebuilt without them.
  */
 
-import { isStoreyLikeSpatialType, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
+import { isStoreyLikeSpatialType, spatialRoots, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 
-import { calculateStoreyHeights } from './localParsingUtils';
+import { hierarchyStoreyHeights } from './localParsingUtils';
 
 /**
  * Give a rebuilt hierarchy the storey elevations its format states.
@@ -29,7 +29,7 @@ export function applyStatedStoreyElevations(
   stated: ReadonlyMap<number, number>,
 ): void {
   if (stated.size === 0) return;
-  const pending: SpatialNode[] = [hierarchy.project];
+  const pending: SpatialNode[] = spatialRoots(hierarchy);
   while (pending.length > 0) {
     const node = pending.pop()!;
     const elevation = stated.get(node.expressId);
@@ -39,7 +39,7 @@ export function applyStatedStoreyElevations(
     }
     for (const child of node.children) pending.push(child);
   }
-  for (const [storeyId, height] of calculateStoreyHeights(hierarchy.storeyElevations)) {
+  for (const [storeyId, height] of hierarchyStoreyHeights(hierarchy)) {
     hierarchy.storeyHeights.set(storeyId, height);
   }
 }

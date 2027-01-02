@@ -12,32 +12,21 @@
  * another length unit is refused.
  */
 
-import {
-  extractLengthUnitScale, extractProjectUnits, resolveOwningIfcProjectId, type IfcDataStore,
-} from '@ifc-lite/parser';
+import { projectLengthUnitScale, resolveOwningIfcProjectId, type IfcDataStore } from '@ifc-lite/parser';
 
 type UnitSource = Partial<Pick<IfcDataStore, 'source' | 'entityIndex' | 'relationships'>>;
 
-/** Metres per unit of a later project; `null` when unreadable, `undefined` when it declares none. */
-type ProjectScale = number | null | undefined;
-const projectScales = new WeakMap<object, Map<number, ProjectScale>>();
+/** `projectLengthUnitScale` of the later projects asked for, per file. */
+const projectScales = new WeakMap<object, Map<number, number | null | undefined>>();
 
 function projectIds(store: UnitSource): readonly number[] {
   // @raw-entity-enumeration-ok the unit assignments belong to the projects of the parsed file; a session creates no project
   return store.entityIndex?.byType?.get('IFCPROJECT') ?? [];
 }
 
-/** Whether the file has a project that the parsed spatial hierarchy, which holds the first one, leaves out. */
+/** Whether the file has a project beside the first one, whose units then hold for its contents only. */
 export function hasSeveralProjects(store: UnitSource): boolean {
   return projectIds(store).length > 1;
-}
-
-function ownScale(source: IfcDataStore['source'], index: IfcDataStore['entityIndex'], projectId: number): ProjectScale {
-  const units = extractProjectUnits(source, index, projectId);
-  if (units.isUnreadable('LENGTHUNIT')) return null;
-  if (units.resolvedForUnitType('LENGTHUNIT') === undefined) return undefined;
-  const scale = extractLengthUnitScale(source, index, projectId);
-  return Number.isFinite(scale) && scale > 0 ? scale : null;
 }
 
 /**
@@ -54,7 +43,7 @@ export function elementLengthUnitScale(store: UnitSource, expressId: number, fil
   if (owner === undefined || owner === projectIds(store)[0]) return fileScale;
   let known = projectScales.get(entityIndex);
   if (!known) projectScales.set(entityIndex, known = new Map());
-  if (!known.has(owner)) known.set(owner, ownScale(source, entityIndex, owner));
+  if (!known.has(owner)) known.set(owner, projectLengthUnitScale({ source, entityIndex }, owner));
   const scale = known.get(owner);
   return scale === undefined ? fileScale : scale;
 }

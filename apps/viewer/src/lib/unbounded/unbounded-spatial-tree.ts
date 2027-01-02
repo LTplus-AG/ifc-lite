@@ -16,9 +16,11 @@ import {
   IfcTypeEnum,
   IfcTypeEnumToString,
   spatialLookups,
+  spatialRoots,
   type SpatialHierarchy,
   type SpatialNode,
 } from '@ifc-lite/data';
+import { hierarchyStoreyHeights } from '../../utils/localParsingUtils.js';
 
 export const SPATIAL_PROJECT = 1;
 export const SPATIAL_SITE = 2;
@@ -48,9 +50,9 @@ export interface UnboundedSpatialTreeData {
   truncated?: boolean;
 }
 
-export function spatialMetadata(project: SpatialNode | null | undefined): Map<number, { name: string; type: string }> {
+export function spatialMetadata(hierarchy: SpatialHierarchy | undefined): Map<number, { name: string; type: string }> {
   const metadata = new Map<number, { name: string; type: string }>();
-  const stack = project ? [project] : [];
+  const stack = spatialRoots(hierarchy);
   while (stack.length > 0) {
     const node = stack.pop()!;
     metadata.set(node.expressId >>> 0, { name: node.name, type: IfcTypeEnumToString(node.type) });
@@ -256,7 +258,8 @@ export function buildSpatialHierarchyFacade(
   const elementToStorey = new Map<number, number>();
   const containedCounts = new Map<number, number>();
 
-  let project: SpatialNode | null = null;
+  // Every project of the file is a root of its own (#16085).
+  const projects: SpatialNode[] = [];
   for (const rec of data.nodes) {
     const type = KIND_TO_IFC_TYPE[rec.kind] ?? IfcTypeEnum.IfcBuildingStorey;
     const elevation = rec.elevation * (typeof lengthScale === 'number' ? lengthScale : lengthScale(rec.expressId));
@@ -270,7 +273,7 @@ export function buildSpatialHierarchyFacade(
     };
     nodeMap.set(rec.expressId, node);
     if (rec.containedCount > 0) containedCounts.set(rec.expressId, rec.containedCount);
-    if (rec.kind === SPATIAL_PROJECT && !project) project = node;
+    if (rec.kind === SPATIAL_PROJECT) projects.push(node);
     else if (rec.kind === SPATIAL_SITE) bySite.set(rec.expressId, []);
     else if (rec.kind === SPATIAL_BUILDING) byBuilding.set(rec.expressId, []);
     else if (rec.kind === SPATIAL_STOREY) {
@@ -279,12 +282,13 @@ export function buildSpatialHierarchyFacade(
     }
   }
 
-  if (!project) {
-    project = { expressId: 0, type: IfcTypeEnum.IfcProject, name: fallbackProjectName, children: [], elements: [] };
+  if (projects.length === 0) {
+    projects.push({ expressId: 0, type: IfcTypeEnum.IfcProject, name: fallbackProjectName, children: [], elements: [] });
   }
-  const attached = new Set<number>([project.expressId]);
+  const [project, ...laterProjects] = projects;
+  const attached = new Set<number>(projects.map((root) => root.expressId));
   for (const rec of data.nodes) {
-    if (rec.expressId === project.expressId) continue;
+    if (rec.kind === SPATIAL_PROJECT) continue;
     const node = nodeMap.get(rec.expressId);
     if (!node) continue;
     const parent = rec.parentId !== 0 ? nodeMap.get(rec.parentId) : undefined;
@@ -300,23 +304,17 @@ export function buildSpatialHierarchyFacade(
     }
   }
 
-  // Sort storeys by elevation ascending and compute floor-to-floor heights.
-  const sortedStoreys = [...storeyElevations.entries()].sort((a, b) => a[1] - b[1]);
-  for (let i = 0; i + 1 < sortedStoreys.length; i++) {
-    const delta = sortedStoreys[i + 1]![1] - sortedStoreys[i]![1];
-    if (delta > 0) storeyHeights.set(sortedStoreys[i]![0], delta);
-  }
-
   const reachableSpatialNodes = new Set<number>();
   const walk = (n: SpatialNode) => {
     if (reachableSpatialNodes.has(n.expressId)) return;
     reachableSpatialNodes.add(n.expressId);
     for (const c of n.children) walk(c);
   };
-  walk(project);
+  for (const root of projects) walk(root);
 
-  return {
+  const hierarchy: UnboundedSpatialHierarchyFacade = {
     project,
+    ...(laterProjects.length > 0 ? { laterProjects } : {}),
     byStorey,
     byBuilding,
     bySite,
@@ -329,6 +327,9 @@ export function buildSpatialHierarchyFacade(
     ...(data.truncated ? { truncated: true } : {}),
     getStoreyElements: (storeyId) => byStorey.get(storeyId) ?? [],
     getStoreyByElevation: (z) => findStoreyByElevation(storeyElevations, z),
-    ...spatialLookups(project, bySpace),
+    ...spatialLookups(projects, bySpace),
   };
+  // Floor to floor, within each project.
+  for (const [storeyId, height] of hierarchyStoreyHeights(hierarchy)) storeyHeights.set(storeyId, height);
+  return hierarchy;
 }

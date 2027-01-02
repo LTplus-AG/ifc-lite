@@ -14,6 +14,7 @@ import {
   IfcTypeEnum,
   findStoreyByElevation,
   spatialLookups,
+  spatialRoots,
   type SpatialHierarchy,
   type SpatialNode,
 } from '@ifc-lite/data';
@@ -42,7 +43,7 @@ interface FlatSpatialNode {
 export interface SpatialHierarchyColumns {
   /** Legacy nested tree shape; `spatialHierarchyToColumns` emits flat `nodes` so deep trees survive structuredClone / postMessage. */
   project?: SerializedSpatialNode;
-  /** Flat pre-order node table (root at index 0, each node linking to `parentIndex`). */
+  /** Flat pre-order node table (the first project at index 0, each node linking to `parentIndex`; -1 starts a project). */
   nodes?: FlatSpatialNode[];
   byStorey: Array<[number, number[]]>;
   byBuilding: Array<[number, number[]]>;
@@ -59,9 +60,9 @@ export interface SpatialHierarchyColumns {
   reachableSpatialNodes?: number[]; // #4314
 }
 
-function flattenSpatialNode(root: SpatialNode): FlatSpatialNode[] {
+function flattenSpatialNodes(roots: readonly SpatialNode[]): FlatSpatialNode[] {
   const out: FlatSpatialNode[] = [];
-  const stack: Array<{ node: SpatialNode; parentIndex: number }> = [{ node: root, parentIndex: -1 }];
+  const stack: Array<{ node: SpatialNode; parentIndex: number }> = roots.map((node) => ({ node, parentIndex: -1 })).reverse();
   while (stack.length > 0) {
     const { node, parentIndex } = stack.pop()!;
     const index = out.length;
@@ -81,7 +82,8 @@ function flattenSpatialNode(root: SpatialNode): FlatSpatialNode[] {
   return out;
 }
 
-function unflattenSpatialNodes(flat: readonly FlatSpatialNode[]): SpatialNode {
+function unflattenSpatialNodes(flat: readonly FlatSpatialNode[]): SpatialNode[] {
+  const roots: SpatialNode[] = [];
   const rebuilt = new Array<SpatialNode>(flat.length);
   for (let i = 0; i < flat.length; i++) {
     const entry = flat[i];
@@ -97,9 +99,11 @@ function unflattenSpatialNodes(flat: readonly FlatSpatialNode[]): SpatialNode {
     rebuilt[i] = node;
     if (entry.parentIndex >= 0 && entry.parentIndex < i) {
       rebuilt[entry.parentIndex].children.push(node);
+    } else if (i === 0 || entry.parentIndex < 0) {
+      roots.push(node);
     }
   }
-  return rebuilt[0];
+  return roots;
 }
 
 function deserializeSpatialNode(root: SerializedSpatialNode): SpatialNode {
@@ -138,7 +142,7 @@ export function spatialHierarchyToColumns(hierarchy: SpatialHierarchy, packPairs
     ? packIdPairs(hierarchy.elementToContainer)
     : undefined;
   return {
-    nodes: flattenSpatialNode(hierarchy.project),
+    nodes: flattenSpatialNodes(spatialRoots(hierarchy)),
     byStorey: [...hierarchy.byStorey.entries()].map(([id, els]) => [id, [...els]]),
     byBuilding: [...hierarchy.byBuilding.entries()].map(([id, els]) => [id, [...els]]),
     bySite: [...hierarchy.bySite.entries()].map(([id, els]) => [id, [...els]]),
@@ -160,9 +164,10 @@ export function spatialHierarchyToColumns(hierarchy: SpatialHierarchy, packPairs
  * Rebuild a `SpatialHierarchy` with live `Map`s and canonical lookup closures from serialized columns.
  */
 export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): SpatialHierarchy {
-  const project = columns.nodes && columns.nodes.length > 0
+  const roots = columns.nodes && columns.nodes.length > 0
     ? unflattenSpatialNodes(columns.nodes)
-    : deserializeSpatialNode(columns.project!);
+    : [deserializeSpatialNode(columns.project!)];
+  const [project, ...laterProjects] = roots;
   const byStorey = new Map<number, number[]>(columns.byStorey.map(([id, els]) => [id, [...els]]));
   const byBuilding = new Map<number, number[]>(columns.byBuilding.map(([id, els]) => [id, [...els]]));
   const bySite = new Map<number, number[]>(columns.bySite.map(([id, els]) => [id, [...els]]));
@@ -181,6 +186,7 @@ export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): S
 
   const hierarchy: SpatialHierarchy = {
     project,
+    ...(laterProjects.length > 0 ? { laterProjects } : {}),
     byStorey,
     byBuilding,
     bySite,
@@ -202,7 +208,7 @@ export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): S
       // worker boundary.
       return findStoreyByElevation(storeyElevations, z);
     },
-    ...spatialLookups(project, bySpace, packedContainer
+    ...spatialLookups(roots, bySpace, packedContainer
       ? { get: (elementId) => packedContainer().get(elementId) }
       : container),
   };

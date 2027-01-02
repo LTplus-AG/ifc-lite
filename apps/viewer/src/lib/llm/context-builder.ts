@@ -11,7 +11,7 @@
 import { useViewerStore } from '@/store';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import type { ModelContext } from './system-prompt.js';
-import { IFC_ENTITY_NAMES, IfcTypeEnum, type SpatialNode, type SpatialHierarchy } from '@ifc-lite/data';
+import { IFC_ENTITY_NAMES, IfcTypeEnum, spatialRoots, type SpatialNode, type SpatialHierarchy } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import {
   extractClassificationsOnDemand,
@@ -65,7 +65,7 @@ function collectStoreys(
     for (const child of node.children) visit(child);
   };
 
-  visit(hierarchy.project);
+  for (const root of spatialRoots(hierarchy)) visit(root);
   result.sort((a, b) => a.elevation - b.elevation);
   return result;
 }

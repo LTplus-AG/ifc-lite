@@ -67,6 +67,7 @@ export { RelationshipExtractor } from './relationship-extractor.js';
 export { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 export { propertyDefinitionsInModel } from './property-definition-members.js';
 export { SpatialHierarchyBuilder } from './spatial-hierarchy-builder.js';
+export { projectLengthScales } from './project-length-scales.js';
 export {
   CONVERSION_BASED_UNIT_FACTORS,
   SI_PREFIX_MULTIPLIERS, extractLengthUnitScale, declareLengthUnitScale,

@@ -110,7 +110,7 @@ export function listStoreys(store: IfcDataStore, overlay?: OverlayWallReader): S
   const scale = store.source
     ? safeLengthUnitScale(store.source, store.entityIndex, 'listStoreys') ?? 1
     : 1;
-  // The parsed hierarchy holds the storeys of the first project only (#14634).
+  // The parsed hierarchy leaves out a storey that no project holds (#14634).
   const laterElevation = (id: number) => hasSeveralProjects(store) ? effectiveStoreyElevation(store, null, id) : 0;
   const list = effectiveStoreyIds(store, lookup).map((id) => {
     const authored = lookup.createdAttributes(id);

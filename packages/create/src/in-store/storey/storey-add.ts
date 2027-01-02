@@ -14,6 +14,7 @@
  * separate floors at one origin, lift from the datum of that origin.
  */
 
+import { spatialRoots } from '@ifc-lite/data';
 import { generateIfcGuid, isValidIfcGuid } from '@ifc-lite/encoding';
 import { StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -253,7 +254,7 @@ function placementElevation(inventory: StoreyInventory, reference: StoreyRecord,
   const originalId = source.storeyPlacementId(reference.expressId);
   const original = originalId === null ? null : readPlacementLeaf(source, originalId);
   if (!original || !sameHeight(original.location[2] * scale, 0)) return reference.elevation;
-  const parents = spatialParents(hierarchy.project), parent = parents.get(reference.expressId);
+  const parents = spatialParents(spatialRoots(hierarchy)), parent = parents.get(reference.expressId);
   if (parent === undefined) return reference.elevation;
   const scope = [...hierarchy.storeyElevations].flatMap(([expressId, elevation]) => {
     if (parents.get(expressId) !== parent) return [];

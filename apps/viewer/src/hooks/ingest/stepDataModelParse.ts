@@ -19,7 +19,7 @@ import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import type { ModelDataWriters } from './modelDataWriters.js';
 import { toast } from '../../components/ui/toast.js';
 import { memoryAccounting } from '../../lib/perf/memoryAccounting.js';
-import { calculateStoreyHeights } from '../../utils/localParsingUtils.js';
+import { hierarchyStoreyHeights } from '../../utils/localParsingUtils.js';
 import { createSourceFingerprintCell, forwardEntityIndexTo, handOverEntityIndex, type EntityIndexSink } from '../entityIndexHandoff.js';
 import type { LoadTarget } from '../useIfcLoader.js';
 import { claimFastGeometry, type GeometryKernelLoad } from './geometryEventSource.js';
@@ -78,7 +78,7 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
       console.log(`[useIfc] Spatial tree ready for ${file.name} at ${marks.spatialReadyMs.toFixed(0)}ms`);
     }
     if (partialStore.spatialHierarchy && partialStore.spatialHierarchy.storeyHeights.size === 0 && partialStore.spatialHierarchy.storeyElevations.size > 1) {
-      const calculatedHeights = calculateStoreyHeights(partialStore.spatialHierarchy.storeyElevations);
+      const calculatedHeights = hierarchyStoreyHeights(partialStore.spatialHierarchy);
       for (const [storeyId, height] of calculatedHeights) {
         partialStore.spatialHierarchy.storeyHeights.set(storeyId, height);
       }
@@ -92,7 +92,7 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
     if (isOver()) return;
     marks.metadataCompleteMs = trace.milestone('parser.complete');
     if (dataStore.spatialHierarchy && dataStore.spatialHierarchy.storeyHeights.size === 0 && dataStore.spatialHierarchy.storeyElevations.size > 1) {
-      const calculatedHeights = calculateStoreyHeights(dataStore.spatialHierarchy.storeyElevations);
+      const calculatedHeights = hierarchyStoreyHeights(dataStore.spatialHierarchy);
       for (const [storeyId, height] of calculatedHeights) {
         dataStore.spatialHierarchy.storeyHeights.set(storeyId, height);
       }

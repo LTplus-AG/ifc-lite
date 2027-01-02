@@ -31,6 +31,7 @@
  * in the IFC schema tables.
  */
 
+import { spatialRoots } from '@ifc-lite/data';
 import { realRtcAnchorOf } from '@ifc-lite/geometry/world-frame';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -99,7 +100,7 @@ function parsedFileOf(store: IfcDataStore): ParsedFile {
   if (last && last.root === root && last.inputs.length === inputs.length
     && last.inputs.every((value, i) => Object.is(value, inputs[i]))) return last.file;
 
-  const found = new Map<number, ParsedStorey>(), unplaced = new Map<number, number>(), parents = spatialParents(root);
+  const found = new Map<number, ParsedStorey>(), unplaced = new Map<number, number>(), parents = spatialParents(spatialRoots(store.spatialHierarchy));
   for (const [id, elevation] of elevations) {
     const placement = resolveProductPlacementMeters(store, id);
     if (placement) found.set(id, { spatialParent: parents.get(id), elevation, placement });

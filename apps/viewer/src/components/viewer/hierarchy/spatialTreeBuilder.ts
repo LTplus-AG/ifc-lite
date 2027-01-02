@@ -20,7 +20,7 @@ import { effectiveSpatialMembersReader } from '@/lib/effective-spatial-members';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { effectiveEntityCount } from '@/lib/effective-entity-count';
 import { overlayViewFor, type TreeOverlay } from './treeOverlay.js';
-import { effectiveSpatialProject } from './effectiveStoreyNodes.js';
+import { effectiveSpatialRoots } from './effectiveStoreyNodes.js';
 import { summarizeObjects } from './objectCountSummary';
 import { elementRowType, emitElementsWithOtherBucket, makeShapeTest, type ElementRowView } from './elementSubtree';
 import { resolveTreeGlobalId } from './productTree';
@@ -186,6 +186,26 @@ export function buildTreeData(
 ): TreeNode[] {
   const nodes: TreeNode[] = [];
 
+  /** The rows of every project of one file, one below the other (#16085). */
+  const addSpatialTree = (
+    store: IfcDataStore, modelId: string, model: FederatedModel | undefined,
+    depth: number, parentNodeId: string, stopAtStorey: boolean,
+  ): void => {
+    const view = overlayViewFor(overlay, modelId);
+    const roots = effectiveSpatialRoots(store, view);
+    if (roots.length === 0) return;
+    const descendantSpaceCache = new Map<number, Set<number>>();
+    const hasShape = makeShapeTest(store, view, modelId, models, geometricIds, geometryReadyModelIds?.has(modelId));
+    const displayElevationOf = storeyDisplayElevationFor(modelId, store, model, georefMutations);
+    const membersOf = effectiveSpatialMembersReader(store, view);
+    for (const root of roots) {
+      buildSpatialNodes(
+        root, modelId, models, store, depth, parentNodeId, stopAtStorey, model?.idOffset ?? 0, expandedNodes, nodes,
+        descendantSpaceCache, sortMode, hasShape, displayElevationOf, view, membersOf,
+      );
+    }
+  };
+
   // Multi-model mode: unified storeys + MODELS section
   if (isMultiModel) {
     // 1. Add unified storeys at the top
@@ -310,72 +330,17 @@ export function buildTreeData(
 
       // Keep the model-specific path even when the floor also belongs to a unified row.
       if (isModelExpanded && model.ifcDataStore?.spatialHierarchy?.project) {
-        const descendantSpaceCache = new Map<number, Set<number>>();
-        const view = overlayViewFor(overlay, modelId);
-        buildSpatialNodes(
-          effectiveSpatialProject(model.ifcDataStore, view) ?? model.ifcDataStore.spatialHierarchy.project,
-          modelId,
-          models,
-          model.ifcDataStore,
-          1,
-          modelNodeId,
-          true,  // stopAtStorey = true
-          model.idOffset ?? 0,
-          expandedNodes,
-          nodes,
-          descendantSpaceCache,
-          sortMode,
-          makeShapeTest(model.ifcDataStore, view, modelId, models, geometricIds, geometryReadyModelIds?.has(modelId)),
-          storeyDisplayElevationFor(modelId, model.ifcDataStore, model, georefMutations),
-          view,
-        );
+        // stopAtStorey = true
+        addSpatialTree(model.ifcDataStore, modelId, model, 1, modelNodeId, true);
       }
     }
   } else if (models.size === 1) {
     // Single model: show full spatial hierarchy (including storeys)
     const [modelId, model] = Array.from(models.entries())[0];
-    if (model.ifcDataStore?.spatialHierarchy?.project) {
-      const descendantSpaceCache = new Map<number, Set<number>>();
-      const view = overlayViewFor(overlay, modelId);
-      buildSpatialNodes(
-        effectiveSpatialProject(model.ifcDataStore, view) ?? model.ifcDataStore.spatialHierarchy.project,
-        modelId,
-        models,
-        model.ifcDataStore,
-        0,
-        'root',
-        false,  // stopAtStorey = false (show full hierarchy)
-        model.idOffset ?? 0,
-        expandedNodes,
-        nodes,
-        descendantSpaceCache,
-        sortMode,
-        makeShapeTest(model.ifcDataStore, view, modelId, models, geometricIds, geometryReadyModelIds?.has(modelId)),
-        storeyDisplayElevationFor(modelId, model.ifcDataStore, model, georefMutations),
-        view,
-      );
-    }
-  } else if (ifcDataStore?.spatialHierarchy?.project) {
+    if (model.ifcDataStore) addSpatialTree(model.ifcDataStore, modelId, model, 0, 'root', false);
+  } else if (ifcDataStore) {
     // Legacy single-model mode (no offset)
-    const descendantSpaceCache = new Map<number, Set<number>>();
-    const view = overlayViewFor(overlay, 'legacy');
-    buildSpatialNodes(
-      effectiveSpatialProject(ifcDataStore, view) ?? ifcDataStore.spatialHierarchy.project,
-      'legacy',
-      models,
-      ifcDataStore,
-      0,
-      'root',
-      false,
-      0,
-      expandedNodes,
-      nodes,
-      descendantSpaceCache,
-      sortMode,
-      makeShapeTest(ifcDataStore, view, 'legacy', models, geometricIds, geometryReadyModelIds?.has('legacy')),
-      storeyDisplayElevationFor('legacy', ifcDataStore, undefined, georefMutations),
-      view,
-    );
+    addSpatialTree(ifcDataStore, 'legacy', undefined, 0, 'root', false);
   }
 
   return nodes;

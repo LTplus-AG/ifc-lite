@@ -193,7 +193,7 @@ export class Ifc5Exporter {
       const ifc5Class = stepTypeToClassName(stated.toUpperCase() === ifc5Type ? stated : ifc5Type);
 
       if (ifc5Class === 'IfcProject') {
-        projectExpressId = expressId;
+        projectExpressId ??= expressId; // a later project of the file is listed beside it, from `rootIds` (#16085)
       }
 
       // Get UUID path for this entity

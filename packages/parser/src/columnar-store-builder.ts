@@ -16,6 +16,7 @@ import { newSelectionRelationshipIndex } from './selection-relationship-index.js
 import { indexPropertyRelationships } from './index-property-relationships.js';
 import { buildColumnarEntitiesAndHierarchy } from './columnar-entity-table.js';
 import { SpatialHierarchyBuilder } from './spatial-hierarchy-builder.js';
+import { projectLengthScales } from './project-length-scales.js';
 import { resolveLengthUnit } from './unit-extractor.js';
 import { prepareColumnarEntities, type ColumnarEntityInput } from './columnar-entity-preparation.js';
 import { formatRepeatedExpressIdDiagnostic } from './repeated-express-ids.js';
@@ -189,7 +190,7 @@ export async function buildColumnarStore(
             strings,
             byteReader,
             entityIndex,
-            lengthUnitScale
+            projectLengthScales(byteReader, entityIndex, lengthUnitScale)
         );
         logPhase('spatial hierarchy');
     } catch (error) {

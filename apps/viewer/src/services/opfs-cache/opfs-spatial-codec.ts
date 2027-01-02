@@ -12,6 +12,7 @@
 import {
   findStoreyByElevation,
   spatialLookups,
+  spatialRoots,
   type IfcTypeEnum,
   type SpatialHierarchy,
   type SpatialNode,
@@ -38,6 +39,7 @@ export interface SerializedIdListMap {
 
 export interface SerializedSpatialHierarchy {
   project: SerializedSpatialNode;
+  laterProjects?: SerializedSpatialNode[];
   nodeElements: PayloadRef;
   byStorey: SerializedIdListMap;
   byBuilding: SerializedIdListMap;
@@ -177,12 +179,13 @@ export function packSpatialHierarchy(packer: PayloadPacker, sh: SpatialHierarchy
       children: node.children.map(encodeNode),
     };
   };
-  const project = encodeNode(sh.project);
+  const [project, ...laterProjects] = spatialRoots(sh).map(encodeNode);
   const nodeElements = packer.place(Uint32Array.from(allElements));
   const [elementToStoreyKeys, elementToStoreyVals] = packIntMap(packer, sh.elementToStorey);
   const containerPair = sh.elementToContainer ? packIntMap(packer, sh.elementToContainer) : null;
   return {
     project,
+    ...(laterProjects.length > 0 ? { laterProjects } : {}),
     nodeElements,
     byStorey: packIdListMap(packer, sh.byStorey),
     byBuilding: packIdListMap(packer, sh.byBuilding),
@@ -228,7 +231,8 @@ export function unpackSpatialHierarchy(
     }
     return node;
   };
-  const project = decodeNode(meta.project);
+  const roots = [meta.project, ...(meta.laterProjects ?? [])].map(decodeNode);
+  const [project, ...laterProjects] = roots;
   if (bad) return null;
 
   const buildByStorey = prepareIdListMap(buffer, payloadStart, payloadBytes, meta.byStorey);
@@ -260,13 +264,14 @@ export function unpackSpatialHierarchy(
   }
 
   const lazyBySpace = lazyReadonlyMap(() => hierarchy.bySpace);
-  const legacyLookups = spatialLookups(project, lazyBySpace);
-  const indexedLookups = spatialLookups(project, lazyBySpace, {
+  const legacyLookups = spatialLookups(roots, lazyBySpace);
+  const indexedLookups = spatialLookups(roots, lazyBySpace, {
     get: (elementId) => hierarchy.elementToContainer?.get(elementId),
   });
 
   const hierarchy: SpatialHierarchy = {
     project,
+    ...(laterProjects.length > 0 ? { laterProjects } : {}),
     byStorey: EMPTY_ID_LIST_MAP,
     byBuilding: EMPTY_ID_LIST_MAP,
     bySite: EMPTY_ID_LIST_MAP,

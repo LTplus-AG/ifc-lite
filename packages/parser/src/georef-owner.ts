@@ -30,6 +30,7 @@ import { isCountedValue, unwrapNominalValue } from './georef-epset.js';
 import { resolveOwningIfcProjectId } from './owning-project.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-value.js';
 import { extractLengthUnitScale } from './unit-extractor.js';
+import { projectLengthScale } from './project-length-scales.js';
 import { extractProjectUnits } from './project-units.js';
 
 type Entity = { type: string; attributes: unknown[] };
@@ -131,12 +132,8 @@ export function georeferenceOwnerProject(store: IfcDataStore, info: Georeference
  * Metres per length unit of `projectId`; `null` when its length unit cannot be read, `undefined` when it declares
  * none (the file's unit then holds). The rule of `elementLengthUnitScale` in `@ifc-lite/create`.
  */
-export function projectLengthUnitScale(store: IfcDataStore, projectId: number): number | null | undefined {
-  const units = extractProjectUnits(store.source, store.entityIndex, projectId);
-  if (units.isUnreadable('LENGTHUNIT')) return null;
-  if (units.resolvedForUnitType('LENGTHUNIT') === undefined) return undefined;
-  const scale = extractLengthUnitScale(store.source, store.entityIndex, projectId);
-  return Number.isFinite(scale) && scale > 0 ? scale : null;
+export function projectLengthUnitScale(store: Pick<IfcDataStore, 'source' | 'entityIndex'>, projectId: number): number | null | undefined {
+  return projectLengthScale(store.source, store.entityIndex, projectId);
 }
 
 /**

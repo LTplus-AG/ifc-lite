@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import type { SpatialNode } from '@ifc-lite/data';
 
 /**
  * Elevations in metres for one spatial parent and one PlacementRelTo.
@@ -35,8 +35,9 @@ type VerticalPlacement = Pick<Floor['placement'], 'origin' | 'localZ'>;
 /** World height of the frame a storey is placed in. */
 const anchorZ = ({ origin, localZ }: VerticalPlacement) => origin.z - localZ;
 
-export function spatialParents(root: NonNullable<IfcDataStore['spatialHierarchy']>['project'] | undefined): Map<number, number> {
-  const parents = new Map<number, number>(), open = root ? [root] : [];
+/** The spatial parent of every container below the projects of the file (`spatialRoots`). */
+export function spatialParents(roots: readonly SpatialNode[]): Map<number, number> {
+  const parents = new Map<number, number>(), open = [...roots];
   for (let node = open.pop(); node; node = open.pop()) {
     for (const child of node.children) {
       if (parents.has(child.expressId)) continue;

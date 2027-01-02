@@ -10,12 +10,12 @@
  * lists an element the model no longer holds.
  */
 
-import type { SpatialHierarchy, SpatialNode } from '@ifc-lite/data';
+import { spatialRoots, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import type { NewEntity } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
 import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
-import { findSpatialNode } from '@/utils/spatialNode.js';
+import { findHierarchyNode } from '@/utils/spatialNode.js';
 
 type ModelState = Pick<ViewerState, 'models' | 'ifcDataStore' | 'activeModelId'>;
 
@@ -50,10 +50,10 @@ export function unregisterAuthoredElement(hierarchy: SpatialHierarchy, entityId:
   if (contained && index >= 0) contained.splice(index, 1);
   // A copied hierarchy keeps the storey node's `elements` apart from `byStorey`
   // (see `registerAuthoredElement`); take the row out of both.
-  const listed = findSpatialNode(hierarchy.project, storeyId)?.elements;
+  const listed = findHierarchyNode(hierarchy, storeyId)?.elements;
   const at = listed && listed !== contained ? listed.indexOf(entityId) : -1;
   if (listed && at >= 0) listed.splice(at, 1);
-  if (dropChild(hierarchy.project, entityId)) hierarchy.bySpace.delete(entityId);
+  if (spatialRoots(hierarchy).some((root) => dropChild(root, entityId))) hierarchy.bySpace.delete(entityId);
 }
 
 /**

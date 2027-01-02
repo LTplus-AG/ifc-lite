@@ -2,17 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { IfcTypeEnumFromString, IfcTypeEnumToString, type SpatialNode } from '@ifc-lite/data';
+import { IfcTypeEnumFromString, IfcTypeEnumToString, spatialRoots, type SpatialNode } from '@ifc-lite/data';
 import { normalizeIfcTypeName } from '@ifc-lite/parser';
 import type { BindingModel } from './bindings.js';
 
 /** Spatial binding candidates in hierarchy order, followed by session creations. */
 export function spatialBindingNodes(model: BindingModel, typeName: string): SpatialNode[] {
-  const project = model.store.spatialHierarchy?.project;
-  if (!project) return [];
+  const pending = spatialRoots(model.store.spatialHierarchy).reverse();
+  if (pending.length === 0) return [];
   const nodes: SpatialNode[] = [];
   const seen = new Set<number>();
-  const pending = [project];
   while (pending.length > 0) {
     const node = pending.pop()!;
     if (seen.has(node.expressId)) continue;

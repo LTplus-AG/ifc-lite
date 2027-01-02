@@ -15,14 +15,8 @@
 
 import type { EntityTable, StringTable, RelationshipGraph, SpatialHierarchy, SpatialNode } from '@ifc-lite/data';
 import {
-  IfcTypeEnum,
-  RelationshipType,
-  isBuildingLikeSpatialType,
-  isSpaceLikeSpatialType,
-  isSpatialStructureType,
-  isStoreyLikeSpatialType,
-  findStoreyByElevation,
-  spatialLookups,
+  IfcTypeEnum, RelationshipType, isBuildingLikeSpatialType, isSpaceLikeSpatialType, isSpatialStructureType,
+  isStoreyLikeSpatialType, findStoreyByElevation, spatialLookups, spatialRoots,
 } from '@ifc-lite/data';
 import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
@@ -56,10 +50,12 @@ interface BuildContext {
   spaceClaims: SpaceClaim[];
   storeyClaims: StoreyClaims;
   canonicalParent: Map<number, number>; // childId -> its one allowed builder (#4095)
-  /** Spatial-structure nodes buildNode will actually visit from IfcProject
+  /** Spatial-structure nodes buildNode will actually visit from a project
    *  (see computeReachableSpatialNodes), #4310. */
   reachableSpatialNodes: Set<number>;
   attrSource?: AttributeSource;
+  /** Metres per length unit of the project being built; null when its unit cannot be read. */
+  lengthUnitScale: number | null;
   /** One extractor reused across the recursion so LongName reads don't re-allocate per node. */
   attrExtractor?: EntityExtractor;
 }
@@ -75,7 +71,8 @@ export class SpatialHierarchyBuilder {
    * Fresh-parse build. Extracts storey elevations from the source buffer.
    * Throws if no IfcProject is present.
    *
-   * @param lengthUnitScale - Scale to convert IFC length values to meters (e.g. 0.001 for millimeters).
+   * @param lengthUnitScale - Scale to convert IFC length values to meters (e.g. 0.001 for millimeters), or that of each
+   *   project by express id, null where it cannot be read: its storeys then have no elevation (`projectLengthScales`).
    */
   build(
     entities: EntityTable,
@@ -83,7 +80,7 @@ export class SpatialHierarchyBuilder {
     _strings: StringTable,
     source: Uint8Array | IfcSourceBytes,
     entityIndex: { byId: { get(expressId: number): EntityRef | undefined } },
-    lengthUnitScale: number = 1.0
+    lengthUnitScale: number | ((projectId: number) => number | null) = 1.0
   ): SpatialHierarchy {
     const hierarchy = this.assemble(entities, relationships, { source, entityIndex, lengthUnitScale }, true);
     // assemble only returns undefined when throwOnNoProject is false.
@@ -121,7 +118,7 @@ export class SpatialHierarchyBuilder {
     // so ContainsElements resolution below never depends on this node's own
     // position in the traversal (#4310) - see computeReachableSpatialNodes.
     const canonicalParent = computeCanonicalParent(entities, relationships);
-    const reachableSpatialNodes = computeReachableSpatialNodes(projectIds[0], canonicalParent);
+    const reachableSpatialNodes = computeReachableSpatialNodes(projectIds, canonicalParent);
     const elementToStorey = new Map<number, number>();
     const ctx: BuildContext = {
       entities,
@@ -139,10 +136,17 @@ export class SpatialHierarchyBuilder {
       canonicalParent,
       reachableSpatialNodes,
       attrSource,
+      lengthUnitScale: null,
       attrExtractor: attrSource ? new EntityExtractor(attrSource.source) : undefined,
     };
 
-    const projectNode = this.buildNode(projectIds[0], ctx);
+    // A file can hold several projects, each with its own length unit (#16085).
+    const [project, ...laterProjects] = projectIds.map((projectId) => {
+      const scale = attrSource?.lengthUnitScale ?? null;
+      ctx.lengthUnitScale = typeof scale === 'function' ? scale(projectId) : scale;
+      return this.buildNode(projectId, ctx);
+    });
+    const roots = { project, ...(laterProjects.length > 0 ? { laterProjects } : {}) };
     ctx.storeyClaims.claimThroughSpaces(ctx.spaceClaims);
 
     if (ctx.byStorey.size === 0) {
@@ -155,7 +159,7 @@ export class SpatialHierarchyBuilder {
     const { byStorey, byBuilding, bySite, bySpace, storeyElevations, elementToContainer } = ctx;
 
     return {
-      project: projectNode,
+      ...roots,
       byStorey,
       byBuilding,
       bySite,
@@ -179,7 +183,7 @@ export class SpatialHierarchyBuilder {
         return findStoreyByElevation(storeyElevations, z);
       },
 
-      ...spatialLookups(projectNode, bySpace, elementToContainer),
+      ...spatialLookups(spatialRoots(roots), bySpace, elementToContainer),
     };
   }
 
@@ -238,8 +242,8 @@ export class SpatialHierarchyBuilder {
 
     // Storey elevation (fresh path only): apply unit scale to convert to meters.
     let elevation: number | undefined;
-    if (typeEnum === IfcTypeEnum.IfcBuildingStorey && ctx.attrSource) {
-      const { source, entityIndex, lengthUnitScale } = ctx.attrSource;
+    if (typeEnum === IfcTypeEnum.IfcBuildingStorey && ctx.attrSource && ctx.lengthUnitScale !== null) {
+      const { source, entityIndex } = ctx.attrSource;
       let rawElevation = extractElevation(expressId, source, entityIndex);
       if (rawElevation === undefined) {
         // Elevation is optional and frequently null (Revit / ArchiCAD). Fall back
@@ -248,7 +252,7 @@ export class SpatialHierarchyBuilder {
         rawElevation = extractPlacementElevation(expressId, source, entityIndex);
       }
       if (rawElevation !== undefined) {
-        elevation = rawElevation * lengthUnitScale;
+        elevation = rawElevation * ctx.lengthUnitScale;
         ctx.storeyElevations.set(expressId, elevation);
       }
     }

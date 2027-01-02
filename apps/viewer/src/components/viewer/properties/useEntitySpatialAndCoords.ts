@@ -16,6 +16,7 @@ import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geomet
 import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
+import { findHierarchyNode } from '@/utils/spatialNode';
 import { placementFor } from '@/lib/model-placement/state';
 import { getEffectiveGeoreference, getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import { displayStoreyElevationMeters } from '@/lib/geo/storey-elevation';
@@ -290,15 +291,7 @@ export function useEntitySpatialAndCoords({
     if (!isSpatialStructureTypeName(typeName)) return null;
 
     const stats: SpatialContainmentStat[] = [];
-    const findNode = (node: { expressId: number; children: { expressId: number; children: unknown[]; elements: number[]; name: string; type: number }[]; elements: number[]; name: string; type: number }, targetId: number): typeof node | null => {
-      if (node.expressId === targetId) return node;
-      for (const child of node.children) {
-        const found = findNode(child as typeof node, targetId);
-        if (found) return found;
-      }
-      return null;
-    };
-    const spatialNode = findNode(hierarchy.project as Parameters<typeof findNode>[0], expressId);
+    const spatialNode = findHierarchyNode(hierarchy, expressId);
 
     if (spatialNode) {
       if (spatialNode.children.length > 0) {

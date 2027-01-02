@@ -6,6 +6,7 @@ import { useTranslation } from '@/i18n';
 import type { LayerGrouping } from './presentationLayerGroups';
 
 import { useMemo, useState, useCallback, useEffect, useReducer, useRef } from 'react';
+import { spatialRoots } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { useViewerStore, type FederatedModel } from '@/store';
@@ -103,12 +104,12 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
   );
 
   // Keep the initial expansion with the loaded hierarchy until all data is cleared.
-  const project = models.size === 1
-    ? models.values().next().value?.ifcDataStore?.spatialHierarchy?.project
-    : models.size === 0 ? ifcDataStore?.spatialHierarchy?.project : undefined;
-  if (!hasInitializedExpansion && (project || models.size > 1)) {
+  const projects = spatialRoots(models.size === 1
+    ? models.values().next().value?.ifcDataStore?.spatialHierarchy
+    : models.size === 0 ? ifcDataStore?.spatialHierarchy : undefined);
+  if (!hasInitializedExpansion && (projects.length > 0 || models.size > 1)) {
     const initial = new Set<string>();
-    if (project) {
+    for (const project of projects) {
       const rootId = `root-${project.expressId}`;
       initial.add(rootId);
       for (const site of project.children ?? []) {
@@ -116,7 +117,8 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
         initial.add(siteId);
         for (const building of site.children ?? []) initial.add(`${siteId}-${building.expressId}`);
       }
-    } else {
+    }
+    if (projects.length === 0) {
       // Roughly 60% of the viewport is available for 36px hierarchy rows.
       const maxVisibleItems = Math.floor((window.innerHeight * 0.6) / 36);
       if (unifiedStoreys.length + models.size <= maxVisibleItems) {

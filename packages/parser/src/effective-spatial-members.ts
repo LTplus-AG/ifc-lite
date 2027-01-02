@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isSpatialStructureTypeName } from '@ifc-lite/data';
+import { isSpatialStructureTypeName, spatialRoots } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { EffectiveRelationshipOverlay } from './effective-relationship-overlay.js';
 import { canonicalEntityName, effectiveSpatialEdges } from './effective-spatial-edges.js';
@@ -30,8 +30,8 @@ export function effectiveSpatialMemberIds(
       ?? hierarchy.byBuilding.get(containerId)
       ?? hierarchy.bySite.get(containerId)
       ?? hierarchy.bySpace.get(containerId)
-      // The project has no map of its own; the tree lists what it aggregates.
-      ?? (hierarchy.project?.expressId === containerId ? hierarchy.project.elements : []);
+      // A project has no map of its own; the tree lists what it aggregates.
+      ?? spatialRoots(hierarchy).find((root) => root.expressId === containerId)?.elements ?? [];
 }
 
 /**

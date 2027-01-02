@@ -40,12 +40,13 @@ use ifc_lite_core::EntityDecoder;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
-/// Build spatial hierarchy from relationships.
+/// Build spatial hierarchy from relationships. `project_ids` are the file's projects in file order.
 pub(super) fn build_spatial_hierarchy(
     relationships: &[Relationship],
     entities: &[EntityMetadata],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    project_ids: &[u32],
     units: &super::material_units::MaterialUnitContext,
     refused: &RefusedRecords,
 ) -> SpatialHierarchyData {
@@ -63,19 +64,17 @@ pub(super) fn build_spatial_hierarchy(
     });
     let maps = SpatialMaps::split(relationships, &entity_map);
 
-    // Find project (root): the one locator's first project, 0 for none.
-    let project_id = decoder.project_id().unwrap_or(0);
-
     // Build all spatial nodes with full information
     let mut nodes_map: FxHashMap<u32, SpatialNode> = FxHashMap::default();
 
-    // Build nodes recursively starting from project. `visited` tracks every
+    // Build nodes recursively starting from every project of the file, each in
+    // its own length unit (#16085). `visited` tracks every
     // entity the walk actually reached, including one excluded for depth
     // (see build_spatial_nodes_recursive) - it survives the call so the
     // orphan-fill pass below can tell "reached and deliberately excluded"
     // apart from "never reached at all".
     let mut visited: FxHashSet<u32> = FxHashSet::default();
-    if project_id != 0 {
+    for &project_id in project_ids {
         build_spatial_nodes_recursive(
             project_id,
             0,
@@ -87,7 +86,7 @@ pub(super) fn build_spatial_hierarchy(
             &mut decoder,
             &mut nodes_map,
             &mut visited,
-            units.scale_for(project_id),
+            units.storey_scale(project_id),
         );
     }
 
@@ -130,7 +129,8 @@ pub(super) fn build_spatial_hierarchy(
 
     SpatialHierarchyData {
         nodes: nodes_map.into_values().collect(),
-        project_id,
+        // The first project; 0 for none. The later ones are the other IfcProject nodes.
+        project_id: project_ids.first().copied().unwrap_or(0),
         element_to_storey: lookups.storey,
         element_to_building: lookups.building,
         element_to_site: lookups.site,
@@ -259,7 +259,11 @@ impl SpatialMaps {
                     // duplicate aggregates edge naming a different parent for the same
                     // child is dropped here. The walk removes repeated same-parent edges.
                     // A nested space counts as aggregated by now; no other node nests.
-                    if rel_type_upper == "IFCRELAGGREGATES" && canonical_parent.get(&rel.related_id) == Some(&rel.relating_id) {
+                    // A project is a root, also where another project aggregates it (#16085).
+                    if rel_type_upper == "IFCRELAGGREGATES"
+                        && !is_project(&rel.related_id)
+                        && canonical_parent.get(&rel.related_id) == Some(&rel.relating_id)
+                    {
                         spatial_children_map
                             .entry(rel.relating_id)
                             .or_default()

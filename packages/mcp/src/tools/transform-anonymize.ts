@@ -61,8 +61,8 @@ function anonymizeSeeds(m: LoadedModel, input: Record<string, unknown>): Set<num
     const isId = /^#\d+$/.test(key);
     const id = isId ? key.slice(1) : key;
     const storeys = m.bim.storeys();
-    // A bare number is an id or an exact name, never a fragment ('1' must not pick 'Level 10').
-    const fragment = isId || /^\d+$/.test(key) ? [] : storeys.filter((s) => s.name?.trim().toLowerCase().includes(key.toLowerCase()));
+    // A '#' selector or bare number is never a fragment ('1' must not pick 'Level 10', '#12a' must not pick 'Level #12A East').
+    const fragment = key.startsWith('#') || /^\d+$/.test(key) ? [] : storeys.filter((s) => s.name?.trim().toLowerCase().includes(key.toLowerCase()));
     const byId = storeys.find((s) => s.globalId === key) ?? storeys.find((s) => String(s.ref.expressId) === id);
     // Name first, then LongName, as extract's --storey resolves it.
     const longName = (s: (typeof storeys)[number]) =>
@@ -77,7 +77,17 @@ function anonymizeSeeds(m: LoadedModel, input: Record<string, unknown>): Set<num
     const exact = byId ?? named[0];
     if (!exact && fragment.length > 1) throw invalid(`storey: '${key}' matches ${fragment.map((s) => s.name).join(', ')}; name one exactly.`);
     const storey = exact ?? fragment[0];
-    if (!storey) throw new ToolExecutionError({ code: ToolErrorCode.ENTITY_NOT_FOUND, message: `storey: ${key} not found (available: ${storeys.map((s) => s.name).filter(Boolean).join(', ') || 'none'}).` });
+    if (!storey) {
+      const hint = isId
+        ? '; #digits selects an express id only, never a storey name'
+        : key.startsWith('#')
+          ? '; a selector starting with # matches an express id (#digits) or an exact storey name, not a fragment'
+          : '';
+      throw new ToolExecutionError({
+        code: ToolErrorCode.ENTITY_NOT_FOUND,
+        message: `storey: ${key} not found (available: ${storeys.map((s) => s.name).filter(Boolean).join(', ') || 'none'}${hint}).`,
+      });
+    }
     const contained = m.bim.contains(storey.ref);
     if (contained.length === 0) throw invalid(`storey: ${key} contains nothing.`);
     for (const e of contained) seeds.add(e.ref.expressId);

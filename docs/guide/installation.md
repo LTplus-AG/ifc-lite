@@ -317,6 +317,7 @@ For quick prototyping without a build step:
   import { parseModel } from 'https://cdn.jsdelivr.net/npm/@ifc-lite/parser@11.10.0/+esm';
 
   const response = await fetch('model.ifc');
+  if (!response.ok) throw new Error(response.statusText);
   const buffer = await response.arrayBuffer();
   const { store, report } = await parseModel(buffer);
   if (report.completeness !== 'complete') {
@@ -356,7 +357,9 @@ For geometry processing with WASM, initialize the WASM module explicitly. This e
 ```typescript
 import { parseModel } from '@ifc-lite/parser';
 
-const buffer = await fetch('model.ifc').then(r => r.arrayBuffer());
+const response = await fetch('model.ifc');
+if (!response.ok) throw new Error(response.statusText);
+const buffer = await response.arrayBuffer();
 const { store, report } = await parseModel(buffer);
 if (report.completeness !== 'complete') {
   throw new Error(`Incomplete parse: ${report.completeness}`);

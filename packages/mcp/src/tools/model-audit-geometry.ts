@@ -206,22 +206,22 @@ export function buildAuditGeometryCoverageFromSummary(
       const reasons = cached.unsupportedItemsByType.length > 0 ? ` (${formatReasonCounts(cached.unsupportedItemsByType)})` : '';
       const msg = `${cached.totalUnsupportedItems} dropped representation item${cached.totalUnsupportedItems === 1 ? '' : 's'}${reasons}`;
       parts.push(msg);
+      // Omit entityCount: totalUnsupportedItems counts dropped representation items / openings, not distinct products.
       issues.push({
         severity: 'warning',
         category: 'geometry',
         rule: 'geometry-dropped-items',
-        entityCount: cached.totalUnsupportedItems,
         message: `Cached geometry diagnostics for this revision reported ${msg}.`,
       });
     }
     if (cached.totalBudgetRefusals > 0) {
       const msg = `${cached.totalBudgetRefusals} work-budget refusal${cached.totalBudgetRefusals === 1 ? '' : 's'}`;
       parts.push(msg);
+      // Omit entityCount: totalBudgetRefusals counts refusal events, which may be unattributed or multiple per product.
       issues.push({
         severity: 'warning',
         category: 'geometry',
         rule: 'geometry-budget-refusals',
-        entityCount: cached.totalBudgetRefusals,
         message: `Cached geometry diagnostics for this revision reported ${msg}.`,
       });
     }

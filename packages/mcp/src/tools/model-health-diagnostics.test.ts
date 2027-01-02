@@ -396,4 +396,119 @@ describe('model_audit geometry coverage reporting', () => {
       },
     });
   });
+
+  it('omits entityCount on geometry-dropped-items and geometry-budget-refusals while preserving totals and silentNoOps host count', async () => {
+    const filePath = join(root, 'audit-dropped-refusals.ifc');
+    await writeFile(filePath, cutProxyIfc('.DIFFERENCE.'), 'utf-8');
+    ctx.registry.add(await loadIfcModel(filePath, { modelId: 'dropped-refusals' }));
+
+    vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'ensureExtras').mockResolvedValue(undefined);
+    vi.spyOn(GeometryProcessor.prototype, 'getApi').mockReturnValue({} as unknown as ReturnType<GeometryProcessor['getApi']>);
+    vi.spyOn(GeometryProcessor.prototype, 'diagnoseGeometry').mockReturnValue({
+      ...sampleFailureDiagnostics(),
+      totalCsgFailures: 0,
+      productsWithFailures: 0,
+      failuresByReason: [],
+      totalUnsupportedItems: 3,
+      unsupportedItemsByType: [
+        { reason: 'IfcTessellatedFaceSet', count: 2 },
+        { reason: 'IfcBSplineSurfaceWithKnots', count: 1 },
+      ],
+      totalBudgetRefusals: 2,
+      budgetRefusals: [
+        {
+          budget: 'logical mapped attempts',
+          limit: 100,
+          reached: 101,
+          sourceId: 50,
+          productId: null,
+          productType: null,
+          GlobalId: null,
+        },
+      ],
+      silentNoOps: 2,
+    });
+
+    const diag = await runTool('model_diagnose_geometry', {});
+    expect(diag.structuredContent).toMatchObject({
+      status: 'issues_found',
+      totalUnsupportedItems: 3,
+      totalBudgetRefusals: 2,
+      silentNoOps: 2,
+    });
+
+    const audited = await runTool('model_audit', {});
+    const auditedText = textOf(audited);
+    expect(auditedText).toContain('3 dropped representation items (IfcTessellatedFaceSet: 2, IfcBSplineSurfaceWithKnots: 1)');
+    expect(auditedText).toContain('2 work-budget refusals');
+    expect(auditedText).toContain('2 silent rectangular no-ops');
+
+    const payload = audited.structuredContent as {
+      issues: Array<{ category: string; rule: string; severity: string; message: string; entityCount?: number }>;
+      geometryCoverage: {
+        checked: boolean;
+        status: string;
+        source: string;
+        totalCsgFailures: number;
+        productsWithFailures: number;
+        failuresByReason: Array<{ reason: string; count: number }>;
+        totalUnsupportedItems?: number;
+        unsupportedItemsByType?: Array<{ reason: string; count: number }>;
+        totalBudgetRefusals?: number;
+        silentNoOps?: number;
+        note: string;
+      };
+    };
+    expect(payload.geometryCoverage).toMatchObject({
+      checked: true,
+      status: 'issues_found',
+      source: 'cached_model_diagnose_geometry',
+      totalCsgFailures: 0,
+      productsWithFailures: 0,
+      failuresByReason: [],
+      totalUnsupportedItems: 3,
+      unsupportedItemsByType: [
+        { reason: 'IfcTessellatedFaceSet', count: 2 },
+        { reason: 'IfcBSplineSurfaceWithKnots', count: 1 },
+      ],
+      totalBudgetRefusals: 2,
+      silentNoOps: 2,
+    });
+    expect(payload.geometryCoverage.note).toContain('3 dropped representation items (IfcTessellatedFaceSet: 2, IfcBSplineSurfaceWithKnots: 1)');
+    expect(payload.geometryCoverage.note).toContain('2 work-budget refusals');
+    expect(payload.geometryCoverage.note).toContain('2 silent rectangular no-ops');
+
+    const droppedIssue = payload.issues.find((i) => i.rule === 'geometry-dropped-items');
+    expect(droppedIssue).toBeDefined();
+    expect(droppedIssue).toMatchObject({
+      severity: 'warning',
+      category: 'geometry',
+      rule: 'geometry-dropped-items',
+    });
+    expect(droppedIssue?.entityCount).toBeUndefined();
+    expect(droppedIssue).not.toHaveProperty('entityCount');
+    expect(droppedIssue?.message).toContain('3 dropped representation items (IfcTessellatedFaceSet: 2, IfcBSplineSurfaceWithKnots: 1)');
+
+    const refusalIssue = payload.issues.find((i) => i.rule === 'geometry-budget-refusals');
+    expect(refusalIssue).toBeDefined();
+    expect(refusalIssue).toMatchObject({
+      severity: 'warning',
+      category: 'geometry',
+      rule: 'geometry-budget-refusals',
+    });
+    expect(refusalIssue?.entityCount).toBeUndefined();
+    expect(refusalIssue).not.toHaveProperty('entityCount');
+    expect(refusalIssue?.message).toContain('2 work-budget refusals');
+
+    const silentNoOpIssue = payload.issues.find((i) => i.rule === 'geometry-silent-no-ops');
+    expect(silentNoOpIssue).toBeDefined();
+    expect(silentNoOpIssue).toMatchObject({
+      severity: 'warning',
+      category: 'geometry',
+      rule: 'geometry-silent-no-ops',
+      entityCount: 2,
+    });
+    expect(silentNoOpIssue?.message).toContain('2 silent rectangular no-ops');
+  });
 });

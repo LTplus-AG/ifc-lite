@@ -9,7 +9,7 @@
 # Build (from a directory containing the release artifacts in ./dist):
 #   docker build --platform=linux/amd64 \
 #     -f docker/rattle/Dockerfile \
-#     -t ghcr.io/ltplus-ag/ifc-lite-rattle:latest \
+#     -t ghcr.io/ltplus-ag/ifc-lite-rattle:v0.3.0 \
 #     /path/to/rattle-release-dist
 #
 # Publish: .github/workflows/rattle-containers.yml builds, tests and pushes this
@@ -17,7 +17,7 @@
 #
 # Run (Linux, macOS Intel/Apple Silicon, Windows Docker Desktop / WSL2):
 #   ifc-lite validate model.ifc --verified \
-#     --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest
+#     --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:v0.3.0
 
 FROM --platform=linux/amd64 alpine:3.21 AS verify
 

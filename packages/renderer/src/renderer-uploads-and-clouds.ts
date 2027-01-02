@@ -327,6 +327,7 @@ export function loadRendererGeometry<TPipeline, TDevice>(
         return { ok: true, value: undefined };
     }
 
+    const meshCount = meshes.length; // an onDeviceLost listener may empty the array during the upload
     const pipeline = host.getPipeline();
     const outcome = runGuardedGpuUpload(host.isDeviceLost, () => {
         if (!pipeline) throw new Error('Renderer not initialized. Call init() first.');
@@ -336,7 +337,7 @@ export function loadRendererGeometry<TPipeline, TDevice>(
         console.log(`[Renderer] Loaded ${meshes.length} meshes`);
         host.camera.setSceneBounds(host.getModelBounds(), { preservePerspectivePick: true });
     }, (error) => host.reportUploadLoss(error, { silent: true }));
-    return warnRefusedUpload('loadGeometry', meshes.length, outcome);
+    return warnRefusedUpload('loadGeometry', meshCount, outcome);
 }
 
 export function addRendererMeshes<TPipeline, TDevice>(
@@ -348,6 +349,7 @@ export function addRendererMeshes<TPipeline, TDevice>(
     if (!host.device.isInitialized() || !host.getPipeline()) throw new Error('Renderer not initialized. Call init() first.');
     if (meshes.length === 0) return { ok: true, value: undefined };
 
+    const meshCount = meshes.length; // an onDeviceLost listener may empty the array during the upload
     const pipeline = host.getPipeline();
     const outcome = runGuardedGpuUpload(host.isDeviceLost, () => {
         if (!pipeline) throw new Error('Renderer not initialized. Call init() first.');
@@ -356,7 +358,7 @@ export function addRendererMeshes<TPipeline, TDevice>(
         host.modelBoundsTracker.updateFromMeshes(meshes, (index) => host.scene.getModelTranslation(index));
         host.camera.setSceneBounds(host.getModelBounds(), { preservePerspectivePick: true });
     }, (error) => host.reportUploadLoss(error, { silent: true }));
-    return warnRefusedUpload('addMeshes', meshes.length, outcome);
+    return warnRefusedUpload('addMeshes', meshCount, outcome);
 }
 
 export function fitRendererCameraToView(

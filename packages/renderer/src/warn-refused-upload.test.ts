@@ -154,6 +154,18 @@ describe('Renderer refused upload warnings', () => {
     assert.deepStrictEqual(lostEvents, [{ message: 'invalid state', reason: 'gpu-upload-exception' }]);
   });
 
+  it('counts the shapes of the call even when a device-lost listener empties the array', () => {
+    for (const method of ['loadGeometry', 'addMeshes'] as const) {
+      const h = makeRenderer(() => { throw new DOMException('invalid state', 'InvalidStateError'); });
+      const batch = [triangle(1), triangle(2)];
+      h.renderer.onDeviceLost(() => { batch.length = 0; });
+      const warnings = captureWarnings(() => { h.renderer[method](batch, true); });
+      assert.equal(batch.length, 0);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], new RegExp(`${method} \\(2 shapes\\)`));
+    }
+  });
+
   it('retains the exact outcome when the upload throws an unstringifiable value like Object.create(null)', () => {
     const nullProto = Object.create(null) as unknown;
     const hNull = makeRenderer(() => { throw nullProto; });

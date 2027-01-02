@@ -106,9 +106,32 @@ fn at_1_54() -> [f64; 2] {
     [x + t * (1. - x), y + t * (1. - y)]
 }
 
+/// Where a placement at `station` stands: on the arc of the gradient curve
+/// `#23`, on the chords of the composite `#21` and of every drawn axis.
+fn placed(basis: u32, station: f64, on_chords: [f64; 2]) -> [f64; 2] {
+    if basis == 23 { [station.sin(), 1. - station.cos()] } else { on_chords }
+}
+
 /// Distance between stations 1.54 and pi/2 along that chord.
 fn end_span() -> f64 {
     (FRAC_PI_2 - 1.54) / FRAC_PI_4 * 2. * FRAC_PI_8.sin()
+}
+
+/// Placed objects take the direction of the arc too, so a part beside the deck
+/// keeps its distance to it. On chords its X axis was up to pi/8 off here.
+#[test]
+fn a_placement_on_a_gradient_curve_heads_along_the_arc() {
+    for station in [0.3, FRAC_PI_4, 1.54] {
+        let source = model(&quarter(), 23, station, FRAC_PI_2);
+        let mut decoder = EntityDecoder::with_index(&source, build_entity_index(&source));
+        let entity = decoder.decode_by_id(102).unwrap();
+        let m = GeometryRouter::new()
+            .resolve_linear_placement_local_strict(&entity, &mut decoder)
+            .unwrap();
+        close([m[0], m[1], m[2]], [station.cos(), station.sin()], "X axis");
+        close([m[4], m[5], m[6]], [-station.sin(), station.cos()], "Y axis");
+        close([m[12], m[13], m[14]], placed(23, station, [0.; 2]), "origin");
+    }
 }
 
 // The two chords are 1.530734 long, so clamping put both stations on the end.
@@ -121,7 +144,7 @@ fn stations_past_the_chord_length_stay_distinct() {
         assert!((axis.length_m() - FRAC_PI_2).abs() < 1e-12);
         for (station, placement, expected) in [(1.54, 102, at_1_54()), (FRAC_PI_2, 105, [1., 1.])] {
             let what = format!("#{basis} station {station}");
-            close(origin(&source, placement), expected, &what);
+            close(origin(&source, placement), placed(basis, station, expected), &what);
             close(axis.evaluate(station).unwrap().point, expected, &what);
         }
     }
@@ -134,9 +157,12 @@ fn stations_past_the_chord_length_stay_distinct() {
 fn a_loft_over_the_end_of_an_arc_has_its_volume() {
     for basis in [21, 23] {
         let source = model(&quarter(), basis, 1.54, FRAC_PI_2);
+        // On the gradient curve the sections stand on the arc itself, and the
+        // section's centre is on it. The composite is still walked by chords.
+        let span = if basis == 23 { FRAC_PI_2 - 1.54 } else { end_span() };
         for solid in [107, 110, 113] {
             let volume = signed_volume(&mesh(&source, solid));
-            let expected = 0.2 * 0.1 * end_span();
+            let expected = 0.2 * 0.1 * span;
             assert!(
                 (volume - expected).abs() < 1e-3 * expected,
                 "#{basis} #{solid}: {volume} vs {expected}"
@@ -212,6 +238,8 @@ fn zero_length_markers_on_an_ellipse_keep_the_segment_stations() {
         );
         let curve = line_arc_line(&markers, segments);
         for basis in [21, 23] {
+            // The gradient curve reads the last line itself, which ends at 11.
+            let end = if basis == 23 { 11. } else { end };
             for (station, expected) in [
                 (5., [5., 0.]),
                 (10., [10., 0.]),

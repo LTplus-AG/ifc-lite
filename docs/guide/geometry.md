@@ -1346,6 +1346,8 @@ cut also counts as a CSG failure.
 
 One entry in `budgetRefusals` is not a work limit: `length in mm of a sectioned solid on its line`. The solid's sections run past the end of its `IfcPolyline`, so it is drawn up to that end. `limit` is the drawn length, `reached` the authored one. The viewer's load report and the CLI show it on a line of its own.
 
+`pieces between two sections of a sectioned solid` is a work limit, but the solid is drawn: staying within the chord tolerance takes `reached` pieces, and it has `limit`.
+
 Representation work-budget diagnostics carry `totalBudgetRefusals` and at most sixteen `budgetRefusals` details. Each detail names its budget, limit, reached demand, source id and owning product (including type products and GlobalId where available). Identical refusals are counted once per router drain; suppressed representation policies remain suppressed. Retained transactions return their refusal directly rather than adding a second model-lifetime log. The Load Report marks budget-only loads as incomplete and lists known affected products.
 
 ## Next Steps

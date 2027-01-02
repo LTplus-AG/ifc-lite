@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Which part of a sectioned solid lies on its line, decided on the sections alone.
-use super::{keep_part_on_line, Authored};
+use super::{keep_part_on_line, Authored, LineCut};
 use crate::processors::sectioned::sectioned_positions::PositionAlongDirectrix;
 use crate::profile::Profile2D;
 use nalgebra::Point2;
@@ -22,7 +22,10 @@ fn at(station: f64, width: f64) -> Authored {
 fn kept(stations: &[f64], end: f64) -> Option<(Vec<f64>, Option<(f64, f64)>)> {
     let mut authored: Vec<_> = stations.iter().map(|&s| at(s, 1.0)).collect();
     let cut = keep_part_on_line(&mut authored, end, 7).ok()?;
-    Some((authored.iter().map(|a| a.1.distance_along).collect(), cut.map(|c| (c.drawn, c.missing))))
+    Some((authored.iter().map(|a| a.1.distance_along).collect(), cut.map(|c| match c {
+        LineCut::PastEnd { drawn, missing, .. } => (drawn, missing),
+        LineCut::TooFewPieces { .. } => unreachable!("only counts length"),
+    })))
 }
 
 #[test]

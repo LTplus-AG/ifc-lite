@@ -51,23 +51,31 @@ pub(super) struct BudgetRefusalLog {
 /// the list already names the product and its `GlobalId`. The viewer and the
 /// CLI know this name and give it its own line.
 const LENGTH_ON_LINE_MM: &str = "length in mm of a sectioned solid on its line";
+/// A sectioned solid drawn with fewer pieces than its curve needs.
+const PIECES_OF_SPAN: &str = "pieces between two sections of a sectioned solid";
 
-/// A shortened solid that waits for its walk to end, which names the element.
+/// A line cut that waits for its walk to end, which names the element.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct PendingLineCut { source_id: u32, drawn_mm: u32, authored_mm: u64 }
+pub(super) struct PendingLineCut { source_id: u32, budget: &'static str, drawn: u32, authored: u64 }
 
 impl GeometryRouter {
     /// Keep a line cut until its walk ends: the item step does not know the
     /// element. Silent inside a source scope that does not record, and when
-    /// both lengths read the same in whole millimetres.
+    /// both lengths are the same in whole millimetres.
     #[cold]
     #[inline(never)]
     pub(crate) fn record_line_cut(&self, cut: &crate::processors::LineCut) {
+        use crate::processors::LineCut;
         let mm = |length: f64| (length * self.unit_scale() * 1000.0).round();
-        let (drawn_mm, authored_mm) = (mm(cut.drawn) as u32, mm(cut.drawn + cut.missing) as u64);
+        let (source_id, budget, drawn, authored) = match *cut {
+            LineCut::PastEnd { source_id, drawn, missing } =>
+                (source_id, LENGTH_ON_LINE_MM, mm(drawn) as u32, mm(drawn + missing) as u64),
+            LineCut::TooFewPieces { source_id, drawn, needed } =>
+                (source_id, PIECES_OF_SPAN, drawn as u32, needed as u64),
+        };
         let mut state = self.unsupported.borrow_mut();
-        if state.records() && u64::from(drawn_mm) != authored_mm {
-            state.line_cuts.push(PendingLineCut { source_id: cut.source_id, drawn_mm, authored_mm });
+        if state.records() && u64::from(drawn) != authored {
+            state.line_cuts.push(PendingLineCut { source_id, budget, drawn, authored });
         }
     }
 
@@ -89,7 +97,7 @@ impl GeometryRouter {
     fn report_line_cuts(&self, start: usize, owner: Option<&DecodedEntity>) {
         let cuts = self.unsupported.borrow_mut().line_cuts.split_off(start);
         for cut in cuts {
-            self.record_budget_refusal(cut.source_id, LENGTH_ON_LINE_MM, cut.drawn_mm, cut.authored_mm, owner);
+            self.record_budget_refusal(cut.source_id, cut.budget, cut.drawn, cut.authored, owner);
         }
     }
 

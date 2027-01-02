@@ -72,14 +72,10 @@ impl ProfileProcessor {
     ) -> Result<DirectrixSamples> {
         self.set_tessellation_quality(quality);
         if directrix.ifc_type == IfcType::IfcGradientCurve {
-            if let Some(samples) = self.get_gradient_directrix(directrix, decoder, start, end)? {
-                return Ok(samples);
-            }
+            return self.get_gradient_directrix(directrix, decoder, start, end);
         }
         let lengths = [start, end].iter().any(|m| matches!(m, Some(CurveMeasure::Length(_))));
-        // A gradient curve that could not be evaluated keeps its refusal below:
-        // a length along its flat base would be the wrong length.
-        let points = if lengths && directrix.ifc_type != IfcType::IfcGradientCurve {
+        let points = if lengths {
             self.get_length_trimmed_points(directrix, decoder, start, end, quality)?
         } else {
             let (start, end) = (start.map(CurveMeasure::value), end.map(CurveMeasure::value));
@@ -93,28 +89,36 @@ impl ProfileProcessor {
     /// - A parameter is the `BaseCurve`'s, which is horizontal distance when
     ///   the base is a composite of length-measured `IfcCurveSegment`s (every
     ///   alignment export). Any other base has a parameter this reader does
-    ///   not map, so a parameter trim on it returns `None`.
+    ///   not map, so a parameter trim on it is refused.
     /// - A length is measured along the 3D curve and mapped to horizontal
     ///   distance through the shared [`ArcLengthMap`].
     ///
     /// Samples fall on every plan vertex and vertical segment boundary. Each
     /// span between them is halved until no chord strays more than
     /// [`TessellationQuality::chord_tolerance`] from the profile, or until the
-    /// span has used [`MAX_SPAN_SPLITS`]. `Ok(None)` also when the vertical
-    /// profile cannot be read; the caller then keeps the plain-curve path.
+    /// span has used [`MAX_SPAN_SPLITS`].
+    ///
+    /// A curve whose vertical profile cannot be read is refused: its flat
+    /// `BaseCurve` alone would place the solid at height 0.
     pub(super) fn get_gradient_directrix(
         &self,
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
         start: Option<CurveMeasure>,
         end: Option<CurveMeasure>,
-    ) -> Result<Option<DirectrixSamples>> {
+    ) -> Result<DirectrixSamples> {
         let parameter_trim = [start, end].iter().any(|m| matches!(m, Some(CurveMeasure::Parameter(_))));
         if parameter_trim && !base_is_distance_parameterised(curve, decoder)? {
-            return Ok(None);
+            return Err(Error::geometry(format!(
+                "IfcGradientCurve #{}: its BaseCurve is not measured by length, so a parameter range on it cannot be read",
+                curve.id
+            )));
         }
         let Some(bounded) = crate::alignment::station::StationCurve::parse(curve, decoder)? else {
-            return Ok(None);
+            return Err(Error::geometry(format!(
+                "IfcGradientCurve #{}: its plan or its vertical profile cannot be read",
+                curve.id
+            )));
         };
         let alignment = &bounded.curve;
         let length = alignment.horizontal_length();
@@ -127,7 +131,7 @@ impl ProfileProcessor {
         let start = start.map_or(0.0, station).max(0.0);
         let end = end.map_or(length, station).min(length);
         if !(start.is_finite() && end.is_finite()) || end <= start {
-            return Ok(Some(DirectrixSamples { points: Vec::new(), tangents: Some(Vec::new()) }));
+            return Ok(DirectrixSamples { points: Vec::new(), tangents: Some(Vec::new()) });
         }
         let mut breaks = vec![start];
         breaks.extend(alignment.station_breaks().into_iter().filter(|s| *s > start && *s < end));
@@ -160,7 +164,7 @@ impl ProfileProcessor {
             points.push(frame.origin);
             tangents.push(unit_tangent(frame.tangent, curve.id)?);
         }
-        Ok(Some(DirectrixSamples { points, tangents: Some(tangents) }))
+        Ok(DirectrixSamples { points, tangents: Some(tangents) })
     }
 }
 

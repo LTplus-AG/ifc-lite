@@ -15,12 +15,14 @@ use crate::{alignment::station::ENDPOINT_REL_TOL, Error, Result};
 
 type Authored = (Section, PositionAlongDirectrix);
 
-/// What was drawn of a solid whose sections run past its line, in file units.
+/// A sectioned solid that was not drawn as written.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct LineCut {
-    pub(crate) source_id: u32,
-    pub(crate) drawn: f64,
-    pub(crate) missing: f64,
+pub(crate) enum LineCut {
+    /// Its sections run past its line. Lengths in file units.
+    PastEnd { source_id: u32, drawn: f64, missing: f64 },
+    /// A span needs `needed` pieces to stay within the chord tolerance, and a
+    /// limit (`sectioned_pieces`) allowed `drawn`. Of several, the worst span.
+    TooFewPieces { source_id: u32, drawn: usize, needed: usize },
 }
 
 thread_local! {
@@ -102,7 +104,7 @@ pub(super) fn keep_part_on_line(authored: &mut Vec<Authored>, end: f64, solid: u
     if from >= to {
         return refuse("no part of it is on the line");
     }
-    Ok(Some(LineCut { source_id: solid, drawn: to - from, missing: (last - first) - (to - from) }))
+    Ok(Some(LineCut::PastEnd { source_id: solid, drawn: to - from, missing: (last - first) - (to - from) }))
 }
 
 /// Same outline, offsets and orientation: only the station differs.

@@ -92,10 +92,15 @@ impl Compiler<'_, '_> {
                     self.states.insert(key, State::Visiting);
                     let substituted = substitutions();
                     let admitted = source::admit(self.router, self.schema, self.decoder, key);
-                    // A batch has no list for a shortened solid, so it stays refused here.
+                    // A batch cannot say that a solid is not drawn as written, so it refuses it.
                     if let Some(cut) = crate::processors::take_line_cuts().first() {
-                        return Err(Requirement::SourceAdmission(format!(
-                            "#{}: its sections run past the end of its line", cut.source_id)));
+                        use crate::processors::LineCut;
+                        return Err(Requirement::SourceAdmission(match cut {
+                            LineCut::PastEnd { source_id, .. } => format!(
+                                "#{source_id}: its sections run past the end of its line"),
+                            LineCut::TooFewPieces { source_id, needed, .. } => format!(
+                                "#{source_id}: a span needs {needed} pieces, more than its limit"),
+                        }));
                     }
                     match admitted? {
                         Admission::Leaf(plan) => {

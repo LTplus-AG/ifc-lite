@@ -49,6 +49,15 @@ pub(crate) fn has_full_allowance() -> bool {
     LEFT.get().is_none_or(|remaining| remaining == SCAN_STEPS)
 }
 
+/// Repeat a walk this scan has already paid for. It costs at most as much
+/// again, and must not refuse a curve the paid walk admitted.
+pub(crate) fn repeat<T>(walk: impl FnOnce() -> T) -> T {
+    let left = LEFT.replace(None);
+    let result = walk();
+    LEFT.set(left);
+    result
+}
+
 pub(super) fn reserve(
     id: u32,
     start: f64,
@@ -236,6 +245,25 @@ ENDSEC;END-ISO-10303-21;"
         });
         assert!(decoder.get_linear_basis_cached(25).is_none());
         assert!(crate::placement::resolve_chain(&second, &mut decoder).is_ok());
+    }
+
+    /// Reading the plan's own segments walks them once more than the chords do.
+    #[test]
+    fn a_placement_that_fits_the_allowance_is_not_refused_for_its_plan() {
+        let data = placement_model("8.").replace("(#24,#26)", "(#24)").replace(
+            "#30=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(1.),$,$,$,#25);",
+            "#27=IFCDIRECTION((1.,0.));#28=IFCVECTOR(#27,1.);#29=IFCLINE(#10,#28);
+#34=IFCCURVESEGMENT(.CONTINUOUS.,#13,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(8.),#29);
+#35=IFCGRADIENTCURVE((#34),.F.,#25,$);
+#30=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(1.),$,$,$,#35);",
+        );
+        let mut decoder = ifc_lite_core::EntityDecoder::new(&data);
+        let node = decoder.decode_by_id(32).unwrap();
+        // One walk for the chords, one for the map of their stations.
+        super::NEXT_LIMIT.set(Some(2 * PASS));
+        let placed = crate::placement::resolve_chain(&node, &mut decoder);
+        assert!(placed.is_ok(), "{placed:?}");
+        assert!(super::has_full_allowance(), "the allowance ends with its scan");
     }
 
     #[test]

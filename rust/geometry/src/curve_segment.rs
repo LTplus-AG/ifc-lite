@@ -22,6 +22,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Point3, Vector2};
 
 pub(crate) mod budget;
+pub(crate) mod path;
 pub(crate) mod placement;
 use placement::SegmentPlacement;
 

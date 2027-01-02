@@ -183,7 +183,7 @@ fn build_basis(
     let _budget = crate::curve_segment::budget::scope();
     let built = match basis_curve.ifc_type {
         IfcType::IfcGradientCurve => {
-            let Some(alignment) = sampled(StationCurve::parse(basis_curve, decoder))?.flatten()
+            let Some(alignment) = sampled(StationCurve::parse_on_plan(basis_curve, decoder))?.flatten()
             else {
                 return Ok(None);
             };

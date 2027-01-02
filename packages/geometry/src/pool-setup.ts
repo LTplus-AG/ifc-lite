@@ -4,6 +4,7 @@
 
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
+import { writeGeometryLog } from './stderr-log.js';
 import type { SparsePool } from './geometry-parallel-sparse.js';
 import type { PoolSetupBroadcast } from './prepass-overlap-gate.js';
 import type { ShardedPrepass } from './sharded-prepass.js';
@@ -52,7 +53,7 @@ export function createPoolSetup(host: SetupHost) {
     typeIndices?: Uint16Array,
     typeStrings?: string[],
   ) => {
-    console.log(`[stream] entity-index (${source}) @ ${elapsed()}ms (${ids.length} entries)`);
+    writeGeometryLog(`[stream] entity-index (${source}) @ ${elapsed()}ms (${ids.length} entries)`);
     trace.milestone('geometry.entityIndex');
     if (shared) {
       let sabIds: SharedArrayBuffer;
@@ -123,7 +124,7 @@ export function createPoolSetup(host: SetupHost) {
     const materialElementIds = (evt.materialElementIds as Uint32Array | undefined) ?? new Uint32Array(0);
     const materialColorCounts = (evt.materialColorCounts as Uint32Array | undefined) ?? new Uint32Array(0);
     const materialColors = (evt.materialColors as Uint8Array | undefined) ?? new Uint8Array(0);
-    console.log(`[stream] styles @ ${elapsed()}ms (${styleIds.length} styled, ${voidKeys.length} void hosts), draining ${dispatch.queued} queued chunks`);
+    writeGeometryLog(`[stream] styles @ ${elapsed()}ms (${styleIds.length} styled, ${voidKeys.length} void hosts), draining ${dispatch.queued} queued chunks`);
     trace.milestone('prepass.styles');
 
     broadcastSetup((w) => {
@@ -188,7 +189,7 @@ export function createPoolSetup(host: SetupHost) {
     const mliOffset = evt.mliOffset as Float64Array;
     const mliLayerMaterialIds = evt.mliLayerMaterialIds as Uint32Array;
     const mliLayerThicknesses = evt.mliLayerThicknesses as Float64Array;
-    console.log(`[stream] prepass-columns @ ${elapsed()}ms (${referencedRepmaps.length} repmaps, ${instantiatedTypeIds.length} inst-types, ${mliElementIds.length} layer-elems)`);
+    writeGeometryLog(`[stream] prepass-columns @ ${elapsed()}ms (${referencedRepmaps.length} repmaps, ${instantiatedTypeIds.length} inst-types, ${mliElementIds.length} layer-elems)`);
     const postPrepassColumns = () => {
       broadcastSetup((w) => {
         try {
@@ -221,7 +222,7 @@ export function createPoolSetup(host: SetupHost) {
         }
       });
       if (globalPlan) { // armed, or counts that do not match the plan, or skipped past the job cap; a held pool hears it when the columns are released
-        globalPlanSkipped = globalPlanSkip(evt); if (globalPlanSkipped) { trace.milestone('prepass.keyPlanSkipped'); console.log(`[stream] global instance plan skipped (${globalPlanSkipped}) @ ${elapsed()}ms: per-batch instancing, as off`); }
+        globalPlanSkipped = globalPlanSkip(evt); if (globalPlanSkipped) { trace.milestone('prepass.keyPlanSkipped'); writeGeometryLog(`[stream] global instance plan skipped (${globalPlanSkipped}) @ ${elapsed()}ms: per-batch instancing, as off`); }
         const armed = globalPlanArmed(evt);
         heldPlanReport = setupLog.holding ? armed : null;
         if (!setupLog.holding) options?.onGlobalInstancingDecision?.(armed && !prepassColumnsFailed);

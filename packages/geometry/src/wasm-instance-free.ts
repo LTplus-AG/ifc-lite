@@ -16,6 +16,8 @@
  * means the block was NOT returned to the wasm allocator, so it leaves a debug line.
  */
 
+import { writeGeometryDebug } from './stderr-log.js';
+
 let freeFailureLogged = false;
 
 /**
@@ -32,13 +34,10 @@ export function freeWasmInstanceQuietly(instance: { free: () => void } | null | 
   } catch (err) {
     if (freeFailureLogged) return;
     freeFailureLogged = true;
-    const msg =
+    writeGeometryDebug(
       '[WASM] Freeing an engine handle threw, so its memory stays in the wasm heap ' +
-        '(logged once per realm):';
-    if (typeof window === 'undefined' && Boolean((globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node)) {
-      console.error(msg, err);
-    } else {
-      console.debug(msg, err);
-    }
+        '(logged once per realm):',
+      err,
+    );
   }
 }

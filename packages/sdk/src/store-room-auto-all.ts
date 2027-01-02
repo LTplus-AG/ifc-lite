@@ -6,6 +6,7 @@ import { effectiveRoomIdsByStorey, effectiveStoreyIds, filterRoomFaces, roomCand
 import { StoreEditor } from '@ifc-lite/mutations';
 import type { CostStoreModelResolution } from './cost-store-backend.js';
 import { RoomCommandConflictError } from './store-room-command.js';
+import { writeDebug } from './stderr-log.js';
 import type { RoomCommand, RoomCommandHost, RoomCommandResult, RoomGeometryProvider, NativeRoomGeometry, PreparedRoomCommand } from './store-room-command.js';
 
 /** Same native planner and writer, one detached graph and one recorded approval (#7324). */
@@ -80,7 +81,7 @@ export async function prepareAllStoreyRooms(
   });
   return {result:structuredClone(draft.result.result),preview:draft.result.preview,
     validate:()=>{validate();draft.validate();},
-    current:()=>{ try { check(true); draft.validate(); return true; } catch (error) { if (typeof window === 'undefined' && Boolean((globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node)) console.error('[Room]', error); else console.debug('[Room]', error); return false; } },
+    current:()=>{ try { check(true); draft.validate(); return true; } catch (error) { writeDebug('[Room]', error); return false; } },
     commit:()=> {
       validate();draft.validate();
       if (unavailable) throw new Error('Some storeys are unavailable: complete AutoAll approval is refused');

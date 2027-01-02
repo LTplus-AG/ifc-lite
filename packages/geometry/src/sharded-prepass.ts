@@ -26,6 +26,7 @@ import {
 import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from './shard-style-merge.js';
 import { stitchShards, type ShardColumns, type StitchedShards } from './shard-stitch.js';
 import { collectTransferableBuffers } from './worker-post.js';
+import { writeGeometryLog } from './stderr-log.js';
 import type { FileShardBlockPiece } from './shard-stitch-index.js';
 import type { GateTracker, PhaseBoundTimers } from './stall-phase.js';
 
@@ -111,7 +112,7 @@ export class ShardedPrepass {
     this.shardResultsRemaining = dispatched;
     this.shardScanSpan = host.trace.begin('geometry.shardScan', { shards: dispatched }, host.poolSpan());
     host.gateTracker.markShardScanStarted();
-    console.log(`[stream][shard] dispatching ${dispatched} ${host.fromFile ? 'file-' : ''}shard scans over ${(sourceBytes / (1024 * 1024)).toFixed(1)}MB @ ${this.shardScanDispatchedAt}ms`);
+    writeGeometryLog(`[stream][shard] dispatching ${dispatched} ${host.fromFile ? 'file-' : ''}shard scans over ${(sourceBytes / (1024 * 1024)).toFixed(1)}MB @ ${this.shardScanDispatchedAt}ms`);
     // #4902 bound: falls back to the serial pre-pass, same as an unresolved
     // stitch (`onAllShardsReceived`'s `!stitched` branch) — see stall-phase.ts.
     host.phaseBoundTimers.arm(host.fileSizeMB, () => this.shardScanSettled, () => {
@@ -143,7 +144,7 @@ export class ShardedPrepass {
     this.fileBlockPieces[si] = unpacked.blockPiece;
     if (this.host.trace.enabled) this.host.trace.span('geometry.shardScanReceived', () => {}, { worker: workerIndex, shard: si }, this.shardScanSpan);
     this.shardResultsRemaining--;
-    console.log(`[stream][shard] worker[${workerIndex}] shard ${si} done @ ${this.host.elapsed()}ms (${(msg.ids as Uint32Array | undefined)?.length ?? 'no window'} entities, remaining=${this.shardResultsRemaining})`);
+    writeGeometryLog(`[stream][shard] worker[${workerIndex}] shard ${si} done @ ${this.host.elapsed()}ms (${(msg.ids as Uint32Array | undefined)?.length ?? 'no window'} entities, remaining=${this.shardResultsRemaining})`);
     if (this.shardResultsRemaining === 0) this.onAllShardsReceived();
   }
 
@@ -178,7 +179,7 @@ export class ShardedPrepass {
       host.startSerialPrepass();
       return;
     }
-    console.log(`[stream][shard] stitched ${stitched.ids.length} entities @ ${host.elapsed()}ms (shard scan started @ ${this.shardScanDispatchedAt}ms)`);
+    writeGeometryLog(`[stream][shard] stitched ${stitched.ids.length} entities @ ${host.elapsed()}ms (shard scan started @ ${this.shardScanDispatchedAt}ms)`);
     host.onStitched(stitched, pieces);
   }
 
@@ -203,7 +204,7 @@ export class ShardedPrepass {
     const styledCount = styledSpans.length / 3;
     const workers = host.workers;
     const sliceCount = workers.length * 2;
-    console.log(`[stream][shard] ${styledCount} styled items -> ${sliceCount} style slices @ ${host.elapsed()}ms`);
+    writeGeometryLog(`[stream][shard] ${styledCount} styled items -> ${sliceCount} style slices @ ${host.elapsed()}ms`);
     this.stylesSliceResults.length = sliceCount;
     this.stylesSlicesRemaining = sliceCount;
     for (let i = 0; i < sliceCount; i++) {
@@ -238,7 +239,7 @@ export class ShardedPrepass {
       error: msg.error as string | undefined,
     };
     this.stylesSlicesRemaining--;
-    console.log(`[stream][shard] worker[${workerIndex}] style slice ${si} done @ ${this.host.elapsed()}ms (${(msg.geomIds as Uint32Array).length} geometry styles, remaining=${this.stylesSlicesRemaining})`);
+    writeGeometryLog(`[stream][shard] worker[${workerIndex}] style slice ${si} done @ ${this.host.elapsed()}ms (${(msg.geomIds as Uint32Array).length} geometry styles, remaining=${this.stylesSlicesRemaining})`);
     if (this.stylesSlicesRemaining === 0) {
       this.onAllStyleSlicesReceived();
     }
@@ -255,7 +256,7 @@ export class ShardedPrepass {
     this.stylesSlicesSettled = true;
     this.host.phaseBoundTimers.clearAll();
     this.mergedStylesForFinalize = mergeShardStyleSlices(this.stylesSliceResults);
-    console.log(`[stream][shard] styles merged: ${this.mergedStylesForFinalize.geomIds.length} geometry + ${this.mergedStylesForFinalize.orphanIds.length} orphan @ ${this.host.elapsed()}ms`);
+    writeGeometryLog(`[stream][shard] styles merged: ${this.mergedStylesForFinalize.geomIds.length} geometry + ${this.mergedStylesForFinalize.orphanIds.length} orphan @ ${this.host.elapsed()}ms`);
     this.maybeDispatchFinalize();
   }
 
@@ -287,7 +288,7 @@ export class ShardedPrepass {
       planeAngleToRadians: meta.planeAngleToRadians ?? 1,
     };
     host.workers[0].postMessage(message, collectTransferableBuffers(message));
-    console.log(`[stream][shard] styles finalize dispatched to worker[0] @ ${host.elapsed()}ms`);
+    writeGeometryLog(`[stream][shard] styles finalize dispatched to worker[0] @ ${host.elapsed()}ms`);
     // #4902 bound: replay the empty-styles event (stall-phase.ts) so every
     // held chunk drains with default colours instead of never draining.
     host.phaseBoundTimers.arm(host.fileSizeMB, () => this.finalizeSettled, () => {

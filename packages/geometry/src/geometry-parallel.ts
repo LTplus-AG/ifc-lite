@@ -59,6 +59,7 @@ export {
 } from './prepass-routing.js';
 import { createPoolDispatch } from './pool-dispatch.js';
 import { createPoolSetup, entityIndexSetup } from './pool-setup.js';
+import { writeGeometryLog } from './stderr-log.js';
 
 /**
  * Terminate a pool worker on a teardown path that is already unwinding.
@@ -254,7 +255,7 @@ async function* runPool(
       );
     });
     if (options?.signal?.aborted) return;
-    if (sharedWasmModule && !options?.workerWasm) console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
+    if (sharedWasmModule && !options?.workerWasm) writeGeometryLog('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
     setupLog.record(postInitMessages);
     for (const worker of workers) postInitMessages(worker);
     prepassWorker = makePrepassWorker();
@@ -296,11 +297,11 @@ async function* runPool(
   const overrideNote = options?.workerCountOverride != null
     ? ` (override=${options.workerCountOverride}, bound=${workerCountResult.reason})`
     : ` (cores=${cores}, bound=${workerCountResult.reason})`;
-  console.log(`[stream] processParallel start, fileSizeMB=${fileSizeMB.toFixed(1)} workerCount=${workerCount}${overrideNote}${setupLog.holding ? ' pool held until pre-pass ends (#10264)' : ''}`);
+  writeGeometryLog(`[stream] processParallel start, fileSizeMB=${fileSizeMB.toFixed(1)} workerCount=${workerCount}${overrideNote}${setupLog.holding ? ' pool held until pre-pass ends (#10264)' : ''}`);
 
   const visibilityFilter = options?.visibilityFilter ?? readVisibilityFilterOverride();
   if (visibilityFilter?.disabledTypes?.length || visibilityFilter?.skipTypeGeometry) {
-    console.log(`[stream] load-time visibility filter: disabledTypes=[${visibilityFilter.disabledTypes?.join(',') ?? ''}] skipTypeGeometry=${visibilityFilter.skipTypeGeometry === true}`);
+    writeGeometryLog(`[stream] load-time visibility filter: disabledTypes=[${visibilityFilter.disabledTypes?.join(',') ?? ''}] skipTypeGeometry=${visibilityFilter.skipTypeGeometry === true}`);
   }
 
   const ensureSharedBuffer = (onReady: (sab: SharedArrayBuffer) => void, updateSparse = true) => {

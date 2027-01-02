@@ -21,6 +21,7 @@ import { extract } from 'tar';
 import { verifyArchiveChecksum } from './checksum.js';
 import type { PlatformInfo } from './platform.js';
 import { HttpStatusError } from './release-fallback.js';
+import { writeServerBinLog } from './stderr-log.js';
 
 /**
  * Download progress callback type.
@@ -168,7 +169,7 @@ export async function installArchive(install: StagedInstall): Promise<void> {
   await verifyArchiveChecksum(archivePath, install.assetUrl, platformInfo.archiveName, signal);
 
   checkInTime();
-  console.log('Extracting archive...');
+  writeServerBinLog('Extracting archive...');
 
   const unpackedDir = join(stagingDir, 'unpacked');
   mkdirSync(unpackedDir, { recursive: true });

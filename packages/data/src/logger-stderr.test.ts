@@ -67,6 +67,21 @@ describe('logger stderr routing in Node', () => {
       expect(res.stderr).toContain('[Parser] boom:');
       expect(res.stderr).toContain('[Global] global info');
       expect(res.stderr).toContain('[Global] global debug');
+
+      // Quiet by default without IFC_DEBUG: info/debug/caught stay silent, warn/error stay on stderr.
+      const quietEnv = { ...process.env };
+      delete quietEnv.IFC_DEBUG;
+      const quiet = spawnSync(process.execPath, [entryScript], {
+        env: quietEnv,
+        encoding: 'utf8',
+      });
+      expect(quiet.status, quiet.stderr).toBe(0);
+      expect(quiet.stdout).toBe('PROGRAM_LINE_1\nPROGRAM_LINE_2\n');
+      expect(quiet.stderr).not.toContain('[Parser] scan phase started');
+      expect(quiet.stderr).not.toContain('[Parser] phase detail');
+      expect(quiet.stderr).not.toContain('[Parser] recoverable issue');
+      expect(quiet.stderr).toContain('[Parser] heads up');
+      expect(quiet.stderr).toContain('[Parser] boom:');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -99,6 +114,56 @@ describe('logger stderr routing in Node', () => {
       else delete (globalThis as Record<string, unknown>).window;
       if (hadStorage) (globalThis as Record<string, unknown>).localStorage = prevStorage;
       else delete (globalThis as Record<string, unknown>).localStorage;
+    }
+  });
+
+  it('keeps original console methods in a windowless browser worker bundle with a process shim', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const g = globalThis as Record<string, unknown>;
+    const hadWindow = 'window' in g;
+    const prevWindow = g.window;
+    const prevProcess = g.process;
+    const hadImportScripts = 'importScripts' in g;
+    const prevImportScripts = g.importScripts;
+
+    try {
+      delete g.window;
+      // Bundler process shim: exposes versions.node and env.IFC_DEBUG, but no real Node stdio streams.
+      g.process = { versions: { node: '22.0.0' }, env: { IFC_DEBUG: 'true' } };
+      const log = createLogger('WorkerShim');
+      log.info('worker info');
+      log.debug('worker debug');
+      log.caught('worker caught', new Error('soft'));
+
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      expect(debugSpy).toHaveBeenCalledTimes(2);
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // Web Worker global (importScripts present) stays on browser console even with a richer shim.
+      logSpy.mockClear();
+      debugSpy.mockClear();
+      g.importScripts = () => undefined;
+      g.process = {
+        versions: { node: '22.0.0' },
+        release: { name: 'node' },
+        env: { IFC_DEBUG: 'true' },
+        stderr: { write: () => true },
+        stdout: { write: () => true },
+      };
+      log.info('web worker info');
+      log.debug('web worker debug');
+
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      expect(debugSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      g.process = prevProcess;
+      if (hadWindow) g.window = prevWindow;
+      else delete g.window;
+      if (hadImportScripts) g.importScripts = prevImportScripts;
+      else delete g.importScripts;
     }
   });
 });

@@ -31,34 +31,60 @@ export interface LogContext {
   data?: Record<string, unknown>;
 }
 
-function isNodeRuntime(): boolean {
-  return typeof window === 'undefined' && typeof process !== 'undefined' && Boolean(process.versions?.node);
+type NodeProcessLike = {
+  versions?: { node?: unknown };
+  release?: { name?: unknown };
+  env?: Record<string, string | undefined>;
+  stderr?: { write?: unknown };
+  stdout?: { write?: unknown };
+};
+
+function nodeProcess(): NodeProcessLike | undefined {
+  if (typeof window !== 'undefined') return undefined;
+  const g = globalThis as {
+    importScripts?: unknown;
+    WorkerGlobalScope?: unknown;
+    process?: NodeProcessLike;
+  };
+  if (typeof g.importScripts === 'function' || typeof g.WorkerGlobalScope === 'function') return undefined;
+  const proc = g.process;
+  if (
+    typeof proc?.versions?.node === 'string' &&
+    proc.release?.name === 'node' &&
+    typeof proc.stderr?.write === 'function' &&
+    typeof proc.stdout?.write === 'function'
+  ) {
+    return proc;
+  }
+  return undefined;
 }
 
 function writeInfo(...args: unknown[]): void {
-  if (isNodeRuntime()) console.error(...args);
+  if (nodeProcess()) console.error(...args);
   else console.log(...args);
 }
 
 function writeDebug(...args: unknown[]): void {
-  if (isNodeRuntime()) console.error(...args);
+  if (nodeProcess()) console.error(...args);
   else console.debug(...args);
 }
 
 function isDebugEnabled(): boolean {
+  const proc = nodeProcess();
+  if (proc) {
+    return proc.env?.IFC_DEBUG === 'true';
+  }
   // Check browser localStorage
   if (typeof localStorage !== 'undefined') {
     try {
       return localStorage.getItem('IFC_DEBUG') === 'true';
     } catch {
-      // swallow-ok: blocked storage holds no debug flag; the Node check below decides
+      // swallow-ok: blocked storage holds no debug flag; the shim check below decides
     }
   }
-  // Check Node.js environment
-  if (typeof process !== 'undefined' && process.env) {
-    return process.env.IFC_DEBUG === 'true';
-  }
-  return false;
+  // Check a browser bundle's process.env shim without a bare `process` identifier.
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  return env?.IFC_DEBUG === 'true';
 }
 
 function formatContext(ctx: LogContext): string {

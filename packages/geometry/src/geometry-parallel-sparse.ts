@@ -25,6 +25,7 @@ import {
 } from './blocked-source-types.js';
 import { globalInstancingApplies, inSmallFileTier, readOutOfCoreBudgetBytes, readOutOfCoreFlag } from './perf-flags.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
+import { writeGeometryLog } from './stderr-log.js';
 
 interface SparseFacts { preamble: Uint8Array; inverseTargets: Uint32Array; inverseReferrers: Uint32Array }
 interface SparseIndex { ids: SharedArrayBuffer; starts: SharedArrayBuffer; lengths: SharedArrayBuffer }
@@ -148,7 +149,7 @@ export class SparsePool {
     // Shared, so N workers (and a replacement) read one copy of the preamble.
     const preamble = new Uint8Array(new SharedArrayBuffer(facts.preamble.byteLength));
     preamble.set(facts.preamble);
-    console.log(`[stream][ooc] sparse source: preamble=${preamble.byteLength}B inverseEdges=${facts.inverseTargets.length} budget=${Math.round(budgetBytes / 1048576)}MiB`);
+    writeGeometryLog(`[stream][ooc] sparse source: preamble=${preamble.byteLength}B inverseEdges=${facts.inverseTargets.length} budget=${Math.round(budgetBytes / 1048576)}MiB`);
     this.host.broadcast((worker) => {
       worker.postMessage({
         type: 'set-sparse-source',
@@ -174,7 +175,7 @@ export class SparsePool {
     const summary: OutOfCoreStats = { workers: this.stats.length, sourceBytes, poolMs, ...total, perWorker: this.stats };
     (globalThis as { __IFC_LITE_OOC_STATS__?: OutOfCoreStats }).__IFC_LITE_OOC_STATS__ = summary;
     const mib = (bytes: number): string => (bytes / 1048576).toFixed(1);
-    console.log(`[stream][ooc] workers=${summary.workers} read ${mib(total.bytesRead)}MiB of ${mib(sourceBytes)}MiB in ${total.reads} reads (${total.records} records, ${total.rounds} rounds), fetch ${Math.round(total.fetchMs)}ms (read ${Math.round(total.readMs)}ms), retries=${total.retries} resets=${total.resets} peakArena=${mib(total.peakArenaBytes)}MiB`);
+    writeGeometryLog(`[stream][ooc] workers=${summary.workers} read ${mib(total.bytesRead)}MiB of ${mib(sourceBytes)}MiB in ${total.reads} reads (${total.records} records, ${total.rounds} rounds), fetch ${Math.round(total.fetchMs)}ms (read ${Math.round(total.readMs)}ms), retries=${total.retries} resets=${total.resets} peakArena=${mib(total.peakArenaBytes)}MiB`);
     return summary;
   }
 }

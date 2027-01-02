@@ -17,6 +17,7 @@ import { forwardKeyPlan } from './global-instance-plan.js';
 import { launchSparsePrepass, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
 import { postStreamingPrepass } from './pool-setup.js';
 import { unitRefusal } from './unit-refusal.js';
+import { writeGeometryLog } from './stderr-log.js';
 import { hasPrepassClass, PREPASS_CLASS_BLOB_TEXTURE } from './prepass-routing.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
 import type { SharedSourceBacking } from './blocked-source-types.js';
@@ -145,7 +146,7 @@ export function installPoolPrepass(host: PrepassHost) {
           buildingRotation: (evt.buildingRotation as number | null | undefined) ?? null, siteOrigin: (evt.siteOrigin as Float64Array | null | undefined) ?? null,
         };
         refusal = unitRefusal(prepassMeta.unitRefused);
-        console.log(`[stream] meta @ ${elapsed()}ms unitScale=${prepassMeta.unitScale} rtc=[${(prepassMeta.rtcOffset[0]).toFixed(0)},${(prepassMeta.rtcOffset[1]).toFixed(0)},${(prepassMeta.rtcOffset[2]).toFixed(0)}]`);
+        writeGeometryLog(`[stream] meta @ ${elapsed()}ms unitScale=${prepassMeta.unitScale} rtc=[${(prepassMeta.rtcOffset[0]).toFixed(0)},${(prepassMeta.rtcOffset[1]).toFixed(0)},${(prepassMeta.rtcOffset[2]).toFixed(0)}]`);
         shardPrepass.maybeDispatchFinalize();
         dispatch.start(prepassMeta);
         wake();
@@ -164,10 +165,10 @@ export function installPoolPrepass(host: PrepassHost) {
         totalDispatchedJobs += jobCount;
         if (firstChunkAt < 0) {
           firstChunkAt = elapsed();
-          console.log(`[stream] first jobs chunk @ ${firstChunkAt}ms (${jobCount} jobs, affinity=${affinityArr ? 'on' : 'off'})`);
+          writeGeometryLog(`[stream] first jobs chunk @ ${firstChunkAt}ms (${jobCount} jobs, affinity=${affinityArr ? 'on' : 'off'})`);
         }
         if (chunkArrivals % 10 === 1 || jobCount < 1000) {
-          console.log(`[stream] chunk #${chunkArrivals} @ ${elapsed()}ms (+${jobCount} jobs, total ${totalDispatchedJobs})`);
+          writeGeometryLog(`[stream] chunk #${chunkArrivals} @ ${elapsed()}ms (+${jobCount} jobs, total ${totalDispatchedJobs})`);
         }
         forwardKeyPlan(broadcastSetup, jobsArr, evt.planIndex); // global instance plan: before the chunk, FIFO
         dispatch.enqueue(jobsArr, affinityArr);
@@ -198,7 +199,7 @@ export function installPoolPrepass(host: PrepassHost) {
           // Out of core the sharded pre-pass sends its sorted index (the shards' stitch is in file order);
           // once `sparse.ready` is set (e.g. restarted whole-file pre-pass), skip redundant SAB copies.
           if (sparse && !sparse.ready) sparse.offerSortedIndex(ids, starts, lengths);
-          else console.log(`[stream] pre-pass entity-index arrived @ ${elapsed()}ms (already delivered via shards; ignoring)`);
+          else writeGeometryLog(`[stream] pre-pass entity-index arrived @ ${elapsed()}ms (already delivered via shards; ignoring)`);
         } else {
           // The engine says whether it dropped a damaged record, not how many.
           // An older engine says nothing, which must not read as a clean scan.
@@ -208,7 +209,7 @@ export function installPoolPrepass(host: PrepassHost) {
             typeof damaged === 'boolean' ? Number(damaged) : undefined);
         }
       } else if (evt.type === 'global-key-plan-complete') { // the pre-pass's staged content-key plan finished (profile only)
-        trace.milestone('prepass.keyPlan'); console.log(`[stream] global-key-plan-complete @ ${elapsed()}ms (${evt.keys} keys, ${evt.plannedJobs} planned jobs, first wave ${Math.round(Number(evt.firstWaveMs))} ms, all stages ${Math.round(Number(evt.planMs))} ms)`);
+        trace.milestone('prepass.keyPlan'); writeGeometryLog(`[stream] global-key-plan-complete @ ${elapsed()}ms (${evt.keys} keys, ${evt.plannedJobs} planned jobs, first wave ${Math.round(Number(evt.firstWaveMs))} ms, all stages ${Math.round(Number(evt.planMs))} ms)`);
       } else if (evt.type === 'sparse-facts') {
         onSparseFacts(evt);
       } else if (evt.type === 'prepass-columns') {
@@ -216,7 +217,7 @@ export function installPoolPrepass(host: PrepassHost) {
       } else if (evt.type === 'complete') {
         prepassJobsTotal = evt.totalJobs as number;
         omittedTypeRecords = parseOmittedTypeRecords(evt.omittedTypeRecords);
-        console.log(`[stream] prepass complete @ ${elapsed()}ms totalJobs=${prepassJobsTotal} chunks=${chunkArrivals}`);
+        writeGeometryLog(`[stream] prepass complete @ ${elapsed()}ms totalJobs=${prepassJobsTotal} chunks=${chunkArrivals}`);
         trace.milestone('prepass.complete');
         // Unconditionally drive the prepass-complete handler here.
         // The outer loop's `prepassJobsTotal > 0` gate would skip

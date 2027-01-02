@@ -18,13 +18,39 @@ export interface DuckDBConnection {
   close(): Promise<void>;
 }
 
-/** Package-internal diagnostic log: stderr in Node, console.log in browsers. */
-export function writeDuckDbLog(...args: unknown[]): void {
-  if (typeof window === 'undefined' && Boolean((globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node)) {
-    console.error(...args);
-  } else {
-    console.log(...args);
+type NodeProcessLike = {
+  versions?: { node?: unknown };
+  release?: { name?: unknown };
+  env?: Record<string, string | undefined>;
+  stderr?: { write?: unknown };
+  stdout?: { write?: unknown };
+};
+
+function nodeProcess(): NodeProcessLike | undefined {
+  if (typeof window !== 'undefined') return undefined;
+  const g = globalThis as {
+    importScripts?: unknown;
+    WorkerGlobalScope?: unknown;
+    process?: NodeProcessLike;
+  };
+  if (typeof g.importScripts === 'function' || typeof g.WorkerGlobalScope === 'function') return undefined;
+  const proc = g.process;
+  if (
+    typeof proc?.versions?.node === 'string' &&
+    proc.release?.name === 'node' &&
+    typeof proc.stderr?.write === 'function' &&
+    typeof proc.stdout?.write === 'function'
+  ) {
+    return proc;
   }
+  return undefined;
+}
+
+/** Package-internal diagnostic log: quiet in Node unless IFC_DEBUG=true (then stderr), console.log in browsers. */
+export function writeDuckDbLog(...args: unknown[]): void {
+  const proc = nodeProcess();
+  if (!proc) console.log(...args);
+  else if (proc.env?.IFC_DEBUG === 'true') console.error(...args);
 }
 
 /**

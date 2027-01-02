@@ -134,9 +134,11 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
   // stdout stays clean — critical for `--json`. `--debug` keeps it.
   const origInfo = console.info;
   const origDebug = console.debug;
+  const origIfcDebug = process.env.IFC_DEBUG;
   if (!debug) {
     console.info = () => {};
     console.debug = () => {};
+    delete process.env.IFC_DEBUG;
   }
   let res;
   try {
@@ -144,6 +146,8 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
   } finally {
     console.info = origInfo;
     console.debug = origDebug;
+    if (origIfcDebug === undefined) delete process.env.IFC_DEBUG;
+    else process.env.IFC_DEBUG = origIfcDebug;
   }
 
   // Write whenever we emitted at least one space (other storeys may have been

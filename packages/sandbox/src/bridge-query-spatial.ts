@@ -78,15 +78,22 @@ export function buildSpatialQueryMethods(): MethodSchema[] {
     },
     {
       name: 'decomposes',
-      doc: 'Get aggregated children of an entity',
-      args: ['dump'],
-      paramNames: ['entity'],
-      tsParamTypes: ['BimEntity'],
+      doc: 'Get parts of an entity via IfcRelAggregates/IfcRelNests (pass { transitive: true } for every level, nearest first, omitting the entity itself; does not follow spatial containment)',
+      args: ['dump', 'dump'],
+      paramNames: ['entity', 'options'],
+      tsParamTypes: ['BimEntity', '{ transitive?: boolean } | undefined'],
       tsReturn: 'BimEntity[]',
       call: (sdk, args) => {
         const ref = toRef(args[0]);
         if (!ref) return [];
-        return sdk.decomposes(ref).map(withAliases);
+        const rawOptions = args[1];
+        const options =
+          rawOptions !== null && typeof rawOptions === 'object' && !Array.isArray(rawOptions)
+            ? (rawOptions as { transitive?: boolean })
+            : undefined;
+        return options !== undefined
+          ? sdk.decomposes(ref, options).map(withAliases)
+          : sdk.decomposes(ref).map(withAliases);
       },
       returns: 'value',
     },

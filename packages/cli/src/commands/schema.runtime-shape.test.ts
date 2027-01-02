@@ -172,5 +172,9 @@ describe('ifc-lite schema describes the run/eval bim object', () => {
     // The bridge's `byType` runs the whole chain and returns `BimEntity[]`;
     // the CLI's `QueryBuilder.byType` returns `this` to keep chaining.
     expect(byType?.returns).toBe('this');
+
+    const decomposes = root!.methods.find((m) => m.name === 'decomposes');
+    expect(decomposes?.params).toEqual(['ref', 'options?']);
+    expect(decomposes?.returns).toBe('EntityData[]');
   });
 });

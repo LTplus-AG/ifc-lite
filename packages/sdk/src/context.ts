@@ -207,9 +207,26 @@ export class BimContext {
     return this._queryNamespace.decomposedBy(ref);
   }
 
-  /** Get aggregated children of an entity. */
-  decomposes(ref: EntityRef): EntityData[] {
-    return this._queryNamespace.decomposes(ref);
+  /**
+   * Get parts of an entity via `IfcRelAggregates` and `IfcRelNests`, reflecting
+   * the current state including unsaved edits.
+   *
+   * Returns `EntityData[]` of direct parts by default (a direct self-link is
+   * kept as today). Pass `{ transitive: true }` to include parts of parts
+   * across every level (nearest level first, `ref` itself omitted, each
+   * descendant once, cycles ended quietly). Does not follow spatial containment
+   * (`contains`) or openings/voids (`related`).
+   *
+   * ```ts
+   * const all = [ref, ...bim.decomposes(ref, { transitive: true }).map((e) => e.ref)];
+   * // Requires a viewer host:
+   * bim.viewer.colorize(all, '#ff0000'); // or hide(all), isolate(all), select(all), flyTo(all)
+   * ```
+   */
+  decomposes(ref: EntityRef): EntityData[];
+  decomposes(ref: EntityRef, options?: { transitive?: boolean }): EntityData[];
+  decomposes(ref: EntityRef, options?: { transitive?: boolean }): EntityData[] {
+    return this._queryNamespace.decomposes(ref, options);
   }
 
   /** Get the containing building storey of an entity. */

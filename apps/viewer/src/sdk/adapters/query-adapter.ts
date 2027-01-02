@@ -36,6 +36,7 @@ import {
 } from '@ifc-lite/parser';
 import { applyAttributeMutationsToEntityData, getMutationViewForModel, mergeAttributeMutations } from './mutation-view.js';
 import { effectiveMutationRelationships, foldMutationRelated } from './query-overlay-relations.js';
+import { walkViewerDecomposition } from './query-decompose.js';
 import { overlayProperties, overlayQuantities } from './query-adapter-overlay.js';
 import { foldRelationshipData } from './query-relationship-fold.js';
 import { isProductType } from './query-entity-filter.js';
@@ -387,6 +388,11 @@ export function createQueryAdapter(store: StoreApi): QueryBackendMethods {
         id => view?.isDeleted(id) === true || effective?.supersededSourceIds.has(id) === true)) take(target);
       if (view) for (const target of foldMutationRelated(model.ifcDataStore, view, relType, direction, ref.expressId)) take(target);
       return targets.map((expressId) => ({ modelId: ref.modelId, expressId }));
+    },
+    decomposes(ref: EntityRef) {
+      const model = getModelForRef(store.getState(), ref.modelId);
+      if (!model?.ifcDataStore) return [];
+      return walkViewerDecomposition(model.ifcDataStore, getMutationViewForModel(store, ref.modelId), ref);
     },
   };
 }

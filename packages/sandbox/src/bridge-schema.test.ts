@@ -254,4 +254,65 @@ describe('bim.create bridge schema', () => {
       sandbox.dispose();
     }
   });
+
+  it('forwards bim.query.decomposes transitive option and ignores non-object second arguments (#16138)', async () => {
+    const queryNs = NAMESPACE_SCHEMAS.find((ns) => ns.name === 'query');
+    const decomposesMethod = queryNs?.methods.find((m) => m.name === 'decomposes');
+    expect(decomposesMethod?.args).toEqual(['dump', 'dump']);
+    expect(decomposesMethod?.paramNames).toEqual(['entity', 'options']);
+    expect(decomposesMethod?.tsParamTypes).toEqual(['BimEntity', '{ transitive?: boolean } | undefined']);
+
+    const calls: Array<{ expressId: number; options: unknown; argCount: number }> = [];
+    const makePart = (expressId: number, name: string) => ({
+      ref: { modelId: 'm1', expressId },
+      globalId: `guid-${expressId}`,
+      name,
+      type: 'IfcMember',
+      description: '',
+      objectType: '',
+    });
+    const mockSdk = {
+      decomposes(...args: [ref: { modelId: string; expressId: number }, options?: { transitive?: boolean }]) {
+        const [ref, options] = args;
+        calls.push({ expressId: ref.expressId, options, argCount: args.length });
+        return options?.transitive === true
+          ? [makePart(21, 'Level 1'), makePart(31, 'Level 2')]
+          : [makePart(21, 'Level 1')];
+      },
+    } as unknown as BimContext;
+
+    const sandbox = await createSandbox(mockSdk, {
+      permissions: { query: true, mutate: false, viewer: false, export: false, model: false, lens: false, files: false },
+    });
+    try {
+      const direct = await sandbox.eval(
+        "bim.query.decomposes({ ref: { modelId: 'm1', expressId: 20 } })",
+        { typescript: false },
+      );
+      expect(direct.value).toMatchObject([{ ref: { modelId: 'm1', expressId: 21 }, name: 'Level 1', Name: 'Level 1' }]);
+
+      const transitive = await sandbox.eval(
+        "bim.query.decomposes({ ref: { modelId: 'm1', expressId: 20 } }, { transitive: true })",
+        { typescript: false },
+      );
+      expect(transitive.value).toMatchObject([
+        { ref: { modelId: 'm1', expressId: 21 }, name: 'Level 1', Name: 'Level 1' },
+        { ref: { modelId: 'm1', expressId: 31 }, name: 'Level 2', Name: 'Level 2' },
+      ]);
+
+      const mapped = await sandbox.eval(
+        "[{ ref: { modelId: 'm1', expressId: 20 } }].map(bim.query.decomposes)",
+        { typescript: false },
+      );
+      expect(mapped.value).toMatchObject([[{ ref: { modelId: 'm1', expressId: 21 }, name: 'Level 1', Name: 'Level 1' }]]);
+
+      expect(calls).toEqual([
+        { expressId: 20, options: undefined, argCount: 1 },
+        { expressId: 20, options: { transitive: true }, argCount: 2 },
+        { expressId: 20, options: undefined, argCount: 1 },
+      ]);
+    } finally {
+      sandbox.dispose();
+    }
+  });
 });

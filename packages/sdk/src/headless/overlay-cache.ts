@@ -16,6 +16,8 @@ interface CachedOverlayEntry {
 }
 
 const cachedEntries = new WeakMap<MutablePropertyView, CachedOverlayEntry>();
+const unsupportedTrackedViews = new WeakSet<MutablePropertyView>();
+const UNREGISTERED_MUTATION_VIEW_ERROR = 'Unregistered mutation view.';
 let nextEffectiveRevision = 1;
 
 /** Iterative deep equality for frozen created-entity attribute snapshots (cycle-safe). */
@@ -61,8 +63,13 @@ function sameNewEntitySnapshot(prev: NewEntity | null | undefined, now: NewEntit
     && sameAttributeValue(prev.attributes, now.attributes);
 }
 
+function isUnregisteredMutationViewError(error: unknown): boolean {
+  return error instanceof Error && error.message === UNREGISTERED_MUTATION_VIEW_ERROR;
+}
+
 function supportsTrackedBorrow(view: MutablePropertyView): boolean {
-  return typeof view.getMutationRevision === 'function'
+  return !unsupportedTrackedViews.has(view)
+    && typeof view.getMutationRevision === 'function'
     && typeof view.trackEntityChanges === 'function'
     && typeof view.readNewEntity === 'function';
 }
@@ -109,17 +116,28 @@ function syncEntry(view: MutablePropertyView, store: IfcDataStore): CachedOverla
   }
 
   if (!entry) {
-    const tracker = view.trackEntityChanges();
-    entry = {
-      store,
-      tracker,
-      revision,
-      effectiveRevision: ++nextEffectiveRevision,
-      overlay: null,
-      exposedSnapshots: captureExposedSnapshots(view, tracker),
-    };
-    cachedEntries.set(view, entry);
-    return entry;
+    let tracker: EntityChangeTracker | null = null;
+    try {
+      tracker = view.trackEntityChanges();
+      const exposedSnapshots = captureExposedSnapshots(view, tracker);
+      entry = {
+        store,
+        tracker,
+        revision,
+        effectiveRevision: ++nextEffectiveRevision,
+        overlay: null,
+        exposedSnapshots,
+      };
+      cachedEntries.set(view, entry);
+      return entry;
+    } catch (error) {
+      tracker?.dispose();
+      if (isUnregisteredMutationViewError(error)) {
+        unsupportedTrackedViews.add(view);
+        return null;
+      }
+      throw error;
+    }
   }
 
   if (entry.revision !== revision) {
@@ -197,6 +215,7 @@ export function overlayRevisionFromView(
   if (!view) return -1;
   if (!view.hasPendingChanges()) {
     disposeEntry(view);
+    if (unsupportedTrackedViews.has(view)) return NaN;
     const rev = view.getMutationRevision?.();
     return typeof rev === 'number' && Number.isFinite(rev) ? -(rev + 1) : NaN;
   }

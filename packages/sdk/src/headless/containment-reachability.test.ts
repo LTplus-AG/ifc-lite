@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { parseModel } from '@ifc-lite/parser';
 import { createBimContext } from '../context.js';
 import { HeadlessBackend } from './backend.js';
+import { overlayFromView } from './overlay.js';
 import { openModel } from './session.js';
 
 const guid = (n: number): string => `CONT${String(n).padStart(18, '0')}`;
@@ -612,6 +613,98 @@ END-ISO-10303-21;
       expect(bim.path(wallRef).map((e) => e.ref.expressId)).toEqual([1, 20, 32, 40]);
       expect(bim.decomposedBy(storeyBRef)?.ref.expressId).toBe(20);
       expect(bim.decomposedBy(storeyARef)).toBeNull();
+    } finally {
+      backend.dispose();
+    }
+  });
+
+  it('falls back cleanly for proxied mutation views with pending created relationships and in-place attribute edits', async () => {
+    const parsed = await parseModel(new TextEncoder().encode(DISCONNECTED_FIRST_MODEL), {
+      disableWorkerScan: true,
+    });
+    const backend = new HeadlessBackend(parsed.store, 'disconnected-storey.ifc', 'm');
+    try {
+      const view = backend.getOrCreateMutationView();
+      const wallRef = { modelId: 'm', expressId: 40 };
+      const buildingRef = { modelId: 'm', expressId: 20 };
+      const storeyARef = { modelId: 'm', expressId: 31 };
+      const storeyBRef = { modelId: 'm', expressId: 32 };
+
+      view.deleteEntity(13);
+      const rel = view.createEntity('IfcRelAggregates', [
+        `'${guid(96)}'`,
+        null,
+        null,
+        null,
+        '#20',
+        ['#32'],
+      ]);
+      const retainedAttrs = rel.attributes;
+      const relatedTargets = retainedAttrs[5] as string[];
+
+      const proxiedView = new Proxy(view, {});
+      expect(overlayFromView(proxiedView, parsed.store)).not.toBeNull();
+
+      backend.getMutationView = () => proxiedView;
+      backend.pendingOverlay = () => overlayFromView(proxiedView, parsed.store);
+      const bim = createBimContext({ backend });
+
+      expect(bim.containedIn(wallRef)?.ref.expressId).toBe(32);
+      expect(bim.storey(wallRef)?.ref.expressId).toBe(32);
+      expect(bim.path(wallRef).map((e) => e.ref.expressId)).toEqual([1, 20, 32, 40]);
+      expect(bim.decomposedBy(storeyBRef)?.ref.expressId).toBe(20);
+      expect(bim.decomposedBy(storeyARef)).toBeNull();
+      expect(
+        bim.relationships(buildingRef).relations?.some(
+          (edge) => edge.relationshipId === rel.expressId && edge.direction === 'forward' && edge.entity.id === 32,
+        ),
+      ).toBe(true);
+
+      const revBefore = view.getMutationRevision();
+
+      // Mutate retained nested attributes array in place without advancing mutationRevision.
+      relatedTargets[0] = '#31';
+      expect(view.getMutationRevision()).toBe(revBefore);
+
+      expect(bim.containedIn(wallRef)?.ref.expressId).toBe(31);
+      expect(bim.storey(wallRef)?.ref.expressId).toBe(31);
+      expect(bim.path(wallRef).map((e) => e.ref.expressId)).toEqual([1, 20, 31, 40]);
+      expect(bim.decomposedBy(storeyARef)?.ref.expressId).toBe(20);
+      expect(bim.decomposedBy(storeyBRef)).toBeNull();
+      const relsAfterNested = bim.relationships(buildingRef).relations ?? [];
+      expect(
+        relsAfterNested.some(
+          (edge) => edge.relationshipId === rel.expressId && edge.direction === 'forward' && edge.entity.id === 31,
+        ),
+      ).toBe(true);
+      expect(
+        relsAfterNested.some(
+          (edge) => edge.relationshipId === rel.expressId && edge.direction === 'forward' && edge.entity.id === 32,
+        ),
+      ).toBe(false);
+
+      // Swap top-level retained attributes slot back to #32 without advancing mutationRevision.
+      retainedAttrs[5] = ['#32'];
+      expect(view.getMutationRevision()).toBe(revBefore);
+
+      expect(bim.containedIn(wallRef)?.ref.expressId).toBe(32);
+      expect(bim.storey(wallRef)?.ref.expressId).toBe(32);
+      expect(bim.path(wallRef).map((e) => e.ref.expressId)).toEqual([1, 20, 32, 40]);
+      expect(bim.decomposedBy(storeyBRef)?.ref.expressId).toBe(20);
+      expect(bim.decomposedBy(storeyARef)).toBeNull();
+
+      // Unexpected errors from trackEntityChanges must still propagate.
+      const failingProxy = new Proxy(view, {
+        get(target, prop, receiver) {
+          if (prop === 'trackEntityChanges') {
+            return () => {
+              throw new Error('Unexpected tracker failure');
+            };
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      expect(() => overlayFromView(failingProxy, parsed.store)).toThrow('Unexpected tracker failure');
     } finally {
       backend.dispose();
     }

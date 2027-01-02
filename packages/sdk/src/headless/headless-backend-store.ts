@@ -14,6 +14,7 @@ import { createHeadlessRoomBackend } from './headless-backend-room.js';
 import { createRecordedModellingBackend } from './headless-backend-modelling.js';
 import { createRecordedRoofBackend } from './headless-backend-roof.js';
 import { removeProductRecorded, withWallAutojoinAppend } from '@ifc-lite/create';
+import { createLeftBehindPartsTracker } from './left-behind-parts.js';
 
 export function createHeadlessStoreAdapter(
   dataStore: IfcDataStore, modelId: string, get: () => StoreEditor, assertKnownModelId: (id: string) => void,
@@ -26,6 +27,8 @@ export function createHeadlessStoreAdapter(
     return { modelId, store: dataStore, editor, mutationView: editor.getMutationView(), ownerHistoryId: null, globalIdScopes: getPeerScopes(), guidRandom: options.guidRandom };
   };
   const geometry = resolvedGeometryOptions(options);
+  const leftBehind = createLeftBehindPartsTracker(dataStore);
+  const roomBackend = createHeadlessRoomBackend(resolveModel, geometry.roomGeometry);
   return {
     addEntity: (modelId, def) => {
       // The ref carries `modelId`, and `bim.mutate.*` refuses one this
@@ -38,7 +41,14 @@ export function createHeadlessStoreAdapter(
         return { modelId, expressId: ref.expressId };
       });
     },
-    removeEntity: (ref) => removeProductRecorded(dataStore, get(), ref.expressId),
+    removeEntity: (ref) => {
+      const editor = get();
+      const view = editor.getMutationView();
+      const info = leftBehind.beforeRemove(view, ref.expressId);
+      const removed = removeProductRecorded(dataStore, editor, ref.expressId);
+      if (removed) leftBehind.afterRemove(view, ref.expressId, info);
+      return removed;
+    },
     setPositionalAttribute: (ref, index, value) => {
       get().setPositionalAttribute(ref.expressId, index, value as Parameters<StoreEditor['setPositionalAttribute']>[2]);
     },
@@ -49,7 +59,8 @@ export function createHeadlessStoreAdapter(
     ...unsupportedStoreAuthoring(),
     ...createRecordedModellingBackend(resolveModel),
     ...createRecordedRoofBackend(resolveModel),
-    ...createHeadlessRoomBackend(resolveModel, geometry.roomGeometry),
+    ...roomBackend,
+    disposeRooms: () => { leftBehind.flush(); roomBackend.disposeRooms(); },
     ...createHeadlessAlignBackend(resolveModel, geometry.alignGeometry),
   };
 }

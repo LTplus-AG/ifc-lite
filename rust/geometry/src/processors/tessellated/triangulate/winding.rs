@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Keep the authored winding when mapping planar triangles back to IFC
-//! positions. Differences and sums of source coordinates are rounded in
-//! f32 before the normal products are evaluated in f64.
+//! positions. Offsets are taken in f64 from the first corner before forming
+//! edge cross products so large coordinate offsets cannot flip thin faces.
 
 pub(super) struct Positions<'a>(pub(super) &'a [f32]);
 
@@ -16,13 +16,30 @@ impl Positions<'_> {
     }
 
     pub(super) fn outer_normal(&self, ring: &[u32]) -> Option<[f64; 3]> {
+        let mut iter = ring.iter().copied();
+        let Some(first) = iter.next() else {
+            return Some([0.; 3]);
+        };
+        let origin = self.get(first)?;
+        let offset = |index: u32| {
+            let p = self.get(index)?;
+            Some([
+                f64::from(p.0) - f64::from(origin.0),
+                f64::from(p.1) - f64::from(origin.1),
+                f64::from(p.2) - f64::from(origin.2),
+            ])
+        };
+        let Some(second) = iter.next() else {
+            return Some([0.; 3]);
+        };
+        let mut prev = offset(second)?;
         let mut normal = [0.; 3];
-        for i in 0..ring.len() {
-            let a = self.get(ring[i])?;
-            let b = self.get(ring[(i + 1) % ring.len()])?;
-            normal[0] += (a.1 - b.1) as f64 * (a.2 + b.2) as f64;
-            normal[1] += (a.2 - b.2) as f64 * (a.0 + b.0) as f64;
-            normal[2] += (a.0 - b.0) as f64 * (a.1 + b.1) as f64;
+        for index in iter {
+            let curr = offset(index)?;
+            normal[0] += prev[1] * curr[2] - prev[2] * curr[1];
+            normal[1] += prev[2] * curr[0] - prev[0] * curr[2];
+            normal[2] += prev[0] * curr[1] - prev[1] * curr[0];
+            prev = curr;
         }
         Some(normal)
     }
@@ -35,8 +52,13 @@ impl Positions<'_> {
             let (Some(p), Some(q), Some(r)) = (self.get(a), self.get(b), self.get(c)) else {
                 return;
             };
-            let edge =
-                |v: (f32, f32, f32)| [(v.0 - p.0) as f64, (v.1 - p.1) as f64, (v.2 - p.2) as f64];
+            let edge = |v: (f32, f32, f32)| {
+                [
+                    f64::from(v.0) - f64::from(p.0),
+                    f64::from(v.1) - f64::from(p.1),
+                    f64::from(v.2) - f64::from(p.2),
+                ]
+            };
             let [x, y, z] = edge(q);
             let [u, v, w] = edge(r);
             let dot = (y * w - z * v) * normal[0]

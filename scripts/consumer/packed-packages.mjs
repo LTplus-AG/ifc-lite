@@ -91,10 +91,11 @@ export function packClosure(root, destination, seeds) {
 export function verifyBrowserReceipt(browser) {
   assert.ok(browser?.chromium && browser.controls?.packed > 0, 'Missing Chromium or packed control receipt');
   const expected = [
-    ...['streamGuide']
+    ...['mainThread', 'streamGuide']
       .flatMap(example => ['doors', 'tiny', 'catalogue'].map(model => `${example}/${model}`)),
-    ...['index', 'streaming', 'mainThread', 'quickstart', 'renderer']
+    ...['index', 'streaming', 'quickstart', 'renderer']
       .flatMap(example => ['doors', 'tiny'].map(model => `${example}/${model}`)),
+    'typeLibrary/catalogue',
   ];
   const actual = browser.cases.map(({ example, model, passed }) => {
     assert.equal(passed, true, `${example}/${model} failed`);

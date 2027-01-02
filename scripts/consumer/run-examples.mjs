@@ -47,8 +47,8 @@ async function runPage(browser, url, example, fixture) {
     assert.deepEqual(errors, []);
     assert.ok(wasm, 'No successful WASM response');
     const geometryWorkers = workers.filter(w => w.includes('geometry.worker')).length;
-    const uploadOnly = example === 'streaming' || example === 'mainThread';
-    const streaming = uploadOnly || example === 'streamGuide';
+    const uploadOnly = example === 'streaming';
+    const streaming = uploadOnly || example === 'streamGuide' || example === 'mainThread';
     if (fixture.name === 'doors') {
       assert.equal(geometryWorkers > 0, example !== 'mainThread', `${geometryWorkers} geometry workers`);
     }
@@ -92,9 +92,10 @@ export async function runExamples(url, examples) {
     const tiny = model('tiny');
     await runPage(browser, url, 'blank', tiny);
     // These filter placed geometry and reject type-only files.
-    const placedOnly = new Set(['index', 'streaming', 'mainThread', 'quickstart', 'renderer']);
+    const placedOnly = new Set(['index', 'streaming', 'quickstart', 'renderer']);
     for (const fixture of [doors, tiny, model('catalogue')]) {
       for (const name of examples) {
+        if (name === 'typeLibrary' && fixture.name !== 'catalogue') continue;
         if (fixture.name === 'catalogue' && placedOnly.has(name)) continue;
         cases.push(await runPage(browser, url, name, fixture));
       }

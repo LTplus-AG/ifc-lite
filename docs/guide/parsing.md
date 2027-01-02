@@ -1335,7 +1335,7 @@ The classification readers accept an optional native mutation view: `extractClas
 
 ### Results of `IfcParser.parse()`
 
-New code should use the on-demand readers above. For a legacy `ParseResult` from `IfcParser.parse()`, prepare PascalCase entity names and type-index keys before calling these batch extractors. The eager parser stores uppercase STEP names, and with those the extractors return empty results:
+New code should use the on-demand readers above. For a legacy `ParseResult` from `IfcParser.parse()`, the eager parser stores uppercase STEP names. In 20.1.0, `extractMaterials`, `extractClassifications`, and `extractGeoreferencing` return empty results on those uppercase names, so prepare PascalCase entity names and type-index keys first. From the next release, all three batch extractors read uppercase STEP names directly without remapping:
 
 ```typescript
 import {

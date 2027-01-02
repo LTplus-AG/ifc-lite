@@ -17,6 +17,8 @@ export interface MaterialQuantity {
   /** Material name as authored. `null` when the share has no named material. */
   materialName: string | null;
   quantities: Partial<Record<DeclaredUnit, number>>;
+  /** Origin of the volume fraction. Equal shares are assumed when proportions are missing. */
+  fractionSource?: 'thickness' | 'fraction' | 'width-quantity' | 'equal' | 'single';
   /**
    * Set when the source could not quantify this share: membership unresolved,
    * a store that cannot read associations, or no element volume.
@@ -64,6 +66,7 @@ export interface LcaRow {
   quantity: { value: number; unit: DeclaredUnit } | null;
   impacts: Record<IndicatorKey, Factors> | null;
   issue?: RowIssue;
+  fractionSource?: MaterialQuantity['fractionSource'];
 }
 
 export interface MaterialTotal {
@@ -196,6 +199,7 @@ function row(
   options: CalculateOptions,
 ): LcaRow {
   const out: LcaRow = { elementId: share.elementId, materialName: share.materialName, code: assignment?.code ?? null, quantity: null, impacts: null };
+  if (share.fractionSource) out.fractionSource = share.fractionSource;
   const resolved = resolve(share, assignment, byCode, options);
   if (typeof resolved === 'string') {
     out.issue = resolved;

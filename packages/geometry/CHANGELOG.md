@@ -1,5 +1,33 @@
 # @ifc-lite/geometry
 
+## 12.2.0
+
+### Minor Changes
+
+- [#16111](https://github.com/LTplus-AG/ifc-lite/pull/16111) [`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659) Thanks [@louistrue](https://github.com/louistrue)! - Report unusable IFC length units on the main thread and in worker loads. When other projects remain usable, the warning includes the number of scheduled products skipped during meshing and up to ten express IDs.
+  
+  Loads keep their existing results. If an unusable length unit affects scheduled products, streams emit `unitRefused` once. The event sets `partial: true` when other projects have usable units. Workers send it with the first affected jobs, which can be later than `rtcOffset`. A small adaptive load with scheduled products and no usable unit now finishes without an empty `batch`.
+  
+  If no products are scheduled and the entire file has unusable units, the main-thread stream and worker pool still emit `unitRefused` after `rtcOffset` and before `complete`. The small-file path through `processAdaptive()` keeps its empty batch without a refusal event.
+  
+  If only some projects have unusable units and none of their products are scheduled, streams no longer emit a false alarm. The engine can schedule products with no shape. A valid empty DATA section with usable units stays quiet.
+  
+  A jobless geometry scan now warns about empty bytes, ZIP archives and non-STEP input with guidance on what to supply.
+  
+  Large browser loads now explain main-thread processing or private worker copies once and link to worker setup guidance.
+
+### Patch Changes
+
+- [#16256](https://github.com/LTplus-AG/ifc-lite/pull/16256) [`0012ff1`](https://github.com/LTplus-AG/ifc-lite/commit/0012ff130fe9513b84e14bb59d5b5cdeb5dc81c7) Thanks [@louistrue](https://github.com/louistrue)! - Surface merged `complete.diagnostics` on main-thread `processStreaming()` and small-file `processAdaptive()` loads, and log worker-pool load summaries when representation items are dropped or refused by a safety budget even without CSG failures.
+
+- [#16226](https://github.com/LTplus-AG/ifc-lite/pull/16226) [`03a906c`](https://github.com/LTplus-AG/ifc-lite/commit/03a906cd9917ddb6e571dced8074c9df5ee00d0f) Thanks [@louistrue](https://github.com/louistrue)! - Clarify how to convert mesh vertices to IFC world coordinates using the per-mesh origin and both model shifts.
+
+- [#16230](https://github.com/LTplus-AG/ifc-lite/pull/16230) [`3f26f1c`](https://github.com/LTplus-AG/ifc-lite/commit/3f26f1c8dce23ed20eada24c9e7afa4c9b1e1057) Thanks [@louistrue](https://github.com/louistrue)! - When Vite's dependency optimizer leaves the geometry worker or WASM file behind, report the settings to add to `vite.config.ts` and preserve the original error as the cause.
+
+- [#16121](https://github.com/LTplus-AG/ifc-lite/pull/16121) [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05) Thanks [@louistrue](https://github.com/louistrue)! - The READMEs no longer recommend `@ifc-lite/wasm/core` as a smaller download: the normal `@ifc-lite/wasm` is the smallest engine for pages that only need shapes. To go back from `/core`, remove the alias and, in the same step, a `wasmUrls.wasm` that points at the core file.
+- Updated dependencies [[`355a83e`](https://github.com/LTplus-AG/ifc-lite/commit/355a83eb2a10e01f2dc309fc71aac06aab44556b), [`6445e50`](https://github.com/LTplus-AG/ifc-lite/commit/6445e50363a87033bdcc0735e7b2d2ab01fb01f0), [`d640cb6`](https://github.com/LTplus-AG/ifc-lite/commit/d640cb6feeefbc02916a66b8d5b80e0f9f0888e8), [`fa7e86f`](https://github.com/LTplus-AG/ifc-lite/commit/fa7e86ff30524bebac14e32f75b2102733bc039c), [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05)]:
+  - @ifc-lite/wasm@20.1.1
+
 ## 12.1.4
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @ifc-lite/pointcloud
 
+## 0.16.5
+
+### Patch Changes
+
+- [#16185](https://github.com/LTplus-AG/ifc-lite/pull/16185) [`14dd1aa`](https://github.com/LTplus-AG/ifc-lite/commit/14dd1aa2cfe7ffadfc9467197b7bea20d104c455) Thanks [@louistrue](https://github.com/louistrue)! - Once the layout is known, the XYZ and PTS readers warn once per opening when they skip short rows or rows with non-finite coordinates. The warning gives the number of skipped rows and up to five line numbers. The readers still return the usable points.
+
 ## 0.16.4
 
 ### Patch Changes

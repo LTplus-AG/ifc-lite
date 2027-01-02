@@ -1,5 +1,18 @@
 # @ifc-lite/ifcx
 
+## 8.0.2
+
+### Patch Changes
+
+- [#16260](https://github.com/LTplus-AG/ifc-lite/pull/16260) [`1634b9a`](https://github.com/LTplus-AG/ifc-lite/commit/1634b9accf2300f4a035e1a3e8c029a0b7f29106) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite convert --ifcx-mode products` now stops before writing a partial IFC file when a recorded shape is missing, lacks a valid bake marker, is stored at the wrong content path, or fails its checksum. CLI 0.61.0 documented this as a warning that still wrote the remaining products; the command now exits 1 and writes no output. The error names the element and output so you can regenerate the affected geometry.
+
+- [#16184](https://github.com/LTplus-AG/ifc-lite/pull/16184) [`9750176`](https://github.com/LTplus-AG/ifc-lite/commit/975017682cb7959580816970a2b4cfcb60fb6e65) Thanks [@louistrue](https://github.com/louistrue)! - Opening an IFCX file or a set of layers now warns when the reader skips a malformed mesh, cannot find a child or inheritance target in the active layers, or reads a unitless numeric quantity large enough to lose digits. The warnings give an example from the model. The file still opens and values stay numeric. Does not cover some missing links below a deleted template or every kind of damaged mesh (such as out-of-range face vertex indices).
+
+- [#16200](https://github.com/LTplus-AG/ifc-lite/pull/16200) [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8) Thanks [@louistrue](https://github.com/louistrue)! - Correct the README: examples and commands that didn't work as written, missing installation steps and links that led nowhere on npm.
+- Updated dependencies [[`14dd1aa`](https://github.com/LTplus-AG/ifc-lite/commit/14dd1aa2cfe7ffadfc9467197b7bea20d104c455), [`0aef830`](https://github.com/LTplus-AG/ifc-lite/commit/0aef830d0d845a10997649c6129c6f1cdb02597d), [`ff2bfaf`](https://github.com/LTplus-AG/ifc-lite/commit/ff2bfaf3e76584997826a5c6ee2837ce923bb5b3)]:
+  - @ifc-lite/pointcloud@0.16.5
+  - @ifc-lite/mutations@8.0.1
+
 ## 8.0.1
 
 ### Patch Changes

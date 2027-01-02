@@ -1,5 +1,59 @@
 # @ifc-lite/cli
 
+## 0.62.0
+
+### Minor Changes
+
+- [#16260](https://github.com/LTplus-AG/ifc-lite/pull/16260) [`1634b9a`](https://github.com/LTplus-AG/ifc-lite/commit/1634b9accf2300f4a035e1a3e8c029a0b7f29106) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite convert --ifcx-mode products` now stops before writing a partial IFC file when a recorded shape is missing, lacks a valid bake marker, is stored at the wrong content path, or fails its checksum. CLI 0.61.0 documented this as a warning that still wrote the remaining products; the command now exits 1 and writes no output. The error names the element and output so you can regenerate the affected geometry.
+
+- [#16213](https://github.com/LTplus-AG/ifc-lite/pull/16213) [`808cf96`](https://github.com/LTplus-AG/ifc-lite/commit/808cf96c3fe1ec21b89fd5cd8e5c9428b1a91160) Thanks [@louistrue](https://github.com/louistrue)! - Report unreadable IDS inputs and unverifiable bounds as not-evaluated instead of silently passing prohibiting rules:
+  
+  - `@ifc-lite/ids`: fail closed on unverifiable numeric or unparseable restriction bounds before applying `prohibited` inversion, preserve source STEP reference and unit-context evidence through applicability and requirement evaluation (including nested complex members and type-inherited sets), and expose optional `SpecificationResult.notEvaluated` and `IDSValidationSummary.notEvaluatedSpecifications` while keeping fail-closed `status: 'fail'` compatibility and definite-failure precedence.
+  - `@ifc-lite/cli`: exit with code `2` from `ids` when no specification genuinely failed and at least one could not be evaluated, surface unreadable-input details, and report unknown IFC entity or standard property warnings.
+  - `@ifc-lite/mcp`: include `notEvaluatedSpecifications` and IDS structure warnings in `ids_validate` results, and honor cancellation signals during validation.
+  - `@ifc-lite/bcf`: emit dedicated "could not be checked" topics for incomplete IDS specifications while emitting failure topics only for proven violations when both occur.
+
+- [#16174](https://github.com/LTplus-AG/ifc-lite/pull/16174) [`c6f277e`](https://github.com/LTplus-AG/ifc-lite/commit/c6f277ece83576de7f0a52d3efc4252495947c86) Thanks [@louistrue](https://github.com/louistrue)! - Life cycle assessments now flag conflicting material assignments as unresolved. Matching assignments still count once.
+  
+  The viewer and CLI flag assumed equal splits without changing totals. LCA rows can report `fractionSource`. CLI reports include `summary.assumedEqualShares` in JSON and `AssumedEqualShares` in CSV.
+
+- [#16175](https://github.com/LTplus-AG/ifc-lite/pull/16175) [`a8e16d3`](https://github.com/LTplus-AG/ifc-lite/commit/a8e16d3b5801ce8a1a90a967e50b2eb6173c0196) Thanks [@louistrue](https://github.com/louistrue)! - Support `ifc-rattle` v0.3.0 (`ifc-schema-check`) alongside `ifc-certify` from earlier releases, and handle v0.3.0 exit status `65` (`NOT SUPPORTED`) as `not-evaluated` while keeping the pre-check and checksum pinning intact.
+
+- [#16218](https://github.com/LTplus-AG/ifc-lite/pull/16218) [`edd6cf7`](https://github.com/LTplus-AG/ifc-lite/commit/edd6cf7f0bba875464fa41f1c3728898fd6ad64d) Thanks [@louistrue](https://github.com/louistrue)! - `volumeM3` in the retained JSON report can now be `null` where a number stood.
+  
+  For non-layer parts, `volumeM3` is `null` unless every edge is used once in each direction, counted on the placed corner coordinates as in the native comparison (missing faces, reversed faces, doubled or non-manifold edges, repeated-corner triangles, and two closed bodies in one part that touch along a whole edge report `null`). A product containing such a part also gets `null` (even where `main` stopped with `Nonfinite retained volume`), while its shape is still exported to OBJ. In mixed products, ordinary parts are checked one by one and wall-layer bands keep their own pre-cut `cappedVolumeM3` and assembled product volume; empty products return `0`. Closed bodies turned completely inside out (same size as before), a doubled single triangle (keeps `0`), an inward shell lying outside another closed shell (an inward shell inside a body can be a real hollow; only one outside is wrong), and geometric self-intersections without a repeated edge keep the previous number (an intersection that also repeats an edge can lose its number).
+
+### Patch Changes
+
+- [#16273](https://github.com/LTplus-AG/ifc-lite/pull/16273) [`132ae66`](https://github.com/LTplus-AG/ifc-lite/commit/132ae6602a53ed83cba032d4bae1fa79e1b239e8) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite query --group-by storey` no longer adds different storeys together because they share a name (for example two `"Level 1"` storeys in two buildings), nor unnamed storeys together with elements that have no storey. Matching storeys that share a name get an `#id` in their label, in tables, `--json`, `--count`, `--sum`, `--avg`, `--min` and `--max`. Output stays the same when every matching storey has its own name other than `(no storey)`.
+
+- [#16254](https://github.com/LTplus-AG/ifc-lite/pull/16254) [`926c626`](https://github.com/LTplus-AG/ifc-lite/commit/926c626743ca69955c1b4ef79f9fb8f6c952ada3) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite derive-structural`, `ifc-lite generate-spaces`, and `ifc-lite storey` now report STEP export warnings instead of discarding them. Each warning is printed to stderr as `Warning: ...`, also under `--json`, whose document on stdout is unchanged.
+
+- [#16255](https://github.com/LTplus-AG/ifc-lite/pull/16255) [`92f1b84`](https://github.com/LTplus-AG/ifc-lite/commit/92f1b84390f697812318ce4dad009cd55d429038) Thanks [@louistrue](https://github.com/louistrue)! - Headless `bim.store.removeEntity` (`openModel`, `HeadlessBackend`, CLI scripts, and MCP `script_run_mutate`) now logs one `console.warn` when deleting a product other than a spatial element (an assembly, or an alignment with its segments) leaves `IfcRelAggregates` or `IfcRelNests` parts in the model without a living parent, naming the deleted element, how many parts stay behind (up to 10 ids), and how to collect them with `bim.decomposes(ref)` before deleting the parent and remove each with `bim.store.removeEntity(part.ref)`. Only deletions, reparenting, or undo performed before the next timer turn or session close suppress the warning; the browser viewer, MCP `entity_delete`, and direct `StoreEditor` / `@ifc-lite/create` calls do not emit it. `@ifc-lite/parser`'s effective relationship overlay now also resolves bracketed STEP reference lists in named list attribute edits, matching the STEP exporter.
+
+- [#16177](https://github.com/LTplus-AG/ifc-lite/pull/16177) [`d640cb6`](https://github.com/LTplus-AG/ifc-lite/commit/d640cb6feeefbc02916a66b8d5b80e0f9f0888e8) Thanks [@louistrue](https://github.com/louistrue)! - With ifcx-param 0.6.1, composing takes less time and memory when many nodes inherit the same attributes. Results, errors and limits are the same as in 0.6.0.
+- Updated dependencies [[`341dfa0`](https://github.com/LTplus-AG/ifc-lite/commit/341dfa06774d8146c836c8f6e5467cf4d5f4c52f), [`94a5907`](https://github.com/LTplus-AG/ifc-lite/commit/94a5907ee3348eecffb732b94d21baf8c9190959), [`a730f5c`](https://github.com/LTplus-AG/ifc-lite/commit/a730f5c909f7d04fee74762120486e73d1afe9f1), [`355a83e`](https://github.com/LTplus-AG/ifc-lite/commit/355a83eb2a10e01f2dc309fc71aac06aab44556b), [`6445e50`](https://github.com/LTplus-AG/ifc-lite/commit/6445e50363a87033bdcc0735e7b2d2ab01fb01f0), [`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659), [`1634b9a`](https://github.com/LTplus-AG/ifc-lite/commit/1634b9accf2300f4a035e1a3e8c029a0b7f29106), [`a5e59ff`](https://github.com/LTplus-AG/ifc-lite/commit/a5e59ffb452adb4c67e217b551853d6dc0cd27f0), [`0aef830`](https://github.com/LTplus-AG/ifc-lite/commit/0aef830d0d845a10997649c6129c6f1cdb02597d), [`25c8d59`](https://github.com/LTplus-AG/ifc-lite/commit/25c8d59b2ccc1feaab2a9b7510a228e19640b659), [`b6fa3ea`](https://github.com/LTplus-AG/ifc-lite/commit/b6fa3eaf2e3902487a03db5d4676918f170a0538), [`7e600c7`](https://github.com/LTplus-AG/ifc-lite/commit/7e600c7e4d67e57b628afa44131efac38f79e0e9), [`f180c18`](https://github.com/LTplus-AG/ifc-lite/commit/f180c1882d596b499635b803302d13078e8a66ab), [`92f1b84`](https://github.com/LTplus-AG/ifc-lite/commit/92f1b84390f697812318ce4dad009cd55d429038), [`808cf96`](https://github.com/LTplus-AG/ifc-lite/commit/808cf96c3fe1ec21b89fd5cd8e5c9428b1a91160), [`d640cb6`](https://github.com/LTplus-AG/ifc-lite/commit/d640cb6feeefbc02916a66b8d5b80e0f9f0888e8), [`9750176`](https://github.com/LTplus-AG/ifc-lite/commit/975017682cb7959580816970a2b4cfcb60fb6e65), [`c6f277e`](https://github.com/LTplus-AG/ifc-lite/commit/c6f277ece83576de7f0a52d3efc4252495947c86), [`0012ff1`](https://github.com/LTplus-AG/ifc-lite/commit/0012ff130fe9513b84e14bb59d5b5cdeb5dc81c7), [`2806c1e`](https://github.com/LTplus-AG/ifc-lite/commit/2806c1eab62dcb48fad1d3aa81f3b6d189c77a2e), [`c2a17f4`](https://github.com/LTplus-AG/ifc-lite/commit/c2a17f4048db8e46c511d3e836a6dec72e4d8c9a), [`f180c18`](https://github.com/LTplus-AG/ifc-lite/commit/f180c1882d596b499635b803302d13078e8a66ab), [`c602d6e`](https://github.com/LTplus-AG/ifc-lite/commit/c602d6e73acb701b47d12f41aa942b416f0c0e0a), [`03a906c`](https://github.com/LTplus-AG/ifc-lite/commit/03a906cd9917ddb6e571dced8074c9df5ee00d0f), [`ff2bfaf`](https://github.com/LTplus-AG/ifc-lite/commit/ff2bfaf3e76584997826a5c6ee2837ce923bb5b3), [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8), [`b042ee7`](https://github.com/LTplus-AG/ifc-lite/commit/b042ee7da034374f677c896a5034a99fc1a442bb), [`22475ea`](https://github.com/LTplus-AG/ifc-lite/commit/22475eacaf0675de8a8c780843e992e23972b81f), [`10de019`](https://github.com/LTplus-AG/ifc-lite/commit/10de019dbaa44b74035e31f4f02defeb8f821b8a), [`a8e16d3`](https://github.com/LTplus-AG/ifc-lite/commit/a8e16d3b5801ce8a1a90a967e50b2eb6173c0196), [`5be7952`](https://github.com/LTplus-AG/ifc-lite/commit/5be7952e7bf8df7db4c2d25e6b153b2b3c1616fb), [`fa7e86f`](https://github.com/LTplus-AG/ifc-lite/commit/fa7e86ff30524bebac14e32f75b2102733bc039c), [`7877dd7`](https://github.com/LTplus-AG/ifc-lite/commit/7877dd796afd7b896b06eea9c37a8e1b9bad1deb), [`4234a9e`](https://github.com/LTplus-AG/ifc-lite/commit/4234a9ee81b2f279dd2e4dfa68b28d374f50daa6), [`7916059`](https://github.com/LTplus-AG/ifc-lite/commit/7916059a4ea36503732ae9b5ba228d6ffc9d3db2), [`10e2113`](https://github.com/LTplus-AG/ifc-lite/commit/10e2113c512d6184c9a0e282568fa182b28ced54), [`3f26f1c`](https://github.com/LTplus-AG/ifc-lite/commit/3f26f1c8dce23ed20eada24c9e7afa4c9b1e1057), [`6fa9bc4`](https://github.com/LTplus-AG/ifc-lite/commit/6fa9bc4fad2718014ccec25a6fa171c7ed0af4e9), [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05), [`fb2ec73`](https://github.com/LTplus-AG/ifc-lite/commit/fb2ec736371ba368f05678897d53ae5308f03d99)]:
+  - @ifc-lite/parser@11.10.1
+  - @ifc-lite/bcf@6.3.0
+  - @ifc-lite/wasm@20.1.1
+  - @ifc-lite/geometry@12.2.0
+  - @ifc-lite/ifcx@8.0.2
+  - @ifc-lite/create@12.0.1
+  - @ifc-lite/mutations@8.0.1
+  - @ifc-lite/sdk@16.0.1
+  - @ifc-lite/export@13.0.1
+  - @ifc-lite/mcp@0.47.0
+  - @ifc-lite/ids@5.2.0
+  - @ifc-lite/lca@0.4.0
+  - @ifc-lite/geodata-ch@0.4.2
+  - @ifc-lite/georef-check@0.6.1
+  - @ifc-lite/ids-authoring@0.4.11
+  - @ifc-lite/query@3.1.3
+  - @ifc-lite/viewer-core@0.3.10
+  - @ifc-lite/validate@0.5.0
+  - @ifc-lite/rules@0.11.1
+  - @ifc-lite/diff@0.13.23
+
 ## 0.61.0
 
 ### Minor Changes

@@ -1,5 +1,27 @@
 # @ifc-lite/bcf
 
+## 6.3.0
+
+### Minor Changes
+
+- [#16213](https://github.com/LTplus-AG/ifc-lite/pull/16213) [`808cf96`](https://github.com/LTplus-AG/ifc-lite/commit/808cf96c3fe1ec21b89fd5cd8e5c9428b1a91160) Thanks [@louistrue](https://github.com/louistrue)! - Report unreadable IDS inputs and unverifiable bounds as not-evaluated instead of silently passing prohibiting rules:
+  
+  - `@ifc-lite/ids`: fail closed on unverifiable numeric or unparseable restriction bounds before applying `prohibited` inversion, preserve source STEP reference and unit-context evidence through applicability and requirement evaluation (including nested complex members and type-inherited sets), and expose optional `SpecificationResult.notEvaluated` and `IDSValidationSummary.notEvaluatedSpecifications` while keeping fail-closed `status: 'fail'` compatibility and definite-failure precedence.
+  - `@ifc-lite/cli`: exit with code `2` from `ids` when no specification genuinely failed and at least one could not be evaluated, surface unreadable-input details, and report unknown IFC entity or standard property warnings.
+  - `@ifc-lite/mcp`: include `notEvaluatedSpecifications` and IDS structure warnings in `ids_validate` results, and honor cancellation signals during validation.
+  - `@ifc-lite/bcf`: emit dedicated "could not be checked" topics for incomplete IDS specifications while emitting failure topics only for proven violations when both occur.
+
+### Patch Changes
+
+- [#16199](https://github.com/LTplus-AG/ifc-lite/pull/16199) [`94a5907`](https://github.com/LTplus-AG/ifc-lite/commit/94a5907ee3348eecffb732b94d21baf8c9190959) Thanks [@louistrue](https://github.com/louistrue)! - Keep files in a BCF that the package doesn't read, such as attached documents, when it is opened with `readBCF`, edited and saved with `writeBCF`. This also works for shallow copies (`{ ...topic }`). A file is left out with a warning if it would exceed the limits for the number or unpacked size of files, can't be unpacked, has an unsafe or too long path, or could be mistaken for the image of a view that has none.
+
+- [#16270](https://github.com/LTplus-AG/ifc-lite/pull/16270) [`a730f5c`](https://github.com/LTplus-AG/ifc-lite/commit/a730f5c909f7d04fee74762120486e73d1afe9f1) Thanks [@louistrue](https://github.com/louistrue)! - Opening a BCF file no longer loses a topic silently in two cases:
+  
+  - A damaged default `snapshot.png` or `snapshot.jpg` gives a warning, and its topic stays. Before, the whole topic was lost.
+  - A topic folder directly in the archive that is named by a GUID and holds viewpoint files but no `markup.bcf` gives a warning that names the folder.
+
+- [#16200](https://github.com/LTplus-AG/ifc-lite/pull/16200) [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8) Thanks [@louistrue](https://github.com/louistrue)! - Correct the README: examples and commands that didn't work as written, missing installation steps and links that led nowhere on npm.
+
 ## 6.2.4
 
 ### Patch Changes

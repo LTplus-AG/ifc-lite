@@ -1,5 +1,21 @@
 # create-ifc-lite
 
+## 1.16.6
+
+### Patch Changes
+
+- [#16240](https://github.com/LTplus-AG/ifc-lite/pull/16240) [`1ab615e`](https://github.com/LTplus-AG/ifc-lite/commit/1ab615e92b5a5113fe71ffc4d100628f89c29b3a) Thanks [@louistrue](https://github.com/louistrue)! - Starter templates: switch the `basic` template to `parseModel` with a scan completeness check, and remove unmeasured Parquet size claims from the server client example scripts.
+
+- [#16200](https://github.com/LTplus-AG/ifc-lite/pull/16200) [`24946ed`](https://github.com/LTplus-AG/ifc-lite/commit/24946edddb81645d1ac2848771bb757859cc43b8) Thanks [@louistrue](https://github.com/louistrue)! - Correct the README: examples and commands that didn't work as written, missing installation steps and links that led nowhere on npm.
+
+- [#16121](https://github.com/LTplus-AG/ifc-lite/pull/16121) [`adb2dcf`](https://github.com/LTplus-AG/ifc-lite/commit/adb2dcf7b4ba0da123f9bef6a6353fa8769dbd05) Thanks [@louistrue](https://github.com/louistrue)! - The three.js, Babylon.js and React starters draw only what is built. Before, three.js, Babylon and React also drew rooms, openings and type templates; type templates could lie metres away from the building. No building element was in the wrong place there. Only the server README example left out `origin`; now it keeps every part in its place, and it leaves out rooms, openings and type templates too.
+  
+  The Babylon.js starter showed the building mirrored; now it is the right way round. The three.js starter shows the colours from the file; they were too pale. Choosing a second file while the first one is loading no longer mixes the two models. A file without drawable parts says so and no longer breaks the camera for the next file. Larger files load in workers, where the browser allows it, so the page stays responsive.
+  
+  The READMEs of the two server starters say that the number of meshes the example programs print also counts rooms and openings.
+
+- [#16246](https://github.com/LTplus-AG/ifc-lite/pull/16246) [`5f83cdc`](https://github.com/LTplus-AG/ifc-lite/commit/5f83cdc187a87404b9fc943cdae2787a81510679) Thanks [@louistrue](https://github.com/louistrue)! - The browser starters now say when a file's length unit cannot be used, when some shapes did not finish, and when the graphics card refuses to upload the model, instead of showing a picture that silently lacks parts. When the whole file's length unit cannot be used, the load stops with that message for both large files and small files that have products to draw. When only some projects in a multi-project file have an unusable length unit, the other projects still load, the camera is fitted to them, and the status says that parts of the file are missing because their length unit cannot be used (combined with the skipped-shapes count if both happen; if nothing is left, the status says that and, in the three.js and Babylon.js starters, the camera stays). Keeping the usable projects needs the `@ifc-lite/geometry` version released together with this starter; with `12.1.4`, a streamed file stops with the refusal message and a small file can lack parts without a message, so the plain empty-file status still notes that an unsupported length unit can leave nothing to show. Skipped shapes still leave the rest of the model on screen, the camera is fitted to what remains, and the status says how many shapes were skipped. The React starter stops a load when its component unmounts, and a second drop during a load is ignored. The two server starters no longer claim that Parquet is "15x smaller", and their READMEs say that the native server is for a local trial and the Docker server is for production.
+
 ## 1.16.5
 
 ### Patch Changes

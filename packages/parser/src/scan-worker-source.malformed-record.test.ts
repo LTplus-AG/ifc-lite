@@ -40,7 +40,8 @@ interface WorkerScanMessage {
   count: number;
   oversizedIds: number;
   malformedRecords: number;
-  types: string[];
+  typeIndices: Uint16Array;
+  typeStrings: string[];
 }
 
 /** Runs `WORKER_CODE` against a mock `self`, the same way the Blob worker
@@ -289,7 +290,7 @@ describe('scan-worker-source WORKER_CODE: entity keyword case (#4713)', () => {
   it('finds every record and names its type in upper case, like tokenizer.ts', () => {
     const result = runWorkerCode(KEYWORD_CASE_CASE.text);
     const ids = new Uint32Array(result.ids);
-    const records = result.types.map((type, i) => [ids[i], type] as const);
+    const records = Array.from(result.typeIndices, (type, i) => [ids[i], result.typeStrings[type]] as const);
     expect(records).toEqual(KEYWORD_CASE_CASE.records);
     expect(result.malformedRecords).toBe(0);
   });

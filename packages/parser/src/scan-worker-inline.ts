@@ -10,6 +10,7 @@
  * `scan-worker-source.ts`) to avoid bundler/import issues with Web Workers.
  */
 
+import type { ScannedEntityColumns } from './entity-refs-from-index.js';
 import { WORKER_CODE } from './scan-worker-source.js';
 import { accountWorkerMessages } from '@ifc-lite/load-trace';
 
@@ -26,7 +27,10 @@ interface EntityRefWorkerResult {
  *  decoration — a guard that acts without reporting turns a corrupted index
  *  into a silently short one, which reads exactly like success. */
 export interface EntityScanWorkerResult {
+  /** One object per record; empty when the caller asked for columns. */
   refs: EntityRefWorkerResult[];
+  /** The same records, in file order, as the number columns the worker sent. */
+  columns?: ScannedEntityColumns;
   oversizedIdCount: number;
   /** See {@link StepTokenizer.malformedRecordCount} in tokenizer.ts — same
    *  condition, same recovery, counted by this worker's own copy of the
@@ -50,9 +54,13 @@ function getWorkerBlobUrl(): string {
  * Scan IFC entities in a Web Worker (non-blocking).
  * Sends a structured clone of the buffer to the worker (browser handles copy).
  * Caller keeps the original buffer intact for columnar parsing.
+ *
+ * With `keepColumns` the worker's own arrays are handed on, so the main thread
+ * builds no object per record; the columns carry no line numbers.
  */
 export function scanEntitiesInWorker(
   buffer: ArrayBuffer | SharedArrayBuffer,
+  keepColumns = false,
 ): Promise<EntityScanWorkerResult> {
   return new Promise((resolve, reject) => {
     // Declared outside the try so the catch block below can still reach it:
@@ -73,25 +81,27 @@ export function scanEntitiesInWorker(
       const activeWorker = worker;
 
       activeWorker.onmessage = (e: MessageEvent) => {
-        const { ids, offsets, lengths, lines, types, count, oversizedIds, malformedRecords } = e.data;
-        const idArr = new Uint32Array(ids);
-        const offsetArr = new Uint32Array(offsets);
-        const lengthArr = new Uint32Array(lengths);
-        const lineArr = new Uint32Array(lines);
-
-        const refs: EntityRefWorkerResult[] = new Array(count);
-        for (let i = 0; i < count; i++) {
-          refs[i] = {
-            expressId: idArr[i],
-            type: types[i],
-            byteOffset: offsetArr[i],
-            byteLength: lengthArr[i],
-            lineNumber: lineArr[i],
-          };
+        const { ids, offsets, lengths, lines, typeIndices, typeStrings, count, oversizedIds, malformedRecords } = e.data;
+        const columns: ScannedEntityColumns = {
+          expressIds: new Uint32Array(ids), byteOffsets: new Uint32Array(offsets),
+          byteLengths: new Uint32Array(lengths), typeIndices, typeStrings,
+        };
+        const refs: EntityRefWorkerResult[] = [];
+        if (!keepColumns) {
+          const lineArr = new Uint32Array(lines);
+          for (let i = 0; i < count; i++) {
+            refs.push({
+              expressId: columns.expressIds[i],
+              type: typeStrings[typeIndices[i]],
+              byteOffset: columns.byteOffsets[i],
+              byteLength: columns.byteLengths[i],
+              lineNumber: lineArr[i],
+            });
+          }
         }
 
         activeWorker.terminate();
-        resolve({ refs, oversizedIdCount: oversizedIds, malformedRecordCount: malformedRecords ?? 0 });
+        resolve({ refs, ...(keepColumns ? { columns } : {}), oversizedIdCount: oversizedIds, malformedRecordCount: malformedRecords ?? 0 });
       };
 
       activeWorker.onerror = (e) => {

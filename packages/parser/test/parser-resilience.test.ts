@@ -74,10 +74,10 @@ describe('parser malformed-input resilience', () => {
     expect(refs[0].expressId).toBe(1);
     expect(refs[0].type).toBe(longType);
 
-    let posted: { count: number; types: string[] } | undefined;
+    let posted: { count: number; typeIndices: Uint16Array; typeStrings: string[] } | undefined;
     const mockSelf: {
       onmessage?: (e: { data: ArrayBuffer }) => void;
-      postMessage: (msg: { count: number; types: string[] }) => void;
+      postMessage: (msg: { count: number; typeIndices: Uint16Array; typeStrings: string[] }) => void;
     } = {
       postMessage(msg) { posted = msg; },
     };
@@ -85,7 +85,8 @@ describe('parser malformed-input resilience', () => {
     runWorker(mockSelf);
     mockSelf.onmessage!({ data: toArrayBuffer(bytes) });
     expect(posted?.count).toBe(1);
-    expect(posted?.types[0]).toBe(longType);
+    expect(posted?.typeIndices).toHaveLength(1);
+    expect(posted?.typeStrings[posted.typeIndices[0]]).toBe(longType);
   });
 
   it('bounds recursive entity expansion in extractGeoreferencingOnDemand', async () => {

@@ -449,6 +449,13 @@ describe.skipIf(!available)('complete geometry exports (#16104)', () => {
     );
     await expect(generateLod1(namedConversionInvalidSi, { __forceMeshingErrorForTest: true }))
       .rejects.toThrow(/length unit/i);
+
+    const wrongKindFactorInvalidSi = new TextEncoder().encode(
+      new TextDecoder().decode(conversionInvalidSi)
+        .replace('#12=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.9144),#13);', '#12=IFCQUANTITYLENGTH(IFCLENGTHMEASURE(0.9144),#13);'),
+    );
+    await expect(generateLod1(wrongKindFactorInvalidSi, { __forceMeshingErrorForTest: true }))
+      .rejects.toThrow(/length unit/i);
   });
 
   it('explains why a refused file cannot be simplified', async () => {

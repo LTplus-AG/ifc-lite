@@ -135,10 +135,12 @@ function hasValidLengthSiNames(extractor: EntityExtractor, byId: Map<number, Ent
           && enumAt(e.attributes[3], e.enumAttrIndices?.includes(3)) !== 'METRE') return false;
         break;
       }
-      if (e.type !== 'IFCCONVERSIONBASEDUNIT' && e.type !== 'IFCCONVERSIONBASEDUNITWITHOFFSET') break;
+      if ((e.type !== 'IFCCONVERSIONBASEDUNIT' && e.type !== 'IFCCONVERSIONBASEDUNITWITHOFFSET')
+        || enumAt(e.attributes[1], e.enumAttrIndices?.includes(1)) !== 'LENGTHUNIT') break;
       const factorRef = refAt(ref, 3, e.attributes[3]);
       const factor = factorRef ? extractor.extractEntity(factorRef) : null;
-      ref = factorRef && factor?.type === 'IFCMEASUREWITHUNIT' ? refAt(factorRef, 1, factor.attributes[1]) : undefined;
+      if (!factorRef || factor?.type !== 'IFCMEASUREWITHUNIT') return false;
+      ref = refAt(factorRef, 1, factor.attributes[1]);
     }
   }
   return true;

@@ -22,9 +22,8 @@
  *   undefined`) apart from `''` (#4930). Rule: exactly the source's.
  *   The source value is the raw STEP attribute (`EntityExtractor`) at the slot
  *   the FILE's schema names (an undeclared type reads the IfcRoot layout).
- *   The TS store's own Description/ObjectType columns are `''` for every
- *   non-group row, so they are no oracle for those; its GlobalId and Name
- *   columns are, with one stated rule (relationship rows, below).
+ *   The TS store's GlobalId, Name, Description and ObjectType columns must
+ *   agree too, with one stated rule (relationship rows, below).
  * - Flags: HAS_GEOMETRY is the row's own `Representation` (attribute 6 named
  *   so, value not `$`; `EntityFlags` docs, #4666) for every native row, and
  *   the whole flags byte equals the TS store's on every common row.
@@ -212,6 +211,8 @@ export async function compareModelOracle(label, { sourceBytes, decoded, parser, 
     }
     assert.equal(native.getGlobalId(id), ts.getGlobalId(id), `${where} GlobalId`);
     assert.equal(native.getNameOrUndefined(id), ts.getNameOrUndefined(id), `${where} Name`);
+    assert.equal(native.getDescription(id), ts.getDescription(id), `${where} Description`);
+    assert.equal(native.getObjectType(id), ts.getObjectType(id), `${where} ObjectType`);
   }
 
   // Relationships, as sets.

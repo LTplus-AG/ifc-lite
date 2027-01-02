@@ -121,10 +121,8 @@ function snapshotMimeFormat(entryName: string): 'jpeg' | 'png' {
   return /\.jpe?g$/i.test(entryName) ? 'jpeg' : 'png';
 }
 
-async function readSnapshotFields(
-  snapshotFile: JSZip.JSZipObject,
-  budget: ExpansionBudget,
-): Promise<{ snapshot: string; snapshotData: Uint8Array }> {
+async function readSnapshotFields(snapshotFile: JSZip.JSZipObject, budget: ExpansionBudget, usedEntries?: Set<string>): Promise<{ snapshot: string; snapshotData: Uint8Array }> {
+  usedEntries?.add(snapshotFile.name);
   const snapshotData = await readEntryCapped(snapshotFile, 'uint8array', budget);
   const format = snapshotMimeFormat(snapshotFile.name);
   return {
@@ -217,6 +215,7 @@ export async function parseViewpoints(
   warn: ReportWarning,
   /** Optional topic-scoped lowercase entry map from `indexTopicFiles`. */
   topicEntries?: TopicEntries,
+  usedEntries?: Set<string>,
 ): Promise<BCFViewpoint[]> {
   const viewpoints: BCFViewpoint[] = [];
   const declaredDecls = parseMarkupViewpoints(markupContent);
@@ -245,6 +244,7 @@ export async function parseViewpoints(
       parsedBcfvCache.set(entryPath, null);
       return null;
     }
+    usedEntries?.add(file.name);
     try {
       const content = await readEntryCapped(file, 'string', budget);
       const parsed = parseViewpointContent(content, versionId);
@@ -313,7 +313,7 @@ export async function parseViewpoints(
       );
       if (snapshotFile) {
         try {
-          Object.assign(matchedViewpoint, await readSnapshotFields(snapshotFile, budget));
+          Object.assign(matchedViewpoint, await readSnapshotFields(snapshotFile, budget, usedEntries));
         } catch (error) {
           if (error instanceof BCFResourceLimitError) throw error;
           warn(`Failed to read snapshot ${snapshotFile.name}:`, error);
@@ -328,7 +328,7 @@ export async function parseViewpoints(
       const snapshotFile = resolveTopicRelative(zip, topicEntries, topicFolder, decl.snapshotFile);
       if (snapshotFile) {
         try {
-          const fields = await readSnapshotFields(snapshotFile, budget);
+          const fields = await readSnapshotFields(snapshotFile, budget, usedEntries);
           emittedGuids.add(decl.guid);
           viewpoints.push({ guid: decl.guid, ...fields });
         } catch (error) {
@@ -355,7 +355,7 @@ export async function parseViewpoints(
     );
     if (snapshotFile) {
       try {
-        Object.assign(viewpoint, await readSnapshotFields(snapshotFile, budget));
+        Object.assign(viewpoint, await readSnapshotFields(snapshotFile, budget, usedEntries));
       } catch (error) {
         if (error instanceof BCFResourceLimitError) throw error;
         warn(`Failed to read snapshot ${snapshotFile.name}:`, error);
@@ -370,7 +370,7 @@ export async function parseViewpoints(
       resolveTopicPath(zip, topicEntries, `${topicFolder}/snapshot.png`) ||
       resolveTopicPath(zip, topicEntries, `${topicFolder}/snapshot.jpg`);
     if (defaultSnapshot) {
-      const fields = await readSnapshotFields(defaultSnapshot, budget);
+      const fields = await readSnapshotFields(defaultSnapshot, budget, usedEntries);
       viewpoints.push({ guid: topicFolder, ...fields });
     }
   }

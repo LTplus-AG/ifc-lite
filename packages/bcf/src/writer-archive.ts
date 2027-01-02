@@ -24,11 +24,19 @@ export class BcfArchive {
   // here contains '.' or '/', so none is an integer-like key that an object
   // would reorder.
   private readonly entries = new Map<string, Uint8Array>();
+  private byteLength = 0;
 
   /** Add (or replace) a file entry. Strings are encoded as UTF-8. */
   file(path: string, content: string | Uint8Array): void {
-    this.entries.set(path, typeof content === 'string' ? strToU8(content) : content);
+    const data = typeof content === 'string' ? strToU8(content) : content;
+    const prev = this.entries.get(path);
+    if (prev) this.byteLength -= prev.byteLength;
+    this.entries.set(path, data);
+    this.byteLength += data.byteLength;
   }
+
+  get entryCount(): number { return this.entries.size; }
+  get totalBytes(): number { return this.byteLength; }
 
   /**
    * Pack every entry with DEFLATE (level 6) into a .bcfzip Blob.
@@ -82,9 +90,9 @@ export function sanitizeZipComponent(raw: string, usedNames: Set<string>, fallba
     ? cleaned
     : `${cleaned.length > 0 ? cleaned : fallback}-${shortGuidHash(raw)}`;
   let candidate = base;
-  for (let n = 2; usedNames.has(candidate); n++) {
+  for (let n = 2; usedNames.has(candidate.toLowerCase()); n++) {
     candidate = `${base}-${n}`;
   }
-  usedNames.add(candidate);
+  usedNames.add(candidate.toLowerCase());
   return candidate;
 }

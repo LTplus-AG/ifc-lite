@@ -29,7 +29,7 @@ import {
   compareBoolean,
   compareNumeric,
   compareString,
-  isExactIntegerLiteral,
+  isRejectedNumericActual,
   isStrictNumericLiteral,
   isBooleanLiteral,
   type NumericCompareMode,
@@ -58,6 +58,9 @@ export function matchOneFamily(
   stringOnly?: boolean,
   numericMode?: NumericCompareMode
 ): boolean {
+  if (typeof actualValue === 'number' && !Number.isFinite(actualValue)) {
+    return false;
+  }
   switch (constraint.type) {
     case 'simpleValue':
       return matchSimpleValue(constraint, actualValue, ci, stringOnly, numericMode);
@@ -125,11 +128,8 @@ function matchSimpleValue(
   numericMode?: NumericCompareMode
 ): boolean {
   const expected = constraint.value;
-  if (numericMode === 'integer') {
-    const actualStr = String(actualValue);
-    if (isStrictNumericLiteral(actualStr) && !isExactIntegerLiteral(actualStr)) {
-      return false;
-    }
+  if (isRejectedNumericActual(actualValue, numericMode, false)) {
+    return false;
   }
   const stringResult = compareString(expected, actualValue, caseInsensitive);
   if (stringResult !== undefined) return stringResult;
@@ -329,14 +329,10 @@ function matchEnumeration(
 ): boolean {
   const effectiveNumericMode =
     numericModeFromXsdBase(constraint.base) ?? numericMode;
-  const actualStr = String(actualValue);
-  if (
-    effectiveNumericMode === 'integer' &&
-    isStrictNumericLiteral(actualStr) &&
-    !isExactIntegerLiteral(actualStr)
-  ) {
+  if (isRejectedNumericActual(actualValue, effectiveNumericMode, isNumericXsdBase(constraint.base))) {
     return false;
   }
+  const actualStr = String(actualValue);
   // O(1) fast path: a set hit is exactly the condition under which
   // `compareString` would have returned true for some value, so this
   // never changes the outcome — misses fall through to the full

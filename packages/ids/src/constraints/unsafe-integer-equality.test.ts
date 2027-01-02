@@ -436,5 +436,43 @@ describe('datatype-aware exact integer vs float-tolerance equality (#16208)', ()
     expect(matchConstraint({ type: 'bounds', base: 'xs:double', minInclusive: 1 }, Infinity)).toBe(false);
     expect(matchConstraint({ type: 'bounds', base: 'xs:decimal', minInclusive: 1 }, '+INF')).toBe(false);
     expect(matchConstraint({ type: 'bounds', base: 'xs:integer', maxInclusive: 100 }, '1e9999999')).toBe(false);
+    expect(matchConstraint({ type: 'bounds', base: 'xs:integer', minInclusive: 1 }, '1e9999999')).toBe(false);
+  });
+
+  it('rejects non-finite values before exact-string shortcuts in numeric contexts while preserving plain text equality', () => {
+    // Identical non-finite / overflow strings must not bypass numeric guards via exact-string shortcuts.
+    expect(matchConstraint(enumC(['1e9999999'], 'xs:double'), '1e9999999')).toBe(false);
+    expect(matchConstraint(enumC(['+INF'], 'xs:decimal'), '+INF')).toBe(false);
+    expect(matchConstraint(sv('Infinity'), Infinity)).toBe(false);
+
+    for (const base of ['xs:integer', 'xs:decimal', 'xs:float', 'xs:double']) {
+      expect(matchConstraint(enumC(['1e9999999'], base), '1e9999999')).toBe(false);
+      expect(matchConstraint(enumC(['-1e9999999'], base), '-1e9999999')).toBe(false);
+      expect(matchConstraint(enumC(['+INF'], base), '+INF')).toBe(false);
+      expect(matchConstraint(enumC(['-INF'], base), '-INF')).toBe(false);
+      expect(matchConstraint(enumC(['NaN'], base), 'NaN')).toBe(false);
+      expect(matchConstraint(enumC(['Infinity'], base), 'Infinity')).toBe(false);
+      expect(matchConstraint(enumC(['-Infinity'], base), '-Infinity')).toBe(false);
+    }
+
+    // Non-finite JS numbers never match simpleValue or enumeration constraints.
+    expect(matchConstraint(sv('-Infinity'), -Infinity)).toBe(false);
+    expect(matchConstraint(sv('NaN'), NaN)).toBe(false);
+    expect(matchConstraint(sv('infinity'), Infinity, { caseInsensitive: true })).toBe(false);
+    expect(matchConstraint(enumC(['Infinity']), Infinity)).toBe(false);
+    expect(matchConstraint(enumC(['-Infinity']), -Infinity)).toBe(false);
+    expect(matchConstraint(enumC(['NaN']), NaN)).toBe(false);
+    expect(matchConstraint(enumC(['Infinity'], 'xs:double'), Infinity)).toBe(false);
+    expect(matchConstraint(enumC(['-Infinity'], 'xs:double'), -Infinity)).toBe(false);
+    expect(matchConstraint(enumC(['NaN'], 'xs:double'), NaN)).toBe(false);
+    expect(matchConstraint(enumC(['Infinity'], 'xs:string'), Infinity)).toBe(false);
+
+    // Positive controls: plain text / xs:string / label contexts preserve exact string equality.
+    expect(matchConstraint(enumC(['Infinity'], 'xs:string'), 'Infinity')).toBe(true);
+    expect(matchConstraint(enumC(['+INF'], 'xs:string'), '+INF')).toBe(true);
+    expect(matchConstraint(enumC(['NaN'], 'xs:string'), 'NaN')).toBe(true);
+    expect(matchConstraint(sv('Infinity'), 'Infinity')).toBe(true);
+    expect(matchConstraint(sv('Infinity'), 'Infinity', { stringOnly: true })).toBe(true);
+    expect(matchConstraint(sv('+INF'), '+INF', { stringOnly: true })).toBe(true);
   });
 });

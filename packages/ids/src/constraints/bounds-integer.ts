@@ -114,6 +114,7 @@ export function matchBoundsWithMode(
   if (typeof actualValue === 'number' && !Number.isFinite(actualValue)) return false;
 
   const text = typeof actualValue === 'number' ? String(actualValue) : actualValue.trim();
+  if (!Number.isFinite(parseFloat(text))) return false;
   const actualInt = parseCanonicalInteger(text);
   if (actualInt === undefined) return false;
 

@@ -71,6 +71,72 @@ export type NumericCompareMode = 'integer' | 'float';
 
 export { isExactIntegerLiteral };
 
+const NON_FINITE_NUMERIC_LITERALS = new Set([
+  'nan',
+  'inf',
+  '+inf',
+  '-inf',
+  'infinity',
+  '+infinity',
+  '-infinity',
+]);
+
+/**
+ * True when `value` is a finite numeric literal compatible with `mode`:
+ *   - `'integer'`: finite strict numeric literal denoting an exact integer
+ *   - `'float'`: finite strict numeric literal (`Number.isFinite(parseFloat(value))`)
+ */
+function isFiniteNumericLiteral(
+  value: string,
+  mode: NumericCompareMode
+): boolean {
+  if (!isWhollyNumeric(value)) return false;
+  if (!Number.isFinite(parseFloat(value))) return false;
+  return mode === 'integer' ? isExactIntegerLiteral(value) : true;
+}
+
+/**
+ * True when `actualValue` is a non-finite or datatype-incompatible numeric
+ * value that must be rejected before exact-string shortcuts run.
+ *
+ * - Non-finite JS `number` values (`Infinity`, `-Infinity`, `NaN`) are always
+ *   rejected, even for untyped or `xs:string` constraints.
+ * - Under an explicit numeric XSD restriction base (`xs:integer`, `xs:decimal`,
+ *   `xs:double`, `xs:float`), string actuals must be finite numeric literals
+ *   compatible with `effectiveNumericMode`.
+ * - Under a facet-derived `effectiveNumericMode` without an explicit numeric
+ *   restriction base (e.g. union slots such as `IfcTimeStamp`), numeric-looking
+ *   strings must be finite (and integral for `'integer'`), and non-finite
+ *   special tokens (`+INF`, `-INF`, `INF`, `NaN`, `Infinity`, `-Infinity`) are
+ *   rejected.
+ */
+export function isRejectedNumericActual(
+  actualValue: string | number | boolean,
+  effectiveNumericMode: NumericCompareMode | undefined,
+  hasExplicitNumericBase: boolean
+): boolean {
+  if (typeof actualValue === 'number') {
+    if (!Number.isFinite(actualValue)) return true;
+    if (effectiveNumericMode === 'integer' && !isExactIntegerLiteral(String(actualValue))) {
+      return true;
+    }
+    return false;
+  }
+  if (typeof actualValue !== 'string' || effectiveNumericMode === undefined) {
+    return false;
+  }
+  if (hasExplicitNumericBase) {
+    return !isFiniteNumericLiteral(actualValue, effectiveNumericMode);
+  }
+  if (NON_FINITE_NUMERIC_LITERALS.has(actualValue.trim().toLowerCase())) {
+    return true;
+  }
+  if (isWhollyNumeric(actualValue)) {
+    return !isFiniteNumericLiteral(actualValue, effectiveNumericMode);
+  }
+  return false;
+}
+
 /**
  * Compare an IDS literal `expected` (always a string from the XML) to
  * `actual` as numbers. Returns:
@@ -107,13 +173,13 @@ export function compareNumeric(
       : isWhollyNumeric(actualStr);
   if (!expectedIsNumeric || !actualIsNumeric) return undefined;
 
-  if (numericMode === 'integer') {
-    return compareExactInteger(expected, actualStr);
-  }
-
   const expectedNum = parseFloat(expected);
   const actualNum = typeof actual === 'number' ? actual : parseFloat(actualStr);
   if (!Number.isFinite(expectedNum) || !Number.isFinite(actualNum)) return false;
+
+  if (numericMode === 'integer') {
+    return compareExactInteger(expected, actualStr);
+  }
 
   if (toleranceRule === 'ids11-418') return equalsWithIds11Tolerance(expectedNum, actualNum);
   return Math.abs(expectedNum - actualNum) <= numericEpsilon(expectedNum, actualNum);

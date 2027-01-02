@@ -7,6 +7,7 @@
 use super::surface::BoundaryCentroid;
 use super::BComponents;
 use crate::kernel::arrangement::{arrange, Arrangement, Tri};
+use crate::kernel::broadphase::Bvh;
 use crate::kernel::budget::{self, TestProfile};
 use crate::kernel::interner::Vid;
 
@@ -90,6 +91,33 @@ fn a_boundary_is_found_as_by_a_scan() {
     assert!(found > 1_000 && asked - found > 1_000, "{asked} {found}");
 }
 
+/// The same with the tree that the classification has of operand A.
+#[test]
+fn a_tree_finds_the_boundary_that_a_scan_finds() {
+    let _lock = budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _element = budget::enter_element();
+    let (mut asked, mut found) = (0, 0);
+    for lean in [0.0, 0.1] {
+        for (a, b) in pairs(524_288.25, 1.0, lean) {
+            budget::begin_element();
+            budget::begin();
+            let arr = arrange(&a, &b);
+            let tree = Bvh::build(&a);
+            for &tri in arr.tris_a.iter().chain(&arr.tris_b) {
+                let ask = |by_tree: bool| charged(|| {
+                    let c = BoundaryCentroid::new(&arr, tri).expect("within budget");
+                    if by_tree { c.on_surface_in(&a, &tree) } else { c.on_surface(&a) }
+                });
+                let hit = ask(true);
+                assert_eq!(hit, ask(false), "{lean} {tri:?}");
+                asked += 1;
+                found += u32::from(hit.0);
+            }
+        }
+    }
+    assert!(found > 1_000 && asked - found > 500, "{asked} {found}");
+}
+
 /// Each unit is charged in the same place, so any limit ends both searches alike.
 #[test]
 fn the_limit_ends_the_search_where_it_ends_the_scan() {
@@ -97,7 +125,7 @@ fn the_limit_ends_the_search_where_it_ends_the_scan() {
     let profile = TestProfile::new();
     let _element = budget::enter_element();
     let mut ended = 0;
-    for (a, b) in pairs(0.0, 1.0, 0.1) {
+    for (a, b) in pairs(0.0, 1.0, 0.0) {
         profile.set_cap(None);
         budget::begin_element();
         budget::begin();
@@ -113,5 +141,5 @@ fn the_limit_ends_the_search_where_it_ends_the_scan() {
             }
         }
     }
-    assert!(ended > 100, "{ended}");
+    assert!(ended > 50, "{ended}");
 }

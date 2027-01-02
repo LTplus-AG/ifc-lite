@@ -8,7 +8,8 @@
 use super::Supported;
 use crate::kernel::{DropAxis, ImplicitPoint, broadphase::{Aabb, Bvh}, interval::{IvLam, RnInterval, ilambda_cached, next_down, next_up}};
 
-fn coordinate(n: RnInterval, d: RnInterval) -> Option<(f64, f64)> {
+/// Bounds of `n / d`, rounded outward. `None` if `d` may be zero or an end is not finite.
+pub(in crate::kernel::arrangement) fn coordinate(n: RnInterval, d: RnInterval) -> Option<(f64, f64)> {
     if ![n.lo,n.hi,d.lo,d.hi].iter().all(|x| x.is_finite()) || n.lo>n.hi || d.lo>d.hi
         || !(d.lo > 0.0 || d.hi < 0.0) { return None; }
     let quotients = [n.lo/d.lo,n.lo/d.hi,n.hi/d.lo,n.hi/d.hi];

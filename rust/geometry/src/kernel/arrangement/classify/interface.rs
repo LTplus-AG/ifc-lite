@@ -121,13 +121,15 @@ pub(super) fn on_interface_keep(
     centroid_normal: ([f64; 3], [f64; 3]),
     other: &[Tri],
     ext_other: f64,
-    other_aabb: Aabb,
+    tree: &Bvh,
     op: BoolOp,
 ) -> Option<bool> {
-    if !BoundaryCentroid::new(arr, tri).is_some_and(|c| c.on_surface(other)) {
+    if !BoundaryCentroid::new(arr, tri).is_some_and(|c| c.on_surface_in(other, tree)) {
         return None;
     }
     let (c, n) = centroid_normal;
+    // The box of all of `other`, which has a triangle under `c`, so the tree has one.
+    let other_aabb = tree.root_aabb()?;
     let (op_plus, op_minus) = solid_side(c, n, other, ext_other, other_aabb);
     if op_plus == op_minus {
         // `c` is strictly inside/outside the other solid — NOT on its boundary;

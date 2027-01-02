@@ -270,3 +270,44 @@ it('falls back cleanly to worker self-init when shared WebAssembly.Module fails 
   assert.deepEqual(warnings, [], 'successful fallback emits no warning');
   assert.deepEqual(options.session.previewBuffer, replacement, 'preview updates from fallback mesh');
 });
+
+it('falls back cleanly to worker self-init when worker fails to deserialize shared WebAssembly.Module mesh request', async t => {
+  const answerBytes = Uint8Array.from([
+    0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127,
+    3, 2, 1, 0, 7, 10, 1, 6, 97, 110, 115, 119, 101, 114, 0, 0,
+    10, 6, 1, 4, 0, 65, 42, 11,
+  ]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(answerBytes, {
+    headers: { 'Content-Type': 'application/wasm' },
+  })) as typeof fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const options = fixture(), replacement = encoded(10), empty = new Uint32Array();
+  const seenModules: Array<WebAssembly.Module | null | undefined> = [];
+  let disposed = 0;
+  const origDispose = RecyclingMesherPool.prototype.dispose;
+  t.mock.method(RecyclingMesherPool.prototype, 'dispose', function (this: RecyclingMesherPool) {
+    disposed++;
+    return origDispose.call(this);
+  });
+  t.mock.method(RecyclingMesherPool.prototype, 'mesh', async function (this: RecyclingMesherPool) {
+    const source = Reflect.get(this, 'source') as { wasmModule?: WebAssembly.Module | null } | undefined;
+    seenModules.push(source?.wasmModule);
+    if (seenModules.length === 1) {
+      throw new Error('Could not deserialize IFC mesh request');
+    }
+    return { buffer: replacement, missingDependencies: 0, missingProducts: empty, failedProducts: empty };
+  });
+  const warnings: string[] = [];
+  options.onWarning = error => { warnings.push(error.message); };
+  options.opfs.writeCachedTile = async () => true;
+
+  await refreshReplayPreview(options);
+  assert.equal(seenModules.length, 2, 'retries once after worker mesh request deserialization failure');
+  assert.ok(seenModules[0] instanceof WebAssembly.Module, 'first attempt uses shared module');
+  assert.equal(seenModules[1], null, 'fallback attempt uses worker self-init (wasmModule: null)');
+  assert.equal(disposed, 2, 'disposes both the failed pool and the fallback pool');
+  assert.deepEqual(warnings, [], 'successful fallback emits no warning');
+  assert.deepEqual(options.session.previewBuffer, replacement, 'preview updates from fallback mesh');
+});

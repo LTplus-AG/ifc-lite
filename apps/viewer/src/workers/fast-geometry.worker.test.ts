@@ -90,6 +90,8 @@ describe('fast-geometry.worker entity index', () => {
     t.after(() => { globalThis.fetch = originalFetch; });
 
     const seenWorkerWasm: unknown[] = [];
+    let cancelDuringRun = false;
+    let cancelSignalAborted = false;
     t.mock.method(GeometryProcessor.prototype, 'init', async () => {});
     t.mock.method(GeometryProcessor.prototype, 'enableGeometryHashes', () => {});
     t.mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (
@@ -98,6 +100,13 @@ describe('fast-geometry.worker entity index', () => {
     ) {
       const workerOptions = Reflect.get(this, 'workerOptions') as { workerWasm?: unknown } | undefined;
       seenWorkerWasm.push(workerOptions?.workerWasm);
+      if (cancelDuringRun) {
+        await scope.onmessage?.({ data: { type: 'cancel' } });
+        cancelSignalAborted = Boolean(options?.signal?.aborted);
+        options?.onEntityIndex?.(...COLUMNS);
+        yield { type: 'model-open' as const, modelID: 0 };
+        return;
+      }
       if (options?.signal?.aborted) return;
       yield { type: 'model-open' as const, modelID: 0 };
     });
@@ -111,11 +120,20 @@ describe('fast-geometry.worker entity index', () => {
     assert.equal(posted[0]?.type, 'ready');
     assert.equal(seenWorkerWasm[0], wasmModule, 'warm-up forwards prewarmed wasmModule as workerWasm');
 
-    // Subsequent run reuses the same prewarmed wasmModule and still honors cancel.
+    // Subsequent run reuses the same prewarmed wasmModule.
     posted = [];
     await run();
     assert.equal(fetchCalls, 0);
     assert.equal(seenWorkerWasm[1], wasmModule, 'run forwards prewarmed wasmModule as workerWasm');
     assert.equal(posted.at(-1)?.type, 'end');
+
+    // Cancellation on the prewarmed path aborts the run signal and posts nothing.
+    posted = [];
+    cancelDuringRun = true;
+    await run();
+    assert.equal(fetchCalls, 0);
+    assert.equal(seenWorkerWasm[2], wasmModule, 'cancelled run still forwards prewarmed wasmModule as workerWasm');
+    assert.equal(cancelSignalAborted, true, 'cancel aborts the prewarmed run AbortSignal');
+    assert.deepEqual(posted, [], 'cancelled prewarmed run posts no index, event, or end');
   });
 });

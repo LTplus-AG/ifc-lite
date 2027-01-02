@@ -39,7 +39,7 @@ function isSharedWasmFailure(err: unknown): boolean {
   if (err instanceof WebAssembly.LinkError || err instanceof WebAssembly.CompileError) return true;
   if (err instanceof DOMException && err.name === 'DataCloneError') return true;
   const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-  return /\b(?:DataCloneError|LinkError|CompileError|WebAssembly)\b/i.test(text);
+  return /\b(?:DataCloneError|LinkError|CompileError|WebAssembly)\b|Could not deserialize IFC mesh request/i.test(text);
 }
 
 /** Rebuild the same preview products against the committed inverse index. */

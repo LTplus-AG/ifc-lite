@@ -143,12 +143,13 @@ describe('mergeInheritedPropertySets', () => {
 // #1913: first-match readers must never encounter a shadowed type value.
 it('keeps the wall rating on its own row and inherits only missing properties', () => {
   const name = 'Pset_WallCommon';
-  const own = [set(name, [['Reference', 'W1']]), set(name, [['FireRating', '90']])];
   const type = [set(name, [['FireRating', '60'], ['IsExternal', true]])];
-  expect(mergeInheritedPropertySets(own, type)).toEqual([
-    set(name, [['Reference', 'W1'], ['IsExternal', true]]),
-    set(name, [['FireRating', '90'], ['IsExternal', true]]),
-  ]);
+  const rows: [string, string][] = [['Reference', 'W1'], ['FireRating', '90']];
+  for (const items of [rows, [...rows].reverse()]) {
+    expect(mergeInheritedPropertySets(items.map(item => set(name, [item])), type)).toEqual(
+      items.map(item => set(name, [item, ['IsExternal', true]])),
+    );
+  }
 });
 
 it('shadows type quantities across all same-named occurrence rows in either order', () => {

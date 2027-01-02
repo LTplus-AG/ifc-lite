@@ -81,6 +81,13 @@ Generic Rust code compiled for several types often ends up as identical function
 
 **Lesson:** Pair uncompressed byte measurements with per-function executed-operator profiling, not bytes alone. Reconstructing `IfcType` names byte-by-byte at engine startup initially added noticeable startup operator overhead compared with word-sized capital-bitmask flipping, and shifting static data size can perturb allocator work on larger fixtures. Preserve JS-observable function and exported-table reference identities when folding functions after linking.
 
+## Size-optimized unbounded scan and tile-mesh paths in `wasm-core` (`perf/wasm-unbounded-opt-size`, #16216)
+
+**Status: pending Fleet proof — gated on paired scan/tile output equality and large-file timing within `<= +2%`.**
+The unbounded streaming scanner (`rust/wasm-bindings/src/api/unbounded_scan/*`) and sparse leaf-tile mesher (`rust/wasm-bindings/src/api/unbounded_mesh*.rs`) ship in the single-thread `wasm-core` browser engine alongside normal whole-file loading, where speed-optimized (`opt-level = 3`) codegen inflates their uncompressed WASM footprint. Annotating those functions with `#[cfg_attr(wasm_core_opt_size, optimize(size))]` under `#![cfg_attr(wasm_core_opt_size, feature(optimize_attribute))]` and passing `--cfg wasm_core_opt_size` only to the `wasm-core` build step in `scripts/build-wasm.sh` compiles those streaming paths for size in the core browser bundle without altering exports, normal model loading, or native `-O3` builds (where `wasm_core_opt_size` is unset).
+
+**Lesson:** Setting `RUSTFLAGS` on a `cargo` / `wasm-pack` invocation replaces `[target.wasm32-unknown-unknown].rustflags` from `.cargo/config.toml` rather than appending to it, so passing `--cfg wasm_core_opt_size` must explicitly repeat `-C link-arg=--max-memory=4294967296`, `-C link-arg=-zstack-size=8388608`, and `-C target-feature=+simd128` to preserve SIMD and memory/stack limits. Because size changes on unbounded paths bypass normal whole-file loading, pair bundle-size checks with direct `UnboundedStreamScanner` and `meshUnboundedTileSparse` output-equality and large-file timing verification before merging.
+
 ## Shared wasm32 stable sort for rare geometry and bindings sorts (#13918)
 
 **Shipped: route rare and short-list sorts through one shared `wasm32` index sort (`rust/geometry/src/shared_sort.rs`).**

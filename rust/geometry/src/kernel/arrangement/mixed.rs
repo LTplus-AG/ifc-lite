@@ -48,7 +48,34 @@ fn defined(p: &ImplicitPoint, lambda: &interval::IvLam) -> bool {
         None => charge() && !crate::kernel::rational::lambda_of(p).1.is_zero(),
     }
 }
+/// Whether `p` is level with all three corners of `t`.
+fn level_with(p: &[f64; 3], t: &Tri) -> bool {
+    (0..3).any(|k| t.iter().all(|corner| corner[k] == p[k]))
+}
+/// Whether an implicit `p` is on the plane of `t` by the way it is made: as a point of a
+/// line that is in that plane, or as a point of that plane itself. If the point or the
+/// plane is undefined, the determinant is zero too, and the cascade says the same.
+fn made_on(p: &ImplicitPoint, t: &Tri) -> bool {
+    let given_on = |p: &[f64; 3]| t.contains(p) || level_with(p, t);
+    let same_plane = |plane: &Tri| plane.iter().all(|corner| t.contains(corner));
+    match p {
+        ImplicitPoint::Explicit(_) => false,
+        ImplicitPoint::Lpi(l) => same_plane(&[l.r, l.s, l.t]) || (given_on(&l.p) && given_on(&l.q)),
+        ImplicitPoint::Tpi(x) => x.planes.iter().any(same_plane),
+    }
+}
 fn on_plane(p: &ImplicitPoint, t: &Tri) -> bool {
+    if let ImplicitPoint::Explicit(p) = p {
+        // Given points charge nothing either way. Level, every product of the expansion has
+        // a factor of zero. At a corner it is exact where no product can underflow.
+        let exact = |p: &[f64; 3]| p.iter().all(|v| *v == 0.0 || v.abs() >= f64::EPSILON);
+        if level_with(p, t) || (t.contains(p) && t.iter().all(exact)) { return true; }
+    } else if made_on(p, t) {
+        // No interval certifies a zero, so the cascade would charge its one unit here, and
+        // then compute it.
+        budget::note_escalation();
+        return true;
+    }
     orient3d(p, &ImplicitPoint::Explicit(t[0]), &ImplicitPoint::Explicit(t[1]),
         &ImplicitPoint::Explicit(t[2])) == Sign::Zero
 }

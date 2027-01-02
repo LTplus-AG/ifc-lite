@@ -184,63 +184,8 @@ and **Base map** are not available.
 | Clash | A spatial conflict between model objects, with clearance settings when applicable. |
 | Placement | The model's position and orientation, including georeferencing. |
 
-### Georeferencing rotation and scale
-
-The model information panel's **Location** pin and **Origin Lat/Lon** show
-the declared georeference origin: `IfcMapConversion.Eastings` and
-`Northings` transformed from `IfcProjectedCRS` to WGS84. Picking or searching
-for a new origin writes that position back to Eastings/Northings. The origin
-does not depend on the geometry bounds, RTC rebasing, model rotation, or Scale.
-For files whose geometry is already in absolute map coordinates, editing a
-nearby origin can leave the footprint stationary under the existing
-double-georeference correction; relocate that geometry through source placements.
-
-If terrain elevation is available for a picked origin, applying it also sets
-the model base at that sampled elevation. This derives `OrthogonalHeight`
-using the geometry elevation; the sampled height is not copied directly to
-`OrthogonalHeight`. The elevation label explains this behavior.
-
-The footprint, 3D world and geometry exports also apply the element placements
-and map conversion. They can differ from the declared origin. A geometry
-centre at least 100 km from the origin raises a distance message; check the
-source model's placements before treating a correct origin pin as evidence
-that the geometry itself is correctly georeferenced.
-
-For a model with one usable `IfcSite`, a Location warning reports disagreement
-between `RefLatitude`/`RefLongitude` and that site's placement origin transformed
-through `IfcMapConversion`. It allows five metres plus the rounding uncertainty
-of the authored angles; whole-second angles therefore have a larger tolerance
-than angles with millionths of a second. Neutral map conversions, zero-coordinate
-placeholders, ambiguous sites and unresolved placements are skipped. Omitted
-optional directions use IFC defaults; explicit unreadable or invalid directions
-make the comparison unavailable. Check the source coordinates and datum when this warning appears.
-
-The georeferencing field **Model rotation in map coordinates** is the
-counterclockwise angle from map East to the model's local X-axis, viewed from
-above in IFC's Z-up coordinates. Positive values rotate counterclockwise;
-negative values rotate clockwise. It is derived as
-`atan2(XAxisOrdinate, XAxisAbscissa)`, converted to degrees.
-
-`IfcMapConversion.XAxisAbscissa` and `XAxisOrdinate` store a direction vector,
-rather than an angle. Its length need not be 1: `(2, 2)` and `(1, 1)` both mean
-`+45°`. IFC-Lite uses the direction without adding scale from the vector's
-length. Editing the angle writes `XAxisAbscissa = cos(angle)` and
-`XAxisOrdinate = sin(angle)`. An omitted `Scale` has an effective value of 1;
-**Default: 1** distinguishes that default from an explicitly authored value.
-[IFC map conversion definition](https://standards.buildingsmart.org/IFC/RELEASE/IFC4_3/HTML/lexical/IfcMapConversion.htm).
-
-When comparing with Bonsai/IfcOpenShell, check which direction the angle
-describes. IfcOpenShell's grid-north convention describes the inverse rotation,
-from project north to grid north, so its sign is opposite. For example,
-`XAxisAbscissa = 0.995644` and `XAxisOrdinate = +0.093239` give approximately
-`+5.35°` model rotation here and `−5.35°` under the grid-north convention.
-[IfcOpenShell angle convention](https://docs.ifcopenshell.org/autoapi/ifcopenshell/util/geolocation/index.html#ifcopenshell.util.geolocation.xaxis2angle).
-
-To validate georeferencing, compare transformed model points with independently
-known survey coordinates, including units and the complete placement chain.
-Cancellation between a placement rotation and a map-conversion rotation is
-only expected when the model's original map alignment is known; it is not a
-general validity requirement.
+<a id="georeferencing-rotation-and-scale"></a>
+For location pins, map rotation angles, and scale conventions in the **Location** tab, see [Georeferencing](georeferencing.md#georeferencing-rotation-and-scale).
 
 ## API keys
 

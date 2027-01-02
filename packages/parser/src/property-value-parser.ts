@@ -86,9 +86,9 @@ function memberValues(members: unknown[]): { values: string[]; types: Array<stri
     const types: Array<string | undefined> = [];
     for (const m of members) {
         const typed = Array.isArray(m) && m.length === 2;
-        const v = typed ? typedIntegerDigits(m) ?? String(m[1]) : String(m);
-        if (v === 'null' || v === 'undefined') continue;
-        values.push(v);
+        const raw = typed ? m[1] : m;
+        if (raw === null || raw === undefined) continue;
+        values.push(typed ? typedIntegerDigits(m) ?? String(raw) : String(raw));
         types.push(typed ? String(m[0]).toUpperCase() : undefined);
     }
     return { values, types };

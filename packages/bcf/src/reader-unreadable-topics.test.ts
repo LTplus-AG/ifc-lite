@@ -24,6 +24,18 @@ function markupXml(guid: string, title: string, extra = ''): string {
 </Markup>`;
 }
 
+function viewpointXml(guid: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<VisualizationInfo Guid="${guid}">
+  <PerspectiveCamera>
+    <CameraViewPoint><X>1</X><Y>2</Y><Z>3</Z></CameraViewPoint>
+    <CameraDirection><X>0</X><Y>0</Y><Z>-1</Z></CameraDirection>
+    <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>
+    <FieldOfView>60</FieldOfView>
+  </PerspectiveCamera>
+</VisualizationInfo>`;
+}
+
 function corruptDeflatePayload(zipBytes: Uint8Array, entryPath: string): void {
   const nameBytes = new TextEncoder().encode(entryPath);
   const dv = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
@@ -74,5 +86,89 @@ describe('damaged default snapshot (#16140)', () => {
     expect(topic?.viewpoints).toEqual([]);
     expect(warnings).toEqual([{ message: expected, kind: 'skipped' }]);
     expect(warnSpy).toHaveBeenCalledWith(expected, expect.anything());
+  });
+});
+
+describe('topic folder missing markup.bcf (#16140)', () => {
+  it('loads remaining topics and warns once when a UUID topic folder directly under root lacks markup.bcf (#16140)', async () => {
+    const okGuid = '11111111-1111-4111-8111-111111111111';
+    const missingFolder = '22222222-2222-4222-8222-222222222222';
+    const zip = new JSZip();
+    zip.file('bcf.version', VERSION_XML);
+    zip.file(`${okGuid}/markup.bcf`, markupXml(okGuid, 'Healthy topic'));
+    zip.file(`${missingFolder}/viewpoint.bcfv`, viewpointXml('aaaaaaaa-1111-4111-8111-111111111111'));
+    zip.file(`${missingFolder}/viewpoint2.bcfv`, viewpointXml('bbbbbbbb-1111-4111-8111-111111111111'));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnings: Array<{ message: string; kind: 'skipped' | 'version' }> = [];
+    const project = await readBCF(await zip.generateAsync({ type: 'uint8array' }), {
+      onWarning: (message, kind) => warnings.push({ message, kind }),
+    });
+
+    const expected = `Topic folder "${missingFolder}" is missing markup.bcf; its topic was not read`;
+    expect(project.topics.size).toBe(1);
+    expect(project.topics.get(okGuid)?.title).toBe('Healthy topic');
+    expect(warnings).toEqual([{ message: expected, kind: 'skipped' }]);
+    expect(warnSpy).toHaveBeenCalledWith(expected);
+  });
+
+  it('warns when a UUID topic folder directly under a wrapped archive root lacks markup.bcf (#16140)', async () => {
+    const okGuid = '11111111-1111-4111-8111-111111111111';
+    const missingFolder = '22222222-2222-4222-8222-222222222222';
+    const zip = new JSZip();
+    zip.file('MyProject/bcf.version', VERSION_XML);
+    zip.file(`MyProject/${okGuid}/markup.bcf`, markupXml(okGuid, 'Wrapped healthy topic'));
+    zip.file(`MyProject/${missingFolder}/viewpoint.bcfv`, viewpointXml('aaaaaaaa-1111-4111-8111-111111111111'));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnings: Array<{ message: string; kind: 'skipped' | 'version' }> = [];
+    const project = await readBCF(await zip.generateAsync({ type: 'uint8array' }), {
+      onWarning: (message, kind) => warnings.push({ message, kind }),
+    });
+
+    const expected = `Topic folder "MyProject/${missingFolder}" is missing markup.bcf; its topic was not read`;
+    expect(project.topics.size).toBe(1);
+    expect(project.topics.get(okGuid)?.title).toBe('Wrapped healthy topic');
+    expect(warnings).toEqual([{ message: expected, kind: 'skipped' }]);
+    expect(warnSpy).toHaveBeenCalledWith(expected);
+  });
+
+  it('stays silent for a non-UUID folder like Documents/reference.bcfv (#16140)', async () => {
+    const okGuid = '11111111-1111-4111-8111-111111111111';
+    const zip = new JSZip();
+    zip.file('bcf.version', VERSION_XML);
+    zip.file(`${okGuid}/markup.bcf`, markupXml(okGuid, 'Healthy topic'));
+    zip.file('Documents/reference.bcfv', viewpointXml('aaaaaaaa-1111-4111-8111-111111111111'));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnings: Array<{ message: string; kind: 'skipped' | 'version' }> = [];
+    const project = await readBCF(await zip.generateAsync({ type: 'uint8array' }), {
+      onWarning: (message, kind) => warnings.push({ message, kind }),
+    });
+
+    const unwanted = 'Topic folder "Documents" is missing markup.bcf; its topic was not read';
+    expect(project.topics.get(okGuid)?.title).toBe('Healthy topic');
+    expect(warnings.some((w) => w.message === unwanted)).toBe(false);
+    expect(warnSpy.mock.calls.some((call) => call[0] === unwanted)).toBe(false);
+  });
+
+  it('stays silent for a UUID folder holding a .bcfv outside a wrapped archive root (#16140)', async () => {
+    const okGuid = '11111111-1111-4111-8111-111111111111';
+    const outsideGuid = '22222222-2222-4222-8222-222222222222';
+    const zip = new JSZip();
+    zip.file('MyProject/bcf.version', VERSION_XML);
+    zip.file(`MyProject/${okGuid}/markup.bcf`, markupXml(okGuid, 'Wrapped healthy topic'));
+    zip.file(`${outsideGuid}/viewpoint.bcfv`, viewpointXml('aaaaaaaa-1111-4111-8111-111111111111'));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnings: Array<{ message: string; kind: 'skipped' | 'version' }> = [];
+    const project = await readBCF(await zip.generateAsync({ type: 'uint8array' }), {
+      onWarning: (message, kind) => warnings.push({ message, kind }),
+    });
+
+    const unwanted = `Topic folder "${outsideGuid}" is missing markup.bcf; its topic was not read`;
+    expect(project.topics.get(okGuid)?.title).toBe('Wrapped healthy topic');
+    expect(warnings.some((w) => w.message === unwanted)).toBe(false);
+    expect(warnSpy.mock.calls.some((call) => call[0] === unwanted)).toBe(false);
   });
 });

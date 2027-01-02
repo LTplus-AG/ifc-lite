@@ -64,6 +64,11 @@ for (const system of systems) {
     if ((code === '6204' || code === '9945') && steps.includes('9143')) return false;
     return steps.every(step => withinOperation(p.lon, p.lat, step));
   };
+  // The true extent centre is always all[0]. Never treat a corner sample as
+  // the centre when all[0] is missing, ballpark, or rejected by step bounds,
+  // and always mark such systems uncertain even if all raw samples were best.
+  const hasCentre = all.length > 0 && validSample(all[0]);
+  if (!hasCentre) uncertain.add(system.code);
   const samples = all.filter(validSample);
   if (!samples.length) continue;
   const points: Point[] = samples.map(p => [p.x * system.unit, p.y * system.unit, p.lon, p.lat]);
@@ -71,11 +76,7 @@ for (const system of systems) {
   row.candidates = candidates.size;
   const original = entry.proj4;
   const before = worstError(entry, points);
-  // The true extent centre is always all[0]. Never treat a corner sample as
-  // the centre when all[0] was ballpark or out-of-area, and never replace a
-  // CRS's shift using corner-only samples or an operation that omits or degrades all[0].
   const centre = all[0];
-  const hasCentre = validSample(centre);
   const beforeCentre = hasCentre && candidates.size > 1 ? worstError(entry, [points[0]]) : Infinity;
   let best = before;
   if (hasCentre && !original.includes('+nadgrids=@null')) {

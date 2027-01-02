@@ -288,6 +288,20 @@ describe('single-walk decomposes (#16138)', () => {
       wide.backend.dispose();
     }
 
+    // Unrelated deletions: the tombstones aren't copied once per part.
+    const deletions = await openHeadless(
+      baseTreeIfc(childIds).replace("#60=IFCRELAGGREGATES('0000000000000000000060',$,$,$,#20,(#21,#22));\n", `#60=IFCRELAGGREGATES('0000000000000000000060',$,$,$,#20,(${childIds.slice(0, 2000).map((id) => `#${id}`).join(',')}));\n`),
+    );
+    try {
+      for (const id of childIds.slice(2000)) deletions.bim.store.removeEntity({ modelId: 'model', expressId: id });
+      const copies = vi.spyOn(deletions.backend.getMutationView()!, 'getTombstones');
+      const kept = deletions.bim.decomposes({ modelId: 'model', expressId: 20 }, { transitive: true });
+      expect(kept.map((e) => e.ref.expressId)).toEqual(childIds.slice(0, 2000));
+      expect(copies.mock.calls.length).toBeLessThan(5);
+    } finally {
+      deletions.backend.dispose();
+    }
+
     // 2. 3,000 edited relationships with one child each (a 3,000-level chain).
     const narrow = await openHeadless(
       baseTreeIfc(childIds).replace("#60=IFCRELAGGREGATES('0000000000000000000060',$,$,$,#20,(#21,#22));\n", ''),

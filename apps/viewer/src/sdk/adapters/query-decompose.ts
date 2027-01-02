@@ -20,14 +20,8 @@ export function walkViewerDecomposition(
   store: IfcDataStore,
   view: MutablePropertyView | null,
   ref: EntityRef,
-  options?: { transitive?: boolean },
 ): EntityRef[] {
   if (view?.isDeleted(ref.expressId)) return [];
-  const transitive =
-    options !== null &&
-    typeof options === 'object' &&
-    !Array.isArray(options) &&
-    options.transitive === true;
 
   const isDeleted = view ? (id: number) => view.isDeleted(id) : () => false;
   const effective = view ? effectiveMutationRelationships(store, view) : null;
@@ -66,7 +60,7 @@ export function walkViewerDecomposition(
     ? (id: number) => isDeleted(id) || superseded.has(id)
     : isDeleted;
 
-  const visited = new Set<number>(transitive ? [ref.expressId] : []);
+  const visited = new Set<number>([ref.expressId]);
   const queue: number[] = [ref.expressId];
   const out: EntityRef[] = [];
   let head = 0;
@@ -81,7 +75,7 @@ export function walkViewerDecomposition(
         if (isDeleted(target) || visited.has(target)) continue;
         visited.add(target);
         out.push({ modelId: ref.modelId, expressId: target });
-        if (transitive) queue.push(target);
+        queue.push(target);
       }
       const overlayTargets = overlayMap.get(current);
       if (overlayTargets) {
@@ -89,7 +83,7 @@ export function walkViewerDecomposition(
           if (visited.has(target)) continue;
           visited.add(target);
           out.push({ modelId: ref.modelId, expressId: target });
-          if (transitive) queue.push(target);
+          queue.push(target);
         }
       }
     }

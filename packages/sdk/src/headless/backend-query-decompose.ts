@@ -38,16 +38,10 @@ export function resolveHeadlessDecomposeOverlay(
 export function walkDecomposes(
   store: IfcDataStore,
   ref: EntityRef,
-  options: { transitive?: boolean } | undefined,
   overlay: EffectiveRelationshipOverlay | null,
   isDeleted: (expressId: number) => boolean,
 ): EntityRef[] {
   if (isDeleted(ref.expressId)) return [];
-  const transitive =
-    options !== null &&
-    typeof options === 'object' &&
-    !Array.isArray(options) &&
-    options.transitive === true;
 
   const aggOverlay = new Map<number, number[]>();
   const nestOverlay = new Map<number, number[]>();
@@ -83,7 +77,7 @@ export function walkDecomposes(
     ? (id: number) => isDeleted(id) || superseded.has(id)
     : isDeleted;
 
-  const visited = new Set<number>(transitive ? [ref.expressId] : []);
+  const visited = new Set<number>([ref.expressId]);
   const queue: number[] = [ref.expressId];
   const out: EntityRef[] = [];
   let head = 0;
@@ -98,7 +92,7 @@ export function walkDecomposes(
         if (isDeleted(target) || visited.has(target)) continue;
         visited.add(target);
         out.push({ modelId: ref.modelId, expressId: target });
-        if (transitive) queue.push(target);
+        queue.push(target);
       }
       const overlayTargets = overlayMap.get(current);
       if (overlayTargets) {
@@ -106,7 +100,7 @@ export function walkDecomposes(
           if (visited.has(target)) continue;
           visited.add(target);
           out.push({ modelId: ref.modelId, expressId: target });
-          if (transitive) queue.push(target);
+          queue.push(target);
         }
       }
     }

@@ -389,10 +389,10 @@ export function createQueryAdapter(store: StoreApi): QueryBackendMethods {
       if (view) for (const target of foldMutationRelated(model.ifcDataStore, view, relType, direction, ref.expressId)) take(target);
       return targets.map((expressId) => ({ modelId: ref.modelId, expressId }));
     },
-    decomposes(ref: EntityRef, options?: { transitive?: boolean }) {
+    decomposes(ref: EntityRef) {
       const model = getModelForRef(store.getState(), ref.modelId);
       if (!model?.ifcDataStore) return [];
-      return walkViewerDecomposition(model.ifcDataStore, getMutationViewForModel(store, ref.modelId), ref, options);
+      return walkViewerDecomposition(model.ifcDataStore, getMutationViewForModel(store, ref.modelId), ref);
     },
   };
 }

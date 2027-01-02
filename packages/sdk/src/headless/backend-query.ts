@@ -89,7 +89,8 @@ export function createQueryAdapter(
 
   function entityData(ref: EntityRef): EntityData | null {
     const pending = overlay();
-    if (pending?.deleted.has(ref.expressId)) return null;
+    // A point lookup: `pending.deleted` copies every tombstone, once per entity read.
+    if (liveView()?.isDeleted(ref.expressId)) return null;
     const created = pending?.createdEntity(ref.expressId);
     if (created) {
       const data = createdEntityData(created, ref, store);
@@ -373,11 +374,11 @@ export function createQueryAdapter(
       }
       return out.map((expressId: number) => ({ modelId: ref.modelId, expressId }));
     },
-    decomposes(ref: EntityRef, options?: { transitive?: boolean }): EntityRef[] {
+    decomposes(ref: EntityRef): EntityRef[] {
       const view = mutationView();
       const relOverlay = resolveHeadlessDecomposeOverlay(store, view);
       const isDeleted = view ? (id: number) => view.isDeleted(id) : () => false;
-      return walkDecomposes(store, ref, options, relOverlay, isDeleted);
+      return walkDecomposes(store, ref, relOverlay, isDeleted);
     },
   };
   return adapter;

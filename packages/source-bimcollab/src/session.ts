@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { writeDebug } from './stderr-log.js';
+
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
@@ -14,7 +16,7 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
     return payload && typeof payload === 'object' ? payload as Record<string, unknown> : null;
   } catch (error) {
     // Opaque (non-JWT) tokens are valid input; report why no claims were read.
-    console.debug('[source-bimcollab] access token is not a decodable JWT', error instanceof Error ? error.name : error);
+    writeDebug('[source-bimcollab] access token is not a decodable JWT', error instanceof Error ? error.name : error);
     return null;
   }
 }
@@ -44,7 +46,7 @@ export function isBimcollabServerUrl(serverUrl: string): boolean {
     const host = new URL(serverUrl).hostname.toLowerCase();
     return host === 'bimcollab.com' || host.endsWith('.bimcollab.com');
   } catch (error) {
-    console.debug('[source-bimcollab] not a URL', error instanceof Error ? error.name : error);
+    writeDebug('[source-bimcollab] not a URL', error instanceof Error ? error.name : error);
     return false;
   }
 }
@@ -57,7 +59,7 @@ export function spaceLabelFromServerUrl(serverUrl: string): string {
     if (url.protocol !== 'https:' || url.username || url.password) return '';
     return /^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\.bimcollab\.com$/i.exec(url.hostname)?.[1]?.toLowerCase() ?? '';
   } catch (error) {
-    console.debug('[source-bimcollab] not a URL', error instanceof Error ? error.name : error);
+    writeDebug('[source-bimcollab] not a URL', error instanceof Error ? error.name : error);
     return '';
   }
 }

@@ -4,6 +4,7 @@
 
 /** The native Room footprint policy shared by all hosts (#6232 D5). */
 import { polygonArea as polyArea } from './polygon-2d.js';
+import { writeDebug } from './stderr-log.js';
 import { isCornerLimitError, readFaces, flattenRoomRects, type RoomPlate, type RoomPlateFactory, type LayoutFace, type Room, type Boundary, type Pt } from './room-layout-core.js';
 export interface RoomWallRect { corners: Pt[]; centreline: [Pt, Pt]; thickness: number }
 
@@ -78,7 +79,7 @@ function mergeAll(h: RoomPlate): void {
         if (across === undefined || across === room.face || !rooms.has(across)) continue;
         try { h.mergeFaces(b.edge); merged = true; } catch (error) {
           if (isCornerLimitError(error)) throw error;
-          console.debug('[room.footprint] enclosing wall retained', error);
+          writeDebug('[room.footprint] enclosing wall retained', error);
           continue;
         }
         break;

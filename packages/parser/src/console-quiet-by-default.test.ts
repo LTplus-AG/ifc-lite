@@ -43,13 +43,17 @@ function readSample(): ArrayBuffer {
  * messages that reached `onDiagnostic`.
  */
 async function parseCapturingOutput(debugEnabled: boolean) {
-  const consoleLines: string[] = [];
+  const stdoutLines: string[] = [];
+  const stderrLines: string[] = [];
   const diagnostics: string[] = [];
-  const spies = (['log', 'debug', 'info'] as const).map((level) =>
+  const stdoutSpies = (['log', 'debug', 'info'] as const).map((level) =>
     vi.spyOn(console, level).mockImplementation((...parts: unknown[]) => {
-      consoleLines.push(parts.map(String).join(' '));
+      stdoutLines.push(parts.map(String).join(' '));
     })
   );
+  const stderrSpy = vi.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => {
+    stderrLines.push(parts.map(String).join(' '));
+  });
 
   const previous = process.env.IFC_DEBUG;
   if (debugEnabled) process.env.IFC_DEBUG = 'true';
@@ -63,11 +67,13 @@ async function parseCapturingOutput(debugEnabled: boolean) {
   } finally {
     if (previous === undefined) delete process.env.IFC_DEBUG;
     else process.env.IFC_DEBUG = previous;
-    for (const spy of spies) spy.mockRestore();
+    for (const spy of stdoutSpies) spy.mockRestore();
+    stderrSpy.mockRestore();
   }
 
   return {
-    telemetry: consoleLines.filter((line) => TELEMETRY_PREFIX.test(line)),
+    stdoutTelemetry: stdoutLines.filter((line) => TELEMETRY_PREFIX.test(line)),
+    telemetry: stderrLines.filter((line) => TELEMETRY_PREFIX.test(line)),
     diagnostics,
   };
 }
@@ -78,12 +84,14 @@ afterEach(() => {
 
 describe('parser console output', () => {
   it('writes no telemetry to the console by default', async () => {
-    const { telemetry } = await parseCapturingOutput(false);
+    const { stdoutTelemetry, telemetry } = await parseCapturingOutput(false);
+    expect(stdoutTelemetry).toEqual([]);
     expect(telemetry).toEqual([]);
   });
 
-  it('writes the phase timings to the console under IFC_DEBUG', async () => {
-    const { telemetry } = await parseCapturingOutput(true);
+  it('writes the phase timings to stderr (not stdout) under IFC_DEBUG', async () => {
+    const { stdoutTelemetry, telemetry } = await parseCapturingOutput(true);
+    expect(stdoutTelemetry).toEqual([]);
     expect(telemetry.length).toBeGreaterThan(0);
     expect(telemetry.some((line) => line.startsWith('[parseLite]'))).toBe(true);
   });

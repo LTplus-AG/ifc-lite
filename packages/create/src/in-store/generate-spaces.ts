@@ -19,6 +19,7 @@ import type { RandomSource } from '@ifc-lite/encoding';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
+import { writeDebug, writeInfo } from './stderr-log.js';
 import {
   extractWallSegmentsForStorey,
   type OverlayWallReader,
@@ -127,7 +128,7 @@ export function generateSpacesFromWalls(
   }
 
   const debug = !!options.debug;
-  const log = debug ? (...args: unknown[]) => console.debug('[generate-spaces]', ...args) : () => {};
+  const log = debug ? (...args: unknown[]) => writeDebug('[generate-spaces]', ...args) : () => {};
   log(`storey #${storeyExpressId}: starting auto-space generation`);
 
   const extraction = extractWallSegmentsForStorey(store, storeyExpressId, overlay, {
@@ -152,7 +153,7 @@ export function generateSpacesFromWalls(
   const unitNote = extraction.lengthUnitScale === 1 ? 'metres'
     : extraction.lengthUnitScale === 0.001 ? 'millimetres'
     : `scale ${extraction.lengthUnitScale}`;
-  console.info(
+  writeInfo(
     `[auto-spaces] storey #${storeyExpressId}: ${detected.length} region(s) from ${extraction.contributingWallIds.length}/${extraction.considered} walls — ` +
     `${detection.stats.vertices}v / ${detection.stats.segmentsAfterSplit}e / ${detection.stats.faces}f ` +
     `(dropped ${detection.stats.outerFacesDropped} outer + ${detection.stats.belowMinAreaDropped} small) [${unitNote}].`,

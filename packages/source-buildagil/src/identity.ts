@@ -32,7 +32,12 @@ function decodeClaims(token: string): Record<string, unknown> {
     const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
   } catch (error) {
-    console.debug('[source-buildagil] access token is not a decodable JWT', error instanceof Error ? error.name : error);
+    const errName = error instanceof Error ? error.name : error;
+    if (typeof window === 'undefined' && Boolean((globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node)) {
+      console.error('[source-buildagil] access token is not a decodable JWT', errName);
+    } else {
+      console.debug('[source-buildagil] access token is not a decodable JWT', errName);
+    }
     return {};
   }
 }

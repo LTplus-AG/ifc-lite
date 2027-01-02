@@ -106,12 +106,15 @@ describe('getCached', () => {
 describe('serverErrorFromResponse, malformed JSON', () => {
   it('falls back to the HTTP status for a truncated JSON body', async () => {
     const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const error = await serverErrorFromResponse(
       new Response('{"error":"cut off', { status: 500, statusText: 'Internal Server Error' })
     );
     expect(error.code).toBe('HTTP_500');
     expect(error.message).toBe('Server error: 500 Internal Server Error');
-    expect(debug).toHaveBeenCalledOnce();
+    expect(debug).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledOnce();
     debug.mockRestore();
+    err.mockRestore();
   });
 });

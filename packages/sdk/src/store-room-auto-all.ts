@@ -80,7 +80,7 @@ export async function prepareAllStoreyRooms(
   });
   return {result:structuredClone(draft.result.result),preview:draft.result.preview,
     validate:()=>{validate();draft.validate();},
-    current:()=>{ try { check(true); draft.validate(); return true; } catch (error) { console.debug('[Room]', error); return false; } },
+    current:()=>{ try { check(true); draft.validate(); return true; } catch (error) { if (typeof window === 'undefined' && Boolean((globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node)) console.error('[Room]', error); else console.debug('[Room]', error); return false; } },
     commit:()=> {
       validate();draft.validate();
       if (unavailable) throw new Error('Some storeys are unavailable: complete AutoAll approval is refused');

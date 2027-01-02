@@ -4,6 +4,7 @@
 
 import type { PluginContext } from '@ifc-lite/plugin-api';
 import type { BimcollabSession } from './types.js';
+import { writeDebug } from './stderr-log.js';
 
 export class BimcollabHttpError extends Error {
   readonly reauthenticationRequired: boolean;
@@ -32,7 +33,7 @@ export async function checked(response: Response): Promise<Response> {
       body = await response.text();
     } catch (error) {
       if ((error instanceof DOMException || error instanceof Error) && error.name === 'AbortError') throw error;
-      console.debug('[source-bimcollab] failed to read error response body', error instanceof Error ? error.name : error);
+      writeDebug('[source-bimcollab] failed to read error response body', error instanceof Error ? error.name : error);
     }
   }
   const unavailable = response.status === 404 && /No download URL available for this document/i.test(body);
@@ -98,7 +99,7 @@ class SpaceRegions {
         await (await this.request(spaceGuid, STRUCTURE, send, signal)).body?.cancel();
       } catch (error) {
         signal?.throwIfAborted();
-        console.debug('[source-bimcollab] region of the space not settled', error instanceof Error ? error.name : error);
+        writeDebug('[source-bimcollab] region of the space not settled', error instanceof Error ? error.name : error);
         throw euError;
       }
     }

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ErrorResponse } from './types.js';
+import { writeClientDebug } from './console-stderr.js';
 
 /**
  * A non-2xx answer from the server.
@@ -57,7 +58,7 @@ function parseErrorResponse(text: string): ErrorResponse | undefined {
   } catch (parseError) {
     // Malformed JSON: the same status fallback is the handling, kept visible
     // at debug level rather than dropped.
-    console.debug(
+    writeClientDebug(
       '[client] Malformed JSON error body:',
       parseError instanceof Error ? parseError.message : parseError
     );
@@ -74,7 +75,7 @@ export async function serverErrorFromResponse(response: Response): Promise<IfcSe
   } catch (readError) {
     // The body could not be read (the connection dropped after the status
     // arrived); the status alone still describes the failure.
-    console.debug('[client] Unreadable error body:', readError);
+    writeClientDebug('[client] Unreadable error body:', readError);
   }
   const envelope = parseErrorResponse(text);
   if (envelope) {

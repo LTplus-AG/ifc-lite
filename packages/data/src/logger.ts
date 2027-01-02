@@ -31,6 +31,20 @@ export interface LogContext {
   data?: Record<string, unknown>;
 }
 
+function isNodeRuntime(): boolean {
+  return typeof window === 'undefined' && typeof process !== 'undefined' && Boolean(process.versions?.node);
+}
+
+function writeInfo(...args: unknown[]): void {
+  if (isNodeRuntime()) console.error(...args);
+  else console.log(...args);
+}
+
+function writeDebug(...args: unknown[]): void {
+  if (isNodeRuntime()) console.error(...args);
+  else console.debug(...args);
+}
+
 function isDebugEnabled(): boolean {
   // Check browser localStorage
   if (typeof localStorage !== 'undefined') {
@@ -115,9 +129,9 @@ export function createLogger(component: string) {
       if (!isDebugEnabled()) return;
       const prefix = formatContext({ component, ...ctx });
       if (ctx?.data !== undefined) {
-        console.log(`${prefix} ${message}`, ctx.data);
+        writeInfo(`${prefix} ${message}`, ctx.data);
       } else {
-        console.log(`${prefix} ${message}`);
+        writeInfo(`${prefix} ${message}`);
       }
     },
 
@@ -129,9 +143,9 @@ export function createLogger(component: string) {
       if (!isDebugEnabled()) return;
       const prefix = formatContext({ component, ...ctx });
       if (data !== undefined) {
-        console.debug(`${prefix} ${message}`, data);
+        writeDebug(`${prefix} ${message}`, data);
       } else {
-        console.debug(`${prefix} ${message}`);
+        writeDebug(`${prefix} ${message}`);
       }
     },
 
@@ -143,9 +157,9 @@ export function createLogger(component: string) {
       if (!isDebugEnabled()) return;
       const prefix = formatContext({ component, ...ctx });
       if (ctx?.data !== undefined) {
-        console.debug(`${prefix} ${message} (recovered):`, formatError(error), ctx.data);
+        writeDebug(`${prefix} ${message} (recovered):`, formatError(error), ctx.data);
       } else {
-        console.debug(`${prefix} ${message} (recovered):`, formatError(error));
+        writeDebug(`${prefix} ${message} (recovered):`, formatError(error));
       }
     },
   };

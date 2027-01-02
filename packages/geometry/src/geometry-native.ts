@@ -282,7 +282,9 @@ export async function* streamNativeGeometry(
       // failure reported through `onError` (rather than only this bare
       // rejection) is not swallowed here: it sets `streamError` unconditionally
       // and the recheck right after this `finally` still throws it below.
-      console.debug('[GeometryProcessor] native stream teardown rejected:', err);
+      const isNode = typeof window === 'undefined' && Boolean((globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node);
+      if (isNode) console.error('[GeometryProcessor] native stream teardown rejected:', err);
+      else console.debug('[GeometryProcessor] native stream teardown rejected:', err);
     }
   }
 
@@ -303,9 +305,9 @@ export async function* streamNativeGeometry(
   }
 
   if (queueState.coalescedBatchCount > 0) {
-    console.info(
-      `[GeometryProcessor] Coalesced ${queueState.coalescedBatchCount} native batches while JS drained the queue`
-    );
+    const msg = `[GeometryProcessor] Coalesced ${queueState.coalescedBatchCount} native batches while JS drained the queue`;
+    if (typeof window === 'undefined' && Boolean((globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node)) console.error(msg);
+    else console.info(msg);
   }
 
   const coordinateInfo = coordinator.getFinalCoordinateInfo();

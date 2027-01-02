@@ -350,11 +350,14 @@ describe('IfcLiteBridge', () => {
     });
 
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       bridge.dispose();
-      expect(debugSpy).toHaveBeenCalledWith(expect.any(String), secondaryFailure);
+      expect(debugSpy).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith(expect.any(String), secondaryFailure);
     } finally {
       debugSpy.mockRestore();
+      errorSpy.mockRestore();
     }
   });
 

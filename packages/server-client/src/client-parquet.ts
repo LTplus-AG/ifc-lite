@@ -19,6 +19,7 @@ import {
   decodeParquetGeometryShapes,
   isParquetAvailable,
 } from './parquet-decoder.js';
+import { writeClientLog } from './console-stderr.js';
 import { parseQuery } from './parse-query.js';
 import { computeFileHash } from './file-hash.js';
 import { compressedUploadForm, compressGzip, parseRequestSignal } from './parse-request.js';
@@ -60,7 +61,7 @@ export async function executeParseParquet(
   const hashStart = performance.now();
   const hash = await computeFileHash(file);
   const hashTime = performance.now() - hashStart;
-  console.log(`[client] Computed file hash in ${hashTime.toFixed(0)}ms: ${hash.substring(0, 16)}...`);
+  writeClientLog(`[client] Computed file hash in ${hashTime.toFixed(0)}ms: ${hash.substring(0, 16)}...`);
 
   // Step 2: Check if already cached
   const cacheCheckStart = performance.now();
@@ -76,7 +77,7 @@ export async function executeParseParquet(
   if (cached) return cached;
 
   // Cache MISS - upload and process as usual
-  console.log(`[client] Cache ${cacheCheck.ok ? 'entry unusable' : 'MISS'} (check: ${(performance.now() - cacheCheckStart).toFixed(0)}ms) - uploading file`);
+  writeClientLog(`[client] Cache ${cacheCheck.ok ? 'entry unusable' : 'MISS'} (check: ${(performance.now() - cacheCheckStart).toFixed(0)}ms) - uploading file`);
   return uploadAndProcessParquet(transport, file, hash, options);
 }
 
@@ -105,7 +106,7 @@ async function fetchCachedGeometry(
   }
 
   const fetchTime = performance.now() - fetchStart;
-  console.log(`[client] Fetched cached geometry in ${fetchTime.toFixed(0)}ms`);
+  writeClientLog(`[client] Fetched cached geometry in ${fetchTime.toFixed(0)}ms`);
 
   // Extract metadata from header
   const metadataHeader = response.headers.get('X-IFC-Metadata');
@@ -143,12 +144,12 @@ async function uploadAndProcessParquet(
 
   let uploadFile: Blob | File | ArrayBuffer;
   if (skipCompression) {
-    console.log(`[client] Skipping compression (file: ${(fileSize / 1024 / 1024).toFixed(1)}MB, localhost: ${isLocalhost})`);
+    writeClientLog(`[client] Skipping compression (file: ${(fileSize / 1024 / 1024).toFixed(1)}MB, localhost: ${isLocalhost})`);
     uploadFile = file instanceof File ? file : new Blob([file]);
   } else {
     const compressStart = performance.now();
     uploadFile = await compressGzip(file);
-    console.log(`[client] Compressed in ${(performance.now() - compressStart).toFixed(0)}ms: ${(fileSize / 1024 / 1024).toFixed(1)}MB → ${((uploadFile as Blob).size / 1024 / 1024).toFixed(1)}MB`);
+    writeClientLog(`[client] Compressed in ${(performance.now() - compressStart).toFixed(0)}ms: ${(fileSize / 1024 / 1024).toFixed(1)}MB → ${((uploadFile as Blob).size / 1024 / 1024).toFixed(1)}MB`);
   }
 
   const formData = new FormData();
@@ -157,7 +158,7 @@ async function uploadAndProcessParquet(
   const uploadStart = performance.now();
   const response = await transport.postParse(`${transport.baseUrl}/api/v1/parse/parquet${parseQuery(options, true)}`, options?.signal, formData);
   const uploadTime = performance.now() - uploadStart;
-  console.log(`[client] Upload and processing completed in ${uploadTime.toFixed(0)}ms`);
+  writeClientLog(`[client] Upload and processing completed in ${uploadTime.toFixed(0)}ms`);
 
   if (!response.ok) {
     throw await transport.handleError(response);
@@ -233,7 +234,7 @@ async function parseParquetResponse(
     }
   } else {
     // Old format: geometry Parquet directly (no wrapper)
-    console.log('[client] Detected old format (no wrapper), using entire payload as geometry');
+    writeClientLog('[client] Detected old format (no wrapper), using entire payload as geometry');
     geometryData = payloadBuffer;
     dataModelBuffer = undefined;
   }

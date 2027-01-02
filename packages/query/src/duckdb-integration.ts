@@ -14,6 +14,7 @@ import {
   registerPropertiesTable,
   registerQuantitiesTable,
   registerRelationshipsTable,
+  writeDuckDbLog,
 } from './duckdb-tables.js';
 
 export { escapeSQL, resolveDuckDBStringLiteral } from './duckdb-tables.js';
@@ -75,7 +76,7 @@ export class DuckDBIntegration {
         await this.createViews();
 
         this.initialized = true;
-        console.log('[DuckDB] Initialization complete');
+        writeDuckDbLog('[DuckDB] Initialization complete');
       } catch (error) {
         // Clean up the partial init so a transient failure does not poison
         // every future init() call (the cached initPromise would otherwise
@@ -141,7 +142,7 @@ export class DuckDBIntegration {
   private async registerTables(store: IfcDataStore): Promise<void> {
     const conn = this.conn!;
     // @raw-entity-enumeration-ok SQL registration materializes the supplied parsed store once, without a mutation view
-    console.log('[DuckDB] Registering tables from store with', store.entities.count, 'entities');
+    writeDuckDbLog('[DuckDB] Registering tables from store with', store.entities.count, 'entities');
 
     // Create and populate entities table
     await registerEntitiesTable(conn, store);
@@ -155,7 +156,7 @@ export class DuckDBIntegration {
     // Create and populate relationships table
     await registerRelationshipsTable(conn, store);
 
-    console.log('[DuckDB] All tables registered successfully');
+    writeDuckDbLog('[DuckDB] All tables registered successfully');
   }
 
   /**
@@ -221,7 +222,7 @@ export class DuckDBIntegration {
         LEFT JOIN quantities q ON e.express_id = q.entity_id
       `);
 
-      console.log('[DuckDB] Created convenience views');
+      writeDuckDbLog('[DuckDB] Created convenience views');
     } catch (error) {
       // Views may fail if tables aren't registered yet - that's OK
       console.warn('[DuckDB] Could not create views:', error);

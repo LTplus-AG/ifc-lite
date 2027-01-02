@@ -182,6 +182,7 @@ ifc-lite ids explain rules.ids --lang de --md
 ```bash
 ifc-lite bcf create --title "Missing fire door" --description "Level 2" --out topic.bcf
 ifc-lite bcf list topic.bcf
+# Without --topic <guid> the comment goes to the first topic in the file. Get the guid from `bcf list`.
 ifc-lite bcf add-comment --file topic.bcf --text "Fixed in rev 3" --out updated.bcf
 ```
 

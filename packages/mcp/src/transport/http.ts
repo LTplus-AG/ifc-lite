@@ -309,14 +309,20 @@ export class HttpTransport {
     }
 
     if (acceptsSse(req)) {
-      // SSE upgrade — used for long-running ops that need progress streaming.
+      // SSE upgrade — stream progress/notifications during the call, write the
+      // final response (if any), and close the stream per Streamable HTTP spec.
       startSse(res);
       // Tracked before the dispatch so a client that leaves mid-call is removed.
       this.trackSse(session, res);
-      const response = await busy(session, () => session.server.handleMessage(message));
-      if (res.writableEnded) return;
-      if (response) writeSse(res, response);
-      else res.end(); // a notification, or a cancelled request: nothing to stream
+      try {
+        const response = await busy(session, () => session.server.handleMessage(message));
+        session.sseClients.delete(res);
+        if (res.writableEnded || res.destroyed) return;
+        if (response) writeSse(res, response);
+        res.end();
+      } finally {
+        session.sseClients.delete(res);
+      }
       return;
     }
 
@@ -339,8 +345,7 @@ export class HttpTransport {
   private trackSse(session: Session, res: ServerResponse): void {
     session.sseClients.add(res);
     res.on('close', () => {
-      session.sseClients.delete(res);
-      session.lastSeen = Date.now();
+      if (session.sseClients.delete(res)) session.lastSeen = Date.now();
     });
   }
 
@@ -349,6 +354,7 @@ export class HttpTransport {
       send: (message: JsonRpcMessage) => {
         // Fan out notifications + responses to every active SSE client.
         for (const sse of session.sseClients) {
+          if (sse.writableEnded || sse.destroyed) continue;
           try { writeSse(sse, message); } catch (err) {
             console.error('[ifc-lite-mcp http] event stream write failed', err);
           }

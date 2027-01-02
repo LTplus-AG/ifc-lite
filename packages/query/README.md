@@ -41,7 +41,7 @@ for (const wall of walls) {
 }
 ```
 
-Convenience methods for the common building elements. `walls()` covers both wall classes, `ofType('IfcWall')` alone leaves out `IfcWallStandardCase`:
+Convenience methods for the common building elements. `walls()` means `IfcWall` and `IfcWallStandardCase`. `ofType('IfcWall')` alone leaves the second one out:
 
 ```typescript
 query.walls().execute();
